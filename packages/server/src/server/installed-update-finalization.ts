@@ -643,6 +643,7 @@ async function assertCompletedMaintenanceOwnership(
     provision: unknown;
     handoff: unknown;
   },
+  purpose: "strict" | "signed-maintenance",
 ) {
   const acquiredRecord = await read(path.join(control, "acquisition-intent.json")),
     acquired = JSON.parse(acquiredRecord.bytes);
@@ -652,8 +653,21 @@ async function assertCompletedMaintenanceOwnership(
   const activation = JSON.parse((await read(path.join(control, "activation-intent.json"))).bytes);
   const released = JSON.parse((await read(path.join(control, "release-intent.json"))).bytes);
   if (!/^[a-f0-9]{64}$/.test(acquired.nonce)) throw Error("Invalid retained acquisition nonce");
-  await assertInode(path.join(control, `.acquire-${acquired.nonce}`), acquired.stage);
+  const stage = inode(await directory(path.join(control, `.acquire-${acquired.nonce}`)));
   const ownerIdentity = inode(await directory(path.join(control, "owner.lock")));
+  const recordedStage = inodeSchema.parse(acquired.stage);
+  const recordedOwner = inodeSchema.parse(acquired.locks?.owner);
+  // Archived ownership is evidence of a completed transfer, not an active lock.
+  // Translation is intentionally limited to these two physical directories.
+  const renumbered =
+    purpose === "signed-maintenance" &&
+    stage.dev !== recordedStage.dev &&
+    stage.dev === ownerIdentity.dev &&
+    recordedStage.dev === recordedOwner.dev &&
+    stage.ino === recordedStage.ino &&
+    ownerIdentity.ino === recordedOwner.ino;
+  if (!equal(stage, recordedStage) && !renumbered)
+    throw Error("Finalization directory identity changed");
   if (
     !equal(
       [
@@ -673,7 +687,7 @@ async function assertCompletedMaintenanceOwnership(
         await initialMaintenanceOwnerHash(control, ownerRecord, acquired),
         hash((await read(path.join(control, "owner.lock/key.pem"))).bytes),
         acquired.executor,
-        { owner: ownerIdentity, provision: owner.provision, handoff: owner.handoff },
+        { owner: renumbered ? recordedOwner : ownerIdentity, provision: owner.provision, handoff: owner.handoff },
         { schemaVersion: 1, digest, intentHash: hash(acquiredRecord.bytes) },
         { schemaVersion: 1, digest, bytes: JSON.stringify(owner.marker) },
         {
@@ -695,10 +709,11 @@ async function assertReleasedMaintenanceOwner(
   control: string,
   selectedToken: string,
   digest: string,
+  purpose: "strict" | "signed-maintenance",
 ) {
   const ownerRecord = await read(path.join(control, "owner.lock/owner.json"));
   const owner = JSON.parse(ownerRecord.bytes);
-  await assertCompletedMaintenanceOwnership(control, digest, ownerRecord, owner);
+  await assertCompletedMaintenanceOwnership(control, digest, ownerRecord, owner, purpose);
   const executor = z
     .object({
       pid: z.number().int().positive(),
@@ -822,7 +837,11 @@ async function assertAppExchangeWitness(control: string, replacement: unknown, d
   return true;
 }
 
-async function releasedMaintenanceControl(control: string, expectedToken?: string) {
+async function releasedMaintenanceControl(
+  control: string,
+  expectedToken?: string,
+  purpose: "strict" | "signed-maintenance" = "strict",
+) {
   await assertMaintenanceControlEntries(control);
   const planRecord = await read(path.join(control, "approved-plan.json"));
   const plan = JSON.parse(planRecord.bytes);
@@ -866,7 +885,7 @@ async function releasedMaintenanceControl(control: string, expectedToken?: strin
   if (release.schemaVersion !== 1 || release.digest !== digest)
     throw Error("Maintenance release intent changed");
   await assertReleasedPrecommitAudit(control, plan, selectedToken, digest);
-  await assertReleasedMaintenanceOwner(control, selectedToken, digest);
+  await assertReleasedMaintenanceOwner(control, selectedToken, digest, purpose);
   return { token: selectedToken, receipt, plan, digest, planRecord };
 }
 async function maintenanceControls(root: string) {
@@ -908,7 +927,7 @@ export async function assertInstalledMaintenanceDestination(
     throw Error("Maintenance token destination already exists; use exact recovery or replay");
   const seen = new Set<string>();
   for (const entry of await maintenanceControls(root)) {
-    const proof = await releasedMaintenanceControl(entry.control, entry.token);
+    const proof = await releasedMaintenanceControl(entry.control, entry.token, "signed-maintenance");
     if (seen.has(proof.token)) throw Error("Duplicate maintenance token controls");
     seen.add(proof.token);
     if (proof.token === nextToken) throw Error("Maintenance token conflicts with retained history");
@@ -945,13 +964,17 @@ export async function assertInstalledMaintenanceDestination(
   ])
     if (!(await absent(file))) throw Error("Maintenance destination has active transition fences");
 }
-async function verifyReleasedMaintenance(root: string, receipt: z.infer<typeof receiptSchema>) {
+async function verifyReleasedMaintenance(
+  root: string,
+  receipt: z.infer<typeof receiptSchema>,
+  purpose: "strict" | "signed-maintenance" = "strict",
+) {
   for (const name of [".home-activation-lease-v1", ".home-migration-pending"])
     if (!(await absent(path.join(receipt.instance.home, name))))
       throw Error("Installed home transition is pending");
   const seen = new Set<string>();
   for (const entry of await maintenanceControls(root)) {
-    const proof = await releasedMaintenanceControl(entry.control, entry.token);
+    const proof = await releasedMaintenanceControl(entry.control, entry.token, purpose);
     if (seen.has(proof.token)) throw Error("Duplicate maintenance token controls");
     seen.add(proof.token);
     if (proof.token === receipt.token && !equal(proof.receipt, receipt))
@@ -1178,7 +1201,7 @@ async function verifyRetained(input: FinalizationInput, root: string, entries: s
   }
   const saved = await retained(input.userHome);
   await verifyAuthority(input, saved.receipt);
-  await verifyReleasedMaintenance(root, saved.receipt);
+  await verifyReleasedMaintenance(root, saved.receipt, "signed-maintenance");
   return false;
 }
 
@@ -1814,7 +1837,7 @@ async function finalizeOwned(
   if (!entries.includes("hold.json")) return verifyRetained(input, root, entries);
   const before = await completed(active);
   await verifyAuthority(input, before.receipt);
-  await verifyReleasedMaintenance(root, before.receipt);
+  await verifyReleasedMaintenance(root, before.receipt, "signed-maintenance");
   if (input.connectionOnly) return false;
   return begin(input, ports, root, before);
 }
@@ -2129,7 +2152,7 @@ async function verifyIntentAuthority(
   else await assertInode(archived, intent.active);
   await verifyAuthority({ ...input, connectionOnly: false }, intent.receipt);
   await assertSnapshot(path.join(root, "daemon.json"), intent.registration);
-  await verifyReleasedMaintenance(root, intent.receipt);
+  await verifyReleasedMaintenance(root, intent.receipt, "signed-maintenance");
 }
 async function assertRecords(directoryPath: string, intent: FinalizationIntent, withLock: boolean) {
   const saved = await completed(directoryPath, withLock);
