@@ -24,6 +24,7 @@ export {
   listInstalledRetentionCandidates,
   inspectFinalizedHistoricalLegacyZips,
   withInstalledVersionRetirementFence,
+  recoverInterruptedArchiveRetirement,
   recordInstalledRetentionEligibility,
 } from "./installed-update-finalization.js";
 import { assertNoPendingHomeMigration } from "./migration-startup-barrier.js";

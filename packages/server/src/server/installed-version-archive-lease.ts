@@ -128,18 +128,25 @@ export async function withInstalledVersionArchiveLease<T>(
   if ((await assertCurrent(expected)) !== true)
     throw Error("Version archive operation authority is unconfirmed");
   const lockPath = path.join(deploymentRoot, filename);
-  const fd = await fs.open(lockPath, "wx", 0o600).catch((error) => {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new InstalledVersionArchiveBusy();
-    throw error;
-  });
-  const lock = await fd.stat({ bigint: true });
+  const nonce = randomUUID();
   const record = JSON.stringify({
     schemaVersion: 1,
-    nonce: randomUUID(),
+    nonce,
     ownerPid: process.pid,
     deploymentIdentity,
     operation: expected,
   });
+  // A retirement-only lease has no native reader that can outlive its owner.
+  // Publish its full owner identity atomically so startup can recover it
+  // alongside that owner's verified retirement fences.
+  const stage = expected.kind === "retire" ?
+    path.join(deploymentRoot, `.retirement-lease-${nonce}.json`) : null;
+  const fd = await fs.open(stage ?? lockPath, "wx", 0o600).catch((error) => {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new InstalledVersionArchiveBusy();
+    throw error;
+  });
+  let stageExists = Boolean(stage);
+  const lock = await fd.stat({ bigint: true });
   let mayRelease = false;
   let preserve = false;
   let accepting = true;
@@ -195,6 +202,14 @@ export async function withInstalledVersionArchiveLease<T>(
   try {
     await fd.writeFile(record);
     await fd.sync();
+    if (stage) {
+      await fs.link(stage, lockPath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "EEXIST") throw new InstalledVersionArchiveBusy();
+        throw error;
+      });
+      await fs.unlink(stage);
+      stageExists = false;
+    }
     contents = await fd.stat({ bigint: true });
     await syncRoot(deploymentRoot);
     await assertNamed();
@@ -219,6 +234,12 @@ export async function withInstalledVersionArchiveLease<T>(
       }
     } finally {
       await fd.close();
+      if (stage && stageExists) {
+        const current = await fs.lstat(stage, { bigint: true });
+        if (current.dev !== lock.dev || current.ino !== lock.ino || !current.isFile())
+          throw Error("Retirement lease staging changed");
+        await fs.unlink(stage);
+      }
     }
   }
 }

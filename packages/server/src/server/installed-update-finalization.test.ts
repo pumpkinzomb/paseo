@@ -30,6 +30,7 @@ import {
   listInstalledRetentionCandidates,
   inspectFinalizedHistoricalLegacyZips,
   isReassignedReleasedMaintenancePid,
+  recoverInterruptedArchiveRetirement,
 } from "./installed-update-finalization.js";
 
 async function fixture(run: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
@@ -1461,4 +1462,62 @@ test("released macOS maintenance owner does not block on a later process reusing
   ]) {
     expect(isReassignedReleasedMaintenancePid(owner, observation)).toBe(false);
   }
+});
+
+test("startup releases only matching retirement fences after the owner actually exits", async () => {
+  await fixture(async (f) => {
+    await finalizeCompletedInstalledUpdate(f.input);
+    const active = path.join(f.root, "daemon-update-v1");
+    const provision = path.join(f.root, "provision.lock");
+    const handoff = path.join(active, "handoff.lock");
+    const approval = JSON.stringify({ fixture: "exact approval bytes" });
+    await writeFile(path.join(f.root, "approved-update.json"), approval, { mode: 0o600 });
+    const child = spawn("/bin/sleep", ["30"]);
+    const done = once(child, "exit");
+    const record = {
+      purpose: "installed-archive-retirement-v1",
+      nonce: "90000000-0000-4000-8000-000000000001",
+      owner: { pid: child.pid, startedAt: "fixture owner", commandLine: "/bin/sleep 30" },
+      token: f.receipt.token,
+      approvalDigest: createHash("sha256").update(approval).digest("hex"),
+    };
+    try {
+      await writeFile(provision, JSON.stringify({ ...record, role: "provision" }), { mode: 0o600 });
+      await writeFile(handoff, JSON.stringify({ ...record, role: "handoff" }), { mode: 0o600 });
+      await recoverInterruptedArchiveRetirement(f.home);
+      await expect(lstat(provision)).resolves.toBeDefined();
+      child.kill();
+      await done;
+      await writeFile(path.join(active, "approval.json"), "foreign handoff");
+      await recoverInterruptedArchiveRetirement(f.home);
+      await expect(lstat(provision)).resolves.toBeDefined();
+      await rm(path.join(active, "approval.json"));
+      await writeFile(handoff, JSON.stringify({ ...record, role: "provision" }));
+      await recoverInterruptedArchiveRetirement(f.home);
+      await expect(lstat(handoff)).resolves.toBeDefined();
+      await writeFile(handoff, JSON.stringify({ ...record, role: "handoff" }));
+      const lease = path.join(f.root, ".version-archive-exclusive-v1.lock");
+      const rootIdentity = await lstat(f.root, { bigint: true });
+      await writeFile(lease, JSON.stringify({
+        schemaVersion: 1,
+        nonce: "90000000-0000-4000-8000-000000000002",
+        ownerPid: child.pid,
+        deploymentIdentity: { dev: String(rootIdentity.dev), ino: String(rootIdentity.ino) },
+        operation: {
+          kind: "retire", currentToken: f.receipt.token, installedRevision: f.receipt.revision,
+          approvalDigest: record.approvalDigest,
+        },
+      }), { mode: 0o600 });
+      await recoverInterruptedArchiveRetirement(f.home);
+      await expect(lstat(lease)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(lstat(provision)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(lstat(handoff)).rejects.toMatchObject({ code: "ENOENT" });
+      await mkdir(provision, { mode: 0o700 });
+      await recoverInterruptedArchiveRetirement(f.home);
+      await expect(lstat(provision)).resolves.toBeDefined();
+    } finally {
+      if (!child.killed) child.kill();
+      await done;
+    }
+  });
 });

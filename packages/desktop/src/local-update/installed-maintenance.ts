@@ -231,6 +231,14 @@ function assertCompletedMaintenanceBinding(
   hold: z.infer<typeof capability>,
   receipt: { token: string; revision: string; instance: z.infer<typeof identity> },
 ) {
+  // The archived installation receipt is immutable. A later app-open can
+  // start a new server process; finalized live maintenance still requires an
+  // exact registered original and live worker challenge, not the old PID.
+  const registeredRestart = plan.precommit?.finalized === true &&
+    !plan.originalOffline && !plan.stranded &&
+    (["uid", "home", "serverId", "listen", "version"] as const).every(
+      (key) => receipt.instance[key] === c.original[key],
+    );
   if (
     plan.originalWorkerPid === c.original.pid ||
     c.original.uid !== process.getuid!() ||
@@ -248,7 +256,7 @@ function assertCompletedMaintenanceBinding(
     receipt.revision !== hold.nextRevision ||
     hold.nextRevision !== c.oldRevision ||
     hold.nextVersion !== c.original.version ||
-    !equal(receipt.instance, c.original) ||
+    (!equal(receipt.instance, c.original) && !registeredRestart) ||
     !equal(JSON.parse(plan.previous.files["stopped.json"]), {
       schemaVersion: 1,
       token: hold.token,
@@ -483,6 +491,7 @@ async function inspectPrecommit(
   prior: ArchivedPredecessor,
   previousOffer: Awaited<ReturnType<typeof maintenanceRecord>>,
   workerPid: number,
+  currentOriginal: z.infer<typeof identity>,
   newScope?: StrandedMaintenanceScope,
   successorToken?: string,
   finalized = false,
@@ -520,7 +529,7 @@ async function inspectPrecommit(
     previousApproval: staged,
     control: await inspectQuietInstalledMailbox(
       p.root,
-      finalized ? prior.receipt.instance : offer.capability.original,
+      finalized ? currentOriginal : offer.capability.original,
       workerPid,
     ),
   };
@@ -601,6 +610,7 @@ async function assertUnclaimedPrecommit(
         prior,
         plan.previousOffer,
         plan.originalWorkerPid,
+        plan.approval.capability.original,
         plan.stranded,
         plan.approval.capability.token,
         plan.precommit.finalized === true,
@@ -814,6 +824,7 @@ export async function inspectInstalledMaintenance(
         archived,
         previousOffer,
         before.workerPid,
+        next.capability.original,
         stranded?.scope,
         next.capability.token,
         finalized,
@@ -856,6 +867,7 @@ export async function inspectInstalledMaintenance(
         await readArchived(userHome),
         previousOffer,
         before.workerPid,
+        next.capability.original,
         stranded?.scope,
         next.capability.token,
         finalized,

@@ -103,7 +103,7 @@ export async function retireOlderInstalledBuildsByVersion(
               }),
           );
         },
-        { after: null, limit: 1, strictOlder: true },
+        { after: null, limit: 1, strictOlder: true, registeredRestart: true },
       ),
     );
     if (!batch) return after ? total : null;

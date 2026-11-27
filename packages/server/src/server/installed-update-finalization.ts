@@ -491,7 +491,7 @@ function sameHost(actual: CompletedInstalledIdentity, expected: CompletedInstall
     (key) => actual[key] === expected[key],
   );
 }
-async function verifyAuthority(input: FinalizationInput, receipt: z.infer<typeof receiptSchema>) {
+async function verifyAuthority(input: FinalizationInput, receipt: z.infer<typeof receiptSchema>, registeredRestart = false) {
   if (
     receipt.revision !== input.runningRevision ||
     receipt.instance.version !== input.runningVersion
@@ -515,6 +515,8 @@ async function verifyAuthority(input: FinalizationInput, receipt: z.infer<typeof
       throw Error("Historical completion belongs to another installed host");
     return;
   }
+  if (registeredRestart && live && sameHost(registeredIdentity, receipt.instance) &&
+      equal(live, registeredIdentity)) return;
   if (!equal(record, registered(receipt.instance)) || !equal(live, receipt.instance))
     throw Error("Retained proof no longer owns live registration");
 }
@@ -1339,10 +1341,12 @@ export async function readFinalizedInstalledServiceRestart(
   };
 }
 
-async function installedRetentionAuthority(input: FinalizationInput) {
+async function installedRetentionAuthority(input: FinalizationInput, registeredRestart = false) {
   if (input.connectionOnly || input.resumeDigest || !input.requireCompletion) return null;
   const root = path.join(input.userHome, ".paseo-installed");
-  const saved = await readFinalizedInstalledHandoff(input.userHome);
+  const saved = registeredRestart
+    ? await readInstalledMaintenancePredecessor(input.userHome)
+    : await readFinalizedInstalledHandoff(input.userHome);
   const current = retentionIdentity(saved);
   if (
     !equal(input.pendingApproval, {
@@ -1359,9 +1363,9 @@ async function installedRetentionAuthority(input: FinalizationInput) {
     await directory(transaction);
     if (!(await absent(path.join(root, "provision.lock"))) || (await readdir(transaction)).length)
       throw new InstalledUpdateFinalizationBusy();
-    const active = await retained(input.userHome);
+    const active = await retained(input.userHome, registeredRestart ? "signed-maintenance" : "strict");
     if (!equal(active.receipt, saved.receipt)) throw Error("Retention pointer changed");
-    await verifyAuthority(input, active.receipt);
+    await verifyAuthority(input, active.receipt, registeredRestart);
     await verifyReleasedMaintenance(root, active.receipt, "signed-maintenance");
   }
 
@@ -1433,6 +1437,7 @@ interface ArchiveHistoryPage {
   after: string | null;
   limit: number;
   strictOlder?: boolean;
+  registeredRestart?: boolean;
 }
 function validateArchiveHistoryPage(page?: ArchiveHistoryPage) {
   if (!page) return;
@@ -1557,6 +1562,133 @@ export async function inspectFinalizedHistoricalLegacyZips(
   return observed;
 }
 
+const retirementFenceSchema = z.object({
+  purpose: z.literal("installed-archive-retirement-v1"),
+  nonce: z.string().uuid(),
+  role: z.enum(["provision", "handoff"]),
+  owner: ownerSchema,
+  token,
+  approvalDigest: z.string().regex(/^[a-f0-9]{64}$/),
+}).strict();
+
+function retirementFenceStage(root: string, nonce: string, role: string) {
+  return path.join(root, `.retirement-fence-${nonce}-${role}.json`);
+}
+
+/** Recover only our two atomically published lock records. Empty legacy locks,
+ * active handoffs and any uncertain owner remain outside startup recovery. */
+export async function recoverInterruptedArchiveRetirement(userHome: string) {
+  const root = path.join(userHome, ".paseo-installed");
+  if (await absent(root)) return;
+  await directory(root);
+  const active = path.join(root, "daemon-update-v1");
+  const provision = path.join(root, "provision.lock");
+  const handoff = path.join(active, "handoff.lock");
+  const info = await lstat(provision).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!info?.isFile()) return;
+  async function load(file: string) {
+    const fd = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const st = await fd.stat();
+      if (!st.isFile() || st.uid !== process.getuid!() || (st.mode & 0o777) !== 0o600 ||
+          st.size > 4096 || st.nlink > 2) return null;
+      const bytes = await fd.readFile("utf8");
+      let value: unknown;
+      try { value = JSON.parse(bytes); } catch { return null; }
+      const parsed = retirementFenceSchema.safeParse(value);
+      if (!parsed.success) return null;
+      const record = parsed.data;
+      const stage = retirementFenceStage(root, record.nonce, record.role);
+      const aliases = [file, stage];
+      const snapshot = await ownedRecord(file, aliases);
+      if (snapshot.bytes !== bytes || !equal(inode(st), inode(snapshot)))
+        throw Error("Archive retirement fence changed");
+      return { record, stage, aliases, snapshot, file };
+    } finally { await fd.close(); }
+  }
+  const first = await load(provision);
+  if (!first || first.record.role !== "provision") return;
+  await assertNoPendingFinalization(root);
+  await directory(active);
+  const entries = await readdir(active);
+  if (entries.some((name) => name !== "handoff.lock")) return;
+  const second = entries.length ? await load(handoff) : null;
+  if (entries.length && (!second ||
+    !equal(second.record, { ...first.record, role: "handoff" }))) return;
+  const result = await systemProcesses.inspect(first.record.owner.pid);
+  const executable = /^(.*?\/Contents\/MacOS\/Paseo)(?: |$)/.exec(first.record.owner.commandLine)?.[1];
+  if (result.status === "alive") {
+    if (process.platform !== "darwin" || !executable || !isReassignedReleasedMaintenancePid({
+      ...first.record.owner, executable,
+    }, result)) return;
+  } else if (result.status === "not-found") {
+    try { process.kill(first.record.owner.pid, 0); return; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") return;
+    }
+  } else return;
+  const saved = await retained(userHome, "signed-maintenance");
+  if (!saved.finalization || saved.receipt.token !== first.record.token ||
+      hash((await read(path.join(root, "approved-update.json"))).bytes) !== first.record.approvalDigest)
+    return;
+  await verifyReleasedMaintenance(root, saved.receipt, "signed-maintenance");
+  await assertNoPendingFinalization(root);
+  // Only reclaim a retirement (never a publisher or native reader) lease
+  // bound to this exact now-dead owner and installed receipt.
+  if (second) {
+    const lease = path.join(root, ".version-archive-exclusive-v1.lock");
+    const info = await lstat(lease).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (info?.isFile() && !info.isSymbolicLink() && info.uid === process.getuid!() &&
+        (info.mode & 0o777) === 0o600 && info.size <= 4096 && info.nlink <= 2) {
+      const fd = await open(lease, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const st = await fd.stat();
+        if (!st.isFile() || !equal(inode(info), inode(st))) throw Error("Retirement lease changed");
+        let value: unknown;
+        const bytes = await fd.readFile("utf8");
+        try { value = JSON.parse(bytes); } catch { value = null; }
+        const proof = z.object({
+          schemaVersion: z.literal(1), nonce: z.string().uuid(),
+          ownerPid: z.literal(first.record.owner.pid),
+          deploymentIdentity: z.object({ dev: z.string(), ino: z.string() }).strict(),
+          operation: z.object({
+            kind: z.literal("retire"), currentToken: z.literal(saved.receipt.token),
+            installedRevision: z.literal(saved.receipt.revision),
+            approvalDigest: z.literal(first.record.approvalDigest),
+          }).strict(),
+        }).strict().safeParse(value);
+        const rootIdentity = await lstat(root, { bigint: true });
+        if (proof.success && equal(proof.data.deploymentIdentity, {
+          dev: String(rootIdentity.dev), ino: String(rootIdentity.ino),
+        })) {
+          const stage = path.join(root, `.retirement-lease-${proof.data.nonce}.json`);
+          const aliases = [lease, stage];
+          const snap = { ...inode(st), bytes };
+          await assertOwnedRecord(lease, snap, aliases);
+          if (await sameInode(stage, snap)) await unlink(stage);
+          await assertOwnedRecord(lease, snap, aliases);
+          await unlink(lease);
+          await sync(root);
+        }
+      } finally { await fd.close(); }
+    }
+  }
+  // Provision remains held until the handoff fence has been safely released.
+  for (const item of [second, first]) {
+    if (!item) continue;
+    await assertOwnedRecord(item.file, item.snapshot, item.aliases);
+    if (await sameInode(item.stage, item.snapshot)) await unlink(item.stage);
+    await assertOwnedRecord(item.file, item.snapshot, item.aliases);
+    await unlink(item.file);
+    await sync(path.dirname(item.file));
+  }
+}
+
 /** Main-owned, post-Apply authority. The consumer must obtain the archive
  * lease inside this callback, never before these official fences. This is not
  * an unattended cleanup trigger or an authorization to remove files. */
@@ -1585,7 +1717,8 @@ export async function withInstalledVersionRetirementFence<T>(
   page?: ArchiveHistoryPage,
 ): Promise<T | null> {
   validateArchiveHistoryPage(page);
-  const auth = await installedRetentionAuthority(input);
+  const registeredRestart = page?.strictOlder === true && page?.registeredRestart === true;
+  const auth = await installedRetentionAuthority(input, registeredRestart);
   if (!auth || !auth.saved.finalization) return null;
   const { root, current, saved } = auth;
   const rootIdentity = inode(await directory(root));
@@ -1614,16 +1747,32 @@ export async function withInstalledVersionRetirementFence<T>(
     throw Error("Installed archive retirement offer changed");
   const provision = path.join(root, "provision.lock");
   const handoff = path.join(active, "handoff.lock");
-  const fences: Array<{ name: string; identity: { dev: number; ino: number } }> = [];
+  const fences: Array<{ name: string; snapshot: FileSnapshot; aliases: string[] }> = [];
+  const nonce = randomUUID();
+  const owner = await currentOwner({});
+  const approvalDigest = hash(approved.bytes);
   let activeScope = false;
-  async function acquire(name: string) {
-    await mkdir(name, { mode: 0o700 }).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST")
-        throw new InstalledUpdateFinalizationBusy();
-      throw error;
+  async function acquire(name: string, role: "provision" | "handoff") {
+    const stage = retirementFenceStage(root, nonce, role);
+    const record = retirementFenceSchema.parse({
+      purpose: "installed-archive-retirement-v1", nonce, role, owner,
+      token: current.token, approvalDigest,
     });
-    fences.push({ name, identity: inode(await directory(name)) });
-    await sync(path.dirname(name));
+    await publish(stage, JSON.stringify(record));
+    const snapshot = await read(stage);
+    const aliases = [name, stage];
+    try {
+      await link(stage, name).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "EEXIST") throw new InstalledUpdateFinalizationBusy();
+        throw error;
+      });
+      fences.push({ name, snapshot, aliases });
+      await sync(path.dirname(name));
+    } finally {
+      await assertOwnedRecord(stage, snapshot, aliases);
+      await unlink(stage);
+      await sync(root);
+    }
   }
   async function assertFences() {
     if (!activeScope || fences.length !== 2)
@@ -1631,33 +1780,30 @@ export async function withInstalledVersionRetirementFence<T>(
     await assertInode(root, rootIdentity);
     await assertInode(active, activeIdentity);
     await assertNoPendingFinalization(root);
-    for (const fence of fences) {
-      await assertInode(fence.name, fence.identity);
-      if ((await readdir(fence.name)).length)
-        throw Error("Installed archive retirement fence contents changed");
-    }
+    for (const fence of fences)
+      await assertOwnedRecord(fence.name, fence.snapshot, fence.aliases);
     if (!equal(await readdir(active), ["handoff.lock"]))
       throw new InstalledUpdateFinalizationBusy();
     await assertSnapshot(approval, approved);
   }
   async function assertCurrent() {
     await assertFences();
-    const observed = await retained(input.userHome);
+    const observed = await retained(input.userHome, registeredRestart ? "signed-maintenance" : "strict");
     if (
       !equal(observed.receipt, saved.receipt) ||
       !equal(observed.hold, saved.hold) ||
       !equal(observed.finalization, saved.finalization)
     )
       throw Error("Installed archive retirement finalization changed");
-    await verifyAuthority(input, observed.receipt);
+    await verifyAuthority(input, observed.receipt, registeredRestart);
     await verifyReleasedMaintenance(root, observed.receipt, "signed-maintenance");
     await assertFences();
   }
   try {
     // Both names are shared with the real provisioner, finalizer and native GUI
     // Apply; nothing is acquired if the signed/live finalized authority failed.
-    await acquire(provision);
-    await acquire(handoff);
+    await acquire(provision, "provision");
+    await acquire(handoff, "handoff");
     activeScope = true;
     await assertCurrent();
     const { directPredecessor, historical, historicalProofs, archivedEdges, nextHistorical } =
@@ -1670,7 +1816,7 @@ export async function withInstalledVersionRetirementFence<T>(
         throw Error("Historical archive is outside the proved retirement lineage");
       // Verify the entire selected path again, stopping at the selected token;
       // no trusting a same-named directory or jumping over changed controls.
-      for await (const ancestor of retentionLineage(root, await retained(input.userHome))) {
+      for await (const ancestor of retentionLineage(root, await retained(input.userHome, registeredRestart ? "signed-maintenance" : "strict"))) {
         if (ancestor.receipt.token !== target.token) continue;
         if (sameCompletedArchive(ancestor, old)) return;
         break;
@@ -1708,7 +1854,7 @@ export async function withInstalledVersionRetirementFence<T>(
           !equal(retentionIdentity(predecessor), target)
         )
           throw Error("Historical legacy retirement is outside the enrolled finalized edge");
-        let previous: CompletedArchive = await retained(input.userHome);
+        let previous: CompletedArchive = await retained(input.userHome, registeredRestart ? "signed-maintenance" : "strict");
         for await (const item of retentionLineage(root, previous)) {
           if (item.receipt.token === target.token) {
             if (
@@ -1761,8 +1907,8 @@ export async function withInstalledVersionRetirementFence<T>(
     // the remaining official fences instead of letting an ambiguous writer in.
     for (let i = fences.length - 1; i >= 0; i -= 1) {
       const fence = fences[i]!;
-      await assertInode(fence.name, fence.identity);
-      await rmdir(fence.name);
+      await assertOwnedRecord(fence.name, fence.snapshot, fence.aliases);
+      await unlink(fence.name);
       await sync(path.dirname(fence.name));
     }
   }

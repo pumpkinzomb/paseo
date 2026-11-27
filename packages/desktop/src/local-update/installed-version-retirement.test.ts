@@ -246,8 +246,8 @@ async function fixture({
 it("verified post-Apply desktop coordinator skips uncompleted extraction, retires exact archive only after cleanup", async () => {
   const f = await fixture();
   const shouldBeHeld = async () => {
-    expect((await lstat(path.join(f.root, "provision.lock"))).isDirectory()).toBe(true);
-    expect((await lstat(path.join(f.root, "daemon-update-v1/handoff.lock"))).isDirectory()).toBe(
+    expect((await lstat(path.join(f.root, "provision.lock"))).isFile()).toBe(true);
+    expect((await lstat(path.join(f.root, "daemon-update-v1/handoff.lock"))).isFile()).toBe(
       true,
     );
     expect((await lstat(path.join(f.root, ".version-archive-exclusive-v1.lock"))).isFile()).toBe(
@@ -472,7 +472,7 @@ it("resumes an enrolled archived edge after another Apply, even after both versi
   );
   const retired = await retireFinalizedBareLegacyBatch(f.current.input, null, async (directory) => {
     if (directory === f.historical.directory) {
-      expect((await lstat(path.join(f.root, "provision.lock"))).isDirectory()).toBe(true);
+      expect((await lstat(path.join(f.root, "provision.lock"))).isFile()).toBe(true);
       expect((await lstat(path.join(f.root, ".version-archive-exclusive-v1.lock"))).isFile()).toBe(
         true,
       );
@@ -595,5 +595,41 @@ it.skipIf(process.platform !== "darwin")(
     expect((await retireOlderInstalledBuildsByVersion(f.current.input))?.archives).toBe(1);
     await expect(access(zip)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(access(f.current.zip)).resolves.toBeUndefined();
+  },
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "direct installation reaps every older managed ZIP after cold restart without a current ZIP reference",
+  async () => {
+    const f = await fixture({ internalExtract: false });
+    const current = f.current;
+    await rm(path.join(f.root, "version-references-v1", current.id.token + ".json"));
+    const live = { ...(await current.input.readLive()), pid: 54321, startedAt: "restarted" };
+    const { uid: _uid, ...registration } = live;
+    const registered = { schemaVersion: 1, approved: true, ...registration };
+    await writeFile(path.join(f.root, "daemon.json"), JSON.stringify(registered), { mode: 0o600 });
+    async function archive(version: string, token: string) {
+      const slot = path.join(f.root, "versions", version, "20261121.1.0--" + token.repeat(32));
+      const staging = path.join(f.root, "zip-input-" + token);
+      const contents = path.join(staging, "Paseo.app", "Contents");
+      await mkdir(slot, { recursive: true, mode: 0o700 });
+      await mkdir(contents, { recursive: true, mode: 0o700 });
+      await writeFile(path.join(contents, "Info.plist"),
+        `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sh.paseo.local</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`);
+      const zip = path.join(slot, "candidate.zip");
+      execFileSync("/usr/bin/zip", ["-q", zip, "Paseo.app/Contents/Info.plist"], { cwd: staging });
+      return zip;
+    }
+    const older = [await archive("0.16.19", "e"), await archive("0.16.20", "f")];
+    const newer = await archive("99.0.0", "d");
+    const restarted = { ...current.input, readLive: async () => live };
+    await expect(retireOlderInstalledBuildsByVersion({
+      ...restarted, readLive: async () => ({ ...live, pid: live.pid + 1 }),
+    })).rejects.toThrow("live registration");
+    for (const zip of older) await expect(access(zip)).resolves.toBeUndefined();
+    expect((await retireOlderInstalledBuildsByVersion(restarted))?.archives).toBe(2);
+    for (const zip of older) await expect(access(zip)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(current.zip)).resolves.toBeUndefined();
+    await expect(access(newer)).resolves.toBeUndefined();
   },
 );

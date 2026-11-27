@@ -150,6 +150,7 @@ export async function createInstalledUpdateCoordinator({
 }: { maxQueueMs?: number; queueProbeMs?: number } = {}): Promise<{
   driver: LocalUpdateDriver;
   resumeIfPending(): Promise<void>;
+  onServerConnected(): void;
 } | null> {
   if (!app.isPackaged) return null;
   const home = os.homedir(),
@@ -681,6 +682,7 @@ export async function createInstalledUpdateCoordinator({
   };
   return {
     driver,
+    onServerConnected() { scheduleRetirement(); },
     async resumeIfPending() {
       const hold = await store.read("hold"),
         stopped = await store.read("stopped"),
@@ -697,9 +699,6 @@ export async function createInstalledUpdateCoordinator({
           log.warn("Archived update verification deferred after filesystem remount");
           return;
         }
-        // A quiet UI relaunch can resume the sweep only under the same strict
-        // finalized receipt/live daemon proof as a successful Apply.
-        if (!hold && !stopped && !receipt) scheduleRetirement();
         return;
       }
       if ((hold || revision === c.nextRevision) && !stopped)

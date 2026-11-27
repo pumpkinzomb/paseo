@@ -1,3 +1,4 @@
+import { recoverInterruptedArchiveRetirement } from "@getpaseo/server/daemon-control";
 import { createLiveInstalledUpdateCoordinator } from "./local-update/installed-update-coordinator.js";
 import { registerLocalUpdateIpc } from "./local-update/ipc.js";
 import { isTrustedLocalUpdateSender } from "./local-update/trusted-sender.js";
@@ -17,6 +18,7 @@ log.initialize({ spyRendererConsole: true });
 import { inheritLoginShellEnv } from "./login-shell-env.js";
 
 import path from "node:path";
+import os from "node:os";
 import { pathToFileURL } from "node:url";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -1004,6 +1006,7 @@ async function bootstrap(): Promise<void> {
   // A verified stopped update must resume before the normal connection-only
   // registration probe. Only the single owning app process may run this phase.
   const startup = await checkDesktopStartup(async () => {
+    if (app.isPackaged) await recoverInterruptedArchiveRetirement(os.homedir());
     const installedUpdate = await createLiveInstalledUpdateCoordinator();
     await installedUpdate?.resumeIfPending();
     return installedUpdate;
@@ -1014,6 +1017,7 @@ async function bootstrap(): Promise<void> {
     return;
   }
   const installedUpdate = startup.update;
+  installedUpdate?.onServerConnected?.();
 
   await app.whenReady();
 

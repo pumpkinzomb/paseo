@@ -475,6 +475,7 @@ it("A to B to C offers successive signed updates only after proven completion, a
   await fs.rmdir(path.join(root, "provision.lock"));
   await b.resumeIfPending();
   await b.resumeIfPending();
+  b.onServerConnected?.();
   expect(await fs.readdir(transaction)).toEqual([]);
   await vi.waitFor(() => expect(state.legacyBatch).toHaveBeenCalledTimes(1));
   expect(state.resume).not.toHaveBeenCalled();
@@ -533,6 +534,9 @@ it("A to B to C offers successive signed updates only after proven completion, a
   const c = (await createLiveInstalledUpdateCoordinator())!;
   await c.resumeIfPending();
   await c.resumeIfPending();
+  expect(state.retireOlderByVersion).not.toHaveBeenCalled();
+  c.onServerConnected?.();
+  c.onServerConnected?.();
   expect((await c.driver.readStatus()).candidate).toBeUndefined();
   await vi.waitFor(() => expect(state.retention).toHaveBeenCalledTimes(2));
   expect(state.retire).toHaveBeenCalledTimes(2);
@@ -600,7 +604,8 @@ it("A to B to C offers successive signed updates only after proven completion, a
   const relaunched = (await createLiveInstalledUpdateCoordinator())!;
   await relaunched.resumeIfPending();
   await relaunched.resumeIfPending();
-  expect(state.candidates).toHaveBeenCalledTimes(2); // first startup and one quiet relaunch
+  relaunched.onServerConnected?.();
+  await vi.waitFor(() => expect(state.candidates).toHaveBeenCalledTimes(2)); // first startup and one quiet relaunch
   expect(state.retention).toHaveBeenCalledTimes(2); // no speculative extraction on relaunch
 });
 

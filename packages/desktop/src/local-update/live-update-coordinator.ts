@@ -3,6 +3,7 @@ import type { LocalUpdateDriver } from "./ipc.js";
 export interface InstalledUpdateCoordinator {
   driver: LocalUpdateDriver;
   resumeIfPending(): Promise<void>;
+  onServerConnected?(): void;
 }
 
 /** Refresh offers, never execute startup recovery as a side effect of polling. */
@@ -46,6 +47,7 @@ export async function createLiveUpdateCoordinator({
   }
   return {
     resumeIfPending: () => exclusive(async () => coordinator?.resumeIfPending()),
+    onServerConnected: () => coordinator?.onServerConnected?.(),
     driver: {
       readStatus: () =>
         exclusive(async () => {

@@ -584,20 +584,35 @@ export async function fetchUsage(
       refreshedBy,
       ...(nativeClaude && credentials.oauth.refreshToken?.trim() ? { refreshAvailable: true } : {}),
     });
-  const profile = input.expectedAccountKey
+  let profile = input.expectedAccountKey
     ? await readProfile(credentials.oauth.accessToken, fetchApi, now)
     : await cachedProfile(credentials.oauth.accessToken, now());
-  if (profile && "status" in profile)
-    return unavailable({ kind: "rejected", status: profile.status, refreshedBy });
-  if (input.expectedAccountKey && profile?.key !== input.expectedAccountKey)
-    throw new Error("Claude login changed; verify the agent's account again");
+  const accountKey = input.expectedAccountKey ?? (profile && "key" in profile ? profile.key : undefined);
+  function assertAccount(observed: typeof profile) {
+    if (accountKey && observed && "key" in observed && observed.key !== accountKey)
+      throw new Error("Claude login changed; verify the agent's account again");
+  }
+  assertAccount(profile);
+  let resp = profile && "status" in profile ? profile.status :
+    await callClaudeApi(credentials.oauth.accessToken, now());
+  if (resp === 401 && nativeClaude && accountKey) {
+    // The stored expiry can lag server-side token rotation. Re-read the exact
+    // locator once, and only retry on a new token for the same verified account.
+    // Do not start a login, refresh a token, or access any other profile.
+    const latest = await resolveClaudeCredentials(input, credentialLookup);
+    if (latest && !isExpired(latest) && latest.oauth.accessToken !== credentials.oauth.accessToken) {
+      profile = await readProfile(latest.oauth.accessToken, fetchApi, now);
+      assertAccount(profile);
+      if ("key" in profile && profile.key === accountKey) {
+        credentials = latest;
+        resp = await callClaudeApi(credentials.oauth.accessToken, now());
+      }
+    }
+  }
+  if (typeof resp === "number") return unavailable({ kind: "rejected", status: resp, refreshedBy });
 
   const { oauth } = credentials;
   const plan = buildClaudePlan(oauth.subscriptionType, oauth.rateLimitTier);
-  const resp = await callClaudeApi(oauth.accessToken, (credentialLookup.now ?? Date.now)());
-
-  if (typeof resp === "number") return unavailable({ kind: "rejected", status: resp, refreshedBy });
-
   const scoped = reconcileScopedLimits(
     legacyScopedLimits(resp),
     scopedLimitsFromResponse(resp.limits),

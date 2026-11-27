@@ -1235,3 +1235,34 @@ it("a saved Claude locator verifies this token's account before looking up quota
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+it.each([true, false])("rechecks a native 401 only for the original verified Claude account (same: %s)", async (same) => {
+  const input: UsageInput = {
+    route: { store: "keychain", service: "test-Claude", account: "fixture" },
+    expectedAccountKey: "native-original.native-org",
+  };
+  const oldToken = `revoked-native-${same}`, newToken = `renewed-native-${same}`;
+  const read = vi.fn()
+    .mockResolvedValueOnce({ claudeAiOauth: { accessToken: oldToken, expiresAt: 30 } })
+    .mockResolvedValueOnce({ claudeAiOauth: { accessToken: newToken, expiresAt: 40 } });
+  const usageTokens: string[] = [];
+  const api = vi.fn<typeof fetch>(async (url, init) => {
+    const token = new Headers(init?.headers).get("Authorization")!;
+    if (String(url).endsWith("/profile")) {
+      const account = token === `Bearer ${newToken}` && !same ? "native-unrelated" : "native-original";
+      return jsonResponse({ account: { uuid: account }, organization: { uuid: "native-org" } });
+    }
+    usageTokens.push(token);
+    return token === `Bearer ${oldToken}` ? new Response(null, { status: 401 }) :
+      jsonResponse(makeClaudeResponse());
+  });
+  const report = fetchUsage(input, api, { platform: "darwin", now: () => 10, readKeychainCredentials: read });
+  if (same) {
+    await expect(report).resolves.toMatchObject({ status: "available" });
+    expect(usageTokens).toEqual([`Bearer ${oldToken}`, `Bearer ${newToken}`]);
+  } else {
+    await expect(report).rejects.toThrow("Claude login changed");
+    expect(usageTokens).toEqual([`Bearer ${oldToken}`]);
+  }
+  expect(read.mock.calls).toEqual([["test-Claude", "fixture"], ["test-Claude", "fixture"]]);
+});

@@ -1,6 +1,6 @@
 import { withInstalledVersionArchiveLease } from "../../../server/src/server/installed-version-archive-lease.js";
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, writeFile, readFile, realpath, rm, rename } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, realpath, rm, rename, rmdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -2006,6 +2006,44 @@ it("finalized direct maintenance inspects the exact archived applied install wit
   );
   expect(audit.reason).toBe("successor-of-finalized-install");
   expect(f.counts()).toEqual({ stops: 1, starts: 1 });
+});
+it("binds finalized live maintenance to the replacement server after a registered cold start", async () => {
+  const f = await maintenanceFixture(false, false, true);
+  const archived = await f.ports.readArchivedApplied!(f.home);
+  const old = f.preview.plan.approval.capability.original;
+  const original = { ...old, pid: 271, startedAt: "new-server-generation" };
+  const { uid, ...fields } = original;
+  await f.put(path.join(f.p.root, "daemon.json"), { schemaVersion: 1, approved: true, ...fields });
+  await f.put(path.join(f.p.root, "update-control", "descriptor.json"), {
+    version: 1,
+    generation: "11111111-1111-4111-8111-111111111111",
+    daemonIdentity: "exact-restarted",
+    workerPid: 272,
+    serverId: original.serverId,
+    instance: { pid: original.pid, startedAt: original.startedAt, uid },
+    capabilities: { daemonCommit: true },
+  });
+  await rmdir(f.p.control);
+  // Use a distinct unclaimed token for a second inspection.
+  const token = "7".repeat(32);
+  const candidate = maintenancePaths(f.home, token).candidate;
+  await mkdir(candidate, { recursive: true, mode: 0o700 });
+  await f.put(path.join(candidate, "bundle.json"), f.preview.plan.candidate);
+  const next = {
+    ...f.preview.plan.approval,
+    capability: { ...f.preview.plan.approval.capability, original, token },
+  };
+  const ports = { ...f.ports, assertOriginal: async (actual: HandoffIdentity) => {
+    expect(actual).toEqual(original);
+    return { workerPid: 272 };
+  } };
+  const result = await inspectInstalledMaintenance(f.home, next, ports);
+  expect(result.plan.precommit?.finalized).toBe(true);
+  expect(result.plan.approval.capability.original).toEqual(original);
+  expect(await f.ports.readArchivedApplied!(f.home)).toEqual(archived);
+  await expect(inspectInstalledMaintenance(f.home, next, {
+    ...ports, assertOriginal: async () => ({ workerPid: 272, offline: true as const }),
+  })).rejects.toThrow();
 });
 it.each(["approval.json", "unknown", "hold.json"])(
   "finalized direct maintenance rejects newly present %s before claiming",
