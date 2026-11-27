@@ -27,9 +27,16 @@ The candidate derives this token from its own canonical private candidate path a
 checks it against the approved plan. Preserve the older `maintenance-v1` tree
 unchanged: it is completed historical proof, not the next transaction’s control.
 A read-only inspection checks the next control destination before any normal quit
-or publication; an existing token requires exact recovery/replay. Run that candidate with
-`--paseo-installed-maintenance=apply:<digest>`. The operator owns this publication;
-no renderer-selected target, cleanup path or daemon-stop command is accepted.
+or publication; an existing token requires exact recovery/replay. For the normal
+Apply entry point, use `node scripts/launch-signed-maintenance-in-login-session.mjs <token> <digest>`
+from the verified source checkout, after the normal shutdown described below. This
+opens the exact staged signed app via macOS LaunchServices and waits for the exact
+native completion result. Do not invoke its Mach-O directly from a terminal or
+automation worker: the same Claude Code binary can see a different authentication
+context when its server is started that way. The native controller continues to
+own the signed approval and verification; no renderer-selected path or shutdown
+request is accepted. If completion is uncertain inspect the journal, never retry
+Apply merely because launch or the response failed.
 
 Shutdown belongs to the user. Finish/save active work, normally Quit the app, then
 use the supported normal `paseo daemon stop --home <registered-home> --timeout 20
