@@ -25,6 +25,7 @@ import { z } from "zod";
 import {
   createSystemManagedProcessTable,
   type ManagedProcessTable,
+  type ManagedProcessInspection,
 } from "./managed-processes/managed-processes.js";
 import { execCommand } from "../utils/spawn.js";
 import { mapArchivedDevice, readInstalledArchiveVolume } from "./installed-archive-volume.js";
@@ -705,6 +706,36 @@ async function assertCompletedMaintenanceOwnership(
   )
     throw Error("Completed maintenance ownership/release proof changed");
 }
+// Only after a verified release journal and exact owner proof: a PID which
+// macOS later assigned to another executable is not the historical executor.
+export function isReassignedReleasedMaintenancePid(
+  executor: { pid: number; startedAt: string; executable: string },
+  inspected: ManagedProcessInspection,
+): boolean {
+  if (inspected.status !== "alive" || inspected.snapshot.pid !== executor.pid) return false;
+  const { startedAt, commandLine } = inspected.snapshot;
+  const posixTime =
+    /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/;
+  if (!startedAt || !posixTime.test(startedAt) || !posixTime.test(executor.startedAt))
+    return false;
+  if (!(Date.parse(startedAt) > Date.parse(executor.startedAt))) return false;
+  if (!path.isAbsolute(executor.executable) || !commandLine) return false;
+  // Never interpret a truncated name or the recorded app path (which may
+  // contain spaces) as a different executable.
+  const firstWord = commandLine.match(/^\/[^\s]+/)?.[0];
+  if (
+    !firstWord ||
+    commandLine === executor.executable ||
+    commandLine.startsWith(executor.executable + " ") ||
+    executor.executable.startsWith(firstWord + " ")
+  )
+    return false;
+  return (
+    firstWord !== executor.executable &&
+    path.basename(firstWord) !== path.basename(executor.executable)
+  );
+}
+
 async function assertReleasedMaintenanceOwner(
   control: string,
   selectedToken: string,
@@ -725,6 +756,8 @@ async function assertReleasedMaintenanceOwner(
   if (owner.marker?.candidateToken !== selectedToken || owner.marker?.planDigest !== digest)
     throw Error("Maintenance owner binding changed");
   const processState = await systemProcesses.inspect(executor.pid);
+  if (process.platform === "darwin" && isReassignedReleasedMaintenancePid(executor, processState))
+    return;
   if (processState.status !== "not-found")
     throw Error("Historical maintenance owner is present or uncertain");
   try {

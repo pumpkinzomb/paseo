@@ -29,6 +29,7 @@ import {
   recordInstalledRetentionEligibility,
   listInstalledRetentionCandidates,
   inspectFinalizedHistoricalLegacyZips,
+  isReassignedReleasedMaintenancePid,
 } from "./installed-update-finalization.js";
 
 async function fixture(run: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
@@ -1433,4 +1434,31 @@ test("reads released direct maintenance for only its exact live archive and inst
       ),
     ).resolves.toMatchObject({ planSha256, approval });
   });
+});
+
+test("released macOS maintenance owner does not block on a later process reusing its PID", () => {
+  const owner = {
+    pid: 62755,
+    startedAt: "Tue Nov 24 04:09:59 2026",
+    executable: "/private/Build Space/Candidate.app/Contents/MacOS/Paseo",
+  };
+  const live = (startedAt: string | null, commandLine: string | null, pid = owner.pid) =>
+    ({ status: "alive", snapshot: { pid, startedAt, commandLine } }) as const;
+  const later = "Sat Nov 28 02:48:50 2026";
+  const osProcess = "/usr/libexec/replayd";
+  expect(isReassignedReleasedMaintenancePid(owner, live(later, osProcess))).toBe(true);
+  for (const observation of [
+    live(owner.startedAt, osProcess),
+    live("Mon Nov 23 05:43:00 2026", osProcess),
+    live(later, owner.executable + " --paseo-installed-maintenance=apply"),
+    live(later, "/replaced/Candidate.app/Contents/MacOS/Paseo"),
+    live(later, "/private/Build"),
+    live(later, "replayd"),
+    live(later, osProcess, owner.pid + 1),
+    live(null, osProcess),
+    live("unrecognized time", osProcess),
+    { status: "error", error: new Error("process inspection unavailable") } as const,
+  ]) {
+    expect(isReassignedReleasedMaintenancePid(owner, observation)).toBe(false);
+  }
 });
