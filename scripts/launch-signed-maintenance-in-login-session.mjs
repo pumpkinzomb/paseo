@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 
 const execute = promisify(execFile);
 const tokenPattern = /^[0-9a-f]{32}$/;
@@ -23,7 +24,7 @@ export function loginSessionLaunchArgs(app, digest, out, err) {
       !app.endsWith("/candidate.app") || out === err)
     throw Error("Exact signed maintenance launch required");
   return [
-    "-W", "-n", "-g", "-j", "-a", app,
+    "-n", "-g", "-j", "-a", app,
     "--stdout", out, "--stderr", err,
     "--args", `--paseo-installed-maintenance=apply:${digest}`,
   ];
@@ -42,16 +43,31 @@ async function privateDirectory(dir) {
       (st.mode & 0o777) !== 0o700 || await fs.realpath(dir) !== dir)
     throw Error("Untrusted signed maintenance directory");
 }
-async function inspectPlan(file) {
+async function readPrivateText(file) {
   const fd = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const st = await fd.stat();
     if (!st.isFile() || st.uid !== process.getuid() || (st.mode & 0o777) !== 0o600 ||
         st.nlink !== 1 || st.size > 131072) throw Error("Untrusted authorized maintenance plan record");
-    return JSON.parse(await fd.readFile("utf8"));
+    return await fd.readFile("utf8");
   } finally {
     await fd.close();
   }
+}
+
+const inspectPlan = async (file) => JSON.parse(await readPrivateText(file));
+
+export function completedLoginSessionOutput(text, digest, revision) {
+  // Ignore an in-flight last line; Electron publishes newline-terminated
+  // JSON frames. A wait/progress frame is never a completion receipt.
+  const frames = text.split("\n").slice(0, -1).filter((line) => line.trim());
+  for (const line of frames) {
+    const event = JSON.parse(line);
+    if (event?.operation === "waiting-for-user-normal-shutdown") continue;
+    if (event?.ok === false) throw Error("Native maintenance reported failure; inspect the journal, do not retry Apply");
+    return verifyLoginSessionApplyResult(event, digest, revision);
+  }
+  return null;
 }
 
 export async function launchSignedMaintenanceInLoginSession(token, digest) {
@@ -83,11 +99,18 @@ export async function launchSignedMaintenanceInLoginSession(token, digest) {
   const stdout = path.join(outputDir, "stdout.json");
   const stderr = path.join(outputDir, "stderr.log");
   for (const file of [stdout, stderr]) await (await fs.open(file, "wx", 0o600)).close();
+  // Never keep open -W alive with the candidate path in argv: the native
+  // shutdown inventory would correctly see that reference and wait on itself.
   await execute("/usr/bin/open", loginSessionLaunchArgs(app, digest, stdout, stderr), {
-    timeout: 300000, maxBuffer: 65536,
+    timeout: 15000, maxBuffer: 65536,
   });
-  const value = await inspectPlan(stdout);
-  return verifyLoginSessionApplyResult(value, digest, revision);
+  const deadline = Date.now() + 300000;
+  while (Date.now() < deadline) {
+    const value = completedLoginSessionOutput(await readPrivateText(stdout), digest, revision);
+    if (value) return value;
+    await delay(500);
+  }
+  throw Error("Native maintenance completion timed out; inspect the journal, do not retry Apply");
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
