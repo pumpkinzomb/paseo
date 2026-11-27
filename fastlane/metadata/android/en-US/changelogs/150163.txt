@@ -1,0 +1,7 @@
+Local build
+- Group each workspace's captured reviews under one expandable history row.
+- Keep managed tasks current until verified retirement, with completion blockers and retry status.
+- Preserve read-only completed handoffs and distinguish missing cleanup accounting from verified reclaimed bytes.
+- Bind optional dependency ownership to trusted host protections and bound accounting refresh without delaying workspace UI.
+
+Full notes: https://paseo.sh/changelog

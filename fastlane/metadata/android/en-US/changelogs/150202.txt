@@ -1,0 +1,6 @@
+Local build
+- Limit the default Files tree to conversation outputs and tasks owned by the exact conversation; keep original projects available through the project explorer.
+- Preserve pinned file and review identities while excluding retired tasks from the default inventory.
+- Include 0.15.19's read-only completed-task history with visible retry for genuine read failures.
+
+Full notes: https://paseo.sh/changelog

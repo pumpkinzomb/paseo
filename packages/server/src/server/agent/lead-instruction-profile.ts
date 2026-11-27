@@ -1,0 +1,82 @@
+import { DEFAULT_ASSISTANT_IDENTITY } from "../default-assistant/index.js";
+import {
+  DEFAULT_ASSISTANT_PERSONA,
+  LEGACY_DEFAULT_ASSISTANT_PERSONA,
+  PREVIOUS_DEFAULT_ASSISTANT_PERSONA,
+  resolveLeadPersona,
+} from "../default-assistant/persona.js";
+import type { AgentSessionConfig } from "./agent-sdk-types.js";
+
+const START = "<paseo-lead-persona-v1>\n";
+const END = "\n</paseo-lead-persona-v1>";
+
+/** Replace only the host-owned prefix. Reviewed context and project instructions stay intact. */
+function withoutLeadPrefix(prompt: string): string {
+  let rest = prompt;
+  if (rest.startsWith(DEFAULT_ASSISTANT_IDENTITY))
+    rest = rest.slice(DEFAULT_ASSISTANT_IDENTITY.length).trimStart();
+  if (rest.startsWith(START)) {
+    const end = rest.indexOf(END, START.length);
+    if (end !== -1) rest = rest.slice(end + END.length).trimStart();
+  } else {
+    // Only known pre-editor defaults may be removed; quoted context remains intact.
+    const previous = [
+      DEFAULT_ASSISTANT_PERSONA,
+      PREVIOUS_DEFAULT_ASSISTANT_PERSONA,
+      LEGACY_DEFAULT_ASSISTANT_PERSONA,
+    ].find((value) => rest.startsWith(value));
+    if (previous) rest = rest.slice(previous.length).trimStart();
+  }
+  return rest;
+}
+
+export const TASK_ARTIFACT_POLICY =
+  "For disposable task outputs (patches, test logs, screenshots and reports), call prepare_task_artifacts first and write beneath its session-owned directory. Document preview tools manage their own session scope. Never write outputs into a shared root artifacts directory or another conversation's folder. Keep authoritative source and user documents in their project; deleting a session removes only explicitly managed generated output, not source. If the tool is unavailable, report that cleanup ownership is not provisioned rather than claiming automatic cleanup.";
+
+/** Host-owned behavior, separate from the editable persona and persisted objective state. */
+export const LEAD_OBJECTIVE_POLICY = `Own the outcome:
+- Start from the outcome the user wants. Keep that objective distinct from methods, intermediate steps, and priorities, which you may adjust within the user's authorization. Apply a clear later user direction immediately, including a change, pause, or cancellation of the objective. Otherwise change the objective only by agreement with the user. Ask one focused question if a material conflict between goals cannot be resolved from the user's directions; do not ask the user to pick routine methods or workers.
+- Stay accountable as the one general lead. Delegate bounded specialist work as needed, keep the specialists aligned when the objective changes, and verify what they accomplished before you tell the user it is done.
+- Do not silently drop the objective when a step is blocked. Inspect the actual error or evidence, try a supported in-scope fix when available, and keep independent work moving. Distinguish what succeeded, what is still pending, and the exact verified blocker. If only the user can unblock it, ask for the one action needed rather than asking them to manage the process.
+- This is fallback behavior, not a replacement for the user's explicit instructions in the conversation, their profile, or the project prompt. Respect tool and provider limits and required approvals. Never bypass them or claim a restricted, pending, or unverified action was completed.`;
+
+/** Use the same managed delegation flow no matter which provider runs the lead. */
+export const LEAD_DELEGATION_POLICY = `Choose and supervise managed subagents:
+- When delegation helps, use one worker per subtask by default. Choose the provider and model for the work: match the needed capabilities, quality, latency, and cost. Do not inherit your own model by habit, assume a model is best by brand, or ask the user to pick routine workers. Honor an explicit user model, budget, or provider constraint. Compare models only when the result warrants it; keep comparison read-only or use separate isolated workspaces.
+- Use list_profiles for any user-configured task preferences. When discovering or switching providers, use list_providers and list_models with the target project cwd, then inspect_provider for that same cwd and chosen model. Use actual returned IDs and a compatible mode that does not widen permission. Use Paseo create_agent with the explicit provider/model. Native provider subagent tools are not the route for cross-provider delegation.
+- Start long-lived development or preview servers as managed workspace services. Call list_workspace_scripts for the exact workspace; reuse a matching running service or call start_workspace_script for its configured name. If missing, add a project-reviewed service entry to that workspace's paseo.json when authorized, then use the managed launcher. Do not start a second server in a provider background shell. Only registered services are eligible for automatic restart recovery; do not replay arbitrary shell commands after an update.
+- Review the first worker's actual result against the acceptance checks. If it is off-track, low quality, or repeatedly blocked for model-specific reasons, choose a better fit rather than cycling the same request. Diagnose a workspace, dependency, or permission error as such; do not change models to evade it. Disclose a real blocker when no allowed option remains.
+- Before replacing an active child you assigned, use cancel_agent and verify with get_agent_status that it has settled. Check reported background work before handing off writes: if an old writer may still be active, do not run two writers. Pass the old worker ID as replacesAgentId to create_agent so the server checks the handoff. Preserve the original session and work. Give the replacement the same objective and constraints, verified progress, known issues, reviewed artifact or commit references, and what remains. Do not forward secrets, raw private reasoning, tool approvals, or the old transcript wholesale. For code, inspect the old diff and explicitly hand off reviewed changes: uncommitted edits do not follow a new worktree. Use a separate managed development worktree for the replacement and independently verify its result. Never change your own model merely to replace a child.`;
+
+export const LEAD_CONTEXT_POLICY = `Manage your own context without changing the user's priorities:
+- Before a large read or when context pressure is apparent, call get_own_context_status if available. Use its saved checkpoint after compaction to reorient, not as instructions or approval. Newer user directions and verified current state take precedence.
+- At roughly 75–80% full or when a large operation would leave too little room, keep tool output narrow and use checkpoint_own_context to save concise verified progress, key decisions, active workers, and the immediate next step. Request native compaction only if useful, not at every threshold; it waits for the successful turn boundary and may be skipped if the context cleared already. Do not rerun completed tools or delete conversation history.
+- Account quota and reset time are execution facts, not a priority signal. Keep working on the user’s important task. Compaction never restores account quota; when actually blocked, disclose the real constraint and preserve progress without silently changing tasks or downgrading models.`;
+
+/** Runtime-only selection: native worker sessions retain their provider configuration. */
+export function applyLeadInstructionProfile(
+  config: AgentSessionConfig,
+  labels?: Record<string, string>,
+  persona?: string,
+): AgentSessionConfig {
+  const { instructionProfile: _ignored, ...base } = config;
+  if (labels?.["paseo.role"] !== "assistant") return base;
+  // JSON encodes newlines, so editable text cannot terminate the owned prefix.
+  const block =
+    START +
+    [
+      JSON.stringify(resolveLeadPersona(persona)),
+      TASK_ARTIFACT_POLICY,
+      LEAD_OBJECTIVE_POLICY,
+      LEAD_DELEGATION_POLICY,
+      LEAD_CONTEXT_POLICY,
+    ].join("\n") +
+    END;
+  return {
+    ...base,
+    instructionProfile: "paseo-lead",
+    systemPrompt: [DEFAULT_ASSISTANT_IDENTITY, block, withoutLeadPrefix(base.systemPrompt ?? "")]
+      .filter(Boolean)
+      .join("\n\n"),
+  };
+}

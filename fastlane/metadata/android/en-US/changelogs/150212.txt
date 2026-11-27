@@ -1,0 +1,6 @@
+Local build
+- Remove finalized delegated tasks from sidebar rows, tabs, Files, and obsolete navigation links automatically when retirement is verified.
+- Restore directory loading when retrying a failed task route.
+- Hide unavailable cleanup-size accounting while retaining recorded sizes and pending or blocked cleanup status.
+
+Full notes: https://paseo.sh/changelog

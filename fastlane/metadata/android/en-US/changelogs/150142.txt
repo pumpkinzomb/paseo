@@ -1,0 +1,5 @@
+Local build
+- Recognize standard Vitest 4 PNG annotations during guarded task finalization while preserving unknown files.
+- Direct future disposable test attachments to managed task output.
+
+Full notes: https://paseo.sh/changelog

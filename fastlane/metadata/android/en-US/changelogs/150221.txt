@@ -1,0 +1,5 @@
+Local build
+- Remove retired task links when the final retirement record matches an earlier pending approval snapshot.
+- Hide explicitly archived temporary helper links when stored parent and creator identities agree, while preserving the source workspace and native history.
+
+Full notes: https://paseo.sh/changelog

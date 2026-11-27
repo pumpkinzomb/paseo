@@ -1,0 +1,6 @@
+Local build
+- Prepare isolated child workspaces through managed setup with safe retry
+- Accept reviewed child tasks once and preserve completion across reconnects
+- Keep unknown user files blocked while automatic cleanup waits for the applied release
+
+Full notes: https://paseo.sh/changelog

@@ -1,0 +1,154 @@
+{
+  "source": "GENERATED with built-in image_gen; expression edits of approved neutral portrait.png",
+  "identity": "Green avatar styling retained; expression references include general Haerin photos and the user-supplied ELLE warm-smile attachment, not only green outfits.",
+  "scope": "Visual reference guided interpretation, not exact dental reconstruction. No ownership or license claim for external photos. Photos are not distributed or loaded at runtime.",
+  "neutral": {
+    "file": "portrait.png",
+    "sha256": "a131ecb824782d7aebf10229bf83695f47537cc7f4dc9034a48f4a47391efe26"
+  },
+  "assets": [
+    {
+      "file": "portrait-eyelids-v1.png",
+      "generationOutput": "exec-51e2be62-35b5-4d7e-baa6-5e743afb7328.png",
+      "sha256": "c9daf3a5a0239c2d6a0e5f66e33a043d3ae3b981dab3b249cdbf57caa0ccddee",
+      "promptSummary": "Edit only eye regions: relaxed fully closed eyelids; green selfie wink anatomy reference; same pose, camera, canvas, light.",
+      "invariants": "Same square canvas, camera, head pose, facial identity, bangs, cat ears, clothing, background, lighting and color treatment."
+    },
+    {
+      "file": "portrait-smile-v2.png",
+      "generationOutput": "exec-90bb1ab6-f1fd-4075-9399-c50ee6d68078.png",
+      "sha256": "c5c6ae95457b174a2371a75eb63ca7bf4061579877fe8eb7b507edcfdfaacca9",
+      "promptSummary": "Natural upper teeth smile with lifted corners and cheeks. Refine nonuniform front-tooth proportions, scalloped edges, subtle canine shape and separation shadows from general Haerin smile references; no perfect white veneer grid or exaggerated fangs.",
+      "invariants": "Same square canvas, camera, head pose, facial identity, bangs, cat ears, clothing, background, lighting and color treatment."
+    },
+    {
+      "file": "portrait-laugh-v1.png",
+      "generationOutput": "exec-c5bf7603-d7e2-48ec-bb88-bbed9ea10a0c.png",
+      "sha256": "dff7d8a3f4a8ebe7346e7a62275eb0fc2e48ba23d8e50ee6a2fb4d0aa47e791e",
+      "promptSummary": "Warm larger smile guided by user ELLE attachment and natural smile dental reference: crescent eyes, lifted cheeks and curved upper teeth. Preserve original face, pose and styling.",
+      "invariants": "Same square canvas, camera, head pose, facial identity, bangs, cat ears, clothing, background, lighting and color treatment."
+    },
+    {
+      "file": "portrait-speaking-v1.png",
+      "generationOutput": "exec-bb8c93ba-5447-4756-a20d-9ba7736f5bf5.png",
+      "sha256": "d07df874f55078a037529b3704b9a65e6709a7d82d39ad96e9d529bb078f7581",
+      "promptSummary": "Relaxed small rounded speech opening, dimensional lip contours, thin natural upper teeth and mouth shading. Original portrait only; no smile or head change, no flat black patch.",
+      "invariants": "Same square canvas, camera, head pose, facial identity, bangs, cat ears, clothing, background, lighting and color treatment."
+    },
+    {
+      "file": "portrait-surprise-v1.png",
+      "generationOutput": "exec-7fe73d90-6c1a-4ceb-b1ff-93a3ac3ee7a5.png",
+      "sha256": "46ce47d1e429966c4aca5407bf1e3d94024cfd46c4546d24dec43af319ae45ba",
+      "promptSummary": "Wider eyelids and natural rounded OH opening on the same fixed portrait.",
+      "invariants": "Same square canvas, camera, head pose, facial identity, bangs, cat ears, clothing, background, lighting and color treatment."
+    },
+    {
+      "file": "portrait-pout-v1.png",
+      "generationOutput": "exec-97c0792c-b5cf-4b85-b5b2-0bfc47c165b4.png",
+      "sha256": "6085d05a8a1aefd50b5495cc3c4c6b0b98e013066412319962b18397f0d7622a",
+      "promptSummary": "Playful closed-lip pout guided by general lip-muscle and green stage pout anatomy reference; same face and camera.",
+      "invariants": "Same square canvas, camera, head pose, facial identity, bangs, cat ears, clothing, background, lighting and color treatment."
+    },
+    {
+      "file": "portrait-sad-v1.png",
+      "generationOutput": "exec-9dabebc5-d867-4ed8-bf11-7692e7af8f7d.png",
+      "sha256": "de3868d6b0e2eab06a905f8395436c944fbb413cf1694ef626a7a559d23c6f60",
+      "promptSummary": "Gentle disappointed downturned closed lips, soft watery gaze and raised inner brows, no flowing tears. Generated avatar interpretation, not an authentic photo emotion.",
+      "invariants": "Same square canvas, camera, head pose, facial identity, bangs, cat ears, clothing, background, lighting and color treatment."
+    },
+    {
+      "file": "portrait-angry-v1.png",
+      "generationOutput": "exec-0f9b1d41-5248-482d-9d86-2507f546739f.png",
+      "sha256": "e06966d0306e9b12e4638008c088a53ab28562d67b12161f04d4bd780f124dd5",
+      "promptSummary": "Mildly furrowed inner brows, narrowed firm eyes and lightly pressed closed lips. No snarl. Generated avatar interpretation, not an authentic photo emotion.",
+      "invariants": "Same square canvas, camera, head pose, facial identity, bangs, cat ears, clothing, background, lighting and color treatment."
+    }
+  ],
+  "referenceAttribution": [
+    {
+      "file": "green-selfie-wink.jpg",
+      "url": "https://img-cdn.theqoo.net/ObynSh.jpg",
+      "page": "https://theqoo.net/square/2919118828",
+      "bytes": 206428,
+      "use": "Visual expression reference only; not directly redistribute in app"
+    },
+    {
+      "file": "green-selfie.jpg",
+      "url": "https://img-cdn.theqoo.net/OMvqbl.jpg",
+      "page": "https://theqoo.net/square/2919118828",
+      "bytes": 278105,
+      "use": "Visual expression reference only; not directly redistribute in app"
+    },
+    {
+      "file": "green-selfie-3.jpg",
+      "url": "https://img-cdn.theqoo.net/BTgJuM.jpg",
+      "page": "https://theqoo.net/square/2919118828",
+      "bytes": 233488,
+      "use": "Visual expression reference only; not directly redistribute in app"
+    },
+    {
+      "file": "green-stage-smile.jpg",
+      "url": "https://i.pinimg.com/736x/ac/ef/aa/acefaab88280e9e3c69d03c90267bace.jpg",
+      "page": "https://www.pinterest.com/pin/newjeans--677228862755551656/",
+      "bytes": 110464,
+      "use": "Visual expression reference only; not directly redistribute in app"
+    },
+    {
+      "file": "concert-smile.jpg",
+      "url": "https://upload3.inven.co.kr/upload/2023/07/03/bbs/i13362204619.jpg?MW=800",
+      "page": "https://www.inven.co.kr/board/fifaonline4/3146/7766393",
+      "bytes": 111894,
+      "use": "Visual expression reference only; not directly redistribute in app"
+    },
+    {
+      "file": "green-stage-pout.jpg",
+      "url": "https://i3.ruliweb.com/img/23/11/30/18c1e141aaf9ca48.jpg",
+      "page": "https://m.ruliweb.com/community/board/300143/read/63959879",
+      "bytes": 66087,
+      "use": "Visual expression reference only; not directly redistribute in app"
+    },
+    {
+      "file": "smile-teeth-closeup.jpg",
+      "url": "https://pbs.twimg.com/media/GXdQspLbwAI_WQ8.jpg",
+      "page": "https://x.com/haerin1st/status/1835024106787684867",
+      "bytes": 36210,
+      "use": "Expression/visible dental-shape reference only, no public redistribution"
+    },
+    {
+      "file": "smile-natural.jpg",
+      "url": "https://pbs.twimg.com/media/FxZ8SC2aIAA_olK.jpg",
+      "page": "https://x.com/newjeans_loop/status/1663653771371761664",
+      "bytes": 121546,
+      "use": "Expression/visible dental-shape reference only, no public redistribution"
+    },
+    {
+      "file": "smile-teeth-front.jpg",
+      "url": "https://i.pinimg.com/736x/ff/a5/83/ffa5833b84e9a359aeb5488d4b686514.jpg",
+      "page": "https://ph.pinterest.com/pin/haerin--715931672036198084/",
+      "bytes": 37674,
+      "use": "Expression/visible dental-shape reference only, no public redistribution"
+    },
+    {
+      "file": "smile-laugh.jpg",
+      "url": "https://i.pinimg.com/736x/f3/45/a0/f345a06d2daeed3c079f8118446729a0.jpg",
+      "page": "https://www.pinterest.com/pin/dentist--449304500337926317/",
+      "bytes": 39693,
+      "use": "Expression/visible dental-shape reference only, no public redistribution"
+    },
+    {
+      "file": "reaction-offended.jpg",
+      "url": "https://media1.tenor.com/m/qSk-23DdgWcAAAAC/haerin-newjeans-haerin.gif",
+      "page": "https://tenor.com/view/haerin-newjeans-haerin-newjeans-offended-what-did-you-say-gif-12189342978667282791",
+      "bytes": 4018463,
+      "use": "Public reaction-image visible facial muscle reference, not assertion of real emotions or redistribution"
+    },
+    {
+      "file": "reaction-disappointed.jpg",
+      "url": "https://media1.tenor.com/m/Z9wW9CXuTyMAAAAC/haerin-haerin-reaction.gif",
+      "page": "https://tenor.com/view/haerin-haerin-reaction-haerin-newjeans-haerin-dissapointed-haerin-smile-gif-7483881918647127843",
+      "bytes": 2669289,
+      "use": "Public reaction-image visible facial muscle reference, not assertion of real emotions or redistribution"
+    }
+  ],
+  "userAttachment": "User-supplied ELLE warm smile reference; reviewed as anatomy reference only, not included in distributed assets."
+}

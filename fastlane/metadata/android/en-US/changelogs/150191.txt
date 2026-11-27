@@ -1,0 +1,7 @@
+Local build
+- Show verified retired tasks as read-only history with a completed-task notice and the existing Open parent action.
+- Keep genuine history read failures visible with retry while preserving cached messages.
+- Use neutral archive indicators for retired tasks and prevent stale task activity from affecting sidebar status.
+- Keep keyboard focus visible on archived-history rows using the shared theme.
+
+Full notes: https://paseo.sh/changelog

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sunny</title>
+  <link rel="stylesheet" href="./preview.css" />
+  <main>
+    <aside id="portrait" aria-label="Sunny avatar">
+      <div class="canvas-frame">
+        <canvas
+          role="img"
+          aria-label="Animated portrait of Sunny rendered with colored ASCII glyphs"
+        ></canvas>
+      </div>
+    </aside>
+    <p id="status" role="status" hidden></p>
+  </main>
+  <template id="debug-ui">
+    <section class="notes">
+      <fieldset>
+        <legend>Preview simulation · no voice connection</legend>
+        <div id="states">
+          <button aria-pressed="true" data-state="idle">Idle</button>
+          <button aria-pressed="false" data-state="listening">Listening</button>
+          <button aria-pressed="false" data-state="thinking">Thinking</button>
+          <button aria-pressed="false" data-state="speaking">Speaking</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Expression simulation · closed-mouth texture rig</legend>
+        <div id="expressions">
+          <button data-expression="neutral">Neutral</button
+          ><button data-expression="smile">Soft smile</button>
+          <button data-expression="amused">Amused (closed lips)</button
+          ><button data-expression="surprise">Surprise</button>
+          <button data-expression="concerned">Concerned</button
+          ><button data-expression="pout">Playful pout</button>
+        </div>
+      </fieldset>
+      <p id="expression-status" role="status">Neutral / simulated expression</p>
+      <p id="mode">idle / simulation</p>
+      <p id="description">Idle · breathing, head sway and occasional blink.</p>
+      <label
+        >Density
+        <select id="density">
+          <option value="high">High</option>
+          <option value="retro">Retro</option>
+        </select></label
+      >
+      <button id="toggle" aria-expanded="true" aria-controls="portrait">Collapse portrait</button>
+      <p>
+        Speaking uses estimated mouth motion, not audio lip sync. No microphone, camera or agent
+        connection.
+      </p>
+      <p id="grid"></p>
+    </section>
+  </template>
+  <script type="module" src="./preview.mjs"></script>
+</html>

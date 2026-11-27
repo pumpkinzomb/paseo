@@ -1,0 +1,7 @@
+Local build
+- Preserve sidebar lead labels and navigation across presentation cache changes.
+- Request explicit completion review for captured tasks without treating idle as whole-task completion.
+- Keep provider image copies owned by their session group, preserving them through checkout retirement and removing them only with the whole group.
+- Sync owned artifact directories before returning durable image paths.
+
+Full notes: https://paseo.sh/changelog

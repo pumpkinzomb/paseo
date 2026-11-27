@@ -1,0 +1,631 @@
+import type { UsageConnectionStore } from "./connection-history.js";
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type { AgentUsageSession } from "../../agent/agent-sdk-types.js";
+import {
+  isSameUsageLaunch,
+  parseUsageAccountLocator,
+  usageLaunchIdentity,
+  type UsageLaunchIdentity,
+  type UsageAccountLocator,
+} from "../../agent/stored-usage-account.js";
+import type { UsageScope } from "@getpaseo/plugin/server/usage";
+import { z } from "zod";
+import type { Logger } from "pino";
+import {
+  UsageReportSchema,
+  type ProviderUsage,
+  type UsageReportEntry,
+  type UsageProblem,
+  type UsageReport,
+} from "@getpaseo/protocol/messages";
+
+export interface UsageSource {
+  id: string;
+  label: string;
+  icon?: string;
+  isEnabled?(): boolean;
+  verifiesDormantAccount?: boolean;
+  showWhenEmpty?(): boolean;
+  discover(scope: UsageScope): Promise<unknown>;
+  fetch(input: unknown): Promise<unknown>;
+}
+
+interface Login {
+  input: unknown;
+  harness: string;
+}
+
+interface KnownReport {
+  source: UsageSource;
+  logins: Login[];
+  /** Global source recovery has no account or credential locator. */
+  discoveryError?: string;
+  label?: string;
+}
+
+export interface AgentUsageLookup {
+  hasAgent(id: string): boolean;
+  hasStoredAgent?(id: string): Promise<boolean>;
+  dormantAccounts?(id: string): Promise<UsageAccountLocator[]>;
+  configuredDormantUsage?(id: string): Promise<AgentUsageSession | null>;
+  rememberAccounts?(
+    id: string,
+    launch: UsageLaunchIdentity,
+    accounts: UsageAccountLocator[],
+  ): Promise<void>;
+  usageSession(id: string): AgentUsageSession | null;
+}
+
+export interface ListUsageReportsOptions {
+  forceRefresh?: boolean;
+  reportIds?: string[];
+  agentId?: string;
+  onReport?: (report: UsageReportEntry) => void;
+}
+
+interface AgentReports {
+  provider: string;
+  model?: string;
+  sessionKey: string;
+  reports: Map<string, KnownReport>;
+}
+
+/** Owns account identity, ordered logins for each account, and the five-minute fetch cache. */
+export class UsageSourceRegistry {
+  private readonly sources = new Map<string, UsageSource>();
+  private readonly known = new Map<string, KnownReport>();
+  private defaults = new Map<string, KnownReport>();
+  private readonly byAgent = new Map<string, AgentReports>();
+  private readonly cache = new Map<string, { at: number; entry: UsageReportEntry }>();
+  private readonly successful = new Map<string, NonNullable<UsageReportEntry["lastSuccessful"]>>();
+  private readonly pending = new Map<string, Promise<UsageReportEntry>>();
+
+  private readonly primedLaunches = new Map<string, string>();
+  private priming = 0;
+
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly ttlMs = 300_000,
+    private readonly logger: Pick<Logger, "warn"> = { warn: console.warn },
+    private readonly agents: AgentUsageLookup = { hasAgent: () => false, usageSession: () => null },
+    private readonly deadlineMs = 20_000,
+    private readonly connections?: UsageConnectionStore,
+  ) {}
+
+  register(source: UsageSource): void {
+    if (this.sources.has(source.id)) throw new Error(`Duplicate usage source: ${source.id}`);
+    this.sources.set(source.id, source);
+  }
+
+  unregister(id: string): void {
+    this.sources.delete(id);
+    for (const key of this.defaults.keys()) if (key.startsWith(`${id}:`)) this.defaults.delete(key);
+    // Re-discover on the next session query when a source is replaced.
+    for (const [agentId, mapping] of this.byAgent) {
+      if ([...mapping.reports.values()].some((report) => report.source.id === id))
+        this.byAgent.delete(agentId);
+    }
+    for (const key of this.known.keys()) if (key.startsWith(`${id}:`)) this.known.delete(key);
+    for (const key of this.cache.keys()) if (key.startsWith(`${id}:`)) this.cache.delete(key);
+    for (const key of this.successful.keys())
+      if (key.startsWith(`${id}:`)) this.successful.delete(key);
+    for (const key of this.pending.keys()) if (key.startsWith(`${id}:`)) this.pending.delete(key);
+  }
+
+  async listReports(options: ListUsageReportsOptions = {}): Promise<UsageReportEntry[]> {
+    if (options.agentId !== undefined && options.reportIds !== undefined)
+      throw new Error("agentId and reportIds cannot be combined");
+    this.pruneDisabled();
+    this.pruneAgents();
+    let ids: string[];
+    let reports = this.known;
+    if (options.agentId !== undefined) {
+      const dormant = await this.listDormantAgentReports(options.agentId);
+      if (dormant) {
+        for (const report of dormant) options.onReport?.(report);
+        return dormant;
+      }
+      ids = await this.discoverAgent(options.agentId, options.forceRefresh);
+      reports = this.byAgent.get(options.agentId)?.reports ?? new Map();
+    } else if (options.reportIds !== undefined) {
+      ids = options.reportIds;
+    } else {
+      this.defaults = await this.discover({ kind: "global" }, this.defaults);
+      this.mergeKnown();
+      ids = [...this.known.keys()];
+    }
+    const entries = await Promise.all(
+      [...new Set(ids)].flatMap((id) => {
+        const known = reports.get(id);
+        if (!known || known.source.isEnabled?.() === false) return [];
+        return [
+          this.fetchId(id, known, options.forceRefresh).then((entry) => {
+            if (known.source.isEnabled?.() !== false) options.onReport?.(entry);
+            return entry;
+          }),
+        ];
+      }),
+    );
+    return entries.filter((entry) => this.sources.get(entry.sourceId)?.isEnabled?.() !== false);
+  }
+
+  private pruneDisabled(): void {
+    for (const source of this.sources.values()) {
+      if (source.isEnabled?.() !== false) continue;
+      for (const reports of [
+        this.defaults,
+        this.known,
+        ...[...this.byAgent.values()].map((agent) => agent.reports),
+      ])
+        for (const [id, report] of reports) if (report.source === source) reports.delete(id);
+      for (const map of [this.cache, this.successful, this.pending])
+        for (const key of map.keys()) if (key.startsWith(`${source.id}:`)) map.delete(key);
+      for (const [id, agent] of this.byAgent) if (agent.reports.size === 0) this.byAgent.delete(id);
+    }
+  }
+
+  private pruneAgents(): void {
+    for (const id of this.byAgent.keys()) {
+      if (!this.agents.hasAgent(id)) this.byAgent.delete(id);
+    }
+    this.mergeKnown();
+  }
+
+  private async listDormantAgentReports(agentId: string): Promise<UsageReportEntry[] | null> {
+    if (this.agents.usageSession(agentId)) return null;
+    if (!this.agents.hasAgent(agentId)) {
+      const existsOnDisk = await this.agents.hasStoredAgent?.(agentId);
+      if (!existsOnDisk && !this.agents.hasAgent(agentId))
+        throw new Error(`Unknown agent: ${agentId}`);
+    }
+    const accounts = (await this.agents.dormantAccounts?.(agentId)) ?? [];
+    // A session that started during the read is now authoritative.
+    if (this.agents.usageSession(agentId)) return null;
+    if (!accounts.length) return this.listConfiguredDormantReports(agentId);
+    const requests = accounts.flatMap((account) => {
+      const source = this.sources.get(account.sourceId);
+      if (!source?.verifiesDormantAccount || source.isEnabled?.() === false) return [];
+      const id = `${account.sourceId}:${account.accountKey}`;
+      // The source must recheck identity on the same credential it uses to fetch.
+      return [
+        this.fetchId(
+          id,
+          {
+            source,
+            logins: [{ input: account.input, harness: source.label }],
+          },
+          true,
+        ).then((entry) => {
+          const { lastSuccessful: _old, ...fresh } = entry;
+          return this.sources.get(account.sourceId) === source && source.isEnabled?.() !== false
+            ? fresh
+            : null;
+        }),
+      ];
+    });
+    const entries = await Promise.all(requests);
+    if (
+      this.agents.usageSession(agentId) ||
+      JSON.stringify((await this.agents.dormantAccounts?.(agentId)) ?? []) !==
+        JSON.stringify(accounts)
+    )
+      return [];
+    return entries.filter((entry) => entry !== null);
+  }
+
+  private async listConfiguredDormantReports(agentId: string): Promise<UsageReportEntry[] | null> {
+    const configured = this.agents.configuredDormantUsage;
+    if (!configured) return [];
+    const scope = await configured(agentId);
+    if (this.agents.usageSession(agentId)) return null;
+    if (!scope) return [];
+    const reports = await this.discover(
+      { kind: "session", provider: scope.provider, model: scope.model, env: scope.env },
+      new Map(),
+      true,
+    );
+    const stillConfigured = async () =>
+      isDeepStrictEqual(await configured(agentId), scope) && !this.agents.usageSession(agentId);
+    if (!(await stillConfigured())) return [];
+    const entries = await Promise.all([...reports].flatMap(([id, known]) => {
+      if (
+        this.sources.get(known.source.id) !== known.source ||
+        known.source.isEnabled?.() === false ||
+        known.logins.length !== 1 ||
+        !parseUsageAccountLocator(known.source.id, id, known.logins[0]!.input)
+      ) return [];
+      return [this.fetchId(id, known, true).then(({ lastSuccessful: _old, ...fresh }) =>
+        this.sources.get(known.source.id) === known.source && known.source.isEnabled?.() !== false
+          ? fresh
+          : null,
+      )];
+    }));
+    return (await stillConfigured()) ? entries.filter((entry) => entry !== null) : [];
+  }
+
+  private async discoverAgent(agentId: string, forceRefresh = false): Promise<string[]> {
+    const session = this.agents.usageSession(agentId);
+    if (!session) {
+      this.byAgent.delete(agentId);
+      this.mergeKnown();
+      return [];
+    }
+    const previous = this.byAgent.get(agentId);
+    const sameScope =
+      previous?.sessionKey === session.sessionKey &&
+      previous.provider === session.provider &&
+      previous.model === session.model;
+    if (sameScope && !forceRefresh) return [...previous.reports.keys()];
+    const reports = await this.discover({
+      kind: "session",
+      provider: session.provider,
+      model: session.model,
+      env: session.env,
+    });
+    // A query that finishes after a resume must not publish the previous launch's mapping.
+    if (!isSameUsageLaunch(this.agents.usageSession(agentId), session)) return [];
+    await this.rememberVerifiedAccounts(agentId, session, reports);
+    if (!isSameUsageLaunch(this.agents.usageSession(agentId), session)) return [];
+    this.byAgent.set(agentId, {
+      sessionKey: session.sessionKey,
+      provider: session.provider,
+      model: session.model,
+      reports,
+    });
+    this.mergeKnown();
+    return [...reports.keys()];
+  }
+
+  async primeAgentAccounts(agentId: string) {
+    const session = this.agents.usageSession(agentId);
+    if (
+      !session ||
+      this.priming >= 2 ||
+      this.primedLaunches.get(agentId) === usageLaunchIdentity(session) ||
+      ![...this.sources.values()].some(
+        (source) => source.verifiesDormantAccount && source.isEnabled?.() !== false,
+      )
+    )
+      return;
+    if (this.primedLaunches.size >= 128)
+      this.primedLaunches.delete(this.primedLaunches.keys().next().value!);
+    this.primedLaunches.set(agentId, usageLaunchIdentity(session));
+    this.priming++;
+    try {
+      const reports = await this.discover(
+        {
+          kind: "session",
+          provider: session.provider,
+          model: session.model,
+          env: session.env,
+        },
+        new Map(),
+        true,
+      );
+      if (isSameUsageLaunch(this.agents.usageSession(agentId), session))
+        await this.rememberVerifiedAccounts(agentId, session, reports);
+    } finally {
+      this.priming--;
+    }
+  }
+
+  private async rememberVerifiedAccounts(
+    agentId: string,
+    session: AgentUsageSession,
+    reports: ReadonlyMap<string, KnownReport>,
+  ) {
+    const locators = [...reports]
+      .flatMap(([id, report]) => {
+        if (!report.source.verifiesDormantAccount || report.logins.length !== 1) return [];
+        const locator = parseUsageAccountLocator(report.source.id, id, report.logins[0]!.input);
+        return locator ? [locator] : [];
+      })
+      .slice(0, 16);
+    try {
+      await this.agents.rememberAccounts?.(
+        agentId,
+        {
+          sessionKey: session.sessionKey,
+          provider: session.provider,
+          model: session.model,
+        },
+        locators,
+      );
+    } catch {
+      this.logger.warn({ agentId }, "Unable to remember the agent's scoped usage accounts");
+    }
+  }
+
+  private mergeKnown(): void {
+    this.known.clear();
+    for (const reports of [
+      this.defaults,
+      ...[...this.byAgent.values()].map((agent) => agent.reports),
+    ]) {
+      for (const [id, report] of reports) {
+        if (this.sources.get(report.source.id) !== report.source) continue;
+        const known = this.known.get(id);
+        if (!known) {
+          this.known.set(id, { ...report, logins: [...report.logins] });
+          continue;
+        }
+        for (const login of report.logins) {
+          if (!known.logins.some((existing) => loginKey(existing) === loginKey(login)))
+            known.logins.push(login);
+        }
+      }
+    }
+    // A live session account already gives this source a recovery action in the host view.
+    for (const [id, report] of this.known) {
+      if (
+        report.logins.length === 0 &&
+        [...this.known.values()].some(
+          (candidate) => candidate.source === report.source && candidate.logins.length > 0,
+        )
+      )
+        this.known.delete(id);
+    }
+    // Fetch freshness expires independently of successful snapshots. Retain only live identities.
+    const active = this.activeCacheKeys();
+    for (const key of this.successful.keys()) if (!active.has(key)) this.successful.delete(key);
+    for (const key of this.cache.keys()) if (!active.has(key)) this.cache.delete(key);
+  }
+
+  private activeCacheKeys(): Set<string> {
+    return new Set(
+      [
+        this.known,
+        this.defaults,
+        ...[...this.byAgent.values()].map((agent) => agent.reports),
+      ].flatMap((reports) => [...reports].map(([id, report]) => cacheIdentity(id, report))),
+    );
+  }
+
+  private async discover(
+    scope: UsageScope,
+    previous: ReadonlyMap<string, KnownReport> = new Map(),
+    portableOnly = false,
+  ): Promise<Map<string, KnownReport>> {
+    const discovered = await Promise.all(
+      [...this.sources.values()].map(async (source) => {
+        const reports = new Map<string, KnownReport>();
+        if (source.isEnabled?.() === false || (portableOnly && !source.verifiesDormantAccount))
+          return reports;
+        let discoveryError = "No usage accounts discovered for this source.";
+        let discoveredAccounts = false;
+        try {
+          const accounts = z
+            .array(
+              z.object({
+                key: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
+                label: z.string().optional(),
+                harness: z.string().min(1).optional(),
+                input: z.json(),
+              }),
+            )
+            .parse(await source.discover(scope));
+          discoveredAccounts = accounts.length > 0;
+          for (const account of accounts) {
+            const id = `${source.id}:${account.key}`;
+            const known = reports.get(id);
+            // COMPAT(usageLoginHarness): added in v0.11.0, remove after 2027-04-05 once plugin floor >= v0.11.0.
+            const login = { input: account.input, harness: account.harness ?? source.label };
+            if (known) {
+              if (!known.logins.some((existing) => loginKey(existing) === loginKey(login)))
+                known.logins.push(login);
+            } else reports.set(id, { source, logins: [login], label: account.label });
+          }
+        } catch (error) {
+          this.logger.warn({ sourceId: source.id, err: error }, "Usage source discovery failed");
+          discoveryError = "Usage account discovery failed. Retry or reconnect this source.";
+          // A failed store read does not confirm removal. Session discovery has no previous
+          // mapping because a resumed agent may use a different launch environment.
+          for (const [id, report] of previous) {
+            if (report.source === source && report.logins.length > 0) reports.set(id, report);
+          }
+        }
+        let previouslyConnected = false;
+        if (this.connections) {
+          try {
+            if (discoveredAccounts) await this.connections.remember(source.id);
+            previouslyConnected = await this.connections.has(source.id);
+          } catch {
+            // Do not expose credential-store errors or mistake probe failure for
+            // disconnection. Existing in-memory reports remain usable.
+            this.logger.warn({ sourceId: source.id }, "Usage connection history unavailable");
+          }
+        }
+        if (
+          scope.kind === "global" &&
+          reports.size === 0 &&
+          (previouslyConnected ||
+            source.showWhenEmpty?.() !== false ||
+            [...previous.values()].some((report) => report.source === source))
+        ) {
+          // `$` is forbidden in discovered account keys, so this cannot impersonate an account.
+          reports.set(`${source.id}:$source`, { source, logins: [], discoveryError });
+        }
+        return reports;
+      }),
+    );
+    const merged = new Map<string, KnownReport>();
+    for (const reports of discovered) {
+      for (const [id, report] of reports) merged.set(id, report);
+    }
+    return merged;
+  }
+
+  // COMPAT(providerUsageList): added in v0.1.98, remove after 2027-03-26.
+  async listLegacyUsage(): Promise<{ fetchedAt: string; providers: ProviderUsage[] }> {
+    const reports = await this.listReports();
+    return {
+      fetchedAt: reports.length
+        ? reports.reduce(
+            (oldest, entry) => (entry.fetchedAt < oldest ? entry.fetchedAt : oldest),
+            reports[0]!.fetchedAt,
+          )
+        : new Date(this.now()).toISOString(),
+      providers: reports.map((entry) => ({
+        providerId: entry.sourceId,
+        displayName: entry.account.label
+          ? `${entry.sourceLabel} (${entry.account.label})`
+          : entry.sourceLabel,
+        status: entry.report.status,
+        planLabel: entry.report.status === "available" ? (entry.report.planLabel ?? null) : null,
+        windows: entry.report.status === "available" ? entry.report.windows : [],
+        balances: entry.report.status === "available" ? (entry.report.balances ?? []) : [],
+        details: entry.report.status === "available" ? (entry.report.details ?? []) : [],
+        error: legacyError(entry.report, this.now()),
+      })),
+    };
+  }
+
+  private fetchId(id: string, known: KnownReport, forceRefresh = false): Promise<UsageReportEntry> {
+    if (known.logins.length === 0) {
+      return Promise.resolve({
+        id,
+        sourceId: known.source.id,
+        sourceLabel: known.source.label,
+        icon: known.source.icon,
+        account: {},
+        fetchedAt: new Date(this.now()).toISOString(),
+        report: { status: "error", error: known.discoveryError! },
+      });
+    }
+    // Account identity groups cards; the ordered login set identifies a fetch result.
+    const cacheKey = cacheIdentity(id, known);
+    const cached = this.cache.get(cacheKey);
+    if (!forceRefresh && cached && this.now() - cached.at < this.ttlMs)
+      return Promise.resolve(cached.entry);
+    const pending = this.pending.get(cacheKey);
+    if (pending) return pending;
+    const request = (async () => {
+      const fetchedAt = new Date(this.now()).toISOString();
+      const outcome = await this.fetchWithFallback(known);
+      const completedAt = new Date(this.now()).toISOString();
+      const entry: UsageReportEntry = {
+        id,
+        sourceId: known.source.id,
+        sourceLabel: known.source.label,
+        icon: known.source.icon,
+        account: { label: known.label },
+        fetchedAt,
+        ...outcome,
+      };
+      if (entry.report.status === "available") {
+        entry.successfulAt = completedAt;
+      } else {
+        entry.lastSuccessful = this.successful.get(cacheKey);
+      }
+      if (
+        this.sources.get(known.source.id) === known.source &&
+        known.source.isEnabled?.() !== false &&
+        this.activeCacheKeys().has(cacheKey)
+      ) {
+        if (entry.report.status === "available") {
+          this.successful.set(cacheKey, {
+            fetchedAt: completedAt,
+            report: entry.report,
+          });
+        }
+        this.writeCache(cacheKey, entry);
+      }
+      return entry;
+    })();
+    this.pending.set(cacheKey, request);
+    void request.finally(() => {
+      if (this.pending.get(cacheKey) === request) this.pending.delete(cacheKey);
+    });
+    return request;
+  }
+
+  private writeCache(id: string, entry: UsageReportEntry): void {
+    const at = this.now();
+    for (const [cachedId, cached] of this.cache) {
+      if (at - cached.at >= this.ttlMs) this.cache.delete(cachedId);
+    }
+    this.cache.set(id, { at, entry });
+  }
+
+  private async fetchBeforeDeadline(source: UsageSource, input: unknown): Promise<UsageReport> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<UsageReport>((resolve) => {
+      timer = setTimeout(
+        () => resolve({ status: "error", error: "Usage fetch timed out" }),
+        this.deadlineMs,
+      );
+    });
+    try {
+      return await Promise.race([this.fetchLogin(source, input), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async fetchWithFallback(
+    known: KnownReport,
+  ): Promise<Pick<UsageReportEntry, "report" | "loginErrors">> {
+    // Start each login within the same deadline window, then prefer discovery order.
+    // Sequential deadlines can exceed the client's RPC timeout before all errors arrive.
+    const attempts = known.logins.map((login) =>
+      this.fetchBeforeDeadline(known.source, login.input),
+    );
+    const loginErrors: NonNullable<UsageReportEntry["loginErrors"]> = [];
+    for (const [index, login] of known.logins.entries()) {
+      const report = await attempts[index]!;
+      if (report.status === "available") return { report };
+      loginErrors.push({ harness: login.harness, report });
+    }
+    // COMPAT(usageLoginErrors): added in v0.11.0, remove after 2027-04-05 once app floor >= v0.11.0.
+    // Keep the final single report so older apps still parse and display failed accounts.
+    return { report: loginErrors[loginErrors.length - 1]!.report, loginErrors };
+  }
+
+  private async fetchLogin(source: UsageSource, input: unknown): Promise<UsageReport> {
+    try {
+      return UsageReportSchema.parse(await source.fetch(input));
+    } catch (error) {
+      this.logger.warn({ sourceId: source.id, err: error }, "Usage fetch failed");
+      return { status: "error", error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+}
+
+// The legacy RPC has only an error string; the current app owns its own presentation.
+// COMPAT(providerUsageList): added in v0.1.98, remove after 2027-03-26.
+function legacyProblem(problem: UsageProblem, now: number): string {
+  if (problem.kind === "no_quota") return problem.detail;
+  const remedy = problem.refreshedBy
+    ? `Run ${problem.refreshedBy} to refresh it.`
+    : "Sign in again.";
+  if (problem.kind === "rejected") return `Login rejected (HTTP ${problem.status}). ${remedy}`;
+  const elapsed = Math.max(0, now - Date.parse(problem.expiresAt));
+  let ago = "just now";
+  if (elapsed >= 86_400_000) ago = `${Math.floor(elapsed / 86_400_000)}d ago`;
+  else if (elapsed >= 3_600_000) ago = `${Math.floor(elapsed / 3_600_000)}h ago`;
+  else if (elapsed >= 60_000) ago = `${Math.floor(elapsed / 60_000)}m ago`;
+  return `Login expired ${ago}. ${remedy}`;
+}
+
+// COMPAT(providerUsageList): added in v0.1.98, remove after 2027-03-26.
+function legacyError(report: UsageReport, now: number): string | null {
+  if (report.status === "error") return report.error;
+  if (report.status === "unavailable") return legacyProblem(report.problem, now);
+  return null;
+}
+
+// Inputs are opaque JSON locators. Canonical equality deduplicates discovery across scopes.
+function loginKey(login: Login): string {
+  return JSON.stringify(login, (_key, value) =>
+    value !== null && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value,
+  );
+}
+
+function cacheIdentity(id: string, known: KnownReport): string {
+  return `${id}:${createHash("sha256")
+    .update(JSON.stringify([known.label, known.logins.map(loginKey)]))
+    .digest("hex")}`;
+}

@@ -1,0 +1,7 @@
+Local build
+- Allow the known CLI compiler cache during guarded task retirement while preserving unknown files.
+- Require verified finalization before reporting task cleanup complete.
+- Preserve the 0.15.11 installed daemon environment and usage connection recovery fixes, and retain completed update evidence for later offers.
+- Run packaged runtime preflight before costly release stages.
+
+Full notes: https://paseo.sh/changelog

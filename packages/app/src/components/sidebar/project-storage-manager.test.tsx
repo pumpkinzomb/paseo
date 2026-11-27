@@ -1,0 +1,158 @@
+// @vitest-environment jsdom
+import React, { type ReactNode } from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { mayManageProjectStorage, ProjectStorageManager } from "./project-storage-manager";
+
+const native = vi.hoisted(() => ({ pick: vi.fn(), confirm: vi.fn(), local: true }));
+vi.mock("react-native", () => {
+  function Container({ children }: { children?: ReactNode }) {
+    return <div>{children}</div>;
+  }
+  return { View: Container, Text: Container };
+});
+vi.mock("react-native-unistyles", () => ({ StyleSheet: { create: () => ({}) } }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("@/desktop/host", () => ({ getDesktopHost: () => ({ dialog: { open: vi.fn() } }) }));
+vi.mock("@/desktop/pick-directory", () => ({ pickDirectory: native.pick }));
+vi.mock("@/hooks/use-is-local-daemon", () => ({ useIsLocalDaemon: () => native.local }));
+vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: native.confirm }));
+vi.mock("@/components/ui/button", () => ({
+  Button: ({
+    children,
+    disabled,
+    onPress,
+  }: {
+    children: ReactNode;
+    disabled?: boolean;
+    onPress(): void;
+  }) => (
+    <button type="button" disabled={disabled} onClick={onPress}>
+      {children}
+    </button>
+  ),
+}));
+vi.mock("@/components/settings/headings/settings-group", () => ({
+  SettingsGroup: ({ children }: { children: ReactNode }) => <section>{children}</section>,
+}));
+
+const location = {
+  id: "43e939b9-094f-42b9-8f34-f8c542f84819",
+  placement: {
+    mount: "/fixture/External",
+    volumeUuid: "6d58149a-dc8b-4306-834a-b32b486e99a1",
+    worktreesRoot: "/fixture/External/tasks",
+    releases: "/fixture/External/donors",
+  },
+  state: "connected" as const,
+};
+type Client = Pick<DaemonClient, "manageProjectStorage">;
+type Snapshot = NonNullable<Awaited<ReturnType<Client["manageProjectStorage"]>>["snapshot"]>;
+function clientFor(rpc: Client["manageProjectStorage"]): Client {
+  return { manageProjectStorage: rpc };
+}
+
+function fixture(initial: Snapshot["locations"] = []) {
+  let snapshot: Snapshot = {
+    revision: 9,
+    preferredLocationId: null,
+    locations: initial,
+    placementEnabled: false,
+  };
+  const rpc = vi.fn<Client["manageProjectStorage"]>(async (_id, operation) => {
+    if (operation.kind === "register")
+      snapshot = { ...snapshot, revision: 10, locations: [location] };
+    if (operation.kind === "prefer")
+      snapshot = {
+        ...snapshot,
+        revision: snapshot.revision + 1,
+        preferredLocationId: operation.locationId,
+      };
+    if (operation.kind === "remove")
+      snapshot = { ...snapshot, revision: snapshot.revision + 1, locations: [] };
+    return { requestId: "fixture", snapshot, error: null };
+  });
+  const client = clientFor(rpc);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <ProjectStorageManager client={client} serverId="local" projectId="exact-project" />
+    </QueryClientProvider>,
+  );
+  return rpc;
+}
+
+beforeEach(() => {
+  native.local = true;
+  native.pick.mockReset();
+  native.confirm.mockReset();
+});
+afterEach(cleanup);
+
+it("requires all three owner management grants", () => {
+  expect(mayManageProjectStorage(undefined)).toBe(false);
+  expect(mayManageProjectStorage(["daemon.manage", "workspace.manage"])).toBe(false);
+  expect(mayManageProjectStorage(["workspace.manage", "access.manage", "daemon.manage"])).toBe(
+    true,
+  );
+});
+
+it("does not register until both existing directories are chosen and the user saves", async () => {
+  native.pick
+    .mockResolvedValueOnce(location.placement.worktreesRoot)
+    .mockResolvedValueOnce(location.placement.releases);
+  const rpc = fixture();
+  fireEvent.click(await screen.findByText("sidebar.storage.chooseWorktrees"));
+  await screen.findByText(location.placement.worktreesRoot);
+  fireEvent.click(screen.getByText("sidebar.storage.chooseReleases"));
+  await screen.findByText(location.placement.releases);
+  expect(rpc.mock.calls.map(([, operation]) => operation.kind)).toEqual(["list"]);
+  expect(native.pick).toHaveBeenCalledTimes(2);
+  expect(native.pick).toHaveBeenCalledWith(undefined, { createDirectory: false });
+  fireEvent.click(screen.getByText("sidebar.storage.register"));
+  await waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith("exact-project", {
+      kind: "register",
+      revision: 9,
+      worktreesRoot: location.placement.worktreesRoot,
+      releases: location.placement.releases,
+    }),
+  );
+  await screen.findByText(location.placement.mount);
+  expect(screen.getByText("sidebar.storage.inactive")).toBeTruthy();
+});
+
+it("preference does not turn routing on, and unregister requires a separate confirmation", async () => {
+  const rpc = fixture([location]);
+  fireEvent.click(await screen.findByText("sidebar.storage.prefer"));
+  await waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith("exact-project", {
+      kind: "prefer",
+      revision: 9,
+      locationId: location.id,
+    }),
+  );
+  expect(screen.getByText("sidebar.storage.inactive")).toBeTruthy();
+  native.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  fireEvent.click(screen.getByText("sidebar.storage.remove"));
+  await waitFor(() => expect(native.confirm).toHaveBeenCalledOnce());
+  expect(rpc.mock.calls.some(([, operation]) => operation.kind === "remove")).toBe(false);
+  fireEvent.click(screen.getByText("sidebar.storage.remove"));
+  await waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith("exact-project", {
+      kind: "remove",
+      revision: 10,
+      locationId: location.id,
+    }),
+  );
+});
+
+it("does not send local picker paths to a remote daemon", async () => {
+  native.local = false;
+  fixture();
+  await screen.findByText("sidebar.storage.localPickerOnly");
+  expect(screen.queryByText("sidebar.storage.chooseWorktrees")).toBeNull();
+  expect(native.pick).not.toHaveBeenCalled();
+});

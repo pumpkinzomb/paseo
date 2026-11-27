@@ -1,0 +1,6 @@
+Local build
+- Preserve authoritative agent status when sidebar presentation caches are evicted.
+- Recognize standard compiler, Expo and protocol generator outputs during guarded task finalization.
+- Keep persistent daemon and provider temp outside task scratch, and check visible temp consumers before cleanup.
+
+Full notes: https://paseo.sh/changelog

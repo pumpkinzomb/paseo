@@ -1,0 +1,6 @@
+Local build
+- Align task lifecycle status with its folder label in Files.
+- Keep task status concise and expose full diagnostics through keyboard-accessible tooltips.
+- Recognize native v1 task registrations while retaining isolated-lab identity checks.
+
+Full notes: https://paseo.sh/changelog
