@@ -156,6 +156,43 @@ async function provisionContext(userHome: string, fence?: InstalledProvisionFenc
   };
 }
 
+/** Main-only cold boot. Keep the completed release receipt immutable. */
+export async function registerInstalledColdStart(
+  userHome: string,
+  previous: RegisteredDaemon,
+  start: () => Promise<RegisteredDaemon>,
+) {
+  const root = path.join(userHome, ".paseo-installed"), file = path.join(root, "daemon.json");
+  await maintenancePrivateDirectory(root);
+  const lock = await provisionContext(userHome);
+  const temp = path.join(root, `.boot-registration-${randomUUID()}.json`);
+  let temporaryWritten = false;
+  try {
+    const original = await privateFile(file);
+    if (!equal(JSON.parse(original.bytes), previous))
+      throw Error("Daemon registration changed before startup");
+    const active = path.join(root, "daemon-update-v1");
+    await maintenancePrivateDirectory(active);
+    if ((await readdir(active)).length) throw Error("An update is still being processed");
+    const next = await start();
+    if (!equal({ ...next, pid: previous.pid, startedAt: previous.startedAt }, previous))
+      throw Error("Cold start cannot change the registered workspace or version");
+    await exclusiveWrite(temp, JSON.stringify(next) + "\n");
+    temporaryWritten = true;
+    await lock.assert();
+    const current = await privateFile(file);
+    if (current.stat.dev !== original.stat.dev || current.stat.ino !== original.stat.ino ||
+        current.bytes !== original.bytes || (await readdir(active)).length)
+      throw Error("Daemon registration or update state changed during startup");
+    await rename(temp, file);
+    temporaryWritten = false;
+    await syncDir(root);
+    return next;
+  } finally {
+    try { if (temporaryWritten) await unlink(temp); } finally { await lock.release(); }
+  }
+}
+
 /** No production wiring. Same cooperative lock as the official provisioning CLI. */
 async function registrationCas(
   userHome: string,

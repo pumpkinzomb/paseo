@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { createConnection } from "node:net";
 import {
   readRegisteredDaemon,
   isRegisteredCredentialTarget,
@@ -8,6 +9,11 @@ import {
   assertDaemonLifecycleAllowed,
   type RegisteredDaemon,
 } from "../profile/registered-daemon.js";
+import { ensureRegisteredDaemon } from "../profile/registered-daemon-start.js";
+import { installedDaemonEnv } from "../local-update/installed-daemon-env.js";
+import { maintenanceRecord } from "../local-update/installed-maintenance.js";
+import { registerInstalledColdStart } from "../local-update/installed-registration-cas.js";
+import { verifySignedInstalledBundle } from "../local-update/signed-installed-bundle.js";
 import { app, ipcMain, powerMonitor } from "electron";
 import log from "electron-log/main";
 import {
@@ -16,6 +22,8 @@ import {
   DaemonInstanceError,
   stopDaemonInstance,
   readDaemonInstance,
+  readInstalledMaintenancePredecessor,
+  INSTALLED_MAINTENANCE_TRUST,
   isSameDaemonInstance,
   readLocalCredentialForTarget,
   type DaemonInstance,
@@ -94,19 +102,89 @@ export async function initializeRegisteredDaemonConnection(): Promise<void> {
     process.env.PASEO_DISABLE_SINGLE_INSTANCE_LOCK
   )
     throw new Error("Registered installed connection refuses development profile overrides");
-  await validateRegisteredConnection();
+  const previous = registeredDaemon;
+  registeredDaemon = await ensureRegisteredDaemon(previous, {
+    uid: process.getuid!(),
+    readLive: () => readDaemonInstance(previous.home),
+    verify: async (expected) => { await validateRegisteredConnection(expected); },
+    registerColdStart: (expected, start) => registerInstalledColdStart(os.homedir(), expected, start),
+    authorizeColdStart: async () => {
+      const bundle = path.join(os.homedir(), "Documents", "Paseo", "Paseo.app");
+      if (app.getAppPath() !== path.join(bundle, "Contents", "Resources", "app.asar"))
+        throw Error("Cold server start requires the installed Paseo app");
+      const signed = await verifySignedInstalledBundle(bundle, INSTALLED_MAINTENANCE_TRUST.teamId);
+      const { receipt } = await readInstalledMaintenancePredecessor(os.homedir());
+      if (signed.version !== previous.version || signed.revision !== receipt.revision ||
+          receipt.instance.uid !== process.getuid!() ||
+          !(["home", "serverId", "listen", "version"] as const).every(
+            (key) => receipt.instance[key] === previous[key],
+          ) ||
+          (await maintenanceRecord(path.join(previous.home, "server-id"))).bytes.trim() !== previous.serverId)
+        throw Error("The signed app does not match the registered server and workspace");
+      await assertRegisteredPortVacant(previous.listen);
+    },
+    start: () => {
+      const invocation = createNodeEntrypointInvocation({
+        entrypoint: resolveDaemonRunnerEntrypoint(),
+        argvMode: "node-script",
+        args: [],
+        baseEnv: installedDaemonEnv({
+          HOME: os.homedir(),
+          USER: os.userInfo().username,
+          PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+          LANG: process.env.LANG,
+        }),
+      });
+      return startDaemonInstance({
+        home: previous.home,
+        ...invocation,
+        env: {
+          ...invocation.env,
+          PASEO_CLI: getBundledCliShimPath(),
+          PASEO_LISTEN: previous.listen,
+          PASEO_INSTALLED_UPDATE_CONTROL: "1",
+        },
+        mode: "managed",
+        desktopManaged: false,
+        timeoutMs: 30_000,
+        signal: AbortSignal.timeout(29_000),
+      });
+    },
+  });
 }
-async function validateRegisteredConnection(): Promise<Record<string, unknown>> {
-  if (!registeredDaemon) throw new Error("No registered daemon");
-  const instance = await readDaemonInstance(registeredDaemon.home);
+async function assertRegisteredPortVacant(listen: string) {
+  const url = new URL(`http://${listen}`);
+  await new Promise<void>((resolve, reject) => {
+    const socket = createConnection({
+      host: url.hostname.replace(/^\[|\]$/g, ""),
+      port: Number(url.port),
+    });
+    socket.setTimeout(1000);
+    socket.once("connect", () => {
+      socket.destroy();
+      reject(Error("The registered Paseo port is already in use"));
+    });
+    socket.once("timeout", () => {
+      socket.destroy();
+      reject(Error("Could not confirm that the registered Paseo port is free"));
+    });
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ECONNREFUSED") resolve();
+      else reject(error);
+    });
+  });
+}
+async function validateRegisteredConnection(expected = registeredDaemon): Promise<Record<string, unknown>> {
+  if (!expected) throw new Error("No registered daemon");
+  const instance = await readDaemonInstance(expected.home);
   const status = (await runExternalCliJsonCommand([
     "daemon",
     "status",
     "--home",
-    registeredDaemon.home,
+    expected.home,
     "--json",
   ])) as Record<string, unknown>;
-  assertRegisteredDaemonEvidence(registeredDaemon, instance, status);
+  assertRegisteredDaemonEvidence(expected, instance, status);
   return status;
 }
 
