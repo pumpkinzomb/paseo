@@ -17,7 +17,7 @@ import {
 import { retireFinalizedInstalledBackups } from "./installed-backup-retirement.js";
 import { retireOwnedVerificationExtract } from "./installed-extract-retirement.js";
 import { constants } from "node:fs";
-import { lstat, open, realpath, readFile } from "node:fs/promises";
+import { lstat, open, realpath, readdir, readFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { randomUUID } from "node:crypto";
@@ -686,7 +686,17 @@ export async function createInstalledUpdateCoordinator({
         stopped = await store.read("stopped"),
         receipt = await store.read("receipt");
       if (receipt || (!hold && !stopped)) {
-        await finalizeOnStartup();
+        try {
+          await finalizeOnStartup();
+        } catch (error) {
+          if (
+            receipt || hold || stopped ||
+            (error as NodeJS.ErrnoException | null)?.code !== "PASEO_ARCHIVED_UPDATE_DEVICE_CHANGED" ||
+            (await readdir(transactionDir)).length !== 0
+          ) throw error;
+          log.warn("Archived update verification deferred after filesystem remount");
+          return;
+        }
         // A quiet UI relaunch can resume the sweep only under the same strict
         // finalized receipt/live daemon proof as a successful Apply.
         if (!hold && !stopped && !receipt) scheduleRetirement();

@@ -25,12 +25,13 @@ export function readCommittedLocalRelease(
   git = defaultGit,
 ) {
   if (!revision.test(predecessorRevision))
-    throw Error("Expected an exact installed predecessor commit");
+    throw Error("Expected an exact installed predecessor revision");
   assertCleanRoot(root, git);
   const packageMetadata = JSON.parse(git(root, "show", "HEAD:packages/desktop/package.json"));
   const nextRevision = git(root, "rev-parse", "HEAD").trim();
-  if (git(root, "rev-parse", `${predecessorRevision}^{commit}`).trim() !== predecessorRevision)
-    throw Error("Expected the exact committed installed predecessor");
+  // Building a candidate does not authorize publication or installation.
+  // Publication separately verifies the exact signed installed predecessor.
+  // A historical Git object is not needed to compile this committed source.
   const sourceTree = git(root, "rev-parse", "HEAD^{tree}").trim();
   return {
     nextRevision,

@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { readFinalizedInstalledHandoff } from "../../../server/src/server/installed-update-finalization.js";
+import * as mountedArchive from "../../../server/src/server/installed-archive-volume.js";
 import { createHash } from "node:crypto";
 import {
   downloadNativeSquirrelUpdate,
@@ -858,6 +860,61 @@ it.each([
     expect(await fs.readFile(f.receiptPath, "utf8")).toBe(prior);
   },
 );
+
+it.each(["dev", "ino"] as const)(
+  "handles archived update %s changes without granting write authority",
+  async (field) => {
+    const f = await completedStartupFixture(true);
+    const proof = path.join(path.dirname(f.receiptPath), "finalization-v1.json");
+    const archived = JSON.parse(await fs.readFile(proof, "utf8"));
+    delete archived.volumeUuid; // old releases had only the transient device identity
+    archived.archiveParent[field] += 1;
+    const prior = JSON.stringify(archived);
+    await fs.writeFile(proof, prior);
+    state.candidates.mockClear();
+    state.read.mockResolvedValue(null);
+    const coordinator = (await createLiveInstalledUpdateCoordinator())!;
+    if (field === "dev")
+      await expect(coordinator.resumeIfPending()).resolves.toBeUndefined();
+    else
+      await expect(coordinator.resumeIfPending()).rejects.toThrow(
+        "Finalization directory identity changed",
+      );
+    expect(state.resume).not.toHaveBeenCalled();
+    expect(state.candidates).not.toHaveBeenCalled();
+    expect(await fs.readFile(proof, "utf8")).toBe(prior);
+    await expect(readFinalizedInstalledHandoff(state.home)).rejects.toThrow();
+  },
+);
+
+it("verifies an intact UUID-bound archive after remount without rewriting it", async () => {
+  const f = await completedStartupFixture(true);
+  const proof = path.join(path.dirname(f.receiptPath), "finalization-v1.json");
+  const archived = JSON.parse(await fs.readFile(proof, "utf8"));
+  const volumeUuid = "82ca9a5d-d76d-4052-ae64-6457a5220e34";
+  const actualDev = archived.archiveParent.dev;
+  const formerDev = actualDev + 1;
+  const simulateOldDevice = (value: unknown): unknown => {
+    if (!value || typeof value !== "object") return value;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+      [key, key === "dev" && item === actualDev ? formerDev : simulateOldDevice(item)]));
+  };
+  const previous = { ...(simulateOldDevice(archived) as object), volumeUuid };
+  const prior = JSON.stringify(previous);
+  await fs.writeFile(proof, prior);
+  const mount = vi.spyOn(mountedArchive, "readInstalledArchiveVolume").mockResolvedValue(volumeUuid);
+  try {
+    await expect(readFinalizedInstalledHandoff(state.home)).resolves.toMatchObject({ receipt: f.receipt });
+    expect(await fs.readFile(proof, "utf8")).toBe(prior);
+    mount.mockResolvedValue("f382793e-38f1-4d7f-9658-b807d477ca48");
+    await expect(readFinalizedInstalledHandoff(state.home)).rejects.toMatchObject({
+      code: "PASEO_ARCHIVED_UPDATE_DEVICE_CHANGED",
+    });
+    expect(await fs.readFile(proof, "utf8")).toBe(prior);
+  } finally {
+    mount.mockRestore();
+  }
+});
 
 it.each(["unknown", "incomplete", "foreign", "intent"])(
   "connection startup blocks %s update state",

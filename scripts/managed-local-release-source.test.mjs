@@ -4,7 +4,27 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { checkpointLocalReleaseVersion } from "./managed-local-release-source.mjs";
+import { checkpointLocalReleaseVersion, readCommittedLocalRelease } from "./managed-local-release-source.mjs";
+
+test("candidate preparation pins the new tree without requiring a historical Git object", () => {
+  const predecessor = "a".repeat(40), revision = "b".repeat(40), tree = "c".repeat(40);
+  const git = (_root, ...args) => {
+    const key = args.join(" ");
+    const outputs = {
+      "rev-parse --show-toplevel": "/isolated",
+      "status --porcelain": "",
+      "show HEAD:packages/desktop/package.json": '{"version":"0.16.57"}',
+      "rev-parse HEAD": revision,
+      "rev-parse HEAD^{tree}": tree,
+    };
+    assert.ok(Object.hasOwn(outputs, key), key);
+    return outputs[key];
+  };
+  assert.deepEqual(
+    readCommittedLocalRelease("/isolated", "20261128.1.0", predecessor, git),
+    { nextRevision: revision, sourceTree: tree, nextVersion: "0.16.57", buildVersion: "20261128.1.0", predecessorRevision: predecessor },
+  );
+});
 
 async function fixture(t) {
   const root = await fs.mkdtemp(

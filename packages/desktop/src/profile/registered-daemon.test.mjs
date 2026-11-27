@@ -103,7 +103,11 @@ test("actual manager and bootstrap wire guards before ownership-changing operati
   );
   assert(
     main.indexOf("await installedUpdate?.resumeIfPending();", start) <
-      main.indexOf("await initializeRegisteredDaemonConnection();", start),
+      main.indexOf("}, initializeRegisteredDaemonConnection);", start),
+  );
+  assert(
+    main.indexOf("await openStartupRecoveryWindow(startup.issue);", start) <
+      main.indexOf("registerDaemonManager();", start),
   );
 });
 

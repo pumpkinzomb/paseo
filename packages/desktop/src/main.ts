@@ -113,7 +113,8 @@ import {
 } from "./daemon/quit-lifecycle.js";
 import { inheritSupervisedLoginShellEnv } from "./dev-update/environment.js";
 import { createDevUpdateHandoff } from "./dev-update/handoff.js";
-import { runDesktopStartup } from "./desktop-startup.js";
+import { checkDesktopStartup, runDesktopStartup } from "./desktop-startup.js";
+import { openStartupRecoveryWindow } from "./window/startup-recovery-window.js";
 import { registerBrowserAutomationIpc } from "./features/browser-automation/ipc.js";
 import { BrowserKeyboard } from "./features/browser-keyboard/index.js";
 import { installAppUpdateOnQuit } from "./features/auto-updater.js";
@@ -1002,9 +1003,17 @@ async function bootstrap(): Promise<void> {
   }
   // A verified stopped update must resume before the normal connection-only
   // registration probe. Only the single owning app process may run this phase.
-  const installedUpdate = await createLiveInstalledUpdateCoordinator();
-  await installedUpdate?.resumeIfPending();
-  await initializeRegisteredDaemonConnection();
+  const startup = await checkDesktopStartup(async () => {
+    const installedUpdate = await createLiveInstalledUpdateCoordinator();
+    await installedUpdate?.resumeIfPending();
+    return installedUpdate;
+  }, initializeRegisteredDaemonConnection);
+  if (!startup.ok) {
+    log.error("[desktop] startup needs recovery", startup.issue, startup.cause);
+    await openStartupRecoveryWindow(startup.issue);
+    return;
+  }
+  const installedUpdate = startup.update;
 
   await app.whenReady();
 

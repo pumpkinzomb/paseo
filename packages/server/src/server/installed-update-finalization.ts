@@ -27,6 +27,7 @@ import {
   type ManagedProcessTable,
 } from "./managed-processes/managed-processes.js";
 import { execCommand } from "../utils/spawn.js";
+import { mapArchivedDevice, readInstalledArchiveVolume } from "./installed-archive-volume.js";
 
 export class InstalledUpdateFinalizationBusy extends Error {
   constructor() {
@@ -191,24 +192,35 @@ async function verifyCommittedIntent(
   snapshots: Map<string, Awaited<ReturnType<typeof read>>>,
 ) {
   const intent = intentSchema.parse(JSON.parse(finalization.bytes));
-  await assertInode(path.dirname(directoryPath), intent.archiveParent);
-  await assertInode(path.dirname(path.dirname(directoryPath)), intent.root);
+  const parent = path.dirname(directoryPath), root = path.dirname(parent);
+  const archiveParent = inode(await directory(parent));
+  const unchanged = <T>(value: T) => value;
+  let expected: <T extends { dev: number; ino: number }>(value: T) => T = unchanged;
+  if (!equal(archiveParent, intent.archiveParent)) {
+    if (archiveParent.ino !== intent.archiveParent.ino)
+      throw Error("Finalization directory identity changed");
+    const mapped = intent.volumeUuid
+      ? mapArchivedDevice(intent.archiveParent, archiveParent, intent.volumeUuid,
+          await readInstalledArchiveVolume(root, archiveParent.dev))
+      : null;
+    if (!mapped)
+      throw Object.assign(Error("Archived update proof uses a different device number"), {
+        code: "PASEO_ARCHIVED_UPDATE_DEVICE_CHANGED",
+      });
+    expected = mapped;
+  }
+  await assertInode(root, expected(intent.root));
   if (
     !equal(intent.receipt, receipt) ||
-    !equal(inode(await directory(directoryPath)), intent.active)
+    !equal(inode(await directory(directoryPath)), expected(intent.active))
   )
     throw Error("Completed finalization scope changed");
   for (const name of names)
-    if (!equal(snapshots.get(name), intent.records[name]))
+    if (!equal(snapshots.get(name), expected(intent.records[name])))
       throw Error("Completed finalization record changed");
   for (const role of fenceRoles) {
-    await assertSnapshot(path.join(directoryPath, `release-${role}-v1.json`), intent.release[role]);
-    if (
-      await sameInode(
-        fencePath(path.dirname(path.dirname(directoryPath)), intent, role),
-        intent[role],
-      )
-    )
+    await assertSnapshot(path.join(directoryPath, `release-${role}-v1.json`), expected(intent.release[role]));
+    if (await sameInode(fencePath(root, intent, role), expected(intent[role])))
       throw Error("Completed finalization still owns an unreleased fence");
   }
 }
@@ -241,6 +253,7 @@ const intentSchema = z
     registration: snapshotSchema,
     records: z.record(z.enum(names), snapshotSchema),
     root: inodeSchema,
+    volumeUuid: z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/).optional(),
     archiveParent: inodeSchema,
     active: inodeSchema,
     replacement: inodeSchema,
@@ -1834,6 +1847,10 @@ async function begin(
     for (const name of names)
       if (!equal(check.snapshots.get(name), before.snapshots.get(name)))
         throw Error("Completed update changed during staging");
+    const rootIdentity = inode(await directory(root));
+    const volumeUuid = await readInstalledArchiveVolume(root, rootIdentity.dev);
+    if ((await directory(root)).dev !== rootIdentity.dev)
+      throw Error("Installed volume changed during finalization");
     const intent: FinalizationIntent = {
       version: 1,
       nonce,
@@ -1841,7 +1858,8 @@ async function begin(
       receipt: before.receipt,
       registration: await read(path.join(root, "daemon.json")),
       records: Object.fromEntries(before.snapshots) as FinalizationIntent["records"],
-      root: inode(await directory(root)),
+      root: rootIdentity,
+      ...(volumeUuid ? { volumeUuid } : {}),
       archiveParent: inode(await directory(parent)),
       active: inode(await directory(path.join(root, "daemon-update-v1"))),
       replacement: inode(await directory(path.join(stage, "active"))),
