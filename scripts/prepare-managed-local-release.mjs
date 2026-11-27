@@ -12,6 +12,7 @@ import {
   createManagedSigningAttempt,
   reclaimManagedPreSignAttempt,
   runManagedSigning,
+  retireTerminalManagedAttempt,
   verifyManagedSigningAttempt,
 } from "./local-signing-attempts.mjs";
 import { verifyLocalReleaseVersions } from "./local-release-version.mjs";
@@ -216,6 +217,21 @@ async function startProducer(
   // spool, or review prep on an interrupted or unsigned failure.
   if (signed.state !== "build-complete" || signed.status !== 0) {
     if (signed.state === "unsigned-failure-reclaimed") await control?.setActive(null);
+    else if (control && signed.state === "failure-retained") {
+      const marker = path.join(ownedAttempt.attempt, "terminal-builder-exit.json");
+      if (await fs.lstat(marker).then(() => true, (error) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      })) {
+        try {
+          const cleanup = await retireTerminalManagedAttempt(root, ownedAttempt, "failed-signing", control.assertHeld);
+          await control.setActive(null);
+          return { early: { ...signed, state: "failed-signing-cleaned", cleanup } };
+        } catch (error) {
+          return { early: { ...signed, cleanupError: error.message } };
+        }
+      }
+    }
     return { early: signed };
   }
   return {
@@ -368,7 +384,10 @@ async function prepareUnderProducer(args, overrides, control) {
     } finally {
       await attemptDirectory.close();
     }
-    if (control) await sealCurrentProducer(control, active, receipt);
+    if (control) {
+      await sealCurrentProducer(control, active, receipt);
+      await retireOlderUnofferedBuilds(control, active.job);
+    }
     const extractState = ephemeralExtract ? await cleanup("verified-no-downstream-consumer") : null;
     return {
       id: signed.id,
@@ -420,6 +439,34 @@ export async function prepareManagedProjectRelease(
   });
 }
 
+/** A sealed successor closes older same-version attempts. Signed material
+ * that was ever staged or referenced is left to the installed-archive owner. */
+async function retireOlderUnofferedBuilds(control, current) {
+  if (!control.listSealedJobs) return;
+  const numbers = (v) => v.split(".").map(Number);
+  const older = (a, b) => {
+    const x = numbers(a), y = numbers(b);
+    for (let i = 0; i < x.length; ++i) if (x[i] !== y[i]) return x[i] < y[i];
+    return false;
+  };
+  try {
+    for (const { job, producer } of await control.listSealedJobs()) {
+      if (job.namespace !== current.namespace || job.version !== current.version ||
+          !older(job.build, current.build)) continue;
+      try {
+        await retireTerminalManagedAttempt(
+          producer.owned.root, producer.owned, "discarded-unoffered", control.assertHeld,
+        );
+      } catch (error) {
+        // A referenced build, changed inode or uncertain consumer remains intact.
+        console.warn("Superseded local attempt retained:", error.message);
+      }
+    }
+  } catch (error) {
+    console.warn("Local release cleanup inventory skipped:", error.message);
+  }
+}
+
 async function sealCurrentProducer(control, active, receipt) {
   await control.sealJob(active.job, {
     owned: active.ownedAttempt,
@@ -452,6 +499,15 @@ async function recoverPriorProducer(control, ports) {
   const sealed = await control.readJob(job);
   if (sealed) {
     await readSealedProducer(sealed.producer, owned.binding.request, ports);
+    await control.setActive(null);
+    return;
+  }
+  const terminal = path.join(path.dirname(owned.attempt), `retired-terminal-${owned.id}.json`);
+  if (await fs.lstat(terminal).then(() => true, (error) => {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  })) {
+    await retireTerminalManagedAttempt(owned.root, owned, "failed-signing", control.assertHeld);
     await control.setActive(null);
     return;
   }

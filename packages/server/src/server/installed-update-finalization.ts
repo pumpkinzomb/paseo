@@ -1231,7 +1231,7 @@ async function previousCompletedArchive(root: string, current: CompletedArchive)
     !sameHost(current.hold.original, receipt.instance)
   )
     throw Error("Retention predecessor does not bind to installed lineage");
-  const previous = await completed(path.join(root, "completed-daemon-updates-v1", receipt.token));
+  const previous = await completed(path.join(root, "completed-daemon-updates-v1", receipt.token), false, "signed-maintenance");
   if (!equal(previous.receipt, receipt) || !previous.finalization)
     throw Error("Retention predecessor has no verified archived finalization");
   return previous;
@@ -1329,7 +1329,7 @@ async function installedRetentionAuthority(input: FinalizationInput) {
     const active = await retained(input.userHome);
     if (!equal(active.receipt, saved.receipt)) throw Error("Retention pointer changed");
     await verifyAuthority(input, active.receipt);
-    await verifyReleasedMaintenance(root, active.receipt);
+    await verifyReleasedMaintenance(root, active.receipt, "signed-maintenance");
   }
 
   await verifyIdle();
@@ -1617,7 +1617,7 @@ export async function withInstalledVersionRetirementFence<T>(
     )
       throw Error("Installed archive retirement finalization changed");
     await verifyAuthority(input, observed.receipt);
-    await verifyReleasedMaintenance(root, observed.receipt);
+    await verifyReleasedMaintenance(root, observed.receipt, "signed-maintenance");
     await assertFences();
   }
   try {

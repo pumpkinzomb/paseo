@@ -166,6 +166,20 @@ export async function withProducerScope(home, run) {
         await assertHeld();
         return write(dir, "active.json", value);
       },
+      async listSealedJobs() {
+        await assertHeld();
+        const names = (await fs.readdir(dir)).filter((name) => /^job-[a-f0-9]{64}\.json$/.test(name));
+        if (names.length > 1024) throw Error("Producer inventory exceeds cleanup budget");
+        const results = [];
+        for (const name of names) {
+          const row = await read(dir, name);
+          if (row?.schema !== 1 || name !== slot(row.job) || !row.producer?.owned?.binding?.request ||
+              !equal(row.job, exactProducerJob(row.producer.owned.binding.request)))
+            throw Error("Producer job inventory changed");
+          results.push(row);
+        }
+        return results;
+      },
       async readJob(job) {
         await assertHeld();
         const previous = await read(dir, slot(job));

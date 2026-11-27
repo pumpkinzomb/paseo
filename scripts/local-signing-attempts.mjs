@@ -3,6 +3,7 @@
 import * as fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { spawn, execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -565,6 +566,8 @@ export async function runManagedSigning(
     return { id, state: "build-complete", status: 0, output };
   const retained = { id, state: "failure-retained", status: result.status || 1 };
   if (!normalExit(result)) return retained;
+  if (claimed.binding?.approvalToken && Number.isSafeInteger(result.status) && result.status > 0)
+    await writeDurableRecord(attempt, "terminal-builder-exit.json", JSON.stringify({ id, status: result.status }));
   // Only a definitively unsigned bundle in our own newly-created attempt is
   // eligible; failed verification of a signed app never makes it disposable.
   const owned = await captureUnsignedFailure(attempt, unsigned, active);
@@ -601,6 +604,85 @@ export async function runManagedSigning(
     // Preserve failure/diagnostic status even when cleanup independently fails.
     return { ...retained, cleanupError: error.message };
   }
+}
+
+/** Retire only a terminal attempt claimed by the official producer. Current
+ * app, update references and unknown output are never cleanup inputs. */
+export async function retireTerminalManagedAttempt(
+  root,
+  owned,
+  reason,
+  assertHeld,
+  { userHome = os.homedir(), active = attemptInUse } = {},
+) {
+  if (typeof assertHeld !== "function" || !["failed-signing", "discarded-unoffered"].includes(reason))
+    throw Error("Exact terminal producer authority required");
+  const plan = await verifyLocalSigningLab(root);
+  const store = storeFor(plan), original = attemptFor(plan, owned.id);
+  if (owned.root !== root || owned.attempt !== original ||
+      !sameIdentity(await verifyStore(plan), owned.storeIdentity))
+    throw Error("Unknown terminal release attempt");
+  const token = owned.binding?.approvalToken;
+  if (!/^[a-f0-9]{32}$/.test(token ?? "")) throw Error("Managed release token required");
+  const quarantine = path.join(store, `retired-terminal-${owned.id}`);
+  const receipt = path.join(store, `retired-terminal-${owned.id}.json`);
+  const ownerBytes = JSON.stringify(owned);
+  const recorded = JSON.stringify({ schema: 1, reason, ownerSha256: sha256(ownerBytes), attemptIdentity: owned.attemptIdentity, token });
+  const verifyNoReferences = async () => {
+    const installed = path.join(userHome, ".paseo-installed");
+    for (const name of [`candidates/${token}`, `version-references-v1/${token}.json`,
+      `maintenance-transactions-v1/${token}`, `published-scratch-retirements-v1/${token}.json`])
+      if (await inspect(path.join(installed, name))) throw Error("Release is referenced by installed state");
+    for (const name of ["approved-update.json", "applied-handoff-v1.json", "daemon-update-v1/approval.json"]) {
+      const file = path.join(installed, name);
+      if (!(await inspect(file))) continue;
+      const row = JSON.parse(String(await readPrivate(file, 65536)));
+      if ((row.capability?.token ?? row.token) === token)
+        throw Error("Release is current or approved");
+    }
+  };
+  await assertHeld();
+  await verifyNoReferences();
+  if (!(await inspect(receipt))) {
+    await verifyManagedSigningAttempt(root, owned);
+    if (await active(original)) throw Error("Terminal release attempt is in use");
+    if (reason === "failed-signing") {
+      await assertNoReleaseEvidence(original);
+      const failure = JSON.parse(String(await readPrivate(path.join(original, "terminal-builder-exit.json"), 2048)));
+      if (failure.id !== owned.id || !Number.isSafeInteger(failure.status) || failure.status <= 0)
+        throw Error("Builder termination is unverified");
+    } else {
+      const proof = JSON.parse(String(await readPrivate(path.join(original, "managed-release-proof.json"), 131072)));
+      const zip = await inspect(path.join(original, "candidate.zip"));
+      if (!owned.binding.request || proof.signed !== true ||
+          proof.artifact?.token !== token || proof.artifact?.nextRevision !== owned.binding.request.nextRevision ||
+          proof.request?.buildVersion !== owned.binding.request.buildVersion ||
+          !hashPattern.test(proof.archive?.sha256 ?? "") ||
+          !zip?.isFile() || zip.isSymbolicLink() || zip.nlink !== 1n ||
+          !sameIdentity(zip, proof.archiveIdentity))
+        throw Error("Superseded release proof is unverified");
+    }
+    await writeDurableRecord(store, path.basename(receipt), recorded);
+  }
+  if (String(await readPrivate(receipt, 8192)) !== recorded)
+    throw Error("Terminal retirement receipt changed");
+  if (await inspect(original)) {
+    await verifyManagedSigningAttempt(root, owned);
+    if (await active(original) || await inspect(quarantine))
+      throw Error("Terminal release attempt cannot be isolated");
+    await assertHeld();
+    await verifyNoReferences();
+    await fs.rename(original, quarantine);
+  }
+  if (await inspect(quarantine)) {
+    if (!sameIdentity(await privateDirectory(quarantine), owned.attemptIdentity) ||
+        await active(quarantine))
+      throw Error("Terminal release quarantine changed or is in use");
+    await assertHeld();
+    await verifyNoReferences();
+    await fs.rm(quarantine, { recursive: true });
+  }
+  return { state: "retired", reason };
 }
 
 export function inspectOrPruneSigning(root, id, { planDigest } = {}, dependencies = {}) {
