@@ -79,6 +79,7 @@ import {
   type MaintenanceChromiumProcess,
 } from "./maintenance-process-inventory.js";
 import { finalized32StrandedRecovery } from "./stranded-recovery-scope.js";
+import { inspectRecordedOfflineWorker } from "./precommit-mailbox.js";
 const exec = promisify(execFile);
 class WaitingForNormalShutdown extends Error {}
 async function absent(file: string) {
@@ -132,6 +133,36 @@ async function assertOriginal(
   if (!Number.isSafeInteger(status.workerPid) || (status.workerPid as number) <= 0)
     throw Error("Daemon worker identity unavailable");
   return { workerPid: status.workerPid as number };
+}
+/** Do not try to restart the old binary merely to prove that it is stopped. */
+async function inspectOfflineOrLiveOriginal(
+  root: string,
+  original: InstalledMaintenancePlan["approval"]["capability"]["original"],
+): Promise<{ workerPid: number; offline?: true }> {
+  if (await readDaemonInstance(original.home)) return assertOriginal(original);
+  const workerPid = await inspectRecordedOfflineWorker(root, original, {
+    directory: maintenancePrivateDirectory,
+    record: maintenanceRecord,
+  });
+  await assertColdOriginalAbsent(original, workerPid);
+  return { workerPid, offline: true };
+}
+
+async function assertColdOriginalAbsent(
+  original: InstalledMaintenancePlan["approval"]["capability"]["original"],
+  workerPid: number,
+) {
+  if (
+    workerPid === original.pid ||
+    (await readDaemonInstance(original.home)) ||
+    (await maintenanceProcessOwner(original.pid)) ||
+    (await maintenanceProcessOwner(workerPid))
+  )
+    throw Error("The recorded offline daemon or worker is present");
+  await assertNoInstalledMaintenanceTerminals(original.home);
+  await assertStrandedListenerAbsent(original.listen);
+  if (await readDaemonInstance(original.home))
+    throw Error("The daemon started during offline inspection");
 }
 let chromiumHelper: { file: string; hash: string } | undefined;
 async function witnessMaintenanceChromium(ownBundle: string) {
@@ -271,7 +302,14 @@ async function assertNoConsumers(plan: InstalledMaintenancePlan, reserved?: Rese
   await assertOriginalWorkerAbsent(plan);
   const original = plan.approval.capability.original;
   const current = await readDaemonInstance(original.home);
-  if (isOwnReservation(current, reserved)) return;
+  if (isOwnReservation(current, reserved)) {
+    if (plan.originalOffline) await assertStrandedListenerAbsent(original.listen);
+    return;
+  }
+  if (plan.originalOffline) {
+    await assertColdOriginalAbsent(original, plan.originalWorkerPid);
+    return;
+  }
   if (current && (current.pid !== original.pid || current.startedAt !== original.startedAt))
     throw Error("Inspected original daemon identity changed; inspect a new plan");
   if (current) throw new WaitingForNormalShutdown("Maintenance waits for normal daemon stop");
@@ -494,7 +532,7 @@ export async function runInstalledMaintenanceElectron(
         // fixed private candidate path, never this caller-selected source location.
         verifyBundle: (bundle, team) =>
           verifySignedInstalledBundle(bundle === installed ? installed : candidateOrigin, team),
-        assertOriginal,
+        assertOriginal: mode.precommit ? assertOriginal : (original) => inspectOfflineOrLiveOriginal(root, original),
         useAtomicAppExchange: true,
       },
       mode.precommit === true,
@@ -696,6 +734,7 @@ export async function runInstalledMaintenanceElectron(
       const self = await maintenanceProcessOwner(process.pid);
       if (!self || self.executable !== process.execPath)
         throw Error("Maintenance owner disappeared");
+      if (plan.originalOffline) await assertStrandedListenerAbsent(original.listen);
     },
     verifyBundle: verifySignedInstalledBundle,
     swapInstalledApps: async (intentHash) => {

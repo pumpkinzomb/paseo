@@ -27,6 +27,22 @@ interface PrivateFiles {
   directory(path: string): Promise<void>;
   record(path: string): Promise<{ bytes: string; dev: number; ino: number }>;
 }
+
+/** The descriptor names the former worker even when there is no live status reply. */
+export async function inspectRecordedOfflineWorker(
+  root: string,
+  original: ExpectedInstance,
+  files: PrivateFiles,
+) {
+  const control = path.join(root, "update-control");
+  await files.directory(control);
+  const descriptor = await files.record(path.join(control, "descriptor.json"));
+  const { workerPid } = descriptorSchema.parse(JSON.parse(descriptor.bytes));
+  const checked = await inspectQuietInstalledMailbox(root, original, workerPid, files);
+  if (!isDeepStrictEqual(checked, descriptor))
+    throw Error("Installed control changed during offline inspection");
+  return workerPid;
+}
 function assertExpiredTicket(value: unknown, daemonIdentity: string) {
   const ticket = z
     .object({

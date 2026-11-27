@@ -18,6 +18,7 @@ export {
   finalizeCompletedInstalledUpdate,
   InstalledUpdateFinalizationBusy,
   readFinalizedInstalledHandoff,
+  readInstalledMaintenancePredecessor,
   readReleasedDirectMaintenanceArchiveAuthority,
   readClosedDirectApprovalForSupersession,
   listInstalledRetentionCandidates,

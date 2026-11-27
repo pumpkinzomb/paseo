@@ -126,7 +126,11 @@ async function sync(file: string) {
 }
 
 /** The complete immutable stop/commit/CAS chain, never a hold or staged approval alone. */
-async function completed(directoryPath: string, ownedLock = false) {
+async function completed(
+  directoryPath: string,
+  ownedLock = false,
+  purpose: "strict" | "signed-maintenance" = "strict",
+) {
   await directory(directoryPath);
   const finalizationFile = path.join(directoryPath, "finalization-v1.json");
   const finalization = (await absent(finalizationFile)) ? null : await read(finalizationFile);
@@ -181,7 +185,8 @@ async function completed(directoryPath: string, ownedLock = false) {
     !equal(value("registration-preimage.json"), registered(hold.original))
   )
     throw Error("Completed update proof does not match");
-  if (finalization) await verifyCommittedIntent(finalization, directoryPath, receipt, snapshots);
+  if (finalization)
+    await verifyCommittedIntent(finalization, directoryPath, receipt, snapshots, purpose);
   return { hold, receipt, snapshots, finalization };
 }
 
@@ -190,6 +195,7 @@ async function verifyCommittedIntent(
   directoryPath: string,
   receipt: z.infer<typeof receiptSchema>,
   snapshots: Map<string, Awaited<ReturnType<typeof read>>>,
+  purpose: "strict" | "signed-maintenance",
 ) {
   const intent = intentSchema.parse(JSON.parse(finalization.bytes));
   const parent = path.dirname(directoryPath), root = path.dirname(parent);
@@ -199,10 +205,23 @@ async function verifyCommittedIntent(
   if (!equal(archiveParent, intent.archiveParent)) {
     if (archiveParent.ino !== intent.archiveParent.ino)
       throw Error("Finalization directory identity changed");
+    const archivedIdentities = [
+      intent.root, intent.active, ...Object.values(intent.records), ...Object.values(intent.release),
+      ...fenceRoles.map((role) => intent[role]),
+    ];
+    if (
+      purpose === "signed-maintenance" &&
+      !intent.volumeUuid &&
+      archivedIdentities.some(({ dev }) => dev !== intent.archiveParent.dev)
+    )
+      throw Error("Legacy archive device records disagree");
     const mapped = intent.volumeUuid
       ? mapArchivedDevice(intent.archiveParent, archiveParent, intent.volumeUuid,
           await readInstalledArchiveVolume(root, archiveParent.dev))
-      : null;
+      : purpose === "signed-maintenance"
+        ? <T extends { dev: number; ino: number }>(value: T): T =>
+            value.dev === intent.archiveParent.dev ? { ...value, dev: archiveParent.dev } : value
+        : null;
     if (!mapped)
       throw Object.assign(Error("Archived update proof uses a different device number"), {
         code: "PASEO_ARCHIVED_UPDATE_DEVICE_CHANGED",
@@ -231,6 +250,20 @@ export async function readFinalizedInstalledHandoff(userHome: string) {
   await directory(root);
   await assertNoPendingFinalization(root);
   return retained(userHome);
+}
+
+/**
+ * Read-only predecessor chain for signed maintenance. The caller independently
+ * verifies the installed and candidate bundles, registration and current runtime.
+ * Legacy records have no volume UUID: compare every inode, byte and released
+ * fence after translating only the old device number. Never use this as cleanup
+ * or rollback authority, and never modify the archived records.
+ */
+export async function readInstalledMaintenancePredecessor(userHome: string) {
+  const root = path.join(userHome, ".paseo-installed");
+  await directory(root);
+  await assertNoPendingFinalization(root);
+  return retained(userHome, "signed-maintenance");
 }
 
 const intentName = "installed-finalization-v1.json";
@@ -438,14 +471,17 @@ async function assertNoPendingFinalization(root: string) {
       throw Error("Installed finalization requires explicit resumeDigest recovery");
   }
 }
-async function retained(userHome: string) {
+async function retained(
+  userHome: string,
+  purpose: "strict" | "signed-maintenance" = "strict",
+) {
   const root = path.join(userHome, ".paseo-installed");
   const pointer = receiptSchema.parse(
     JSON.parse((await read(path.join(root, "applied-handoff-v1.json"))).bytes),
   );
   const parent = path.join(root, "completed-daemon-updates-v1");
   await directory(parent);
-  const saved = await completed(path.join(parent, pointer.token));
+  const saved = await completed(path.join(parent, pointer.token), false, purpose);
   if (!equal(saved.receipt, pointer)) throw Error("Finalized applied handoff changed");
   return { directory: path.join(parent, pointer.token), ...saved };
 }
@@ -1842,7 +1878,21 @@ async function begin(
       throw Error("Completed update archive already exists");
     const pointer = path.join(root, "applied-handoff-v1.json");
     const priorPointer = (await absent(pointer)) ? null : await read(pointer);
-    if (priorPointer) await retained(input.userHome);
+    if (priorPointer) {
+      try {
+        await retained(input.userHome);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException | null)?.code !== "PASEO_ARCHIVED_UPDATE_DEVICE_CHANGED")
+          throw error;
+        const prior = await retained(input.userHome, "signed-maintenance");
+        if (
+          prior.receipt.revision !== before.hold.oldRevision ||
+          !sameHost(prior.receipt.instance, before.hold.original) ||
+          !equal(await read(pointer), priorPointer)
+        )
+          throw Error("Historical predecessor does not bind to the verified successor");
+      }
+    }
     const check = await completed(path.join(root, "daemon-update-v1"));
     for (const name of names)
       if (!equal(check.snapshots.get(name), before.snapshots.get(name)))

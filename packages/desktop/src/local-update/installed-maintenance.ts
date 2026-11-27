@@ -1,6 +1,6 @@
 import {
   assertInstalledMaintenanceDestination,
-  readFinalizedInstalledHandoff,
+  readInstalledMaintenancePredecessor,
 } from "@getpaseo/server/daemon-control";
 import { createInstalledAppExchange } from "./installed-app-exchange.js";
 import { constants } from "node:fs";
@@ -105,6 +105,7 @@ export const installedMaintenancePlanSchema = z
     precommit: abandonedPrecommitSchema.optional(),
     stranded: strandedMaintenanceScopeSchema.optional(),
     originalWorkerPid: z.number().int().positive(),
+    originalOffline: z.literal(true).optional(),
     installed: maintenanceBundleSchema,
     candidate: maintenanceBundleSchema,
     approval: approvedMaintenanceCandidateSchema,
@@ -133,7 +134,7 @@ function maintenanceJournalPhase(phase: MaintenancePhase, plan: InstalledMainten
 }
 export interface InstalledMaintenancePorts {
   checkpoint?(name: string): Promise<void>;
-  readArchivedApplied?: typeof readFinalizedInstalledHandoff;
+  readArchivedApplied?: typeof readInstalledMaintenancePredecessor;
   /** Claim exact external executor ownership and GUI singleton. Recovery must prove
    * the previous owner exited, then exclusively claim the same immutable plan. */
   claim(plan: InstalledMaintenancePlan, mode: "apply" | "recover"): Promise<void>;
@@ -326,6 +327,8 @@ function assertPreviousOfferBinding(
 function validatePlan(input: InstalledMaintenancePlan) {
   const plan = installedMaintenancePlanSchema.parse(input),
     c = plan.approval.capability;
+  if (plan.originalOffline && (!plan.precommit?.finalized || plan.stranded))
+    throw Error("Offline upgrade requires a finalized predecessor");
   assertStrandedPlanBinding(plan);
   if (!equal(Object.keys(plan.previous.files).sort(), [...priorNames].sort()))
     throw Error("Unknown previous handoff records");
@@ -393,7 +396,7 @@ function pendingApproval(value: z.infer<typeof approval>) {
   return { schemaVersion: 1, candidateDigest: value.candidateDigest, capability: value.capability };
 }
 
-type ArchivedPredecessor = Awaited<ReturnType<typeof readFinalizedInstalledHandoff>>;
+type ArchivedPredecessor = Awaited<ReturnType<typeof readInstalledMaintenancePredecessor>>;
 type MaintenancePaths = ReturnType<typeof maintenancePaths>;
 type PrecommitEvidence = z.infer<typeof abandonedPrecommitSchema>;
 
@@ -590,7 +593,7 @@ async function assertUnclaimedPrecommit(
   ports: InstalledMaintenancePorts,
 ) {
   if (!plan.precommit || mode !== "apply") return;
-  const prior = await (ports.readArchivedApplied ?? readFinalizedInstalledHandoff)(userHome);
+  const prior = await (ports.readArchivedApplied ?? readInstalledMaintenancePredecessor)(userHome);
   if (
     !equal(
       await inspectPrecommit(
@@ -651,7 +654,7 @@ async function promoteReviewedPrecommit(
   ports: InstalledMaintenancePorts,
 ) {
   const evidence = plan.precommit!;
-  const prior = await (ports.readArchivedApplied ?? readFinalizedInstalledHandoff)(userHome);
+  const prior = await (ports.readArchivedApplied ?? readInstalledMaintenancePredecessor)(userHome);
   if (
     !equal(await directoryInode(prior.directory), evidence.archived) ||
     finalizationDigest(prior) !== evidence.finalization ||
@@ -757,7 +760,7 @@ async function promoteReviewedPrecommit(
 async function inspectMaintenancePredecessor(
   userHome: string,
   p: MaintenancePaths,
-  readArchived: typeof readFinalizedInstalledHandoff,
+  readArchived: typeof readInstalledMaintenancePredecessor,
   precommit: boolean,
 ) {
   const activeNames = (await readdir(p.transaction)).sort();
@@ -781,7 +784,7 @@ export async function inspectInstalledMaintenance(
   input: unknown,
   ports: Pick<InstalledMaintenancePorts, "verifyBundle" | "readArchivedApplied"> & {
     useAtomicAppExchange?: true;
-    assertOriginal(original: z.infer<typeof identity>): Promise<{ workerPid: number }>;
+    assertOriginal(original: z.infer<typeof identity>): Promise<{ workerPid: number; offline?: true }>;
   },
   precommit = false,
   stranded?: {
@@ -793,7 +796,7 @@ export async function inspectInstalledMaintenance(
     p = maintenancePaths(userHome, next.capability.token);
   await maintenancePrivateDirectory(p.root);
   await maintenancePrivateDirectory(p.transaction);
-  const readArchived = ports.readArchivedApplied ?? readFinalizedInstalledHandoff;
+  const readArchived = ports.readArchivedApplied ?? readInstalledMaintenancePredecessor;
   const { finalized, archived, files } = await inspectMaintenancePredecessor(
     userHome,
     p,
@@ -803,6 +806,8 @@ export async function inspectInstalledMaintenance(
   const previousOffer = await maintenanceRecord(path.join(p.root, "approved-update.json"));
   const current = await maintenanceRecord(path.join(p.root, "daemon.json"));
   const before = await ports.assertOriginal(next.capability.original);
+  if (before.offline && (!finalized || precommit || stranded))
+    throw Error("Offline upgrade requires an empty transaction and a finalized predecessor");
   const abandoned = archived
     ? await inspectPrecommit(
         p,
@@ -821,6 +826,7 @@ export async function inspectInstalledMaintenance(
     previous: { token: JSON.parse(files["hold.json"]).token, files },
     registration: current,
     originalWorkerPid: before.workerPid,
+    ...(before.offline ? { originalOffline: true as const } : {}),
     previousOffer,
     ...(abandoned ? { precommit: abandoned } : {}),
     ...(stranded ? { stranded: stranded.scope } : {}),
