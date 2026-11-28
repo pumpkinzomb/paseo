@@ -1312,6 +1312,37 @@ test("reads released direct maintenance for only its exact live archive and inst
       planSha256,
       installedAppIdentity: appIdentity,
     });
+    const historical = { ...f.receipt, token: "8".repeat(32), instance: f.old };
+    const historicalControl = path.join(f.root, "maintenance-v1");
+    await completedControl(historicalControl, historical);
+    async function remount(control: string, differentInode = false) {
+      const intentPath = path.join(control, "acquisition-intent.json");
+      const completePath = path.join(control, "acquisition-complete.json");
+      const original = await readFile(intentPath, "utf8");
+      const originalComplete = await readFile(completePath, "utf8");
+      const intent = JSON.parse(original);
+      intent.stage.dev += 100;
+      intent.locks.owner.dev += 100;
+      if (differentInode) intent.stage.ino += 1;
+      const bytes = JSON.stringify(intent);
+      const complete = { ...JSON.parse(originalComplete), intentHash: digest(bytes) };
+      await writeFile(intentPath, bytes);
+      await writeFile(completePath, JSON.stringify(complete));
+      return async () => {
+        await writeFile(intentPath, original);
+        await writeFile(completePath, originalComplete);
+      };
+    }
+    const restoreHistorical = await remount(historicalControl);
+    expect((await inspect()).receipt).toEqual(f.receipt);
+    await restoreHistorical();
+    const restoreMismatched = await remount(historicalControl, true);
+    await expect(inspect()).rejects.toThrow("Finalization directory identity changed");
+    await restoreMismatched();
+    await remount(historicalControl);
+    const restoreCurrent = await remount(control);
+    await expect(inspect()).rejects.toThrow("Finalization directory identity changed");
+    await restoreCurrent();
     await expect(
       readReleasedDirectMaintenanceArchiveAuthority(
         f.home,

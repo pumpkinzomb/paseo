@@ -1002,14 +1002,24 @@ export async function assertInstalledMaintenanceDestination(
 async function verifyReleasedMaintenance(
   root: string,
   receipt: z.infer<typeof receiptSchema>,
-  purpose: "strict" | "signed-maintenance" = "strict",
+  purpose: "strict" | "signed-maintenance" | "publication" = "strict",
 ) {
   for (const name of [".home-activation-lease-v1", ".home-migration-pending"])
     if (!(await absent(path.join(receipt.instance.home, name))))
       throw Error("Installed home transition is pending");
   const seen = new Set<string>();
   for (const entry of await maintenanceControls(root)) {
-    const proof = await releasedMaintenanceControl(entry.control, entry.token, purpose);
+    // Released predecessors can retain a pre-reboot mount number. The
+    // current receipt, its control, and all live fences still match exactly.
+    const controlPurpose =
+      purpose === "publication"
+        ? entry.token === receipt.token
+          ? "strict"
+          : "signed-maintenance"
+        : purpose;
+    const proof = await releasedMaintenanceControl(entry.control, entry.token, controlPurpose);
+    if (purpose === "publication" && !entry.token && proof.token === receipt.token)
+      await releasedMaintenanceControl(entry.control, receipt.token, "strict");
     if (seen.has(proof.token)) throw Error("Duplicate maintenance token controls");
     seen.add(proof.token);
     if (proof.token === receipt.token && !equal(proof.receipt, receipt))
@@ -1121,7 +1131,7 @@ export async function readReleasedDirectMaintenanceArchiveAuthority(
   )
     throw Error("Exact released direct maintenance archive authority does not match");
 
-  await verifyReleasedMaintenance(root, saved.receipt);
+  await verifyReleasedMaintenance(root, saved.receipt, "publication");
   if (!equal(await readLive(), saved.receipt.instance))
     throw Error("Released direct maintenance does not own this live daemon");
   for (const [file, snapshot] of [
@@ -1202,7 +1212,7 @@ export async function readClosedDirectApprovalForSupersession(
     })
   )
     throw Error("Exact sealed direct predecessor approval no longer matches");
-  await verifyReleasedMaintenance(root, receipt);
+  await verifyReleasedMaintenance(root, receipt, "publication");
   await assertIdle();
   await assertInode(root, rootPin);
   await assertInode(installedPath, appPin);
