@@ -10,6 +10,7 @@ export interface ClipboardItemLike {
 
 export interface ClipboardDataLike {
   items?: ArrayLike<ClipboardItemLike> | null;
+  files?: ArrayLike<File> | null;
 }
 
 export type ImageAttachmentFromFile = AttachmentMetadata;
@@ -19,30 +20,37 @@ export interface ClipboardImageFile {
   mimeType: string;
 }
 
+// Chromium can expose file payloads via either representation. Prefer the actual
+// FileList when present so the same payload is not attached twice.
+export function collectTransferredFiles(data?: ClipboardDataLike | null): File[] {
+  const files = Array.from(data?.files ?? []);
+  if (files.length > 0) return files;
+  return Array.from(data?.items ?? []).flatMap((item) => {
+    if (item.kind !== "file") return [];
+    const file = item.getAsFile?.();
+    return file ? [file] : [];
+  });
+}
+
+function asImage(file: File, itemType?: string): ClipboardImageFile[] {
+  const mimeType = resolveRasterImageMimeType({
+    mimeType: file.type || itemType,
+    path: file.name,
+  });
+  return mimeType ? [{ file, mimeType }] : [];
+}
+
 export function collectImageFilesFromClipboardData(
   clipboardData?: ClipboardDataLike | null,
 ): ClipboardImageFile[] {
-  if (!clipboardData?.items) {
-    return [];
-  }
+  const files = Array.from(clipboardData?.files ?? []).flatMap((file) => asImage(file));
+  if (files.length > 0) return files;
 
-  const files: ClipboardImageFile[] = [];
-  for (const item of Array.from(clipboardData.items)) {
-    if (item?.kind !== "file") {
-      continue;
-    }
-    const mimeType = resolveRasterImageMimeType({ mimeType: item.type });
-    if (!mimeType) {
-      continue;
-    }
+  return Array.from(clipboardData?.items ?? []).flatMap((item) => {
+    if (item.kind !== "file") return [];
     const file = item.getAsFile?.();
-    if (!file) {
-      continue;
-    }
-    files.push({ file, mimeType });
-  }
-
-  return files;
+    return file ? asImage(file, item.type) : [];
+  });
 }
 
 export async function filesToImageAttachments(

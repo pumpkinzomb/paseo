@@ -10,6 +10,7 @@ import { awaitAssistantMessage } from "../support/helpers/agent-stream";
 import {
   attachComposerTestImage,
   pasteComposerTestImage,
+  dropFileOnComposer,
   enterComposerFullscreen,
   exitComposerFullscreen,
   resizeComposerViewport,
@@ -450,9 +451,7 @@ test("fullscreen Send keeps the configured queue behavior while an agent runs", 
   }
 });
 
-test("image paste stays attached to the active editor across fullscreen entry and exit", async ({
-  page,
-}) => {
+test("pasted and dropped images remain visible in the fullscreen editor", async ({ page }) => {
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "composer-paste-remount-",
     title: "Composer paste",
@@ -465,10 +464,24 @@ test("image paste stays attached to the active editor across fullscreen entry an
     expect(await pasteComposerTestImage(page)).toBe(true);
     await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(1);
     await enterComposerFullscreen(page);
+    const fullscreen = page.getByTestId("composer-fullscreen");
+    const pills = fullscreen.getByTestId("composer-image-attachment-pill");
+    await expect(pills.first()).toBeVisible();
     expect(await pasteComposerTestImage(page)).toBe(true);
+    await expect(pills).toHaveCount(2);
+    await expect(pills.nth(1)).toBeVisible();
+
+    await dropFileOnComposer(page, {
+      name: "dropped.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+    await expect(pills).toHaveCount(3);
+    await expect(pills.nth(2)).toBeVisible();
     await exitComposerFullscreen(page);
-    await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(2);
-    expect(await pasteComposerTestImage(page)).toBe(true);
     await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(3);
   } finally {
     await agent.cleanup();

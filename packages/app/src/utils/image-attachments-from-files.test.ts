@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   collectImageFilesFromClipboardData,
+  collectTransferredFiles,
   filesToImageAttachments,
 } from "./image-attachments-from-files";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
@@ -95,6 +96,30 @@ describe("collectImageFilesFromClipboardData", () => {
     expect(files).toEqual([{ file: imagePng, mimeType: "image/png" }]);
   });
 
+  it("recovers clipboard images exposed only through the file list", () => {
+    const file = new File(["image"], "Screenshot.PNG", { type: "" });
+    const files = collectImageFilesFromClipboardData({ files: [file], items: [] });
+    expect(files).toEqual([{ file, mimeType: "image/png" }]);
+  });
+
+  it("uses the file MIME when an item does not report a MIME", () => {
+    const file = new File(["image"], "paste.png", { type: "image/png" });
+    const files = collectImageFilesFromClipboardData({
+      items: [createClipboardItem({ kind: "file", type: "", file })],
+    });
+    expect(files).toEqual([{ file, mimeType: "image/png" }]);
+  });
+
+  it("does not attach the same file from both transfer representations", () => {
+    const file = new File(["image"], "paste.png", { type: "image/png" });
+    expect(
+      collectImageFilesFromClipboardData({
+        files: [file],
+        items: [createClipboardItem({ kind: "file", type: "image/png", file })],
+      }),
+    ).toEqual([{ file, mimeType: "image/png" }]);
+  });
+
   it("ignores SVG clipboard files", () => {
     const svgFile = new File(["<svg />"], "logo.svg", {
       type: "image/svg+xml",
@@ -115,6 +140,21 @@ describe("collectImageFilesFromClipboardData", () => {
 
   it("returns an empty array when clipboard data is missing", () => {
     expect(collectImageFilesFromClipboardData(undefined)).toEqual([]);
+  });
+});
+
+describe("collectTransferredFiles", () => {
+  it("recovers a dropped file from the items list without treating the URL as a file", () => {
+    const file = new File(["image"], "drop.png", { type: "image/png" });
+    expect(
+      collectTransferredFiles({
+        files: [],
+        items: [
+          createClipboardItem({ kind: "string", type: "text/uri-list" }),
+          createClipboardItem({ kind: "file", type: file.type, file }),
+        ],
+      }),
+    ).toEqual([file]);
   });
 });
 

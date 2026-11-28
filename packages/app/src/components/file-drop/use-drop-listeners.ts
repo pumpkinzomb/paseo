@@ -10,6 +10,7 @@ import {
   resolveRasterImageMimeType,
 } from "@/attachments/file-types";
 import { isWeb } from "@/constants/platform";
+import { collectTransferredFiles } from "@/utils/image-attachments-from-files";
 import type { DroppedItem, DroppedPathItem, FileDropSink } from "./types";
 import {
   parseWorkspaceFileDragPayload,
@@ -44,6 +45,14 @@ async function fileToImageAttachment(file: File): Promise<ImageAttachment> {
     mimeType,
     fileName: file.name,
   });
+}
+
+function hasFileDrag(data: DataTransfer | null): boolean {
+  // File contents are protected until drop, but the item kind is available during hover.
+  return Boolean(
+    data?.types.includes("Files") ||
+    Array.from(data?.items ?? []).some((item) => item.kind === "file"),
+  );
 }
 
 interface UseDropListenersOptions {
@@ -201,7 +210,7 @@ export function useDropListeners({
         const types = new Set(e.dataTransfer?.types ?? []);
         const acceptsWorkspaceFile =
           types.has(WORKSPACE_FILE_DRAG_MIME) && Boolean(getSink()?.onWorkspaceFile);
-        if (types.has("Files") || acceptsWorkspaceFile) {
+        if (hasFileDrag(e.dataTransfer) || acceptsWorkspaceFile) {
           isDragging.value = true;
         }
       }
@@ -216,7 +225,7 @@ export function useDropListeners({
         const types = new Set(e.dataTransfer.types);
         const acceptsWorkspaceFile =
           types.has(WORKSPACE_FILE_DRAG_MIME) && Boolean(getSink()?.onWorkspaceFile);
-        const acceptsDrop = types.has("Files") || acceptsWorkspaceFile;
+        const acceptsDrop = hasFileDrag(e.dataTransfer) || acceptsWorkspaceFile;
         const canAccept = acceptsDrop && !disabledRef.current && !suppressed.value && hasSink.value;
         e.dataTransfer.dropEffect = canAccept ? "copy" : "none";
       }
@@ -253,7 +262,7 @@ export function useDropListeners({
           }
         }
 
-        const files = Array.from(e.dataTransfer?.files ?? []);
+        const files = collectTransferredFiles(e.dataTransfer);
         const genericItems: DroppedItem[] = files.map((file) => ({
           kind: "web-file",
           file,
