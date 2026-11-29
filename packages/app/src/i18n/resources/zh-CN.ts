@@ -631,6 +631,11 @@ export const zhCN: TranslationResources = {
       },
     },
     browser: {
+      chatPreview: {
+        title: "浏览器预览",
+        open: "打开浏览器标签页",
+        closed: "浏览器标签页已关闭",
+      },
       unavailable: {
         title: "浏览器仅桌面端可用",
         subtitle: "在 Electron 中打开此 workspace 以使用内置浏览器。",

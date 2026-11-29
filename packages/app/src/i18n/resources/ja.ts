@@ -637,6 +637,11 @@ export const ja: TranslationResources = {
       },
     },
     browser: {
+      chatPreview: {
+        title: "ブラウザーのプレビュー",
+        open: "ブラウザータブを開く",
+        closed: "ブラウザータブは閉じられました",
+      },
       unavailable: {
         title: "ブラウザはデスクトップ専用です",
         subtitle: "組み込みブラウザを使用するには、このワークスペースをElectronで開いてください。",

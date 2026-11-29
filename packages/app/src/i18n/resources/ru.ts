@@ -636,6 +636,11 @@ export const ru: TranslationResources = {
       },
     },
     browser: {
+      chatPreview: {
+        title: "Предпросмотр браузера",
+        open: "Открыть вкладку браузера",
+        closed: "Вкладка браузера закрыта",
+      },
       unavailable: {
         title: "Встроенный браузер доступен только в настольном приложении",
         subtitle:

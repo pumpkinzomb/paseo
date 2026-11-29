@@ -637,6 +637,11 @@ export const fr: TranslationResources = {
       },
     },
     browser: {
+      chatPreview: {
+        title: "Aperçu du navigateur",
+        open: "Ouvrir l’onglet du navigateur",
+        closed: "L’onglet du navigateur est fermé",
+      },
       unavailable: {
         title: "Le navigateur est réservé à l’app de bureau",
         subtitle: "Ouvrez cet espace de travail dans Electron pour utiliser le navigateur intégré.",

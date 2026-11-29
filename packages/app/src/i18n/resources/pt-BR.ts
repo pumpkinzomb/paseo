@@ -636,6 +636,11 @@ export const ptBR: TranslationResources = {
       },
     },
     browser: {
+      chatPreview: {
+        title: "Prévia do navegador",
+        open: "Abrir a aba do navegador",
+        closed: "A aba do navegador foi fechada",
+      },
       unavailable: {
         title: "O navegador é exclusivo do desktop",
         subtitle: "Abra este workspace no Electron para usar o navegador integrado.",

@@ -1014,6 +1014,11 @@ export const en = {
       },
     },
     browser: {
+      chatPreview: {
+        title: "Browser preview",
+        open: "Open the browser tab",
+        closed: "Browser tab closed",
+      },
       unavailable: {
         title: "Browser is desktop-only",
         subtitle: "Open this workspace in Electron to use the built-in browser.",

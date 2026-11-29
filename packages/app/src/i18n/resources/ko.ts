@@ -1016,6 +1016,11 @@ export const ko: TranslationResources = {
       },
     },
     browser: {
+      chatPreview: {
+        title: "브라우저 미리보기",
+        open: "브라우저 탭 열기",
+        closed: "브라우저 탭이 닫혔어요",
+      },
       unavailable: {
         title: "브라우저는 데스크톱 전용입니다",
         subtitle: "내장 브라우저를 사용하려면 이 워크스페이스를 Electron에서 여세요.",

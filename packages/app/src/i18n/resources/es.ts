@@ -637,6 +637,11 @@ export const es: TranslationResources = {
       },
     },
     browser: {
+      chatPreview: {
+        title: "Vista previa del navegador",
+        open: "Abrir la pestaña del navegador",
+        closed: "La pestaña del navegador está cerrada",
+      },
       unavailable: {
         title: "El navegador es solo para escritorio",
         subtitle: "Abra este espacio de trabajo en Electron para usar el navegador integrado.",
