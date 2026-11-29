@@ -16,7 +16,7 @@ import {
   persistedAutonomousDependencyFailure,
 } from "./autonomous-task-dependencies.js";
 import { buildWorktreeSetupDetail } from "./worktree-bootstrap.js";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { CascadeDeletePartialError, type CascadeDeleteScope } from "./agent/cascade-delete.js";
 import { validateAvatarPresenceTarget } from "./agent/avatar-presence.js";
@@ -35,7 +35,11 @@ import {
   canRetryNativeTaskSetup,
   prepareRegisteredTaskDependencies,
 } from "./project-dependency-setup.js";
-import { taskDependencyReceiptFingerprint } from "./workspace-managed-dependencies.js";
+import { buildAutomaticProjectDependencyRecipe } from "./automatic-project-dependency-recipe.js";
+import {
+  TaskDependencySetupError,
+  taskDependencyReceiptFingerprint,
+} from "./workspace-managed-dependencies.js";
 import { assertManagedTaskRuntimeReady } from "./task-runtime-dependency-gate.js";
 import {
   WorkspaceLeadAssociations,
@@ -10743,6 +10747,7 @@ export class Session {
       serverId: this.serverId ?? "",
       registry: this.workspaceRegistry,
       runtime: this.workspaceSetupRuntime,
+      recipeAuthority: (record) => this.taskRecipeAuthority(record.projectId),
       signal,
       scope: () => {
         const caller = this.agentManager.getAgent(callerAgentId);
@@ -10781,6 +10786,20 @@ export class Session {
     });
   }
 
+  private taskRecipeAuthority(projectId: string) {
+    const config = this.daemonConfigStore.get();
+    const manual =
+      projectDependencyRecipeAuthority(
+        selectProjectDependencyRecipe(config, projectId, this.serverId),
+        true,
+      ) ?? undefined;
+    return config.automaticProjectDependencyDonors?.[projectId] === true
+      ? createHash("sha256")
+          .update(JSON.stringify(["automatic-npm-v1", projectId, manual]))
+          .digest("hex")
+      : manual;
+  }
+
   public async prepareTaskDependencies(
     workspaceId: string,
     signal: AbortSignal,
@@ -10791,7 +10810,26 @@ export class Session {
     if (!record?.isPaseoOwnedWorktree || record.workspacePurpose !== "task") return false;
     const selectRecipe = (projectId: string | undefined) =>
       selectProjectDependencyRecipe(this.daemonConfigStore.get(), projectId, this.serverId);
-    const snapshot = selectRecipe(record.projectId);
+    const manual = selectRecipe(record.projectId);
+    const policy = this.taskRecipeAuthority(record.projectId);
+    const prior = record.managedDependencyPreparation;
+    const automatically =
+      this.serverId &&
+      process.platform === "darwin" &&
+      process.arch === "arm64" &&
+      this.daemonConfigStore.get().automaticProjectDependencyDonors?.[record.projectId] === true &&
+      !record.externalTaskPlacement &&
+      !record.externalOwnerTaskOrigin &&
+      (!prior ||
+        (prior.projectId && prior.recipeFingerprint !== projectDependencyRecipeAuthority(manual, true)));
+    const snapshot = automatically
+      ? await buildAutomaticProjectDependencyRecipe(record, {
+          home: this.paseoHome,
+          projects: this.projectRegistry,
+          serverId: this.serverId!,
+          signal,
+        })
+      : manual;
     const recipeOptions = {
       configured: snapshot,
       registry: this.workspaceRegistry,
@@ -10806,8 +10844,9 @@ export class Session {
     };
     const configured = await resolveProjectDependencyRecipe(recipeOptions);
     if (!configured)
-      throw new Error(
-        "Task dependency preparation unavailable: no verified project donor recipe is registered for this project",
+      throw new TaskDependencySetupError(
+        "recipe_unavailable",
+        "No verified project donor recipe is registered for this project.",
       );
     if (!this.serverId) throw new Error("Host identity unavailable");
     const projectScoped = configured.projectId !== undefined;
@@ -10830,13 +10869,23 @@ export class Session {
       },
       ...configured,
       current: () =>
-        projectDependencyRecipeAuthority(selectRecipe(record.projectId), projectScoped) ===
-        authority,
+        this.taskRecipeAuthority(record.projectId) === policy &&
+        (automatically ||
+          projectDependencyRecipeAuthority(selectRecipe(record.projectId), projectScoped) === authority),
       validateCurrent: async () => {
         await validateScope?.();
+        const latestRecord = await this.workspaceRegistry.get(workspaceId);
+        if (
+          latestRecord?.projectId !== record.projectId ||
+          this.taskRecipeAuthority(record.projectId) !== policy
+        )
+          throw new TaskDependencySetupError(
+            "recipe_changed",
+            "Project dependency configuration changed during setup.",
+          );
         const latest = await resolveProjectDependencyRecipe({
           ...recipeOptions,
-          configured: selectRecipe((await this.workspaceRegistry.get(workspaceId))?.projectId),
+          configured: automatically ? snapshot : selectRecipe(latestRecord.projectId),
         });
         if (!sameResolvedProjectDependencyRecipe(configured, latest))
           throw new Error(

@@ -1253,6 +1253,9 @@ export const ptBR: TranslationResources = {
       manage: "Gerenciar locais de armazenamento",
       inactive:
         "Apenas salva a preferência. O armazenamento automático e a migração de espaços existentes não estão habilitados.",
+      enableAutomaticDependencies: "Ativar preparação automática de dependências",
+      disableAutomaticDependencies: "Desativar preparação automática de dependências",
+      automaticDependenciesDescription: "Prepara e reutiliza dependências npm para novas tarefas no armazenamento interno. Os arquivos existentes não são substituídos.",
       preferInternal: "Salvar preferência por armazenamento interno",
       chooseWorktrees: "Escolher pasta de árvores de trabalho",
       chooseReleases: "Escolher pasta de versões das dependências",

@@ -103,6 +103,7 @@ const PersistedWorkspaceRecordSchema = z.object({
     .object({
       attemptId: z.string().uuid(),
       startedAt: z.string(),
+      recipeAuthority: z.string().regex(/^[a-f0-9]{64}$/).optional(),
       failure: z.object({ code: z.string(), error: z.string() }).optional(),
     })
     .optional(),

@@ -54,7 +54,10 @@ function clientFor(rpc: Client["manageProjectStorage"]): Client {
   return { manageProjectStorage: rpc };
 }
 
-function fixture(initial: Snapshot["locations"] = []) {
+function fixture(
+  initial: Snapshot["locations"] = [],
+  settings?: Pick<DaemonClient, "getDaemonConfig" | "patchDaemonConfig">,
+) {
   let snapshot: Snapshot = {
     revision: 9,
     preferredLocationId: null,
@@ -74,7 +77,7 @@ function fixture(initial: Snapshot["locations"] = []) {
       snapshot = { ...snapshot, revision: snapshot.revision + 1, locations: [] };
     return { requestId: "fixture", snapshot, error: null };
   });
-  const client = clientFor(rpc);
+  const client = { ...clientFor(rpc), ...settings };
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
@@ -155,4 +158,27 @@ it("does not send local picker paths to a remote daemon", async () => {
   await screen.findByText("sidebar.storage.localPickerOnly");
   expect(screen.queryByText("sidebar.storage.chooseWorktrees")).toBeNull();
   expect(native.pick).not.toHaveBeenCalled();
+});
+
+it("changes only this project's automatic dependency setting", async () => {
+  const config = {
+    mcp: { injectIntoAgents: false },
+    browserTools: { enabled: false },
+    providers: {},
+    metadataGeneration: { providers: [] },
+    autoArchiveAfterMerge: false,
+    enableTerminalAgentHooks: false,
+    appendSystemPrompt: "",
+    automaticProjectDependencyDonors: { prj_other: true } as Record<string, boolean>,
+  };
+  const patch = vi.fn<DaemonClient["patchDaemonConfig"]>(async (input) => {
+    Object.assign(config.automaticProjectDependencyDonors, input.automaticProjectDependencyDonors);
+    return { requestId: "fixture", config };
+  });
+  const read = vi.fn<DaemonClient["getDaemonConfig"]>(async () => ({ requestId: "fixture", config }));
+  fixture([], { getDaemonConfig: read, patchDaemonConfig: patch });
+  fireEvent.click(await screen.findByText("sidebar.storage.enableAutomaticDependencies"));
+  await screen.findByText("sidebar.storage.disableAutomaticDependencies");
+  expect(patch).toHaveBeenCalledWith({ automaticProjectDependencyDonors: { "exact-project": true } });
+  expect(config.automaticProjectDependencyDonors.prj_other).toBe(true);
 });

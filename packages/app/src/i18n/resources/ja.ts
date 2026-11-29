@@ -1243,6 +1243,9 @@ export const ja: TranslationResources = {
       manage: "ストレージ接続を管理",
       inactive:
         "優先設定のみ保存します。自動配置や既存ワークスペースの移動はまだ有効ではありません。",
+      enableAutomaticDependencies: "依存関係の自動準備を有効にする",
+      disableAutomaticDependencies: "依存関係の自動準備を無効にする",
+      automaticDependenciesDescription: "内蔵ストレージの新しい作業環境で npm の依存関係を準備し、再利用します。既存ファイルは置き換えません。",
       preferInternal: "内蔵を優先する設定を保存",
       chooseWorktrees: "ワークツリーフォルダーを選択",
       chooseReleases: "依存元のリリースフォルダーを選択",

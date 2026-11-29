@@ -1641,6 +1641,9 @@ export const en = {
       manage: "Manage storage locations",
       inactive:
         "This saves a preference only. Automatic placement and moving existing workspaces are not enabled.",
+      enableAutomaticDependencies: "Enable automatic dependencies",
+      disableAutomaticDependencies: "Disable automatic dependencies",
+      automaticDependenciesDescription: "Prepare and reuse cached npm dependencies for new internal task workspaces. Existing files are not replaced.",
       preferInternal: "Save internal preference",
       chooseWorktrees: "Choose worktree folder",
       chooseReleases: "Choose donor releases folder",

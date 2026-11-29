@@ -1,4 +1,4 @@
-import { test, expect, vi } from "vitest";
+import { test, expect, vi, onTestFinished as afterDependencyCase } from "vitest";
 import {
   mkdtemp,
   writeFile,
@@ -150,7 +150,7 @@ test("canonical and legacy editing children isolate from the selected project wh
         .toBe("failed");
       const setup = await client.fetchWorkspaceSetupStatus(child.workspaceId);
       expect(setup.snapshot?.error).toBe(
-        "Task dependency preparation unavailable: register a verified project donor recipe before setup",
+        "Task dependency preparation: No verified project donor recipe is registered for this project.",
       );
       expect(setup.snapshot?.detail.commands).toEqual([]);
       await expect(access(join(child.cwd, "legacy-setup-ran"))).rejects.toThrow();
@@ -198,10 +198,10 @@ test("canonical and legacy editing children isolate from the selected project wh
 
 // Real tool creation, config API, native producer, registry and finalizer. Only the installed
 // release authority is a test port; no application is installed or replaced by this fixture.
-test("a delegated task uses local dependencies after its recipe source is archived and retires after acceptance and apply", async ({
-  onTestFinished,
-}) => {
-  onTestFinished(() => {
+test.each(process.platform === "darwin" && process.arch === "arm64" ? ["manual", "automatic"] : ["manual"])(
+  "a delegated task uses %s project dependencies and retires after acceptance and apply",
+  async (mode) => {
+  afterDependencyCase(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
@@ -386,7 +386,7 @@ test("a delegated task uses local dependencies after its recipe source is archiv
       .toMatchObject({
         status: "failed",
         error:
-          "Task dependency preparation unavailable: no verified project donor recipe is registered for this project",
+          "Task dependency preparation: No verified project donor recipe is registered for this project.",
       });
     await expect(access(join(child.cwd, "legacy-setup-ran"))).rejects.toThrow();
     const resolveFixtureModule = () =>
@@ -424,16 +424,30 @@ test("a delegated task uses local dependencies after its recipe source is archiv
       (await own.listTools()).tools.some((tool) => tool.name === "ensure_task_dependencies"),
     ).toBe(true);
 
-    await client.patchDaemonConfig({
-      projectDependencyRecipes: {
-        prj_unrelated: {
-          ...recipe,
-          projectId: "prj_unrelated",
-          donor: { id: "unrelated", digest: "b".repeat(64) },
+    if (mode === "automatic") {
+      const autoRecipe = await import("../../automatic-project-dependency-recipe.js");
+      vi.spyOn(autoRecipe, "buildAutomaticProjectDependencyRecipe").mockImplementation(
+        async (task) => {
+          expect(task.projectId).toBe(registered.projectId);
+          expect(task.workspaceId).toBe(child.workspaceId);
+          return recipe;
         },
-        [registered.projectId]: recipe,
-      },
-    });
+      );
+      await client.patchDaemonConfig({
+        automaticProjectDependencyDonors: { [registered.projectId]: true },
+      });
+    } else {
+      await client.patchDaemonConfig({
+        projectDependencyRecipes: {
+          prj_unrelated: {
+            ...recipe,
+            projectId: "prj_unrelated",
+            donor: { id: "unrelated", digest: "b".repeat(64) },
+          },
+          [registered.projectId]: recipe,
+        },
+      });
+    }
     const foreignArgs = await own.callTool({
       name: "ensure_task_dependencies",
       arguments: { workspaceId: registered.workspaceId },

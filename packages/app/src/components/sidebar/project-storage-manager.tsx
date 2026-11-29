@@ -13,7 +13,8 @@ import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import { isProjectStoragePlacementActive } from "@/screens/new-workspace/storage-choice";
 import { confirmDialog } from "@/utils/confirm-dialog";
 
-type Client = Pick<DaemonClient, "manageProjectStorage">;
+type Client = Pick<DaemonClient, "manageProjectStorage"> &
+  Partial<Pick<DaemonClient, "getDaemonConfig" | "patchDaemonConfig">>;
 type Operation = Parameters<Client["manageProjectStorage"]>[1];
 type Snapshot = NonNullable<Awaited<ReturnType<Client["manageProjectStorage"]>>["snapshot"]>;
 type Location = Snapshot["locations"][number];
@@ -126,6 +127,13 @@ export function ProjectStorageManager({
             {t("sidebar.storage.preferInternal")}
           </Button>
         ) : null}
+        {snapshot && client.getDaemonConfig && client.patchDaemonConfig && (
+          <AutomaticDependencyDonorSetting
+            client={client}
+            serverId={serverId}
+            projectId={projectId}
+          />
+        )}
         {snapshot && (
           <LocationRegistrationForm
             key={registrationEpoch}
@@ -145,6 +153,58 @@ export function ProjectStorageManager({
         </Button>
       </View>
     </SettingsGroup>
+  );
+}
+
+function AutomaticDependencyDonorSetting({
+  client,
+  serverId,
+  projectId,
+}: {
+  client: Client;
+  serverId: string;
+  projectId: string;
+}) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const queryKey = ["project-automatic-donor", serverId, projectId] as const;
+  const query = useFetchQuery({
+    dataShape: "value",
+    queryKey,
+    queryFn: async () => {
+      const result = await client.getDaemonConfig!();
+      return result.config.automaticProjectDependencyDonors
+        ? { enabled: result.config.automaticProjectDependencyDonors[projectId] === true }
+        : null;
+    },
+    retry: false,
+    staleTimeMs: 10_000,
+  });
+  const mutation = useMutation({
+    mutationFn: async (enabled: boolean) => {
+      const result = await client.patchDaemonConfig!({
+        automaticProjectDependencyDonors: { [projectId]: enabled },
+      });
+      if (result.config.automaticProjectDependencyDonors?.[projectId] !== enabled)
+        throw Error(t("sidebar.storage.unavailable"));
+      return { enabled };
+    },
+    onSuccess: (value) => queryClient.setQueryData(queryKey, value),
+    onSettled: () => queryClient.invalidateQueries({ queryKey, exact: true }),
+  });
+  if (!query.data) return null;
+  return (
+    <View style={styles.card}>
+      <Text style={styles.detail}>{t("sidebar.storage.automaticDependenciesDescription")}</Text>
+      <Button
+        variant="outline"
+        disabled={query.isFetching || mutation.isPending}
+        onPress={() => mutation.mutate(!query.data!.enabled)}
+      >
+        {t(query.data.enabled ? "sidebar.storage.disableAutomaticDependencies" : "sidebar.storage.enableAutomaticDependencies")}
+      </Button>
+      {mutation.error && <Text accessibilityRole="alert" style={styles.detail}>{mutation.error.message}</Text>}
+    </View>
   );
 }
 

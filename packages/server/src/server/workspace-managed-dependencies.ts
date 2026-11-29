@@ -49,6 +49,7 @@ export type TaskDependencySetupCode =
   | "setup_timeout"
   | "setup_worker_unavailable"
   | "recipe_changed"
+  | "recipe_unavailable"
   | "recipe_invalid"
   | "host_protection_unavailable";
 

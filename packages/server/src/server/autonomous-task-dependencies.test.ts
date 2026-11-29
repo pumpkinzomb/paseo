@@ -277,3 +277,40 @@ it("revalidates assignment before binding setup results and preserves the one-sh
     (await f.registry.get(f.workspaceId))?.autonomousDependencyRecovery?.attemptId,
   ).toBeTruthy();
 });
+
+it("rechecks a stale project mismatch exactly once with a new recipe", async () => {
+  const f = await fixture();
+  const authority = "a".repeat(64);
+  await f.registry.update(f.workspaceId, (row) => ({
+    ...row,
+    autonomousDependencyRecovery: {
+      attemptId: randomUUID(),
+      startedAt: new Date().toISOString(),
+      failure: { code: "project_mismatch", error: "old host routing" },
+    },
+  }));
+  expect(await ensureAutonomousTaskDependencies(f.options)).toMatchObject({ code: "project_mismatch" });
+  const options = { ...f.options, recipeAuthority: () => authority };
+  expect((await Promise.all([ensureAutonomousTaskDependencies(options), ensureAutonomousTaskDependencies(options)])).map(x => x.status))
+    .toEqual(["ready", "ready"]);
+  expect(f.options.prepare).toHaveBeenCalledTimes(1);
+  expect((await f.registry.get(f.workspaceId))?.autonomousDependencyRecovery?.recipeAuthority).toBe(authority);
+});
+
+it("reports the actual prior tree instead of replaying project mismatch, without writing", async () => {
+  const f = await fixture();
+  // A symlink or file named node_modules must be preserved just like a populated directory.
+  await writeFile(path.join(f.cwd, "node_modules"), "preserve");
+  const previous = {
+    attemptId: randomUUID(),
+    startedAt: new Date().toISOString(),
+    failure: { code: "project_mismatch", error: "old host routing" },
+  };
+  await f.registry.update(f.workspaceId, (row) => ({ ...row, autonomousDependencyRecovery: previous }));
+  expect(await ensureAutonomousTaskDependencies({
+    ...f.options, recipeAuthority: () => "b".repeat(64),
+  })).toMatchObject({ code: "prior_tree" });
+  expect(await readFile(path.join(f.cwd, "node_modules"), "utf8")).toBe("preserve");
+  expect((await f.registry.get(f.workspaceId))?.autonomousDependencyRecovery).toEqual(previous);
+  expect(f.options.prepare).not.toHaveBeenCalled();
+});

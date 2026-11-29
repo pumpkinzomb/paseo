@@ -479,6 +479,7 @@ export interface PaseoDaemonConfig {
   };
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
   projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
+  automaticProjectDependencyDonors?: MutableDaemonConfig["automaticProjectDependencyDonors"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
   appendSystemPrompt?: string;
@@ -657,6 +658,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
     },
     projectDependencyRecipe: config.projectDependencyRecipe,
     projectDependencyRecipes: config.projectDependencyRecipes,
+    automaticProjectDependencyDonors: config.automaticProjectDependencyDonors,
     autoArchiveAfterMerge: config.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: config.enableTerminalAgentHooks ?? false,
     idleRuntimeCleanup: config.idleRuntimeCleanup !== false,

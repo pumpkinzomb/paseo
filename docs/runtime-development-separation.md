@@ -553,3 +553,23 @@ This does not trust a prior successful hook as proof. The hook checks only stage
 lint/format inputs, and generated declarations can differ after a clean build.
 Caches are not code or rollback copies; they can be removed when a development
 workspace is retired. They are removed with `.lab` before release promotion.
+
+#### Optional automatic npm donor preparation
+
+A host manager can enable one project in Project storage management or patch
+`daemon.automaticProjectDependencyDonors` with `{ "<project-id>": true }`. Other
+projects keep their own settings. The default is off. A trusted registered task
+on the internal workspace volume can create one donor for its committed
+dependency inputs and reuse it across tasks. Changes to dependency inputs use a
+new cache entry; it cannot overwrite older donors or adopt existing
+`node_modules`. This first automatic path uses the host's Homebrew npm, the
+local package cache, an npm v3 lockfile, integrity-pinned public registry
+packages, and no install scripts. It supports standalone npm packages only;
+pnpm, other package managers, externally enrolled workspaces, custom installers,
+and missing offline packages require a separately reviewed preparation path.
+It does not change a project's lockfile or package manager.
+
+Stored project-mismatch or missing-recipe failures may be rechecked after the
+project's recipe authority changes. The server preserves issued preparations
+and existing dependency trees; it does not reset interrupted or unrelated
+failures or grant an unlimited retry loop.

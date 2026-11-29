@@ -38,6 +38,7 @@ function reloadableConfig(
     metadataGeneration: { providers: agents.metadataGeneration?.providers ?? [] },
     projectDependencyRecipe: daemon.projectDependencyRecipe,
     projectDependencyRecipes: daemon.projectDependencyRecipes,
+    automaticProjectDependencyDonors: daemon.automaticProjectDependencyDonors,
     autoArchiveAfterMerge: daemon.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: daemon.enableTerminalAgentHooks ?? false,
     idleRuntimeCleanup: agents.idleRuntimeCleanup !== false,
@@ -2021,6 +2022,14 @@ test("project dependency recipe persists through the existing config store and e
       store.patch({ projectDependencyRecipes: { prj_alpha: a } }),
       store.patch({ projectDependencyRecipes: { prj_beta: b } }),
     ]);
+    await Promise.all([
+      store.patch({ automaticProjectDependencyDonors: { prj_alpha: true } }),
+      store.patch({ automaticProjectDependencyDonors: { prj_beta: true } }),
+    ]);
+    await store.patch({ automaticProjectDependencyDonors: { prj_alpha: false } });
+    expect(store.get().automaticProjectDependencyDonors).toEqual({ prj_alpha: false, prj_beta: true });
+    expect(loadConfig(paseoHome, { env: {} }).automaticProjectDependencyDonors)
+      .toEqual(store.get().automaticProjectDependencyDonors);
     const replacement = { ...a, donor: { id: "next", digest: "b".repeat(64) } };
     await store.patch({ projectDependencyRecipes: { prj_alpha: replacement } });
     expect(store.get().projectDependencyRecipes).toEqual({

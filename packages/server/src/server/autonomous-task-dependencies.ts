@@ -73,6 +73,7 @@ interface EnsureOptions {
   log?: (error: unknown) => void;
   maxWaitMs?: number;
   signal?: AbortSignal;
+  recipeAuthority?: (record: PersistedWorkspaceRecord) => string | undefined;
 }
 
 function setupFailure(error: unknown): Blocked {
@@ -131,6 +132,14 @@ async function checkCandidate(record: PersistedWorkspaceRecord, options: EnsureO
     await taskDependencyIdentity(record, options.serverId);
     if (await hasEntry(path.join(record.cwd, ".managed-dependency-setup.lock")))
       return writerFailure();
+    if (
+      isObsoleteRecipeFailure(record, options.recipeAuthority?.(record)) &&
+      (await hasEntry(path.join(record.cwd, "node_modules")))
+    )
+      return blocked(
+        "prior_tree",
+        "Task dependency preparation: existing node_modules has no verified receipt. Its files were preserved; inspect this task before preparing dependencies.",
+      );
     if (await hasEntry(path.join(record.cwd, ".managed-dependencies.json")))
       return blocked(
         "prior_tree",
@@ -162,6 +171,18 @@ async function verifyPrepared(
   }
 }
 
+function isObsoleteRecipeFailure(record: PersistedWorkspaceRecord, authority?: string) {
+  const recovery = record.autonomousDependencyRecovery;
+  return Boolean(
+    authority &&
+    recovery?.failure &&
+    ["project_mismatch", "recipe_unavailable"].includes(recovery.failure.code) &&
+    recovery.recipeAuthority !== authority &&
+    !record.managedDependencyPreparation &&
+    !record.externalOwnerTaskOrigin
+  );
+}
+
 async function runRetry(
   options: EnsureOptions,
   workspaceId: string,
@@ -171,10 +192,11 @@ async function runRetry(
   const attemptId = randomUUID();
   let claimed = false;
   const row = await options.registry.update(workspaceId, (latest) => {
+    const authority = match(latest) ? options.recipeAuthority?.(latest) : undefined;
     if (
       !match(latest) ||
       finalizing(latest) ||
-      latest.autonomousDependencyRecovery ||
+      (latest.autonomousDependencyRecovery && !isObsoleteRecipeFailure(latest, authority)) ||
       latest.managedDependencyPreparation?.state === "prepared" ||
       writerUnconfirmed(latest)
     )
@@ -182,7 +204,11 @@ async function runRetry(
     claimed = true;
     return {
       ...latest,
-      autonomousDependencyRecovery: { attemptId, startedAt: new Date().toISOString() },
+      autonomousDependencyRecovery: {
+        attemptId,
+        startedAt: new Date().toISOString(),
+        ...(authority ? { recipeAuthority: authority } : {}),
+      },
     };
   });
   if (!claimed || !row) return;
@@ -270,7 +296,8 @@ export async function ensureAutonomousTaskDependencies(options: EnsureOptions): 
       return verifyPrepared(options, workspaceId, match);
     if (writerUnconfirmed(record)) return writerFailure();
     const persisted = persistedAutonomousDependencyFailure(record);
-    if (persisted) return persisted;
+    if (persisted && !isObsoleteRecipeFailure(record, options.recipeAuthority?.(record)))
+      return persisted;
     if (deadlineReached()) return preparing;
 
     // Scope and exact worktree registration must be checked before claiming work.

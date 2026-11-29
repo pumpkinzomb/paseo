@@ -39,6 +39,7 @@ interface SupportedMutableConfigPatch {
   metadataGeneration?: MutableDaemonConfig["metadataGeneration"];
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
   projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
+  automaticProjectDependencyDonors?: MutableDaemonConfig["automaticProjectDependencyDonors"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
   idleRuntimeCleanup?: boolean;
@@ -258,6 +259,7 @@ const RELOADABLE_PATHS = [
   "daemon.git.maxProcessConcurrency",
   "daemon.projectDependencyRecipe",
   "daemon.projectDependencyRecipes",
+  "daemon.automaticProjectDependencyDonors",
   "daemon.autoArchiveAfterMerge",
   "daemon.enableTerminalAgentHooks",
   "daemon.appendSystemPrompt",
@@ -289,6 +291,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["daemon.git.maxProcessConcurrency", "git.maxProcessConcurrency"],
   ["daemon.projectDependencyRecipe", "projectDependencyRecipe"],
   ["daemon.projectDependencyRecipes", "projectDependencyRecipes"],
+  ["daemon.automaticProjectDependencyDonors", "automaticProjectDependencyDonors"],
   ["daemon.autoArchiveAfterMerge", "autoArchiveAfterMerge"],
   ["daemon.enableTerminalAgentHooks", "enableTerminalAgentHooks"],
   ["daemon.appendSystemPrompt", "appendSystemPrompt"],
@@ -370,6 +373,7 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
       : {}),
     projectDependencyRecipe: patch.projectDependencyRecipe,
     projectDependencyRecipes: patch.projectDependencyRecipes,
+    automaticProjectDependencyDonors: patch.automaticProjectDependencyDonors,
     ...(patch.autoArchiveAfterMerge !== undefined
       ? { autoArchiveAfterMerge: patch.autoArchiveAfterMerge }
       : {}),
@@ -904,6 +908,11 @@ function mergeMutableDaemonPatch(
       ...patch.projectDependencyRecipes,
     };
   }
+  if (patch.automaticProjectDependencyDonors !== undefined)
+    next.automaticProjectDependencyDonors = {
+      ...next.automaticProjectDependencyDonors,
+      ...patch.automaticProjectDependencyDonors,
+    };
   if (patch.autoArchiveAfterMerge !== undefined) {
     next.autoArchiveAfterMerge = patch.autoArchiveAfterMerge;
   }

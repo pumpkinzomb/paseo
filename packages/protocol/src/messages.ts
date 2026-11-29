@@ -237,6 +237,11 @@ export const ProjectDependencyRecipesSchema = z
     { message: "Each dependency recipe must match its project key" },
   );
 
+export const AutomaticProjectDependencyDonorsSchema = z.record(
+  z.string().regex(/^prj_[A-Za-z0-9_-]{1,128}$/),
+  z.boolean(),
+);
+
 export const MutableDaemonConfigSchema = z
   .object({
     // COMPAT(relayConfig): added in v0.2.6, remove after 2027-01-31 when old daemons are unsupported.
@@ -272,6 +277,7 @@ export const MutableDaemonConfigSchema = z
     }),
     projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
     projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
+    automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),
     autoArchiveAfterMerge: z.boolean().default(false),
     enableTerminalAgentHooks: z.boolean().default(false),
     // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, keep optional while old daemons are supported.
@@ -306,6 +312,7 @@ export const MutableDaemonConfigPatchSchema = z
     metadataGeneration: MutableMetadataGenerationConfigSchema.partial().optional(),
     projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
     projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
+    automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),
     autoArchiveAfterMerge: z.boolean().optional(),
     enableTerminalAgentHooks: z.boolean().optional(),
     idleRuntimeCleanup: z.boolean().optional(),

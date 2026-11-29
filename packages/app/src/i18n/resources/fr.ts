@@ -1256,6 +1256,9 @@ export const fr: TranslationResources = {
       manage: "Gérer les emplacements de stockage",
       inactive:
         "Seule la préférence est enregistrée. Le placement automatique et le déplacement des espaces existants ne sont pas activés.",
+      enableAutomaticDependencies: "Activer la préparation automatique des dépendances",
+      disableAutomaticDependencies: "Désactiver la préparation automatique des dépendances",
+      automaticDependenciesDescription: "Prépare et réutilise les dépendances npm pour les nouvelles tâches sur le stockage interne. Les fichiers existants ne sont pas remplacés.",
       preferInternal: "Enregistrer la préférence pour le stockage interne",
       chooseWorktrees: "Choisir le dossier des arbres de travail",
       chooseReleases: "Choisir le dossier des versions de dépendances",

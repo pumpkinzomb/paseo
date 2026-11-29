@@ -9,6 +9,7 @@ for (const name of [
   "verify-task-dependencies.mjs",
   "dev-update-dependencies.mjs",
   "dev-update-store.mjs",
+  "automatic-project-dependency-donor.mjs",
   "dependency-metadata-equivalence.mjs",
 ])
   await fs.copyFile(new URL("../../../scripts/" + name, import.meta.url), new URL(name, output));
