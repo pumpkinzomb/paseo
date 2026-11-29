@@ -545,3 +545,79 @@ it("keeps SDK wire touch audit out of the actual chat pane during live ingestion
     pluginProbe.transform.mockReset();
   }
 }, 30000);
+
+it("shows a Lead reaction inside exactly one user bubble without an assistant reply", async () => {
+  const serverId = "reaction-host",
+    agentId = "reaction-agent";
+  useSessionStore.getState().initializeSession(serverId, null);
+  const query = new QueryClient();
+  pluginProbe.transform.mockReset();
+  let state = { tail: [] as StreamItem[], head: [] as StreamItem[] };
+  for (const [index, messageId] of ["first", "second"].entries()) {
+    const event = AgentStreamMessageSchema.parse({
+      type: "agent_stream",
+      payload: {
+        agentId,
+        epoch: "reaction-epoch",
+        seq: index + 1,
+        timestamp: new Date(index + 1000).toISOString(),
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: {
+            type: "user_message",
+            text: "계속 진행해",
+            messageId,
+            ...(index === 1 ? { leadReaction: "👍" } : {}),
+          },
+        },
+      },
+    });
+    state = applyStreamEvent({
+      ...state,
+      event: event.payload.event,
+      timestamp: new Date(event.payload.timestamp),
+      timelineCursor: { epoch: "reaction-epoch", seq: index + 1 },
+    });
+  }
+  host.style.cssText = "display:flex;flex-direction:column;width:600px;height:400px";
+  try {
+    act(() =>
+      root.render(
+        <QueryClientProvider client={query}>
+          <ToastProvider>
+            <PaneFocusProvider
+              value={createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true })}
+            >
+              <AgentStreamView
+                agentId={agentId}
+                serverId={serverId}
+                context={{ ...wirePaneContext, id: agentId, serverId }}
+                streamItems={state.tail}
+                streamHead={state.head}
+                pendingPermissions={new Map()}
+                turnPresentation={wireTurnPresentation}
+                isInitialHistoryLoading={false}
+                revealInitialHistory
+                readOnly
+                historyPagination={wireHistoryPagination}
+              />
+            </PaneFocusProvider>
+          </ToastProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(() => {
+      const messages = host.querySelectorAll('[data-testid="user-message"]');
+      expect(messages).toHaveLength(2);
+      expect(messages[0].textContent).not.toContain("👍");
+      expect(messages[1].querySelector('[data-testid="lead-message-reaction"]')?.textContent).toBe(
+        "👍",
+      );
+      expect(host.querySelector('[data-testid="assistant-message"]')).toBeNull();
+    });
+  } finally {
+    query.clear();
+    useSessionStore.getState().clearSession(serverId);
+  }
+});

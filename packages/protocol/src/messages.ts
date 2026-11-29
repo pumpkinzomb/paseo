@@ -5,6 +5,7 @@ import {
   AvatarActionAuditSchema,
   AvatarActionInputSchema,
 } from "./avatar-gesture.js";
+import { LeadMessageReactionSchema } from "./message-reaction.js";
 import { AgentMessageSchema } from "./agent-message.js";
 import {
   HostsListRequestSchema,
@@ -795,6 +796,7 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     avatarGesture: AvatarGestureAuditSchema.optional(),
     avatarAction: AvatarActionAuditSchema.optional(),
     confirmedPlainUserText: z.literal(true).optional(),
+    leadReaction: LeadMessageReactionSchema.optional().catch(undefined),
     text: z.string(),
     messageId: z.string().optional(),
     clientMessageId: z.string().optional(),

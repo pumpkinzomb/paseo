@@ -175,8 +175,14 @@ export function projectAgentMessages(
   item: AgentTimelineItem,
   options?: { providerInput?: true },
 ): AgentTimelineItem[] {
-  if (item.type === "user_message")
-    item = { ...item, text: stripAvatarContext(stripLeadObjective(item.text)) };
+  if (item.type === "user_message") {
+    // A provider may report its native message ID, not author Paseo reaction metadata.
+    const { leadReaction, ...withoutReaction } = item;
+    item = {
+      ...(options?.providerInput ? withoutReaction : item),
+      text: stripAvatarContext(stripLeadObjective(item.text)),
+    };
+  }
   if (item.type === "user_message") {
     const messages = parseAgentMessages(item.text);
     if (messages) {

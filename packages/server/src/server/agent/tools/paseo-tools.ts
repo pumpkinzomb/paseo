@@ -1,3 +1,5 @@
+import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { LeadMessageReactionSchema } from "@getpaseo/protocol/message-reaction";
 import type { UsageReportEntry } from "@getpaseo/protocol/messages";
 import { LeadContextNoteSchema, summarizeLeadAccountUsage } from "../lead-context.js";
 import { AvatarExpressionInputSchema } from "@getpaseo/protocol/avatar-expression";
@@ -1480,6 +1482,42 @@ function createToolCatalog(
         );
         return {
           content: [{ type: "text", text: JSON.stringify(result) }],
+          structuredContent: result,
+        };
+      },
+    );
+  }
+
+  builtinNames.add("react_to_current_user_message");
+  const reactionCaller =
+    options.agentCallerBound && callerAgentId ? agentManager.getAgent(callerAgentId) : null;
+  if (
+    options.agentCallerBound &&
+    callerAgentId &&
+    !options.voiceOnly &&
+    (!reactionCaller ||
+      (!reactionCaller.internal &&
+        !reactionCaller.owner &&
+        reactionCaller.labels?.["paseo.role"] === "assistant" &&
+        !reactionCaller.labels[PARENT_AGENT_ID_LABEL]))
+  ) {
+    registerTool(
+      "react_to_current_user_message",
+      {
+        title: "React to the current user's message",
+        description:
+          "Attach one emoji to the current human message in your own Lead conversation. Use only when the emoji conveys the whole response, then end without an assistant text reply. Do not use a check mark until the requested work is verified. This is never a read receipt or an automatic status. If unavailable, reply normally.",
+        inputSchema: z.object({ emoji: LeadMessageReactionSchema }).strict(),
+      },
+      async ({ emoji }) => {
+        const result = await agentManager.reactToOwnCurrentMessage(callerAgentId, emoji);
+        return {
+          content: [
+            {
+              type: "text",
+              text: "Reaction saved. If it was your whole reply, end without posting any text.",
+            },
+          ],
           structuredContent: result,
         };
       },

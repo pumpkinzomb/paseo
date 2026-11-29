@@ -7162,3 +7162,42 @@ describe("own lead context MCP tools", () => {
     }
   });
 });
+
+describe("Lead message reaction MCP", () => {
+  it("requires a bound caller and accepts only an emoji, not a target override", async () => {
+    const reaction = vi.fn(async () => ({ reacted: true, emoji: "👍" }));
+    const manager = Object.assign(new BoundaryAgentManagerFake(), {
+      reactToOwnCurrentMessage: reaction,
+      getAgent: (id: string) => ({ labels: id === "lead-a" ? { "paseo.role": "assistant" } : {} }),
+    });
+    const options = {
+      agentManager: manager as unknown as AgentManager,
+      agentStorage: new BoundaryAgentStorageFake() as AgentStorage,
+      providerSnapshotManager:
+        new BoundaryProviderSnapshotManagerFake() as unknown as ProviderSnapshotManager,
+      callerAgentId: "lead-a",
+      logger: createTestLogger(),
+    };
+    const name = "react_to_current_user_message";
+    const unbound = await connectInMemoryMcpClient(await createAgentMcpServer(options));
+    const bound = await connectInMemoryMcpClient(
+      await createAgentMcpServer({ ...options, agentCallerBound: true }),
+    );
+    try {
+      expect((await unbound.listTools()).tools.some((tool) => tool.name === name)).toBe(false);
+      expect(
+        (await bound.callTool({ name, arguments: { emoji: "👍", agentId: "lead-b" } })).isError,
+      ).toBe(true);
+      expect((await bound.callTool({ name, arguments: { emoji: "not an emoji" } })).isError).toBe(
+        true,
+      );
+      expect(reaction).not.toHaveBeenCalled();
+      const result = await bound.callTool({ name, arguments: { emoji: "👍" } });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toEqual({ reacted: true, emoji: "👍" });
+      expect(reaction).toHaveBeenCalledExactlyOnceWith("lead-a", "👍");
+    } finally {
+      await Promise.all([unbound.close(), bound.close()]);
+    }
+  });
+});

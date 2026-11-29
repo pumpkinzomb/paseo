@@ -74,6 +74,18 @@ export class InMemoryAgentTimelineStore {
     return row ? cloneRow(row) : null;
   }
 
+  setLeadMessageReaction(
+    agentId: string,
+    seq: number,
+    reaction: NonNullable<Extract<AgentTimelineItem, { type: "user_message" }>["leadReaction"]>,
+  ): string {
+    const state = this.requireState(agentId);
+    state.projection.setLeadMessageReaction(seq, reaction);
+    // Tail catch-up otherwise discards a response at the same (epoch, maxSeq).
+    state.epoch = randomUUID();
+    return state.epoch;
+  }
+
   enrichSubmittedUserMessage(
     agentId: string,
     clientMessageId: string,

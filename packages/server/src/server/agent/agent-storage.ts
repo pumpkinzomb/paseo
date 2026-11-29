@@ -3,6 +3,10 @@ import {
   AvatarGestureAuditSchema,
   AvatarActionAuditSchema,
 } from "@getpaseo/protocol/avatar-gesture";
+import {
+  LeadMessageReactionSchema,
+  type LeadMessageReaction,
+} from "@getpaseo/protocol/message-reaction";
 import { promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -24,6 +28,15 @@ import type { AgentSessionConfig, AgentPersistenceHandle } from "./agent-sdk-typ
 import { AgentOwnerSchema, daemonExecutionKey, type DaemonAgentOwner } from "./agent-owner.js";
 import { controlsFromFeatures } from "@getpaseo/protocol/option-controls";
 import { foldFeatureValues } from "./option-controls.js";
+
+const StoredLeadMessageReactionSchema = z.object({
+  sessionId: z.string().min(1).max(512),
+  provider: z.string().min(1).max(128),
+  messageId: z.string().min(1).max(512),
+  emoji: LeadMessageReactionSchema,
+});
+type StoredLeadMessageReaction = z.infer<typeof StoredLeadMessageReactionSchema>;
+const MAX_LEAD_MESSAGE_REACTIONS = 1000;
 
 const NativeVoiceTranscriptSchema = z.object({
   messageId: z.string().uuid(),
@@ -119,6 +132,11 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   // Private view-only data. Never projected into the public agent payload or provider context.
   beforeRewindHistory: AssistantOriginalHistoryPreviewSchema.optional(),
   leadContextCheckpoint: LeadContextCheckpointSchema.optional(),
+  leadMessageReactions: z
+    .array(StoredLeadMessageReactionSchema)
+    .max(MAX_LEAD_MESSAGE_REACTIONS)
+    .optional()
+    .catch(undefined),
   lastError: z.string().nullable().optional(),
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
@@ -529,6 +547,8 @@ export class AgentStorage {
       if (existing?.beforeRewindHistory) record.beforeRewindHistory = existing.beforeRewindHistory;
       if (existing?.leadContextCheckpoint)
         record.leadContextCheckpoint = existing.leadContextCheckpoint;
+      if (existing?.leadMessageReactions)
+        record.leadMessageReactions = existing.leadMessageReactions;
       const account = existing?.usageAccounts;
       if (
         account &&
@@ -569,6 +589,43 @@ export class AgentStorage {
       if (JSON.stringify(record.usageAccounts) === JSON.stringify(accounts)) return null;
       return { ...record, usageAccounts: accounts };
     });
+  }
+
+  async saveLeadMessageReaction(
+    agentId: string,
+    input: StoredLeadMessageReaction,
+    assertCurrent: () => void,
+  ): Promise<LeadMessageReaction> {
+    await this.load();
+    const reaction = StoredLeadMessageReactionSchema.parse(input);
+    await this.queueRecordMutation(agentId, (record) => {
+      assertCurrent();
+      if (!record || !isUnownedLead(record) || record.archivedAt)
+        throw new Error("Lead conversation is not available.");
+      const previous = record.leadMessageReactions ?? [];
+      const existing = previous.find(
+        (entry) =>
+          entry.provider === reaction.provider &&
+          entry.sessionId === reaction.sessionId &&
+          entry.messageId === reaction.messageId,
+      );
+      if (existing?.emoji === reaction.emoji) return null;
+      const remaining = previous.filter((entry) => entry !== existing);
+      return {
+        ...record,
+        leadMessageReactions: [...remaining, reaction].slice(-MAX_LEAD_MESSAGE_REACTIONS),
+      };
+    });
+    const saved = this.cache
+      .get(agentId)
+      ?.leadMessageReactions?.find(
+        (entry) =>
+          entry.provider === reaction.provider &&
+          entry.sessionId === reaction.sessionId &&
+          entry.messageId === reaction.messageId,
+      );
+    if (saved?.emoji !== reaction.emoji) throw new Error("Message reaction was not saved.");
+    return saved.emoji;
   }
 
   async saveLeadContextCheckpoint(

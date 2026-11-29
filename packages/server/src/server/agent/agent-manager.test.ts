@@ -17242,3 +17242,102 @@ test.each(["success", "failure"] as const)(
     }
   },
 );
+
+test("Lead message reaction persists on the exact current user row and survives history replay", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "lead-reaction-"));
+  const registryPath = join(workdir, "agents");
+  const storage = new AgentStorage(registryPath, logger);
+  const session = new (class extends SteeringTestSession {
+    history: AgentStreamEvent[] = [];
+
+    override async *streamHistory() {
+      yield* this.history;
+    }
+  })({ provider: "codex", cwd: workdir });
+  const client = new (class extends TestAgentClient {
+    override async createSession() {
+      return session;
+    }
+  })("codex");
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  try {
+    const lead = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      labels: { "paseo.role": "assistant" },
+    });
+    const text = "계속 진행해";
+    const runTurn = async (index: number) => {
+      const clientMessageId = `submitted-${index}`;
+      const turnId = `active-turn-${index}`;
+      const item = { type: "user_message" as const, text, messageId: `provider-${index}` };
+      session.history.push({ type: "timeline", provider: "codex", item });
+      const run = drainAsyncGenerator(manager.streamAgent(lead.id, text, { clientMessageId }));
+      await manager.waitForAgentRunStart(lead.id);
+      session.pushEvent({
+        type: "timeline",
+        provider: "codex",
+        turnId,
+        item: { ...item, clientMessageId },
+      });
+      await vi.waitFor(async () =>
+        expect(
+          (await manager.getTimelineRows(lead.id)).find(
+            (row) => row.providerMessageId === item.messageId,
+          ),
+        ).toBeDefined(),
+      );
+      return { run, turnId };
+    };
+    const first = await runTurn(1);
+    session.pushEvent({ type: "turn_completed", provider: "codex", turnId: first.turnId });
+    await first.run;
+    await expect(manager.reactToOwnCurrentMessage(lead.id, "👍")).rejects.toThrow(
+      "active user turn",
+    );
+
+    const second = await runTurn(2);
+    const worker = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      labels: { "paseo.role": "assistant", [PARENT_AGENT_ID_LABEL]: lead.id },
+    });
+    await expect(manager.reactToOwnCurrentMessage(worker.id, "👍")).rejects.toThrow(
+      "lead conversation",
+    );
+    const oldEpoch = manager.fetchTimeline(lead.id, { limit: 0 }).epoch;
+    await expect(manager.reactToOwnCurrentMessage(lead.id, "👍")).resolves.toEqual({
+      reacted: true,
+      emoji: "👍",
+    });
+    // Refresh gets a new epoch even though the reaction edits metadata, not row count.
+    const newEpoch = manager.fetchTimeline(lead.id, { limit: 0 }).epoch;
+    expect(newEpoch).not.toBe(oldEpoch);
+    // Same emoji repeated by the client is idempotent.
+    await expect(manager.reactToOwnCurrentMessage(lead.id, "👍")).resolves.toMatchObject({
+      reacted: true,
+    });
+    expect(manager.fetchTimeline(lead.id, { limit: 0 }).epoch).toBe(newEpoch);
+    expect((await manager.getTimelineRows(lead.id)).map((row) => row.item)).toEqual([
+      expect.objectContaining({ type: "user_message", text, clientMessageId: "submitted-1" }),
+      expect.objectContaining({
+        type: "user_message",
+        text,
+        clientMessageId: "submitted-2",
+        leadReaction: "👍",
+      }),
+    ]);
+    expect((await manager.getTimelineRows(lead.id))[0]?.item).not.toHaveProperty("leadReaction");
+    session.pushEvent({ type: "turn_completed", provider: "codex", turnId: second.turnId });
+    await second.run;
+    await manager.flush();
+
+    expect(
+      (await new AgentStorage(registryPath, logger).get(lead.id))?.leadMessageReactions,
+    ).toEqual([{ messageId: "provider-2", provider: "codex", sessionId: session.id, emoji: "👍" }]);
+    await manager.hydrateTimelineFromProvider(lead.id, { force: true });
+    expect((await manager.getTimelineRows(lead.id)).map((row) => row.item)).toEqual([
+      { type: "user_message", text, messageId: "provider-1" },
+      { type: "user_message", text, messageId: "provider-2", leadReaction: "👍" },
+    ]);
+  } finally {
+    await manager.flush();
+    rmSync(workdir, { force: true, recursive: true });
+  }
+});

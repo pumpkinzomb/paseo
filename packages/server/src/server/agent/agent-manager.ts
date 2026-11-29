@@ -1,3 +1,4 @@
+import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import { reachedPaseoCompactionCeiling } from "./context-compaction-policy.js";
 import { LeadCompactionGate } from "./lead-compaction-gate.js";
 import { summarizeLeadContext, type LeadContextNote } from "./lead-context.js";
@@ -1756,6 +1757,92 @@ export class AgentManager {
       throw new Error("This tool is only available within your active lead conversation.");
     }
     return agent;
+  }
+
+  async reactToOwnCurrentMessage(agentId: string, emoji: LeadMessageReaction) {
+    return this.runLifecycleMutation(agentId, async () => {
+      const agent = this.requireContextLead(agentId);
+      const session = agent.session;
+      const sessionId = session.id ?? session.describePersistence()?.sessionId;
+      const turnId = agent.activeForegroundTurnId;
+      if (!sessionId || !turnId) throw new Error("A reaction requires an active user turn.");
+      const epoch = this.timelineStore.getEpoch(agentId);
+      const readTarget = () => {
+        const matches = this.timelineStore
+          .getRows(agentId)
+          .filter(
+            (row) =>
+              row.item.type === "user_message" &&
+              row.turnId === turnId &&
+              row.item.clientMessageId &&
+              !row.item.source &&
+              !row.item.avatarGesture &&
+              !row.item.avatarAction,
+          );
+        // Steered turns can carry more than one human input, with no reliable reply target.
+        return matches.length === 1 ? matches[0] : undefined;
+      };
+      const row = readTarget();
+      // A provider-native ID is necessary to safely reattach the reaction after replay.
+      if (!row?.providerMessageId)
+        throw new Error(
+          "The current user message has no stable provider identity for a reaction. Reply normally.",
+        );
+      const messageId = row.providerMessageId;
+      const assertCurrent = () => {
+        const current = this.requireContextLead(agentId);
+        if (
+          current.session !== session ||
+          current.activeForegroundTurnId !== turnId ||
+          this.timelineStore.getEpoch(agentId) !== epoch ||
+          readTarget()?.seq !== row.seq
+        )
+          throw new Error("The active user message changed.");
+      };
+      if (row.item.type === "user_message" && row.item.leadReaction === emoji) {
+        return { reacted: true as const, emoji };
+      }
+      await this.requireRegistry().saveLeadMessageReaction(
+        agentId,
+        {
+          sessionId,
+          provider: agent.provider,
+          messageId,
+          emoji,
+        },
+        assertCurrent,
+      );
+      assertCurrent();
+      this.agentStreamCoalescer.flushAndDiscard(agentId);
+      const updatedEpoch = this.timelineStore.setLeadMessageReaction(agentId, row.seq, emoji);
+      const updatedRow = this.timelineStore.getRows(agentId).find(({ seq }) => seq === row.seq);
+      if (updatedRow) this.enqueueDurableTimelineUpdate(agentId, updatedRow);
+      this.dispatch({ type: "timeline_replacement", agentId, epoch: updatedEpoch });
+      return { reacted: true as const, emoji };
+    });
+  }
+
+  private async mergeLeadMessageReactions(
+    agent: ActiveManagedAgent,
+    events: Extract<AgentStreamEvent, { type: "timeline" }>[],
+  ): Promise<void> {
+    const sessionId = agent.session.id ?? agent.session.describePersistence()?.sessionId;
+    if (!sessionId) return;
+    const saved = (await this.registry?.get(agent.id))?.leadMessageReactions ?? [];
+    if (!saved.length) return;
+    const byMessage = new Map(
+      saved
+        .filter(
+          (reaction) => reaction.sessionId === sessionId && reaction.provider === agent.provider,
+        )
+        .map((reaction) => [reaction.messageId, reaction.emoji] as const),
+    );
+    for (const event of events) {
+      if (event.item.type !== "user_message" || event.item.source || !event.item.messageId)
+        continue;
+      const leadReaction = byMessage.get(event.item.messageId);
+      if (leadReaction) event.item = { ...event.item, leadReaction };
+    }
   }
 
   async readOwnLeadContext(agentId: string) {
@@ -7441,6 +7528,7 @@ export class AgentManager {
     }
 
     await this.mergeNativeVoiceHistory(agent, historyEvents);
+    await this.mergeLeadMessageReactions(agent, historyEvents);
     this.agentStreamCoalescer.flushAndDiscard(agent.id);
     await this.deleteCommittedTimeline(agent.id);
     this.timelineStore.delete(agent.id);
@@ -7512,6 +7600,7 @@ export class AgentManager {
     }
 
     await this.mergeNativeVoiceHistory(agent, historyEvents);
+    await this.mergeLeadMessageReactions(agent, historyEvents);
 
     // The replay is the timeline, so drop the rows a previous hydration committed.
     // Keeping them would leave getTimelineRows reading one copy per hydration.

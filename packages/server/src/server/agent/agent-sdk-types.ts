@@ -1,3 +1,4 @@
+import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import type { AvatarGestureAudit, AvatarActionAudit } from "@getpaseo/protocol/avatar-gesture";
 import type { NativeVoiceConnection, NativeVoiceEvent } from "./native-voice.js";
 import type { AvatarReactionRequest, AvatarReactionResult } from "./avatar-reaction.js";
@@ -417,6 +418,7 @@ export type AgentTimelineItem =
       voiceCallId?: string;
       source?: string;
       confirmedPlainUserText?: true;
+      leadReaction?: LeadMessageReaction;
       text: string;
       messageId?: string;
       clientMessageId?: string;

@@ -1,3 +1,4 @@
+import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type { AvatarGestureAudit, AvatarActionAudit } from "@getpaseo/protocol/avatar-gesture";
 import type {
@@ -98,6 +99,7 @@ export interface UserMessageItem {
   avatarAction?: AvatarActionAudit;
   source?: string;
   confirmedPlainUserText?: true;
+  leadReaction?: LeadMessageReaction;
   voiceCallId?: string;
   /** Attribution added by presentation for received agent messages. */
   sender?: AgentMessage["sender"];
@@ -118,6 +120,7 @@ export interface UserMessageInput {
   avatarAction?: AvatarActionAudit;
   source?: string;
   confirmedPlainUserText?: true;
+  leadReaction?: LeadMessageReaction;
   voiceCallId?: string;
   id?: string;
   clientMessageId?: string;
@@ -137,6 +140,7 @@ export function createUserMessage(input: UserMessageInput): UserMessageItem {
   }
   return {
     kind: "user_message",
+    ...(input.leadReaction ? { leadReaction: input.leadReaction } : {}),
     ...(input.confirmedPlainUserText ? { confirmedPlainUserText: true } : {}),
     ...(input.avatarGesture ? { avatarGesture: input.avatarGesture } : {}),
     ...(input.avatarAction ? { avatarAction: input.avatarAction } : {}),
@@ -253,6 +257,7 @@ function sameUserMessage(existing: UserMessageItem, merged: UserMessageItem): bo
   return (
     existing.id === merged.id &&
     existing.source === merged.source &&
+    existing.leadReaction === merged.leadReaction &&
     existing.confirmedPlainUserText === merged.confirmedPlainUserText &&
     existing.avatarGesture === merged.avatarGesture &&
     existing.avatarAction === merged.avatarAction &&
@@ -297,6 +302,7 @@ function produceUserMessage(
   const merged = createUserMessage({
     ...presentation,
     source: incoming.source ?? existing.source,
+    leadReaction: incoming.leadReaction ?? existing.leadReaction,
     confirmedPlainUserText: incoming.confirmedPlainUserText ?? existing.confirmedPlainUserText,
     avatarGesture: incoming.avatarGesture ?? existing.avatarGesture,
     avatarAction: incoming.avatarAction ?? existing.avatarAction,
@@ -967,6 +973,7 @@ function appendUserMessage(
   timelineCursor?: TimelinePosition,
   turnId?: string,
   confirmedPlainUserText?: true,
+  leadReaction?: LeadMessageReaction,
 ): StreamItem[] {
   const { chunk, hasContent } = normalizeChunk(text);
   if (!hasContent) {
@@ -981,6 +988,7 @@ function appendUserMessage(
     timelineCursor,
     turnId,
     confirmedPlainUserText,
+    leadReaction,
     text: chunk,
     timestamp,
   });
@@ -1708,6 +1716,7 @@ function reduceTimelineEvent(
         timelineCursor,
         event.turnId,
         item.confirmedPlainUserText,
+        item.leadReaction,
       );
     case "assistant_message":
       return appendAssistantMessage(
@@ -2143,6 +2152,7 @@ function applyCanonicalUserMessageEvent(params: {
     messageId: event.item.messageId,
     source: event.item.source,
     confirmedPlainUserText: event.item.confirmedPlainUserText,
+    leadReaction: event.item.leadReaction,
     avatarGesture: event.item.avatarGesture,
     avatarAction: event.item.avatarAction,
     voiceCallId: event.item.voiceCallId,

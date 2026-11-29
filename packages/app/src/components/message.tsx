@@ -1,3 +1,4 @@
+import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { MessagePreview, MessageSender } from "@/components/user-message";
 import { useStableEvent } from "@/hooks/use-stable-event";
@@ -105,6 +106,7 @@ interface UserMessageProps {
   isFirstInGroup?: boolean;
   isLastInGroup?: boolean;
   isPending?: boolean;
+  leadReaction?: LeadMessageReaction;
   canEditLatest?: boolean;
   disableOuterSpacing?: boolean;
 }
@@ -294,6 +296,7 @@ function shouldStopDetailWheelPropagation(detailRoot: HTMLElement, event: WheelE
 }
 
 const userMessageStylesheet = StyleSheet.create((theme) => ({
+  reaction: { alignSelf: "flex-end", fontSize: 15, paddingTop: 2 },
   container: {
     flexDirection: "row",
     justifyContent: "flex-end",
@@ -405,6 +408,7 @@ export const UserMessage = memo(function UserMessage({
   isFirstInGroup = true,
   isLastInGroup = true,
   isPending = false,
+  leadReaction,
   canEditLatest = false,
   disableOuterSpacing,
 }: UserMessageProps) {
@@ -519,6 +523,11 @@ export const UserMessage = memo(function UserMessage({
               </Text>
             ) : null}
           </MessagePreview>
+          {leadReaction ? (
+            <Text testID="lead-message-reaction" style={userMessageStylesheet.reaction}>
+              {leadReaction}
+            </Text>
+          ) : null}
         </View>
         {hasText ? (
           <View

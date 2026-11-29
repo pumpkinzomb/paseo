@@ -161,6 +161,31 @@ describe("plugin timeline rows", () => {
 });
 
 describe("user message identity", () => {
+  it("keeps a Lead reaction on the correct optimistic row even when two texts are identical", () => {
+    const timestamp = new Date("2026-08-15T10:00:00Z");
+    const first = createUserMessage({ messageId: "other", text: "same", timestamp });
+    const own = createUserMessage({ clientMessageId: "submitted", text: "same", timestamp });
+    const result = applyStreamEvent({
+      tail: [first, own],
+      head: [],
+      event: {
+        type: "timeline",
+        provider: "codex",
+        item: {
+          type: "user_message",
+          text: "same",
+          clientMessageId: "submitted",
+          messageId: "provider-native",
+          leadReaction: "👍",
+        },
+      },
+      timestamp,
+    });
+    expect(result.tail).toHaveLength(2);
+    expect(result.tail[0]).not.toHaveProperty("leadReaction");
+    expect(result.tail[1]).toMatchObject({ messageId: "provider-native", leadReaction: "👍" });
+  });
+
   it("replaces provisional optimistic turn membership with canonical membership", () => {
     const optimistic = createUserMessage({
       clientMessageId: "hello-client",

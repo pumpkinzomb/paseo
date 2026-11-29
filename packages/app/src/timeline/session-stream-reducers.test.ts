@@ -555,6 +555,47 @@ describe("processTimelineResponse", () => {
     expect(result.head).toEqual([newerLive]);
   });
 
+  it("refreshes a Lead reaction at the same sequence without touching an identical prior message", () => {
+    const text = "계속 진행해";
+    const entries = [1, 2].map((seq) => ({
+      ...makeTimelineEntry(seq, text, "user_message"),
+      item: {
+        type: "user_message" as const,
+        text,
+        messageId: `message-${seq}`,
+        ...(seq === 2 ? { leadReaction: "👍" as const } : {}),
+      },
+    }));
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: entries.map((entry) =>
+        createUserMessage({
+          messageId: entry.item.messageId,
+          text,
+          timestamp: new Date(entry.timestamp),
+        }),
+      ),
+      currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 2 },
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        epoch: "epoch-reaction",
+        window: { minSeq: 1, maxSeq: 2, nextSeq: 3 },
+        startCursor: { seq: 1 },
+        endCursor: { seq: 2 },
+        entries,
+      },
+    });
+    expect(result.tail).toHaveLength(2);
+    expect(result.tail[0]).not.toHaveProperty("leadReaction");
+    expect(result.tail[1]).toMatchObject({
+      kind: "user_message",
+      messageId: "message-2",
+      leadReaction: "👍",
+    });
+    expect(result.cursor).toEqual({ epoch: "epoch-reaction", startSeq: 1, endSeq: 2 });
+  });
+
   it("replaces destructively when a resume tail has a new epoch", () => {
     const acknowledged: StreamItem = {
       ...makeSubmittedUserMessage("acknowledged old prompt", "client-acknowledged"),

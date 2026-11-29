@@ -1,3 +1,4 @@
+import type { LeadMessageReaction } from "./message-reaction.js";
 import type { AgentMessage } from "./agent-message.js";
 import type { AvatarGestureAudit, AvatarActionAudit } from "./avatar-gesture.js";
 import type {
@@ -411,6 +412,7 @@ export type AgentTimelineItem =
       voiceCallId?: string;
       source?: string;
       confirmedPlainUserText?: true;
+      leadReaction?: LeadMessageReaction;
       text: string;
       messageId?: string;
       clientMessageId?: string;
