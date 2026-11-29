@@ -3209,7 +3209,7 @@ export class Session {
       this.dispatchAgentObservationMessage(msg, source) ??
       this.dispatchHubExecutionMessage(msg) ??
       this.dispatchCreationMessage(msg, source) ??
-      this.dispatchAgentLifecycleMessage(msg) ??
+      this.dispatchAgentLifecycleMessage(msg, source) ??
       this.dispatchAgentConfigMessage(msg) ??
       this.dispatchCheckoutMessage(msg) ??
       this.dispatchWorkspaceLifecycleMessage(msg) ??
@@ -3919,7 +3919,10 @@ export class Session {
     }
   }
 
-  private dispatchAgentLifecycleMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+  private dispatchAgentLifecycleMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
     switch (msg.type) {
       case "fetch_agents_request":
         return this.handleFetchAgents(msg);
@@ -3936,7 +3939,7 @@ export class Session {
       case "close_items_request":
         return this.handleCloseItemsRequest(msg);
       case "update_agent_request":
-        return this.handleUpdateAgentRequest(msg.agentId, msg.name, msg.labels, msg.requestId);
+        return this.handleUpdateAgentRequest(msg, source);
       case "project.rename.request":
         return this.handleProjectRenameRequest(msg.projectId, msg.customName, msg.requestId);
       case "project.icon.set.request":
@@ -4821,11 +4824,10 @@ export class Session {
   }
 
   private async handleUpdateAgentRequest(
-    agentId: string,
-    name: string | undefined,
-    labels: Record<string, string> | undefined,
-    requestId: string,
+    msg: Extract<SessionInboundMessage, { type: "update_agent_request" }>,
+    source?: object,
   ): Promise<void> {
+    const { agentId, name, labels, projectLeadLink, requestId } = msg;
     this.sessionLogger.info(
       {
         agentId,
@@ -4837,6 +4839,26 @@ export class Session {
     );
 
     try {
+      if (projectLeadLink) {
+        if (name !== undefined || labels !== undefined)
+          throw new Error("Change project lead links separately from other settings");
+        const isAuthorized = () =>
+          Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) &&
+          !this.isCleanedUp &&
+          this.authorization.allowsPermission("workspace.manage") &&
+          this.authorization.allowsPermission("access.manage");
+        if (!isAuthorized())
+          throw new Error("Authenticated owner permission required to manage project leads");
+        await this.agentManager.changeProjectLeadLink(agentId, projectLeadLink, isAuthorized);
+        this.emitForSource(
+          {
+            type: "update_agent_response",
+            payload: { requestId, agentId, accepted: true, error: null },
+          },
+          source,
+        );
+        return;
+      }
       const result = await updateAgentCommand(
         { agentManager: this.agentManager },
         { agentId, name, labels },
@@ -4873,7 +4895,7 @@ export class Session {
           content: `Failed to update agent: ${getErrorMessage(error)}`,
         },
       });
-      this.emit({
+      const response = {
         type: "update_agent_response",
         payload: {
           requestId,
@@ -4881,7 +4903,9 @@ export class Session {
           accepted: false,
           error: getErrorMessageOr(error, "Failed to update agent"),
         },
-      });
+      } as const;
+      if (projectLeadLink) this.emitForSource(response, source);
+      else this.emit(response);
     }
   }
 

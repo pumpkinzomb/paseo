@@ -2185,6 +2185,15 @@ export const es: TranslationResources = {
   menu: {
     backdrop: "Fondo del menú",
   },
+  projectLeads: {
+    title: "Líderes de proyecto",
+    supervisor: "Coordinador",
+    unavailable: "Líder de proyecto no disponible",
+    unlink: "Desvincular {{lead}}",
+    link: "Vincular un líder de proyecto existente",
+    none: "No hay líderes aptos en este host",
+    disconnected: "El host está desconectado",
+  },
   subagents: {
     parent: {
       backToParent: "Volver al padre",

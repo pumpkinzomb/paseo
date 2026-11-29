@@ -2592,6 +2592,15 @@ export const en = {
   menu: {
     backdrop: "Menu backdrop",
   },
+  projectLeads: {
+    title: "Project leads",
+    supervisor: "Coordinator",
+    unavailable: "Unavailable project lead",
+    unlink: "Unlink {{lead}}",
+    link: "Link an existing project lead",
+    none: "No eligible leads on this host",
+    disconnected: "Host is disconnected",
+  },
   subagents: {
     parent: {
       backToParent: "Back to parent",

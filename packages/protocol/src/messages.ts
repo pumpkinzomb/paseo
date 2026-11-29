@@ -1091,6 +1091,10 @@ export const UpdateAgentRequestMessageSchema = z.object({
   agentId: z.string(),
   name: z.string().optional(),
   labels: z.record(z.string(), z.string()).optional(),
+  projectLeadLink: z.object({
+    projectLeadId: z.string().min(1).max(160),
+    linked: z.boolean(),
+  }).optional(),
   requestId: z.string(),
 });
 
@@ -4943,6 +4947,7 @@ export const ServerInfoStatusPayloadSchema = z
         ownedSubscriptions: z.boolean().optional(),
         providerOptionControls: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
+        projectLeadLinks: z.boolean().optional(),
         avatarExpressions: z.boolean().optional(),
         avatarPresence: z.boolean().optional(),
         avatarGestures: z.boolean().optional(),

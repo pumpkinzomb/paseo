@@ -2574,6 +2574,15 @@ export const ko: TranslationResources = {
   menu: {
     backdrop: "메뉴 배경",
   },
+  projectLeads: {
+    title: "프로젝트 리드",
+    supervisor: "총괄 리드",
+    unavailable: "열 수 없는 프로젝트 리드",
+    unlink: "{{lead}} 연결 해제",
+    link: "기존 프로젝트 리드 연결",
+    none: "이 호스트에 연결할 수 있는 리드가 없어",
+    disconnected: "호스트 연결이 끊겼어",
+  },
   subagents: {
     parent: {
       backToParent: "상위 에이전트로 돌아가기",

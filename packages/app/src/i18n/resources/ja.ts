@@ -2157,6 +2157,15 @@ export const ja: TranslationResources = {
   menu: {
     backdrop: "メニューの背景",
   },
+  projectLeads: {
+    title: "プロジェクトリード",
+    supervisor: "統括リード",
+    unavailable: "利用できないプロジェクトリード",
+    unlink: "{{lead}} のリンクを解除",
+    link: "既存のプロジェクトリードをリンク",
+    none: "このホストにリンク可能なリードがいません",
+    disconnected: "ホストに接続されていません",
+  },
   subagents: {
     parent: {
       backToParent: "親に戻る",

@@ -2172,6 +2172,15 @@ export const ru: TranslationResources = {
   menu: {
     backdrop: "Фон меню",
   },
+  projectLeads: {
+    title: "Руководители проектов",
+    supervisor: "Координатор",
+    unavailable: "Руководитель проекта недоступен",
+    unlink: "Отвязать {{lead}}",
+    link: "Привязать существующего руководителя проекта",
+    none: "На этом хосте нет подходящих руководителей",
+    disconnected: "Хост отключён",
+  },
   subagents: {
     parent: {
       backToParent: "Назад к родителю",

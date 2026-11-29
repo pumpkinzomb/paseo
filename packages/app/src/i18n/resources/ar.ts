@@ -2131,6 +2131,15 @@ export const ar: TranslationResources = {
   menu: {
     backdrop: "خلفية القائمة",
   },
+  projectLeads: {
+    title: "قادة المشاريع",
+    supervisor: "المنسق",
+    unavailable: "قائد المشروع غير متاح",
+    unlink: "إلغاء ربط {{lead}}",
+    link: "ربط قائد مشروع حالي",
+    none: "لا يوجد قادة مؤهلون على هذا المضيف",
+    disconnected: "المضيف غير متصل",
+  },
   subagents: {
     parent: {
       backToParent: "العودة إلى الوكيل الأصلي",

@@ -1,3 +1,4 @@
+import { ProjectLeadsTrack } from "@/project-leads/track";
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { memo, useCallback, useMemo, type ReactElement } from "react";
 import { BackgroundWorkTrack, createHostBackgroundWorkModel } from "@/background-work";
@@ -123,6 +124,7 @@ export const AgentTracks = memo(function AgentTracks({
     <ComposerTrackBar>
       <BackgroundWorkTrack model={backgroundModel} count={backgroundWorkCount} />
       {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
+      <ProjectLeadsTrack serverId={serverId} agentId={agentId} />
       <AgentTaskList tasks={tasks} />
       <SubagentsTrack
         serverId={serverId}

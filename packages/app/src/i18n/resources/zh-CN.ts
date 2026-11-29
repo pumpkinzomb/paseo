@@ -2105,6 +2105,15 @@ export const zhCN: TranslationResources = {
   menu: {
     backdrop: "菜单背景",
   },
+  projectLeads: {
+    title: "项目负责人",
+    supervisor: "总负责人",
+    unavailable: "项目负责人不可用",
+    unlink: "解除与 {{lead}} 的关联",
+    link: "关联现有项目负责人",
+    none: "此主机上没有可关联的负责人",
+    disconnected: "主机已断开连接",
+  },
   subagents: {
     parent: {
       backToParent: "返回父代理",

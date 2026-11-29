@@ -2184,6 +2184,15 @@ export const fr: TranslationResources = {
   menu: {
     backdrop: "Arrière-plan du menu",
   },
+  projectLeads: {
+    title: "Responsables de projet",
+    supervisor: "Coordinateur",
+    unavailable: "Responsable de projet indisponible",
+    unlink: "Dissocier {{lead}}",
+    link: "Associer un responsable de projet existant",
+    none: "Aucun responsable éligible sur cet hôte",
+    disconnected: "L’hôte est déconnecté",
+  },
   subagents: {
     parent: {
       backToParent: "Retour au parent",

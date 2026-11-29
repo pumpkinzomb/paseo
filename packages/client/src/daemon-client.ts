@@ -3718,8 +3718,14 @@ export class DaemonClient {
 
   async updateAgent(
     agentId: string,
-    updates: { name?: string; labels?: Record<string, string> },
+    updates: {
+      name?: string;
+      labels?: Record<string, string>;
+      projectLeadLink?: { projectLeadId: string; linked: boolean };
+    },
   ): Promise<void> {
+    if (updates.projectLeadLink && !this.getLastServerInfoMessage()?.features?.projectLeadLinks)
+      throw new Error("Update the host to manage project leads");
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "update_agent_request",
@@ -3728,6 +3734,7 @@ export class DaemonClient {
       ...(updates.labels && Object.keys(updates.labels).length > 0
         ? { labels: updates.labels }
         : {}),
+      projectLeadLink: updates.projectLeadLink,
       requestId,
     });
     const payload = await this.sendRequest({

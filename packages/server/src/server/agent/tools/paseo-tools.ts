@@ -2582,6 +2582,28 @@ function createToolCatalog(
   }
 
   registerTool(
+    "list_project_leads",
+    {
+      title: "List managed project leads",
+      description: "List only the independent project leads the owner linked to you. Use their agentId with send_agent_prompt to delegate a project objective; each lead manages its own workers. These links do not grant new access or approvals.",
+      inputSchema: {},
+      outputSchema: { leads: z.array(z.object({
+        agentId: z.string(),
+        workspaceId: z.string(),
+        title: z.string(),
+        status: z.string(),
+      })) },
+    },
+    async () => {
+      if (!callerAgentId) throw new PaseoToolInputError("This tool requires an agent-scoped session.");
+      return {
+        content: [],
+        structuredContent: ensureValidJson({ leads: await agentManager.listLinkedProjectLeads(callerAgentId) }),
+      };
+    },
+  );
+
+  registerTool(
     "list_agents",
     {
       title: "List agents",

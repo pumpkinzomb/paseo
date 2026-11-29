@@ -1,3 +1,9 @@
+import {
+  isIndependentLead,
+  PROJECT_LEAD_LINKS_KEY,
+  readProjectLeadIds,
+} from "@getpaseo/protocol/project-lead-links";
+import { planProjectLeadLink, type ProjectLeadLinkChange } from "./project-lead-links.js";
 import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import { reachedPaseoCompactionCeiling } from "./context-compaction-policy.js";
 import { LeadCompactionGate } from "./lead-compaction-gate.js";
@@ -2128,6 +2134,11 @@ export class AgentManager {
     agentId: string | undefined,
     options: CreateAgentOptions,
   ): Promise<ManagedAgent> {
+    // A fork/new agent is never implicitly a coordinator.
+    if (options.metadata && Object.hasOwn(options.metadata, PROJECT_LEAD_LINKS_KEY)) {
+      const { [PROJECT_LEAD_LINKS_KEY]: _link, ...metadata } = options.metadata;
+      options = { ...options, metadata };
+    }
     const resolvedAgentId = validateAgentId(agentId ?? this.idFactory(), "createAgent");
     this.assertCascadeDeletionAttachmentAvailable(resolvedAgentId, options.labels);
     return this.trackAgentRegistrationOperation(() =>
@@ -3779,11 +3790,73 @@ export class AgentManager {
     });
   }
 
+  private projectLeadLinkTail: Promise<unknown> = Promise.resolve();
+
+  async changeProjectLeadLink(
+    coordinatorId: string,
+    change: ProjectLeadLinkChange,
+    authorized: () => boolean,
+  ): Promise<void> {
+    // Serialize the graph validation and mutation across coordinators.
+    const operation = this.projectLeadLinkTail.then(() =>
+      this.runLifecycleMutation(coordinatorId, async () => {
+        const records = await this.requireRegistry().listAll();
+        const coordinator = records.find((record) => record.id === coordinatorId);
+        if (!coordinator || !isIndependentLead(coordinator))
+          throw Error("Coordinator must be an independent lead");
+        const next = planProjectLeadLink(coordinator, records, change);
+        if (!authorized()) throw Error("Owner authorization expired");
+        const current = readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]);
+        if (next.length === current.length && next.every((id, i) => id === current[i])) return;
+        const live = this.agents.get(coordinatorId);
+        const value = next.length > 0 ? next : null;
+        const patch = { [PROJECT_LEAD_LINKS_KEY]: value };
+        if (!live) {
+          const record = await this.writeStoredMetadata(coordinatorId, { metadata: patch });
+          this.dispatchStoredAgentState(record);
+          return;
+        }
+        const previous = live.metadata;
+        live.metadata = applyRecordPatch<JsonValue>(previous, patch);
+        try {
+          await this.persistSnapshot(live);
+        } catch (error) {
+          live.metadata = previous;
+          throw error;
+        }
+        this.emitState(live, { persist: false });
+      }),
+    );
+    this.projectLeadLinkTail = operation.catch(() => undefined);
+    await operation;
+  }
+
+  async listLinkedProjectLeads(coordinatorId: string) {
+    const registry = this.requireRegistry();
+    const coordinator = await registry.get(coordinatorId);
+    if (!coordinator || !isIndependentLead(coordinator)) return [];
+    const records = await Promise.all(
+      readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]).map((id) => registry.get(id)),
+    );
+    return records.flatMap((record) => {
+      if (!record || !isIndependentLead(record)) return [];
+      const live = this.agents.get(record.id);
+      return [{
+        agentId: record.id,
+        title: live?.config.title ?? record.title ?? "Lead agent",
+        workspaceId: record.workspaceId!,
+        status: live?.lifecycle ?? record.lastStatus,
+      }];
+    });
+  }
+
   /** Applies a plugin-metadata patch (null removes a key) and returns the stored result. */
   async setMetadata(
     agentId: string,
     patch: Record<string, JsonValue | null>,
   ): Promise<AgentMetadata> {
+    if (Object.hasOwn(patch, PROJECT_LEAD_LINKS_KEY))
+      throw new Error("Use owner project lead controls to change supervision links.");
     if (Object.hasOwn(patch, LEAD_OBJECTIVE_KEY))
       throw new Error("Use the lead objective command to update the agreed objective.");
     return this.runLifecycleMutation(agentId, async () => {
