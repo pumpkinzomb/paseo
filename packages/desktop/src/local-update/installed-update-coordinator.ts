@@ -191,9 +191,12 @@ export async function createInstalledUpdateCoordinator({
       maxBuffer: 16384,
     });
   }
-  async function verifyApproval() {
+  async function assertApprovalUnchanged() {
     if (JSON.stringify(await json(file)) !== JSON.stringify(raw))
       throw Error("Approved update changed");
+  }
+  async function verifyApproval() {
+    await assertApprovalUnchanged();
     await verifyRunningBundle(
       revision,
       revision === c.nextRevision ? c.nextVersion : c.original.version,
@@ -346,6 +349,10 @@ export async function createInstalledUpdateCoordinator({
     }
     // Retention is best-effort and must never turn a successful Apply into a failure.
     void (async () => {
+      // A direct install finalizes the handoff before its exact ZIP is enrolled.
+      // Historical cleanup needs the current archive and shares the operator's
+      // locks; starting early both fails that check and starves enrollment.
+      await waitForRetirementArchive();
       let retrySweep = false;
       log.info("Installed update retirement sweep started", { version: c.nextVersion });
       try {
@@ -485,6 +492,39 @@ export async function createInstalledUpdateCoordinator({
         sha512: approval.zipSha512,
       },
     });
+  }
+  async function waitForRetirementArchive() {
+    const retryMs = 2000;
+    const until = Date.now() + 15 * 60 * 1000;
+    const candidates = [
+      path.join(root, "version-references-v1", c.token + ".json"),
+      path.join(root, "candidates", c.token, "candidate.zip"),
+    ];
+    let announced = false;
+    for (;;) {
+      await assertApprovalUnchanged();
+      const present = await Promise.all(candidates.map((file) => lstat(file).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return false;
+          throw error;
+        },
+      )));
+      if (present.some(Boolean)) {
+        await verifyApproval();
+        await verifyArchive();
+        return;
+      }
+      if (Date.now() >= until) throw Error("Installed archive is not registered for cleanup");
+      if (!announced) {
+        announced = true;
+        log.info("Installed update cleanup waiting for the current archive", {
+          version: c.nextVersion,
+        });
+      }
+      // This wait never acquires a native, publication, or archive lock.
+      await delayWithAbort(retryMs, undefined, { ref: false });
+    }
   }
   async function assertArchiveUnchanged(expected: Awaited<ReturnType<typeof verifyArchive>>) {
     const observed = await verifyArchive();

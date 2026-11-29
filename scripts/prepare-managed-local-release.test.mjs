@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   assertOfferUsesManagedInputs,
   enrollManagedVerificationExtract,
+  isOlderManagedProducerJob,
   managedReviewInputs,
   prepareManagedLocalRelease,
   prepareManagedProjectRelease,
@@ -852,4 +853,18 @@ test("project placement rejects a replacement clone after compile and before sig
     /exact isolated release producer changed/,
   );
   assert.ok(!f.calls.includes("signed"));
+});
+
+
+test("only older registered local releases or builds can enter terminal cleanup", () => {
+  const current = { namespace: "personal", version: "0.16.67", build: "20261129.6.0" };
+  const older = (override) => isOlderManagedProducerJob({ ...current, ...override }, current);
+  assert.equal(older({ version: "0.16.9", build: "20261130.2.0" }), true);
+  assert.equal(older({ version: "0.16.66" }), true);
+  assert.equal(older({ build: "20261129.5.0" }), true);
+  assert.equal(older({}), false);
+  assert.equal(older({ build: "20261129.10.0" }), false);
+  assert.equal(older({ version: "0.16.68" }), false);
+  assert.equal(older({ version: "0.16.67-beta.1" }), false);
+  assert.equal(older({ namespace: "other", version: "0.16.66" }), false);
 });

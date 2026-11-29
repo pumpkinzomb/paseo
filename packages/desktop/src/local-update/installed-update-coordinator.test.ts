@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
   retireArchive: vi.fn(async () => []),
   retireOlderByVersion: vi.fn(async () => null),
   warn: vi.fn(),
+  info: vi.fn(),
   retireBackups: vi.fn(async (_input: { userHome: string }) => {}),
   legacyBatch: vi.fn<
     (
@@ -51,7 +52,7 @@ const state = vi.hoisted(() => ({
   >(async () => null),
 }));
 vi.mock("../profile/registered-port-vacancy.js", () => ({ assertRegisteredPortVacant: state.verifyOfflinePort }));
-vi.mock("electron-log/main", () => ({ default: { warn: state.warn, info: vi.fn() } }));
+vi.mock("electron-log/main", () => ({ default: { warn: state.warn, info: state.info } }));
 vi.mock("electron", () => ({
   app: { isPackaged: true, getAppPath: () => state.appPath, getVersion: () => state.version },
   autoUpdater: {},
@@ -835,6 +836,25 @@ it("official cold startup sends a verified offline native handoff through finali
   expect(state.retireBackups).not.toHaveBeenCalled();
 });
 
+it("does not start historical cleanup until the installed update's ZIP exists", async () => {
+  const f = await completedStartupFixture(false);
+  const zip = path.join(f.root, "candidates", f.c.token, "candidate.zip");
+  const contents = await fs.readFile(zip);
+  await fs.unlink(zip);
+  const coordinator = (await createLiveInstalledUpdateCoordinator())!;
+  await coordinator.resumeIfPending();
+  await vi.waitFor(() => expect(state.info).toHaveBeenCalledWith(
+    "Installed update cleanup waiting for the current archive",
+    { version: f.c.nextVersion },
+  ));
+  expect(state.retireBackups).not.toHaveBeenCalled();
+  expect(state.candidates).not.toHaveBeenCalled();
+  await fs.writeFile(zip, contents, { mode: 0o600 });
+  await vi.waitFor(() => expect(state.retireBackups).toHaveBeenCalledTimes(1), { timeout: 3000 });
+  coordinator.onServerConnected?.();
+  expect(state.retireBackups).toHaveBeenCalledTimes(1);
+});
+
 it("logs failed scratch discovery and retries once without another startup check", async () => {
   await completedStartupFixture(false);
   state.candidates.mockRejectedValueOnce(Error("disposable fixture discovery failed"));
@@ -906,6 +926,9 @@ it.each(["dev", "ino"] as const)(
   "handles archived update %s changes without granting write authority",
   async (field) => {
     const f = await completedStartupFixture(true);
+    // The valid initial finalization queues an asynchronous sweep. Join that
+    // fixture pass before mutating its evidence or resetting the spies.
+    await vi.waitFor(() => expect(state.retireOlderByVersion).toHaveBeenCalledTimes(1));
     const proof = path.join(path.dirname(f.receiptPath), "finalization-v1.json");
     const archived = JSON.parse(await fs.readFile(proof, "utf8"));
     delete archived.volumeUuid; // old releases had only the transient device identity

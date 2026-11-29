@@ -168,7 +168,9 @@ Build prerequisites after the owner prepares the personal team:
    Use the managed prepare command for every local production signing. It
    takes one local product-wide producer lease before the version checkpoint,
    independent of the checkout and producer volume. A second caller does not
-   start work while the lease is held. A retry with an exact sealed input
+   start work while the lease is held. Sealing checks older registered producer
+   jobs across workspaces, including older versions. Unregistered scratch and
+   jobs referenced by the updater are outside that terminal cleanup. A retry with an exact sealed input
    reuses its original receipt and token after verifying the artifact; it
    never signs a second copy for that build. A crashed pre-sign attempt is
    reclaimed only after its exact scratch and stopped writers are proved.
@@ -331,6 +333,8 @@ or handoff digests. It does not grant signature, update, or deletion authority.
 
 The packaged post-Apply retirement coordinator starts from the exact finalized
 signed bundle and matching live daemon registration, not a build-folder scan.
+It waits for the current archive without holding any update locks so a direct
+installer can register the ZIP before cleanup acquires those locks.
 For strictly older versioned archives, it admits at most eight verified
 historical entries per batch, releases the provision, handoff and archive
 leases between batches, and revalidates the exact approved offer on each pass.

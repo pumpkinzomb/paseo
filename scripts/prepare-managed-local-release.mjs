@@ -439,20 +439,28 @@ export async function prepareManagedProjectRelease(
   });
 }
 
-/** A sealed successor closes older same-version attempts. Signed material
- * that was ever staged or referenced is left to the installed-archive owner. */
+/** Offer ownership is checked by the terminal reclaimer. Select by numeric
+ * release first, then build, across registered producer workspaces. */
+export function isOlderManagedProducerJob(job, current) {
+  if (job.namespace !== current.namespace) return false;
+  const compare = (a, b) => {
+    const triplet = /^\d+\.\d+\.\d+$/;
+    if (!triplet.test(a) || !triplet.test(b)) return null;
+    const x = a.split(".").map(BigInt), y = b.split(".").map(BigInt);
+    for (let i = 0; i < x.length; ++i) {
+      if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+    }
+    return 0;
+  };
+  const release = compare(job.version, current.version);
+  return release === -1 || (release === 0 && compare(job.build, current.build) === -1);
+}
+
 async function retireOlderUnofferedBuilds(control, current) {
   if (!control.listSealedJobs) return;
-  const numbers = (v) => v.split(".").map(Number);
-  const older = (a, b) => {
-    const x = numbers(a), y = numbers(b);
-    for (let i = 0; i < x.length; ++i) if (x[i] !== y[i]) return x[i] < y[i];
-    return false;
-  };
   try {
     for (const { job, producer } of await control.listSealedJobs()) {
-      if (job.namespace !== current.namespace || job.version !== current.version ||
-          !older(job.build, current.build)) continue;
+      if (!isOlderManagedProducerJob(job, current)) continue;
       try {
         await retireTerminalManagedAttempt(
           producer.owned.root, producer.owned, "discarded-unoffered", control.assertHeld,
