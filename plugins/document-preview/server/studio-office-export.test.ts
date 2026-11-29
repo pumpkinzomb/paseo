@@ -14,7 +14,7 @@ function unzipParts(bytes: Buffer): Map<string, string> {
     at = bodyAt + bytes.readUInt32LE(at + 18);
     parts.set(
       bytes.toString("utf8", nameAt, nameAt + nameSize),
-      inflateRawSync(bytes.subarray(bodyAt, at)).toString("utf8")
+      inflateRawSync(bytes.subarray(bodyAt, at)).toString("utf8"),
     );
   }
   return parts;
@@ -34,14 +34,10 @@ it("exports multisheet XLSX with sorted cells, safe sheet names and literal form
   await expect(validateOfficeArchive(bytes, "xlsx")).resolves.toBeUndefined();
   const parts = unzipParts(bytes);
   expect(parts.get("xl/workbook.xml")).toContain('name="Budget   R&amp;D (2)"');
-  expect(parts.get("xl/_rels/workbook.xml.rels")).toContain(
-    'Target="worksheets/sheet2.xml"'
-  );
+  expect(parts.get("xl/_rels/workbook.xml.rels")).toContain('Target="worksheets/sheet2.xml"');
   const sheet = parts.get("xl/worksheets/sheet1.xml")!;
   expect(sheet.indexOf('r="A1"')).toBeLessThan(sheet.indexOf('r="B1"'));
-  expect(sheet).toContain(
-    'r="C2" t="inlineStr"><is><t xml:space="preserve">=1+2'
-  );
+  expect(sheet).toContain('r="C2" t="inlineStr"><is><t xml:space="preserve">=1+2');
   expect(sheet).not.toContain("<f>");
   expect(sheet).toContain(" 안녕 &amp; &lt;tag&gt; ");
   expect(sheet).toContain("_x005F_x0041_");
@@ -50,7 +46,7 @@ it("exports multisheet XLSX with sorted cells, safe sheet names and literal form
     exportStudioOffice({
       kind: "workbook",
       sheets: [{ name: "A", cells: { XFE1: "no" } }],
-    })
+    }),
   ).toThrow(RangeError);
 });
 
@@ -81,13 +77,43 @@ it("exports editable native PPTX decks, including master/layout and ordered slid
   expect(parts.get("ppt/slides/slide1.xml")).toContain("<a:t>two</a:t>");
   expect(parts.get("ppt/slides/slide2.xml")).toContain("<a:t>둘째</a:t>");
   expect(parts.get("ppt/_rels/presentation.xml.rels")).toContain('Id="rId3"');
-  expect(parts.get("ppt/slides/_rels/slide1.xml.rels")).toContain(
-    "slideLayout1.xml"
+  expect(parts.get("ppt/slides/_rels/slide1.xml.rels")).toContain("slideLayout1.xml");
+  expect(parts.get("ppt/slideLayouts/_rels/slideLayout1.xml.rels")).toContain("slideMaster1.xml");
+  expect(parts.get("ppt/slideMasters/_rels/slideMaster1.xml.rels")).toContain("theme1.xml");
+});
+
+it("stores formulas and refreshed caches in XLSX without treating old text as a formula", async () => {
+  const workbook = (a1: number) =>
+    exportStudioOffice({
+      kind: "workbook",
+      sheets: [
+        { name: "입력 원본", cells: { A1: a1, A2: 4, A3: "100", A4: "=SUM(A1:A2)" } },
+        {
+          name: "Summary",
+          cells: {
+            A1: { formula: "= SUM ( '입력 원본'!$A$1:A4 )" },
+            A2: { formula: "=AVERAGE('입력 원본'!A1:A4)" },
+            A3: { formula: "=A1" },
+            A4: { formula: "=AVERAGE(D1:D2)" },
+          },
+        },
+      ],
+    });
+  const before = unzipParts(workbook(8)).get("xl/worksheets/sheet2.xml");
+  expect(before).toContain("<v>12</v>");
+  const edited = workbook(16);
+  await expect(validateOfficeArchive(edited, "xlsx")).resolves.toBeUndefined();
+  const parts = unzipParts(edited);
+  expect(parts.get("xl/workbook.xml")).toContain('calcMode="auto" fullCalcOnLoad="1"');
+  expect(parts.get("xl/worksheets/sheet1.xml")).toContain('<c r="A4" t="inlineStr">');
+  expect(parts.get("xl/worksheets/sheet2.xml")).toContain(
+    "<f>SUM(&apos;입력 원본&apos;!$A$1:A4)</f><v>20</v>",
   );
-  expect(parts.get("ppt/slideLayouts/_rels/slideLayout1.xml.rels")).toContain(
-    "slideMaster1.xml"
+  expect(parts.get("xl/worksheets/sheet2.xml")).toContain(
+    "<f>AVERAGE(&apos;입력 원본&apos;!A1:A4)</f><v>10</v>",
   );
-  expect(parts.get("ppt/slideMasters/_rels/slideMaster1.xml.rels")).toContain(
-    "theme1.xml"
+  expect(parts.get("xl/worksheets/sheet2.xml")).toContain("<f>A1</f><v>20</v>");
+  expect(parts.get("xl/worksheets/sheet2.xml")).toContain(
+    '<c r="A4" t="e"><f>AVERAGE(D1:D2)</f><v>#DIV/0!</v>',
   );
 });

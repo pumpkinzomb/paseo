@@ -1,20 +1,17 @@
 import { deflateRawSync } from "node:zlib";
 
-type OfficeContent =
-  | {
-      kind: "workbook";
-      sheets: { name: string; cells: Record<string, string> }[];
-    }
-  | { kind: "document"; paragraphs: string[] }
-  | { kind: "presentation"; slides: { title: string; body: string }[] };
+import {
+  createStudioFormulaEvaluator,
+  studioExcelFormula,
+  type StudioCell,
+  type StudioContent,
+} from "@getpaseo/plugin";
 
-const rel =
-  "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
-const presentation =
-  "http://schemas.openxmlformats.org/presentationml/2006/main";
+const presentation = "http://schemas.openxmlformats.org/presentationml/2006/main";
 const media = "application/vnd.openxmlformats-officedocument.";
 const declaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const entities: Record<string, string> = {
@@ -30,25 +27,33 @@ const entities: Record<string, string> = {
 function xml(text: string): string {
   // Disallow code points which would make the whole XML part unreadable, including lone surrogates.
   return text
-    .replace(
-      /[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu,
-      "\ufffd"
-    )
+    .replace(/[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "\ufffd")
     .replace(/[<>&"'\n\r\t]/g, (char) => entities[char]);
 }
 function sheetText(text: string): string {
   // SpreadsheetML recognizes _xHHHH_ independently of XML character references.
-  return xml(
-    text.replace(/_x[0-9a-f]{4}_/gi, (match) => "_x005F_" + match.slice(1))
-  );
+  return xml(text.replace(/_x[0-9a-f]{4}_/gi, (match) => "_x005F_" + match.slice(1)));
+}
+function renderWorkbookCell(
+  address: string,
+  value: StudioCell,
+  calculated: ReturnType<ReturnType<typeof createStudioFormulaEvaluator>>,
+) {
+  if (typeof value === "number") return `<c r="${address}"><v>${value}</v></c>`;
+  if (typeof value === "string")
+    return `<c r="${address}" t="inlineStr"><is><t xml:space="preserve">${sheetText(value)}</t></is></c>`;
+  const formula = xml(studioExcelFormula(value.formula));
+  if (typeof calculated === "number")
+    return `<c r="${address}"><f>${formula}</f><v>${calculated}</v></c>`;
+  if (typeof calculated === "string")
+    return `<c r="${address}" t="str"><f>${formula}</f><v>${sheetText(calculated)}</v></c>`;
+  return `<c r="${address}" t="e"><f>${formula}</f><v>${calculated?.error ?? "#VALUE!"}</v></c>`;
 }
 function relationships(items: [string, string][]): string {
   return `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${items
     .map(
       ([type, target], i) =>
-        `<Relationship Id="rId${
-          i + 1
-        }" Type="${rel}/${type}" Target="${target}"/>`
+        `<Relationship Id="rId${i + 1}" Type="${rel}/${type}" Target="${target}"/>`,
     )
     .join("")}</Relationships>`;
 }
@@ -97,10 +102,7 @@ function zip(parts: Map<string, string>): Buffer {
   return Buffer.concat([...local, directory, end]);
 }
 function colIndex(name: string): number {
-  return [...name].reduce(
-    (total, char) => total * 26 + char.charCodeAt(0) - 64,
-    0
-  );
+  return [...name].reduce((total, char) => total * 26 + char.charCodeAt(0) - 64, 0);
 }
 
 const group =
@@ -122,25 +124,24 @@ const themeColors = {
   hlink: "2563EB",
   folHlink: "7C3AED",
 };
-const font =
-  '<a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>';
+const font = '<a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>';
 const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
 const theme = `<a:theme xmlns:a="${drawing}" name="Paseo"><a:themeElements><a:clrScheme name="Paseo">${Object.entries(
-  themeColors
+  themeColors,
 )
   .map(([key, val]) => `<a:${key}><a:srgbClr val="${val}"/></a:${key}>`)
   .join(
-    ""
+    "",
   )}</a:clrScheme><a:fontScheme name="Paseo"><a:majorFont>${font}</a:majorFont><a:minorFont>${font}</a:minorFont></a:fontScheme><a:fmtScheme name="Paseo"><a:fillStyleLst>${fill.repeat(
-  3
+  3,
 )}</a:fillStyleLst><a:lnStyleLst>${[6350, 12700, 19050]
   .map((width) => `<a:ln w="${width}">${fill}</a:ln>`)
   .join(
-    ""
+    "",
   )}</a:lnStyleLst><a:effectStyleLst>${"<a:effectStyle><a:effectLst/></a:effectStyle>".repeat(
-  3
+  3,
 )}</a:effectStyleLst><a:bgFillStyleLst>${fill.repeat(
-  3
+  3,
 )}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
 function slideShape(
   name: "Title" | "Body",
@@ -148,7 +149,7 @@ function slideShape(
   text: string,
   top: number,
   height: number,
-  fontSize: number
+  fontSize: number,
 ): string {
   const paragraphs = text
     .split(/\r\n?|\n/)
@@ -156,14 +157,14 @@ function slideShape(
       (line) =>
         `<a:p><a:r><a:rPr sz="${fontSize}"${
           name === "Title" ? ' b="1"' : ""
-        }/><a:t>${xml(line)}</a:t></a:r></a:p>`
+        }/><a:t>${xml(line)}</a:t></a:r></a:p>`,
     )
     .join("");
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="609600" y="${top}"/><a:ext cx="10972800" cy="${height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square"><a:normAutofit/></a:bodyPr><a:lstStyle/>${paragraphs}</p:txBody></p:sp>`;
 }
 
 /** Export text in its native Office format without creating formulas, macros, or external references. */
-export function exportStudioOffice(content: OfficeContent): Buffer {
+export function exportStudioOffice(content: StudioContent): Buffer {
   const parts = new Map<string, string>();
   const overrides = new Map<string, string>();
   function part(path: string, type: string, body: string) {
@@ -174,10 +175,9 @@ export function exportStudioOffice(content: OfficeContent): Buffer {
   switch (content.kind) {
     case "workbook": {
       root = "xl/workbook.xml";
-      const sheets = content.sheets.length
-        ? content.sheets
-        : [{ name: "Sheet1", cells: {} }];
+      const sheets = content.sheets.length ? content.sheets : [{ name: "Sheet1", cells: {} }];
       const names = new Set<string>();
+      const calculate = createStudioFormulaEvaluator(sheets);
       const entries = sheets.map(({ name, cells }, index) => {
         const unsuffixed = name
           .replace(/[\\/\[\]*?:]/g, " ")
@@ -188,26 +188,20 @@ export function exportStudioOffice(content: OfficeContent): Buffer {
         const truncate = (value: string, max: number) =>
           value.slice(0, max).replace(/[\ud800-\udbff]$/, "");
         const base =
-          unsuffixed && unsuffixed.toLowerCase() !== "history"
-            ? unsuffixed
-            : `Sheet${index + 1}`;
+          unsuffixed && unsuffixed.toLowerCase() !== "history" ? unsuffixed : `Sheet${index + 1}`;
         let sheetName = truncate(base, 31).replace(/'+$/, "");
         for (let i = 2; names.has(sheetName.toLowerCase()); i++) {
           const suffix = ` (${i})`;
           sheetName = truncate(base, 31 - suffix.length) + suffix;
         }
         names.add(sheetName.toLowerCase());
-        const rows = new Map<
-          number,
-          { col: number; address: string; value: string }[]
-        >();
+        const rows = new Map<number, { col: number; address: string; value: StudioCell }[]>();
         for (const [address, value] of Object.entries(cells)) {
           const m = /^([A-Z]{1,3})([1-9]\d{0,6})$/.exec(address);
           if (!m) throw new RangeError("Invalid workbook cell address");
           const col = colIndex(m[1]),
             row = Number(m[2]);
-          if (col > 16384 || row > 1048576)
-            throw new RangeError("Invalid workbook cell address");
+          if (col > 16384 || row > 1048576) throw new RangeError("Invalid workbook cell address");
           if (!rows.has(row)) rows.set(row, []);
           rows.get(row)!.push({ col, address, value });
         }
@@ -217,19 +211,20 @@ export function exportStudioOffice(content: OfficeContent): Buffer {
             ([row, values]) =>
               `<row r="${row}">${values
                 .sort((a, b) => a.col - b.col)
-                .map(
-                  ({ address, value }) =>
-                    `<c r="${address}" t="inlineStr"><is><t xml:space="preserve">${sheetText(
-                      value
-                    )}</t></is></c>`
+                .map(({ address, value }) =>
+                  renderWorkbookCell(
+                    address,
+                    value,
+                    typeof value === "object" ? calculate(index, address) : undefined,
+                  ),
                 )
-                .join("")}</row>`
+                .join("")}</row>`,
           )
           .join("");
         part(
           `xl/worksheets/sheet${index + 1}.xml`,
           "spreadsheetml.worksheet",
-          `<worksheet xmlns="${spreadsheet}"><sheetData>${data}</sheetData></worksheet>`
+          `<worksheet xmlns="${spreadsheet}"><sheetData>${data}</sheetData></worksheet>`,
         );
         return `<sheet name="${sheetText(sheetName)}" sheetId="${
           index + 1
@@ -239,14 +234,12 @@ export function exportStudioOffice(content: OfficeContent): Buffer {
         root,
         "spreadsheetml.sheet.main",
         `<workbook xmlns="${spreadsheet}" xmlns:r="${rel}"><sheets>${entries.join(
-          ""
-        )}</sheets></workbook>`
+          "",
+        )}</sheets><calcPr calcMode="auto" fullCalcOnLoad="1"/></workbook>`,
       );
       parts.set(
         "xl/_rels/workbook.xml.rels",
-        relationships(
-          sheets.map((_, i) => ["worksheet", `worksheets/sheet${i + 1}.xml`])
-        )
+        relationships(sheets.map((_, i) => ["worksheet", `worksheets/sheet${i + 1}.xml`])),
       );
       break;
     }
@@ -259,8 +252,8 @@ export function exportStudioOffice(content: OfficeContent): Buffer {
             part === "\t"
               ? "<w:tab/>"
               : /[\r\n]/.test(part)
-              ? "<w:br/>"
-              : `<w:t xml:space="preserve">${xml(part)}</w:t>`
+                ? "<w:br/>"
+                : `<w:t xml:space="preserve">${xml(part)}</w:t>`,
           )
           .join("");
         return `<w:p><w:r>${children}</w:r></w:p>`;
@@ -270,15 +263,13 @@ export function exportStudioOffice(content: OfficeContent): Buffer {
         "wordprocessingml.document.main",
         `<w:document xmlns:w="${word}"><w:body>${
           paragraphs.join("") || "<w:p/>"
-        }<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`
+        }<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
       );
       break;
     }
     case "presentation": {
       root = "ppt/presentation.xml";
-      const slides = content.slides.length
-        ? content.slides
-        : [{ title: "", body: "" }];
+      const slides = content.slides.length ? content.slides : [{ title: "", body: "" }];
       const entries = slides.map(({ title, body }, i) => {
         const n = i + 1;
         part(
@@ -290,19 +281,19 @@ export function exportStudioOffice(content: OfficeContent): Buffer {
             title,
             457200,
             1143000,
-            3400
+            3400,
           )}${slideShape(
             "Body",
             3,
             body,
             1828800,
             4572000,
-            2000
-          )}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`
+            2000,
+          )}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`,
         );
         parts.set(
           `ppt/slides/_rels/slide${n}.xml.rels`,
-          relationships([["slideLayout", "../slideLayouts/slideLayout1.xml"]])
+          relationships([["slideLayout", "../slideLayouts/slideLayout1.xml"]]),
         );
         return `<p:sldId id="${256 + i}" r:id="rId${n + 1}"/>`;
       });
@@ -310,44 +301,41 @@ export function exportStudioOffice(content: OfficeContent): Buffer {
         root,
         "presentationml.presentation.main",
         `<p:presentation ${slideNs}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${entries.join(
-          ""
-        )}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`
+          "",
+        )}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`,
       );
       parts.set(
         "ppt/_rels/presentation.xml.rels",
         relationships([
           ["slideMaster", "slideMasters/slideMaster1.xml"],
-          ...slides.map((_, i): [string, string] => [
-            "slide",
-            `slides/slide${i + 1}.xml`,
-          ]),
-        ])
+          ...slides.map((_, i): [string, string] => ["slide", `slides/slide${i + 1}.xml`]),
+        ]),
       );
       part(
         "ppt/slideMasters/slideMaster1.xml",
         "presentationml.slideMaster",
-        `<p:sldMaster ${slideNs}><p:cSld><p:spTree>${group}</p:spTree></p:cSld><p:clrMap ${colorMap}/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>`
+        `<p:sldMaster ${slideNs}><p:cSld><p:spTree>${group}</p:spTree></p:cSld><p:clrMap ${colorMap}/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>`,
       );
       parts.set(
         "ppt/slideMasters/_rels/slideMaster1.xml.rels",
         relationships([
           ["slideLayout", "../slideLayouts/slideLayout1.xml"],
           ["theme", "../theme/theme1.xml"],
-        ])
+        ]),
       );
       part(
         "ppt/slideLayouts/slideLayout1.xml",
         "presentationml.slideLayout",
-        `<p:sldLayout ${slideNs} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${group}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`
+        `<p:sldLayout ${slideNs} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${group}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`,
       );
       parts.set(
         "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
-        relationships([["slideMaster", "../slideMasters/slideMaster1.xml"]])
+        relationships([["slideMaster", "../slideMasters/slideMaster1.xml"]]),
       );
       parts.set("ppt/theme/theme1.xml", theme);
       overrides.set(
         "ppt/theme/theme1.xml",
-        "application/vnd.openxmlformats-officedocument.theme+xml"
+        "application/vnd.openxmlformats-officedocument.theme+xml",
       );
       break;
     }
@@ -358,11 +346,8 @@ export function exportStudioOffice(content: OfficeContent): Buffer {
     `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[
       ...overrides,
     ]
-      .map(
-        ([path, type]) =>
-          `<Override PartName="/${path}" ContentType="${type}"/>`
-      )
-      .join("")}</Types>`
+      .map(([path, type]) => `<Override PartName="/${path}" ContentType="${type}"/>`)
+      .join("")}</Types>`,
   );
   return zip(parts);
 }

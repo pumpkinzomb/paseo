@@ -1210,7 +1210,7 @@ test("Office Studio tools and app RPCs edit the same observed workspace document
     if (!agent.workspaceId) throw Error("Missing test workspace");
     const mcp = await h.mcp(agent.id);
     for (const [kind, edit, extension] of [
-      ["workbook", { type: "cells", sheet: 0, cells: { A1: "Agent cell" } }, "xlsx"],
+      ["workbook", { type: "cells", sheet: 0, cells: { A1: 10, A2: 6, B1: { formula: "=SUM(A1:A2)" } } }, "xlsx"],
       ["document", { type: "paragraph", index: 0, text: "Agent paragraph" }, "docx"],
       ["presentation", { type: "slide", index: 0, title: "Agent slide", body: "Body" }, "pptx"],
     ] as const) {
@@ -1232,10 +1232,22 @@ test("Office Studio tools and app RPCs edit the same observed workspace document
         await vi.waitFor(() => expect(observation).toHaveBeenCalled(), { timeout: 5000 });
         const read = await mcp.callTool({ name: "read_office_studio", arguments: { path: source.path } });
         expect(read.structuredContent).toMatchObject({ revision: 1, kind, entries: expect.any(Array) });
+        if (kind === "workbook") {
+          expect(read.structuredContent).toMatchObject({ entries: expect.arrayContaining([
+            { address: "B1", value: { formula: "=SUM(A1:A2)" }, calculated: 16 },
+          ]) });
+        }
+        const userEdit = kind === "workbook" ? { type: "cells", sheet: 0, cells: { A1: 4 } } : edit;
         const user = await h.client.invokePluginRpc("document-preview", "studio.apply", {
-          workspaceId: agent.workspaceId, path: source.path, revision: 1, edit,
+          workspaceId: agent.workspaceId, path: source.path, revision: 1, edit: userEdit,
         });
         expect(user).toMatchObject({ revision: 2, lastEdit: { actor: "user" } });
+        if (kind === "workbook") {
+          const reread = await mcp.callTool({ name: "read_office_studio", arguments: { path: source.path } });
+          expect(reread.structuredContent).toMatchObject({ revision: 2, entries: expect.arrayContaining([
+            { address: "B1", value: { formula: "=SUM(A1:A2)" }, calculated: 10 },
+          ]) });
+        }
         await expect(h.client.invokePluginRpc("document-preview", "studio.apply", {
           workspaceId: agent.workspaceId, path: source.path, revision: 1, edit,
         })).rejects.toThrow(/revision|changed|conflict/i);

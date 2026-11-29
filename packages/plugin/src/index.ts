@@ -67,4 +67,11 @@ export {
   type StudioContent,
   type StudioDocument,
   type StudioEdit,
+  type StudioCell,
 } from "./office-studio.js";
+export {
+  createStudioFormulaEvaluator,
+  studioCellFromInput,
+  studioCellInput,
+  studioExcelFormula,
+} from "./studio-formulas.js";

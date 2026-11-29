@@ -2,6 +2,7 @@ import path from "node:path";
 import { realpath } from "node:fs/promises";
 import { z } from "zod";
 import {
+  createStudioFormulaEvaluator,
   StudioEditSchema,
   StudioKindSchema,
   StudioTitleSchema,
@@ -55,8 +56,8 @@ function summarize(document: StudioDocument) {
           })),
         }
       : content.kind === "document"
-      ? { paragraphCount: content.paragraphs.length }
-      : { slideCount: content.slides.length }),
+        ? { paragraphCount: content.paragraphs.length }
+        : { slideCount: content.slides.length }),
   };
 }
 
@@ -98,6 +99,8 @@ const read = defineAgentTool({
     signal.throwIfAborted();
     const document = await readStudioDocument(root, input.path);
     const { content } = document;
+    const calculate =
+      content.kind === "workbook" ? createStudioFormulaEvaluator(content.sheets) : null;
     const rows =
       content.kind === "workbook"
         ? Object.entries(content.sheets[input.sheet]?.cells ?? {}).map(([address, value]) => ({
@@ -105,14 +108,18 @@ const read = defineAgentTool({
             value,
           }))
         : content.kind === "document"
-        ? content.paragraphs.map((text, index) => ({ index, text }))
-        : content.slides.map((slide, index) => ({ index, ...slide }));
+          ? content.paragraphs.map((text, index) => ({ index, text }))
+          : content.slides.map((slide, index) => ({ index, ...slide }));
     let bytes = 0;
     const entries = [];
     for (const row of rows.slice(input.offset, input.offset + input.limit)) {
-      bytes += Buffer.byteLength(JSON.stringify(row));
+      const entry =
+        "address" in row && typeof row.value === "object"
+          ? { ...row, calculated: calculate?.(input.sheet, row.address) }
+          : row;
+      bytes += Buffer.byteLength(JSON.stringify(entry));
       if (bytes > 96 * 1024 && entries.length > 0) break;
-      entries.push(row);
+      entries.push(entry);
     }
     const next = input.offset + entries.length;
     const result = {
@@ -129,7 +136,7 @@ const edit = defineAgentTool({
   name: "edit_office_studio",
   title: "Change cells, text or slides live in Office Studio",
   description:
-    "Apply one actual edit or cell batch to an existing Studio file in this workspace. The right-side editor shows successful changes immediately. Use the returned revision for the next edit; a stale revision conflicts, so re-read and respect user changes rather than overwriting. Workbook values are literal; empty text clears a cell. Indices are zero-based. This never edits a linked original.",
+    'Apply one actual edit or cell batch to an existing Studio file in this workspace. The right-side editor shows successful changes immediately. Use the returned revision for the next edit; a stale revision conflicts, so re-read and respect user changes rather than overwriting. For workbook cells send a JSON number for numeric inputs, a string for literal text, or {"formula":"=SUM(A1:A10)"} for a real formula. Supported: cell references including other sheets, SUM and AVERAGE with cell references or ranges. Empty text clears a cell. Indices are zero-based. This never edits a linked original.',
   input: z.object({ path: file, revision, edit: StudioEditSchema }).strict(),
   async execute(input, { agent, paseo, signal }) {
     const root = await workspaceRoot(paseo, agent.workspaceId, agent.cwd);

@@ -122,5 +122,9 @@ preview for ordinary XLSX files is unchanged.
 `export_office_studio` and the editor's export action produce real XLSX, DOCX, or PPTX
 files without overwriting the original. An optional same-workspace source file can
 be linked as a reference; this does not import it or sync edits back to it. Excel
-cell values are literal text in this version; advanced formatting, formulas,
-charts, rich Word layout, and slide masters are not editable in Studio.
+cells accept numbers, text, and a limited set of formulas: A1 references (also
+to other sheets), SUM, and AVERAGE. The grid recalculates after a saved edit,
+and XLSX export keeps the expressions and their calculated values. Prefix an
+entry with an apostrophe to keep it as text. Previously saved text stays text.
+Advanced functions, formatting, charts, rich Word layout, and slide masters
+are not editable in Studio.

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isStudioFormula } from "./studio-formulas.js";
 import { defineRpc } from "./rpc.js";
 
 export const STUDIO_FILE_MAX_BYTES = 1024 * 1024;
@@ -16,10 +17,24 @@ const sheetName = z
   .max(31)
   .refine(
     (name) =>
-      !/[\\/?*\[\]:\u0000-\u001f]/.test(name) && !name.startsWith("'") && !name.endsWith("'") && name.toLowerCase() !== "history",
+      !/[\\/?*\[\]:\u0000-\u001f]/.test(name) &&
+      !name.startsWith("'") &&
+      !name.endsWith("'") &&
+      name.toLowerCase() !== "history",
   );
 const text = z.string().max(16384);
-const cellValue = z.string().max(4096);
+const cellValue = z.union([
+  z.string().max(4096),
+  z.number().refine((value) => value === 0 || Math.abs(value) >= 2.2250738585072014e-308),
+  z
+    .object({
+      formula: z
+        .string()
+        .refine(isStudioFormula, "Use a cell reference, SUM or AVERAGE with supported cell ranges"),
+    })
+    .strict(),
+]);
+export type StudioCell = z.infer<typeof cellValue>;
 const index = z
   .number()
   .int()

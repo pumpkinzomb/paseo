@@ -2,11 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { expect, it, vi } from "vitest";
-import type {
-  PluginFile,
-  PluginFileEvent,
-  PluginFilePanelProps,
-} from "@getpaseo/plugin/client";
+import type { PluginFile, PluginFileEvent, PluginFilePanelProps } from "@getpaseo/plugin/client";
 import type { StudioDocument } from "@getpaseo/plugin";
 import { i18n } from "@/i18n/i18next";
 import { StudioFilePanel } from "./studio-panel";
@@ -40,7 +36,7 @@ async function setup(
     publish: (document: StudioDocument, notify?: boolean) => Promise<void>;
     input: (label: string, value: string) => void;
     click: (name: string) => Promise<void>;
-  }) => Promise<void>
+  }) => Promise<void>,
 ) {
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -93,8 +89,8 @@ async function setup(
               setState: vi.fn(),
             },
           } as unknown as PluginFilePanelProps)}
-        />
-      )
+        />,
+      ),
     );
     const ui = within(div);
     await test({
@@ -154,22 +150,14 @@ it("jumps to the live workbook change without losing drafts when the selected sh
         },
       });
       await ui.findByText("Updated by agent · Revision 2");
-      expect(
-        (ui.getByRole("textbox", { name: "A1" }) as HTMLInputElement).value
-      ).toBe("draft");
+      expect((ui.getByRole("textbox", { name: "A1" }) as HTMLInputElement).value).toBe("draft");
       await click("Show agent change");
-      expect(ui.getByRole("button", { name: "Cell AA200" }).textContent).toBe(
-        "live"
-      );
+      expect(ui.getByRole("button", { name: "Cell AA200" }).textContent).toBe("live");
       await click("Budget");
-      expect(
-        (ui.getByRole("textbox", { name: "A1" }) as HTMLInputElement).value
-      ).toBe("draft");
+      expect((ui.getByRole("textbox", { name: "A1" }) as HTMLInputElement).value).toBe("draft");
       await click("Discard draft");
       expect(mocks.setModified).toHaveBeenLastCalledWith(false);
-      expect(
-        (ui.getByRole("textbox", { name: "A1" }) as HTMLInputElement).value
-      ).toBe("start");
+      expect((ui.getByRole("textbox", { name: "A1" }) as HTMLInputElement).value).toBe("start");
       input("A1", "saved");
       const edit = { type: "cells", sheet: 0, cells: { A1: "saved" } };
       mocks.invokePluginRpc.mockResolvedValueOnce({
@@ -189,10 +177,8 @@ it("jumps to the live workbook change without losing drafts when the selected sh
         revision: 2,
         edit,
       });
-      expect(ui.getByRole("button", { name: "Cell A1" }).textContent).toBe(
-        "saved"
-      );
-    }
+      expect(ui.getByRole("button", { name: "Cell A1" }).textContent).toBe("saved");
+    },
   );
 });
 
@@ -211,19 +197,17 @@ it("reloads and preserves a paragraph draft when the server rejects a stale revi
             edit: { type: "paragraph", index: 0, text: "agent change" },
           },
         },
-        false
+        false,
       );
-      mocks.invokePluginRpc
-        .mockRejectedValueOnce(new Error("stale"))
-        .mockResolvedValueOnce({
-          ...initial,
-          revision: 3,
-          content: { kind: "document", paragraphs: ["my draft"] },
-          lastEdit: {
-            actor: "user",
-            edit: { type: "paragraph", index: 0, text: "my draft" },
-          },
-        });
+      mocks.invokePluginRpc.mockRejectedValueOnce(new Error("stale")).mockResolvedValueOnce({
+        ...initial,
+        revision: 3,
+        content: { kind: "document", paragraphs: ["my draft"] },
+        lastEdit: {
+          actor: "user",
+          edit: { type: "paragraph", index: 0, text: "my draft" },
+        },
+      });
       await click("Save");
       await ui.findByRole("button", { name: "Replace with my edit" });
       expect(
@@ -231,7 +215,7 @@ it("reloads and preserves a paragraph draft when the server rejects a stale revi
           ui.getByRole("textbox", {
             name: "Paragraph 1",
           }) as HTMLTextAreaElement
-        ).value
+        ).value,
       ).toBe("my draft");
       expect(mocks.invokePluginRpc.mock.calls[0][2]).toMatchObject({
         revision: 1,
@@ -242,7 +226,7 @@ it("reloads and preserves a paragraph draft when the server rejects a stale revi
         revision: 2,
         edit: { type: "paragraph", index: 0, text: "my draft" },
       });
-    }
+    },
   );
 });
 
@@ -300,10 +284,8 @@ it("writes both slide fields through the shared RPC and exports the saved revisi
       ]);
       await waitFor(() =>
         expect(
-          ui
-            .getByRole("button", { name: "Export PPTX" })
-            .getAttribute("aria-disabled")
-        ).not.toBe("true")
+          ui.getByRole("button", { name: "Export PPTX" }).getAttribute("aria-disabled"),
+        ).not.toBe("true"),
       );
       await click("Export PPTX");
       await ui.findByText(/Exported file:.*Test.pptx/);
@@ -321,6 +303,39 @@ it("writes both slide fields through the shared RPC and exports the saved revisi
       expect(mocks.invokePluginRpc.mock.calls[1][2]).toMatchObject({
         revision: 2,
       });
-    }
+    },
   );
+});
+
+it("shows recalculated formula cells after an AI change and sends a real formula from the input", async () => {
+  const workbook = (input: number, formula = "=SUM(A1:A2)"): StudioDocument["content"] => ({
+    kind: "workbook",
+    sheets: [{ name: "Budget", cells: { A1: input, A2: 6, B1: { formula } } }],
+  });
+  await setup({ ...initial, content: workbook(4) }, async ({ ui, publish, input, click }) => {
+    await waitFor(() => expect(ui.getByRole("button", { name: "Cell B1" }).textContent).toBe("10"));
+    await publish({
+      ...initial,
+      revision: 2,
+      content: workbook(10),
+      lastEdit: { actor: "agent", edit: { type: "cells", sheet: 0, cells: { A1: 10 } } },
+    });
+    await waitFor(() => expect(ui.getByRole("button", { name: "Cell B1" }).textContent).toBe("16"));
+    await click("Cell B1");
+    expect((ui.getByRole("textbox", { name: "B1" }) as HTMLInputElement).value).toBe("=SUM(A1:A2)");
+    input("B1", "=UNKNOWN(A1)");
+    expect(ui.getByRole("alert").textContent).toContain("Use a cell reference");
+    expect((ui.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    input("B1", "=AVERAGE(A1:A2)");
+    const edit = { type: "cells", sheet: 0, cells: { B1: { formula: "=AVERAGE(A1:A2)" } } };
+    mocks.invokePluginRpc.mockResolvedValueOnce({
+      ...initial,
+      revision: 3,
+      content: workbook(10, "=AVERAGE(A1:A2)"),
+      lastEdit: { actor: "user", edit },
+    });
+    await click("Save");
+    expect(mocks.invokePluginRpc.mock.calls[0]?.[2]).toMatchObject({ revision: 2, edit });
+    await waitFor(() => expect(ui.getByRole("button", { name: "Cell B1" }).textContent).toBe("8"));
+  });
 });

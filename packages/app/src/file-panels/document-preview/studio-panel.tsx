@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import {
-  useFileText,
-  type PluginFilePanelProps,
-} from "@getpaseo/plugin/client";
+import { useFileText, type PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { callPluginRpc } from "@getpaseo/plugin/client/host";
 import {
+  createStudioFormulaEvaluator,
+  studioCellFromInput,
+  studioCellInput,
   StudioDocumentSchema,
   StudioEditSchema,
   STUDIO_FILE_MAX_BYTES,
@@ -36,7 +36,10 @@ const columnName = (index: number): string => {
 };
 
 function readStudio(text: string): StudioDocument | null {
-  if (text.length > STUDIO_FILE_MAX_BYTES || new TextEncoder().encode(text).length > STUDIO_FILE_MAX_BYTES)
+  if (
+    text.length > STUDIO_FILE_MAX_BYTES ||
+    new TextEncoder().encode(text).length > STUDIO_FILE_MAX_BYTES
+  )
     return null;
   try {
     return StudioDocumentSchema.parse(JSON.parse(text));
@@ -54,12 +57,7 @@ export function StudioFilePanel(props: PluginFilePanelProps) {
   );
 }
 
-function ReadStudioPanel({
-  file,
-  host,
-  workspaceId,
-  tab,
-}: PluginFilePanelProps) {
+function ReadStudioPanel({ file, host, workspaceId, tab }: PluginFilePanelProps) {
   const { i18n } = useTranslation();
   const { openTab } = usePaneContext();
   const workspaceRoot = useWorkspaceDirectory(host.id, workspaceId) ?? "";
@@ -69,19 +67,13 @@ function ReadStudioPanel({
     workspaceRoot,
   });
   const copy = labels(i18n.resolvedLanguage?.startsWith("ko") ?? false);
-  const client = useSessionStore(
-    (state) => state.sessions[host.id]?.client ?? null
-  );
+  const client = useSessionStore((state) => state.sessions[host.id]?.client ?? null);
   const state = useFileText(file);
   const text = state.status === "ready" ? state.text : null;
-  const parsed = useMemo(
-    () => (text === null ? null : readStudio(text)),
-    [text]
-  );
+  const parsed = useMemo(() => (text === null ? null : readStudio(text)), [text]);
   const [applied, setApplied] = useState<StudioDocument | null>(null);
   // A watch read started before the RPC commit must never overwrite its result.
-  const current =
-    parsed && applied && applied.revision > parsed.revision ? applied : parsed;
+  const current = parsed && applied && applied.revision > parsed.revision ? applied : parsed;
   if (!current) {
     if (state.status === "loading") return <FilePanelLoading />;
     return (
@@ -107,8 +99,7 @@ function ReadStudioPanel({
                 workspaceRoot,
               })?.relativePath;
               const fileName = relative?.split("/").at(-1);
-              if (relative && fileName)
-                requestDownload({ path: relative, fileName });
+              if (relative && fileName) requestDownload({ path: relative, fileName });
             }
           : undefined
       }
@@ -170,6 +161,8 @@ function labels(ko: boolean) {
         prevColumns: "이전 열",
         nextColumns: "다음 열",
         cell: "셀",
+        invalidCell:
+          "셀 참조, SUM 또는 AVERAGE를 사용해 주세요. 수식을 텍스트로 저장하려면 앞에 작은따옴표를 붙이세요.",
         unsaved: "저장하지 않은 편집이 있습니다.",
         showChange: "에이전트 변경 보기",
         original: "참조 원본 열기",
@@ -187,8 +180,7 @@ function labels(ko: boolean) {
         exported: "Exported file",
         save: "Save",
         replace: "Replace with my edit",
-        conflict:
-          "This item changed while you were editing. Your draft was kept.",
+        conflict: "This item changed while you were editing. Your draft was kept.",
         failed: "Save failed. Your draft was kept.",
         exportFailed: "Export failed.",
         discard: "Discard draft",
@@ -206,6 +198,8 @@ function labels(ko: boolean) {
         prevColumns: "Previous columns",
         nextColumns: "Next columns",
         cell: "Cell",
+        invalidCell:
+          "Use a cell reference, SUM, or AVERAGE. Start with an apostrophe to save formula text.",
         unsaved: "You have unsaved edits.",
         showChange: "Show agent change",
         original: "Open reference original",
@@ -243,10 +237,12 @@ export function StudioEditor({
   const { i18n } = useTranslation();
   const copy = labels(i18n.resolvedLanguage?.startsWith("ko") ?? false);
   const { content, lastEdit } = document;
+  const calculate = useMemo(
+    () => (content.kind === "workbook" ? createStudioFormulaEvaluator(content.sheets) : null),
+    [content],
+  );
   const [selected, select] = useState(0);
-  const [grids, setGrids] = useState<
-    Partial<Record<number, typeof initialGrid>>
-  >({});
+  const [grids, setGrids] = useState<Partial<Record<number, typeof initialGrid>>>({});
   const { cell, row, column } = grids[selected] ?? initialGrid;
   const setGrid = (patch: Partial<typeof initialGrid>, index = selected) =>
     setGrids((previous) => ({
@@ -295,19 +291,19 @@ export function StudioEditor({
     fields: readonly { label: string; multiline?: boolean }[],
     makeEdit: (values: Values) => StudioEdit,
     saveLabel = copy.save,
-    valid: (values: Values) => boolean = () => true
+    valid: (values: Values) => boolean = () => true,
+    invalidMessage?: string,
   ) => {
     const draft = drafts[key];
     const values = draft?.values ?? base;
     const dirty = !!draft && !equal(draft.base, values);
-    const conflicted =
-      dirty && !equal(base, draft.base) && !equal(base, values);
+    const conflicted = dirty && !equal(base, draft.base) && !equal(base, values);
+    const edit = makeEdit(values);
+    const invalid = !valid(values) || !StudioEditSchema.safeParse(edit).success;
     const highlighted =
       lastEdit?.actor === "agent" &&
-      ((lastEdit.edit.type === "paragraph" &&
-        key === "paragraph:" + lastEdit.edit.index) ||
-        (lastEdit.edit.type === "slide" &&
-          key === "slide:" + lastEdit.edit.index));
+      ((lastEdit.edit.type === "paragraph" && key === "paragraph:" + lastEdit.edit.index) ||
+        (lastEdit.edit.type === "slide" && key === "slide:" + lastEdit.edit.index));
     return (
       <View style={[styles.editor, highlighted && styles.changed]} key={key}>
         {fields.map(({ label, multiline }, index) => (
@@ -335,24 +331,18 @@ export function StudioEditor({
             {copy.conflict}
           </Text>
         )}
+        {dirty && invalid && invalidMessage && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {invalidMessage}
+          </Text>
+        )}
         <View style={styles.actions}>
           <Action
             label={conflicted ? copy.replace : saveLabel}
-            disabled={
-              busy ||
-              !dirty ||
-              !valid(values) ||
-              !StudioEditSchema.safeParse(makeEdit(values)).success
-            }
-            onPress={() => save(key, makeEdit(values))}
+            disabled={busy || !dirty || invalid}
+            onPress={() => save(key, edit)}
           />
-          {dirty && (
-            <Action
-              label={copy.discard}
-              disabled={busy}
-              onPress={() => discard(key)}
-            />
-          )}
+          {dirty && <Action label={copy.discard} disabled={busy} onPress={() => discard(key)} />}
         </View>
       </View>
     );
@@ -367,20 +357,14 @@ export function StudioEditor({
       lastEdit.edit.sheet === selected
         ? lastEdit.edit.cells
         : {};
-    const columns = Array.from(
-      { length: Math.min(columnCount, maxColumns - column) },
-      (_, i) => columnName(column + i)
+    const columns = Array.from({ length: Math.min(columnCount, maxColumns - column) }, (_, i) =>
+      columnName(column + i),
     );
     surface = (
       <>
         <View style={styles.actions}>
           {content.sheets.map(({ name }, i) => (
-            <Action
-              key={i}
-              label={name}
-              selected={selected === i}
-              onPress={() => select(i)}
-            />
+            <Action key={i} label={name} selected={selected === i} onPress={() => select(i)} />
           ))}
         </View>
         {sheet && (
@@ -417,47 +401,47 @@ export function StudioEditor({
                     </Text>
                   ))}
                 </View>
-                {Array.from(
-                  { length: Math.min(rowCount, maxRows - row) },
-                  (_, i) => (
-                    <View key={i} style={styles.gridRow}>
-                      <Text style={styles.rowLabel}>{row + i + 1}</Text>
-                      {columns.map((col) => {
-                        const address = col + (row + i + 1);
-                        return (
-                          <Pressable
-                            key={address}
-                            accessibilityRole="button"
-                            accessibilityLabel={copy.cell + " " + address}
-                            accessibilityState={{ selected: address === cell }}
-                            onPress={() => setCell(address)}
-                            style={[
-                              styles.cell,
-                              Object.hasOwn(agentDelta, address) &&
-                                styles.changed,
-                              address === cell && styles.selected,
-                            ]}
-                          >
-                            <Text style={styles.caption} numberOfLines={1}>
-                              {sheet.cells[address] ?? ""}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  )
-                )}
+                {Array.from({ length: Math.min(rowCount, maxRows - row) }, (_, i) => (
+                  <View key={i} style={styles.gridRow}>
+                    <Text style={styles.rowLabel}>{row + i + 1}</Text>
+                    {columns.map((col) => {
+                      const address = col + (row + i + 1);
+                      const result = calculate?.(selected, address);
+                      return (
+                        <Pressable
+                          key={address}
+                          accessibilityRole="button"
+                          accessibilityLabel={copy.cell + " " + address}
+                          accessibilityState={{ selected: address === cell }}
+                          onPress={() => setCell(address)}
+                          style={[
+                            styles.cell,
+                            Object.hasOwn(agentDelta, address) && styles.changed,
+                            address === cell && styles.selected,
+                          ]}
+                        >
+                          <Text style={styles.caption} numberOfLines={1}>
+                            {typeof result === "object" ? result.error : (result ?? "")}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ))}
               </View>
             </ScrollView>
             {field(
               "cell:" + selected + ":" + cell,
-              [sheet.cells[cell] ?? ""],
+              [studioCellInput(sheet.cells[cell])],
               [{ label: cell }],
               ([value]) => ({
                 type: "cells",
                 sheet: selected,
-                cells: { [cell]: value! },
-              })
+                cells: { [cell]: studioCellFromInput(value!) },
+              }),
+              copy.save,
+              undefined,
+              copy.invalidCell,
             )}
           </>
         )}
@@ -471,24 +455,22 @@ export function StudioEditor({
             ([name]) =>
               !!name?.trim() &&
               !content.sheets.some(
-                (item) => item.name.toLowerCase() === name!.trim().toLowerCase()
-              )
+                (item) => item.name.toLowerCase() === name!.trim().toLowerCase(),
+              ),
           )}
       </>
     );
   } else if (content.kind === "document") {
     surface = (
       <>
-        {!content.paragraphs.length && (
-          <Text style={styles.meta}>{copy.empty}</Text>
-        )}
+        {!content.paragraphs.length && <Text style={styles.meta}>{copy.empty}</Text>}
         {content.paragraphs.map((text, index) =>
           field(
             "paragraph:" + index,
             [text],
             [{ label: copy.paragraph + " " + (index + 1), multiline: true }],
-            ([newText]) => ({ type: "paragraph", index, text: newText! })
-          )
+            ([newText]) => ({ type: "paragraph", index, text: newText! }),
+          ),
         )}
         {content.paragraphs.length < STUDIO_MAX_ITEMS &&
           field(
@@ -497,7 +479,7 @@ export function StudioEditor({
             [{ label: copy.addParagraph, multiline: true }],
             ([text]) => ({ type: "addParagraph", text: text! }),
             copy.addParagraph,
-            ([text]) => !!text?.trim()
+            ([text]) => !!text?.trim(),
           )}
       </>
     );
@@ -525,7 +507,7 @@ export function StudioEditor({
               index: selected,
               title: title!,
               body: body!,
-            })
+            }),
           )}
         {content.slides.length < STUDIO_MAX_ITEMS &&
           field(
@@ -541,21 +523,17 @@ export function StudioEditor({
               body: body!,
             }),
             copy.addSlide,
-            ([title, body]) => !!(title?.trim() || body?.trim())
+            ([title, body]) => !!(title?.trim() || body?.trim()),
           )}
       </>
     );
   }
-  const hasDrafts = Object.values(drafts).some(
-    ({ base, values }) => !equal(base, values)
-  );
+  const hasDrafts = Object.values(drafts).some(({ base, values }) => !equal(base, values));
   useEffect(() => {
     tab?.setModified(hasDrafts);
   }, [tab, hasDrafts]);
   useEffect(() => () => tab?.setModified(false), [tab]);
-  const format = { workbook: "XLSX", document: "DOCX", presentation: "PPTX" }[
-    content.kind
-  ];
+  const format = { workbook: "XLSX", document: "DOCX", presentation: "PPTX" }[content.kind];
   const locateAgentEdit =
     lastEdit?.actor === "agent" &&
     (lastEdit.edit.type === "cells" ||
@@ -573,7 +551,7 @@ export function StudioEditor({
               const col =
                 Array.from(address.slice(0, split)).reduce(
                   (n, c) => n * 26 + c.charCodeAt(0) - 64,
-                  0
+                  0,
                 ) - 1;
               const r = Number(address.slice(split)) - 1;
               select(edit.sheet);
@@ -583,7 +561,7 @@ export function StudioEditor({
                   row: Math.floor(r / rowCount) * rowCount,
                   column: Math.floor(col / columnCount) * columnCount,
                 },
-                edit.sheet
+                edit.sheet,
               );
             }
           }
@@ -604,8 +582,8 @@ export function StudioEditor({
             lastEdit?.actor === "agent"
               ? copy.agent
               : lastEdit?.actor === "user"
-              ? copy.user
-              : null,
+                ? copy.user
+                : null,
             copy.revision + " " + document.revision,
           ]
             .filter(Boolean)
@@ -622,10 +600,7 @@ export function StudioEditor({
             }}
           />
           {document.originalPath && openFile && (
-            <Action
-              label={copy.original}
-              onPress={() => openFile(document.originalPath!)}
-            />
+            <Action label={copy.original} onPress={() => openFile(document.originalPath!)} />
           )}
           {document.originalPath && downloadFile && (
             <Action
@@ -633,19 +608,14 @@ export function StudioEditor({
               onPress={() => downloadFile(document.originalPath!)}
             />
           )}
-          {locateAgentEdit && (
-            <Action label={copy.showChange} onPress={locateAgentEdit} />
-          )}
+          {locateAgentEdit && <Action label={copy.showChange} onPress={locateAgentEdit} />}
           {hasDrafts && <Text style={styles.meta}>{copy.unsaved}</Text>}
         </View>
         {exported && openFile && (
           <Action label={copy.openExport} onPress={() => openFile(exported)} />
         )}
         {exported && downloadFile && (
-          <Action
-            label={copy.downloadExport}
-            onPress={() => downloadFile(exported)}
-          />
+          <Action label={copy.downloadExport} onPress={() => downloadFile(exported)} />
         )}
         {exported && (
           <Text selectable style={styles.meta}>
@@ -681,11 +651,7 @@ function Action({
       accessibilityState={{ disabled, selected }}
       disabled={disabled}
       onPress={onPress}
-      style={[
-        styles.action,
-        selected && styles.selected,
-        disabled && styles.disabled,
-      ]}
+      style={[styles.action, selected && styles.selected, disabled && styles.disabled]}
     >
       <Text style={styles.caption} numberOfLines={1}>
         {label}
