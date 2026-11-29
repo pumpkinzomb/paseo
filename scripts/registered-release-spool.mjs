@@ -1,7 +1,7 @@
 // Resolve and verify registered storage before any publication or cleanup. Packet
 // fields are equality assertions, not authority to choose arbitrary paths.
 import { execFile } from "node:child_process";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual as equal, promisify } from "node:util";
 import { selectNewProjectPlacement } from "../packages/server/src/server/project-worktree-volume.ts";
@@ -21,6 +21,30 @@ async function directoryIdentity(file) {
   )
     throw Error("Registered release directory is not private and physical");
   return { dev: String(stat.dev), ino: String(stat.ino) };
+}
+
+/** New internal releases have a single managed, project-scoped parent.
+ * Do not derive the fallback from the current checkout or move existing jobs. */
+export async function ensureInternalProjectReleaseSpool(home, projectId) {
+  if (!id.test(projectId ?? "") || !path.isAbsolute(home ?? "") || path.normalize(home) !== home)
+    throw Error("Exact home and registered release project ID required");
+  let parent = home;
+  let parentIdentity = await directoryIdentity(parent);
+  for (const component of ["workspaces", "Paseo Releases", projectId]) {
+    const next = path.join(parent, component);
+    if (!equal(await directoryIdentity(parent), parentIdentity))
+      throw Error("Internal release parent changed");
+    await mkdir(next, { mode: 0o700 }).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    const nextIdentity = await directoryIdentity(next);
+    if (!equal(await directoryIdentity(parent), parentIdentity) ||
+        nextIdentity.dev !== parentIdentity.dev)
+      throw Error("Internal release parent or disk changed");
+    parent = next;
+    parentIdentity = nextIdentity;
+  }
+  return parent;
 }
 
 async function repositoryIdentity(repository) {

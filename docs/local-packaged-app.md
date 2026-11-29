@@ -106,8 +106,13 @@ Build prerequisites after the owner prepares the personal team:
 2. Verify that Keychain Access shows the certificate with its private key and
    that `security find-identity -v -p codesigning` lists it as valid. Set the two
    non-secret identifiers locally only after comparing the actual team.
-3. Use a clean independently managed lab with its dependencies already
-   verified and present. For a new Apple silicon local offer, use:
+3. For a new production offer, use the trusted host operator's
+   `prepareRegisteredProjectRelease` adapter with the authenticated project
+   ID and an isolated producer provisioner. Use the project's registered
+   `releases` folder when available; a new build without that storage uses
+   `~/workspaces/Paseo Releases/<projectId>`. Do not use an arbitrary
+   checkout as a new production producer. Existing exact lab attempts keep
+   their ownership and may be prepared or recovered with the local command:
 
    ```sh
    node scripts/prepare-managed-local-release.mjs prepare RELEASE_VERSION BUILD_VERSION INSTALLED_PREDECESSOR_COMMIT
@@ -416,9 +421,10 @@ old ZIP need not be retained to prove its finalized transition.
 
 ### Disposable producer placement
 
-A trusted host operator with native project/workspace registry readers can use
-`prepareManagedProjectRelease` to provision a fresh isolated producer in the
-registered releases folder. Missing preference or a genuinely absent preferred
+The trusted host operator uses `prepareRegisteredProjectRelease` to resolve
+registered storage and provision a fresh isolated build workspace. The
+underlying placement planner accepts authority from native project and
+workspace readers. Missing preference or a genuinely absent preferred
 disk permits internal scratch for new work only. An existing external task
 keeps its pinned volume; a different device is an error. Both the source and
 canonical installed ZIP/app remain in place. This entry does not persist

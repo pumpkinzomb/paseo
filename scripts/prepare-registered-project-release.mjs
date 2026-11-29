@@ -3,6 +3,7 @@
 import { isDeepStrictEqual as equal } from "node:util";
 import { prepareManagedProjectRelease } from "./prepare-managed-local-release.mjs";
 import {
+  ensureInternalProjectReleaseSpool,
   readRegisteredReleaseSpool,
   readInstalledProjectViaPinnedCli,
 } from "./registered-release-spool.mjs";
@@ -12,7 +13,6 @@ export async function prepareRegisteredProjectRelease({
   daemon,
   cliBinding,
   provisionIsolatedProducer,
-  internalRoot,
   ...release
 }) {
   const cli = { ...cliBinding, daemonHome: daemon.home };
@@ -20,6 +20,10 @@ export async function prepareRegisteredProjectRelease({
   const readPlacement = () =>
     readRegisteredReleaseSpool(projectId, daemon, { read: query });
   const initial = await readPlacement();
+  const internalRoot =
+    initial.kind === "internal"
+      ? await ensureInternalProjectReleaseSpool(cliBinding.home, projectId)
+      : undefined;
   const repository = initial.proof?.repository ?? initial.repository;
   const repositoryIdentity = JSON.stringify(initial.proof?.git ?? initial.git);
   const validateOperatorChoice = async () => {

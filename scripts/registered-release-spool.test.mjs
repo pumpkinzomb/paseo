@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assertRegisteredReleaseSpool,
+  ensureInternalProjectReleaseSpool,
   readRegisteredReleaseSpool,
   readInstalledProjectViaPinnedCli,
 } from "./registered-release-spool.mjs";
@@ -145,4 +146,19 @@ test("tracked operator reads through its exact pinned CLI without inheriting amb
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+
+test("internal releases always reuse the same project-scoped manager and reject redirected roots", async (t) => {
+  const home = await mkdtemp(path.join(await realpath(os.tmpdir()), "paseo-release-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const expected = path.join(home, "workspaces", "Paseo Releases", projectId);
+  assert.equal(await ensureInternalProjectReleaseSpool(home, projectId), expected);
+  assert.equal(await ensureInternalProjectReleaseSpool(home, projectId), expected);
+  assert.notEqual(await ensureInternalProjectReleaseSpool(home, "prj_second"), expected);
+  await assert.rejects(ensureInternalProjectReleaseSpool(home, "../project"), /registered release project ID/);
+  const target = path.join(home, "other");
+  await mkdir(target, { mode: 0o700 });
+  await symlink(target, path.join(path.dirname(expected), "prj_redirected"));
+  await assert.rejects(ensureInternalProjectReleaseSpool(home, "prj_redirected"), /private and physical/);
 });
