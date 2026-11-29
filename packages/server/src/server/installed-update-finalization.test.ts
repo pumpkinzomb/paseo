@@ -6,6 +6,8 @@ import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import {
   mkdtemp,
+  chmod,
+  symlink,
   lstat,
   mkdir,
   writeFile,
@@ -1331,7 +1333,8 @@ test("reads released direct maintenance for only its exact live archive and inst
     };
     const parent = path.join(f.home, "Documents", "Paseo");
     const installed = path.join(parent, "Paseo.app");
-    await mkdir(installed, { mode: 0o700, recursive: true });
+    await mkdir(installed, { mode: 0o755, recursive: true });
+    await chmod(installed, 0o755); // The signed bundle ships in this mode; do not depend on umask.
     const id = async (file: string) => {
       const info = await lstat(file);
       return { dev: String(info.dev), ino: String(info.ino) };
@@ -1466,9 +1469,33 @@ test("reads released direct maintenance for only its exact live archive and inst
     await writeFile(path.join(f.root, "approved-update.json"), JSON.stringify(approval), {
       mode: 0o600,
     });
+    await chmod(installed, 0o775);
+    await expect(inspect()).rejects.toThrow("Untrusted installed app bundle directory");
+    await expect(inspectClosed()).rejects.toThrow("Untrusted installed app bundle directory");
+    await chmod(installed, 0o755);
+    await chmod(control, 0o755);
+    await expect(inspect()).rejects.toThrow("Untrusted completed update directory");
+    await expect(inspectClosed()).rejects.toThrow("Untrusted completed update directory");
+    await chmod(control, 0o700);
+    // The final inode check uses the same bundle policy, and still rejects a
+    // different directory even when the replacement itself is not writable.
+    await expect(
+      readReleasedDirectMaintenanceArchiveAuthority(f.home, archive, async () => {
+        const parked = installed + ".mid-read";
+        await rename(installed, parked);
+        await mkdir(installed, { mode: 0o755 });
+        return f.receipt.instance;
+      }),
+    ).rejects.toThrow("Installed app bundle identity changed");
+    await rm(installed, { recursive: true });
+    await rename(installed + ".mid-read", installed);
     const parked = installed + ".fixture";
     await rename(installed, parked);
-    await mkdir(installed, { mode: 0o700 });
+    await symlink(parked, installed);
+    await expect(inspect()).rejects.toThrow("Untrusted installed app bundle directory");
+    await expect(inspectClosed()).rejects.toThrow("Untrusted installed app bundle directory");
+    await rm(installed);
+    await mkdir(installed, { mode: 0o755 });
     await expect(inspect()).rejects.toThrow("authority does not match");
     await expect(inspectClosed()).rejects.toThrow("sealed direct predecessor");
     await rm(installed, { recursive: true });

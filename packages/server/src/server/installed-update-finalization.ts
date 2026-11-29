@@ -91,6 +91,21 @@ async function directory(file: string) {
     throw Error("Untrusted completed update directory");
   return s;
 }
+// The fixed installed app is a signed bundle, not a private update-record
+// directory. Match the bundle verifier's root policy without relaxing any
+// permissions for the receipt, journal, registry, or lease directories.
+async function installedBundleDirectory(file: string) {
+  const s = await lstat(file);
+  if (
+    !s.isDirectory() ||
+    s.isSymbolicLink() ||
+    s.uid !== process.getuid!() ||
+    (s.mode & 0o022) !== 0 ||
+    (await realpath(file)) !== file
+  )
+    throw Error("Untrusted installed app bundle directory");
+  return s;
+}
 async function read(file: string) {
   const f = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -342,6 +357,10 @@ const inode = ({ dev, ino }: { dev: number; ino: number }) => ({ dev, ino });
 async function assertInode(file: string, expected: { dev: number; ino: number }) {
   if (!equal(inode(await directory(file)), expected))
     throw Error("Finalization directory identity changed");
+}
+async function assertInstalledBundleInode(file: string, expected: { dev: number; ino: number }) {
+  if (!equal(inode(await installedBundleDirectory(file)), expected))
+    throw Error("Installed app bundle identity changed");
 }
 async function assertSnapshot(file: string, expected: FileSnapshot) {
   if (!equal(await read(file), expected)) throw Error("Finalization record identity changed");
@@ -1170,7 +1189,7 @@ export async function readReleasedDirectMaintenanceArchiveAuthority(
   const released = await releasedMaintenanceControl(control, want.token);
   const candidate = directArchiveCandidate.parse(released.plan.candidate);
   const exchange = await read(exchangePath);
-  const installedApp = await directory(appPath);
+  const installedApp = await installedBundleDirectory(appPath);
   const installedAppIdentity = { dev: String(installedApp.dev), ino: String(installedApp.ino) };
 
   if (
@@ -1206,7 +1225,7 @@ export async function readReleasedDirectMaintenanceArchiveAuthority(
     if (!equal(await read(file), snapshot))
       throw Error("Released direct maintenance authority changed");
   await assertIdle();
-  await assertInode(appPath, inode(installedApp));
+  await assertInstalledBundleInode(appPath, inode(installedApp));
   return {
     receipt: saved.receipt,
     candidate,
@@ -1245,7 +1264,7 @@ export async function readClosedDirectApprovalForSupersession(
   };
   await assertIdle();
   const rootPin = inode(await directory(root));
-  const appPin = inode(await directory(installedPath));
+  const appPin = inode(await installedBundleDirectory(installedPath));
   const pointerPath = path.join(root, "applied-handoff-v1.json");
   const pointer = await read(pointerPath);
   const saved = await retained(userHome);
@@ -1277,7 +1296,7 @@ export async function readClosedDirectApprovalForSupersession(
   await verifyReleasedMaintenance(root, receipt, "publication");
   await assertIdle();
   await assertInode(root, rootPin);
-  await assertInode(installedPath, appPin);
+  await assertInstalledBundleInode(installedPath, appPin);
   if (
     !equal(await read(pointerPath), pointer) ||
     !equal((await retained(userHome)).receipt, receipt) ||
