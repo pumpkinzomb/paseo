@@ -124,6 +124,25 @@ interface BrowserAutomationWebContents extends ConsoleMessageEmitter {
 
 type PointerObserver = (point: { x: number; y: number; pressed: boolean }) => void;
 
+const dispatchingMouseDown = new Map<number, { x: number; y: number; button: unknown }>();
+
+export function consumeAutomatedBrowserMouseDown(
+  contentsId: number,
+  mouse: { x: number; y: number; button?: string },
+): boolean {
+  const expected = dispatchingMouseDown.get(contentsId);
+  if (
+    !expected ||
+    !mouse.button ||
+    expected.button !== mouse.button ||
+    Math.abs(expected.x - mouse.x) >= 1 ||
+    Math.abs(expected.y - mouse.y) >= 1
+  )
+    return false;
+  dispatchingMouseDown.delete(contentsId);
+  return true;
+}
+
 export function adaptWebContents(
   contents: BrowserAutomationWebContents,
   observePointer?: PointerObserver,
@@ -146,6 +165,32 @@ export function adaptWebContents(
     goForward: () => contents.goForward(),
     reload: () => contents.reload(),
     captureFrame: (signal) => captureViewportFrame(contents, signal),
+    capturePreviewFrame: () =>
+      cdpQueue.runIfIdle(async () => {
+        if (contents.isDestroyed()) return null;
+        // The guest can have a compositor surface even when no new frame is
+        // delivered to Electron's frame subscription while it is parked.
+        if (!contents.debugger.isAttached()) contents.debugger.attach("1.3");
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const result = (await Promise.race([
+            contents.debugger.sendCommand("Page.captureScreenshot", {
+              format: "jpeg",
+              quality: 60,
+              fromSurface: true,
+              captureBeyondViewport: false,
+            }),
+            new Promise<null>((resolve) => {
+              timeout = setTimeout(() => resolve(null), 250);
+            }),
+          ])) as { data?: string } | null;
+          if (!result?.data || result.data.length > 4_194_304) return null;
+          const image = nativeImage.createFromBuffer(Buffer.from(result.data, "base64"));
+          return image.isEmpty() ? null : image;
+        } finally {
+          clearTimeout(timeout);
+        }
+      }),
     invalidate: () => contents.invalidate(),
     withFrameProduction: async (capture) => {
       const previous = contents.getBackgroundThrottling();
@@ -165,7 +210,21 @@ export function adaptWebContents(
         if (!contents.debugger.isAttached()) {
           contents.debugger.attach("1.3");
         }
-        const result = await contents.debugger.sendCommand(command, params ?? {});
+        const expectedMouse =
+          command === "Input.dispatchMouseEvent" &&
+          params?.type === "mousePressed" &&
+          typeof params.x === "number" &&
+          typeof params.y === "number"
+            ? { x: params.x, y: params.y, button: params.button }
+            : null;
+        if (expectedMouse) dispatchingMouseDown.set(contentsId, expectedMouse);
+        let result: unknown;
+        try {
+          result = await contents.debugger.sendCommand(command, params ?? {});
+        } finally {
+          if (expectedMouse && dispatchingMouseDown.get(contentsId) === expectedMouse)
+            dispatchingMouseDown.delete(contentsId);
+        }
         if (
           observePointer &&
           command === "Input.dispatchMouseEvent" &&

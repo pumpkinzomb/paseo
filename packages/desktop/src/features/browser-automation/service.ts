@@ -36,6 +36,7 @@ export interface TabContents {
   goForward(): void;
   reload(): void;
   captureFrame(signal: AbortSignal): Promise<TabImage>;
+  capturePreviewFrame?(): Promise<TabImage | null>;
   invalidate(): void;
   withFrameProduction<T>(capture: () => Promise<T>): Promise<T>;
   sendInputEvent(event: IsolatedKeyboardInputEvent): void;
@@ -247,7 +248,9 @@ async function capturePaintedViewport(
 export async function captureBrowserPreview(contents: TabContents): Promise<TabImage | null> {
   if (pixelCaptureQueue !== idlePixelCaptureQueue) return null;
   try {
-    return await capturePaintedViewport(contents, 250);
+    return contents.capturePreviewFrame
+      ? await contents.capturePreviewFrame()
+      : await capturePaintedViewport(contents, 250);
   } catch {
     return null;
   }

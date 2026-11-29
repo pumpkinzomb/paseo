@@ -754,7 +754,14 @@ export function BrowserPane({
         initialUrl: initialUnsafeNavigationMessage ? "about:blank" : initialUrlRef.current,
       });
     }
-    presentBrowserWebview(browserId, webview, host, clip, browserViewportRef.current);
+    presentBrowserWebview(
+      browserId,
+      webview,
+      host,
+      clip,
+      browserViewportRef.current,
+      isPresentedRef.current,
+    );
     const sizeObserver =
       typeof ResizeObserver === "undefined"
         ? null
@@ -922,7 +929,7 @@ export function BrowserPane({
     const host = webviewHostRef.current;
     const clip = webviewClipRef.current;
     if (host && clip) {
-      presentBrowserWebview(browserId, webview, host, clip, browserViewport);
+      presentBrowserWebview(browserId, webview, host, clip, browserViewport, isPresented);
     }
     if (browserViewport.mode === "fixed") {
       rememberBrowserWebviewSize({

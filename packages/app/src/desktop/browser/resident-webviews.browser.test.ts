@@ -149,7 +149,9 @@ describe("resident browser webviews", () => {
     const response = vi.fn();
     const clip = document.createElement("div");
     clip.dataset.testid = "browser-webview-clip-test";
+    Object.assign(clip.style, { width: "320px", height: "160px" });
     const host = document.createElement("div");
+    Object.assign(host.style, { width: "100%", height: "100%" });
     clip.appendChild(host);
     document.body.appendChild(clip);
     useSessionStore.getState().initializeSession(serverId, null as never);
@@ -235,7 +237,10 @@ describe("resident browser webviews", () => {
           }),
         ),
       );
-      const pointer = () => host.querySelector<HTMLElement>("[data-automation-pointer]");
+      const pointer = () =>
+        getResidentBrowserWebview(browserId)?.parentElement?.querySelector<HTMLElement>(
+          "[data-automation-pointer]",
+        ) ?? null;
       const emitPoint = () =>
         listeners.get("browser-automation-pointer")!({
           browserId,
@@ -271,6 +276,48 @@ describe("resident browser webviews", () => {
       unsubscribe();
       if (browserId) useBrowserStore.getState().removeBrowser(browserId);
       useSessionStore.getState().clearSession(serverId);
+      clip.remove();
+    }
+  });
+
+  it("positions an agent guest without reparenting it", () => {
+    const clip = document.createElement("div");
+    const anchor = document.createElement("div");
+    Object.assign(clip.style, {
+      position: "fixed",
+      top: "25px",
+      left: "40px",
+      width: "320px",
+      height: "160px",
+    });
+    Object.assign(anchor.style, { width: "100%", height: "100%" });
+    clip.appendChild(anchor);
+    document.body.appendChild(clip);
+    try {
+      const browserId = "stable-background";
+      const guest = ensureResidentBrowserWebview({
+        browserId,
+        workspaceId: "ws",
+        url: "https://example.test",
+        profileHost,
+        keepGuestMounted: true,
+      })!;
+      const permanentParent = guest.parentElement!;
+      presentBrowserWebview(browserId, guest, anchor, clip, { mode: "responsive" });
+      expect(guest.parentElement).toBe(permanentParent);
+      expect(permanentParent.dataset.paseoPresentedGuest).toBe("true");
+      expect(permanentParent.style.left).toBe("40px");
+      expect(permanentParent.style.height).toBe("160px");
+      showBrowserAutomationPointer(guest, 60, 40);
+      expect(permanentParent.querySelector("[data-automation-pointer]")).not.toBeNull();
+      presentBrowserWebview(browserId, guest, anchor, clip, { mode: "responsive" }, false);
+      expect(guest.parentElement).toBe(permanentParent);
+      expect(permanentParent.style.width).toBe("1px");
+      expect(permanentParent.querySelector("[data-automation-pointer]")).toBeNull();
+      presentBrowserWebview(browserId, guest, anchor, clip, { mode: "responsive" });
+      expect(guest.parentElement).toBe(permanentParent);
+      expect(permanentParent.querySelector("[data-automation-pointer]")).not.toBeNull();
+    } finally {
       clip.remove();
     }
   });

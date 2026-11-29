@@ -27,7 +27,12 @@ export function showBrowserAutomationPointer(
 export function presentBrowserAutomationPointer(webview: HTMLElement): void {
   const anchor = webview.parentElement;
   const point = points.get(webview);
-  if (!point || !anchor || !anchor.closest('[data-testid^="browser-webview-clip-"]')) return;
+  if (!point || !anchor) return;
+  if (
+    anchor.dataset.paseoPresentedGuest !== "true" &&
+    !anchor.closest('[data-testid^="browser-webview-clip-"]')
+  )
+    return;
   const { x, y, pressed } = point;
   const old = indicators.get(webview);
   const pointer = old ?? anchor.ownerDocument.createElement("div");

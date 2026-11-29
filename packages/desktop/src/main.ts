@@ -117,7 +117,10 @@ import { inheritSupervisedLoginShellEnv } from "./dev-update/environment.js";
 import { createDevUpdateHandoff } from "./dev-update/handoff.js";
 import { checkDesktopStartup, runDesktopStartup } from "./desktop-startup.js";
 import { openStartupRecoveryWindow } from "./window/startup-recovery-window.js";
-import { registerBrowserAutomationIpc } from "./features/browser-automation/ipc.js";
+import {
+  consumeAutomatedBrowserMouseDown,
+  registerBrowserAutomationIpc,
+} from "./features/browser-automation/ipc.js";
 import { BrowserKeyboard } from "./features/browser-keyboard/index.js";
 import { installAppUpdateOnQuit } from "./features/auto-updater.js";
 import {
@@ -836,9 +839,14 @@ async function createWindowImpl(
   mainWindow.webContents.on("did-attach-webview", (_event, contents) => {
     preparePaseoBrowserWebContents(contents);
     observeBrowserForUpdate(contents);
-    // Native mouse-down is a human takeover signal; automation dispatch uses CDP.
+    // Electron also publishes CDP mouse-down here. Consume the exact in-flight
+    // automation echo before forwarding a human takeover signal.
     contents.on("before-mouse-event", (_event, mouse) => {
-      if (mouse.type === "mouseDown" && !mainWindow.webContents.isDestroyed()) {
+      if (
+        mouse.type === "mouseDown" &&
+        !consumeAutomatedBrowserMouseDown(contents.id, mouse) &&
+        !mainWindow.webContents.isDestroyed()
+      ) {
         mainWindow.webContents.send("paseo:event:browser-manual-input", contents.id);
       }
     });

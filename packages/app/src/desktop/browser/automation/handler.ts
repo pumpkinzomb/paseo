@@ -574,6 +574,7 @@ async function openBrowserTabForRequest(params: {
       browserId,
       workspaceId,
       url: normalizedUrl,
+      ...(request.agentId ? { keepGuestMounted: true } : {}),
     });
     const registered = await waitForBrowserRegistration({
       request,

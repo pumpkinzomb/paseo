@@ -21,6 +21,8 @@ const RESIDENT_VIEWPORT_HEIGHT = 800;
 
 const residentWebviewsByBrowserId = new Map<string, HTMLElement>();
 const residentSurfacesByBrowserId = new Map<string, HTMLElement>();
+const stableGuests = new WeakSet<HTMLElement>();
+const stablePlacement = new WeakMap<HTMLElement, { dispose(): void }>();
 const residentWebviewSizesByBrowserId = new Map<string, { width: number; height: number }>();
 
 interface BrowserWebviewElement extends HTMLElement {
@@ -95,8 +97,7 @@ function readDocument(): Document | null {
 }
 
 function applyResidentHostParkingStyle(host: HTMLElement): void {
-  // Parking is only for pages without a mounted panel. Visible guests are
-  // children of their panel and never use this global layer.
+  // Stable agent guests can be presented here without reattaching their WebContents.
   host.removeAttribute("aria-hidden");
   host.style.position = "fixed";
   host.style.left = "0";
@@ -126,6 +127,8 @@ function applyParkedBrowserSurfaceStyle(surface: HTMLElement): void {
   surface.style.display = "block";
   surface.style.visibility = "visible";
   surface.style.transform = "";
+  surface.style.clipPath = "";
+  delete surface.dataset.paseoPresentedGuest;
 }
 
 function getBrowserSurface(browserId: string, ownerDocument: Document): HTMLElement {
@@ -242,12 +245,64 @@ export function applyInactiveBrowserWebviewViewport(
   applyResidentWebviewStyle(webview, trimNonEmpty(browserId));
 }
 
+/** Electron disconnects the guest on DOM reparent, even when its element is reused. */
+function positionStableGuest(webview: HTMLElement, anchor: HTMLElement, clip: HTMLElement): void {
+  const surface = webview.parentElement;
+  const view = anchor.ownerDocument.defaultView;
+  if (!surface || !view) return;
+  const sync = () => {
+    const bounds = anchor.getBoundingClientRect();
+    const frame = clip.getBoundingClientRect();
+    const left = Math.max(0, frame.left, bounds.left);
+    const top = Math.max(0, frame.top, bounds.top);
+    const right = Math.min(view.innerWidth, frame.right, bounds.right);
+    const bottom = Math.min(view.innerHeight, frame.bottom, bounds.bottom);
+    if (!anchor.isConnected || right <= left || bottom <= top) {
+      hideBrowserAutomationPointer(webview);
+      applyParkedBrowserSurfaceStyle(surface);
+      return;
+    }
+    surface.removeAttribute("aria-hidden");
+    surface.dataset.paseoPresentedGuest = "true";
+    Object.assign(surface.style, {
+      left: `${bounds.left}px`,
+      top: `${bounds.top}px`,
+      width: `${bounds.width}px`,
+      height: `${bounds.height}px`,
+      pointerEvents: "auto",
+      clipPath: `inset(${top - bounds.top}px ${bounds.right - right}px ${bounds.bottom - bottom}px ${left - bounds.left}px)`,
+    });
+    presentBrowserAutomationPointer(webview);
+  };
+  // Use one observer/listener set per presentation, including scrolling ancestors.
+  stablePlacement.get(webview)?.dispose();
+  const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(sync);
+  resize?.observe(anchor);
+  resize?.observe(clip);
+  view.addEventListener("resize", sync);
+  view.addEventListener("scroll", sync, true);
+  stablePlacement.set(webview, {
+    dispose() {
+      resize?.disconnect();
+      view.removeEventListener("resize", sync);
+      view.removeEventListener("scroll", sync, true);
+    },
+  });
+  sync();
+}
+
+function disposeStableGuestPlacement(webview: HTMLElement): void {
+  stablePlacement.get(webview)?.dispose();
+  stablePlacement.delete(webview);
+}
+
 export function presentBrowserWebview(
   browserId: string,
   webview: HTMLElement,
   anchor: HTMLElement,
   clip: HTMLElement,
   viewport: BrowserViewport,
+  isPresented = true,
 ): void {
   const normalizedBrowserId = trimNonEmpty(browserId);
   if (!normalizedBrowserId) {
@@ -266,8 +321,13 @@ export function presentBrowserWebview(
   clip.style.overflow = "hidden";
   clip.style.isolation = "isolate";
   clip.style.contain = "paint";
-  if (webview.parentElement !== anchor) anchor.appendChild(webview);
-  presentBrowserAutomationPointer(webview);
+  const stable = stableGuests.has(webview);
+  if (stable && !isPresented) {
+    releaseResidentBrowserWebview(browserId, webview);
+    return;
+  }
+  if (!stable && webview.parentElement !== anchor) anchor.appendChild(webview);
+  if (!stable) presentBrowserAutomationPointer(webview);
   clearResidentWebviewParkingStyle(webview);
   webview.style.display = "flex";
   webview.style.border = "0";
@@ -277,6 +337,7 @@ export function presentBrowserWebview(
   webview.style.minHeight = "0";
   webview.style.width = viewport.mode === "responsive" ? "100%" : `${viewport.width}px`;
   webview.style.height = viewport.mode === "responsive" ? "100%" : `${viewport.height}px`;
+  if (stable) positionStableGuest(webview, anchor, clip);
 }
 
 export function prepareBrowserWebview(
@@ -308,6 +369,7 @@ export function ensureResidentBrowserWebview(input: {
   workspaceId: string;
   url: string;
   profileHost?: BrowserWebviewProfileHost;
+  keepGuestMounted?: boolean;
   /** Return true to defer the first src assignment to the caller. */
   beforeAttach?(guest: HTMLElement): boolean;
 }): HTMLElement | null {
@@ -332,6 +394,7 @@ export function ensureResidentBrowserWebview(input: {
   }
 
   const webview = ownerDocument.createElement("webview") as BrowserWebviewElement;
+  if (input.keepGuestMounted) stableGuests.add(webview);
   const held = input.beforeAttach?.(webview);
   prepareBrowserWebview(webview, {
     browserId,
@@ -371,6 +434,7 @@ export function takeResidentBrowserWebview(browserId: string): HTMLElement | nul
 }
 
 export function releaseResidentBrowserWebview(browserId: string, webview: HTMLElement): void {
+  disposeStableGuestPlacement(webview);
   hideBrowserAutomationPointer(webview);
   const normalizedBrowserId = trimNonEmpty(browserId);
   if (!normalizedBrowserId) {
@@ -425,13 +489,17 @@ export function removeResidentBrowserWebview(browserId: string): void {
   residentWebviewsByBrowserId.delete(normalizedBrowserId);
   residentSurfacesByBrowserId.delete(normalizedBrowserId);
   residentWebviewSizesByBrowserId.delete(normalizedBrowserId);
-  if (resident) clearBrowserAutomationPointer(resident);
+  if (resident) {
+    disposeStableGuestPlacement(resident);
+    clearBrowserAutomationPointer(resident);
+  }
   resident?.remove();
   surface?.remove();
 }
 
 export function clearResidentBrowserWebviewsForTests(): void {
   for (const webview of residentWebviewsByBrowserId.values()) {
+    disposeStableGuestPlacement(webview);
     clearBrowserAutomationPointer(webview);
     webview.remove();
   }

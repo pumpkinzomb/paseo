@@ -355,6 +355,7 @@ describe("mountBrowserAutomationHandler", () => {
         browserId: result.browserId,
         workspaceId: "wks_workspace_a",
         url: "https://example.com",
+        keepGuestMounted: true,
       },
     ]);
     expect(browser.browser.executedRequests).toEqual([

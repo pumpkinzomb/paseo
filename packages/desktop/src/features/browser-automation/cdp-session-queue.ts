@@ -4,7 +4,12 @@ export type CdpCommandSender = (
 ) => Promise<unknown>;
 
 export class CdpSessionQueue {
-  private queue: Promise<void> = Promise.resolve();
+  private readonly idle = Promise.resolve();
+  private queue: Promise<void> = this.idle;
+
+  public async runIfIdle<T>(task: () => Promise<T>): Promise<T | null> {
+    return this.queue === this.idle ? this.run(task) : null;
+  }
 
   public async run<T>(task: () => Promise<T>): Promise<T> {
     const previous = this.queue;
@@ -21,7 +26,7 @@ export class CdpSessionQueue {
     } finally {
       releaseCurrent();
       if (this.queue === tail) {
-        this.queue = Promise.resolve();
+        this.queue = this.idle;
       }
     }
   }
