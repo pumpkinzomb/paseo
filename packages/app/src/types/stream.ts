@@ -522,27 +522,9 @@ function mergeRetainedLifecycleItem(tail: StreamItem[], retained: StreamItem): S
     };
     return next;
   }
-  if (retained.kind === "compaction" && retained.status === "completed") {
-    const tailIndex = tail.findIndex(
-      (item) =>
-        item.kind === "compaction" &&
-        item.status === "loading" &&
-        item.operationId === retained.operationId,
-    );
-    const existing = tail[tailIndex];
-    if (tailIndex < 0 || !existing || existing.kind !== "compaction") {
-      return null;
-    }
-    const next = [...tail];
-    next[tailIndex] = {
-      ...existing,
-      timelineCursor: retained.timelineCursor,
-      status: "completed",
-      trigger: retained.trigger ?? existing.trigger,
-      preTokens: retained.preTokens ?? existing.preTokens,
-      outcome: retained.outcome,
-    };
-    return next;
+  if (retained.kind === "compaction") {
+    const reconciled = reconcileCompaction(tail, retained);
+    if (reconciled !== null) return reconciled;
   }
   return null;
 }
@@ -1597,6 +1579,29 @@ function reduceTimelineToolCall(
   });
 }
 
+// Operation IDs cross turn and page boundaries. Legacy records must not use an
+// earlier turn's orphaned loading marker to represent a later successful operation.
+function reconcileCompaction(state: StreamItem[], incoming: CompactionItem): StreamItem[] | null {
+  if (incoming.status === "loading" && !incoming.operationId) return null;
+  const index = state.findLastIndex((row) => {
+    if (row.kind !== "compaction") return false;
+    if (incoming.operationId) return row.operationId === incoming.operationId;
+    return !row.operationId && row.status === "loading" && row.turnId === incoming.turnId;
+  });
+  const existing = state[index];
+  if (!existing || existing.kind !== "compaction") return null;
+  if (existing.status === "completed" || incoming.status === "loading") return state;
+  const updated: CompactionItem = {
+    ...existing,
+    ...(incoming.timelineCursor ? { timelineCursor: incoming.timelineCursor } : {}),
+    status: "completed",
+    trigger: incoming.trigger ?? existing.trigger,
+    preTokens: incoming.preTokens ?? existing.preTokens,
+    outcome: incoming.outcome,
+  };
+  return [...state.slice(0, index), updated, ...state.slice(index + 1)];
+}
+
 function reduceTimelineCompaction(
   state: StreamItem[],
   item: Extract<
@@ -1605,32 +1610,13 @@ function reduceTimelineCompaction(
   >,
   timestamp: Date,
   timelineCursor?: TimelinePosition,
+  turnId?: string,
 ): StreamItem[] {
-  if (item.status === "completed") {
-    const loadingIdx = state.findIndex(
-      (s) =>
-        s.kind === "compaction" && s.status === "loading" && s.operationId === item.operationId,
-    );
-    const existing = loadingIdx >= 0 ? state[loadingIdx] : undefined;
-    if (loadingIdx >= 0 && existing && existing.kind === "compaction") {
-      const updated: CompactionItem = {
-        ...existing,
-        ...(timelineCursor ? { timelineCursor } : {}),
-        status: "completed",
-        trigger: item.trigger ?? existing.trigger,
-        preTokens: item.preTokens ?? existing.preTokens,
-        outcome: item.outcome,
-      };
-      return [...state.slice(0, loadingIdx), updated, ...state.slice(loadingIdx + 1)];
-    }
-    if (loadingIdx >= 0) {
-      return state;
-    }
-  }
   const compaction: CompactionItem = {
     kind: "compaction",
     id: createUniqueTimelineId(state, "compaction", item.status, timestamp),
     ...(timelineCursor ? { timelineCursor } : {}),
+    ...(turnId ? { turnId } : {}),
     timestamp,
     status: item.status,
     trigger: item.trigger,
@@ -1638,7 +1624,7 @@ function reduceTimelineCompaction(
     operationId: item.operationId,
     outcome: item.outcome,
   };
-  return [...state, compaction];
+  return reconcileCompaction(state, compaction) ?? [...state, compaction];
 }
 
 function messageProvenance(
@@ -1768,7 +1754,7 @@ function reduceTimelineEvent(
       return appendNotification(state, notification);
     }
     case "compaction":
-      return reduceTimelineCompaction(state, item, timestamp, timelineCursor);
+      return reduceTimelineCompaction(state, item, timestamp, timelineCursor, event.turnId);
     case "plugin":
       return appendPluginTimelineItem(state, item, timestamp, timelineCursor);
     default:
@@ -1879,7 +1865,7 @@ function applyTimelineTurnId(
     return reconcileCanonicalUserTurnMembership(items, clientMessageId, event.turnId);
   }
 
-  if (!event.turnId || items === previous) return items;
+  if (!event.turnId || items === previous || event.item.type === "compaction") return items;
   // Assign membership only to rows written by this event, before finalizing
   // unrelated reasoning rows. Late lifecycle updates can replace an earlier row.
   return items.map((item, index) =>

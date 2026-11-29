@@ -1513,6 +1513,53 @@ describe("stream reducer canonical tool calls", () => {
     ]);
   });
 
+  it("only completes the matching legacy turn when earlier starts were abandoned", () => {
+    const event = (turnId: string, status: "loading" | "completed") =>
+      ({ ...compactionTimeline(status), turnId } as AgentStreamEventPayload);
+    const state = hydrateStreamState([
+      { event: event("first", "loading"), timestamp: new Date(1000) },
+      { event: event("second", "loading"), timestamp: new Date(2000) },
+      { event: event("second", "completed"), timestamp: new Date(3000) },
+    ]);
+    expect(state).toEqual([
+      expect.objectContaining({
+        kind: "compaction",
+        turnId: "first",
+        status: "loading",
+      }),
+      expect.objectContaining({
+        kind: "compaction",
+        turnId: "second",
+        status: "completed",
+      }),
+    ]);
+  });
+
+  it("keeps one marker for the same operation across a turn change and replay", () => {
+    const operationId = "7c1f631d-233f-4c80-8394-1d121cba817c";
+    const event = (turnId: string, status: "loading" | "completed") =>
+      ({
+        type: "timeline",
+        provider: "claude",
+        turnId,
+        item: { type: "compaction", status, operationId },
+      } as const);
+    const state = hydrateStreamState([
+      { event: event("first", "loading"), timestamp: new Date(1000) },
+      { event: event("next", "loading"), timestamp: new Date(2000) },
+      { event: event("next", "completed"), timestamp: new Date(3000) },
+      { event: event("next", "loading"), timestamp: new Date(4000) },
+    ]);
+    expect(state).toEqual([
+      expect.objectContaining({
+        kind: "compaction",
+        turnId: "first",
+        status: "completed",
+        operationId,
+      }),
+    ]);
+  });
+
   it("terminalizes the loading compaction before a completed turn", () => {
     const state = hydrateStreamState([
       {

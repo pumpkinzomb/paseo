@@ -108,6 +108,83 @@ const presentationOptions = {
   isTurnActive: true,
 };
 
+describe("compaction lifecycle presentation", () => {
+  const compaction = (
+    id: string,
+    status: "loading" | "completed",
+    turnId: string,
+    operationId?: string
+  ): StreamItem => ({
+    kind: "compaction",
+    id,
+    timestamp: new Date(0),
+    status,
+    turnId,
+    operationId,
+  });
+
+  it("shows only the completed compression when legacy history contains six starts and a shell still runs", () => {
+    const starts = Array.from({ length: 6 }, (_, i) =>
+      compaction(`start-${i}`, "loading", `foreground-${i}`)
+    );
+    const completed = compaction("completed", "completed", "foreground-5");
+    const shell = toolCall("shell", "Bash");
+    if (shell.payload.source !== "agent")
+      throw new Error("Expected agent tool");
+    shell.payload.data.status = "running";
+    const present = createStreamPresentation();
+    const result = present({
+      ...presentationOptions,
+      display: "full",
+      activeTurnId: "foreground-5",
+      transform: undefined,
+      tail: starts,
+      head: [completed, shell],
+    });
+    const displayed = [...result.tail, ...result.head];
+    expect(displayed.filter((row) => row.kind === "compaction")).toEqual([
+      completed,
+    ]);
+    expect(displayed).toContain(shell);
+    expect(starts).toHaveLength(6);
+  });
+
+  it("reconciles a completion loaded before its older start without confusing another operation", () => {
+    const a = "37a0f9b7-6c2b-46a2-84cb-7749e0716e83";
+    const b = "0286358f-1e30-42fc-97b5-7d5ce9a01752";
+    const start = compaction("start", "loading", "first", a);
+    const done = compaction("done", "completed", "next", a);
+    const current = compaction("current", "loading", "next", b);
+    const present = createStreamPresentation();
+    const input = {
+      ...presentationOptions,
+      display: "full" as const,
+      activeTurnId: "next",
+      transform: undefined,
+    };
+    present({ ...input, tail: [done], head: [current] });
+    const result = present({ ...input, tail: [start, done], head: [current] });
+    expect([...result.tail, ...result.head]).toEqual([done, current]);
+  });
+  it("does not confuse an orphaned turn marker with active between-turn maintenance", () => {
+    const orphan = compaction("orphan", "loading", "previous", "op-previous");
+    const managed = {
+      ...compaction("managed", "loading", "unused", "op-managed"),
+      turnId: undefined,
+    };
+    const result = createStreamPresentation()({
+      ...presentationOptions,
+      display: "full",
+      isTurnActive: false,
+      transform: undefined,
+      tail: [orphan, managed],
+      head: [],
+    });
+    expect(result.tail).toEqual([managed]);
+  });
+
+});
+
 function streamHarness(transform?: TimelineItemTransform) {
   let state: { tail: StreamItem[]; head: StreamItem[] } = { tail: [], head: [] };
   const present = createStreamPresentation();

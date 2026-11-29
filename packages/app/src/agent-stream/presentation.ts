@@ -1,3 +1,4 @@
+import { createCompactionPresentation } from "./compaction-presentation";
 import { isTurnBoundary } from "./turn-membership";
 import { createAvatarReactionOrder } from "./avatar-reaction-order";
 import type { ChatDisplay } from "@/hooks/use-settings";
@@ -97,6 +98,7 @@ const NO_COLLAPSED_TURNS: StreamPresentation["turns"] = collapseTurns({
 /** Source messages reach plugins before display projection. */
 export function createStreamPresentation() {
   const orderAvatarReactions = createAvatarReactionOrder();
+  const presentCompactions = createCompactionPresentation();
   const userMessageCache = new WeakMap<UserMessageItem, UserMessageItem>();
 
   function presentUserMessage(item: UserMessageItem): UserMessageItem {
@@ -220,7 +222,13 @@ export function createStreamPresentation() {
   }
 
   return (input: PresentationInput): StreamPresentation => {
-    const ordered = orderAvatarReactions(input.tail, input.head);
+    const compactions = presentCompactions(
+      input.tail,
+      input.head,
+      input.isTurnActive,
+      input.activeTurnId
+    );
+    const ordered = orderAvatarReactions(compactions.tail, compactions.head);
     const level: ToolCallDetailLevel = input.display === "full" ? "detailed" : "overview";
     // Retained history is not reprojected or regrouped on each live text update.
     if (

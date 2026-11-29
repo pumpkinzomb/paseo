@@ -4304,9 +4304,20 @@ describe("ClaudeAgentSession context window usage", () => {
     try {
       const events = await collectStreamEvents(session, "compact twice");
       const compactions = events.flatMap((event) =>
-        event.type === "timeline" && event.item.type === "compaction" ? [event.item.status] : [],
+        event.type === "timeline" && event.item.type === "compaction"
+          ? [event.item]
+          : []
       );
-      expect(compactions).toEqual(["loading", "completed", "loading", "completed"]);
+      expect(compactions.map((item) => item.status)).toEqual([
+        "loading",
+        "completed",
+        "loading",
+        "completed",
+      ]);
+      expect(compactions[0].operationId).toEqual(expect.any(String));
+      expect(compactions[0].operationId).toBe(compactions[1].operationId);
+      expect(compactions[2].operationId).toBe(compactions[3].operationId);
+      expect(compactions[2].operationId).not.toBe(compactions[0].operationId);
     } finally {
       await session.close();
     }
@@ -4359,8 +4370,26 @@ describe("ClaudeAgentSession context window usage", () => {
     ]);
 
     try {
-      const abandonedTurn = await collectStreamEvents(session, "abandoned compaction");
-      expect(abandonedTurn.filter(isLoadingCompactionEvent)).toHaveLength(1);
+      const abandonedTurn = await collectStreamEvents(
+        session,
+        "abandoned compaction"
+      );
+      const markers = abandonedTurn.flatMap((event) =>
+        event.type === "timeline" && event.item.type === "compaction"
+          ? [event.item]
+          : []
+      );
+      expect(markers).toEqual([
+        expect.objectContaining({
+          status: "loading",
+          operationId: expect.any(String),
+        }),
+        expect.objectContaining({
+          status: "completed",
+          operationId: markers[0]?.operationId,
+          outcome: "canceled",
+        }),
+      ]);
 
       const nextTurn = await collectStreamEvents(session, "next compaction");
       expect(nextTurn.filter(isLoadingCompactionEvent)).toHaveLength(1);

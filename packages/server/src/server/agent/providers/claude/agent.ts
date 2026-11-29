@@ -2470,7 +2470,7 @@ class ClaudeAgentSession implements AgentSession {
   private lastOptionsModel: string | null = null;
   private lastRuntimeModel: string | null = null;
   private compacting = false;
-  private compactionMarkerOpen = false;
+  private compactionOperationId: string | undefined;
   private queryPumpPromise: Promise<void> | null = null;
   private queryRestartNeeded = false;
   /** True from the moment a query's launch options are copied until the query exists. */
@@ -3168,6 +3168,7 @@ class ClaudeAgentSession implements AgentSession {
     // AgentManager settles the run after runtime release. Preserve cleanup records
     // without reporting this closure as an explicit turn cancellation.
     this.flushPendingToolCalls();
+    this.settleUnfinishedCompaction("turn_canceled");
     this.subscribers.clear();
     this.activeForegroundTurnId = null;
     this.activeForegroundQuery = null;
@@ -3625,6 +3626,7 @@ class ClaudeAgentSession implements AgentSession {
   private async retireQuery(): Promise<void> {
     const oldQuery = this.query;
     if (!oldQuery) return;
+    this.settleUnfinishedCompaction("turn_canceled");
     const oldInput = this.input;
     for (const finish of this.backgroundStops.values()) finish("connection lost");
     // Null out query/input BEFORE awaiting the old iterator's return so the
@@ -4196,25 +4198,44 @@ class ClaudeAgentSession implements AgentSession {
     if (event.type === "turn_failed" || event.type === "turn_canceled") {
       this.flushPendingToolCalls();
     }
+    this.settleUnfinishedCompaction(event.type);
     this.notifySubscribers(event);
     this.activeForegroundTurnId = null;
     this.activeForegroundQuery = null;
     this.activeForegroundInput = null;
     this.cancelCurrentTurn = null;
     this.activeTurnHasAssistantText = false;
-    this.compactionMarkerOpen = false;
     this.syncTurnState("foreground turn terminal");
+  }
+
+  private settleUnfinishedCompaction(terminal: AgentStreamEvent["type"]): void {
+    const operationId = this.compactionOperationId;
+    if (!operationId) return;
+    this.compactionOperationId = undefined;
+    this.compacting = false;
+    // A turn ending without a compact boundary must never record a successful compaction
+    // or clear the last measured context. Settle only the operation we actually opened.
+    this.notifySubscribers({
+      type: "timeline",
+      provider: "claude",
+      item: {
+        type: "compaction",
+        status: "completed",
+        operationId,
+        outcome: terminal === "turn_failed" ? "failed" : "canceled",
+      },
+    });
   }
 
   private dispatchEvents(events: AgentStreamEvent[]): void {
     let terminalSeen = false;
     for (const event of events) {
+      if (this.isTerminalTurnEvent(event)) this.settleUnfinishedCompaction(event.type);
       this.notifySubscribers(event);
       terminalSeen ||= this.isTerminalTurnEvent(event);
     }
 
     if (terminalSeen) {
-      this.compactionMarkerOpen = false;
       if (this.activeForegroundTurnId) {
         this.activeForegroundTurnId = null;
         this.activeForegroundQuery = null;
@@ -4251,12 +4272,12 @@ class ClaudeAgentSession implements AgentSession {
     if (!this.autonomousTurn) {
       return;
     }
+    this.settleUnfinishedCompaction("turn_completed");
     this.notifySubscribers({ type: "turn_completed", provider: "claude" });
     this.autonomousTurn = null;
     this.activeForegroundQuery = null;
     this.activeForegroundInput = null;
     this.activeTurnHasAssistantText = false;
-    this.compactionMarkerOpen = false;
     this.syncTurnState("autonomous turn completed");
   }
 
@@ -4269,7 +4290,9 @@ class ClaudeAgentSession implements AgentSession {
     }
     if (this.autonomousTurn) {
       this.dispatchEvents([failure]);
+      return;
     }
+    this.settleUnfinishedCompaction("turn_failed");
   }
 
   // Background Bash shells, Monitor watches and workflows live inside the Claude
@@ -5000,14 +5023,16 @@ class ClaudeAgentSession implements AgentSession {
       const status = toObjectRecord(message)?.status;
       if (status === "compacting") {
         this.compacting = true;
-        // Claude Code repeats this status every 30 seconds until the compaction
-        // finishes. Each repeat used to open its own marker, and the app only ever
-        // resolves one of them, so the rest stayed on "Compacting..." forever.
-        if (!this.compactionMarkerOpen) {
-          this.compactionMarkerOpen = true;
+        // Repeated provider status frames belong to the same native operation.
+        if (!this.compactionOperationId) {
+          this.compactionOperationId = randomUUID();
           events.push({
             type: "timeline",
-            item: { type: "compaction", status: "loading" },
+            item: {
+              type: "compaction",
+              status: "loading",
+              operationId: this.compactionOperationId,
+            },
             provider: "claude",
           });
         }
@@ -5015,13 +5040,15 @@ class ClaudeAgentSession implements AgentSession {
       return;
     }
     if (message.subtype === "compact_boundary") {
-      this.compactionMarkerOpen = false;
+      const operationId = this.compactionOperationId;
+      this.compactionOperationId = undefined;
       const compactMetadata = readCompactionMetadata(message);
       events.push({
         type: "timeline",
         item: {
           type: "compaction",
           status: "completed",
+          ...(operationId ? { operationId } : {}),
           trigger: compactMetadata?.trigger === "manual" ? "manual" : "auto",
           preTokens: compactMetadata?.preTokens,
         },
