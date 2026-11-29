@@ -75,7 +75,8 @@ const ALLOWED_PAGE_URL_PROTOCOLS = new Set(["http:", "https:"]);
 const MAX_EVALUATE_RESULT_JSON_LENGTH = 80_000;
 const MAX_EVALUATE_RESULT_PREVIEW_LENGTH = 79_000;
 const MAX_EVALUATE_ERROR_MESSAGE_LENGTH = 2_000;
-let pixelCaptureQueue: Promise<void> = Promise.resolve();
+const idlePixelCaptureQueue = Promise.resolve();
+let pixelCaptureQueue: Promise<void> = idlePixelCaptureQueue;
 
 function fail(
   requestId: string,
@@ -160,7 +161,7 @@ async function runSerializedPixelCapture<T>(capture: () => Promise<T>): Promise<
   } finally {
     releaseCurrent();
     if (pixelCaptureQueue === tail) {
-      pixelCaptureQueue = Promise.resolve();
+      pixelCaptureQueue = idlePixelCaptureQueue;
     }
   }
 }
@@ -220,10 +221,13 @@ async function runPaintedPixelCapture<T>(
   );
 }
 
-async function capturePaintedViewport(contents: TabContents): Promise<TabImage> {
+async function capturePaintedViewport(
+  contents: TabContents,
+  budgetMs = PIXEL_CAPTURE_TIMEOUT_MS,
+): Promise<TabImage> {
   return runSerializedPixelCapture(() =>
     contents.withFrameProduction(async () => {
-      const deadline = Date.now() + PIXEL_CAPTURE_TIMEOUT_MS;
+      const deadline = Date.now() + budgetMs;
       const controller = new AbortController();
       try {
         await waitForPaint(contents, deadline);
@@ -237,6 +241,16 @@ async function capturePaintedViewport(contents: TabContents): Promise<TabImage> 
       }
     }),
   );
+}
+
+/** Best-effort UI-only preview; do not queue behind existing screenshots. */
+export async function captureBrowserPreview(contents: TabContents): Promise<TabImage | null> {
+  if (pixelCaptureQueue !== idlePixelCaptureQueue) return null;
+  try {
+    return await capturePaintedViewport(contents, 250);
+  } catch {
+    return null;
+  }
 }
 
 function tabInfoFromContents(

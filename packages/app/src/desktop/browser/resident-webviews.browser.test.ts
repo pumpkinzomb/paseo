@@ -1,3 +1,4 @@
+import { showBrowserAutomationPointer } from "./automation/pointer";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   applyInactiveBrowserWebviewViewport,
@@ -100,6 +101,36 @@ describe("resident browser webviews", () => {
 
   afterEach(() => {
     clearResidentBrowserWebviewsForTests();
+  });
+
+  it("shows an input-transparent automation pointer on the same presented guest only", () => {
+    const clip = document.createElement("div");
+    clip.dataset.testid = "browser-webview-clip-preview";
+    const host = document.createElement("div");
+    clip.appendChild(host);
+    document.body.appendChild(clip);
+    try {
+      const webview = ensureTestBrowser({
+        browserId: "preview",
+        workspaceId: "workspace-preview",
+        url: "https://example.test",
+      })!;
+      showBrowserAutomationPointer("preview", 20, 30);
+      expect(document.querySelector("[data-automation-pointer]")).toBeNull();
+      presentBrowserWebview("preview", webview, host, clip, {
+        mode: "responsive",
+      });
+      showBrowserAutomationPointer("other-tab", 20, 30);
+      expect(host.querySelector("[data-automation-pointer]")).toBeNull();
+      showBrowserAutomationPointer("preview", 20, 30, true);
+      const pointer = host.querySelector<HTMLElement>("[data-automation-pointer]");
+      expect(pointer?.style.pointerEvents).toBe("none");
+      expect(pointer?.style.left).toBe("12px");
+      expect(pointer?.style.top).toBe("22px");
+      expect(host.querySelector("webview")).toBe(webview);
+    } finally {
+      clip.remove();
+    }
   });
 
   it("parks a browser webview in the permanent paintable 1x1 host", () => {

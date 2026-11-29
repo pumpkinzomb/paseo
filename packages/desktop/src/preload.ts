@@ -173,6 +173,8 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
       ipcRenderer.invoke("paseo:browser:clear-profile", legacyBrowserIds),
     executeAutomationCommand: (request: Record<string, unknown>) =>
       ipcRenderer.invoke("paseo:browser:execute-automation-command", request),
+    captureChatPreview: (browserId: string, workspaceId: string) =>
+      ipcRenderer.invoke("paseo:browser:capture-chat-preview", browserId, workspaceId),
     captureElement: (
       browserId: string,
       rect: { x: number; y: number; width: number; height: number },

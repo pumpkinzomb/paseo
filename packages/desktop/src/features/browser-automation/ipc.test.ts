@@ -244,6 +244,25 @@ describe("browser automation IPC adapter", () => {
     expect(registry.get(new FakeHostWebContents(1))).not.toBe(firstEngine);
   });
 
+  test("observes trusted mouse dispatch but never changes command results", async () => {
+    const contents = new FakeWebContents(222);
+    const observe = vi.fn(() => {
+      throw new Error("preview overlay disconnected");
+    });
+    const tab = adaptWebContents(contents, observe);
+    await expect(
+      tab.sendDebugCommand?.("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: 12,
+        y: 20,
+      }),
+    ).resolves.toEqual({ ok: true });
+    expect(observe).toHaveBeenCalledWith({ x: 12, y: 20, pressed: false });
+    await tab.sendDebugCommand?.("Input.dispatchMouseEvent", { type: "mouseWheel", x: 12, y: 20 });
+    await tab.sendDebugCommand?.("Runtime.evaluate", { expression: "true" });
+    expect(observe).toHaveBeenCalledTimes(1);
+  });
+
   test("sends contained keyboard input directly to the guest", () => {
     const contents = new FakeWebContents(19);
     const tab = adaptWebContents(contents);

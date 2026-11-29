@@ -1,3 +1,5 @@
+import { publishChatBrowserPreview } from "@/browser-chat-preview/store";
+import { showBrowserAutomationPointer } from "./pointer";
 import { mountResidentBrowserPageRestore } from "../restore-resident-pages";
 import { revealWorkspaceBrowser } from "../workspace-navigation";
 import { BROWSER_AUTOMATION_COMMAND_NAMES } from "@getpaseo/protocol/browser-automation/rpc-schemas";
@@ -6,6 +8,7 @@ import { getDesktopHost, type DesktopHostBridge } from "@/desktop/host";
 import {
   ensureResidentBrowserWebview as ensureResidentBrowserWebviewDefault,
   resizeResidentBrowserWebview,
+  getResidentBrowserWebview,
 } from "@/desktop/browser/resident-webviews";
 import {
   createFixedBrowserViewport,
@@ -66,7 +69,36 @@ export function mountBrowserAutomationHandler(
         : {}),
     });
   });
+  let unmountPointer: (() => void) | undefined;
+  let disposed = false;
+  const pointerSubscription = getHost()?.events?.on?.("browser-automation-pointer", (event) => {
+    if (disposed || !options.serverId || typeof event !== "object" || !event) return;
+    const point = event as Record<string, unknown>;
+    if (
+      typeof point.browserId !== "string" ||
+      typeof point.agentId !== "string" ||
+      typeof point.workspaceId !== "string" ||
+      typeof point.x !== "number" ||
+      typeof point.y !== "number"
+    )
+      return;
+    const tab = agentBrowserTabs.get(point.browserId);
+    const workspaceKey = buildWorkspaceTabPersistenceKey({
+      serverId: options.serverId,
+      workspaceId: point.workspaceId,
+    });
+    if (!tab || tab.workspaceKey !== workspaceKey || tab.agentId !== point.agentId) return;
+    showBrowserAutomationPointer(point.browserId, point.x, point.y, point.pressed === true);
+  });
+  void Promise.resolve(pointerSubscription)
+    .then((cleanup) => {
+      if (disposed) cleanup?.();
+      else unmountPointer = cleanup;
+    })
+    .catch(() => {});
   return () => {
+    disposed = true;
+    unmountPointer?.();
     unsubscribe();
   };
 }
@@ -141,17 +173,24 @@ async function handleBrowserAutomationRequest(params: {
 
   if (request.command.command === "new_tab") {
     try {
+      const payload = await openBrowserTabForRequest({
+        request,
+        serverId,
+        browserHost,
+        ensureResidentBrowserWebview,
+        ...(registrationWaitTimeoutMs !== undefined ? { registrationWaitTimeoutMs } : {}),
+        ...(registrationPollIntervalMs !== undefined ? { registrationPollIntervalMs } : {}),
+      });
       client.sendBrowserAutomationExecuteResponse({
         type: "browser.automation.execute.response",
-        payload: await openBrowserTabForRequest({
-          request,
-          serverId,
-          browserHost,
-          ensureResidentBrowserWebview,
-          ...(registrationWaitTimeoutMs !== undefined ? { registrationWaitTimeoutMs } : {}),
-          ...(registrationPollIntervalMs !== undefined ? { registrationPollIntervalMs } : {}),
-        }),
+        payload,
       });
+      if (payload.ok && payload.result.command === "new_tab") {
+        const browserId = payload.result.browserId;
+        queueMicrotask(() =>
+          trackAgentBrowserTab(request, serverId, browserId, browserHost?.captureChatPreview),
+        );
+      }
     } catch (error) {
       client.sendBrowserAutomationExecuteResponse({
         type: "browser.automation.execute.response",
@@ -162,11 +201,13 @@ async function handleBrowserAutomationRequest(params: {
   }
 
   if (request.command.command !== "close_tab" && "browserId" in request.command.args) {
-    presentBrowserTab({
-      serverId,
-      workspaceId: request.workspaceId,
-      browserId: request.command.args.browserId,
-    });
+    if (!agentBrowserTabs.has(request.command.args.browserId)) {
+      presentBrowserTab({
+        serverId,
+        workspaceId: request.workspaceId,
+        browserId: request.command.args.browserId,
+      });
+    }
   }
 
   if (request.command.command === "resize") {
@@ -214,6 +255,16 @@ async function handleBrowserAutomationRequest(params: {
       type: "browser.automation.execute.response",
       payload: normalizeBridgePayload(request.requestId, payload),
     });
+    if (payload.ok) {
+      queueMicrotask(() =>
+        observeAgentBrowserResult(
+          request,
+          serverId,
+          payload.result,
+          browserHost?.captureChatPreview,
+        ),
+      );
+    }
   } catch (error) {
     client.sendBrowserAutomationExecuteResponse({
       type: "browser.automation.execute.response",
@@ -423,8 +474,13 @@ async function openBrowserTabForRequest(params: {
   }
 
   const url = command.args.url ?? "https://example.com";
-  const { browserId, url: normalizedUrl } = createWorkspaceBrowser({ initialUrl: url });
-  const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
+  const { browserId, url: normalizedUrl } = createWorkspaceBrowser({
+    initialUrl: url,
+  });
+  const workspaceKey = buildWorkspaceTabPersistenceKey({
+    serverId,
+    workspaceId,
+  });
   if (!workspaceKey) {
     return browserAutomationFailure({
       requestId: request.requestId,
@@ -434,15 +490,24 @@ async function openBrowserTabForRequest(params: {
   }
   const store = useWorkspaceLayoutStore.getState();
   if (store.layoutMode === "split-panes") {
-    adoptWorkspaceBrowserTabs(workspaceKey);
-    useWorkspaceBrowserStore.getState().openPage(workspaceKey, browserId);
-    revealWorkspaceBrowser(workspaceKey, { respectHidden: true });
+    useWorkspaceBrowserStore.getState().openPage(workspaceKey, browserId, {
+      background: Boolean(request.agentId),
+    });
+    if (!request.agentId) revealWorkspaceBrowser(workspaceKey, { respectHidden: true });
   } else {
-    store.openTab({ workspaceKey, target: { kind: "browser", browserId }, intent: "background" });
+    store.openTab({
+      workspaceKey,
+      target: { kind: "browser", browserId },
+      intent: "background",
+    });
   }
 
   if (browserHost?.executeAutomationCommand) {
-    ensureResidentBrowserWebview({ browserId, workspaceId, url: normalizedUrl });
+    ensureResidentBrowserWebview({
+      browserId,
+      workspaceId,
+      url: normalizedUrl,
+    });
     const registered = await waitForBrowserRegistration({
       request,
       browserId,
@@ -536,9 +601,11 @@ function normalizeThrownBridgeError(
   });
 }
 
-function readTypedBrowserAutomationError(
-  value: unknown,
-): { code: BrowserAutomationErrorCode; message: string; retryable?: boolean } | null {
+function readTypedBrowserAutomationError(value: unknown): {
+  code: BrowserAutomationErrorCode;
+  message: string;
+  retryable?: boolean;
+} | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return null;
   }
@@ -571,4 +638,137 @@ function browserAutomationFailure(params: {
       retryable: params.retryable ?? false,
     },
   };
+}
+
+type BrowserPreviewCapture = NonNullable<
+  NonNullable<DesktopHostBridge["browser"]>["captureChatPreview"]
+>;
+type BrowserResult = Extract<BrowserAutomationResponsePayload, { ok: true }>["result"];
+type AgentTab = {
+  agentId: string;
+  workspaceKey: string;
+  timer?: ReturnType<typeof setTimeout>;
+  capturing?: boolean;
+  refreshQueued?: boolean;
+  lastCapture?: number;
+};
+const agentBrowserTabs = new Map<string, AgentTab>();
+const latestPreviewTab = new Map<string, string>();
+const panelPreviewActions = new Set([
+  "new_tab",
+  "navigate",
+  "click",
+  "back",
+  "forward",
+  "reload",
+  "drag",
+  "scroll",
+]);
+const scopeKey = (workspaceKey: string, agentId: string) => JSON.stringify([workspaceKey, agentId]);
+
+useBrowserStore.subscribe((next, previous) => {
+  for (const [browserId, tab] of agentBrowserTabs) {
+    if (!previous.browsersById[browserId] || next.browsersById[browserId]) continue;
+    clearTimeout(tab.timer);
+    agentBrowserTabs.delete(browserId);
+    const key = scopeKey(tab.workspaceKey, tab.agentId);
+    if (latestPreviewTab.get(key) === browserId) latestPreviewTab.delete(key);
+  }
+});
+
+function trackAgentBrowserTab(
+  request: BrowserAutomationExecuteRequest,
+  serverId: string | undefined,
+  browserId: string,
+  capture: BrowserPreviewCapture | undefined,
+): void {
+  if (!serverId || !request.workspaceId || !request.agentId || !getBrowserRecord(browserId)) return;
+  const workspaceKey = buildWorkspaceTabPersistenceKey({
+    serverId,
+    workspaceId: request.workspaceId,
+  });
+  if (!workspaceKey) return;
+  const tab = { workspaceKey, agentId: request.agentId };
+  agentBrowserTabs.set(browserId, tab);
+  latestPreviewTab.set(scopeKey(workspaceKey, request.agentId), browserId);
+  publishChatBrowserPreview({ ...tab, browserId, screenshotDataUrl: null });
+  scheduleAgentBrowserCapture(tab, request, browserId, capture);
+}
+
+function observeAgentBrowserResult(
+  request: BrowserAutomationExecuteRequest,
+  serverId: string | undefined,
+  result: BrowserResult,
+  capture: BrowserPreviewCapture | undefined,
+): void {
+  if (!("browserId" in result) || !serverId || !request.workspaceId || !request.agentId) return;
+  const browserId = result.browserId;
+  const tab = agentBrowserTabs.get(browserId);
+  const workspaceKey = buildWorkspaceTabPersistenceKey({
+    serverId,
+    workspaceId: request.workspaceId,
+  });
+  if (!tab || tab.agentId !== request.agentId || tab.workspaceKey !== workspaceKey) return;
+  if (panelPreviewActions.has(result.command)) {
+    const key = scopeKey(tab.workspaceKey, tab.agentId);
+    if (latestPreviewTab.get(key) !== browserId) {
+      latestPreviewTab.set(key, browserId);
+      publishChatBrowserPreview({
+        workspaceKey: tab.workspaceKey,
+        agentId: tab.agentId,
+        browserId,
+        screenshotDataUrl: null,
+      });
+    }
+    scheduleAgentBrowserCapture(tab, request, browserId, capture);
+  }
+}
+
+function scheduleAgentBrowserCapture(
+  tab: AgentTab,
+  request: BrowserAutomationExecuteRequest,
+  browserId: string,
+  capture: BrowserPreviewCapture | undefined,
+): void {
+  // Only one bounded preview capture per tab at a time. Do not introduce capture
+  // dependencies into agent responses; failed or unavailable frames are optional.
+  const workspaceId = request.workspaceId;
+  if (!capture || !workspaceId || tab.timer || !getResidentBrowserWebview(browserId)) return;
+  if (tab.capturing) {
+    tab.refreshQueued = true;
+    return;
+  }
+  const current = () =>
+    agentBrowserTabs.get(browserId) === tab &&
+    latestPreviewTab.get(scopeKey(tab.workspaceKey, tab.agentId)) === browserId &&
+    !!getBrowserRecord(browserId);
+  tab.timer = setTimeout(
+    () => {
+      tab.timer = undefined;
+      if (!current()) return;
+      tab.capturing = true;
+      tab.lastCapture = Date.now();
+      void (async () => {
+        try {
+          const screenshotDataUrl = await capture(browserId, workspaceId);
+          if (!screenshotDataUrl || !current()) return;
+          publishChatBrowserPreview({
+            workspaceKey: tab.workspaceKey,
+            agentId: tab.agentId,
+            browserId,
+            screenshotDataUrl,
+          });
+        } catch {
+          // This is a local observation, not a failed browser action.
+        } finally {
+          tab.capturing = false;
+          if (tab.refreshQueued && current()) {
+            tab.refreshQueued = false;
+            scheduleAgentBrowserCapture(tab, request, browserId, capture);
+          }
+        }
+      })();
+    },
+    Math.max(150, (tab.lastCapture ?? 0) + 650 - Date.now()),
+  );
 }

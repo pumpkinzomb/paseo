@@ -159,6 +159,8 @@ export interface DesktopBrowserBridge {
   executeAutomationCommand?: (
     request: BrowserAutomationExecuteRequest,
   ) => Promise<BrowserAutomationExecuteResponse["payload"]>;
+  /** Best-effort viewport thumbnail for a locally tracked agent-owned browser. */
+  captureChatPreview?: (browserId: string, workspaceId: string) => Promise<string | null>;
   /** Capture a PNG screenshot of the guest viewport cropped to `rect`. */
   captureElement?: (
     browserId: string,

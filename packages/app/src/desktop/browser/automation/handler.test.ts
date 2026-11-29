@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { createJSONStorage, type StateStorage } from "zustand/middleware";
 import { mountBrowserAutomationHandler } from "./handler";
+import { revealExistingWorkspaceBrowserPage } from "../workspace-navigation";
 import { useWorkspaceBrowserStore } from "../workspace-store";
 import type { DesktopHostBridge } from "@/desktop/host";
 import { useBrowserStore } from "@/desktop/browser/store";
@@ -245,7 +246,11 @@ function newTabResultFrom(payload: BrowserAutomationResponsePayload) {
   expect(payload).toMatchObject({
     requestId: "req-new",
     ok: true,
-    result: { command: "new_tab", workspaceId: "wks_workspace_a", url: "https://example.com" },
+    result: {
+      command: "new_tab",
+      workspaceId: "wks_workspace_a",
+      url: "https://example.com",
+    },
   });
   if (!payload.ok || payload.result.command !== "new_tab") {
     throw new Error("Expected browser_new_tab success payload");
@@ -293,7 +298,7 @@ describe("mountBrowserAutomationHandler", () => {
     });
   });
 
-  test("browser_new_tab opens a page inside the existing sidebar without adding a main workspace tab", async () => {
+  test("browser_new_tab parks a page; explicit reveal opens the same page without moving focus", async () => {
     const browser = new BrowserAutomationHandlerHarness();
     const workspaceKey = buildWorkspaceTabPersistenceKey({
       serverId: "server-1",
@@ -315,6 +320,14 @@ describe("mountBrowserAutomationHandler", () => {
 
     const result = newTabResultFrom(browser.client.payloadAt(0));
     const openedTabs = workspaceBrowserTabs(workspaceKey, result.browserId);
+    expect(
+      findPaneById(
+        useWorkspaceLayoutStore.getState().layoutByWorkspace[workspaceKey].root,
+        "explorer",
+      )?.hidden,
+    ).toBe(true);
+    expect(revealExistingWorkspaceBrowserPage("other-workspace", result.browserId)).toBe(false);
+    expect(revealExistingWorkspaceBrowserPage(workspaceKey, result.browserId)).toBe(true);
     const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
     expect(openedTabs).toEqual([]);
     expect(useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]).toEqual({
@@ -362,13 +375,16 @@ describe("mountBrowserAutomationHandler", () => {
       workspaceId: "wks_workspace_a",
     });
     if (!workspaceKey) throw new Error("Expected workspace key");
-    useWorkspaceLayoutStore
-      .getState()
-      .openTab({ workspaceKey, target: { kind: "agent", agentId: "agent-1" }, intent: "reveal" });
+    useWorkspaceLayoutStore.getState().openTab({
+      workspaceKey,
+      target: { kind: "agent", agentId: "agent-1" },
+      intent: "reveal",
+    });
     browser.mount({ serverId: "server-1" });
     browser.receive(browserNewTabRequest());
     await flushAsyncWork();
     const first = newTabResultFrom(browser.client.payloadAt(0));
+    expect(revealExistingWorkspaceBrowserPage(workspaceKey, first.browserId)).toBe(true);
     useWorkspaceLayoutStore.getState().hideExplorerSidebar(workspaceKey);
     browser.receive({
       ...browserNewTabRequest(),
@@ -403,7 +419,7 @@ describe("mountBrowserAutomationHandler", () => {
     ).not.toBe(true);
   });
 
-  test("commands follow the existing browser in the same right pane while preserving the conversation", async () => {
+  test("agent commands do not change the open browser page or focus while preserving the conversation", async () => {
     const browser = new BrowserAutomationHandlerHarness();
     const workspaceKey = buildWorkspaceTabPersistenceKey({
       serverId: "server-1",
@@ -424,6 +440,7 @@ describe("mountBrowserAutomationHandler", () => {
     browser.receive(browserNewTabRequest());
     await flushAsyncWork();
     const second = newTabResultFrom(browser.client.payloadAt(1));
+    expect(revealExistingWorkspaceBrowserPage(workspaceKey, second.browserId)).toBe(true);
     expect(
       useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]?.activeBrowserId,
     ).toBe(second.browserId);
@@ -439,7 +456,7 @@ describe("mountBrowserAutomationHandler", () => {
     expect(state.sidePaneIdByWorkspace[workspaceKey]).toBeUndefined();
     expect(useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]).toEqual({
       browserIds: [first.browserId, second.browserId],
-      activeBrowserId: first.browserId,
+      activeBrowserId: second.browserId,
     });
     expect(findPaneById(layout.root, "main")?.focusedTabId).toBe(chatTabId);
     expect(layout.focusedPaneId).toBe("main");
@@ -456,6 +473,7 @@ describe("mountBrowserAutomationHandler", () => {
       activeBrowserId: second.browserId,
     });
     expect(browser.browser.unregisteredWorkspaceBrowsers).toEqual([first.browserId]);
+    expect(revealExistingWorkspaceBrowserPage(workspaceKey, first.browserId)).toBe(false);
     expect(useBrowserStore.getState().browsersById[second.browserId]).toBeDefined();
   });
 
@@ -508,9 +526,11 @@ describe("mountBrowserAutomationHandler", () => {
         workspaceId: "wks_workspace_a",
       });
       if (!workspaceKey) throw new Error("Expected workspace key");
-      const chatTabId = useWorkspaceLayoutStore
-        .getState()
-        .openTab({ workspaceKey, target: { kind: "agent", agentId: "agent-1" }, intent: "reveal" });
+      const chatTabId = useWorkspaceLayoutStore.getState().openTab({
+        workspaceKey,
+        target: { kind: "agent", agentId: "agent-1" },
+        intent: "reveal",
+      });
       browser.mount({ serverId: "server-1" });
       browser.receive(browserNewTabRequest());
       await flushAsyncWork();

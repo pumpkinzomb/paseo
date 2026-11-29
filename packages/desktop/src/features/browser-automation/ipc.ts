@@ -1,6 +1,6 @@
 import { updateActivity } from "../../dev-update/activity.js";
 import { beginBrowserAutomation } from "../../dev-update/browser-guard.js";
-import { ipcMain } from "electron";
+import { ipcMain, nativeImage } from "electron";
 import { BrowserAutomationExecuteRequestSchema } from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import type {
   BrowserAutomationConsoleLogEntry,
@@ -17,7 +17,11 @@ import {
   promptShimInstallScript,
   promptShimRestoreScript,
 } from "./dialog-handling.js";
-import { BrowserTabClosedError, executeAutomationCommand } from "./service.js";
+import {
+  BrowserTabClosedError,
+  captureBrowserPreview,
+  executeAutomationCommand,
+} from "./service.js";
 import { BrowserSnapshotEngine } from "./snapshot-engine.js";
 import {
   listRegisteredPaseoBrowserIds,
@@ -40,6 +44,7 @@ interface IpcHandlerRegistry {
 interface HostWebContents {
   readonly id: number;
   once(event: "destroyed", listener: () => void): void;
+  send?(channel: string, payload: unknown): void;
 }
 
 export class HostSnapshotEngineRegistry {
@@ -90,6 +95,7 @@ interface ConsoleMessageEmitter {
     ) => void,
   ): void;
   once(event: "destroyed", listener: () => void): void;
+  send?(channel: string, payload: unknown): void;
 }
 
 interface BrowserAutomationWebContents extends ConsoleMessageEmitter {
@@ -116,7 +122,12 @@ interface BrowserAutomationWebContents extends ConsoleMessageEmitter {
   insertText(text: string): Promise<void>;
 }
 
-export function adaptWebContents(contents: BrowserAutomationWebContents): TabContents {
+type PointerObserver = (point: { x: number; y: number; pressed: boolean }) => void;
+
+export function adaptWebContents(
+  contents: BrowserAutomationWebContents,
+  observePointer?: PointerObserver,
+): TabContents {
   const contentsId = contents.id;
   observeConsoleMessages(contents, contentsId);
   const cdpQueue = getCdpQueue(contentsId);
@@ -154,7 +165,23 @@ export function adaptWebContents(contents: BrowserAutomationWebContents): TabCon
         if (!contents.debugger.isAttached()) {
           contents.debugger.attach("1.3");
         }
-        return contents.debugger.sendCommand(command, params ?? {});
+        const result = await contents.debugger.sendCommand(command, params ?? {});
+        if (
+          observePointer &&
+          command === "Input.dispatchMouseEvent" &&
+          params &&
+          (params.type === "mouseMoved" ||
+            params.type === "mousePressed" ||
+            params.type === "mouseReleased") &&
+          typeof params.x === "number" &&
+          typeof params.y === "number"
+        ) {
+          // Never let visual feedback alter the existing tool result.
+          try {
+            observePointer({ x: params.x, y: params.y, pressed: params.type === "mousePressed" });
+          } catch {}
+        }
+        return result;
       }),
   };
 }
@@ -435,13 +462,21 @@ function normalizeConsoleMessage(input: {
   };
 }
 
-function createRegistry(hostWebContentsId: number): BrowserRegistry {
+function createRegistry(
+  hostWebContentsId: number,
+  observePointer?: (browserId: string, point: Parameters<PointerObserver>[0]) => void,
+): BrowserRegistry {
   return {
     listRegisteredBrowserIds: listRegisteredPaseoBrowserIds,
     listRegisteredBrowserIdsForWorkspace: listRegisteredPaseoBrowserIdsForWorkspace,
     getTabContents(browserId: string): TabContents | null {
       const contents = getPaseoBrowserWebContentsForHostWindow(browserId, hostWebContentsId);
-      return contents ? adaptWebContents(contents) : null;
+      return contents
+        ? adaptWebContents(
+            contents,
+            observePointer && ((point) => observePointer(browserId, point)),
+          )
+        : null;
     },
     getBrowserWorkspaceId: getPaseoBrowserWorkspaceId,
     getWorkspaceActiveBrowserId(workspaceId: string): string | null {
@@ -452,6 +487,38 @@ function createRegistry(hostWebContentsId: number): BrowserRegistry {
 
 export function registerBrowserAutomationIpc(options?: { ipc?: IpcHandlerRegistry }): void {
   const ipc = options?.ipc ?? ipcMain;
+
+  ipc.handle(
+    "paseo:browser:capture-chat-preview",
+    async (event, browserId: unknown, workspaceId: unknown) => {
+      const hostId = (event as { sender?: HostWebContents }).sender?.id;
+      if (
+        typeof hostId !== "number" ||
+        typeof browserId !== "string" ||
+        typeof workspaceId !== "string" ||
+        !browserId ||
+        !workspaceId ||
+        getPaseoBrowserWorkspaceId(browserId) !== workspaceId
+      ) {
+        return null;
+      }
+      const guest = getPaseoBrowserWebContentsForHostWindow(browserId, hostId);
+      if (!guest || guest.isDestroyed()) return null;
+      const url = guest.getURL();
+      if (!/^https?:\/\//i.test(url)) return null;
+      const frame = await captureBrowserPreview(adaptWebContents(guest));
+      if (!frame || guest.isDestroyed() || guest.getURL() !== url) return null;
+      const size = frame.getSize();
+      if (!size.width || !size.height) return null;
+      const scale = Math.min(1, 480 / size.width, 320 / size.height);
+      const thumbnail = nativeImage.createFromBuffer(Buffer.from(frame.toPNG())).resize({
+        width: Math.max(1, Math.floor(size.width * scale)),
+        height: Math.max(1, Math.floor(size.height * scale)),
+      });
+      const data = thumbnail.toJPEG(70).toString("base64");
+      return data && data.length <= 524_240 ? `data:image/jpeg;base64,${data}` : null;
+    },
+  );
 
   ipc.handle("paseo:browser:execute-automation-command", async (event, rawRequest: unknown) => {
     const hostContents = (event as { sender?: HostWebContents }).sender;
@@ -466,7 +533,6 @@ export function registerBrowserAutomationIpc(options?: { ipc?: IpcHandlerRegistr
         },
       };
     }
-    const registry = createRegistry(hostWebContentsId);
     const parsed = BrowserAutomationExecuteRequestSchema.safeParse(rawRequest);
     if (!parsed.success) {
       return {
@@ -479,6 +545,19 @@ export function registerBrowserAutomationIpc(options?: { ipc?: IpcHandlerRegistr
         },
       };
     }
+    const { agentId, workspaceId, command } = parsed.data;
+    const registry = createRegistry(
+      hostWebContentsId,
+      agentId && workspaceId && ["click", "hover", "drag"].includes(command.command)
+        ? (browserId, point) =>
+            hostContents.send?.("paseo:event:browser-automation-pointer", {
+              browserId,
+              agentId,
+              workspaceId,
+              ...point,
+            })
+        : undefined,
+    );
     return updateActivity.run("browser-automation", async () => {
       // Commands may execute arbitrary JS; never infer read-only from a snapshot label.
       const finish = beginBrowserAutomation();

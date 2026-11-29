@@ -11,10 +11,12 @@ const PanelSchema = z.object({
   browserIds: z.array(z.string()),
   activeBrowserId: z.string().nullable(),
 });
-const PanelsSchema = z.object({ panelsByWorkspace: z.record(z.string(), PanelSchema) });
+const PanelsSchema = z.object({
+  panelsByWorkspace: z.record(z.string(), PanelSchema),
+});
 export type WorkspaceBrowserPanel = z.infer<typeof PanelSchema>;
 interface PanelStore extends z.infer<typeof PanelsSchema> {
-  openPage(workspaceKey: string, browserId: string): void;
+  openPage(workspaceKey: string, browserId: string, options?: { background?: boolean }): void;
   selectPage(workspaceKey: string, browserId: string): void;
   closePage(workspaceKey: string, browserId: string): void;
 }
@@ -23,7 +25,7 @@ export const useWorkspaceBrowserStore = create<PanelStore>()(
   persist(
     (set) => ({
       panelsByWorkspace: {},
-      openPage(workspaceKey, browserId) {
+      openPage(workspaceKey, browserId, options) {
         set((state) => {
           const panel = state.panelsByWorkspace[workspaceKey];
           const browserIds = panel?.browserIds.includes(browserId)
@@ -32,7 +34,10 @@ export const useWorkspaceBrowserStore = create<PanelStore>()(
           return {
             panelsByWorkspace: {
               ...state.panelsByWorkspace,
-              [workspaceKey]: { browserIds, activeBrowserId: browserId },
+              [workspaceKey]: {
+                browserIds,
+                activeBrowserId: options?.background ? (panel?.activeBrowserId ?? null) : browserId,
+              },
             },
           };
         });
