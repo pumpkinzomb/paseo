@@ -2395,6 +2395,8 @@ export const fr: TranslationResources = {
     signInAgain: "Reconnectez-vous.",
     loginRejected: "Connexion refusée (HTTP {{status}}). {{remedy}}",
     loginExpired: "Connexion expirée {{relativeTime}}. {{remedy}}",
+    loginRefreshAvailable:
+      "Claude Code n’a pas encore renouvelé son accès. Ouvrez Claude Code, puis actualisez l’utilisation ici.",
     title: "Utilisation du forfait",
     refresh: "Actualiser",
     refreshAll: "Tout actualiser",

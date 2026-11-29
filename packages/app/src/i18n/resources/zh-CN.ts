@@ -2314,6 +2314,7 @@ export const zhCN: TranslationResources = {
     signInAgain: "请重新登录。",
     loginRejected: "登录被拒绝（HTTP {{status}}）。{{remedy}}",
     loginExpired: "登录已于{{relativeTime}}过期。{{remedy}}",
+    loginRefreshAvailable: "Claude Code 尚未刷新访问权限。请打开 Claude Code，然后在此刷新用量。",
     title: "套餐用量",
     refresh: "刷新",
     refreshAll: "全部刷新",

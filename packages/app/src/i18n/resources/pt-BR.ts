@@ -2375,6 +2375,8 @@ export const ptBR: TranslationResources = {
     signInAgain: "Entre novamente.",
     loginRejected: "Login rejeitado (HTTP {{status}}). {{remedy}}",
     loginExpired: "O login expirou {{relativeTime}}. {{remedy}}",
+    loginRefreshAvailable:
+      "O Claude Code ainda não renovou o acesso. Abra o Claude Code e depois atualize o uso aqui.",
     title: "Uso do plano",
     refresh: "Atualizar",
     refreshAll: "Atualizar tudo",

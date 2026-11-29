@@ -2368,6 +2368,8 @@ export const ja: TranslationResources = {
     signInAgain: "再度サインインしてください。",
     loginRejected: "ログインが拒否されました (HTTP {{status}})。{{remedy}}",
     loginExpired: "ログインは{{relativeTime}}に期限切れになりました。{{remedy}}",
+    loginRefreshAvailable:
+      "Claude Code のアクセスがまだ更新されていません。Claude Code を開いてから、ここで使用量を更新してください。",
     title: "プラン使用量",
     refresh: "更新",
     refreshAll: "すべて更新",

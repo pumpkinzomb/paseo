@@ -2394,6 +2394,8 @@ export const es: TranslationResources = {
     signInAgain: "Vuelve a iniciar sesión.",
     loginRejected: "Inicio de sesión rechazado (HTTP {{status}}). {{remedy}}",
     loginExpired: "La sesión caducó {{relativeTime}}. {{remedy}}",
+    loginRefreshAvailable:
+      "Claude Code aún no ha renovado el acceso. Abre Claude Code y luego actualiza el uso aquí.",
     title: "Uso del plan",
     refresh: "Actualizar",
     refreshAll: "Actualizar todo",

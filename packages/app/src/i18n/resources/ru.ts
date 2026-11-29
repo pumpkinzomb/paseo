@@ -2382,6 +2382,8 @@ export const ru: TranslationResources = {
     signInAgain: "Войдите снова.",
     loginRejected: "Вход отклонён (HTTP {{status}}). {{remedy}}",
     loginExpired: "Срок входа истёк {{relativeTime}}. {{remedy}}",
+    loginRefreshAvailable:
+      "Claude Code ещё не обновил доступ. Откройте Claude Code, затем обновите данные об использовании здесь.",
     title: "Использование плана",
     refresh: "Обновить",
     refreshAll: "Обновить всё",
