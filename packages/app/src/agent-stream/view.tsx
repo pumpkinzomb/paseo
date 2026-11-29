@@ -258,7 +258,7 @@ export interface AgentStreamViewProps {
   serverId?: string;
   context: AgentScreenAgent;
   streamItems: StreamItem[];
-  directSubagentKeys?: ReadonlySet<string>;
+  internalReportSenderKeys?: ReadonlySet<string>;
   streamHead?: StreamItem[];
   pendingPermissions: Map<string, PendingPermission>;
   pendingMessageSubmissions?: readonly PendingMessageSubmission[];
@@ -363,7 +363,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       serverId,
       context,
       streamItems,
-      directSubagentKeys,
+      internalReportSenderKeys,
       streamHead: providedStreamHead,
       pendingPermissions,
       pendingMessageSubmissions = EMPTY_PENDING_MESSAGE_SUBMISSIONS,
@@ -564,10 +564,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () => effectiveStreamItems.findLast((item) => item.kind === "assistant_message"),
       [effectiveStreamItems],
     );
-    const effectiveSubagentKeys = useRetainedValue(directSubagentKeys, isActive);
+    const effectiveReportSenderKeys = useRetainedValue(internalReportSenderKeys, isActive);
     const isVisibleChatItem = useCallback(
-      (item: StreamItem) => isVisibleTaskChatItem(item, resolvedServerId, effectiveSubagentKeys),
-      [resolvedServerId, effectiveSubagentKeys],
+      (item: StreamItem) => isVisibleTaskChatItem(item, resolvedServerId, effectiveReportSenderKeys),
+      [resolvedServerId, effectiveReportSenderKeys],
     );
     const presentStream = useMemo(() => createStreamPresentation(), []);
     const presentation = useMemo(
@@ -577,7 +577,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           head: effectiveStreamHead ?? EMPTY_STREAM_HEAD,
           transform: transformTimelineItem,
           serverId: resolvedServerId,
-          directSubagentKeys: effectiveSubagentKeys,
+          internalReportSenderKeys: effectiveReportSenderKeys,
           display: chatDisplay,
           autoExpandReasoning,
           expandedTurnHostIds,
@@ -590,7 +590,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         effectiveStreamHead,
         transformTimelineItem,
         resolvedServerId,
-        effectiveSubagentKeys,
+        effectiveReportSenderKeys,
         chatDisplay,
         autoExpandReasoning,
         expandedTurnHostIds,
@@ -1482,7 +1482,7 @@ function agentStreamViewPropsEqual(
   if (left.agentId !== right.agentId) reasons.push("agentId");
   if (left.serverId !== right.serverId) reasons.push("serverId");
   reasons.push(...collectAgentScreenAgentDiffs(left.context, right.context));
-  if (left.directSubagentKeys !== right.directSubagentKeys) reasons.push("directSubagentKeys");
+  if (left.internalReportSenderKeys !== right.internalReportSenderKeys) reasons.push("internalReportSenderKeys");
   if (left.streamItems !== right.streamItems) reasons.push("streamItems");
   if (left.streamHead !== right.streamHead) reasons.push("streamHead");
   if (left.pendingPermissions !== right.pendingPermissions) reasons.push("pendingPermissions");

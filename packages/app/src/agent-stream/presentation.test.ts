@@ -843,7 +843,7 @@ it("omits known direct child reports from chat without hiding work or mutating t
     JSON.stringify(["remote", "remote-worker"]),
   ]);
   expect(present(input).tail.map((item) => item.id)).toContain(childReport.id);
-  const hidden = present({ ...input, directSubagentKeys: keys });
+  const hidden = present({ ...input, internalReportSenderKeys: keys });
   expect(hidden.tail.map((item) => item.id)).toEqual(
     tail.filter((item) => item !== childReport).map((item) => item.id),
   );

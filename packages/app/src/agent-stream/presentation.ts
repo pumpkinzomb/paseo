@@ -39,15 +39,15 @@ export function isTaskChatItem(item: StreamItem): boolean {
 export function isVisibleTaskChatItem(
   item: StreamItem,
   serverId?: string,
-  directSubagentKeys?: ReadonlySet<string>,
+  internalReportSenderKeys?: ReadonlySet<string>,
 ): boolean {
   if (!isTaskChatItem(item)) return false;
-  // Only suppress a typed report from a known direct child. Completion,
+  // Only suppress a typed report from an agent reporting directly to this lead. Completion,
   // permission, and error records are not ordinary report bubbles.
   if (item.kind !== "tool_call" || item.payload.source !== "agent") return true;
   const message = item.payload.data.agentMessage;
-  if (message?.event !== "message" || !directSubagentKeys) return true;
-  return !directSubagentKeys.has(
+  if (message?.event !== "message" || !internalReportSenderKeys) return true;
+  return !internalReportSenderKeys.has(
     JSON.stringify([message.sender.serverId ?? serverId, message.sender.id]),
   );
 }
@@ -58,7 +58,7 @@ interface PresentationInput {
   transform: TimelineItemTransform | undefined;
   display: ChatDisplay;
   serverId?: string;
-  directSubagentKeys?: ReadonlySet<string>;
+  internalReportSenderKeys?: ReadonlySet<string>;
   autoExpandReasoning?: boolean;
   /** User messages whose collapsed turn the reader opened. */
   expandedTurnHostIds: ReadonlySet<string>;
@@ -116,7 +116,7 @@ export function createStreamPresentation() {
 
   let historySource: StreamItem[] | undefined;
   let historyServerId: string | undefined;
-  let historyDirectSubagentKeys: ReadonlySet<string> | undefined;
+  let historyInternalReportSenderKeys: ReadonlySet<string> | undefined;
   let historyTransform: TimelineItemTransform | undefined;
   let historyRows: StreamItem[] = [];
   let preparedTail: StreamItem[] | undefined;
@@ -156,7 +156,7 @@ export function createStreamPresentation() {
     phase?: "complete" | "streaming",
   ): StreamItem[] {
     const isVisible = (row: StreamItem) =>
-      isVisibleTaskChatItem(row, input.serverId, input.directSubagentKeys);
+      isVisibleTaskChatItem(row, input.serverId, input.internalReportSenderKeys);
     return items.filter(isTaskTimelineItem).flatMap((item) => {
       // Plugins still receive the immutable typed audit, but cannot reintroduce its rows
       // into the ordinary chat surface by replacing their presentation.
@@ -227,11 +227,11 @@ export function createStreamPresentation() {
       historySource !== ordered.tail ||
       historyTransform !== input.transform ||
       historyServerId !== input.serverId ||
-      historyDirectSubagentKeys !== input.directSubagentKeys
+      historyInternalReportSenderKeys !== input.internalReportSenderKeys
     ) {
       historyRows = presentTimeline(ordered.tail, input);
       historyServerId = input.serverId;
-      historyDirectSubagentKeys = input.directSubagentKeys;
+      historyInternalReportSenderKeys = input.internalReportSenderKeys;
       historySource = ordered.tail;
       historyTransform = input.transform;
     }

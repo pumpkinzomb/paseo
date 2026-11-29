@@ -1,4 +1,4 @@
-import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
+import { collectInternalReportSenderKeys } from "@/agent-stream/internal-report-senders";
 import {
   HistoryFooter,
   useCompletedTaskHistory,
@@ -1501,7 +1501,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
   const bottomOverlayControlClearance = hasActiveComposer
     ? resolveComposerTrackControlClearance(isCompactFormFactor)
     : 0;
-  const selectDirectSubagentKeys = useMemo(() => {
+  const selectInternalReportSenderKeys = useMemo(() => {
     type State = ReturnType<typeof useSessionStore.getState>;
     let previousDirectories: unknown[] = [];
     let keys: string[] = [];
@@ -1515,27 +1515,16 @@ const AgentStreamSection = memo(function AgentStreamSection({
       ]);
       if (shallow(previousDirectories, inputs)) return keys;
       previousDirectories = inputs;
-      const next = new Set<string>();
-      for (const [host, session] of directories) {
-        for (const agent of [...session.agents.values(), ...session.agentDetails.values()]) {
-          // The directory wins over a potentially older cached detail.
-          const current = session.agents.get(agent.id) ?? agent;
-          const parent = getParentAddressFromLabels(current.labels, host);
-          if (parent?.serverId === serverId && parent.agentId === agentId) {
-            next.add(JSON.stringify([host, agent.id]));
-          }
-        }
-      }
-      keys = [...next].sort();
+      keys = collectInternalReportSenderKeys(directories, { serverId, agentId });
       return keys;
     };
   }, [agentId, serverId]);
-  const directSubagents = useStoreWithEqualityFn(
+  const reportSenderKeys = useStoreWithEqualityFn(
     useSessionStore,
-    selectDirectSubagentKeys,
+    selectInternalReportSenderKeys,
     shallow,
   );
-  const directSubagentKeys = useMemo(() => new Set(directSubagents), [directSubagents]);
+  const internalReportSenderKeys = useMemo(() => new Set(reportSenderKeys), [reportSenderKeys]);
   const streamItemsRaw = useAgentStreamTail(serverId, agentId);
   const pendingMessageSubmissions = useSessionStore(
     useShallow((state) =>
@@ -1616,7 +1605,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
       context={agent}
       readOnly={readOnly}
       streamItems={streamItems}
-      directSubagentKeys={directSubagentKeys}
+      internalReportSenderKeys={internalReportSenderKeys}
       pendingPermissions={pendingPermissions}
       routeBottomAnchorRequest={routeBottomAnchorRequest}
       isAuthoritativeHistoryReady={hasAppliedAuthoritativeHistory}
