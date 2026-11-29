@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { createConnection } from "node:net";
+import { assertRegisteredPortVacant } from "../profile/registered-port-vacancy.js";
 import {
   readRegisteredDaemon,
   isRegisteredCredentialTarget,
@@ -150,28 +150,6 @@ export async function initializeRegisteredDaemonConnection(): Promise<void> {
         signal: AbortSignal.timeout(29_000),
       });
     },
-  });
-}
-async function assertRegisteredPortVacant(listen: string) {
-  const url = new URL(`http://${listen}`);
-  await new Promise<void>((resolve, reject) => {
-    const socket = createConnection({
-      host: url.hostname.replace(/^\[|\]$/g, ""),
-      port: Number(url.port),
-    });
-    socket.setTimeout(1000);
-    socket.once("connect", () => {
-      socket.destroy();
-      reject(Error("The registered Paseo port is already in use"));
-    });
-    socket.once("timeout", () => {
-      socket.destroy();
-      reject(Error("Could not confirm that the registered Paseo port is free"));
-    });
-    socket.once("error", (error: NodeJS.ErrnoException) => {
-      if (error.code === "ECONNREFUSED") resolve();
-      else reject(error);
-    });
   });
 }
 async function validateRegisteredConnection(expected = registeredDaemon): Promise<Record<string, unknown>> {

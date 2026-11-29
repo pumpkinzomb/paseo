@@ -1,3 +1,4 @@
+import { assertRegisteredPortVacant } from "../profile/registered-port-vacancy.js";
 import { setTimeout as delayWithAbort } from "node:timers/promises";
 import { createLiveUpdateCoordinator } from "./live-update-coordinator.js";
 import {
@@ -25,6 +26,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   readDaemonInstance,
+  assertNoInstalledMaintenanceTerminals,
+  resolveStartupReleasedOfflineCompletion,
   finalizeCompletedInstalledUpdate,
   listInstalledRetentionCandidates,
   recordInstalledRetentionEligibility,
@@ -421,8 +424,11 @@ export async function createInstalledUpdateCoordinator({
       log.warn("Installed update scratch retirement skipped", error);
     });
   }
-  async function finalizeCompleted(connectionOnly = false) {
-    const finalized = await finalizeCompletedInstalledUpdate(finalizationInput(connectionOnly));
+  async function finalizeCompleted(connectionOnly = false, startup = false) {
+    const finalized = await finalizeCompletedInstalledUpdate({
+      ...finalizationInput(connectionOnly),
+      ...(startup ? { startupReceiptOnly: true as const } : {}),
+    });
     if (finalized && !connectionOnly) scheduleRetirement();
     return finalized;
   }
@@ -440,11 +446,33 @@ export async function createInstalledUpdateCoordinator({
       // This is only routing. The strict finalizer reproves the complete receipt,
       // registration, and live instance before allowing a retention pass.
       if (live && isDeepStrictEqual(live, pending.data.instance)) {
-        await finalizeCompleted();
+        await finalizeCompleted(false, true);
         return;
       }
+      if (
+        !live &&
+        bundle === path.join(home, "Documents", "Paseo", "Paseo.app")
+      ) {
+        const ports = {
+          assertRecoverySafe: async () => {
+            if (await readDaemonInstance(c.original.home))
+              throw Error("Registered daemon started during offline recovery");
+            await assertNoInstalledMaintenanceTerminals(c.original.home);
+            await assertRegisteredPortVacant(c.original.listen);
+          },
+        };
+        const offline = await resolveStartupReleasedOfflineCompletion(
+          finalizationInput(false), c.token, ports,
+        );
+        if (offline) {
+          await finalizeCompletedInstalledUpdate(offline, ports);
+          // The ordinary cold-start path starts and verifies the daemon next.
+          // Retirement is queued only after the renderer connects.
+          return;
+        }
+      }
     }
-    await finalizeCompleted(true);
+    await finalizeCompleted(true, true);
   }
   function verifyArchive() {
     return resolveInstalledVersionArchive({

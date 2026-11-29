@@ -201,10 +201,21 @@ and an exclusive host idle/consumer proof; ordinary polling never resumes it.
 The completed intent stays with its archived chain so replay remains bound to
 that transaction. Unknown ownership or substituted files retain the fence for review.
 
-Ordinary startup validates completed history for a connection without adopting a
-stopped or restarted daemon into its historical receipt. A stale receipt cannot
-authorize another offer or task retirement. Unfinished, foreign or interrupted
-state still blocks startup until the existing recovery path resolves it.
+Ordinary startup verifies the exact active or retained receipt, not process IDs
+from unrelated released installs. A live executor for the current handoff still
+blocks finalization. Before a next native maintenance attempt, the historical
+records still prove that they released their fences, without treating recycled
+historical process IDs as current execution authority.
+
+If the exact signed, installed native app has a fully released handoff, but its
+registered daemon exited before finalization, startup may archive that handoff
+without editing the receipt or registering a fake process. It verifies the exact
+release plan and registration, absent daemon, idle terminal state and vacant
+registered port, and moves the completed records with the ordinary finalization
+fences. The normal cold-start path then creates and verifies a real daemon
+registration. Retention waits for the connection and does not inherit offline
+authority. Unfinished, foreign or interrupted state still requires the existing
+explicit recovery path.
 
 Only a separately verified next approval/archive bound to the running daemon can
 produce an offer. Polling may reconcile completed metadata but never admits work,

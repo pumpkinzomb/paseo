@@ -312,6 +312,8 @@ interface FinalizationInput {
   requireCompletion?: boolean;
   /** Connection validation never grants applied authority or changes history. */
   connectionOnly?: boolean;
+  /** Foreground startup validates only the active or retained receipt, not old release owners. */
+  startupReceiptOnly?: true;
   /** Explicit post-release recovery; never grants connection-only readers write access. */
   releasedOfflineRecovery?: { token: string; planDigest: string };
   /** Explicit recovery is bound to the immutable intent bytes reviewed by the host. */
@@ -761,6 +763,7 @@ async function assertReleasedMaintenanceOwner(
   selectedToken: string,
   digest: string,
   purpose: "strict" | "signed-maintenance",
+  requireOwnerExit = true,
 ) {
   const ownerRecord = await read(path.join(control, "owner.lock/owner.json"));
   const owner = JSON.parse(ownerRecord.bytes);
@@ -775,6 +778,9 @@ async function assertReleasedMaintenanceOwner(
     .parse(owner.executor);
   if (owner.marker?.candidateToken !== selectedToken || owner.marker?.planDigest !== digest)
     throw Error("Maintenance owner binding changed");
+  // An unrelated historical transaction must prove that it released its
+  // fences, but a reused PID is not an active owner of today's handoff.
+  if (!requireOwnerExit) return;
   const processState = await systemProcesses.inspect(executor.pid);
   if (process.platform === "darwin" && isReassignedReleasedMaintenancePid(executor, processState))
     return;
@@ -894,6 +900,7 @@ async function releasedMaintenanceControl(
   control: string,
   expectedToken?: string,
   purpose: "strict" | "signed-maintenance" = "strict",
+  requireOwnerExitForToken?: string | null,
 ) {
   await assertMaintenanceControlEntries(control);
   const planRecord = await read(path.join(control, "approved-plan.json"));
@@ -938,7 +945,10 @@ async function releasedMaintenanceControl(
   if (release.schemaVersion !== 1 || release.digest !== digest)
     throw Error("Maintenance release intent changed");
   await assertReleasedPrecommitAudit(control, plan, selectedToken, digest);
-  await assertReleasedMaintenanceOwner(control, selectedToken, digest, purpose);
+  await assertReleasedMaintenanceOwner(
+    control, selectedToken, digest, purpose,
+    requireOwnerExitForToken === undefined || requireOwnerExitForToken === selectedToken,
+  );
   return { token: selectedToken, receipt, plan, digest, planRecord };
 }
 async function maintenanceControls(root: string) {
@@ -980,7 +990,7 @@ export async function assertInstalledMaintenanceDestination(
     throw Error("Maintenance token destination already exists; use exact recovery or replay");
   const seen = new Set<string>();
   for (const entry of await maintenanceControls(root)) {
-    const proof = await releasedMaintenanceControl(entry.control, entry.token, "signed-maintenance");
+    const proof = await releasedMaintenanceControl(entry.control, entry.token, "signed-maintenance", receipt.token);
     if (seen.has(proof.token)) throw Error("Duplicate maintenance token controls");
     seen.add(proof.token);
     if (proof.token === nextToken) throw Error("Maintenance token conflicts with retained history");
@@ -1017,18 +1027,44 @@ export async function assertInstalledMaintenanceDestination(
   ])
     if (!(await absent(file))) throw Error("Maintenance destination has active transition fences");
 }
+async function startupMaintenanceControls(root: string, currentToken: string) {
+  const catalog = path.join(root, "maintenance-transactions-v1");
+  const exact = path.join(catalog, token.parse(currentToken));
+  const controls: Array<{ control: string; token: string }> = [];
+  if (!(await absent(catalog))) {
+    await directory(catalog);
+    if (!(await absent(exact))) controls.push({ control: exact, token: currentToken });
+  }
+  const legacy = path.join(root, "maintenance-v1");
+  if (!(await absent(legacy))) {
+    await directory(legacy);
+    const planFile = path.join(legacy, "approved-plan.json");
+    if (!(await absent(planFile))) {
+      const plan = JSON.parse((await read(planFile)).bytes);
+      if (plan.approval?.capability?.token === currentToken)
+        controls.push({ control: legacy, token: currentToken });
+    }
+  }
+  return controls;
+}
+
 async function verifyReleasedMaintenance(
   root: string,
   receipt: z.infer<typeof receiptSchema>,
   purpose: "strict" | "signed-maintenance" | "publication" = "strict",
   requiredDigest?: string,
+  startupReceiptOnly = false,
+  receiptAlreadyFinalized = false,
 ) {
   for (const name of [".home-activation-lease-v1", ".home-migration-pending"])
     if (!(await absent(path.join(receipt.instance.home, name))))
       throw Error("Installed home transition is pending");
   const seen = new Set<string>();
   let matchingDigest: string | undefined;
-  for (const entry of await maintenanceControls(root)) {
+  const controls = startupReceiptOnly
+    ? await startupMaintenanceControls(root, receipt.token)
+    : await maintenanceControls(root);
+  for (const entry of controls) {
     // Released predecessors can retain a pre-reboot mount number. The
     // current receipt, its control, and all live fences still match exactly.
     const controlPurpose =
@@ -1037,7 +1073,9 @@ async function verifyReleasedMaintenance(
           ? "strict"
           : "signed-maintenance"
         : purpose;
-    const proof = await releasedMaintenanceControl(entry.control, entry.token, controlPurpose);
+    const proof = await releasedMaintenanceControl(
+      entry.control, entry.token, controlPurpose, receiptAlreadyFinalized ? null : receipt.token,
+    );
     if (purpose === "publication" && !entry.token && proof.token === receipt.token)
       await releasedMaintenanceControl(entry.control, receipt.token, "strict");
     if (seen.has(proof.token)) throw Error("Duplicate maintenance token controls");
@@ -1270,7 +1308,12 @@ async function verifyRetained(input: FinalizationInput, root: string, entries: s
   }
   const saved = await retained(input.userHome);
   await verifyAuthority(input, saved.receipt);
-  await verifyReleasedMaintenance(root, saved.receipt, "signed-maintenance");
+  // The retained archive proves this release already crossed the executor-exit
+  // boundary. A later PID reuse cannot invalidate a connection-only startup.
+  await verifyReleasedMaintenance(
+    root, saved.receipt, "signed-maintenance", undefined, input.startupReceiptOnly,
+    input.startupReceiptOnly === true && input.connectionOnly === true,
+  );
   return false;
 }
 
@@ -2022,8 +2065,31 @@ export async function inspectReleasedOfflineCompletion(
   ) throw Error("Released offline inspection requires an idle finalization boundary");
   const before = await completed(path.join(root, "daemon-update-v1"));
   await verifyAuthority(input, before.receipt, false, ports);
-  await verifyReleasedMaintenance(root, before.receipt, "signed-maintenance", input.releasedOfflineRecovery.planDigest);
+  await verifyReleasedMaintenance(
+    root, before.receipt, "signed-maintenance", input.releasedOfflineRecovery.planDigest, input.startupReceiptOnly,
+  );
   return before.receipt;
+}
+
+/** A missing native control belongs to the ordinary signed update path, not offline recovery. */
+export async function resolveStartupReleasedOfflineCompletion(
+  input: FinalizationInput,
+  expectedToken: string,
+  ports: InstalledFinalizationPorts,
+) {
+  const root = path.join(input.userHome, ".paseo-installed");
+  await directory(root);
+  const controls = await startupMaintenanceControls(root, expectedToken);
+  if (controls.length === 0) return null;
+  if (controls.length !== 1) throw Error("Duplicate startup maintenance token controls");
+  const plan = await read(path.join(controls[0]!.control, "approved-plan.json"));
+  const offline = {
+    ...input,
+    startupReceiptOnly: true as const,
+    releasedOfflineRecovery: { token: expectedToken, planDigest: hash(plan.bytes) },
+  };
+  await inspectReleasedOfflineCompletion(offline, ports);
+  return offline;
 }
 
 /** Existing main-only completion path. An interrupted intent is resumed only by
@@ -2071,6 +2137,7 @@ async function finalizeOwned(
   await verifyAuthority(input, before.receipt, false, ports);
   await verifyReleasedMaintenance(
     root, before.receipt, "signed-maintenance", input.releasedOfflineRecovery?.planDigest,
+    input.startupReceiptOnly,
   );
   if (input.connectionOnly) return false;
   return begin(input, ports, root, before);
@@ -2389,6 +2456,7 @@ async function verifyIntentAuthority(
   await assertSnapshot(path.join(root, "daemon.json"), intent.registration);
   await verifyReleasedMaintenance(
     root, intent.receipt, "signed-maintenance", input.releasedOfflineRecovery?.planDigest,
+    input.startupReceiptOnly,
   );
 }
 async function assertRecords(directoryPath: string, intent: FinalizationIntent, withLock: boolean) {

@@ -29,6 +29,10 @@ const state = vi.hoisted(() => ({
   prepare: vi.fn(),
   resume: vi.fn(),
   read: vi.fn(),
+  resolveOffline: vi.fn(),
+  finalizeOffline: vi.fn(),
+  verifyOfflineTerminals: vi.fn(),
+  verifyOfflinePort: vi.fn(),
   candidates: vi.fn<(input: unknown) => Promise<unknown[]>>(async () => []),
   retention: vi.fn<(input: unknown, token?: string) => Promise<unknown>>(async () => null),
   retire: vi.fn(async (_input: { revalidate(): Promise<unknown> }) => undefined),
@@ -46,6 +50,7 @@ const state = vi.hoisted(() => ({
     }>
   >(async () => null),
 }));
+vi.mock("../profile/registered-port-vacancy.js", () => ({ assertRegisteredPortVacant: state.verifyOfflinePort }));
 vi.mock("electron-log/main", () => ({ default: { warn: state.warn, info: vi.fn() } }));
 vi.mock("electron", () => ({
   app: { isPackaged: true, getAppPath: () => state.appPath, getVersion: () => state.version },
@@ -93,6 +98,8 @@ vi.mock("node:child_process", async (original) => {
 vi.mock("@getpaseo/server/daemon-control", async () => ({
   ...(await import("../../../server/src/server/installed-version-archive-lease.js")),
   readDaemonInstance: state.read,
+  assertNoInstalledMaintenanceTerminals: state.verifyOfflineTerminals,
+  resolveStartupReleasedOfflineCompletion: state.resolveOffline,
   listInstalledRetentionCandidates: state.candidates,
   recordInstalledRetentionEligibility: state.retention,
   resolveInstalledVersionArchive: (
@@ -101,9 +108,11 @@ vi.mock("@getpaseo/server/daemon-control", async () => ({
   InstalledUpdateFinalizationBusy: (
     await import("../../../server/src/server/installed-update-finalization.js")
   ).InstalledUpdateFinalizationBusy,
-  finalizeCompletedInstalledUpdate: (
-    await import("../../../server/src/server/installed-update-finalization.js")
-  ).finalizeCompletedInstalledUpdate,
+  finalizeCompletedInstalledUpdate: async (input: Parameters<
+    typeof import("../../../server/src/server/installed-update-finalization.js").finalizeCompletedInstalledUpdate
+  >[0], ports: unknown) => input.releasedOfflineRecovery
+    ? await state.finalizeOffline(input, ports)
+    : await (await import("../../../server/src/server/installed-update-finalization.js")).finalizeCompletedInstalledUpdate(input),
 }));
 vi.mock("./installed-backup-retirement.js", async (original) => ({
   ...(await original<typeof import("./installed-backup-retirement.js")>()),
@@ -797,6 +806,33 @@ it("keeps the pending receipt and never starts retention when exact finalization
   await fs.writeFile(path.join(f.root, "daemon.json"), JSON.stringify(f.registered(f.current)));
   await coordinator.resumeIfPending();
   await vi.waitFor(() => expect(state.legacyBatch).toHaveBeenCalledTimes(1));
+});
+
+it("official cold startup sends a verified offline native handoff through finalization before retention", async () => {
+  const f = await completedStartupFixture(false);
+  const dir = path.join(state.home, "Documents", "Paseo");
+  await fs.mkdir(dir, { recursive: true });
+  await fs.rename(path.join(state.home, "Paseo.app"), path.join(dir, "Paseo.app"));
+  state.appPath = path.join(dir, "Paseo.app", "Contents", "Resources", "app.asar");
+  state.read.mockResolvedValue(null);
+  const binding = { token: f.c.token, planDigest: "d".repeat(64) };
+  state.resolveOffline.mockImplementationOnce(async (input, token, ports) => {
+    expect(token).toBe(f.c.token);
+    expect(input.connectionOnly).toBe(false);
+    expect(await input.readLive()).toBeNull();
+    await ports.assertRecoverySafe();
+    return { ...input, startupReceiptOnly: true, releasedOfflineRecovery: binding };
+  });
+  state.finalizeOffline.mockResolvedValueOnce(true);
+  const coordinator = (await createLiveInstalledUpdateCoordinator())!;
+  await coordinator.resumeIfPending();
+  expect(state.finalizeOffline).toHaveBeenCalledWith(expect.objectContaining({
+    releasedOfflineRecovery: binding,
+  }), expect.objectContaining({ assertRecoverySafe: expect.any(Function) }));
+  expect(state.verifyOfflineTerminals).toHaveBeenCalledWith(f.c.original.home);
+  expect(state.verifyOfflinePort).toHaveBeenCalledWith(f.c.original.listen);
+  expect(state.resume).not.toHaveBeenCalled();
+  expect(state.retireBackups).not.toHaveBeenCalled();
 });
 
 it("logs failed scratch discovery and retries once without another startup check", async () => {

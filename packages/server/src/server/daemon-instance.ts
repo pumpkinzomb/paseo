@@ -16,6 +16,7 @@ export { retireForwardOnlyVersionArchives } from "./installed-version-retirement
 export {
   assertInstalledMaintenanceDestination,
   finalizeCompletedInstalledUpdate,
+  resolveStartupReleasedOfflineCompletion,
   InstalledUpdateFinalizationBusy,
   readFinalizedInstalledHandoff,
   readInstalledMaintenancePredecessor,

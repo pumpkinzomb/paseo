@@ -21,6 +21,7 @@ import {
   assertInstalledMaintenanceDestination,
   finalizeCompletedInstalledUpdate,
   inspectReleasedOfflineCompletion,
+  resolveStartupReleasedOfflineCompletion,
   readFinalizedInstalledHandoff,
   readReleasedDirectMaintenanceArchiveAuthority,
   readClosedDirectApprovalForSupersession,
@@ -932,6 +933,7 @@ async function completedControl(
     parent: { dev: string; ino: string };
     candidate: { dev: string; ino: string };
   },
+  executor = { pid: 2147483647, startedAt: "known departed fixture", executable: "/fixture" },
 ) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await mkdir(path.join(dir, "journal"), { mode: 0o700 });
@@ -954,7 +956,7 @@ async function completedControl(
     activation: { dev: 1, ino: 4 },
   };
   const owner = {
-    executor: { pid: 2147483647, startedAt: "known departed fixture", executable: "/fixture" },
+    executor,
     marker: { candidateToken: receipt.token, planDigest: controlDigest },
     ...ids,
   };
@@ -1175,6 +1177,43 @@ test.each(["unknown", "symlink", "hardlink", "incomplete", "duplicate", "foreign
     });
   },
 );
+test("an older released owner PID does not block startup or the next install", async () => {
+  await fixture(async (f) => {
+    const catalog = path.join(f.root, "maintenance-transactions-v1");
+    const historical = { ...f.receipt, token: "e".repeat(32), revision: "f".repeat(40) };
+    const reused = { pid: process.pid, startedAt: "old process", executable: "/fixture/Paseo" };
+    const historicControl = path.join(catalog, historical.token);
+    await completedControl(historicControl, historical, {}, undefined, reused);
+    await completedControl(path.join(catalog, f.receipt.token), f.receipt);
+    await expect(assertInstalledMaintenanceDestination(f.home, "1".repeat(32), f.receipt)).resolves.toBeUndefined();
+    await expect(finalizeCompletedInstalledUpdate({ ...f.input, startupReceiptOnly: true })).resolves.toBe(true);
+    expect(await readdir(historicControl)).toContain("release-intent.json");
+  });
+});
+
+test("startup still rejects an active executor on the exact current release", async () => {
+  await fixture(async (f) => {
+    const exact = path.join(f.root, "maintenance-transactions-v1", f.receipt.token);
+    const active = { pid: process.pid, startedAt: "still present fixture", executable: "/fixture/Paseo" };
+    await completedControl(exact, f.receipt, {}, undefined, active);
+    await expect(finalizeCompletedInstalledUpdate({ ...f.input, startupReceiptOnly: true }))
+      .rejects.toThrow("Historical maintenance owner is present or uncertain");
+    expect(await readdir(f.active)).toContain("hold.json");
+  });
+});
+
+test("a recycled executor PID does not invalidate an already finalized startup receipt", async () => {
+  await fixture(async (f) => {
+    await expect(finalizeCompletedInstalledUpdate(f.input)).resolves.toBe(true);
+    const exact = path.join(f.root, "maintenance-transactions-v1", f.receipt.token);
+    const reused = { pid: process.pid, startedAt: "old process", executable: "/fixture/Paseo" };
+    await completedControl(exact, f.receipt, {}, undefined, reused);
+    const input = { ...f.input, connectionOnly: true, startupReceiptOnly: true as const, readLive: async () => null };
+    await expect(finalizeCompletedInstalledUpdate(input)).resolves.toBe(false);
+    expect(await readdir(f.active)).toEqual([]);
+  });
+});
+
 test("archives only a fully released exact native handoff after its registered daemon exited", async () => {
   await fixture(async (f) => {
     const control = path.join(f.root, "maintenance-transactions-v1", f.receipt.token);
@@ -1206,8 +1245,10 @@ test("archives only a fully released exact native handoff after its registered d
     await expect(inspectReleasedOfflineCompletion(offline, ports)).rejects.toThrow("stopped registered daemon");
     status = "not-found";
     await expect(inspectReleasedOfflineCompletion(offline, ports)).resolves.toEqual(f.receipt);
+    const startup = await resolveStartupReleasedOfflineCompletion({ ...f.input, readLive: async () => null }, f.receipt.token, ports);
+    expect(startup).toMatchObject({ releasedOfflineRecovery: offline.releasedOfflineRecovery });
     expect(await readdir(f.active)).toContain("hold.json");
-    expect(await finalizeCompletedInstalledUpdate(offline, ports)).toBe(true);
+    expect(await finalizeCompletedInstalledUpdate(startup!, ports)).toBe(true);
     expect(await readdir(f.active)).toEqual([]);
     expect(await readFile(path.join(f.root, "daemon.json"), "utf8")).toBe(before);
     const archived = path.join(f.root, "completed-daemon-updates-v1", f.receipt.token);
