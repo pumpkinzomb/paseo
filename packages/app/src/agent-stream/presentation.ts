@@ -36,11 +36,29 @@ export function isTaskChatItem(item: StreamItem): boolean {
   );
 }
 
+export function isVisibleTaskChatItem(
+  item: StreamItem,
+  serverId?: string,
+  directSubagentKeys?: ReadonlySet<string>,
+): boolean {
+  if (!isTaskChatItem(item)) return false;
+  // Only suppress a typed report from a known direct child. Completion,
+  // permission, and error records are not ordinary report bubbles.
+  if (item.kind !== "tool_call" || item.payload.source !== "agent") return true;
+  const message = item.payload.data.agentMessage;
+  if (message?.event !== "message" || !directSubagentKeys) return true;
+  return !directSubagentKeys.has(
+    JSON.stringify([message.sender.serverId ?? serverId, message.sender.id]),
+  );
+}
+
 interface PresentationInput {
   tail: StreamItem[];
   head: StreamItem[];
   transform: TimelineItemTransform | undefined;
   display: ChatDisplay;
+  serverId?: string;
+  directSubagentKeys?: ReadonlySet<string>;
   autoExpandReasoning?: boolean;
   /** User messages whose collapsed turn the reader opened. */
   expandedTurnHostIds: ReadonlySet<string>;
@@ -97,6 +115,8 @@ export function createStreamPresentation() {
   }
 
   let historySource: StreamItem[] | undefined;
+  let historyServerId: string | undefined;
+  let historyDirectSubagentKeys: ReadonlySet<string> | undefined;
   let historyTransform: TimelineItemTransform | undefined;
   let historyRows: StreamItem[] = [];
   let preparedTail: StreamItem[] | undefined;
@@ -132,14 +152,16 @@ export function createStreamPresentation() {
 
   function presentTimeline(
     items: StreamItem[],
-    transform: TimelineItemTransform | undefined,
+    input: PresentationInput,
     phase?: "complete" | "streaming",
   ): StreamItem[] {
+    const isVisible = (row: StreamItem) =>
+      isVisibleTaskChatItem(row, input.serverId, input.directSubagentKeys);
     return items.filter(isTaskTimelineItem).flatMap((item) => {
       // Plugins still receive the immutable typed audit, but cannot reintroduce its rows
       // into the ordinary chat surface by replacing their presentation.
-      const projected = projectPluginTimelineItems([item], transform, phase);
-      return isTaskChatItem(item) ? projected.flatMap(presentRows) : [];
+      const projected = projectPluginTimelineItems([item], input.transform, phase);
+      return isVisible(item) ? projected.filter(isVisible).flatMap(presentRows) : [];
     });
   }
 
@@ -201,12 +223,19 @@ export function createStreamPresentation() {
     const ordered = orderAvatarReactions(input.tail, input.head);
     const level: ToolCallDetailLevel = input.display === "full" ? "detailed" : "overview";
     // Retained history is not reprojected or regrouped on each live text update.
-    if (historySource !== ordered.tail || historyTransform !== input.transform) {
-      historyRows = presentTimeline(ordered.tail, input.transform);
+    if (
+      historySource !== ordered.tail ||
+      historyTransform !== input.transform ||
+      historyServerId !== input.serverId ||
+      historyDirectSubagentKeys !== input.directSubagentKeys
+    ) {
+      historyRows = presentTimeline(ordered.tail, input);
+      historyServerId = input.serverId;
+      historyDirectSubagentKeys = input.directSubagentKeys;
       historySource = ordered.tail;
       historyTransform = input.transform;
     }
-    const head = presentTimeline(ordered.head, input.transform, "streaming");
+    const head = presentTimeline(ordered.head, input, "streaming");
     if (
       preparedTail !== historyRows ||
       preparedLevel !== level ||

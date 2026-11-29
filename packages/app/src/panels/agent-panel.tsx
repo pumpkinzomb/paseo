@@ -1,3 +1,4 @@
+import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import {
   HistoryFooter,
   useCompletedTaskHistory,
@@ -1500,6 +1501,41 @@ const AgentStreamSection = memo(function AgentStreamSection({
   const bottomOverlayControlClearance = hasActiveComposer
     ? resolveComposerTrackControlClearance(isCompactFormFactor)
     : 0;
+  const selectDirectSubagentKeys = useMemo(() => {
+    type State = ReturnType<typeof useSessionStore.getState>;
+    let previousDirectories: unknown[] = [];
+    let keys: string[] = [];
+    return (state: State) => {
+      if (!agentId) return keys;
+      const directories = Object.entries(state.sessions);
+      const inputs = directories.flatMap(([host, session]) => [
+        host,
+        session.agents,
+        session.agentDetails,
+      ]);
+      if (shallow(previousDirectories, inputs)) return keys;
+      previousDirectories = inputs;
+      const next = new Set<string>();
+      for (const [host, session] of directories) {
+        for (const agent of [...session.agents.values(), ...session.agentDetails.values()]) {
+          // The directory wins over a potentially older cached detail.
+          const current = session.agents.get(agent.id) ?? agent;
+          const parent = getParentAddressFromLabels(current.labels, host);
+          if (parent?.serverId === serverId && parent.agentId === agentId) {
+            next.add(JSON.stringify([host, agent.id]));
+          }
+        }
+      }
+      keys = [...next].sort();
+      return keys;
+    };
+  }, [agentId, serverId]);
+  const directSubagents = useStoreWithEqualityFn(
+    useSessionStore,
+    selectDirectSubagentKeys,
+    shallow,
+  );
+  const directSubagentKeys = useMemo(() => new Set(directSubagents), [directSubagents]);
   const streamItemsRaw = useAgentStreamTail(serverId, agentId);
   const pendingMessageSubmissions = useSessionStore(
     useShallow((state) =>
@@ -1580,6 +1616,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
       context={agent}
       readOnly={readOnly}
       streamItems={streamItems}
+      directSubagentKeys={directSubagentKeys}
       pendingPermissions={pendingPermissions}
       routeBottomAnchorRequest={routeBottomAnchorRequest}
       isAuthoritativeHistoryReady={hasAppliedAuthoritativeHistory}

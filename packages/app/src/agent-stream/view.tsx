@@ -3,7 +3,7 @@ import { getLaterAnswerContext } from "./later-answer-context";
 import { LatestAssistantAnswerActions } from "./latest-assistant-answer-actions";
 import { useHostFeature } from "@/runtime/host-features";
 import { CallTranscript } from "@/voice/call-transcript";
-import { isTaskChatItem } from "./presentation";
+import { isVisibleTaskChatItem } from "./presentation";
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import React, {
@@ -258,6 +258,7 @@ export interface AgentStreamViewProps {
   serverId?: string;
   context: AgentScreenAgent;
   streamItems: StreamItem[];
+  directSubagentKeys?: ReadonlySet<string>;
   streamHead?: StreamItem[];
   pendingPermissions: Map<string, PendingPermission>;
   pendingMessageSubmissions?: readonly PendingMessageSubmission[];
@@ -362,6 +363,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       serverId,
       context,
       streamItems,
+      directSubagentKeys,
       streamHead: providedStreamHead,
       pendingPermissions,
       pendingMessageSubmissions = EMPTY_PENDING_MESSAGE_SUBMISSIONS,
@@ -562,6 +564,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () => effectiveStreamItems.findLast((item) => item.kind === "assistant_message"),
       [effectiveStreamItems],
     );
+    const effectiveSubagentKeys = useRetainedValue(directSubagentKeys, isActive);
+    const isVisibleChatItem = useCallback(
+      (item: StreamItem) => isVisibleTaskChatItem(item, resolvedServerId, effectiveSubagentKeys),
+      [resolvedServerId, effectiveSubagentKeys],
+    );
     const presentStream = useMemo(() => createStreamPresentation(), []);
     const presentation = useMemo(
       () =>
@@ -569,6 +576,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           tail: effectiveStreamItems,
           head: effectiveStreamHead ?? EMPTY_STREAM_HEAD,
           transform: transformTimelineItem,
+          serverId: resolvedServerId,
+          directSubagentKeys: effectiveSubagentKeys,
           display: chatDisplay,
           autoExpandReasoning,
           expandedTurnHostIds,
@@ -580,6 +589,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         effectiveStreamItems,
         effectiveStreamHead,
         transformTimelineItem,
+        resolvedServerId,
+        effectiveSubagentKeys,
         chatDisplay,
         autoExpandReasoning,
         expandedTurnHostIds,
@@ -658,8 +669,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       agentId,
       serverId: resolvedServerId,
       timelineEpoch,
-      tail: effectiveStreamItems.filter(isTaskChatItem),
-      head: effectiveStreamHead?.filter(isTaskChatItem),
+      tail: effectiveStreamItems.filter(isVisibleChatItem),
+      head: effectiveStreamHead?.filter(isVisibleChatItem),
       enabled: supportsChatOutline && chatOutlineEnabled,
       viewportRef,
       onJumpError: handleTimelineHistoryLoadError,
@@ -1312,8 +1323,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     const findItems = useMemo(
-      () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])].filter(isTaskChatItem),
-      [effectiveStreamItems, effectiveStreamHead],
+      () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])].filter(isVisibleChatItem),
+      [effectiveStreamItems, effectiveStreamHead, isVisibleChatItem],
     );
     return (
       <ChatFind
@@ -1471,6 +1482,7 @@ function agentStreamViewPropsEqual(
   if (left.agentId !== right.agentId) reasons.push("agentId");
   if (left.serverId !== right.serverId) reasons.push("serverId");
   reasons.push(...collectAgentScreenAgentDiffs(left.context, right.context));
+  if (left.directSubagentKeys !== right.directSubagentKeys) reasons.push("directSubagentKeys");
   if (left.streamItems !== right.streamItems) reasons.push("streamItems");
   if (left.streamHead !== right.streamHead) reasons.push("streamHead");
   if (left.pendingPermissions !== right.pendingPermissions) reasons.push("pendingPermissions");

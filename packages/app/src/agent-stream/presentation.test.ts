@@ -14,7 +14,7 @@ import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { buildAgentStreamRenderModel } from "./model";
-import { createStreamPresentation, isTaskChatItem } from "./presentation";
+import { createStreamPresentation, isTaskChatItem, isVisibleTaskChatItem } from "./presentation";
 import { createReadingAnchor } from "./reading-anchor";
 
 const runtime = {
@@ -780,6 +780,84 @@ it("presents received agent messages as attributed bubbles with the original tur
     turnId: "turn",
     text: "Ready",
     sender: { id: "sender", title: "Reviewer" },
+  });
+});
+
+it("omits known direct child reports from chat without hiding work or mutating the transcript", () => {
+  const received = (
+    id: string,
+    senderId: string,
+    event: "message" | "finished" | "permission-required",
+    serverId?: string,
+  ) => {
+    const row = toolCall(id, "agent_message");
+    if (row.payload.source !== "agent") throw new Error("Expected agent tool");
+    row.payload.data.agentMessage = {
+      event,
+      sender: { id: senderId, ...(serverId ? { serverId } : {}) },
+      text: id,
+    };
+    return row;
+  };
+  const childReport = received("worker-report", "worker", "message");
+  const remoteReport = received("remote-report", "remote-worker", "message", "remote");
+  const otherHost = received("other-host", "worker", "message", "remote");
+  const parentInstruction = received("parent-instruction", "parent", "message");
+  const completion = received("completion", "worker", "finished");
+  const permission = received("permission", "worker", "permission-required");
+  const work = toolCall("own-work", "Bash");
+  const human: StreamItem = {
+    kind: "user_message",
+    id: "human",
+    text: "Fix it",
+    timestamp: new Date(),
+  };
+  const answer: StreamItem = {
+    kind: "assistant_message",
+    id: "answer",
+    text: "Done",
+    timestamp: new Date(),
+  };
+  const tail = [
+    human,
+    childReport,
+    work,
+    completion,
+    permission,
+    parentInstruction,
+    otherHost,
+    answer,
+  ];
+  const head = [remoteReport];
+  const present = createStreamPresentation();
+  const input = {
+    ...presentationOptions,
+    display: "full" as const,
+    transform: undefined,
+    tail,
+    head,
+    serverId: "local",
+  };
+  const keys = new Set([
+    JSON.stringify(["local", "worker"]),
+    JSON.stringify(["remote", "remote-worker"]),
+  ]);
+  expect(present(input).tail.map((item) => item.id)).toContain(childReport.id);
+  const hidden = present({ ...input, directSubagentKeys: keys });
+  expect(hidden.tail.map((item) => item.id)).toEqual(
+    tail.filter((item) => item !== childReport).map((item) => item.id),
+  );
+  expect(hidden.head).toEqual([]);
+  expect(tail.filter((row) => isVisibleTaskChatItem(row, "local", keys))).toEqual(
+    tail.filter((item) => item !== childReport),
+  );
+  expect(present(input).head[0]).toMatchObject({
+    kind: "user_message",
+    id: remoteReport.id,
+  });
+  expect(childReport).toMatchObject({
+    kind: "tool_call",
+    payload: { data: { agentMessage: { text: "worker-report" } } },
   });
 });
 
