@@ -312,6 +312,8 @@ interface FinalizationInput {
   requireCompletion?: boolean;
   /** Connection validation never grants applied authority or changes history. */
   connectionOnly?: boolean;
+  /** Explicit post-release recovery; never grants connection-only readers write access. */
+  releasedOfflineRecovery?: { token: string; planDigest: string };
   /** Explicit recovery is bound to the immutable intent bytes reviewed by the host. */
   resumeDigest?: string;
 }
@@ -491,7 +493,12 @@ function sameHost(actual: CompletedInstalledIdentity, expected: CompletedInstall
     (key) => actual[key] === expected[key],
   );
 }
-async function verifyAuthority(input: FinalizationInput, receipt: z.infer<typeof receiptSchema>, registeredRestart = false) {
+async function verifyAuthority(
+  input: FinalizationInput,
+  receipt: z.infer<typeof receiptSchema>,
+  registeredRestart = false,
+  ports: InstalledFinalizationPorts = {},
+) {
   if (
     receipt.revision !== input.runningRevision ||
     receipt.instance.version !== input.runningVersion
@@ -513,6 +520,17 @@ async function verifyAuthority(input: FinalizationInput, receipt: z.infer<typeof
       (live && !sameHost(live, receipt.instance))
     )
       throw Error("Historical completion belongs to another installed host");
+    return;
+  }
+  if (input.releasedOfflineRecovery) {
+    if (
+      !ports.assertRecoverySafe ||
+      input.releasedOfflineRecovery.token !== receipt.token ||
+      live !== null ||
+      !equal(record, registered(receipt.instance)) ||
+      (await (ports.processes ?? systemProcesses).inspect(receipt.instance.pid)).status !== "not-found"
+    ) throw Error("Released offline recovery requires the exact stopped registered daemon");
+    await ports.assertRecoverySafe();
     return;
   }
   if (registeredRestart && live && sameHost(registeredIdentity, receipt.instance) &&
@@ -1003,11 +1021,13 @@ async function verifyReleasedMaintenance(
   root: string,
   receipt: z.infer<typeof receiptSchema>,
   purpose: "strict" | "signed-maintenance" | "publication" = "strict",
+  requiredDigest?: string,
 ) {
   for (const name of [".home-activation-lease-v1", ".home-migration-pending"])
     if (!(await absent(path.join(receipt.instance.home, name))))
       throw Error("Installed home transition is pending");
   const seen = new Set<string>();
+  let matchingDigest: string | undefined;
   for (const entry of await maintenanceControls(root)) {
     // Released predecessors can retain a pre-reboot mount number. The
     // current receipt, its control, and all live fences still match exactly.
@@ -1022,9 +1042,13 @@ async function verifyReleasedMaintenance(
       await releasedMaintenanceControl(entry.control, receipt.token, "strict");
     if (seen.has(proof.token)) throw Error("Duplicate maintenance token controls");
     seen.add(proof.token);
-    if (proof.token === receipt.token && !equal(proof.receipt, receipt))
-      throw Error("Installed maintenance receipt changed");
+    if (proof.token === receipt.token) {
+      if (!equal(proof.receipt, receipt)) throw Error("Installed maintenance receipt changed");
+      matchingDigest = proof.digest;
+    }
   }
+  if (requiredDigest !== undefined && (!/^[a-f0-9]{64}$/.test(requiredDigest) || matchingDigest !== requiredDigest))
+    throw Error("Exact released offline maintenance plan is not present");
 }
 
 const directArchiveExpectation = z
@@ -1983,6 +2007,25 @@ export async function recordInstalledRetentionEligibility(
   return receipt;
 }
 
+/** Read-only eligibility for a released native handoff whose daemon exited before GUI finalization. */
+export async function inspectReleasedOfflineCompletion(
+  input: FinalizationInput & { releasedOfflineRecovery: { token: string; planDigest: string } },
+  ports: InstalledFinalizationPorts,
+) {
+  const root = path.join(input.userHome, ".paseo-installed");
+  await directory(root);
+  await assertNoPendingFinalization(root);
+  if (
+    input.connectionOnly ||
+    input.resumeDigest ||
+    !(await absent(path.join(root, "provision.lock")))
+  ) throw Error("Released offline inspection requires an idle finalization boundary");
+  const before = await completed(path.join(root, "daemon-update-v1"));
+  await verifyAuthority(input, before.receipt, false, ports);
+  await verifyReleasedMaintenance(root, before.receipt, "signed-maintenance", input.releasedOfflineRecovery.planDigest);
+  return before.receipt;
+}
+
 /** Existing main-only completion path. An interrupted intent is resumed only by
  * its reviewed digest and an exclusive host idle/consumer proof. */
 export async function finalizeCompletedInstalledUpdate(
@@ -2025,8 +2068,10 @@ async function finalizeOwned(
   const entries = await readdir(active);
   if (!entries.includes("hold.json")) return verifyRetained(input, root, entries);
   const before = await completed(active);
-  await verifyAuthority(input, before.receipt);
-  await verifyReleasedMaintenance(root, before.receipt, "signed-maintenance");
+  await verifyAuthority(input, before.receipt, false, ports);
+  await verifyReleasedMaintenance(
+    root, before.receipt, "signed-maintenance", input.releasedOfflineRecovery?.planDigest,
+  );
   if (input.connectionOnly) return false;
   return begin(input, ports, root, before);
 }
@@ -2286,7 +2331,7 @@ async function recover(
   snapshot: FileSnapshot,
 ) {
   if (await isCommitted(root, intent, snapshot)) await committedRecords(root, intent, snapshot);
-  else await verifyIntentAuthority(input, root, intent);
+  else await verifyIntentAuthority(input, root, intent, ports);
   await ports.checkpoint?.("before-owner-claim");
   const release = await acquireRecoveryClaim(root, hash(snapshot.bytes), ports);
   try {
@@ -2332,6 +2377,7 @@ async function verifyIntentAuthority(
   input: FinalizationInput,
   root: string,
   intent: FinalizationIntent,
+  ports: InstalledFinalizationPorts,
 ) {
   await assertInode(root, intent.root);
   await assertInode(path.join(root, "completed-daemon-updates-v1"), intent.archiveParent);
@@ -2339,9 +2385,11 @@ async function verifyIntentAuthority(
   const archived = archivePath(root, intent);
   if (await absent(archived)) await assertInode(path.join(root, "daemon-update-v1"), intent.active);
   else await assertInode(archived, intent.active);
-  await verifyAuthority({ ...input, connectionOnly: false }, intent.receipt);
+  await verifyAuthority({ ...input, connectionOnly: false }, intent.receipt, false, ports);
   await assertSnapshot(path.join(root, "daemon.json"), intent.registration);
-  await verifyReleasedMaintenance(root, intent.receipt, "signed-maintenance");
+  await verifyReleasedMaintenance(
+    root, intent.receipt, "signed-maintenance", input.releasedOfflineRecovery?.planDigest,
+  );
 }
 async function assertRecords(directoryPath: string, intent: FinalizationIntent, withLock: boolean) {
   const saved = await completed(directoryPath, withLock);
@@ -2387,7 +2435,7 @@ async function applyIntent(
     pointer = path.join(root, "applied-handoff-v1.json");
   async function check() {
     await assertIntentSnapshot(root, snapshot);
-    await verifyIntentAuthority(input, root, intent);
+    await verifyIntentAuthority(input, root, intent, ports);
     await ports.assertRecoverySafe?.();
   }
   await check();

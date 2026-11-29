@@ -20,6 +20,7 @@ import path from "node:path";
 import {
   assertInstalledMaintenanceDestination,
   finalizeCompletedInstalledUpdate,
+  inspectReleasedOfflineCompletion,
   readFinalizedInstalledHandoff,
   readReleasedDirectMaintenanceArchiveAuthority,
   readClosedDirectApprovalForSupersession,
@@ -1174,6 +1175,46 @@ test.each(["unknown", "symlink", "hardlink", "incomplete", "duplicate", "foreign
     });
   },
 );
+test("archives only a fully released exact native handoff after its registered daemon exited", async () => {
+  await fixture(async (f) => {
+    const control = path.join(f.root, "maintenance-transactions-v1", f.receipt.token);
+    await completedControl(control, f.receipt);
+    const planDigest = digest(await readFile(path.join(control, "plan.json"), "utf8"));
+    const offline = {
+      ...f.input,
+      readLive: async () => null,
+      releasedOfflineRecovery: { token: f.receipt.token, planDigest },
+    };
+    let status: "not-found" | "error" = "not-found";
+    const ports = {
+      assertRecoverySafe: async () => {},
+      processes: {
+        inspect: async (pid: number) => {
+          if (pid === process.pid) return { status: "alive" as const, snapshot: {
+            pid, startedAt: "current", commandLine: "/fixture",
+          } };
+          return status === "error" ? { status, error: new Error("unavailable") } : { status };
+        },
+      },
+    };
+    const before = await readFile(path.join(f.root, "daemon.json"), "utf8");
+    await expect(inspectReleasedOfflineCompletion(offline, {})).rejects.toThrow("stopped registered daemon");
+    await expect(inspectReleasedOfflineCompletion({ ...offline, releasedOfflineRecovery: {
+      ...offline.releasedOfflineRecovery, planDigest: "f".repeat(64),
+    } }, ports)).rejects.toThrow("Exact released offline");
+    status = "error";
+    await expect(inspectReleasedOfflineCompletion(offline, ports)).rejects.toThrow("stopped registered daemon");
+    status = "not-found";
+    await expect(inspectReleasedOfflineCompletion(offline, ports)).resolves.toEqual(f.receipt);
+    expect(await readdir(f.active)).toContain("hold.json");
+    expect(await finalizeCompletedInstalledUpdate(offline, ports)).toBe(true);
+    expect(await readdir(f.active)).toEqual([]);
+    expect(await readFile(path.join(f.root, "daemon.json"), "utf8")).toBe(before);
+    const archived = path.join(f.root, "completed-daemon-updates-v1", f.receipt.token);
+    expect(JSON.parse(await readFile(path.join(archived, "receipt.json"), "utf8"))).toEqual(f.receipt);
+  });
+});
+
 test("same-token new state is never adopted as an inspection or ambiguous legacy finalization", async () => {
   await fixture(async (f) => {
     await completedControl(path.join(f.root, "maintenance-v1"), f.receipt);
