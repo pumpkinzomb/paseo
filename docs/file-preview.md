@@ -88,3 +88,18 @@ supported with a separately supplied PDF preview; a general local PPTX-to-PDF co
 Download-only Office bytes undergo bounded ZIP/part validation without entering Quick Look; ordinary
 external links and embedded chart workbooks are preserved. This does not relax the renderer's existing
 active/external-content restrictions. No Office binary is executed or externally fetched by storing it.
+
+## Live local Excel preview
+
+Open a saved workspace `.xlsx` from Files or a chat file card. The existing document dock
+shows the workbook with sheet tabs and zoom. The pane watches the same file handle and
+refreshes after disk writes, preserving the selected sheet when it still exists. A lead or
+worker can call `show_rendered_file` with `previewMode: "live"`, format `xlsx`, and a local
+workspace file to obtain that card. This works independently of the model provider. It
+shows saved files, not unsaved keystrokes, and does not edit cells or link a Google account.
+
+The client sends only size-bounded file bytes back to the connected host's existing
+document preview plugin. The preview takes up to 8 MiB of XLSX input; the host validates
+the ZIP before rendering it through macOS Quick Look and discards the conversion scratch.
+No path, remote URL, or network permission is accepted by the rendering endpoint.
+Local and rendered snapshots use the same isolated, non-scriptable Office frame.

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { defineRpc } from "./rpc.js";
 
 export const DOCUMENT_PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
 const html = z
@@ -34,6 +35,22 @@ export const DocumentOriginalDownloadSchema = z
     (value) => value.asset.endsWith(`.${value.format}`),
     "Download asset must match its actual format",
   );
+const workbook = z.object({
+  kind: z.literal("workbook"),
+  sheets: z.array(z.object({ name: z.string().min(1).max(256), html })).min(1).max(100),
+  renderer: z.literal("macos-quicklook"),
+});
+
+export const LIVE_WORKBOOK_MAX_BYTES = 8 * 1024 * 1024;
+export const liveWorkbookPreviewRpc = defineRpc({
+  name: "workbook.render",
+  // Only caller-owned bytes. This endpoint never resolves paths or URLs.
+  input: z.instanceof(Uint8Array).refine((bytes) =>
+    bytes.byteLength > 0 && bytes.byteLength <= LIVE_WORKBOOK_MAX_BYTES
+  ),
+  output: z.object({ content: workbook, missingResources: z.boolean() }),
+});
+
 /** A cached file rendering, never an editable Office document or a live Google session. */
 export const DocumentPreviewArtifactSchema = z
   .object({
@@ -52,14 +69,7 @@ export const DocumentPreviewArtifactSchema = z
         renderer: z.literal("original-pdf"),
       }),
       z.object({ kind: z.literal("word"), html, renderer: z.literal("macos-quicklook") }),
-      z.object({
-        kind: z.literal("workbook"),
-        sheets: z
-          .array(z.object({ name: z.string().min(1).max(256), html }))
-          .min(1)
-          .max(100),
-        renderer: z.literal("macos-quicklook"),
-      }),
+      workbook,
     ]),
   })
   .refine(

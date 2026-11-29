@@ -1,3 +1,4 @@
+import { liveWorkbookPreviewRpc } from "@getpaseo/plugin";
 import { validateWorktreePath } from "../../utils/worktree-path.js";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
 import type { PluginWireBeforeRequests, PluginBeforeResults } from "./lifecycle/index.js";
@@ -330,7 +331,8 @@ function hasReviewedServiceRegistration(plugin: LoadedPlugin): boolean {
     return false;
   if (plugin.id === "document-preview")
     return (
-      plugin.methods.size === 0 &&
+      plugin.methods.size === 1 &&
+      plugin.methods.has(liveWorkbookPreviewRpc.name) &&
       plugin.hooks.length === 1 &&
       plugin.hooks[0] === "agent.open.before"
     );

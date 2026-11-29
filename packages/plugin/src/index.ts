@@ -43,6 +43,8 @@ export {
 } from "./icons.js";
 export {
   DocumentPreviewArtifactSchema,
+  LIVE_WORKBOOK_MAX_BYTES,
+  liveWorkbookPreviewRpc,
   DocumentOriginalDownloadSchema,
   googleDocumentDownloadFormat,
   type DocumentDownloadFormat,

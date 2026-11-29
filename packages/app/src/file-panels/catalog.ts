@@ -1,6 +1,7 @@
 import type { FilePanelCandidate } from "./resolve";
 
 const renderingPanels = [
+  { id: "builtin:workbook", builtin: true, files: { extensions: ["xlsx"] }, fileKind: "binary" },
   { id: "builtin:pdf", builtin: true, files: { extensions: ["pdf"] }, fileKind: "binary" },
   {
     id: "builtin:document-preview",

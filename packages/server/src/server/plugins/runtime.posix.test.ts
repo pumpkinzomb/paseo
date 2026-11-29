@@ -2299,6 +2299,29 @@ describe("document preview authoritative quiescence", () => {
       await runtime.stopAll();
     }
   });
+
+  it.skipIf(process.platform !== "darwin")("renders actual Excel bytes via the trusted plugin runtime", async () => {
+    const runtime = createTestRuntime({}, pino({ level: "silent" }), "0.16.66");
+    const directory = fileURLToPath(
+      new URL("../../../../../plugins/document-preview", import.meta.url),
+    );
+    await runtime.startBuiltinPlugin({ id: "document-preview", directory });
+    try {
+      const bytes = await readFile(path.join(directory, "test", "workbook.xlsx"));
+      const pending = runtime.invoke("document-preview", "workbook.render", new Uint8Array(bytes));
+      expect(runtime.getUpdateBlockers()).toContain("plugin work active: document-preview");
+      await expect(pending).resolves.toMatchObject({
+        content: {
+          kind: "workbook",
+          sheets: expect.arrayContaining([expect.objectContaining({ html: expect.stringContaining("<table") })]),
+        },
+      });
+      expect(runtime.getUpdateBlockers()).toEqual([]);
+    } finally {
+      await runtime.stopAll();
+    }
+  });
+
 });
 
 it("internal worker counts actual handlers even if parent pending tracking is lost", async () => {

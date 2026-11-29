@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { DOCUMENT_PREVIEW_MAX_BYTES } from "@getpaseo/plugin";
 const exec = promisify(execFile);
 const MAX_ASSET = 8 * 1024 * 1024;
 const ASSET_TYPES: Record<string, string> = {
@@ -184,11 +185,15 @@ export async function renderOfficeFile(
   const tabs = quickLookSheetTabs(preview);
   const sheets = [];
   let missing = false;
+  let totalHtmlBytes = 0;
   for (const tab of tabs) {
     const result = await bundleQuickLookHtml(
       root,
       (await localAsset(root, tab.file)).toString("utf8"),
     );
+    totalHtmlBytes += Buffer.byteLength(result.html);
+    if (totalHtmlBytes > DOCUMENT_PREVIEW_MAX_BYTES)
+      throw new OfficePreviewError("PREVIEW_TOO_LARGE");
     missing ||= result.missing;
     sheets.push({ name: tab.name, html: result.html });
   }

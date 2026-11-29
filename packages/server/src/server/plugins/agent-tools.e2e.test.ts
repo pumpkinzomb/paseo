@@ -1139,6 +1139,35 @@ test("rendered file tool publishes original Office bytes through the installed M
       path.join(h.directory, "fixture.xlsx"),
       await readFile(path.join(plugin, "test/workbook.xlsx")),
     );
+    const live = await mcp.callTool({
+      name: "show_rendered_file",
+      arguments: {
+        title: "Live synthetic workbook",
+        format: "xlsx",
+        previewMode: "live",
+        source: { kind: "workspace-file", path: "fixture.xlsx" },
+      },
+    });
+    expect(live.isError).not.toBe(true);
+    const original = await realpath(path.join(h.directory, "fixture.xlsx"));
+    expect(live.structuredContent).toMatchObject({
+      kind: "live-workbook-preview",
+      path: original,
+      citation: expect.stringContaining(JSON.stringify(original)),
+    });
+    expect(await readdir(h.directory)).not.toContain(".paseo-task-artifacts");
+    const file = await h.client.readFile(h.directory, "fixture.xlsx");
+    const livePreview = await h.client.invokePluginRpc(
+      "document-preview",
+      "workbook.render",
+      file.bytes,
+    );
+    expect(livePreview).toMatchObject({
+      content: {
+        kind: "workbook",
+        sheets: [expect.objectContaining({ name: "Summary" }), expect.objectContaining({ name: "Detail" })],
+      },
+    });
     const result = await mcp.callTool({
       name: "show_rendered_file",
       arguments: {

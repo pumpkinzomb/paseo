@@ -89,6 +89,11 @@ export const ko: TranslationResources = {
     password: "암호가 있는 PDF는 기본 뷰어로 열어줘.",
   },
   documentPreview: {
+    liveWorkbook: "엑셀 실시간 미리보기",
+    liveWorkbookNotice: "읽기 전용이야. 작업공간에서 엑셀 파일을 저장하면 갱신돼.",
+    workbookUpdating: "갱신 중…",
+    workbookFailed: "엑셀 파일을 미리 볼 수 없어. 파일이 저장되었는지, 호스트에서 macOS Quick Look을 쓸 수 있는지 확인해줘.",
+    workbookTooLarge: "미리 보기에 너무 큰 엑셀 파일이야. 스프레드시트 앱에서 열어줘.",
     originalUnavailable: "{{format}} 원본 다운로드 준비가 필요해",
     download: "{{format}} 다운로드",
     downloadFailed: "파일을 다운로드하지 못했어",

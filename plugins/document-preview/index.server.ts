@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { liveWorkbookPreviewRpc } from "@getpaseo/plugin";
+import { resolveLiveWorkspaceWorkbook, renderLiveWorkbook } from "./server/live-workbook.js";
 import {
   defineAgentTool,
   prepareTaskArtifactDirectory,
@@ -68,17 +70,30 @@ export const renderedFilePreviewTool = defineAgentTool({
   name: "show_rendered_file",
   title: "Show original document or workbook preview",
   description:
-    "Show an actual PDF/Word/Excel file inside Paseo's existing Files sidebar, not a text reconstruction. Separate preview from downloadable original. Always set the known sourceUrl for Google-native files; do not omit it to bypass original-format validation. For Google Docs PDF preview, export BOTH application/pdf and application/vnd.openxmlformats-officedocument.wordprocessingml.document from the SAME known file; pass PDF as source/format pdf and DOCX as original {format:docx,source}. Google Slides uses PDF preview plus original PPTX (application/vnd.openxmlformats-officedocument.presentationml.presentation). A Google PDF preview without the appropriate editable original is rejected. Sheets XLSX preview already retains the actual XLSX original. Never rename PDF bytes to Office extensions. Original references are cached byte-for-byte; refresh both exports if the source changes. For Google Sheets, export application/vnd.openxmlformats-officedocument.spreadsheetml.sheet and pass format xlsx to retain sheet tabs and cached cell formatting. Word docx and Excel xlsx render through macOS Quick Look; unsupported hosts fail explicitly. Local source paths must be files within this agent workspace. Export URLs must be actual returned oaiusercontent file references; never invent a URL, use a Google webpage, or pass OAuth credentials. The signed URL is transient and is not saved in the artifact. Cached previews are read-only, not live Google editing; refresh by exporting and calling again. Renderer differences and missing assets are disclosed. Return the exact citation on its own line.",
+    "Show an actual PDF/Word/Excel file inside Paseo's existing Files sidebar, not a text reconstruction. Separate preview from downloadable original. Always set the known sourceUrl for Google-native files; do not omit it to bypass original-format validation. For Google Docs PDF preview, export BOTH application/pdf and application/vnd.openxmlformats-officedocument.wordprocessingml.document from the SAME known file; pass PDF as source/format pdf and DOCX as original {format:docx,source}. Google Slides uses PDF preview plus original PPTX (application/vnd.openxmlformats-officedocument.presentationml.presentation). A Google PDF preview without the appropriate editable original is rejected. Sheets XLSX preview already retains the actual XLSX original. Never rename PDF bytes to Office extensions. Original references are cached byte-for-byte; refresh both exports if the source changes. For Google Sheets, export application/vnd.openxmlformats-officedocument.spreadsheetml.sheet and pass format xlsx to retain sheet tabs and cached cell formatting. Word docx and Excel xlsx render through macOS Quick Look; unsupported hosts fail explicitly. Local source paths must be files within this agent workspace. Export URLs must be actual returned oaiusercontent file references; never invent a URL, use a Google webpage, or pass OAuth credentials. The signed URL is transient and is not saved in the artifact. For a live preview of a local workspace XLSX, set previewMode to live. It cites the saved .xlsx directly and refreshes that file in the Files dock on saves. Use for Excel files the agent is still editing, not for Google exports. Cached previews are read-only, not live Google editing; refresh by exporting and calling again. Renderer differences and missing assets are disclosed. Return the exact citation on its own line.",
   input: z.object({
     title: z.string().trim().min(1).max(256),
     sourceUrl: z.string().max(2048).nullable().default(null),
     format: z.enum(["pdf", "docx", "xlsx"]),
+    previewMode: z.enum(["snapshot", "live"]).default("snapshot"),
     source: previewFileSourceSchema,
     original: z
       .object({ format: z.enum(["docx", "xlsx", "pptx"]), source: previewFileSourceSchema })
       .optional(),
   }),
   async execute(input, { agent, signal }) {
+    if (input.previewMode === "live") {
+      if (input.format !== "xlsx" || input.source.kind !== "workspace-file" ||
+        input.sourceUrl !== null || input.original) {
+        throw Error("Live preview requires an original local workspace XLSX");
+      }
+      const workbook = await resolveLiveWorkspaceWorkbook(agent.cwd, input.source.path);
+      const citation = `:codex-file-citation{path=${JSON.stringify(workbook)} title=${JSON.stringify(input.title)} purpose="output"}`;
+      return {
+        text: citation,
+        structuredContent: { path: workbook, title: input.title, citation, kind: "live-workbook-preview" },
+      };
+    }
     const artifact = await publishPreview({
       ...input,
       cwd: agent.cwd,
@@ -118,6 +133,7 @@ export const taskArtifactsTool = defineAgentTool({
 });
 
 export default function contribute(server: PluginServerContext) {
+  server.handle(liveWorkbookPreviewRpc, (bytes) => renderLiveWorkbook(bytes));
   return server.addHook("agent.open.before", async ({ request }) => {
     if (request.purpose !== "interactive") return;
     return {

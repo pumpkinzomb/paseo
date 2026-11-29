@@ -86,6 +86,11 @@ export const en = {
     password: "Password-protected PDFs must be opened in the original viewer.",
   },
   documentPreview: {
+    liveWorkbook: "Live workbook preview",
+    liveWorkbookNotice: "Read-only. Refreshes when the workbook is saved in its workspace.",
+    workbookUpdating: "Refreshing…",
+    workbookFailed: "Could not preview this XLSX. Check that it is saved and the host supports macOS Quick Look.",
+    workbookTooLarge: "This XLSX is too large to preview. Open it in a spreadsheet app.",
     originalUnavailable: "{{format}} original export is not ready for download",
     download: "Download {{format}}",
     downloadFailed: "Could not download this file",

@@ -125,8 +125,12 @@ export function DocumentPreviewView({
   artifact,
   pdf,
   download = null,
+  live = false,
+  updating = false,
 }: {
-  artifact: DocumentPreviewArtifact;
+  artifact: Pick<DocumentPreviewArtifact, "title" | "sourceUrl" | "capturedAt" | "warnings" | "content">;
+  live?: boolean;
+  updating?: boolean;
   pdf: ReactNode;
   download?: ReactNode;
 }) {
@@ -206,13 +210,15 @@ export function DocumentPreviewView({
         <View style={styles.metadata}>
           <Tooltip>
             <TooltipTrigger>
-              <Text style={styles.caption}>{t("documentPreview.snapshot")}</Text>
+              <Text style={styles.caption}>{t(live ? "documentPreview.liveWorkbook" : "documentPreview.snapshot")}</Text>
             </TooltipTrigger>
             <TooltipContent>
-              <Text style={styles.caption}>{t("documentPreview.snapshotNotice")}</Text>
+              <Text style={styles.caption}>{t(live ? "documentPreview.liveWorkbookNotice" : "documentPreview.snapshotNotice")}</Text>
             </TooltipContent>
           </Tooltip>
-          <Text style={styles.caption}>{timestamp}</Text>
+          <Text style={styles.caption}>
+            {updating ? t("documentPreview.workbookUpdating") : timestamp}
+          </Text>
           {artifact.warnings.includes("native-renderer") ? (
             <Tooltip>
               <TooltipTrigger>
