@@ -5,6 +5,7 @@ import { parseFilePanelSelectorKey } from "../resolve";
 
 const BUILTIN_PRESENTATION = {
   "builtin:pdf": { title: "pdf", icon: "FileText" },
+  "builtin:office-studio": { title: "renderedDocument", icon: "FileText" },
   "builtin:workbook": { title: "renderedDocument", icon: "FileText" },
   "builtin:document-preview": { title: "renderedDocument", icon: "FileText" },
   "builtin:markdown": { title: "markdown", icon: "FileText" },

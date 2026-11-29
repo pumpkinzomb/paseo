@@ -1201,6 +1201,59 @@ test("rendered file tool publishes original Office bytes through the installed M
   }
 }, 60_000);
 
+test("Office Studio tools and app RPCs edit the same observed workspace document", async () => {
+  const h = await setup();
+  try {
+    const plugin = fileURLToPath(new URL("../../../../../plugins/document-preview", import.meta.url));
+    await h.client.installDirectoryPlugin(plugin);
+    const agent = await h.create({}, true);
+    if (!agent.workspaceId) throw Error("Missing test workspace");
+    const mcp = await h.mcp(agent.id);
+    for (const [kind, edit, extension] of [
+      ["workbook", { type: "cells", sheet: 0, cells: { A1: "Agent cell" } }, "xlsx"],
+      ["document", { type: "paragraph", index: 0, text: "Agent paragraph" }, "docx"],
+      ["presentation", { type: "slide", index: 0, title: "Agent slide", body: "Body" }, "pptx"],
+    ] as const) {
+      const created = await mcp.callTool({
+        name: "create_office_studio", arguments: { title: "Paseo studio", kind },
+      });
+      expect(created.isError, JSON.stringify(created)).not.toBe(true);
+      const source = created.structuredContent as { path: string; revision: number; citation: string };
+      expect(source.citation).toContain(".paseostudio");
+      const first = await h.client.readFile(h.directory, source.path);
+      expect(first.kind).toBe("text");
+      const observation = vi.fn();
+      const watcher = await h.client.subscribeFile({ cwd: h.directory, path: source.path }, observation);
+      try {
+        const changed = await mcp.callTool({
+          name: "edit_office_studio", arguments: { path: source.path, revision: source.revision, edit },
+        });
+        expect(changed.isError, JSON.stringify(changed)).not.toBe(true);
+        await vi.waitFor(() => expect(observation).toHaveBeenCalled(), { timeout: 5000 });
+        const read = await mcp.callTool({ name: "read_office_studio", arguments: { path: source.path } });
+        expect(read.structuredContent).toMatchObject({ revision: 1, kind, entries: expect.any(Array) });
+        const user = await h.client.invokePluginRpc("document-preview", "studio.apply", {
+          workspaceId: agent.workspaceId, path: source.path, revision: 1, edit,
+        });
+        expect(user).toMatchObject({ revision: 2, lastEdit: { actor: "user" } });
+        await expect(h.client.invokePluginRpc("document-preview", "studio.apply", {
+          workspaceId: agent.workspaceId, path: source.path, revision: 1, edit,
+        })).rejects.toThrow(/revision|changed|conflict/i);
+        const output = await h.client.invokePluginRpc("document-preview", "studio.export", {
+          workspaceId: agent.workspaceId, path: source.path, revision: 2,
+        }) as { path: string };
+        expect(output.path.endsWith("." + extension)).toBe(true);
+        const exported = await h.client.readFile(h.directory, output.path);
+        expect(Buffer.from(exported.bytes).subarray(0, 4).toString("hex")).toBe("504b0304");
+      } finally {
+        await watcher.unsubscribe();
+      }
+    }
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
 test("rendered preview MCP retains a separate editable original", async () => {
   const h = await setup();
   try {

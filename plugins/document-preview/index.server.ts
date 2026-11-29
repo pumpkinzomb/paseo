@@ -1,3 +1,4 @@
+import { officeStudioTools, registerOfficeStudioHandlers } from "./server/studio-tools.js";
 import { z } from "zod";
 import { liveWorkbookPreviewRpc } from "@getpaseo/plugin";
 import { resolveLiveWorkspaceWorkbook, renderLiveWorkbook } from "./server/live-workbook.js";
@@ -133,12 +134,13 @@ export const taskArtifactsTool = defineAgentTool({
 });
 
 export default function contribute(server: PluginServerContext) {
+  registerOfficeStudioHandlers(server);
   server.handle(liveWorkbookPreviewRpc, (bytes) => renderLiveWorkbook(bytes));
   return server.addHook("agent.open.before", async ({ request }) => {
     if (request.purpose !== "interactive") return;
     return {
       ...request,
-      tools: [...request.tools, taskArtifactsTool, documentPreviewTool, renderedFilePreviewTool],
+      tools: [...request.tools, taskArtifactsTool, documentPreviewTool, renderedFilePreviewTool, ...officeStudioTools],
     };
   });
 }

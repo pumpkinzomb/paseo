@@ -51,3 +51,20 @@ export {
   DOCUMENT_PREVIEW_MAX_BYTES,
   type DocumentPreviewArtifact,
 } from "./document-preview.js";
+export {
+  STUDIO_FILE_MAX_BYTES,
+  STUDIO_MAX_ROWS,
+  STUDIO_MAX_COLUMNS,
+  STUDIO_MAX_ITEMS,
+  STUDIO_MAX_SHEETS,
+  StudioKindSchema,
+  StudioTitleSchema,
+  StudioContentSchema,
+  StudioDocumentSchema,
+  StudioEditSchema,
+  studioApplyRpc,
+  studioExportRpc,
+  type StudioContent,
+  type StudioDocument,
+  type StudioEdit,
+} from "./office-studio.js";

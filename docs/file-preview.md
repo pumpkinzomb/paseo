@@ -103,3 +103,24 @@ document preview plugin. The preview takes up to 8 MiB of XLSX input; the host v
 the ZIP before rendering it through macOS Quick Look and discards the conversion scratch.
 No path, remote URL, or network permission is accepted by the rendering endpoint.
 Local and rendered snapshots use the same isolated, non-scriptable Office frame.
+
+## Office Studio: shared editing in the Files dock
+
+An interactive Paseo agent can use `create_office_studio` to make a workbook, document,
+or slide deck in the current workspace's `Office Studio` folder. Open the returned
+chat card in the existing Files dock. The user can edit workbook cells, document
+paragraphs, and slide titles/bodies directly. Claude, Codex, and other agents capable
+of calling Paseo tools read and edit the same document through `read_office_studio`
+and `edit_office_studio`.
+
+The daemon commits each real edit to the shared Studio file and the existing file
+watcher updates the view. This is operation-level feedback, not simulated cursor
+motion or token-by-token typing. Both user and agent write against an exact revision;
+a stale edit is rejected and the user keeps their unsaved draft for review. The
+preview for ordinary XLSX files is unchanged.
+
+`export_office_studio` and the editor's export action produce real XLSX, DOCX, or PPTX
+files without overwriting the original. An optional same-workspace source file can
+be linked as a reference; this does not import it or sync edits back to it. Excel
+cell values are literal text in this version; advanced formatting, formulas,
+charts, rich Word layout, and slide masters are not editable in Studio.
