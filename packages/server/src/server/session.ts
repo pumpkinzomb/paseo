@@ -28,6 +28,7 @@ import {
 import { formatAvatarGesturePrompt } from "./agent/avatar-gesture-prompt.js";
 import {
   resolveProjectDependencyRecipe,
+  selectProjectDependencyRecipe,
   projectDependencyRecipeAuthority,
   sameResolvedProjectDependencyRecipe,
   canFinishIssuedNativeTaskSetup,
@@ -4177,7 +4178,11 @@ export class Session {
         request.projectId,
         request.operation,
       );
-      const recipe = this.daemonConfigStore.get().projectDependencyRecipe;
+      const recipe = selectProjectDependencyRecipe(
+        this.daemonConfigStore.get(),
+        request.projectId,
+        this.serverId,
+      );
       if (canManage())
         this.emit({
           type: "project.storage.manage.response",
@@ -9181,7 +9186,8 @@ export class Session {
         projects: this.projectRegistry,
         workspaces: this.workspaceRegistry,
         provisioning: this.workspaceProvisioning,
-        configuredRecipe: () => this.daemonConfigStore.get().projectDependencyRecipe,
+        configuredRecipe: (projectId) =>
+          selectProjectDependencyRecipe(this.daemonConfigStore.get(), projectId, this.serverId),
       }),
     });
     void Promise.all([
@@ -10783,7 +10789,9 @@ export class Session {
     await validateScope?.();
     const record = await this.workspaceRegistry.get(workspaceId);
     if (!record?.isPaseoOwnedWorktree || record.workspacePurpose !== "task") return false;
-    const snapshot = this.daemonConfigStore.get().projectDependencyRecipe;
+    const selectRecipe = (projectId: string | undefined) =>
+      selectProjectDependencyRecipe(this.daemonConfigStore.get(), projectId, this.serverId);
+    const snapshot = selectRecipe(record.projectId);
     const recipeOptions = {
       configured: snapshot,
       registry: this.workspaceRegistry,
@@ -10799,7 +10807,7 @@ export class Session {
     const configured = await resolveProjectDependencyRecipe(recipeOptions);
     if (!configured)
       throw new Error(
-        "Task dependency preparation unavailable: register a verified project donor recipe before setup",
+        "Task dependency preparation unavailable: no verified project donor recipe is registered for this project",
       );
     if (!this.serverId) throw new Error("Host identity unavailable");
     const projectScoped = configured.projectId !== undefined;
@@ -10822,15 +10830,13 @@ export class Session {
       },
       ...configured,
       current: () =>
-        projectDependencyRecipeAuthority(
-          this.daemonConfigStore.get().projectDependencyRecipe,
-          projectScoped,
-        ) === authority,
+        projectDependencyRecipeAuthority(selectRecipe(record.projectId), projectScoped) ===
+        authority,
       validateCurrent: async () => {
         await validateScope?.();
         const latest = await resolveProjectDependencyRecipe({
           ...recipeOptions,
-          configured: this.daemonConfigStore.get().projectDependencyRecipe,
+          configured: selectRecipe((await this.workspaceRegistry.get(workspaceId))?.projectId),
         });
         if (!sameResolvedProjectDependencyRecipe(configured, latest))
           throw new Error(

@@ -420,15 +420,18 @@ Task purpose alone grants no preparation or cleanup authority. Legacy tasks with
 receipts keep their existing manifest-based finalization behavior.
 
 Preparation needs an explicit sealed donor recipe compatible with the project's
-tracked inputs. Register `daemon.projectDependencyRecipe` through the existing
+tracked inputs. Register `daemon.projectDependencyRecipes[projectId]` through the existing
 host config API, bound to the server, project, canonical project root and repository
-identity. `sourceWorkspaceId` remains accepted as a compatibility/provenance field.
+identity. Patches add or replace only the supplied entries. A per-project `null`
+removes the recipe and masks the old single recipe for that project. Omitted entries
+may still use `daemon.projectDependencyRecipe`, only if its server and project match. `sourceWorkspaceId` remains accepted as a compatibility/provenance field.
 For project-scoped generations it is not resolved as authority, hashed into the
 recipe binding, or compared during in-flight revalidation. The task must still
 be host-owned, have a local creator, match its canonical registered Git worktree
 and branch, and belong to the exact registered project and Git common directory.
-An explicit value wins over the supervisor's legacy dependency context; `null`
-disables preparation, and only an absent value permits that legacy context.
+The supervisor's environment-only legacy context is only considered when neither
+config field is present. A missing matching recipe never borrows another project's
+donor; the project must have a sealed donor compatible with its own tracked inputs.
 An invalid binding never falls back. Source/release paths are recipe data; the
 registered project/task and host-owned protection roots grant scope.
 MCP and session workspace setup use the same daemon-owned preparation port.

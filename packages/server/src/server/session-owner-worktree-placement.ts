@@ -24,7 +24,7 @@ interface OwnerSessionPlacementOptions {
   projects: Pick<ProjectRegistry, "get">;
   workspaces: WorkspaceRegistry;
   provisioning: WorkspaceProvisioningService;
-  configuredRecipe(): ProjectDependencyRecipe | null | undefined;
+  configuredRecipe(projectId: string): ProjectDependencyRecipe | null | undefined;
 }
 
 export function nativeOwnerSessionPlacement(
@@ -54,7 +54,7 @@ export function nativeOwnerSessionPlacement(
   };
   const approvedRecipe = (id: string) => {
     authorized();
-    const recipe = options.configuredRecipe();
+    const recipe = options.configuredRecipe(id);
     return recipe?.serverId === hostId && recipe.projectId === id ? recipe : null;
   };
   const journalRoot = path.join(options.paseoHome, "external-owner-enrollments");

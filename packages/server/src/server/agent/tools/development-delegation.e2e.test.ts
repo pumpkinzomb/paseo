@@ -220,7 +220,7 @@ test("a delegated task uses local dependencies after its recipe source is archiv
   let applied = "";
   vi.spyOn(installed, "readInstalledAppliedRevision").mockImplementation(async () => applied);
   const directory = await realpath(await mkdtemp(join(tmpdir(), "native-task-lifecycle-")));
-  const source = join(directory, "source");
+  const source = join(directory, "fixture source with spaces");
   await mkdir(source);
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -386,7 +386,7 @@ test("a delegated task uses local dependencies after its recipe source is archiv
       .toMatchObject({
         status: "failed",
         error:
-          "Task dependency preparation unavailable: register a verified project donor recipe before setup",
+          "Task dependency preparation unavailable: no verified project donor recipe is registered for this project",
       });
     await expect(access(join(child.cwd, "legacy-setup-ran"))).rejects.toThrow();
     const resolveFixtureModule = () =>
@@ -424,7 +424,16 @@ test("a delegated task uses local dependencies after its recipe source is archiv
       (await own.listTools()).tools.some((tool) => tool.name === "ensure_task_dependencies"),
     ).toBe(true);
 
-    await client.patchDaemonConfig({ projectDependencyRecipe: recipe });
+    await client.patchDaemonConfig({
+      projectDependencyRecipes: {
+        prj_unrelated: {
+          ...recipe,
+          projectId: "prj_unrelated",
+          donor: { id: "unrelated", digest: "b".repeat(64) },
+        },
+        [registered.projectId]: recipe,
+      },
+    });
     const foreignArgs = await own.callTool({
       name: "ensure_task_dependencies",
       arguments: { workspaceId: registered.workspaceId },

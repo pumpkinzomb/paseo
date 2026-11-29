@@ -478,6 +478,7 @@ export interface PaseoDaemonConfig {
     maxProcessConcurrency: number;
   };
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
+  projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
   appendSystemPrompt?: string;
@@ -655,6 +656,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
       providers: config.metadataGeneration?.providers ?? [],
     },
     projectDependencyRecipe: config.projectDependencyRecipe,
+    projectDependencyRecipes: config.projectDependencyRecipes,
     autoArchiveAfterMerge: config.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: config.enableTerminalAgentHooks ?? false,
     idleRuntimeCleanup: config.idleRuntimeCleanup !== false,

@@ -556,6 +556,7 @@ function resolveStaticLoadConfigSettings(
     usageEnabled: resolveUsageEnabled(persisted),
     browserToolsEnabled: resolveBrowserToolsEnabled(persisted),
     projectDependencyRecipe: daemon.projectDependencyRecipe,
+    projectDependencyRecipes: daemon.projectDependencyRecipes,
     autoArchiveAfterMerge: daemon.autoArchiveAfterMerge ?? false,
     appendSystemPrompt: resolveAppendSystemPrompt(persisted),
     leadPersona: resolveLeadPersona(daemon.leadPersona),
@@ -588,6 +589,7 @@ export type ResolvedDaemonSettings = Pick<
   | "browserToolsEnabled"
   | "git"
   | "projectDependencyRecipe"
+  | "projectDependencyRecipes"
   | "autoArchiveAfterMerge"
   | "enableTerminalAgentHooks"
   | "appendSystemPrompt"

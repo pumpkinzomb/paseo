@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import {
   ProjectDependencyRecipeSchema,
+  type MutableDaemonConfig,
   type ProjectDependencyRecipe as BoundProjectDependencyRecipe,
 } from "@getpaseo/protocol/messages";
 import { assertWorkspaceTaskStorage } from "./project-worktree-volume.js";
@@ -531,6 +532,20 @@ function rejectMissingPinnedTaskRecipe(record: PersistedWorkspaceRecord | null):
     );
 }
 
+/** Undefined permits pre-registry lab configuration only on hosts without any registered recipes. */
+export function selectProjectDependencyRecipe(
+  config: Pick<MutableDaemonConfig, "projectDependencyRecipe" | "projectDependencyRecipes">,
+  projectId: string | undefined,
+  serverId: string | undefined,
+): BoundProjectDependencyRecipe | null | undefined {
+  const { projectDependencyRecipes: recipes, projectDependencyRecipe: legacy } = config;
+  const recipe =
+    projectId && recipes && Object.hasOwn(recipes, projectId) ? recipes[projectId] : legacy;
+  if (recipe && serverId && recipe.projectId === projectId && recipe.serverId === serverId)
+    return recipe;
+  return recipes === undefined && legacy === undefined ? undefined : null;
+}
+
 /** Donor data is project-bound; the registered task and canonical repository grant scope. */
 export async function resolveProjectDependencyRecipe(options: {
   configured: BoundProjectDependencyRecipe | null | undefined;
@@ -585,6 +600,20 @@ export async function resolveProjectDependencyRecipe(options: {
     (project?.projectStorageLocations?.locations ?? []).map(({ placement }) => placement),
   );
   const releases = pinnedExternal?.releases ?? configured.releases;
+
+  // Check the mount separately so a disconnected SSD is not reported as a bad Git identity.
+  for (const directory of [configured.sourceRoot, releases]) {
+    const volume = /^\/Volumes\/([^/]+)\//.exec(directory)?.[1];
+    if (!volume) continue;
+    await lstat(path.join("/Volumes", volume)).catch((cause: NodeJS.ErrnoException) => {
+      if (cause.code !== "ENOENT") throw cause;
+      throw new TaskDependencySetupError(
+        "donor_path_unavailable",
+        "Reconnect the project's registered external volume before preparing dependencies.",
+        { cause },
+      );
+    });
+  }
 
   const actual = await taskDependencyIdentity(record, options.serverId);
   const sourceRepository = await repository({ cwd: configured.sourceRoot }).catch((cause) => {

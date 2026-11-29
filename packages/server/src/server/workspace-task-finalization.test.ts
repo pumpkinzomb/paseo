@@ -2,6 +2,7 @@ import { writePaseoWorktreeMetadata } from "../utils/worktree-metadata.js";
 import { WorkspaceSetupRuntime } from "./workspace-setup-runtime.js";
 import {
   resolveProjectDependencyRecipe,
+  selectProjectDependencyRecipe,
   projectDependencyRecipeAuthority,
   sameResolvedProjectDependencyRecipe,
   runtimeDependencyProtectedRoots,
@@ -65,10 +66,10 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-async function fixture(legacyLab = true) {
+async function fixture(legacyLab = true, projectId = "project", sourceName = "source") {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "task-finalization-")));
   roots.push(root);
-  const source = path.join(root, "source"),
+  const source = path.join(root, sourceName),
     task = path.join(root, "task");
   await mkdir(source);
   const run = (cwd: string, ...args: string[]) =>
@@ -134,7 +135,7 @@ async function fixture(legacyLab = true) {
     await registry.upsert(
       createPersistedWorkspaceRecord({
         workspaceId: id,
-        projectId: "project",
+        projectId,
         cwd,
         displayName: id,
         kind: id === "task" ? "worktree" : "directory",
@@ -2089,15 +2090,15 @@ it("unconfirmed dependency writer remains a durable cleanup blocker after restar
   expect(f.state.archives).toBe(0);
 });
 
-async function configuredRecipeFixture() {
-  const f = await fixture(false);
+async function configuredRecipeFixture(projectId = "project", sourceName = "source") {
+  const f = await fixture(false, projectId, sourceName);
   const releases = path.join(f.root, "recipe-releases");
   await mkdir(releases);
   await f.registry.update("source", (record) => ({ ...record, workspacePurpose: "source" }));
   const projects = new FileBackedProjectRegistry(path.join(f.root, "projects.json"), f.logger);
   await projects.upsert(
     createPersistedProjectRecord({
-      projectId: "project",
+      projectId,
       rootPath: f.source,
       kind: "git",
       displayName: "source",
@@ -2107,7 +2108,7 @@ async function configuredRecipeFixture() {
   );
   const configured = {
     serverId: "host",
-    projectId: "project",
+    projectId,
     sourceWorkspaceId: "source",
     sourceRoot: f.source,
     repository: (await f.registry.get("task"))!.developmentEvidence!.repository,
@@ -2153,6 +2154,55 @@ it.each(["archived", "removed", "unlinked"])(
     expect((await f.registry.get("task"))?.managedDependencyPreparation).toEqual(issued);
   },
 );
+
+it("selects each registered project's own donor and never revives deleted legacy entries", async () => {
+  const first = await configuredRecipeFixture("prj_alpha");
+  const second = await configuredRecipeFixture("prj_beta", "source with spaces");
+  const a = first.options.configured;
+  const b = {
+    ...second.options.configured,
+    donor: { id: "beta", digest: "b".repeat(64) },
+  };
+  const both = {
+    projectDependencyRecipe: a,
+    projectDependencyRecipes: { prj_alpha: a, prj_beta: b },
+  };
+  for (const [f, recipe] of [
+    [first, a],
+    [second, b],
+  ] as const) {
+    const selected = selectProjectDependencyRecipe(both, recipe.projectId, "host");
+    expect(
+      await resolveProjectDependencyRecipe({
+        ...f.options,
+        configured: selected,
+      }),
+    ).toMatchObject({
+      projectId: recipe.projectId,
+      recipe: { donor: recipe.donor, releases: recipe.releases },
+    });
+  }
+  const fallback = {
+    projectDependencyRecipe: a,
+    projectDependencyRecipes: { prj_beta: b },
+  };
+  expect(selectProjectDependencyRecipe(fallback, "prj_alpha", "host")).toEqual(a);
+  expect(
+    selectProjectDependencyRecipe({ projectDependencyRecipe: a }, "prj_alpha", "host"),
+  ).toEqual(a);
+  expect(
+    selectProjectDependencyRecipe({ projectDependencyRecipe: a }, "prj_other", "host"),
+  ).toBeNull();
+  expect(selectProjectDependencyRecipe(both, "prj_beta", "wrong-host")).toBeNull();
+  expect(
+    selectProjectDependencyRecipe(
+      { ...both, projectDependencyRecipes: { prj_alpha: null } },
+      "prj_alpha",
+      "host",
+    ),
+  ).toBeNull();
+  expect(selectProjectDependencyRecipe({}, "prj_alpha", "host")).toBeUndefined();
+});
 
 it("an explicitly bound project recipe wins over legacy env and null disables it", async () => {
   const f = await configuredRecipeFixture();

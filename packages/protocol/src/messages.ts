@@ -228,6 +228,15 @@ export const ProjectDependencyRecipeSchema = z.object({
 });
 export type ProjectDependencyRecipe = z.infer<typeof ProjectDependencyRecipeSchema>;
 
+// Null is an explicit removal, retained to mask a matching legacy recipe.
+export const ProjectDependencyRecipesSchema = z
+  .record(z.string().regex(/^prj_[A-Za-z0-9_-]{1,128}$/), ProjectDependencyRecipeSchema.nullable())
+  .refine(
+    (recipes) =>
+      Object.entries(recipes).every(([id, recipe]) => !recipe || recipe.projectId === id),
+    { message: "Each dependency recipe must match its project key" },
+  );
+
 export const MutableDaemonConfigSchema = z
   .object({
     // COMPAT(relayConfig): added in v0.2.6, remove after 2027-01-31 when old daemons are unsupported.
@@ -262,6 +271,7 @@ export const MutableDaemonConfigSchema = z
       providers: [],
     }),
     projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
+    projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
     autoArchiveAfterMerge: z.boolean().default(false),
     enableTerminalAgentHooks: z.boolean().default(false),
     // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, keep optional while old daemons are supported.
@@ -295,6 +305,7 @@ export const MutableDaemonConfigPatchSchema = z
     removeProviders: z.array(z.string().min(1)).optional(),
     metadataGeneration: MutableMetadataGenerationConfigSchema.partial().optional(),
     projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
+    projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
     autoArchiveAfterMerge: z.boolean().optional(),
     enableTerminalAgentHooks: z.boolean().optional(),
     idleRuntimeCleanup: z.boolean().optional(),

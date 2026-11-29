@@ -38,6 +38,7 @@ interface SupportedMutableConfigPatch {
   removeProviders?: string[];
   metadataGeneration?: MutableDaemonConfig["metadataGeneration"];
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
+  projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
   idleRuntimeCleanup?: boolean;
@@ -256,6 +257,7 @@ const RELOADABLE_PATHS = [
   "daemon.git.maxProcessesPerSecond",
   "daemon.git.maxProcessConcurrency",
   "daemon.projectDependencyRecipe",
+  "daemon.projectDependencyRecipes",
   "daemon.autoArchiveAfterMerge",
   "daemon.enableTerminalAgentHooks",
   "daemon.appendSystemPrompt",
@@ -286,6 +288,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["daemon.git.maxProcessesPerSecond", "git.maxProcessesPerSecond"],
   ["daemon.git.maxProcessConcurrency", "git.maxProcessConcurrency"],
   ["daemon.projectDependencyRecipe", "projectDependencyRecipe"],
+  ["daemon.projectDependencyRecipes", "projectDependencyRecipes"],
   ["daemon.autoArchiveAfterMerge", "autoArchiveAfterMerge"],
   ["daemon.enableTerminalAgentHooks", "enableTerminalAgentHooks"],
   ["daemon.appendSystemPrompt", "appendSystemPrompt"],
@@ -366,6 +369,7 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
       ? { metadataGeneration: { providers: patch.metadataGeneration.providers } }
       : {}),
     projectDependencyRecipe: patch.projectDependencyRecipe,
+    projectDependencyRecipes: patch.projectDependencyRecipes,
     ...(patch.autoArchiveAfterMerge !== undefined
       ? { autoArchiveAfterMerge: patch.autoArchiveAfterMerge }
       : {}),
@@ -514,7 +518,7 @@ export class DaemonConfigStore {
     }
     const { removeProviders = [], ...submittedPatch } = parsedPatch;
     const patch = this.foldPatchProfiles(submittedPatch);
-    const { features: speechPatch, ...configPatch } = patch;
+    const { features: speechPatch, projectDependencyRecipes, ...configPatch } = patch;
     const removedProviders = Array.from(new Set(removeProviders));
     const merged = deepMerge(this.current, configPatch);
     if (speechPatch !== undefined) Object.assign(merged, this.readPatchedSpeech(speechPatch));
@@ -524,6 +528,11 @@ export class DaemonConfigStore {
     if (parsedPatch.plugins !== undefined) merged.plugins = parsedPatch.plugins;
     if (parsedPatch.projectDependencyRecipe !== undefined)
       merged.projectDependencyRecipe = parsedPatch.projectDependencyRecipe;
+    if (projectDependencyRecipes !== undefined)
+      merged.projectDependencyRecipes = {
+        ...this.current.projectDependencyRecipes,
+        ...projectDependencyRecipes,
+      };
     const next = MutableDaemonConfigSchema.parse(
       omitMetadataGenerationProvidersFromConfig(
         omitProvidersFromConfig(merged, removedProviders),
@@ -888,6 +897,12 @@ function mergeMutableDaemonPatch(
   }
   if (patch.projectDependencyRecipe !== undefined) {
     next.projectDependencyRecipe = patch.projectDependencyRecipe;
+  }
+  if (patch.projectDependencyRecipes !== undefined) {
+    next.projectDependencyRecipes = {
+      ...next.projectDependencyRecipes,
+      ...patch.projectDependencyRecipes,
+    };
   }
   if (patch.autoArchiveAfterMerge !== undefined) {
     next.autoArchiveAfterMerge = patch.autoArchiveAfterMerge;

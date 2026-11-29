@@ -37,6 +37,7 @@ function reloadableConfig(
     providers: (agents.providers ?? {}) as MutableDaemonConfig["providers"],
     metadataGeneration: { providers: agents.metadataGeneration?.providers ?? [] },
     projectDependencyRecipe: daemon.projectDependencyRecipe,
+    projectDependencyRecipes: daemon.projectDependencyRecipes,
     autoArchiveAfterMerge: daemon.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: daemon.enableTerminalAgentHooks ?? false,
     idleRuntimeCleanup: agents.idleRuntimeCleanup !== false,
@@ -2009,6 +2010,34 @@ test("project dependency recipe persists through the existing config store and e
     ).toEqual(recipe);
     expect(loadPersistedConfig(paseoHome).daemon?.projectDependencyRecipe).toEqual(recipe);
     expect(loadConfig(paseoHome, { env: {} }).projectDependencyRecipe).toEqual(recipe);
+    const a = { ...recipe, projectId: "prj_alpha" };
+    const b = {
+      ...recipe,
+      projectId: "prj_beta",
+      sourceRoot: "/Volumes/Test Drive/project beta",
+    };
+    await store.patch({ projectDependencyRecipe: a });
+    await Promise.all([
+      store.patch({ projectDependencyRecipes: { prj_alpha: a } }),
+      store.patch({ projectDependencyRecipes: { prj_beta: b } }),
+    ]);
+    const replacement = { ...a, donor: { id: "next", digest: "b".repeat(64) } };
+    await store.patch({ projectDependencyRecipes: { prj_alpha: replacement } });
+    expect(store.get().projectDependencyRecipes).toEqual({
+      prj_alpha: replacement,
+      prj_beta: b,
+    });
+    await expect(
+      store.patch({
+        projectDependencyRecipes: { prj_alpha: b, prj_beta: null },
+      }),
+    ).rejects.toThrow("Each dependency recipe must match its project key");
+    await store.patch({ projectDependencyRecipes: { prj_alpha: null } });
+    expect(store.get().projectDependencyRecipe).toEqual(a);
+    expect(loadConfig(paseoHome, { env: {} }).projectDependencyRecipes).toEqual({
+      prj_alpha: null,
+      prj_beta: b,
+    });
     await store.patch({ projectDependencyRecipe: null });
     expect(store.get().projectDependencyRecipe).toBeNull();
     expect(loadPersistedConfig(paseoHome).daemon?.projectDependencyRecipe).toBeNull();
