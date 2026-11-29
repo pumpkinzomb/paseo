@@ -650,6 +650,7 @@ type AgentTab = {
   timer?: ReturnType<typeof setTimeout>;
   capturing?: boolean;
   refreshQueued?: boolean;
+  frameEpoch?: number;
   lastCapture?: number;
 };
 const agentBrowserTabs = new Map<string, AgentTab>();
@@ -664,6 +665,7 @@ const panelPreviewActions = new Set([
   "drag",
   "scroll",
 ]);
+const navigationActions = new Set(["navigate", "back", "forward", "reload"]);
 const scopeKey = (workspaceKey: string, agentId: string) => JSON.stringify([workspaceKey, agentId]);
 
 useBrowserStore.subscribe((next, previous) => {
@@ -711,7 +713,9 @@ function observeAgentBrowserResult(
   if (!tab || tab.agentId !== request.agentId || tab.workspaceKey !== workspaceKey) return;
   if (panelPreviewActions.has(result.command)) {
     const key = scopeKey(tab.workspaceKey, tab.agentId);
-    if (latestPreviewTab.get(key) !== browserId) {
+    const movedDocuments = navigationActions.has(result.command);
+    if (movedDocuments) tab.frameEpoch = (tab.frameEpoch ?? 0) + 1;
+    if (movedDocuments || latestPreviewTab.get(key) !== browserId) {
       latestPreviewTab.set(key, browserId);
       publishChatBrowserPreview({
         workspaceKey: tab.workspaceKey,
@@ -748,10 +752,11 @@ function scheduleAgentBrowserCapture(
       if (!current()) return;
       tab.capturing = true;
       tab.lastCapture = Date.now();
+      const frameEpoch = tab.frameEpoch;
       void (async () => {
         try {
           const screenshotDataUrl = await capture(browserId, workspaceId);
-          if (!screenshotDataUrl || !current()) return;
+          if (!screenshotDataUrl || !current() || tab.frameEpoch !== frameEpoch) return;
           publishChatBrowserPreview({
             workspaceKey: tab.workspaceKey,
             agentId: tab.agentId,
