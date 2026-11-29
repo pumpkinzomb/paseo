@@ -1,17 +1,35 @@
-import { getResidentBrowserWebview } from "../resident-webviews";
+type Point = { x: number; y: number; pressed: boolean };
+const points = new WeakMap<HTMLElement, Point>();
+const indicators = new WeakMap<HTMLElement, HTMLElement>();
+
+export function hideBrowserAutomationPointer(webview: HTMLElement): void {
+  indicators.get(webview)?.remove();
+  indicators.delete(webview);
+}
+
+export function clearBrowserAutomationPointer(webview: HTMLElement): void {
+  points.delete(webview);
+  hideBrowserAutomationPointer(webview);
+}
 
 // No OS cursor movement, no page script, and no pointer events intercepted.
 export function showBrowserAutomationPointer(
-  browserId: string,
+  webview: HTMLElement,
   x: number,
   y: number,
   pressed = false,
 ): void {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-  const webview = getResidentBrowserWebview(browserId);
-  const anchor = webview?.parentElement;
-  if (!webview || !anchor || !anchor.closest('[data-testid^="browser-webview-clip-"]')) return;
-  const old = anchor.querySelector<HTMLElement>("[data-automation-pointer]");
+  points.set(webview, { x, y, pressed });
+  presentBrowserAutomationPointer(webview);
+}
+
+export function presentBrowserAutomationPointer(webview: HTMLElement): void {
+  const anchor = webview.parentElement;
+  const point = points.get(webview);
+  if (!point || !anchor || !anchor.closest('[data-testid^="browser-webview-clip-"]')) return;
+  const { x, y, pressed } = point;
+  const old = indicators.get(webview);
   const pointer = old ?? anchor.ownerDocument.createElement("div");
   pointer.setAttribute("data-automation-pointer", "");
   pointer.setAttribute("aria-hidden", "true");
@@ -29,10 +47,6 @@ export function showBrowserAutomationPointer(
     left: `${x - 8}px`,
     top: `${y - 8}px`,
   });
-  if (!old) anchor.appendChild(pointer);
-  const revision = String(Number(pointer.dataset.revision || 0) + 1);
-  pointer.dataset.revision = revision;
-  setTimeout(() => {
-    if (pointer.dataset.revision === revision) pointer.remove();
-  }, 650);
+  if (pointer.parentElement !== anchor) anchor.appendChild(pointer);
+  indicators.set(webview, pointer);
 }

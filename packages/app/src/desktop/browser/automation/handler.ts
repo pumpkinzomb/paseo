@@ -1,5 +1,6 @@
 import { publishChatBrowserPreview } from "@/browser-chat-preview/store";
-import { showBrowserAutomationPointer } from "./pointer";
+import { clearBrowserAutomationPointer, showBrowserAutomationPointer } from "./pointer";
+import { useSessionStore } from "@/stores/session-store";
 import { mountResidentBrowserPageRestore } from "../restore-resident-pages";
 import { revealWorkspaceBrowser } from "../workspace-navigation";
 import { BROWSER_AUTOMATION_COMMAND_NAMES } from "@getpaseo/protocol/browser-automation/rpc-schemas";
@@ -69,9 +70,37 @@ export function mountBrowserAutomationHandler(
         : {}),
     });
   });
-  let unmountPointer: (() => void) | undefined;
+  const cleanups: Array<() => void> = [];
   let disposed = false;
-  const pointerSubscription = getHost()?.events?.on?.("browser-automation-pointer", (event) => {
+  const activePointers = new Map<
+    string,
+    {
+      agentId: string;
+      webview: HTMLElement;
+      turnId: string | null;
+      startedAt: number | undefined;
+    }
+  >();
+  const findTurn = (agentId: string) => {
+    const session = options.serverId && useSessionStore.getState().sessions[options.serverId];
+    return session
+      ? (session.agents.get(agentId) ?? session.agentDetails.get(agentId))?.turn
+      : undefined;
+  };
+  const clearPointer = (browserId: string): void => {
+    const active = activePointers.get(browserId);
+    if (active) clearBrowserAutomationPointer(active.webview);
+    activePointers.delete(browserId);
+  };
+  const observe = (name: string, handler: (event: unknown) => void) => {
+    void Promise.resolve(getHost()?.events?.on?.(name, handler))
+      .then((cleanup) => {
+        if (disposed) cleanup?.();
+        else if (cleanup) cleanups.push(cleanup);
+      })
+      .catch(() => {});
+  };
+  observe("browser-automation-pointer", (event) => {
     if (disposed || !options.serverId || typeof event !== "object" || !event) return;
     const point = event as Record<string, unknown>;
     if (
@@ -88,17 +117,55 @@ export function mountBrowserAutomationHandler(
       workspaceId: point.workspaceId,
     });
     if (!tab || tab.workspaceKey !== workspaceKey || tab.agentId !== point.agentId) return;
-    showBrowserAutomationPointer(point.browserId, point.x, point.y, point.pressed === true);
+    const turn = findTurn(point.agentId);
+    const webview = getResidentBrowserWebview(point.browserId);
+    if (!webview || turn?.phase !== "open" || turn.cancellationRequestId !== null) return;
+    activePointers.set(point.browserId, {
+      webview,
+      agentId: point.agentId,
+      turnId: turn.turnId,
+      startedAt: turn.startedAt?.getTime(),
+    });
+    showBrowserAutomationPointer(webview, point.x, point.y, point.pressed === true);
   });
-  void Promise.resolve(pointerSubscription)
-    .then((cleanup) => {
-      if (disposed) cleanup?.();
-      else unmountPointer = cleanup;
-    })
-    .catch(() => {});
+  observe("browser-manual-input", (event) => {
+    if (disposed || typeof event !== "number") return;
+    for (const [browserId, { webview }] of activePointers) {
+      const guest = webview as HTMLElement & {
+        getWebContentsId?: () => number;
+      };
+      try {
+        if (guest.getWebContentsId?.() === event) clearPointer(browserId);
+      } catch {
+        // Detached guests cannot receive manual input.
+      }
+    }
+  });
+  const unsubscribeTurns = useSessionStore.subscribe(() => {
+    for (const [browserId, active] of activePointers) {
+      const turn = findTurn(active.agentId);
+      if (
+        turn?.phase !== "open" ||
+        turn.cancellationRequestId !== null ||
+        turn.turnId !== active.turnId ||
+        turn.startedAt?.getTime() !== active.startedAt
+      ) {
+        clearPointer(browserId);
+      }
+    }
+  });
+  const unsubscribeTabs = useBrowserStore.subscribe((next, previous) => {
+    for (const browserId of activePointers.keys()) {
+      if (previous.browsersById[browserId] && !next.browsersById[browserId])
+        clearPointer(browserId);
+    }
+  });
   return () => {
     disposed = true;
-    unmountPointer?.();
+    unsubscribeTurns();
+    unsubscribeTabs();
+    for (const cleanup of cleanups) cleanup();
+    for (const browserId of activePointers.keys()) clearPointer(browserId);
     unsubscribe();
   };
 }

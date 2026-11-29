@@ -836,6 +836,12 @@ async function createWindowImpl(
   mainWindow.webContents.on("did-attach-webview", (_event, contents) => {
     preparePaseoBrowserWebContents(contents);
     observeBrowserForUpdate(contents);
+    // Native mouse-down is a human takeover signal; automation dispatch uses CDP.
+    contents.on("before-mouse-event", (_event, mouse) => {
+      if (mouse.type === "mouseDown" && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send("paseo:event:browser-manual-input", contents.id);
+      }
+    });
     contents.once("destroyed", () => {
       pendingBrowserWindowOpenRequests.delete(contents.id);
     });

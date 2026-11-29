@@ -1,5 +1,9 @@
 import { showBrowserAutomationPointer } from "./automation/pointer";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mountBrowserAutomationHandler } from "./automation/handler";
+import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
+import { useSessionStore, type Agent } from "@/stores/session-store";
+import { useBrowserStore } from "@/desktop/browser/store";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyInactiveBrowserWebviewViewport,
   type BrowserWebviewProfileHost,
@@ -115,20 +119,158 @@ describe("resident browser webviews", () => {
         workspaceId: "workspace-preview",
         url: "https://example.test",
       })!;
-      showBrowserAutomationPointer("preview", 20, 30);
+      showBrowserAutomationPointer(webview, 20, 30);
       expect(document.querySelector("[data-automation-pointer]")).toBeNull();
       presentBrowserWebview("preview", webview, host, clip, {
         mode: "responsive",
       });
-      showBrowserAutomationPointer("other-tab", 20, 30);
-      expect(host.querySelector("[data-automation-pointer]")).toBeNull();
-      showBrowserAutomationPointer("preview", 20, 30, true);
+      const other = document.createElement("webview");
+      showBrowserAutomationPointer(other, 50, 60);
+      expect(host.querySelector<HTMLElement>("[data-automation-pointer]")?.style.left).toBe("12px");
+      showBrowserAutomationPointer(webview, 20, 30, true);
       const pointer = host.querySelector<HTMLElement>("[data-automation-pointer]");
       expect(pointer?.style.pointerEvents).toBe("none");
       expect(pointer?.style.left).toBe("12px");
       expect(pointer?.style.top).toBe("22px");
       expect(host.querySelector("webview")).toBe(webview);
     } finally {
+      clip.remove();
+    }
+  });
+
+  it("keeps the agent pointer between actions and clears it on takeover or turn end", async () => {
+    const serverId = "test-pointer-server";
+    const workspaceId = "test-pointer-workspace";
+    const agentId = "test-pointer-agent";
+    type Request = Extract<SessionOutboundMessage, { type: "browser.automation.execute.request" }>;
+    let receive!: (request: Request) => void;
+    const listeners = new Map<string, (event: unknown) => void>();
+    let browserId = "";
+    const response = vi.fn();
+    const clip = document.createElement("div");
+    clip.dataset.testid = "browser-webview-clip-test";
+    const host = document.createElement("div");
+    clip.appendChild(host);
+    document.body.appendChild(clip);
+    useSessionStore.getState().initializeSession(serverId, null as never);
+    const setTurn = (turn: Agent["turn"]) => {
+      useSessionStore.getState().setAgents(
+        serverId,
+        new Map([
+          [
+            agentId,
+            {
+              id: agentId,
+              workspaceId,
+              status: turn.phase === "open" ? "running" : "idle",
+              pendingPermissions: [],
+              turn,
+            } as Agent,
+          ],
+        ]),
+      );
+    };
+    const openTurn = {
+      phase: "open",
+      turnId: "turn-1",
+      startedAt: new Date(100),
+      cancellationRequestId: null,
+    } as const;
+    setTurn(openTurn);
+    const unsubscribe = mountBrowserAutomationHandler({
+      client: {
+        on: (_type, handler) => {
+          receive = handler;
+          return () => {};
+        },
+        sendBrowserAutomationExecuteResponse: response,
+      },
+      serverId,
+      getHost: () => ({
+        events: {
+          on: async (event, handler) => {
+            listeners.set(event, handler);
+            return () => listeners.delete(event);
+          },
+        },
+        browser: {
+          executeAutomationCommand: async (req) => ({
+            requestId: req.requestId,
+            ok: true,
+            result: {
+              command: "list_tabs",
+              tabs: [
+                {
+                  browserId,
+                  workspaceId,
+                  url: "https://example.test",
+                  title: "",
+                  isActive: false,
+                  isLoading: false,
+                },
+              ],
+            },
+          }),
+        },
+      }),
+      ensureResidentBrowserWebview: (input) => {
+        browserId = input.browserId;
+        const webview = ensureTestBrowser(input)!;
+        Object.assign(webview, { getWebContentsId: () => 901 });
+        return webview;
+      },
+    });
+    try {
+      receive({
+        type: "browser.automation.execute.request",
+        requestId: "pointer-test",
+        workspaceId,
+        agentId,
+        command: { command: "new_tab", args: { url: "https://example.test" } },
+      });
+      await vi.waitFor(() =>
+        expect(response).toHaveBeenCalledWith(
+          expect.objectContaining({
+            payload: expect.objectContaining({ ok: true }),
+          }),
+        ),
+      );
+      const pointer = () => host.querySelector<HTMLElement>("[data-automation-pointer]");
+      const emitPoint = () =>
+        listeners.get("browser-automation-pointer")!({
+          browserId,
+          agentId,
+          workspaceId,
+          x: 20,
+          y: 30,
+        });
+      emitPoint();
+      expect(pointer()).toBeNull();
+      presentBrowserWebview(browserId, getResidentBrowserWebview(browserId)!, host, clip, {
+        mode: "responsive",
+      });
+      expect(pointer()?.style.left).toBe("12px");
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(pointer()?.style.left).toBe("12px");
+      listeners.get("browser-manual-input")!(902);
+      expect(pointer()).not.toBeNull();
+      listeners.get("browser-manual-input")!(901);
+      expect(pointer()).toBeNull();
+      emitPoint();
+      expect(pointer()).not.toBeNull();
+      setTurn({ phase: "idle", cancellationRequestId: null });
+      expect(pointer()).toBeNull();
+      emitPoint();
+      expect(pointer()).toBeNull();
+      setTurn({ ...openTurn, turnId: "turn-2" });
+      emitPoint();
+      expect(pointer()).not.toBeNull();
+      releaseResidentBrowserWebview(browserId, getResidentBrowserWebview(browserId)!);
+      expect(pointer()).toBeNull();
+    } finally {
+      unsubscribe();
+      if (browserId) useBrowserStore.getState().removeBrowser(browserId);
+      useSessionStore.getState().clearSession(serverId);
       clip.remove();
     }
   });
@@ -221,7 +363,11 @@ describe("resident browser webviews", () => {
     expect(webview.style.width).toBe("2560px");
     expect(webview.style.height).toBe("1440px");
 
-    resizeResidentBrowserWebview({ browserId: "browser-oversized", width: 2560, height: 1440 });
+    resizeResidentBrowserWebview({
+      browserId: "browser-oversized",
+      width: 2560,
+      height: 1440,
+    });
 
     expect(webview.style.left).toBe("");
     expect(webview.style.top).toBe("");
@@ -271,8 +417,16 @@ describe("resident browser webviews", () => {
     expect(firstWebview.getAttribute("partition")).toBe("persist:paseo-browser");
     expect(secondWebview.getAttribute("partition")).toBe("persist:paseo-browser");
     expect(attachedBrowsers).toEqual([
-      { browserId: "browser-first", workspaceId: "workspace-a", webContentsId: 101 },
-      { browserId: "browser-second", workspaceId: "workspace-b", webContentsId: 202 },
+      {
+        browserId: "browser-first",
+        workspaceId: "workspace-a",
+        webContentsId: 101,
+      },
+      {
+        browserId: "browser-second",
+        workspaceId: "workspace-b",
+        webContentsId: 202,
+      },
     ]);
   });
 
@@ -396,7 +550,11 @@ describe("resident browser webviews", () => {
     const webview = document.createElement("webview");
     visibleHost.appendChild(webview);
     document.body.appendChild(visibleHost);
-    rememberBrowserWebviewSize({ browserId: "browser-sized", width: 640, height: 480 });
+    rememberBrowserWebviewSize({
+      browserId: "browser-sized",
+      width: 640,
+      height: 480,
+    });
 
     releaseResidentBrowserWebview("browser-sized", webview);
 
@@ -406,9 +564,15 @@ describe("resident browser webviews", () => {
 
   it("keeps an inactive in-place browser at its last resolved viewport dimensions", () => {
     const webview = document.createElement("webview");
-    rememberBrowserWebviewSize({ browserId: "browser-inactive", width: 640, height: 480 });
+    rememberBrowserWebviewSize({
+      browserId: "browser-inactive",
+      width: 640,
+      height: 480,
+    });
 
-    applyInactiveBrowserWebviewViewport("browser-inactive", webview, { mode: "responsive" });
+    applyInactiveBrowserWebviewViewport("browser-inactive", webview, {
+      mode: "responsive",
+    });
 
     expect(webview.style.flex).toBe("0 0 auto");
     expect(webview.style.width).toBe("640px");

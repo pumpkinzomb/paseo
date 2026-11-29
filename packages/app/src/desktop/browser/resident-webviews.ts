@@ -1,4 +1,9 @@
 import {
+  clearBrowserAutomationPointer,
+  hideBrowserAutomationPointer,
+  presentBrowserAutomationPointer,
+} from "./automation/pointer";
+import {
   getDesktopHost,
   type DesktopAttachedBrowserRegistration,
   type DesktopBrowserBridge,
@@ -262,6 +267,7 @@ export function presentBrowserWebview(
   clip.style.isolation = "isolate";
   clip.style.contain = "paint";
   if (webview.parentElement !== anchor) anchor.appendChild(webview);
+  presentBrowserAutomationPointer(webview);
   clearResidentWebviewParkingStyle(webview);
   webview.style.display = "flex";
   webview.style.border = "0";
@@ -365,6 +371,7 @@ export function takeResidentBrowserWebview(browserId: string): HTMLElement | nul
 }
 
 export function releaseResidentBrowserWebview(browserId: string, webview: HTMLElement): void {
+  hideBrowserAutomationPointer(webview);
   const normalizedBrowserId = trimNonEmpty(browserId);
   if (!normalizedBrowserId) {
     webview.remove();
@@ -418,12 +425,14 @@ export function removeResidentBrowserWebview(browserId: string): void {
   residentWebviewsByBrowserId.delete(normalizedBrowserId);
   residentSurfacesByBrowserId.delete(normalizedBrowserId);
   residentWebviewSizesByBrowserId.delete(normalizedBrowserId);
+  if (resident) clearBrowserAutomationPointer(resident);
   resident?.remove();
   surface?.remove();
 }
 
 export function clearResidentBrowserWebviewsForTests(): void {
   for (const webview of residentWebviewsByBrowserId.values()) {
+    clearBrowserAutomationPointer(webview);
     webview.remove();
   }
   residentWebviewsByBrowserId.clear();
