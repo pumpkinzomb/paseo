@@ -16212,7 +16212,13 @@ test("no native capability leaves the archived worker record intact", async () =
       .rejects.toThrow("verified native deletion is missing");
   });
   await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}))
-    .rejects.toThrow("Cannot verify permanent native deletion");
+    .rejects.toThrow("Paseo has not implemented native worker deletion");
+  expect((await f.manager.listOwnedArchivedWorkerSessions(lead.id, "host", async () => false)).workers)
+    .toEqual([expect.objectContaining({ blocker: expect.stringContaining("Paseo has not implemented") })]);
+  const stored = (await f.storage.get(worker.id))!;
+  await f.storage.upsert({ ...stored, persistence: null });
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}))
+    .rejects.toThrow("Original provider session ID is missing");
   expect(await f.storage.get(worker.id)).not.toBeNull();
 });
 

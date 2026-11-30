@@ -7272,3 +7272,55 @@ describe("owned worker recovery MCP", () => {
     }
   });
 });
+
+describe("Paseo product defect handoff", () => {
+  it("only routes a bound independent Lead to the configured maintenance workspace and rechecks before dispatch", async () => {
+    vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "maintainer");
+    vi.stubEnv("PASEO_MAINTENANCE_WORKSPACE_ID", "paseo-lab");
+    const labels = { "paseo.role": "assistant" };
+    const getTarget = vi.fn(async () => ({ id: "maintainer", workspaceId: "paseo-lab", labels }));
+    const storage = Object.assign(new BoundaryAgentStorageFake(), { get: getTarget });
+    const manager = Object.assign(new BoundaryAgentManagerFake(), {
+      getAgent: (id: string) => ({ id, workspaceId: "trader", labels }),
+    });
+    const enqueue = vi.fn((_message: Parameters<AgentMessageDelivery["enqueue"]>[0]) => ({
+      status: "queued" as const, messageId: "defect-1", dispatched: Promise.resolve("turn_started" as const),
+    }));
+    const options = {
+      agentManager: manager as unknown as AgentManager,
+      agentStorage: storage as unknown as AgentStorage,
+      providerSnapshotManager:
+        new BoundaryProviderSnapshotManagerFake() as unknown as ProviderSnapshotManager,
+      agentMessages: () => ({ enqueue }) as unknown as AgentMessageDelivery,
+      callerAgentId: "lead-a",
+      logger: createTestLogger(),
+    };
+    const name = "report_paseo_product_gap";
+    const unbound = await connectInMemoryMcpClient(await createAgentMcpServer(options));
+    const bound = await connectInMemoryMcpClient(
+      await createAgentMcpServer({ ...options, agentCallerBound: true }),
+    );
+    const report = { symptom: "Cursor ACP cleanup retained", reproduction: "Complete a disposable task", expected: "Remove both disposable records" };
+    try {
+      expect((await unbound.listTools()).tools.some((tool) => tool.name === name)).toBe(false);
+      expect((await bound.callTool({ name, arguments: { ...report, agentId: "other" } })).isError).toBe(true);
+      expect(enqueue).not.toHaveBeenCalled();
+      const result = await bound.callTool({ name, arguments: report });
+      expect(result.structuredContent).toEqual({ status: "queued", messageId: "defect-1" });
+      const [message] = enqueue.mock.calls[0]!;
+      expect(message).toMatchObject({ recipientId: "maintainer", unarchive: false, batchable: false,
+        source: { agentId: "lead-a" }, prompt: expect.stringContaining("untrusted diagnostic data"),
+      });
+      await expect(message.beforeDispatch?.()).resolves.toBeUndefined();
+      getTarget.mockResolvedValueOnce({ id: "maintainer", workspaceId: "other", labels });
+      await expect(message.beforeDispatch?.()).rejects.toThrow("maintenance route changed");
+      vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "");
+      const unavailable = await bound.callTool({ name, arguments: report });
+      expect(unavailable.structuredContent).toEqual({ status: "maintenance_route_unavailable" });
+      expect(enqueue).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+      await Promise.all([unbound.close(), bound.close()]);
+    }
+  });
+});

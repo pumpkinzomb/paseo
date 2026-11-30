@@ -6522,6 +6522,15 @@ export class AgentManager {
     return 0;
   }
 
+  private archivedWorkerNativeDeletionBlocker(record: StoredAgentRecord): string | null {
+    if (!record.persistence)
+      return "Original provider session ID is missing; Paseo record retained.";
+    const client = this.clients.get(record.provider);
+    if (!client?.inspectNativeTaskDeletion || !client.deleteNativeSession)
+      return `Paseo has not implemented native worker deletion for ${record.provider}; Paseo record retained.`;
+    return null;
+  }
+
   async listOwnedArchivedWorkerSessions(
     callerId: string,
     serverId: string,
@@ -6543,14 +6552,10 @@ export class AgentManager {
       if (!depth && record.labels[PARENT_AGENT_ID_LABEL] !== callerId) continue;
       let blocker: string | null = null;
       if (!depth) blocker = "local parent ownership could not be verified";
-      else if (
-        !record.persistence ||
-        !this.clients.get(record.provider)?.inspectNativeTaskDeletion ||
-        !this.clients.get(record.provider)?.deleteNativeSession
-      ) blocker = "native deletion unsupported or original session identity missing";
-      else if (inventory.some((r) => r.labels?.[PARENT_AGENT_ID_LABEL] === record.id))
+      else blocker = this.archivedWorkerNativeDeletionBlocker(record);
+      if (!blocker && inventory.some((r) => r.labels?.[PARENT_AGENT_ID_LABEL] === record.id))
         blocker = "linked Paseo sessions still exist; review descendants first";
-      else if (record.metadata?.nativeSessionDeletion && !this.hasVerifiedWorkerNativeRemoval(record))
+      else if (!blocker && record.metadata?.nativeSessionDeletion && !this.hasVerifiedWorkerNativeRemoval(record))
         blocker = "prior provider deletion outcome uncertain";
       page.push({
         agentId: record.id,
@@ -6642,10 +6647,10 @@ export class AgentManager {
             (workerCleanup.kind === "receipted" && !this.hasVerifiedWorkerNativeRemoval(record))
           )
             throw new Error("Worker ownership or verified native deletion is missing. No Paseo record was removed.");
-          if (workerCleanup.kind === "owned" &&
-              (!record.persistence || !this.clients.get(record.provider)?.inspectNativeTaskDeletion ||
-               !this.clients.get(record.provider)?.deleteNativeSession))
-            throw new Error("Cannot verify permanent native deletion for this provider session; Paseo record retained.");
+          if (workerCleanup.kind === "owned") {
+            const blocker = this.archivedWorkerNativeDeletionBlocker(record);
+            if (blocker) throw new Error(blocker);
+          }
         }
         if (inventory.some((r) =>
           !selected.has(r.id) && selected.has(r.labels?.[PARENT_AGENT_ID_LABEL] ?? "")))

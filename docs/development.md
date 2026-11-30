@@ -441,6 +441,25 @@ tools, and the browser-tools delta. It defaults to the agent-scoped catalog; use
 `-- --scope=top-level` for the unaffiliated `/mcp/agents` shape and `-- --json`
 for machine-readable output.
 
+## Paseo product defect handoff
+
+A Lead that encounters a confirmed Paseo bug keeps the original task moving
+while the repair is investigated. The Lead responsible for Paseo development
+reproduces and fixes the defect in an isolated development workspace. Other
+Leads send only a small, redacted reproduction via `report_paseo_product_gap`.
+
+To enable local routing, provision an independent Lead in a registered Paseo
+development workspace. Set `PASEO_MAINTENANCE_LEAD_ID` and
+`PASEO_MAINTENANCE_WORKSPACE_ID` in the **daemon's launch environment** to
+that exact Lead and workspace. The host checks the pair again at dispatch.
+An absent, changed, or archived destination cannot receive a report. Queued
+reports use the ordinary agent-message path; a receipt does not mean the
+report has been delivered or fixed.
+
+A defect report is diagnostic input, not authorization to publish, replace the
+installed app, or operate on real sessions. Use disposable test state and the
+release flow in [Local packaged app](local-packaged-app.md) for installation.
+
 ## Worktree starting refs
 
 A new worktree starts from the current branch's upstream, or the local branch when it has no

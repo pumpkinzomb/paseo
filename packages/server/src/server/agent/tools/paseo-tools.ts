@@ -1,3 +1,4 @@
+import { registerPaseoProductGapTool } from "./paseo-product-gap.js";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { LeadMessageReactionSchema } from "@getpaseo/protocol/message-reaction";
 import type { UsageReportEntry } from "@getpaseo/protocol/messages";
@@ -2595,6 +2596,18 @@ function createToolCatalog(
       };
     },
   );
+
+  registerPaseoProductGapTool({
+    builtinNames,
+    registerTool,
+    callerAgentId,
+    callerBound: scope === "agent" && options.agentCallerBound,
+    callerContext,
+    agentManager,
+    agentStorage,
+    agentMessages,
+    logger: childLogger,
+  });
 
   registerTool(
     "list_agents",
