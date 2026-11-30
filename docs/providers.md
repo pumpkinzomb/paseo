@@ -118,6 +118,21 @@ preferences and selection history. Cursor versions without that extension must b
 still probes model selections in its own shim. The initial session supplies modes and the current
 model; it does not override the model list returned by a resolver.
 
+### Permanent native history removal
+
+Do not treat ACP `session/delete` success as proof of permanent removal: the
+protocol permits hiding a session while keeping the original. Implement
+`inspectNativeTaskDeletion` and `deleteNativeSession` only when the provider
+can verify the original and the scope it will remove. Paseo retains its
+record if that verification is unavailable.
+
+Cursor ACP on macOS supports the verified local v1 store used by the default
+`cursor-agent acp` launch. It matches the native ID and registered workspace,
+refuses open or unrecognized stores, and removes only the named local session.
+This does not cover custom launchers, Cursor Cloud Agents, standalone Grok
+providers, or data retained by remote services. Models selected inside Cursor
+use the same local store.
+
 ### Direct
 
 Implement the `AgentClient` and `AgentSession` interfaces from `agent-sdk-types.ts` yourself. This gives full control but requires you to handle process management, streaming, permissions, and session persistence from scratch.

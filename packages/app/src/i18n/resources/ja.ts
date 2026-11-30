@@ -2166,6 +2166,9 @@ export const ja: TranslationResources = {
     backdrop: "メニューの背景",
   },
   projectLeads: {
+    setMaintenance: "このリードを Paseo の保守担当にする",
+    clearMaintenance: "Paseo の保守ルーティングを無効にする",
+    maintenanceConfirmation: "Paseo の分離された開発ワークスペースを持つリードのみを選択してください。他のリードから機密情報を除いた不具合報告が届きます。",
     title: "プロジェクトリード",
     supervisor: "統括リード",
     unavailable: "利用できないプロジェクトリード",

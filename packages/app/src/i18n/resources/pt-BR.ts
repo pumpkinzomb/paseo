@@ -2175,6 +2175,9 @@ export const ptBR: TranslationResources = {
     backdrop: "Fundo do menu",
   },
   projectLeads: {
+    setMaintenance: "Designar este líder para a manutenção do Paseo",
+    clearMaintenance: "Desativar o encaminhamento de manutenção do Paseo",
+    maintenanceConfirmation: "Escolha um líder com um espaço de desenvolvimento isolado do Paseo. Ele receberá relatórios de falhas sem dados sensíveis enviados por outros líderes.",
     title: "Líderes de projeto",
     supervisor: "Coordenador",
     unavailable: "Líder de projeto indisponível",

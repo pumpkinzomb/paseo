@@ -2193,6 +2193,9 @@ export const fr: TranslationResources = {
     backdrop: "Arrière-plan du menu",
   },
   projectLeads: {
+    setMaintenance: "Désigner ce responsable pour la maintenance de Paseo",
+    clearMaintenance: "Désactiver le routage de maintenance Paseo",
+    maintenanceConfirmation: "Choisissez un responsable disposant d’un espace de développement Paseo isolé. Il recevra les rapports d’incident expurgés envoyés par les autres responsables.",
     title: "Responsables de projet",
     supervisor: "Coordinateur",
     unavailable: "Responsable de projet indisponible",

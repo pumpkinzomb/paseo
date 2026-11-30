@@ -1,8 +1,13 @@
+import { homedir } from "node:os";
 import { zSessionConfigOption } from "@agentclientprotocol/sdk/dist/schema/zod.gen.js";
 import type { Logger } from "pino";
 import { z } from "zod";
 
-import type { AgentModelDefinition } from "../agent-sdk-types.js";
+import type {
+  AgentClient,
+  AgentModelDefinition,
+  AgentPersistenceHandle,
+} from "../agent-sdk-types.js";
 import {
   deriveSelectorOptions,
   type ACPCatalogModelResolverContext,
@@ -10,6 +15,11 @@ import {
 } from "./acp-agent.js";
 import { createProviderEnv } from "../provider-launch-config.js";
 import { GenericACPAgentClient } from "./generic-acp-agent.js";
+import {
+  assertCursorStorageIdle,
+  deleteCursorNativeSession,
+  inspectCursorNativeTaskDeletion,
+} from "./cursor-native-session-deletion.js";
 
 interface CursorACPAgentClientOptions {
   logger: Logger;
@@ -102,6 +112,52 @@ export class CursorACPAgentClient extends GenericACPAgentClient {
       configFeatureOptions: [CURSOR_FAST_FEATURE_OPTION],
       catalogModelResolver: resolveCursorCatalogModels,
     });
+  }
+
+  private nativeDeletionHome(overlays?: Record<string, string>): string {
+    const [binary, mode, ...args] = this.cursorOptions.command;
+    const env = createProviderEnv({ runtimeSettings: this.runtimeSettings, overlays: [overlays] });
+    const home = homedir();
+    if (
+      process.platform !== "darwin" ||
+      binary !== "cursor-agent" ||
+      mode !== "acp" ||
+      args.length ||
+      (env.HOME && env.HOME !== home) ||
+      Object.keys(env).some((key) =>
+        /^(CURSOR_(?:.*HOME|.*DIR)|XDG_(?:CONFIG|DATA)_HOME)$/.test(key),
+      )
+    )
+      throw Error(
+        "Cursor native deletion has not been verified for this launcher or storage profile.",
+      );
+    return home;
+  }
+
+  async inspectNativeTaskDeletion(
+    handle: AgentPersistenceHandle,
+    context: { cwd: string; env?: Record<string, string> },
+  ): Promise<string[]> {
+    return inspectCursorNativeTaskDeletion(
+      handle,
+      this.nativeDeletionHome(context.env),
+      context.cwd,
+      assertCursorStorageIdle,
+    );
+  }
+
+  async deleteNativeSession(
+    handle: AgentPersistenceHandle,
+    context?: Parameters<NonNullable<AgentClient["deleteNativeSession"]>>[1],
+  ): Promise<void> {
+    const cwd = context?.task?.cwd ?? context?.cwd;
+    if (!cwd) throw Error("Cursor native deletion requires the registered workspace path.");
+    await deleteCursorNativeSession(
+      handle,
+      this.nativeDeletionHome(context?.env),
+      cwd,
+      context?.task?.validateDescendants,
+    );
   }
 
   configuredUsageScope({ model, env }: { model?: string; env?: Record<string, string> }) {

@@ -2256,6 +2256,7 @@ export class VoiceAssistantWebSocketServer {
         providerOptionControls: true,
         entityMetadata: true,
         projectLeadLinks: true,
+        maintenanceLeadRoute: true,
         avatarExpressions: true,
         avatarPresence: true,
         avatarGestures: true,

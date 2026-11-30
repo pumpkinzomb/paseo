@@ -480,6 +480,7 @@ export interface PaseoDaemonConfig {
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
   projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
   leadAccountPools?: MutableDaemonConfig["leadAccountPools"];
+  maintenanceLeadRoute?: MutableDaemonConfig["maintenanceLeadRoute"];
   automaticProjectDependencyDonors?: MutableDaemonConfig["automaticProjectDependencyDonors"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
@@ -660,6 +661,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
     projectDependencyRecipe: config.projectDependencyRecipe,
     projectDependencyRecipes: config.projectDependencyRecipes,
     leadAccountPools: config.leadAccountPools,
+    maintenanceLeadRoute: config.maintenanceLeadRoute,
     automaticProjectDependencyDonors: config.automaticProjectDependencyDonors,
     autoArchiveAfterMerge: config.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: config.enableTerminalAgentHooks ?? false,

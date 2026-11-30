@@ -6834,6 +6834,7 @@ export class AgentManager {
             const alreadyRetired = retired.get(target.provider) ?? new Set<string>();
             const permitted = scope?.descendants.filter((id) => !alreadyRetired.has(id)).sort();
             await provider.deleteNativeSession!(record.persistence, {
+              cwd: record.cwd,
               env: record.launchEnv,
               ...(taskNativeCleanup && permitted
                 ? {

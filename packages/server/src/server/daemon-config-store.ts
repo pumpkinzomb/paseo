@@ -40,6 +40,7 @@ interface SupportedMutableConfigPatch {
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
   projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
   leadAccountPools?: MutableDaemonConfig["leadAccountPools"];
+  maintenanceLeadRoute?: MutableDaemonConfig["maintenanceLeadRoute"];
   automaticProjectDependencyDonors?: MutableDaemonConfig["automaticProjectDependencyDonors"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
@@ -261,6 +262,7 @@ const RELOADABLE_PATHS = [
   "daemon.projectDependencyRecipe",
   "daemon.projectDependencyRecipes",
   "daemon.leadAccountPools",
+  "daemon.maintenanceLeadRoute",
   "daemon.automaticProjectDependencyDonors",
   "daemon.autoArchiveAfterMerge",
   "daemon.enableTerminalAgentHooks",
@@ -294,6 +296,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["daemon.projectDependencyRecipe", "projectDependencyRecipe"],
   ["daemon.projectDependencyRecipes", "projectDependencyRecipes"],
   ["daemon.leadAccountPools", "leadAccountPools"],
+  ["daemon.maintenanceLeadRoute", "maintenanceLeadRoute"],
   ["daemon.automaticProjectDependencyDonors", "automaticProjectDependencyDonors"],
   ["daemon.autoArchiveAfterMerge", "autoArchiveAfterMerge"],
   ["daemon.enableTerminalAgentHooks", "enableTerminalAgentHooks"],
@@ -377,6 +380,7 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
     projectDependencyRecipe: patch.projectDependencyRecipe,
     projectDependencyRecipes: patch.projectDependencyRecipes,
     leadAccountPools: patch.leadAccountPools,
+    maintenanceLeadRoute: patch.maintenanceLeadRoute,
     automaticProjectDependencyDonors: patch.automaticProjectDependencyDonors,
     ...(patch.autoArchiveAfterMerge !== undefined
       ? { autoArchiveAfterMerge: patch.autoArchiveAfterMerge }
@@ -907,6 +911,7 @@ function mergeMutableDaemonPatch(
   if (patch.projectDependencyRecipe !== undefined) {
     next.projectDependencyRecipe = patch.projectDependencyRecipe;
   }
+  if (patch.maintenanceLeadRoute !== undefined) next.maintenanceLeadRoute = patch.maintenanceLeadRoute;
   if (patch.leadAccountPools !== undefined) next.leadAccountPools = mergeLeadAccountPools(next.leadAccountPools, patch.leadAccountPools);
   if (patch.projectDependencyRecipes !== undefined) {
     next.projectDependencyRecipes = {

@@ -558,6 +558,7 @@ function resolveStaticLoadConfigSettings(
     projectDependencyRecipe: daemon.projectDependencyRecipe,
     projectDependencyRecipes: daemon.projectDependencyRecipes,
     leadAccountPools: daemon.leadAccountPools,
+    maintenanceLeadRoute: daemon.maintenanceLeadRoute,
     automaticProjectDependencyDonors:
       process.platform === "darwin" && process.arch === "arm64"
         ? (daemon.automaticProjectDependencyDonors ?? {})
@@ -596,6 +597,7 @@ export type ResolvedDaemonSettings = Pick<
   | "projectDependencyRecipe"
   | "projectDependencyRecipes"
   | "leadAccountPools"
+  | "maintenanceLeadRoute"
   | "automaticProjectDependencyDonors"
   | "autoArchiveAfterMerge"
   | "enableTerminalAgentHooks"

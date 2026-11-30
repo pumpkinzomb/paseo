@@ -1037,6 +1037,7 @@ export interface AgentClient {
     handle: AgentPersistenceHandle,
     context?: {
       env?: Record<string, string>;
+      cwd?: string;
       task?: { cwd: string; validateDescendants(ids: string[]): Promise<void> };
     },
   ): Promise<void>;

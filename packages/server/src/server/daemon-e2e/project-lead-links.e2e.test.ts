@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -35,6 +35,32 @@ test("desktop owner links independent leads and the coordinator can discover and
     const coordinator = await createLead(cwdA, "Coordinator");
     const company = await createLead(cwdB, "Company");
     const before = (await owner.fetchAgent(company.id))!.agent;
+    const route = { agentId: company.id, workspaceId: before.workspaceId! };
+    expect(before.workspaceId).toBeTruthy();
+    await expect(ctx.client.patchDaemonConfig({ maintenanceLeadRoute: route }))
+      .rejects.toThrow("Authenticated owner permission");
+    await expect(owner.patchDaemonConfig({
+      maintenanceLeadRoute: { ...route, workspaceId: "wks_wrong" },
+    })).rejects.toThrow("active registered maintenance workspace");
+    expect((await owner.patchDaemonConfig({ maintenanceLeadRoute: route })).config.maintenanceLeadRoute)
+      .toEqual(route);
+    expect((await owner.getDaemonConfig()).config.maintenanceLeadRoute).toEqual(route);
+    expect(JSON.parse(await readFile(join(ctx.daemon.paseoHome, "config.json"), "utf8"))
+      .daemon.maintenanceLeadRoute).toEqual(route);
+    expect((await owner.patchDaemonConfig({ maintenanceLeadRoute: null })).config.maintenanceLeadRoute)
+      .toBeNull();
+    const configPath = join(ctx.daemon.paseoHome, "config.json");
+    const persisted = JSON.parse(await readFile(configPath, "utf8"));
+    expect(persisted.daemon.maintenanceLeadRoute).toBeNull();
+    await writeFile(configPath, JSON.stringify({
+      ...persisted,
+      daemon: { ...persisted.daemon, maintenanceLeadRoute: route },
+    }));
+    expect(await owner.reloadDaemonConfig()).toMatchObject({
+      appliedPaths: expect.arrayContaining(["daemon.maintenanceLeadRoute"]),
+      restartRequiredPaths: expect.not.arrayContaining(["daemon.maintenanceLeadRoute"]),
+    });
+    expect((await owner.getDaemonConfig()).config.maintenanceLeadRoute).toEqual(route);
     const input = { projectLeadId: company.id, linked: true };
     await expect(
       ctx.client.updateAgent(coordinator.id, { projectLeadLink: input }),

@@ -1,3 +1,4 @@
+import { isRegisteredMaintenanceLead } from "./agent/tools/paseo-product-gap.js";
 import { verifyTaskFailedDependencyScratch } from "./workspace-managed-dependencies.js";
 import {
   createExternalOwnerIdleRetentionGuard,
@@ -3216,7 +3217,7 @@ export class Session {
       this.dispatchHubExecutionMessage(msg) ??
       this.dispatchCreationMessage(msg, source) ??
       this.dispatchAgentLifecycleMessage(msg, source) ??
-      this.dispatchAgentConfigMessage(msg) ??
+      this.dispatchAgentConfigMessage(msg, source) ??
       this.dispatchCheckoutMessage(msg) ??
       this.dispatchWorkspaceLifecycleMessage(msg) ??
       this.dispatchWorkspaceFileMessage(msg, source) ??
@@ -3990,7 +3991,10 @@ export class Session {
     );
   }
 
-  private dispatchAgentConfigMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+  private dispatchAgentConfigMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
     switch (msg.type) {
       case "set_agent_mode_request":
         return this.agentConfigSession.handleSetAgentModeRequest(msg);
@@ -4036,15 +4040,7 @@ export class Session {
       case "daemon.update.request":
         return this.daemonSession.handleUpdateRequest(msg);
       case "set_daemon_config_request":
-        return this.daemonConfigStore.patch(msg.config).then((config) => {
-          return this.emit({
-            type: "set_daemon_config_response",
-            payload: {
-              requestId: msg.requestId,
-              config: toWireDaemonConfig(config),
-            },
-          });
-        });
+        return this.handleSetDaemonConfig(msg, source);
       case "read_project_config_request":
         return this.projectConfigSession.handleReadProjectConfigRequest(msg);
       case "write_project_config_request":
@@ -4052,6 +4048,42 @@ export class Session {
       default:
         return undefined;
     }
+  }
+
+  private async handleSetDaemonConfig(
+    msg: Extract<SessionInboundMessage, { type: "set_daemon_config_request" }>,
+    source?: object,
+  ): Promise<void> {
+    const route = msg.config.maintenanceLeadRoute;
+    const isAuthorized = () =>
+      Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) &&
+      !this.isCleanedUp &&
+      this.authorization.allowsPermission("access.manage") &&
+      this.authorization.allowsPermission("daemon.manage") &&
+      this.authorization.allowsPermission("workspace.manage");
+    let config: ReturnType<DaemonConfigStore["get"]>;
+    if (route === undefined) {
+      config = await this.daemonConfigStore.patch(msg.config);
+    } else {
+      if (!isAuthorized())
+        throw Error("Authenticated owner permission required to set maintenance lead");
+      if (
+        route &&
+        !(await isRegisteredMaintenanceLead(route, this.agentStorage, this.workspaceRegistry))
+      )
+        throw Error("Choose an independent Lead in an active registered maintenance workspace");
+      config = await this.daemonConfigStore.patch(() => {
+        if (!isAuthorized()) throw Error("Maintenance lead selection is no longer authorized");
+        return msg.config;
+      });
+    }
+    this.emitForSource(
+      {
+        type: "set_daemon_config_response",
+        payload: { requestId: msg.requestId, config: toWireDaemonConfig(config) },
+      },
+      route !== undefined ? source : undefined,
+    );
   }
 
   private async handleExternalWorkspacePark(

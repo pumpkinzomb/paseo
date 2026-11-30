@@ -7278,6 +7278,9 @@ describe("Paseo product defect handoff", () => {
     vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "maintainer");
     vi.stubEnv("PASEO_MAINTENANCE_WORKSPACE_ID", "paseo-lab");
     const labels = { "paseo.role": "assistant" };
+    const workspace = vi.fn(async () => ({ archivedAt: null as string | null }));
+    let route: { agentId: string; workspaceId: string } | null | undefined;
+    const getConfig = () => MutableDaemonConfigSchema.parse({ mcp: { injectIntoAgents: false } });
     const getTarget = vi.fn(async () => ({ id: "maintainer", workspaceId: "paseo-lab", labels }));
     const storage = Object.assign(new BoundaryAgentStorageFake(), { get: getTarget });
     const manager = Object.assign(new BoundaryAgentManagerFake(), {
@@ -7293,6 +7296,8 @@ describe("Paseo product defect handoff", () => {
         new BoundaryProviderSnapshotManagerFake() as unknown as ProviderSnapshotManager,
       agentMessages: () => ({ enqueue }) as unknown as AgentMessageDelivery,
       callerAgentId: "lead-a",
+      workspaceRegistry: { get: workspace } as never,
+      daemonConfigStore: { get: () => ({ ...getConfig(), maintenanceLeadRoute: route }) },
       logger: createTestLogger(),
     };
     const name = "report_paseo_product_gap";
@@ -7314,10 +7319,19 @@ describe("Paseo product defect handoff", () => {
       await expect(message.beforeDispatch?.()).resolves.toBeUndefined();
       getTarget.mockResolvedValueOnce({ id: "maintainer", workspaceId: "other", labels });
       await expect(message.beforeDispatch?.()).rejects.toThrow("maintenance route changed");
-      vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "");
+      route = { agentId: "maintainer", workspaceId: "paseo-lab" };
+      vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "non-target");
+      expect((await bound.callTool({ name, arguments: report })).structuredContent)
+        .toEqual({ status: "queued", messageId: "defect-1" });
+      await expect(message.beforeDispatch?.()).resolves.toBeUndefined();
+      workspace.mockResolvedValueOnce({ archivedAt: "2026-11-30T00:00:00.000Z" });
+      await expect(message.beforeDispatch?.()).rejects.toThrow("maintenance route changed");
+      vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "maintainer");
+      route = null;
+      await expect(message.beforeDispatch?.()).rejects.toThrow("maintenance route changed");
       const unavailable = await bound.callTool({ name, arguments: report });
       expect(unavailable.structuredContent).toEqual({ status: "maintenance_route_unavailable" });
-      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(enqueue).toHaveBeenCalledTimes(2);
     } finally {
       vi.unstubAllEnvs();
       await Promise.all([unbound.close(), bound.close()]);

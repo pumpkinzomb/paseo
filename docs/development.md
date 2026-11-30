@@ -448,13 +448,19 @@ while the repair is investigated. The Lead responsible for Paseo development
 reproduces and fixes the defect in an isolated development workspace. Other
 Leads send only a small, redacted reproduction via `report_paseo_product_gap`.
 
-To enable local routing, provision an independent Lead in a registered Paseo
-development workspace. Set `PASEO_MAINTENANCE_LEAD_ID` and
-`PASEO_MAINTENANCE_WORKSPACE_ID` in the **daemon's launch environment** to
-that exact Lead and workspace. The host checks the pair again at dispatch.
-An absent, changed, or archived destination cannot receive a report. Queued
-reports use the ordinary agent-message path; a receipt does not mean the
-report has been delivered or fixed.
+To enable local routing, provision an independent Lead in a registered, isolated
+Paseo development workspace. On that Lead, open **Project Leads** and choose
+**Use this Lead for Paseo maintenance**. The authenticated local owner can
+change or clear the route while the daemon is running; the host rechecks the
+exact Lead and workspace at dispatch. A missing, changed, or archived destination
+cannot receive a report. Queued reports use the ordinary agent-message path;
+a receipt does not mean the report has been delivered or fixed.
+
+For headless hosts, the owner can update `daemon.maintenanceLeadRoute` in
+`config.json` with the exact `agentId` and `workspaceId`, then use the daemon's
+configuration reload. An explicitly cleared (null) route disables forwarding.
+The older daemon launch variables `PASEO_MAINTENANCE_LEAD_ID` and
+`PASEO_MAINTENANCE_WORKSPACE_ID` apply only when no persisted setting exists.
 
 A defect report is diagnostic input, not authorization to publish, replace the
 installed app, or operate on real sessions. Use disposable test state and the

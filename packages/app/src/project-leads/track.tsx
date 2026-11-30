@@ -14,6 +14,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/utils/error-messages";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { MaintenanceLeadRow } from "./maintenance-lead-row";
 
 export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; agentId: string }) {
   const { t } = useTranslation();
@@ -75,6 +76,11 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
       panelTitle={title}
       testID="project-leads-track"
     >
+      <MaintenanceLeadRow
+        serverId={serverId}
+        agentId={agentId}
+        workspaceId={coordinator.workspaceId!}
+      />
       {supervisor ? (
         <ComposerTrackRow onPress={() => navigateToAgent({ serverId, agentId: supervisor.id })}>
           <Text style={styles.label}>{label(supervisor.id)}</Text>

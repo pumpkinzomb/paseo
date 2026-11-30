@@ -2181,6 +2181,9 @@ export const ru: TranslationResources = {
     backdrop: "Фон меню",
   },
   projectLeads: {
+    setMaintenance: "Назначить этого руководителя для обслуживания Paseo",
+    clearMaintenance: "Отключить маршрутизацию обслуживания Paseo",
+    maintenanceConfirmation: "Выберите руководителя с изолированным пространством разработки Paseo. Он будет получать обезличенные отчёты об ошибках от других руководителей.",
     title: "Руководители проектов",
     supervisor: "Координатор",
     unavailable: "Руководитель проекта недоступен",

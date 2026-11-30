@@ -251,6 +251,14 @@ export const LeadAccountPoolsSchema = z.record(
   }).strict().nullable()),
 );
 
+export const MaintenanceLeadRouteSchema = z
+  .object({
+    agentId: z.uuid(),
+    workspaceId: z.string().regex(/^wks_[a-zA-Z0-9_-]{1,128}$/),
+  })
+  .strict();
+export type MaintenanceLeadRoute = z.infer<typeof MaintenanceLeadRouteSchema>;
+
 export const MutableDaemonConfigSchema = z
   .object({
     // COMPAT(relayConfig): added in v0.2.6, remove after 2027-01-31 when old daemons are unsupported.
@@ -287,6 +295,7 @@ export const MutableDaemonConfigSchema = z
     projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
     projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
     leadAccountPools: LeadAccountPoolsSchema.optional(),
+    maintenanceLeadRoute: MaintenanceLeadRouteSchema.nullable().optional(),
     automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),
     autoArchiveAfterMerge: z.boolean().default(false),
     enableTerminalAgentHooks: z.boolean().default(false),
@@ -323,6 +332,7 @@ export const MutableDaemonConfigPatchSchema = z
     projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
     projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
     leadAccountPools: LeadAccountPoolsSchema.optional(),
+    maintenanceLeadRoute: MaintenanceLeadRouteSchema.nullable().optional(),
     automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),
     autoArchiveAfterMerge: z.boolean().optional(),
     enableTerminalAgentHooks: z.boolean().optional(),
@@ -4979,6 +4989,7 @@ export const ServerInfoStatusPayloadSchema = z
         providerOptionControls: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
         projectLeadLinks: z.boolean().optional(),
+        maintenanceLeadRoute: z.boolean().optional(),
         avatarExpressions: z.boolean().optional(),
         avatarPresence: z.boolean().optional(),
         avatarGestures: z.boolean().optional(),

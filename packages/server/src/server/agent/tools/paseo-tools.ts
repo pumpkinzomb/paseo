@@ -2605,6 +2605,8 @@ function createToolCatalog(
     callerContext,
     agentManager,
     agentStorage,
+    workspaceRegistry: options.workspaceRegistry,
+    configuredRoute: () => daemonConfigStore?.get().maintenanceLeadRoute,
     agentMessages,
     logger: childLogger,
   });

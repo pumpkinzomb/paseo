@@ -1,8 +1,10 @@
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import type { MaintenanceLeadRoute } from "@getpaseo/protocol/messages";
 import type { Logger } from "pino";
 import { z } from "zod";
 import type { AgentManager } from "../agent-manager.js";
 import type { AgentMessageDelivery } from "../agent-messages/index.js";
+import type { WorkspaceRegistry } from "../../workspace-registry.js";
 import type { AgentStorage } from "../agent-storage.js";
 import { PaseoToolInputError, type PaseoToolConfig, type PaseoToolResult } from "./types.js";
 
@@ -15,11 +17,31 @@ const reportSchema = z
   })
   .strict();
 
-function maintenanceDestination() {
-  return {
-    agentId: process.env.PASEO_MAINTENANCE_LEAD_ID?.trim(),
-    workspaceId: process.env.PASEO_MAINTENANCE_WORKSPACE_ID?.trim(),
-  };
+function maintenanceDestination(configured: MaintenanceLeadRoute | null | undefined) {
+  if (configured !== undefined) return configured;
+  const agentId = process.env.PASEO_MAINTENANCE_LEAD_ID?.trim();
+  const workspaceId = process.env.PASEO_MAINTENANCE_WORKSPACE_ID?.trim();
+  return agentId && workspaceId ? { agentId, workspaceId } : null;
+}
+
+export async function isRegisteredMaintenanceLead(
+  route: MaintenanceLeadRoute,
+  agents: Pick<AgentStorage, "get">,
+  workspaces: Pick<WorkspaceRegistry, "get">,
+): Promise<boolean> {
+  const [record, workspace] = await Promise.all([
+    agents.get(route.agentId),
+    workspaces.get(route.workspaceId),
+  ]);
+  return Boolean(
+    workspace &&
+    !workspace.archivedAt &&
+    record &&
+    record.id === route.agentId &&
+    !record.owner &&
+    record.workspaceId === route.workspaceId &&
+    isIndependentLead(record),
+  );
 }
 
 interface Dependencies {
@@ -34,6 +56,8 @@ interface Dependencies {
   callerContext: { lockedCwd?: string | null; allowCustomCwd?: boolean } | null;
   agentManager: Pick<AgentManager, "getAgent">;
   agentStorage: Pick<AgentStorage, "get">;
+  workspaceRegistry?: Pick<WorkspaceRegistry, "get">;
+  configuredRoute(): MaintenanceLeadRoute | null | undefined;
   agentMessages(): AgentMessageDelivery;
   logger: Logger;
 }
@@ -64,27 +88,18 @@ export function registerPaseoProductGapTool(deps: Dependencies): void {
     async (report) => {
       if (!validCaller())
         throw new PaseoToolInputError("This report must come from the active independent Lead.");
-      const { agentId, workspaceId } = maintenanceDestination();
+      const route = maintenanceDestination(deps.configuredRoute());
+      const workspaces = deps.workspaceRegistry;
       const validDestination = async () => {
-        const current = maintenanceDestination();
-        if (
-          !agentId ||
-          !workspaceId ||
-          current.agentId !== agentId ||
-          current.workspaceId !== workspaceId
-        )
+        if (!route || !workspaces) return false;
+        if (!(await isRegisteredMaintenanceLead(route, deps.agentStorage, workspaces)))
           return false;
-        const record = await deps.agentStorage.get(agentId);
-        return Boolean(
-          record &&
-          record.id === agentId &&
-          !record.owner &&
-          record.workspaceId === workspaceId &&
-          isIndependentLead(record),
-        );
+        const current = maintenanceDestination(deps.configuredRoute());
+        return current?.agentId === route.agentId && current.workspaceId === route.workspaceId;
       };
-      if (!agentId || !(await validDestination()))
+      if (!route || !(await validDestination()))
         return { content: [], structuredContent: { status: "maintenance_route_unavailable" } };
+      const { agentId } = route;
       if (agentId === callerAgentId)
         return {
           content: [],

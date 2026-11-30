@@ -2140,6 +2140,9 @@ export const ar: TranslationResources = {
     backdrop: "خلفية القائمة",
   },
   projectLeads: {
+    setMaintenance: "تعيين هذا القائد لصيانة Paseo",
+    clearMaintenance: "إيقاف توجيه صيانة Paseo",
+    maintenanceConfirmation: "اختر قائدًا لديه مساحة تطوير Paseo معزولة. سيتلقى تقارير الأعطال المنقحة من القادة الآخرين.",
     title: "قادة المشاريع",
     supervisor: "المنسق",
     unavailable: "قائد المشروع غير متاح",
