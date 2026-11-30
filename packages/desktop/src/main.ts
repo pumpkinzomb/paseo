@@ -71,6 +71,7 @@ import { createBrowserCaptureService } from "./features/browser-capture.js";
 import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
 import { resolveAppIconPath } from "./features/stamped-icon.js";
 import { setupApplicationMenu } from "./features/menu.js";
+import { readScreenshotForPaste } from "./features/clipboard-image-paste.js";
 import {
   BROWSER_NEW_TAB_REQUEST_EVENT,
   decideBrowserWindowOpenRequest,
@@ -866,6 +867,7 @@ async function createWindowImpl(
 
   showWindowWhenReady(mainWindow, {
     showOnLoad: process.platform === "linux",
+    ...(process.platform === "darwin" ? { fallbackDelayMs: 800 } : {}),
   });
 
   if (!app.isPackaged) {
@@ -905,10 +907,13 @@ desktopWindowOwner = createDesktopWindowOwner<AgentDeepLinkTarget>({
     });
     return ownedDesktopWindow(win);
   },
-  windows: () => BrowserWindow.getAllWindows().map(ownedDesktopWindow),
+  windows: () =>
+    BrowserWindow.getAllWindows()
+      .filter((win) => localUpdateWindowIds.has(win.webContents.id))
+      .map(ownedDesktopWindow),
   focusedWindow: () => {
     const win = BrowserWindow.getFocusedWindow();
-    if (!win) return null;
+    if (!win || !localUpdateWindowIds.has(win.webContents.id)) return null;
     return ownedDesktopWindow(win);
   },
   agentRoute: buildAgentDeepLinkRoute,
@@ -1106,6 +1111,17 @@ async function bootstrap(): Promise<void> {
     }
     return authenticateUsage(sourceId);
   });
+  ipcMain.handle("paseo:clipboard:readImageForPaste", async (event) => {
+    const sender = event.sender;
+    const canRead = () =>
+      process.platform === "darwin" &&
+      localUpdateWindowIds.has(sender.id) &&
+      isTrustedLocalUpdateSender(event, sender) &&
+      BrowserWindow.fromWebContents(sender)?.isFocused() === true &&
+      sender.isFocused();
+
+    return readScreenshotForPaste({ canRead, readClipboard: () => clipboard.read() });
+  });
   registerEditorTargetHandlers();
   registerBrowserAutomationIpc();
 
@@ -1144,6 +1160,7 @@ async function bootstrap(): Promise<void> {
   }
 
   app.on("activate", () => {
+    if (quitLifecycle.isQuitting()) return;
     void desktopWindowOwner.restoreWhenActivated().catch((error) => {
       console.error("Failed to restore a desktop window after activation", error);
     });

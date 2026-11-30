@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { showWindowWhenReady } from "./show-when-ready.js";
 
 class Window extends EventEmitter {
@@ -44,6 +44,23 @@ describe("showWindowWhenReady", () => {
     expect(win.shows).toBe(0);
     win.emit("ready-to-show");
     expect(win.shows).toBe(1);
+  });
+
+  it("reveals a loaded macOS window if the first frame never arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      const win = new Window();
+      showWindowWhenReady(win, { showOnLoad: false, fallbackDelayMs: 800 });
+      win.webContents.emit("did-finish-load");
+      await vi.advanceTimersByTimeAsync(799);
+      expect(win.shows).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(win.shows).toBe(1);
+      win.emit("ready-to-show");
+      expect(win.shows).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps a closed window closed when readiness arrives later", () => {

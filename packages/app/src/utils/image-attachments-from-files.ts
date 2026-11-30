@@ -53,6 +53,18 @@ export function collectImageFilesFromClipboardData(
   });
 }
 
+export async function readImagePasteWithDesktopFallback(
+  files: ClipboardImageFile[],
+  readDesktopImage?: () => Promise<string | null>,
+): Promise<ClipboardImageFile[]> {
+  if (files.length > 0 || !readDesktopImage) return files;
+  const encoded = await readDesktopImage();
+  if (!encoded) return [];
+  const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+  const mimeType = "image/png";
+  return [{ file: new File([bytes], "pasted-image.png", { type: mimeType }), mimeType }];
+}
+
 export async function filesToImageAttachments(
   files: readonly ClipboardImageFile[],
 ): Promise<ImageAttachmentFromFile[]> {

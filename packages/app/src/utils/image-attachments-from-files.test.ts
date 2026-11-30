@@ -3,6 +3,7 @@ import {
   collectImageFilesFromClipboardData,
   collectTransferredFiles,
   filesToImageAttachments,
+  readImagePasteWithDesktopFallback,
 } from "./image-attachments-from-files";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
 import type { AttachmentStore } from "@/attachments/types";
@@ -203,5 +204,28 @@ describe("filesToImageAttachments", () => {
 
     expect(attachment?.storageType).toBe("web-indexeddb");
     expect(attachment?.byteSize).toBe(4 * 1024 * 1024);
+  });
+});
+
+describe("readImagePasteWithDesktopFallback", () => {
+  it("recovers a PNG when the paste event delivered no files", async () => {
+    const results = await readImagePasteWithDesktopFallback([], async () => "iVBORw==");
+    expect(results).toHaveLength(1);
+    expect(results[0]?.file.name).toBe("pasted-image.png");
+    expect(results[0]?.mimeType).toBe("image/png");
+    expect(Array.from(new Uint8Array(await results[0]!.file.arrayBuffer()))).toEqual([
+      137, 80, 78, 71,
+    ]);
+  });
+
+  it("leaves normal images untouched and does not query the desktop clipboard twice", async () => {
+    const file = new File(["image"], "paste.png", { type: "image/png" });
+    const files = [{ file, mimeType: "image/png" }];
+    await expect(
+      readImagePasteWithDesktopFallback(files, async () => {
+        throw new Error("should not run");
+      }),
+    ).resolves.toBe(files);
+    await expect(readImagePasteWithDesktopFallback([], async () => null)).resolves.toEqual([]);
   });
 });

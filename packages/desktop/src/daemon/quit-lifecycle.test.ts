@@ -172,6 +172,34 @@ describe("quit-lifecycle", () => {
     expect(events).not.toContain("second-prevent-default");
   });
 
+  it("exits the UI without starting an update if daemon shutdown is unresponsive", async () => {
+    const stop = deferred<boolean>();
+    const deadline = new AbortController();
+    const events: string[] = [];
+    const lifecycle = createQuitLifecycle({
+      app: { exit: (code) => events.push(`exit:${code}`) },
+      closeTransportSessions: () => {},
+      stopDesktopManagedDaemonIfNeeded: () => stop.promise,
+      installAppUpdateOnQuit: async () => {
+        events.push("update");
+        return false;
+      },
+      createUpdateDeadlineSignal: () => new AbortController().signal,
+      createDaemonStopDeadlineSignal: () => deadline.signal,
+      onStopError: () => events.push("stop-error"),
+      onUpdateError: () => events.push("update-error"),
+    });
+
+    expect(lifecycle.isQuitting()).toBe(false);
+    lifecycle.handleBeforeQuit({ preventDefault: () => {} });
+    expect(lifecycle.isQuitting()).toBe(true);
+    deadline.abort();
+    await waitForQuitLifecycle();
+    stop.resolve(true);
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["stop-error", "exit:0"]);
+  });
+
   it("lets the updater own process exit when a validated update is installing", async () => {
     const exits: number[] = [];
     const quitLifecycle = createQuitLifecycle({

@@ -1,3 +1,4 @@
+import { getDesktopHost } from "@/desktop/host";
 import { useUpdateTransientBlocker } from "@/desktop/dev-update/transient-state";
 import { useKeyboardFocusSurface } from "@/keyboard";
 import type { SendShortcut } from "@/hooks/use-settings";
@@ -64,6 +65,7 @@ import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities
 import {
   collectImageFilesFromClipboardData,
   filesToImageAttachments,
+  readImagePasteWithDesktopFallback,
 } from "@/utils/image-attachments-from-files";
 import type { ComposerAttachment } from "@/attachments/types";
 import type { ImageAttachment, MessagePayload, TextReplacement } from "@/composer/types";
@@ -520,21 +522,21 @@ function getTextInputNativeElement(current: ComposerTextInputHandle | null): HTM
 
 interface PasteEffectArgs {
   textarea: HTMLElement | null;
-  isConnected: boolean;
   disabled: boolean;
   isDictating: boolean;
   isRealtimeVoiceForCurrentAgent: boolean;
   onAddImages: ((images: ImageAttachment[]) => void) | undefined;
+  onPasteError: (message: string) => void;
 }
 
 function usePasteEffect(args: PasteEffectArgs): void {
   const {
     textarea,
-    isConnected,
     disabled,
     isDictating,
     isRealtimeVoiceForCurrentAgent,
     onAddImages,
+    onPasteError,
   } = args;
 
   useEffect(() => {
@@ -547,22 +549,34 @@ function usePasteEffect(args: PasteEffectArgs): void {
       if (disabled || isDictating || isRealtimeVoiceForCurrentAgent) return;
 
       const imageFiles = collectImageFilesFromClipboardData(event.clipboardData);
+      let readDesktopImage: (() => Promise<string | null>) | undefined;
       if (imageFiles.length === 0) {
-        if (pasteLinkedClipboardText(textarea, event.clipboardData)) event.preventDefault();
-        return;
-      }
-      if (!isConnected || !onAddImages) return;
-
-      event.preventDefault();
-
-      void filesToImageAttachments(imageFiles)
-        .then((pastedAttachments) => {
-          if (disposed || pastedAttachments.length === 0) return;
-          onAddImages(pastedAttachments);
+        if (pasteLinkedClipboardText(textarea, event.clipboardData)) {
+          event.preventDefault();
           return;
+        }
+        // macOS can retain the PNG even when Chromium exposes no file in the paste event.
+        // Never use the native clipboard fallback for synthetic events or regular text.
+        if (!event.isTrusted || event.clipboardData?.getData("text/plain")) return;
+        const desktop = getDesktopHost();
+        if (desktop?.platform !== "darwin" || !desktop.clipboard) return;
+        readDesktopImage = desktop.clipboard.readImageForPaste;
+      }
+      if (!onAddImages) return;
+      if (imageFiles.length > 0) event.preventDefault();
+
+      // Attachment data belongs to the local draft. A connecting daemon can
+      // prevent sending, but must not discard an image staged before it is ready.
+      void readImagePasteWithDesktopFallback(imageFiles, readDesktopImage)
+        .then(async (files) => {
+          if (disposed || files.length === 0) return;
+          const attachments = await filesToImageAttachments(files);
+          if (disposed) return;
+          if (attachments.length > 0) onAddImages(attachments);
+          if (attachments.length !== files.length) onPasteError("Could not save pasted image.");
         })
-        .catch((error) => {
-          console.error("[MessageInput] Failed to process pasted images:", error);
+        .catch(() => {
+          if (!disposed) onPasteError("Could not read pasted image.");
         });
     };
 
@@ -571,7 +585,7 @@ function usePasteEffect(args: PasteEffectArgs): void {
       disposed = true;
       textarea.removeEventListener?.("paste", handlePaste);
     };
-  }, [disabled, textarea, isConnected, isDictating, isRealtimeVoiceForCurrentAgent, onAddImages]);
+  }, [disabled, textarea, isDictating, isRealtimeVoiceForCurrentAgent, onAddImages, onPasteError]);
 }
 
 function useAutoFocusOnWebEffect(
@@ -1850,13 +1864,21 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       handleAlternateSendAction();
     }, [alternateSendAction, handleAlternateSendAction]);
 
+    const handlePasteError = useCallback(
+      (message: string) => {
+        console.error("[MessageInput] Image paste failed:", message);
+        toast.error(t("composer.errors.pasteImageFailed"));
+      },
+      [t, toast],
+    );
+
     usePasteEffect({
       textarea: webTextArea,
-      isConnected,
       disabled,
       isDictating,
       isRealtimeVoiceForCurrentAgent,
       onAddImages,
+      onPasteError: handlePasteError,
     });
 
     const handleSelectionChange = useCallback(
@@ -1989,14 +2011,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       setIsInputFocused(false);
       onFocusChange?.(false);
     }, [onFocusChange]);
-
-    const handlePasteError = useCallback(
-      (message: string) => {
-        console.error("[MessageInput] Native paste failed:", message);
-        toast.error(t("composer.errors.pasteImageFailed"));
-      },
-      [t, toast],
-    );
 
     const attachButtonStyle = useCallback(
       ({ hovered, pressed }: { hovered?: boolean; pressed?: boolean }) => [

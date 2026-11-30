@@ -238,6 +238,7 @@ export interface DesktopHostBridge {
   microphone?: DesktopMicrophoneBridge;
   devUpdate?: DesktopDevUpdateBridge;
   platform?: string;
+  clipboard?: { readImageForPaste(): Promise<string | null> };
   windowChromeMode?: string;
   invoke?: DesktopInvokeBridge["invoke"];
   getPendingOpenProject?: () => Promise<string | null>;

@@ -69,6 +69,10 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
     start: (sourceId: string) => ipcRenderer.invoke("paseo:usage:authenticate", sourceId),
   },
   platform: process.platform,
+  clipboard: {
+    readImageForPaste: () =>
+      ipcRenderer.invoke("paseo:clipboard:readImageForPaste") as Promise<string | null>,
+  },
   microphone: {
     getStatus: () => ipcRenderer.invoke("paseo:microphone:status") as Promise<string>,
     requestAccess: () => ipcRenderer.invoke("paseo:microphone:request") as Promise<string>,

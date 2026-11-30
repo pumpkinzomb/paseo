@@ -21,6 +21,7 @@ interface ExternalQuitSignalSource {
 interface QuitLifecycle {
   handleBeforeQuit(event: BeforeQuitEvent): void;
   handleBeforeQuitForUpdate(): void;
+  isQuitting(): boolean;
 }
 
 interface DeferredUpdateQuit {
@@ -73,7 +74,7 @@ export async function stopDesktopManagedDaemonOnQuitIfNeeded(
   return true;
 }
 
-function waitForUpdateDeadline(signal: AbortSignal): Promise<boolean> {
+function waitForDeadline(signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) {
     return Promise.resolve(false);
   }
@@ -98,6 +99,7 @@ export function createQuitLifecycle({
   stopDesktopManagedDaemonIfNeeded,
   installAppUpdateOnQuit,
   createUpdateDeadlineSignal,
+  createDaemonStopDeadlineSignal = () => AbortSignal.timeout(20_000),
   onStopError,
   onUpdateError,
 }: {
@@ -107,6 +109,7 @@ export function createQuitLifecycle({
   stopDesktopManagedDaemonIfNeeded: () => Promise<boolean>;
   installAppUpdateOnQuit: (signal: AbortSignal) => Promise<boolean>;
   createUpdateDeadlineSignal: () => AbortSignal;
+  createDaemonStopDeadlineSignal?: () => AbortSignal;
   onStopError: (error: unknown) => void;
   onUpdateError: (error: unknown) => void;
 }): QuitLifecycle {
@@ -132,10 +135,26 @@ export function createQuitLifecycle({
     event.preventDefault();
 
     void (async () => {
-      try {
-        await stopDesktopManagedDaemonIfNeeded();
-      } catch (error) {
-        onStopError(error);
+      const stopDeadline = createDaemonStopDeadlineSignal();
+      let daemonStopTimedOut = false;
+      const stopFinished = await Promise.race([
+        Promise.resolve()
+          .then(stopDesktopManagedDaemonIfNeeded)
+          .then(
+            () => true,
+            (error) => {
+              if (!daemonStopTimedOut) onStopError(error);
+              return true;
+            },
+          ),
+        waitForDeadline(stopDeadline),
+      ]);
+      if (!stopFinished) {
+        daemonStopTimedOut = true;
+        onStopError(new Error("Timed out waiting for the managed daemon on quit."));
+        // Do not begin an update while the previous shutdown is still unconfirmed.
+        app.exit(0);
+        return;
       }
 
       const signal = createUpdateDeadlineSignal();
@@ -143,14 +162,11 @@ export function createQuitLifecycle({
         onUpdateError(error);
         return false;
       });
-      const installingUpdate = await Promise.race([
-        updateInstallation,
-        waitForUpdateDeadline(signal),
-      ]);
+      const installingUpdate = await Promise.race([updateInstallation, waitForDeadline(signal)]);
       if (installingUpdate) {
         const handoffStarted = await Promise.race([
           updateQuit.promise,
-          waitForUpdateDeadline(createUpdateDeadlineSignal()),
+          waitForDeadline(createUpdateDeadlineSignal()),
         ]);
         if (handoffStarted) {
           return;
@@ -163,6 +179,7 @@ export function createQuitLifecycle({
 
   return {
     handleBeforeQuit,
+    isQuitting: () => quitting || quittingForUpdate || isDevUpdateCommitted(),
     handleBeforeQuitForUpdate() {
       quittingForUpdate = true;
       updateQuit.resolve();
