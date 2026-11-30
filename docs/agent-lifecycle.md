@@ -185,6 +185,22 @@ Permission requests are notification checkpoints, not the end of that subscripti
 The permission notification includes the normalized request plus the child and request IDs, so the caller can inspect it and respond without fetching agent status.
 A watched child that closes before its finish event also notifies the caller so delegated work cannot disappear silently during archive or workspace teardown.
 
+### Independent project leads
+
+Supervision links between project leads are separate from worker ownership. Each linked lead
+keeps its own conversation, workspace, sidebar position and workers. An independent lead can
+create an already-linked lead with `create_project_lead`, or propose an existing different lead as
+`supervisor` or `subordinate` using `request_project_lead_link`. The proposal is not a link.
+Only its addressed lead can accept or decline; the requester can withdraw it. A missed wakeup
+does not lose the request: both participants can discover pending requests after a daemon restart
+with `list_project_lead_requests`.
+
+The owner can set an exact link directly from the Project Leads track or by sending
+`/lead-link supervisor <lead ID>` or `/lead-link subordinate <lead ID>` in the relevant lead chat.
+The command is handled by the authenticated host, not interpreted by a provider. A lead cannot
+move an already-supervised lead to a new coordinator: the owner must unlink the old relationship
+first. The host rechecks cycle and supervisor constraints when accepting, not just when proposing.
+
 ## Provider-managed child agents
 
 Some providers can create their own child sessions inside one provider runtime. OMP's task tool reports these with `child_session` events; `AgentManager` imports the live provider handle, stamps `paseo.parent-agent-id`, and surfaces the result as a normal subagent in the parent's subagents track.

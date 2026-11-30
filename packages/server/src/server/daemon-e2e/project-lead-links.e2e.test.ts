@@ -162,7 +162,8 @@ test("a bound lead creates a visible independent project lead and that lead can 
   const cwdA = join(root, "company");
   const cwdB = join(cwdA, "lead work");
   const cwdC = join(cwdA, "second lead");
-  await Promise.all([mkdir(cwdB, { recursive: true }), mkdir(cwdC, { recursive: true })]);
+  const cwdD = join(root, "other company");
+  await Promise.all([cwdB, cwdC, cwdD].map((cwd) => mkdir(cwd, { recursive: true })));
   const launchServers = new Map<string, { url: string; headers?: Record<string, string> }>();
   const ctx = await createDaemonTestContext({
     paseoHomeRoot: join(root, "state"),
@@ -259,6 +260,7 @@ test("a bound lead creates a visible independent project lead and that lead can 
     );
     expect(source).toBeDefined();
     expect(source?.parentWorkspaceId).toBeFalsy();
+    expect(source?.projectId).toBe(room.projectId);
     expect((await call(parentMcp, "list_project_leads", {})).structuredContent).toMatchObject({
       leads: [{ agentId: childId, workspaceId }],
     });
@@ -293,6 +295,61 @@ test("a bound lead creates a visible independent project lead and that lead can 
     expect((await call(await bound(task.agentId!), "create_project_lead", request)).isError).toBe(
       true,
     );
+    const spareRoom = (await owner.createWorkspace({ source: { kind: "directory", path: cwdD } })).workspace!;
+    expect(spareRoom.projectId).not.toBe(room.projectId);
+    const spare = await owner.createAgent({
+      provider: "codex", cwd: cwdD, workspaceId: spareRoom.id,
+      title: "Already existing Lead", labels: { "paseo.role": "assistant" },
+    });
+    const spareMcp = await bound(spare.id);
+    const proposals = "list_project_lead_requests";
+    const propose = "request_project_lead_link";
+    const respond = "respond_to_project_lead_request";
+    const getProposal = (response: Awaited<ReturnType<typeof call>>) => {
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      return (response.structuredContent as { request: { id: string } }).request.id;
+    };
+    await owner.updateAgent(parent.id, {
+      projectLeadLink: { projectLeadId: childId, linked: false },
+    });
+    const sameProject = getProposal(await call(childMcp, propose, {
+      agentId: parent.id, direction: "supervisor",
+    }));
+    expect((await call(parentMcp, respond, { requestId: sameProject, decision: "accept" })).structuredContent)
+      .toMatchObject({ status: "linked", coordinatorId: parent.id, projectLeadId: childId });
+    const asOwner = `/lead-link subordinate ${spare.id}`;
+    await expect(ctx.client.sendAgentMessage(parent.id, asOwner)).rejects.toThrow("Authenticated owner");
+    expect((await call(legacy, propose, { agentId: spare.id, direction: "subordinate" })).isError).toBe(true);
+    const requestId = getProposal(await call(spareMcp, propose, {
+      agentId: parent.id, direction: "supervisor",
+    }));
+    expect((await call(parentMcp, proposals, {})).structuredContent)
+      .toMatchObject({ requests: [{ id: requestId, coordinatorId: parent.id, projectLeadId: spare.id }] });
+    expect((await call(childMcp, proposals, {})).structuredContent).toEqual({ requests: [] });
+    expect((await call(spareMcp, respond, { requestId, decision: "accept" })).isError).toBe(true);
+    expect((await call(childMcp, respond, { requestId, decision: "accept" })).isError).toBe(true);
+    const linkedIds = async () => ((await call(parentMcp, "list_project_leads", {})).structuredContent as {
+      leads: { agentId: string }[];
+    }).leads.map((lead) => lead.agentId);
+    expect(await linkedIds()).not.toContain(spare.id);
+    expect((await call(parentMcp, respond, { requestId, decision: "accept" })).structuredContent)
+      .toMatchObject({ status: "linked", projectLeadId: spare.id });
+    expect(await linkedIds()).toContain(spare.id);
+    expect((await call(childMcp, propose, { agentId: spare.id, direction: "subordinate" })).isError).toBe(true);
+    const unlink = () => owner.updateAgent(parent.id, { projectLeadLink: { projectLeadId: spare.id, linked: false } });
+    await unlink();
+    const incoming = getProposal(await call(parentMcp, propose, { agentId: spare.id, direction: "subordinate" }));
+    expect((await call(spareMcp, respond, { requestId: incoming, decision: "accept" })).structuredContent)
+      .toMatchObject({ status: "linked" });
+    await unlink();
+    const stale = getProposal(await call(spareMcp, propose, { agentId: childId, direction: "supervisor" }));
+    await expect(owner.sendAgentMessage(parent.id, asOwner)).resolves.toBeDefined();
+    expect(await linkedIds()).toContain(spare.id);
+    expect((await call(childMcp, respond, { requestId: stale, decision: "accept" })).isError).toBe(true);
+    expect((await owner.fetchAgent(spare.id))?.agent).toMatchObject({
+      id: spare.id, labels: { "paseo.role": "assistant" }, workspaceId: spareRoom.id,
+    });
+    expect((await owner.fetchAgent(task.agentId!))?.agent.labels["paseo.parent-agent-id"]).toBe(childId);
     result(
       await call(parentMcp, "send_agent_prompt", {
         agentId: childId,
@@ -342,4 +399,4 @@ test("a bound lead creates a visible independent project lead and that lead can 
     await ctx.cleanup();
     await rm(root, { recursive: true, force: true });
   }
-}, 30000);
+}, 60_000);

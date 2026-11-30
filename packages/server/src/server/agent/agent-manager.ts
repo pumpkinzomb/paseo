@@ -1,3 +1,4 @@
+import { ProjectLeadRequests, type ProjectLeadDirection } from "./project-lead-requests.js";
 import { ACCOUNT_PROFILE_ENV } from "./account-profile.js";
 import { chooseAccountProfile, type AccountPoolBinding, type AccountRoutePolicy, type AccountRouteProfile } from "./account-profile-router.js";
 import {
@@ -1043,6 +1044,7 @@ export class AgentManager {
   private readonly idFactory: () => string;
   private readonly registry?: AgentStorage;
   private readonly paseoHome?: string;
+  private readonly projectLeadRequests?: ProjectLeadRequests;
   private readonly durableTimelineStore?: AgentTimelineStore;
   private readonly previousStatuses = new Map<string, AgentLifecycleStatus>();
   private readonly backgroundTasks = new Set<Promise<void>>();
@@ -1096,6 +1098,9 @@ export class AgentManager {
 
   constructor(options: AgentManagerOptions) {
     this.paseoHome = options.paseoHome;
+    if (this.paseoHome) this.projectLeadRequests = new ProjectLeadRequests(
+      resolve(this.paseoHome, "project-lead-link-requests.json"),
+    );
     this.workspaceIsActive = options.workspaceIsActive;
     this.leadAccountRouting = options.leadAccountRouting;
     this.updateAdmission = resolveUpdateAdmission(options.updateAdmission);
@@ -3824,6 +3829,56 @@ export class AgentManager {
     });
   }
 
+  private requireProjectLeadRequests() {
+    if (!this.projectLeadRequests) throw Error("Project lead requests are not configured.");
+    return this.projectLeadRequests;
+  }
+
+  private async assertProjectLeadWorkspaceActive(workspaceId: string | undefined) {
+    this.assertWorkspaceNotDeleting(workspaceId);
+    if (!workspaceId || (this.workspaceIsActive && !(await this.workspaceIsActive(workspaceId))))
+      throw Error("Choose two leads in active workspaces.");
+    this.assertWorkspaceNotDeleting(workspaceId);
+  }
+
+  async recordOwnerProjectLeadCommand(agentId: string, text: string, messageId?: string) {
+    const agent = this.getAgent(agentId);
+    if (!agent) return;
+    if (agent.session && messageId) this.recordSubmittedPrompt(agent, text, messageId, "accepted");
+    await this.appendTimelineItem(agentId, {
+      type: "assistant_message",
+      text: "프로젝트 리드 연결을 저장했어. 대화, 작업공간, 기존 작업자에는 변경이 없어.",
+    });
+  }
+
+  async requestProjectLeadLink(actorId: string, otherId: string, direction: ProjectLeadDirection) {
+    return this.requireProjectLeadRequests().request(actorId, otherId, direction, async (pair) => {
+      const records = await this.requireRegistry().listAll();
+      const coordinator = records.find((record) => record.id === pair.coordinatorId);
+      const target = records.find((record) => record.id === pair.projectLeadId);
+      if (!coordinator || !target) throw Error("Choose two existing independent leads on this host.");
+      await this.assertProjectLeadWorkspaceActive(coordinator.workspaceId);
+      await this.assertProjectLeadWorkspaceActive(target.workspaceId);
+      planProjectLeadLink(coordinator, records, { projectLeadId: pair.projectLeadId, linked: true });
+      return readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]).includes(pair.projectLeadId);
+    });
+  }
+
+  listProjectLeadRequests(actorId: string) {
+    return this.requireProjectLeadRequests().list(actorId);
+  }
+
+  respondToProjectLeadRequest(
+    actorId: string, requestId: string, decision: "accept" | "decline" | "withdraw",
+    authorized: () => boolean,
+  ) {
+    return this.requireProjectLeadRequests().respond(actorId, requestId, decision, authorized, async (request) => {
+      await this.changeProjectLeadLink(
+        request.coordinatorId, { projectLeadId: request.projectLeadId, linked: true }, authorized,
+      );
+    });
+  }
+
   private projectLeadLinkTail: Promise<unknown> = Promise.resolve();
 
   async changeProjectLeadLink(
@@ -3839,6 +3894,12 @@ export class AgentManager {
         if (!coordinator || !isIndependentLead(coordinator))
           throw Error("Coordinator must be an independent lead");
         const next = planProjectLeadLink(coordinator, records, change);
+        if (change.linked) {
+          await this.assertProjectLeadWorkspaceActive(coordinator.workspaceId);
+          await this.assertProjectLeadWorkspaceActive(
+            records.find((record) => record.id === change.projectLeadId)?.workspaceId,
+          );
+        }
         if (!authorized()) throw Error("Owner authorization expired");
         const current = readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]);
         if (next.length === current.length && next.every((id, i) => id === current[i])) return;

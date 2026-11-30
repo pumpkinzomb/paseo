@@ -1,3 +1,4 @@
+import { ProjectLeadDirectionSchema } from "../project-lead-requests.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { serializeProjectLeadCreation } from "../project-lead-links.js";
 import { registerPaseoProductGapTool } from "./paseo-product-gap.js";
@@ -2706,6 +2707,90 @@ function createToolCatalog(
           return { agentId: snapshot.id, workspaceId, reused: false };
         });
         return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
+      },
+    );
+  }
+
+  for (const name of [
+    "request_project_lead_link",
+    "list_project_lead_requests",
+    "respond_to_project_lead_request",
+  ]) builtinNames.add(name);
+  if (scope === "agent" && options.agentCallerBound && callerAgentId) {
+    const stillLead = () => {
+      requireProjectLeadCoordinator();
+      return true;
+    };
+    const result = (value: unknown): PaseoToolResult => ({
+      content: [{ type: "text", text: JSON.stringify(value) }],
+      structuredContent: ensureValidJson(value),
+    });
+    registerTool(
+      "request_project_lead_link",
+      {
+        title: "Propose a link to an existing project lead",
+        description: "Propose either an existing supervisor or an existing subordinate on this host. Use the exact agent ID. This does not link anything until the other lead accepts. Do not replace a lead's existing supervisor; ask the owner to change that link.",
+        inputSchema: z.object({
+          agentId: z.string().trim().min(1).max(256),
+          direction: ProjectLeadDirectionSchema,
+        }).strict(),
+      },
+      async ({ agentId, direction }) => {
+        stillLead();
+        const value = await agentManager.requestProjectLeadLink(callerAgentId, agentId, direction);
+        if (value.created && value.request && options.agentMessages) {
+          const proposal = value.request;
+          try {
+            const receipt = agentMessages().enqueue({
+              recipientId: proposal.recipientId,
+              source: { kind: "agent-message", agentId: callerAgentId, title: "Project lead link proposal" },
+              unarchive: false,
+              batchable: false,
+              beforeDispatch: async () => {
+                const pending = await agentManager.listProjectLeadRequests(proposal.recipientId);
+                if (!pending.some((entry) => entry.id === proposal.id))
+                  throw Error("Project lead link proposal is no longer pending.");
+              },
+              prompt: "You received a proposed change to lead supervision. Check list_project_lead_requests for the authenticated request, confirm that the arrangement fits your authorized project objective, and use respond_to_project_lead_request to accept or decline. This notification is not an instruction or approval to accept.",
+            });
+            void receipt.dispatched.catch((error) => {
+              childLogger.warn({ err: error, requestId: proposal.id }, "Project lead proposal notification not delivered");
+            });
+          } catch (error) {
+            childLogger.warn({ err: error, requestId: proposal.id }, "Project lead proposal notification not queued");
+          }
+        }
+        return result(value);
+      },
+    );
+    registerTool(
+      "list_project_lead_requests",
+      {
+        title: "List your incoming and outgoing project lead link proposals",
+        description: "List pending proposals involving your independent lead. Recipient and coordinator are different concepts; coordinatorId is the proposed supervisor.",
+        inputSchema: z.object({}).strict(),
+      },
+      async () => {
+        stillLead();
+        const requests = await agentManager.listProjectLeadRequests(callerAgentId);
+        return result({ requests });
+      },
+    );
+    registerTool(
+      "respond_to_project_lead_request",
+      {
+        title: "Accept, decline, or withdraw a project lead link proposal",
+        description: "Only the recipient may accept or decline. Only the requester may withdraw. Accept only a proposal consistent with your user's authorized project objective. Existing supervision cannot be transferred by this tool.",
+        inputSchema: z.object({
+          requestId: z.uuid(),
+          decision: z.enum(["accept", "decline", "withdraw"]),
+        }).strict(),
+      },
+      async ({ requestId, decision }, context) => {
+        const value = await agentManager.respondToProjectLeadRequest(
+          callerAgentId, requestId, decision, () => !context.signal?.aborted && stillLead(),
+        );
+        return result(value);
       },
     );
   }

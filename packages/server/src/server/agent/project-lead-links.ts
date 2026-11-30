@@ -42,7 +42,7 @@ export function planProjectLeadLink(
       readProjectLeadIds(record.metadata[PROJECT_LEAD_LINKS_KEY]).includes(target.id),
     )
   )
-    throw Error("This project lead is already linked to a different coordinator");
+    throw Error("This project lead is already linked to a different coordinator; ask the owner to change the existing link");
 
   return [...new Set([...current, target.id])];
 }

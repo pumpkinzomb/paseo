@@ -1,3 +1,4 @@
+import { parseOwnerProjectLeadCommand, projectLeadPair } from "./agent/project-lead-requests.js";
 import { isRegisteredMaintenanceLead } from "./agent/tools/paseo-product-gap.js";
 import { verifyTaskFailedDependencyScratch } from "./workspace-managed-dependencies.js";
 import {
@@ -3952,7 +3953,7 @@ export class Session {
       case "project.icon.set.request":
         return this.handleProjectIconSetRequest(msg);
       case "send_agent_message_request":
-        return this.handleSendAgentMessageRequest(msg);
+        return this.handleSendAgentMessageRequest(msg, source);
       case "wait_for_finish_request":
         return this.handleWaitForFinish(msg.agentId, msg.requestId, msg.timeoutMs);
       case "create_agent_request":
@@ -12029,6 +12030,7 @@ export class Session {
 
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+    source?: object,
   ): Promise<void> {
     const resolved = await this.resolveAgentIdentifier(msg.agentId);
     if (!resolved.ok) {
@@ -12092,6 +12094,20 @@ export class Session {
           deliveryStatus = "queued";
           queued();
           await receipt.dispatched;
+          return;
+        }
+        const leadLink = !msg.images?.length && !msg.attachments?.length
+          ? parseOwnerProjectLeadCommand(msg.text) : undefined;
+        if (leadLink) {
+          const isAuthorized = () =>
+            Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) && !this.isCleanedUp &&
+            this.authorization.allowsPermission("workspace.manage") &&
+            this.authorization.allowsPermission("access.manage");
+          if (!isAuthorized()) throw Error("Authenticated owner permission required to manage project leads");
+          const { coordinatorId, projectLeadId } = projectLeadPair(agentId, leadLink.agentId, leadLink.direction);
+          await this.agentManager.changeProjectLeadLink(coordinatorId, { projectLeadId, linked: true }, isAuthorized);
+          await this.agentManager.recordOwnerProjectLeadCommand(agentId, msg.text, msg.messageId)
+            .catch((error) => this.sessionLogger.warn({ err: error, agentId }, "Could not record linked-lead confirmation"));
           return;
         }
         if (
