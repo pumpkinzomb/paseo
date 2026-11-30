@@ -279,7 +279,11 @@ function buildAgentManagerSpies() {
     steerOrReplaceActiveTurn: async () => ({ status: "inactive" as const }),
     tryRunOutOfBand: vi.fn().mockReturnValue(false),
     subscribe: vi.fn().mockReturnValue(() => {}),
-    streamAgent: vi.fn(() => (async function* noop() {})()),
+    streamAgent: vi.fn(() =>
+      (async function* accepted() {
+        yield { type: "turn_started", provider: "claude", turnId: "synthetic-accepted-turn" } as const;
+      })(),
+    ),
     waitForAgentRunStart: vi.fn().mockResolvedValue(undefined),
     respondToPermission: vi.fn(),
     cancelAgentRun: vi.fn(),
