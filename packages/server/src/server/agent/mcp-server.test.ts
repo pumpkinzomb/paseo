@@ -1263,6 +1263,7 @@ describe("browser MCP tools", () => {
       browserToolsEnabled: true,
       browserToolsBroker: { execute } as never,
       callerAgentId: "agent-1",
+      agentCallerBound: true,
       logger,
     });
     const tool = registeredTool(server, "browser_list_tabs");
@@ -1271,6 +1272,7 @@ describe("browser MCP tools", () => {
 
     expect(execute).toHaveBeenCalledWith({
       agentId: "agent-1",
+      agentBrowserIsolation: true,
       cwd: REPO_CWD,
       workspaceId: BROWSER_WORKSPACE_ID,
       command: { command: "list_tabs", args: {} },
@@ -1285,6 +1287,17 @@ describe("browser MCP tools", () => {
       ok: true,
       result: { command: "list_tabs", tabs: [] },
       context: { agentId: "agent-1", cwd: REPO_CWD, workspaceId: BROWSER_WORKSPACE_ID },
+    });
+
+    await tool.handler({ profile: "shared" });
+    expect(execute.mock.lastCall?.[0]).toMatchObject({
+      agentId: "agent-1", command: { command: "list_tabs" },
+    });
+    expect(execute.mock.lastCall?.[0]).not.toHaveProperty("agentBrowserIsolation");
+    const privateId = "agent-browser-11111111-1111-4111-8111-111111111111";
+    await registeredTool(server, "browser_snapshot").handler({ browserId: privateId });
+    expect(execute.mock.lastCall?.[0]).toMatchObject({
+      agentBrowserIsolation: true, command: { command: "snapshot", args: { browserId: privateId } },
     });
   });
 

@@ -35,7 +35,7 @@ export function BrowserWorkspaceContent({
   const browsers = useBrowserStore((state) => state.browsersById);
   const [focused, setFocused] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pages = useMemo(
+  const allPages = useMemo(
     () =>
       (panel?.browserIds ?? [])
         .map((id) => browsers[id])
@@ -43,8 +43,10 @@ export function BrowserWorkspaceContent({
     [panel, browsers],
   );
   const selectedId =
-    pages.find((page) => page.browserId === panel?.activeBrowserId)?.browserId ??
-    pages[0]?.browserId;
+    allPages.find((page) => page.browserId === panel?.activeBrowserId)?.browserId ??
+    allPages[0]?.browserId;
+  const agentScopeKey = selectedId ? browsers[selectedId]?.agentScopeKey : undefined;
+  const pages = allPages.filter((page) => page.agentScopeKey === agentScopeKey);
   const rootId = `workspace-browser-${workspaceKey}`;
   const focusBrowser = useCallback(() => setFocused(true), []);
 
@@ -71,9 +73,16 @@ export function BrowserWorkspaceContent({
 
   const newPage = useCallback(() => {
     if (!workspaceKey) return;
+    if (agentScopeKey) {
+      const personalPage = allPages.find((page) => !page.agentScopeKey);
+      if (personalPage) {
+        useWorkspaceBrowserStore.getState().selectPage(workspaceKey, personalPage.browserId);
+        return;
+      }
+    }
     const { browserId } = createWorkspaceBrowser();
     useWorkspaceBrowserStore.getState().openPage(workspaceKey, browserId);
-  }, [workspaceKey]);
+  }, [agentScopeKey, allPages, workspaceKey]);
   const closePage = useCallback(
     (browserId: string) => {
       if (!workspaceKey) return;
@@ -104,7 +113,14 @@ export function BrowserWorkspaceContent({
             />
           ))}
         </ScrollView>
-        <ToolbarButton style={styles.tabButton} label={t("browserDock.newPage")} onPress={newPage}>
+        {agentScopeKey ? (
+          <Text style={styles.agentBrowserLabel}>{t("browserDock.agentBrowser")}</Text>
+        ) : null}
+        <ToolbarButton
+          style={styles.tabButton}
+          label={t(agentScopeKey ? "browserDock.personalBrowser" : "browserDock.newPage")}
+          onPress={newPage}
+        >
           <PlusIcon size={15} uniProps={iconColor} />
         </ToolbarButton>
       </View>
@@ -200,6 +216,7 @@ const styles = StyleSheet.create((theme) => ({
     height: 28,
     justifyContent: "center",
   },
+  agentBrowserLabel: { color: theme.colors.foregroundMuted, fontSize: 11, alignSelf: "center" },
   tabButton: { width: 24, height: 24 },
   tabText: { color: theme.colors.foreground, fontSize: 12, lineHeight: 16 },
   body: { flex: 1, minHeight: 0 },

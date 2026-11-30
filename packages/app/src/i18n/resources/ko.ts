@@ -491,6 +491,8 @@ export const ko: TranslationResources = {
     },
   },
   browserDock: {
+    agentBrowser: "에이전트 브라우저",
+    personalBrowser: "개인 브라우저",
     title: "브라우저",
     open: "브라우저 열기",
     hide: "브라우저 숨기기",

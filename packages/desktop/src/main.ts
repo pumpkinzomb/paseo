@@ -97,6 +97,12 @@ import {
   listPaseoBrowserProfileGuests,
   readLegacyPaseoBrowserIds,
 } from "./features/browser-profile.js";
+import {
+  AgentBrowserProfileGrants,
+  agentBrowserPartition,
+  readAgentBrowserScope,
+  type AgentBrowserScope,
+} from "./features/browser-webviews/agent-profile.js";
 import { parseOpenProjectPathFromArgv } from "./open-project-routing.js";
 import {
   createDesktopWindowOwner,
@@ -177,10 +183,14 @@ log.info("[desktop] app startup", {
   isPackaged: app.isPackaged,
 });
 
+const agentBrowserGrants = new AgentBrowserProfileGrants();
+const agentBrowserSessions = new WeakSet<object>();
+
 interface AttachedBrowserInput {
   browserId: string;
   workspaceId: string;
   webContentsId: number;
+  agentScope?: AgentBrowserScope;
 }
 
 function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
@@ -201,10 +211,15 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   ) {
     return null;
   }
+  const agentScope =
+    record.agentScope === undefined ? undefined : readAgentBrowserScope(record.agentScope);
+  if (agentScope === null || (agentScope && agentScope.workspaceId !== record.workspaceId))
+    return null;
   return {
     browserId: record.browserId.trim(),
     workspaceId: record.workspaceId.trim(),
     webContentsId: record.webContentsId,
+    ...(agentScope ? { agentScope } : {}),
   };
 }
 
@@ -428,15 +443,35 @@ ipcMain.handle("paseo:agent-navigation:ready", (event) => {
   return agentNavigationInbox.windowReady(event.sender.id);
 });
 
+ipcMain.handle("paseo:browser:prepare-agent-profile", (event, value: unknown) => {
+  const scope = readAgentBrowserScope(value);
+  if (!scope || !event.senderFrame || event.senderFrame !== event.sender.mainFrame)
+    throw new Error("Invalid agent browser profile request");
+  const partition = agentBrowserGrants.grant(event.sender.id, scope);
+  const profile = session.fromPartition(partition);
+  if (!agentBrowserSessions.has(profile)) {
+    profile.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    profile.setPermissionCheckHandler(() => false);
+    profile.on("will-download", (download) => download.preventDefault());
+    agentBrowserSessions.add(profile);
+  }
+  return partition;
+});
+
 ipcMain.handle("paseo:browser:register-attached", (event, rawInput: unknown) => {
   const input = readAttachedBrowserInput(rawInput);
   if (!input) {
     throw new Error("Invalid attached browser registration");
   }
+  const partition = input.agentScope && agentBrowserPartition(input.agentScope);
+  if (partition && !agentBrowserGrants.allows(event.sender.id, partition))
+    throw new Error("Agent browser profile was not prepared in this window");
   const registered = registerAttachedPaseoBrowser({
     ...input,
     sender: event.sender,
-    profileSession: getPaseoBrowserProfileSession(session),
+    profileSession: partition
+      ? session.fromPartition(partition)
+      : getPaseoBrowserProfileSession(session),
     findWebContents: (webContentsId) => webContents.fromId(webContentsId) ?? null,
   });
   if (!registered) {
@@ -816,12 +851,18 @@ async function createWindowImpl(
   }
   setupDefaultContextMenu(mainWindow);
   setupDragDropPrevention(mainWindow);
+  const browserHostId = mainWindow.webContents.id;
+  mainWindow.webContents.once("destroyed", () => agentBrowserGrants.drop(browserHostId));
   mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
-    if (!isPaseoBrowserWebviewAttach(params)) {
+    const allowAgentPartition = (partition: string | undefined) =>
+      agentBrowserGrants.allows(browserHostId, partition);
+    if (!isPaseoBrowserWebviewAttach(params, allowAgentPartition)) {
       event.preventDefault();
       return;
     }
     webPreferences.nodeIntegration = false;
+    if (allowAgentPartition(params.partition))
+      webPreferences.autoplayPolicy = "user-gesture-required";
     // The sandboxed keyboard preload must run in every frame so focused iframes keep
     // the same page-first shortcut boundary. Node integration remains disabled.
     webPreferences.nodeIntegrationInSubFrames = true;
@@ -854,11 +895,12 @@ async function createWindowImpl(
     contents.once("destroyed", () => {
       pendingBrowserWindowOpenRequests.delete(contents.id);
     });
-    installBrowserWindowOpenHandler({
-      contents,
-      sourceContents: contents,
-      mainWindow,
-    });
+    if (agentBrowserSessions.has(contents.session)) {
+      contents.setAudioMuted(true);
+      contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    } else {
+      installBrowserWindowOpenHandler({ contents, sourceContents: contents, mainWindow });
+    }
     contents.on("context-menu", (_contextMenuEvent, params) => {
       showBrowserWebviewContextMenu(mainWindow, contents, params);
     });

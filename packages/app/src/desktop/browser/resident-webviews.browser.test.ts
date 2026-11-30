@@ -218,6 +218,8 @@ describe("resident browser webviews", () => {
           },
         },
         browser: {
+          prepareAgentProfile: async () => "paseo-agent-browser-" + "c".repeat(64),
+          registerAttachedBrowser: profileHost.registerAttachedBrowser,
           executeAutomationCommand: async (req) => ({
             requestId: req.requestId,
             ok: true,
@@ -239,7 +241,7 @@ describe("resident browser webviews", () => {
       }),
       ensureResidentBrowserWebview: (input) => {
         browserId = input.browserId;
-        const webview = ensureTestBrowser(input)!;
+        const webview = ensureResidentBrowserWebview(input)!;
         Object.assign(webview, { getWebContentsId: () => 901 });
         return webview;
       },
@@ -248,6 +250,7 @@ describe("resident browser webviews", () => {
       receive({
         type: "browser.automation.execute.request",
         requestId: "pointer-test",
+        agentBrowserIsolation: true,
         workspaceId,
         agentId,
         command: { command: "new_tab", args: { url: "https://example.test" } },
@@ -273,9 +276,13 @@ describe("resident browser webviews", () => {
         });
       emitPoint();
       expect(pointer()).toBeNull();
-      presentBrowserWebview(browserId, getResidentBrowserWebview(browserId)!, host, clip, {
-        mode: "responsive",
-      });
+      const parkedGuest = getResidentBrowserWebview(browserId)!;
+      const parkedParent = parkedGuest.parentElement;
+      presentBrowserWebview(browserId, parkedGuest, host, clip, { mode: "responsive" });
+      expect(getResidentBrowserWebview(browserId)).toBe(parkedGuest);
+      expect(parkedGuest.parentElement).toBe(parkedParent);
+      expect(parkedGuest.getAttribute("partition")).toMatch(/^paseo-agent-browser-/);
+      expect(parkedGuest.hasAttribute("allowpopups")).toBe(false);
       expect(pointer()?.style.left).toBe("12px");
       await new Promise((resolve) => setTimeout(resolve, 700));
       expect(pointer()?.style.left).toBe("12px");

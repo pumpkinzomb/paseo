@@ -1,3 +1,4 @@
+import { readOpenedBrowserId } from "@/browser-chat-preview/opening";
 import { isTurnBoundary, isTurnTrigger } from "../turn-membership";
 import {
   getStreamItemMessageId,
@@ -100,7 +101,7 @@ function summaryRow(
 }
 
 function staysVisibleWhenCollapsed(item: StreamItem): boolean {
-  return isTurnTrigger(item) || item.kind === "compaction";
+  return isTurnTrigger(item) || item.kind === "compaction" || Boolean(readOpenedBrowserId(item));
 }
 
 function isAssistantReply(item: StreamItem): boolean {

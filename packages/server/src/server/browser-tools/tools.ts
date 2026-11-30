@@ -26,6 +26,7 @@ export interface RegisterBrowserToolsOptions {
   ) => void;
   broker: Pick<BrowserToolsBroker, "execute">;
   callerAgentId?: string;
+  preferAgentBrowser?: boolean;
   resolveCallerAgent: () => CallerAgentContext | null;
 }
 
@@ -63,16 +64,23 @@ const BrowserWaitInputSchema = z
     message: "browser_wait requires exactly one of text or url",
   });
 
+const BrowserProfileInput = z
+  .enum(["agent", "shared"])
+  .optional()
+  .describe(
+    "agent is this agent's separate browser for independent work. shared is the existing workspace browser with its existing tabs and login. Authenticated agents default to agent.",
+  );
+
 export function registerBrowserTools(options: RegisterBrowserToolsOptions): void {
   options.registerTool(
     "browser_list_tabs",
     {
       title: "List browser tabs",
       description:
-        "List open Paseo browser tabs for this agent's workspace across connected browser automation hosts. Use returned browserId values with tab-scoped tools.",
-      inputSchema: {},
+        "List tabs in the separate agent browser, or pass profile: shared to inspect the existing workspace browser. Browser IDs route subsequent commands automatically.",
+      inputSchema: { profile: BrowserProfileInput },
     },
-    async () => {
+    async ({ profile } = {}) => {
       const context = resolveBrowserToolContext(options);
       const missingWorkspace = requireWorkspaceContext(context);
       if (missingWorkspace) {
@@ -82,6 +90,9 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
+        ...((profile ? profile === "agent" : options.preferAgentBrowser)
+          ? { agentBrowserIsolation: true }
+          : {}),
         command: {
           command: "list_tabs",
           args: {},
@@ -96,12 +107,13 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Create browser tab",
       description:
-        "Create a new Paseo browser tab in this agent's workspace on the most recently connected browser automation host, opened in the background without switching the user's view. Pass an http(s) URL or a scheme-less host URL, which is treated as http; the returned browserId is used by tab-scoped tools.",
+        "Open a background tab without switching the user's view. Use profile: agent for a separate tab and login, or profile: shared to work in the existing workspace browser. Pass an http(s) URL; use the returned browserId with tab-scoped tools.",
       inputSchema: {
         url: BrowserHttpUrlInputSchema.optional(),
+        profile: BrowserProfileInput,
       },
     },
-    async ({ url }) => {
+    async ({ url, profile }) => {
       const context = resolveBrowserToolContext(options);
       const missingWorkspace = requireWorkspaceContext(context);
       if (missingWorkspace) {
@@ -111,6 +123,9 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
+        ...((profile ? profile === "agent" : options.preferAgentBrowser)
+          ? { agentBrowserIsolation: true }
+          : {}),
         command: {
           command: "new_tab",
           args: url ? { url } : {},

@@ -1,5 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { BrowserAutomationBrowserIdSchema } from "@getpaseo/protocol/browser-automation/rpc-schemas";
+import {
+  AGENT_BROWSER_ID_PREFIX,
+  BrowserAutomationBrowserIdSchema,
+} from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
@@ -26,13 +29,13 @@ export {
 } from "./state";
 
 interface BrowserStoreState extends BrowserIndexState {
-  createBrowser: (input?: { initialUrl?: string }) => string;
+  createBrowser: (input?: { initialUrl?: string; agentScopeKey?: string }) => string;
   updateBrowser: (browserId: string, patch: BrowserRecordPatch) => void;
   setBrowserViewport: (browserId: string, viewport: BrowserViewport) => void;
   removeBrowser: (browserId: string) => void;
 }
 
-function createBrowserId(): string {
+function createBrowserId(agentOnly = false): string {
   let browserId: string;
   if (typeof globalThis.crypto?.randomUUID === "function") {
     browserId = globalThis.crypto.randomUUID();
@@ -40,7 +43,9 @@ function createBrowserId(): string {
     const randomSuffix = Math.random().toString(16).slice(2) || "0";
     browserId = `${Date.now()}-${randomSuffix}`;
   }
-  return BrowserAutomationBrowserIdSchema.parse(browserId);
+  return BrowserAutomationBrowserIdSchema.parse(
+    agentOnly ? AGENT_BROWSER_ID_PREFIX + browserId : browserId,
+  );
 }
 
 export const useBrowserStore = create<BrowserStoreState>()(
@@ -48,11 +53,12 @@ export const useBrowserStore = create<BrowserStoreState>()(
     (set) => ({
       browsersById: {},
       createBrowser: (input) => {
-        const browserId = createBrowserId();
+        const browserId = createBrowserId(Boolean(input?.agentScopeKey));
         const record = createBrowserRecord({
           browserId,
           initialUrl: input?.initialUrl,
           now: Date.now(),
+          agentScopeKey: input?.agentScopeKey,
         });
 
         set((state) => ({
@@ -94,7 +100,7 @@ export function getBrowserRecord(browserId: string): BrowserRecord | null {
   return useBrowserStore.getState().browsersById[normalizedBrowserId] ?? null;
 }
 
-export function createWorkspaceBrowser(input?: { initialUrl?: string }): {
+export function createWorkspaceBrowser(input?: { initialUrl?: string; agentScopeKey?: string }): {
   browserId: string;
   url: string;
 } {

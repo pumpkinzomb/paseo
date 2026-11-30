@@ -80,7 +80,26 @@ export const useWorkspaceBrowserStore = create<PanelStore>()(
     {
       name: "workspace-browser-panels",
       storage: createValidatedPersistStorage(AsyncStorage, PanelsSchema),
-      partialize: (state) => ({ panelsByWorkspace: state.panelsByWorkspace }),
+      partialize: (state) => {
+        const records = useBrowserStore.getState().browsersById;
+        return {
+          panelsByWorkspace: Object.fromEntries(
+            Object.entries(state.panelsByWorkspace).map(([key, panel]) => {
+              const browserIds = panel.browserIds.filter((id) => !records[id]?.agentScopeKey);
+              return [
+                key,
+                {
+                  browserIds,
+                  activeBrowserId:
+                    panel.activeBrowserId && browserIds.includes(panel.activeBrowserId)
+                      ? panel.activeBrowserId
+                      : (browserIds.at(-1) ?? null),
+                },
+              ];
+            }),
+          ),
+        };
+      },
     },
   ),
 );

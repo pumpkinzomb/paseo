@@ -6,6 +6,7 @@ import {
 import {
   getDesktopHost,
   type DesktopAttachedBrowserRegistration,
+  type DesktopAgentBrowserScope,
   type DesktopBrowserBridge,
 } from "@/desktop/host";
 import type { BrowserViewport } from "@/desktop/browser/store";
@@ -33,6 +34,7 @@ interface BrowserWebviewElement extends HTMLElement {
 interface BrowserWebviewIdentity {
   browserId: string;
   workspaceId: string;
+  agentScope?: DesktopAgentBrowserScope;
 }
 
 export interface BrowserWebviewProfileHost {
@@ -77,6 +79,7 @@ function registerBrowserWhenAttached(
         browserId: identity.browserId,
         workspaceId: identity.workspaceId,
         webContentsId,
+        ...(identity.agentScope ? { agentScope: identity.agentScope } : {}),
       })
       .catch((error) => {
         console.error("[browser-webview] attached registration failed", error);
@@ -347,6 +350,7 @@ export function prepareBrowserWebview(
     workspaceId: string;
     initialUrl?: string | null;
     profileHost?: BrowserWebviewProfileHost;
+    agentScope?: DesktopAgentBrowserScope;
   },
 ): void {
   const browser = getBrowserBridge(input.profileHost);
@@ -355,7 +359,7 @@ export function prepareBrowserWebview(
   webview.setAttribute("partition", browser.profilePartition);
   // Let Chromium paint its own canvas, including site-declared color-scheme.
   webview.setAttribute("webpreferences", "transparent=no");
-  webview.setAttribute("allowpopups", "true");
+  if (!input.agentScope) webview.setAttribute("allowpopups", "true");
   webview.setAttribute("spellcheck", "false");
   webview.setAttribute("autosize", "on");
   if (input.initialUrl) {
@@ -369,6 +373,7 @@ export function ensureResidentBrowserWebview(input: {
   workspaceId: string;
   url: string;
   profileHost?: BrowserWebviewProfileHost;
+  agentScope?: DesktopAgentBrowserScope;
   keepGuestMounted?: boolean;
   /** Return true to defer the first src assignment to the caller. */
   beforeAttach?(guest: HTMLElement): boolean;
@@ -401,6 +406,7 @@ export function ensureResidentBrowserWebview(input: {
     workspaceId: input.workspaceId,
     initialUrl: held ? null : input.url,
     profileHost: input.profileHost,
+    agentScope: input.agentScope,
   });
   releaseResidentBrowserWebview(browserId, webview);
   return webview;

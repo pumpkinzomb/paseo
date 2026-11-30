@@ -490,6 +490,8 @@ export const en = {
     },
   },
   browserDock: {
+    agentBrowser: "Agent Browser",
+    personalBrowser: "Personal Browser",
     title: "Browser",
     open: "Open browser",
     hide: "Hide browser",

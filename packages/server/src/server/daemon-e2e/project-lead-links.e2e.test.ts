@@ -7,6 +7,7 @@ import { PROJECT_LEAD_LINKS_KEY } from "@getpaseo/protocol/project-lead-links";
 import { expect, test } from "vitest";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createDaemonTestContext } from "../test-utils/index.js";
+import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 
 test("desktop owner links independent leads and the coordinator can discover and prompt them", async () => {
   const root = await mkdtemp(join(tmpdir(), "paseo-project-leads-e2e-"));
@@ -155,3 +156,190 @@ test("desktop owner links independent leads and the coordinator can discover and
     await rm(root, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("a bound lead creates a visible independent project lead and that lead can own workers", async () => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-create-project-lead-e2e-"));
+  const cwdA = join(root, "company");
+  const cwdB = join(cwdA, "lead work");
+  const cwdC = join(cwdA, "second lead");
+  await Promise.all([mkdir(cwdB, { recursive: true }), mkdir(cwdC, { recursive: true })]);
+  const launchServers = new Map<string, { url: string; headers?: Record<string, string> }>();
+  const ctx = await createDaemonTestContext({
+    paseoHomeRoot: join(root, "state"),
+    mcpEnabled: true,
+    agentClients: createTestAgentClients({
+      supportsMcpServers: true,
+      beforeCreateSession: async (config) => {
+        const server = config.mcpServers?.paseo;
+        if (server?.type === "http") {
+          const id = new URL(server.url).searchParams.get("callerAgentId");
+          if (id) launchServers.set(id, server);
+        }
+      },
+    }),
+  });
+  const owner = new DaemonClient({
+    url: `ws://127.0.0.1:${ctx.daemon.port}/ws`,
+    localCredential: async () =>
+      (await readFile(join(ctx.daemon.paseoHome, "local-credential"), "utf8")).trim(),
+  });
+  const clients: Client[] = [];
+  const connect = async (name: string, url: string, headers?: Record<string, string>) => {
+    const client = new Client({ name, version: "1" });
+    clients.push(client);
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(url), {
+        requestInit: { headers },
+      }),
+    );
+    return client;
+  };
+  const bound = async (id: string) => {
+    const server = launchServers.get(id);
+    expect(server?.headers?.Authorization).toBeTruthy();
+    return connect(id, server!.url, server!.headers);
+  };
+  const call = (client: Client, name: string, args: Record<string, unknown>) =>
+    client.callTool({ name, arguments: args });
+  const result = (callResult: Awaited<ReturnType<typeof call>>) => {
+    expect(callResult.isError, JSON.stringify(callResult.content)).not.toBe(true);
+    return callResult.structuredContent as {
+      id?: string;
+      workspaceId?: string;
+      agentId?: string;
+      reused?: boolean;
+    };
+  };
+  try {
+    await owner.connect();
+    const room = (await owner.createWorkspace({ source: { kind: "directory", path: cwdA } }))
+      .workspace!;
+    const parent = await owner.createAgent({
+      provider: "codex",
+      cwd: cwdA,
+      workspaceId: room.id,
+      title: "Coordinator",
+      labels: { "paseo.role": "assistant" },
+    });
+    const parentMcp = await bound(parent.id);
+    const legacy = await connect("legacy", launchServers.get(parent.id)!.url);
+    expect(
+      (await legacy.listTools()).tools.some((tool) => tool.name === "create_project_lead"),
+    ).toBe(false);
+    const prepare = {
+      isolation: "local",
+      path: cwdB,
+      projectId: room.projectId,
+      forProjectLead: true,
+    };
+    expect((await call(legacy, "create_workspace", prepare)).isError).toBe(true);
+    const workspace = result(await call(parentMcp, "create_workspace", prepare));
+    const workspaceId = workspace.workspaceId!;
+    expect(workspaceId).toBeTruthy();
+    const request = { workspaceId, title: "Research Lead", provider: "claude/sonnet" };
+    const [first, second] = (
+      await Promise.all([
+        call(parentMcp, "create_project_lead", request),
+        call(parentMcp, "create_project_lead", request),
+      ])
+    ).map(result);
+    expect(first.agentId).toBe(second.agentId);
+    expect([first.reused, second.reused].sort()).toEqual([false, true]);
+    const childId = first.agentId!;
+    const child = (await owner.fetchAgent(childId))!.agent;
+    expect(child).toMatchObject({ title: "Research Lead", provider: "claude", workspaceId });
+    expect(child.labels).toEqual({ "paseo.role": "assistant" });
+    const conversation = await owner.getDefaultAssistantConversation({ agentId: childId });
+    expect(conversation.error).toBeFalsy();
+    expect(conversation.conversation?.segments.map((segment) => segment.agentId)).toEqual([
+      childId,
+    ]);
+    const source = (await owner.fetchWorkspaces()).entries.find(
+      (candidate) => candidate.id === workspaceId,
+    );
+    expect(source).toBeDefined();
+    expect(source?.parentWorkspaceId).toBeFalsy();
+    expect((await call(parentMcp, "list_project_leads", {})).structuredContent).toMatchObject({
+      leads: [{ agentId: childId, workspaceId }],
+    });
+    const childMcp = await bound(childId);
+    const newWorkspaceId = result(
+      await call(childMcp, "create_workspace", {
+        ...prepare,
+        path: cwdC,
+      }),
+    ).workspaceId!;
+    const grandchildId = result(
+      await call(childMcp, "create_project_lead", {
+        workspaceId: newWorkspaceId,
+        title: "Sub-project Lead",
+        provider: "codex/gpt-5.4",
+      }),
+    ).agentId!;
+    expect((await owner.fetchAgent(grandchildId))?.agent.labels).toEqual({
+      "paseo.role": "assistant",
+    });
+    const task = result(
+      await call(childMcp, "create_agent", {
+        title: "Worker",
+        provider: "claude/sonnet",
+        initialPrompt: "Echo a short acknowledgment",
+        notifyOnFinish: false,
+      }),
+    );
+    expect((await owner.fetchAgent(task.agentId!))?.agent.labels["paseo.parent-agent-id"]).toBe(
+      childId,
+    );
+    expect((await call(await bound(task.agentId!), "create_project_lead", request)).isError).toBe(
+      true,
+    );
+    result(
+      await call(parentMcp, "send_agent_prompt", {
+        agentId: childId,
+        prompt: "Confirm this isolated research assignment.",
+        notifyOnFinish: true,
+      }),
+    );
+    await expect
+      .poll(
+        async () =>
+          (
+            await owner.fetchAgentTimeline(childId, {
+              direction: "tail",
+              limit: 25,
+              projection: "canonical",
+            })
+          ).entries.some(
+            ({ item }) =>
+              item.type === "tool_call" &&
+              item.agentMessage?.sender.id === parent.id &&
+              item.agentMessage.text === "Confirm this isolated research assignment.",
+          ),
+        { timeout: 9000 },
+      )
+      .toBe(true);
+    await expect
+      .poll(
+        async () =>
+          (
+            await owner.fetchAgentTimeline(parent.id, {
+              direction: "tail",
+              limit: 25,
+              projection: "canonical",
+            })
+          ).entries.some(
+            ({ item }) =>
+              item.type === "tool_call" &&
+              item.agentMessage?.sender.id === childId &&
+              item.agentMessage.event === "finished",
+          ),
+        { timeout: 9000 },
+      )
+      .toBe(true);
+  } finally {
+    await Promise.allSettled(clients.map((client) => client.close()));
+    await owner.close();
+    await ctx.cleanup();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30000);

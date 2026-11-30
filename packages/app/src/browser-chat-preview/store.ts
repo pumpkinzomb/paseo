@@ -16,13 +16,14 @@ const entries = create<{ previews: ChatBrowserPreview[] }>(() => ({
   previews: [],
 }));
 
-export function useChatBrowserPreview(workspaceKey?: string, agentId?: string) {
+export function useChatBrowserPreview(workspaceKey: string, agentId: string, browserId: string) {
   return entries((state) =>
-    workspaceKey && agentId
-      ? state.previews.find(
-          (entry) => entry.workspaceKey === workspaceKey && entry.agentId === agentId,
-        )
-      : undefined,
+    state.previews.find(
+      (entry) =>
+        entry.workspaceKey === workspaceKey &&
+        entry.agentId === agentId &&
+        entry.browserId === browserId,
+    ),
   );
 }
 
@@ -39,7 +40,9 @@ export function publishChatBrowserPreview(entry: ChatBrowserPreview): void {
       ...previews
         .filter(
           (existing) =>
-            existing.workspaceKey !== entry.workspaceKey || existing.agentId !== entry.agentId,
+            existing.workspaceKey !== entry.workspaceKey ||
+            existing.agentId !== entry.agentId ||
+            existing.browserId !== entry.browserId,
         )
         .slice(0, MAX_PREVIEWS - 1),
     ],

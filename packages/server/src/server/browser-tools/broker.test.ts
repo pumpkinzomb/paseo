@@ -5,7 +5,10 @@ import type {
   BrowserAutomationExecuteRequest,
   BrowserAutomationExecuteResponse,
 } from "@getpaseo/protocol/browser-automation/rpc-schemas";
-import { BROWSER_AUTOMATION_COMMAND_NAMES } from "@getpaseo/protocol/browser-automation/rpc-schemas";
+import {
+  BROWSER_AUTOMATION_COMMAND_NAMES,
+  ISOLATED_AGENT_BROWSER_HOST_KIND,
+} from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import { BrowserToolsBroker, type BrowserHostClient } from "./broker.js";
 
 const BROWSER_ID = "11111111-1111-4111-8111-111111111111";
@@ -92,6 +95,35 @@ describe("BrowserToolsBroker", () => {
         retryable: true,
       },
     });
+  });
+
+  test("never sends an isolated agent command to a legacy host", async () => {
+    const broker = createBroker();
+    const legacy = new FakeBrowserHostClient("legacy");
+    broker.registerClient(legacy);
+    const input = {
+      agentId: "agent-a",
+      workspaceId: "workspace-a",
+      agentBrowserIsolation: true as const,
+    };
+    const command: BrowserAutomationCommand = { command: "list_tabs", args: {} };
+    await expect(broker.execute({ ...input, command })).resolves.toMatchObject({
+      ok: false,
+      error: { code: "browser_no_host" },
+    });
+    const isolated = new FakeBrowserHostClient("isolated", {
+      hostKind: ISOLATED_AGENT_BROWSER_HOST_KIND,
+    });
+    broker.registerClient(isolated);
+    const opening = broker.execute({ ...input, command });
+    expect(isolated.receivedRequests).toEqual([expect.objectContaining(input)]);
+    isolated.resolveLatestWith(broker, {
+      requestId: "isolated-reply",
+      ok: true,
+      result: { command: "list_tabs", tabs: [] },
+    });
+    await expect(opening).resolves.toMatchObject({ ok: true });
+    expect(legacy.receivedRequests).toHaveLength(0);
   });
 
   test("invalid browser requests return structured failures without contacting a host", async () => {

@@ -138,15 +138,23 @@ export interface DesktopBrowserNewTabRequestEvent {
   url: string;
 }
 
+export interface DesktopAgentBrowserScope {
+  serverId: string;
+  workspaceId: string;
+  agentId: string;
+}
+
 export interface DesktopAttachedBrowserRegistration {
   browserId: string;
   workspaceId: string;
   webContentsId: number;
+  agentScope?: DesktopAgentBrowserScope;
 }
 
 export interface DesktopBrowserBridge {
   setShortcutPolicy?: (input: BrowserKeyboardPolicy) => Promise<void>;
   readonly profilePartition?: string;
+  prepareAgentProfile?: (scope: DesktopAgentBrowserScope) => Promise<string>;
   registerAttachedBrowser?: (input: DesktopAttachedBrowserRegistration) => Promise<void>;
   unregisterWorkspaceBrowser?: (browserId: string) => Promise<void>;
   setWorkspaceActiveBrowser?: (input: {
@@ -158,6 +166,7 @@ export interface DesktopBrowserBridge {
   clearProfile?: (legacyBrowserIds: string[]) => Promise<void>;
   executeAutomationCommand?: (
     request: BrowserAutomationExecuteRequest,
+    serverId?: string,
   ) => Promise<BrowserAutomationExecuteResponse["payload"]>;
   /** Best-effort viewport thumbnail for a locally tracked agent-owned browser. */
   captureChatPreview?: (browserId: string, workspaceId: string) => Promise<string | null>;

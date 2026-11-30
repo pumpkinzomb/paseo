@@ -23,7 +23,7 @@ function lead(id: string, targets: string[] = []) {
   });
 }
 
-test("linking is same-host and root-only, with one coordinator per lead and no cycles", () => {
+test("linking allows deeper independent leads but prevents multiple parents and cycles", () => {
   const a = lead("a", ["b"]);
   const b = lead("b");
   const c = lead("c");
@@ -39,8 +39,11 @@ test("linking is same-host and root-only, with one coordinator per lead and no c
   expect(() => planProjectLeadLink(a, records, link("missing"))).toThrow("independent");
   expect(() => planProjectLeadLink(a, records, link("a"))).toThrow("itself");
   expect(() => planProjectLeadLink(c, records, link("b"))).toThrow("different coordinator");
-  expect(() => planProjectLeadLink(b, records, link("c"))).toThrow("cannot be a coordinator");
-  expect(() => planProjectLeadLink(c, records, link("a"))).toThrow("cannot be linked");
+  expect(planProjectLeadLink(b, records, link("c"))).toEqual(["c"]);
+  expect(planProjectLeadLink(c, records, link("a"))).toEqual(["a"]);
+  const chain = [a, lead("b", ["c"]), c];
+  expect(() => planProjectLeadLink(c, chain, link("a"))).toThrow("cycle");
+  expect(() => planProjectLeadLink(b, chain, link("a"))).toThrow("cycle");
   expect(planProjectLeadLink(a, [a, c], { projectLeadId: "b", linked: false })).toEqual([]);
 });
 

@@ -29,7 +29,13 @@ import {
   getPaseoBrowserWebContentsForHostWindow,
   getWorkspaceActivePaseoBrowserIdForHostWindow,
   getPaseoBrowserWorkspaceId,
+  getPaseoBrowserWebviewRegistry,
 } from "../browser-webviews/index.js";
+
+import {
+  readAgentBrowserScope,
+  type AgentBrowserScope,
+} from "../browser-webviews/agent-profile.js";
 
 const MAX_CONSOLE_MESSAGES_PER_TAB = 200;
 const consoleMessagesByContentsId = new Map<number, BrowserAutomationConsoleLogEntry[]>();
@@ -523,12 +529,17 @@ function normalizeConsoleMessage(input: {
 
 function createRegistry(
   hostWebContentsId: number,
+  scope: AgentBrowserScope | undefined,
   observePointer?: (browserId: string, point: Parameters<PointerObserver>[0]) => void,
 ): BrowserRegistry {
+  const canAutomate = (browserId: string) =>
+    getPaseoBrowserWebviewRegistry().canAutomate(hostWebContentsId, browserId, scope);
   return {
-    listRegisteredBrowserIds: listRegisteredPaseoBrowserIds,
-    listRegisteredBrowserIdsForWorkspace: listRegisteredPaseoBrowserIdsForWorkspace,
+    listRegisteredBrowserIds: () => listRegisteredPaseoBrowserIds().filter(canAutomate),
+    listRegisteredBrowserIdsForWorkspace: (workspaceId) =>
+      listRegisteredPaseoBrowserIdsForWorkspace(workspaceId).filter(canAutomate),
     getTabContents(browserId: string): TabContents | null {
+      if (!canAutomate(browserId)) return null;
       const contents = getPaseoBrowserWebContentsForHostWindow(browserId, hostWebContentsId);
       return contents
         ? adaptWebContents(
@@ -537,9 +548,11 @@ function createRegistry(
           )
         : null;
     },
-    getBrowserWorkspaceId: getPaseoBrowserWorkspaceId,
+    getBrowserWorkspaceId: (browserId) =>
+      canAutomate(browserId) ? getPaseoBrowserWorkspaceId(browserId) : null,
     getWorkspaceActiveBrowserId(workspaceId: string): string | null {
-      return getWorkspaceActivePaseoBrowserIdForHostWindow(workspaceId, hostWebContentsId);
+      const id = getWorkspaceActivePaseoBrowserIdForHostWindow(workspaceId, hostWebContentsId);
+      return id && canAutomate(id) ? id : null;
     },
   };
 }
@@ -579,56 +592,74 @@ export function registerBrowserAutomationIpc(options?: { ipc?: IpcHandlerRegistr
     },
   );
 
-  ipc.handle("paseo:browser:execute-automation-command", async (event, rawRequest: unknown) => {
-    const hostContents = (event as { sender?: HostWebContents }).sender;
-    const hostWebContentsId = hostContents?.id;
-    if (!hostContents || typeof hostWebContentsId !== "number") {
-      return {
-        requestId: readRequestId(rawRequest),
-        ok: false as const,
-        error: {
-          code: "browser_unsupported" as const,
-          message: "Browser automation requires a host window.",
-        },
-      };
-    }
-    const parsed = BrowserAutomationExecuteRequestSchema.safeParse(rawRequest);
-    if (!parsed.success) {
-      return {
-        requestId: readRequestId(rawRequest),
-        ok: false as const,
-        error: {
-          code: "browser_unsupported" as const,
-          message: `Invalid automation request: ${parsed.error.message}`,
-          retryable: false,
-        },
-      };
-    }
-    const { agentId, workspaceId, command } = parsed.data;
-    const registry = createRegistry(
-      hostWebContentsId,
-      agentId && workspaceId && ["click", "hover", "drag"].includes(command.command)
-        ? (browserId, point) =>
-            hostContents.send?.("paseo:event:browser-automation-pointer", {
-              browserId,
-              agentId,
-              workspaceId,
-              ...point,
-            })
-        : undefined,
-    );
-    return updateActivity.run("browser-automation", async () => {
-      // Commands may execute arbitrary JS; never infer read-only from a snapshot label.
-      const finish = beginBrowserAutomation();
-      try {
-        return await executeAutomationCommand(parsed.data, registry, {
-          snapshotEngine: hostSnapshotEngines.get(hostContents),
-        });
-      } finally {
-        finish();
+  ipc.handle(
+    "paseo:browser:execute-automation-command",
+    async (event, rawRequest: unknown, serverId: unknown) => {
+      const hostContents = (event as { sender?: HostWebContents }).sender;
+      const hostWebContentsId = hostContents?.id;
+      if (!hostContents || typeof hostWebContentsId !== "number") {
+        return {
+          requestId: readRequestId(rawRequest),
+          ok: false as const,
+          error: {
+            code: "browser_unsupported" as const,
+            message: "Browser automation requires a host window.",
+          },
+        };
       }
-    });
-  });
+      const parsed = BrowserAutomationExecuteRequestSchema.safeParse(rawRequest);
+      if (!parsed.success) {
+        return {
+          requestId: readRequestId(rawRequest),
+          ok: false as const,
+          error: {
+            code: "browser_unsupported" as const,
+            message: `Invalid automation request: ${parsed.error.message}`,
+            retryable: false,
+          },
+        };
+      }
+      const { agentId, workspaceId, command, agentBrowserIsolation } = parsed.data;
+      const scope =
+        agentId && agentBrowserIsolation
+          ? readAgentBrowserScope({ serverId, workspaceId, agentId })
+          : null;
+      if (agentBrowserIsolation && !scope)
+        return {
+          requestId: parsed.data.requestId,
+          ok: false as const,
+          error: {
+            code: "browser_unsupported" as const,
+            message: "Use the isolated agent browser on an updated desktop host.",
+            retryable: false,
+          },
+        };
+      const registry = createRegistry(
+        hostWebContentsId,
+        scope ?? undefined,
+        agentId && workspaceId && ["click", "hover", "drag"].includes(command.command)
+          ? (browserId, point) =>
+              hostContents.send?.("paseo:event:browser-automation-pointer", {
+                browserId,
+                agentId,
+                workspaceId,
+                ...point,
+              })
+          : undefined,
+      );
+      return updateActivity.run("browser-automation", async () => {
+        // Commands may execute arbitrary JS; never infer read-only from a snapshot label.
+        const finish = beginBrowserAutomation();
+        try {
+          return await executeAutomationCommand(parsed.data, registry, {
+            snapshotEngine: hostSnapshotEngines.get(hostContents),
+          });
+        } finally {
+          finish();
+        }
+      });
+    },
+  );
 }
 
 function readRequestId(rawRequest: unknown): string {

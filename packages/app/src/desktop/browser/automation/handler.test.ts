@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { createJSONStorage, type StateStorage } from "zustand/middleware";
 import { mountBrowserAutomationHandler } from "./handler";
+import { getResidentBrowserWebview } from "../resident-webviews";
 import { revealExistingWorkspaceBrowserPage } from "../workspace-navigation";
 import { useWorkspaceBrowserStore } from "../workspace-store";
 import type { DesktopHostBridge } from "@/desktop/host";
@@ -9,6 +10,15 @@ import { useBrowserStore } from "@/desktop/browser/store";
 import { findPaneById } from "@/stores/workspace-layout-actions";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+
+const residentGuests = vi.hoisted(() => new Map<string, HTMLElement>());
+vi.mock(import("../resident-webviews"), async (original) => ({
+  ...(await original()),
+  getResidentBrowserWebview: (id: string) => residentGuests.get(id) ?? null,
+  removeResidentBrowserWebview: (id: string) => {
+    residentGuests.delete(id);
+  },
+}));
 
 type BrowserAutomationExecuteRequest = Extract<
   SessionOutboundMessage,
@@ -82,6 +92,9 @@ class FakeBrowserBridge {
   public response: BrowserAutomationResponsePayload | null = null;
   public thrownError: unknown = null;
 
+  public prepareAgentProfile = async () => "paseo-agent-browser-" + "a".repeat(64);
+  public registerAttachedBrowser = async () => {};
+
   public executeAutomationCommand = async (
     request: BrowserAutomationExecuteRequest,
   ): Promise<BrowserAutomationResponsePayload> => {
@@ -117,7 +130,9 @@ class FakeResidentBrowser {
     url: string;
   }): HTMLElement | null => {
     this.ensuredWebviews.push(input);
-    return null;
+    const guest = {} as HTMLElement;
+    residentGuests.set(input.browserId, guest);
+    return guest;
   };
 }
 
@@ -137,7 +152,7 @@ class BrowserAutomationHandlerHarness {
   ): void {
     this.unsubscribe = mountBrowserAutomationHandler({
       client: this.client,
-      ...(input.serverId ? { serverId: input.serverId } : {}),
+      serverId: input.serverId ?? "server-1",
       getHost: () => (input.host === undefined ? { browser: this.browser } : input.host),
       ensureResidentBrowserWebview: this.resident.ensure,
       ...(input.registrationWaitTimeoutMs !== undefined
@@ -163,6 +178,9 @@ function browserAutomationRequest(): BrowserAutomationExecuteRequest {
   return {
     type: "browser.automation.execute.request",
     requestId: "req-1",
+    agentId: "agent-1",
+    workspaceId: "wks_workspace_a",
+    agentBrowserIsolation: true,
     command: { command: "list_tabs", args: {} },
   };
 }
@@ -172,6 +190,7 @@ function browserNewTabRequest(): BrowserAutomationExecuteRequest {
     type: "browser.automation.execute.request",
     requestId: "req-new",
     agentId: "agent-1",
+    agentBrowserIsolation: true,
     workspaceId: "wks_workspace_a",
     command: {
       command: "new_tab",
@@ -188,6 +207,7 @@ function browserResizeRequest(
     type: "browser.automation.execute.request",
     requestId: "req-resize",
     agentId: "agent-1",
+    agentBrowserIsolation: true,
     workspaceId: input.workspaceId ?? "wks_workspace_a",
     command: {
       command: "resize",
@@ -201,6 +221,7 @@ function browserCloseTabRequest(browserId: string): BrowserAutomationExecuteRequ
     type: "browser.automation.execute.request",
     requestId: "req-close-tab",
     agentId: "agent-1",
+    agentBrowserIsolation: true,
     workspaceId: "wks_workspace_a",
     command: {
       command: "close_tab",
@@ -288,6 +309,7 @@ useWorkspaceBrowserStore.persist.setOptions({
 describe("mountBrowserAutomationHandler", () => {
   beforeEach(() => {
     browserAutomationStorage.clear();
+    residentGuests.clear();
     useBrowserStore.setState({ browsersById: {} });
     useWorkspaceBrowserStore.setState({ panelsByWorkspace: {} });
     useWorkspaceLayoutStore.setState({
@@ -326,8 +348,18 @@ describe("mountBrowserAutomationHandler", () => {
         "explorer",
       )?.hidden,
     ).toBe(true);
+    expect(useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]).toBeUndefined();
+    const parked = getResidentBrowserWebview(result.browserId);
+    expect(parked).not.toBeNull();
     expect(revealExistingWorkspaceBrowserPage("other-workspace", result.browserId)).toBe(false);
     expect(revealExistingWorkspaceBrowserPage(workspaceKey, result.browserId)).toBe(true);
+    expect(getResidentBrowserWebview(result.browserId)).toBe(parked);
+    expect(browserAutomationStorage.getItem("workspace-browser-store")).not.toContain(
+      result.browserId,
+    );
+    expect(browserAutomationStorage.getItem("workspace-browser-panels")).not.toContain(
+      result.browserId,
+    );
     const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
     expect(openedTabs).toEqual([]);
     expect(useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]).toEqual({
@@ -351,18 +383,23 @@ describe("mountBrowserAutomationHandler", () => {
     expect(useWorkspaceLayoutStore.getState().focusRequest).toEqual(previousFocusRequest);
     expect(browser.browser.activeWorkspaceBrowsers).toEqual([]);
     expect(browser.resident.ensuredWebviews).toEqual([
-      {
+      expect.objectContaining({
         browserId: result.browserId,
         workspaceId: "wks_workspace_a",
         url: "https://example.com",
         keepGuestMounted: true,
-      },
+        agentScope: { serverId: "server-1", workspaceId: "wks_workspace_a", agentId: "agent-1" },
+        profileHost: expect.objectContaining({
+          profilePartition: expect.stringMatching(/^paseo-agent-browser-/),
+        }),
+      }),
     ]);
     expect(browser.browser.executedRequests).toEqual([
       {
         type: "browser.automation.execute.request",
         requestId: "req-new:list_tabs",
         agentId: "agent-1",
+        agentBrowserIsolation: true,
         workspaceId: "wks_workspace_a",
         command: { command: "list_tabs", args: {} },
       },
@@ -409,7 +446,7 @@ describe("mountBrowserAutomationHandler", () => {
     ).toBe(true);
     expect(
       useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]?.browserIds,
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(browser.browser.unregisteredWorkspaceBrowsers).toEqual([]);
     useWorkspaceLayoutStore.getState().showExplorerSidebar(workspaceKey);
     expect(
@@ -456,7 +493,7 @@ describe("mountBrowserAutomationHandler", () => {
     const layout = state.layoutByWorkspace[workspaceKey];
     expect(state.sidePaneIdByWorkspace[workspaceKey]).toBeUndefined();
     expect(useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]).toEqual({
-      browserIds: [first.browserId, second.browserId],
+      browserIds: [second.browserId],
       activeBrowserId: second.browserId,
     });
     expect(findPaneById(layout.root, "main")?.focusedTabId).toBe(chatTabId);
@@ -478,7 +515,7 @@ describe("mountBrowserAutomationHandler", () => {
     expect(useBrowserStore.getState().browsersById[second.browserId]).toBeDefined();
   });
 
-  test("commands present a previously background browser from the main pane without recreating it", async () => {
+  test("agent cannot read or present a personal browser tab", async () => {
     const browser = new BrowserAutomationHandlerHarness();
     const workspaceKey = buildWorkspaceTabPersistenceKey({
       serverId: "server-1",
@@ -507,13 +544,15 @@ describe("mountBrowserAutomationHandler", () => {
     await flushAsyncWork();
     const state = useWorkspaceLayoutStore.getState();
     const layout = state.layoutByWorkspace[workspaceKey];
-    expect(useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]).toEqual({
-      browserIds: [browserId],
-      activeBrowserId: browserId,
+    expect(useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]).toBeUndefined();
+    expect(browser.client.payloadAt(0)).toMatchObject({
+      ok: false,
+      error: { code: "browser_tab_not_found" },
     });
-    expect(findPaneById(layout.root, "main")?.tabIds).toEqual([chatTabId]);
+    expect(browser.browser.executedRequests).toHaveLength(0);
+    expect(findPaneById(layout.root, "main")?.focusedTabId).toBe(chatTabId);
     expect(layout.focusedPaneId).toBe("main");
-    expect(workspaceBrowserTabs(workspaceKey, browserId)).toEqual([]);
+    expect(workspaceBrowserTabs(workspaceKey, browserId)).toHaveLength(1);
     expect(browser.resident.ensuredWebviews).toEqual([]);
   });
 
@@ -564,7 +603,7 @@ describe("mountBrowserAutomationHandler", () => {
           ok: false,
           error: {
             code: "browser_timeout",
-            message: expect.stringContaining("Timed out waiting for browser tab"),
+            message: expect.stringContaining("isolated tab did not register"),
             retryable: true,
           },
         },
@@ -677,9 +716,7 @@ describe("mountBrowserAutomationHandler", () => {
       result: { command: "close_tab", browserId: result.browserId },
     });
     expect(workspaceBrowserTabs(workspaceKey, result.browserId)).toEqual([]);
-    expect(useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]?.browserIds).toEqual(
-      [],
-    );
+    expect(useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]).toBeUndefined();
     expect(useBrowserStore.getState().browsersById[result.browserId]).toBeUndefined();
     expect(browser.browser.unregisteredWorkspaceBrowsers).toEqual([result.browserId]);
     expect(currentBrowserTabs()).toEqual([]);
@@ -707,6 +744,38 @@ describe("mountBrowserAutomationHandler", () => {
         retryable: false,
       },
     });
+  });
+
+  test("legacy scope stays shared; private tabs are never accessible through that lane", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    const workspaceKey = "server-1:wks_workspace_a";
+    browser.mount({ serverId: "server-1" });
+    browser.receive({ ...browserNewTabRequest(), agentBrowserIsolation: undefined });
+    await flushAsyncWork();
+    const shared = newTabResultFrom(browser.client.payloadAt(0));
+    expect(shared.browserId).not.toMatch(/^agent-browser-/);
+    expect(browser.resident.ensuredWebviews[0]).not.toHaveProperty("profileHost");
+    expect(
+      useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]?.browserIds,
+    ).toContain(shared.browserId);
+
+    browser.receive(browserNewTabRequest());
+    await flushAsyncWork();
+    const tab = newTabResultFrom(browser.client.payloadAt(1));
+    expect(tab.browserId).toMatch(/^agent-browser-/);
+    browser.receive({ ...browserCloseTabRequest(tab.browserId), agentBrowserIsolation: undefined });
+    browser.receive({ ...browserCloseTabRequest(tab.browserId), agentId: "agent-2" });
+    await flushAsyncWork();
+    for (const index of [2, 3])
+      expect(browser.client.payloadAt(index)).toMatchObject({
+        ok: false,
+        error: { code: "browser_tab_not_found" },
+      });
+    expect(browser.browser.unregisteredWorkspaceBrowsers).toHaveLength(0);
+
+    residentGuests.delete(tab.browserId);
+    expect(revealExistingWorkspaceBrowserPage(workspaceKey, tab.browserId)).toBe(false);
+    expect(browser.resident.ensuredWebviews).toHaveLength(2);
   });
 
   test("non-new-tab requests send the desktop bridge response", async () => {
@@ -750,7 +819,8 @@ describe("mountBrowserAutomationHandler", () => {
           ok: false,
           error: {
             code: "browser_unsupported",
-            message: "Browser automation is not available in this app runtime.",
+            message:
+              "Agent browser isolation requires a connected and updated Paseo daemon and desktop app.",
             retryable: false,
           },
         },

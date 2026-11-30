@@ -4989,6 +4989,7 @@ export const ServerInfoStatusPayloadSchema = z
         providerOptionControls: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
         projectLeadLinks: z.boolean().optional(),
+        projectLeadHierarchy: z.boolean().optional(),
         maintenanceLeadRoute: z.boolean().optional(),
         avatarExpressions: z.boolean().optional(),
         avatarPresence: z.boolean().optional(),

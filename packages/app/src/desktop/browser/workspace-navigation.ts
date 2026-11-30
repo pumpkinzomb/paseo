@@ -5,6 +5,8 @@ import {
 } from "@/stores/workspace-layout-store";
 import { useWorkspaceBrowserStore } from "./workspace-store";
 import { createWorkspaceBrowser, getBrowserRecord } from "./store";
+import { getResidentBrowserWebview } from "./resident-webviews";
+import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 
 export function revealWorkspaceBrowser(
   workspaceKey: string,
@@ -55,11 +57,23 @@ export function revealExistingWorkspaceBrowserPage(
   workspaceKey: string,
   browserId: string,
 ): boolean {
-  if (!getBrowserRecord(browserId)) return false;
+  const record = getBrowserRecord(browserId);
+  if (!record) return false;
+  if (record.agentScopeKey) {
+    const [serverId, workspaceId] = JSON.parse(record.agentScopeKey) as [string, string, string];
+    if (
+      buildWorkspaceTabPersistenceKey({ serverId, workspaceId }) !== workspaceKey ||
+      !getResidentBrowserWebview(browserId)
+    )
+      return false;
+  }
   const layout = useWorkspaceLayoutStore.getState();
-  if (layout.layoutMode === "split-panes") {
+  if (layout.layoutMode === "split-panes" || record.agentScopeKey) {
     const store = useWorkspaceBrowserStore.getState();
-    if (!store.panelsByWorkspace[workspaceKey]?.browserIds.includes(browserId)) return false;
+    if (!store.panelsByWorkspace[workspaceKey]?.browserIds.includes(browserId)) {
+      if (!record.agentScopeKey) return false;
+      store.openPage(workspaceKey, browserId);
+    }
     store.selectPage(workspaceKey, browserId);
     revealWorkspaceBrowser(workspaceKey);
     return true;

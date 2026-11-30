@@ -35,8 +35,10 @@ it("shows a live preview only in the owning chat and opens the existing backgrou
   const { browserId } = createWorkspaceBrowser({ initialUrl: "about:blank" });
   const isVisible = () =>
     selectIsExplorerSidebarVisible(useWorkspaceLayoutStore.getState(), workspaceKey);
-  const render = (key: string, agent: string) =>
-    act(() => root.render(<BrowserChatPreview workspaceKey={key} agentId={agent} />));
+  const render = (key: string, agent: string, id = browserId) =>
+    act(() =>
+      root.render(<BrowserChatPreview workspaceKey={key} agentId={agent} browserId={id} />),
+    );
   try {
     useWorkspaceLayoutStore.getState().setLayoutMode("split-panes");
     useWorkspaceBrowserStore.getState().openPage(workspaceKey, browserId, { background: true });
@@ -52,6 +54,8 @@ it("shows a live preview only in the owning chat and opens the existing backgrou
     expect(host.querySelector("[data-testid=browser-chat-preview]")).toBeNull();
     await render(workspaceKey, "other-lead");
     expect(host.querySelector("[data-testid=browser-chat-preview]")).toBeNull();
+    await render(workspaceKey, agentId, "different-browser-id");
+    expect(host.querySelector("[data-testid=browser-chat-preview]")).toBeNull();
     await render(workspaceKey, agentId);
     const card = page.getByTestId("browser-chat-preview");
     await expect.element(card).toBeVisible();
@@ -60,7 +64,22 @@ it("shows a live preview only in the owning chat and opens the existing backgrou
 
     await act(() => card.click());
     expect(isVisible()).toBe(true);
+    const originalCard = host.querySelector("[data-testid=browser-chat-preview]");
+    await act(() => {
+      useWorkspaceLayoutStore.getState().hideExplorerSidebar(workspaceKey);
+      publishChatBrowserPreview({
+        workspaceKey,
+        agentId,
+        browserId: "later-browser",
+        title: "Later tab",
+        screenshotDataUrl,
+      });
+    });
+    expect(isVisible()).toBe(false);
+    expect(host.querySelector("[data-testid=browser-chat-preview]")).toBe(originalCard);
+    expect(originalCard?.textContent).toContain("Local test browser");
     await act(() => card.click());
+    expect(isVisible()).toBe(true);
     expect(useWorkspaceBrowserStore.getState().panelsByWorkspace[workspaceKey]).toEqual({
       browserIds: [browserId],
       activeBrowserId: browserId,
@@ -78,6 +97,7 @@ it("shows a live preview only in the owning chat and opens the existing backgrou
     await act(() => root.unmount());
     host.remove();
     removeChatBrowserPreview(workspaceKey, browserId);
+    removeChatBrowserPreview(workspaceKey, "later-browser");
     useBrowserStore.getState().removeBrowser(browserId);
     useWorkspaceBrowserStore.setState(previousWorkspaceBrowser);
     useWorkspaceLayoutStore.setState(previousLayout);

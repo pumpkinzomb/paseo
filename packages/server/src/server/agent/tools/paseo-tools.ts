@@ -1,3 +1,5 @@
+import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { serializeProjectLeadCreation } from "../project-lead-links.js";
 import { registerPaseoProductGapTool } from "./paseo-product-gap.js";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { LeadMessageReactionSchema } from "@getpaseo/protocol/message-reaction";
@@ -26,7 +28,7 @@ import {
   type ToolHosts,
 } from "../host-operations/index.js";
 import { AgentDirectory } from "../directory.js";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { z } from "zod";
 import { ensureValidJson } from "../../json-utils.js";
 import type { Logger } from "pino";
@@ -121,6 +123,7 @@ import {
   type CreatePaseoWorktreeCommandInput,
   createPaseoWorktreeCommand,
 } from "../../worktree/commands.js";
+import { isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import { registerBrowserTools } from "../../browser-tools/tools.js";
 import type { BrowserToolsBroker } from "../../browser-tools/broker.js";
 import {
@@ -1427,8 +1430,28 @@ function createToolCatalog(
   if (options.browserToolsEnabled && options.browserToolsBroker) {
     registerBrowserTools({
       registerTool,
-      broker: options.browserToolsBroker,
+      broker: {
+        execute: (input) => {
+          const args = input.command.args;
+          const isolated = input.agentBrowserIsolation ||
+            ("browserId" in args && isAgentBrowserId(args.browserId));
+          if (!isolated) return options.browserToolsBroker!.execute(input);
+          if (!callerAgentId || !options.agentCallerBound || !input.workspaceId) {
+            return Promise.resolve({
+              requestId: input.requestId ?? "browser_scope_required",
+              ok: false,
+              error: {
+                code: "browser_unsupported",
+                message: "Open an active Paseo agent session to use its isolated browser.",
+                retryable: false,
+              },
+            });
+          }
+          return options.browserToolsBroker!.execute({ ...input, agentBrowserIsolation: true });
+        },
+      },
       callerAgentId,
+      preferAgentBrowser: Boolean(callerAgentId && options.agentCallerBound),
       resolveCallerAgent,
     });
   }
@@ -1601,6 +1624,16 @@ function createToolCatalog(
     }),
   );
 
+  function requireProjectLeadCoordinator() {
+    const caller = callerAgentId ? agentManager.getAgent(callerAgentId) : null;
+    if (scope !== "agent" || !options.agentCallerBound || !caller || caller.owner ||
+        !isIndependentLead(caller) || callerContext?.lockedCwd ||
+        callerContext?.allowCustomCwd === false) {
+      throw new PaseoToolInputError("Only an active, independent lead can create a project lead.");
+    }
+    return caller;
+  }
+
   registerTool(
     "create_workspace",
     {
@@ -1609,6 +1642,9 @@ function createToolCatalog(
         "Create a workspace using an existing local checkout or a new Paseo-managed worktree.",
       inputSchema: {
         isolation: z.enum(["local", "worktree"]),
+        forProjectLead: z.literal(true).optional().describe(
+          "Prepare a visible, independent workspace for a user-requested project lead. Requires a registered projectId. Does not nest the workspace under yours.",
+        ),
         workspacePurpose: WorkspacePurposeSchema.optional().describe(
           "Explicit purpose: planned, source, task or preparation. Omit when unknown; this is separate from session state.",
         ),
@@ -1661,6 +1697,7 @@ function createToolCatalog(
     },
     async ({
       workspacePurpose,
+      forProjectLead,
       isolation,
       path,
       projectId,
@@ -1674,11 +1711,23 @@ function createToolCatalog(
       prNumber,
       forge,
     }) => {
+      const coordinator = forProjectLead ? requireProjectLeadCoordinator() : null;
+      if (coordinator && (!projectId || background === true ||
+          (workspacePurpose && workspacePurpose !== "planned"))) {
+        throw new PaseoToolInputError(
+          "An independent project lead needs a visible planned workspace in a registered project.",
+        );
+      }
+      const backgroundIntent = coordinator ? { background: false } : workspaceBackgroundIntent(background);
+      const purpose = coordinator ? "planned" as const : workspacePurpose;
       let workspace: PersistedWorkspaceRecord;
       if (isolation === "local") {
         const cwd = resolveScopedCwd(path, { required: true });
         if (!(await isExistingDirectory(cwd))) {
           throw new PaseoToolInputError(`Directory not found: ${cwd}`);
+        }
+        if (coordinator && await realpath(cwd) === await realpath(coordinator.cwd)) {
+          throw new PaseoToolInputError("Choose a separate directory or use worktree isolation for the new lead.");
         }
         assertOptionsAbsent(
           [
@@ -1696,8 +1745,8 @@ function createToolCatalog(
           throw new Error("Workspace provisioning is not configured");
         }
         workspace = await options.createDirectoryWorkspace(cwd, title, projectId, {
-          ...workspaceBackgroundIntent(background),
-          workspacePurpose,
+          ...backgroundIntent,
+          workspacePurpose: purpose,
         });
       } else {
         let cwd =
@@ -1729,8 +1778,8 @@ function createToolCatalog(
             ...(worktreeSlug ? { worktreeSlug } : {}),
             ...worktreeTarget,
             ...(title ? { title } : {}),
-            ...workspaceBackgroundIntent(background),
-            workspacePurpose,
+            ...backgroundIntent,
+            workspacePurpose: purpose,
           },
         );
         if (!result.ok) {
@@ -1862,6 +1911,11 @@ function createToolCatalog(
     verifyPreviousWorker?: () => Promise<void>,
   ) {
     const { parsedArgs } = resolvedArgs;
+    if (callerAgentId && parsedArgs.labels?.["paseo.role"] === "assistant") {
+      throw new PaseoToolInputError(
+        "Use create_project_lead for an independent lead; create_agent creates a worker.",
+      );
+    }
     const choice = resolveRequiredProviderModel(parsedArgs.provider);
     const inheritedConfig = resolveInheritedProviderConfig(choice.provider);
     const isolated = await provisionDevelopmentTask(
@@ -2575,11 +2629,92 @@ function createToolCatalog(
     );
   }
 
+  builtinNames.add("create_project_lead");
+  if (scope === "agent" && options.agentCallerBound && callerAgentId) {
+    const coordinatorId = callerAgentId;
+    registerTool(
+      "create_project_lead",
+      {
+        title: "Create an independent project lead",
+        description:
+          "When the user asks for a separate lead, create it in its own visible, registered project workspace. It appears as a normal Lead, owns its own workers, and is linked to you for supervision, not parent-owned. Use create_workspace with forProjectLead:true first if needed. Repeating creation in the same workspace reuses your linked lead. Then assign the objective with send_agent_prompt. Use create_agent for temporary workers instead.",
+        inputSchema: z.object({
+          workspaceId: z.string().trim().min(1),
+          title: commonCreateAgentFields.title,
+          provider: ProviderModelInputSchema,
+          thinkingOptionId: z.string().trim().min(1).optional(),
+        }).strict(),
+        outputSchema: {
+          agentId: z.string(),
+          workspaceId: z.string(),
+          reused: z.boolean(),
+        },
+      },
+      async ({ workspaceId, title, provider, thinkingOptionId }) => {
+        requireProjectLeadCoordinator();
+        const result = await serializeProjectLeadCreation(agentManager, workspaceId, async () => {
+          const caller = requireProjectLeadCoordinator();
+          const workspace = await options.workspaceRegistry?.get(workspaceId);
+          if (!workspace || workspace.archivedAt || workspace.background || workspace.untrustedSource ||
+              workspace.workspacePurpose === "task" || workspace.workspacePurpose === "preparation" ||
+              workspace.leadAssociation || workspace.parentWorkspaceId) {
+            throw new PaseoToolInputError(
+              "Choose an active, visible project workspace, not a temporary task or preparation workspace.",
+            );
+          }
+          const cwd = await realpath(workspace.cwd);
+          if (!(await isExistingDirectory(cwd)) ||
+              workspaceId === caller.workspaceId || cwd === await realpath(caller.cwd)) {
+            throw new PaseoToolInputError("Choose a separate working directory for the new lead.");
+          }
+          const active = (await agentStorage.listByWorkspace(workspaceId))
+            .filter((record) => !record.owner && isIndependentLead(record));
+          if (active.length) {
+            const linked = await agentManager.listLinkedProjectLeads(coordinatorId);
+            const existing = linked.find((lead) => active.some((record) => record.id === lead.agentId));
+            if (existing) return { agentId: existing.agentId, workspaceId, reused: true };
+            throw new PaseoToolInputError(
+              "This workspace already has an independent lead. Use the existing lead after the owner links it.",
+            );
+          }
+          await requireSelectableModel(resolveRequiredProviderModel(provider), cwd);
+          requireProjectLeadCoordinator();
+          const { snapshot } = await createAgentCommand(
+            { agentManager, agentStorage, logger: childLogger, providerSnapshotManager },
+            {
+              kind: "mcp",
+              provider,
+              title,
+              cwd: workspace.cwd,
+              workspaceId,
+              thinking: thinkingOptionId,
+              labels: { "paseo.role": "assistant" },
+              background: false,
+              notifyOnFinish: false,
+            },
+          );
+          try {
+            await agentManager.changeProjectLeadLink(
+              coordinatorId, { projectLeadId: snapshot.id, linked: true },
+              () => { requireProjectLeadCoordinator(); return true; },
+            );
+          } catch (error) {
+            throw new Error(
+              `Independent lead ${snapshot.id} was created, but linking failed: ${error instanceof Error ? error.message : String(error)}. Inspect that lead before retrying.`,
+            );
+          }
+          return { agentId: snapshot.id, workspaceId, reused: false };
+        });
+        return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
+      },
+    );
+  }
+
   registerTool(
     "list_project_leads",
     {
       title: "List managed project leads",
-      description: "List only the independent project leads the owner linked to you. Use their agentId with send_agent_prompt to delegate a project objective; each lead manages its own workers. These links do not grant new access or approvals.",
+      description: "List independent project leads linked to you, whether you created them or the owner linked them. Use their agentId with send_agent_prompt to delegate a project objective; each lead manages its own workers. These links do not grant new access or approvals.",
       inputSchema: {},
       outputSchema: { leads: z.array(z.object({
         agentId: z.string(),

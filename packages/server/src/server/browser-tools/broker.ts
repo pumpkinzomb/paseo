@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import {
   BrowserAutomationExecuteRequestSchema,
   BrowserAutomationExecuteResponseSchema,
+  ISOLATED_AGENT_BROWSER_HOST_KIND,
+  isAgentBrowserId,
   type BrowserAutomationCommand,
   type BrowserAutomationCommandName,
   type BrowserAutomationExecuteRequest,
@@ -20,6 +22,7 @@ export interface BrowserHostClient {
 export interface BrowserToolsExecuteInput {
   command: BrowserAutomationCommand;
   agentId?: string;
+  agentBrowserIsolation?: true;
   cwd?: string;
   workspaceId?: string;
   requestId?: string;
@@ -140,6 +143,7 @@ export class BrowserToolsBroker {
       type: "browser.automation.execute.request",
       requestId,
       ...(input.agentId ? { agentId: input.agentId } : {}),
+      ...(input.agentBrowserIsolation ? { agentBrowserIsolation: true } : {}),
       ...(input.cwd ? { cwd: input.cwd } : {}),
       ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
       command: input.command,
@@ -153,6 +157,18 @@ export class BrowserToolsBroker {
       });
     }
 
+    const targetBrowserId = getBrowserIdForCommand(request.data.command);
+    if (
+      targetBrowserId &&
+      isAgentBrowserId(targetBrowserId) &&
+      !request.data.agentBrowserIsolation
+    ) {
+      return browserToolsFailure({
+        requestId,
+        code: "browser_tab_not_found",
+        message: "That tab belongs to an isolated agent browser.",
+      });
+    }
     if (request.data.command.command === "list_tabs") {
       return this.executeListTabs({
         request: request.data,
@@ -162,8 +178,12 @@ export class BrowserToolsBroker {
 
     const timeoutMs = input.timeoutMs ?? this.defaultTimeoutMs;
     const deadline = Date.now() + timeoutMs;
-    let host = this.selectHostForCommand(request.data.command, requestId);
-    const browserId = getBrowserIdForCommand(request.data.command);
+    let host = this.selectHostForCommand(
+      request.data.command,
+      requestId,
+      request.data.agentBrowserIsolation,
+    );
+    const browserId = targetBrowserId;
     if (!host.ok && browserId && this.strandedBrowserHostByBrowserId.has(browserId)) {
       const recovered = await this.rediscoverStrandedHost(request.data, browserId, deadline);
       if (recovered) host = { ok: true, value: recovered };
@@ -234,9 +254,12 @@ export class BrowserToolsBroker {
     request: BrowserAutomationExecuteRequest;
     timeoutMs: number;
   }): Promise<BrowserToolsResponsePayload> {
-    const hosts = Array.from(this.clients.values());
+    const hosts = this.eligibleHosts(params.request.agentBrowserIsolation);
     if (hosts.length === 0) {
-      return this.noBrowserHostFailure(params.request.requestId);
+      return this.noBrowserHostFailure(
+        params.request.requestId,
+        params.request.agentBrowserIsolation,
+      );
     }
 
     for (const host of hosts) {
@@ -301,7 +324,7 @@ export class BrowserToolsBroker {
     browserId: string,
     deadline: number,
   ): Promise<RegisteredBrowserHost | null> {
-    const hosts = [...this.clients.values()];
+    const hosts = this.eligibleHosts(request.agentBrowserIsolation);
     const generation = this.registrationSequence;
     if (!hosts.length || hosts.some((host) => !host.supportedCommands.has("list_tabs"))) {
       return null;
@@ -352,28 +375,29 @@ export class BrowserToolsBroker {
   private selectHostForCommand(
     command: BrowserAutomationCommand,
     requestId: string,
+    isolated?: true,
   ):
     | { ok: true; value: RegisteredBrowserHost }
     | { ok: false; payload: BrowserToolsResponsePayload } {
     if (command.command === "new_tab") {
-      const host = this.selectMostRecentlyRegisteredHost();
+      const host = this.selectMostRecentlyRegisteredHost(isolated);
       return host
         ? { ok: true, value: host }
-        : { ok: false, payload: this.noBrowserHostFailure(requestId) };
+        : { ok: false, payload: this.noBrowserHostFailure(requestId, isolated) };
     }
 
     const browserId = getBrowserIdForCommand(command);
     if (!browserId) {
-      const host = this.selectMostRecentlyRegisteredHost();
+      const host = this.selectMostRecentlyRegisteredHost(isolated);
       return host
         ? { ok: true, value: host }
-        : { ok: false, payload: this.noBrowserHostFailure(requestId) };
+        : { ok: false, payload: this.noBrowserHostFailure(requestId, isolated) };
     }
 
     const ownerClientId = this.browserHostByBrowserId.get(browserId);
     if (ownerClientId) {
       const host = this.clients.get(ownerClientId);
-      if (host) {
+      if (host && (!isolated || host.client.hostKind === ISOLATED_AGENT_BROWSER_HOST_KIND)) {
         return { ok: true, value: host };
       }
       return {
@@ -385,7 +409,10 @@ export class BrowserToolsBroker {
     const strandedOwnerClientId = this.strandedBrowserHostByBrowserId.get(browserId);
     if (strandedOwnerClientId) {
       const reconnectedHost = this.clients.get(strandedOwnerClientId);
-      if (reconnectedHost) {
+      if (
+        reconnectedHost &&
+        (!isolated || reconnectedHost.client.hostKind === ISOLATED_AGENT_BROWSER_HOST_KIND)
+      ) {
         this.strandedBrowserHostByBrowserId.delete(browserId);
         this.browserHostByBrowserId.set(browserId, strandedOwnerClientId);
         return { ok: true, value: reconnectedHost };
@@ -396,15 +423,16 @@ export class BrowserToolsBroker {
       };
     }
 
-    if (this.clients.size === 1) {
-      const host = this.selectMostRecentlyRegisteredHost();
+    const eligible = this.eligibleHosts(isolated);
+    if (eligible.length === 1) {
+      const host = this.selectMostRecentlyRegisteredHost(isolated);
       if (host) {
         return { ok: true, value: host };
       }
     }
 
-    if (this.clients.size === 0) {
-      return { ok: false, payload: this.noBrowserHostFailure(requestId) };
+    if (!eligible.length) {
+      return { ok: false, payload: this.noBrowserHostFailure(requestId, isolated) };
     }
 
     return {
@@ -417,12 +445,14 @@ export class BrowserToolsBroker {
     };
   }
 
-  private selectMostRecentlyRegisteredHost(): RegisteredBrowserHost | null {
-    let selected: RegisteredBrowserHost | null = null;
-    for (const host of this.clients.values()) {
-      selected = host;
-    }
-    return selected;
+  private eligibleHosts(isolated?: true): RegisteredBrowserHost[] {
+    return [...this.clients.values()].filter(
+      ({ client }) => !isolated || client.hostKind === ISOLATED_AGENT_BROWSER_HOST_KIND,
+    );
+  }
+
+  private selectMostRecentlyRegisteredHost(isolated?: true): RegisteredBrowserHost | null {
+    return this.eligibleHosts(isolated).at(-1) ?? null;
   }
 
   private unsupportedCommandFailure(params: {
@@ -442,11 +472,13 @@ export class BrowserToolsBroker {
     });
   }
 
-  private noBrowserHostFailure(requestId: string): BrowserToolsResponsePayload {
+  private noBrowserHostFailure(requestId: string, isolated?: true): BrowserToolsResponsePayload {
     return browserToolsFailure({
       requestId,
       code: "browser_no_host",
-      message: "No browser automation host is connected.",
+      message: isolated
+        ? "Connect an updated Paseo desktop app to use your isolated agent browser."
+        : "No browser automation host is connected.",
       retryable: true,
     });
   }

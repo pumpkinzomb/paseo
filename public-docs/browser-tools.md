@@ -20,10 +20,18 @@ Arguments marked `?` are optional.
 
 ## Tabs
 
+Authenticated agents default to their own browser. Its tabs share the agent's login in the
+current desktop run, but not with Personal Browser, another agent, or another workspace.
+Use `profile: "shared"` in `browser_new_tab` or `browser_list_tabs` to keep using the
+existing workspace tabs and their login. Later commands follow the returned `browserId`;
+a private tab never falls back to the shared browser. Opening a chat preview reveals the
+same running tab rather than creating a personal copy. Private tabs and login state
+are not restored after quitting the desktop app.
+
 | Tool                | Arguments                  | Purpose                                                                   |
 | ------------------- | -------------------------- | ------------------------------------------------------------------------- |
-| `browser_list_tabs` | —                          | List open tabs in the agent's workspace across connected hosts.           |
-| `browser_new_tab`   | `url?`                     | Open a tab in the background and return its `browserId`.                  |
+| `browser_list_tabs` | `profile?`                 | List agent-only tabs or shared workspace tabs.                            |
+| `browser_new_tab`   | `url?, profile?`           | Open a tab in the background and return its `browserId`.                  |
 | `browser_close_tab` | `browserId`                | Close a tab and clean up its webview.                                     |
 | `browser_resize`    | `browserId, width, height` | Resize the tab's viewport — check a layout at phone or tablet dimensions. |
 

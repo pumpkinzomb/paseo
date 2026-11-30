@@ -745,6 +745,8 @@ export function BrowserPane({
       browserErrorLabelsRef.current,
     );
     const residentWebview = takeResidentBrowserWebview(browserId) as ElectronWebview | null;
+    if (!residentWebview && useBrowserStore.getState().browsersById[browserId]?.agentScopeKey)
+      return;
     const webview = residentWebview ?? (document.createElement("webview") as ElectronWebview);
     webviewRef.current = webview;
     if (!residentWebview) {

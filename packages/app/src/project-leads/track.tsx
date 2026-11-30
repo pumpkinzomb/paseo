@@ -2,6 +2,7 @@ import {
   isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
   readProjectLeadIds,
+  reachesProjectLead,
 } from "@getpaseo/protocol/project-lead-links";
 import { useState } from "react";
 import { Text } from "react-native";
@@ -19,6 +20,7 @@ import { MaintenanceLeadRow } from "./maintenance-lead-row";
 export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; agentId: string }) {
   const { t } = useTranslation();
   const feature = useHostFeature(serverId, "projectLeadLinks");
+  const hierarchy = useHostFeature(serverId, "projectLeadHierarchy");
   const toast = useToast();
   const [operation, setOperation] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
@@ -46,7 +48,11 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
     (candidate) =>
       !assigned.has(candidate.id) &&
       !ids.includes(candidate.id) &&
-      readProjectLeadIds(candidate.metadata?.[PROJECT_LEAD_LINKS_KEY]).length === 0,
+      (hierarchy
+        ? !reachesProjectLead(candidate.id, agentId, (id) =>
+            readProjectLeadIds(directory?.get(id)?.metadata?.[PROJECT_LEAD_LINKS_KEY]),
+          )
+        : readProjectLeadIds(candidate.metadata?.[PROJECT_LEAD_LINKS_KEY]).length === 0),
   );
   const label = (id: string) => {
     const lead = directory?.get(id);
@@ -69,7 +75,7 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
       setOperation(null);
     }
   };
-  const title = supervisor ? t("projectLeads.supervisor") : t("projectLeads.title");
+  const title = supervisor && !ids.length ? t("projectLeads.supervisor") : t("projectLeads.title");
   return (
     <ComposerTrackPill
       segments={[{ bucket: null, text: ids.length ? `${title} ${ids.length}` : title }]}
@@ -81,11 +87,12 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
         agentId={agentId}
         workspaceId={coordinator.workspaceId!}
       />
-      {supervisor ? (
+      {supervisor && (
         <ComposerTrackRow onPress={() => navigateToAgent({ serverId, agentId: supervisor.id })}>
           <Text style={styles.label}>{label(supervisor.id)}</Text>
         </ComposerTrackRow>
-      ) : (
+      )}
+      {(!supervisor || hierarchy) && (
         <>
           {ids.map((id) => (
             <ComposerTrackRow

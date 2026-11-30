@@ -27,6 +27,7 @@ interface AttachedBrowserRegistration {
   browserId: string;
   workspaceId: string;
   webContentsId: number;
+  agentScope?: { serverId: string; workspaceId: string; agentId: string };
 }
 
 contextBridge.exposeInMainWorld("paseoDesktop", {
@@ -164,6 +165,8 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
     setShortcutPolicy: (input: BrowserKeyboardPolicy) =>
       ipcRenderer.invoke("paseo:browser:set-shortcut-policy", input),
     profilePartition: PASEO_BROWSER_PROFILE_PARTITION,
+    prepareAgentProfile: (input: NonNullable<AttachedBrowserRegistration["agentScope"]>) =>
+      ipcRenderer.invoke("paseo:browser:prepare-agent-profile", input),
     registerAttachedBrowser: (input: AttachedBrowserRegistration) =>
       ipcRenderer.invoke("paseo:browser:register-attached", input),
     unregisterWorkspaceBrowser: (browserId: string) =>
@@ -175,8 +178,8 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
       ipcRenderer.invoke("paseo:browser:open-devtools", browserId),
     clearProfile: (legacyBrowserIds: string[]) =>
       ipcRenderer.invoke("paseo:browser:clear-profile", legacyBrowserIds),
-    executeAutomationCommand: (request: Record<string, unknown>) =>
-      ipcRenderer.invoke("paseo:browser:execute-automation-command", request),
+    executeAutomationCommand: (request: Record<string, unknown>, serverId?: string) =>
+      ipcRenderer.invoke("paseo:browser:execute-automation-command", request, serverId),
     captureChatPreview: (browserId: string, workspaceId: string) =>
       ipcRenderer.invoke("paseo:browser:capture-chat-preview", browserId, workspaceId),
     captureElement: (

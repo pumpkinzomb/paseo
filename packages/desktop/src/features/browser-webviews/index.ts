@@ -1,3 +1,5 @@
+import { isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
+import type { AgentBrowserScope } from "./agent-profile.js";
 import { webContents as allWebContents, type WebContents } from "electron";
 import { PASEO_BROWSER_PROFILE_PARTITION } from "../browser-profile.js";
 import {
@@ -31,6 +33,7 @@ interface AttachedBrowserRegistration {
   browserId: string;
   workspaceId: string;
   webContentsId: number;
+  agentScope?: AgentBrowserScope;
 }
 
 interface RegisterAttachedBrowserInput extends AttachedBrowserRegistration {
@@ -39,9 +42,14 @@ interface RegisterAttachedBrowserInput extends AttachedBrowserRegistration {
   findWebContents(webContentsId: number): RegisteredBrowserWebContents | null;
 }
 
-export function isPaseoBrowserWebviewAttach(input: { src?: string; partition?: string }): boolean {
+export function isPaseoBrowserWebviewAttach(
+  input: { src?: string; partition?: string },
+  allowAgentPartition?: (partition: string | undefined) => boolean,
+): boolean {
   return (
-    isAllowedBrowserWebviewUrl(input.src) && input.partition === PASEO_BROWSER_PROFILE_PARTITION
+    isAllowedBrowserWebviewUrl(input.src) &&
+    (input.partition === PASEO_BROWSER_PROFILE_PARTITION ||
+      allowAgentPartition?.(input.partition) === true)
   );
 }
 
@@ -63,6 +71,7 @@ export function preparePaseoBrowserWebContents(contents: RegisteredBrowserWebCon
 }
 
 export function registerAttachedPaseoBrowser(input: RegisterAttachedBrowserInput): boolean {
+  if (isAgentBrowserId(input.browserId) !== Boolean(input.agentScope)) return false;
   const guest = input.findWebContents(input.webContentsId);
   if (
     !guest ||
@@ -77,6 +86,7 @@ export function registerAttachedPaseoBrowser(input: RegisterAttachedBrowserInput
     webContentsId: input.webContentsId,
     browserId: input.browserId,
     hostWebContentsId: input.sender.id,
+    agentScope: input.agentScope,
   });
   browserRegistry.registerWorkspace({
     browserId: input.browserId,

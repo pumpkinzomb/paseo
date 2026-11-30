@@ -10,11 +10,13 @@ import { useChatBrowserPreview } from "./store";
 export function BrowserChatPreview({
   workspaceKey,
   agentId,
+  browserId,
 }: {
   workspaceKey: string;
   agentId: string;
+  browserId: string;
 }) {
-  const preview = useChatBrowserPreview(workspaceKey, agentId);
+  const preview = useChatBrowserPreview(workspaceKey, agentId, browserId);
   if (!preview) return null;
   return (
     <View style={styles.streamWrapper}>

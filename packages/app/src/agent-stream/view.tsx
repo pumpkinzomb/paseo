@@ -115,6 +115,7 @@ import { useStableEvent } from "@/hooks/use-stable-event";
 import { useForkAgent } from "@/hooks/use-fork-agent";
 import { getIsElectron, isWeb } from "@/constants/platform";
 import { BrowserChatPreview } from "@/browser-chat-preview/card";
+import { readOpenedBrowserId } from "@/browser-chat-preview/opening";
 import type { Theme } from "@/styles/theme";
 import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import { useRetainedPanelActive } from "@/components/retained-panel";
@@ -122,13 +123,11 @@ import { useStreamHistoryWindow } from "./use-stream-history-window";
 import { PluginTimelineItemView, useInstalledTimelineTransform } from "@/plugins/timeline";
 
 function renderLiveAuxiliaryNode(input: {
-  browserPreview: ReactNode;
   pendingPermissions: ReactNode;
   turnFooter: ReactNode;
   bottomOverlayInset: number;
 }): ReactNode {
   if (
-    !input.browserPreview &&
     !input.pendingPermissions &&
     !input.turnFooter &&
     input.bottomOverlayInset === 0
@@ -138,7 +137,6 @@ function renderLiveAuxiliaryNode(input: {
   return (
     <>
       {input.turnFooter}
-      {input.browserPreview}
       {input.pendingPermissions ? (
         <View style={stylesheet.contentWrapper}>
           <View style={stylesheet.listHeaderContent}>{input.pendingPermissions}</View>
@@ -1055,8 +1053,21 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           case "thought":
             return renderToolCallItem(layoutItem, item);
 
-          case "tool_call":
-            return renderToolCallItem(layoutItem, item);
+          case "tool_call": {
+            const browserId = getIsElectron() ? readOpenedBrowserId(item) : undefined;
+            if (!browserId || !browserPreviewWorkspaceKey || readOnly)
+              return renderToolCallItem(layoutItem, item);
+            return (
+              <>
+                {renderToolCallItem(layoutItem, item)}
+                <BrowserChatPreview
+                  workspaceKey={browserPreviewWorkspaceKey}
+                  agentId={agentId}
+                  browserId={browserId}
+                />
+              </>
+            );
+          }
 
           case "turn_summary":
             return <TurnSummaryLine item={item} onExpandedChange={setTurnExpanded} />;
@@ -1099,6 +1110,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         renderUserMessageItem,
         renderAssistantMessageItem,
         renderToolCallItem,
+        browserPreviewWorkspaceKey,
+        readOnly,
         setTurnExpanded,
         resolvedServerId,
       ],
@@ -1257,27 +1270,14 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         existingTailSpacing,
       });
       return renderLiveAuxiliaryNode({
-        browserPreview:
-          getIsElectron() &&
-          isActive &&
-          !readOnly &&
-          !isTimelineDetached &&
-          browserPreviewWorkspaceKey ? (
-            <BrowserChatPreview workspaceKey={browserPreviewWorkspaceKey} agentId={agentId} />
-          ) : null,
         pendingPermissions: auxiliary.pendingPermissions,
         turnFooter: auxiliary.turnFooter,
         bottomOverlayInset,
       });
     }, [
-      agentId,
       auxiliary.pendingPermissions,
       auxiliary.turnFooter,
       bottomOverlayTailClearance,
-      browserPreviewWorkspaceKey,
-      isActive,
-      isTimelineDetached,
-      readOnly,
     ]);
 
     const renderers = useMemo<StreamSegmentRenderers>(
