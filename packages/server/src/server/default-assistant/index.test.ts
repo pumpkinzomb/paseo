@@ -1,3 +1,4 @@
+import { MessageReceipts } from "../message-receipts/index.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -582,4 +583,94 @@ describe("handoff source and reviewed context", () => {
     expect(conversation?.segments[2]?.reviewedContext).toBe("Keep Y only");
     expect(conversation?.segments[0]?.reviewedContext).toBeUndefined();
   });
+});
+
+describe("automatic account continuation", () => {
+  it("retains history, isolates scope, and shares one successor after restart", async () => {
+    const f = await fixture();
+    const old = { agent: { id: "old", provider: "claude", workspaceId: "project" } };
+    const next = { agent: { id: "next", provider: "claude", workspaceId: "project" } };
+    const other = { agent: { id: "other", provider: "codex", workspaceId: "other" } };
+    const lookup = new Map([[old.agent.id, old], [next.agent.id, next], [other.agent.id, other]]);
+    const find = async (id: string) => lookup.get(id) ?? null;
+    await f.selection.ensure({
+      newSession: true, requestId: "create-original", find, create: async () => old,
+    });
+    await f.selection.ensure({
+      newSession: true, requestId: "create-unrelated", find, create: async () => other,
+    });
+    let created = 0;
+    const input = {
+      agentId: "old", messageId: "unsent-input", fingerprint: "same-request", find,
+      create: async () => { created++; return next; },
+    };
+    await expect(f.selection.continueAccount({
+      ...input, create: async () => ({ agent: { ...next.agent, provider: "codex" } }),
+    })).rejects.toThrow("same provider and workspace");
+    expect(await f.selection.continueAccount(input)).toBe("next");
+    const reopened = new DefaultAssistantSelection(f.home);
+    expect(await reopened.continueAccount({ ...input, agentId: "next" })).toBe("next");
+    await expect(reopened.continueAccount({ ...input, fingerprint: "changed-text" }))
+      .rejects.toThrow("agent_request_key_conflict");
+    expect(created).toBe(1);
+    expect(await reopened.accountReceiptOwner("next")).toBe("old");
+    expect(await reopened.getConversation({ agentId: "old", find })).toMatchObject({
+      activeAgentId: "next",
+      segments: [{ agentId: "old" }, { agentId: "next" }],
+    });
+    expect(await reopened.getConversation({ find })).toMatchObject({ activeAgentId: "other" });
+    await reopened.remember("old");
+    expect(await reopened.getConversation({ agentId: "old", find })).toMatchObject({
+      activeAgentId: "next",
+    });
+  });
+});
+
+it("reuses the durable continuation and original receipt owner after a lost reply", async () => {
+  const { home, selection } = await fixture();
+  const source = { agent: { id: "source", provider: "codex", model: "same", workspaceId: "project" } };
+  const successor = { agent: { ...source.agent, id: "successor" } };
+  const agents = new Map([[source.agent.id, source]]);
+  const find = async (id: string) => agents.get(id) ?? null;
+  await selection.ensure({
+    newSession: true, requestId: "original", find, create: async () => source,
+  });
+  let created = 0;
+  let simulateLossBeforeDispatch = true;
+  const delivered: string[] = [];
+  const request = async (agentId: string) => {
+    const selection = new DefaultAssistantSelection(home);
+    const receipts = new MessageReceipts(join(home, "receipts"));
+    let destination = agentId;
+    await receipts.send({
+      agentId,
+      receiptOwnerAgentId: await selection.accountReceiptOwner(agentId),
+      messageId: "stable-client-message",
+      request: { text: "continue" },
+      prepareDestination: async (fingerprint) => {
+        const id = await selection.continueAccount({
+          agentId,
+          messageId: "stable-client-message",
+          fingerprint,
+          find,
+          create: async () => {
+            created++;
+            agents.set(successor.agent.id, successor);
+            return successor;
+          },
+        });
+        if (simulateLossBeforeDispatch) throw new Error("lost after switch");
+        return id;
+      },
+      onDestination: (id) => { destination = id; },
+      send: async () => { delivered.push(destination); },
+    });
+  };
+  await expect(request("source")).rejects.toThrow("lost after switch");
+  expect(delivered).toEqual([]);
+  simulateLossBeforeDispatch = false;
+  await request("source");
+  await request("successor");
+  expect(delivered).toEqual(["successor"]);
+  expect(created).toBe(1);
 });

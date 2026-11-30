@@ -1354,6 +1354,11 @@ export const zhCN: TranslationResources = {
       openProjectSettings: "打开 project 设置",
     },
     project: {
+      accountRollover: {
+        title: "自动切换账号",
+        info: "当前账号的额度用尽后，此项目的主代理会使用下一个已注册的账号。进行中的请求继续使用原账号。",
+        saveError: "无法更改自动切换设置。",
+      },
       actions: {
         menu: "Project 操作",
         openSettings: "打开 project 设置",

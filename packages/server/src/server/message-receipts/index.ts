@@ -11,6 +11,7 @@ const ReceiptSchema = z.object({
   state: z.enum(["pending", "completed", "context_queued"]),
   queued: QueuedContextInputSchema.optional(),
   agentId: z.string(),
+  destinationAgentId: z.string().optional(),
 });
 interface SendMessageInput {
   agentId: string;
@@ -18,6 +19,11 @@ interface SendMessageInput {
   request: unknown;
   send: (control: ContextReceiptControl) => Promise<void>;
   prepare?: () => Promise<void>;
+  /** Optional logical receipt owner, stable as a verified handoff adds segments. */
+  receiptOwnerAgentId?: string;
+  /** Run only before a provider can see this message. Must be idempotent on crash before receipt creation. */
+  prepareDestination?: (fingerprint: string) => Promise<string>;
+  onDestination?: (agentId: string) => void;
 }
 
 export interface ContextReceiptControl {
@@ -33,7 +39,7 @@ export class MessageReceipts {
 
   send(input: SendMessageInput): Promise<void> {
     // Preserve the existing on-disk identity and shape across daemon upgrades.
-    const key = digest(["send", input.agentId, input.messageId]);
+    const key = digest(["send", input.receiptOwnerAgentId ?? input.agentId, input.messageId]);
     const previous = this.pending.get(key);
     const result = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(() =>
       this.sendOnce(key, input),
@@ -53,13 +59,20 @@ export class MessageReceipts {
     const existing = await readReceipt(file);
     if (existing) {
       if (existing.fingerprint !== fingerprint) throw new Error("agent_request_key_conflict");
-      if (existing.state === "completed") return;
+      if (existing.agentId !== (input.receiptOwnerAgentId ?? input.agentId)) throw new Error("agent_request_key_conflict");
+      if (existing.state === "completed") {
+        input.onDestination?.(existing.destinationAgentId ?? existing.agentId);
+        return;
+      }
       if (existing.state === "context_queued") throw new Error("agent_request_still_queued");
       // A provider may have accepted the message before its receipt was committed.
       throw new Error("agent_request_outcome_unknown");
     }
     await input.prepare?.();
-    const receipt = { fingerprint, agentId: input.agentId };
+    const destination = input.prepareDestination ? await input.prepareDestination(fingerprint) : input.agentId;
+    const owner = input.receiptOwnerAgentId ?? input.agentId;
+    const receipt = { fingerprint, agentId: owner, ...(destination !== owner ? { destinationAgentId: destination } : {}) };
+    input.onDestination?.(destination);
     await writeJsonFileAtomic(file, { ...receipt, state: "pending" });
     let queued: QueuedContextInput | undefined;
     await input.send({
@@ -67,7 +80,7 @@ export class MessageReceipts {
         this.lastQueuedAt = Math.max(this.lastQueuedAt + 1, candidate.queuedAt);
         queued = QueuedContextInputSchema.parse({ ...candidate, queuedAt: this.lastQueuedAt });
         if (
-          queued.request.agentId !== input.agentId ||
+          queued.request.agentId !== destination ||
           queued.request.messageId !== input.messageId
         )
           throw new Error("Queued message identity changed.");
@@ -104,7 +117,7 @@ export class MessageReceipts {
         if (
           receipt?.state === "context_queued" &&
           input &&
-          input.request.agentId === receipt.agentId &&
+          input.request.agentId === (receipt.destinationAgentId ?? receipt.agentId) &&
           name === digest(["send", receipt.agentId, input.request.messageId]) + ".json"
         )
           candidates.push({ key: name.slice(0, -5), input });

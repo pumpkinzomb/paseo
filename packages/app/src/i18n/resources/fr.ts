@@ -1395,6 +1395,11 @@ export const fr: TranslationResources = {
       openProjectSettings: "Ouvrir les paramètres du projet",
     },
     project: {
+      accountRollover: {
+        title: "Basculement automatique de compte",
+        info: "Si le quota du compte actuel est épuisé, l’agent principal du projet utilise le compte enregistré suivant. Les requêtes en cours restent sur le compte actuel.",
+        saveError: "Impossible de modifier le paramètre.",
+      },
       actions: {
         menu: "Actions du projet",
         openSettings: "Ouvrir les paramètres du projet",

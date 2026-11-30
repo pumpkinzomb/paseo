@@ -1776,6 +1776,11 @@ export const ko: TranslationResources = {
       openProjectSettings: "프로젝트 설정 열기",
     },
     project: {
+      accountRollover: {
+        title: "계정 자동 전환",
+        info: "현재 계정 한도가 소진되면 이 프로젝트의 리드가 다음 등록 계정을 사용해요. 이미 실행 중인 요청은 기존 계정에 남아요.",
+        saveError: "계정 자동 전환 설정을 저장하지 못했어요.",
+      },
       actions: {
         menu: "프로젝트 작업",
         openSettings: "프로젝트 설정 열기",

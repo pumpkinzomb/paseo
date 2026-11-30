@@ -1363,6 +1363,11 @@ export const ar: TranslationResources = {
       openProjectSettings: "افتح إعدادات المشروع",
     },
     project: {
+      accountRollover: {
+        title: "التبديل التلقائي بين الحسابات",
+        info: "عند نفاد حصة الحساب الحالي، يستخدم وكيل المشروع الرئيسي الحساب المسجل التالي. ويستمر الطلب الجاري على الحساب الحالي.",
+        saveError: "تعذّر تغيير إعداد التبديل التلقائي.",
+      },
       actions: {
         menu: "إجراءات المشروع",
         openSettings: "افتح إعدادات المشروع",

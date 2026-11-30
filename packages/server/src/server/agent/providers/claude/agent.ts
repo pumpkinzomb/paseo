@@ -1863,6 +1863,21 @@ export class ClaudeAgentClient implements AgentClient {
     });
   }
 
+  async accountProfileUsageScope(input: Parameters<NonNullable<AgentClient["accountProfileUsageScope"]>>[0]) {
+    const env = this.buildProviderEnv(input.env);
+    if (env[ACCOUNT_PROFILE_ENV] !== undefined || input.config.instructionProfile !== "paseo-lead")
+      return null;
+    const account = await this.selectNamedAccount(
+      { ...input.env, [ACCOUNT_PROFILE_ENV]: input.profile }, false, true,
+    );
+    return account ? {
+      provider: this.provider,
+      sourceId: "claude",
+      model: input.config.model,
+      env: { ...env, CLAUDE_CONFIG_DIR: account.configDir },
+    } : null;
+  }
+
   configuredUsageScope({
     model,
     env,

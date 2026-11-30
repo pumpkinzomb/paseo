@@ -1,3 +1,4 @@
+import { AccountPoolBindingSchema } from "./account-profile-router.js";
 import { LeadContextCheckpointSchema, type LeadContextCheckpoint } from "./lead-context.js";
 import {
   AvatarGestureAuditSchema,
@@ -113,6 +114,7 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   lastModeId: z.string().nullable().optional(),
   config: SERIALIZABLE_CONFIG_SCHEMA,
   launchEnv: z.record(z.string(), z.string()).optional(),
+  accountPoolBinding: AccountPoolBindingSchema.optional().catch(undefined),
   runtimeInfo: z
     .object({
       provider: z.string(),

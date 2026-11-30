@@ -8884,6 +8884,24 @@ export class CodexAppServerAgentClient implements AgentClient {
     private readonly deps: CodexAppServerAgentDeps = {},
   ) {}
 
+  async accountProfileUsageScope(input: Parameters<NonNullable<AgentClient["accountProfileUsageScope"]>>[0]) {
+    const env = buildCodexAppServerEnv(this.runtimeSettings, input.env);
+    if (input.config.instructionProfile !== "paseo-lead" ||
+        env[ACCOUNT_PROFILE_ENV] !== undefined || env.PASEO_CODEX_ACCOUNT_WORKSPACE_ID !== undefined ||
+        env.OPENAI_API_KEY !== undefined || env.CODEX_API_KEY !== undefined ||
+        env.OPENAI_BASE_URL !== undefined || this.runtimeSettings?.command ||
+        this.customProviderConfig())
+      return null;
+    const { runtime, environment } = await resolveCodexLeadRuntime({
+      config: { ...input.config, provider: CODEX_PROVIDER },
+      environment: { ...env, [ACCOUNT_PROFILE_ENV]: input.profile },
+      isResume: false,
+      paseoHome: this.deps.leadRuntimePaseoHome,
+    });
+    if (!runtime) return null;
+    return { provider: this.provider, sourceId: "codex", model: input.config.model, env: environment };
+  }
+
   configuredUsageScope({
     model,
     env,

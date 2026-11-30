@@ -15,6 +15,8 @@ const SelectionSchema = z.object({
   fingerprints: z.record(z.string(), z.string()).optional(),
   conversations: z.record(z.string(), AssistantConversationSchema).default({}),
   agentConversationIds: z.record(z.string(), z.string()).default({}),
+  accountContinuations: z.record(z.string(), z.object({agentId: z.string(), fingerprint: z.string()})).optional(),
+  accountReceiptOwners: z.record(z.string(), z.string()).optional(),
 });
 
 export function validateAssistantCreationRequest(
@@ -119,6 +121,71 @@ export class DefaultAssistantSelection {
     });
   }
 
+  /**
+   * Commit a same-workspace/provider successor before the first new request is
+   * dispatched. The creation callback must be idempotent under its supplied key
+   * and must revalidate the current login, policy, and source quiescence.
+   */
+  continueAccount<T extends AssistantSession>(input: {
+    agentId: string;
+    messageId: string;
+    fingerprint: string;
+    find: (agentId: string) => Promise<T | null>;
+    create: (key: string, source: T) => Promise<T | null>;
+  }): Promise<string> {
+    return this.enqueue(async () => {
+      const state = await this.read();
+      const owner = state.accountReceiptOwners?.[input.agentId] ?? input.agentId;
+      const key = createHash("sha256").update(JSON.stringify([owner, input.messageId])).digest("hex");
+      const committed = state.accountContinuations?.[key];
+      const logicalId = state.agentConversationIds[input.agentId];
+      const existing = logicalId ? state.conversations[logicalId] : undefined;
+      if (existing?.archivedAt) throw new Error("This conversation is archived.");
+      if (committed) {
+        if (committed.fingerprint !== input.fingerprint) throw new Error("agent_request_key_conflict");
+        if (!existing || existing.activeAgentId !== committed.agentId || !(await input.find(committed.agentId)))
+          throw new Error("The account continuation is no longer active.");
+        return committed.agentId;
+      }
+      const currentId = existing?.activeAgentId ?? input.agentId;
+      if (currentId !== input.agentId &&
+          (state.accountReceiptOwners?.[currentId] ?? currentId) !== owner)
+        throw new Error("This provider segment is read-only. Open the active segment to continue.");
+      const source = await input.find(currentId);
+      if (!source || source.agent.archivedAt || !source.agent.provider || !source.agent.workspaceId)
+        return currentId;
+      const next = await input.create(`assistant-account:${key}`, source);
+      if (!next) return currentId;
+      if (
+        next.agent.id === source.agent.id ||
+        state.agentConversationIds[next.agent.id] ||
+        next.agent.archivedAt ||
+        next.agent.provider !== source.agent.provider ||
+        (source.agent.model != null && next.agent.model !== source.agent.model) ||
+        next.agent.workspaceId !== source.agent.workspaceId
+      ) throw new Error("An account continuation must stay in the same provider and workspace with the same model.");
+
+      const conversation = this.register(state, source.agent);
+      this.register(state, next.agent, conversation.logicalId);
+      conversation.activeAgentId = next.agent.id;
+      conversation.activeWorkspaceId = next.agent.workspaceId;
+      if (state.currentAgentId === source.agent.id) state.currentAgentId = next.agent.id;
+      state.accountContinuations = { ...state.accountContinuations, [key]: { agentId: next.agent.id, fingerprint: input.fingerprint } };
+      state.accountReceiptOwners = {
+        ...state.accountReceiptOwners, [source.agent.id]: owner, [next.agent.id]: owner,
+      };
+      await writeJsonFileAtomic(this.file, state);
+      return next.agent.id;
+    });
+  }
+
+  accountReceiptOwner(agentId: string): Promise<string> {
+    return this.enqueue(async () => {
+      const state = await this.read();
+      return state.accountReceiptOwners?.[agentId] ?? agentId;
+    });
+  }
+
   private async findHandoffConversation<T extends AssistantSession>(
     state: z.infer<typeof SelectionSchema>,
     input: EnsureInput<T>,
@@ -139,6 +206,8 @@ export class DefaultAssistantSelection {
       if (state.currentAgentId === agentId) return;
       const conversation = state.conversations[state.agentConversationIds[agentId] ?? ""];
       if (conversation?.archivedAt) return;
+      if (conversation && conversation.activeAgentId !== agentId &&
+          state.accountReceiptOwners?.[agentId] !== undefined) return;
       if (conversation) {
         conversation.activeAgentId = agentId;
         conversation.activeWorkspaceId =
@@ -233,6 +302,7 @@ export class DefaultAssistantSelection {
       if (input.action === "delete") {
         delete state.conversations[conversation.logicalId];
         for (const id of ids) delete state.agentConversationIds[id];
+        this.forgetAccountContinuations(state, new Set(ids));
       } else {
         conversation.archivedAt = input.action === "archive" ? new Date().toISOString() : null;
       }
@@ -310,10 +380,18 @@ export class DefaultAssistantSelection {
         for (const segment of conversation.segments)
           delete state.agentConversationIds[segment.agentId];
       }
+      this.forgetAccountContinuations(state, selected);
       if (state.currentAgentId && selected.has(state.currentAgentId)) state.currentAgentId = null;
       await writeJsonFileAtomic(this.file, state);
       return ids;
     });
+  }
+
+  private forgetAccountContinuations(state: z.infer<typeof SelectionSchema>, deleted: Set<string>) {
+    for (const [agentId, owner] of Object.entries(state.accountReceiptOwners ?? {}))
+      if (deleted.has(agentId) || deleted.has(owner)) delete state.accountReceiptOwners?.[agentId];
+    for (const [key, continuation] of Object.entries(state.accountContinuations ?? {}))
+      if (deleted.has(continuation.agentId)) delete state.accountContinuations?.[key];
   }
 
   private isArchived(state: z.infer<typeof SelectionSchema>, agentId: string): boolean {

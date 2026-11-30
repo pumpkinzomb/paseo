@@ -106,6 +106,7 @@ export function toStoredAgentRecord(
     lastModeId: agent.currentModeId ?? config?.modeId ?? null,
     config: config ?? null,
     launchEnv: agent.launchEnv ? { ...agent.launchEnv } : undefined,
+    accountPoolBinding: agent.accountPoolBinding,
     runtimeInfo,
     controls: normalizeControls(agent.controls),
     persistence,

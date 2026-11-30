@@ -419,6 +419,22 @@ describe("pickAndPersistImages", () => {
 });
 
 describe("dispatchComposerAgentMessage", () => {
+  it("removes the old optimistic row when the host continues in a different segment", async () => {
+    const client = createFakeSendClient();
+    client.sendAgentMessage = async () => ({ destinationAgentId: "successor" });
+    const stream = createFakeStream();
+    await dispatchComposerAgentMessage({
+      client,
+      agentId: "original",
+      text: "continue",
+      attachments: [],
+      encodeImages: async () => [],
+      submission: stream,
+    });
+    expect(readSubmission(stream, "original").tail).toEqual([]);
+    expect(readSubmission(stream, "original").head).toEqual([]);
+  });
+
   it("forwards the configured active-turn intent without provider capability checks", async () => {
     const client = createFakeSendClient();
     const stream = createFakeStream();

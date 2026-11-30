@@ -1072,3 +1072,66 @@ test("old dormant agents use the configured provider route, never the host usage
   });
   expect(await registry.listReports({ agentId: "old" })).toEqual([]);
 });
+
+test.each(["claude", "codex"] as const)(
+  "%s rollover reads exact verified account quota and ignores cached success",
+  async (provider) => {
+    const now = Date.parse("2026-11-30T08:00:00.000Z");
+    const reset = new Date(now + 3_600_000).toISOString();
+    const registry = new UsageSourceRegistry(() => now);
+    const alternateSource = vi.fn(async () => []);
+    const other = provider === "codex" ? "claude" : "codex";
+    registry.register(source({ id: other, discover: alternateSource }));
+    let failed = false;
+    registry.register({
+      id: provider,
+      label: provider,
+      verifiesDormantAccount: true,
+      discover: async (scope) => {
+        if (scope.kind !== "session" || scope.provider !== provider) throw Error("wrong scope");
+        const root = scope.env.CODEX_HOME ?? scope.env.CLAUDE_CONFIG_DIR;
+        if (!root) return [];
+        const key = root.endsWith("/work") ? "org-account-work" : "org-account-personal";
+        const locator = join(root, provider === "codex" ? "auth.json" : ".credentials.json");
+        return [{ key, input: { store: "file", locator, expectedAccountKey: key } }];
+      },
+      fetch: async (input) => {
+        if (failed) return { status: "unavailable", problem: { kind: "rejected", status: 429 } };
+        const exhausted =
+          (input as { expectedAccountKey: string }).expectedAccountKey === "org-account-personal";
+        return {
+          status: "available",
+          windows: [
+            {
+              id: "weekly",
+              label: "Weekly",
+              summary: true,
+              usedPct: exhausted ? 100 : 40,
+              resetsAt: reset,
+            },
+          ],
+        };
+      },
+    });
+    const probe = (profile: string) =>
+      registry.probeNativeAccountQuota(profile, {
+        kind: "session",
+        provider,
+        env: {
+          [provider === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"]: join(
+            tmpdir(),
+            "paseo-test-accounts",
+            profile,
+          ),
+        },
+      });
+    const exhausted = await probe("personal");
+    const ready = await probe("work");
+    expect(exhausted).toMatchObject({ availability: "exhausted", resetAt: Date.parse(reset) });
+    expect(ready).toMatchObject({ availability: "ready" });
+    expect(exhausted?.identity).not.toBe(ready?.identity);
+    expect(alternateSource).not.toHaveBeenCalled();
+    failed = true;
+    expect(await probe("personal")).toMatchObject({ availability: "unavailable" });
+  },
+);

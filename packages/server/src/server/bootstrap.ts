@@ -479,6 +479,7 @@ export interface PaseoDaemonConfig {
   };
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
   projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
+  leadAccountPools?: MutableDaemonConfig["leadAccountPools"];
   automaticProjectDependencyDonors?: MutableDaemonConfig["automaticProjectDependencyDonors"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
@@ -658,6 +659,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
     },
     projectDependencyRecipe: config.projectDependencyRecipe,
     projectDependencyRecipes: config.projectDependencyRecipes,
+    leadAccountPools: config.leadAccountPools,
     automaticProjectDependencyDonors: config.automaticProjectDependencyDonors,
     autoArchiveAfterMerge: config.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: config.enableTerminalAgentHooks ?? false,
@@ -1251,6 +1253,15 @@ async function createPaseoDaemonInternal(
     workspaceIsActive: async (workspaceId) => {
       const workspace = await workspaceRegistry.get(workspaceId);
       return Boolean(workspace && !workspace.archivedAt);
+    },
+    leadAccountRouting: {
+      resolvePolicy: async (workspaceId, provider) => {
+        const workspace = await workspaceRegistry?.get(workspaceId);
+        if (!workspace?.projectId || workspace.archivedAt) return null;
+        return daemonConfigStore.get().leadAccountPools?.[workspace.projectId]?.[provider] ?? null;
+      },
+      probe: (profile, { sourceId, ...scope }) =>
+        pluginRuntime.probeNativeAccountQuota(profile, { kind: "session", ...scope }, sourceId),
     },
     appendSystemPrompt: config.appendSystemPrompt,
     leadPersona: config.leadPersona,

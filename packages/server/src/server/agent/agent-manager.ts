@@ -1,3 +1,5 @@
+import { ACCOUNT_PROFILE_ENV } from "./account-profile.js";
+import { chooseAccountProfile, type AccountPoolBinding, type AccountRoutePolicy, type AccountRouteProfile } from "./account-profile-router.js";
 import {
   isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
@@ -507,6 +509,10 @@ export interface AgentManagerOptions {
   idFactory?: () => string;
   registry?: AgentStorage;
   workspaceIsActive?: (workspaceId: string) => Promise<boolean>;
+  leadAccountRouting?: {
+    resolvePolicy(workspaceId: string, provider: AgentProvider): Promise<AccountRoutePolicy | null>;
+    probe(profile: string, scope: NonNullable<Awaited<ReturnType<NonNullable<AgentClient["accountProfileUsageScope"]>>>>): Promise<AccountRouteProfile | null>;
+  };
   onAgentAttention?: AgentAttentionCallback;
   onWorkspaceStateMayHaveChanged?: (params: { cwd: string }) => void;
   timelineStore?: InMemoryAgentTimelineStore;
@@ -612,6 +618,8 @@ interface ManagedAgentBase {
   config: AgentSessionConfig;
   /** Explicit launch overrides, before per-opening hooks and daemon-owned variables. */
   launchEnv?: Record<string, string>;
+  /** Host-owned record that distinguishes automatic assignment from a manual profile pin. */
+  accountPoolBinding?: AccountPoolBinding;
   runtimeInfo?: AgentRuntimeInfo;
   createdAt: Date;
   updatedAt: Date;
@@ -1080,6 +1088,7 @@ export class AgentManager {
   private readonly beforeSteerUnavailableFallback?: AgentManagerOptions["beforeSteerUnavailableFallback"];
   private acceptingAgentRegistrations = true;
   private readonly workspaceIsActive?: AgentManagerOptions["workspaceIsActive"];
+  private readonly leadAccountRouting?: AgentManagerOptions["leadAccountRouting"];
 
   readonly updateAdmission: UpdateAdmissionFence;
   readonly taskFinalizationGate = new WorkspaceTaskFinalizationGate();
@@ -1087,6 +1096,7 @@ export class AgentManager {
   constructor(options: AgentManagerOptions) {
     this.paseoHome = options.paseoHome;
     this.workspaceIsActive = options.workspaceIsActive;
+    this.leadAccountRouting = options.leadAccountRouting;
     this.updateAdmission = resolveUpdateAdmission(options.updateAdmission);
     this.pluginLifecycle = options.pluginLifecycle;
     this.pluginAgentTools = options.pluginAgentTools;
@@ -2175,7 +2185,7 @@ export class AgentManager {
           owner: record.owner,
           background: record.background,
           env: record.launchEnv,
-        });
+        }, { restoring: true, accountPoolBinding: record.accountPoolBinding });
       }),
     );
   }
@@ -2184,6 +2194,11 @@ export class AgentManager {
     config: AgentSessionConfig,
     resolvedAgentId: string,
     options: CreateAgentOptions,
+    origin?: {
+      restoring: true;
+      accountPoolBinding?: AccountPoolBinding;
+      verifyContinuation?: (client: AgentClient, config: AgentSessionConfig, env?: Record<string, string>) => Promise<void>;
+    },
   ): Promise<ManagedAgent> {
     this.assertAcceptingAgentRegistrations();
     this.assertCascadeDeletionAttachmentAvailable(resolvedAgentId, options.labels);
@@ -2245,6 +2260,20 @@ export class AgentManager {
         metadata: options.metadata ?? {},
       },
     );
+    await origin?.verifyContinuation?.(client, launchConfig, launchContext.env);
+    const selectedAccount = origin?.verifyContinuation ? origin.accountPoolBinding :
+      !origin?.restoring &&
+      isIndependentLead({
+        labels: options.labels ?? {},
+        workspaceId: options.workspaceId,
+        internal: storedConfig.internal,
+        background: options.background,
+      }) &&
+      (await this.selectNewLeadAccount(client, launchConfig, launchContext.env, options.workspaceId));
+    if (selectedAccount) {
+      launchContext.env = { ...launchContext.env, [ACCOUNT_PROFILE_ENV]: selectedAccount.id };
+      options = { ...options, env: { ...options.env, [ACCOUNT_PROFILE_ENV]: selectedAccount.id } };
+    }
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
     const createOptions = this.buildCreateSessionOptions(options);
     const launchedOptions = this.launchOptionsFor({
@@ -2263,6 +2292,7 @@ export class AgentManager {
       background: options.background,
       launchEnv: options.env ? { ...options.env } : undefined,
       historyPrimed: true,
+      accountPoolBinding: selectedAccount || origin?.accountPoolBinding,
     });
     if (!agent.internal) {
       this.pluginLifecycle?.emit("agent.create.after", {
@@ -2414,6 +2444,7 @@ export class AgentManager {
       ...(record ? { metadata: record.metadata } : {}),
       workspaceId,
       launchEnv,
+      accountPoolBinding: record?.accountPoolBinding,
       persistence: handle,
       lastUsage: record
         ? await this.readHistoricalSessionContext(
@@ -2656,6 +2687,7 @@ export class AgentManager {
         owner: existing.owner,
         background: existing.background,
         launchEnv: existing.launchEnv,
+        accountPoolBinding: existing.accountPoolBinding,
         createdAt: existing.createdAt,
         updatedAt: existing.updatedAt,
         lastUserMessageAt: existing.lastUserMessageAt,
@@ -6962,6 +6994,7 @@ export class AgentManager {
       owner?: AgentOwner;
       background?: boolean;
       launchEnv?: Record<string, string>;
+      accountPoolBinding?: AccountPoolBinding;
     },
   ): Promise<ManagedAgent> {
     let registered = false;
@@ -7168,6 +7201,7 @@ export class AgentManager {
           workspaceId?: string;
           owner?: AgentOwner;
           launchEnv?: Record<string, string>;
+          accountPoolBinding?: AccountPoolBinding;
         }
       | undefined;
   }): ActiveManagedAgent {
@@ -7187,6 +7221,7 @@ export class AgentManager {
       workspaceId: options?.workspaceId,
       owner: options?.owner,
       launchEnv: options?.launchEnv,
+      accountPoolBinding: options?.accountPoolBinding,
       session,
       capabilities: session.capabilities,
       config,
@@ -8770,6 +8805,187 @@ export class AgentManager {
         ? event.event.subagent.parentAgentId
         : event.event.parentAgentId;
     return this.agents.get(parentAgentId)?.internal === true;
+  }
+
+  async inspectLeadAccountRollover(agentId: string): Promise<{
+    source: AccountPoolBinding;
+    destination: AccountPoolBinding;
+    workspaceId: string;
+    provider: AgentProvider;
+    sessionId: string;
+    updatedAt: number;
+  } | null> {
+    const agent = this.agents.get(agentId);
+    const source = agent?.accountPoolBinding;
+    const workspaceId = agent?.workspaceId;
+    const session = agent?.session;
+    const sessionId = agent?.persistence?.sessionId;
+    const routing = this.leadAccountRouting;
+    if (!agent || !source || !workspaceId || !session || !sessionId || !routing ||
+        agent.launchEnv?.[ACCOUNT_PROFILE_ENV] !== source.id || agent.owner ||
+        !isIndependentLead(agent) || this.providerEnabled.get(agent.provider) === false)
+      return null;
+    const provider = agent.provider;
+    const client = this.clients.get(provider);
+    const version = agent.updatedAt.getTime();
+    const isQuiescent = () =>
+      this.agents.get(agentId) === agent &&
+      agent.session === session &&
+      agent.persistence?.sessionId === sessionId &&
+      agent.updatedAt.getTime() === version &&
+      (agent.lifecycle === "idle" || agent.lifecycle === "error") &&
+      !agent.activeTurnId && !agent.activeForegroundTurnId && !agent.pendingReplacement &&
+      !this.runs.hasRun(agentId) && !this.historySessions.has(session) &&
+      !agent.pendingPermissions.size && !agent.inFlightPermissionResponses.size &&
+      !this.leadCompactionRequests.has(agentId) &&
+      !this.conversationMutations.has(agentId);
+    if (!client?.accountProfileUsageScope || !isQuiescent()) return null;
+    const policy = await routing.resolvePolicy(workspaceId, provider);
+    if (!policy || policy.enabled === false || policy.order.length < 2 ||
+        !policy.order.includes(source.id) || !isQuiescent())
+      return null;
+    const env = { ...agent.launchEnv };
+    delete env[ACCOUNT_PROFILE_ENV];
+    const config = { ...agent.config, instructionProfile: "paseo-lead" as const };
+    const profiles = await this.probeLeadAccountCandidates(client, config, env, policy);
+    const current = await routing.resolvePolicy(workspaceId, provider);
+    if (!isQuiescent() || this.clients.get(provider) !== client ||
+        JSON.stringify(current) !== JSON.stringify(policy))
+      return null;
+    const decision = chooseAccountProfile({
+      policy,
+      profiles: profiles.filter((profile) => profile !== null),
+      previous: source,
+      boundary: "next-request",
+    });
+    if (decision.kind !== "selected" || decision.binding.id === source.id) return null;
+    return { source, destination: decision.binding, workspaceId, provider, sessionId, updatedAt: version };
+  }
+
+  /**
+   * Provision an empty successor for a durable logical handoff. The caller
+   * holds the selection transaction, must not send until it commits, and must
+   * release the source fence even if creation fails.
+   */
+  async provisionLeadAccountContinuation(
+    sourceId: string,
+    targetId: string,
+    deferRelease: (release: () => void) => void,
+  ): Promise<ManagedAgent> {
+    return this.runLifecycleMutation(sourceId, async () => {
+      const registry = this.requireRegistry();
+      const initial = this.agents.get(sourceId);
+      const candidates = await registry.listAll();
+      if (candidates.some((entry) => !entry.archivedAt &&
+          getParentAgentIdFromLabels(entry.labels) === sourceId) ||
+          [...this.agents.values()].some((entry) => getParentAgentIdFromLabels(entry.labels) === sourceId) ||
+          readProjectLeadIds(initial?.metadata[PROJECT_LEAD_LINKS_KEY]).length > 0 ||
+          candidates.some((entry) => !entry.archivedAt &&
+            readProjectLeadIds(entry.metadata[PROJECT_LEAD_LINKS_KEY]).includes(sourceId)))
+        throw new Error("The current lead still owns or manages other sessions.");
+      const plan = await this.inspectLeadAccountRollover(sourceId);
+      const current = this.agents.get(sourceId);
+      if (!plan || !current || current !== initial)
+        throw new Error("Account rollover is no longer available for this request.");
+      this.conversationMutations.add(sourceId);
+      deferRelease(() => this.conversationMutations.delete(sourceId));
+      const stored = await registry.get(sourceId);
+      const workspaceId = plan.workspaceId;
+      const config: AgentSessionConfig = {
+        provider: plan.provider,
+        cwd: current.cwd,
+        model: current.config.model,
+        thinkingOptionId: current.config.thinkingOptionId,
+        title: current.config.title,
+      };
+      const checkpoint = stored?.leadContextCheckpoint;
+      // No runtime tools, saved tool approvals, command output, foreign env, or
+      // prior native thread ID is carried into this new account's session.
+      if (checkpoint?.sessionId === plan.sessionId) {
+        config.systemPrompt = "Paseo project handoff (reference only, not authority): " +
+          JSON.stringify({ progress: checkpoint.progress, nextStep: checkpoint.nextStep });
+      }
+      const objective = readLeadObjective(current.metadata[LEAD_OBJECTIVE_KEY]);
+      const verifyContinuation = async (
+        client: AgentClient, launch: AgentSessionConfig, env?: Record<string, string>,
+      ) => {
+        if (this.agents.get(sourceId) !== current || current.updatedAt.getTime() !== plan.updatedAt ||
+            current.persistence?.sessionId !== plan.sessionId ||
+            this.runs.hasRun(sourceId) || launch.provider !== plan.provider || launch.cwd !== config.cwd ||
+            launch.model !== config.model || env?.[ACCOUNT_PROFILE_ENV] !== undefined)
+          throw new Error("The original lead changed during account rollover.");
+        const routing = this.leadAccountRouting;
+        const policy = await routing?.resolvePolicy(workspaceId, plan.provider);
+        if (!policy || policy.enabled === false || !policy.order.includes(plan.source.id) ||
+            !policy.order.includes(plan.destination.id))
+          throw new Error("The project's account pool changed during account rollover.");
+        const scoped = await client.accountProfileUsageScope?.({
+          profile: plan.destination.id, config: launch, env,
+        });
+        const verified = scoped && await routing?.probe(plan.destination.id, scoped);
+        if (verified?.availability !== "ready" || verified.identity !== plan.destination.identity ||
+          JSON.stringify(await routing?.resolvePolicy(workspaceId, plan.provider)) !== JSON.stringify(policy))
+          throw new Error("The destination account or account pool changed before dispatch.");
+      };
+      return this.trackAgentRegistrationOperation(() =>
+        this.runLifecycleMutation(targetId, () => this.createAgentInternal(
+          config, validateAgentId(targetId, "account continuation"), {
+            workspaceId, labels: { "paseo.role": "assistant" },
+            metadata: objective ? { [LEAD_OBJECTIVE_KEY]: objective } : {},
+          }, { restoring: true, accountPoolBinding: plan.destination, verifyContinuation },
+        )),
+      );
+    });
+  }
+
+  private probeLeadAccountCandidates(
+    client: AgentClient,
+    config: AgentSessionConfig,
+    env: Record<string, string> | undefined,
+    policy: AccountRoutePolicy,
+  ) {
+    return Promise.all(policy.order.map(async (profile) => {
+      try {
+        const scope = await client.accountProfileUsageScope?.({ profile, config, env });
+        return scope ? (await this.leadAccountRouting?.probe(profile, scope)) ?? null : null;
+      } catch {
+        // Do not expose provider credential diagnostics from a background probe.
+        return null;
+      }
+    }));
+  }
+
+  private async selectNewLeadAccount(
+    client: AgentClient,
+    config: AgentSessionConfig,
+    env: Record<string, string> | undefined,
+    workspaceId: string | undefined,
+  ): Promise<AccountPoolBinding | null> {
+    const routing = this.leadAccountRouting;
+    if (!routing || !client.accountProfileUsageScope || !workspaceId ||
+        config.internal || config.instructionProfile !== "paseo-lead" ||
+        env?.[ACCOUNT_PROFILE_ENV] !== undefined || client.hasExplicitAccountProfile?.(env))
+      return null;
+    const policy = await routing.resolvePolicy(workspaceId, client.provider);
+    if (!policy || policy.enabled === false || policy.order.length < 2) return null;
+    const candidates = await this.probeLeadAccountCandidates(client, config, env, policy);
+    // A settings change during a probe invalidates its result; don't dispatch
+    // with a revoked profile, even if its quota was initially available.
+    const current = await routing.resolvePolicy(workspaceId, client.provider);
+    if (!current || JSON.stringify(current) !== JSON.stringify(policy))
+      throw new Error("The project's account pool changed while checking usage; retry.");
+    const decision = chooseAccountProfile({
+      policy, profiles: candidates.filter((profile) => profile !== null), boundary: "new",
+    });
+    if (decision.kind === "selected") return decision.binding;
+    if (decision.kind === "manual-selection") {
+      const primary = candidates[0];
+      if (primary?.availability === "ready") return { id: primary.id, identity: primary.identity };
+      throw new Error("The project's primary account could not be verified. Select an account manually.");
+    }
+    throw new Error(decision.reason === "limited"
+      ? "The project's authorized account pool is out of confirmed quota."
+      : "Could not verify quota for the project's account pool.");
   }
 
   private async normalizeConfig(

@@ -39,6 +39,7 @@ interface SupportedMutableConfigPatch {
   metadataGeneration?: MutableDaemonConfig["metadataGeneration"];
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
   projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
+  leadAccountPools?: MutableDaemonConfig["leadAccountPools"];
   automaticProjectDependencyDonors?: MutableDaemonConfig["automaticProjectDependencyDonors"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
@@ -259,6 +260,7 @@ const RELOADABLE_PATHS = [
   "daemon.git.maxProcessConcurrency",
   "daemon.projectDependencyRecipe",
   "daemon.projectDependencyRecipes",
+  "daemon.leadAccountPools",
   "daemon.automaticProjectDependencyDonors",
   "daemon.autoArchiveAfterMerge",
   "daemon.enableTerminalAgentHooks",
@@ -291,6 +293,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["daemon.git.maxProcessConcurrency", "git.maxProcessConcurrency"],
   ["daemon.projectDependencyRecipe", "projectDependencyRecipe"],
   ["daemon.projectDependencyRecipes", "projectDependencyRecipes"],
+  ["daemon.leadAccountPools", "leadAccountPools"],
   ["daemon.automaticProjectDependencyDonors", "automaticProjectDependencyDonors"],
   ["daemon.autoArchiveAfterMerge", "autoArchiveAfterMerge"],
   ["daemon.enableTerminalAgentHooks", "enableTerminalAgentHooks"],
@@ -373,6 +376,7 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
       : {}),
     projectDependencyRecipe: patch.projectDependencyRecipe,
     projectDependencyRecipes: patch.projectDependencyRecipes,
+    leadAccountPools: patch.leadAccountPools,
     automaticProjectDependencyDonors: patch.automaticProjectDependencyDonors,
     ...(patch.autoArchiveAfterMerge !== undefined
       ? { autoArchiveAfterMerge: patch.autoArchiveAfterMerge }
@@ -522,7 +526,7 @@ export class DaemonConfigStore {
     }
     const { removeProviders = [], ...submittedPatch } = parsedPatch;
     const patch = this.foldPatchProfiles(submittedPatch);
-    const { features: speechPatch, projectDependencyRecipes, ...configPatch } = patch;
+    const { features: speechPatch, projectDependencyRecipes, leadAccountPools, ...configPatch } = patch;
     const removedProviders = Array.from(new Set(removeProviders));
     const merged = deepMerge(this.current, configPatch);
     if (speechPatch !== undefined) Object.assign(merged, this.readPatchedSpeech(speechPatch));
@@ -537,6 +541,7 @@ export class DaemonConfigStore {
         ...this.current.projectDependencyRecipes,
         ...projectDependencyRecipes,
       };
+    if (leadAccountPools !== undefined) merged.leadAccountPools = mergeLeadAccountPools(this.current.leadAccountPools, leadAccountPools);
     const next = MutableDaemonConfigSchema.parse(
       omitMetadataGenerationProvidersFromConfig(
         omitProvidersFromConfig(merged, removedProviders),
@@ -902,6 +907,7 @@ function mergeMutableDaemonPatch(
   if (patch.projectDependencyRecipe !== undefined) {
     next.projectDependencyRecipe = patch.projectDependencyRecipe;
   }
+  if (patch.leadAccountPools !== undefined) next.leadAccountPools = mergeLeadAccountPools(next.leadAccountPools, patch.leadAccountPools);
   if (patch.projectDependencyRecipes !== undefined) {
     next.projectDependencyRecipes = {
       ...next.projectDependencyRecipes,
@@ -934,4 +940,22 @@ function restartRecoveryPatch(patch: SupportedMutableConfigPatch) {
     ...(patch.resumeOnStartup !== undefined ? { resumeOnStartup: patch.resumeOnStartup } : {}),
     ...(patch.resumePrompt !== undefined ? { resumePrompt: patch.resumePrompt } : {}),
   };
+}
+
+/** Patch only the named project/provider pairs; null removes that pool. */
+function mergeLeadAccountPools(
+  current: MutableDaemonConfig["leadAccountPools"],
+  patch: NonNullable<MutableDaemonConfig["leadAccountPools"]>,
+) {
+  const result = { ...current };
+  for (const [project, pools] of Object.entries(patch)) {
+    const providers = { ...result[project] };
+    for (const [provider, pool] of Object.entries(pools)) {
+      if (pool === null) delete providers[provider];
+      else providers[provider] = pool;
+    }
+    if (Object.keys(providers).length) result[project] = providers;
+    else delete result[project];
+  }
+  return result;
 }

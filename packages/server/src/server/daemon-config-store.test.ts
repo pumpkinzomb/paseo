@@ -2094,3 +2094,34 @@ test("native avatar credential reuses saved voice secret server-side without add
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("lead account pools persist by project and provider and remove only the named pool", async () => {
+  const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-lead-pools-"));
+  try {
+    const store = new DaemonConfigStore(paseoHome, {
+      mcp: { injectIntoAgents: false },
+      browserTools: { enabled: false },
+      providers: {},
+      metadataGeneration: { providers: [] },
+      autoArchiveAfterMerge: false,
+      enableTerminalAgentHooks: false,
+      appendSystemPrompt: "",
+    });
+    const personal = { order: ["personal", "business"] };
+    const disabled = { ...personal, enabled: false };
+    await Promise.all([
+      store.patch({ leadAccountPools: { prj_alpha: { codex: personal } } }),
+      store.patch({ leadAccountPools: { prj_alpha: { claude: disabled } } }),
+      store.patch({ leadAccountPools: { prj_beta: { codex: disabled } } }),
+    ]);
+    await store.patch({ leadAccountPools: { prj_alpha: { codex: null } } });
+    const expected = { prj_alpha: { claude: disabled }, prj_beta: { codex: disabled } };
+    expect(store.get().leadAccountPools).toEqual(expected);
+    expect(loadConfig(paseoHome, { env: {} }).leadAccountPools).toEqual(expected);
+    await expect(store.patch({
+      leadAccountPools: { prj_alpha: { claude: { order: ["same", "same"] } } },
+    })).rejects.toThrow("Duplicate account profile");
+  } finally {
+    rmSync(paseoHome, { recursive: true, force: true });
+  }
+});

@@ -1778,6 +1778,11 @@ export const en = {
       openProjectSettings: "Open project settings",
     },
     project: {
+      accountRollover: {
+        title: "Automatic account rollover",
+        info: "For this project’s lead, use the next registered account when the current account’s quota is exhausted. A running turn stays on its current account.",
+        saveError: "Could not change account rollover.",
+      },
       actions: {
         menu: "Project actions",
         openSettings: "Open project settings",

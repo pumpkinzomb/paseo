@@ -127,6 +127,18 @@ console.log(JSON.stringify({
     });
     const config = { provider: "claude", cwd: root, instructionProfile: "paseo-lead" } as const;
     try {
+      const routingClient = new ClaudeAgentClient({
+        logger: createTestLogger(),
+        queryFactory: queries,
+        resolveBinary: async () => binary,
+      });
+      expect(await routingClient.accountProfileUsageScope({ config, profile: "work" })).toMatchObject({
+        provider: "claude",
+        sourceId: "claude",
+        env: { CLAUDE_CONFIG_DIR: configDir },
+      });
+      expect(await client.accountProfileUsageScope({ config, profile: "other" })).toBeNull();
+      expect(queries).not.toHaveBeenCalled();
       const session = await client.createSession(config);
       try {
         await session.run("env check");

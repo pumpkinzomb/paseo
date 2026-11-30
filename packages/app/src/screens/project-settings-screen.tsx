@@ -320,6 +320,12 @@ function ProjectSettingsBody({
           client={client}
         />
       ) : null}
+      <ProjectAccountRolloverSettings
+        client={client}
+        serverId={selectedHost.serverId}
+        projectId={selectedHost.projectId}
+        disabled={isHostGone}
+      />
       {renderContent({
         readQuery,
         loadedConfig,
@@ -335,6 +341,63 @@ function ProjectSettingsBody({
         showBackToProjects,
       })}
     </View>
+  );
+}
+
+function ProjectAccountRolloverSettings({
+  client, serverId, projectId, disabled,
+}: {
+  client: DaemonClient;
+  serverId: string;
+  projectId: string;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const key = ["project-lead-account-pools", serverId] as const;
+  const query = useQuery({
+    queryKey: key,
+    queryFn: () => client.getDaemonConfig(),
+    enabled: !disabled,
+    retry: false,
+  });
+  const mutate = useMutation({
+    mutationFn: async ({ provider, enabled }: { provider: string; enabled: boolean }) => {
+      const latest = await client.getDaemonConfig();
+      const pool = latest.config.leadAccountPools?.[projectId]?.[provider];
+      if (!pool || pool.order.length < 2) throw new Error("Account pool changed");
+      await client.patchDaemonConfig({
+        leadAccountPools: { [projectId]: { [provider]: { ...pool, enabled } } },
+      });
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+  });
+  const pools = Object.entries(query.data?.config.leadAccountPools?.[projectId] ?? {});
+  if (!pools.some(([, pool]) => pool && pool.order.length >= 2)) return null;
+  return (
+    <SettingsGroup title={t("settings.project.accountRollover.title")}
+      info={t("settings.project.accountRollover.info")} testID="project-account-rollover">
+      <View style={settingsStyles.card}>
+        {pools.map(([provider, pool]) => pool && pool.order.length >= 2 ? (
+          <View key={provider} style={settingsStyles.row}>
+            <View style={{ flex: 1 }}>
+              <Text style={settingsStyles.rowTitle}>{provider}</Text>
+              <Text style={settingsStyles.rowHint}>{pool.order.join(" → ")}</Text>
+            </View>
+            <Switch
+              testID={`account-rollover-${provider}`}
+              accessibilityLabel={`${t("settings.project.accountRollover.title")}: ${provider}`}
+              value={pool.enabled !== false}
+              disabled={disabled || mutate.isPending}
+              onValueChange={(enabled) => mutate.mutate({ provider, enabled })}
+            />
+          </View>
+        ) : null)}
+      </View>
+      {mutate.isError ? (
+        <Alert size="sm" variant="warning" title={t("settings.project.accountRollover.saveError")} />
+      ) : null}
+    </SettingsGroup>
   );
 }
 

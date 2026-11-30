@@ -11935,6 +11935,65 @@ export class Session {
     }
   }
 
+  private async continueAccountForDirectInput(agentId: string, messageId: string, fingerprint: string): Promise<string> {
+    const selection = defaultAssistantSelection(this.agentManager, this.paseoHome);
+    const releases: Array<() => void> = [];
+    try {
+      const target = await selection.continueAccount({
+        agentId,
+        messageId,
+        fingerprint,
+        find: async (id) => {
+          const agent = await this.getAgentPayloadById(id);
+          return agent?.labels["paseo.role"] === "assistant" && !agent.archivedAt
+            ? { agent } : null;
+        },
+        create: async (key, { agent }) => {
+          const workspaceId = agent.workspaceId;
+          if (!workspaceId || this.agentMessages.hasPending(agent.id) ||
+              this.hasPendingTaskDelivery(agent.id) ||
+              this.voiceSessions.isActiveForAgent(agent.id) ||
+              this.answerVoiceBridge?.isActiveForAgent?.(agent.id) ||
+              this.workspaceSetupRuntime.isRunning(workspaceId))
+            return null;
+          const plan = await this.agentManager.inspectLeadAccountRollover(agent.id);
+          if (!plan || plan.workspaceId !== workspaceId) return null;
+          if (!this.terminalManager || this.terminalManager.getUnavailableError?.()) return null;
+          for (const cwd of this.terminalManager.listDirectories()) {
+            if ((await this.terminalManager.getTerminals(cwd)).some(
+              (terminal) => terminal.workspaceId === workspaceId,
+            )) return null;
+          }
+          const created = await this.creationService.create({
+            kind: "agent",
+            key,
+            workspaceId,
+            request: { kind: "lead-account-continuation", sourceAgentId: agent.id, workspaceId },
+            hasAgent: true,
+            hasPrompt: false,
+            exists: this.creationResourceExists,
+            readAgent: (id) => this.getAgentPayloadById(id),
+            createAgent: async (id, _workspace, onReady) => {
+              const successor = await this.agentManager.provisionLeadAccountContinuation(
+                agent.id, id, (release) => releases.push(release),
+              );
+              const snapshot = await this.buildAgentPayload(successor);
+              await onReady(snapshot);
+              return { agent: snapshot, initialPromptStarted: false };
+            },
+          });
+          if (created.error || !created.agent)
+            throw new Error(created.error ?? "The account continuation could not start.");
+          return { agent: created.agent };
+        },
+      });
+      if (target !== agentId) this.agentManager.notifyAgentState(target);
+      return target;
+    } finally {
+      for (const release of releases) release();
+    }
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -11954,6 +12013,15 @@ export class Session {
 
     try {
       const agentId = resolved.agentId;
+      let destinationAgentId = agentId;
+      const canContinueAccount = this.authorization.allowsPermission("workspace.write") &&
+        !msg.sourceAgentId && !msg.sessionMode && Boolean(msg.messageId) &&
+        !msg.images?.length && !msg.attachments?.length &&
+        !msg.text.trimStart().startsWith("/") && msg.activeTurnBehavior !== "steer" &&
+        Boolean(this.agentManager.getAgent(agentId)?.accountPoolBinding ??
+          (await this.agentStorage.get(agentId))?.accountPoolBinding);
+      const selection = canContinueAccount
+        ? defaultAssistantSelection(this.agentManager, this.paseoHome) : null;
 
       const prompt = buildAgentPrompt(msg.text, msg.images, msg.attachments);
       this.sessionLogger.trace(
@@ -11999,11 +12067,11 @@ export class Session {
           (await this.agentManager.tryApplyLeadObjectiveCommand(agentId, msg.text, msg.messageId))
         )
           return;
-        await this.rememberDefaultAssistant(agentId);
+        await this.rememberDefaultAssistant(destinationAgentId);
         const result = await sendPromptToAgent({
           agentManager: this.agentManager,
           agentStorage: this.agentStorage,
-          agentId,
+          agentId: destinationAgentId,
           prompt,
           messageId: msg.messageId,
           activeTurnBehavior: msg.activeTurnBehavior ?? "interrupt",
@@ -12011,13 +12079,13 @@ export class Session {
           clearPendingPermissions: true,
           onContextQueued: async () => {
             if (!receiptControl) return;
-            const target = this.agentManager.getAgent(agentId);
+            const target = this.agentManager.getAgent(destinationAgentId);
             const sessionId =
               target?.persistence?.sessionId ?? target?.session?.describePersistence()?.sessionId;
             if (!target || !sessionId)
               throw new Error("Could not save the queued message without a live conversation.");
             await receiptControl.markQueued({
-              request: { ...msg, agentId },
+              request: { ...msg, agentId: destinationAgentId },
               queuedAt: Date.now(),
               provider: target.provider,
               sessionId,
@@ -12031,7 +12099,7 @@ export class Session {
         if (result.disposition === "turn_started") {
           await waitForAgentRunStartWithTimeout(
             this.agentManager,
-            agentId,
+            destinationAgentId,
             this.delivery.requestSignal,
           );
         }
@@ -12040,6 +12108,12 @@ export class Session {
         ? this.messageReceipts.send({
             agentId,
             messageId: msg.messageId,
+            ...(selection ? {
+              receiptOwnerAgentId: await selection.accountReceiptOwner(agentId),
+              prepareDestination: (fingerprint: string) =>
+                this.continueAccountForDirectInput(agentId, msg.messageId!, fingerprint),
+              onDestination: (id: string) => { destinationAgentId = id; },
+            } : {}),
             request: {
               prompt,
               sourceAgentId: msg.sourceAgentId,
@@ -12067,6 +12141,7 @@ export class Session {
           requestId: msg.requestId,
           agentId,
           accepted: true,
+          ...(destinationAgentId !== agentId ? { destinationAgentId } : {}),
           ...(deliveryStatus ? { deliveryStatus } : {}),
           error: null,
         },

@@ -1,6 +1,10 @@
 import type { UsageConnectionStore } from "./connection-history.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import {
+  classifyAccountQuota,
+  type AccountRouteProfile,
+} from "../../agent/account-profile-router.js";
 import type { AgentUsageSession } from "../../agent/agent-sdk-types.js";
 import {
   isSameUsageLaunch,
@@ -148,6 +152,29 @@ export class UsageSourceRegistry {
       }),
     );
     return entries.filter((entry) => this.sources.get(entry.sourceId)?.isEnabled?.() !== false);
+  }
+
+  /** Probe an already isolated native profile. Never expose locator inputs or
+   * use the global usage view, cached fallback, or another provider's account. */
+  async probeNativeAccountQuota(
+    profileId: string,
+    scope: Extract<UsageScope, { kind: "session" }>,
+    sourceId = scope.provider,
+  ): Promise<AccountRouteProfile | null> {
+    const reports = await this.discover(scope, new Map(), true, sourceId);
+    if (reports.size !== 1) return null;
+    const [id, known] = reports.entries().next().value!;
+    const source = known.source;
+    if (known.logins.length !== 1) return null;
+    const account = parseUsageAccountLocator(source.id, id, known.logins[0]!.input);
+    if (!account) return null;
+    const fresh = await this.fetchId(id, known, true);
+    if (this.sources.get(source.id) !== source || source.isEnabled?.() === false) return null;
+    return {
+      id: profileId,
+      identity: createHash("sha256").update(id).digest("hex"),
+      ...classifyAccountQuota(fresh.report, Date.parse(fresh.fetchedAt), this.now()),
+    };
   }
 
   private pruneDisabled(): void {
@@ -386,11 +413,16 @@ export class UsageSourceRegistry {
     scope: UsageScope,
     previous: ReadonlyMap<string, KnownReport> = new Map(),
     portableOnly = false,
+    onlySource?: string,
   ): Promise<Map<string, KnownReport>> {
     const discovered = await Promise.all(
       [...this.sources.values()].map(async (source) => {
         const reports = new Map<string, KnownReport>();
-        if (source.isEnabled?.() === false || (portableOnly && !source.verifiesDormantAccount))
+        if (
+          (onlySource !== undefined && onlySource !== source.id) ||
+          source.isEnabled?.() === false ||
+          (portableOnly && !source.verifiesDormantAccount)
+        )
           return reports;
         let discoveryError = "No usage accounts discovered for this source.";
         let discoveredAccounts = false;
@@ -426,7 +458,7 @@ export class UsageSourceRegistry {
           }
         }
         let previouslyConnected = false;
-        if (this.connections) {
+        if (this.connections && onlySource === undefined) {
           try {
             if (discoveredAccounts) await this.connections.remember(source.id);
             previouslyConnected = await this.connections.has(source.id);

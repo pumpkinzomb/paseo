@@ -1390,6 +1390,11 @@ export const ptBR: TranslationResources = {
       openProjectSettings: "Abrir configurações do projeto",
     },
     project: {
+      accountRollover: {
+        title: "Troca automática de conta",
+        info: "Ao esgotar a cota da conta atual, o agente principal do projeto usa a próxima conta cadastrada. As solicitações em andamento continuam na conta atual.",
+        saveError: "Não foi possível alterar a configuração.",
+      },
       actions: {
         menu: "Ações do projeto",
         openSettings: "Abrir configurações do projeto",

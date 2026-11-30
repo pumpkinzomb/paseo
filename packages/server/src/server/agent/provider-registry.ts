@@ -547,6 +547,10 @@ function wrapClientProvider(
       return inner.capabilities;
     },
     shutdown: inner.shutdown?.bind(inner),
+    hasExplicitAccountProfile: hasNamedAccount,
+    accountProfileUsageScope: inner.accountProfileUsageScope
+      ? (input) => hasNamedAccount(input.env) ? Promise.resolve(null) : inner.accountProfileUsageScope!(input)
+      : undefined,
     configuredUsageScope: inner.configuredUsageScope
       ? (input) =>
           hasNamedAccount(input.env) && !ACCOUNT_PROFILE_PROVIDERS.has(inner.provider)

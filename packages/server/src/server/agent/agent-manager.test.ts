@@ -17341,3 +17341,133 @@ test("Lead message reaction persists on the exact current user row and survives 
     rmSync(workdir, { force: true, recursive: true });
   }
 });
+
+test.each(["claude", "codex"] as const)(
+  "%s launches a new Lead once on an eligible account after verified primary exhaustion",
+  async (provider) => {
+    const workdir = mkdtempSync(join(tmpdir(), "paseo-lead-pool-"));
+    const scopes: string[] = [];
+    const launchProfiles: Array<string | undefined> = [];
+    const client = new (class extends TestAgentClient {
+      async accountProfileUsageScope(input: { profile: string }) {
+        scopes.push(input.profile);
+        return { provider, sourceId: provider, env: { TEST_PROFILE: input.profile } };
+      }
+      override async createSession(config: AgentSessionConfig, context?: AgentLaunchContext) {
+        launchProfiles.push(context?.env?.PASEO_ACCOUNT_PROFILE);
+        return new TestAgentSession(config);
+      }
+    })(provider);
+    let enabled = true;
+    let primaryUnknown = false;
+    const manager = new AgentManager({
+      clients: { [provider]: client },
+      leadAccountRouting: {
+        resolvePolicy: async (workspaceId, requestedProvider) =>
+          workspaceId === "approved" && provider === requestedProvider
+            ? { order: ["personal", "business"], enabled }
+            : null,
+        probe: async (profile, scope) => {
+          expect(scope.env.TEST_PROFILE).toBe(profile);
+          return {
+            id: profile,
+            identity: profile,
+            availability: profile === "business" ? "ready" : primaryUnknown ? "unknown" : "exhausted",
+          };
+        },
+      },
+      logger,
+    });
+    const lead = { workspaceId: "approved", labels: { "paseo.role": "assistant" } };
+    const config = { provider, cwd: workdir };
+    try {
+      await manager.createAgent(config, undefined, lead);
+      expect(scopes).toEqual(["personal", "business"]);
+      expect(launchProfiles).toEqual(["business"]);
+      primaryUnknown = true;
+      await expect(manager.createAgent(config, undefined, lead)).rejects.toThrow("Could not verify quota");
+      expect(launchProfiles).toEqual(["business"]);
+      scopes.length = 0;
+      await manager.createAgent(config, undefined, { ...lead, env: { PASEO_ACCOUNT_PROFILE: "personal" } });
+      await manager.createAgent(config, undefined, { ...lead, workspaceId: "other-project" });
+      await manager.createAgent(config, undefined, { workspaceId: "approved" });
+      enabled = false;
+      await manager.createAgent(config, undefined, lead);
+      expect(scopes).toEqual([]);
+      expect(launchProfiles).toEqual(["business", "personal", undefined, undefined, undefined]);
+    } finally {
+      for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(["claude", "codex"] as const)(
+  "%s only proposes rollover of its persisted automatic binding when the same login is exhausted",
+  async (provider) => {
+    const workdir = mkdtempSync(join(tmpdir(), "paseo-live-lead-account-"));
+    const registry = new AgentStorage(join(workdir, "agents"), logger);
+    const originalIdentity = "a".repeat(64);
+    const alternateIdentity = "b".repeat(64);
+    const client = new (class extends TestAgentClient {
+      async accountProfileUsageScope({ profile }: { profile: string }) {
+        return { provider, sourceId: provider, env: { TEST_PROFILE: profile } };
+      }
+      override async createSession(config: AgentSessionConfig) {
+        return new TestAgentSession(config, provider);
+      }
+    })(provider);
+    let mode: "ready" | "exhausted" | "changed-identity" = "ready";
+    let enabled = true;
+    const manager = new AgentManager({
+      clients: { [provider]: client },
+      registry,
+      leadAccountRouting: {
+        resolvePolicy: async (workspaceId, providerId) =>
+          workspaceId === "approved" && providerId === provider
+            ? { order: ["personal", "business"], enabled }
+            : null,
+        probe: async (profile, scope) => {
+          expect(profile).toBe(scope.env.TEST_PROFILE);
+          return {
+            id: profile,
+            identity: profile === "business" || mode === "changed-identity"
+              ? alternateIdentity
+              : originalIdentity,
+            availability: profile === "business" || mode === "ready" ? "ready" : "exhausted",
+          };
+        },
+      },
+      logger,
+    });
+    try {
+      const config = { provider, cwd: workdir };
+      const lead = { workspaceId: "approved", labels: { "paseo.role": "assistant" } };
+      const original = await manager.createAgent(config, undefined, lead);
+      expect((await registry.get(original.id))?.accountPoolBinding).toEqual({
+        id: "personal", identity: originalIdentity,
+      });
+      expect(await manager.inspectLeadAccountRollover(original.id)).toBeNull();
+      const manuallyPinned = await manager.createAgent(config, undefined, {
+        ...lead, env: { PASEO_ACCOUNT_PROFILE: "personal" },
+      });
+      mode = "exhausted";
+      expect(await manager.inspectLeadAccountRollover(manuallyPinned.id)).toBeNull();
+      expect(await manager.inspectLeadAccountRollover(original.id)).toMatchObject({
+        source: { id: "personal", identity: originalIdentity },
+        destination: { id: "business", identity: alternateIdentity },
+        workspaceId: "approved", provider,
+      });
+      expect(manager.listAgents()).toHaveLength(2); // Planning does not open or send to a successor.
+      mode = "changed-identity";
+      expect(await manager.inspectLeadAccountRollover(original.id)).toBeNull();
+      mode = "exhausted";
+      enabled = false;
+      expect(await manager.inspectLeadAccountRollover(original.id)).toBeNull();
+    } finally {
+      for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+      await manager.flush();
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  },
+);

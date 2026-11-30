@@ -219,13 +219,19 @@ export async function dispatchComposerAgentMessage(
   input.submission.begin(input.agentId, userMessage);
   try {
     const imagesData = await input.encodeImages(wirePayload.images);
-    await input.client.sendAgentMessage(input.agentId, input.text, {
+    const receipt = await input.client.sendAgentMessage(input.agentId, input.text, {
       messageId: clientMessageId,
       ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
       images: imagesData ?? [],
       attachments: wirePayload.attachments,
     });
-    input.submission.accept(input.agentId, clientMessageId);
+    if (receipt && typeof receipt === "object" && "destinationAgentId" in receipt &&
+        typeof receipt.destinationAgentId === "string" && receipt.destinationAgentId !== input.agentId) {
+      // The successor's canonical timeline owns this input once the host reroutes it.
+      input.submission.reject(input.agentId, clientMessageId);
+    } else {
+      input.submission.accept(input.agentId, clientMessageId);
+    }
   } catch (error) {
     input.submission.reject(input.agentId, clientMessageId);
     throw error;

@@ -1797,6 +1797,16 @@ describe("Codex app-server provider", () => {
     const config = createConfig({ instructionProfile: "paseo-lead", cwd: "/user/project" });
     let session: AgentSession | undefined;
     try {
+      const routingClient = new CodexAppServerAgentClient(createTestLogger(), undefined, {
+        leadRuntimePaseoHome: root,
+      });
+      expect(await routingClient.accountProfileUsageScope({ config, profile: "work" })).toMatchObject({
+        provider: "codex",
+        sourceId: "codex",
+        env: { CODEX_HOME: paths.codexHome },
+      });
+      expect(await provider.accountProfileUsageScope({ config, profile: "other" })).toBeNull();
+      expect(spawns).toHaveLength(0);
       session = await provider.createSession(config);
       await session.startTurn("hello");
       await servers[0]!.waitForTurnStart();

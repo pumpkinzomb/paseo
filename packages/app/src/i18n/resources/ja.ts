@@ -1382,6 +1382,11 @@ export const ja: TranslationResources = {
       openProjectSettings: "プロジェクト設定を開く",
     },
     project: {
+      accountRollover: {
+        title: "アカウントの自動切り替え",
+        info: "現在のアカウントの上限に達すると、このプロジェクトのリードは次の登録済みアカウントを使用します。実行中のリクエストは切り替わりません。",
+        saveError: "自動切り替えの設定を保存できませんでした。",
+      },
       actions: {
         menu: "プロジェクトアクション",
         openSettings: "プロジェクト設定を開く",

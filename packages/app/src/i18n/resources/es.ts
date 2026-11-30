@@ -1401,6 +1401,11 @@ export const es: TranslationResources = {
       openProjectSettings: "Abrir la configuración del proyecto",
     },
     project: {
+      accountRollover: {
+        title: "Cambio automático de cuenta",
+        info: "Si se agota la cuota de la cuenta actual, el agente principal del proyecto usará la siguiente cuenta registrada. Las solicitudes en curso siguen en la cuenta actual.",
+        saveError: "No se pudo cambiar el ajuste.",
+      },
       actions: {
         menu: "Acciones del proyecto",
         openSettings: "Abrir la configuración del proyecto",

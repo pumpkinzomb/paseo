@@ -948,6 +948,14 @@ export interface AgentClient {
     model: string;
     env?: Record<string, string>;
   }): Promise<AgentUsage | undefined>;
+  /** A named account explicitly fixed by this provider or its launch environment. */
+  hasExplicitAccountProfile?(env?: Record<string, string>): boolean;
+  /** Native capability to inspect an isolated profile for routing, without sending a turn. */
+  accountProfileUsageScope?(input: {
+    profile: string;
+    config: AgentSessionConfig;
+    env?: Record<string, string>;
+  }): Promise<(Omit<AgentUsageSession, "sessionKey"> & { sourceId: string }) | null>;
   /** A configured subscription route that can be inspected without starting a session. */
   configuredUsageScope?(options: {
     model?: string;

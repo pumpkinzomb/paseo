@@ -406,3 +406,84 @@ test("host identity settings reach future Codex and Claude leads without alterin
     await daemon.close();
   }
 }, 30_000);
+
+test.each(["codex", "claude"] as const)(
+  "%s idle lead rollover receives a new WebSocket message once in its logical successor",
+  async (provider) => {
+    const { createPaseoDaemon } = await import("../bootstrap.js");
+    const providerFixture = createTestAgentClient(provider);
+    const prompts: Array<{ profile?: string; text: AgentPromptInput }> = [];
+    providerFixture.accountProfileUsageScope = async ({ profile }) => ({
+      provider, sourceId: provider, env: { TEST_ACCOUNT: profile },
+    });
+    const createSession = providerFixture.createSession.bind(providerFixture);
+    providerFixture.createSession = async (config, context, options) => {
+      const session = await createSession(config, context, options);
+      const start = session.startTurn.bind(session);
+      session.startTurn = async (text, options) => {
+        prompts.push({ profile: context?.env?.PASEO_ACCOUNT_PROFILE, text });
+        return start(text, options);
+      };
+      return session;
+    };
+    let exhausted = false;
+    const fixture = await createTestPaseoDaemon({
+      agentClients: { [provider]: providerFixture },
+      daemonFactory: async (config, logger, dependencies) => {
+        const daemon = await createPaseoDaemon(config, logger, dependencies);
+        // Exercise the real manager/selection/receipt/WS path without accessing any real account.
+        Object.assign(daemon.agentManager, {
+          leadAccountRouting: {
+            resolvePolicy: async (_workspace: string, requested: string) =>
+              requested === provider ? { order: ["primary", "secondary"] } : null,
+            probe: async (profile: string, scope: { env: Record<string, string> }) => {
+              expect(scope.env.TEST_ACCOUNT).toBe(profile);
+              return {
+                id: profile, identity: (profile === "primary" ? "a" : "b").repeat(64),
+                availability: profile === "primary" && exhausted ? "exhausted" : "ready",
+              };
+            },
+          },
+        });
+        return daemon;
+      },
+    });
+    const client = new DaemonClient({ url: `ws://127.0.0.1:${fixture.port}/ws` });
+    try {
+      await client.connect();
+      const start = await client.ensureDefaultAssistant({
+        requestId: "create-lead", newSession: true, provider,
+      });
+      expect(start.error).toBeNull();
+      const original = start.agent!.id;
+      const objective = await client.sendAgentMessage(original, "/objective Retain the project goal");
+      expect(objective).toEqual({});
+      expect(fixture.daemon.agentManager.getAgent(original)?.accountPoolBinding?.id).toBe("primary");
+      await client.sendAgentMessage(original, "Initial original context");
+      await client.waitForFinish(original, 5_000);
+      expect(prompts[0]?.profile).toBe("primary");
+      exhausted = true;
+      expect(await fixture.daemon.agentManager.inspectLeadAccountRollover(original)).toMatchObject({
+        destination: { id: "secondary" },
+      });
+      const messageId = "rollover-idempotent-message";
+      const response = await client.sendAgentMessage(original, "Continue safely", { messageId });
+      const destination = response.destinationAgentId!;
+      expect(destination).toBeTruthy();
+      expect(destination).not.toBe(original);
+      await client.sendAgentMessage(destination, "Continue safely", { messageId });
+      const conversation = await client.getDefaultAssistantConversation({ agentId: original });
+      expect(conversation.conversation).toMatchObject({
+        activeAgentId: destination,
+        segments: [{ agentId: original }, { agentId: destination }],
+      });
+      expect(prompts).toHaveLength(2);
+      expect(prompts[1]?.profile).toBe("secondary");
+      expect(JSON.stringify(prompts[1]?.text)).toContain("Continue safely");
+      expect(JSON.stringify(prompts[1]?.text)).toContain("Retain the project goal");
+    } finally {
+      await client.close();
+      await fixture.close();
+    }
+  },
+);

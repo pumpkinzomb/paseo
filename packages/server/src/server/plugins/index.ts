@@ -227,6 +227,10 @@ export class PluginService {
     return this.usageSources.listReports(options);
   }
 
+  probeNativeAccountQuota(...args: Parameters<UsageSourceRegistry["probeNativeAccountQuota"]>) {
+    return this.usageSources.probeNativeAccountQuota(...args);
+  }
+
   primeAgentUsageAccounts(agentId: string) {
     return this.usageSources.primeAgentAccounts(agentId);
   }

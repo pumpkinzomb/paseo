@@ -242,6 +242,15 @@ export const AutomaticProjectDependencyDonorsSchema = z.record(
   z.boolean(),
 );
 
+export const LeadAccountPoolsSchema = z.record(
+  z.string().regex(/^prj_[a-zA-Z0-9_-]{1,64}$/),
+  z.record(AgentProviderSchema, z.object({
+    order: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/))
+      .min(1).max(8).refine((profiles) => new Set(profiles).size === profiles.length, "Duplicate account profile"),
+    enabled: z.boolean().optional(),
+  }).strict().nullable()),
+);
+
 export const MutableDaemonConfigSchema = z
   .object({
     // COMPAT(relayConfig): added in v0.2.6, remove after 2027-01-31 when old daemons are unsupported.
@@ -277,6 +286,7 @@ export const MutableDaemonConfigSchema = z
     }),
     projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
     projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
+    leadAccountPools: LeadAccountPoolsSchema.optional(),
     automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),
     autoArchiveAfterMerge: z.boolean().default(false),
     enableTerminalAgentHooks: z.boolean().default(false),
@@ -312,6 +322,7 @@ export const MutableDaemonConfigPatchSchema = z
     metadataGeneration: MutableMetadataGenerationConfigSchema.partial().optional(),
     projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
     projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
+    leadAccountPools: LeadAccountPoolsSchema.optional(),
     automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),
     autoArchiveAfterMerge: z.boolean().optional(),
     enableTerminalAgentHooks: z.boolean().optional(),
@@ -6368,6 +6379,7 @@ export const SendAgentMessageResponseMessageSchema = z.object({
     requestId: z.string(),
     agentId: z.string(),
     accepted: z.boolean(),
+    destinationAgentId: z.string().optional(),
     deliveryStatus: z.literal("queued").optional(),
     error: z.string().nullable(),
   }),
