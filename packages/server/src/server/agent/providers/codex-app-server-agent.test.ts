@@ -1758,6 +1758,96 @@ describe("Codex contextual avatar factory", () => {
 });
 
 describe("Codex app-server provider", () => {
+  test("named Lead uses the same authenticated profile after alias changes and rejects a different login", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "paseo-named-codex-"));
+    const paths = await codexLeadRuntimePaths(root, "work");
+    const servers = ["work@example.test", "work@example.test", "other@example.test"].map((email) =>
+      createFakeCodexAppServer({
+        "account/read": () => ({ account: { type: "chatgpt", email } }),
+      }),
+    );
+    const spawns: Array<{ args: string[]; options: { baseEnv?: unknown; cwd?: unknown } }> = [];
+    const provider = new CodexAppServerAgentClient(
+      createTestLogger(),
+      {
+        env: {
+          PASEO_ACCOUNT_PROFILE: "work",
+          PASEO_CODEX_ACCOUNT_WORKSPACE_ID: "b864bc8e-ea71-418c-946b-66b0dd14ffc0",
+        },
+      },
+      {
+        // The registry supplies this for an ordinary labeled alias as well as custom endpoints.
+        customProvider: { id: "codex-work", extends: "codex", label: "Codex Work" },
+        leadRuntimePaseoHome: root,
+        appServerProcess: {
+          resolvePrefix: async () => ({ command: "codex", args: [] }),
+          spawn: (input) => {
+            spawns.push(input);
+            return servers[spawns.length - 1]!.child;
+          },
+        },
+      },
+    );
+    const internals = castInternals<{
+      goalsEnabledPromise: Promise<boolean>;
+      autoReviewEnabledPromise: Promise<boolean>;
+    }>(provider);
+    internals.goalsEnabledPromise = Promise.resolve(false);
+    internals.autoReviewEnabledPromise = Promise.resolve(false);
+    const config = createConfig({ instructionProfile: "paseo-lead", cwd: "/user/project" });
+    let session: AgentSession | undefined;
+    try {
+      session = await provider.createSession(config);
+      await session.startTurn("hello");
+      await servers[0]!.waitForTurnStart();
+      const saved = waitForNextEvent(session, "thread_started");
+      servers[0]!.startsTurn({ threadId: "thread-1" });
+      await saved;
+      const handle = session.describePersistence()!;
+      expect(handle.metadata).toMatchObject({
+        paseoLeadRuntime: {
+          ...paths,
+          accountProfile: "work",
+          workspaceId: "b864bc8e-ea71-418c-946b-66b0dd14ffc0",
+          accountFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+        },
+      });
+      expect(JSON.stringify(handle.metadata)).not.toContain("@example.test");
+      expect(session.usageSession?.()?.env.CODEX_HOME).toBe(paths.codexHome);
+      expect(provider.configuredUsageScope({ metadata: handle.metadata })).toBeNull();
+      await session.close();
+      const remappedAlias = { env: { PASEO_ACCOUNT_PROFILE: "personal" } };
+      session = await provider.resumeSession(handle, config, remappedAlias);
+      await session.close();
+      await expect(provider.resumeSession(handle, config, remappedAlias)).rejects.toThrow(
+        "original login",
+      );
+      expect(servers[2]!.requests().map(({ method }) => method)).not.toContain("thread/resume");
+      expect(spawns).toHaveLength(3);
+      for (const spawn of spawns) {
+        expect(spawn.args).toEqual([
+          "app-server",
+          "-c",
+          'cli_auth_credentials_store="file"',
+          "-c",
+          'model_provider="openai"',
+          "-c",
+          'forced_login_method="chatgpt"',
+          "-c",
+          'forced_chatgpt_workspace_id="b864bc8e-ea71-418c-946b-66b0dd14ffc0"',
+        ]);
+        expect(spawn.options).toMatchObject({
+          cwd: paths.cwd,
+          baseEnv: { CODEX_HOME: paths.codexHome },
+        });
+      }
+    } finally {
+      await session?.close();
+      for (const server of servers) server.assertNoErrors();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("new lead uses fixed process/thread scope and marked resume keeps it", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "paseo-lead-adapter-"));
     const paths = await codexLeadRuntimePaths(root);

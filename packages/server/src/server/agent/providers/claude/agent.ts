@@ -1,3 +1,9 @@
+import { ACCOUNT_PROFILE_ENV } from "../../account-profile.js";
+import {
+  CLAUDE_ACCOUNT_MARKER,
+  selectClaudeNamedAccount,
+  type ClaudeNamedAccount,
+} from "./account-profile.js";
 import { resolveClaudeCompactionCeiling } from "./compaction-ceiling.js";
 import type { AgentImageStore } from "../../agent-sdk-types.js";
 import {
@@ -498,6 +504,8 @@ interface ClaudeAgentSessionOptions {
   handle?: AgentPersistenceHandle;
   agentId?: string;
   launchEnv?: Record<string, string>;
+  namedAccount?: ClaudeNamedAccount;
+  verifyNamedAccount?: () => Promise<void>;
   persistSession?: boolean;
   logger: Logger;
   queryFactory?: ClaudeQueryFactory;
@@ -1652,18 +1660,64 @@ export class ClaudeAgentClient implements AgentClient {
     return resolveConfiguredClaudeModel(model);
   }
 
+  private selectNamedAccount(
+    env: Record<string, string> | undefined,
+    isResume: boolean,
+    isLead: boolean,
+    metadata?: Record<string, unknown>,
+  ) {
+    return selectClaudeNamedAccount({
+      env: this.buildProviderEnv(env),
+      metadata,
+      isResume,
+      isLead,
+      customLaunch: !!this.runtimeSettings?.command,
+      readStatus: async (baseEnv, cwd) => {
+        try {
+          const { stdout } = await execCommand(
+            await this.resolveBinary(),
+            ["auth", "status", "--json"],
+            {
+              baseEnv,
+              cwd,
+              timeout: 5_000,
+            },
+          );
+          return JSON.parse(stdout);
+        } catch {
+          return null;
+        }
+      },
+    });
+  }
+
   async createSession(
     config: AgentSessionConfig,
     launchContext?: AgentLaunchContext,
     options?: AgentCreateSessionOptions,
   ): Promise<AgentSession> {
     const claudeConfig = this.assertConfig(config);
+    const namedAccount = await this.selectNamedAccount(
+      launchContext?.env,
+      false,
+      config.instructionProfile === "paseo-lead",
+    );
     return new ClaudeAgentSession(claudeConfig, {
       defaults: this.defaults,
       runtimeSettings: this.runtimeSettings,
       agentId: launchContext?.agentId,
       images: launchContext?.images,
-      launchEnv: launchContext?.env,
+      launchEnv: namedAccount
+        ? { ...launchContext?.env, CLAUDE_CONFIG_DIR: namedAccount.configDir }
+        : launchContext?.env,
+      namedAccount: namedAccount ?? undefined,
+      verifyNamedAccount: namedAccount
+        ? async () => {
+            await this.selectNamedAccount(launchContext?.env, true, false, {
+              [CLAUDE_ACCOUNT_MARKER]: namedAccount,
+            });
+          }
+        : undefined,
       persistSession: options?.persistSession,
       logger: this.logger,
       queryFactory: this.queryFactory,
@@ -1688,13 +1742,29 @@ export class ClaudeAgentClient implements AgentClient {
       cwd: merged.cwd,
     };
     const claudeConfig = this.assertConfig(mergedConfig);
+    const namedAccount = await this.selectNamedAccount(
+      launchContext?.env,
+      true,
+      false,
+      handle.metadata,
+    );
     const session = new ClaudeAgentSession(claudeConfig, {
       defaults: this.defaults,
       runtimeSettings: this.runtimeSettings,
       handle,
       agentId: launchContext?.agentId,
       images: launchContext?.images,
-      launchEnv: launchContext?.env,
+      launchEnv: namedAccount
+        ? { ...launchContext?.env, CLAUDE_CONFIG_DIR: namedAccount.configDir }
+        : launchContext?.env,
+      namedAccount: namedAccount ?? undefined,
+      verifyNamedAccount: namedAccount
+        ? async () => {
+            await this.selectNamedAccount(launchContext?.env, true, false, {
+              [CLAUDE_ACCOUNT_MARKER]: namedAccount,
+            });
+          }
+        : undefined,
       logger: this.logger,
       queryFactory: this.queryFactory,
       resolveBinary: this.resolveBinary,
@@ -1793,10 +1863,20 @@ export class ClaudeAgentClient implements AgentClient {
     });
   }
 
-  configuredUsageScope({ model, env }: { model?: string; env?: Record<string, string> }) {
+  configuredUsageScope({
+    model,
+    env,
+    metadata,
+  }: {
+    model?: string;
+    env?: Record<string, string>;
+    metadata?: Record<string, unknown>;
+  }) {
     // Command wrappers and flags can select a different login in the child.
-    if (this.runtimeSettings?.command) return null;
+    if (this.runtimeSettings?.command || metadata?.[CLAUDE_ACCOUNT_MARKER] !== undefined)
+      return null;
     const effective = this.buildProviderEnv(env);
+    if (effective[ACCOUNT_PROFILE_ENV] !== undefined) return null;
     if (
       effective.ANTHROPIC_API_KEY ||
       effective.ANTHROPIC_AUTH_TOKEN ||
@@ -1828,9 +1908,10 @@ export class ClaudeAgentClient implements AgentClient {
   ): Promise<string[]> {
     if (this.runtimeSettings?.command)
       throw new Error("Claude native ownership cannot be verified for a command wrapper");
+    const namedAccount = await this.selectNamedAccount(context.env, true, false, handle.metadata);
     return inspectClaudeNativeTaskDeletion(
       handle,
-      claudeConfigDir(this.buildProviderEnv(context.env)),
+      namedAccount?.configDir ?? claudeConfigDir(this.buildProviderEnv(context.env)),
       context.cwd,
     );
   }
@@ -1841,9 +1922,10 @@ export class ClaudeAgentClient implements AgentClient {
   ): Promise<void> {
     if (context?.task && this.runtimeSettings?.command)
       throw new Error("Claude native ownership cannot be verified for a command wrapper");
+    const namedAccount = await this.selectNamedAccount(context?.env, true, false, handle.metadata);
     await deleteClaudeNativeSession(
       handle,
-      claudeConfigDir(this.buildProviderEnv(context?.env)),
+      namedAccount?.configDir ?? claudeConfigDir(this.buildProviderEnv(context?.env)),
       undefined,
       context?.task,
     );
@@ -2375,6 +2457,8 @@ class ClaudeAgentSession implements AgentSession {
 
   private readonly config: ClaudeAgentConfig;
   private readonly launchEnv?: Record<string, string>;
+  private readonly namedAccount?: ClaudeNamedAccount;
+  private readonly verifyNamedAccount?: () => Promise<void>;
   private readonly agentId?: string;
   private readonly images?: AgentImageStore;
   private readonly defaults?: { agents?: Record<string, AgentDefinition> };
@@ -2505,6 +2589,8 @@ class ClaudeAgentSession implements AgentSession {
     this.config = config;
     assertClaudeThinkingOptionSupported(config.model, config.thinkingOptionId);
     this.launchEnv = options.launchEnv;
+    this.namedAccount = options.namedAccount;
+    this.verifyNamedAccount = options.verifyNamedAccount;
     this.agentId = options.agentId;
     this.defaults = options.defaults;
     this.runtimeSettings = options.runtimeSettings;
@@ -2615,6 +2701,13 @@ class ClaudeAgentSession implements AgentSession {
     }
     if (this.activeForegroundTurnId) {
       throw new Error("A foreground turn is already active");
+    }
+
+    // Account refresh is native; status must still match before reusing a live SDK query.
+    if (this.query && this.verifyNamedAccount) {
+      await this.verifyNamedAccount();
+      if (this.closed || this.activeForegroundTurnId)
+        throw new Error("Claude session changed while checking its named account.");
     }
 
     const slashCommand = this.resolveSlashCommandInvocation(prompt);
@@ -3131,7 +3224,10 @@ class ClaudeAgentSession implements AgentSession {
       provider: "claude",
       sessionId: this.claudeSessionId,
       nativeHandle: this.claudeSessionId,
-      metadata: { ...persistedConfig },
+      metadata: {
+        ...persistedConfig,
+        ...(this.namedAccount ? { [CLAUDE_ACCOUNT_MARKER]: this.namedAccount } : {}),
+      },
     };
     return this.persistence;
   }
@@ -3681,6 +3777,7 @@ class ClaudeAgentSession implements AgentSession {
     this.queryStarting = true;
     let options: ClaudeOptions;
     try {
+      await this.verifyNamedAccount?.();
       options = await this.buildOptions(launchMode);
       // Closure can finish while launch options are being prepared.
       if (this.closed) throw new Error("Claude session is closed");
@@ -3898,7 +3995,7 @@ class ClaudeAgentSession implements AgentSession {
     // user's standalone Claude Code persona. Keep the native auth environment and
     // managed permission enforcement, but do not load filesystem settings or MCP.
     // Apply after provider options so a profile cannot undo this boundary.
-    if (this.config.instructionProfile === "paseo-lead") {
+    if (this.config.instructionProfile === "paseo-lead" || this.namedAccount) {
       base.systemPrompt = appendedSystemPrompt;
       base.settingSources = [];
       // Omitting skills preserves CLI discovery defaults; an empty list explicitly

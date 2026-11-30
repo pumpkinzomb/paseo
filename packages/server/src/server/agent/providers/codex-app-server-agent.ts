@@ -1,3 +1,4 @@
+import { ACCOUNT_PROFILE_ENV } from "../account-profile.js";
 import { readCodexTaskDeletionScope } from "./codex/native-task-deletion-scope.js";
 import type { AgentImageStore } from "../agent-sdk-types.js";
 import type { AvatarReactionRequest, AvatarReactionResult } from "../avatar-reaction.js";
@@ -24,9 +25,11 @@ import {
 } from "./codex/post-tool-answer-context.js";
 import { AgentTimelineItemPayloadSchema } from "@getpaseo/protocol/messages";
 import {
-  codexLeadRuntimePaths,
+  codexLeadEnvironment,
   CodexLeadRuntimeSchema,
   resolveCodexLeadRuntime,
+  verifyCodexLeadRuntime,
+  verifyNamedCodexLeadAccount,
   type CodexLeadRuntime,
 } from "./codex/lead-runtime.js";
 import {
@@ -4157,6 +4160,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.registerRequestHandlers();
 
     try {
+      await verifyNamedCodexLeadAccount(this.deps.leadRuntime, client, !this.resumeHandle);
       this.nativeTouchReactionsAvailable = /(?:^|[ /])0\.167\.0(?:[\s(]|$)/.test(
         String(toObjectRecord(initialized)?.userAgent ?? ""),
       );
@@ -4524,6 +4528,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       signal: this.startupAbort.signal,
     });
     try {
+      await verifyNamedCodexLeadAccount(this.deps.leadRuntime, client);
       return await this.readThreadHistory(client);
     } finally {
       await client.dispose();
@@ -8879,11 +8884,32 @@ export class CodexAppServerAgentClient implements AgentClient {
     private readonly deps: CodexAppServerAgentDeps = {},
   ) {}
 
-  configuredUsageScope({ model, env }: { model?: string; env?: Record<string, string> }) {
+  configuredUsageScope({
+    model,
+    env,
+    metadata,
+  }: {
+    model?: string;
+    env?: Record<string, string>;
+    metadata?: Record<string, unknown>;
+  }) {
     if (this.runtimeSettings?.command || this.customProviderConfig()) return null;
     const effective = buildCodexAppServerEnv(this.runtimeSettings, env);
     if (effective.OPENAI_API_KEY || effective.CODEX_API_KEY || effective.OPENAI_BASE_URL)
       return null;
+    if (metadata?.paseoLeadRuntime !== undefined) {
+      const marker = CodexLeadRuntimeSchema.safeParse(metadata.paseoLeadRuntime);
+      if (!marker.success) return null;
+      if (marker.data.accountProfile !== undefined) {
+        // Named leads use exact, identity-checked locators observed while running.
+        // Guessing from the current login file could show a replacement account.
+        return null;
+      }
+    } else if (effective[ACCOUNT_PROFILE_ENV] !== undefined) {
+      // Before the profile is bound to a native session, do not display another
+      // account's quota as its own.
+      return null;
+    }
     return { provider: this.provider, model, env: effective };
   }
 
@@ -9069,10 +9095,36 @@ export class CodexAppServerAgentClient implements AgentClient {
     agentId?: string;
     cwd?: string;
     extraArgs?: string[];
+    namedAccount?: CodexLeadRuntime;
   }): Promise<() => ChildProcessWithoutNullStreams> {
     const processPort = this.deps.appServerProcess ?? defaultCodexAppServerProcess;
     const launchPrefix = await processPort.resolvePrefix({ runtimeSettings: this.runtimeSettings });
+    if (
+      options.namedAccount &&
+      (this.runtimeSettings?.command ||
+        launchPrefix.args.length ||
+        this.customProviderConfig() ||
+        options.environment.OPENAI_API_KEY ||
+        options.environment.CODEX_API_KEY ||
+        options.environment.CODEX_ACCESS_TOKEN ||
+        options.environment.OPENAI_BASE_URL)
+    ) {
+      throw new Error("Named Codex lead accounts require the standard Codex subscription launch.");
+    }
     const args = [...launchPrefix.args, "app-server"];
+    if (options.namedAccount) {
+      args.push(
+        "-c",
+        'cli_auth_credentials_store="file"',
+        "-c",
+        'model_provider="openai"',
+        "-c",
+        'forced_login_method="chatgpt"',
+      );
+      if (options.namedAccount.workspaceId) {
+        args.push("-c", `forced_chatgpt_workspace_id="${options.namedAccount.workspaceId}"`);
+      }
+    }
     args.push(...(options.extraArgs ?? []));
     if (options.goalsEnabled) {
       args.push("--enable", "goals");
@@ -9103,10 +9155,19 @@ export class CodexAppServerAgentClient implements AgentClient {
   }
 
   private async startAppServer(
-    options: { signal?: AbortSignal; environment?: Record<string, string>; cwd?: string } = {},
+    options: {
+      signal?: AbortSignal;
+      environment?: Record<string, string>;
+      cwd?: string;
+      namedAccount?: CodexLeadRuntime;
+    } = {},
   ): Promise<CodexAppServerClient> {
     const environment = options.environment ?? buildCodexAppServerEnv(this.runtimeSettings);
-    const spawn = await this.prepareAppServerSpawn({ environment, cwd: options.cwd });
+    const spawn = await this.prepareAppServerSpawn({
+      environment,
+      cwd: options.cwd,
+      namedAccount: options.namedAccount,
+    });
     const { client } = await codexAppServerStartup.start({
       stateDirKey: codexStartupStateDirKey(environment),
       spawn,
@@ -9145,6 +9206,7 @@ export class CodexAppServerAgentClient implements AgentClient {
       goalsEnabled,
       agentId: launchContext?.agentId,
       cwd: scope.runtime?.cwd,
+      namedAccount: scope.runtime?.accountProfile !== undefined ? scope.runtime : undefined,
     });
     const session = new CodexAppServerAgentSession(
       sessionConfig,
@@ -9153,6 +9215,7 @@ export class CodexAppServerAgentClient implements AgentClient {
       async () => spawn(),
       {
         ...this.sessionDeps(environment),
+        ...(scope.runtime?.accountProfile !== undefined ? { openAvatarReaction: undefined } : {}),
         images: launchContext?.images,
         environment,
         leadRuntime: scope.runtime,
@@ -9196,6 +9259,7 @@ export class CodexAppServerAgentClient implements AgentClient {
       goalsEnabled,
       agentId: launchContext?.agentId,
       cwd: scope.runtime?.cwd,
+      namedAccount: scope.runtime?.accountProfile !== undefined ? scope.runtime : undefined,
     });
     const session = new CodexAppServerAgentSession(
       scope.config,
@@ -9204,6 +9268,7 @@ export class CodexAppServerAgentClient implements AgentClient {
       async () => spawn(),
       {
         ...this.sessionDeps(environment),
+        ...(scope.runtime?.accountProfile !== undefined ? { openAvatarReaction: undefined } : {}),
         images: launchContext?.images,
         environment,
         leadRuntime: scope.runtime,
@@ -9233,26 +9298,24 @@ export class CodexAppServerAgentClient implements AgentClient {
     )
       return unavailable;
     const runtime = marker.data;
-    const expected = await codexLeadRuntimePaths(this.deps.leadRuntimePaseoHome);
-    for (const key of ["home", "codexHome", "cwd"] as const) {
-      if (runtime[key] !== expected[key] || (await fs.realpath(runtime[key])) !== expected[key]) {
-        return unavailable;
-      }
+    try {
+      await verifyCodexLeadRuntime(runtime, this.deps.leadRuntimePaseoHome);
+      await Promise.all(
+        [runtime.home, runtime.codexHome, runtime.cwd].map((dir) => fs.realpath(dir)),
+      );
+    } catch {
+      return unavailable;
     }
-    const environment = {
-      ...buildCodexAppServerEnv(this.runtimeSettings),
-      HOME: runtime.home,
-      USERPROFILE: runtime.home,
-      CODEX_HOME: runtime.codexHome,
-      XDG_CONFIG_HOME: path.join(runtime.home, ".config"),
-      XDG_DATA_HOME: path.join(runtime.home, ".local", "share"),
-      XDG_CACHE_HOME: path.join(runtime.home, ".cache"),
-      XDG_STATE_HOME: path.join(runtime.home, ".local", "state"),
-    };
+    const environment = codexLeadEnvironment(buildCodexAppServerEnv(this.runtimeSettings), runtime);
     // Open a transport in the existing isolated home, not an AgentSession.
     // Neither thread/resume nor turn/start is used by this call.
-    const client = await this.startAppServer({ environment, cwd: runtime.cwd });
+    const client = await this.startAppServer({
+      environment,
+      cwd: runtime.cwd,
+      namedAccount: runtime.accountProfile !== undefined ? runtime : undefined,
+    });
     try {
+      await verifyNamedCodexLeadAccount(runtime, client);
       return await readOriginalCodexHistory(
         { request: (method, params) => client.request(method, params, 8_000) },
         {
@@ -9437,8 +9500,13 @@ export class CodexAppServerAgentClient implements AgentClient {
       resumeMetadata: handle.metadata,
       paseoHome: this.deps.leadRuntimePaseoHome,
     });
-    const client = await this.startAppServer({ environment: scope.environment });
+    const client = await this.startAppServer({
+      environment: scope.environment,
+      cwd: scope.runtime?.accountProfile !== undefined ? scope.runtime.cwd : undefined,
+      namedAccount: scope.runtime?.accountProfile !== undefined ? scope.runtime : undefined,
+    });
     try {
+      await verifyNamedCodexLeadAccount(scope.runtime, client);
       return await operation(client, threadId);
     } finally {
       await client.dispose();

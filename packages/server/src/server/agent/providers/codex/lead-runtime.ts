@@ -1,20 +1,34 @@
 import { createHash } from "node:crypto";
-import { mkdir, lstat, realpath } from "node:fs/promises";
+import { mkdir, lstat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import type { AgentSessionConfig } from "../../agent-sdk-types.js";
 import { resolvePaseoHome } from "../../../paseo-home.js";
+import {
+  ACCOUNT_PROFILE_ENV,
+  AccountProfileSchema,
+  AccountFingerprintSchema,
+  canonicalFuturePath,
+} from "../../account-profile.js";
 
+const CODEX_WORKSPACE_ENV = "PASEO_CODEX_ACCOUNT_WORKSPACE_ID";
+const WorkspaceIdSchema = z.uuid().transform((id) => id.toLowerCase());
 export const CodexLeadRuntimeSchema = z.object({
   version: z.literal(1),
   home: z.string(),
   codexHome: z.string(),
   cwd: z.string(),
   projectCwd: z.string(),
+  accountProfile: AccountProfileSchema.optional(),
+  workspaceId: WorkspaceIdSchema.optional(),
+  accountFingerprint: AccountFingerprintSchema.optional(),
 });
 export type CodexLeadRuntime = z.infer<typeof CodexLeadRuntimeSchema>;
 
-export async function codexLeadRuntimePaths(paseoHome = resolvePaseoHome()) {
+export async function codexLeadRuntimePaths(
+  paseoHome = resolvePaseoHome(),
+  accountProfile?: string,
+) {
   const canonicalHome = await canonicalFuturePath(path.resolve(paseoHome));
   // Development PASEO_HOME often lives inside the source checkout. Use one
   // stable sibling outside the outermost repo rather than loading its config.
@@ -32,28 +46,40 @@ export async function codexLeadRuntimePaths(paseoHome = resolvePaseoHome()) {
   const root = outermostRepository
     ? path.join(path.dirname(outermostRepository), ".paseo-lead-runtimes", identity, "codex")
     : path.join(canonicalHome, "lead-runtime", "codex");
-  const home = path.join(root, "home");
-  return { home, codexHome: path.join(home, ".codex"), cwd: path.join(root, "workspace") };
+  const scope =
+    accountProfile === undefined
+      ? root
+      : path.join(root, "profiles", AccountProfileSchema.parse(accountProfile));
+  const home = path.join(scope, "home");
+  return { home, codexHome: path.join(home, ".codex"), cwd: path.join(scope, "workspace") };
 }
 
-async function canonicalFuturePath(directory: string): Promise<string> {
-  try {
-    return await realpath(directory);
-  } catch (error) {
-    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
-    const parent = path.dirname(directory);
-    if (parent === directory) throw error;
-    return path.join(await canonicalFuturePath(parent), path.basename(directory));
-  }
-}
-
-async function prepareRuntime(runtime: CodexLeadRuntime, paseoHome: string): Promise<void> {
-  const expected = await codexLeadRuntimePaths(await canonicalFuturePath(paseoHome));
+export async function verifyCodexLeadRuntime(
+  runtime: CodexLeadRuntime,
+  paseoHome = resolvePaseoHome(),
+): Promise<void> {
+  const expected = await codexLeadRuntimePaths(paseoHome, runtime.accountProfile);
   for (const key of ["home", "codexHome", "cwd"] as const) {
+    if (runtime[key] !== expected[key]) {
+      throw new Error(
+        "The Paseo lead runtime home changed. Restore its original PASEO_HOME or create a new lead session.",
+      );
+    }
     if ((await canonicalFuturePath(runtime[key])) !== expected[key]) {
       throw new Error(
         "Paseo lead runtime paths must not redirect outside their managed directories.",
       );
+    }
+  }
+  if (runtime.accountProfile !== undefined) {
+    const auth = path.join(runtime.codexHome, "auth.json");
+    try {
+      const stat = await lstat(auth);
+      if (!stat.isFile() || stat.nlink !== 1) {
+        throw new Error("A named Codex lead account cannot use redirected or shared credentials.");
+      }
+    } catch (error) {
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
     }
   }
   // A managed HOME does not prevent Codex from discovering project config at cwd.
@@ -69,8 +95,57 @@ async function prepareRuntime(runtime: CodexLeadRuntime, paseoHome: string): Pro
     }
     if (path.dirname(parent) === parent) break;
   }
-  await mkdir(runtime.codexHome, { recursive: true });
-  await mkdir(runtime.cwd, { recursive: true });
+}
+
+export async function verifyNamedCodexLeadAccount(
+  runtime: CodexLeadRuntime | undefined,
+  client: {
+    request(method: string, params: Record<string, unknown>, timeout: number): Promise<unknown>;
+  },
+  bindNewSession = false,
+) {
+  if (runtime?.accountProfile === undefined) return;
+  const account = z
+    .object({
+      account: z.object({ type: z.literal("chatgpt"), email: z.string().trim().min(1) }),
+    })
+    .safeParse(await client.request("account/read", { refreshToken: false }, 5_000));
+  if (!account.success) {
+    throw new Error(
+      `Sign in to Codex account profile "${runtime.accountProfile}" before using this lead.`,
+    );
+  }
+  const fingerprint = createHash("sha256")
+    .update(
+      "paseo-codex-account:" +
+        runtime.accountProfile +
+        ":" +
+        account.data.account.email.toLowerCase(),
+    )
+    .digest("hex");
+  if (bindNewSession && runtime.accountFingerprint === undefined) {
+    runtime.accountFingerprint = fingerprint;
+  } else if (fingerprint !== runtime.accountFingerprint) {
+    throw new Error(
+      `Codex account profile "${runtime.accountProfile}" no longer matches this lead's original login.`,
+    );
+  }
+}
+
+export function codexLeadEnvironment(
+  environment: Record<string, string>,
+  runtime: CodexLeadRuntime,
+) {
+  return {
+    ...environment,
+    HOME: runtime.home,
+    USERPROFILE: runtime.home,
+    CODEX_HOME: runtime.codexHome,
+    XDG_CONFIG_HOME: path.join(runtime.home, ".config"),
+    XDG_DATA_HOME: path.join(runtime.home, ".local", "share"),
+    XDG_CACHE_HOME: path.join(runtime.home, ".cache"),
+    XDG_STATE_HOME: path.join(runtime.home, ".local", "state"),
+  };
 }
 
 export async function resolveCodexLeadRuntime(input: {
@@ -87,36 +162,35 @@ export async function resolveCodexLeadRuntime(input: {
 }> {
   const marker = input.resumeMetadata?.paseoLeadRuntime;
   if (input.config.instructionProfile !== "paseo-lead" && marker === undefined) {
+    if (!input.isResume && input.environment[ACCOUNT_PROFILE_ENV] !== undefined) {
+      throw new Error("Named Codex account profiles can only start new Paseo Leads.");
+    }
     return { config: input.config, environment: input.environment };
   }
   if (input.isResume && marker === undefined) {
     // Never move native histories or credentials merely to reopen an existing session.
     return { config: input.config, environment: input.environment, status: "legacy-unisolated" };
   }
-  const paths = await codexLeadRuntimePaths(input.paseoHome);
+  const accountProfile = input.isResume ? undefined : input.environment[ACCOUNT_PROFILE_ENV];
+  const workspaceId =
+    accountProfile !== undefined && input.environment[CODEX_WORKSPACE_ENV] !== undefined
+      ? WorkspaceIdSchema.parse(input.environment[CODEX_WORKSPACE_ENV])
+      : undefined;
   const runtime: CodexLeadRuntime = input.isResume
     ? CodexLeadRuntimeSchema.parse(marker)
-    : { version: 1, ...paths, projectCwd: input.config.cwd };
-  for (const key of ["home", "codexHome", "cwd"] as const) {
-    if (runtime[key] !== paths[key]) {
-      throw new Error(
-        "The Paseo lead runtime home changed. Restore its original PASEO_HOME or create a new lead session.",
-      );
-    }
-  }
-  await prepareRuntime(runtime, input.paseoHome ?? resolvePaseoHome());
+    : {
+        version: 1,
+        ...(await codexLeadRuntimePaths(input.paseoHome, accountProfile)),
+        projectCwd: input.config.cwd,
+        ...(accountProfile !== undefined ? { accountProfile } : {}),
+        ...(workspaceId !== undefined ? { workspaceId } : {}),
+      };
+  await verifyCodexLeadRuntime(runtime, input.paseoHome);
+  await mkdir(runtime.codexHome, { recursive: true });
+  await mkdir(runtime.cwd, { recursive: true });
   return {
     config: { ...input.config, cwd: runtime.cwd, instructionProfile: "paseo-lead" },
-    environment: {
-      ...input.environment,
-      HOME: runtime.home,
-      USERPROFILE: runtime.home,
-      CODEX_HOME: runtime.codexHome,
-      XDG_CONFIG_HOME: path.join(runtime.home, ".config"),
-      XDG_DATA_HOME: path.join(runtime.home, ".local", "share"),
-      XDG_CACHE_HOME: path.join(runtime.home, ".cache"),
-      XDG_STATE_HOME: path.join(runtime.home, ".local", "state"),
-    },
+    environment: codexLeadEnvironment(input.environment, runtime),
     runtime,
     status: "isolated",
   };

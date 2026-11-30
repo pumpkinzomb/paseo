@@ -952,6 +952,7 @@ export interface AgentClient {
   configuredUsageScope?(options: {
     model?: string;
     env?: Record<string, string>;
+    metadata?: Record<string, unknown>;
   }): Omit<AgentUsageSession, "sessionKey"> | null;
   /**
    * Create the agent with `config.providerOptions` (defaults already merged in). Emit nothing

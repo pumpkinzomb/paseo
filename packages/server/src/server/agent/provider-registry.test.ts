@@ -538,6 +538,22 @@ test("includes mock provider only for development builds", () => {
   });
 });
 
+test("rejects unsupported named subscription providers before creating a session", async () => {
+  const registry = buildProviderRegistry(logger, {
+    providerOverrides: {
+      "omp-work": {
+        extends: "omp",
+        label: "OMP Work",
+        env: { PASEO_ACCOUNT_PROFILE: "work" },
+      },
+    },
+  });
+  const client = registry["omp-work"]!.createClient(logger);
+  await expect(client.createSession({ provider: "omp-work", cwd: process.cwd() })).rejects.toThrow(
+    'Named account profiles are not supported for provider "omp-work"',
+  );
+});
+
 test("built-in override applies command", () => {
   buildProviderRegistry(logger, {
     providerOverrides: {

@@ -1710,6 +1710,7 @@ export class AgentManager {
     const scope = this.clients.get(record.provider)?.configuredUsageScope?.({
       model: record.config?.model ?? record.runtimeInfo?.model ?? undefined,
       env: record.launchEnv,
+      metadata: record.persistence?.metadata,
     });
     if (!scope) return null;
     return {

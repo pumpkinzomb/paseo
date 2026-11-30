@@ -1,3 +1,4 @@
+import { ACCOUNT_PROFILE_ENV, ACCOUNT_PROFILE_PROVIDERS } from "./account-profile.js";
 import type { Logger } from "pino";
 import type { ProviderOptions, ToolPolicy } from "@getpaseo/protocol/agent-types";
 
@@ -515,6 +516,7 @@ function wrapClientProvider(
   additionalModels: ProviderProfileModel[],
   profileModelsAreAdditive: boolean,
   configuredOptions: ProviderOptions | undefined,
+  runtimeSettings?: ProviderRuntimeSettings,
 ): AgentClient {
   const listImportableSessions = inner.listImportableSessions?.bind(inner);
   const importSession = inner.importSession?.bind(inner);
@@ -531,16 +533,30 @@ function wrapClientProvider(
   const withDefaults = (own: ProviderOptions | undefined) =>
     mergeProviderOptions(configuredDefaults(), own);
 
+  const hasNamedAccount = (env?: Record<string, string>) =>
+    (env?.[ACCOUNT_PROFILE_ENV] ??
+      runtimeSettings?.env?.[ACCOUNT_PROFILE_ENV] ??
+      process.env[ACCOUNT_PROFILE_ENV]) !== undefined;
+  const requireSupportedAccount = (env?: Record<string, string>) => {
+    if (hasNamedAccount(env) && !ACCOUNT_PROFILE_PROVIDERS.has(inner.provider))
+      throw new Error(`Named account profiles are not supported for provider "${provider}".`);
+  };
   return {
     provider,
     get capabilities() {
       return inner.capabilities;
     },
     shutdown: inner.shutdown?.bind(inner),
-    configuredUsageScope: inner.configuredUsageScope?.bind(inner),
+    configuredUsageScope: inner.configuredUsageScope
+      ? (input) =>
+          hasNamedAccount(input.env) && !ACCOUNT_PROFILE_PROVIDERS.has(inner.provider)
+            ? null
+            : inner.configuredUsageScope!(input)
+      : undefined,
     readPersistedSessionContext: inner.readPersistedSessionContext?.bind(inner),
-    createSession: async (config, launchContext, options) =>
-      wrapSessionProvider(
+    createSession: async (config, launchContext, options) => {
+      requireSupportedAccount(launchContext?.env);
+      return wrapSessionProvider(
         provider,
         await inner.createSession(
           {
@@ -551,7 +567,8 @@ function wrapClientProvider(
           launchContext,
           { ...options, configuredModelIds },
         ),
-      ),
+      );
+    },
     resumeSession: async (handle, overrides, launchContext, options) =>
       wrapSessionProvider(
         provider,
@@ -774,6 +791,7 @@ function createResolvedProviderClient(
     additionalModels,
     resolved.profileModelsAreAdditive,
     resolved.providerOptions,
+    resolved.runtimeSettings,
   );
 }
 

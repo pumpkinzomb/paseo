@@ -1,9 +1,14 @@
+import { ACCOUNT_PROFILE_ENV } from "../../account-profile.js";
 import { mkdtemp, mkdir, rm, access, symlink } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, test } from "vitest";
 import type { AgentSessionConfig } from "../../agent-sdk-types.js";
-import { codexLeadRuntimePaths, resolveCodexLeadRuntime } from "./lead-runtime.js";
+import {
+  codexLeadRuntimePaths,
+  resolveCodexLeadRuntime,
+  verifyNamedCodexLeadAccount,
+} from "./lead-runtime.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -70,6 +75,44 @@ describe("Codex lead runtime", () => {
     expect(legacy.environment).toBe(environment);
   });
 
+  test("named profiles isolate new Leads, but cannot reroute an existing default Lead", async () => {
+    const paseoHome = await fixture();
+    const input = { config, environment, isResume: false, paseoHome };
+    const original = await resolveCodexLeadRuntime(input);
+    const workEnv = { ...environment, [ACCOUNT_PROFILE_ENV]: "work" };
+    const work = await resolveCodexLeadRuntime({ ...input, environment: workEnv });
+    const personal = await resolveCodexLeadRuntime({
+      ...input,
+      environment: { ...environment, [ACCOUNT_PROFILE_ENV]: "personal" },
+    });
+    expect(new Set([original, work, personal].map((scope) => scope.runtime?.codexHome)).size).toBe(
+      3,
+    );
+    expect(work.runtime?.accountProfile).toBe("work");
+    const resumedDefault = await resolveCodexLeadRuntime({
+      ...input,
+      environment: workEnv,
+      isResume: true,
+      resumeMetadata: { paseoLeadRuntime: original.runtime },
+    });
+    expect(resumedDefault.runtime).toEqual(original.runtime);
+    await expect(
+      verifyNamedCodexLeadAccount(
+        work.runtime,
+        {
+          request: async () => ({ account: null }),
+        },
+        true,
+      ),
+    ).rejects.toThrow("Sign in to Codex account profile");
+    await expect(
+      resolveCodexLeadRuntime({
+        ...input,
+        environment: { ...environment, [ACCOUNT_PROFILE_ENV]: "../work" },
+      }),
+    ).rejects.toThrow();
+  });
+
   test("worker environment stays untouched and no runtime is created", async () => {
     const paseoHome = await fixture();
     const worker = { ...config, instructionProfile: undefined };
@@ -80,6 +123,14 @@ describe("Codex lead runtime", () => {
       paseoHome,
     });
     expect(result).toEqual({ config: worker, environment });
+    await expect(
+      resolveCodexLeadRuntime({
+        config: worker,
+        environment: { ...environment, [ACCOUNT_PROFILE_ENV]: "work" },
+        isResume: false,
+        paseoHome,
+      }),
+    ).rejects.toThrow("only start new Paseo Leads");
     await expect(access((await codexLeadRuntimePaths(paseoHome)).home)).rejects.toThrow();
   });
 

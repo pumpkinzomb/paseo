@@ -1,3 +1,6 @@
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { tmpdir } from "node:os";
 import { once } from "node:events";
 import type { Query } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, test, vi } from "vitest";
@@ -78,6 +81,80 @@ describe("Claude SDK env", () => {
       }
     },
   );
+
+  test("named Claude Lead probes the native auth directory and passes that same directory to SDK and usage", async () => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), "paseo-claude-named-sdk-")));
+    const binary = path.join(root, "claude");
+    const configDir = path.join(root, "lead-runtime", "claude", "profiles", "work");
+    await writeFile(
+      binary,
+      `#!${process.execPath}
+if (process.argv.slice(2).join(" ") !== "auth status --json") process.exit(2);
+console.log(JSON.stringify({
+  loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty",
+  email: "work@example.test", orgId: process.env.FIXTURE_ORG ?? "work-org",
+  configDirectory: process.env.CLAUDE_CONFIG_DIR
+}));
+`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("PASEO_HOME", root);
+    const queries = vi.fn(({ options }: ClaudeQueryInput) => {
+      expect(options.env?.CLAUDE_CONFIG_DIR).toBe(configDir);
+      expect(options.settingSources).toEqual([]);
+      return createQueryMock([
+        {
+          type: "system",
+          subtype: "init",
+          session_id: "id",
+          permissionMode: "default",
+          model: "opus",
+        },
+        { type: "assistant", message: { content: "done" } },
+        {
+          type: "result",
+          subtype: "success",
+          usage: { input_tokens: 1, cache_read_input_tokens: 0, output_tokens: 1 },
+          total_cost_usd: 0,
+        },
+      ]);
+    });
+    const client = new ClaudeAgentClient({
+      logger: createTestLogger(),
+      queryFactory: queries,
+      resolveBinary: async () => binary,
+      runtimeSettings: { env: { PASEO_ACCOUNT_PROFILE: "work" } },
+    });
+    const config = { provider: "claude", cwd: root, instructionProfile: "paseo-lead" } as const;
+    try {
+      const session = await client.createSession(config);
+      try {
+        await session.run("env check");
+        const handle = session.describePersistence()!;
+        expect(handle.metadata).toMatchObject({
+          paseoClaudeNamedAccount: {
+            configDir,
+            accountProfile: "work",
+            accountFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+          },
+        });
+        expect(JSON.stringify(handle.metadata)).not.toContain("work@example");
+        expect(session.usageSession?.()?.env.CLAUDE_CONFIG_DIR).toBe(configDir);
+        expect(client.configuredUsageScope({ metadata: handle.metadata })).toBeNull();
+        await expect(
+          client.resumeSession(handle, config, {
+            env: { PASEO_ACCOUNT_PROFILE: "other", FIXTURE_ORG: "different-org" },
+          }),
+        ).rejects.toThrow("original login");
+        expect(queries).toHaveBeenCalledTimes(1);
+      } finally {
+        await session.close();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   test("forwards launch-context env through Claude process env", async () => {
     let capturedEnv: Record<string, string | undefined> | undefined;

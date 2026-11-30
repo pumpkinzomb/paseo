@@ -144,6 +144,97 @@ native home or use the internal-only `chatgptAuthTokens` RPC. The installed
 app-server rejects `--ignore-user-config`; the exec-only flag is not an alternate
 solution. Existing native worker authentication and histories remain untouched.
 
+## Optional named account profiles for new Lead sessions
+
+If you already use the default login, do nothing. To add an independently
+signed-in account, use `PASEO_ACCOUNT_PROFILE` on an alias under the daemon's
+`providers` config. Named subscription profiles support Codex and Claude; other
+providers reject named profiles rather than silently running on their default
+login.
+
+```json
+{
+  "providers": {
+    "codex-work": {
+      "extends": "codex",
+      "label": "Codex · Work",
+      "env": { "PASEO_ACCOUNT_PROFILE": "work" }
+    },
+    "claude-work": {
+      "extends": "claude",
+      "label": "Claude · Work",
+      "env": { "PASEO_ACCOUNT_PROFILE": "work" }
+    }
+  }
+}
+```
+
+The profile name is a stable lowercase slug (letters, digits, `_` and `-`;
+up to 64 characters, starting with a letter or digit). For a standard installed
+daemon using `~/.paseo`, sign in through the official Codex CLI:
+
+```sh
+scope="$HOME/.paseo/lead-runtime/codex/profiles/work"
+mkdir -p "$scope/home/.codex" "$scope/workspace"
+(
+  cd "$scope/workspace" &&
+  env -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_BASE_URL \
+    HOME="$scope/home" USERPROFILE="$scope/home" CODEX_HOME="$scope/home/.codex" \
+    XDG_CONFIG_HOME="$scope/home/.config" XDG_DATA_HOME="$scope/home/.local/share" \
+    XDG_CACHE_HOME="$scope/home/.cache" XDG_STATE_HOME="$scope/home/.local/state" \
+    codex login -c 'cli_auth_credentials_store="file"' -c 'forced_login_method="chatgpt"'
+)
+```
+
+Use the actual live daemon's `PASEO_HOME`; development homes inside a checkout
+are isolated outside the outermost Git repository as described above and the
+standard path in this example does not apply to them. Select the alias from the
+existing provider picker when making a **new Lead**. This does not add a login
+manager and does not switch the login of an existing Lead or ordinary worker.
+
+Each named Lead pins its managed home and a fingerprint of the login email
+reported by native Codex. On resume, the original home takes precedence over
+alias settings; a missing or different login stops before resuming the
+conversation. Renaming an alias does not migrate saved sessions: keep the
+provider ID for existing sessions. Native Codex owns login/refresh; no copies
+of tokens or automatic fallback are made. Only the standard Codex subscription
+launch is supported. To pin a specific ChatGPT Business workspace, including
+when it shares an email with Personal, add its UUID as
+`PASEO_CODEX_ACCOUNT_WORKSPACE_ID` in the Codex alias and add
+`-c 'forced_chatgpt_workspace_id="<workspace UUID>"'` to the same `codex login`
+command. Paseo persists that setting at creation and passes it to Codex on
+every launch of that native session. Without a UUID the workspace is not
+pinned independently of the email. Do not replace the login of an in-use profile.
+
+For Claude, use the official CLI with the managed profile directory, e.g.:
+
+```sh
+config="${PASEO_HOME:-$HOME/.paseo}/lead-runtime/claude/profiles/work"
+mkdir -p "$config"
+(
+  cd "$config" &&
+  env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL \
+    -u CLAUDE_CODE_OAUTH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR \
+    -u CLAUDE_SECURESTORAGE_CONFIG_DIR -u CLAUDE_CODE_USE_BEDROCK \
+    -u CLAUDE_CODE_USE_VERTEX -u CLAUDE_CODE_USE_FOUNDRY \
+    CLAUDE_CONFIG_DIR="$config" claude auth login
+)
+```
+
+Use `claude auth login --sso` instead if the team requires SSO. The installed
+Claude CLI must report the exact config directory, login email and organization
+ID in `claude auth status --json` (config-directory reporting requires Claude
+Code 2.1.268 or later). Paseo pins the email and organization and will not use
+a different, expired, or unverifiable login. Profile paths and login fingerprints
+are saved; raw email addresses and login tokens are not saved by Paseo.
+Native Claude Code handles refresh and uses its normal isolated keychain/file
+store.
+
+Usage for a running named Lead is scoped to its own provider profile; while dormant,
+Paseo uses an identity-verified usage account seen while running. If it cannot
+verify one, it does not substitute the default account. Contextual avatar
+replies are not enabled for named aliases.
+
 ## Verification boundary
 
 Focused adapter tests verify launch options and native-worker behavior; manager
