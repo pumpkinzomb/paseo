@@ -1,6 +1,6 @@
 {
   "name": "@getpaseo/highlight",
-  "version": "0.16.69",
+  "version": "0.16.70",
   "license": "Apache-2.0",
   "files": [
     "dist",
