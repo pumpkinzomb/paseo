@@ -91,3 +91,51 @@ keep conversation outputs without presenting their broader source list. Hosts wi
 `developmentReview` keep ordinary conversation Files/Changes without development requests.
 An already opened development tab on an older host shows update guidance; no
 alternate path-based request is attempted.
+
+## Integrating concurrent task branches
+
+- Keep development parallel. Each worker commits only its own task changes in its assigned
+  worktree. Report the full candidate SHA, changed files and known overlaps, test commands
+  and results, and any checks not run. Workers do not merge into the shared target.
+- The owning lead, within the user's authorization, reviews the pinned commit and serializes
+  integration **per target branch**. Fetch the configured remote first if the target tracks one.
+  In a separate integration worktree based on the exact current target SHA, merge the reviewed
+  candidate by full SHA and run the affected tests on the combined tree. Do not reset or clean
+  anyone else's checkout to resolve a conflict; return it to the worker or resolve it in the
+  lead's integration worktree and test that result.
+- Publish only the tested integration commit. Check both SHAs before promotion and start again
+  with a new test if either input changed. Use ordinary non-force push only; a concurrent
+  divergent advance is rejected by Git. For exact stale-base rejection on a shared remote,
+  use its protected merge queue with required tests on the actual merge candidate. Do not
+  bypass branch protection or Git's update locks. The daemon's ordinary Merge action pins
+  its source commit and serializes merges into the same target in that daemon; it does not
+  attest that a candidate and target were tested together or prevent other shell/daemon writes.
+  This workflow is not an OS control over direct shell access.
+- Report the integrated commit, target branch and checks run, or the exact blocker and the
+  candidate SHA. Do not report integration or release based only on a finished worker turn.
+
+Example for a lead using a remote branch with ordinary fast-forward-only updates. Here `candidate`
+is the full reviewed commit SHA, and `task_ref` is the full local task branch ref that points
+to it. Set `integration_dir` to a new disposable worktree path. Run in the lead's checkout
+with the correct remote and target, and replace the test-command placeholder before use.
+Never use the primary working tree for the test merge.
+
+```sh
+git fetch origin main || exit 1
+base=$(git rev-parse FETCH_HEAD) || exit 1
+git worktree add --detach "$integration_dir" "$base" || exit 1
+git -C "$integration_dir" merge --no-edit "$candidate" || exit 1
+tested=$(git -C "$integration_dir" rev-parse HEAD) || exit 1
+(cd "$integration_dir" && run_affected_tests) || exit 1 # replace run_affected_tests
+test "$(git -C "$integration_dir" rev-parse HEAD)" = "$tested" || exit 1
+git merge-base --is-ancestor "$base" "$tested" || exit 1
+git merge-base --is-ancestor "$candidate" "$tested" || exit 1
+test "$(git rev-parse --verify "$task_ref")" = "$candidate" || exit 1
+remote_ref=$(git ls-remote --exit-code origin refs/heads/main) || exit 1
+test "$(printf '%s' "$remote_ref" | cut -f1)" = "$base" || exit 1
+git push origin "$tested:refs/heads/main"
+```
+
+After a failed or rejected integration, preserve the worker branch. Report the reason; retry only
+after reviewing and testing the new inputs. Remove only the lead's disposable integration
+worktree after it is no longer needed.

@@ -107,6 +107,8 @@ test("child guidance requires review before integration and preserves original t
   expect(prompt).toContain("Check the actual task and configured project IDs");
   expect(prompt).toContain("Label unverified causes as hypotheses");
   expect(prompt).toContain("Do not merge, deploy, restart");
+  expect(prompt).toContain("full tested candidate commit SHA, changed files and overlap risks");
+  expect(prompt).toContain("Only the owning lead integrates into the shared target");
   expect(prompt).toContain("Finishing a turn is not proof of integration");
   expect(prompt).toContain("list_workspace_scripts in your assigned workspace");
   expect(prompt).toContain("start_workspace_script");
@@ -123,6 +125,11 @@ test("lead handoff requires an explicit declaration and verified retirement befo
   expect(guidance).toContain(
     "complete_task (workspaceId, headSha, sourceWorkspaceId, declareComplete:true)",
   );
+  expect(guidance).toContain("one candidate at a time per target branch");
+  expect(guidance).toContain(
+    "test its merge in an isolated checkout based on the latest target tip",
+  );
+  expect(guidance).toContain("retest if either SHA changes");
   expect(guidance).toContain("Never automatically declare completion from idle or a finished turn");
   expect(guidance).toContain(
     "finalization pending until finalization.status() reports phase retired",

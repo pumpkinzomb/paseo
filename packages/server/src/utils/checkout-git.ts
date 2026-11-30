@@ -3972,76 +3972,137 @@ async function detectAndThrowMergeToBaseConflict(
   }
 }
 
+// The daemon's merges into the same local target branch run in order. Other
+// worktrees, repositories, and branches can continue doing their own work.
+const mergeTails = new Map<string, Promise<void>>();
+
+async function serializeMerge<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  const previous = mergeTails.get(key) ?? Promise.resolve();
+  const result = previous.then(operation);
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  mergeTails.set(key, tail);
+  try {
+    return await result;
+  } finally {
+    if (mergeTails.get(key) === tail) mergeTails.delete(key);
+  }
+}
+
+async function resolveCommit(cwd: string, ref: string): Promise<string> {
+  const { stdout } = await runGitCommand(
+    ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`],
+    { cwd, envOverlay: READ_ONLY_GIT_ENV },
+  );
+  return stdout.trim();
+}
+
 export async function mergeToBase(
   cwd: string,
   options: MergeToBaseOptions = {},
   context?: CheckoutContext,
 ): Promise<string> {
   await requireGitRepo(cwd);
-  const currentBranch = await getCurrentBranch(cwd);
-  const { storedBaseRef, resolvedBaseRef } = await resolveBaseRefForCwd(cwd, context);
-  const baseRef = resolveOperationBaseRef({
-    storedBaseRef,
-    resolvedBaseRef,
-    requestedBaseRef: options.baseRef,
-  });
-  if (!baseRef) {
-    throw new Error("Unable to determine base branch for merge");
-  }
-  if (!currentBranch) {
-    throw new Error("Unable to determine current branch for merge");
-  }
-  const normalizedBaseRef = resolveMergeTargetBranch(baseRef);
   const currentWorktreeRoot = (await getWorktreeRoot(cwd, context)) ?? cwd;
-  if (normalizedBaseRef === currentBranch) {
-    throw new Error("Cannot merge a branch into itself");
-  }
+  const sourceKey = JSON.stringify(["checkout", await realpath(currentWorktreeRoot)]);
+  const { currentBranch, normalizedBaseRef, candidateSha } = await serializeMerge(
+    sourceKey,
+    async () => {
+      const currentBranch = await getCurrentBranch(cwd);
+      const { storedBaseRef, resolvedBaseRef } = await resolveBaseRefForCwd(cwd, context);
+      const baseRef = resolveOperationBaseRef({
+        storedBaseRef,
+        resolvedBaseRef,
+        requestedBaseRef: options.baseRef,
+      });
+      if (!baseRef) throw new Error("Unable to determine base branch for merge");
+      if (!currentBranch || currentBranch === "HEAD") {
+        throw new Error("Unable to determine current branch for merge");
+      }
+      const normalizedBaseRef = resolveMergeTargetBranch(baseRef);
+      if (normalizedBaseRef === currentBranch) throw new Error("Cannot merge a branch into itself");
 
-  const baseWorktree = await getWorktreePathForBranch(cwd, normalizedBaseRef);
-  const operationCwd = baseWorktree ?? currentWorktreeRoot;
-  const isSameCheckout = resolve(operationCwd) === resolve(currentWorktreeRoot);
-  const originalBranch = await getCurrentBranch(operationCwd);
-  const mode = options.mode ?? "merge";
-  try {
-    await runGitCommand(["checkout", normalizedBaseRef], {
-      cwd: operationCwd,
-      timeout: 120_000,
-    });
-    if (mode === "squash") {
-      await runGitCommand(["merge", "--squash", currentBranch], {
-        cwd: operationCwd,
-        timeout: 120_000,
-      });
-      const message =
-        options.commitMessage ?? `Squash merge ${currentBranch} into ${normalizedBaseRef}`;
-      await runGitCommand(["commit", "-m", message], {
-        cwd: operationCwd,
-        timeout: 120_000,
-      });
-    } else {
-      await runGitCommand(["merge", currentBranch], { cwd: operationCwd, timeout: 120_000 });
-    }
-  } catch (error) {
-    await detectAndThrowMergeToBaseConflict({
-      operationCwd,
-      error,
-      baseRef: normalizedBaseRef,
-      currentBranch,
-    });
-    throw error;
-  } finally {
-    if (isSameCheckout && originalBranch && originalBranch !== normalizedBaseRef) {
+      // Resolve before waiting for the target so commits added by the worker
+      // afterward never enter this merge accidentally.
+      const candidateSha = await resolveCommit(cwd, `refs/heads/${currentBranch}`);
+      return { currentBranch, normalizedBaseRef, candidateSha };
+    },
+  );
+  const commonDir = await resolveGitCommonDir(cwd);
+  if (!commonDir) throw new Error("Unable to determine Git repository for merge");
+  const targetKey = JSON.stringify(["target", await realpath(commonDir), normalizedBaseRef]);
+  return serializeMerge(targetKey, async () => {
+    const baseWorktree = await getWorktreePathForBranch(cwd, normalizedBaseRef);
+    const operationCwd = baseWorktree ?? currentWorktreeRoot;
+    // An unchecked target falls back to the source checkout. Two different
+    // targets may therefore use the same index and files; serialize only that checkout.
+    const checkoutKey = JSON.stringify(["checkout", await realpath(operationCwd)]);
+    return serializeMerge(checkoutKey, async () => {
+      const status = await runGitCommand(
+        ["status", "--porcelain", "-z", "--untracked-files=normal"],
+        {
+          cwd: operationCwd,
+          envOverlay: READ_ONLY_GIT_ENV,
+        },
+      );
+      if (status.truncated || status.stdout.length > 0) {
+        throw new Error("Merge target checkout has uncommitted changes.");
+      }
+      const isSameCheckout = resolve(operationCwd) === resolve(currentWorktreeRoot);
+      const originalBranch = await getCurrentBranch(operationCwd);
+      const mode = options.mode ?? "merge";
       try {
-        await runGitCommand(["checkout", originalBranch], {
+        await runGitCommand(["checkout", normalizedBaseRef], {
           cwd: operationCwd,
           timeout: 120_000,
         });
-      } catch {
-        // ignore
+        if (mode === "squash") {
+          await runGitCommand(["merge", "--squash", candidateSha], {
+            cwd: operationCwd,
+            timeout: 120_000,
+          });
+          const message =
+            options.commitMessage ?? `Squash merge ${currentBranch} into ${normalizedBaseRef}`;
+          await runGitCommand(["commit", "-m", message], {
+            cwd: operationCwd,
+            timeout: 120_000,
+          });
+        } else {
+          await runGitCommand(
+            [
+              "merge",
+              "-m",
+              `Merge branch '${currentBranch}' into ${normalizedBaseRef}`,
+              candidateSha,
+            ],
+            { cwd: operationCwd, timeout: 120_000 },
+          );
+        }
+      } catch (error) {
+        await detectAndThrowMergeToBaseConflict({
+          operationCwd,
+          error,
+          baseRef: normalizedBaseRef,
+          currentBranch,
+        });
+        throw error;
+      } finally {
+        if (isSameCheckout && originalBranch && originalBranch !== normalizedBaseRef) {
+          try {
+            await runGitCommand(["checkout", originalBranch], {
+              cwd: operationCwd,
+              timeout: 120_000,
+            });
+          } catch {
+            // ignore
+          }
+        }
       }
-    }
-  }
-  return operationCwd;
+      return operationCwd;
+    });
+  });
 }
 
 export async function mergeFromBase(
