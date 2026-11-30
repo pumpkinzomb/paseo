@@ -16,7 +16,10 @@ export function assertNativeTaskCascadeOwned(
     throw new Error("Native task cleanup scope includes repeated identities");
   for (const record of records) {
     const native = record.persistence;
-    if (native?.provider !== candidate.provider || selectedAgentIds.has(record.id)) continue;
+    if (!native || (native.provider === candidate.provider && selectedAgentIds.has(record.id)))
+      continue;
+    // Provider variants may refer to the same physical Codex/Claude thread.
+    // A matching native ID under a different provider id is ambiguous ownership.
     if (
       [native.nativeHandle, native.sessionId].some(
         (handle) => typeof handle === "string" && affected.has(handle),

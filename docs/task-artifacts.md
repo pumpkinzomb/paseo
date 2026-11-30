@@ -36,8 +36,9 @@ workspace visible for review; partial results must be checked before retry. If n
 succeeded, its existing durable receipts prevent repeating an uncertain deletion.
 
 Archive, restoration and individual-agent deletion do not remove group output.
-Native originals are removed only when separately approved by the existing
-native-deletion contract. No source root, worktree, installed app, auth/settings
+Ordinary destructive UI operations remove native originals only when explicitly
+selected. Reviewed task finalization and exact worker recovery use the separate
+ownership-checked paths below. No source root, worktree, installed app, auth/settings
 home, shared parent directory, other workspace output, attachment store or legacy
 unmarked output is recursively removed by task cleanup. Missing old workspaces
 are a no-op. Ownership mismatch, unmarked directories, symbolic links, hard-linked
@@ -61,3 +62,32 @@ current conversation, provider histories and remote Google documents were kept.
 Conversation-linked source files and pinned task commits have a separate
 [development review](development-review.md) association. Their source and Git
 evidence are not disposable task output and are never adopted by output cleanup.
+
+## Completed task sessions and exact recovery
+
+When reviewed task finalization has verified the checkout and branch retirement,
+Paseo cleans owned Codex and Claude worker sessions through their provider
+adapters. After confirming provider deletion, it durably records the exact
+worker IDs pending local cleanup before removing their Paseo records and
+timelines. A restart or local write failure retries local cleanup without
+repeating an acknowledged provider deletion. Unsupported providers, independent
+Leads, and records without a matching native deletion receipt remain intact.
+An existing archived record is not evidence of whole-task completion.
+
+For a missed cleanup, the authenticated owning Lead can use
+`list_owned_archived_worker_sessions` to review exact target IDs, then
+`delete_owned_worker_session` after user authorization. It accepts one full
+archived owned worker ID or up to 20 exact IDs in leaf-first order and an explicit permanent-deletion
+confirmation. Older sessions lacking a parent host label qualify only when the
+recorded parent chain identifies the current local Lead and workspaces joined
+by a legacy link are registered to the same project. A preview does not imply that an archived task is complete.
+The daemon rejects other Leads' workers, workers with linked sessions or
+pending work, and unsupported or uncertain native deletions. The tool does not
+delete the workspace, project files or other records; `archive_agent` and
+`kill_agent` still do not delete conversation history.
+
+
+Account rollover creates a new native segment only for an independent Lead,
+not a worker. Neither a rollover predecessor nor its successor is a worker
+cleanup target. This recovery path does not transfer archived worker ownership
+to another Lead segment; logical room membership alone is not deletion authority.

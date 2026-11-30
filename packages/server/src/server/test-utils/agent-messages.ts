@@ -1,8 +1,5 @@
 import { createAgentMessageDelivery } from "../agent/agent-messages/index.js";
-import {
-  sendPreparedPromptToAgent,
-  waitForAgentRunStartWithTimeout,
-} from "../agent/agent-prompt.js";
+import { sendPreparedPromptToAgent } from "../agent/agent-prompt.js";
 import type { AgentManager } from "../agent/agent-manager.js";
 import type { AgentStorage } from "../agent/agent-storage.js";
 import type { Logger } from "pino";
@@ -28,10 +25,9 @@ export function createTestAgentMessages(params: {
         activeTurnBehavior: request.activeTurnBehavior,
         clearPendingPermissions: request.clearPendingPermissions,
         onDispatch: request.onDispatch,
+        waitForProviderStart: true,
         runOptions: { clientMessageId: request.messageIds[0] },
       });
-      if (result.disposition === "turn_started")
-        await waitForAgentRunStartWithTimeout(params.agentManager, request.recipientId);
       return result.disposition;
     },
     onError: (error, request) =>

@@ -44,7 +44,8 @@ export interface TaskFinalizationDependencies {
   validateFailedDependencyScratch?(root: string): Promise<void>;
   exclusive<T>(workspaceId: string, operation: () => Promise<T>): Promise<T>;
   archive(workspaceId: string): Promise<void>;
-  cleanNativeWorkerSessions?(workspaceId: string, agentIds: readonly string[]): Promise<void>;
+  cleanNativeWorkerSessions?(workspaceId: string, agentIds: readonly string[]): Promise<string[]>;
+  purgeWorkerRecords?(workspaceId: string, agentIds: readonly string[]): Promise<void>;
 }
 /** Empty never-started tasks need verified creator provenance, not invented session records. */
 function assertTaskSessionEvidence(agents: TaskFinalizationAgents, ownership: TaskOwnership) {
@@ -1095,6 +1096,46 @@ export class WorkspaceTaskFinalizer {
     });
   }
 
+  private async purgeRetiredWorkerRecords(workspaceId: string, taskId: string) {
+    const record = await this.record(workspaceId);
+    const task = record.taskFinalization;
+    const ids = task?.pendingWorkerRecordDeletion;
+    if (
+      task?.id !== taskId ||
+      task.phase !== "retired" ||
+      !ids?.length ||
+      !record.archivedAt ||
+      !this.deps.purgeWorkerRecords
+    )
+      return task;
+    let error: string | undefined;
+    try {
+      const inventory = await this.deps.agents(workspaceId);
+      await this.deps.assertIdle(record, ids.filter((id) => inventory.ids.includes(id)));
+      await this.deps.purgeWorkerRecords(workspaceId, ids);
+    } catch (failure) {
+      error = failure instanceof Error ? failure.message || failure.name : String(failure) || "Cleanup failed";
+    }
+    const updated = await this.deps.registry.update(workspaceId, (current) => {
+      if (
+        current.taskFinalization?.id !== taskId ||
+        current.taskFinalization.phase !== "retired" ||
+        digest(current.taskFinalization.pendingWorkerRecordDeletion ?? []) !== digest(ids)
+      )
+        return current;
+      return {
+        ...current,
+        taskFinalization: {
+          ...current.taskFinalization,
+          pendingWorkerRecordDeletion: error ? ids : undefined,
+          workerRecordDeletionError: error,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+    });
+    return updated?.taskFinalization;
+  }
+
   /** The daemon owns retries; no client connection or expiring preview is retained. */
   async reconcileCompletions(
     now = Date.now(),
@@ -1102,6 +1143,21 @@ export class WorkspaceTaskFinalizer {
   ) {
     for (const record of await this.deps.registry.listAll()) {
       const intent = record.taskCompletion;
+      const retired = record.taskFinalization;
+      if (
+        retired?.phase === "retired" &&
+        retired.pendingWorkerRecordDeletion?.length &&
+        this.deps.purgeWorkerRecords &&
+        (!retired.workerRecordDeletionError ||
+          Date.parse(retired.updatedAt) + 60_000 <= now ||
+          relevantWorkspaces.has(record.workspaceId))
+      ) {
+        await this.deps
+          .exclusive(record.workspaceId, () => this.purgeRetiredWorkerRecords(record.workspaceId, retired.id))
+          .catch(() => {
+            // The durable marker remains, including if the lock or registry is unavailable.
+          });
+      }
       if (!intent || intent.state === "invalidated") await this.reviewMissingDeclaration(record);
       if (
         !intent ||
@@ -1324,12 +1380,18 @@ export class WorkspaceTaskFinalizer {
     let reason: string | undefined;
     try {
       const frozen = intent.task;
-      if (await this.completionScopeChanged(record, intent)) {
-        state = "invalidated";
-        throw new Error("Completion scope changed; declare the reviewed task again");
-      }
-      if (record.taskFinalization?.phase === "retired") state = "retired";
-      else {
+      // Once retirement is durable, the exact worker-deletion journal may already
+      // have removed records used for the original ownership/inventory proof.
+      if (
+        record.taskFinalization?.phase === "retired" &&
+        sameCompletionScope(record.taskFinalization, frozen)
+      ) {
+        state = "retired";
+      } else {
+        if (await this.completionScopeChanged(record, intent)) {
+          state = "invalidated";
+          throw new Error("Completion scope changed; declare the reviewed task again");
+        }
         if (intent.inventoryPending) {
           const inventory = await disposableRoots(
             frozen.root,
@@ -1426,12 +1488,17 @@ export class WorkspaceTaskFinalizer {
         await this.deps.assertIdle(await this.record(task.workspaceId), preview.agents.ids);
         if (!current()) throw new Error("Task completion approval invalidated");
       };
-      const write = async (phase: WorkspaceTaskFinalization["phase"], reason?: string) => {
+      const write = async (
+        phase: WorkspaceTaskFinalization["phase"],
+        reason?: string,
+        pendingWorkerRecordDeletion?: string[],
+      ) => {
         const next = {
           ...task,
           phase,
           updatedAt: new Date().toISOString(),
           ...(reason ? { reason } : {}),
+          ...(pendingWorkerRecordDeletion?.length ? { pendingWorkerRecordDeletion } : {}),
         };
         await this.deps.registry.update(task.workspaceId, (r) => ({
           ...r,
@@ -1480,8 +1547,19 @@ export class WorkspaceTaskFinalizer {
         )
           throw new Error("Task branch remains");
         await checkpoint();
-        await this.deps.cleanNativeWorkerSessions?.(task.workspaceId, preview.agents.ids);
-        return await write("retired");
+        const nativeCleaned = await this.deps.cleanNativeWorkerSessions?.(
+          task.workspaceId, preview.agents.ids,
+        );
+        const retired = await write("retired", undefined, nativeCleaned);
+        // Record the exact list before the first local deletion. A crash here (or
+        // halfway through the list) must not re-run provider deletion or need the
+        // old worker records to re-prove ownership.
+        if (!nativeCleaned?.length) return retired;
+        try {
+          return (await this.purgeRetiredWorkerRecords(task.workspaceId, task.id)) ?? retired;
+        } catch {
+          return retired;
+        }
       } catch (error) {
         if (!saved) throw error;
         return await write(

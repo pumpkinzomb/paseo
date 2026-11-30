@@ -7201,3 +7201,70 @@ describe("Lead message reaction MCP", () => {
     }
   });
 });
+
+describe("owned worker recovery MCP", () => {
+  it("requires caller binding, confirmation, and one exact worker ID", async () => {
+    const workerId = "bf1cf4e1-b427-4fb7-ad3d-8660d57f627c";
+    const remove = vi.fn(async (_lead, _host, _id, ready: () => void) => ready());
+    const pending = vi.fn((_agentId: string) => false);
+    const otherId = "53beb213-becd-4531-ae36-f5bb59165f7d";
+    const list = vi.fn(async () => ({ workers: [{ agentId: workerId }], nextAfterAgentId: null }));
+    const manager = Object.assign(new BoundaryAgentManagerFake(), {
+      deleteOwnedWorkerSession: remove,
+      listOwnedArchivedWorkerSessions: list,
+      getAgent: (id: string) => ({ id, labels: { "paseo.role": "assistant" } }),
+    });
+    const options = {
+      agentManager: manager as unknown as AgentManager,
+      agentStorage: new BoundaryAgentStorageFake() as AgentStorage,
+      providerSnapshotManager:
+        new BoundaryProviderSnapshotManagerFake() as unknown as ProviderSnapshotManager,
+      finishSubscriptions: () => ({ hasPendingForAgent: pending }) as never,
+      agentMessages: () => ({ hasPending: () => false }) as never,
+      callerAgentId: "lead-a",
+      serverId: "host",
+      logger: createTestLogger(),
+    };
+    const name = "delete_owned_worker_session";
+    const unbound = await connectInMemoryMcpClient(await createAgentMcpServer(options));
+    const bound = await connectInMemoryMcpClient(
+      await createAgentMcpServer({ ...options, agentCallerBound: true }),
+    );
+    try {
+      expect((await unbound.listTools()).tools.some((tool) => tool.name === name)).toBe(false);
+      for (const args of [
+        { agentId: workerId },
+        { agentId: workerId.slice(0, 8), confirmPermanentDeletion: true },
+        { agentId: workerId, confirmPermanentDeletion: true, callerId: "other" },
+        { agentId: workerId, agentIds: [otherId], confirmPermanentDeletion: true },
+        { agentIds: [workerId, workerId], confirmPermanentDeletion: true },
+      ]) {
+        expect((await bound.callTool({ name, arguments: args })).isError).toBe(true);
+      }
+      expect(remove).not.toHaveBeenCalled();
+      expect(
+        (await bound.callTool({ name: "list_owned_archived_worker_sessions", arguments: {} })).structuredContent,
+      ).toEqual({ workers: [{ agentId: workerId }], nextAfterAgentId: null });
+      expect(list).toHaveBeenCalledWith("lead-a", "host", expect.any(Function), undefined);
+      const args = { agentId: workerId, confirmPermanentDeletion: true };
+      pending.mockReturnValueOnce(true);
+      expect((await bound.callTool({ name, arguments: args })).isError).toBe(true);
+      const result = await bound.callTool({ name, arguments: args });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toEqual({ deletedAgentId: workerId });
+      expect(remove).toHaveBeenLastCalledWith("lead-a", "host", workerId, expect.any(Function), expect.any(Function));
+      pending.mockImplementation((id) => id === otherId);
+      const batch = await bound.callTool({
+        name,
+        arguments: { agentIds: [workerId, otherId], confirmPermanentDeletion: true },
+      });
+      expect(batch.isError).not.toBe(true);
+      expect(batch.structuredContent).toMatchObject({
+        deletedAgentIds: [workerId],
+        retained: [{ agentId: otherId, error: expect.stringContaining("pending") }],
+      });
+    } finally {
+      await Promise.all([unbound.close(), bound.close()]);
+    }
+  });
+});

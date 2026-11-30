@@ -37,3 +37,15 @@ test("removes known children before their native parents without comparing provi
     "leaf order",
   );
 });
+
+
+test("retains ambiguous native identities indexed under a second provider profile", () => {
+  const alias = {
+    ...external,
+    provider: "codex-company",
+    persistence: { ...external.persistence, provider: "codex-company" },
+  };
+  expect(() =>
+    assertNativeTaskCascadeOwned(root, new Set([alias.id]), [alias]),
+  ).toThrow("another Paseo conversation");
+});

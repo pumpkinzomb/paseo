@@ -3375,6 +3375,8 @@ export const WorkspaceTaskFinalizationSchema = z.object({
   approvedAt: z.string(),
   updatedAt: z.string(),
   reason: z.string().optional(),
+  pendingWorkerRecordDeletion: z.array(z.string()).max(256).optional(),
+  workerRecordDeletionError: z.string().optional(),
 });
 export type WorkspaceTaskFinalization = z.infer<typeof WorkspaceTaskFinalizationSchema>;
 export const WorkspaceTaskCompletionReviewSchema = z.object({

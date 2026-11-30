@@ -476,8 +476,9 @@ export async function prepareProjectDependencies(
     const { receiptText } = serializeProjectDependencyTransaction(context, pending.receipt);
     if (JSON.stringify(pending.receipt.inputs) !== JSON.stringify(await dependencyInputs(root)))
       throw Error("Preparation retry inputs changed");
-    onPhase("publish");
+    onPhase("prior-tree");
     await verifyPreparedDependencyReceipt(root, recipe.releases, recipe.donor, pending.receipt);
+    onPhase("publish");
     await assertIssued();
     await publishExactText(receiptFile, receiptText);
     return true;

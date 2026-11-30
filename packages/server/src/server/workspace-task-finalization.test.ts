@@ -314,12 +314,49 @@ it("cleans provider sessions only after the exact reviewed task is removed", asy
     expect(agentIds).toEqual((await f.deps.agents("task")).ids);
     await expect(access(f.task)).rejects.toThrow();
     expect(f.git("branch", "--list", "task-reviewed")).toBe("");
+    return ["worker"];
   });
-  const service = new WorkspaceTaskFinalizer({ ...f.deps, cleanNativeWorkerSessions: clean });
+  const purge = vi.fn(async (workspaceId: string, ids: readonly string[]) => {
+    expect(ids).toEqual(["worker"]);
+    expect((await f.registry.get(workspaceId))?.taskFinalization).toMatchObject({
+      phase: "retired", pendingWorkerRecordDeletion: ["worker"],
+    });
+  });
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps, cleanNativeWorkerSessions: clean, purgeWorkerRecords: purge,
+  });
   const preview = await service.inspect(principal, "task");
   expect(clean).not.toHaveBeenCalled();
   expect((await service.apply(principal, preview.previewToken!, () => true)).phase).toBe("retired");
   expect(clean).toHaveBeenCalledTimes(1);
+  expect(purge).toHaveBeenCalledTimes(1);
+  expect((await f.registry.get("task"))?.taskFinalization?.pendingWorkerRecordDeletion).toBeUndefined();
+});
+
+it("retries local cleanup from its retirement journal without replaying native deletion", async () => {
+  const f = await fixture();
+  const principal = {};
+  const native = vi.fn(async () => ["worker"]);
+  const purge = vi.fn(async (_id: string, _ids: readonly string[]) => {})
+    .mockRejectedValueOnce(new Error("local write failed"));
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps, cleanNativeWorkerSessions: native, purgeWorkerRecords: purge,
+  });
+  const preview = await service.inspect(principal, "task");
+  const retired = await service.apply(principal, preview.previewToken!, () => true);
+  expect(retired).toMatchObject({ phase: "retired",
+    pendingWorkerRecordDeletion: ["worker"], workerRecordDeletionError: "local write failed",
+  });
+  const restarted = new WorkspaceTaskFinalizer({
+    ...f.deps, cleanNativeWorkerSessions: native, purgeWorkerRecords: purge,
+    registry: new FileBackedWorkspaceRegistry(f.registryPath, f.logger),
+  });
+  await restarted.reconcileCompletions();
+  expect(purge).toHaveBeenCalledTimes(1);
+  await restarted.reconcileCompletions(Date.now() + 60_000);
+  await restarted.reconcileCompletions();
+  expect(purge).toHaveBeenCalledTimes(2);
+  expect(native).toHaveBeenCalledTimes(1);
 });
 
 it("retires only the reviewed applied task; persisted evidence reads survive a fresh store after folder/branch removal", async () => {

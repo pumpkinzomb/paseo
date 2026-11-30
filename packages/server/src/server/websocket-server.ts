@@ -14,7 +14,6 @@ import {
 import {
   sendPreparedPromptToAgent,
   sendPromptToAgent,
-  waitForAgentRunStartWithTimeout,
 } from "./agent/agent-prompt.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { HOST_ROUTE_OPCODE } from "@getpaseo/protocol/binary-frames/index";
@@ -760,10 +759,9 @@ export class VoiceAssistantWebSocketServer {
           unarchive: batch.unarchive,
           runOptions: { clientMessageId: batch.messageIds[0] },
           onDispatch: batch.onDispatch,
+          waitForProviderStart: true,
           logger: this.logger,
         });
-        if (disposition === "turn_started")
-          await waitForAgentRunStartWithTimeout(agentManager, batch.recipientId);
         return disposition;
       },
       onError: (err, batch) =>
@@ -1292,16 +1290,15 @@ export class VoiceAssistantWebSocketServer {
           this.agentManager.hasInFlightRun(request.agentId)
         )
           throw new Error("Queued context message session changed before recovery.");
-        const { disposition } = await sendPromptToAgent({
+        await sendPromptToAgent({
           ...deps,
           agentId: request.agentId,
           prompt: buildAgentPrompt(request.text, request.images, request.attachments),
           messageId: request.messageId,
           sessionMode: request.sessionMode,
           unarchive: false,
+          waitForProviderStart: signal,
         });
-        if (disposition === "turn_started")
-          await waitForAgentRunStartWithTimeout(this.agentManager, request.agentId, signal);
       },
       onError: (err) => this.logger.warn({ err }, "Context message recovery withheld or failed"),
     });

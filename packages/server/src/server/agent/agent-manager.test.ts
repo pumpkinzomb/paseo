@@ -16009,7 +16009,7 @@ test("explicit native deletion completes provider removal before Paseo removal",
   expect(remove).toHaveBeenCalledTimes(1);
   expect(await f.storage.get(agent.id)).toBeNull();
 });
-test("finished task native cleanup keeps archived Paseo worker and lead records", async () => {
+test("finalized worker cleanup removes the provider original before removing the Paseo record", async () => {
   const f = await conversationLifecycleFixture();
   const lead = await f.create("lead");
   const worker = await f.create("task");
@@ -16040,16 +16040,180 @@ test("finished task native cleanup keeps archived Paseo worker and lead records"
     await expect(f.manager.deleteFinalizedTaskNativeSessions("task", [lead.id])).rejects.toThrow(
       "sessions in this group changed",
     );
-    await f.manager.deleteFinalizedTaskNativeSessions("task", [worker.id]);
-    await f.manager.deleteFinalizedTaskNativeSessions("task", [worker.id]);
+    const targets = await f.manager.deleteFinalizedTaskNativeSessions("task", [worker.id]);
+    expect(targets).toEqual([worker.id]);
+    expect(await f.manager.deleteFinalizedTaskNativeSessions("task", [worker.id])).toEqual(targets);
+    expect((await f.storage.get(worker.id))?.metadata?.nativeSessionDeletion).toMatchObject({
+      state: "deleted",
+    });
+    await f.manager.purgeFinalizedTaskWorkerRecords("task", targets);
+    await f.manager.purgeFinalizedTaskWorkerRecords("task", targets);
   });
   expect(remove).toHaveBeenCalledTimes(1);
-  expect(await f.storage.get(worker.id)).toMatchObject({
-    archivedAt: expect.any(String),
-    metadata: { nativeSessionDeletion: { state: "deleted" } },
-  });
+  expect(await f.storage.get(worker.id)).toBeNull();
   expect(await f.storage.get(lead.id)).not.toBeNull();
-  await expect(f.manager.unarchiveSnapshot(worker.id)).rejects.toThrow("provider session");
+});
+
+test("permanent recovery is confined to the owning Lead and exact archived leaf worker", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("lead");
+  const otherLead = await f.create("other-lead");
+  const worker = await f.create("task");
+  const child = await f.create("other-task");
+  await f.manager.setLabels(worker.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": lead.id,
+    "paseo.parent-server-id": "host",
+  });
+  await f.manager.setLabels(child.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": worker.id,
+    "paseo.parent-server-id": "host",
+  });
+  const remove = vi.fn(async (_handle, context) => {
+    expect(await f.storage.get(worker.id)).not.toBeNull();
+    await context.task.validateDescendants([]);
+  });
+  Object.assign(f.client, {
+    inspectNativeTaskDeletion: vi.fn(async () => []),
+    deleteNativeSession: remove,
+  });
+  const ready = () => {};
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready))
+    .rejects.toThrow("ownership");
+  await f.manager.archiveAgent(child.id);
+  await f.manager.archiveAgent(worker.id);
+  await expect(f.manager.deleteOwnedWorkerSession(otherLead.id, "host", worker.id, ready))
+    .rejects.toThrow("ownership");
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "foreign", worker.id, ready))
+    .rejects.toThrow("ownership");
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready))
+    .rejects.toThrow("linked sessions");
+  await f.manager.detachAgent(child.id);
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {
+    throw new Error("delivery pending");
+  })).rejects.toThrow("delivery pending");
+  expect(remove).not.toHaveBeenCalled();
+  await f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready);
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(await f.storage.get(worker.id)).toBeNull();
+  expect(await f.storage.get(lead.id)).not.toBeNull();
+  expect(await f.storage.get(child.id)).not.toBeNull();
+});
+
+test("worker cleanup preserves all same-room Lead segments even when they have native handles", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("room");
+  const successor = await f.create("room");
+  const worker = await f.create("room");
+  await f.manager.setLabels(worker.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": lead.id,
+    "paseo.parent-server-id": "host",
+  });
+  for (const agent of [worker, lead, successor]) await f.manager.archiveAgent(agent.id);
+  const remove = vi.fn(async () => {});
+  Object.assign(f.client, {
+    inspectNativeTaskDeletion: vi.fn(async () => []),
+    deleteNativeSession: remove,
+  });
+  await f.manager.withWorkspaceSessionDeletion("room", async () => {
+    const ids = [lead.id, successor.id, worker.id];
+    const cleanup = await f.manager.deleteFinalizedTaskNativeSessions("room", ids);
+    expect(cleanup).toEqual([worker.id]);
+    await f.manager.purgeFinalizedTaskWorkerRecords("room", cleanup);
+  });
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(await f.storage.get(worker.id)).toBeNull();
+  expect(await f.storage.get(lead.id)).not.toBeNull();
+  expect(await f.storage.get(successor.id)).not.toBeNull();
+});
+
+test("an owning Lead can recover nested archive records leaf-first", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("lead");
+  const parent = await f.create("parent-task");
+  const child = await f.create("child-task");
+  await f.manager.setLabels(parent.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": lead.id,
+    "paseo.parent-server-id": "host",
+  });
+  await f.manager.setLabels(child.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": parent.id,
+    "paseo.parent-server-id": "host",
+  });
+  await f.manager.archiveAgent(child.id);
+  await f.manager.archiveAgent(parent.id);
+  const remove = vi.fn(async () => {});
+  Object.assign(f.client, {
+    inspectNativeTaskDeletion: vi.fn(async () => []),
+    deleteNativeSession: remove,
+  });
+  const sameProject = async () => true;
+  const { workers } = await f.manager.listOwnedArchivedWorkerSessions(lead.id, "host", sameProject);
+  expect(workers.find((item) => item.agentId === parent.id)?.blocker).toContain("descendants");
+  expect(workers.find((item) => item.agentId === child.id)).toMatchObject({ depth: 2, blocker: null });
+  await f.manager.deleteOwnedWorkerSession(lead.id, "host", child.id, () => {}, sameProject);
+  await f.manager.deleteOwnedWorkerSession(lead.id, "host", parent.id, () => {}, sameProject);
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(await f.storage.get(lead.id)).not.toBeNull();
+});
+
+test("legacy archive recovery requires the exact local parent and same registered project", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("lead-room");
+  const legacy = await f.create("same-project-task");
+  const crossProject = await f.create("different-project-task");
+  const foreign = await f.create("same-project-task");
+  for (const worker of [legacy, crossProject, foreign]) {
+    await f.manager.setLabels(worker.id, {
+      "paseo.role": "worker",
+      "paseo.parent-agent-id": lead.id,
+      "paseo.parent-server-id": worker.id === foreign.id ? "other-host" : null,
+    });
+    await f.manager.archiveAgent(worker.id);
+  }
+  const remove = vi.fn(async () => {});
+  Object.assign(f.client, {
+    inspectNativeTaskDeletion: vi.fn(async () => []),
+    deleteNativeSession: remove,
+  });
+  const sameProject = async (leadId: string, workerId: string) =>
+    leadId === "lead-room" && workerId === "same-project-task";
+  const { workers } = await f.manager.listOwnedArchivedWorkerSessions(lead.id, "host", sameProject);
+  expect(workers.find((item) => item.agentId === legacy.id)?.blocker).toBeNull();
+  for (const worker of [crossProject, foreign]) {
+    expect(workers.find((item) => item.agentId === worker.id)?.blocker).toMatch(/ownership/);
+    await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}, sameProject))
+      .rejects.toThrow("ownership");
+  }
+  expect(remove).not.toHaveBeenCalled();
+  await f.manager.deleteOwnedWorkerSession(lead.id, "host", legacy.id, () => {}, sameProject);
+  expect(await f.storage.get(legacy.id)).toBeNull();
+  expect(await f.storage.get(crossProject.id)).not.toBeNull();
+  expect(await f.storage.get(foreign.id)).not.toBeNull();
+});
+
+test("no native capability leaves the archived worker record intact", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("lead");
+  const worker = await f.create("task");
+  await f.manager.setLabels(worker.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": lead.id,
+    "paseo.parent-server-id": "host",
+  });
+  await f.manager.archiveAgent(worker.id);
+  await f.manager.withWorkspaceSessionDeletion("task", async () => {
+    expect(await f.manager.deleteFinalizedTaskNativeSessions("task", [worker.id])).toEqual([]);
+    await expect(f.manager.purgeFinalizedTaskWorkerRecords("task", [worker.id]))
+      .rejects.toThrow("verified native deletion is missing");
+  });
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}))
+    .rejects.toThrow("Cannot verify permanent native deletion");
+  expect(await f.storage.get(worker.id)).not.toBeNull();
 });
 
 test("finished task native cleanup refuses to remove a descendant referenced by an independent archived session", async () => {

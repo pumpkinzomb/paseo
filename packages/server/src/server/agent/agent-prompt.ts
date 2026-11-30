@@ -32,6 +32,8 @@ export interface StartAgentRunOptions {
   onContextQueued?: () => void | Promise<void>;
   beforeContextDispatch?: () => Promise<void>;
   onSettled?: () => void;
+  /** Wait for acceptance of this exact iterator, not a later runtime snapshot. */
+  waitForProviderStart?: true | AbortSignal;
   replaceRunning?: boolean;
   activeTurnBehavior?: ActiveTurnBehavior;
   runOptions?: AgentRunOptions;
@@ -88,8 +90,10 @@ async function startOrReplaceRun(
 
 async function drainAgentRunIterator(
   iterator: AsyncGenerator<import("./agent-sdk-types.js").AgentStreamEvent>,
+  onStart?: () => void,
 ): Promise<void> {
-  for await (const _ of iterator) {
+  for await (const event of iterator) {
+    if (event.type === "turn_started") onStart?.();
     // Events are broadcast via AgentManager subscribers.
   }
 }
@@ -197,10 +201,11 @@ async function startAgentRunInner(
     "agent.session.start_stream.iterator_returned",
   );
   options?.onDispatch?.("turn_started");
+  const start = options?.waitForProviderStart ? createProviderStartReceipt() : null;
   void (async () => {
     try {
       try {
-        await drainAgentRunIterator(iterator);
+        await drainAgentRunIterator(iterator, start?.resolve);
       } catch (error) {
         if (!isStaleProviderSessionError(error)) throw error;
         logger.info(
@@ -209,7 +214,7 @@ async function startAgentRunInner(
         );
         await agentManager.reloadAgentSession(agentId);
         const retry = await startOrReplaceRun(agentManager, agentId, prompt, options);
-        await drainAgentRunIterator(retry.iterator);
+        await drainAgentRunIterator(retry.iterator, start?.resolve);
       }
       logger.trace(
         {
@@ -229,11 +234,20 @@ async function startAgentRunInner(
         },
         "agent.session.iterator.error",
       );
+      start?.reject(error);
       logger.error({ err: error, agentId }, "Agent stream failed");
     } finally {
+      start?.reject(new Error(`Agent ${agentId} run finished before starting`));
       options?.onSettled?.();
     }
   })();
+  if (start) {
+    await waitForExactProviderStart(
+      start.promise,
+      snapshot?.provider ?? "provider",
+      options?.waitForProviderStart === true ? undefined : options?.waitForProviderStart,
+    );
+  }
   return { disposition: "turn_started" };
 }
 
@@ -256,6 +270,7 @@ export async function unarchiveAgentState(
 
 export interface SendPromptToAgentParams {
   onDispatch?: StartAgentRunOptions["onDispatch"];
+  waitForProviderStart?: StartAgentRunOptions["waitForProviderStart"];
   onContextQueued?: StartAgentRunOptions["onContextQueued"];
   beforeContextDispatch?: StartAgentRunOptions["beforeContextDispatch"];
   agentManager: AgentManager;
@@ -304,6 +319,38 @@ export interface StartCreatedAgentInitialPromptParams {
  * and must not depend on a specific provider's internals.
  */
 const AGENT_RUN_START_TIMEOUT_MS = 60_000;
+
+function createProviderStartReceipt() {
+  let resolve!: () => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<void>((accepted, failed) => {
+    resolve = accepted;
+    reject = failed;
+  });
+  return { promise, resolve, reject };
+}
+
+function waitForExactProviderStart(
+  started: Promise<void>,
+  provider: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const finish = (settle: () => void) => {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", abort);
+      settle();
+    };
+    const abort = () => finish(() => reject(signal?.reason ?? new Error("wait_for_agent_start aborted")));
+    const timeout = setTimeout(
+      () => finish(() => reject(new Error(`${provider} run did not start within ${AGENT_RUN_START_TIMEOUT_MS / 1000} seconds (phase: run start)`))),
+      AGENT_RUN_START_TIMEOUT_MS,
+    );
+    void started.then(() => finish(resolve), (error) => finish(() => reject(error)));
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+  });
+}
 
 export async function waitForAgentRunStartWithTimeout(
   agentManager: AgentManager,
@@ -407,6 +454,7 @@ export async function sendPreparedPromptToAgent(
   return await startAgentRun(params.agentManager, params.agentId, params.prompt, params.logger, {
     replaceRunning: true,
     onDispatch: params.onDispatch,
+    waitForProviderStart: params.waitForProviderStart,
     onContextQueued: params.onContextQueued,
     beforeContextDispatch: params.beforeContextDispatch,
     activeTurnBehavior: params.activeTurnBehavior,
@@ -432,17 +480,16 @@ export async function startCreatedAgentInitialPrompt(
     await resolvePromptSource(params.source, params.agentManager, params.agentStorage),
     params.runOptions?.clientMessageId,
   );
-  const dispatchResult = await startAgentRun(
+  await startAgentRun(
     params.agentManager,
     params.agentId,
     delivery.prompt,
     params.logger,
-    { runOptions: { ...params.runOptions, clientMessageId: delivery.messageId } },
+    {
+      waitForProviderStart: true,
+      runOptions: { ...params.runOptions, clientMessageId: delivery.messageId },
+    },
   );
-
-  if (dispatchResult.disposition === "turn_started") {
-    await waitForAgentRunStartWithTimeout(params.agentManager, params.agentId);
-  }
 
   const refreshedSnapshot = params.agentManager.getAgent(params.agentId) ?? params.snapshot ?? null;
   if (!refreshedSnapshot) {

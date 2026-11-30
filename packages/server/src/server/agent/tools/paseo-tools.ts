@@ -97,7 +97,6 @@ import {
 import {
   type PromptDispatchDisposition,
   sendPromptToAgent,
-  waitForAgentRunStartWithTimeout,
 } from "../agent-prompt.js";
 import { respondToAgentPermission } from "../permission-response.js";
 import {
@@ -2411,6 +2410,7 @@ function createToolCatalog(
         sessionMode,
         activeTurnBehavior,
         onDispatch: confirmDispatch,
+        waitForProviderStart: true,
         logger: childLogger,
       }).catch((error) => {
         rejectNotification();
@@ -2420,13 +2420,6 @@ function createToolCatalog(
         throw error;
       });
 
-      // Return once the provider has accepted the turn, so the status reports it running.
-      if (disposition === "turn_started") {
-        await waitForAgentRunStartWithTimeout(agentManager, agentId).catch((error) => {
-          rejectNotification();
-          throw error;
-        });
-      }
       const currentSnapshot = agentManager.getAgent(agentId);
 
       const responseData = {
@@ -2721,11 +2714,96 @@ function createToolCatalog(
     },
   );
 
+  for (const name of ["list_owned_archived_worker_sessions", "delete_owned_worker_session"])
+    builtinNames.add(name);
+  if (scope === "agent" && (!callerAgentId || options.agentCallerBound)) {
+    const authenticatedLead = () => {
+      const caller = resolveCallerAgent();
+      if (
+        !options.agentCallerBound || !caller || !options.serverId ||
+        callerContext?.lockedCwd || callerContext?.allowCustomCwd === false
+      ) throw new Error("Worker cleanup requires the authenticated owning Lead.");
+      return { id: caller.id, serverId: options.serverId };
+    };
+    const sameRegisteredProject = async (leadWorkspaceId: string, workerWorkspaceId: string) => {
+      if (!options.workspaceRegistry) return false;
+      const [lead, worker] = await Promise.all([
+        options.workspaceRegistry.get(leadWorkspaceId),
+        options.workspaceRegistry.get(workerWorkspaceId),
+      ]);
+      return Boolean(lead?.projectId && lead.projectId === worker?.projectId);
+    };
+
+    registerTool(
+      "list_owned_archived_worker_sessions",
+      {
+        title: "Review owned archived worker sessions",
+        description:
+          "List this Lead's archived workers on this host, including eligible legacy records. Read-only: being listed or unblocked does not prove that work is complete or authorize deletion. Review only the user-requested scope, keep any sessions they named, and use exact IDs to clean up.",
+        inputSchema: z.object({ afterAgentId: z.uuid().optional() }).strict(),
+      },
+      async ({ afterAgentId }) => {
+        const caller = authenticatedLead();
+        const result = await agentManager.listOwnedArchivedWorkerSessions(
+          caller.id, caller.serverId, sameRegisteredProject, afterAgentId,
+        );
+        return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: ensureValidJson(result) };
+      },
+    );
+
+    registerTool(
+      "delete_owned_worker_session",
+      {
+        title: "Permanently delete owned worker sessions",
+        description:
+          "Recovery only, for the authenticated owning Lead on this host. After the user authorizes permanent cleanup, review the archive with list_owned_archived_worker_sessions and specify one full ID or a batch of up to 20 exact archived owned worker IDs in leaf-first order. Exclude ongoing work, Lead conversations, and IDs the user asked to keep. Each item removes the verified provider original before its Paseo record. Unsupported or uncertain items remain. Does not delete worktrees or source files. Do not use for a worker's request or ordinary completion.",
+        inputSchema: z.object({
+          agentId: z.uuid().optional(),
+          agentIds: z.array(z.uuid()).min(1).max(20).refine((ids) => new Set(ids).size === ids.length).optional(),
+          confirmPermanentDeletion: z.literal(true),
+        }).strict().refine((input) => Boolean(input.agentId) !== Boolean(input.agentIds), {
+          message: "Specify exactly one of agentId or agentIds.",
+        }),
+      },
+      async (args, context) => {
+        const caller = authenticatedLead();
+        const delivery = finishSubscriptions();
+        const messages = agentMessages();
+        const remove = (agentId: string) =>
+          agentManager.deleteOwnedWorkerSession(caller.id, caller.serverId, agentId, () => {
+            if (delivery.hasPendingForAgent(agentId) || messages.hasPending(agentId))
+              throw new Error("Worker still has pending messages or a completion delivery.");
+          }, sameRegisteredProject);
+        if (args.agentId) {
+          await remove(args.agentId);
+          return { content: [], structuredContent: { deletedAgentId: args.agentId } };
+        }
+
+        const deletedAgentIds: string[] = [];
+        const retained: Array<{ agentId: string; error: string }> = [];
+        for (const agentId of args.agentIds as string[]) {
+          if (context.signal?.aborted) {
+            retained.push({ agentId, error: "Request canceled; deletion not started." });
+            continue;
+          }
+          try {
+            await remove(agentId);
+            deletedAgentIds.push(agentId);
+          } catch (error) {
+            retained.push({ agentId, error: error instanceof Error ? error.message : String(error) });
+          }
+        }
+        const result = { deletedAgentIds, retained };
+        return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
+      },
+    );
+  }
+
   registerTool(
     "kill_agent",
     {
       title: "Kill agent",
-      description: "Terminate an agent session permanently.",
+      description: "Close the agent runtime. Keeps the Paseo history and provider original.",
       inputSchema: {
         agentId: z.string(),
       },

@@ -228,6 +228,25 @@ export const PASEO_TOOL_CATALOG = {
     context: targetAgent(),
     detail: { inputOrder: ["agentId"] },
   },
+  list_project_leads: {
+    label: "List managed project Leads",
+    completedLabel: "Listed managed project Leads",
+    detail: { outputFields: ["leads"] },
+  },
+  list_owned_archived_worker_sessions: {
+    label: "Review archived workers",
+    completedLabel: "Reviewed archived workers",
+    detail: { inputOrder: ["afterAgentId"], outputFields: ["workers", "nextAfterAgentId"] },
+  },
+  delete_owned_worker_session: {
+    label: "Permanently clean up workers",
+    completedLabel: "Finished worker cleanup",
+    context: targetAgent(),
+    detail: {
+      inputOrder: ["agentId", "agentIds", "confirmPermanentDeletion"],
+      outputFields: ["deletedAgentId", "deletedAgentIds", "retained"],
+    },
+  },
   kill_agent: {
     label: "Kill agent",
     completedLabel: "Killed agent",

@@ -98,6 +98,7 @@ import {
   isDelegatedAgent,
   isOpenAgentTabLabel,
   PARENT_AGENT_ID_LABEL,
+  PARENT_SERVER_ID_LABEL,
 } from "@getpaseo/protocol/agent-labels";
 import type { Logger } from "pino";
 import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
@@ -3892,6 +3893,8 @@ export class AgentManager {
       throw new Error("Use owner project lead controls to change supervision links.");
     if (Object.hasOwn(patch, LEAD_OBJECTIVE_KEY))
       throw new Error("Use the lead objective command to update the agreed objective.");
+    if (Object.hasOwn(patch, "nativeSessionDeletion"))
+      throw new Error("Native deletion receipts are written only by the deletion transaction.");
     return this.runLifecycleMutation(agentId, async () => {
       const liveAgent = this.agents.get(agentId);
       if (liveAgent) {
@@ -6429,22 +6432,155 @@ export class AgentManager {
     return owners;
   }
 
+  private isArchivedCleanupWorker(record: StoredAgentRecord): boolean {
+    return Boolean(
+      record.archivedAt &&
+      !record.internal &&
+      record.labels?.["paseo.role"] !== "assistant" &&
+      record.labels?.[PARENT_AGENT_ID_LABEL],
+    );
+  }
+
+  private hasVerifiedWorkerNativeRemoval(record: StoredAgentRecord): boolean {
+    const receipt = record.metadata?.nativeSessionDeletion;
+    return Boolean(
+      record.persistence &&
+      record.persistence.provider === record.provider &&
+      receipt && typeof receipt === "object" && !Array.isArray(receipt) &&
+      receipt.state === "deleted" && receipt.provider === record.provider &&
+      receipt.sessionId === (record.persistence.nativeHandle ?? record.persistence.sessionId),
+    );
+  }
+
   async deleteFinalizedTaskNativeSessions(
     workspaceId: string,
     agentIds: readonly string[],
-  ): Promise<void> {
+  ): Promise<string[]> {
     // Only called after whole-task ownership, integration and teardown checks.
     if (!this.deletingSessionWorkspaces.has(workspaceId))
       throw new Error("Task native cleanup requires the workspace finalization lock");
+    if (!agentIds.length) return [];
+    await this.mutateAssistantConversationRecords(
+      [...agentIds], "delete", null, workspaceId, true, "preserve", { kind: "finalized" },
+    );
+    const inventory = await this.requireRegistry().listAll();
+    const selected = new Set(agentIds);
+    const confirmed = new Set(inventory
+      .filter((r) => selected.has(r.id) && r.workspaceId === workspaceId &&
+        this.isArchivedCleanupWorker(r) && this.hasVerifiedWorkerNativeRemoval(r))
+      .map((r) => r.id));
+    // Never remove a parent record if a linked record must remain (e.g. another provider).
+    for (;;) {
+      const count = confirmed.size;
+      for (const record of inventory) {
+        const parent = record.labels?.[PARENT_AGENT_ID_LABEL];
+        if (parent && !confirmed.has(record.id)) confirmed.delete(parent);
+      }
+      if (confirmed.size === count) break;
+    }
+    return [...confirmed].sort();
+  }
+
+  async purgeFinalizedTaskWorkerRecords(workspaceId: string, agentIds: readonly string[]) {
+    if (!this.deletingSessionWorkspaces.has(workspaceId))
+      throw new Error("Task record cleanup requires the workspace finalization lock");
     if (!agentIds.length) return;
     await this.mutateAssistantConversationRecords(
-      [...agentIds],
-      "delete",
-      null,
-      workspaceId,
-      true,
-      "preserve",
-      "native-only",
+      [...agentIds], "delete", null, workspaceId, false, "preserve", { kind: "receipted" },
+    );
+  }
+
+  private async ownedArchivedWorkerDepth(
+    lead: ManagedAgent,
+    record: StoredAgentRecord,
+    serverId: string,
+    inventory: ReadonlyMap<string, StoredAgentRecord>,
+    sameRegisteredProject?: (leadWorkspaceId: string, workerWorkspaceId: string) => Promise<boolean>,
+  ): Promise<number> {
+    if (!this.isArchivedCleanupWorker(record)) return 0;
+    const seen = new Set<string>();
+    let current = record;
+    while (!seen.has(current.id) && seen.size < 64) {
+      seen.add(current.id);
+      const parentId = current.labels[PARENT_AGENT_ID_LABEL];
+      if (!parentId) break;
+      const parent = parentId === lead.id ? lead : inventory.get(parentId);
+      if (!parent?.workspaceId || !current.workspaceId) break;
+      const parentHost = current.labels[PARENT_SERVER_ID_LABEL];
+      if (parentHost !== undefined && parentHost !== serverId) break;
+      // Legacy workers predate the parent-host label. Same-project registration
+      // corroborates the exact local parent link; cwd and title never grant access.
+      if (parentHost === undefined &&
+          !(await sameRegisteredProject?.(parent.workspaceId, current.workspaceId))) break;
+      if (parent.id === lead.id) return seen.size;
+      // A separately managed Lead or an internal runtime is not a delegated link.
+      const intermediate = inventory.get(parentId);
+      if (!intermediate || intermediate.internal || intermediate.owner ||
+          intermediate.labels["paseo.role"] === "assistant") break;
+      current = intermediate;
+    }
+    return 0;
+  }
+
+  async listOwnedArchivedWorkerSessions(
+    callerId: string,
+    serverId: string,
+    sameRegisteredProject: (leadWorkspaceId: string, workerWorkspaceId: string) => Promise<boolean>,
+    afterAgentId?: string,
+  ) {
+    const lead = this.getAgent(callerId);
+    if (!lead || lead.owner || !isIndependentLead(lead))
+      throw new Error("Worker inventory requires the authenticated owning Lead.");
+    const inventory = await this.requireRegistry().listAll();
+    const byId = new Map(inventory.map((record) => [record.id, record]));
+    const page = [];
+    const sorted = inventory
+      .filter((record) => this.isArchivedCleanupWorker(record) &&
+        (!afterAgentId || record.id > afterAgentId))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    for (const record of sorted) {
+      const depth = await this.ownedArchivedWorkerDepth(lead, record, serverId, byId, sameRegisteredProject);
+      if (!depth && record.labels[PARENT_AGENT_ID_LABEL] !== callerId) continue;
+      let blocker: string | null = null;
+      if (!depth) blocker = "local parent ownership could not be verified";
+      else if (
+        !record.persistence ||
+        !this.clients.get(record.provider)?.inspectNativeTaskDeletion ||
+        !this.clients.get(record.provider)?.deleteNativeSession
+      ) blocker = "native deletion unsupported or original session identity missing";
+      else if (inventory.some((r) => r.labels?.[PARENT_AGENT_ID_LABEL] === record.id))
+        blocker = "linked Paseo sessions still exist; review descendants first";
+      else if (record.metadata?.nativeSessionDeletion && !this.hasVerifiedWorkerNativeRemoval(record))
+        blocker = "prior provider deletion outcome uncertain";
+      page.push({
+        agentId: record.id,
+        title: record.title,
+        provider: record.provider,
+        workspaceId: record.workspaceId,
+        archivedAt: record.archivedAt,
+        depth,
+        blocker,
+      });
+      if (page.length === 201) break;
+    }
+    return { workers: page.slice(0, 200), nextAfterAgentId: page.length > 200 ? page[199]!.agentId : null };
+  }
+
+  async deleteOwnedWorkerSession(
+    callerId: string,
+    serverId: string,
+    agentId: string,
+    assertReady: () => void,
+    sameRegisteredProject?: (leadWorkspaceId: string, workerWorkspaceId: string) => Promise<boolean>,
+  ) {
+    validateAgentId(agentId, "owned worker deletion");
+    const workspaceId = (await this.requireRegistry().get(agentId))?.workspaceId;
+    if (!workspaceId) throw new Error("Exact archived worker session not found");
+    await this.withWorkspaceSessionDeletion(workspaceId, () =>
+      this.mutateAssistantConversationRecords(
+        [agentId], "delete", null, undefined, true, "preserve",
+        { kind: "owned", callerId, serverId, workspaceId, assertReady, sameRegisteredProject },
+      ),
     );
   }
 
@@ -6455,24 +6591,69 @@ export class AgentManager {
     expectedWorkspaceId?: string | readonly string[],
     deleteNativeSessions = false,
     taskArtifacts: "remove" | "preserve" = "remove",
-    taskNativeCleanup?: "native-only",
+    workerCleanup?: { kind: "finalized" | "receipted" } | {
+      kind: "owned";
+      callerId: string;
+      serverId: string;
+      workspaceId: string;
+      assertReady: () => void;
+      sameRegisteredProject?: (leadWorkspaceId: string, workerWorkspaceId: string) => Promise<boolean>;
+    },
   ): Promise<void> {
     const ids = [
       ...new Set(agentIds.map((id) => validateAgentId(id, "conversation lifecycle"))),
     ].sort();
+    const taskNativeCleanup = workerCleanup?.kind === "owned" || workerCleanup?.kind === "finalized";
+    if (workerCleanup && (this.agentRegistrationTasks.size > 0 || this.parentLabelWrites > 0))
+      throw new Error("A session relationship is still changing. Retry after it settles.");
     if (ids.some((id) => this.conversationMutations.has(id)))
       throw new Error("Conversation is already being changed. Please retry.");
     for (const id of ids) {
       this.conversationMutations.add(id);
       this.collectingRuntimes.add(id);
+      if (workerCleanup) this.cascadeDeletionFences.add(id);
     }
     const heldNativeKeys = new Set<string>();
     const registry = this.requireRegistry();
     const locked = async (index: number): Promise<void> => {
       if (index < ids.length)
         return this.runLifecycleMutation(ids[index]!, () => locked(index + 1));
+      const validateWorkers = async () => {
+        if (workerCleanup?.kind !== "owned" && workerCleanup?.kind !== "receipted") return;
+        const selected = new Set(ids);
+        const inventory = await registry.listAll();
+        const byId = new Map(inventory.map((record) => [record.id, record]));
+        const workspaceId = workerCleanup.kind === "owned" ? workerCleanup.workspaceId : expectedWorkspaceId;
+        const lead = workerCleanup.kind === "owned" ? this.getAgent(workerCleanup.callerId) : null;
+        if (workerCleanup.kind === "owned") {
+          if (!lead || lead.owner || !isIndependentLead(lead))
+            throw new Error("Permanent worker deletion requires the authenticated owning Lead.");
+          workerCleanup.assertReady();
+        }
+        for (const id of ids) {
+          const record = byId.get(id);
+          if (!record && workerCleanup.kind === "receipted") continue;
+          if (
+            !record || record.workspaceId !== workspaceId || !this.isArchivedCleanupWorker(record) ||
+            (workerCleanup.kind === "owned" &&
+              !(await this.ownedArchivedWorkerDepth(
+                lead!, record, workerCleanup.serverId, byId, workerCleanup.sameRegisteredProject,
+              ))) ||
+            (workerCleanup.kind === "receipted" && !this.hasVerifiedWorkerNativeRemoval(record))
+          )
+            throw new Error("Worker ownership or verified native deletion is missing. No Paseo record was removed.");
+          if (workerCleanup.kind === "owned" &&
+              (!record.persistence || !this.clients.get(record.provider)?.inspectNativeTaskDeletion ||
+               !this.clients.get(record.provider)?.deleteNativeSession))
+            throw new Error("Cannot verify permanent native deletion for this provider session; Paseo record retained.");
+        }
+        if (inventory.some((r) =>
+          !selected.has(r.id) && selected.has(r.labels?.[PARENT_AGENT_ID_LABEL] ?? "")))
+          throw new Error("This worker still owns linked sessions. Clean those separately.");
+      };
       const validateWorkspace = async () => {
-        if (!expectedWorkspaceId) return;
+        await validateWorkers();
+        if (!expectedWorkspaceId || workerCleanup?.kind === "receipted") return;
         const workspaceIds = new Set(
           typeof expectedWorkspaceId === "string" ? [expectedWorkspaceId] : expectedWorkspaceId,
         );
@@ -6527,19 +6708,10 @@ export class AgentManager {
         const inventory = await registry.listAll();
         const plan = (records: StoredAgentRecord[]) => {
           if (!taskNativeCleanup) return planNativeSessionDeletion(ids, records);
-          const selected = records.filter((record) => ids.includes(record.id));
-          if (
-            selected.length !== ids.length ||
-            selected.some(
-              (record) =>
-                !record.archivedAt ||
-                record.labels?.["paseo.role"] === "assistant" ||
-                !record.labels?.[PARENT_AGENT_ID_LABEL],
-            )
-          )
-            throw new Error("Task native cleanup requires exact archived worker records");
-          const supported = selected
-            .filter((record) => this.clients.get(record.provider)?.inspectNativeTaskDeletion)
+          const supported = records
+            .filter((record) =>
+              ids.includes(record.id) && this.isArchivedCleanupWorker(record) &&
+              this.clients.get(record.provider)?.inspectNativeTaskDeletion)
             .map((record) => record.id);
           return planNativeSessionDeletion(supported, records, (provider) =>
             Boolean(this.clients.get(provider)?.inspectNativeTaskDeletion),
@@ -6550,7 +6722,7 @@ export class AgentManager {
           if (!this.clients.get(target.provider)?.deleteNativeSession)
             throw new Error("Provider does not support permanent native deletion.");
         }
-        const selected = new Set(ids);
+        const selected = new Set(targets.flatMap((target) => target.agentIds));
         const verifyTaskScope = async () => {
           await validateWorkspace();
           await this.validateAssistantConversationMutation(ids, action, assistantOnly);
@@ -6682,13 +6854,15 @@ export class AgentManager {
         });
       }
       await validateWorkspace();
-      if (taskNativeCleanup) return;
+      if (workerCleanup?.kind === "finalized") return;
       for (const owner of artifactOwners) await removeTaskArtifacts(owner);
       for (const id of ids) {
         const record = await registry.get(id);
         if (action === "delete") {
+          // Keep the verified provider receipt until the timeline has been removed as well.
+          if (workerCleanup) await this.deleteAgentState(id);
           await registry.remove(id, { strict: true });
-          await this.deleteAgentState(id);
+          if (!workerCleanup) await this.deleteAgentState(id);
           if (record) this.notifyAgentRemoved(record);
         } else if (record) {
           const nextRecord = {
@@ -6709,6 +6883,7 @@ export class AgentManager {
       for (const id of ids) {
         this.conversationMutations.delete(id);
         this.collectingRuntimes.delete(id);
+        if (workerCleanup) this.cascadeDeletionFences.delete(id);
       }
     }
   }

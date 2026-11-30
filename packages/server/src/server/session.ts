@@ -156,7 +156,6 @@ import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent/agent-lo
 import {
   sendPromptToAgent,
   startAgentRun,
-  waitForAgentRunStartWithTimeout,
   unarchiveAgentState,
 } from "./agent/agent-prompt.js";
 import {
@@ -1152,6 +1151,8 @@ export class Session {
       exclusive: (id, operation) => this.agentManager.withWorkspaceSessionDeletion(id, operation),
       cleanNativeWorkerSessions: (id, agentIds) =>
         this.agentManager.deleteFinalizedTaskNativeSessions(id, agentIds),
+      purgeWorkerRecords: (id, agentIds) =>
+        this.agentManager.purgeFinalizedTaskWorkerRecords(id, agentIds),
       archive: async (id) => {
         const outcome = await this.archiveWorkspaceForFinalization(id);
         if (
@@ -12068,7 +12069,7 @@ export class Session {
         )
           return;
         await this.rememberDefaultAssistant(destinationAgentId);
-        const result = await sendPromptToAgent({
+        await sendPromptToAgent({
           agentManager: this.agentManager,
           agentStorage: this.agentStorage,
           agentId: destinationAgentId,
@@ -12094,15 +12095,9 @@ export class Session {
             queued();
           },
           beforeContextDispatch: receiptControl?.markDispatching,
+          waitForProviderStart: this.delivery.requestSignal,
           logger: this.sessionLogger,
         });
-        if (result.disposition === "turn_started") {
-          await waitForAgentRunStartWithTimeout(
-            this.agentManager,
-            destinationAgentId,
-            this.delivery.requestSignal,
-          );
-        }
       };
       const sent = msg.messageId
         ? this.messageReceipts.send({
