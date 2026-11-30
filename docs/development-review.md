@@ -133,7 +133,7 @@ git merge-base --is-ancestor "$candidate" "$tested" || exit 1
 test "$(git rev-parse --verify "$task_ref")" = "$candidate" || exit 1
 remote_ref=$(git ls-remote --exit-code origin refs/heads/main) || exit 1
 test "$(printf '%s' "$remote_ref" | cut -f1)" = "$base" || exit 1
-git push origin "$tested:refs/heads/main"
+git push origin "${tested}:refs/heads/main"
 ```
 
 After a failed or rejected integration, preserve the worker branch. Report the reason; retry only
