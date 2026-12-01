@@ -1668,6 +1668,7 @@ test("an existing bound lead discovers and creates an independent lead on a newl
     .rejects.toThrow("Authenticated owner permission");
   const owner = new DaemonClient({
     url: `ws://127.0.0.1:${a.port}/ws`,
+    clientId: crypto.randomUUID(),
     localCredential: async () => (await readFile(join(a.paseoHome, "local-credential"), "utf8")).trim(),
   });
   await owner.connect();
