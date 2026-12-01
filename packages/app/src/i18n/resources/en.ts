@@ -2609,6 +2609,8 @@ export const en = {
     backdrop: "Menu backdrop",
   },
   projectLeads: {
+    pendingApprovals: "Awaiting approval: {{count}}",
+    reviewRemoteApproval: "{{lead}} · Review approval",
     setMaintenance: "Use this Lead for Paseo maintenance",
     clearMaintenance: "Turn off Paseo maintenance routing",
     maintenanceConfirmation: "Choose this Lead only if it has an isolated Paseo development workspace. The host will send it redacted defect reports from other Leads.",

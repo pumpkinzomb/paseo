@@ -64,6 +64,7 @@ import { readDaemonInstance } from "./daemon-instance.js";
 import { inspectTaskArtifacts, removeTaskArtifacts } from "@getpaseo/plugin/server";
 import {
   assistantWorkspaceDirectory,
+  isUnusedDefaultAssistantPlaceholder,
   validateAssistantHandoff,
   validateAssistantCreationRequest,
   selectDefaultAssistantProvider,
@@ -73,6 +74,7 @@ import {
   defaultAssistantSelection,
   DEFAULT_ASSISTANT_PROMPT,
   DEFAULT_ASSISTANT_DISPLAY_NAME,
+  DEFAULT_ASSISTANT_EXPLICIT_CREATE_LABEL,
 } from "./default-assistant/index.js";
 import { DiffSession } from "./diff/index.js";
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
@@ -6899,6 +6901,7 @@ export class Session {
                   metadata: request.metadata,
                   labels: {
                     "paseo.role": "assistant",
+                    ...(request.newSession ? { [DEFAULT_ASSISTANT_EXPLICIT_CREATE_LABEL]: "true" } : {}),
                     ...(request.handoff
                       ? {
                           "paseo.handoff.sourceAgentId": request.handoff.sourceAgentId,
@@ -8826,6 +8829,9 @@ export class Session {
       workspace.isPaseoOwnedWorktree && workspace.worktreeRoot
         ? basename(workspace.worktreeRoot)
         : undefined;
+    const records = await this.agentStorage.listByWorkspaces([workspace.workspaceId], {
+      includeArchived: true,
+    });
 
     return {
       id: workspace.workspaceId,
@@ -8841,6 +8847,14 @@ export class Session {
       worktreeSlug,
       projectKind: (resolvedProjectRecord?.kind ?? "directory") === "git" ? "git" : "non_git",
       workspaceKind: workspace.kind,
+      ...(isUnusedDefaultAssistantPlaceholder({
+        paseoHome: this.paseoHome,
+        directory: workspace.cwd,
+        workspaceTitle: workspace.title,
+        projectTitle: resolvedProjectRecord?.customName,
+        pinnedAt: workspace.pinnedAt,
+        records,
+      }) ? { unusedDefaultAssistantPlaceholder: true as const } : {}),
       name: resolveWorkspaceDisplayName(workspace),
       title: workspace.title,
       pinnedAt: workspace.pinnedAt,
@@ -8854,13 +8868,7 @@ export class Session {
       taskCompletionReview: workspace.taskCompletionReview,
       ...taskAccountingProjection(workspace),
       parentWorkspaceId: workspace.parentWorkspaceId,
-      ...workspaceAgentProvenance(
-        this.serverId,
-        workspace.creatorAgent,
-        await this.agentStorage.listByWorkspaces([workspace.workspaceId], {
-          includeArchived: true,
-        }),
-      ),
+      ...workspaceAgentProvenance(this.serverId, workspace.creatorAgent, records),
       ...(await this.describeArchivedSubSessions(workspace.workspaceId)),
       archivingAt: null,
       status: "done",

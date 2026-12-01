@@ -302,6 +302,19 @@ export function buildSidebarWorkspacePlacementModel(input: {
   };
 }
 
+export function omitUnusedDefaultAssistantProjects(
+  projects: readonly HostProjectListItem[],
+  hiddenWorkspaceKeys: ReadonlySet<string>,
+): readonly HostProjectListItem[] {
+  if (hiddenWorkspaceKeys.size === 0) return projects;
+  return projects.flatMap((project) => {
+    const workspaceKeys = project.workspaceKeys.filter((key) => !hiddenWorkspaceKeys.has(key));
+    if (workspaceKeys.length === project.workspaceKeys.length) return [project];
+    if (workspaceKeys.length === 0) return [];
+    return [{ ...project, workspaceKeys }];
+  });
+}
+
 function createStructuralWorkspaceEntry(input: {
   project: HostProjectListItem;
   workspaceKey: string;

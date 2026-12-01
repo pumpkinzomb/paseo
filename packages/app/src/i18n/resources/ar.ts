@@ -2141,6 +2141,8 @@ export const ar: TranslationResources = {
     backdrop: "خلفية القائمة",
   },
   projectLeads: {
+    pendingApprovals: "بانتظار الموافقة: {{count}}",
+    reviewRemoteApproval: "{{lead}} · مراجعة طلب الموافقة",
     setMaintenance: "تعيين هذا القائد لصيانة Paseo",
     clearMaintenance: "إيقاف توجيه صيانة Paseo",
     maintenanceConfirmation: "اختر قائدًا لديه مساحة تطوير Paseo معزولة. سيتلقى تقارير الأعطال المنقحة من القادة الآخرين.",

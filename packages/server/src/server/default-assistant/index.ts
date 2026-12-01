@@ -485,6 +485,42 @@ Preserve the user's language and preferences. Keep ongoing decisions and handoff
 export const DEFAULT_ASSISTANT_DISPLAY_NAME = "Lead agent";
 /** Auto-generated name written before the rename to "Lead agent". */
 export const LEGACY_DEFAULT_ASSISTANT_DISPLAY_NAME = "Assistant";
+export const DEFAULT_ASSISTANT_EXPLICIT_CREATE_LABEL = "paseo.default-assistant.explicit";
+
+/** Hide an untouched generated home slot, never a named/user-started project or history. */
+export function isUnusedDefaultAssistantPlaceholder(input: {
+  paseoHome: string;
+  directory: string;
+  workspaceTitle?: string | null;
+  projectTitle?: string | null;
+  pinnedAt?: string | null;
+  records: readonly {
+    labels: Record<string, string>;
+    title?: string | null;
+    lastStatus?: string | null;
+    lastUserMessageAt?: string | null;
+    persistence?: unknown;
+    archivedAt?: string | null;
+  }[];
+}): boolean {
+  const isDefaultTitle = (title: string | null | undefined) =>
+    title === DEFAULT_ASSISTANT_DISPLAY_NAME || title === LEGACY_DEFAULT_ASSISTANT_DISPLAY_NAME;
+  const agent = input.records.length === 1 ? input.records[0] : undefined;
+  return Boolean(
+    agent &&
+    isAssistantScratchDirectory(input) &&
+    !input.pinnedAt &&
+    isDefaultTitle(input.workspaceTitle) &&
+    isDefaultTitle(input.projectTitle) &&
+    agent.labels["paseo.role"] === "assistant" &&
+    agent.labels[DEFAULT_ASSISTANT_EXPLICIT_CREATE_LABEL] !== "true" &&
+    isDefaultTitle(agent.title) &&
+    (agent.lastStatus === "idle" || agent.lastStatus === "closed") &&
+    !agent.lastUserMessageAt &&
+    !agent.persistence &&
+    !agent.archivedAt
+  );
+}
 
 const ASSISTANT_GIT_SCRATCH_DIRECTORY = ".paseo-assistant-workspaces";
 

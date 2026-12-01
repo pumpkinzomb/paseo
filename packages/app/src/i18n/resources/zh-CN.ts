@@ -2115,6 +2115,8 @@ export const zhCN: TranslationResources = {
     backdrop: "菜单背景",
   },
   projectLeads: {
+    pendingApprovals: "待审批：{{count}} 项",
+    reviewRemoteApproval: "{{lead}} · 查看审批请求",
     setMaintenance: "将此负责人设为 Paseo 维护负责人",
     clearMaintenance: "关闭 Paseo 维护转发",
     maintenanceConfirmation: "仅选择具有独立 Paseo 开发工作区的负责人。其他负责人提交的脱敏故障报告将转发给此负责人。",

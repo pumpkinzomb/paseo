@@ -4114,8 +4114,9 @@ function createToolCatalog(
     {
       title: "Respond to permission",
       description:
-        "Approve or deny a pending permission request with an AgentManager-compatible response payload.",
+        "Respond to a permission request on this host only, with the user's approval for the specific action. For a remote linked lead, the user can review the request in Project leads from this Paseo app.",
       inputSchema: {
+        serverId: z.string().min(1).optional().describe("Host that owns this request. Remote approvals must be reviewed by the user."),
         agentId: z.string(),
         requestId: z.string(),
         response: AgentPermissionResponseSchema,
@@ -4124,7 +4125,12 @@ function createToolCatalog(
         success: z.boolean(),
       },
     },
-    async ({ agentId, requestId, response }) => {
+    async ({ serverId, agentId, requestId, response }) => {
+      if (serverId !== undefined && serverId !== options.serverId) {
+        throw new PaseoToolInputError(
+          "This approval belongs to another host. Ask the user to review it from Project leads in this Paseo app.",
+        );
+      }
       await respondToAgentPermission({
         agentManager,
         agentId,

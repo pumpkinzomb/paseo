@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   assistantWorkspaceDirectory,
+  isUnusedDefaultAssistantPlaceholder,
+  DEFAULT_ASSISTANT_EXPLICIT_CREATE_LABEL,
   DefaultAssistantSelection,
   validateAssistantHandoff,
   selectAdvancedAssistantModel,
@@ -31,6 +33,34 @@ async function fixture() {
   };
   return { home, sessions, selection, deps };
 }
+
+it("only flags an untouched canonical default-assistant scratch slot", () => {
+  const agent = {
+    title: "Lead agent",
+    labels: { "paseo.role": "assistant" },
+    lastStatus: "idle",
+  };
+  const input = {
+    paseoHome: "/fake/paseo",
+    directory: "/fake/paseo/assistant/new-slot",
+    workspaceTitle: "Lead agent",
+    projectTitle: "Lead agent",
+    records: [agent],
+  };
+  expect(isUnusedDefaultAssistantPlaceholder(input)).toBe(true);
+  expect(isUnusedDefaultAssistantPlaceholder({ ...input, directory: "/repo/user" })).toBe(false);
+  expect(isUnusedDefaultAssistantPlaceholder({ ...input, workspaceTitle: "Custom Lead" })).toBe(false);
+  expect(isUnusedDefaultAssistantPlaceholder({ ...input, pinnedAt: "pinned" })).toBe(false);
+  expect(isUnusedDefaultAssistantPlaceholder({ ...input, records: [{ ...agent, lastStatus: "running" }] })).toBe(false);
+  expect(isUnusedDefaultAssistantPlaceholder({ ...input, records: [{ ...agent, lastUserMessageAt: "sent" }] })).toBe(false);
+  expect(isUnusedDefaultAssistantPlaceholder({ ...input, records: [{ ...agent, persistence: {} }] })).toBe(false);
+  expect(isUnusedDefaultAssistantPlaceholder({
+    ...input,
+    records: [{ ...agent, labels: { ...agent.labels, [DEFAULT_ASSISTANT_EXPLICIT_CREATE_LABEL]: "true" } }],
+  })).toBe(false);
+  expect(isUnusedDefaultAssistantPlaceholder({ ...input, records: [agent, agent] })).toBe(false);
+});
+
 describe("default assistant selection", () => {
   it("targets the exact active provider segment and never redirects its old message to a successor", async () => {
     const f = await fixture();

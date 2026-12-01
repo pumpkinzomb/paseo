@@ -5351,6 +5351,8 @@ export const ArchivedSubSessionPayloadSchema = z.object({
 export const WorkspaceDescriptorPayloadSchema = z
   .object({
     ...workspaceAgentProvenanceFields,
+    // Older hosts omit this; only hide a row with positive host-side provenance.
+    unusedDefaultAssistantPlaceholder: z.literal(true).optional(),
     // Creation ancestry. Clients nest sub-sessions under this parent; placement and lifecycle
     // stay independent of it.
     parentWorkspaceId: z.string().optional(),

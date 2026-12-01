@@ -2596,6 +2596,8 @@ export const ko: TranslationResources = {
     maintenanceConfirmation: "격리된 Paseo 개발 작업공간을 쓰는 리드에만 지정해. 다른 리드가 올린 민감 정보 없는 버그 신고가 이 리드에게 전달돼.",
     title: "프로젝트 리드",
     supervisor: "총괄 리드",
+    pendingApprovals: "승인 대기 {{count}}건",
+    reviewRemoteApproval: "{{lead}} · 승인 요청 보기",
     unavailable: "열 수 없는 프로젝트 리드",
     unlink: "{{lead}} 연결 해제",
     link: "기존 프로젝트 리드 연결",

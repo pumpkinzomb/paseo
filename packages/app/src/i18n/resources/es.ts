@@ -2195,6 +2195,8 @@ export const es: TranslationResources = {
     backdrop: "Fondo del menú",
   },
   projectLeads: {
+    pendingApprovals: "Pendientes de aprobación: {{count}}",
+    reviewRemoteApproval: "{{lead}} · Revisar solicitud de aprobación",
     setMaintenance: "Asignar a este líder al mantenimiento de Paseo",
     clearMaintenance: "Desactivar el enrutamiento de mantenimiento de Paseo",
     maintenanceConfirmation: "Elige un líder con un espacio de desarrollo de Paseo aislado. Recibirá informes de fallos sin datos sensibles de otros líderes.",

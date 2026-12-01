@@ -201,8 +201,7 @@ function resolveReadyIndexStartupRoute(input: ResolveIndexStartupRouteInput): St
     shouldRestoreWorkspaceSelection(input) &&
     hostExists(input.hosts, input.workspaceSelection.serverId)
   ) {
-    // Native cold launch must enter the host boundary first. Non-desktop
-    // startup uses the saved host's default assistant, not its last workspace.
+    // Native cold launch enters the saved host boundary without allocating a project.
     return {
       kind: "redirect",
       href: buildHostRootRoute(input.workspaceSelection.serverId),

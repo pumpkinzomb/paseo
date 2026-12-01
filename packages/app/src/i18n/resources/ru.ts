@@ -2182,6 +2182,8 @@ export const ru: TranslationResources = {
     backdrop: "Фон меню",
   },
   projectLeads: {
+    pendingApprovals: "Ожидают одобрения: {{count}}",
+    reviewRemoteApproval: "{{lead}} · Проверить запрос на одобрение",
     setMaintenance: "Назначить этого руководителя для обслуживания Paseo",
     clearMaintenance: "Отключить маршрутизацию обслуживания Paseo",
     maintenanceConfirmation: "Выберите руководителя с изолированным пространством разработки Paseo. Он будет получать обезличенные отчёты об ошибках от других руководителей.",

@@ -114,6 +114,7 @@ export interface Agent {
 }
 
 export interface WorkspaceDescriptor {
+  unusedDefaultAssistantPlaceholder?: true;
   leadAssociation?: WorkspaceDescriptorPayload["leadAssociation"];
   workspacePurpose?: WorkspaceDescriptorPayload["workspacePurpose"];
   taskFinalization?: WorkspaceDescriptorPayload["taskFinalization"];
@@ -180,6 +181,7 @@ export function normalizeWorkspaceDescriptor(
     setupStatus: payload.setupStatus ?? null,
     projectKind: payload.projectKind,
     workspaceKind: payload.workspaceKind,
+    unusedDefaultAssistantPlaceholder: payload.unusedDefaultAssistantPlaceholder,
     background: payload.background ?? false,
     parentWorkspaceId: payload.parentWorkspaceId,
     creatorAgent: payload.creatorAgent,

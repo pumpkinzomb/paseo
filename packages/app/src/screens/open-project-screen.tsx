@@ -24,7 +24,7 @@ import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 
 const WINDOW_CONTENT_DATASET = { "window-content": "" };
 
-export function OpenProjectScreen() {
+export function OpenProjectScreen({ preferredHostId }: { preferredHostId?: string } = {}) {
   const { t } = useTranslation();
   const hosts = useHosts();
   const router = useRouter();
@@ -44,8 +44,8 @@ export function OpenProjectScreen() {
   }, [isCompactLayout, openDesktopAgentList]);
 
   const handleOpenPicker = useCallback(() => {
-    void openProjectPicker();
-  }, [openProjectPicker]);
+    void openProjectPicker(preferredHostId);
+  }, [openProjectPicker, preferredHostId]);
 
   const handleOpenPairDevice = useCallback(() => setIsPairDeviceOpen(true), []);
   const handleClosePairDevice = useCallback(() => setIsPairDeviceOpen(false), []);

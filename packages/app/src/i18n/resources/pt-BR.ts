@@ -2176,6 +2176,8 @@ export const ptBR: TranslationResources = {
     backdrop: "Fundo do menu",
   },
   projectLeads: {
+    pendingApprovals: "Aguardando aprovação: {{count}}",
+    reviewRemoteApproval: "{{lead}} · Revisar solicitação de aprovação",
     setMaintenance: "Designar este líder para a manutenção do Paseo",
     clearMaintenance: "Desativar o encaminhamento de manutenção do Paseo",
     maintenanceConfirmation: "Escolha um líder com um espaço de desenvolvimento isolado do Paseo. Ele receberá relatórios de falhas sem dados sensíveis enviados por outros líderes.",

@@ -1,6 +1,7 @@
 import { useHostFeatureMap } from "@/runtime/host-features";
 import { useCallback, useEffect, useMemo } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
+import { useShallow } from "zustand/shallow";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectoryServerIds } from "@/stores/session-store-hooks";
@@ -15,6 +16,7 @@ import {
   createSidebarWorkspaceEntry,
   deriveProjectStatusBucket,
   deriveSidebarLoadingState,
+  omitUnusedDefaultAssistantProjects,
   type ProjectStatusSession,
   type SidebarProjectEntry,
   type SidebarWorkspaceEntry,
@@ -162,11 +164,26 @@ export function useSidebarWorkspacesList(options?: {
       ? workspaceSort
       : undefined;
   const { projects: hostProjects } = useWorkspaceStructure(directoryServerIds, sort);
+  const unusedPlaceholders = useSessionStore(useShallow((state) => {
+    const keys: string[] = [];
+    for (const serverId of directoryServerIds) {
+      for (const workspace of state.sessions[serverId]?.workspaces.values() ?? []) {
+        if (workspace.unusedDefaultAssistantPlaceholder && !workspace.lastUserMessageAt) {
+          keys.push(`${serverId}:${workspace.id}`);
+        }
+      }
+    }
+    return keys;
+  }));
+  const sidebarProjects = useMemo(
+    () => omitUnusedDefaultAssistantProjects(hostProjects, new Set(unusedPlaceholders)),
+    [hostProjects, unusedPlaceholders],
+  );
 
   const selectPlacements = useMemo(createSidebarWorkspacePlacementSelector, []);
   const sidebarModel = useMemo(
-    () => selectPlacements(hostProjects),
-    [hostProjects, selectPlacements],
+    () => selectPlacements(sidebarProjects),
+    [sidebarProjects, selectPlacements],
   );
 
   const projects = sidebarModel.projects.length > 0 ? sidebarModel.projects : EMPTY_PROJECTS;

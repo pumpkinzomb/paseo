@@ -13,11 +13,28 @@ import {
   createSidebarWorkspaceEntry,
   deriveProjectStatusBucket,
   deriveSidebarLoadingState,
+  omitUnusedDefaultAssistantProjects,
   shouldShowSidebarHostLabels,
   type ProjectStatusSession,
   type SidebarProjectEntry,
   type SidebarWorkspacePlacement,
 } from "./sidebar-workspaces-view-model";
+
+it("omits only projects containing nothing but positively identified default placeholders", () => {
+  const project = (viewKey: string, workspaceKeys: string[]): WorkspaceStructureProject => ({
+    viewKey, projectKey: viewKey, workspaceKeys, projectName: viewKey,
+    projectKind: "non_git", iconWorkingDir: "/tmp", hosts: [],
+  });
+  const empty = project("untouched-placeholder", ["local:hidden"]);
+  const mixed = project("named-project", ["remote:hidden", "remote:actual"]);
+  const blankUserProject = project("created-user-project", []);
+  expect(omitUnusedDefaultAssistantProjects(
+    [empty, mixed, blankUserProject], new Set(["local:hidden", "remote:hidden"]),
+  )).toEqual([
+    project("named-project", ["remote:actual"]), blankUserProject,
+  ]);
+  expect(omitUnusedDefaultAssistantProjects([empty], new Set())).toEqual([empty]);
+});
 
 function workspaceWithForge(forge: string | undefined, prUrl: string): WorkspaceDescriptor {
   return {

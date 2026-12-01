@@ -2320,17 +2320,36 @@ test(
     const childId = (response.structuredContent as { agentId: string }).agentId;
     await expect.poll(() => parentPrompts, { timeout: 10000 }).toHaveLength(1);
     expect(parentPrompts[0]).toContain('event="permission-required"');
-    expect(parentPrompts[0]).toContain("respond_to_permission");
+    expect(parentPrompts[0]).toContain("Do not call the local `respond_to_permission`");
+    expect(parentPrompts[0]).toContain("approve or deny from this device");
     const child = (await destination.client.fetchAgent(childId))!.agent;
     expect(child.pendingPermissions).toHaveLength(1);
+    const misrouted = await mcp.callTool({
+      name: "respond_to_permission",
+      arguments: {
+        serverId: directory.hosts[0]!.serverId,
+        agentId: childId,
+        requestId: child.pendingPermissions[0]!.id,
+        response: { behavior: "allow" },
+      },
+    });
+    expect(misrouted.isError).toBe(true);
+    expect(JSON.stringify(misrouted)).toContain("This approval belongs to another host");
+    expect((await destination.client.fetchAgent(childId))?.agent.pendingPermissions).toHaveLength(1);
     expect(
       JSON.parse(await readFile(join(a.paseoHome, "finish-subscriptions.json"), "utf8")),
     ).toHaveLength(1);
-    await destination.client.respondToPermission(childId, child.pendingPermissions[0]!.id, {
-      behavior: "allow",
+    const fromOwnerDevice = await origin.paseo.hosts.client(directory.hosts[0]!.serverId!);
+    cleanup.push(() => fromOwnerDevice.dispose());
+    await fromOwnerDevice.agents.ref(childId).respondToPermission({
+      requestId: child.pendingPermissions[0]!.id,
+      response: { behavior: "allow" },
     });
     expect(parentPrompts).toHaveLength(1);
-    expect((await destination.client.fetchAgent(childId))?.agent.status).toBe("running");
+    await expect.poll(async () => ({
+      status: (await destination.client.fetchAgent(childId))?.agent.status,
+      pending: (await destination.client.fetchAgent(childId))?.agent.pendingPermissions.length,
+    })).toEqual({ status: "running", pending: 0 });
     finish.resolve();
     await expect.poll(() => parentPrompts, { timeout: 10000 }).toHaveLength(2);
     expect(parentPrompts[1]).toContain('event="finished"');

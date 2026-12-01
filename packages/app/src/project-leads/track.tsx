@@ -6,7 +6,7 @@ import {
   REMOTE_PROJECT_LEADS_KEY,
   reachesProjectLead,
 } from "@getpaseo/protocol/project-lead-links";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Text } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -14,10 +14,12 @@ import { useShallow } from "zustand/shallow";
 import { ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
 import { useToast } from "@/contexts/toast-context";
 import { useHostFeature } from "@/runtime/host-features";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/utils/error-messages";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { MaintenanceLeadRow } from "./maintenance-lead-row";
+import { countLinkedRemoteApprovals } from "./remote-approvals";
 
 export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; agentId: string }) {
   const { t } = useTranslation();
@@ -35,9 +37,22 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
       return session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
     }),
   );
+  const canManage = feature && coordinator && isIndependentLead(coordinator);
+  const remote = canManage
+    ? readRemoteProjectLeads(coordinator.metadata?.[REMOTE_PROJECT_LEADS_KEY])
+    : [];
+  // Hidden remote sidebar rows must not disable the permission feed for linked leads.
+  const remoteHostsKey = JSON.stringify([...new Set(remote.map((lead) => lead.serverId))].sort());
+  useEffect(() => {
+    const runtime = getHostRuntimeStore();
+    const hosts = JSON.parse(remoteHostsKey) as string[];
+    const releases = hosts.map((host) => runtime.acquireDirectoryDemand(host));
+    return () => releases.forEach((release) => release());
+  }, [remoteHostsKey]);
   if (!feature || !coordinator || !isIndependentLead(coordinator)) return null;
   const ids = readProjectLeadIds(coordinator.metadata?.[PROJECT_LEAD_LINKS_KEY]);
-  const remote = readRemoteProjectLeads(coordinator.metadata?.[REMOTE_PROJECT_LEADS_KEY]);
+  const pendingByLead = countLinkedRemoteApprovals(remote, sessions);
+  const pendingCount = pendingByLead.reduce((total, count) => total + count, 0);
   const managedCount = ids.length + remote.length;
   const otherLeads = [...(directory?.values() ?? [])].filter(
     (candidate) => candidate.id !== agentId && isIndependentLead(candidate),
@@ -103,7 +118,10 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
   const title = supervisor && !managedCount ? t("projectLeads.supervisor") : t("projectLeads.title");
   return (
     <ComposerTrackPill
-      segments={[{ bucket: null, text: managedCount ? `${title} ${managedCount}` : title }]}
+      segments={[
+        { bucket: null, text: managedCount ? `${title} ${managedCount}` : title },
+        ...(pendingCount ? [{ bucket: "needs_input" as const, text: t("projectLeads.pendingApprovals", { count: pendingCount }) }] : []),
+      ]}
       panelTitle={title}
       testID="project-leads-track"
     >
@@ -117,12 +135,21 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
           <Text style={styles.label}>{label(supervisor.id)}</Text>
         </ComposerTrackRow>
       )}
-      {remote.map((lead) => (
+      {remote.map((lead, index) => (
         <ComposerTrackRow
           key={JSON.stringify([lead.serverId, lead.agentId])}
-          onPress={() => navigateToAgent({ serverId: lead.serverId, agentId: lead.agentId })}
+          onPress={() => navigateToAgent({
+            serverId: lead.serverId,
+            workspaceId: lead.workspaceId,
+            agentId: lead.agentId,
+            ...(pendingByLead[index] ? { asTab: true } : {}),
+          })}
         >
-          <Text style={styles.label}>{lead.title}</Text>
+          <Text style={styles.label}>
+            {pendingByLead[index]
+              ? t("projectLeads.reviewRemoteApproval", { lead: lead.title })
+              : lead.title}
+          </Text>
         </ComposerTrackRow>
       ))}
       {(!supervisor || hierarchy) && (

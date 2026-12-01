@@ -314,6 +314,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         prompt: formatFinishNotificationBody({
           childAgentId: record.childAgentId,
           serverId: record.serverId ?? deps.serverId,
+          remote: !!record.serverId && record.serverId !== deps.serverId,
           title,
           reason,
           lastAssistantMessage: result.lastMessage,
