@@ -7495,6 +7495,39 @@ describe("Codex app-server provider", () => {
     expect(request.mock.calls.some(([method]) => method === "thread/start")).toBe(false);
   });
 
+  test.each(["matching", "wrong cwd", "wrong thread", "missing cwd"])(
+    "checks a previously resumed detached lead before reusing its loaded thread (%s)",
+    async (state) => {
+      const cwd = "/local/conversation/workspace";
+      const threadId = "original-thread";
+      const session = createSession({ cwd, detachedLeadProjectCwd: "/disconnected/project" });
+      session.currentThreadId = threadId;
+      let loaded = false;
+      const request = vi.fn(async (method: string) => {
+        switch (method) {
+          case "thread/loaded/list": return { data: loaded ? [threadId] : [] };
+          case "thread/resume": loaded = true; return { cwd, thread: { id: threadId } };
+          case "thread/read": return { thread: {
+            id: state === "wrong thread" ? "other-thread" : threadId,
+            cwd: state === "wrong cwd" ? "/disconnected/project" : state === "missing cwd" ? undefined : cwd,
+          } };
+          default: throw new Error("Unexpected Codex request: " + method);
+        }
+      });
+      session.client = { request };
+      await expect(asInternals(session).ensureThreadLoaded()).resolves.toBeUndefined();
+      const reuse = asInternals(session).ensureThreadLoaded();
+      if (state === "matching") await expect(reuse).resolves.toBeUndefined();
+      else await expect(reuse).rejects.toThrow("refusing to change it in place");
+      expect(request.mock.calls).toEqual([
+        ["thread/loaded/list", {}],
+        ["thread/resume", { threadId, excludeTurns: true, cwd }],
+        ["thread/loaded/list", {}],
+        ["thread/read", { threadId, includeTurns: false }],
+      ]);
+    },
+  );
+
   test("does not replace a persisted Codex thread when app-server resume fails", async () => {
     const session = createSession({ thinkingOptionId: "medium" });
     session.currentThreadId = "archived-thread-id";

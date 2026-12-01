@@ -4667,8 +4667,18 @@ export class CodexAppServerAgentSession implements AgentSession {
       const loaded = toObjectRecord(await this.client.request("thread/loaded/list", {}));
       const ids = Array.isArray(loaded?.data) ? loaded.data : [];
       if (ids.includes(this.currentThreadId)) {
-        if (this.config.detachedLeadProjectCwd)
-          throw new Error("The Codex thread is already loaded; refusing to change its directory in place.");
+        if (this.config.detachedLeadProjectCwd) {
+          // A successful detached resume also leaves the original thread loaded.
+          // Validate its live directory instead of trying to rebind it again.
+          const response = toObjectRecord(await this.client.request("thread/read", {
+            threadId: this.currentThreadId,
+            includeTurns: false,
+          }));
+          const thread = toObjectRecord(response?.thread);
+          if (thread?.id !== this.currentThreadId || thread?.cwd !== this.config.cwd) {
+            throw new Error("The loaded Codex thread did not verify its local conversation directory; refusing to change it in place.");
+          }
+        }
         return;
       }
       const response = await this.client.request("thread/resume", params);
