@@ -675,6 +675,24 @@ export const ar: TranslationResources = {
         invalidUrl: "متصفح غير صالح URL",
         unsupportedProtocol: "متصفح محظور غير مدعوم URL:{{protocol}}",
       },
+      routing: {
+        tooltipHost: "التصفح عبر {{hostName}}. انقر للتصفح محلياً.",
+        tooltipLocal: "التصفح محلياً. انقر للتصفح عبر {{hostName}}.",
+        switchToLocal: "تبديل توجيه المتصفح من {{hostName}} إلى محلي",
+        switchToHost: "تبديل توجيه المتصفح من محلي إلى {{hostName}}",
+      },
+      proxy: {
+        connecting: "جارٍ الاتصال بـ {{hostName}}...",
+        reconnecting: "جارٍ إعادة الاتصال بـ {{hostName}}...",
+        updateTitle: "حدّث {{hostName}} للتصفح عبر هذا المضيف",
+        updateDescription: "لا يدعم هذا المضيف وكيل المتصفح بعد.",
+        routedTitle: "وكيل المتصفح غير متاح للمضيفين الموجَّهين",
+        routedDescription: "اتصل مباشرة بهذا المضيف أو تصفح محلياً.",
+        offlineTitle: "{{hostName}} غير متصل",
+        offlineDescription: "انتظر إعادة اتصال المضيف أو تصفح محلياً.",
+        errorTitle: "تعذر الاتصال بوكيل المتصفح",
+        browseLocally: "التصفح محلياً",
+      },
     },
     terminal: {
       hostDisconnected: "Host غير متصل",
@@ -1230,7 +1248,8 @@ export const ar: TranslationResources = {
       inactive: "يتم حفظ التفضيل فقط. لم يتم تفعيل التوزيع التلقائي أو نقل مساحات العمل الحالية.",
       enableAutomaticDependencies: "تفعيل الإعداد التلقائي للتبعيات",
       disableAutomaticDependencies: "إيقاف الإعداد التلقائي للتبعيات",
-      automaticDependenciesDescription: "يُعدّ تبعيات npm ويعيد استخدامها للمهام الجديدة على وحدة التخزين الداخلية، دون استبدال الملفات الموجودة.",
+      automaticDependenciesDescription:
+        "يُعدّ تبعيات npm ويعيد استخدامها للمهام الجديدة على وحدة التخزين الداخلية، دون استبدال الملفات الموجودة.",
       preferInternal: "حفظ تفضيل التخزين الداخلي",
       chooseWorktrees: "اختيار مجلد أشجار العمل",
       chooseReleases: "اختيار مجلد إصدارات التبعيات",
@@ -2022,7 +2041,8 @@ export const ar: TranslationResources = {
         connecting: "جارٍ الاتصال...",
       },
       errors: {
-        delegation: "تم حفظ اتصال التطبيق، لكن تعذّر إعداد التفويض. تحقق من خادم Paseo المحلي وأعد المحاولة.",
+        delegation:
+          "تم حفظ اتصال التطبيق، لكن تعذّر إعداد التفويض. تحقق من خادم Paseo المحلي وأعد المحاولة.",
         targetRequired: "مضيف SSH مطلوب",
         invalidTarget: "أدخل مضيف ssh:// صالحًا",
         failedToConnect: "تعذر الاتصال عبر SSH. {{detail}}",
@@ -2147,7 +2167,8 @@ export const ar: TranslationResources = {
     reviewRemoteApproval: "{{lead}} · مراجعة طلب الموافقة",
     setMaintenance: "تعيين هذا القائد لصيانة Paseo",
     clearMaintenance: "إيقاف توجيه صيانة Paseo",
-    maintenanceConfirmation: "اختر قائدًا لديه مساحة تطوير Paseo معزولة. سيتلقى تقارير الأعطال المنقحة من القادة الآخرين.",
+    maintenanceConfirmation:
+      "اختر قائدًا لديه مساحة تطوير Paseo معزولة. سيتلقى تقارير الأعطال المنقحة من القادة الآخرين.",
     title: "قادة المشاريع",
     supervisor: "المنسق",
     unavailable: "قائد المشروع غير متاح",

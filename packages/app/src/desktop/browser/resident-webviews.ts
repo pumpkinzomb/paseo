@@ -349,6 +349,7 @@ export function prepareBrowserWebview(
     browserId: string;
     workspaceId: string;
     initialUrl?: string | null;
+    partition?: string;
     profileHost?: BrowserWebviewProfileHost;
     agentScope?: DesktopAgentBrowserScope;
   },
@@ -356,7 +357,7 @@ export function prepareBrowserWebview(
   const browser = getBrowserBridge(input.profileHost);
   webview.style.background = BROWSER_CANVAS_BACKGROUND;
   webview.setAttribute(BROWSER_ID_ATTRIBUTE, input.browserId);
-  webview.setAttribute("partition", browser.profilePartition);
+  webview.setAttribute("partition", input.partition ?? browser.profilePartition);
   // Let Chromium paint its own canvas, including site-declared color-scheme.
   webview.setAttribute("webpreferences", "transparent=no");
   if (!input.agentScope) webview.setAttribute("allowpopups", "true");
@@ -368,10 +369,15 @@ export function prepareBrowserWebview(
   registerBrowserWhenAttached(webview as BrowserWebviewElement, input, browser);
 }
 
+export function getResidentBrowserWebviewPartition(webview: HTMLElement): string | null {
+  return trimNonEmpty(webview.getAttribute("partition"));
+}
+
 export function ensureResidentBrowserWebview(input: {
   browserId: string;
   workspaceId: string;
   url: string;
+  partition?: string;
   profileHost?: BrowserWebviewProfileHost;
   agentScope?: DesktopAgentBrowserScope;
   keepGuestMounted?: boolean;
@@ -387,15 +393,26 @@ export function ensureResidentBrowserWebview(input: {
     return null;
   }
 
+  const browser = getBrowserBridge(input.profileHost);
+  const desiredPartition = input.partition ?? browser.profilePartition;
+
   const resident = residentWebviewsByBrowserId.get(browserId) ?? null;
-  if (resident?.isConnected) return resident;
+  if (resident?.isConnected) {
+    if (getResidentBrowserWebviewPartition(resident) === (desiredPartition ?? null)) {
+      return resident;
+    }
+    removeResidentBrowserWebview(browserId);
+  }
 
   const existing = findBrowserWebview(browserId, ownerDocument);
   if (existing) {
-    if (existing.parentElement?.id === RESIDENT_BROWSER_HOST_ID) {
-      releaseResidentBrowserWebview(browserId, existing);
+    if (getResidentBrowserWebviewPartition(existing) === (desiredPartition ?? null)) {
+      if (existing.parentElement?.id === RESIDENT_BROWSER_HOST_ID) {
+        releaseResidentBrowserWebview(browserId, existing);
+      }
+      return existing;
     }
-    return existing;
+    existing.remove();
   }
 
   const webview = ownerDocument.createElement("webview") as BrowserWebviewElement;
@@ -405,7 +422,8 @@ export function ensureResidentBrowserWebview(input: {
     browserId,
     workspaceId: input.workspaceId,
     initialUrl: held ? null : input.url,
-    profileHost: input.profileHost,
+    ...(input.agentScope ? {} : { partition: desiredPartition }),
+    profileHost: input.profileHost ?? browser,
     agentScope: input.agentScope,
   });
   releaseResidentBrowserWebview(browserId, webview);

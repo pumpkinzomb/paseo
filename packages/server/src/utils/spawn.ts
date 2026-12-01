@@ -76,3 +76,5 @@ export async function execCommand(
     maxBuffer: options?.maxBuffer,
   }) as Promise<ExecCommandResult>;
 }
+
+export { stripAppImageRuntimeEnv } from "../server/paseo-env.js";

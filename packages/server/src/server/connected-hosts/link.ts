@@ -45,7 +45,11 @@ export class VirtualHostSocket extends EventEmitter {
       }
       this.helloPending = false;
     }
-    this.emit("message", typeof data === "string" ? data : Buffer.from(data));
+    this.emit(
+      "message",
+      typeof data === "string" ? data : Buffer.from(data),
+      typeof data !== "string",
+    );
   }
   async send(data: string | Uint8Array | ArrayBuffer): Promise<void> {
     if (this.readyState !== 1) throw new Error("Host channel closed");
@@ -187,6 +191,7 @@ export class DaemonLinkEndpoint {
         () => this.parent.bufferedAmount() ?? 0,
         (data) => {
           const hello = JSON.parse(data);
+          if (hello.type === "tunnel_hello" && ceiling.includes("workspace.write")) return data;
           if (hello.type !== "hello" || typeof hello.clientId !== "string")
             throw new Error("Expected hello");
           return JSON.stringify({

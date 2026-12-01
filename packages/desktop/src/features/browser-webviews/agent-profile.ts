@@ -4,15 +4,21 @@ export interface AgentBrowserScope {
   serverId: string;
   workspaceId: string;
   agentId: string;
+  networkMode?: "remote-loopback" | "remote-public";
 }
 
 export function readAgentBrowserScope(value: unknown): AgentBrowserScope | null {
   if (!value || typeof value !== "object") return null;
-  const { serverId, workspaceId, agentId } = value as Partial<AgentBrowserScope>;
+  const { serverId, workspaceId, agentId, networkMode } = value as Partial<AgentBrowserScope>;
   const valid = (id: unknown): id is string =>
     typeof id === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(id);
-  return valid(serverId) && valid(workspaceId) && valid(agentId)
-    ? { serverId, workspaceId, agentId }
+  return valid(serverId) &&
+    valid(workspaceId) &&
+    valid(agentId) &&
+    (networkMode === undefined ||
+      networkMode === "remote-loopback" ||
+      networkMode === "remote-public")
+    ? { serverId, workspaceId, agentId, ...(networkMode ? { networkMode } : {}) }
     : null;
 }
 
@@ -20,7 +26,14 @@ export function agentBrowserPartition(scope: AgentBrowserScope): string {
   return (
     "paseo-agent-browser-" +
     createHash("sha256")
-      .update(JSON.stringify([scope.serverId, scope.workspaceId, scope.agentId]))
+      .update(
+        JSON.stringify([
+          scope.serverId,
+          scope.workspaceId,
+          scope.agentId,
+          ...(scope.networkMode ? [scope.networkMode] : []),
+        ]),
+      )
       .digest("hex")
   );
 }

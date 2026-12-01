@@ -9,6 +9,7 @@ export interface BrowserWebContentsRegistration {
   browserId: string;
   hostWebContentsId: number;
   agentPartition?: string;
+  agentOwner?: string;
 }
 
 export class PaseoBrowserWebviewRegistry {
@@ -24,6 +25,8 @@ export class PaseoBrowserWebviewRegistry {
     agentScope?: AgentBrowserScope;
   }): void {
     const agentPartition = input.agentScope && agentBrowserPartition(input.agentScope);
+    const agentOwner =
+      input.agentScope && agentBrowserPartition({ ...input.agentScope, networkMode: undefined });
     const hostBrowserKey = this.hostBrowserKey(input.hostWebContentsId, input.browserId);
     const replacedWebContentsId = this.webContentsIdsByHostAndBrowserId.get(hostBrowserKey);
     const existingRegistration = this.registrationsByWebContentsId.get(input.webContentsId);
@@ -45,7 +48,7 @@ export class PaseoBrowserWebviewRegistry {
     this.registrationsByWebContentsId.set(input.webContentsId, {
       browserId: input.browserId,
       hostWebContentsId: input.hostWebContentsId,
-      ...(agentPartition ? { agentPartition } : {}),
+      ...(agentPartition && agentOwner ? { agentPartition, agentOwner } : {}),
     });
     this.webContentsIdsByHostAndBrowserId.set(hostBrowserKey, input.webContentsId);
   }
@@ -84,7 +87,10 @@ export class PaseoBrowserWebviewRegistry {
     if (contentsId === null) return false;
     const registered = this.registrationsByWebContentsId.get(contentsId);
     if (!registered) return false;
-    return registered.agentPartition === (scope ? agentBrowserPartition(scope) : undefined);
+    return (
+      registered.agentOwner ===
+      (scope ? agentBrowserPartition({ ...scope, networkMode: undefined }) : undefined)
+    );
   }
 
   public listBrowserIds(): string[] {

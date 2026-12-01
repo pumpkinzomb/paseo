@@ -74,6 +74,7 @@ import { setupApplicationMenu } from "./features/menu.js";
 import { readScreenshotForPaste } from "./features/clipboard-image-paste.js";
 import {
   BROWSER_NEW_TAB_REQUEST_EVENT,
+  buildBrowserPopupWebPreferences,
   decideBrowserWindowOpenRequest,
   getPaseoBrowserIdForWebContents,
   getPaseoBrowserWebContentsForHostWindow,
@@ -91,10 +92,11 @@ import {
 import {
   clearPaseoBrowserProfile,
   getLegacyPaseoBrowserProfileSession,
-  PASEO_BROWSER_PROFILE_PARTITION,
   getPaseoBrowserProfileSession,
   getPaseoBrowserProfileSessions,
+  listDiskHostBrowserProxyPartitions,
   listPaseoBrowserProfileGuests,
+  readHostBrowserProxyPartitions,
   readLegacyPaseoBrowserIds,
 } from "./features/browser-profile.js";
 import {
@@ -103,6 +105,10 @@ import {
   readAgentBrowserScope,
   type AgentBrowserScope,
 } from "./features/browser-webviews/agent-profile.js";
+import {
+  applyProxiedWebContentsPolicy,
+  createElectronBrowserProxyController,
+} from "./features/browser-proxy/index.js";
 import { parseOpenProjectPathFromArgv } from "./open-project-routing.js";
 import {
   createDesktopWindowOwner,
@@ -242,6 +248,7 @@ function readActiveBrowserInput(
 
 const browserKeyboard = new BrowserKeyboard(getPaseoBrowserWebviewRegistry());
 browserKeyboard.registerIpc();
+const browserProxy = createElectronBrowserProxyController();
 
 function showBrowserWebviewContextMenu(
   win: BrowserWindow,
@@ -279,22 +286,13 @@ function showBrowserWebviewContextMenu(
 
 function getBrowserPopupWindowOptions(
   mainWindow: BrowserWindow,
+  openerSession: Electron.Session,
 ): Electron.BrowserWindowConstructorOptions {
   return {
     parent: mainWindow,
     show: true,
     autoHideMenuBar: true,
-    webPreferences: {
-      partition: PASEO_BROWSER_PROFILE_PARTITION,
-      nodeIntegration: false,
-      nodeIntegrationInSubFrames: false,
-      nodeIntegrationInWorker: false,
-      contextIsolation: true,
-      sandbox: true,
-      webSecurity: true,
-      webviewTag: false,
-      allowRunningInsecureContent: false,
-    },
+    webPreferences: buildBrowserPopupWebPreferences(openerSession),
   };
 }
 
@@ -320,7 +318,7 @@ function installBrowserWindowOpenHandler(input: {
     if (decision.kind === "popup") {
       return {
         action: "allow",
-        overrideBrowserWindowOptions: getBrowserPopupWindowOptions(mainWindow),
+        overrideBrowserWindowOptions: getBrowserPopupWindowOptions(mainWindow, contents.session),
       };
     }
 
@@ -338,6 +336,7 @@ function installBrowserWindowOpenHandler(input: {
 
   contents.on("did-create-window", (popupWindow) => {
     const popupContents = popupWindow.webContents;
+    applyProxiedWebContentsPolicy(popupContents, browserProxy.manager);
     registerBrowserWebviewNavigationGuards(popupContents);
     popupContents.on("context-menu", (_event, params) => {
       showBrowserWebviewContextMenu(popupWindow, popupContents, params);
@@ -443,13 +442,35 @@ ipcMain.handle("paseo:agent-navigation:ready", (event) => {
   return agentNavigationInbox.windowReady(event.sender.id);
 });
 
-ipcMain.handle("paseo:browser:prepare-agent-profile", (event, value: unknown) => {
+ipcMain.handle("paseo:browser:prepare-agent-profile", async (event, value: unknown) => {
   const scope = readAgentBrowserScope(value);
   if (!scope || !event.senderFrame || event.senderFrame !== event.sender.mainFrame)
     throw new Error("Invalid agent browser profile request");
-  const partition = agentBrowserGrants.grant(event.sender.id, scope);
+  const partition = agentBrowserPartition(scope);
+  if (scope.networkMode === "remote-loopback") {
+    await browserProxy.manager.configureAgentProfile(scope.serverId, partition);
+  }
+  agentBrowserGrants.grant(event.sender.id, scope);
   const profile = session.fromPartition(partition);
   if (!agentBrowserSessions.has(profile)) {
+    if (scope.networkMode === "remote-public") {
+      // Public research on remote workspaces uses a different profile from
+      // tunneled localhost tabs. A link, redirect, or subresource must not
+      // accidentally send that tab to the desktop's localhost.
+      profile.webRequest.onBeforeRequest((details, callback) => {
+        let cancel = true;
+        try {
+          const host = new URL(details.url).hostname.toLowerCase().replace(/\.$/, "");
+          cancel =
+            host === "localhost" ||
+            host.endsWith(".localhost") ||
+            host === "[::1]" ||
+            host.startsWith("[::ffff:7f") ||
+            /^127\./.test(host);
+        } catch {}
+        callback({ cancel });
+      });
+    }
     profile.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     profile.setPermissionCheckHandler(() => false);
     profile.on("will-download", (download) => download.preventDefault());
@@ -472,6 +493,7 @@ ipcMain.handle("paseo:browser:register-attached", (event, rawInput: unknown) => 
     profileSession: partition
       ? session.fromPartition(partition)
       : getPaseoBrowserProfileSession(session),
+    isAllowedSession: (candidate) => !partition && browserProxy.manager.isProxiedSession(candidate),
     findWebContents: (webContentsId) => webContents.fromId(webContentsId) ?? null,
   });
   if (!registered) {
@@ -590,29 +612,34 @@ ipcMain.handle("paseo:browser:open-devtools", (event, browserId: unknown) => {
   return result;
 });
 
-ipcMain.handle("paseo:browser:clear-profile", async (_event, rawLegacyBrowserIds: unknown) => {
-  const profileSessions = getPaseoBrowserProfileSessions(
-    session,
-    readLegacyPaseoBrowserIds(rawLegacyBrowserIds),
-  );
-  const profileSession = profileSessions[0];
-  await updateActivity.run("browser-profile-change", () =>
-    clearPaseoBrowserProfile({
-      profileSessions,
-      listGuests: () =>
-        listPaseoBrowserProfileGuests({
-          profileSession,
-          webContents: webContents.getAllWebContents(),
-        }),
-      logReloadError: (webContentsId, error) => {
-        log.warn("[browser-profile] failed to reload guest", {
-          webContentsId,
-          error,
-        });
-      },
-    }),
-  );
-});
+ipcMain.handle(
+  "paseo:browser:clear-profile",
+  async (_event, rawLegacyBrowserIds: unknown, rawHostServerIds?: unknown) => {
+    const hostPartitions = [
+      ...browserProxy.manager.listKnownPartitions(),
+      ...readHostBrowserProxyPartitions(rawHostServerIds),
+      ...listDiskHostBrowserProxyPartitions(app.getPath("userData")),
+    ];
+    const profileSessions = getPaseoBrowserProfileSessions(
+      session,
+      readLegacyPaseoBrowserIds(rawLegacyBrowserIds),
+      hostPartitions,
+    );
+    await updateActivity.run("browser-profile-change", () =>
+      clearPaseoBrowserProfile({
+        profileSessions,
+        listGuests: () =>
+          listPaseoBrowserProfileGuests({
+            profileSessions,
+            webContents: webContents.getAllWebContents(),
+          }),
+        logReloadError: (webContentsId, error) => {
+          log.warn("[browser-profile] failed to reload guest", { webContentsId, error });
+        },
+      }),
+    );
+  },
+);
 
 const browserCapture = createBrowserCaptureService<Electron.NativeImage>({
   findGuest: getPaseoBrowserWebContentsForHostWindow,
@@ -856,7 +883,17 @@ async function createWindowImpl(
   mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
     const allowAgentPartition = (partition: string | undefined) =>
       agentBrowserGrants.allows(browserHostId, partition);
-    if (!isPaseoBrowserWebviewAttach(params, allowAgentPartition)) {
+    if (
+      !isPaseoBrowserWebviewAttach(
+        {
+          src: params.src,
+          partition: params.partition,
+          isAllowedHostPartition: (candidate) =>
+            browserProxy.manager.isAllowedHostPartition(candidate),
+        },
+        allowAgentPartition,
+      )
+    ) {
       event.preventDefault();
       return;
     }
@@ -879,6 +916,7 @@ async function createWindowImpl(
     webPreferences.preload = getBrowserKeyboardPreloadPath();
   });
   mainWindow.webContents.on("did-attach-webview", (_event, contents) => {
+    applyProxiedWebContentsPolicy(contents, browserProxy.manager);
     preparePaseoBrowserWebContents(contents);
     observeBrowserForUpdate(contents);
     // Electron also publishes CDP mouse-down here. Consume the exact in-flight
@@ -1166,6 +1204,7 @@ async function bootstrap(): Promise<void> {
   });
   registerEditorTargetHandlers();
   registerBrowserAutomationIpc();
+  browserProxy.registerIpc();
 
   // In-app "Open in new window": opens a window that lands on the given project
   // via the same open-project flow as a CLI launch (no move, no ownership).
@@ -1233,7 +1272,12 @@ function showDaemonShutdownDialog(): void {
 
 const quitLifecycle = createQuitLifecycle({
   app,
-  closeTransportSessions: closeAllTransportSessions,
+  closeTransportSessions: () => {
+    closeAllTransportSessions();
+    void browserProxy.dispose().catch((error) => {
+      log.warn("[browser-proxy] failed to dispose browser proxies on quit", error);
+    });
+  },
   isDevUpdateCommitted: devUpdateHandoff.isCommitted,
   stopDesktopManagedDaemonIfNeeded: () =>
     stopDesktopManagedDaemonOnQuitIfNeeded({

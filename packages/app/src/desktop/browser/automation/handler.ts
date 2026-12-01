@@ -21,12 +21,19 @@ import {
   resizeResidentBrowserWebview,
   getResidentBrowserWebview,
 } from "@/desktop/browser/resident-webviews";
+import { isLoopbackBrowserUrl } from "@/desktop/browser/proxy/internal/classify";
+import {
+  installBrowserProxyRendererBridge,
+  prepareHostBrowserPartition as prepareHostBrowserPartitionDefault,
+  readHostBrowserRouting as readHostBrowserRoutingDefault,
+} from "@/desktop/browser/proxy";
 import {
   createFixedBrowserViewport,
   createWorkspaceBrowser,
   getBrowserRecord,
   useBrowserStore,
 } from "@/desktop/browser/store";
+import { normalizeBrowserUrl } from "@/desktop/browser/store/state";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { removeWorkspaceBrowserPage } from "../workspace-store";
 
@@ -55,6 +62,8 @@ export interface BrowserAutomationHandlerOptions {
   serverId?: string;
   getHost?: () => DesktopHostBridge | null;
   ensureResidentBrowserWebview?: typeof ensureResidentBrowserWebviewDefault;
+  readHostBrowserRouting?: typeof readHostBrowserRoutingDefault;
+  prepareHostBrowserPartition?: typeof prepareHostBrowserPartitionDefault;
   registrationWaitTimeoutMs?: number;
   registrationPollIntervalMs?: number;
 }
@@ -62,6 +71,7 @@ export interface BrowserAutomationHandlerOptions {
 export function mountBrowserAutomationHandler(
   options: BrowserAutomationHandlerOptions,
 ): () => void {
+  installBrowserProxyRendererBridge();
   const getHost = options.getHost ?? getDesktopHost;
   const unsubscribe = options.client.on("browser.automation.execute.request", (request) => {
     void handleBrowserAutomationRequest({
@@ -71,6 +81,9 @@ export function mountBrowserAutomationHandler(
       serverId: options.serverId,
       ensureResidentBrowserWebview:
         options.ensureResidentBrowserWebview ?? ensureResidentBrowserWebviewDefault,
+      readHostBrowserRouting: options.readHostBrowserRouting ?? readHostBrowserRoutingDefault,
+      prepareHostBrowserPartition:
+        options.prepareHostBrowserPartition ?? prepareHostBrowserPartitionDefault,
       ...(options.registrationWaitTimeoutMs !== undefined
         ? { registrationWaitTimeoutMs: options.registrationWaitTimeoutMs }
         : {}),
@@ -234,6 +247,8 @@ async function handleBrowserAutomationRequest(params: {
   request: BrowserAutomationExecuteRequest;
   serverId?: string;
   ensureResidentBrowserWebview: typeof ensureResidentBrowserWebviewDefault;
+  readHostBrowserRouting: typeof readHostBrowserRoutingDefault;
+  prepareHostBrowserPartition: typeof prepareHostBrowserPartitionDefault;
   registrationWaitTimeoutMs?: number;
   registrationPollIntervalMs?: number;
 }): Promise<void> {
@@ -243,6 +258,8 @@ async function handleBrowserAutomationRequest(params: {
     request,
     serverId,
     ensureResidentBrowserWebview,
+    readHostBrowserRouting,
+    prepareHostBrowserPartition,
     registrationWaitTimeoutMs,
     registrationPollIntervalMs,
   } = params;
@@ -284,11 +301,33 @@ async function handleBrowserAutomationRequest(params: {
         request,
         browserHost,
         ensureResidentBrowserWebview,
+        readHostBrowserRouting,
+        prepareHostBrowserPartition,
         registrationWaitTimeoutMs,
         registrationPollIntervalMs,
       };
-      const payload = scope
-        ? await openBrowserTabForRequest({ ...tabParams, scope })
+      let agentScope: DesktopAgentBrowserScope | undefined = scope ?? undefined;
+      if (scope && readHostBrowserRouting(scope.serverId).kind === "remote") {
+        const url = request.command.args.url;
+        const loopback = isLoopbackBrowserUrl(normalizeBrowserUrl(url));
+        if (loopback) {
+          const prepared = await prepareHostBrowserPartition(scope.serverId);
+          if (!prepared.ok || !prepared.isRemoteHost) {
+            client.sendBrowserAutomationExecuteResponse({
+              type: "browser.automation.execute.response",
+              payload: browserAutomationFailure({
+                requestId: request.requestId,
+                code: "browser_unsupported",
+                message: prepared.ok ? "The remote browser route changed." : prepared.message,
+              }),
+            });
+            return;
+          }
+        }
+        agentScope = { ...scope, networkMode: loopback ? "remote-loopback" : "remote-public" };
+      }
+      const payload = agentScope
+        ? await openBrowserTabForRequest({ ...tabParams, scope: agentScope })
         : await openSharedBrowserTabForRequest({ ...tabParams, serverId });
       if (payload.ok && payload.result.command === "new_tab") {
         const browserId = payload.result.browserId;
@@ -677,6 +716,8 @@ async function openSharedBrowserTabForRequest(params: {
   serverId?: string;
   browserHost: DesktopHostBridge["browser"] | undefined;
   ensureResidentBrowserWebview: typeof ensureResidentBrowserWebviewDefault;
+  readHostBrowserRouting: typeof readHostBrowserRoutingDefault;
+  prepareHostBrowserPartition: typeof prepareHostBrowserPartitionDefault;
   registrationWaitTimeoutMs?: number;
   registrationPollIntervalMs?: number;
 }): Promise<BrowserAutomationResponsePayload> {
@@ -685,6 +726,8 @@ async function openSharedBrowserTabForRequest(params: {
     serverId,
     browserHost,
     ensureResidentBrowserWebview,
+    readHostBrowserRouting,
+    prepareHostBrowserPartition,
     registrationWaitTimeoutMs,
     registrationPollIntervalMs,
   } = params;
@@ -701,9 +744,26 @@ async function openSharedBrowserTabForRequest(params: {
     });
   }
 
+  const hostRouting = readHostBrowserRouting(serverId);
+  let targetPartition: string | undefined;
+  let routingMode: "host" | "local" | undefined;
+  if (hostRouting.kind === "remote") {
+    const prepared = await prepareHostBrowserPartition(serverId);
+    if (!prepared.ok) {
+      return browserAutomationFailure({
+        requestId: request.requestId,
+        code: "browser_unsupported",
+        message: prepared.message,
+      });
+    }
+    targetPartition = prepared.partition;
+    routingMode = "host";
+  }
+
   const url = command.args.url ?? "https://example.com";
   const { browserId, url: normalizedUrl } = createWorkspaceBrowser({
     initialUrl: url,
+    routingMode,
   });
   const workspaceKey = buildWorkspaceTabPersistenceKey({
     serverId,
@@ -736,6 +796,7 @@ async function openSharedBrowserTabForRequest(params: {
       workspaceId,
       url: normalizedUrl,
       ...(request.agentId ? { keepGuestMounted: true } : {}),
+      ...(targetPartition ? { partition: targetPartition } : {}),
     });
     const registered = await waitForBrowserRegistration({
       request,

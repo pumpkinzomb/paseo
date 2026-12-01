@@ -92,7 +92,8 @@ export const ko: TranslationResources = {
     liveWorkbook: "엑셀 실시간 미리보기",
     liveWorkbookNotice: "읽기 전용이야. 작업공간에서 엑셀 파일을 저장하면 갱신돼.",
     workbookUpdating: "갱신 중…",
-    workbookFailed: "엑셀 파일을 미리 볼 수 없어. 파일이 저장되었는지, 호스트에서 macOS Quick Look을 쓸 수 있는지 확인해줘.",
+    workbookFailed:
+      "엑셀 파일을 미리 볼 수 없어. 파일이 저장되었는지, 호스트에서 macOS Quick Look을 쓸 수 있는지 확인해줘.",
     workbookTooLarge: "미리 보기에 너무 큰 엑셀 파일이야. 스프레드시트 앱에서 열어줘.",
     originalUnavailable: "{{format}} 원본 다운로드 준비가 필요해",
     download: "{{format}} 다운로드",
@@ -1067,6 +1068,24 @@ export const ko: TranslationResources = {
         invalidUrl: "잘못된 브라우저 URL",
         unsupportedProtocol: "지원되지 않는 브라우저 URL을 차단했습니다: {{protocol}}",
       },
+      routing: {
+        tooltipHost: "{{hostName}}을(를) 통해 탐색 중입니다. 클릭하여 로컬로 탐색하세요.",
+        tooltipLocal: "로컬로 탐색 중입니다. 클릭하여 {{hostName}}을(를) 통해 탐색하세요.",
+        switchToLocal: "브라우저 라우팅을 {{hostName}}에서 로컬로 전환",
+        switchToHost: "브라우저 라우팅을 로컬에서 {{hostName}}(으)로 전환",
+      },
+      proxy: {
+        connecting: "{{hostName}}에 연결 중...",
+        reconnecting: "{{hostName}}에 다시 연결 중...",
+        updateTitle: "이 호스트를 통해 탐색하려면 {{hostName}}을(를) 업데이트하세요",
+        updateDescription: "이 호스트는 아직 브라우저 프록시를 지원하지 않습니다.",
+        routedTitle: "라우팅된 호스트에서는 브라우저 프록시를 사용할 수 없습니다",
+        routedDescription: "이 호스트에 직접 연결하거나 로컬로 탐색하세요.",
+        offlineTitle: "{{hostName}}이(가) 오프라인입니다",
+        offlineDescription: "호스트가 다시 연결될 때까지 기다리거나 로컬로 탐색하세요.",
+        errorTitle: "브라우저 프록시에 연결할 수 없습니다",
+        browseLocally: "로컬로 탐색",
+      },
     },
     terminal: {
       hostDisconnected: "호스트가 연결되어 있지 않습니다",
@@ -1645,7 +1664,8 @@ export const ko: TranslationResources = {
       inactive: "우선 설정만 저장합니다. 자동 배치와 기존 작업공간 이동은 아직 적용되지 않습니다.",
       enableAutomaticDependencies: "의존성 자동 준비 켜기",
       disableAutomaticDependencies: "의존성 자동 준비 끄기",
-      automaticDependenciesDescription: "내장 작업공간의 새 작업에서 npm 의존성 캐시를 준비하고 재사용합니다. 기존 파일은 교체하지 않습니다.",
+      automaticDependenciesDescription:
+        "내장 작업공간의 새 작업에서 npm 의존성 캐시를 준비하고 재사용합니다. 기존 파일은 교체하지 않습니다.",
       preferInternal: "내장 우선 설정 저장",
       chooseWorktrees: "작업공간 폴더 선택",
       chooseReleases: "의존성 원본 릴리스 폴더 선택",
@@ -2454,7 +2474,8 @@ export const ko: TranslationResources = {
         connecting: "연결 중...",
       },
       errors: {
-        delegation: "앱 연결은 저장했지만 리드 위임 연결은 설정하지 못했습니다. 이 맥의 Paseo 서버를 확인하고 다시 시도하세요.",
+        delegation:
+          "앱 연결은 저장했지만 리드 위임 연결은 설정하지 못했습니다. 이 맥의 Paseo 서버를 확인하고 다시 시도하세요.",
         targetRequired: "SSH 호스트가 필요합니다",
         invalidTarget: "유효한 ssh:// 호스트를 입력하세요",
         failedToConnect: "SSH로 연결할 수 없습니다. {{detail}}",
@@ -2595,7 +2616,8 @@ export const ko: TranslationResources = {
   projectLeads: {
     setMaintenance: "이 리드를 Paseo 개선 리드로 지정",
     clearMaintenance: "Paseo 개선 리드 연결 해제",
-    maintenanceConfirmation: "격리된 Paseo 개발 작업공간을 쓰는 리드에만 지정해. 다른 리드가 올린 민감 정보 없는 버그 신고가 이 리드에게 전달돼.",
+    maintenanceConfirmation:
+      "격리된 Paseo 개발 작업공간을 쓰는 리드에만 지정해. 다른 리드가 올린 민감 정보 없는 버그 신고가 이 리드에게 전달돼.",
     title: "프로젝트 리드",
     supervisor: "총괄 리드",
     pendingApprovals: "승인 대기 {{count}}건",

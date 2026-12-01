@@ -139,6 +139,7 @@ export interface DesktopBrowserNewTabRequestEvent {
 }
 
 export interface DesktopAgentBrowserScope {
+  networkMode?: "remote-loopback" | "remote-public";
   serverId: string;
   workspaceId: string;
   agentId: string;
@@ -149,6 +150,63 @@ export interface DesktopAttachedBrowserRegistration {
   workspaceId: string;
   webContentsId: number;
   agentScope?: DesktopAgentBrowserScope;
+}
+
+export type RoutedBrowserProxyTarget = { type: "routed"; serverId: string; originServerId: string };
+export type RoutedBrowserProxyEvent =
+  | { kind: "open"; routeId: string; target: RoutedBrowserProxyTarget }
+  | { kind: "send"; routeId: string; frameId: string; bytes: Uint8Array }
+  | { kind: "close"; routeId: string };
+
+export type RoutedBrowserProxyReply =
+  | {
+      kind: "ready";
+      routeId: string;
+      limits: {
+        maxFramePayloadBytes: number;
+        initialStreamWindowBytes: number;
+        initialConnectionWindowBytes: number;
+      };
+    }
+  | { kind: "data"; routeId: string; bytes: Uint8Array }
+  | { kind: "ack"; routeId: string; frameId: string }
+  | { kind: "close"; routeId: string };
+
+export type DesktopBrowserProxyTarget =
+  | RoutedBrowserProxyTarget
+  | {
+      type: "directTcp";
+      endpoint: string;
+      useTls?: boolean;
+    }
+  | {
+      type: "remoteSsh";
+      host: string;
+      sshPort?: number;
+      daemonPort?: number;
+    }
+  | {
+      type: "relay";
+      serverId: string;
+      relayEndpoint: string;
+      useTls?: boolean;
+      daemonPublicKeyB64: string;
+      minimumSecurityMode?: "protected";
+    };
+
+export type DesktopBrowserProxyStatus = "idle" | "connecting" | "ready" | "reconnecting" | "error";
+
+export interface DesktopBrowserProxyStatusSnapshot {
+  serverId: string;
+  partition: string;
+  status: DesktopBrowserProxyStatus;
+  error: string | null;
+  socksPort: number | null;
+}
+
+export interface DesktopBrowserProxyTicketRequestEvent {
+  requestId: string;
+  serverId: string;
 }
 
 export interface DesktopBrowserBridge {
@@ -163,7 +221,24 @@ export interface DesktopBrowserBridge {
   }) => Promise<void>;
   focus?: (browserId: string) => Promise<boolean>;
   openDevTools?: (browserId: string) => Promise<unknown>;
-  clearProfile?: (legacyBrowserIds: string[]) => Promise<void>;
+  clearProfile?: (legacyBrowserIds: string[], hostServerIds?: string[]) => Promise<void>;
+  ensureHostProxy?: (input: {
+    serverId: string;
+    target: DesktopBrowserProxyTarget;
+    forceReconnect?: boolean;
+  }) => Promise<DesktopBrowserProxyStatusSnapshot>;
+  updateHostProxyTarget?: (input: {
+    serverId: string;
+    target: DesktopBrowserProxyTarget;
+  }) => Promise<void>;
+  getHostProxyStatus?: (serverId: string) => Promise<DesktopBrowserProxyStatusSnapshot | null>;
+  releaseHostProxy?: (serverId: string) => Promise<void>;
+  replyToRoutedProxy?: (reply: RoutedBrowserProxyReply) => Promise<void>;
+  deliverProxyTicket?: (input: {
+    requestId: string;
+    ticket?: string;
+    error?: string;
+  }) => Promise<void>;
   executeAutomationCommand?: (
     request: BrowserAutomationExecuteRequest,
     serverId?: string,

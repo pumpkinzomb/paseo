@@ -89,7 +89,8 @@ export const en = {
     liveWorkbook: "Live workbook preview",
     liveWorkbookNotice: "Read-only. Refreshes when the workbook is saved in its workspace.",
     workbookUpdating: "Refreshing…",
-    workbookFailed: "Could not preview this XLSX. Check that it is saved and the host supports macOS Quick Look.",
+    workbookFailed:
+      "Could not preview this XLSX. Check that it is saved and the host supports macOS Quick Look.",
     workbookTooLarge: "This XLSX is too large to preview. Open it in a spreadsheet app.",
     originalUnavailable: "{{format}} original export is not ready for download",
     download: "Download {{format}}",
@@ -1065,6 +1066,24 @@ export const en = {
         invalidUrl: "Invalid browser URL",
         unsupportedProtocol: "Blocked unsupported browser URL: {{protocol}}",
       },
+      routing: {
+        tooltipHost: "Browsing through {{hostName}}. Click to browse locally.",
+        tooltipLocal: "Browsing locally. Click to browse through {{hostName}}.",
+        switchToLocal: "Switch browser routing from {{hostName}} to Local",
+        switchToHost: "Switch browser routing from Local to {{hostName}}",
+      },
+      proxy: {
+        connecting: "Connecting to {{hostName}}...",
+        reconnecting: "Reconnecting to {{hostName}}...",
+        updateTitle: "Update {{hostName}} to browse through this host",
+        updateDescription: "This host does not support browser proxying yet.",
+        routedTitle: "Browser proxy is not available for routed hosts",
+        routedDescription: "Connect directly to this host or browse locally.",
+        offlineTitle: "{{hostName}} is offline",
+        offlineDescription: "Wait for the host to reconnect or browse locally.",
+        errorTitle: "Could not connect browser proxy",
+        browseLocally: "Browse locally",
+      },
     },
     terminal: {
       hostDisconnected: "Host is not connected",
@@ -1647,7 +1666,8 @@ export const en = {
         "This saves a preference only. Automatic placement and moving existing workspaces are not enabled.",
       enableAutomaticDependencies: "Enable automatic dependencies",
       disableAutomaticDependencies: "Disable automatic dependencies",
-      automaticDependenciesDescription: "Prepare and reuse cached npm dependencies for new internal task workspaces. Existing files are not replaced.",
+      automaticDependenciesDescription:
+        "Prepare and reuse cached npm dependencies for new internal task workspaces. Existing files are not replaced.",
       preferInternal: "Save internal preference",
       chooseWorktrees: "Choose worktree folder",
       chooseReleases: "Choose donor releases folder",
@@ -2471,7 +2491,8 @@ export const en = {
         connecting: "Connecting...",
       },
       errors: {
-        delegation: "The app connection was saved, but lead delegation was not set up. Check the local daemon and retry.",
+        delegation:
+          "The app connection was saved, but lead delegation was not set up. Check the local daemon and retry.",
         targetRequired: "SSH host is required",
         invalidTarget: "Enter a valid ssh:// host",
         failedToConnect: "Unable to connect over SSH. {{detail}}",
@@ -2615,7 +2636,8 @@ export const en = {
     reviewRemoteApproval: "{{lead}} · Review approval",
     setMaintenance: "Use this Lead for Paseo maintenance",
     clearMaintenance: "Turn off Paseo maintenance routing",
-    maintenanceConfirmation: "Choose this Lead only if it has an isolated Paseo development workspace. The host will send it redacted defect reports from other Leads.",
+    maintenanceConfirmation:
+      "Choose this Lead only if it has an isolated Paseo development workspace. The host will send it redacted defect reports from other Leads.",
     title: "Project leads",
     supervisor: "Coordinator",
     unavailable: "Unavailable project lead",

@@ -681,6 +681,24 @@ export const fr: TranslationResources = {
         invalidUrl: "URL du navigateur invalide",
         unsupportedProtocol: "URL bloquée, protocole non pris en charge : {{protocol}}",
       },
+      routing: {
+        tooltipHost: "Navigation via {{hostName}}. Cliquez pour naviguer en local.",
+        tooltipLocal: "Navigation locale. Cliquez pour naviguer via {{hostName}}.",
+        switchToLocal: "Basculer le routage du navigateur de {{hostName}} vers Local",
+        switchToHost: "Basculer le routage du navigateur de Local vers {{hostName}}",
+      },
+      proxy: {
+        connecting: "Connexion à {{hostName}}...",
+        reconnecting: "Reconnexion à {{hostName}}...",
+        updateTitle: "Mettez à jour {{hostName}} pour naviguer via cet hôte",
+        updateDescription: "Cet hôte ne prend pas encore en charge le proxy du navigateur.",
+        routedTitle: "Le proxy du navigateur n’est pas disponible pour les hôtes routés",
+        routedDescription: "Connectez-vous directement à cet hôte ou naviguez en local.",
+        offlineTitle: "{{hostName}} est hors ligne",
+        offlineDescription: "Attendez la reconnexion de l’hôte ou naviguez en local.",
+        errorTitle: "Impossible de connecter le proxy du navigateur",
+        browseLocally: "Naviguer en local",
+      },
     },
     terminal: {
       hostDisconnected: "L’hôte n’est pas connecté",
@@ -1260,7 +1278,8 @@ export const fr: TranslationResources = {
         "Seule la préférence est enregistrée. Le placement automatique et le déplacement des espaces existants ne sont pas activés.",
       enableAutomaticDependencies: "Activer la préparation automatique des dépendances",
       disableAutomaticDependencies: "Désactiver la préparation automatique des dépendances",
-      automaticDependenciesDescription: "Prépare et réutilise les dépendances npm pour les nouvelles tâches sur le stockage interne. Les fichiers existants ne sont pas remplacés.",
+      automaticDependenciesDescription:
+        "Prépare et réutilise les dépendances npm pour les nouvelles tâches sur le stockage interne. Les fichiers existants ne sont pas remplacés.",
       preferInternal: "Enregistrer la préférence pour le stockage interne",
       chooseWorktrees: "Choisir le dossier des arbres de travail",
       chooseReleases: "Choisir le dossier des versions de dépendances",
@@ -2073,7 +2092,8 @@ export const fr: TranslationResources = {
         connecting: "Connexion…",
       },
       errors: {
-        delegation: "La connexion de l’application a été enregistrée, mais la délégation n’a pas été configurée. Vérifiez le serveur Paseo local et réessayez.",
+        delegation:
+          "La connexion de l’application a été enregistrée, mais la délégation n’a pas été configurée. Vérifiez le serveur Paseo local et réessayez.",
         targetRequired: "L’hôte SSH est requis",
         invalidTarget: "Saisissez un hôte ssh:// valide",
         failedToConnect: "Impossible de se connecter en SSH. {{detail}}",
@@ -2200,7 +2220,8 @@ export const fr: TranslationResources = {
     reviewRemoteApproval: "{{lead}} · Examiner la demande d’approbation",
     setMaintenance: "Désigner ce responsable pour la maintenance de Paseo",
     clearMaintenance: "Désactiver le routage de maintenance Paseo",
-    maintenanceConfirmation: "Choisissez un responsable disposant d’un espace de développement Paseo isolé. Il recevra les rapports d’incident expurgés envoyés par les autres responsables.",
+    maintenanceConfirmation:
+      "Choisissez un responsable disposant d’un espace de développement Paseo isolé. Il recevra les rapports d’incident expurgés envoyés par les autres responsables.",
     title: "Responsables de projet",
     supervisor: "Coordinateur",
     unavailable: "Responsable de projet indisponible",

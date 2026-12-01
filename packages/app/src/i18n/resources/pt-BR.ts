@@ -680,6 +680,24 @@ export const ptBR: TranslationResources = {
         invalidUrl: "URL de navegador inválida",
         unsupportedProtocol: "URL de navegador sem suporte bloqueada: {{protocol}}",
       },
+      routing: {
+        tooltipHost: "Navegando por {{hostName}}. Clique para navegar localmente.",
+        tooltipLocal: "Navegando localmente. Clique para navegar por {{hostName}}.",
+        switchToLocal: "Alternar roteamento do navegador de {{hostName}} para Local",
+        switchToHost: "Alternar roteamento do navegador de Local para {{hostName}}",
+      },
+      proxy: {
+        connecting: "Conectando a {{hostName}}...",
+        reconnecting: "Reconectando a {{hostName}}...",
+        updateTitle: "Atualize {{hostName}} para navegar por este host",
+        updateDescription: "Este host ainda não oferece suporte ao proxy do navegador.",
+        routedTitle: "O proxy do navegador não está disponível para hosts roteados",
+        routedDescription: "Conecte-se diretamente a este host ou navegue localmente.",
+        offlineTitle: "{{hostName}} está offline",
+        offlineDescription: "Aguarde o host reconectar ou navegue localmente.",
+        errorTitle: "Não foi possível conectar o proxy do navegador",
+        browseLocally: "Navegar localmente",
+      },
     },
     terminal: {
       hostDisconnected: "Host não está conectado",
@@ -1257,7 +1275,8 @@ export const ptBR: TranslationResources = {
         "Apenas salva a preferência. O armazenamento automático e a migração de espaços existentes não estão habilitados.",
       enableAutomaticDependencies: "Ativar preparação automática de dependências",
       disableAutomaticDependencies: "Desativar preparação automática de dependências",
-      automaticDependenciesDescription: "Prepara e reutiliza dependências npm para novas tarefas no armazenamento interno. Os arquivos existentes não são substituídos.",
+      automaticDependenciesDescription:
+        "Prepara e reutiliza dependências npm para novas tarefas no armazenamento interno. Os arquivos existentes não são substituídos.",
       preferInternal: "Salvar preferência por armazenamento interno",
       chooseWorktrees: "Escolher pasta de árvores de trabalho",
       chooseReleases: "Escolher pasta de versões das dependências",
@@ -2055,7 +2074,8 @@ export const ptBR: TranslationResources = {
         connecting: "Conectando...",
       },
       errors: {
-        delegation: "A conexão do aplicativo foi salva, mas a delegação não foi configurada. Verifique o servidor local do Paseo e tente novamente.",
+        delegation:
+          "A conexão do aplicativo foi salva, mas a delegação não foi configurada. Verifique o servidor local do Paseo e tente novamente.",
         targetRequired: "O host SSH é obrigatório",
         invalidTarget: "Insira um host ssh:// válido",
         failedToConnect: "Não foi possível conectar por SSH. {{detail}}",
@@ -2182,7 +2202,8 @@ export const ptBR: TranslationResources = {
     reviewRemoteApproval: "{{lead}} · Revisar solicitação de aprovação",
     setMaintenance: "Designar este líder para a manutenção do Paseo",
     clearMaintenance: "Desativar o encaminhamento de manutenção do Paseo",
-    maintenanceConfirmation: "Escolha um líder com um espaço de desenvolvimento isolado do Paseo. Ele receberá relatórios de falhas sem dados sensíveis enviados por outros líderes.",
+    maintenanceConfirmation:
+      "Escolha um líder com um espaço de desenvolvimento isolado do Paseo. Ele receberá relatórios de falhas sem dados sensíveis enviados por outros líderes.",
     title: "Líderes de projeto",
     supervisor: "Coordenador",
     unavailable: "Líder de projeto indisponível",

@@ -681,6 +681,24 @@ export const ja: TranslationResources = {
         invalidUrl: "無効なブラウザURL",
         unsupportedProtocol: "サポートされていないブラウザURLをブロック: {{protocol}}",
       },
+      routing: {
+        tooltipHost: "{{hostName}} 経由で閲覧中。クリックしてローカルで閲覧。",
+        tooltipLocal: "ローカルで閲覧中。クリックして {{hostName}} 経由で閲覧。",
+        switchToLocal: "ブラウザルーティングを {{hostName}} からローカルに切り替え",
+        switchToHost: "ブラウザルーティングをローカルから {{hostName}} に切り替え",
+      },
+      proxy: {
+        connecting: "{{hostName}} に接続中...",
+        reconnecting: "{{hostName}} に再接続中...",
+        updateTitle: "このホスト経由で閲覧するには {{hostName}} を更新してください",
+        updateDescription: "このホストはまだブラウザプロキシに対応していません。",
+        routedTitle: "ルーティングされたホストではブラウザプロキシを利用できません",
+        routedDescription: "このホストに直接接続するか、ローカルで閲覧してください。",
+        offlineTitle: "{{hostName}} はオフラインです",
+        offlineDescription: "ホストの再接続を待つか、ローカルで閲覧してください。",
+        errorTitle: "ブラウザプロキシに接続できませんでした",
+        browseLocally: "ローカルで閲覧",
+      },
     },
     terminal: {
       hostDisconnected: "ホストが接続されていません",
@@ -1247,7 +1265,8 @@ export const ja: TranslationResources = {
         "優先設定のみ保存します。自動配置や既存ワークスペースの移動はまだ有効ではありません。",
       enableAutomaticDependencies: "依存関係の自動準備を有効にする",
       disableAutomaticDependencies: "依存関係の自動準備を無効にする",
-      automaticDependenciesDescription: "内蔵ストレージの新しい作業環境で npm の依存関係を準備し、再利用します。既存ファイルは置き換えません。",
+      automaticDependenciesDescription:
+        "内蔵ストレージの新しい作業環境で npm の依存関係を準備し、再利用します。既存ファイルは置き換えません。",
       preferInternal: "内蔵を優先する設定を保存",
       chooseWorktrees: "ワークツリーフォルダーを選択",
       chooseReleases: "依存元のリリースフォルダーを選択",
@@ -2045,7 +2064,8 @@ export const ja: TranslationResources = {
         connecting: "接続中...",
       },
       errors: {
-        delegation: "アプリの接続は保存しましたが、委任は設定できませんでした。ローカルの Paseo サーバーを確認して再試行してください。",
+        delegation:
+          "アプリの接続は保存しましたが、委任は設定できませんでした。ローカルの Paseo サーバーを確認して再試行してください。",
         targetRequired: "SSH ホストは必須です",
         invalidTarget: "有効な ssh:// ホストを入力してください",
         failedToConnect: "SSH で接続できません。{{detail}}",
@@ -2173,7 +2193,8 @@ export const ja: TranslationResources = {
     reviewRemoteApproval: "{{lead}} · 承認リクエストを確認",
     setMaintenance: "このリードを Paseo の保守担当にする",
     clearMaintenance: "Paseo の保守ルーティングを無効にする",
-    maintenanceConfirmation: "Paseo の分離された開発ワークスペースを持つリードのみを選択してください。他のリードから機密情報を除いた不具合報告が届きます。",
+    maintenanceConfirmation:
+      "Paseo の分離された開発ワークスペースを持つリードのみを選択してください。他のリードから機密情報を除いた不具合報告が届きます。",
     title: "プロジェクトリード",
     supervisor: "統括リード",
     unavailable: "利用できないプロジェクトリード",

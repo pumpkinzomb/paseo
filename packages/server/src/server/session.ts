@@ -160,11 +160,7 @@ import {
   toAgentPersistenceHandle,
 } from "./persistence-hooks.js";
 import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent/agent-loading.js";
-import {
-  sendPromptToAgent,
-  startAgentRun,
-  unarchiveAgentState,
-} from "./agent/agent-prompt.js";
+import { sendPromptToAgent, startAgentRun, unarchiveAgentState } from "./agent/agent-prompt.js";
 import {
   resolveCreateAgentTitles,
   resolveFirstAgentPromptTitle,
@@ -619,6 +615,10 @@ export interface SessionOptions {
   publishScriptStatusUpdate?: (message: ScriptStatusUpdateMessage) => void;
   logger: pino.Logger;
   downloadTokenStore: DownloadTokenStore;
+  createNetworkTunnelTicket?: (permissions: readonly DaemonPermission[]) => {
+    ticket: string;
+    expiresAtMs: number;
+  };
   pushNotifications: PushNotifications;
   paseoHome: string;
   worktreesRoot?: string;
@@ -898,6 +898,7 @@ export class Session {
       ),
   );
   private readonly browserToolsBroker: SessionOptions["browserToolsBroker"];
+  private readonly createNetworkTunnelTicket: SessionOptions["createNetworkTunnelTicket"];
   private readonly clientId: string;
   private readonly authorization: SessionAuthorization;
   private readonly nativeDesktopOwnerStorage: boolean;
@@ -1249,6 +1250,7 @@ export class Session {
       publishScriptStatusUpdate,
       logger,
       downloadTokenStore,
+      createNetworkTunnelTicket,
       pushNotifications,
       paseoHome,
       worktreesRoot,
@@ -1295,6 +1297,7 @@ export class Session {
       listConnectedClients,
     } = options;
     this.browserToolsBroker = options.browserToolsBroker;
+    this.createNetworkTunnelTicket = createNetworkTunnelTicket;
     this.clientId = clientId;
     this.authorization = new SessionAuthorization(permissions);
     this.answerVoiceBridge = voiceBridge;
@@ -4543,6 +4546,21 @@ export class Session {
           payload: { requestId: msg.requestId },
         });
         return;
+      case "network.tunnel.create_ticket.request": {
+        if (!this.createNetworkTunnelTicket) {
+          throw new Error("Network tunnel is not available on this session");
+        }
+        const issued = this.createNetworkTunnelTicket(this.getPermissions());
+        this.emit({
+          type: "network.tunnel.create_ticket.response",
+          payload: {
+            requestId: msg.requestId,
+            ticket: issued.ticket,
+            expiresAtMs: issued.expiresAtMs,
+          },
+        });
+        return;
+      }
     }
   }
 
@@ -4904,17 +4922,32 @@ export class Session {
           const address = { serverId: destination, agentId: projectLeadLink.projectLeadId };
           if (projectLeadLink.linked) {
             if (!this.connectedLeadHosts) throw new Error("Connected hosts are unavailable");
-            const target = await createToolHosts(this.connectedLeadHosts).use(destination, async (client) =>
-              (await client.fetchAgent(address.agentId))?.agent);
+            const target = await createToolHosts(this.connectedLeadHosts).use(
+              destination,
+              async (client) => (await client.fetchAgent(address.agentId))?.agent,
+            );
             if (!target || !isIndependentLead(target) || !target.workspaceId)
               throw new Error("Choose an active independent lead on the destination host");
-            await this.agentManager.rememberRemoteProjectLead(agentId, {
-              ...address, workspaceId: target.workspaceId, title: target.title ?? "Lead agent",
-            }, isAuthorized);
+            await this.agentManager.rememberRemoteProjectLead(
+              agentId,
+              {
+                ...address,
+                workspaceId: target.workspaceId,
+                title: target.title ?? "Lead agent",
+              },
+              isAuthorized,
+            );
           } else {
-            await this.agentManager.rememberRemoteProjectLead(agentId, {
-              ...address, workspaceId: "", title: "",
-            }, isAuthorized, false);
+            await this.agentManager.rememberRemoteProjectLead(
+              agentId,
+              {
+                ...address,
+                workspaceId: "",
+                title: "",
+              },
+              isAuthorized,
+              false,
+            );
           }
         } else {
           await this.agentManager.changeProjectLeadLink(agentId, projectLeadLink, isAuthorized);
@@ -5860,35 +5893,62 @@ export class Session {
         createAgent: async (id, _workspace, onReady) => {
           try {
             const { independentProjectLead, ...input } = request;
-            const create = () => this.createSessionAgent(
-              { ...input, type: "create_agent_request" },
-              id,
-              onReady,
-            );
+            const create = () =>
+              this.createSessionAgent({ ...input, type: "create_agent_request" }, id, onReady);
             if (!independentProjectLead) return await create();
-            if (!this.authorization.allowsPermission("workspace.write") || request.callerAgentId ||
-                !request.workspaceId || request.background || request.initialPrompt !== undefined ||
-                request.images?.length || request.attachments?.length || request.worktree ||
-                request.internal || request.autoArchive ||
-                Object.keys(request.labels).some((key) => key !== "paseo.role") ||
-                request.labels["paseo.role"] !== "assistant") {
-              throw new Error("Independent project lead creation requires an authorized visible workspace and no initial prompt.");
+            if (
+              !this.authorization.allowsPermission("workspace.write") ||
+              request.callerAgentId ||
+              !request.workspaceId ||
+              request.background ||
+              request.initialPrompt !== undefined ||
+              request.images?.length ||
+              request.attachments?.length ||
+              request.worktree ||
+              request.internal ||
+              request.autoArchive ||
+              Object.keys(request.labels).some((key) => key !== "paseo.role") ||
+              request.labels["paseo.role"] !== "assistant"
+            ) {
+              throw new Error(
+                "Independent project lead creation requires an authorized visible workspace and no initial prompt.",
+              );
             }
             const workspaceId = request.workspaceId;
             return await serializeProjectLeadCreation(this.agentManager, workspaceId, async () => {
               const workspace = await this.workspaceRegistry.get(workspaceId);
-              if (!workspace || workspace.archivedAt || workspace.background || workspace.untrustedSource ||
-                  workspace.workspacePurpose === "task" || workspace.workspacePurpose === "preparation" ||
-                  workspace.leadAssociation || workspace.parentWorkspaceId) {
-                throw new Error("Choose an active, visible project workspace on the destination host.");
+              if (
+                !workspace ||
+                workspace.archivedAt ||
+                workspace.background ||
+                workspace.untrustedSource ||
+                workspace.workspacePurpose === "task" ||
+                workspace.workspacePurpose === "preparation" ||
+                workspace.leadAssociation ||
+                workspace.parentWorkspaceId
+              ) {
+                throw new Error(
+                  "Choose an active, visible project workspace on the destination host.",
+                );
               }
-              const active = (await this.agentStorage.listByWorkspace(workspaceId))
-                .some((record) => !record.owner && isIndependentLead(record));
+              const active = (await this.agentStorage.listByWorkspace(workspaceId)).some(
+                (record) => !record.owner && isIndependentLead(record),
+              );
               if (active)
-                throw new Error("This workspace already has an independent lead. List its agents before retrying.");
+                throw new Error(
+                  "This workspace already has an independent lead. List its agents before retrying.",
+                );
               const { provider, model } = request.config;
-              if (!model || !(await this.providerSnapshotManager.listModels({ provider, cwd: workspace.cwd, wait: true }))
-                .some((candidate) => candidate.id === model)) {
+              if (
+                !model ||
+                !(
+                  await this.providerSnapshotManager.listModels({
+                    provider,
+                    cwd: workspace.cwd,
+                    wait: true,
+                  })
+                ).some((candidate) => candidate.id === model)
+              ) {
                 throw new Error("Select a model available on the destination host.");
               }
               return create();
@@ -6901,7 +6961,9 @@ export class Session {
                   metadata: request.metadata,
                   labels: {
                     "paseo.role": "assistant",
-                    ...(request.newSession ? { [DEFAULT_ASSISTANT_EXPLICIT_CREATE_LABEL]: "true" } : {}),
+                    ...(request.newSession
+                      ? { [DEFAULT_ASSISTANT_EXPLICIT_CREATE_LABEL]: "true" }
+                      : {}),
                     ...(request.handoff
                       ? {
                           "paseo.handoff.sourceAgentId": request.handoff.sourceAgentId,
@@ -8854,7 +8916,9 @@ export class Session {
         projectTitle: resolvedProjectRecord?.customName,
         pinnedAt: workspace.pinnedAt,
         records,
-      }) ? { unusedDefaultAssistantPlaceholder: true as const } : {}),
+      })
+        ? { unusedDefaultAssistantPlaceholder: true as const }
+        : {}),
       name: resolveWorkspaceDisplayName(workspace),
       title: workspace.title,
       pinnedAt: workspace.pinnedAt,
@@ -10916,7 +10980,8 @@ export class Session {
       !record.externalTaskPlacement &&
       !record.externalOwnerTaskOrigin &&
       (!prior ||
-        (prior.projectId && prior.recipeFingerprint !== projectDependencyRecipeAuthority(manual, true)));
+        (prior.projectId &&
+          prior.recipeFingerprint !== projectDependencyRecipeAuthority(manual, true)));
     const snapshot = automatically
       ? await buildAutomaticProjectDependencyRecipe(record, {
           home: this.paseoHome,
@@ -10966,7 +11031,8 @@ export class Session {
       current: () =>
         this.taskRecipeAuthority(record.projectId) === policy &&
         (automatically ||
-          projectDependencyRecipeAuthority(selectRecipe(record.projectId), projectScoped) === authority),
+          projectDependencyRecipeAuthority(selectRecipe(record.projectId), projectScoped) ===
+            authority),
       validateCurrent: async () => {
         await validateScope?.();
         const latestRecord = await this.workspaceRegistry.get(workspaceId);
@@ -12030,7 +12096,11 @@ export class Session {
     }
   }
 
-  private async continueAccountForDirectInput(agentId: string, messageId: string, fingerprint: string): Promise<string> {
+  private async continueAccountForDirectInput(
+    agentId: string,
+    messageId: string,
+    fingerprint: string,
+  ): Promise<string> {
     const selection = defaultAssistantSelection(this.agentManager, this.paseoHome);
     const releases: Array<() => void> = [];
     try {
@@ -12041,23 +12111,30 @@ export class Session {
         find: async (id) => {
           const agent = await this.getAgentPayloadById(id);
           return agent?.labels["paseo.role"] === "assistant" && !agent.archivedAt
-            ? { agent } : null;
+            ? { agent }
+            : null;
         },
         create: async (key, { agent }) => {
           const workspaceId = agent.workspaceId;
-          if (!workspaceId || this.agentMessages.hasPending(agent.id) ||
-              this.hasPendingTaskDelivery(agent.id) ||
-              this.voiceSessions.isActiveForAgent(agent.id) ||
-              this.answerVoiceBridge?.isActiveForAgent?.(agent.id) ||
-              this.workspaceSetupRuntime.isRunning(workspaceId))
+          if (
+            !workspaceId ||
+            this.agentMessages.hasPending(agent.id) ||
+            this.hasPendingTaskDelivery(agent.id) ||
+            this.voiceSessions.isActiveForAgent(agent.id) ||
+            this.answerVoiceBridge?.isActiveForAgent?.(agent.id) ||
+            this.workspaceSetupRuntime.isRunning(workspaceId)
+          )
             return null;
           const plan = await this.agentManager.inspectLeadAccountRollover(agent.id);
           if (!plan || plan.workspaceId !== workspaceId) return null;
           if (!this.terminalManager || this.terminalManager.getUnavailableError?.()) return null;
           for (const cwd of this.terminalManager.listDirectories()) {
-            if ((await this.terminalManager.getTerminals(cwd)).some(
-              (terminal) => terminal.workspaceId === workspaceId,
-            )) return null;
+            if (
+              (await this.terminalManager.getTerminals(cwd)).some(
+                (terminal) => terminal.workspaceId === workspaceId,
+              )
+            )
+              return null;
           }
           const created = await this.creationService.create({
             kind: "agent",
@@ -12070,7 +12147,9 @@ export class Session {
             readAgent: (id) => this.getAgentPayloadById(id),
             createAgent: async (id, _workspace, onReady) => {
               const successor = await this.agentManager.provisionLeadAccountContinuation(
-                agent.id, id, (release) => releases.push(release),
+                agent.id,
+                id,
+                (release) => releases.push(release),
               );
               const snapshot = await this.buildAgentPayload(successor);
               await onReady(snapshot);
@@ -12110,14 +12189,22 @@ export class Session {
     try {
       const agentId = resolved.agentId;
       let destinationAgentId = agentId;
-      const canContinueAccount = this.authorization.allowsPermission("workspace.write") &&
-        !msg.sourceAgentId && !msg.sessionMode && Boolean(msg.messageId) &&
-        !msg.images?.length && !msg.attachments?.length &&
-        !msg.text.trimStart().startsWith("/") && msg.activeTurnBehavior !== "steer" &&
-        Boolean(this.agentManager.getAgent(agentId)?.accountPoolBinding ??
-          (await this.agentStorage.get(agentId))?.accountPoolBinding);
+      const canContinueAccount =
+        this.authorization.allowsPermission("workspace.write") &&
+        !msg.sourceAgentId &&
+        !msg.sessionMode &&
+        Boolean(msg.messageId) &&
+        !msg.images?.length &&
+        !msg.attachments?.length &&
+        !msg.text.trimStart().startsWith("/") &&
+        msg.activeTurnBehavior !== "steer" &&
+        Boolean(
+          this.agentManager.getAgent(agentId)?.accountPoolBinding ??
+          (await this.agentStorage.get(agentId))?.accountPoolBinding,
+        );
       const selection = canContinueAccount
-        ? defaultAssistantSelection(this.agentManager, this.paseoHome) : null;
+        ? defaultAssistantSelection(this.agentManager, this.paseoHome)
+        : null;
 
       const prompt = buildAgentPrompt(msg.text, msg.images, msg.attachments);
       this.sessionLogger.trace(
@@ -12157,18 +12244,36 @@ export class Session {
           await receipt.dispatched;
           return;
         }
-        const leadLink = !msg.images?.length && !msg.attachments?.length
-          ? parseOwnerProjectLeadCommand(msg.text) : undefined;
+        const leadLink =
+          !msg.images?.length && !msg.attachments?.length
+            ? parseOwnerProjectLeadCommand(msg.text)
+            : undefined;
         if (leadLink) {
           const isAuthorized = () =>
-            Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) && !this.isCleanedUp &&
+            Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) &&
+            !this.isCleanedUp &&
             this.authorization.allowsPermission("workspace.manage") &&
             this.authorization.allowsPermission("access.manage");
-          if (!isAuthorized()) throw Error("Authenticated owner permission required to manage project leads");
-          const { coordinatorId, projectLeadId } = projectLeadPair(agentId, leadLink.agentId, leadLink.direction);
-          await this.agentManager.changeProjectLeadLink(coordinatorId, { projectLeadId, linked: true }, isAuthorized);
-          await this.agentManager.recordOwnerProjectLeadCommand(agentId, msg.text, msg.messageId)
-            .catch((error) => this.sessionLogger.warn({ err: error, agentId }, "Could not record linked-lead confirmation"));
+          if (!isAuthorized())
+            throw Error("Authenticated owner permission required to manage project leads");
+          const { coordinatorId, projectLeadId } = projectLeadPair(
+            agentId,
+            leadLink.agentId,
+            leadLink.direction,
+          );
+          await this.agentManager.changeProjectLeadLink(
+            coordinatorId,
+            { projectLeadId, linked: true },
+            isAuthorized,
+          );
+          await this.agentManager
+            .recordOwnerProjectLeadCommand(agentId, msg.text, msg.messageId)
+            .catch((error) =>
+              this.sessionLogger.warn(
+                { err: error, agentId },
+                "Could not record linked-lead confirmation",
+              ),
+            );
           return;
         }
         if (
@@ -12212,12 +12317,16 @@ export class Session {
         ? this.messageReceipts.send({
             agentId,
             messageId: msg.messageId,
-            ...(selection ? {
-              receiptOwnerAgentId: await selection.accountReceiptOwner(agentId),
-              prepareDestination: (fingerprint: string) =>
-                this.continueAccountForDirectInput(agentId, msg.messageId!, fingerprint),
-              onDestination: (id: string) => { destinationAgentId = id; },
-            } : {}),
+            ...(selection
+              ? {
+                  receiptOwnerAgentId: await selection.accountReceiptOwner(agentId),
+                  prepareDestination: (fingerprint: string) =>
+                    this.continueAccountForDirectInput(agentId, msg.messageId!, fingerprint),
+                  onDestination: (id: string) => {
+                    destinationAgentId = id;
+                  },
+                }
+              : {}),
             request: {
               prompt,
               sourceAgentId: msg.sourceAgentId,
