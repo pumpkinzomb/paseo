@@ -2357,6 +2357,15 @@ test(
     expect(parentPrompts[0]).toContain("approve or deny from this device");
     const child = (await destination.client.fetchAgent(childId))!.agent;
     expect(child.pendingPermissions).toHaveLength(1);
+    await expect.poll(async () => {
+      const timeline = await origin.client.fetchAgentTimeline(parent.id);
+      return timeline.entries.some(({ item }) => item.type === "tool_call" &&
+        item.agentMessage?.event === "permission-required" &&
+        item.agentMessage.sender.serverId === directory.hosts[0]!.serverId &&
+        item.agentMessage.sender.id === childId &&
+        item.metadata?.permissionRequestId === child.pendingPermissions[0]!.id);
+    }).toBe(true);
+
     const misrouted = await mcp.callTool({
       name: "respond_to_permission",
       arguments: {
