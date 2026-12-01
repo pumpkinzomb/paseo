@@ -658,6 +658,37 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+describe("Codex provider retry notices", () => {
+  test("surfaces only the active native turn's retry and never starts another turn", async () => {
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const provider = asInternals(session);
+    const event = {
+      threadId: "test-thread", turnId: "native-A", willRetry: true,
+      error: {
+        message: "connection detail withheld",
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+      },
+    };
+    await provider.handleNotification("turn/started", { threadId: event.threadId, turn: { id: event.turnId } });
+    await provider.handleNotification("error", { ...event, threadId: "foreign" });
+    await provider.handleNotification("error", { ...event, turnId: "stale" });
+    await provider.handleNotification("error", { ...event, willRetry: false });
+    expect(events.filter((entry) => entry.type === "timeline")).toEqual([]);
+    await provider.handleNotification("error", event);
+    await provider.handleNotification("error", event);
+    const notices = events.filter((entry) => entry.type === "timeline");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      type: "timeline", turnId: "test-turn",
+      item: { type: "notification", level: "warning", message: expect.stringContaining("(429)") },
+    });
+    expect(JSON.stringify(notices)).not.toContain("connection detail withheld");
+    expect(events.some((entry) => entry.type === "permission_requested")).toBe(false);
+  });
+});
+
 describe("Codex automatic review outcomes", () => {
   const method = "item/autoApprovalReview/completed";
   const denial = {

@@ -3108,6 +3108,22 @@ const AutoApprovalReviewCompletedSchema = z.object({
   }),
 });
 
+const CodexRetryNotificationSchema = z.object({
+  threadId: z.string().min(1),
+  turnId: z.string().min(1),
+  willRetry: z.literal(true),
+  error: z.object({ message: z.string(), codexErrorInfo: z.unknown().optional() }),
+});
+
+function codexRetryWasRateLimited(error: z.infer<typeof CodexRetryNotificationSchema>["error"]): boolean {
+  const details = toObjectRecord(error.codexErrorInfo);
+  for (const value of Object.values(details ?? {})) {
+    const nested = toObjectRecord(value);
+    if (nested?.httpStatusCode === 429) return true;
+  }
+  return /\b429\s+Too Many Requests\b/i.test(error.message);
+}
+
 const CodexNotificationSchema = z.union([
   z
     .object({ method: z.literal("thread/started"), params: ThreadStartedNotificationSchema })
@@ -3924,6 +3940,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   // in this app-server, so no other app-server can resume it and it is not reported.
   private savedThreadId: string | null = null;
   private currentTurnId: string | null = null;
+  private lastRetryNotice: { turnId: string; rateLimited: boolean } | null = null;
   private readonly completedAutoApprovalReviewIds = new Set<string>();
   private pendingForegroundTurnIdentification: {
     foregroundTurnId: string;
@@ -7106,6 +7123,10 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.handleNativePermissionResolved(notificationParams ?? null);
       return;
     }
+    if (method === "error") {
+      this.handleProviderRetryNotice(params);
+      return;
+    }
     const parsed = CodexNotificationSchema.parse({ method, params });
     this.traceParsedNotification(method, params, parsed);
     const route = this.resolveCodexThreadRoute(getCodexNotificationThreadId(parsed));
@@ -7126,6 +7147,29 @@ export class CodexAppServerAgentSession implements AgentSession {
     )
       this.background.changed(this.currentThreadId);
     await this.dispatchParsedNotification(parsed);
+  }
+
+  private handleProviderRetryNotice(params: unknown): void {
+    const parsed = CodexRetryNotificationSchema.safeParse(params);
+    if (!parsed.success) return; // Terminal failures continue to be handled by turn/completed.
+    const { threadId, turnId, error } = parsed.data;
+    if (threadId !== this.currentThreadId || turnId !== this.currentTurnId ||
+        !this.activeForegroundTurnId) return;
+    const rateLimited = codexRetryWasRateLimited(error);
+    if (this.lastRetryNotice?.turnId === turnId &&
+        (this.lastRetryNotice.rateLimited || !rateLimited)) return;
+    this.lastRetryNotice = { turnId, rateLimited };
+    this.emitEvent({
+      type: "timeline",
+      provider: CODEX_PROVIDER,
+      item: {
+        type: "notification",
+        level: "warning",
+        message: rateLimited
+          ? "Codex reported a rate limit (429) and is waiting to retry this turn. Paseo has not resent your message."
+          : "Codex is retrying its connection for this turn. Paseo has not resent your message.",
+      },
+    });
   }
 
   private handleAutoApprovalReviewCompleted(params: unknown): void {

@@ -29,6 +29,7 @@ const sourceSchema = z.discriminatedUnion("kind", [
     serverId: z.string().min(1).optional(),
     title: z.string().min(1).optional(),
     event: z.enum(["finished", "errored", "permission-required", "closed"]),
+    permissionRequestId: z.string().min(1).optional(),
   }),
 ]);
 export type AgentPromptSource = z.infer<typeof sourceSchema>;
@@ -82,7 +83,13 @@ export function formatAgentMessage(message: AgentMessage): string {
   const server = source?.serverId ? ` source-server-id="${escapeXml(source.serverId)}"` : "";
   const title = source?.title ? ` source-agent-title="${escapeXml(source.title)}"` : "";
   const event = source?.kind === "agent-notification" ? ` event="${source.event}"` : "";
-  return `<paseo-system version="1" ${attributes} message-id="${escapeXml(message.id)}"${server}${title}${event}>\n${escapeXml(message.text)}\n</paseo-system>`;
+  const request =
+    source?.kind === "agent-notification" &&
+    source.event === "permission-required" &&
+    source.permissionRequestId
+      ? ` permission-request-id="${escapeXml(source.permissionRequestId)}"`
+      : "";
+  return `<paseo-system version="1" ${attributes} message-id="${escapeXml(message.id)}"${server}${title}${event}${request}>\n${escapeXml(message.text)}\n</paseo-system>`;
 }
 
 export function parseAgentMessage(text: string): AgentMessage | null {
@@ -110,6 +117,9 @@ export function parseAgentMessage(text: string): AgentMessage | null {
     serverId: attributes.get("source-server-id"),
     event: attributes.get("event"),
     title: attributes.get("source-agent-title"),
+    ...(attributes.get("event") === "permission-required"
+      ? { permissionRequestId: attributes.get("permission-request-id") }
+      : {}),
   });
   if (!source.success) return null;
   return { id, source: source.data, text: body };
@@ -250,8 +260,20 @@ function projectAgentMessage(
     name: "agent_message",
     status: "completed",
     error: null,
-    ...(options?.providerInput && item.messageId
-      ? { metadata: { providerInputConfirmed: true } }
+    ...((options?.providerInput && item.messageId) ||
+    (source.kind === "agent-notification" &&
+      source.event === "permission-required" &&
+      source.permissionRequestId)
+      ? {
+          metadata: {
+            ...(options?.providerInput && item.messageId ? { providerInputConfirmed: true } : {}),
+            ...(source.kind === "agent-notification" &&
+            source.event === "permission-required" &&
+            source.permissionRequestId
+              ? { permissionRequestId: source.permissionRequestId }
+              : {}),
+          },
+        }
       : {}),
     detail: { type: "plain_text", text: message.text, icon: "bot" },
   };

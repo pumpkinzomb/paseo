@@ -555,6 +555,24 @@ export class UsageSourceRegistry {
         known.source.isEnabled?.() !== false &&
         this.activeCacheKeys().has(cacheKey)
       ) {
+        if (known.source.id === "claude" && entry.report.status === "unavailable") {
+          const problem = entry.report.problem;
+          const prior = cached?.entry.report;
+          const previousProblem = prior?.status === "unavailable" ? prior.problem : null;
+          if (problem.kind === "expired" &&
+              (previousProblem?.kind !== "expired" || previousProblem.expiresAt !== problem.expiresAt)) {
+            this.logger.warn(
+              { sourceId: "claude", kind: "expired", refreshAvailable: problem.refreshAvailable === true },
+              "Claude usage credential expired",
+            );
+          } else if (problem.kind === "rejected" &&
+              (previousProblem?.kind !== "rejected" || previousProblem.status !== problem.status)) {
+            this.logger.warn(
+              { sourceId: "claude", kind: "rejected", httpStatus: problem.status },
+              "Claude usage credential rejected",
+            );
+          }
+        }
         if (entry.report.status === "available") {
           this.successful.set(cacheKey, {
             fetchedAt: completedAt,

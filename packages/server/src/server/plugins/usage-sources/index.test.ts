@@ -1135,3 +1135,26 @@ test.each(["claude", "codex"] as const)(
     expect(await probe("personal")).toMatchObject({ availability: "unavailable" });
   },
 );
+
+test("Claude auth observations log a redacted reason once, separately from usage availability", async () => {
+  const warn = vi.fn();
+  const registry = new UsageSourceRegistry(Date.now, 300_000, { warn });
+  registry.register({
+    id: "claude",
+    label: "Claude",
+    discover: async () => [
+      { key: "sensitive-account-id", label: "sensitive-email", input: "sensitive-login" },
+    ],
+    fetch: async () => ({
+      status: "unavailable",
+      problem: { kind: "rejected", status: 401, refreshedBy: "claude" },
+    }),
+  });
+  await registry.listReports();
+  await registry.listReports({ forceRefresh: true });
+  expect(warn).toHaveBeenCalledExactlyOnceWith(
+    { sourceId: "claude", kind: "rejected", httpStatus: 401 },
+    "Claude usage credential rejected",
+  );
+  expect(JSON.stringify(warn.mock.calls)).not.toContain("sensitive-");
+});

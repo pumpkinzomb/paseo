@@ -326,6 +326,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           serverId: record.serverId ?? deps.serverId,
           title,
           event: finishNotificationEvents[reason],
+          ...(reason === "needs permission" && request ? { permissionRequestId: request.id } : {}),
         },
         activeTurnBehavior: "steer",
         unarchive: false,
