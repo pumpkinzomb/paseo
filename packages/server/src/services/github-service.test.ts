@@ -812,6 +812,21 @@ describe("ForgeService", () => {
     expect(runner.calls[1]?.args).toContain("number=526");
   });
 
+  it("fetches a same-number PR only from the remote for the repository queried by GitHub", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "paseo-fork-pr-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd });
+      execFileSync("git", ["remote", "add", "origin", "https://github.com/example/paseo.git"], { cwd });
+      execFileSync("git", ["remote", "add", "canonical", "git@github.com:getpaseo/paseo.git"], { cwd });
+      const fixture = createRunner([repoViewJson(), pullRequestCheckoutTargetJson()]);
+      const service = createGitHubService({ runner: fixture.runner, resolveGhPath: async () => "/usr/bin/gh" });
+      await expect(service.getPullRequestCheckoutTarget?.({ cwd, number: 526 }))
+        .resolves.toMatchObject({ checkoutRefs: [{ remoteName: "canonical", remoteRef: "refs/pull/526/head" }] });
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("populates repoOwner/repoName from a GitHub Enterprise PR URL", async () => {
     const runner = createRunner([
       currentPullRequestJson({ url: "https://github.acme.internal/acme/repo/pull/42" }),
