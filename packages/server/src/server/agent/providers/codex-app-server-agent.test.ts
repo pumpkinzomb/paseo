@@ -7474,6 +7474,27 @@ describe("Codex app-server provider", () => {
     ]);
   });
 
+  test.each([true, false])("detached lead resumes only the same Codex thread and cwd (%s)", async (verified) => {
+    const workspace = "/local/conversation/workspace";
+    const session = createSession({
+      cwd: workspace,
+      detachedLeadProjectCwd: "/disconnected/project",
+    });
+    session.currentThreadId = "original-thread";
+    const request = vi.fn(async (method: string) => method === "thread/loaded/list"
+      ? { data: [] }
+      : { thread: { id: "original-thread" }, cwd: verified ? workspace : "/different" });
+    session.client = { request };
+    const result = asInternals(session).ensureThreadLoaded();
+    if (verified) await expect(result).resolves.toBeUndefined();
+    else await expect(result).rejects.toThrow("did not verify the original thread");
+    expect(request).toHaveBeenCalledWith("thread/resume", {
+      threadId: "original-thread", excludeTurns: true, cwd: workspace,
+    });
+    expect(session.currentThreadId).toBe("original-thread");
+    expect(request.mock.calls.some(([method]) => method === "thread/start")).toBe(false);
+  });
+
   test("does not replace a persisted Codex thread when app-server resume fails", async () => {
     const session = createSession({ thinkingOptionId: "medium" });
     session.currentThreadId = "archived-thread-id";

@@ -54,6 +54,31 @@ export async function codexLeadRuntimePaths(
   return { home, codexHome: path.join(home, ".codex"), cwd: path.join(scope, "workspace") };
 }
 
+/** Reopen legacy threads in place: do not relocate the provider's HOME or transcript. */
+export async function detachedCodexLeadDirectory(paseoHome: string, agentId: string): Promise<string> {
+  if (!/^[a-f0-9-]{36}$/i.test(agentId)) throw new Error("Invalid detached lead identity");
+  const paths = await codexLeadRuntimePaths(paseoHome);
+  const cwd = path.join(paths.cwd, "detached", agentId);
+  // Validate the managed base and the exact candidate, before and after creation.
+  const verify = async () => {
+    await verifyCodexLeadRuntime({ version: 1, ...paths, projectCwd: cwd }, paseoHome);
+    if (await canonicalFuturePath(cwd) !== cwd)
+      throw new Error("The detached lead directory cannot be redirected.");
+    for (const candidate of [path.dirname(cwd), cwd]) {
+      try {
+        await lstat(path.join(candidate, ".git"));
+        throw new Error("Detached lead directories must not contain a Git checkout.");
+      } catch (error) {
+        if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+      }
+    }
+  };
+  await verify();
+  await mkdir(cwd, { recursive: true, mode: 0o700 });
+  await verify();
+  return cwd;
+}
+
 export async function verifyCodexLeadRuntime(
   runtime: CodexLeadRuntime,
   paseoHome = resolvePaseoHome(),

@@ -660,6 +660,8 @@ export interface AgentSessionConfig {
   daemonAppendSystemPrompt?: string;
   /** Runtime-only host instruction profile; never persisted or accepted from the wire. */
   instructionProfile?: "paseo-lead";
+  /** Host-only: the historical project path when a Codex Lead resumes in a safe local directory. */
+  detachedLeadProjectCwd?: string;
   modeId?: string;
   model?: string;
   thinkingOptionId?: string;

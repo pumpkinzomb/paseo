@@ -1,3 +1,4 @@
+import { detachedCodexLeadDirectory } from "./providers/codex/lead-runtime.js";
 import { ProjectLeadRequests, type ProjectLeadDirection } from "./project-lead-requests.js";
 import { ACCOUNT_PROFILE_ENV } from "./account-profile.js";
 import { chooseAccountProfile, type AccountPoolBinding, type AccountRoutePolicy, type AccountRouteProfile } from "./account-profile-router.js";
@@ -91,6 +92,7 @@ import { applyRecordPatch } from "../record-patch.js";
 import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
 import { basename, resolve } from "node:path";
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import {
   AGENT_LIFECYCLE_STATUSES,
@@ -347,6 +349,7 @@ interface NormalizeConfigOptions {
   labels?: Record<string, string>;
   resolveDefaultModel?: boolean;
   env?: Record<string, string>;
+  recoverMissingCodexLeadDirectory?: boolean;
   /** Defaults to interactive. A history load reads persisted state and runs nothing. */
   purpose?: AgentResumePurpose;
 }
@@ -1059,6 +1062,7 @@ export class AgentManager {
   private readonly deletingSessionWorkspaces = new Set<string>();
   private readonly inFlightAgentCloses = new Map<string, Promise<void>>();
   private readonly historySessions = new WeakSet<AgentSession>();
+  private readonly detachedLeadSessionDirectories = new WeakMap<AgentSession, string>();
   private readonly reloadedSessionCloses = new WeakMap<AgentSession, Promise<void>>();
   private readonly runtimeCleanupIdentities = new WeakMap<AgentSession, object>();
   private readonly collectingRuntimes = new Set<string>();
@@ -2410,6 +2414,9 @@ export class AgentManager {
         purpose,
         env: launchEnv,
         labels: options?.labels ?? record?.labels,
+        recoverMissingCodexLeadDirectory: Boolean(
+          record && !record.owner && isIndependentLead(record) && handle.provider === "codex",
+        ),
       },
     );
     const client = this.requireClient(handle.provider);
@@ -2423,7 +2430,7 @@ export class AgentManager {
     const launchContext = await this.buildLaunchContext(
       resolvedAgentId,
       client,
-      storedConfig.cwd,
+      launchConfig.cwd,
       paseoToolPolicy,
       launchEnv,
       {
@@ -2446,6 +2453,8 @@ export class AgentManager {
       currentResumeOptions,
     );
     if (purpose === "history") this.historySessions.add(session);
+    if (launchConfig.detachedLeadProjectCwd)
+      this.detachedLeadSessionDirectories.set(session, launchConfig.cwd);
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
     return this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
@@ -2628,6 +2637,11 @@ export class AgentManager {
       {
         env: existing.launchEnv,
         labels: existing.labels,
+        recoverMissingCodexLeadDirectory: Boolean(
+          handle?.provider === "codex" && !existing.owner && isIndependentLead({
+            ...existing, internal: existing.config.internal,
+          }),
+        ),
       },
     );
     const hadPreviousPaseoToolPolicy = this.paseoToolPolicies.has(agentId);
@@ -2635,7 +2649,7 @@ export class AgentManager {
     const launchContext = await this.buildLaunchContext(
       agentId,
       client,
-      storedConfig.cwd,
+      launchConfig.cwd,
       paseoToolPolicy,
       existing.launchEnv,
       {
@@ -2678,6 +2692,8 @@ export class AgentManager {
         : await client.createSession(providerLaunchConfig, launchContext);
       await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
       this.assertAcceptingAgentRegistrations();
+      if (launchConfig.detachedLeadProjectCwd)
+        this.detachedLeadSessionDirectories.set(session, launchConfig.cwd);
 
       if (rehydrateFromDisk) {
         // Wipe the in-memory timeline so registerSession mints a new epoch and
@@ -4646,8 +4662,9 @@ export class AgentManager {
         if (pendingRun.settled || this.agents.get(agentId) !== agent)
           throw new Error("This prompt was canceled while waiting for context maintenance.");
       }
-      if (needsManagedDependencyCheck(agent.config.cwd))
-        await ensureManagedDependenciesReady(agent.config.cwd);
+      const cwd = this.detachedLeadSessionDirectories.get(agent.session) ?? agent.config.cwd;
+      if (needsManagedDependencyCheck(cwd))
+        await ensureManagedDependenciesReady(cwd);
       const result = await agent.session.startTurn(
         await this.avatarPrompt(agentId, prompt),
         options,
@@ -4697,11 +4714,19 @@ export class AgentManager {
     }
   }
 
+  private needsDetachedLeadReopen(agent: ActiveManagedAgent): boolean {
+    return Boolean(this.paseoHome && agent.persistence?.provider === "codex" &&
+      !agent.owner && isIndependentLead({ ...agent, internal: agent.config.internal }) &&
+      !this.detachedLeadSessionDirectories.has(agent.session) && !existsSync(agent.config.cwd));
+  }
+
   private async ensureInteractiveSession(agentId: string): Promise<ActiveManagedAgent> {
     const agent = this.requireSessionAgent(agentId);
-    if (needsManagedDependencyCheck(agent.config.cwd))
-      await ensureManagedDependenciesReady(agent.config.cwd);
-    if (this.historySessions.has(agent.session)) {
+    const detach = this.needsDetachedLeadReopen(agent);
+    const cwd = this.detachedLeadSessionDirectories.get(agent.session) ?? agent.config.cwd;
+    if (!detach && needsManagedDependencyCheck(cwd))
+      await ensureManagedDependenciesReady(cwd);
+    if (this.historySessions.has(agent.session) || detach) {
       await this.runLifecycleMutation(agentId, () =>
         this.ensureInteractiveSessionUnlocked(agentId),
       );
@@ -4712,10 +4737,13 @@ export class AgentManager {
   /** Inside the agent's lane: a history session is upgraded before anything is applied to it. */
   private async ensureInteractiveSessionUnlocked(agentId: string): Promise<ActiveManagedAgent> {
     const agent = this.requireSessionAgent(agentId);
-    if (this.historySessions.has(agent.session)) {
+    const detach = this.needsDetachedLeadReopen(agent);
+    if (this.historySessions.has(agent.session) || detach) {
       const record = await this.registry?.get(agentId);
       if (record?.archivedAt) throw new Error(`Agent is archived: ${agentId}`);
-      // Reload validates the directory before releasing readable history.
+      if (detach && this.hasInFlightRun(agentId))
+        throw new Error("Wait for the active conversation before resuming with the project disconnected.");
+      // Reload validates the local directory before releasing readable history.
       await this.trackAgentRegistrationOperation(() => this.reloadAgentSessionInternal(agentId));
     }
     return this.requireSessionAgent(agentId);
@@ -4757,7 +4785,7 @@ export class AgentManager {
     if (this.collectingRuntimes.has(agentId) || (!this.agents.has(agentId) && this.registry))
       return this.streamAfterRuntimeCollection(agentId, prompt, options);
     const existingAgent = this.requireSessionAgent(agentId);
-    if (this.historySessions.has(existingAgent.session))
+    if (this.historySessions.has(existingAgent.session) || this.needsDetachedLeadReopen(existingAgent))
       return this.streamAfterHistoryLoad(agentId, prompt, options);
     this.logger.trace(
       {
@@ -9386,10 +9414,22 @@ export class AgentManager {
     agentId: string,
     options: NormalizeConfigOptions = {},
   ): Promise<PreparedSessionConfig> {
-    await ensureManagedDependenciesReady(config.cwd, { purpose: options.purpose });
+    let localConversationCwd: string | undefined;
+    if (options.recoverMissingCodexLeadDirectory && this.paseoHome && config.cwd &&
+        options.purpose !== "history") {
+      try {
+        await stat(config.cwd);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        localConversationCwd = await detachedCodexLeadDirectory(this.paseoHome, agentId);
+      }
+    }
+    if (!localConversationCwd) {
+      await ensureManagedDependenciesReady(config.cwd, { purpose: options.purpose });
+    }
     const storedConfig = await this.normalizeConfig(stripInternalPaseoMcpServer(config), {
       env: options.env,
-      purpose: options.purpose,
+      purpose: localConversationCwd ? "history" : options.purpose,
       resolveDefaultModel: options.resolveDefaultModel,
     });
     const paseoToolPolicy = this.paseoToolsEnabled
@@ -9410,7 +9450,13 @@ export class AgentManager {
       options.labels,
       this.leadPersona,
     );
-    return { storedConfig, launchConfig, paseoToolPolicy };
+    return {
+      storedConfig,
+      launchConfig: localConversationCwd
+        ? { ...launchConfig, cwd: localConversationCwd, detachedLeadProjectCwd: storedConfig.cwd }
+        : launchConfig,
+      paseoToolPolicy,
+    };
   }
 
   private async applyDaemonAppendSystemPrompt(
