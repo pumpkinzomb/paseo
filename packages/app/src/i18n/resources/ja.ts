@@ -2043,6 +2043,7 @@ export const ja: TranslationResources = {
         connecting: "接続中...",
       },
       errors: {
+        delegation: "アプリの接続は保存しましたが、委任は設定できませんでした。ローカルの Paseo サーバーを確認して再試行してください。",
         targetRequired: "SSH ホストは必須です",
         invalidTarget: "有効な ssh:// ホストを入力してください",
         failedToConnect: "SSH で接続できません。{{detail}}",

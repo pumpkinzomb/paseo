@@ -1,4 +1,4 @@
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { Pencil, RotateCw } from "lucide-react-native";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { DensityIcon } from "@/components/ui/density-icon";
@@ -202,6 +202,7 @@ function ReadyAnswerActions(
             agentId={agentId}
             serverId={serverId}
             {...target}
+            preservesToolActions={postTool}
           />
         ) : null}
         {postTool && canReroll && !target ? (
@@ -224,15 +225,11 @@ function ReadyAnswerActions(
           />
         ) : null}
       </View>
-      {postTool && props.plainTurnIssue === "toolActivity" ? (
-        <Text style={styles.hint}>{t("rewind.answerActions.preserveActions")}</Text>
-      ) : null}
     </View>
   );
 }
 
-const styles = StyleSheet.create((theme) => ({
-  hint: { fontSize: 12, color: theme.colors.foregroundMuted },
+const styles = StyleSheet.create(() => ({
   block: { alignItems: "flex-start", gap: 2 },
   actions: { flexDirection: "row", alignItems: "center", gap: 4 },
 }));

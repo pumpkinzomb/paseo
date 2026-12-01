@@ -516,6 +516,7 @@ export interface AgentAttentionRequiredNotification {
 type AgentConfigOverrides = Partial<Omit<AgentSessionConfig, "provider" | "cwd">>;
 
 export interface CreateAgentRequestOptions extends AgentConfigOverrides {
+  independentProjectLead?: true;
   agentId?: string;
   onEvent?: (snapshot: CreationSnapshot) => void;
   config?: AgentSessionConfig;
@@ -3555,6 +3556,13 @@ export class DaemonClient {
   }
 
   async createAgent(options: CreateAgentRequestOptions): Promise<AgentSnapshotPayload> {
+    if (
+      options.independentProjectLead &&
+      (!this.lastServerInfoMessage?.features?.independentProjectLeadCreation ||
+        !this.lastServerInfoMessage.features.creationLifecycle)
+    ) {
+      throw new Error("Update the destination host to create independent project leads remotely.");
+    }
     if (options.git !== undefined || options.worktreeName !== undefined) {
       throw new Error(
         "Legacy git/worktreeName agent placement was removed. Use createWorkspace({ source, agent, idempotencyKey }) or create a workspace first and pass workspaceId.",
@@ -3721,11 +3729,13 @@ export class DaemonClient {
     updates: {
       name?: string;
       labels?: Record<string, string>;
-      projectLeadLink?: { projectLeadId: string; linked: boolean };
+      projectLeadLink?: { projectLeadId: string; linked: boolean; serverId?: string };
     },
   ): Promise<void> {
     if (updates.projectLeadLink && !this.getLastServerInfoMessage()?.features?.projectLeadLinks)
       throw new Error("Update the host to manage project leads");
+    if (updates.projectLeadLink?.serverId && !this.getLastServerInfoMessage()?.features?.remoteProjectLeadLink)
+      throw new Error("Update the host to manage remote project leads");
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "update_agent_request",

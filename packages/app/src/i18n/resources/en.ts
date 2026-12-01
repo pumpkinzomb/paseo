@@ -2469,6 +2469,7 @@ export const en = {
         connecting: "Connecting...",
       },
       errors: {
+        delegation: "The app connection was saved, but lead delegation was not set up. Check the local daemon and retry.",
         targetRequired: "SSH host is required",
         invalidTarget: "Enter a valid ssh:// host",
         failedToConnect: "Unable to connect over SSH. {{detail}}",

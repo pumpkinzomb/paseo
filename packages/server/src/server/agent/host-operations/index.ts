@@ -1,7 +1,7 @@
 import type { AgentStreamEvent } from "../agent-sdk-types.js";
 import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
 import type { ActiveTurnBehavior, AgentSnapshotPayload } from "@getpaseo/protocol/messages";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   DaemonClient,
@@ -42,6 +42,7 @@ export type HostOperation = (
 ) => Promise<PaseoToolResult>;
 export interface HostOperations {
   createAgent: HostOperation;
+  createProjectLead: HostOperation;
   createWorkspace: HostOperation;
   listWorkspaces: HostOperation;
   sendPrompt: HostOperation;
@@ -219,6 +220,35 @@ export function createHostResolver(input: {
         throw new Error("This caller is restricted to its local working directory");
       return input.hosts().use(destination, async (client) =>
         action({
+          async createProjectLead(args) {
+            const parsed = z.object({
+              workspaceId: z.string().min(1),
+              title: z.string().min(1).max(60),
+              provider: z.string().min(1),
+              thinkingOptionId: z.string().optional(),
+            }).strict().parse(args);
+            const { provider, model } = resolveRequiredProviderModel(parsed.provider);
+            const workspace = await client.findWorkspace(parsed.workspaceId);
+            if (!workspace) throw new Error(`Workspace ${parsed.workspaceId} not found`);
+            const fingerprint = createHash("sha256").update(JSON.stringify([
+              input.serverId, input.callerAgentId, parsed.workspaceId, provider, model,
+              parsed.title, parsed.thinkingOptionId,
+            ])).digest("hex");
+            const snapshot = await client.createAgent({
+              independentProjectLead: true,
+              idempotencyKey: `project-lead:${fingerprint}`,
+              config: {
+                provider, model, cwd: workspace.workspaceDirectory, title: parsed.title,
+                thinkingOptionId: parsed.thinkingOptionId,
+              },
+              workspaceId: parsed.workspaceId,
+              labels: { "paseo.role": "assistant" },
+            });
+            return result({
+              agentId: snapshot.id, workspaceId: parsed.workspaceId,
+              title: snapshot.title ?? parsed.title,
+            });
+          },
           async createAgent(args) {
             const parsed = remoteCreate.parse(args);
             const { provider, model } = resolveRequiredProviderModel(parsed.provider);

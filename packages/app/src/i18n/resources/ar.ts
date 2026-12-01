@@ -2020,6 +2020,7 @@ export const ar: TranslationResources = {
         connecting: "جارٍ الاتصال...",
       },
       errors: {
+        delegation: "تم حفظ اتصال التطبيق، لكن تعذّر إعداد التفويض. تحقق من خادم Paseo المحلي وأعد المحاولة.",
         targetRequired: "مضيف SSH مطلوب",
         invalidTarget: "أدخل مضيف ssh:// صالحًا",
         failedToConnect: "تعذر الاتصال عبر SSH. {{detail}}",

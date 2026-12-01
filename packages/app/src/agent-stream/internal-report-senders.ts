@@ -1,6 +1,6 @@
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
-import { PROJECT_LEAD_LINKS_KEY, readProjectLeadIds } from "@getpaseo/protocol/project-lead-links";
+import { PROJECT_LEAD_LINKS_KEY, readProjectLeadIds, REMOTE_PROJECT_LEADS_KEY, readRemoteProjectLeads } from "@getpaseo/protocol/project-lead-links";
 
 type AgentSummary = {
   id: string;
@@ -23,6 +23,9 @@ export function collectInternalReportSenderKeys(
       const coordinator = agents.get(lead.agentId) ?? agentDetails.get(lead.agentId);
       for (const id of readProjectLeadIds(coordinator?.metadata?.[PROJECT_LEAD_LINKS_KEY])) {
         if (id !== lead.agentId) keys.add(JSON.stringify([host, id]));
+      }
+      for (const remote of readRemoteProjectLeads(coordinator?.metadata?.[REMOTE_PROJECT_LEADS_KEY])) {
+        if (remote.serverId !== host) keys.add(JSON.stringify([remote.serverId, remote.agentId]));
       }
     }
     for (const directory of [agents, agentDetails]) {

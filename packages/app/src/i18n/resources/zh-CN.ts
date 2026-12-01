@@ -1997,6 +1997,7 @@ export const zhCN: TranslationResources = {
         connecting: "正在连接...",
       },
       errors: {
+        delegation: "已保存应用连接，但未能设置任务委派。请检查本地 Paseo 服务后重试。",
         targetRequired: "SSH 主机为必填项",
         invalidTarget: "请输入有效的 ssh:// 主机",
         failedToConnect: "无法通过 SSH 连接。{{detail}}",

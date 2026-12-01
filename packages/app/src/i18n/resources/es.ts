@@ -2072,6 +2072,7 @@ export const es: TranslationResources = {
         connecting: "Conectando...",
       },
       errors: {
+        delegation: "Se guardó la conexión de la aplicación, pero no se configuró la delegación. Comprueba el servidor local de Paseo y vuelve a intentarlo.",
         targetRequired: "El host SSH es obligatorio",
         invalidTarget: "Introduce un host ssh:// válido",
         failedToConnect: "No se pudo conectar por SSH. {{detail}}",

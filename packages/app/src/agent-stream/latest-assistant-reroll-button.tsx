@@ -20,6 +20,7 @@ interface RerollButtonProps {
   agentId: string;
   provider: string;
   model: string;
+  preservesToolActions?: boolean;
   messageId: string;
   boundary: { epoch: string; seq: number };
 }
@@ -52,7 +53,11 @@ export function LatestAssistantRerollButton(props: RerollButtonProps) {
     try {
       const consent = await confirmDialog({
         title: t("rewind.actions.reroll"),
-        message: `${targetLabel}\n\n${t("rewind.rerollConsent")}`,
+        message: [
+          targetLabel,
+          t("rewind.rerollConsent"),
+          ...(props.preservesToolActions ? [t("rewind.answerActions.preserveActions")] : []),
+        ].join("\n\n"),
         confirmLabel: t("rewind.actions.reroll"),
         cancelLabel: t("common.actions.cancel"),
       });

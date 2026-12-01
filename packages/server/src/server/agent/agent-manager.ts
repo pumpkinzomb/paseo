@@ -5,6 +5,9 @@ import {
   isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
   readProjectLeadIds,
+  readRemoteProjectLeads,
+  REMOTE_PROJECT_LEADS_KEY,
+  type RemoteProjectLead,
 } from "@getpaseo/protocol/project-lead-links";
 import { planProjectLeadLink, type ProjectLeadLinkChange } from "./project-lead-links.js";
 import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
@@ -2152,8 +2155,10 @@ export class AgentManager {
     options: CreateAgentOptions,
   ): Promise<ManagedAgent> {
     // A fork/new agent is never implicitly a coordinator.
-    if (options.metadata && Object.hasOwn(options.metadata, PROJECT_LEAD_LINKS_KEY)) {
-      const { [PROJECT_LEAD_LINKS_KEY]: _link, ...metadata } = options.metadata;
+    if (options.metadata && (Object.hasOwn(options.metadata, PROJECT_LEAD_LINKS_KEY) ||
+        Object.hasOwn(options.metadata, REMOTE_PROJECT_LEADS_KEY))) {
+      const { [PROJECT_LEAD_LINKS_KEY]: _link, [REMOTE_PROJECT_LEADS_KEY]: _remote, ...metadata } =
+        options.metadata;
       options = { ...options, metadata };
     }
     const resolvedAgentId = validateAgentId(agentId ?? this.idFactory(), "createAgent");
@@ -3926,6 +3931,47 @@ export class AgentManager {
     await operation;
   }
 
+  async rememberRemoteProjectLead(
+    coordinatorId: string,
+    lead: RemoteProjectLead,
+    authorized: () => boolean,
+    linked = true,
+  ): Promise<void> {
+    return this.runLifecycleMutation(coordinatorId, async () => {
+      const coordinator = await this.requireRegistry().get(coordinatorId);
+      if (!coordinator || coordinator.owner || !isIndependentLead(coordinator) || !authorized())
+        throw Error("The coordinator is no longer an authorized independent lead.");
+      const live = this.agents.get(coordinatorId);
+      const metadata = live?.metadata ?? coordinator.metadata;
+      const current = readRemoteProjectLeads(metadata[REMOTE_PROJECT_LEADS_KEY]);
+      const matches = (entry: RemoteProjectLead) =>
+        entry.serverId === lead.serverId && entry.agentId === lead.agentId;
+      if (current.some(matches) === linked) return;
+      const next = linked ? [...current, lead] : current.filter((entry) => !matches(entry));
+      const patch = { [REMOTE_PROJECT_LEADS_KEY]: next.map((entry) => ({ ...entry })) };
+      if (!live) {
+        const record = await this.writeStoredMetadata(coordinatorId, { metadata: patch });
+        this.dispatchStoredAgentState(record);
+        return;
+      }
+      live.metadata = applyRecordPatch<JsonValue>(metadata, patch);
+      try {
+        await this.persistSnapshot(live);
+      } catch (error) {
+        live.metadata = metadata;
+        throw error;
+      }
+      this.emitState(live, { persist: false });
+    });
+  }
+
+  async listRememberedRemoteProjectLeads(coordinatorId: string): Promise<RemoteProjectLead[]> {
+    const coordinator = await this.requireRegistry().get(coordinatorId);
+    return coordinator && isIndependentLead(coordinator)
+      ? readRemoteProjectLeads(coordinator.metadata[REMOTE_PROJECT_LEADS_KEY])
+      : [];
+  }
+
   async listLinkedProjectLeads(coordinatorId: string) {
     const registry = this.requireRegistry();
     const coordinator = await registry.get(coordinatorId);
@@ -3950,7 +3996,7 @@ export class AgentManager {
     agentId: string,
     patch: Record<string, JsonValue | null>,
   ): Promise<AgentMetadata> {
-    if (Object.hasOwn(patch, PROJECT_LEAD_LINKS_KEY))
+    if (Object.hasOwn(patch, PROJECT_LEAD_LINKS_KEY) || Object.hasOwn(patch, REMOTE_PROJECT_LEADS_KEY))
       throw new Error("Use owner project lead controls to change supervision links.");
     if (Object.hasOwn(patch, LEAD_OBJECTIVE_KEY))
       throw new Error("Use the lead objective command to update the agreed objective.");

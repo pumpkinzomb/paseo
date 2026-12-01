@@ -6,6 +6,7 @@ export const HostAddSchema = z.object({
   label: z.string().max(256).optional(),
   metadata: HostMetadataSchema.optional(),
   sourceKey: z.string().min(1).max(256).optional(),
+  expectedServerId: z.string().min(1).max(256).optional(),
 });
 export const HostUpdateSchema = z.object({
   label: z.string().max(256).nullable().optional(),

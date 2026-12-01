@@ -1,3 +1,25 @@
+/** Outbound independent Leads created by this coordinator through a connected host. */
+export const REMOTE_PROJECT_LEADS_KEY = "paseo.remote-project-leads.v1";
+
+export interface RemoteProjectLead {
+  serverId: string;
+  agentId: string;
+  workspaceId: string;
+  title: string;
+}
+
+export function readRemoteProjectLeads(value: unknown): RemoteProjectLead[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const { serverId, agentId, workspaceId, title } = entry;
+    return [serverId, agentId, workspaceId, title].every((field) =>
+      typeof field === "string" && field.length > 0)
+      ? [{ serverId, agentId, workspaceId, title }]
+      : [];
+  });
+}
+
 /** Host-owned metadata on the coordinator. It is not a worker ownership label. */
 export const PROJECT_LEAD_LINKS_KEY = "paseo.project-lead-links.v1";
 

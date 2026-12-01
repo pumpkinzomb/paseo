@@ -245,7 +245,9 @@ test("post-tool edit preserves the tool row and never enables reroll or ordinary
   );
   expect(screen.queryByText("reroll-action")).toBeNull();
   expect(screen.queryByText("omit-action")).toBeNull();
+  expect(screen.queryByText("rewind.answerActions.preserveActions")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "rewind.actions.editAnswer" }));
+  expect(screen.getByText("rewind.answerActions.preserveActions")).toBeTruthy();
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "new text" } });
   fireEvent.click(screen.getByRole("button", { name: "rewind.saveAnswer" }));
   await waitFor(() =>

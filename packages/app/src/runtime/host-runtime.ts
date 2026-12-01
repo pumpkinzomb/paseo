@@ -2113,14 +2113,38 @@ export class HostRuntimeStore {
     daemonPort?: number;
     password?: string;
     label?: string;
-  }): Promise<{ profile: HostProfile; serverId: string; hostname: string | null }> {
-    return this.probeAndUpsertConnection({
+    delegation?: { localServerId: string | null; sshUri: string };
+  }): Promise<{
+    profile: HostProfile;
+    serverId: string;
+    hostname: string | null;
+    delegationFailed?: boolean;
+  }> {
+    const result = await this.probeAndUpsertConnection({
       label: input.label,
-      // The daemon hashes and compares the password verbatim (`paseo daemon
-      // set-password` keeps what it reads), so whitespace is significant here.
-      password: input.password ? input.password : undefined,
+      // The daemon compares the password verbatim; whitespace is significant.
+      password: input.password || undefined,
       connection: createRemoteSshHostConnection(input),
     });
+    if (!input.delegation || input.delegation.localServerId === result.serverId) return result;
+    if (!input.delegation.localServerId) return { ...result, delegationFailed: true };
+    const origin = this.getClient(input.delegation.localServerId);
+    if (!origin?.isConnected || !origin.getLastServerInfoMessage()?.features?.connectedHostIdentityPin)
+      return { ...result, delegationFailed: true };
+    try {
+      const uri = new URL(input.delegation.sshUri);
+      if (input.password) uri.searchParams.set("password", input.password);
+      const host = await origin.addHost({
+        connection: uri.toString(),
+        expectedServerId: result.serverId,
+        label: result.profile.label,
+      });
+      if (!host.enabled || host.status === "error") return { ...result, delegationFailed: true };
+    } catch {
+      // The direct connection is saved. Never expose the credential-bearing URI in the UI or logs.
+      return { ...result, delegationFailed: true };
+    }
+    return result;
   }
 
   // A pairing link (a URL, a QR code, or a pasted link) asks the user to
@@ -3152,13 +3176,7 @@ export interface HostMutations {
     password?: string;
     label?: string;
   }) => Promise<{ profile: HostProfile; serverId: string; hostname: string | null }>;
-  probeAndUpsertRemoteSshConnection: (input: {
-    host: string;
-    sshPort?: number;
-    daemonPort?: number;
-    password?: string;
-    label?: string;
-  }) => Promise<{ profile: HostProfile; serverId: string; hostname: string | null }>;
+  probeAndUpsertRemoteSshConnection: HostRuntimeStore["probeAndUpsertRemoteSshConnection"];
   beginLinkPairing: () => LinkPairing;
   renameHost: (serverId: string, label: string) => Promise<void>;
   setHostColor: (serverId: string, color: HostColor) => Promise<void>;

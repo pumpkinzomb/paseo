@@ -68,6 +68,19 @@ function clickReroll() {
   fireEvent.click(screen.getByRole("button", { name: "rewind.actions.reroll" }));
 }
 
+test("shows the retained tool notice only in the post-tool reroll confirmation", async () => {
+  fakes.confirm.mockResolvedValueOnce(false);
+  render(<LatestAssistantRerollButton {...props} preservesToolActions />);
+  expect(screen.queryByText("rewind.answerActions.preserveActions")).toBeNull();
+  clickReroll();
+  await waitFor(() => expect(fakes.confirm).toHaveBeenCalledWith(
+    expect.objectContaining({
+      message: expect.stringContaining("rewind.answerActions.preserveActions"),
+    }),
+  ));
+  expect(fakes.generate).not.toHaveBeenCalled();
+});
+
 test("uses the exact current native provider and preserves the original until separately selected", async () => {
   render(
     <>

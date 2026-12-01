@@ -1,6 +1,6 @@
 # Connected hosts
 
-A saved host belongs to the daemon that stores it. The app's saved connections remain a separate list.
+A saved host belongs to the daemon that stores it. The app's saved connections remain a separate list. On desktop, connecting via Remote SSH also registers the probed host with the local daemon for lead delegation. This does not grant reverse access, replace a saved connection, or re-enable a disabled registration.
 Connect A to B through `paseo --host A host` or `paseo.hosts`. Consumers select B by its learned `serverId`; management uses the stable
 `registrationId` created before B is reachable.
 
@@ -37,6 +37,16 @@ accept `serverId`; omission selects the calling daemon. Remote creation requires
 destination workspace and explicit provider/model. Caller filesystem defaults apply only on the
 calling daemon. Prompting a remote child acknowledges acceptance and uses the existing idle wait for
 finish notifications. Remote agent lists have no caller-directory default; pass `cwd` to filter them.
+
+An authenticated independent Lead can call `create_project_lead` with a remote
+`serverId` and a visible destination `workspaceId`. The destination must support
+independent Lead creation, validate the model locally, and admit workspace writes.
+Retrying the same request returns the same identity; a different request is not
+allowed to create a second independent Lead in that workspace. This creates
+an independent conversation, without a worker parent. The coordinator’s managed
+Lead list stores the destination server and agent IDs even when the host is
+offline; it grants no additional permissions or global reassignment rights. The authenticated owner may also add an existing independent Lead to this list or unlink it without changing the destination Lead or its workers. Send assignments with `send_agent_prompt` and the same `serverId`
+to receive results.
 
 The parent’s Subagents track shows qualified children across connected hosts. Opening a child uses
 the ordinary conversation on the destination's session. The runtime selects among that host's

@@ -141,11 +141,17 @@ export class ConnectedHosts {
           "This source key already exists. Update its registration explicitly.",
         );
       }
+      if (input.expectedServerId === this.self.serverId)
+        throw new HostError("self_host", "Cannot connect this daemon to itself");
+      const matching = input.expectedServerId
+        ? this.rows.find((row) => row.serverId === input.expectedServerId)
+        : undefined;
+      if (matching) return this.summary(matching);
       if (this.rows.length >= 128)
         throw new HostError("resource_limit", "Remove a host before adding another (limit 128)");
       const row: Saved = {
         registrationId: `hst_${randomUUID()}`,
-        serverId: null,
+        serverId: input.expectedServerId ?? null,
         connection: input.connection,
         label: input.label ?? null,
         metadata: input.metadata ?? {},

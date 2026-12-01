@@ -2071,6 +2071,7 @@ export const fr: TranslationResources = {
         connecting: "Connexion…",
       },
       errors: {
+        delegation: "La connexion de l’application a été enregistrée, mais la délégation n’a pas été configurée. Vérifiez le serveur Paseo local et réessayez.",
         targetRequired: "L’hôte SSH est requis",
         invalidTarget: "Saisissez un hôte ssh:// valide",
         failedToConnect: "Impossible de se connecter en SSH. {{detail}}",

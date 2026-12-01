@@ -1,3 +1,6 @@
+import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { createToolHosts } from "./agent/host-operations/index.js";
+import { serializeProjectLeadCreation } from "./agent/project-lead-links.js";
 import { parseOwnerProjectLeadCommand, projectLeadPair } from "./agent/project-lead-requests.js";
 import { isRegisteredMaintenanceLead } from "./agent/tools/paseo-product-gap.js";
 import { verifyTaskFailedDependencyScratch } from "./workspace-managed-dependencies.js";
@@ -940,6 +943,7 @@ export class Session {
 
   private readonly projectRegistry: ProjectRegistry;
   private readonly workspaceRegistry: WorkspaceRegistry;
+  private readonly connectedLeadHosts?: ConnectedHosts;
   private readonly agentDirectory: AgentDirectory;
   private readonly directorySync: DirectorySyncService;
   private readonly filesystem: SessionFileSystem;
@@ -1341,6 +1345,7 @@ export class Session {
     this.agentStorage = agentStorage;
     this.projectRegistry = projectRegistry;
     this.workspaceRegistry = workspaceRegistry;
+    this.connectedLeadHosts = options.connectedHosts;
     this.directorySync = resolveDirectorySync(directorySync);
     this.workspaceLabelService = resolveWorkspaceLabelService(workspaceLabelService);
     this.filesystem = filesystem ?? nodeSessionFileSystem;
@@ -4892,7 +4897,26 @@ export class Session {
           this.authorization.allowsPermission("access.manage");
         if (!isAuthorized())
           throw new Error("Authenticated owner permission required to manage project leads");
-        await this.agentManager.changeProjectLeadLink(agentId, projectLeadLink, isAuthorized);
+        const destination = projectLeadLink.serverId;
+        if (destination && destination !== this.serverId) {
+          const address = { serverId: destination, agentId: projectLeadLink.projectLeadId };
+          if (projectLeadLink.linked) {
+            if (!this.connectedLeadHosts) throw new Error("Connected hosts are unavailable");
+            const target = await createToolHosts(this.connectedLeadHosts).use(destination, async (client) =>
+              (await client.fetchAgent(address.agentId))?.agent);
+            if (!target || !isIndependentLead(target) || !target.workspaceId)
+              throw new Error("Choose an active independent lead on the destination host");
+            await this.agentManager.rememberRemoteProjectLead(agentId, {
+              ...address, workspaceId: target.workspaceId, title: target.title ?? "Lead agent",
+            }, isAuthorized);
+          } else {
+            await this.agentManager.rememberRemoteProjectLead(agentId, {
+              ...address, workspaceId: "", title: "",
+            }, isAuthorized, false);
+          }
+        } else {
+          await this.agentManager.changeProjectLeadLink(agentId, projectLeadLink, isAuthorized);
+        }
         this.emitForSource(
           {
             type: "update_agent_response",
@@ -5833,11 +5857,40 @@ export class Session {
         },
         createAgent: async (id, _workspace, onReady) => {
           try {
-            return await this.createSessionAgent(
-              { ...request, type: "create_agent_request" },
+            const { independentProjectLead, ...input } = request;
+            const create = () => this.createSessionAgent(
+              { ...input, type: "create_agent_request" },
               id,
               onReady,
             );
+            if (!independentProjectLead) return await create();
+            if (!this.authorization.allowsPermission("workspace.write") || request.callerAgentId ||
+                !request.workspaceId || request.background || request.initialPrompt !== undefined ||
+                request.images?.length || request.attachments?.length || request.worktree ||
+                request.internal || request.autoArchive ||
+                Object.keys(request.labels).some((key) => key !== "paseo.role") ||
+                request.labels["paseo.role"] !== "assistant") {
+              throw new Error("Independent project lead creation requires an authorized visible workspace and no initial prompt.");
+            }
+            const workspaceId = request.workspaceId;
+            return await serializeProjectLeadCreation(this.agentManager, workspaceId, async () => {
+              const workspace = await this.workspaceRegistry.get(workspaceId);
+              if (!workspace || workspace.archivedAt || workspace.background || workspace.untrustedSource ||
+                  workspace.workspacePurpose === "task" || workspace.workspacePurpose === "preparation" ||
+                  workspace.leadAssociation || workspace.parentWorkspaceId) {
+                throw new Error("Choose an active, visible project workspace on the destination host.");
+              }
+              const active = (await this.agentStorage.listByWorkspace(workspaceId))
+                .some((record) => !record.owner && isIndependentLead(record));
+              if (active)
+                throw new Error("This workspace already has an independent lead. List its agents before retrying.");
+              const { provider, model } = request.config;
+              if (!model || !(await this.providerSnapshotManager.listModels({ provider, cwd: workspace.cwd, wait: true }))
+                .some((candidate) => candidate.id === model)) {
+                throw new Error("Select a model available on the destination host.");
+              }
+              return create();
+            });
           } catch (error) {
             throw new WorktreeRequestError(toWorktreeWireError(error));
           }

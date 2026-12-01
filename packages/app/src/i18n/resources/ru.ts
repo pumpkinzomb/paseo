@@ -2058,6 +2058,7 @@ export const ru: TranslationResources = {
         connecting: "Подключение...",
       },
       errors: {
+        delegation: "Подключение приложения сохранено, но делегирование не настроено. Проверьте локальный сервер Paseo и повторите попытку.",
         targetRequired: "Укажите хост SSH",
         invalidTarget: "Укажите корректный хост ssh://",
         failedToConnect: "Не удалось подключиться по SSH. {{detail}}",

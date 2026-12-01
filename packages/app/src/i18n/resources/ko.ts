@@ -2452,6 +2452,7 @@ export const ko: TranslationResources = {
         connecting: "연결 중...",
       },
       errors: {
+        delegation: "앱 연결은 저장했지만 리드 위임 연결은 설정하지 못했습니다. 이 맥의 Paseo 서버를 확인하고 다시 시도하세요.",
         targetRequired: "SSH 호스트가 필요합니다",
         invalidTarget: "유효한 ssh:// 호스트를 입력하세요",
         failedToConnect: "SSH로 연결할 수 없습니다. {{detail}}",

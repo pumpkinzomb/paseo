@@ -2053,6 +2053,7 @@ export const ptBR: TranslationResources = {
         connecting: "Conectando...",
       },
       errors: {
+        delegation: "A conexão do aplicativo foi salva, mas a delegação não foi configurada. Verifique o servidor local do Paseo e tente novamente.",
         targetRequired: "O host SSH é obrigatório",
         invalidTarget: "Insira um host ssh:// válido",
         failedToConnect: "Não foi possível conectar por SSH. {{detail}}",

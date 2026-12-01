@@ -137,6 +137,39 @@ test("SDK saves unreachable hosts, rejects syntax and preserves source identity 
   expect((await paseo.hosts.list()).hosts).toEqual([]);
 });
 
+test("app registrations pin the probed daemon and reuse an existing disabled host", async () => {
+  const a = await daemon();
+  const b = await daemon();
+  const wire = await hostWire(b);
+  const { paseo } = await api(a);
+  const { self } = await paseo.hosts.list();
+
+  await expect(paseo.hosts.add({ connection: wire.connection, expectedServerId: self.serverId }))
+    .rejects.toMatchObject({ code: "self_host" });
+  const mismatched = await paseo.hosts.add({
+    connection: wire.connection,
+    expectedServerId: "srv_wrong_destination",
+  });
+  await expect.poll(async () =>
+    (await paseo.hosts.list()).hosts.find((host) => host.registrationId === mismatched.registrationId),
+  ).toMatchObject({
+    serverId: "srv_wrong_destination",
+    status: "error",
+    error: { code: "server_id_mismatch" },
+  });
+  await paseo.hosts.remove(mismatched.registrationId);
+
+  const expectedServerId = (await (await api(b)).paseo.hosts.list()).self.serverId;
+  const saved = await paseo.hosts.add({ connection: wire.connection, expectedServerId });
+  await expect.poll(async () =>
+    (await paseo.hosts.list()).hosts.find((host) => host.registrationId === saved.registrationId),
+  ).toMatchObject({ serverId: expectedServerId, status: "online" });
+  await paseo.hosts.update(saved.registrationId, { enabled: false });
+  await expect(paseo.hosts.add({ connection: wire.connection, expectedServerId }))
+    .resolves.toMatchObject({ registrationId: saved.registrationId, enabled: false });
+  expect((await paseo.hosts.list()).hosts).toHaveLength(1);
+});
+
 test("ordinary routed APIs isolate scopes and enforce one-hop, disable and origin disposal", async () => {
   const b = await daemon();
   const wire = await hostWire(b);
@@ -1547,6 +1580,107 @@ test("cancelling a logical scope during admission settles it and releases its ow
   endpoint.close();
   await delivery.close();
 });
+
+test("an existing bound lead discovers and creates an independent lead on a newly connected host", async () => {
+  const launchServers = new Map<string, { url: string; headers?: Record<string, string> }>();
+  const parentPrompts: string[] = [];
+  const a = await daemon({
+    agentClients: createTestAgentClients({
+      supportsMcpServers: true,
+      beforeCreateSession: async (config) => {
+        const server = config.mcpServers?.paseo;
+        if (server?.type !== "http") return;
+        const id = new URL(server.url).searchParams.get("callerAgentId");
+        if (id) launchServers.set(id, server);
+      },
+      onStartTurn: (prompt, config) => {
+        if (config.title === "Coordinator") parentPrompts.push(JSON.stringify(prompt));
+      },
+    }),
+  });
+  const b = await daemon();
+  const { paseo, client } = await api(a);
+  const bApi = await api(b);
+  const parent = await client.createAgent({
+    provider: "claude", cwd: a.staticDir, title: "Coordinator",
+    labels: { "paseo.role": "assistant" },
+  });
+  const launch = launchServers.get(parent.id);
+  expect(launch?.headers?.Authorization).toBeTruthy();
+  const mcp = new Client({ name: "independent-fleet-lead", version: "1" });
+  cleanup.push(() => mcp.close());
+  await mcp.connect(new StreamableHTTPClientTransport(new URL(launch!.url), {
+    requestInit: { headers: launch!.headers },
+  }));
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const response = await mcp.callTool({ name, arguments: args });
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    return z.record(z.string(), z.unknown()).parse(response.structuredContent);
+  };
+  expect(await call("list_hosts")).toMatchObject({ hosts: [] });
+  const { self: { serverId } } = await bApi.paseo.hosts.list();
+  const registration = {
+    connection: `127.0.0.1:${b.port}`, expectedServerId: serverId, label: "Fleet B",
+  };
+  const saved = await paseo.hosts.add(registration);
+  await expect(paseo.hosts.add(registration)).resolves.toMatchObject({
+    registrationId: saved.registrationId,
+  });
+  await online(paseo);
+  expect(await call("list_hosts")).toMatchObject({ hosts: [{ serverId, status: "online" }] });
+  const { workspaceId } = await call("create_workspace", {
+    serverId, isolation: "local", path: b.staticDir, forProjectLead: true,
+    title: "Destination project",
+  });
+  const input = { serverId, workspaceId, title: "Remote independent lead", provider: "claude/sonnet" };
+  const remote = await call("create_project_lead", input);
+  expect(remote).toMatchObject({ serverId, workspaceId, managedByCaller: true });
+  expect(await call("create_project_lead", input)).toMatchObject({ agentId: remote.agentId });
+  expect(await call("list_project_leads")).toMatchObject({
+    leads: [{ serverId, agentId: remote.agentId, workspaceId, title: input.title }],
+  });
+  await paseo.hosts.update(saved.registrationId, { enabled: false });
+  expect(await call("list_project_leads")).toMatchObject({
+    leads: [{ serverId, agentId: remote.agentId, status: "unavailable" }],
+  });
+  await paseo.hosts.update(saved.registrationId, { enabled: true });
+  await online(paseo);
+  const lead = (await bApi.client.fetchAgent(String(remote.agentId)))?.agent;
+  expect(lead?.labels).toEqual({ "paseo.role": "assistant" });
+  expect(lead?.workspaceId).toBe(workspaceId);
+  const duplicate = await mcp.callTool({
+    name: "create_project_lead", arguments: { ...input, title: "Different lead" },
+  });
+  expect(duplicate.isError).toBe(true);
+  await call("send_agent_prompt", {
+    serverId, agentId: remote.agentId, prompt: "Read-only independent lead smoke",
+  });
+  await expect.poll(() => parentPrompts.join("\n"), { timeout: 12000 })
+    .toContain(`Agent ${remote.agentId}`);
+  const otherDirectory = join(b.staticDir, "other-lead");
+  await mkdir(otherDirectory);
+  const existing = await bApi.client.createAgent({
+    provider: "claude", cwd: otherDirectory, title: "Existing lead",
+    labels: { "paseo.role": "assistant" },
+  });
+  const link = { projectLeadId: existing.id, serverId, linked: true };
+  await expect(client.updateAgent(parent.id, { projectLeadLink: link }))
+    .rejects.toThrow("Authenticated owner permission");
+  const owner = new DaemonClient({
+    url: `ws://127.0.0.1:${a.port}/ws`,
+    localCredential: async () => (await readFile(join(a.paseoHome, "local-credential"), "utf8")).trim(),
+  });
+  await owner.connect();
+  cleanup.push(() => owner.close());
+  await owner.updateAgent(parent.id, { projectLeadLink: link });
+  expect(await call("list_project_leads")).toMatchObject({
+    leads: expect.arrayContaining([{ serverId, agentId: existing.id, title: "Existing lead",
+      workspaceId: existing.workspaceId, status: expect.any(String) }]),
+  });
+  await owner.updateAgent(parent.id, { projectLeadLink: { ...link, linked: false } });
+  expect(await call("list_project_leads")).toMatchObject({ leads: [{ agentId: remote.agentId }] });
+  expect((await bApi.client.fetchAgent(existing.id))?.agent.labels).toEqual({ "paseo.role": "assistant" });
+}, 60000);
 
 test(
   "agent MCP discovers hosts, creates children on self and B, and notifies their parent",

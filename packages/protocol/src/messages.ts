@@ -1132,6 +1132,7 @@ export const UpdateAgentRequestMessageSchema = z.object({
   labels: z.record(z.string(), z.string()).optional(),
   projectLeadLink: z.object({
     projectLeadId: z.string().min(1).max(160),
+    serverId: z.string().min(1).max(256).optional(),
     linked: z.boolean(),
   }).optional(),
   requestId: z.string(),
@@ -2163,6 +2164,7 @@ export const CreateAgentRequestMessageSchema = z.object({
 /** Resource IDs are optional on creation; supplied IDs retain their identity on replay. */
 export const AgentCreateRequestSchema = CreateAgentRequestMessageSchema.extend({
   type: z.literal("agent.create.request"),
+  independentProjectLead: z.literal(true).optional(),
   agentId: z.uuid().optional(),
   attachments: z.array(AgentAttachmentSchema).optional(),
   subscribe: z.boolean().optional(),
@@ -2173,6 +2175,7 @@ export const WorkspaceInitialAgentSchema = AgentCreateRequestSchema.omit({
   requestId: true,
   idempotencyKey: true,
   subscribe: true,
+  independentProjectLead: true,
   workspaceId: true,
   worktree: true,
   worktreeName: true,
@@ -4793,6 +4796,9 @@ export const ServerInfoStatusPayloadSchema = z
         backgroundAgents: z.boolean().optional(),
         providersSnapshot: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
+        connectedHostIdentityPin: z.boolean().optional(),
+        independentProjectLeadCreation: z.boolean().optional(),
+        remoteProjectLeadLink: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
         usageSetting: z.boolean().optional(),

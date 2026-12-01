@@ -36,7 +36,7 @@ import type { Logger } from "pino";
 
 import type { AgentMode, AgentProvider, AgentSessionConfig } from "../agent-sdk-types.js";
 import type { AgentManager } from "../agent-manager.js";
-import { ActiveTurnBehaviorSchema, AgentProfileSchema } from "@getpaseo/protocol/messages";
+import { ActiveTurnBehaviorSchema, AgentProfileSchema, type AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import type { DaemonConfigStore } from "../../daemon-config-store.js";
 import { featuresFromControls } from "@getpaseo/protocol/option-controls";
 import {
@@ -755,6 +755,7 @@ function createToolCatalog(
   const builtinNames = new Set<string>();
   const hostTools = new Map([
     ["create_agent", "createAgent"],
+    ["create_project_lead", "createProjectLead"],
     ["create_workspace", "createWorkspace"],
     ["list_workspaces", "listWorkspaces"],
     ["send_agent_prompt", "sendPrompt"],
@@ -773,6 +774,7 @@ function createToolCatalog(
     },
     local: {
       createAgent: (args, context) => localHostOperations.get("create_agent")!(args, context),
+      createProjectLead: (args, context) => localHostOperations.get("create_project_lead")!(args, context),
       createWorkspace: (args, context) =>
         localHostOperations.get("create_workspace")!(args, context),
       listWorkspaces: (args, context) => localHostOperations.get("list_workspaces")!(args, context),
@@ -811,6 +813,7 @@ function createToolCatalog(
             : { ...(original as z.ZodRawShape), ...selector },
       };
       handler = async ({ serverId, ...input }, context) => {
+        if (name === "create_project_lead") requireProjectLeadCoordinator();
         const destination = serverId ?? options.serverId;
         const remoteNotification = await prepareRemoteNotification(name, destination, input);
         try {
@@ -820,6 +823,18 @@ function createToolCatalog(
           if (response.isError) await remoteNotification?.reject();
           else remoteNotification?.accept();
           await registerRemoteCreation(name, destination, input, response);
+          if (name === "create_project_lead" && destination && destination !== options.serverId &&
+              callerAgentId && !response.isError) {
+            const lead = z.object({ agentId: z.string(), workspaceId: z.string(), title: z.string() })
+              .parse(response.structuredContent);
+            try {
+              await agentManager.rememberRemoteProjectLead(callerAgentId, { ...lead, serverId: destination },
+                () => { requireProjectLeadCoordinator(); return true; });
+            } catch (error) {
+              throw new Error(`Remote Lead ${lead.agentId} exists on ${destination}, but could not be saved to your Lead list. Retry the exact same request to recover the link: ${error instanceof Error ? error.message : String(error)}`);
+            }
+            response.structuredContent = { ...lead, managedByCaller: true };
+          }
           return {
             ...response,
             structuredContent: {
@@ -2638,7 +2653,7 @@ function createToolCatalog(
       {
         title: "Create an independent project lead",
         description:
-          "When the user asks for a separate lead, create it in its own visible, registered project workspace. It appears as a normal Lead, owns its own workers, and is linked to you for supervision, not parent-owned. Use create_workspace with forProjectLead:true first if needed. Repeating creation in the same workspace reuses your linked lead. Then assign the objective with send_agent_prompt. Use create_agent for temporary workers instead.",
+          "When the user asks for a separate lead, create it in its own visible, registered project workspace. It appears as a normal Lead, owns its own workers, and is linked to you for supervision, not parent-owned. Use create_workspace with forProjectLead:true first if needed. For a connected remote host pass its serverId and an existing destination workspaceId; the independent lead is saved to your managed Lead list without becoming a temporary worker. Retrying the same remote creation returns the same lead. Then assign the objective with send_agent_prompt. Use create_agent for temporary workers instead.",
         inputSchema: z.object({
           workspaceId: z.string().trim().min(1),
           title: commonCreateAgentFields.title,
@@ -2648,7 +2663,10 @@ function createToolCatalog(
         outputSchema: {
           agentId: z.string(),
           workspaceId: z.string(),
-          reused: z.boolean(),
+          reused: z.boolean().optional(),
+          managedByCaller: z.boolean().optional(),
+          title: z.string().optional(),
+          serverId: z.string().optional(),
         },
       },
       async ({ workspaceId, title, provider, thinkingOptionId }) => {
@@ -2799,21 +2817,38 @@ function createToolCatalog(
     "list_project_leads",
     {
       title: "List managed project leads",
-      description: "List independent project leads linked to you, whether you created them or the owner linked them. Use their agentId with send_agent_prompt to delegate a project objective; each lead manages its own workers. These links do not grant new access or approvals.",
+      description: "List independent project leads linked to you, whether you created them or the owner linked them. Use their agentId and, for remote leads, their serverId with send_agent_prompt to delegate a project objective; each lead manages its own workers. These links do not grant new access or approvals.",
       inputSchema: {},
       outputSchema: { leads: z.array(z.object({
         agentId: z.string(),
         workspaceId: z.string(),
         title: z.string(),
         status: z.string(),
+        serverId: z.string().optional(),
       })) },
     },
-    async () => {
+    async (_args, context) => {
       if (!callerAgentId) throw new PaseoToolInputError("This tool requires an agent-scoped session.");
-      return {
-        content: [],
-        structuredContent: ensureValidJson({ leads: await agentManager.listLinkedProjectLeads(callerAgentId) }),
-      };
+      const local = await agentManager.listLinkedProjectLeads(callerAgentId);
+      const saved = options.agentCallerBound
+        ? await agentManager.listRememberedRemoteProjectLeads(callerAgentId) : [];
+      const directory = saved.length
+        ? await hostResolver.directory().catch(() => null) : null;
+      const remote = await Promise.all(saved.map(async (lead) => {
+        if (!directory?.hosts.some((host) => host.serverId === lead.serverId && host.status === "online"))
+          return { ...lead, status: "unavailable" };
+        try {
+          const result = await hostResolver.use(lead.serverId, (host) =>
+            host.getStatus({ agentId: lead.agentId }, context));
+          const { snapshot } = result.structuredContent as { snapshot?: AgentSnapshotPayload };
+          if (snapshot && isIndependentLead(snapshot) && snapshot.workspaceId === lead.workspaceId)
+            return { ...lead, title: snapshot.title ?? lead.title, status: snapshot.status };
+        } catch {
+          // A disconnected route does not erase the saved management relationship.
+        }
+        return { ...lead, status: "unavailable" };
+      }));
+      return { content: [], structuredContent: ensureValidJson({ leads: [...local, ...remote] }) };
     },
   );
 

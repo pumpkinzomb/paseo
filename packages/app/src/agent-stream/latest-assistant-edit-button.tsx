@@ -116,7 +116,9 @@ export function LatestAssistantEditButton(props: AssistantEditProps) {
               <Text accessibilityRole="header" style={styles.heading}>
                 {t("rewind.actions.editAnswer")}
               </Text>
-              <Text style={styles.text}>{t("rewind.editAnswerBody")}</Text>
+              <Text style={styles.text}>
+                {t(props.allowPostTool ? "rewind.answerActions.preserveActions" : "rewind.editAnswerBody")}
+              </Text>
               <EditingTextInput
                 ref={input}
                 accessibilityLabel={t("rewind.actions.editAnswer")}
