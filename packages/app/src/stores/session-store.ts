@@ -1906,11 +1906,20 @@ export const useSessionStore = create<SessionStore>()(
           if (session.pendingPermissions === nextPerms) {
             return prev;
           }
+          const observed = new Map(nextPerms);
+          for (const [key, item] of observed) {
+            const previous = session.pendingPermissions.get(key);
+            const firstSeenAt = previous?.agentId === item.agentId &&
+              previous.request.id === item.request.id
+              ? previous.firstSeenAt ?? Date.now()
+              : Date.now();
+            if (item.firstSeenAt !== firstSeenAt) observed.set(key, { ...item, firstSeenAt });
+          }
           return {
             ...prev,
             sessions: {
               ...prev.sessions,
-              [serverId]: { ...session, pendingPermissions: nextPerms },
+              [serverId]: { ...session, pendingPermissions: observed },
             },
           };
         });

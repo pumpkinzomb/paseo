@@ -264,6 +264,8 @@ export const zhCN: TranslationResources = {
     },
   },
   agentStream: {
+    firstResponseWait: "正在等待首次响应",
+    firstResponseChecking: "正在检查",
     empty: "开始和这个 Agent 对话...",
     scrollToBottom: "滚动到底部",
     historyLoadFailed: "无法加载智能体历史记录",

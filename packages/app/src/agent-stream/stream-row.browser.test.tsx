@@ -21,6 +21,11 @@ vi.mock("@/plugins/timeline", async (load) => ({
   useInstalledTimelineTransform: () => pluginProbe.transform,
 }));
 
+const remoteApprovalProbe = vi.hoisted(() => ({ select: vi.fn((): unknown[] => []) }));
+vi.mock("@/project-leads/use-linked-remote-approvals", () => ({
+  useLinkedRemoteApprovals: remoteApprovalProbe.select,
+}));
+
 const wirePaneContext = {
   id: "avatar-wire-agent",
   serverId: "avatar-wire-host",
@@ -54,6 +59,7 @@ let root: Root;
 let host: HTMLDivElement;
 
 beforeEach(() => {
+  remoteApprovalProbe.select.mockReset().mockReturnValue([]);
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -86,6 +92,57 @@ const turnHostLayout: StreamLayoutItem = {
   frameOrder: "content-then-footer",
   phase: "complete",
 };
+
+it("approves the linked lead's tool from the coordinator conversation through the destination client", async () => {
+  useSessionStore.getState().initializeSession(wirePaneContext.serverId, null);
+  const query = new QueryClient();
+  const respond = vi.fn().mockResolvedValue(undefined);
+  remoteApprovalProbe.select.mockReturnValue([{
+    lead: { serverId: "mini", workspaceId: "trader", agentId: "trader-lead", title: "Trader Lead" },
+    client: { getLastServerInfoMessage: () => ({ hostname: "Mac mini" }), respondToPermissionAndWait: respond },
+    permissions: [{
+      key: "remote-request",
+      agentId: "trader-lead",
+      request: { id: "remote-request", kind: "tool", name: "Install Node 22", provider: "codex" },
+    }],
+  }]);
+  try {
+    host.style.cssText = "display:flex;flex-direction:column;width:600px;height:500px";
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={query}>
+          <ToastProvider>
+            <PaneFocusProvider value={createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true })}>
+              <AgentStreamView
+                agentId={wirePaneContext.id}
+                serverId={wirePaneContext.serverId}
+                context={wirePaneContext}
+                streamItems={[turnHost]}
+                pendingPermissions={new Map()}
+                turnPresentation={wireTurnPresentation}
+                revealInitialHistory
+                historyPagination={wireHistoryPagination}
+              />
+            </PaneFocusProvider>
+          </ToastProvider>
+        </QueryClientProvider>,
+      );
+    });
+    expect(host.textContent).toContain("Mac mini · Trader Lead");
+    await act(async () => {
+      await page.getByTestId("permission-request-accept").click();
+    });
+    expect(respond).toHaveBeenCalledExactlyOnceWith(
+      "trader-lead", "remote-request", { behavior: "allow", selectedActionId: "accept" }, 15000,
+    );
+  } finally {
+    query.clear();
+    useSessionStore.setState((state) => {
+      const { [wirePaneContext.serverId]: _testSession, ...sessions } = state.sessions;
+      return { sessions };
+    });
+  }
+});
 
 it("renders a revised row again when its layout is unchanged", () => {
   // The turn's open state lives outside the row, as `getCollapsedTurn` reads it in view.tsx.

@@ -135,6 +135,9 @@ import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import { submitAgentInput } from "@/composer/submit";
+import { dispatchRemoteApprovalReply, selectRemoteApprovalReply } from "@/project-leads/approval-reply";
+import { selectLinkedRemoteToolApprovals } from "@/project-leads/remote-approvals";
+import { isIndependentLead, readRemoteProjectLeads, REMOTE_PROJECT_LEADS_KEY } from "@getpaseo/protocol/project-lead-links";
 import { ComposerRecall } from "@/composer/recall";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { ComposerKeyboardScopeProvider, useComposerKeyboardScope } from "@/composer/keyboard-scope";
@@ -1605,6 +1608,7 @@ function ComposerContentImpl({
     | null
   >(null);
   const onSubmitMessageRef = useRef(onSubmitMessage);
+  const activeApprovalReplies = useRef(new Set<string>());
 
   const addImages = useCallback(
     (images: ImageAttachment[]) => {
@@ -1776,6 +1780,17 @@ function ComposerContentImpl({
       outgoingAttachments: ComposerAttachment[],
       forceSend?: boolean,
     ) => {
+      const sessions = useSessionStore.getState().sessions;
+      const origin = sessions[serverId];
+      const coordinator = origin?.agents.get(agentId) ?? origin?.agentDetails.get(agentId);
+      const approvals = !readOnly && !isAgentRunning && !outgoingAttachments.length &&
+        !hasExternalContent && !onSubmitMessageRef.current && coordinator && isIndependentLead(coordinator)
+        ? readRemoteProjectLeads(coordinator.metadata?.[REMOTE_PROJECT_LEADS_KEY]).flatMap((lead) => {
+            const result = selectLinkedRemoteToolApprovals(serverId, lead, sessions[lead.serverId]);
+            return result ? [{ lead, ...result }] : [];
+          })
+        : [];
+      const approval = selectRemoteApprovalReply(outgoingMessage, origin?.agentStreamTail.get(agentId), approvals);
       const result = await submitAgentInput({
         message: outgoingMessage,
         attachments: outgoingAttachments,
@@ -1794,7 +1809,12 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          await submitMessage(submitText, submitAttachments);
+          if (!approval) {
+            await submitMessage(submitText, submitAttachments);
+            return;
+          }
+          await dispatchRemoteApprovalReply(approval, activeApprovalReplies.current);
+          onMessageSent?.();
         },
         clearDraft,
         setUserInput: replaceUserInput,
@@ -1814,13 +1834,17 @@ function ComposerContentImpl({
       });
     },
     [
+      agentId,
       allowEmptySubmit,
       beginSubmit,
       clearDraft,
       completeSubmit,
       hasExternalContent,
       isAgentRunning,
+      onMessageSent,
       queueMessage,
+      readOnly,
+      serverId,
       setSelectedAttachments,
       replaceUserInput,
       submitBehavior,

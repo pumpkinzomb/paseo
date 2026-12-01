@@ -22,6 +22,7 @@ import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { mergeProviderPreferences, useFormPreferences } from "@/hooks/use-form-preferences";
 import { resolveProviderDefinition } from "@/utils/provider-definitions";
 import { useToast } from "@/contexts/toast-context";
+import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import { toErrorMessage } from "@/utils/error-messages";
 import { showProviderNoticeToast } from "@/utils/provider-notice-toast";
 import type { AgentMode } from "@getpaseo/protocol/agent-types";
@@ -260,6 +261,7 @@ export function useLiveAgentModeControl(
   );
   const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
   const { updatePreferences } = useFormPreferences();
+  const isLocalDaemon = useIsLocalDaemon(serverId);
   const toast = useToast();
   const { entries: snapshotEntries } = useProvidersSnapshot(serverId, { cwd: slice?.cwd });
 
@@ -272,24 +274,30 @@ export function useLiveAgentModeControl(
   const handleSelectMode = useCallback(
     (modeId: string) => {
       if (!client || !slice?.provider) return;
-      void updatePreferences((current) =>
-        mergeProviderPreferences({
-          preferences: current,
-          provider: slice.provider,
-          updates: { mode: modeId || undefined },
-        }),
-      ).catch((error) => {
-        console.warn("[AgentModeControl] persist mode preference failed", error);
-      });
+      const provider = slice.provider;
       void client
         .setAgentMode(agentId, modeId)
-        .then((notice) => showProviderNoticeToast(toast, notice))
+        .then((notice) => {
+          showProviderNoticeToast(toast, notice);
+          // A remote Lead's execution mode is a grant to that session only.
+          // It must never seed defaults for agents on this or other hosts.
+          if (!isLocalDaemon) return;
+          void updatePreferences((current) =>
+            mergeProviderPreferences({
+              preferences: current,
+              provider,
+              updates: { mode: modeId || undefined },
+            }),
+          ).catch((error) => {
+            console.warn("[AgentModeControl] persist mode preference failed", error);
+          });
+        })
         .catch((error) => {
           console.warn("[AgentModeControl] setAgentMode failed", error);
           toast.error(toErrorMessage(error));
         });
     },
-    [agentId, client, slice?.provider, toast, updatePreferences],
+    [agentId, client, isLocalDaemon, slice?.provider, toast, updatePreferences],
   );
 
   return useMemo(() => {

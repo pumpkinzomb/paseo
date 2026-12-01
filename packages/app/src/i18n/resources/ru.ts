@@ -266,6 +266,8 @@ export const ru: TranslationResources = {
     },
   },
   agentStream: {
+    firstResponseWait: "Ожидание первого ответа",
+    firstResponseChecking: "Проверяем",
     empty: "Начните общаться с этим агентом...",
     scrollToBottom: "Прокрутить вниз",
     historyLoadFailed: "Не удалось загрузить историю агента",

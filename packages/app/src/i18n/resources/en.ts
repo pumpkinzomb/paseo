@@ -643,6 +643,8 @@ export const en = {
     },
   },
   agentStream: {
+    firstResponseWait: "Waiting for the first response",
+    firstResponseChecking: "Checking",
     empty: "Start chatting with this agent...",
     scrollToBottom: "Scroll to bottom",
     historyLoadFailed: "Couldn't load agent history",

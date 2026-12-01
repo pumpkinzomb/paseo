@@ -264,6 +264,8 @@ export const ar: TranslationResources = {
     },
   },
   agentStream: {
+    firstResponseWait: "بانتظار الرد الأول",
+    firstResponseChecking: "جارٍ التحقق",
     empty: "ابدأ الدردشة مع هذا الوكيل...",
     scrollToBottom: "قم بالتمرير إلى الأسفل",
     historyLoadFailed: "تعذر تحميل سجل الوكيل",

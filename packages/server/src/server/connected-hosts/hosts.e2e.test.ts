@@ -2262,6 +2262,39 @@ test(
   },
 );
 
+test("owner changes the execution mode of only the selected remote session", async () => {
+  const a = await daemon({ agentClients: createTestAgentClients() });
+  const b = await daemon({ agentClients: createTestAgentClients() });
+  const origin = await api(a);
+  const destination = await api(b);
+  const config = { provider: "codex", modeId: "default" } as const;
+  const [local, remote, sibling] = await Promise.all([
+    origin.client.createAgent({ ...config, cwd: a.staticDir }),
+    destination.client.createAgent({ ...config, cwd: b.staticDir }),
+    destination.client.createAgent({ ...config, cwd: b.staticDir }),
+  ]);
+  await origin.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
+  const serverId = (await online(origin.paseo)).hosts[0]!.serverId!;
+  const route = createHostClient(`127.0.0.1:${b.port}`, {
+    clientId: "routed-mode-owner",
+    reconnect: { enabled: false },
+    transportFactory: createHostChannelTransport(origin.client, serverId, "routed-mode-owner", null),
+  });
+  cleanup.push(() => route.close());
+  await route.connect();
+  expect(route.getLastServerInfoMessage()?.serverId).toBe(serverId);
+  await route.setAgentMode(remote.id, "plan");
+  expect((await destination.client.fetchAgent(remote.id))?.agent.currentModeId).toBe("plan");
+  expect((await destination.client.fetchAgent(sibling.id))?.agent.currentModeId).toBe("default");
+  expect((await origin.client.fetchAgent(local.id))?.agent.currentModeId).toBe("default");
+  await b.daemon.agentManager.flush();
+  await b.daemon.agentManager.closeAgent(remote.id);
+  const reopened = await route.fetchAgent(remote.id);
+  expect(reopened?.agent.currentModeId).toBe("plan");
+  await route.setAgentMode(remote.id, "default");
+  expect((await destination.client.fetchAgent(remote.id))?.agent.currentModeId).toBe("default");
+});
+
 test(
   "remote finish observation survives a permission checkpoint until resumed completion",
   { timeout: 30000 },

@@ -8,6 +8,8 @@ export interface PendingPermission {
   key: string;
   agentId: string;
   request: AgentPermissionRequest;
+  /** Local receipt time; never bind an old chat question to a newer request. */
+  firstSeenAt?: number;
 }
 
 // Agent info interface is provided by SessionContext's Agent type

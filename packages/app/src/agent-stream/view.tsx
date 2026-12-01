@@ -2,6 +2,7 @@ import { getPlainAssistantTurnIssue } from "./plain-assistant-turn";
 import { getLaterAnswerContext } from "./later-answer-context";
 import { LatestAssistantAnswerActions } from "./latest-assistant-answer-actions";
 import { useHostFeature } from "@/runtime/host-features";
+import { useLinkedRemoteApprovals } from "@/project-leads/use-linked-remote-approvals";
 import { CallTranscript } from "@/voice/call-transcript";
 import { isVisibleTaskChatItem } from "./presentation";
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
@@ -94,6 +95,7 @@ import {
   type InFlightTurnForkHandler,
   type TurnContentStrategy,
 } from "./turn-footer";
+import { getFirstResponseStatus } from "./first-response-wait";
 import { resolveBottomOverlayTailInset } from "./bottom-overlay-inset";
 import { layoutStream, type StreamLayoutItem } from "./layout";
 import {
@@ -1148,13 +1150,33 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [pendingPermissions, agentId],
     );
 
-    const pendingPermissionsNode = useMemo(
-      () =>
-        renderPendingPermissionsNode({
-          pendingPermissions: pendingPermissionItems,
-          client,
-        }),
-      [client, pendingPermissionItems],
+    const remoteApprovals = useLinkedRemoteApprovals(resolvedServerId, agentId, Boolean(readOnly));
+    const pendingPermissionsNode = useMemo(() => {
+      const local = renderPendingPermissionsNode({ pendingPermissions: pendingPermissionItems, client });
+      if (remoteApprovals.length === 0) return local;
+      return (
+        <>
+          {local}
+          {remoteApprovals.map(({ lead, client: destination, permissions }) => (
+            <View key={JSON.stringify([lead.serverId, lead.agentId])} style={stylesheet.permissionsContainer}>
+              <Text style={permissionStyles.question}>
+                {t("projectLeads.reviewRemoteApproval", {
+                  lead: [destination.getLastServerInfoMessage()?.hostname, lead.title].filter(Boolean).join(" · "),
+                })}
+              </Text>
+              {permissions.map((permission) => (
+                <PermissionRequestCard key={permission.key} permission={permission} client={destination} />
+              ))}
+            </View>
+          ))}
+        </>
+      );
+    }, [client, pendingPermissionItems, remoteApprovals, t]);
+    const firstResponseStatus = useMemo(
+      () => isTurnActive && pendingPermissionItems.length === 0 && remoteApprovals.length === 0
+        ? getFirstResponseStatus(effectiveTurnPresentation.turnId, effectiveStreamItems)
+        : null,
+      [effectiveStreamItems, effectiveTurnPresentation.turnId, isTurnActive, pendingPermissionItems.length, remoteApprovals.length],
     );
     const turnFooterNode = useMemo(
       () =>
@@ -1162,6 +1184,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           <TurnFooter
             isRunning={isTurnActive}
             inFlightTurnStartedAt={baseRenderModel.turnTiming.runningStartedAt}
+            firstResponseStatus={firstResponseStatus}
             host={bottomTurnFooterHost}
             strategy={streamRenderStrategy}
             supportsTimelineCursor={supportsAgentForkContextCursor}
@@ -1177,6 +1200,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         readOnly,
         isTurnActive,
         baseRenderModel.turnTiming.runningStartedAt,
+        firstResponseStatus,
         bottomTurnFooterHost,
         streamRenderStrategy,
         supportsAgentForkContextCursor,

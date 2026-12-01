@@ -267,6 +267,8 @@ export const fr: TranslationResources = {
     },
   },
   agentStream: {
+    firstResponseWait: "En attente de la première réponse",
+    firstResponseChecking: "Vérification en cours",
     empty: "Commencez à discuter avec cet agent…",
     scrollToBottom: "Faire défiler vers le bas",
     historyLoadFailed: "Impossible de charger l’historique de l’agent",

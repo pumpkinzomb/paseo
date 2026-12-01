@@ -47,7 +47,7 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
   if (params.reason === "needs permission" && params.permissionRequest) {
     sections.push(
       params.remote
-        ? "This approval belongs to the destination host. For a linked project lead, ask the user to open Project leads in this Paseo app and review the request there. The user can approve or deny from this device without opening the other computer. Do not call the local `respond_to_permission` tool for this remote request or treat delegation as approval."
+        ? "This approval belongs to the destination host. For a linked project lead, the user can approve or deny from this device without opening the other computer. Direct them to the inline tool approval card in this conversation if visible; otherwise use Project leads to open the linked lead. Ask once for the specific action, then wait for its resolution; do not reissue the same action. Do not call the local `respond_to_permission` tool for this remote request or treat delegation as approval."
         : "Respond with `respond_to_permission` using the `agentId` and `requestId` below only if you have the user's approval for the specific action.",
       `<permission-request>\n${JSON.stringify(
         {

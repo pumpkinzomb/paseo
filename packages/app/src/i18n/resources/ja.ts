@@ -266,6 +266,8 @@ export const ja: TranslationResources = {
     },
   },
   agentStream: {
+    firstResponseWait: "最初の応答を待っています",
+    firstResponseChecking: "確認中",
     empty: "このエージェントとチャットを始めましょう...",
     scrollToBottom: "下にスクロール",
     historyLoadFailed: "エージェントの履歴を読み込めませんでした",

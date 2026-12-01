@@ -349,9 +349,13 @@ interface NormalizeConfigOptions {
   labels?: Record<string, string>;
   resolveDefaultModel?: boolean;
   env?: Record<string, string>;
-  recoverMissingCodexLeadDirectory?: boolean;
+  recoverMissingLeadDirectory?: boolean;
   /** Defaults to interactive. A history load reads persisted state and runs nothing. */
   purpose?: AgentResumePurpose;
+}
+
+function supportsDetachedLeadConversation(provider: AgentProvider | undefined): boolean {
+  return provider === "codex" || provider === "claude";
 }
 
 interface TimeoutOptions {
@@ -2414,8 +2418,8 @@ export class AgentManager {
         purpose,
         env: launchEnv,
         labels: options?.labels ?? record?.labels,
-        recoverMissingCodexLeadDirectory: Boolean(
-          record && !record.owner && isIndependentLead(record) && handle.provider === "codex",
+        recoverMissingLeadDirectory: Boolean(
+          record && !record.owner && isIndependentLead(record) && supportsDetachedLeadConversation(handle.provider),
         ),
       },
     );
@@ -2637,8 +2641,8 @@ export class AgentManager {
       {
         env: existing.launchEnv,
         labels: existing.labels,
-        recoverMissingCodexLeadDirectory: Boolean(
-          handle?.provider === "codex" && !existing.owner && isIndependentLead({
+        recoverMissingLeadDirectory: Boolean(
+          supportsDetachedLeadConversation(handle?.provider) && !existing.owner && isIndependentLead({
             ...existing, internal: existing.config.internal,
           }),
         ),
@@ -4715,7 +4719,7 @@ export class AgentManager {
   }
 
   private needsDetachedLeadReopen(agent: ActiveManagedAgent): boolean {
-    return Boolean(this.paseoHome && agent.persistence?.provider === "codex" &&
+    return Boolean(this.paseoHome && supportsDetachedLeadConversation(agent.persistence?.provider) &&
       !agent.owner && isIndependentLead({ ...agent, internal: agent.config.internal }) &&
       !this.detachedLeadSessionDirectories.has(agent.session) && !existsSync(agent.config.cwd));
   }
@@ -9415,7 +9419,7 @@ export class AgentManager {
     options: NormalizeConfigOptions = {},
   ): Promise<PreparedSessionConfig> {
     let localConversationCwd: string | undefined;
-    if (options.recoverMissingCodexLeadDirectory && this.paseoHome && config.cwd &&
+    if (options.recoverMissingLeadDirectory && this.paseoHome && config.cwd &&
         options.purpose !== "history") {
       try {
         await stat(config.cwd);

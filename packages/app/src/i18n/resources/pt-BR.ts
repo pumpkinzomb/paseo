@@ -265,6 +265,8 @@ export const ptBR: TranslationResources = {
     },
   },
   agentStream: {
+    firstResponseWait: "Aguardando a primeira resposta",
+    firstResponseChecking: "Verificando",
     empty: "Comece a conversar com este agente...",
     scrollToBottom: "Rolar para o fim",
     historyLoadFailed: "Não foi possível carregar o histórico do agente",

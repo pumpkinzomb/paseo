@@ -472,34 +472,44 @@ test.each(["mode", "thinking", "rewind"])(
   30000,
 );
 
+test.each([
+  ["codex", true],
+  ["codex", false],
+  ["claude", true],
+  ["claude", false],
+] as const)(
+  "a %s Lead retains its agent and history after disconnect (cold=%s)",
+  async (provider, cold) => {
+    const ctx = await createDaemonTestContext();
+    const cwd = await mkdtemp(path.join(tmpdir(), "lead-unavailable-project-"));
+    try {
+      const agent = await ctx.client.createAgent({
+        provider,
+        cwd,
+        labels: { "paseo.role": "assistant" },
+      });
+      await ctx.client.sendMessage(agent.id, "remember my previous turn");
+      await ctx.client.waitForFinish(agent.id, 15000);
+      const before = await ctx.client.fetchAgentTimeline(agent.id);
+      const manager = ctx.daemon.daemon.agentManager;
+      const original = manager.getAgent(agent.id)?.persistence?.sessionId;
+      expect(original).toBeTruthy();
+      if (cold) await manager.closeAgent(agent.id);
+      await manager.flush();
+      await rm(cwd, { recursive: true, force: true });
 
-test.each([true, false])("a Codex Lead retains its agent and history after disconnect (cold=%s)", async (cold) => {
-  const ctx = await createDaemonTestContext();
-  const cwd = await mkdtemp(path.join(tmpdir(), "lead-unavailable-project-"));
-  try {
-    const agent = await ctx.client.createAgent({
-      provider: "codex", cwd, labels: { "paseo.role": "assistant" },
-    });
-    await ctx.client.sendMessage(agent.id, "remember my previous turn");
-    await ctx.client.waitForFinish(agent.id, 15000);
-    const before = await ctx.client.fetchAgentTimeline(agent.id);
-    const manager = ctx.daemon.daemon.agentManager;
-    const original = manager.getAgent(agent.id)?.persistence?.sessionId;
-    expect(original).toBeTruthy();
-    if (cold) await manager.closeAgent(agent.id);
-    await manager.flush();
-    await rm(cwd, { recursive: true, force: true });
-
-    expect((await ctx.client.fetchAgentTimeline(agent.id)).entries).toEqual(before.entries);
-    await ctx.client.sendMessage(agent.id, "continue without opening project files");
-    expect((await ctx.client.waitForFinish(agent.id, 15000)).status).toBe("idle");
-    expect(manager.getAgent(agent.id)?.persistence?.sessionId).toBe(original);
-    expect(manager.getAgent(agent.id)?.config.cwd).toBe(cwd);
-    expect(manager.getAgent(agent.id)?.workspaceId).toBe(agent.workspaceId);
-    const after = (await ctx.client.fetchAgentTimeline(agent.id)).entries;
-    expect(after.length).toBeGreaterThan(before.entries.length);
-  } finally {
-    await ctx.cleanup();
-    await rm(cwd, { recursive: true, force: true });
-  }
-}, 30000);
+      expect((await ctx.client.fetchAgentTimeline(agent.id)).entries).toEqual(before.entries);
+      await ctx.client.sendMessage(agent.id, "continue without opening project files");
+      expect((await ctx.client.waitForFinish(agent.id, 15000)).status).toBe("idle");
+      expect(manager.getAgent(agent.id)?.persistence?.sessionId).toBe(original);
+      expect(manager.getAgent(agent.id)?.config.cwd).toBe(cwd);
+      expect(manager.getAgent(agent.id)?.workspaceId).toBe(agent.workspaceId);
+      const after = (await ctx.client.fetchAgentTimeline(agent.id)).entries;
+      expect(after.length).toBeGreaterThan(before.entries.length);
+    } finally {
+      await ctx.cleanup();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+  30000,
+);

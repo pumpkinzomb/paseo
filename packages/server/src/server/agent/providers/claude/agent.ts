@@ -3234,13 +3234,18 @@ class ClaudeAgentSession implements AgentSession {
     if (!this.claudeSessionId) {
       return null;
     }
-    const { providerOptions: _providerOptions, ...persistedConfig } = this.config;
+    const {
+      providerOptions: _providerOptions,
+      detachedLeadProjectCwd,
+      ...persistedConfig
+    } = this.config;
     this.persistence = {
       provider: "claude",
       sessionId: this.claudeSessionId,
       nativeHandle: this.claudeSessionId,
       metadata: {
         ...persistedConfig,
+        cwd: detachedLeadProjectCwd ?? persistedConfig.cwd,
         ...(this.namedAccount ? { [CLAUDE_ACCOUNT_MARKER]: this.namedAccount } : {}),
       },
     };
@@ -3908,7 +3913,13 @@ class ClaudeAgentSession implements AgentSession {
 
   private buildAppendedSystemPrompt(): string {
     return (
-      composeSystemPromptParts(this.config.systemPrompt, this.config.daemonAppendSystemPrompt) ?? ""
+      composeSystemPromptParts(
+        this.config.systemPrompt,
+        this.config.daemonAppendSystemPrompt,
+        this.config.detachedLeadProjectCwd
+          ? "The stored project directory is not present on this host. This local working directory is for conversation only, not a project checkout. For project file work, use only an explicitly assigned host and workspace."
+          : undefined,
+      ) ?? ""
     );
   }
 
@@ -5426,6 +5437,11 @@ class ClaudeAgentSession implements AgentSession {
       this.pendingFreshSessionId = null;
       return { threadStartedSessionId: null, notice: null };
     }
+    if (this.config.detachedLeadProjectCwd) {
+      throw new Error(
+        "Claude did not resume the original session in the local conversation directory.",
+      );
+    }
     const oldSessionId = this.claudeSessionId;
     // Session ID changed mid-stream (e.g. a hook caused Claude to restart
     // with a new session). Accept the new ID and continue — the turn should
@@ -5473,6 +5489,11 @@ class ClaudeAgentSession implements AgentSession {
       this.pendingFreshSessionId = null;
       this.logger.debug({ sessionId: newSessionId }, "Claude session ID unchanged (same value)");
     } else {
+      if (this.config.detachedLeadProjectCwd) {
+        throw new Error(
+          "Claude did not resume the original session in the local conversation directory.",
+        );
+      }
       // Session ID changed in an init message (e.g. a hook restarted Claude
       // with a new session mid-turn). Accept the new ID and continue.
       this.logger.warn(
@@ -5788,6 +5809,8 @@ class ClaudeAgentSession implements AgentSession {
       this.taskState.reset();
       historyPath = await this.resolveHistoryPath(sessionId);
       if (!historyPath || !(await transcriptExists(historyPath))) {
+        if (this.config.detachedLeadProjectCwd)
+          throw new Error("The original Claude transcript is unavailable.");
         this.logger.info(
           { sessionId, cwd: this.config.cwd, historyPath },
           "No Claude transcript to load history from",
@@ -5799,6 +5822,7 @@ class ClaudeAgentSession implements AgentSession {
         await this.ingestPersistedHistory(history.parentEntries, replay);
       });
     } catch (error) {
+      if (this.config.detachedLeadProjectCwd) throw error;
       this.logger.warn(
         { err: error, sessionId, historyPath },
         "Failed to load Claude history from transcript",
@@ -5938,7 +5962,7 @@ class ClaudeAgentSession implements AgentSession {
   }
 
   private async resolveHistoryPath(sessionId: string): Promise<string | null> {
-    const cwd = this.config.cwd;
+    const cwd = this.config.detachedLeadProjectCwd ?? this.config.cwd;
     if (!cwd) return null;
     return claudeTranscriptPath({
       cwd,
