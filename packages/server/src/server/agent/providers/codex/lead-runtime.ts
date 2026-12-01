@@ -122,6 +122,24 @@ export async function verifyCodexLeadRuntime(
   }
 }
 
+export async function verifyDefaultCodexLeadAccount(
+  runtime: CodexLeadRuntime | undefined,
+  client: {
+    request(method: string, params: Record<string, unknown>, timeout: number): Promise<unknown>;
+  },
+) {
+  if (!runtime || runtime.accountProfile !== undefined) return;
+  const result = z
+    .object({ account: z.object({ type: z.enum(["chatgpt", "apiKey"]) }).nullable() })
+    .safeParse(await client.request("account/read", { refreshToken: false }, 5_000));
+  if (!result.success) throw new Error("Could not verify Codex authentication for this host's Paseo leads.");
+  if (!result.data.account) {
+    throw new Error(
+      "Sign in to Codex in this host's Paseo lead environment. The regular Codex login on this host is separate.",
+    );
+  }
+}
+
 export async function verifyNamedCodexLeadAccount(
   runtime: CodexLeadRuntime | undefined,
   client: {

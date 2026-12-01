@@ -21,6 +21,9 @@ import {
   type SidebarWorkspacePlacement,
 } from "./sidebar-workspaces-view-model";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
+import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
+import { useLocalDaemonServerIdState } from "./use-is-local-daemon";
+import { resolveSidebarHostScope } from "./sidebar-host-scope";
 
 export {
   appendMissingOrderKeys,
@@ -108,21 +111,23 @@ export function useSidebarWorkspacesList(options?: {
   const storeHostFilters = useSidebarViewStore((state) => state.hostFilters);
   const hostFilters = options?.hostFilters ?? storeHostFilters;
   const reconcileHostFilters = useSidebarViewStore((state) => state.reconcileHostFilters);
+  const clearHostFilters = useSidebarViewStore((state) => state.clearHostFilters);
   const isActive = options?.enabled !== false;
+  const desktop = shouldUseDesktopDaemon();
+  const localDaemon = useLocalDaemonServerIdState();
+  const localServerId = localDaemon.status === "resolved" ? localDaemon.serverId : null;
 
-  const serverIds = useMemo(() => {
-    if (hostFilters.length === 0) {
-      return allServerIds;
-    }
-    const selected = new Set(hostFilters);
-    const matched = allServerIds.filter((id) => selected.has(id));
-    // Registry has settled but none of the pinned hosts still exist — fall back to every
-    // host rather than leaving the sidebar empty.
-    if (hostRegistryLoaded && matched.length === 0) {
-      return allServerIds;
-    }
-    return matched;
-  }, [allServerIds, hostFilters, hostRegistryLoaded]);
+  const serverIds = useMemo(
+    () =>
+      resolveSidebarHostScope({
+        serverIds: allServerIds,
+        hostFilters,
+        registryLoaded: hostRegistryLoaded,
+        desktop,
+        localServerId,
+      }),
+    [allServerIds, hostFilters, hostRegistryLoaded, desktop, localServerId],
+  );
   useEffect(() => {
     if (!isActive) return;
     const releases = serverIds.map((serverId) => runtime.acquireDirectoryDemand(serverId));
@@ -133,8 +138,16 @@ export function useSidebarWorkspacesList(options?: {
     if (!hostRegistryLoaded) {
       return;
     }
-    reconcileHostFilters(allServerIds);
-  }, [allServerIds, hostRegistryLoaded, reconcileHostFilters]);
+    if (desktop && storeHostFilters.length > 1) clearHostFilters();
+    else reconcileHostFilters(allServerIds);
+  }, [
+    allServerIds,
+    hostRegistryLoaded,
+    desktop,
+    storeHostFilters,
+    clearHostFilters,
+    reconcileHostFilters,
+  ]);
 
   const persistedProjectOrder = useSidebarOrderStore((state) => state.projectOrder ?? EMPTY_ORDER);
 
@@ -198,6 +211,13 @@ export function useSidebarWorkspacesList(options?: {
     hydratedServerIds: directoryServerIds,
     hasProjects: projects.length > 0,
   });
+  if (
+    isActive && desktop && serverIds.length === 0 &&
+    (localDaemon.status === "loading" || !hostRegistryLoaded)
+  ) {
+    loadingState.isLoading = true;
+    loadingState.isInitialLoad = true;
+  }
 
   return {
     workspaceSortSupported,

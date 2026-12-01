@@ -1758,6 +1758,47 @@ describe("Codex contextual avatar factory", () => {
 });
 
 describe("Codex app-server provider", () => {
+  test.each([false, true])("checks the isolated default Lead account before create or send (starts signed in: %s)", async (startsSignedIn) => {
+    const root = await mkdtemp(path.join(tmpdir(), "paseo-default-codex-account-"));
+    let signedIn = startsSignedIn;
+    const fake = createFakeCodexAppServer({
+      "account/read": () => ({ account: signedIn ? { type: "chatgpt" } : null }),
+    });
+    const provider = new CodexAppServerAgentClient(createTestLogger(), undefined, {
+      leadRuntimePaseoHome: root,
+      appServerProcess: createFakeCodexAppServerProcess(() => fake.child),
+    });
+    const internals = castInternals<{
+      goalsEnabledPromise: Promise<boolean>;
+      autoReviewEnabledPromise: Promise<boolean>;
+    }>(provider);
+    internals.goalsEnabledPromise = Promise.resolve(false);
+    internals.autoReviewEnabledPromise = Promise.resolve(false);
+    const create = () => provider.createSession(
+      createConfig({ instructionProfile: "paseo-lead", cwd: "/user/project" }),
+    );
+    let session: AgentSession | undefined;
+    try {
+      if (startsSignedIn) {
+        session = await create();
+        signedIn = false;
+        await expect(session.startTurn("do not send")).rejects.toThrow("Paseo lead environment");
+      } else {
+        await expect(create()).rejects.toThrow("Paseo lead environment");
+      }
+      const requests = fake.requests();
+      expect(requests.filter(({ method }) => method === "account/read")).toHaveLength(
+        startsSignedIn ? 2 : 1,
+      );
+      expect(requests.some(({ method }) => method === "thread/start" || method === "turn/start"))
+        .toBe(false);
+    } finally {
+      await session?.close();
+      fake.assertNoErrors();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("named Lead uses the same authenticated profile after alias changes and rejects a different login", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "paseo-named-codex-"));
     const paths = await codexLeadRuntimePaths(root, "work");

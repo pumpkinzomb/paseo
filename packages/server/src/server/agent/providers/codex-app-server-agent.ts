@@ -29,6 +29,7 @@ import {
   CodexLeadRuntimeSchema,
   resolveCodexLeadRuntime,
   verifyCodexLeadRuntime,
+  verifyDefaultCodexLeadAccount,
   verifyNamedCodexLeadAccount,
   type CodexLeadRuntime,
 } from "./codex/lead-runtime.js";
@@ -4161,6 +4162,9 @@ export class CodexAppServerAgentSession implements AgentSession {
 
     try {
       await verifyNamedCodexLeadAccount(this.deps.leadRuntime, client, !this.resumeHandle);
+      if (!this.resumeHandle && !this.deps.customCodexConfig) {
+        await verifyDefaultCodexLeadAccount(this.deps.leadRuntime, client);
+      }
       this.nativeTouchReactionsAvailable = /(?:^|[ /])0\.167\.0(?:[\s(]|$)/.test(
         String(toObjectRecord(initialized)?.userAgent ?? ""),
       );
@@ -4986,6 +4990,9 @@ export class CodexAppServerAgentSession implements AgentSession {
         throw new Error("Codex client not initialized");
       }
 
+      if (!this.deps.customCodexConfig) {
+        await verifyDefaultCodexLeadAccount(this.deps.leadRuntime, this.client);
+      }
       const slashCommand = await this.resolveSlashCommandInvocation(prompt);
       const effectivePrompt = slashCommand
         ? await this.buildCommandPromptInput(slashCommand.commandName, slashCommand.args)
