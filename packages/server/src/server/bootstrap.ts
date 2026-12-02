@@ -1886,6 +1886,10 @@ async function createPaseoDaemonInternal(
     runtime: PaseoToolRuntimeContext,
   ): PaseoToolHostDependencies => ({
     finishSubscriptions: () => finishSubscriptions,
+    projectLeadReports: () => {
+      if (!wsServer) throw new Error("Daemon is not accepting Lead reports");
+      return wsServer.projectLeadReports;
+    },
     agentMessages: () => {
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
       return wsServer.agentMessages;

@@ -13,6 +13,7 @@ import {
 } from "./agent/agent-messages/index.js";
 import { sendPreparedPromptToAgent, sendPromptToAgent } from "./agent/agent-prompt.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
+import { ProjectLeadReports } from "./agent/project-lead-reports.js";
 import { HOST_ROUTE_OPCODE } from "@getpaseo/protocol/binary-frames/index";
 import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { ConnectedHosts } from "./connected-hosts/index.js";
@@ -593,6 +594,7 @@ export class VoiceAssistantWebSocketServer {
   readonly wakeForGmail: ReturnType<typeof createGmailLeadWake>;
   private readonly contextRecoveryStop = new AbortController();
   readonly agentMessages: AgentMessageDelivery;
+  readonly projectLeadReports: ProjectLeadReports;
   private readonly creationService: CreationService;
   private readonly projectRegistry: ProjectRegistry;
   private readonly workspaceRegistry: WorkspaceRegistry;
@@ -818,6 +820,24 @@ export class VoiceAssistantWebSocketServer {
       serverId,
       label: getHostName(),
     });
+    this.projectLeadReports = new ProjectLeadReports(join(paseoHome, "project-lead-reports.json"), {
+      agents: this.agentStorage,
+      workspaces: this.workspaceRegistry,
+      hosts: this.toolHosts(),
+      admit: async (coordinatorId, subordinate, store) => {
+        if (this.connectionLifecycle !== "accepting") return [];
+        const release = agentManager.updateAdmission?.enter();
+        if (agentManager.updateAdmission && !release) return [];
+        try {
+          return await agentManager.admitRemoteProjectLeadReport(coordinatorId, subordinate, store);
+        } finally {
+          release?.();
+        }
+      },
+      attention: (coordinatorId) => agentManager.markAgentUnread(coordinatorId),
+      now: Date.now,
+    });
+    if (this.connectionLifecycle === "accepting") this.projectLeadReports.start();
     this.passwordHash = auth?.password;
     this.daemonConfigStore = daemonConfigStore;
     this.mcpBaseUrl = mcpBaseUrl;
@@ -1331,6 +1351,7 @@ export class VoiceAssistantWebSocketServer {
   public beginAcceptingConnections(): void {
     if (this.connectionLifecycle === "starting") {
       this.connectionLifecycle = "accepting";
+      this.projectLeadReports.start();
       this.unsubscribeCompletionEvents = this.agentManager.subscribe(
         (event) => {
           if (
@@ -1353,6 +1374,7 @@ export class VoiceAssistantWebSocketServer {
     await this.completionSession?.cleanup();
     this.networkTunnel.close();
     await this.agentMessages.close();
+    await this.projectLeadReports.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -2282,6 +2304,7 @@ export class VoiceAssistantWebSocketServer {
         entityMetadata: true,
         projectLeadLinks: true,
         projectLeadHierarchy: true,
+        projectLeadReports: true,
         maintenanceLeadRoute: true,
         avatarExpressions: true,
         avatarPresence: true,
@@ -3082,6 +3105,54 @@ export class VoiceAssistantWebSocketServer {
     activeConnection: SessionConnection,
     message: Extract<WSInboundMessage, { type: "session" }>,
   ): Promise<void> {
+    if (message.message.type === "projectLead.reports.sync.request") {
+      const request = message.message;
+      const { session } = activeConnection;
+      const conduit = session.getHostSourceId();
+      const parts = conduit.split(":");
+      const stillAuthorized = () => this.connectionLifecycle === "accepting" &&
+        ws instanceof VirtualHostSocket && ws.readyState === 1 &&
+        this.sessions.get(ws) === activeConnection && session.isRouted() &&
+        session.getHostSourceId() === conduit && session.allowsInbound(request) &&
+        parts.length === 4 && parts[0] === "route" && parts[3] === "mcp";
+      await session.delivery.request(ws, request, async () => {
+        const failure = () => void session.delivery.reply({
+          type: "rpc_error",
+          payload: {
+            requestId: request.requestId,
+            requestType: request.type,
+            code: "permission_denied",
+            error: "Lead report exchange requires an admitted daemon link and exact subordinate.",
+          },
+        });
+        if (!stillAuthorized()) return failure();
+        const release = this.agentManager.updateAdmission?.enter();
+        if (this.agentManager.updateAdmission && !release) {
+          return void session.delivery.reply({
+            type: "rpc_error",
+            payload: {
+              requestId: request.requestId, requestType: request.type, code: "update_in_progress",
+              error: "A safe update is in progress. The report exchange will retry.",
+            },
+          });
+        }
+        try {
+          const serverId = decodeURIComponent(parts[2]!);
+          if (!serverId || serverId === this.serverId) return failure();
+          const reports = await this.projectLeadReports.synchronize({ serverId, conduit }, request, stillAuthorized);
+          if (!stillAuthorized()) return failure();
+          return void session.delivery.reply({
+            type: "projectLead.reports.sync.response",
+            payload: { requestId: request.requestId, reports },
+          });
+        } catch {
+          return failure();
+        } finally {
+          release?.();
+        }
+      });
+      return;
+    }
     const link = this.hostLink(ws, activeConnection);
     if (link.handles(message.message)) {
       await activeConnection.session.delivery.request(ws, message.message, () =>

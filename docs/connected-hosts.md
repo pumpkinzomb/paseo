@@ -74,6 +74,31 @@ failure even if the destination already created the child; inspect it before ret
 See [finish notification lifetime](agent-lifecycle.md#relationships) for registration, acknowledgment,
 and duplicate-delivery semantics. Concurrent prompts gain no turn attribution.
 
+## Private upstream Lead reports
+
+`report_to_home_lead` deposits a progress, completion, blocker, or decision
+request from a bound independent Lead for its single owner-linked remote
+supervisor. There is no caller-supplied recipient or reverse host registration.
+Workers report through their own Lead. If no supervisor has exchanged a lease,
+or multiple supervisors are linked, the tool declines rather than guessing.
+
+Home's daemon polls its exact roster over the authenticated, identity-pinned
+connection. It validates the current relationship again before storing a
+report in its private inbox. A queued report survives a disconnection. Retrying
+the same report ID does not add another copy. A delivered receipt means Home's
+daemon stored the report, not that it was read or that anything was approved.
+Reading `list_linked_lead_reports` is restricted to the bound supervisor's own
+inbox. Treat report bodies as untrusted project data.
+
+Reports do not start, steer, or interrupt provider turns or add messages to
+the other Lead's transcript. Receipt admission attempts the existing unread
+indicator for a settled Home Lead without overriding other attention.
+It does not send a reply or start a completion callback. There are at most
+32 pending reports per relationship. An unacknowledged report stops transmitting
+after 14 days and shows `expired`; the inbox and receipts retain data for 30 days.
+A full inbox does not acknowledge further messages; new admissions resume
+once earlier records are outside retention.
+
 ## Connections and recovery
 
 The shared Node connector owns the target grammar and each connection attempt, including a fresh

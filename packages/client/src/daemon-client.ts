@@ -1911,6 +1911,20 @@ export class DaemonClient {
         code: "unsupported_capability",
       });
   }
+  async syncLinkedLeadReports(
+    input: Omit<Extract<SessionInboundMessage, { type: "projectLead.reports.sync.request" }>, "type" | "requestId">,
+  ) {
+    if (this.lastServerInfoMessage?.features?.projectLeadReports !== true)
+      throw Object.assign(new Error("Update the linked daemon to exchange Lead reports."), {
+        code: "unsupported_capability",
+      });
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "projectLead.reports.sync.request", ...input },
+      responseType: "projectLead.reports.sync.response",
+      timeout: 5000,
+    });
+  }
+
   async listHosts(): Promise<HostDirectory> {
     this.requireConnectedHosts();
     return (

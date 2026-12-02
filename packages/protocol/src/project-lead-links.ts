@@ -6,16 +6,17 @@ export interface RemoteProjectLead {
   agentId: string;
   workspaceId: string;
   title: string;
+  reportBindingId?: string;
 }
 
 export function readRemoteProjectLeads(value: unknown): RemoteProjectLead[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry) => {
     if (!entry || typeof entry !== "object") return [];
-    const { serverId, agentId, workspaceId, title } = entry;
+    const { serverId, agentId, workspaceId, title, reportBindingId } = entry;
     return [serverId, agentId, workspaceId, title].every((field) =>
       typeof field === "string" && field.length > 0)
-      ? [{ serverId, agentId, workspaceId, title }]
+      ? [{ serverId, agentId, workspaceId, title, ...(typeof reportBindingId === "string" && /^[a-f0-9-]{32,64}$/u.test(reportBindingId) ? { reportBindingId } : {}) }]
       : [];
   });
 }

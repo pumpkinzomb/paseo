@@ -3968,7 +3968,9 @@ export class AgentManager {
       const matches = (entry: RemoteProjectLead) =>
         entry.serverId === lead.serverId && entry.agentId === lead.agentId;
       if (current.some(matches) === linked) return;
-      const next = linked ? [...current, lead] : current.filter((entry) => !matches(entry));
+      const next = linked
+        ? [...current, { ...lead, reportBindingId: randomUUID() }]
+        : current.filter((entry) => !matches(entry));
       const patch = { [REMOTE_PROJECT_LEADS_KEY]: next.map((entry) => ({ ...entry })) };
       if (!live) {
         const record = await this.writeStoredMetadata(coordinatorId, { metadata: patch });
@@ -3983,6 +3985,26 @@ export class AgentManager {
         throw error;
       }
       this.emitState(live, { persist: false });
+    });
+  }
+
+  async admitRemoteProjectLeadReport<T>(
+    coordinatorId: string,
+    subordinate: RemoteProjectLead,
+    store: () => Promise<T>,
+  ): Promise<T> {
+    return this.runLifecycleMutation(coordinatorId, async () => {
+      const record = await this.requireRegistry().get(coordinatorId);
+      if (!record || record.owner || !isIndependentLead(record))
+        throw Error("Report recipient is not an active independent Lead");
+      await this.assertProjectLeadWorkspaceActive(record.workspaceId);
+      const allowed = readRemoteProjectLeads(record.metadata[REMOTE_PROJECT_LEADS_KEY]).some(
+        (entry) => entry.serverId === subordinate.serverId &&
+          entry.agentId === subordinate.agentId && entry.workspaceId === subordinate.workspaceId &&
+          entry.reportBindingId === subordinate.reportBindingId,
+      );
+      if (!allowed) throw Error("The coordinator no longer links this subordinate");
+      return store();
     });
   }
 

@@ -8,6 +8,10 @@ import {
 import { LeadMessageReactionSchema } from "./message-reaction.js";
 import { AgentMessageSchema } from "./agent-message.js";
 import {
+  LeadReportsSyncRequestSchema,
+  LeadReportsSyncResponseSchema,
+} from "./project-lead-reports.js";
+import {
   HostsListRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
@@ -4373,6 +4377,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DevelopmentReviewReadRequestSchema,
   DevelopmentReviewLinkRequestSchema,
   DevelopmentReviewCaptureRequestSchema,
+  LeadReportsSyncRequestSchema,
   HostsListRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
@@ -5023,6 +5028,7 @@ export const ServerInfoStatusPayloadSchema = z
         entityMetadata: z.boolean().optional(),
         projectLeadLinks: z.boolean().optional(),
         projectLeadHierarchy: z.boolean().optional(),
+        projectLeadReports: z.boolean().optional(),
         maintenanceLeadRoute: z.boolean().optional(),
         avatarExpressions: z.boolean().optional(),
         avatarPresence: z.boolean().optional(),
@@ -8485,6 +8491,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DevelopmentReviewResponseSchema,
   DevelopmentReviewLinkResponseSchema,
   DevelopmentReviewCaptureResponseSchema,
+  LeadReportsSyncResponseSchema,
   HostsListResponseSchema,
   HostsChangedSchema,
   HostsAddResponseSchema,
