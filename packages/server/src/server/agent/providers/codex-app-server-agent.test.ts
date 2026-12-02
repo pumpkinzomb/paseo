@@ -2455,6 +2455,39 @@ describe("Codex app-server provider", () => {
     }
   });
 
+  test.each([
+    { name: "internal helper", internal: true, persistSession: undefined, ephemeral: true },
+    { name: "internal helper with persistence requested", internal: true, persistSession: true, ephemeral: true },
+    { name: "explicit transient session", internal: false, persistSession: false, ephemeral: true },
+    { name: "ordinary managed session", internal: false, persistSession: undefined, ephemeral: undefined },
+  ])("uses the expected history lifetime for $name", async ({ internal, persistSession, ephemeral }) => {
+    const appServer = createFakeCodexAppServer();
+    const session = await createProviderWithFakeAppServer(appServer).createSession(
+      createConfig({ internal }),
+      undefined,
+      persistSession === undefined ? undefined : { persistSession },
+    );
+    try {
+      await session.startTurn("exercise native history lifetime");
+      await appServer.waitForTurnStart();
+
+      const start = appServer.requests().find(({ method }) => method === "thread/start");
+      expect(start).toBeDefined();
+      expect((start!.params as { ephemeral?: boolean }).ephemeral).toBe(ephemeral);
+      const started = waitForNextEvent(session, "turn_started");
+      appServer.startsTurn({ threadId: "thread-1" });
+      await started;
+      if (ephemeral) {
+        expect(session.describePersistence()).toBeNull();
+      } else {
+        expect(session.describePersistence()).toMatchObject({ sessionId: "thread-1" });
+      }
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+    }
+  });
+
   test("reports a new thread only after Codex announces its first turn", async () => {
     const appServer = createFakeCodexAppServer();
     const session = await createProviderWithFakeAppServer(appServer).createSession(createConfig());

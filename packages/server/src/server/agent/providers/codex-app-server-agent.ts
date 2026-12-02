@@ -7912,6 +7912,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   // Codex has written the rollout by the time it announces a thread's turn, including a
   // goal's or a compaction's. From here on the thread can be reported and resumed.
   private markCurrentThreadSaved(threadId: string | null): void {
+    if (this.ephemeral) return;
     const current = this.currentThreadId;
     if (!current || (threadId !== null && threadId !== current)) return;
     if (this.savedThreadId === current) return;
@@ -9380,13 +9381,9 @@ export class CodexAppServerAgentClient implements AgentClient {
     launchContext?: AgentLaunchContext,
     options?: AgentCreateSessionOptions,
   ): Promise<AgentSession> {
-    if (options?.persistSession === false) {
-      this.logger.debug(
-        "Codex app-server does not expose an ephemeral-session option; persistSession=false is currently a no-op",
-      );
-      // TODO: Honor persistSession=false if app-server adds support, or route
-      // utility generations through `codex exec --ephemeral` in a larger change.
-    }
+    // Internal helpers are never resumable in Paseo, including when a caller
+    // omitted persistence options. Keep their native Codex history ephemeral.
+    const ephemeral = config.internal === true || options?.persistSession === false;
     const initialConfig: AgentSessionConfig = { ...config, provider: CODEX_PROVIDER };
     const goalsEnabled = await this.resolveGoalsEnabled();
     const autoReviewEnabled = await this.resolveAutoReviewEnabled();
@@ -9417,7 +9414,7 @@ export class CodexAppServerAgentClient implements AgentClient {
         leadRuntime: scope.runtime,
         leadRuntimeStatus: scope.status,
       },
-      options?.persistSession === false,
+      ephemeral,
       goalsEnabled,
       autoReviewEnabled,
       launchContext?.agentId,
