@@ -7,9 +7,10 @@ import {
   gmailAccessRpc,
   gmailAutoReviewEnabled,
   gmailChangeRpc,
+  gmailDiagnosticRpc,
   gmailGrants,
 } from "../shared/gmail-rpc.js";
-import type { GmailAccess } from "../shared/gmail-rpc.js";
+import type { GmailAccess, GmailDiagnostic } from "../shared/gmail-rpc.js";
 import type { GoogleHostService } from "./google-host.js";
 
 const gmailCheckResult = z.object({
@@ -94,6 +95,56 @@ export function startGmailInbox(
       return { state: "check-failed", grants: [] };
     }
   });
+  server.handle(
+    gmailDiagnosticRpc,
+    async ({ agentId, verify }): Promise<GmailDiagnostic> => {
+      const unavailable = (
+        stage: GmailDiagnostic["stage"]
+      ): GmailDiagnostic => ({ stage, route: "none", verification: "not-run" });
+      if (!service || !isAgentActive) return unavailable("setup-required");
+      const inspect = server.builtinHost?.inspectGmailTool;
+      try {
+        const diagnose = async (network: boolean): Promise<GmailDiagnostic> => {
+          const state = await service.diagnoseGmail({
+            agentId,
+            verify: network,
+          });
+          if (state.stage !== "ready") return unavailable(state.stage);
+          if (state.verification === "reconnect-needed")
+            return {
+              ...unavailable("not-connected"),
+              verification: "reconnect-needed",
+            };
+          if (!(await isAgentActive(agentId)))
+            return unavailable("agent-inactive");
+          const attached = inspect?.(agentId);
+          if (!attached) return unavailable("unavailable");
+          if (attached === "not-open") return unavailable("agent-not-open");
+          if (attached === "attached")
+            return {
+              stage: "ready",
+              route: state.bridgeActive ? "both" : "paseo-tool",
+              verification: state.verification,
+            };
+          if (state.bridgeActive)
+            return {
+              stage: "ready",
+              route: "google-mcp",
+              verification: state.verification,
+            };
+          return unavailable(
+            attached === "blocked" ? "tool-blocked" : "reload-needed"
+          );
+        };
+        const report = await diagnose(false);
+        return verify && report.stage === "ready"
+          ? await diagnose(true)
+          : report;
+      } catch {
+        return unavailable("unavailable");
+      }
+    }
+  );
   server.handle(gmailChangeRpc, async (input) => {
     if (!service || !isAgentActive) throw new Error("GMAIL_SETUP_REQUIRED");
     // Revoking no longer needs the agent to exist.
@@ -131,15 +182,25 @@ export function startGmailInbox(
       for (const grant of await service.gmailAccess()) {
         if (lifetime.signal.aborted) return;
         if (!(await isAgentActive(grant.agentId))) {
-          await service.changeGmailAccess({ agentId: grant.agentId, allowed: false });
+          await service.changeGmailAccess({
+            agentId: grant.agentId,
+            allowed: false,
+          });
         } else if (
-          isGmailLead && wakeForGmail && gmailAutoReviewEnabled(grant.wake) &&
+          isGmailLead &&
+          wakeForGmail &&
+          gmailAutoReviewEnabled(grant.wake) &&
           (await isGmailLead(grant.agentId))
         ) {
           autoReview = true;
         }
       }
-      if (autoReview && isGmailLead && wakeForGmail && !lifetime.signal.aborted) {
+      if (
+        autoReview &&
+        isGmailLead &&
+        wakeForGmail &&
+        !lifetime.signal.aborted
+      ) {
         await service.pollGmail(lifetime.signal);
         for (const event of await service.gmailWakes()) {
           if (lifetime.signal.aborted) break;

@@ -69,6 +69,37 @@ export const gmailChangeRpc = defineRpc({
     .refine((value) => value.allowed || value.wake === undefined),
   output: z.object({ grants: gmailGrants }),
 });
+export const gmailDiagnosticRpc = defineRpc({
+  name: "google.gmail.diagnose",
+  input: z.object({ agentId, verify: z.boolean().optional() }).strict(),
+  output: z
+    .object({
+      stage: z.enum([
+        "setup-required",
+        "accounts-busy",
+        "not-connected",
+        "google-scope-missing",
+        "feature-disabled",
+        "agent-inactive",
+        "agent-not-granted",
+        "agent-not-open",
+        "tool-blocked",
+        "reload-needed",
+        "ready",
+        "unavailable",
+      ]),
+      route: z.enum(["none", "paseo-tool", "google-mcp", "both"]),
+      verification: z.enum([
+        "not-run",
+        "passed",
+        "reconnect-needed",
+        "api-unavailable",
+        "failed",
+      ]),
+    })
+    .strict(),
+});
+export type GmailDiagnostic = z.output<typeof gmailDiagnosticRpc.output>;
 export type GmailAccess = z.output<typeof status>;
 export function gmailAutoReviewEnabled(wake?: GmailWakeOptions): boolean {
   return Boolean(wake?.digest || wake?.reviewNew || wake?.urgentLabel);

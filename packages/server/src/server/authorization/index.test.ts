@@ -189,3 +189,23 @@ test("saved speech credential disclosure requires daemon.manage in both directio
   expect(manager.allowsInbound(request)).toBe(true);
   expect(manager.allowsOutbound(response)).toBe(true);
 });
+
+test("exact-agent Gmail diagnosis requires daemon.manage; agent or workspace access does not authorize it", () => {
+  const request = {
+    type: "plugin.rpc.invoke.request", pluginId: "external-connections",
+    method: "google.gmail.diagnose", requestId: "gmail-check",
+    input: { agentId: "00000000-0000-4000-8000-000000000001", verify: true },
+  } as const;
+  const response = {
+    type: "plugin.rpc.invoke.response",
+    payload: { requestId: "gmail-check", output: { stage: "ready", route: "google-mcp", verification: "passed" } },
+  } as const;
+  for (const permissions of [[], ["daemon.read"], ["workspace.read", "workspace.write"], ["hub.execute"]] as const) {
+    const limited = new SessionAuthorization(permissions);
+    expect(limited.allowsInbound(request)).toBe(false);
+    expect(limited.allowsOutbound(response)).toBe(false);
+  }
+  const owner = new SessionAuthorization(OWNER_PERMISSIONS);
+  expect(owner.allowsInbound(request)).toBe(true);
+  expect(owner.allowsOutbound(response)).toBe(true);
+});

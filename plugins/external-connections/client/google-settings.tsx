@@ -283,7 +283,7 @@ export function GoogleSettings() {
         })}
         {notice ? <SettingsRow label="안내" hint={notice} /> : null}
       </SettingsCard>
-      {features.gmail.enabled ? <GmailSettings connected /> : null}
+      <GmailSettings connected={features.gmail.enabled} />
       {status?.status === "credentials-stored" ? (
         <SettingsCard>
           <SettingsAction

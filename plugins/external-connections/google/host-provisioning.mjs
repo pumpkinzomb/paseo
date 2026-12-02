@@ -184,6 +184,10 @@ export function createHostGoogleService({
         if (!(await configured())) throw new Error("GOOGLE_SETUP_REQUIRED");
         return (await ensure()).openAgent(input);
       },
+      async diagnoseGmail(input) {
+        if (!(await configured())) return { stage: "setup-required", bridgeActive: false, verification: "not-run" };
+        return (await ensure()).diagnoseGmail(input);
+      },
       async gmailAccess() {
         return (await configured()) ? (await ensure()).gmailAccess() : [];
       },

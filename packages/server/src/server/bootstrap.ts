@@ -211,7 +211,7 @@ import {
   type ResolvedDaemonSettings,
   type CliConfigOverrides,
 } from "./config.js";
-import { resolvePaseoToolPolicy } from "./agent/paseo-tool-policy.js";
+import { isPaseoToolEnabled, resolvePaseoToolPolicy } from "./agent/paseo-tool-policy.js";
 import { BrowserToolsBroker } from "./browser-tools/broker.js";
 import { DaemonConfigBrowserToolsPolicy } from "./browser-tools/policy.js";
 import { WorkspaceGitServiceImpl } from "./workspace-git-service.js";
@@ -889,6 +889,17 @@ async function createPaseoDaemonInternal(
       defaultUrl: config.pluginRegistryUrl,
     }),
     builtinPlugins: resolveBuiltinPluginLoader(dependencies),
+    builtinInspectGmailTool: (id) => {
+      const agent = agentManager.getAgent(id);
+      if (!agent?.session) return "not-open";
+      const mcp = daemonConfigStore.get().mcp;
+      if (mcp.enabled === false || mcp.injectIntoAgents === false ||
+          !isPaseoToolEnabled(agentManager.getPaseoToolPolicy(id), "gmail_check_inbox"))
+        return "blocked";
+      return agentManager.getPluginTools(id).some((tool) =>
+        tool.pluginId === "external-connections" && tool.name === "gmail_check_inbox")
+        ? "attached" : "missing";
+    },
     builtinIsGmailLead: async (id) => {
       const agent = await agentStorage.get(id);
       return Boolean(agent && !agent.owner && isIndependentLead(agent));

@@ -76,6 +76,7 @@ interface PluginServiceDependencies {
   usageConnections?: UsageConnectionStore;
   builtinRuntimeMode?: "development" | "packaged";
   builtinIsAgentActive?: (agentId: string) => Promise<boolean>;
+  builtinInspectGmailTool?: NonNullable<PluginServerContext["builtinHost"]>["inspectGmailTool"];
   builtinIsGmailLead?: (agentId: string) => Promise<boolean>;
   builtinWakeForGmail?: NonNullable<PluginServerContext["builtinHost"]>["wakeForGmail"];
   usageAgents?: AgentUsageLookup;
@@ -138,6 +139,7 @@ export class PluginService {
         builtinRuntimeMode: dependencies.builtinRuntimeMode,
         builtinIsAgentActive: dependencies.builtinIsAgentActive,
         builtinIsGmailLead: dependencies.builtinIsGmailLead,
+        builtinInspectGmailTool: dependencies.builtinInspectGmailTool,
         builtinWakeForGmail: dependencies.builtinWakeForGmail,
         onSettingsChanged: (pluginId, settingsId) => {
           for (const listener of this.settingsListeners) listener(pluginId, settingsId);

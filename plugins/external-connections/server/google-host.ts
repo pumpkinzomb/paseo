@@ -5,6 +5,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { GoogleConnectionService } from "./google-controller.js";
 import { z } from "zod";
 import type {
+  GmailDiagnostic,
   GmailGrant,
   GmailWakeOptions,
   GmailWakeEvent,
@@ -15,6 +16,11 @@ export interface GoogleHostService extends GoogleConnectionService {
     url: string;
     headers: { Authorization: string };
     expiresAt: number;
+  }>;
+  diagnoseGmail(input: { agentId: string; verify: boolean }): Promise<{
+    stage: GmailDiagnostic["stage"];
+    bridgeActive: boolean;
+    verification: GmailDiagnostic["verification"];
   }>;
   gmailAccess(): Promise<GmailGrant[]>;
   changeGmailAccess(input: {
@@ -59,6 +65,7 @@ const serviceSchema = z.custom<GoogleHostService>(
       "closeAgent",
       "dispose",
       "gmailAccess",
+      "diagnoseGmail",
       "changeGmailAccess",
       "canReadGmail",
       "checkGmail",
@@ -169,6 +176,8 @@ export function deferredGoogleService(
       tracked(async () =>
         bridgeSessionSchema.parse(await (await service).openAgent(input))
       ),
+    diagnoseGmail: (input) =>
+      tracked(async () => (await service).diagnoseGmail(input)),
     gmailAccess: () => tracked(async () => (await service).gmailAccess()),
     changeGmailAccess: (input) =>
       tracked(async () => (await service).changeGmailAccess(input)),

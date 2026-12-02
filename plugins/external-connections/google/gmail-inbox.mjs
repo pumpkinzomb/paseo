@@ -269,6 +269,11 @@ export function createGmailInbox({
     }));
   }
   return {
+    async probe(signal) {
+      // Validates the Gmail endpoint using profile historyId only. Never advances
+      // an agent cursor or reads a message, subject, sender, or mailbox address.
+      await baseline(signal);
+    },
     list: () => serialize(async () => asStatus(await read())),
     allowed: (id) => serialize(async () => (await read()).has(agentKey(id))),
     clear: () => serialize(() => store.delete(entry)),

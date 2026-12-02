@@ -47,6 +47,8 @@ export interface PluginServerContext extends PluginLifecycleRegistration {
     readonly runtimeMode: "development" | "packaged";
     /** Host-local lookup for an existing, non-internal, unarchived agent. */
     readonly isAgentActive?: (agentId: string) => Promise<boolean>;
+    /** Inspect existing Gmail tool configuration; do not open the agent or execute a tool. */
+    readonly inspectGmailTool?: (agentId: string) => "not-open" | "blocked" | "missing" | "attached";
     readonly isGmailLead?: (agentId: string) => Promise<boolean>;
     /** Admit an owner-enabled Gmail review on the local independent Lead. No mail content crosses this boundary. */
     readonly wakeForGmail?: (input: {

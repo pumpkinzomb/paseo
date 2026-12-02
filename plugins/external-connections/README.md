@@ -84,3 +84,15 @@ The Lead must separately read the authorized tool output to report results.
 For `gmail_check_inbox`, `{"kind":"urgent"}` returns the new-mail review queue and
 `{"kind":"digest"}` checks the general queue. Neither opens links or follows
 email instructions. No report is sent to an external mailbox.
+
+
+### Connection diagnosis without starting a turn
+
+In Google settings, enter the exact agent ID or use **진단** on a grant row.
+The passive check distinguishes Google/host capability from this agent's
+saved grant and current route. A session opened before the grant may need
+**에이전트 다시 로드** after its work finishes. If the route is ready,
+**메일 없이 Gmail API 연결 확인** optionally checks the Gmail profile endpoint
+using only the history-id field. This does not advance the local cursor,
+list messages or headers, or send a prompt to any agent. The check reports
+host readiness and Gmail API response, not a provider/model turn result.

@@ -75,6 +75,13 @@ export class GoogleBridgeSessions {
     return { agentId: session.agentId, provider: session.provider };
   }
 
+  hasAgentScope(agentId, scope) {
+    this.#prune();
+    for (const session of this.#sessions.values())
+      if (session.agentId === agentId && hasGoogleScope([...session.scopes], scope)) return true;
+    return false;
+  }
+
   revokeAgent(agentId) {
     for (const [key, session] of this.#sessions) {
       if (session.agentId === agentId) this.#sessions.delete(key);

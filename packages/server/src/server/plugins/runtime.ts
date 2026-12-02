@@ -135,6 +135,7 @@ interface RemoteProviderConnection {
 
 interface PluginRuntimeDependencies {
   builtinIsAgentActive?: (agentId: string) => Promise<boolean>;
+  builtinInspectGmailTool?: NonNullable<PluginServerContext["builtinHost"]>["inspectGmailTool"];
   builtinIsGmailLead?: (agentId: string) => Promise<boolean>;
   builtinWakeForGmail?: NonNullable<PluginServerContext["builtinHost"]>["wakeForGmail"];
   builtinRuntimeMode?: "development" | "packaged";
@@ -350,6 +351,7 @@ function hasReviewedServiceRegistration(plugin: LoadedPlugin): boolean {
     "google.forget",
     "google.gmail.access",
     "google.gmail.change",
+    "google.gmail.diagnose",
     "settings.connections.read",
     "settings.connections.reset",
     "settings.connections.write",
@@ -460,6 +462,7 @@ export class PluginRuntime {
           ...baseBuiltinHost,
           isAgentActive: this.dependencies.builtinIsAgentActive,
           isGmailLead: this.dependencies.builtinIsGmailLead,
+          inspectGmailTool: this.dependencies.builtinInspectGmailTool,
           wakeForGmail: this.dependencies.builtinWakeForGmail,
           registerUpdateProbe: (probe: () => readonly string[]) => {
             if (updateProbe) throw new Error("Builtin update probe already registered");

@@ -11,8 +11,10 @@ import {
   gmailAccessRpc,
   gmailAutoReviewEnabled,
   gmailChangeRpc,
+  gmailDiagnosticRpc,
   gmailWakeOptions,
   type GmailAccess,
+  type GmailDiagnostic,
   type GmailGrant,
   type GmailWakeOptions,
 } from "../shared/gmail-rpc.js";
@@ -108,12 +110,48 @@ function GmailWakeForm({
   );
 }
 
+const diagnosticLabels: Record<GmailDiagnostic["stage"], string> = {
+  "setup-required": "Google 연결 설정이 필요해요.",
+  "accounts-busy": "Google 계정 승인이 진행 중이에요.",
+  "not-connected": "Google 계정이 연결되지 않았어요.",
+  "google-scope-missing": "Google에서 Gmail 읽기를 승인하지 않았어요.",
+  "feature-disabled": "이 호스트의 Gmail 사용 스위치가 꺼져 있어요.",
+  "agent-inactive":
+    "이 호스트에서 해당 에이전트를 찾을 수 없어요. 보관 여부와 ID를 확인하세요.",
+  "agent-not-granted": "이 에이전트에 Gmail 읽기를 허용하지 않았어요.",
+  "agent-not-open":
+    "에이전트 세션이 열려 있지 않아요. Paseo에서 열고 다시 확인하세요.",
+  "tool-blocked": "현재 에이전트의 도구 정책에서 Gmail 도구가 차단됐어요.",
+  "reload-needed":
+    "읽기 권한은 있지만 현재 세션에는 Gmail 도구가 없어요. 작업이 끝나면 에이전트 명령 메뉴의 ‘에이전트 다시 로드’를 누른 뒤 확인하세요.",
+  ready: "현재 세션에 연결 경로가 준비됐어요.",
+  unavailable: "연결 상태를 확인할 수 없어요. 잠시 후 다시 확인하세요.",
+};
+const routeLabels: Record<GmailDiagnostic["route"], string> = {
+  none: "",
+  "paseo-tool": "Paseo 도구",
+  "google-mcp": "Google MCP",
+  both: "Paseo 도구 및 Google MCP",
+};
+const verificationLabels: Record<GmailDiagnostic["verification"], string> = {
+  "not-run": "",
+  passed: "메일을 읽지 않고 Gmail API 응답을 확인했어요.",
+  "reconnect-needed": "Google 계정을 다시 연결해야 할 수 있어요.",
+  "api-unavailable": "Gmail API 또는 Google 읽기 권한을 확인하세요.",
+  failed: "Gmail API 응답을 확인하지 못했어요.",
+};
+
 export function GmailSettings({ connected }: { connected: boolean }) {
   const getAccess = useRpc(gmailAccessRpc);
   const changeAccess = useRpc(gmailChangeRpc);
+  const diagnoseGmail = useRpc(gmailDiagnosticRpc);
   const [access, setAccess] = useState<GmailAccess | null>(null);
   const [agentId, setAgentId] = useState("");
   const [confirmation, setConfirmation] = useState<string>();
+  const [diagnostic, setDiagnostic] = useState<{
+    agentId: string;
+    result: GmailDiagnostic;
+  }>();
   const [editingWake, setEditingWake] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -166,10 +204,13 @@ export function GmailSettings({ connected }: { connected: boolean }) {
         ...(wake ? { wake } : {}),
       });
       setAccess({
-        state: result.grants.some((grant) => gmailAutoReviewEnabled(grant.wake)) ? "watching" : "inactive",
+        state: result.grants.some((grant) => gmailAutoReviewEnabled(grant.wake))
+          ? "watching"
+          : "inactive",
         grants: result.grants,
       });
       setConfirmation(undefined);
+      setDiagnostic(undefined);
       setEditingWake(undefined);
       refresh();
     } catch (failure) {
@@ -190,6 +231,28 @@ export function GmailSettings({ connected }: { connected: boolean }) {
       setBusy(false);
     }
   }
+  async function checkConnection(id: string, verify = false) {
+    if (busy) return;
+    setBusy(true);
+    setDiagnostic(undefined);
+    try {
+      setDiagnostic({
+        agentId: id,
+        result: await diagnoseGmail({ agentId: id, verify }),
+      });
+    } catch {
+      setDiagnostic({
+        agentId: id,
+        result: {
+          stage: "unavailable",
+          route: "none",
+          verification: "not-run",
+        },
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
   const target = agentId.trim();
   const validId = gmailChangeRpc.input.safeParse({
     agentId: target,
@@ -198,7 +261,9 @@ export function GmailSettings({ connected }: { connected: boolean }) {
   let status = "상태 확인 중";
   if (!connected) status = "Gmail 읽기 연결 필요";
   else if (access?.state === "inactive")
-    status = access.grants.length ? "요청할 때만 메일 확인" : "Gmail을 사용할 리드가 없음";
+    status = access.grants.length
+      ? "요청할 때만 메일 확인"
+      : "Gmail을 사용할 리드가 없음";
   else if (access?.state === "watching") status = "새 메일 자동 확인 켜짐";
   else if (access?.state === "check-failed")
     status = "최근 확인 실패 · Google 연결 상태 확인 필요";
@@ -212,18 +277,49 @@ export function GmailSettings({ connected }: { connected: boolean }) {
         }
         error={error}
       />
-      {connected ? (
-        <>
-          <SettingsInput
-            label="허용할 에이전트 ID"
-            initialValue=""
-            onChangeText={(value) => {
-              setAgentId(value);
-              setConfirmation(undefined);
-            }}
-            disabled={busy}
-            hint="에이전트 화면의 명령 메뉴에서 에이전트 ID를 복사해 입력하세요. 첫 설정에서는 기존 받은편지함을 새 메일로 표시하지 않습니다."
-          />
+      <>
+        <SettingsInput
+          label="확인하거나 허용할 에이전트 ID"
+          initialValue=""
+          onChangeText={(value) => {
+            setAgentId(value);
+            setConfirmation(undefined);
+            setDiagnostic(undefined);
+          }}
+          disabled={busy}
+          hint="에이전트 화면의 명령 메뉴에서 에이전트 ID를 복사해 입력하세요. 첫 설정에서는 기존 받은편지함을 새 메일로 표시하지 않습니다."
+        />
+        <SettingsAction
+          label="이 에이전트의 Gmail 연결 상태"
+          actionLabel="진단"
+          onPress={() => void checkConnection(target)}
+          disabled={busy || !validId}
+          hint="리드에 메시지를 보내거나 받은편지함을 읽지 않습니다."
+        />
+        {diagnostic ? (
+          <>
+            <SettingsRow
+              label={diagnosticLabels[diagnostic.result.stage]}
+              hint={[
+                routeLabels[diagnostic.result.route],
+                verificationLabels[diagnostic.result.verification],
+                diagnostic.agentId,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            />
+            {diagnostic.result.stage === "ready" &&
+            diagnostic.result.verification === "not-run" ? (
+              <SettingsAction
+                label="메일 없이 Gmail API 연결 확인"
+                actionLabel="검증"
+                onPress={() => void checkConnection(diagnostic.agentId, true)}
+                disabled={busy}
+              />
+            ) : null}
+          </>
+        ) : null}
+        {connected ? (
           <SettingsAction
             label="이 에이전트에서 Gmail 읽기와 수신 확인"
             hint={
@@ -237,59 +333,65 @@ export function GmailSettings({ connected }: { connected: boolean }) {
             onPress={() => updateAccess(target, true)}
             disabled={busy || !validId}
           />
-          {(access?.grants ?? []).map((grant) => {
-            const { agentId: id, pending, gap, wake } = grant;
-            return (
-              <SettingsCard key={id}>
+        ) : null}
+        {(access?.grants ?? []).map((grant) => {
+          const { agentId: id, pending, gap, wake } = grant;
+          return (
+            <SettingsCard key={id}>
+              <SettingsRow
+                label={id}
+                hint={
+                  `${pending}건 대기${
+                    gap ? " · 일부 수신 기록 누락 가능" : ""
+                  }` +
+                  (wake?.digest
+                    ? ` · 매일 ${wake.digest.time} (${wake.digest.timezone})`
+                    : "") +
+                  (wake?.reviewNew ? " · 프로젝트 관련성 확인" : "") +
+                  (wake?.urgentLabel
+                    ? ` · ${wake.reviewNew ? "우선" : "지정"} 라벨: ${
+                        wake.urgentLabel
+                      }`
+                    : "")
+                }
+              />
+              {wake?.uncertain ? (
                 <SettingsRow
-                  label={id}
-                  hint={
-                    `${pending}건 대기${
-                      gap ? " · 일부 수신 기록 누락 가능" : ""
-                    }` +
-                    (wake?.digest
-                      ? ` · 매일 ${wake.digest.time} (${wake.digest.timezone})`
-                      : "") +
-                    (wake?.reviewNew ? " · 프로젝트 관련성 확인" : "") +
-                    (wake?.urgentLabel
-                      ? ` · ${wake.reviewNew ? "우선" : "지정"} 라벨: ${
-                          wake.urgentLabel
-                        }`
-                      : "")
-                  }
+                  label="자동 보고 전달 확인 필요"
+                  hint="이전에 전달 여부를 확인하지 못해 같은 이벤트를 자동으로 다시 보내지 않습니다. 리드 대화나 받은편지함을 직접 확인하세요."
                 />
-                {wake?.uncertain ? (
-                  <SettingsRow
-                    label="자동 보고 전달 확인 필요"
-                    hint="이전에 전달 여부를 확인하지 못해 같은 이벤트를 자동으로 다시 보내지 않습니다. 리드 대화나 받은편지함을 직접 확인하세요."
-                  />
-                ) : null}
-                <SettingsAction
-                  label="아침 요약과 긴급 확인"
-                  actionLabel={editingWake === id ? "닫기" : "설정"}
-                  onPress={() =>
-                    setEditingWake(editingWake === id ? undefined : id)
-                  }
-                  disabled={busy}
+              ) : null}
+              <SettingsAction
+                label="이 에이전트의 Gmail 상태"
+                actionLabel="진단"
+                onPress={() => void checkConnection(id)}
+                disabled={busy}
+              />
+              <SettingsAction
+                label="아침 요약과 긴급 확인"
+                actionLabel={editingWake === id ? "닫기" : "설정"}
+                onPress={() =>
+                  setEditingWake(editingWake === id ? undefined : id)
+                }
+                disabled={busy}
+              />
+              {editingWake === id ? (
+                <GmailWakeForm
+                  grant={grant}
+                  busy={busy}
+                  onSave={(next) => void updateAccess(id, true, next)}
                 />
-                {editingWake === id ? (
-                  <GmailWakeForm
-                    grant={grant}
-                    busy={busy}
-                    onSave={(next) => void updateAccess(id, true, next)}
-                  />
-                ) : null}
-                <SettingsAction
-                  label="이 에이전트의 Gmail 읽기 권한"
-                  actionLabel="권한 제거"
-                  onPress={() => updateAccess(id, false)}
-                  disabled={busy}
-                />
-              </SettingsCard>
-            );
-          })}
-        </>
-      ) : null}
+              ) : null}
+              <SettingsAction
+                label="이 에이전트의 Gmail 읽기 권한"
+                actionLabel="권한 제거"
+                onPress={() => updateAccess(id, false)}
+                disabled={busy}
+              />
+            </SettingsCard>
+          );
+        })}
+      </>
     </SettingsCard>
   );
 }

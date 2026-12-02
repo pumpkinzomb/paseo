@@ -388,6 +388,9 @@ export function createGoogleMcpBridge({
         expiresAt: session.expiresAt,
       };
     },
+    hasAgentScope(agentId, scope) {
+      return server !== null && sessions.hasAgentScope(agentId, scope);
+    },
     revokeAgent(agentId) {
       sessions.revokeAgent(agentId);
     },

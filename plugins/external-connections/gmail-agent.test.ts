@@ -142,10 +142,14 @@ it("delivers only trusted opaque wake events, retries explicit busy, and fences 
     handle: () => {},
   } as unknown as PluginServerContext;
   const service = {
-    gmailAccess: async () => [{
-      agentId: allowedId, pending: 2, gap: false,
-      wake: { reviewNew: true, digest: null, urgentLabel: null },
-    }],
+    gmailAccess: async () => [
+      {
+        agentId: allowedId,
+        pending: 2,
+        gap: false,
+        wake: { reviewNew: true, digest: null, urgentLabel: null },
+      },
+    ],
     pollGmail,
     gmailWakes: async () => [...events],
     authorizeGmailWake: async () => authorized,
@@ -168,6 +172,75 @@ it("delivers only trusted opaque wake events, retries explicit busy, and fences 
     authorized = false;
     await vi.advanceTimersByTimeAsync(120_000);
     expect(wakeForGmail).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+  }
+});
+
+it("owner diagnostic distinguishes exact grants and attachments; only explicit ready checks probe the API", async () => {
+  const methods = new Map<string, (input: any) => Promise<unknown>>();
+  let attachment: "missing" | "not-open" | "attached" = "missing";
+  const inspectGmailTool = vi.fn(() => attachment);
+  const wakeForGmail = vi.fn();
+  const server = {
+    builtinHost: {
+      isAgentActive: async () => true,
+      inspectGmailTool,
+      wakeForGmail,
+    },
+    handle: (
+      contract: { name: string },
+      handler: (input: unknown) => Promise<unknown>
+    ) => methods.set(contract.name, handler),
+  } as unknown as PluginServerContext;
+  const diagnoseGmail = vi.fn(async ({ agentId, verify }) => ({
+    stage: agentId === allowedId ? "ready" : "agent-not-granted",
+    bridgeActive: false,
+    verification: verify ? "passed" : "not-run",
+    unexpectedContent: "never expose",
+  }));
+  const service = {
+    diagnoseGmail,
+    checkGmail: vi.fn(),
+  } as unknown as GoogleHostService;
+  const stop = startGmailInbox(server, service);
+  const diagnose = methods.get("google.gmail.diagnose")!;
+  try {
+    expect(await diagnose({ agentId: removedId, verify: true })).toEqual({
+      stage: "agent-not-granted",
+      route: "none",
+      verification: "not-run",
+    });
+    expect(inspectGmailTool).not.toHaveBeenCalled();
+    expect(await diagnose({ agentId: allowedId, verify: true })).toEqual({
+      stage: "reload-needed",
+      route: "none",
+      verification: "not-run",
+    });
+    expect(
+      diagnoseGmail.mock.calls.every(([input]) => input.verify === false)
+    ).toBe(true);
+    attachment = "not-open";
+    expect(await diagnose({ agentId: allowedId })).toMatchObject({
+      stage: "agent-not-open",
+    });
+    attachment = "attached";
+    expect(await diagnose({ agentId: allowedId })).toEqual({
+      stage: "ready",
+      route: "paseo-tool",
+      verification: "not-run",
+    });
+    expect(await diagnose({ agentId: allowedId, verify: true })).toEqual({
+      stage: "ready",
+      route: "paseo-tool",
+      verification: "passed",
+    });
+    expect(diagnoseGmail).toHaveBeenLastCalledWith({
+      agentId: allowedId,
+      verify: true,
+    });
+    expect(wakeForGmail).not.toHaveBeenCalled();
+    expect(service.checkGmail).not.toHaveBeenCalled();
   } finally {
     stop();
   }

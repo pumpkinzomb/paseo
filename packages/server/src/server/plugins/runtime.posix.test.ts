@@ -2394,6 +2394,7 @@ it("external connection registered shape remains pinned", async () => {
         "google.forget",
         "google.gmail.access",
         "google.gmail.change",
+        "google.gmail.diagnose",
         "google.status",
         "settings.connections.read",
         "settings.connections.reset",
@@ -2406,6 +2407,11 @@ it("external connection registered shape remains pinned", async () => {
     });
     await expect(runtime.invoke("external-connections", "google.gmail.access", {})).resolves.toEqual({
       state: "inactive", grants: [],
+    });
+    await expect(runtime.invoke("external-connections", "google.gmail.diagnose", {
+      agentId: "00000000-0000-4000-8000-000000000001", verify: true,
+    })).resolves.toEqual({
+      stage: "setup-required", route: "none", verification: "not-run",
     });
   } finally {
     await runtime.stopAll();

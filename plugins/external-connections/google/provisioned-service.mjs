@@ -145,6 +145,7 @@ export function createProvisionedGoogleService({
       cancel: () => serialize(async () => (await current()).cancel()),
       forget: () => serialize(async () => (await current()).forget()),
       openAgent: (input) => serialize(async () => (await current()).openAgent(input)),
+      diagnoseGmail: async (input) => (await serialize(current)).diagnoseGmail(input),
       gmailAccess: async () => (await serialize(current)).gmailAccess(),
       changeGmailAccess: async (input) => (await serialize(current)).changeGmailAccess(input),
       canReadGmail: async (id) => (await serialize(current)).canReadGmail(id),
