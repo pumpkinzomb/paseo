@@ -550,15 +550,31 @@ export class ProviderSnapshotManager {
     }
   }
 
-  // Only use genuine review modes advertised by the provider on the destination host.
-  // In particular, Codex "auto" is not auto-review, and bypass is never a default.
-  async resolveDefaultProjectLeadMode(input: ProviderSnapshotProviderOptions): Promise<string | undefined> {
-    const preferred = input.provider === "codex"
-      ? "auto-review"
-      : input.provider === "claude" ? "auto" : undefined;
-    if (!preferred) return undefined;
-    const modes = await this.listModes({ ...input, wait: true });
-    return modes.some(({ id }) => id === preferred) ? preferred : undefined;
+  // Use a permission review mode only if the destination provider advertises it.
+  // Generic modes such as "agent", "build", "auto", or "autopilot" don't imply
+  // that requests are reviewed. Never substitute an unattended approval mode.
+  async resolveDefaultProjectLeadMode(
+    input: ProviderSnapshotProviderOptions,
+  ): Promise<string | undefined> {
+    const definition = this.requireProvider(input.provider);
+    const family = definition.derivedFromProviderId ?? input.provider;
+    const modes = (await this.listModes({ ...input, wait: true }))
+      .filter((mode) => mode.isUnattended !== true);
+    if (family === "claude" && modes.some(({ id }) => id === "auto")) return "auto";
+
+    const reviewMode = modes.find(({ id, label }) =>
+      id === "auto-review" && (family === "codex" || /^auto[ -]review$/i.test(label.trim())),
+    );
+    if (reviewMode) return reviewMode.id;
+
+    // Grok Build's optional classifier is named Auto; unlike Claude's built-in
+    // catalog, its ACP "auto" must identify itself as permission review.
+    if (family === "grok") {
+      return modes.find(({ id, description }) =>
+        id === "auto" && /\b(classifier|automatic (?:permission )?review)\b/i.test(description ?? ""),
+      )?.id;
+    }
+    return undefined;
   }
 
   async resolveCreateConfig(
