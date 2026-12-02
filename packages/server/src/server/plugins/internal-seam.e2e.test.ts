@@ -80,3 +80,51 @@ test("a failing built-in does not stop the daemon or the next built-in", async (
     await rm(root, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("the trusted connector can only grant access to an active stored agent", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "paseo-connector-agent-eligibility-"));
+  const connector = path.join(root, "external-connections");
+  await mkdir(connector);
+  await writeFile(
+    path.join(connector, "paseo-plugin.json"),
+    JSON.stringify({ id: "external-connections", requirements: { paseo: ">=0.8.0" } }),
+  );
+  await writeFile(
+    path.join(connector, "index.server.ts"),
+    `
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+const eligibility = defineRpc({
+  name: "eligibility", input: z.object({ id: z.string() }), output: z.boolean(),
+});
+export default function contribute(server) {
+  server.handle(eligibility, async ({ id }) => (await server.builtinHost?.isAgentActive?.(id)) ?? false);
+  return () => {};
+}
+`,
+  );
+  const daemon = await createTestPaseoDaemon({
+    daemonVersion: "0.18.2",
+    pluginsEnabled: true,
+    builtinPlugins: new BuiltinPluginLoader(root, ["external-connections"]),
+  });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws`, appVersion: "0.18.2" });
+  try {
+    await client.connect();
+    const { id } = await client.createAgent({ provider: "codex", cwd: root, title: "Fixture agent" });
+    const eligible = (id: string, plugin = "external-connections") =>
+      client.invokePluginRpc(plugin, "eligibility", { id });
+    expect(await eligible(id)).toBe(true);
+    expect(await eligible("missing")).toBe(false);
+    await client.installDirectoryPlugin(connector, "external-copy");
+    expect(await eligible(id, "external-copy")).toBe(false);
+    await client.archiveAgent(id);
+    expect(await eligible(id)).toBe(false);
+    await client.deleteAgent(id);
+    expect(await eligible(id)).toBe(false);
+  } finally {
+    await client.close();
+    await daemon.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);

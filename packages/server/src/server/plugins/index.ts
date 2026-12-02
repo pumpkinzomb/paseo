@@ -74,6 +74,7 @@ interface PluginRuntimePort {
 interface PluginServiceDependencies {
   usageConnections?: UsageConnectionStore;
   builtinRuntimeMode?: "development" | "packaged";
+  builtinIsAgentActive?: (agentId: string) => Promise<boolean>;
   usageAgents?: AgentUsageLookup;
   settingsDirectory?: string;
   runtime?: PluginRuntimePort;
@@ -132,6 +133,7 @@ export class PluginService {
       new PluginRuntime(logger, daemonVersion, {
         settingsDirectory: dependencies.settingsDirectory,
         builtinRuntimeMode: dependencies.builtinRuntimeMode,
+        builtinIsAgentActive: dependencies.builtinIsAgentActive,
         onSettingsChanged: (pluginId, settingsId) => {
           for (const listener of this.settingsListeners) listener(pluginId, settingsId);
         },

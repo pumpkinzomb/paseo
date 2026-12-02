@@ -888,6 +888,10 @@ async function createPaseoDaemonInternal(
       defaultUrl: config.pluginRegistryUrl,
     }),
     builtinPlugins: resolveBuiltinPluginLoader(dependencies),
+    builtinIsAgentActive: async (id) => {
+      const agent = await agentStorage.get(id);
+      return Boolean(agent && !agent.internal && !agent.archivedAt);
+    },
     settingsDirectory: path.join(config.paseoHome, "plugin-settings"),
     builtinRuntimeMode:
       resolvePaseoNodeEnv(process.env) === "development" ? "development" : "packaged",
