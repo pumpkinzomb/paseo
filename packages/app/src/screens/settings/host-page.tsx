@@ -380,7 +380,7 @@ export function HostSettingsPage({
       <HostStatusBadges serverId={serverId} />
       <HostConnectionError serverId={serverId} />
 
-      <HostMetricsSection key={serverId} serverId={serverId} />
+      <HostMetricsSection key={`metrics:${serverId}`} serverId={serverId} />
 
       <HostAppearanceSection host={host} />
 
