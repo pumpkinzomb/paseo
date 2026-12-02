@@ -31,6 +31,7 @@ export interface ScheduleHostError {
   serverId: string;
   serverName: string;
   message: string;
+  unreachable?: true;
 }
 
 export interface FetchAggregatedSchedulesConnectingResult {
@@ -62,9 +63,8 @@ export interface FetchAggregatedSchedulesInput {
  * Connectivity is checked here at execution time, so explicit query refreshes
  * pick up the currently connected host set.
  *
- * Offline hosts are skipped. A connected host that fails contributes to
- * `hostErrors` (surfaced as a banner) while the rest still render; only when
- * every connected host fails do we throw so the screen shows a full error.
+ * Report settled unavailable hosts without consulting their projects. Their
+ * schedules remain unknown, not absent, and no other host can mutate them.
  */
 export async function fetchAggregatedSchedules(
   input: FetchAggregatedSchedulesInput,
@@ -84,6 +84,7 @@ export async function fetchAggregatedSchedules(
   const schedules: AggregatedSchedule[] = [];
   const hostErrors: ScheduleHostError[] = [];
   let connectedAttempts = 0;
+  let failedAttempts = 0;
 
   await Promise.all(
     input.hosts.map(async (host) => {
@@ -91,6 +92,14 @@ export async function fetchAggregatedSchedules(
       const isOnline = snapshot?.connectionStatus === "online";
       const client = input.runtime.getClient(host.serverId);
       if (!client || !isOnline) {
+        if (!isScheduleHostConnectionSettling(snapshot)) {
+          hostErrors.push({
+            serverId: host.serverId,
+            serverName: host.serverName,
+            message: "Reconnect to this host to view or pause its schedules",
+            unreachable: true,
+          });
+        }
         return;
       }
       connectedAttempts += 1;
@@ -103,6 +112,7 @@ export async function fetchAggregatedSchedules(
           schedules.push({ ...schedule, serverId: host.serverId, serverName: host.serverName });
         }
       } catch (error) {
+        failedAttempts += 1;
         hostErrors.push({
           serverId: host.serverId,
           serverName: host.serverName,
@@ -112,7 +122,12 @@ export async function fetchAggregatedSchedules(
     }),
   );
 
-  if (connectedAttempts > 0 && schedules.length === 0 && hostErrors.length === connectedAttempts) {
+  if (
+    connectedAttempts > 0 &&
+    schedules.length === 0 &&
+    failedAttempts === connectedAttempts &&
+    hostErrors.length === failedAttempts
+  ) {
     throw new Error(ALL_SCHEDULE_HOSTS_FAILED_MESSAGE);
   }
 

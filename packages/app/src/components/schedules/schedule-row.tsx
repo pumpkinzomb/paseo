@@ -192,7 +192,7 @@ export function ScheduleRow({
   const title = resolveScheduleTitle(schedule);
   const productName = scheduleProductName(schedule);
   const badge = stateBadge(state);
-  const canRun = schedule.target.type === "new-agent" && (state === "active" || state === "paused");
+  const canManageCadence = state === "active" || state === "paused";
 
   const rowStyle = useCallback(
     ({ pressed }: PressableStateCallbackType) => [
@@ -242,7 +242,7 @@ export function ScheduleRow({
           <StatusBadge label={badge.label} variant={badge.variant} />
           <ScheduleKebabMenu
             schedule={schedule}
-            canRun={canRun}
+            canManageCadence={canManageCadence}
             pending={pending}
             onEdit={onEdit}
             onPause={onPause}
@@ -264,43 +264,40 @@ const deleteLeading = <ThemedTrash2 size={MENU_ICON_SIZE} uniProps={destructiveC
 
 function ScheduleExecutionMenuItems({
   schedule,
-  canRun,
+  canManageCadence,
   pending,
   onPause,
   onResume,
   onRunNow,
 }: Pick<ScheduleRowProps, "schedule" | "pending" | "onPause" | "onResume" | "onRunNow"> & {
-  canRun: boolean;
+  canManageCadence: boolean;
 }): ReactElement | null {
-  if (schedule.target.type === "agent") {
-    return null;
-  }
-
+  const productName = scheduleProductName(schedule).toLowerCase();
   let cadenceAction: ReactElement;
   if (schedule.status === "paused") {
     cadenceAction = (
       <DropdownMenuItem
         leading={resumeLeading}
-        disabled={!canRun}
+        disabled={!canManageCadence}
         status={pending?.resume ? "pending" : "idle"}
         pendingLabel="Resuming..."
         onSelect={onResume}
         testID={`schedule-menu-resume-${schedule.id}`}
       >
-        Resume schedule
+        Resume {productName}
       </DropdownMenuItem>
     );
   } else {
     cadenceAction = (
       <DropdownMenuItem
         leading={pauseLeading}
-        disabled={schedule.status === "completed" || !canRun}
+        disabled={!canManageCadence}
         status={pending?.pause ? "pending" : "idle"}
         pendingLabel="Pausing..."
         onSelect={onPause}
         testID={`schedule-menu-pause-${schedule.id}`}
       >
-        Pause schedule
+        Pause {productName}
       </DropdownMenuItem>
     );
   }
@@ -308,16 +305,18 @@ function ScheduleExecutionMenuItems({
   return (
     <>
       {cadenceAction}
-      <DropdownMenuItem
-        leading={runLeading}
-        disabled={!canRun}
-        status={pending?.runNow ? "pending" : "idle"}
-        pendingLabel="Starting..."
-        onSelect={onRunNow}
-        testID={`schedule-menu-run-${schedule.id}`}
-      >
-        Run now
-      </DropdownMenuItem>
+      {schedule.target.type === "new-agent" ? (
+        <DropdownMenuItem
+          leading={runLeading}
+          disabled={!canManageCadence}
+          status={pending?.runNow ? "pending" : "idle"}
+          pendingLabel="Starting..."
+          onSelect={onRunNow}
+          testID={`schedule-menu-run-${schedule.id}`}
+        >
+          Run now
+        </DropdownMenuItem>
+      ) : null}
     </>
   );
 }
@@ -333,7 +332,7 @@ function renderKebabTriggerIcon({ hovered }: { hovered?: boolean }): ReactElemen
 
 function ScheduleKebabMenu({
   schedule,
-  canRun,
+  canManageCadence,
   pending,
   onEdit,
   onPause,
@@ -344,7 +343,7 @@ function ScheduleKebabMenu({
   ScheduleRowProps,
   "schedule" | "pending" | "onEdit" | "onPause" | "onResume" | "onRunNow" | "onDelete"
 > & {
-  canRun: boolean;
+  canManageCadence: boolean;
 }): ReactElement {
   const productName = scheduleProductName(schedule);
   const productNameLower = productName.toLowerCase();
@@ -369,7 +368,7 @@ function ScheduleKebabMenu({
         </DropdownMenuItem>
         <ScheduleExecutionMenuItems
           schedule={schedule}
-          canRun={canRun}
+          canManageCadence={canManageCadence}
           pending={pending}
           onPause={onPause}
           onResume={onResume}

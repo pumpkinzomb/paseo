@@ -45,7 +45,11 @@ type FormState =
   | { mode: "create" }
   | { mode: "edit"; serverId: string; schedule: ScheduleSummary };
 
-const STATUS_FILTER_OPTIONS: { value: ScheduleBucket; label: string; testID: string }[] = [
+const STATUS_FILTER_OPTIONS: {
+  value: ScheduleBucket;
+  label: string;
+  testID: string;
+}[] = [
   { value: "runnable", label: "Active", testID: "schedules-filter-active" },
   { value: "ended", label: "Ended", testID: "schedules-filter-ended" },
 ];
@@ -246,7 +250,11 @@ function SchedulesScreenBody({
     return (
       <View style={styles.centered}>
         {hostErrors.length > 0 ? <ScheduleHostErrorsBanner errors={hostErrors} /> : null}
-        <SchedulesEmptyState onCreate={onCreate} testID="schedules-empty" />
+        <SchedulesEmptyState
+          onCreate={onCreate}
+          testID="schedules-empty"
+          partial={hostErrors.length > 0}
+        />
       </View>
     );
   }
@@ -255,11 +263,15 @@ function SchedulesScreenBody({
   if (rows.length > 0) {
     schedulesContent = <SchedulesTable rows={rows} onEditSchedule={onEdit} />;
   } else if (statusFilter === "ended") {
-    schedulesContent = <SchedulesEndedEmptyState />;
+    schedulesContent = <SchedulesEndedEmptyState partial={hostErrors.length > 0} />;
   } else {
     schedulesContent = (
       <View style={styles.filterEmpty}>
-        <SchedulesEmptyState onCreate={onCreate} testID="schedules-empty" />
+        <SchedulesEmptyState
+          onCreate={onCreate}
+          testID="schedules-empty"
+          partial={hostErrors.length > 0}
+        />
       </View>
     );
   }
@@ -304,15 +316,19 @@ function SchedulesScreenBody({
 function SchedulesEmptyState({
   onCreate,
   testID,
+  partial,
 }: {
   onCreate: () => void;
   testID?: string;
+  partial: boolean;
 }): ReactElement {
   return (
     <View style={styles.emptyState} testID={testID}>
       <CalendarClock size={styles.emptyIcon.width} color={styles.emptyIcon.color} />
       <View style={styles.emptyTextStack}>
-        <Text style={styles.emptyTitle}>No active schedules</Text>
+        <Text style={styles.emptyTitle}>
+          {partial ? "No active schedules on loaded hosts" : "No active schedules"}
+        </Text>
         <Text style={styles.emptyDescription}>Schedules run agents on a cadence.</Text>
         <ExternalLink href="https://paseo.sh/docs/schedules" label="See docs" />
       </View>
@@ -323,12 +339,14 @@ function SchedulesEmptyState({
   );
 }
 
-function SchedulesEndedEmptyState(): ReactElement {
+function SchedulesEndedEmptyState({ partial }: { partial: boolean }): ReactElement {
   return (
     <View style={styles.filterEmpty}>
       <View style={styles.endedEmptyState}>
         <CalendarClock size={styles.emptyIcon.width} color={styles.emptyIcon.color} />
-        <Text style={styles.emptyTitle}>No ended schedules</Text>
+        <Text style={styles.emptyTitle}>
+          {partial ? "No ended schedules on loaded hosts" : "No ended schedules"}
+        </Text>
       </View>
     </View>
   );
@@ -340,7 +358,11 @@ function ScheduleHostErrorsBanner({ errors }: { errors: ScheduleHostError[] }): 
       <View style={styles.errorsBanner} testID="schedules-host-errors">
         {errors.map((error) => (
           <Text key={error.serverId} style={styles.errorsBannerText}>
-            {`${error.serverName}: Could not load schedules`}
+            {`${error.serverName}: ${
+              error.unreachable
+                ? "Reconnect to view or pause schedules on this host"
+                : "Could not load schedules"
+            }`}
           </Text>
         ))}
       </View>

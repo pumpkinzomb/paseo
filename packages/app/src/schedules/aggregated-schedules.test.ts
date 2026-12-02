@@ -103,6 +103,27 @@ describe("fetchAggregatedSchedules load state", () => {
     expect(result).toEqual({ status: "connecting" });
   });
 
+  it("reports an unreachable originating host even when the other host has no schedules", async () => {
+    const result = await fetchAggregatedSchedules({
+      hosts: [
+        { serverId: "original", serverName: "Original Mac" },
+        { serverId: "other", serverName: "Other Mac" },
+      ],
+      runtime: makeRuntime({
+        snapshots: {
+          original: { connectionStatus: "offline" },
+          other: { connectionStatus: "online" },
+        },
+        schedules: { other: [] },
+      }),
+    });
+    expect(result).toMatchObject({
+      status: "loaded",
+      data: [],
+      hostErrors: [{ serverId: "original", serverName: "Original Mac", unreachable: true }],
+    });
+  });
+
   it("loads reachable host data when another known host is still connecting", async () => {
     const schedule = makeSchedule();
     const result = await fetchAggregatedSchedules({

@@ -68,7 +68,7 @@ function resolveTarget(input: ResolveScheduleInput): ScheduleTargetResolution {
     if (agent) {
       return { label: agent.title?.trim() || "Untitled agent", provider: agent.provider };
     }
-    return { label: "Agent unavailable", provider: null };
+    return { label: "Agent not listed on this host", provider: null };
   }
   return {
     label: describeScheduleCwd({ serverId, cwd: schedule.target.config.cwd, projectNameByCwd }),
@@ -76,18 +76,16 @@ function resolveTarget(input: ResolveScheduleInput): ScheduleTargetResolution {
   };
 }
 
-// One badge, one truth. Order matters: expiry and a missing target are more
-// informative than the raw "completed"/"paused" status, so they win.
+// The daemon owns the schedule lifecycle. Directory caches can temporarily omit
+// an agent on a still-running Heartbeat (e.g. a project moved to another host).
+// Only a terminal schedule can be decorated as having an unavailable target.
 function deriveState(input: ResolveScheduleInput): ScheduleDerivedState {
   const { schedule, now } = input;
   if (isExpired(schedule, now)) {
     return "expired";
   }
-  if (isAgentTargetGone(input)) {
-    return "targetGone";
-  }
   if (schedule.status === "completed") {
-    return "finished";
+    return isAgentTargetGone(input) ? "targetGone" : "finished";
   }
   if (schedule.status === "paused") {
     return "paused";
