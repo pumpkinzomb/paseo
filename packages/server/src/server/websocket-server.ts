@@ -24,6 +24,7 @@ import {
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 import { CreationService } from "./creation/index.js";
 import { MessageReceipts } from "./message-receipts/index.js";
+import { createGmailLeadWake } from "./plugins/builtin/gmail-lead-wake.js";
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage, Server as HTTPServer } from "http";
 import { join } from "path";
@@ -589,6 +590,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly agentManager: AgentManager;
   private readonly agentStorage: AgentStorage;
   private readonly messageReceipts: MessageReceipts;
+  readonly wakeForGmail: ReturnType<typeof createGmailLeadWake>;
   private readonly contextRecoveryStop = new AbortController();
   readonly agentMessages: AgentMessageDelivery;
   private readonly creationService: CreationService;
@@ -773,6 +775,13 @@ export class VoiceAssistantWebSocketServer {
         ),
     });
     this.messageReceipts = new MessageReceipts(join(paseoHome, "agent-requests"));
+    this.wakeForGmail = createGmailLeadWake({
+      agentManager,
+      agentStorage,
+      receipts: this.messageReceipts,
+      queued: (agentId) => this.agentMessages.hasPending(agentId),
+      logger: this.logger,
+    });
     this.creationService = new CreationService(
       join(paseoHome, "creations"),
       this.logger.child({ module: "creation" }),

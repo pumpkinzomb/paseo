@@ -31,6 +31,8 @@ export interface StartAgentRunOptions {
   /** Receives an immediate admission notice for input held behind compaction. */
   onContextQueued?: () => void | Promise<void>;
   beforeContextDispatch?: () => Promise<void>;
+  /** Revalidate a revocable system wake immediately before selecting a foreground run. */
+  beforeRun?: () => void | Promise<void>;
   onSettled?: () => void;
   /** Wait for acceptance of this exact iterator, not a later runtime snapshot. */
   waitForProviderStart?: true | AbortSignal;
@@ -183,6 +185,7 @@ async function startAgentRunInner(
   options?: StartAgentRunOptions,
 ): Promise<{ disposition: PromptDispatchDisposition }> {
   const snapshot = agentManager.getAgent(agentId);
+  await options?.beforeRun?.();
   const steered = await steerOrReplaceActiveRun(agentManager, agentId, prompt, options);
   if (steered?.disposition === "steered") {
     options?.onDispatch?.("steered");
@@ -213,6 +216,7 @@ async function startAgentRunInner(
           "Provider session went stale; reopening from persistence",
         );
         await agentManager.reloadAgentSession(agentId);
+        await options?.beforeRun?.();
         const retry = await startOrReplaceRun(agentManager, agentId, prompt, options);
         await drainAgentRunIterator(retry.iterator, start?.resolve);
       }

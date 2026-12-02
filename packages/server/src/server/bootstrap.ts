@@ -1,3 +1,4 @@
+import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { prepareLeadOwnedRunsForInstalledUpdate } from "./installed-update-agents.js";
 import { createAgentMcpCallerBinding } from "./agent/mcp-caller-binding.js";
 import {
@@ -888,6 +889,11 @@ async function createPaseoDaemonInternal(
       defaultUrl: config.pluginRegistryUrl,
     }),
     builtinPlugins: resolveBuiltinPluginLoader(dependencies),
+    builtinIsGmailLead: async (id) => {
+      const agent = await agentStorage.get(id);
+      return Boolean(agent && !agent.owner && isIndependentLead(agent));
+    },
+    builtinWakeForGmail: async (input) => (await wsServer?.wakeForGmail(input)) ?? "retry",
     builtinIsAgentActive: async (id) => {
       const agent = await agentStorage.get(id);
       return Boolean(agent && !agent.internal && !agent.archivedAt);

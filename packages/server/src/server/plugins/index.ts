@@ -1,3 +1,4 @@
+import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { UsageConnectionStore } from "./usage-sources/connection-history.js";
 import type { PluginAgentToolsRuntime } from "./agent-tools.js";
 import type { PluginLifecycle } from "./lifecycle/index.js";
@@ -75,6 +76,8 @@ interface PluginServiceDependencies {
   usageConnections?: UsageConnectionStore;
   builtinRuntimeMode?: "development" | "packaged";
   builtinIsAgentActive?: (agentId: string) => Promise<boolean>;
+  builtinIsGmailLead?: (agentId: string) => Promise<boolean>;
+  builtinWakeForGmail?: NonNullable<PluginServerContext["builtinHost"]>["wakeForGmail"];
   usageAgents?: AgentUsageLookup;
   settingsDirectory?: string;
   runtime?: PluginRuntimePort;
@@ -134,6 +137,8 @@ export class PluginService {
         settingsDirectory: dependencies.settingsDirectory,
         builtinRuntimeMode: dependencies.builtinRuntimeMode,
         builtinIsAgentActive: dependencies.builtinIsAgentActive,
+        builtinIsGmailLead: dependencies.builtinIsGmailLead,
+        builtinWakeForGmail: dependencies.builtinWakeForGmail,
         onSettingsChanged: (pluginId, settingsId) => {
           for (const listener of this.settingsListeners) listener(pluginId, settingsId);
         },

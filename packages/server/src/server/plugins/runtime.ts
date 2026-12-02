@@ -1,3 +1,4 @@
+import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { liveWorkbookPreviewRpc, studioApplyRpc, studioExportRpc } from "@getpaseo/plugin";
 import { validateWorktreePath } from "../../utils/worktree-path.js";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
@@ -134,6 +135,8 @@ interface RemoteProviderConnection {
 
 interface PluginRuntimeDependencies {
   builtinIsAgentActive?: (agentId: string) => Promise<boolean>;
+  builtinIsGmailLead?: (agentId: string) => Promise<boolean>;
+  builtinWakeForGmail?: NonNullable<PluginServerContext["builtinHost"]>["wakeForGmail"];
   builtinRuntimeMode?: "development" | "packaged";
   settingsDirectory?: string;
   onSettingsChanged?: (pluginId: string, settingsId: string) => void;
@@ -455,6 +458,8 @@ export class PluginRuntime {
       ? {
           ...baseBuiltinHost,
           isAgentActive: this.dependencies.builtinIsAgentActive,
+          isGmailLead: this.dependencies.builtinIsGmailLead,
+          wakeForGmail: this.dependencies.builtinWakeForGmail,
           registerUpdateProbe: (probe: () => readonly string[]) => {
             if (updateProbe) throw new Error("Builtin update probe already registered");
             updateProbe = probe;

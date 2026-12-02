@@ -108,10 +108,17 @@ export default function contribute(server) {
     pluginsEnabled: true,
     builtinPlugins: new BuiltinPluginLoader(root, ["external-connections"]),
   });
-  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws`, appVersion: "0.18.2" });
+  const client = new DaemonClient({
+    url: `ws://127.0.0.1:${daemon.port}/ws`,
+    appVersion: "0.18.2",
+  });
   try {
     await client.connect();
-    const { id } = await client.createAgent({ provider: "codex", cwd: root, title: "Fixture agent" });
+    const { id } = await client.createAgent({
+      provider: "codex",
+      cwd: root,
+      title: "Fixture agent",
+    });
     const eligible = (id: string, plugin = "external-connections") =>
       client.invokePluginRpc(plugin, "eligibility", { id });
     expect(await eligible(id)).toBe(true);
@@ -123,6 +130,103 @@ export default function contribute(server) {
     await client.deleteAgent(id);
     expect(await eligible(id)).toBe(false);
   } finally {
+    await client.close();
+    await daemon.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("an owner-enabled Gmail wake starts one turn on the exact Lead, without an email payload", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "paseo-gmail-wake-"));
+  const connector = path.join(root, "external-connections");
+  await mkdir(connector);
+  await writeFile(
+    path.join(connector, "paseo-plugin.json"),
+    JSON.stringify({ id: "external-connections", requirements: { paseo: ">=0.8.0" } }),
+  );
+  await writeFile(
+    path.join(connector, "index.server.ts"),
+    `
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+const wake = defineRpc({
+  name: "wake", input: z.object({ agentId: z.string(), eventId: z.string(), allowed: z.boolean() }),
+  output: z.enum(["accepted","retry","uncertain"]),
+});
+export default function contribute(server) {
+  server.handle(wake, ({agentId,eventId,allowed}) => server.builtinHost.wakeForGmail({
+    agentId, eventId, kind: "digest", stillAuthorized: async () => allowed,
+  }));
+  return () => {};
+}
+`,
+  );
+  const prompts: string[] = [];
+  let finishCurrent!: () => void;
+  const currentWork = new Promise<void>((resolve) => {
+    finishCurrent = resolve;
+  });
+  const { createTestAgentClient } = await import("../test-utils/fake-agent-client.js");
+  const daemon = await createTestPaseoDaemon({
+    daemonVersion: "0.18.2",
+    pluginsEnabled: false,
+    builtinPlugins: new BuiltinPluginLoader(root, ["external-connections"]),
+    agentClients: {
+      codex: createTestAgentClient("codex", {
+        onStartTurn: (prompt) => {
+          prompts.push(JSON.stringify(prompt));
+        },
+        beforeTurnComplete: (prompt) =>
+          JSON.stringify(prompt).includes("manual work") ? currentWork : Promise.resolve(),
+      }),
+    },
+  });
+  const client = new DaemonClient({
+    url: `ws://127.0.0.1:${daemon.port}/ws`,
+    appVersion: "0.18.2",
+  });
+  try {
+    await client.connect();
+    const workspace = (
+      await client.createWorkspace({
+        source: { kind: "directory", path: root },
+      })
+    ).workspace!;
+    const lead = await client.createAgent({
+      provider: "codex",
+      cwd: root,
+      workspaceId: workspace.id,
+      title: "Test Lead",
+      labels: { "paseo.role": "assistant" },
+    });
+    const worker = await client.createAgent({
+      provider: "codex",
+      cwd: root,
+      workspaceId: workspace.id,
+      title: "Test worker",
+    });
+    const wake = (agentId: string, allowed: boolean, eventId = "morning-1") =>
+      client.invokePluginRpc("external-connections", "wake", { agentId, allowed, eventId });
+    expect(await wake(worker.id, true)).toBe("retry");
+    expect(await wake(lead.id, false)).toBe("retry");
+    await client.sendAgentMessage(lead.id, "manual work");
+    await expect.poll(() => prompts.length).toBe(1);
+    expect(await wake(lead.id, true)).toBe("retry");
+    expect(prompts).toHaveLength(1);
+    finishCurrent();
+    await client.waitForFinish(lead.id, 5000);
+    prompts.length = 0;
+    expect(await wake(lead.id, true)).toBe("accepted");
+    expect(await wake(lead.id, true)).toBe("accepted");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("gmail_check_inbox");
+    expect(prompts[0]).toContain("Paseo Gmail");
+    await client.waitForFinish(lead.id, 5000);
+    await client.archiveAgent(lead.id);
+    expect(await wake(lead.id, true, "morning-2")).toBe("retry");
+    expect(prompts).toHaveLength(1);
+  } finally {
+    finishCurrent();
     await client.close();
     await daemon.close();
     await rm(root, { recursive: true, force: true });
