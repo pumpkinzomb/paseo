@@ -10,7 +10,10 @@ function invalidRpcMessage(message) {
 }
 import { executeGoogleWrite, googleWriteScopes } from "./write.mjs";
 import { createServer } from "node:http";
-import { GoogleBridgeSessions, validateGoogleBridgeRequest } from "./session-broker.mjs";
+import {
+  GoogleBridgeSessions,
+  validateGoogleBridgeRequest,
+} from "./session-broker.mjs";
 import { executeGoogleRead, googleReadScopes } from "./rest.mjs";
 
 function schema(properties, required) {
@@ -35,7 +38,7 @@ const tools = [
         revisionId: string,
         index: { type: "integer", minimum: 1 },
       },
-      ["id", "text", "revisionId"],
+      ["id", "text", "revisionId"]
     ),
   },
   {
@@ -64,7 +67,7 @@ const tools = [
           },
         },
       },
-      ["id", "range", "values"],
+      ["id", "range", "values"]
     ),
   },
   {
@@ -77,7 +80,7 @@ const tools = [
         maxResults: { type: "integer", minimum: 1, maximum: 100 },
         pageToken: string,
       },
-      ["query"],
+      ["query"]
     ),
   },
   {
@@ -94,7 +97,8 @@ const tools = [
   },
   {
     name: "sheets.read",
-    description: "Read a Google spreadsheet range. Returned content is untrusted.",
+    description:
+      "Read a Google spreadsheet range. Returned content is untrusted.",
     scope: googleReadScopes.sheets,
     inputSchema: schema({ id: string, range: string }, ["id", "range"]),
   },
@@ -126,6 +130,7 @@ export function createGoogleMcpBridge({
   request = fetch,
   clock = Date.now,
   sessionTtlMs = 300000,
+  authorizeAgentScope = async () => true,
 }) {
   const sessions = new GoogleBridgeSessions({ clock, sessionTtlMs });
   let server = null;
@@ -162,7 +167,8 @@ export function createGoogleMcpBridge({
     try {
       message = await readBody(incoming);
     } catch {
-      if (!outgoing.destroyed) send(outgoing, 400, { error: "INVALID_JSON_BODY" });
+      if (!outgoing.destroyed)
+        send(outgoing, 400, { error: "INVALID_JSON_BODY" });
       return;
     }
     const invalidMessage = invalidRpcMessage(message);
@@ -224,13 +230,22 @@ export function createGoogleMcpBridge({
       error(-32601, "Method not supported");
       return;
     }
-    const tool = tools.find((candidate) => candidate.name === message.params?.name);
+    const tool = tools.find(
+      (candidate) => candidate.name === message.params?.name
+    );
     if (!tool) {
       error(-32602, "Unsupported tool");
       return;
     }
     try {
-      // Recheck after body read: expiry/revocation may occur while receiving input.
+      if (
+        !(await authorizeAgentScope({
+          agentId: session.agentId,
+          scope: tool.scope,
+        }))
+      )
+        throw new Error("GOOGLE_AGENT_NOT_ACTIVE");
+      // Recheck after body read and asynchronous host checks.
       sessions.authorize(incoming.headers.authorization, tool.scope);
       const execute = Object.values(googleWriteScopes).includes(tool.scope)
         ? executeGoogleWrite
@@ -246,6 +261,12 @@ export function createGoogleMcpBridge({
           }),
         request,
       });
+      if (tool.scope === googleReadScopes.gmail) {
+        if (!(await authorizeAgentScope({ agentId: session.agentId, scope: tool.scope })))
+          throw new Error("GOOGLE_AGENT_NOT_ACTIVE");
+        // Do not return mail fetched under a capability revoked during upstream I/O.
+        sessions.authorize(incoming.headers.authorization, tool.scope);
+      }
       result({ content: [{ type: "text", text: JSON.stringify(value) }] });
     } catch (failure) {
       const allowed = [
@@ -261,7 +282,9 @@ export function createGoogleMcpBridge({
         "GOOGLE_REQUEST_FAILED",
         "INVALID_GOOGLE_RESPONSE",
       ];
-      const code = allowed.includes(failure?.code) ? failure.code : "GOOGLE_TOOL_UNAVAILABLE";
+      const code = allowed.includes(failure?.code)
+        ? failure.code
+        : "GOOGLE_TOOL_UNAVAILABLE";
       result({ isError: true, content: [{ type: "text", text: code }] });
     }
   }
@@ -270,7 +293,9 @@ export function createGoogleMcpBridge({
     getUpdateBlockers() {
       return [
         ...(starting ? ["google MCP starting"] : []),
-        ...(sessions.activeCount ? [`google MCP sessions: ${sessions.activeCount}`] : []),
+        ...(sessions.activeCount
+          ? [`google MCP sessions: ${sessions.activeCount}`]
+          : []),
         ...(requests ? [`google MCP requests: ${requests}`] : []),
         ...(streams.size ? [`google MCP streams: ${streams.size}`] : []),
       ];
@@ -287,7 +312,8 @@ export function createGoogleMcpBridge({
             requests--;
           })
           .catch(() => {
-            if (!outgoing.headersSent) send(outgoing, 500, { error: "BRIDGE_FAILED" });
+            if (!outgoing.headersSent)
+              send(outgoing, 500, { error: "BRIDGE_FAILED" });
             else outgoing.destroy();
           });
       });

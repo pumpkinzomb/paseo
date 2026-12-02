@@ -133,6 +133,7 @@ interface RemoteProviderConnection {
 }
 
 interface PluginRuntimeDependencies {
+  builtinIsAgentActive?: (agentId: string) => Promise<boolean>;
   builtinRuntimeMode?: "development" | "packaged";
   settingsDirectory?: string;
   onSettingsChanged?: (pluginId: string, settingsId: string) => void;
@@ -343,6 +344,8 @@ function hasReviewedServiceRegistration(plugin: LoadedPlugin): boolean {
     "google.begin",
     "google.cancel",
     "google.forget",
+    "google.gmail.access",
+    "google.gmail.change",
     "settings.connections.read",
     "settings.connections.reset",
     "settings.connections.write",
@@ -451,6 +454,7 @@ export class PluginRuntime {
     const builtinHost = baseBuiltinHost
       ? {
           ...baseBuiltinHost,
+          isAgentActive: this.dependencies.builtinIsAgentActive,
           registerUpdateProbe: (probe: () => readonly string[]) => {
             if (updateProbe) throw new Error("Builtin update probe already registered");
             updateProbe = probe;

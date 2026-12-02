@@ -15,8 +15,12 @@ export function createHostGoogleService({
   resolvePackagedHelper = resolveTrustedGoogleHelper,
   createStore = createGoogleKeychainStore,
   createProvisioned = createProvisionedGoogleService,
+  isAgentActive,
 }) {
-  if (!path.isAbsolute(stateDirectory) || !["development", "packaged"].includes(runtimeMode))
+  if (
+    !path.isAbsolute(stateDirectory) ||
+    !["development", "packaged"].includes(runtimeMode)
+  )
     throw new Error("INVALID_GOOGLE_HOST_CONTEXT");
   let prepared = null;
   let preparing = null;
@@ -65,15 +69,19 @@ export function createHostGoogleService({
         }
         // Isolate live, lab, and other profiles even though they share the OS Keychain.
         // The host state path is stable across releases, never supplied through RPC.
-        const namespace = createHash("sha256").update(stateDirectory).digest("hex");
+        const namespace = createHash("sha256")
+          .update(stateDirectory)
+          .digest("hex");
         const scopedStore = {
           read: (account) => store.read(`${namespace}-${account}`),
-          write: (account, value) => store.write(`${namespace}-${account}`, value),
+          write: (account, value) =>
+            store.write(`${namespace}-${account}`, value),
           delete: (account) => store.delete(`${namespace}-${account}`),
         };
         const service = createProvisioned({
           stateDirectory,
           store: scopedStore,
+          isAgentActive,
         });
         if (stopped) {
           await service.dispose();
@@ -125,6 +133,23 @@ export function createHostGoogleService({
         if (!(await configured())) throw new Error("GOOGLE_SETUP_REQUIRED");
         return (await ensure()).openAgent(input);
       },
+      async gmailAccess() {
+        return (await configured()) ? (await ensure()).gmailAccess() : [];
+      },
+      async changeGmailAccess(input) {
+        if (!(await configured())) throw new Error("GOOGLE_SETUP_REQUIRED");
+        return (await ensure()).changeGmailAccess(input);
+      },
+      async canReadGmail(id) {
+        return (await configured()) && (await ensure()).canReadGmail(id);
+      },
+      async checkGmail(input) {
+        if (!(await configured())) throw new Error("GOOGLE_SETUP_REQUIRED");
+        return (await ensure()).checkGmail(input);
+      },
+      async pollGmail(signal) {
+        if (await configured()) return (await ensure()).pollGmail(signal);
+      },
       closeAgent(agentId) {
         if (prepared) prepared.closeAgent(agentId);
       },
@@ -137,6 +162,6 @@ export function createHostGoogleService({
     () => [
       ...(preparing ? ["google preparing"] : []),
       ...downstreamBlockers(prepared, "google provisioned service"),
-    ],
+    ]
   );
 }

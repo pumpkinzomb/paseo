@@ -204,3 +204,18 @@ unknown, not idle. Idle listeners without capabilities or requests do not block.
 This is a factual snapshot, not an ingress lock. The update coordinator must still
 seal new work and revalidate before shutdown; this probe alone does not establish
 atomic admission exclusion or a completed signed-update E2E.
+
+
+## Inbox arrival checks
+
+`gmail-inbox.mjs` uses Gmail's read-only profile cursor and paginated history
+to detect Inbox arrivals. Up to eight individually authorized agents each
+have a bounded queue of up to 24 opaque message IDs, stored by the same scoped
+Keychain helper. Subjects and senders are loaded only on an authorized agent
+check, not during background polling or settings queries. First-run backlog is
+not included. A bounded queue overflow or history expiration yields an explicit
+history-gap indication. No Gmail mutation, raw-content cache, automatic agent
+wake or provider-supplied authorization is introduced.
+
+https://developers.google.com/workspace/gmail/api/guides/sync
+https://developers.google.com/workspace/workspace-api-user-data-developer-policy

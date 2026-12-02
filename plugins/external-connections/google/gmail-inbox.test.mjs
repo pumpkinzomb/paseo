@@ -1,0 +1,349 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createGmailInbox } from "./gmail-inbox.mjs";
+import { createGoogleConnectionService } from "./host-service.mjs";
+import { googleReadScopes } from "./rest.mjs";
+
+const clientId = "synthetic.apps.googleusercontent.com";
+const recordsFor = () => {
+  const records = new Map();
+  return {
+    records,
+    read: async (key) => records.get(key) ?? null,
+    write: async (key, value) => records.set(key, value),
+    delete: async (key) => records.delete(key),
+  };
+};
+
+test("read authorization, arrival pagination, duplicate suppression and pending count without headers", async () => {
+  const store = recordsFor();
+  const calls = [];
+  const request = async (url, options) => {
+    calls.push(url.pathname);
+    assert.equal(options.method, "GET");
+    assert.equal(url.hostname, "gmail.googleapis.com");
+    assert.equal(options.redirect, "error");
+    if (url.pathname.endsWith("/profile"))
+      return Response.json({ historyId: "100" });
+    if (url.pathname.endsWith("/history")) {
+      assert.equal(url.searchParams.get("labelId"), "INBOX");
+      assert.equal(url.searchParams.get("historyTypes"), "messageAdded");
+      if (url.searchParams.get("startHistoryId") === "190")
+        return Response.json({ historyId: "190" });
+      if (url.searchParams.get("pageToken"))
+        return Response.json({
+          historyId: "190",
+          history: [
+            {
+              messagesAdded: [
+                { message: { id: "first" } },
+                { message: { id: "second" } },
+              ],
+            },
+          ],
+        });
+      return Response.json({
+        historyId: "190",
+        nextPageToken: "page-2",
+        history: [{ messagesAdded: [{ message: { id: "first" } }] }],
+      });
+    }
+    assert.equal(url.searchParams.get("format"), "metadata");
+    return Response.json({
+      payload: {
+        headers: [
+          { name: "From", value: "fixture@example.invalid" },
+          { name: "Subject", value: "Untrusted\r\nheader" },
+        ],
+        body: { data: "must-not-be-returned" },
+      },
+    });
+  };
+  const getAccessToken = async (scope) => {
+    assert.equal(scope, googleReadScopes.gmail);
+    return "fixture-token";
+  };
+  const create = () => createGmailInbox({ store, request, getAccessToken });
+  const inbox = create();
+  await assert.rejects(inbox.check("forbidden"), {
+    code: "GMAIL_AGENT_NOT_AUTHORIZED",
+  });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await inbox.change("approved", true), [
+    { agentId: "approved", pending: 0, gap: false },
+  ]);
+  await inbox.poll(AbortSignal.timeout(1000));
+  assert.equal(calls.filter((path) => path.includes("/messages/")).length, 0);
+  const restart = create();
+  assert.deepEqual(await restart.list(), [
+    { agentId: "approved", pending: 2, gap: false },
+  ]);
+  const result = await restart.check("approved");
+  assert.deepEqual(result, {
+    gap: false,
+    checkedCount: 2,
+    remaining: 0,
+    sample: [
+      {
+        id: "first",
+        from: "fixture@example.invalid",
+        subject: "Untrusted  header",
+      },
+      {
+        id: "second",
+        from: "fixture@example.invalid",
+        subject: "Untrusted  header",
+      },
+    ],
+  });
+  assert.equal(
+    JSON.stringify([...store.records]).includes("fixture@example.invalid"),
+    false
+  );
+  assert.equal((await restart.check("approved")).checkedCount, 0);
+  await restart.change("approved", false);
+  await assert.rejects(restart.check("approved"), {
+    code: "GMAIL_AGENT_NOT_AUTHORIZED",
+  });
+});
+
+test("expired Gmail history rebaselines and reports a gap rather than a clean empty inbox", async () => {
+  let profile = 100;
+  const inbox = createGmailInbox({
+    store: recordsFor(),
+    getAccessToken: async () => "fixture",
+    request: async (url) =>
+      url.pathname.endsWith("/profile")
+        ? Response.json({ historyId: String(profile++) })
+        : new Response(null, { status: 404 }),
+  });
+  await inbox.change("a", true);
+  await inbox.poll(AbortSignal.timeout(1000));
+  assert.deepEqual(await inbox.list(), [
+    { agentId: "a", pending: 0, gap: true },
+  ]);
+  assert.deepEqual(await inbox.check("a"), {
+    gap: true,
+    checkedCount: 0,
+    remaining: 0,
+    sample: [],
+  });
+});
+
+test("host authorization and revocation interrupt an in-flight check even if upstream returns data late", async () => {
+  const store = recordsFor();
+  await store.write(
+    "paseo-google",
+    JSON.stringify({
+      clientId,
+      refreshToken: "synthetic-secret",
+      scopes: [googleReadScopes.gmail],
+    })
+  );
+  let unblock;
+  let historyStarted;
+  const started = new Promise((resolve) => {
+    historyStarted = resolve;
+  });
+  const response = new Promise((resolve) => {
+    unblock = resolve;
+  });
+  const service = createGoogleConnectionService({
+    clientId,
+    store,
+    request: async (url) => {
+      if (String(url).startsWith("https://oauth2."))
+        return Response.json({
+          access_token: "synthetic-token",
+          token_type: "Bearer",
+          expires_in: 3600,
+        });
+      if (url.pathname.endsWith("/profile"))
+        return Response.json({ historyId: "100" });
+      if (url.pathname.endsWith("/history")) {
+        historyStarted();
+        return response;
+      }
+      assert.fail("revoked check must not load Gmail metadata");
+    },
+  });
+  try {
+    await assert.rejects(
+      service.openAgent({ agentId: "a", provider: "codex" }),
+      /GOOGLE_NO_AGENT_SCOPES/
+    );
+    await service.changeGmailAccess({ agentId: "a", allowed: true });
+    const check = service.checkGmail({ agentId: "a" });
+    const refused = assert.rejects(check);
+    await started;
+    const revoke = service.changeGmailAccess({ agentId: "a", allowed: false });
+    unblock(
+      Response.json({
+        historyId: "110",
+        history: [{ messagesAdded: [{ message: { id: "late" } }] }],
+      })
+    );
+    await refused;
+    assert.deepEqual(await revoke, []);
+    await assert.rejects(
+      service.checkGmail({ agentId: "a" }),
+      /GMAIL_AGENT_NOT_AUTHORIZED/
+    );
+  } finally {
+    await service.dispose();
+  }
+});
+
+test("maximum arrival queues fit in the native 16 KiB item and preserve a visible overflow flag", async () => {
+  const store = recordsFor();
+  const write = store.write;
+  store.write = async (key, value) => {
+    assert.ok(Buffer.byteLength(value) <= 16384);
+    await write(key, value);
+  };
+  const items = Array.from({ length: 30 }, (_, i) => ({
+    message: { id: String(i).padStart(64, "a") },
+  }));
+  const inbox = createGmailInbox({
+    store,
+    getAccessToken: async () => "synthetic",
+    request: async (url) =>
+      url.pathname.endsWith("/profile")
+        ? Response.json({ historyId: "1" })
+        : Response.json({
+            historyId: "2",
+            history: [{ messagesAdded: items }],
+          }),
+  });
+  for (let i = 0; i < 8; i++)
+    await inbox.change(String(i).padStart(128, "b"), true);
+  await inbox.poll(AbortSignal.timeout(1000));
+  assert.equal((await inbox.list()).length, 8);
+  for (const state of await inbox.list())
+    assert.deepEqual(
+      { pending: state.pending, gap: state.gap },
+      { pending: 24, gap: true }
+    );
+  await assert.rejects(inbox.change("ninth", true), {
+    code: "GMAIL_AGENT_LIMIT",
+  });
+});
+
+test("real local MCP and OAuth callbacks: reconsent hides a delayed Gmail body and clears grants", async (t) => {
+  const store = recordsFor();
+  await store.write(
+    "paseo-google",
+    JSON.stringify({
+      clientId,
+      refreshToken: "initial-refresh",
+      scopes: [googleReadScopes.gmail],
+    })
+  );
+  let markStarted;
+  let finishBody;
+  const bodyStarted = new Promise((resolve) => {
+    markStarted = resolve;
+  });
+  const body = new Promise((resolve) => {
+    finishBody = resolve;
+  });
+  const service = createGoogleConnectionService({
+    clientId,
+    store,
+    request: async (url, options) => {
+      if (String(url) === "https://oauth2.googleapis.com/token")
+        return Response.json({
+          access_token: "fixture-token",
+          refresh_token: "new-refresh",
+          token_type: "Bearer",
+          expires_in: 3600,
+          scope: googleReadScopes.gmail,
+        });
+      if (url.pathname.endsWith("/profile"))
+        return Response.json({ historyId: "100" });
+      assert.equal(options.method, "GET");
+      assert.ok(url.pathname.endsWith("/messages/fixture"));
+      markStarted();
+      return body;
+    },
+  });
+  t.after(() => service.dispose());
+  await service.changeGmailAccess({ agentId: "chosen", allowed: true });
+  const session = await service.openAgent({
+    agentId: "chosen",
+    provider: "codex",
+  });
+  const pending = fetch(session.url, {
+    method: "POST",
+    headers: { ...session.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: 1,
+      jsonrpc: "2.0",
+      method: "tools/call",
+      params: {
+        name: "gmail.read",
+        arguments: { id: "fixture" },
+      },
+    }),
+  });
+  await bodyStarted;
+  const begin = await service.begin([googleReadScopes.gmail]);
+  finishBody(Response.json({ body: "must-not-leak" }));
+  const response = await (await pending).json();
+  assert.equal(response.result.isError, true);
+  assert.equal(JSON.stringify(response).includes("must-not-leak"), false);
+  const auth = new URL(begin.authorizationUrl);
+  const callback = new URL(auth.searchParams.get("redirect_uri"));
+  callback.searchParams.set("state", auth.searchParams.get("state"));
+  callback.searchParams.set("code", "synthetic-authorization");
+  assert.equal((await fetch(callback)).status, 200);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(await service.gmailAccess(), []);
+  await assert.rejects(
+    service.openAgent({ agentId: "chosen", provider: "codex" }),
+    /GOOGLE_NO_AGENT_SCOPES/
+  );
+});
+
+test("two messages in one thread survive a transient envelope failure and restart", async () => {
+  const store = recordsFor();
+  let transient = true;
+  const request = async (url) => {
+    if (url.pathname.endsWith("/profile"))
+      return Response.json({ historyId: "10" });
+    if (url.pathname.endsWith("/history")) {
+      if (url.searchParams.get("startHistoryId") === "20")
+        return Response.json({ historyId: "20" });
+      return Response.json({
+        historyId: "20",
+        history: [
+          {
+            messagesAdded: ["reply-one", "reply-two"].map((id) => ({
+              message: { id, threadId: "same-thread" },
+            })),
+          },
+        ],
+      });
+    }
+    if (transient) return new Response(null, { status: 503 });
+    return Response.json({ payload: { headers: [] } });
+  };
+  const open = () =>
+    createGmailInbox({ store, request, getAccessToken: async () => "fixture" });
+  const inbox = open();
+  await inbox.change("chosen", true);
+  await assert.rejects(inbox.check("chosen"), {
+    code: "GOOGLE_REQUEST_FAILED",
+  });
+  const restarted = open();
+  assert.deepEqual(await restarted.list(), [
+    { agentId: "chosen", pending: 2, gap: false },
+  ]);
+  transient = false;
+  const result = await restarted.check("chosen");
+  assert.deepEqual(
+    result.sample.map(({ id }) => id),
+    ["reply-one", "reply-two"]
+  );
+  assert.equal(result.remaining, 0);
+});

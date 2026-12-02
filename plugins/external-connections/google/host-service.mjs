@@ -1,3 +1,5 @@
+import { createGmailInbox } from "./gmail-inbox.mjs";
+import { googleReadScopes } from "./rest.mjs";
 import { observeService, downstreamBlockers } from "./update-snapshot.mjs";
 import { createGoogleTokenBroker } from "./token-broker.mjs";
 import { createGoogleMcpBridge } from "./mcp-bridge.mjs";
@@ -11,6 +13,7 @@ export function createGoogleConnectionService({
   request = fetch,
   openCallback = startGoogleOAuthCallback,
   createBridge = createGoogleMcpBridge,
+  isAgentActive = async () => true,
 } = {}) {
   const account = "paseo-google";
   let phase = null;
@@ -19,6 +22,12 @@ export function createGoogleConnectionService({
   const oauthFlows = new Set();
   let disposed = false;
   let grantRevision = 0;
+  let inboxAbort = new AbortController();
+  const revokedInboxAgents = new Set();
+  function abortInbox() {
+    inboxAbort.abort();
+    inboxAbort = new AbortController();
+  }
   let bridgeStarted = false;
   let startingBridge = null;
   let reason = null;
@@ -31,7 +40,17 @@ export function createGoogleConnectionService({
         store,
         getClientSecret,
         request,
-        onInvalidated: () => bridge.revokeAll(),
+        onInvalidated: () => {
+          abortInbox();
+          bridge.revokeAll();
+        },
+      });
+  const inbox = !broker
+    ? null
+    : createGmailInbox({
+        store,
+        request,
+        getAccessToken: (scope) => broker.getAccessToken({ account, scope }),
       });
   // A bridge wrapper exposes no credentials through status/begin RPC.
   const rawBridge = reason
@@ -39,7 +58,14 @@ export function createGoogleConnectionService({
     : createBridge({
         request,
         sessionTtlMs: 86400000,
-        getAccessToken: ({ scope }) => broker.getAccessToken({ account, scope }),
+        authorizeAgentScope: ({ agentId, scope }) =>
+          scope !== googleReadScopes.gmail ||
+          (!phase &&
+            !disposed &&
+            !revokedInboxAgents.has(agentId) &&
+            isAgentActive(agentId)),
+        getAccessToken: ({ scope }) =>
+          broker.getAccessToken({ account, scope }),
       });
   const agents = new Set();
   const bridge = {
@@ -77,14 +103,18 @@ export function createGoogleConnectionService({
         if (phase) throw new Error("GOOGLE_AUTH_ALREADY_ACTIVE");
         lastError = undefined;
         phase = "authorizing";
+        abortInbox();
         let flow;
         try {
           flow = await openCallback({
             clientId,
             scopes,
-            onExchange: (exchange) => {
+            onExchange: async (exchange) => {
               phase = "exchanging";
+              abortInbox();
               bridge.revokeAll();
+              // Never carry agent authorization or history across a possibly different account.
+              await inbox.clear();
               return broker.acceptAuthorization({
                 account,
                 exchange,
@@ -133,8 +163,10 @@ export function createGoogleConnectionService({
       async forget() {
         ready();
         if (phase && !login) throw new Error("GOOGLE_AUTH_STARTING");
-        await endLogin();
+        abortInbox();
         bridge.revokeAll();
+        await endLogin();
+        await inbox.clear();
         await broker.forget(account);
       },
       async openAgent({ agentId, provider }) {
@@ -142,7 +174,19 @@ export function createGoogleConnectionService({
         if (phase) throw new Error("GOOGLE_AUTH_IN_PROGRESS");
         const revision = grantRevision;
         const state = await broker.status(account);
-        if (state.status !== "credentials-stored") throw new Error("LOGIN_REQUIRED");
+        if (state.status !== "credentials-stored")
+          throw new Error("LOGIN_REQUIRED");
+        const scopes = state.scopes.filter(
+          (scope) => scope !== googleReadScopes.gmail
+        );
+        if (
+          state.scopes.includes(googleReadScopes.gmail) &&
+          !revokedInboxAgents.has(agentId) &&
+          (await isAgentActive(agentId)) &&
+          (await inbox.allowed(agentId))
+        )
+          scopes.push(googleReadScopes.gmail);
+        if (!scopes.length) throw new Error("GOOGLE_NO_AGENT_SCOPES");
         if (!bridgeStarted) {
           if (!startingBridge)
             startingBridge = rawBridge
@@ -157,15 +201,97 @@ export function createGoogleConnectionService({
           await startingBridge;
         }
         if (disposed) throw new Error("GOOGLE_SERVICE_STOPPED");
-        if (phase || revision !== grantRevision) throw new Error("GOOGLE_GRANTS_CHANGED");
+        if (phase || revision !== grantRevision)
+          throw new Error("GOOGLE_GRANTS_CHANGED");
         // Grant scopes are derived from host storage, never supplied by the agent.
         const session = rawBridge.openSession({
           agentId,
           provider,
-          scopes: state.scopes,
+          scopes: scopes.filter(
+            (scope) =>
+              scope !== googleReadScopes.gmail ||
+              !revokedInboxAgents.has(agentId)
+          ),
         });
         agents.add(agentId);
         return session;
+      },
+      async gmailAccess() {
+        ready();
+        if (phase) throw new Error("GOOGLE_AUTH_IN_PROGRESS");
+        const state = await broker.status(account);
+        if (!state.scopes.includes(googleReadScopes.gmail)) return [];
+        return inbox.list();
+      },
+      async changeGmailAccess({ agentId, allowed }) {
+        ready();
+        if (phase) throw new Error("GOOGLE_AUTH_IN_PROGRESS");
+        if (!allowed) {
+          revokedInboxAgents.add(agentId);
+          grantRevision++;
+          abortInbox();
+          rawBridge.revokeAgent(agentId);
+          agents.delete(agentId);
+        } else {
+          const state = await broker.status(account);
+          if (
+            !state.scopes.includes(googleReadScopes.gmail) ||
+            phase ||
+            !(await isAgentActive(agentId))
+          )
+            throw new Error("GMAIL_SCOPE_NOT_GRANTED");
+        }
+        const result = await inbox.change(agentId, allowed);
+        revokedInboxAgents.delete(agentId);
+        return result;
+      },
+      async canReadGmail(agentId) {
+        ready();
+        if (
+          phase ||
+          revokedInboxAgents.has(agentId) ||
+          !(await isAgentActive(agentId))
+        )
+          return false;
+        const state = await broker.status(account);
+        return (
+          state.scopes.includes(googleReadScopes.gmail) &&
+          inbox.allowed(agentId)
+        );
+      },
+      async checkGmail({ agentId, signal }) {
+        ready();
+        const guard = AbortSignal.any([
+          ...(signal ? [signal] : []),
+          inboxAbort.signal,
+          AbortSignal.timeout(20000),
+        ]);
+        if (
+          phase ||
+          revokedInboxAgents.has(agentId) ||
+          !(await isAgentActive(agentId))
+        )
+          throw new Error("GMAIL_AGENT_NOT_AUTHORIZED");
+        guard.throwIfAborted();
+        const result = await inbox.check(agentId, guard);
+        guard.throwIfAborted();
+        if (!(await isAgentActive(agentId)))
+          throw new Error("GMAIL_AGENT_NOT_AUTHORIZED");
+        guard.throwIfAborted();
+        return result;
+      },
+      async pollGmail(signal) {
+        ready();
+        if (phase) return;
+        const guard = AbortSignal.any([
+          signal,
+          inboxAbort.signal,
+          AbortSignal.timeout(15000),
+        ]);
+        const state = await broker.status(account);
+        if (!state.scopes.includes(googleReadScopes.gmail)) return;
+        guard.throwIfAborted();
+        return inbox.poll(guard);
       },
       closeAgent(agentId) {
         if (rawBridge) rawBridge.revokeAgent(agentId);
@@ -174,6 +300,7 @@ export function createGoogleConnectionService({
       async dispose() {
         if (disposed) return;
         disposed = true;
+        abortInbox();
         await endLogin();
         if (startingBridge) await startingBridge.catch(() => {});
         if (rawBridge) await rawBridge.stop();
@@ -182,9 +309,11 @@ export function createGoogleConnectionService({
       },
     },
     () => [
-      ...(phase || login || oauthFlows.size ? [`google OAuth pending: ${oauthFlows.size}`] : []),
+      ...(phase || login || oauthFlows.size
+        ? [`google OAuth pending: ${oauthFlows.size}`]
+        : []),
       ...(startingBridge ? ["google bridge starting"] : []),
       ...downstreamBlockers(rawBridge, "google MCP bridge"),
-    ],
+    ]
   );
 }

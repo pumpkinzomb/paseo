@@ -1,0 +1,259 @@
+import { googleReadScopes, GoogleReadError } from "./rest.mjs";
+
+const entry = "paseo-gmail-inbox";
+const origin = "https://gmail.googleapis.com/gmail/v1/users/me/";
+const agentPattern = /^[\w-]{1,128}$/;
+const cursorPattern = /^\d{1,32}$/;
+const messagePattern = /^[\w-]{1,64}$/;
+const MAX_AGENTS = 8;
+// Eight maximum records with 24 opaque IDs each fit the native store's 16 KiB cap.
+const MAX_PENDING = 24;
+const SAMPLE = 10;
+
+function failure(code) {
+  return new GoogleReadError(code);
+}
+function cursor(value) {
+  if (typeof value !== "string" || !cursorPattern.test(value))
+    throw failure("INVALID_GOOGLE_RESPONSE");
+  return value;
+}
+function agentKey(value) {
+  if (typeof value !== "string" || !agentPattern.test(value))
+    throw failure("INVALID_AGENT_ID");
+  return value;
+}
+function cleanHeader(headers, key) {
+  const header = Array.isArray(headers)
+    ? headers.find(
+        (row) =>
+          row && typeof row.name === "string" && row.name.toLowerCase() === key
+      )
+    : undefined;
+  return typeof header?.value === "string"
+    ? header.value.replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, 320)
+    : "";
+}
+
+/** Trusted adapter; only cursors, opaque routed message IDs and exact agent IDs are persisted in host secure storage. */
+export function createGmailInbox({ store, getAccessToken, request = fetch }) {
+  let queue = Promise.resolve();
+  function serialize(task) {
+    const pending = queue.catch(() => {}).then(task);
+    queue = pending;
+    return pending;
+  }
+  async function read() {
+    const raw = await store.read(entry);
+    if (raw === null) return new Map();
+    try {
+      const state = JSON.parse(raw);
+      if (!Array.isArray(state) || state.length > MAX_AGENTS) throw Error();
+      return new Map(
+        state.map(([id, value]) => {
+          if (
+            !value ||
+            !Array.isArray(value.ids) ||
+            value.ids.length > MAX_PENDING ||
+            value.ids.some(
+              (item) => typeof item !== "string" || !messagePattern.test(item)
+            ) ||
+            typeof value.gap !== "boolean"
+          )
+            throw Error();
+          return [
+            agentKey(id),
+            { cursor: cursor(value.cursor), ids: value.ids, gap: value.gap },
+          ];
+        })
+      );
+    } catch {
+      throw failure("GMAIL_ACCESS_STATE_UNAVAILABLE");
+    }
+  }
+  function save(state) {
+    return state.size
+      ? store.write(entry, JSON.stringify([...state]))
+      : store.delete(entry);
+  }
+  async function get(path, params, signal) {
+    signal?.throwIfAborted();
+    const token = await getAccessToken(googleReadScopes.gmail);
+    signal?.throwIfAborted();
+    if (typeof token !== "string" || !token || /[\r\n]/.test(token))
+      throw failure("LOGIN_REQUIRED");
+    const url = new URL(path, origin);
+    url.search = params;
+    try {
+      const deadline = AbortSignal.timeout(10000);
+      const response = await request(url, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+        redirect: "error",
+        signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      });
+      if (response.status === 404 && path === "history")
+        throw failure("GMAIL_HISTORY_EXPIRED");
+      if (response.status === 404 && path.startsWith("messages/")) return null;
+      if (response.status === 401) throw failure("LOGIN_REQUIRED");
+      if (response.status === 403) throw failure("PERMISSION_OR_API_DISABLED");
+      if (response.status === 429) throw failure("RATE_LIMITED");
+      if (!response.ok) throw failure("GOOGLE_REQUEST_FAILED");
+      return await response.json();
+    } catch (error) {
+      // Never expose upstream response text, request headers, or URLs.
+      if (error instanceof GoogleReadError) throw error;
+      throw failure("GMAIL_NETWORK_OR_RESPONSE_ERROR");
+    }
+  }
+  async function baseline(signal) {
+    return cursor(
+      (await get("profile", "fields=historyId", signal))?.historyId
+    );
+  }
+  async function sync(current, signal) {
+    const since = current.cursor;
+    const messageIds = new Set();
+    let nextPage;
+    let latest;
+    let pages = 0;
+    // Limit total work. Never advance the cursor after an incomplete window.
+    try {
+      do {
+        if (++pages > 8) throw failure("GMAIL_HISTORY_LIMIT");
+        const params = new URLSearchParams({
+          startHistoryId: since,
+          historyTypes: "messageAdded",
+          labelId: "INBOX",
+          maxResults: "100",
+          fields: "historyId,nextPageToken,history(messagesAdded(message(id)))",
+        });
+        if (nextPage) params.set("pageToken", nextPage);
+        const payload = await get("history", params, signal);
+        latest = cursor(payload?.historyId);
+        if (BigInt(latest) < BigInt(since))
+          throw failure("INVALID_GOOGLE_RESPONSE");
+        for (const change of payload.history ?? []) {
+          for (const row of change.messagesAdded ?? []) {
+            const messageId = row?.message?.id;
+            if (
+              typeof messageId !== "string" ||
+              !messagePattern.test(messageId)
+            )
+              throw failure("INVALID_GOOGLE_RESPONSE");
+            messageIds.add(messageId);
+          }
+        }
+        nextPage = payload.nextPageToken;
+        if (
+          nextPage !== undefined &&
+          (typeof nextPage !== "string" || nextPage.length > 4096)
+        )
+          throw failure("INVALID_GOOGLE_RESPONSE");
+      } while (nextPage);
+    } catch (error) {
+      if (error?.code !== "GMAIL_HISTORY_EXPIRED") throw error;
+      return { cursor: await baseline(signal), ids: current.ids, gap: true };
+    }
+    const ids = [...new Set([...current.ids, ...messageIds])];
+    return {
+      cursor: latest,
+      ids: ids.slice(-MAX_PENDING),
+      gap: current.gap || ids.length > MAX_PENDING,
+    };
+  }
+  function asStatus(state) {
+    return [...state].map(([agentId, value]) => ({
+      agentId,
+      pending: value.ids.length,
+      gap: value.gap,
+    }));
+  }
+  return {
+    list: () => serialize(async () => asStatus(await read())),
+    allowed: (id) => serialize(async () => (await read()).has(agentKey(id))),
+    clear: () => serialize(() => store.delete(entry)),
+    change: (id, allowed) =>
+      serialize(async () => {
+        const key = agentKey(id);
+        const state = await read();
+        if (allowed && !state.has(key)) {
+          if (state.size >= MAX_AGENTS) throw failure("GMAIL_AGENT_LIMIT");
+          // Baseline at grant time, not first use, so initial backlog stays private.
+          state.set(key, { cursor: await baseline(), ids: [], gap: false });
+          await save(state);
+        } else if (!allowed && state.delete(key)) {
+          await save(state);
+        }
+        return asStatus(state);
+      }),
+    poll: (signal) =>
+      serialize(async () => {
+        const state = await read();
+        for (const [key, current] of state) {
+          signal?.throwIfAborted();
+          const next = await sync(current, signal);
+          signal?.throwIfAborted();
+          if (
+            next.cursor !== current.cursor ||
+            next.ids.length !== current.ids.length ||
+            next.gap !== current.gap
+          ) {
+            state.set(key, next);
+            await save(state);
+          }
+        }
+      }),
+    check: (id, signal) =>
+      serialize(async () => {
+        const key = agentKey(id);
+        const state = await read();
+        const current = state.get(key);
+        if (!current) throw failure("GMAIL_AGENT_NOT_AUTHORIZED");
+        const next = await sync(current, signal);
+        // Persist the sync before loading envelopes, but leave queued IDs in place
+        // if an upstream failure or cancellation prevents delivering the batch.
+        if (
+          next.cursor !== current.cursor ||
+          next.ids.length !== current.ids.length ||
+          next.gap !== current.gap
+        ) {
+          state.set(key, next);
+          await save(state);
+        }
+        const ids = next.ids.slice(0, SAMPLE);
+        const sample = (
+          await Promise.all(
+            ids.map(async (messageId) => {
+              const query = new URLSearchParams({ format: "metadata" });
+              query.append("metadataHeaders", "From");
+              query.append("metadataHeaders", "Subject");
+              query.set("fields", "payload(headers)");
+              const message = await get(`messages/${messageId}`, query, signal);
+              if (message === null) return null; // Deleted after history discovery.
+              return {
+                id: messageId,
+                from: cleanHeader(message?.payload?.headers, "from"),
+                subject: cleanHeader(message?.payload?.headers, "subject"),
+              };
+            })
+          )
+        ).filter(Boolean);
+        signal?.throwIfAborted();
+        const remaining = next.ids.slice(ids.length);
+        if (ids.length || next.gap) {
+          state.set(key, { cursor: next.cursor, ids: remaining, gap: false });
+          await save(state);
+        }
+        return {
+          gap: next.gap,
+          checkedCount: ids.length,
+          remaining: remaining.length,
+          sample,
+        };
+      }),
+  };
+}

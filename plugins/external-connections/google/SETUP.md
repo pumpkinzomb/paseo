@@ -54,3 +54,15 @@ Production signature verification is unchanged. This provisioning function must
 not be exposed to renderer configuration or triggered as a silent fallback.
 Installed desktop clients re-request the full selected permission set, not an
 incremental scope delta; client secrets are not confidential proof of identity.
+
+
+## Gmail arrival verification
+
+In **Plugins → External connections → Google 계정**, select **Gmail 읽기**
+and finish Google consent. In **Gmail 새 메일**, enter one existing same-host
+agent ID and confirm the grant. Reopen its conversation/provider process if
+needed. Send a fixture mail to the connected account outside Paseo, wait for
+the online daemon's next check, and inspect the pending count. Then ask the
+authorized agent to check Gmail; a different agent must not have access.
+This real account check is separate from fake-transport tests and is not
+performed automatically by installing Paseo.

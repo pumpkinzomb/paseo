@@ -1,0 +1,99 @@
+import { afterEach, expect, it, vi } from "vitest";
+import type {
+  AgentToolContext,
+  PluginServerContext,
+} from "@getpaseo/plugin/server";
+import { gmailInboxTool, startGmailInbox } from "./server/gmail.js";
+import type { GoogleHostService } from "./server/google-host.js";
+
+const allowedId = "00000000-0000-4000-8000-000000000001";
+const removedId = "00000000-0000-4000-8000-000000000002";
+
+afterEach(() => vi.useRealTimers());
+
+it("binds Gmail reads to the authenticated agent and rechecks identity before releasing data", async () => {
+  const context = {
+    agent: { id: allowedId },
+    signal: new AbortController().signal,
+  } as AgentToolContext;
+  const result = {
+    gap: false,
+    checkedCount: 1,
+    remaining: 0,
+    sample: [
+      {
+        id: "message",
+        from: "external",
+        subject: "untrusted text",
+        body: "discarded",
+      },
+    ],
+  };
+  const checkGmail = vi.fn(async () => result);
+  const service = { checkGmail } as unknown as GoogleHostService;
+  const active = vi.fn(async () => true);
+  const tool = gmailInboxTool(service, active);
+  expect(tool.input.safeParse({ agentId: removedId }).success).toBe(false);
+  expect(await tool.execute({}, context)).toMatchObject({
+    structuredContent: {
+      contentTrust: "untrusted-email-metadata",
+      sample: [{ id: "message", from: "external", subject: "untrusted text" }],
+    },
+  });
+  expect(JSON.stringify(await tool.execute({}, context))).not.toContain(
+    "discarded"
+  );
+  expect(checkGmail).toHaveBeenCalledWith({
+    agentId: allowedId,
+    signal: context.signal,
+  });
+  active.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect(await tool.execute({}, context)).toMatchObject({ isError: true });
+});
+
+it("polls only while running, prunes deleted agents, and exposes counts without metadata", async () => {
+  vi.useFakeTimers();
+  const methods = new Map<string, (input: any) => Promise<unknown>>();
+  const server = {
+    builtinHost: { isAgentActive: async (id: string) => id === allowedId },
+    handle: (
+      contract: { name: string },
+      handler: (input: unknown) => Promise<unknown>
+    ) => methods.set(contract.name, handler),
+  } as unknown as PluginServerContext;
+  const gmailAccess = vi.fn(async () => [
+    { agentId: allowedId, pending: 2, gap: false, subject: "sensitive" },
+    { agentId: removedId, pending: 1, gap: true },
+  ]);
+  const changeGmailAccess = vi.fn(async () => []);
+  const pollGmail = vi.fn(async () => {});
+  const service = {
+    gmailAccess,
+    changeGmailAccess,
+    pollGmail,
+  } as unknown as GoogleHostService;
+  const stop = startGmailInbox(server, service);
+  try {
+    expect(await methods.get("google.gmail.access")!({})).toEqual({
+      state: "watching",
+      grants: [
+        { agentId: allowedId, pending: 2, gap: false },
+        { agentId: removedId, pending: 1, gap: true },
+      ],
+    });
+    await expect(
+      methods.get("google.gmail.change")!({ agentId: removedId, allowed: true })
+    ).rejects.toThrow("GMAIL_AGENT_NOT_ACTIVE");
+    expect(changeGmailAccess).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(changeGmailAccess).toHaveBeenCalledWith({
+      agentId: removedId,
+      allowed: false,
+    });
+    expect(pollGmail).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
+  }
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(pollGmail).toHaveBeenCalledTimes(1);
+});
