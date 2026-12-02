@@ -1078,7 +1078,7 @@ describe("createWebStreamStrategy", () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
-  it("reattaches follow-output when a small scroll range returns to bottom", async () => {
+  it("preserves reading during replay and follows again only after deliberate downward scrolling", async () => {
     const scrollTo = vi.fn(function (
       this: HTMLElement,
       options?: ScrollToOptions | number,
@@ -1155,8 +1155,33 @@ describe("createWebStreamStrategy", () => {
     });
     expect(scrollTo).not.toHaveBeenCalled();
 
+    // A replay / geometry correction can move the element to the tail without input.
     scrollContainer.scrollTop = 50;
     act(() => {
+      scrollContainer.dispatchEvent(new Event("scroll"));
+    });
+    const newSegments = { ...renderInput.segments, liveHead: [userMessage(3)] };
+    act(() => {
+      root?.render(
+        strategy.render({
+          ...renderInput,
+          onNearBottomChange: vi.fn(),
+          segments: newSegments,
+          isAuthoritativeHistoryReady: true,
+        }),
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    act(() => {
+      scrollContainer.dispatchEvent(new WheelEvent("wheel", { deltaY: -30 }));
+      scrollContainer.scrollTop = 20;
+      scrollContainer.dispatchEvent(new Event("scroll"));
+      scrollContainer.dispatchEvent(new WheelEvent("wheel", { deltaY: 30 }));
+      scrollContainer.scrollTop = 50;
       scrollContainer.dispatchEvent(new Event("scroll"));
     });
     scrollTo.mockClear();
@@ -1167,7 +1192,7 @@ describe("createWebStreamStrategy", () => {
           ...renderInput,
           segments: {
             ...renderInput.segments,
-            liveHead: [userMessage(3)],
+            liveHead: [userMessage(3), userMessage(4)],
           },
           isAuthoritativeHistoryReady: true,
         }),
