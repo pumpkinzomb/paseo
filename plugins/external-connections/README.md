@@ -16,6 +16,16 @@ Documents/Sheets write scopes are separate explicit opt-ins; Gmail sending is no
 
 The built-in now receives daemon-owned `stateDirectory`, fixed `pluginDirectory`, and a runtime mode selected from the desktop launcher's existing `PASEO_NODE_ENV` marker. Missing/unknown mode defaults to packaged, never development fallback. Only the trusted built-in receives this context. Google host modules are loaded directly from that fixed directory so helper-source URLs survive plugin bundling. Missing modules or unavailable storage remain setup-required. `google.configure` is an explicit UI action: client ID is public configuration, client secret is transient input to native storage, never plugin settings. Configuration is not authorization. The request uses the existing privileged `daemon.manage` channel and controller errors never include inputs.
 
+Google consent and the host's feature switches are independent. Changing local
+switches never starts OAuth or revokes the Google account grant. Tools require
+both existing Google consent and the enabled local capability. Write implies
+the corresponding read preference, never the reverse. Turning a capability off
+pauses it even for running agents; a provider that cached a previous tool list
+may need to reopen to discover an enabled tool. In-flight reads are blocked;
+an already-sent write may have an unknown outcome and should be checked before
+retrying. Turning Gmail back on resumes prior same-account grants and pending
+history; disconnect/reconsent still clears those agent grants.
+
 After successful user OAuth consent, only Codex/Claude interactive provider launches receive `paseo-google` with a validated loopback endpoint and session bearer header. History reads receive none. Provider-process close disposes that agent's capability. Long-lived Google credentials never enter provider configuration. The bridge's capability lifetime and reconnect limitations are defined by the host service; no automatic renewal is claimed here.
 
 ## Gmail incoming checks
@@ -27,9 +37,10 @@ Granting access records a starting Gmail history cursor; the existing inbox is
 not queued as new mail. Reopening a conversation/provider session may be needed
 before the agent sees the tool. Agent integrations must support Paseo tools.
 
-While Paseo's daemon is online, it checks for new Inbox arrivals about every
-two minutes. It never wakes an agent unless the owner separately opts in to a
-summary or urgent reporting for an authorized independent Lead. The settings
+Inbox checks are on demand unless the owner separately enables automatic reports
+for an authorized independent Lead. Automatic reports check new Inbox arrivals
+about every two minutes while the daemon is online. A manual check refreshes
+only the requesting agent's authorized queue and never wakes an agent. The settings
 panel shows counts, rule settings and delivery uncertainty, not message contents. Ask an authorized agent to use
 `gmail_check_inbox` for up to ten sender/subject envelopes at a time. This
 consumes only the local pending queue, does not mark mail read in Gmail, and

@@ -1,3 +1,4 @@
+import { createGoogleFeaturePreferences } from "./feature-preferences.mjs";
 import { createGmailInbox } from "./gmail-inbox.mjs";
 import { googleReadScopes } from "./rest.mjs";
 import { observeService, downstreamBlockers } from "./update-snapshot.mjs";
@@ -9,6 +10,7 @@ import { startGoogleOAuthCallback } from "./oauth-callback.mjs";
 export function createGoogleConnectionService({
   clientId,
   store,
+  featureStore = store,
   getClientSecret,
   request = fetch,
   openCallback = startGoogleOAuthCallback,
@@ -34,6 +36,9 @@ export function createGoogleConnectionService({
   let reason = null;
   if (!clientId) reason = "oauth-client-missing";
   else if (!store) reason = "secure-store-unavailable";
+  const features = reason ? null : createGoogleFeaturePreferences(featureStore);
+  const gmailScope = googleReadScopes.gmail;
+  const gmailEnabled = () => features.allows(gmailScope);
   const broker = reason
     ? null
     : createGoogleTokenBroker({
@@ -60,12 +65,14 @@ export function createGoogleConnectionService({
     : createBridge({
         request,
         sessionTtlMs: 86400000,
-        authorizeAgentScope: ({ agentId, scope }) =>
-          scope !== googleReadScopes.gmail ||
-          (!phase &&
-            !disposed &&
-            !revokedInboxAgents.has(agentId) &&
-            isAgentActive(agentId)),
+        scopeSignal: (scope) => features.signal(scope),
+        authorizeAgentScope: async ({ agentId, scope }) =>
+          !phase &&
+          !disposed &&
+          (await features.allows(scope)) &&
+          (scope !== gmailScope ||
+            (!revokedInboxAgents.has(agentId) &&
+              (await isAgentActive(agentId)))),
         getAccessToken: ({ scope }) =>
           broker.getAccessToken({ account, scope }),
       });
@@ -73,6 +80,7 @@ export function createGoogleConnectionService({
   const bridge = {
     revokeAll() {
       grantRevision++;
+      features?.invalidateAll();
       for (const agent of agents) rawBridge.revokeAgent(agent);
       agents.clear();
     },
@@ -96,9 +104,23 @@ export function createGoogleConnectionService({
       async status() {
         if (reason) return { status: "setup-required", scopes: [], reason };
         ready();
-        if (phase) return { status: phase, scopes: [] };
+        const enabledScopes = await features.list();
+        if (phase) return { status: phase, scopes: [], enabledScopes };
         const state = await broker.status(account);
-        return lastError ? { ...state, lastError } : state;
+        return { ...state, enabledScopes, ...(lastError ? { lastError } : {}) };
+      },
+      async setFeatures(scopes) {
+        ready();
+        if (phase) throw new Error("GOOGLE_AUTH_IN_PROGRESS");
+        const state = await broker.status(account);
+        if (phase) throw new Error("GOOGLE_AUTH_IN_PROGRESS");
+        const { enabled, removed } = await features.set(scopes);
+        if (removed.includes(gmailScope)) abortInbox();
+        return {
+          ...state,
+          enabledScopes: enabled,
+          ...(lastError ? { lastError } : {}),
+        };
       },
       async begin(scopes) {
         ready();
@@ -221,12 +243,14 @@ export function createGoogleConnectionService({
       async gmailAccess() {
         ready();
         if (phase) throw new Error("GOOGLE_AUTH_IN_PROGRESS");
+        if (!(await gmailEnabled())) return [];
         const state = await broker.status(account);
-        if (!state.scopes.includes(googleReadScopes.gmail)) return [];
+        if (!state.scopes.includes(gmailScope)) return [];
         return inbox.list();
       },
       async changeGmailAccess({ agentId, allowed }) {
         ready();
+        const guard = AbortSignal.any([inboxAbort.signal, features.signal(gmailScope)]);
         if (phase) throw new Error("GOOGLE_AUTH_IN_PROGRESS");
         if (!allowed) {
           revokedInboxAgents.add(agentId);
@@ -237,13 +261,19 @@ export function createGoogleConnectionService({
         } else {
           const state = await broker.status(account);
           if (
-            !state.scopes.includes(googleReadScopes.gmail) ||
+            !state.scopes.includes(gmailScope) ||
+            !(await gmailEnabled()) ||
             phase ||
             !(await isAgentActive(agentId))
           )
             throw new Error("GMAIL_SCOPE_NOT_GRANTED");
         }
-        const result = await inbox.change(agentId, allowed);
+        if (allowed) guard.throwIfAborted();
+        const result = await inbox.change(
+          agentId,
+          allowed,
+          allowed ? guard : undefined
+        );
         revokedInboxAgents.delete(agentId);
         return result;
       },
@@ -252,12 +282,14 @@ export function createGoogleConnectionService({
         if (
           phase ||
           revokedInboxAgents.has(agentId) ||
+          !(await gmailEnabled()) ||
           !(await isAgentActive(agentId))
         )
           return false;
         const state = await broker.status(account);
         return (
-          state.scopes.includes(googleReadScopes.gmail) &&
+          state.scopes.includes(gmailScope) &&
+          (await gmailEnabled()) &&
           inbox.allowed(agentId)
         );
       },
@@ -266,15 +298,21 @@ export function createGoogleConnectionService({
         const guard = AbortSignal.any([
           ...(signal ? [signal] : []),
           inboxAbort.signal,
+          features.signal(gmailScope),
           AbortSignal.timeout(20000),
         ]);
         if (
           phase ||
           revokedInboxAgents.has(agentId) ||
+          !(await gmailEnabled()) ||
           !(await isAgentActive(agentId))
         )
           throw new Error("GMAIL_AGENT_NOT_AUTHORIZED");
+        const state = await broker.status(account);
+        if (!state.scopes.includes(gmailScope)) throw new Error("GMAIL_SCOPE_NOT_GRANTED");
         guard.throwIfAborted();
+        // inbox.check authorizes this exact agent before refreshing its own cursor.
+        // Manual checks never poll or consume another agent's mailbox queue.
         const result = await inbox.check(agentId, guard, kind);
         guard.throwIfAborted();
         if (!(await isAgentActive(agentId)))
@@ -286,11 +324,13 @@ export function createGoogleConnectionService({
         ready();
         const guard = AbortSignal.any([
           inboxAbort.signal,
+          features.signal(gmailScope),
           AbortSignal.timeout(20000),
         ]);
         if (
           phase ||
           revokedInboxAgents.has(agentId) ||
+          !(await gmailEnabled()) ||
           !(await isAgentActive(agentId))
         )
           throw new Error("GMAIL_AGENT_NOT_AUTHORIZED");
@@ -303,13 +343,15 @@ export function createGoogleConnectionService({
       async gmailWakes() {
         ready();
         const state = await broker.status(account);
-        return phase || !state.scopes.includes(googleReadScopes.gmail)
+        return phase ||
+          !state.scopes.includes(gmailScope) ||
+          !(await gmailEnabled())
           ? []
           : inbox.wakes();
       },
       async authorizeGmailWake(event) {
         ready();
-        const guard = inboxAbort.signal;
+        const guard = AbortSignal.any([inboxAbort.signal, features.signal(gmailScope)]);
         if (
           phase ||
           revokedInboxAgents.has(event.agentId) ||
@@ -320,7 +362,8 @@ export function createGoogleConnectionService({
         if (
           phase ||
           revokedInboxAgents.has(event.agentId) ||
-          !state.scopes.includes(googleReadScopes.gmail)
+          !state.scopes.includes(gmailScope) ||
+          !(await gmailEnabled())
         )
           return false;
         const current = await inbox.authorizedWake(event);
@@ -337,14 +380,16 @@ export function createGoogleConnectionService({
       },
       async pollGmail(signal) {
         ready();
-        if (phase) return;
+        if (phase || !(await gmailEnabled())) return;
         const guard = AbortSignal.any([
           signal,
           inboxAbort.signal,
+          features.signal(gmailScope),
           AbortSignal.timeout(15000),
         ]);
         const state = await broker.status(account);
-        if (!state.scopes.includes(googleReadScopes.gmail)) return;
+        if (!state.scopes.includes(gmailScope) || !(await gmailEnabled()))
+          return;
         guard.throwIfAborted();
         return inbox.poll(guard);
       },

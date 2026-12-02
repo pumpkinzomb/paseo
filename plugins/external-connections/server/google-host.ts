@@ -50,6 +50,7 @@ const serviceSchema = z.custom<GoogleHostService>(
     record(value) &&
     [
       "status",
+      "setFeatures",
       "configure",
       "begin",
       "cancel",
@@ -148,6 +149,12 @@ export function deferredGoogleService(
             reason: "secure-store-unavailable",
           };
         }
+      }),
+    setFeatures: (scopes) =>
+      tracked(async () => {
+        const ready = await service;
+        if (!ready.setFeatures) throw new Error("GOOGLE_SETUP_REQUIRED");
+        return ready.setFeatures(scopes);
       }),
     configure: (input) =>
       tracked(async () => {

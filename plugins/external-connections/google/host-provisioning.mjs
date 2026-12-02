@@ -117,9 +117,16 @@ export function createHostGoogleService({
           write: (account, value) => store.write(`${namespace}-${account}`, value),
           delete: (account) => store.delete(`${namespace}-${account}`),
         };
+        // Local choices belong to the host, not to an OAuth client ID/account.
+        const featureNamespace = createHash("sha256").update(stateDirectory).update("\0google-features\0").digest("hex");
+        const featureStore = {
+          read: (account) => store.read(`${featureNamespace}-${account}`),
+          write: (account, value) => store.write(`${featureNamespace}-${account}`, value),
+        };
         const service = createProvisioned({
           stateDirectory,
           store: scopedStore,
+          featureStore,
           isAgentActive,
           distributionClient: distribution,
         });
@@ -156,6 +163,10 @@ export function createHostGoogleService({
           };
         }
         return service.status();
+      },
+      async setFeatures(scopes) {
+        if (!(await configured())) throw new Error("GOOGLE_SETUP_REQUIRED");
+        return (await ensure()).setFeatures(scopes);
       },
       async configure(input) {
         return (await ensure()).configure(input);

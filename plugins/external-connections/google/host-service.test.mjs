@@ -1,3 +1,4 @@
+import { googleFeatureScopes } from "./feature-preferences.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createGoogleConnectionService } from "./host-service.mjs";
@@ -85,10 +86,10 @@ test("missing config fails closed and never pretends connected", async () => {
 });
 test("UI interface returns only URL/status; host launch derives stored scopes", async () => {
   const { service, issued, finish } = setup();
-  assert.deepEqual(await service.status(), { status: "not-connected", scopes: [] });
+  assert.deepEqual(await service.status(), { status: "not-connected", scopes: [], enabledScopes: googleFeatureScopes });
   const begin = await service.begin([googleReadScopes.docs]);
   assert.deepEqual(Object.keys(begin), ["authorizationUrl"]);
-  assert.deepEqual(await service.status(), { status: "authorizing", scopes: [] });
+  assert.deepEqual(await service.status(), { status: "authorizing", scopes: [], enabledScopes: googleFeatureScopes });
   await assert.rejects(
     service.openAgent({ agentId: "a", provider: "codex" }),
     /GOOGLE_AUTH_IN_PROGRESS/,
@@ -97,6 +98,7 @@ test("UI interface returns only URL/status; host launch derives stored scopes", 
   assert.deepEqual(await service.status(), {
     status: "credentials-stored",
     scopes: [googleReadScopes.docs],
+    enabledScopes: googleFeatureScopes,
   });
   const launch = await service.openAgent({
     agentId: "a",

@@ -1,3 +1,4 @@
+import { googleFeatureScopes } from "./feature-preferences.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createGoogleConnectionService } from "./host-service.mjs";
@@ -49,7 +50,7 @@ test("mock Google end-to-end: callback → secure-store contract → provider he
   callback.searchParams.set("code", "fixture-code");
   assert.equal((await fetch(callback)).status, 200);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(await service.status(), { status: "credentials-stored", scopes });
+  assert.deepEqual(await service.status(), { status: "credentials-stored", scopes, enabledScopes: googleFeatureScopes });
   assert.equal(JSON.stringify(await service.status()).includes("fixture-refresh"), false);
   const launch = await service.openAgent({ agentId: "agent1", provider: "claude" });
   assert.equal(JSON.stringify(launch).includes("fixture-access"), false);
@@ -76,5 +77,5 @@ test("mock Google end-to-end: callback → secure-store contract → provider he
   await service.forget();
   assert.equal(records.size, 0);
   assert.equal((await call("docs.read", { id: "doc1" })).status, 401);
-  assert.deepEqual(await service.status(), { status: "not-connected", scopes: [] });
+  assert.deepEqual(await service.status(), { status: "not-connected", scopes: [], enabledScopes: googleFeatureScopes });
 });

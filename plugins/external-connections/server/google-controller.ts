@@ -1,6 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   googleStatusRpc,
+  googleFeaturesSetRpc,
   googleConfigureRpc,
   googleBeginRpc,
   googleCancelRpc,
@@ -13,18 +14,39 @@ import {
 /** Host-owned implementation only. Never expose access/refresh tokens across this boundary. */
 export interface GoogleConnectionService {
   status(): Promise<GoogleConnectionStatus>;
-  configure?(input: { clientId: string; clientSecret?: string }): Promise<{ configured: true }>;
+  setFeatures?(scopes: GoogleScope[]): Promise<GoogleConnectionStatus>;
+  configure?(input: {
+    clientId: string;
+    clientSecret?: string;
+  }): Promise<{ configured: true }>;
   begin(scopes: GoogleScope[]): Promise<{ authorizationUrl: string }>;
   cancel(): Promise<boolean>;
   forget(): Promise<void>;
 }
 export function googleConnectionController(service?: GoogleConnectionService) {
+  const publicStatus = (state: GoogleConnectionStatus) =>
+    googleStatusSchema.parse({
+      status: state.status,
+      scopes: state.scopes,
+      ...(state.enabledScopes ? { enabledScopes: state.enabledScopes } : {}),
+      reason: state.reason,
+      lastError: state.lastError,
+    });
   return {
+    async setFeatures(input: { scopes: GoogleScope[] }) {
+      if (!service?.setFeatures) throw new Error("GOOGLE_SETUP_REQUIRED");
+      try {
+        const { scopes } = googleFeaturesSetRpc.input.parse(input);
+        return publicStatus(await service.setFeatures(scopes));
+      } catch {
+        throw new Error("GOOGLE_FEATURES_UPDATE_FAILED");
+      }
+    },
     async configure(input: { clientId: string; clientSecret?: string }) {
       if (!service?.configure) throw new Error("GOOGLE_SETUP_REQUIRED");
       try {
         return googleConfigureRpc.output.parse(
-          await service.configure(googleConfigureRpc.input.parse(input)),
+          await service.configure(googleConfigureRpc.input.parse(input))
         );
       } catch {
         throw new Error("GOOGLE_SETUP_FAILED");
@@ -32,16 +54,15 @@ export function googleConnectionController(service?: GoogleConnectionService) {
     },
     async status(): Promise<GoogleConnectionStatus> {
       if (!service)
-        return { status: "setup-required", scopes: [], reason: "secure-store-unavailable" };
+        return {
+          status: "setup-required",
+          scopes: [],
+          reason: "secure-store-unavailable",
+        };
       try {
         // Project only public fields. A host adapter must never return tokens to clients.
         const state = await service.status();
-        return googleStatusSchema.parse({
-          status: state.status,
-          scopes: state.scopes,
-          reason: state.reason,
-          lastError: state.lastError,
-        });
+        return publicStatus(state);
       } catch {
         throw new Error("GOOGLE_STATUS_UNAVAILABLE");
       }
@@ -50,10 +71,15 @@ export function googleConnectionController(service?: GoogleConnectionService) {
       if (!service) throw new Error("GOOGLE_SETUP_REQUIRED");
       try {
         const state = await service.status();
-        if (state.status !== "not-connected" && state.status !== "credentials-stored")
+        if (
+          state.status !== "not-connected" &&
+          state.status !== "credentials-stored"
+        )
           throw new Error("unavailable");
         const result = await service.begin([...new Set(input.scopes)]);
-        return googleBeginRpc.output.parse({ authorizationUrl: result.authorizationUrl });
+        return googleBeginRpc.output.parse({
+          authorizationUrl: result.authorizationUrl,
+        });
       } catch {
         throw new Error("GOOGLE_AUTH_START_FAILED");
       }
@@ -79,10 +105,11 @@ export function googleConnectionController(service?: GoogleConnectionService) {
 }
 export function registerGoogleConnectionRpc(
   server: PluginServerContext,
-  service?: GoogleConnectionService,
+  service?: GoogleConnectionService
 ) {
   const controller = googleConnectionController(service);
   server.handle(googleStatusRpc, controller.status);
+  server.handle(googleFeaturesSetRpc, controller.setFeatures);
   server.handle(googleConfigureRpc, controller.configure);
   server.handle(googleBeginRpc, controller.begin);
   server.handle(googleCancelRpc, controller.cancel);

@@ -2390,6 +2390,7 @@ it("external connection registered shape remains pinned", async () => {
         "google.begin",
         "google.cancel",
         "google.configure",
+        "google.features.set",
         "google.forget",
         "google.gmail.access",
         "google.gmail.change",

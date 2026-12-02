@@ -14,7 +14,11 @@ import {
   GoogleBridgeSessions,
   validateGoogleBridgeRequest,
 } from "./session-broker.mjs";
-import { executeGoogleRead, googleReadScopes } from "./rest.mjs";
+import {
+  executeGoogleRead,
+  googleReadScopes,
+  GoogleReadError,
+} from "./rest.mjs";
 
 function schema(properties, required) {
   return { type: "object", properties, required, additionalProperties: false };
@@ -131,6 +135,7 @@ export function createGoogleMcpBridge({
   clock = Date.now,
   sessionTtlMs = 300000,
   authorizeAgentScope = async () => true,
+  scopeSignal = () => undefined,
 }) {
   const sessions = new GoogleBridgeSessions({ clock, sessionTtlMs });
   let server = null;
@@ -219,11 +224,28 @@ export function createGoogleMcpBridge({
       return;
     }
     if (message.method === "tools/list") {
-      result({
-        tools: tools
-          .filter((tool) => hasGoogleScope(session.scopes, tool.scope))
-          .map(({ scope: _scope, ...tool }) => tool),
-      });
+      const available = await Promise.all(
+        tools.map(async (tool) => {
+          if (!hasGoogleScope(session.scopes, tool.scope)) return null;
+          try {
+            const guard = scopeSignal(tool.scope);
+            if (
+              !(await authorizeAgentScope({
+                agentId: session.agentId,
+                scope: tool.scope,
+              })) ||
+              guard?.aborted
+            )
+              return null;
+            sessions.authorize(incoming.headers.authorization, tool.scope);
+            const { scope: _scope, ...descriptor } = tool;
+            return descriptor;
+          } catch {
+            return null;
+          }
+        })
+      );
+      result({ tools: available.filter(Boolean) });
       return;
     }
     if (message.method !== "tools/call") {
@@ -237,38 +259,64 @@ export function createGoogleMcpBridge({
       error(-32602, "Unsupported tool");
       return;
     }
-    try {
+    const guard = scopeSignal(tool.scope);
+    const isWrite = Object.values(googleWriteScopes).includes(tool.scope);
+    let sent = false;
+    const verify = async () => {
+      sessions.authorize(incoming.headers.authorization, tool.scope);
       if (
+        guard?.aborted ||
         !(await authorizeAgentScope({
           agentId: session.agentId,
           scope: tool.scope,
-        }))
+        })) ||
+        guard?.aborted
       )
-        throw new Error("GOOGLE_AGENT_NOT_ACTIVE");
-      // Recheck after body read and asynchronous host checks.
+        throw new GoogleReadError("GOOGLE_FEATURE_DISABLED");
+      // Authorization and host policy can change while awaiting any operation above.
       sessions.authorize(incoming.headers.authorization, tool.scope);
-      const execute = Object.values(googleWriteScopes).includes(tool.scope)
-        ? executeGoogleWrite
-        : executeGoogleRead;
+    };
+    try {
+      await verify();
+      const execute = isWrite ? executeGoogleWrite : executeGoogleRead;
       const value = await execute({
         tool: tool.name,
         input: message.params.arguments,
-        getAccessToken: (scope) =>
-          getAccessToken({
+        getAccessToken: async (scope) => {
+          await verify();
+          const token = await getAccessToken({
             agentId: session.agentId,
             provider: session.provider,
             scope,
-          }),
-        request,
+          });
+          await verify();
+          return token;
+        },
+        request: async (url, init) => {
+          await verify();
+          const signal = guard
+            ? init.signal
+              ? AbortSignal.any([guard, init.signal])
+              : guard
+            : init.signal;
+          if (signal?.aborted)
+            throw new GoogleReadError("GOOGLE_FEATURE_DISABLED");
+          sent = true;
+          return request(url, { ...init, signal });
+        },
       });
-      if (tool.scope === googleReadScopes.gmail) {
-        if (!(await authorizeAgentScope({ agentId: session.agentId, scope: tool.scope })))
-          throw new Error("GOOGLE_AGENT_NOT_ACTIVE");
-        // Do not return mail fetched under a capability revoked during upstream I/O.
-        sessions.authorize(incoming.headers.authorization, tool.scope);
-      }
+      await verify();
       result({ content: [{ type: "text", text: JSON.stringify(value) }] });
     } catch (failure) {
+      if (guard?.aborted || failure?.code === "GOOGLE_FEATURE_DISABLED") {
+        // Cancellation can't establish whether Google applied an already-sent mutation.
+        const code =
+          isWrite && sent
+            ? "GOOGLE_WRITE_OUTCOME_UNKNOWN"
+            : "GOOGLE_FEATURE_DISABLED";
+        result({ isError: true, content: [{ type: "text", text: code }] });
+        return;
+      }
       const allowed = [
         "SESSION_UNAUTHORIZED",
         "SCOPE_NOT_GRANTED",

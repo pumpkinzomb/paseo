@@ -18,8 +18,11 @@ export const googleStatusSchema = z.object({
     "credentials-stored",
   ]),
   scopes: z.array(googleScopeSchema),
+  enabledScopes: z.array(googleScopeSchema).max(5).optional(),
   lastError: z.enum(["authorization-failed"]).optional(),
-  reason: z.enum(["oauth-client-missing", "secure-store-unavailable"]).optional(),
+  reason: z
+    .enum(["oauth-client-missing", "secure-store-unavailable"])
+    .optional(),
 });
 export type GoogleConnectionStatus = z.infer<typeof googleStatusSchema>;
 export const googleStatusRpc = defineRpc({
@@ -27,9 +30,16 @@ export const googleStatusRpc = defineRpc({
   input: z.object({}).strict(),
   output: googleStatusSchema,
 });
+export const googleFeaturesSetRpc = defineRpc({
+  name: "google.features.set",
+  input: z.object({ scopes: z.array(googleScopeSchema).max(5) }).strict(),
+  output: googleStatusSchema,
+});
 export const googleBeginRpc = defineRpc({
   name: "google.begin",
-  input: z.object({ scopes: z.array(googleScopeSchema).min(1).max(5) }).strict(),
+  input: z
+    .object({ scopes: z.array(googleScopeSchema).min(1).max(5) })
+    .strict(),
   output: z.object({
     authorizationUrl: z
       .string()

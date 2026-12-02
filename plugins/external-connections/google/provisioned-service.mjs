@@ -8,6 +8,7 @@ import { createGoogleConnectionService } from "./host-service.mjs";
 export function createProvisionedGoogleService({
   stateDirectory,
   store,
+  featureStore = store,
   createService = createGoogleConnectionService,
   isAgentActive,
   distributionClient = null,
@@ -72,6 +73,7 @@ export function createProvisionedGoogleService({
     service = createService({
       clientId,
       store,
+      featureStore,
       isAgentActive,
       getClientSecret: async () => {
         // Release builds ship a public client ID. A private installation can
@@ -138,6 +140,7 @@ export function createProvisionedGoogleService({
         });
       },
       status: () => serialize(async () => (await current()).status()),
+      setFeatures: (scopes) => serialize(async () => (await current()).setFeatures(scopes)),
       begin: (scopes) => serialize(async () => (await current()).begin(scopes)),
       cancel: () => serialize(async () => (await current()).cancel()),
       forget: () => serialize(async () => (await current()).forget()),

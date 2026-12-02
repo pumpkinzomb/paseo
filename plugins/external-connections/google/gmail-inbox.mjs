@@ -272,14 +272,16 @@ export function createGmailInbox({
     list: () => serialize(async () => asStatus(await read())),
     allowed: (id) => serialize(async () => (await read()).has(agentKey(id))),
     clear: () => serialize(() => store.delete(entry)),
-    change: (id, allowed) =>
+    change: (id, allowed, signal) =>
       serialize(async () => {
         const key = agentKey(id);
         const state = await read();
         if (allowed && !state.has(key)) {
           if (state.size >= MAX_AGENTS) throw failure("GMAIL_AGENT_LIMIT");
           // Baseline at grant time, not first use, so initial backlog stays private.
-          state.set(key, { cursor: await baseline(), ids: [], gap: false });
+          const cursor = await baseline(signal);
+          signal?.throwIfAborted();
+          state.set(key, { cursor, ids: [], gap: false });
           await save(state);
         } else if (!allowed && state.delete(key)) {
           await save(state);

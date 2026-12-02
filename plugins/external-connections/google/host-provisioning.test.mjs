@@ -1,3 +1,4 @@
+import { googleFeatureScopes } from "./feature-preferences.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -43,7 +44,7 @@ test("explicit development configure prepares only once and keeps secrets out of
     clientSecret: "private-fixture",
   });
   assert.equal(prepared, 1);
-  assert.deepEqual(await service.status(), { status: "not-connected", scopes: [] });
+  assert.deepEqual(await service.status(), { status: "not-connected", scopes: [], enabledScopes: googleFeatureScopes });
   assert.equal(
     (await fs.readFile(path.join(dir, "google-client.json"), "utf8")).includes("private-fixture"),
     false,
@@ -99,6 +100,14 @@ test("different host profiles never overwrite or remove each other's Keychain en
   await lab.configure({ clientId, clientSecret: "lab-reconfigured" });
   assert.equal(records.get(liveEntry[0]), liveEntry[1]);
   assert.ok([...records.keys()].every((key) => /^[a-f0-9]{64}-/.test(key)));
+  await live.setFeatures([]);
+  assert.deepEqual((await live.status()).enabledScopes, []);
+  assert.deepEqual((await lab.status()).enabledScopes, googleFeatureScopes);
+  // Feature switches are not credentials and survive disconnect/reconfigure.
+  await live.forget();
+  await live.configure({ clientId: "changed.apps.googleusercontent.com" });
+  assert.deepEqual((await live.status()).enabledScopes, []);
+
 });
 
 test("a distributed Desktop OAuth client enables sign-in without host settings or exposing client metadata", async (t) => {
@@ -122,7 +131,7 @@ test("a distributed Desktop OAuth client enables sign-in without host settings o
     }),
   });
   t.after(() => service.dispose());
-  assert.deepEqual(await service.status(), { status: "not-connected", scopes: [] });
+  assert.deepEqual(await service.status(), { status: "not-connected", scopes: [], enabledScopes: googleFeatureScopes });
   await assert.rejects(fs.access(path.join(dir, "google-client.json")), { code: "ENOENT" });
   await assert.rejects(
     service.configure({ clientId: "other.apps.googleusercontent.com" }),

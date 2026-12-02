@@ -108,3 +108,18 @@ it("configuration is explicit, returns only configured flag and sanitizes failur
     ).configure({ clientId: "desktop.apps.googleusercontent.com" }),
   ).rejects.toThrow(/^GOOGLE_SETUP_FAILED$/);
 });
+
+
+it("updates local Google features without invoking OAuth or returning additional host data", async () => {
+  const begin = vi.fn();
+  const setFeatures = vi.fn(async () => ({
+    status: "credentials-stored" as const, scopes: [docs as GoogleConnectionStatus["scopes"][number]],
+    enabledScopes: [], accessToken: "never reveal",
+  }));
+  const controller = googleConnectionController(service({ begin, setFeatures }));
+  expect(await controller.setFeatures({ scopes: [] })).toEqual({
+    status: "credentials-stored", scopes: [docs], enabledScopes: [],
+  });
+  expect(setFeatures).toHaveBeenCalledExactlyOnceWith([]);
+  expect(begin).not.toHaveBeenCalled();
+});

@@ -1,3 +1,4 @@
+import { googleFeatureScopes } from "./feature-preferences.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -34,7 +35,7 @@ test("provisioning saves public clientId in file and secret only in injected sec
     clientId: "fixture.apps.googleusercontent.com",
   });
   assert.equal(JSON.parse(records.get("paseo-google-client")).clientSecret, "fixture-secret");
-  assert.deepEqual(await service.status(), { status: "not-connected", scopes: [] });
+  assert.deepEqual(await service.status(), { status: "not-connected", scopes: [], enabledScopes: googleFeatureScopes });
   assert.equal(JSON.stringify(await service.status()).includes("fixture-secret"), false);
 });
 test("missing secure store and invalid client config fail closed", async (t) => {

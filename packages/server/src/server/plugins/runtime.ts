@@ -343,6 +343,7 @@ function hasReviewedServiceRegistration(plugin: LoadedPlugin): boolean {
   if (plugin.id !== "external-connections") return false;
   const methods = [
     "google.status",
+    "google.features.set",
     "google.configure",
     "google.begin",
     "google.cancel",
