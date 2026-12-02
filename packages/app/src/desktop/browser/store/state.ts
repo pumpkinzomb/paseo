@@ -22,10 +22,11 @@ export interface BrowserRecord {
   createdAt: number;
   /** Agent browser records are live-only, never restored into the personal partition. */
   agentScopeKey?: string;
+  agentNetworkMode?: "remote-loopback" | "remote-public";
 }
 
 export type BrowserRecordPatch = Partial<
-  Omit<BrowserRecord, "browserId" | "createdAt" | "agentScopeKey">
+  Omit<BrowserRecord, "browserId" | "createdAt" | "agentScopeKey" | "agentNetworkMode">
 >;
 
 export interface BrowserIndexState {
@@ -130,6 +131,7 @@ export function createBrowserRecord(input: {
   routingMode?: BrowserRoutingMode;
   now: number;
   agentScopeKey?: string;
+  agentNetworkMode?: BrowserRecord["agentNetworkMode"];
 }): BrowserRecord {
   return {
     browserId: input.browserId,
@@ -144,6 +146,7 @@ export function createBrowserRecord(input: {
     ...(input.routingMode ? { routingMode: input.routingMode } : {}),
     createdAt: input.now,
     ...(input.agentScopeKey ? { agentScopeKey: input.agentScopeKey } : {}),
+    ...(input.agentNetworkMode ? { agentNetworkMode: input.agentNetworkMode } : {}),
   };
 }
 

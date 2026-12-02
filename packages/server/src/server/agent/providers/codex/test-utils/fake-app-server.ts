@@ -114,6 +114,14 @@ export interface FakeCodexAppServer {
   }): void;
   /** Keyed by `approvalId` when the request carried one, otherwise by `itemId`. */
   waitForCommandApprovalDecision(callbackId: string): Promise<unknown>;
+  requestAdditionalPermissions(params: {
+    itemId: string;
+    threadId: string;
+    turnId: string;
+    cwd: string;
+    reason: string;
+    permissions: unknown;
+  }): void;
   requestFileChangeApproval(params: {
     itemId: string;
     threadId: string;
@@ -610,6 +618,18 @@ export function createFakeCodexAppServer(
     },
     async waitForCommandApprovalDecision(callbackId) {
       return await this.waitForApprovalDecision(callbackId);
+    },
+    requestAdditionalPermissions(params) {
+      const id = nextServerRequestId++;
+      approvalRequestIds.set(params.itemId, id);
+      child.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          method: "item/permissions/requestApproval",
+          params,
+        })}\n`,
+      );
     },
     requestFileChangeApproval(params) {
       const requestId = nextServerRequestId;

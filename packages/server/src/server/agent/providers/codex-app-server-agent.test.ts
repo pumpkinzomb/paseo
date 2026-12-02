@@ -2692,6 +2692,67 @@ describe("Codex app-server provider", () => {
     await session.close();
   });
 
+  test("requires explicit approval for requested permissions and grants only the displayed turn scope", async () => {
+    const appServer = createFakeCodexAppServer({
+      initialize: () => ({}),
+      "collaborationMode/list": () => ({ data: [] }),
+      "skills/list": () => ({ data: [] }),
+    });
+    const session = new CodexAppServerAgentSession(
+      createConfig({ cwd: "/workspace/project" }),
+      null,
+      createTestLogger(),
+      async () => appServer.child,
+    );
+    const params = {
+      threadId: "thread-1",
+      turnId: "turn-1",
+      cwd: "/workspace/project",
+      reason: "Write the requested report",
+    };
+    const fileSystem = { read: null, write: ["/tmp/report.md"] };
+    try {
+      await session.connect();
+      for (const behavior of ["allow", "deny"] as const) {
+        const pending = waitForNextPermission(session);
+        appServer.requestAdditionalPermissions({
+          ...params,
+          itemId: behavior,
+          permissions: { network: null, fileSystem },
+        });
+        const event = await pending;
+        expect(event.request).toMatchObject({
+          name: "CodexAdditionalPermissions",
+          description: params.reason,
+          title: "Grant Codex permissions for this turn?",
+          detail: { type: "plain_text", text: expect.stringContaining("Write: /tmp/report.md") },
+        });
+        await session.respondToPermission(event.request.id, { behavior });
+        await expect(appServer.waitForApprovalDecision(behavior)).resolves.toEqual({
+          scope: "turn",
+          permissions: behavior === "allow" ? { fileSystem } : {},
+        });
+      }
+      appServer.requestAdditionalPermissions({
+        ...params,
+        itemId: "unsupported",
+        permissions: {
+          fileSystem: {
+            entries: [{ path: { type: "glob_pattern", pattern: "**" }, access: "write" }],
+          },
+        },
+      });
+      await expect(appServer.waitForApprovalDecision("unsupported")).resolves.toEqual({
+        scope: "turn",
+        permissions: {},
+      });
+      expect(await session.getPendingPermissions()).toEqual([]);
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+    }
+  });
+
   test("answers each concurrent command approval callback that shares one item", async () => {
     const appServer = createFakeCodexAppServer({
       initialize: () => ({}),

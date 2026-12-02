@@ -380,6 +380,24 @@ async function handleBrowserAutomationRequest(params: {
     return;
   }
 
+  if (
+    scope &&
+    request.command.command === "navigate" &&
+    getBrowserRecord(request.command.args.browserId)?.agentNetworkMode === "remote-public" &&
+    isLoopbackBrowserUrl(normalizeBrowserUrl(request.command.args.url))
+  ) {
+    client.sendBrowserAutomationExecuteResponse({
+      type: "browser.automation.execute.response",
+      payload: browserAutomationFailure({
+        requestId: request.requestId,
+        code: "browser_unsupported",
+        message:
+          "This isolated tab uses the public network. Call browser_new_tab with the localhost URL from the workspace on the machine running the service to use its existing Paseo host route.",
+      }),
+    });
+    return;
+  }
+
   if (!executeAutomationCommand) {
     client.sendBrowserAutomationExecuteResponse({
       type: "browser.automation.execute.response",
@@ -494,6 +512,7 @@ async function openBrowserTabForRequest(params: {
   const { browserId, url } = createWorkspaceBrowser({
     initialUrl: command.args.url ?? "https://example.com",
     agentScopeKey: browserPartitionKey(scope),
+    agentNetworkMode: scope.networkMode,
   });
   const cleanup = () => removeWorkspaceBrowserPage({ workspaceKey, browserId, browserHost });
   let registered: boolean;

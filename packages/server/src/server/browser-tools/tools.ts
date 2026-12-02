@@ -107,7 +107,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Create browser tab",
       description:
-        "Open a background tab without switching the user's view. Use profile: agent for a separate tab and login, or profile: shared to work in the existing workspace browser. Pass an http(s) URL; use the returned browserId with tab-scoped tools.",
+        "Open a background tab without switching the user's view. Use profile: agent for a separate tab and login, or profile: shared to work in the existing workspace browser. Pass an http(s) URL; use the returned browserId with tab-scoped tools. For localhost, call this from the workspace on the machine running the service and provide the localhost URL in this initial call so Paseo can select its existing host route. If the service is on a different connected machine, use its project Lead rather than changing SSH keys or port forwarding.",
       inputSchema: {
         url: BrowserHttpUrlInputSchema.optional(),
         profile: BrowserProfileInput,
@@ -330,7 +330,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Navigate browser",
       description:
-        "Navigate a Paseo browser tab to a URL. Use browserId from browser_new_tab or browser_list_tabs; pass an http(s) URL or a scheme-less host URL, which is treated as http.",
+        "Navigate a Paseo browser tab to an http(s) URL. The tab keeps its existing host and network profile. For localhost on a remote workspace, use browser_new_tab with the localhost URL from that workspace instead of navigating an existing public tab.",
       inputSchema: { url: BrowserHttpUrlInputSchema, browserId: BrowserAutomationBrowserIdSchema },
     },
     async ({ url, browserId }) => {

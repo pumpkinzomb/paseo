@@ -99,6 +99,10 @@ Exact MCP preapproval is a separate daemon-owned contract. A new provider must f
 closed for Hub unattended execution until it can approve one exact injected MCP
 server and tool identity without approving native tools.
 
+### Codex additional permission requests
+
+Paseo can display native Codex additional-permission prompts through the existing tool approval card, including for linked remote project Leads. The experimental Codex `request_permissions_tool` feature remains opt-in, and the active Codex policy still decides which requests may be sent to the owner. The card shows the requested absolute paths and whether the request includes broad network access; approval applies only to the current turn. A denial, cancellation, or unsupported permission profile grants nothing. A provider or reviewer denial does not become an approval prompt, and approving a request does not edit system settings or SSH access rules.
+
 ## Core adapter patterns
 
 ### ACP (Agent Client Protocol) -- recommended

@@ -3894,11 +3894,38 @@ function resolveCodexParentSubagentId(
 
 interface CodexPendingPermissionHandler {
   resolve: (value: unknown) => void;
-  kind: "command" | "file" | "question" | "mcp_elicitation" | "plan";
+  kind: "command" | "file" | "question" | "mcp_elicitation" | "plan" | "additional_permissions";
   serverRequest?: { id: number; threadId: string };
   questions?: CodexQuestionPrompt[];
   plan?: { text: string; turnId: string | undefined };
 }
+
+const noAdditionalCodexPermissions = () => ({ permissions: {}, scope: "turn" as const });
+const absolutePermissionPath = z
+  .string()
+  .refine((value) => path.isAbsolute(value) && !/[\u0000-\u001f\u007f]/u.test(value));
+const additionalCodexPermissionsSchema = z
+  .object({
+    network: z.object({ enabled: z.boolean().nullish() }).strict().nullish(),
+    fileSystem: z
+      .object({
+        read: z.array(absolutePermissionPath).nullish(),
+        write: z.array(absolutePermissionPath).nullish(),
+        entries: z
+          .array(
+            z
+              .object({
+                path: z.object({ type: z.literal("path"), path: absolutePermissionPath }).strict(),
+                access: z.enum(["read", "write"]),
+              })
+              .strict(),
+          )
+          .optional(),
+      })
+      .strict()
+      .nullish(),
+  })
+  .strict();
 
 interface ConsumedRootCompaction {
   itemId?: string;
@@ -4525,6 +4552,9 @@ export class CodexAppServerAgentSession implements AgentSession {
     );
     this.client.setRequestHandler("item/fileChange/requestApproval", (params, requestId) =>
       this.handleFileChangeApprovalRequest(params, requestId),
+    );
+    this.client.setRequestHandler("item/permissions/requestApproval", (params, requestId) =>
+      this.handleAdditionalPermissionsRequest(params, requestId),
     );
     this.client.setRequestHandler("item/tool/requestUserInput", (params, requestId) =>
       this.handleToolApprovalRequest(params, requestId),
@@ -5422,6 +5452,11 @@ export class CodexAppServerAgentSession implements AgentSession {
       requestId,
       resolution: response,
     });
+
+    if (pending.kind === "additional_permissions") {
+      pending.resolve(response.behavior === "allow");
+      return;
+    }
 
     if (pending.kind === "command") {
       pending.resolve({ decision: resolvePermissionDecision(response) });
@@ -6691,7 +6726,11 @@ export class CodexAppServerAgentSession implements AgentSession {
       if (pending.kind === "plan") {
         this.recordPlanOutcome(requestId, "canceled");
       }
-      pending.resolve({ decision: "cancel" });
+      pending.resolve(
+        pending.kind === "additional_permissions"
+          ? noAdditionalCodexPermissions()
+          : { decision: "cancel" },
+      );
       this.pendingPermissionHandlers.delete(requestId);
       this.pendingPermissions.delete(requestId);
     }
@@ -8791,6 +8830,69 @@ export class CodexAppServerAgentSession implements AgentSession {
         kind: "command",
         serverRequest: { id: serverRequestId, threadId: parsed.threadId },
       });
+    });
+  }
+
+  private async handleAdditionalPermissionsRequest(
+    params: unknown,
+    serverRequestId: number,
+  ): Promise<unknown> {
+    // Let Codex decide whether this operation is eligible to ask. This is not
+    // a retry mechanism for commands denied by the provider or its reviewer.
+    const parsed = z
+      .object({
+        itemId: z.string(),
+        threadId: z.string(),
+        turnId: z.string(),
+        cwd: z.string().optional(),
+        reason: z.string().nullish(),
+        permissions: additionalCodexPermissionsSchema,
+      })
+      .safeParse(params);
+    if (!parsed.success) return noAdditionalCodexPermissions();
+    const { itemId, threadId, turnId, cwd, reason, permissions } = parsed.data;
+    const { fileSystem, network } = permissions;
+    const lines = [
+      ...(network?.enabled === true ? ["Network access (not limited to one host or port)"] : []),
+      ...(fileSystem?.read ?? []).map((value) => `Read: ${value}`),
+      ...(fileSystem?.write ?? []).map((value) => `Write: ${value}`),
+      ...(fileSystem?.entries ?? []).map(({ access, path }) => `${access}: ${path.path}`),
+    ];
+    if (lines.length === 0) return noAdditionalCodexPermissions();
+    const requestId = `permission-additional-${serverRequestId}`;
+    const details = [cwd ? `Working directory: ${JSON.stringify(cwd)}` : null, ...lines]
+      .filter((line) => line !== null)
+      .join("\n");
+    const request: AgentPermissionRequest = {
+      id: requestId,
+      provider: CODEX_PROVIDER,
+      name: "CodexAdditionalPermissions",
+      kind: "tool",
+      title: "Grant Codex permissions for this turn?",
+      description: reason ?? undefined,
+      input: { cwd, permissions },
+      detail: { type: "plain_text", text: details },
+      metadata: { itemId, threadId, turnId },
+    };
+    return await new Promise((resolve) => {
+      this.pendingPermissions.set(requestId, request);
+      this.pendingPermissionHandlers.set(requestId, {
+        kind: "additional_permissions",
+        serverRequest: { id: serverRequestId, threadId },
+        resolve: (decision) =>
+          resolve(
+            decision === true
+              ? {
+                  scope: "turn",
+                  permissions: {
+                    ...(network?.enabled === true ? { network } : {}),
+                    ...(fileSystem ? { fileSystem } : {}),
+                  },
+                }
+              : noAdditionalCodexPermissions(),
+          ),
+      });
+      this.emitEvent({ type: "permission_requested", provider: CODEX_PROVIDER, request });
     });
   }
 

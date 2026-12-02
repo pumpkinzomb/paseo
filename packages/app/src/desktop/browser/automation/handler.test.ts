@@ -968,6 +968,33 @@ describe("mountBrowserAutomationHandler", () => {
     ]);
   });
 
+  test("tells an agent to reopen a remote localhost URL on its host route instead of navigating a public tab", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    browser.mount({
+      serverId: "remote-1",
+      readHostBrowserRouting: () => ({ kind: "remote", support: "host_offline" }),
+    });
+    browser.receive(browserNewTabRequest());
+    await flushAsyncWork();
+    const tab = newTabResultFrom(browser.client.payloadAt(0), "https://example.com");
+    const existingCalls = browser.browser.executedRequests.length;
+    browser.receive({
+      ...browserAutomationRequest(),
+      requestId: "navigate-remote-localhost",
+      command: {
+        command: "navigate",
+        args: { browserId: tab.browserId, url: "http://127.0.0.1:3140/live" },
+      },
+    });
+    await flushAsyncWork();
+    expect(browser.browser.executedRequests).toHaveLength(existingCalls);
+    expect(browser.client.payloadAt(1)).toMatchObject({
+      requestId: "navigate-remote-localhost",
+      ok: false,
+      error: { message: expect.stringContaining("Call browser_new_tab with the localhost URL") },
+    });
+  });
+
   test("remote agent browser_new_tab fails closed without creating a webview when host proxy cannot prepare", async () => {
     const browser = new BrowserAutomationHandlerHarness();
     browser.mount({
