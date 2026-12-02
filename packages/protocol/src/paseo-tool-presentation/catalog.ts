@@ -398,6 +398,19 @@ export const PASEO_TOOL_CATALOG = {
     context: field("id"),
     detail: { inputOrder: ["id"] },
   },
+  list_heartbeats: { label: "List heartbeats", completedLabel: "Listed heartbeats" },
+  pause_heartbeat: {
+    label: "Pause heartbeat",
+    completedLabel: "Paused heartbeat",
+    context: field("id"),
+    detail: { inputOrder: ["id"] },
+  },
+  resume_heartbeat: {
+    label: "Resume heartbeat",
+    completedLabel: "Resumed heartbeat",
+    context: field("id"),
+    detail: { inputOrder: ["id"] },
+  },
   delete_heartbeat: {
     label: "Delete heartbeat",
     completedLabel: "Deleted heartbeat",

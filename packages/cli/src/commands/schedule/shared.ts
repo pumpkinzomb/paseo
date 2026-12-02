@@ -56,7 +56,9 @@ export async function requireNewAgentSchedule(
 ): Promise<void> {
   const payload = await client.scheduleInspect({ id });
   if (payload.error || !payload.schedule || payload.schedule.target.type !== "new-agent") {
-    throw new Error(payload.error ?? `Schedule not found: ${id}`);
+    throw new Error(
+      `${payload.error ?? `Schedule not found: ${id}`}. For a recurring prompt that wakes this agent, run paseo heartbeat ls.`,
+    );
   }
 }
 

@@ -5,6 +5,10 @@ description: Paseo reference for managing hosts, projects, workspaces, workspace
 
 Paseo is a remote daemon that manages coding agents, terminals. Control it through MCP tools or the CLI.
 
+## When a tool is missing or empty
+
+A tool result describes one route and scope, not the whole system. Check host, workspace, type and ID; then try the nearest authorized read-only route such as native provider search, same-host CLI/SDK, a first-party view, or scoped logs. Use supported writes only after verifying the target and authority, and read the result back. If an earlier write might have reached the daemon, read back before retrying. Never bypass a denial or patch live state files. If still blocked, say which scopes you checked and what remains unverified.
+
 ## Connected hosts
 
 Call `list_hosts` to discover the calling daemon (`self`) and its registered destinations (`hosts`). Use a destination's `serverId` for tool calls; labels are display names.
@@ -121,9 +125,9 @@ Only set feature IDs returned by `inspect_provider`. For Codex fast mode, look f
 
 **`create_heartbeat`** — sends you a prompt on a cron cadence. Required: `prompt`, `cron`. Optional: `timezone`, `name`, `maxRuns`, `expiresIn`. Use for reminders, PR/build babysitting, and status checks that should return to this conversation.
 
-**`delete_heartbeat`** stops it. MCP intentionally exposes no heartbeat update tool; delete and recreate when its task or cadence changes.
+**`list_heartbeats`** finds Heartbeats for this conversation (including paused ones). **`pause_heartbeat`** stops future wakes without deleting the record; **`resume_heartbeat`** restores the cadence; **`delete_heartbeat`** permanently removes it. Use the exact ID and verify the returned status. MCP has no Heartbeat edit tool; use the CLI for cadence changes.
 
-Schedules have the full list/inspect/update/pause/resume/run-once/log/delete surface. Heartbeats deliberately do not.
+Schedules have the full list/inspect/update/pause/resume/run-once/log/delete surface, but their list does not contain Heartbeats. For a wake in this conversation, use `list_heartbeats` or, when native tools are unavailable, run `paseo heartbeat ls --json` from this agent on the same daemon. An empty regular schedule list or “not found” for the wrong type does not prove absence. If neither route can confirm it, report the checked host and scope; do not edit daemon files or switch to unrelated agents. An owner can inspect both types in the target host’s Schedules view.
 
 ## Waiting
 

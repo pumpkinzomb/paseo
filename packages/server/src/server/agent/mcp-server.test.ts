@@ -5304,6 +5304,53 @@ describe("create_heartbeat MCP tool", () => {
 describe("heartbeat ownership MCP tools", () => {
   const logger = createTestLogger();
 
+  it("finds self Heartbeats via the native route, verifies pause/resume, and skips other targets", async () => {
+    const { agentManager, agentStorage } = createTestDeps();
+    let mine = createStoredSchedule({
+      prompt: "not needed in discovery",
+      cadence: { type: "cron", expression: "0 * * * *" },
+      target: { type: "agent", agentId: "parent-agent" },
+    });
+    const foreign = { ...mine, id: "foreign", target: { type: "agent" as const, agentId: "other-agent" } };
+    const regular = { ...mine, id: "regular", target: { type: "new-agent" as const, config: { provider: "claude" as const, cwd: "/tmp" } } };
+    const pause = vi.fn(async () => (mine = { ...mine, status: "paused", nextRunAt: null }));
+    const resume = vi.fn(async () => (mine = { ...mine, status: "active", nextRunAt: mine.updatedAt }));
+    const opts = {
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      callerAgentId: "parent-agent",
+      scheduleService: {
+        list: async () => [mine, foreign, regular],
+        inspect: async (id: string) => [mine, foreign, regular].find((item) => item.id === id),
+        pause,
+        resume,
+      } as unknown as ScheduleService,
+      logger,
+    };
+    const server = await createAgentMcpServer({ ...opts, agentCallerBound: true });
+    const client = await connectInMemoryMcpClient(server);
+    try {
+      const heartbeats = (await client.callTool({ name: "list_heartbeats", arguments: {} })).structuredContent?.heartbeats;
+      expect(heartbeats).toEqual([expect.objectContaining({ id: mine.id })]);
+      expect(JSON.stringify(heartbeats)).not.toContain("not needed in discovery");
+      const schedules = (await client.callTool({ name: "list_schedules", arguments: {} })).structuredContent?.schedules;
+      expect(schedules).toEqual([expect.objectContaining({ id: regular.id })]);
+      const bad = await client.callTool({ name: "pause_heartbeat", arguments: { id: foreign.id } });
+      expect(bad.isError).toBe(true);
+      expect(pause).not.toHaveBeenCalled();
+      const paused = await client.callTool({ name: "pause_heartbeat", arguments: { id: mine.id } });
+      expect(paused.structuredContent).toMatchObject({ id: mine.id, status: "paused", nextRunAt: null });
+      const resumed = await client.callTool({ name: "resume_heartbeat", arguments: { id: mine.id } });
+      expect(resumed.structuredContent).toMatchObject({ id: mine.id, status: "active", nextRunAt: mine.updatedAt });
+    } finally {
+      await client.close();
+    }
+    const legacy = await createAgentMcpServer(opts);
+    await expect(registeredTool(legacy, "list_heartbeats").handler({}))
+      .rejects.toThrow("requires an authenticated agent session");
+  });
+
   it("deletes the caller's heartbeat", async () => {
     const { agentManager, agentStorage } = createTestDeps();
     const heartbeat = createStoredSchedule({

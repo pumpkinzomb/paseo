@@ -1,3 +1,4 @@
+import { PASEO_OPERATION_RECOVERY } from "./operation-recovery.js";
 import { detachedCodexLeadDirectory } from "./providers/codex/lead-runtime.js";
 import { ProjectLeadRequests, type ProjectLeadDirection } from "./project-lead-requests.js";
 import { ACCOUNT_PROFILE_ENV } from "./account-profile.js";
@@ -9450,6 +9451,7 @@ export class AgentManager {
               : null,
           mcpAuthToken: this.mcpCallerTokenFor?.(agentId) ?? this.mcpAuthToken,
         }),
+        options.purpose ?? "interactive",
       ),
       options.labels,
       this.leadPersona,
@@ -9465,9 +9467,11 @@ export class AgentManager {
 
   private async applyDaemonAppendSystemPrompt(
     config: AgentSessionConfig,
+    purpose: AgentResumePurpose,
   ): Promise<AgentSessionConfig> {
     const daemonAppendSystemPrompt = [
       this.appendSystemPrompt.trim(),
+      purpose === "interactive" ? PASEO_OPERATION_RECOVERY : "",
       selfDevelopmentPrompt(await readSelfDevelopmentPolicy(this.selfDevelopmentPolicyConfig)),
     ]
       .filter(Boolean)

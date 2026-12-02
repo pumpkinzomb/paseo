@@ -1107,13 +1107,17 @@ function createToolCatalog(
       schedule = await scheduleService.inspect(id);
     } catch (error) {
       if (error instanceof ScheduleNotFoundError) {
-        throw new PaseoToolInputError(error.message);
+        throw new PaseoToolInputError(type === "new-agent"
+          ? `${error.message} If this is a recurring prompt for an existing agent, use list_heartbeats instead.`
+          : error.message);
       }
       throw error;
     }
     if (schedule.target.type !== type) {
       throw new PaseoToolInputError(
-        type === "agent" ? `Heartbeat not found: ${id}` : `Schedule not found: ${id}`,
+        type === "agent"
+          ? `Heartbeat not found: ${id}`
+          : `Schedule not found: ${id}. If this is a recurring prompt for an existing agent, use list_heartbeats instead.`,
       );
     }
     return schedule;
@@ -3651,11 +3655,64 @@ function createToolCatalog(
     },
   );
 
+  const requireBoundHeartbeatCaller = (context: PaseoToolExecutionContext) => {
+    if (!callerAgentId || !options.agentCallerBound || scope !== "agent" ||
+        callerContext?.lockedCwd || callerContext?.allowCustomCwd === false)
+      throw new PaseoToolInputError("This Heartbeat operation requires an authenticated agent session.");
+    context.signal?.throwIfAborted();
+    return callerAgentId;
+  };
+
+  registerTool(
+    "list_heartbeats",
+    {
+      title: "List this agent's Heartbeats",
+      description: "List recurring prompts that wake this agent on this host, including paused ones. A missing result from list_schedules is not evidence that a Heartbeat does not exist. For a Heartbeat firing in this conversation, check here before reporting that it cannot be found.",
+      inputSchema: z.object({}).strict(),
+      outputSchema: { heartbeats: z.array(ScheduleSummarySchema.omit({ prompt: true })) },
+    },
+    async (_args, context) => {
+      if (!scheduleService) throw new Error("Schedule service is not configured");
+      const agentId = requireBoundHeartbeatCaller(context);
+      const heartbeats = (await scheduleService.list())
+        .filter((item) => item.target.type === "agent" && item.target.agentId === agentId)
+        .map((item) => {
+          const { prompt: _prompt, ...summary } = toScheduleSummary(item);
+          return summary;
+        });
+      return { content: [], structuredContent: ensureValidJson({ heartbeats }) };
+    },
+  );
+
+  for (const action of ["pause", "resume"] as const) {
+    registerTool(
+      `${action}_heartbeat`,
+      {
+        title: action === "pause" ? "Pause this agent's Heartbeat" : "Resume this agent's Heartbeat",
+        description: "Change an existing Heartbeat for this agent only, using its exact ID from list_heartbeats after the user asks for that change. Returns the resulting status and next run; pausing does not cancel a run already in progress.",
+        inputSchema: z.object({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/) }).strict(),
+        outputSchema: {
+          id: z.string(),
+          status: z.enum(["active", "paused", "completed"]),
+          nextRunAt: z.string().nullable(),
+        },
+      },
+      async ({ id }, context) => {
+        if (!scheduleService) throw new Error("Schedule service is not configured");
+        requireBoundHeartbeatCaller(context);
+        await requireCallerHeartbeat(id);
+        context.signal?.throwIfAborted();
+        const { status, nextRunAt } = await runScheduleAction(() => scheduleService[action](id));
+        return { content: [], structuredContent: ensureValidJson({ id, status, nextRunAt }) };
+      },
+    );
+  }
+
   registerTool(
     "list_schedules",
     {
       title: "List schedules",
-      description: "List all schedules managed by the daemon.",
+      description: "List schedules that start new sessions on this daemon. Excludes recurring prompts that wake an existing agent; use list_heartbeats for those.",
       inputSchema: {},
       outputSchema: {
         schedules: z.array(ScheduleSummarySchema),
@@ -3703,7 +3760,7 @@ function createToolCatalog(
     "pause_schedule",
     {
       title: "Pause schedule",
-      description: "Pause an active schedule.",
+      description: "Pause a schedule that starts a new session. For a recurring prompt that wakes this agent, use pause_heartbeat instead.",
       inputSchema: {
         id: z.string(),
       },
