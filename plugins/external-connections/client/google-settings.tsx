@@ -17,6 +17,11 @@ import {
 } from "../shared/google-rpc.js";
 
 import { GmailSettings } from "./gmail-settings.js";
+import {
+  googleScopeChanges,
+  googleScopeRequest,
+  initialGoogleScopeSelection,
+} from "./google-scope-selection.js";
 
 const scopeLabels: Record<GoogleScope, string> = {
   "https://www.googleapis.com/auth/documents.readonly": "Google Docs 읽기",
@@ -44,10 +49,10 @@ export function GoogleSettings() {
   const [busy, setBusy] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
   const scopesInitialized = useRef(false);
-  const [docs, setDocs] = useState(false);
-  const [docsWrite, setDocsWrite] = useState(false);
-  const [sheets, setSheets] = useState(false);
-  const [sheetsWrite, setSheetsWrite] = useState(false);
+  const [docs, setDocs] = useState(true);
+  const [docsWrite, setDocsWrite] = useState(true);
+  const [sheets, setSheets] = useState(true);
+  const [sheetsWrite, setSheetsWrite] = useState(true);
   const [gmail, setGmail] = useState(true);
   const mounted = useRef(false);
   const statusRequest = useRef(0);
@@ -63,24 +68,12 @@ export function GoogleSettings() {
           result.status !== "exchanging"
         ) {
           scopesInitialized.current = true;
-          if (result.status === "credentials-stored") {
-            const grants = result.scopes;
-            const savedDocsWrite = grants.includes("https://www.googleapis.com/auth/documents");
-            const savedSheetsWrite = grants.includes(
-              "https://www.googleapis.com/auth/spreadsheets",
-            );
-            setDocs(
-              savedDocsWrite ||
-                grants.includes("https://www.googleapis.com/auth/documents.readonly"),
-            );
-            setDocsWrite(savedDocsWrite);
-            setSheets(
-              savedSheetsWrite ||
-                grants.includes("https://www.googleapis.com/auth/spreadsheets.readonly"),
-            );
-            setSheetsWrite(savedSheetsWrite);
-            setGmail(grants.includes("https://www.googleapis.com/auth/gmail.readonly"));
-          }
+          const selected = initialGoogleScopeSelection(result);
+          setDocs(selected.docsRead);
+          setDocsWrite(selected.docsWrite);
+          setSheets(selected.sheetsRead);
+          setSheetsWrite(selected.sheetsWrite);
+          setGmail(selected.gmail);
         }
         setError(undefined);
       }
@@ -105,23 +98,12 @@ export function GoogleSettings() {
     }, 2000);
     return () => clearInterval(interval);
   }, [pending, refresh]);
-  const scopes = useMemo(() => {
-    const result: GoogleScope[] = [];
-    if (docs)
-      result.push(
-        docsWrite
-          ? "https://www.googleapis.com/auth/documents"
-          : "https://www.googleapis.com/auth/documents.readonly",
-      );
-    if (sheets)
-      result.push(
-        sheetsWrite
-          ? "https://www.googleapis.com/auth/spreadsheets"
-          : "https://www.googleapis.com/auth/spreadsheets.readonly",
-      );
-    if (gmail) result.push("https://www.googleapis.com/auth/gmail.readonly");
-    return result;
-  }, [docs, docsWrite, sheets, sheetsWrite, gmail]);
+  const scopes = useMemo(
+    () => googleScopeRequest({ docsRead: docs, docsWrite, sheetsRead: sheets, sheetsWrite, gmail }),
+    [docs, docsWrite, sheets, sheetsWrite, gmail],
+  );
+  const changes = googleScopeChanges(scopes, status);
+  const changed = Boolean(changes && (changes.needsApproval.length || changes.replacing.length));
   const changeDocs = useCallback((value: boolean) => {
     setDocs(value);
     if (!value) setDocsWrite(false);
@@ -129,6 +111,13 @@ export function GoogleSettings() {
   const changeSheets = useCallback((value: boolean) => {
     setSheets(value);
     if (!value) setSheetsWrite(false);
+  }, []);
+  const selectDefaultScopes = useCallback(() => {
+    setDocs(true);
+    setDocsWrite(true);
+    setSheets(true);
+    setSheetsWrite(true);
+    setGmail(true);
   }, []);
   const start = useCallback(async () => {
     if (busy || pending || !status || status.status === "setup-required" || scopes.length === 0)
@@ -220,10 +209,10 @@ export function GoogleSettings() {
           }
         />
         <SettingsAction label="인증 상태 다시 확인" actionLabel="새로고침" onPress={refresh} />
-        {status && status.scopes.length > 0 ? (
+        {status?.status === "credentials-stored" || pending ? (
           <SettingsRow
-            label="저장 또는 요청 중인 권한"
-            hint={status.scopes.map((scope) => `${scopeLabels[scope]}\n${scope}`).join("\n\n")}
+            label={pending ? "Google에 요청한 권한 · 승인 대기 중" : "현재 적용된 Google 권한"}
+            hint={status?.scopes.map((scope) => scopeLabels[scope]).join(" · ")}
           />
         ) : null}
         {notice ? <SettingsRow label="안내" hint={notice} /> : null}
@@ -250,8 +239,16 @@ export function GoogleSettings() {
         />
         <SettingsRow
           label="요청할 Google 권한"
-          hint="새 연결의 수정 권한은 기본으로 꺼져 있습니다. 기존 인증이 있으면 실제 승인된 권한을 처음 한 번 불러옵니다. 이번에 필요한 전체 권한을 선택하세요. 변경분만 추가하는 방식이 아니며 로그인 후 Google에서 다시 승인해야 적용됩니다."
+          hint="처음 연결할 때 Gmail 읽기와 Docs·Sheets 읽기·수정이 선택됩니다. 스위치는 요청할 권한이고, Google에서 동의하기 전에는 실제 권한이 바뀌지 않습니다."
         />
+        {!(docs && docsWrite && sheets && sheetsWrite && gmail) ? (
+          <SettingsAction
+            label="Gmail 읽기와 Docs·Sheets 읽기·수정"
+            actionLabel="기본 권한 선택"
+            onPress={selectDefaultScopes}
+            disabled={scopesDisabled}
+          />
+        ) : null}
         <SettingsSwitch
           label="Google Docs 읽기"
           value={docs}
@@ -297,9 +294,27 @@ export function GoogleSettings() {
               : "최소 한 가지 권한을 선택하세요."
           }
         />
+        {changed && changes ? (
+          <SettingsRow
+            label="권한 변경 미적용"
+            hint={[
+              changes.needsApproval.length
+                ? `승인 필요: ${changes.needsApproval.map((scope) => scopeLabels[scope]).join(" · ")}`
+                : null,
+              changes.replacing.length
+                ? `대체할 현재 권한: ${changes.replacing.map((scope) => scopeLabels[scope]).join(" · ")}`
+                : null,
+              scopes.length
+                ? "‘변경 적용’으로 이동해 Google에서 다시 동의하세요."
+                : "모두 끄려면 아래에서 로컬 연결을 해제하세요.",
+            ]
+              .filter(Boolean)
+              .join("\n")}
+          />
+        ) : null}
         <SettingsAction
-          label="선택한 권한으로 Google 인증"
-          actionLabel={busy ? "처리 중…" : "Google 로그인"}
+          label={changed ? "Google에서 권한 변경 승인" : "선택한 권한으로 Google 인증"}
+          actionLabel={busy ? "처리 중…" : changed ? "변경 적용" : "Google 로그인"}
           onPress={start}
           disabled={loginDisabled}
         />

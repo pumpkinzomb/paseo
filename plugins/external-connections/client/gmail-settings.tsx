@@ -74,7 +74,7 @@ function GmailWakeForm({
       ) : null}
       <SettingsSwitch
         label="새 메일 프로젝트 관련성 확인"
-        hint="라벨 없이 새 메일을 확인하고, 현재 프로젝트에 조치할 문제가 있을 때만 리드가 보고합니다."
+        hint="라벨 없이 새 메일을 확인하고, 현재 프로젝트의 중요한 변경이나 확인이 필요한 일이 있을 때만 리드가 보고합니다."
         value={reviewNew}
         onValueChange={setReviewNew}
         disabled={busy}
