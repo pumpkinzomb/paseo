@@ -13,10 +13,11 @@ another application's client or credentials.
 
 During the macOS package build, set `PASEO_GOOGLE_DESKTOP_OAUTH_FILE` to the
 absolute path of Google's downloaded Desktop client JSON. The packager
-accepts Desktop public-client metadata only and writes a minimal asset before
-code signing. Do not commit the input JSON. A Desktop client secret, even if
-Google requires it at token exchange, is public-client metadata, not proof of
-identity or a user credential. Do not package any access or refresh token.
+accepts Desktop public-client metadata only and writes the client ID before
+code signing. Do not commit the input JSON. For private installations, the
+operator supplies the matching Desktop client secret, if needed, directly
+to the installed signed Keychain helper. No secret or user access/refresh
+token goes in the signed archive or notarization submission.
 
 The user opens **외부 도구 연결 관리 → Google 계정 → Google 로그인**, then
 chooses their account and consents in their system browser. Home/user

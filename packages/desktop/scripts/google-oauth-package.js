@@ -40,7 +40,7 @@ function writePackagedGoogleOAuth(appOutDir, input) {
     path.join(dir, "distribution-oauth.json"),
     JSON.stringify({
       clientId: installed.client_id,
-      clientSecret: installed.client_secret ?? null,
+      clientSecret: null,
     }),
     { flag: "wx", mode: 0o644 },
   );

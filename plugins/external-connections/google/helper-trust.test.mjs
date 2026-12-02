@@ -59,3 +59,42 @@ test("wrong bundle identity or different helper signer rejected", () => {
     { code: "SECURE_STORE_UNAVAILABLE" },
   );
 });
+
+test("the private updater bundle must have its pinned signer and exact packaged connector path", () => {
+  const pluginDirectory =
+    "/Applications/Paseo.app/Contents/Resources/builtin-plugins/external-connections";
+  const inspect = (value) => ({
+    identifier: value.endsWith(".app") ? "sh.paseo.local" : "paseo-google-keychain",
+    team: "3S673N48Y4",
+  });
+  assert.equal(
+    resolveTrustedGoogleHelper(
+      fixture({
+        pluginDirectory,
+        inspect,
+        execPath: "/usr/local/bin/node",
+      }),
+    ),
+    "/Applications/Paseo.app/Contents/Helpers/paseo-google-keychain",
+  );
+  assert.throws(
+    () =>
+      resolveTrustedGoogleHelper(
+        fixture({
+          pluginDirectory,
+          inspect: (value) => ({ ...inspect(value), team: "OTHER" }),
+        }),
+      ),
+    { code: "SECURE_STORE_UNAVAILABLE" },
+  );
+  assert.throws(
+    () =>
+      resolveTrustedGoogleHelper(
+        fixture({
+          pluginDirectory: "/untrusted/external-connections",
+          inspect,
+        }),
+      ),
+    { code: "SECURE_STORE_UNAVAILABLE" },
+  );
+});

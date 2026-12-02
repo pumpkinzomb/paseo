@@ -36,7 +36,7 @@ test("bundle only Google Desktop public client metadata", (t) => {
   const output = path.join(google, "distribution-oauth.json");
   assert.deepEqual(JSON.parse(fs.readFileSync(output, "utf8")), {
     clientId: installed.client_id,
-    clientSecret: installed.client_secret,
+    clientSecret: null,
   });
   assert.throws(() => writePackagedGoogleOAuth(dir, source), { code: "EEXIST" });
 });

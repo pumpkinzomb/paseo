@@ -34,6 +34,7 @@ export function resolveTrustedGoogleHelper({
   platform = process.platform,
   realpath = realpathSync,
   inspect = signedIdentity,
+  pluginDirectory,
 } = {}) {
   if (platform !== "darwin") throw new GoogleHelperTrustError();
   let actual;
@@ -44,8 +45,17 @@ export function resolveTrustedGoogleHelper({
   }
   const marker = ".app/Contents/";
   const index = actual.indexOf(marker);
-  if (index < 0) throw new GoogleHelperTrustError();
-  const bundle = actual.slice(0, index + ".app".length);
+  const suffix = "/Contents/Resources/builtin-plugins/external-connections";
+  let bundle = index < 0 ? null : actual.slice(0, index + ".app".length);
+  if (pluginDirectory !== undefined) {
+    const location = realpath(pluginDirectory);
+    if (location !== pluginDirectory || !location.endsWith(".app" + suffix))
+      throw new GoogleHelperTrustError();
+    const owningBundle = location.slice(0, -suffix.length);
+    if (bundle && bundle !== owningBundle) throw new GoogleHelperTrustError();
+    bundle = owningBundle;
+  }
+  if (!bundle) throw new GoogleHelperTrustError();
   const expected = path.join(bundle, "Contents", "Helpers", "paseo-google-keychain");
   let helper;
   try {
@@ -57,8 +67,12 @@ export function resolveTrustedGoogleHelper({
   const appIdentity = inspect(bundle);
   const helperIdentity = inspect(helper);
   if (
-    appIdentity.identifier !== "sh.paseo.desktop" ||
+    !(
+      appIdentity.identifier === "sh.paseo.desktop" ||
+      (appIdentity.identifier === "sh.paseo.local" && appIdentity.team === "3S673N48Y4")
+    ) ||
     !appIdentity.team ||
+    helperIdentity.identifier !== "paseo-google-keychain" ||
     appIdentity.team !== helperIdentity.team
   )
     throw new GoogleHelperTrustError();

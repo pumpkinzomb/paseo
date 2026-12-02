@@ -34,8 +34,9 @@ async function readPackagedOAuth() {
 export function createHostGoogleService({
   stateDirectory,
   runtimeMode,
+  pluginDirectory,
   prepareDevelopmentStore = provisionGoogleDevelopmentStore,
-  resolvePackagedHelper = resolveTrustedGoogleHelper,
+  resolvePackagedHelper = () => resolveTrustedGoogleHelper({ pluginDirectory }),
   createStore = createGoogleKeychainStore,
   createProvisioned = createProvisionedGoogleService,
   isAgentActive,

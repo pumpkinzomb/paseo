@@ -104,6 +104,7 @@ export async function loadGoogleHostService(
   const service: unknown = await module.createHostGoogleService({
     stateDirectory: host.stateDirectory,
     runtimeMode: host.runtimeMode,
+    pluginDirectory: root,
     isAgentActive: host.isAgentActive ?? (async () => false),
   });
   return serviceSchema.parse(service);

@@ -74,7 +74,9 @@ export function createProvisionedGoogleService({
       store,
       isAgentActive,
       getClientSecret: async () => {
-        if (distributionClient) return distributionClient.clientSecret;
+        // Release builds ship a public client ID. A private installation can
+        // provision the matching Desktop client secret in its local Keychain.
+        if (distributionClient?.clientSecret) return distributionClient.clientSecret;
         const raw = await store.read("paseo-google-client");
         if (raw === null) return null;
         let parsed;
