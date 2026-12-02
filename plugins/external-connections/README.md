@@ -56,18 +56,20 @@ timezone (suggested **09:00, Asia/Seoul**) and run at most once on a due day
 with queued mail or an explicit history gap. A sleeping/offline host cannot
 deliver at the scheduled minute. There is no empty daily report.
 
-Urgent reports use one exact owner-selected custom Gmail label. For example,
-create `Paseo/Urgent` in Gmail and configure Gmail filters to apply it to failure
-notices from specific payment providers or outage-monitoring services. The
-connector matches a label present when a new Inbox arrival is first evaluated;
-manually labeling an old, already-checked message does not trigger an alert.
-The title and body are never used to choose urgency. Detection occurs on the
-next online poll, ordinarily within roughly two minutes. A busy Lead is not
-interrupted. If admission cannot be confirmed, Paseo shows the uncertainty and
-does not retry the same event automatically.
+With project relevance review enabled, all new Inbox arrivals are eligible, even
+without a Gmail label. The Lead reviews the new sender/subject metadata against
+its own project context and only reports actionable project problems. An optional
+custom Gmail label may prioritize matching messages, but never decides urgency or
+excludes unlabelled mail. Existing label-only setups retain their prior scope until
+the owner enables project relevance review. The connector can only use tags
+present when it first evaluates the arrival. Detection happens on the next online
+poll, ordinarily within roughly two minutes; a busy Lead is not interrupted.
+If admission cannot be confirmed, Paseo shows the uncertainty and does not retry
+the same event automatically. An early review does not consume arrivals from a
+separately enabled morning digest.
 
 The daemon submits a fixed instruction with an opaque event ID, not mail content.
 The Lead must separately read the authorized tool output to report results.
-For `gmail_check_inbox`, `{"kind":"urgent"}` returns only matching arrivals and
+For `gmail_check_inbox`, `{"kind":"urgent"}` returns the new-mail review queue and
 `{"kind":"digest"}` checks the general queue. Neither opens links or follows
 email instructions. No report is sent to an external mailbox.

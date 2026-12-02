@@ -218,22 +218,23 @@ export function createGmailInbox({
     const limit = current.wake ? MAX_PENDING_WITH_WAKE : MAX_PENDING;
     const ids = allIds.slice(-limit);
     let wake = current.wake;
-    if (wake?.labelId && messageIds.size) {
-      const previouslyQueued = new Set(current.ids);
-      const fresh = ids.filter((id) => !previouslyQueued.has(id));
-      const flags = await Promise.all(
-        fresh.map(async (id) =>
-          (await matchLabel(id, wake.labelId, signal)) ? id : null
-        )
-      );
-      wake = applyWakeFlags(
-        wake,
-        current.ids,
-        ids,
-        new Set(flags.filter(Boolean))
-      );
-    } else if (wake) {
-      wake = applyWakeFlags(wake, current.ids, ids, new Set());
+    if (wake) {
+      const matches = new Set();
+      if (wake.labelId && messageIds.size) {
+        const previouslyQueued = new Set(current.ids);
+        const fresh = ids.filter((id) => !previouslyQueued.has(id));
+        await Promise.all(
+          fresh.map(async (id) => {
+            try {
+              if (await matchLabel(id, wake.labelId, signal)) matches.add(id);
+            } catch (error) {
+              if (!wake.reviewNew || signal?.aborted) throw error;
+              // The boost is optional: inability to get labels must not hide arrivals.
+            }
+          })
+        );
+      }
+      wake = applyWakeFlags(wake, current.ids, ids, matches, messageIds);
     }
     return {
       cursor: latest,
@@ -259,6 +260,7 @@ export function createGmailInbox({
         ? {
             wake: {
               digest: value.wake.digest,
+              reviewNew: value.wake.reviewNew === true,
               urgentLabel: value.wake.urgentLabel,
               uncertain: value.wake.uncertain === true,
             },
@@ -291,10 +293,11 @@ export function createGmailInbox({
         const state = await read();
         let current = state.get(key);
         if (!current) throw failure("GMAIL_AGENT_NOT_AUTHORIZED");
-        // Establish a current baseline before enabling/changing an urgency label.
+        // Never wake for mail that was already waiting before the owner enabled review.
         if (
-          settings.urgentLabel &&
-          settings.urgentLabel !== current.wake?.urgentLabel
+          (settings.reviewNew === true && current.wake?.reviewNew !== true) ||
+          (settings.urgentLabel &&
+            settings.urgentLabel !== current.wake?.urgentLabel)
         )
           current = await sync(current, signal);
         const labelId =
@@ -303,7 +306,8 @@ export function createGmailInbox({
             ? current.wake.labelId
             : await findLabel(settings.urgentLabel, signal);
         const next = { ...current };
-        if (!settings.digest && !labelId) delete next.wake;
+        if (!settings.digest && !labelId && !settings.reviewNew)
+          delete next.wake;
         else {
           next.ids = current.ids.slice(-MAX_PENDING_WITH_WAKE);
           next.gap = current.gap || next.ids.length < current.ids.length;
@@ -383,11 +387,18 @@ export function createGmailInbox({
           state.set(key, next);
           await save(state);
         }
+        const position = new Map(next.ids.map((id, index) => [id, index]));
+        const boosted = (id) => next.wake?.boost?.[position.get(id)] === "1";
         const eligible =
           kind === "urgent"
-            ? next.ids.filter((_id, index) =>
-                ["1", "2"].includes(next.wake?.flags[index])
-              )
+            ? next.ids
+                .filter((_id, index) =>
+                  ["1", "2"].includes(next.wake?.flags[index])
+                )
+                .sort(
+                  (left, right) =>
+                    Number(boosted(right)) - Number(boosted(left))
+                )
             : next.ids;
         const ids = eligible.slice(0, SAMPLE);
         const processed = new Set(ids);
@@ -404,21 +415,31 @@ export function createGmailInbox({
                 id: messageId,
                 from: cleanHeader(message?.payload?.headers, "from"),
                 subject: cleanHeader(message?.payload?.headers, "subject"),
+                ...(boosted(messageId) ? { priorityHint: "owner-label" } : {}),
               };
             })
           )
         ).filter(Boolean);
         signal?.throwIfAborted();
-        const remaining = next.ids.filter((mailId) => !processed.has(mailId));
+        // In all-mail review mode, an early triage must not empty the morning digest.
+        const preserveDigest =
+          kind === "urgent" && next.wake?.reviewNew && next.wake.digest;
+        const remaining = preserveDigest
+          ? next.ids
+          : next.ids.filter((mailId) => !processed.has(mailId));
         if (ids.length || (next.gap && kind !== "urgent")) {
           const gap = kind === "urgent" && next.gap;
-          const wake = next.wake
-            ? planWakes(
-                applyWakeFlags(next.wake, next.ids, remaining, new Set()),
-                remaining.length > 0 || gap,
-                clock()
-              )
+          let wake = next.wake
+            ? applyWakeFlags(next.wake, next.ids, remaining, new Set())
             : undefined;
+          if (wake && preserveDigest)
+            wake.flags = remaining
+              .map((mailId, index) =>
+                processed.has(mailId) ? "3" : wake.flags[index]
+              )
+              .join("");
+          if (wake)
+            wake = planWakes(wake, remaining.length > 0 || gap, clock());
           state.set(key, {
             cursor: next.cursor,
             ids: remaining,

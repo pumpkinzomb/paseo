@@ -22,6 +22,7 @@ export const gmailWakeOptions = z
       })
       .strict()
       .nullable(),
+    reviewNew: z.boolean().optional(),
     urgentLabel: z
       .string()
       .trim()

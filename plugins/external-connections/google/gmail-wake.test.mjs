@@ -187,3 +187,74 @@ test("empty morning stays quiet even if a regular message arrives later that day
   await inbox.poll(active());
   assert.equal((await inbox.wakes())[0].kind, "digest");
 });
+
+test("label-free review wakes for new arrivals only and preserves the independent morning digest", async () => {
+  const fixture = setup();
+  const inbox = fixture.open();
+  await inbox.change("lead", true);
+  fixture.inject("previously-arrived");
+  await inbox.configureWake("lead", {
+    digest: morning,
+    reviewNew: true,
+    urgentLabel: null,
+  });
+  await inbox.poll(active());
+  assert.deepEqual(await inbox.wakes(), []);
+  fixture.clearCalls();
+  fixture.inject("routine");
+  fixture.inject("project-problem");
+  await inbox.poll(active());
+  const [review] = await inbox.wakes();
+  assert.equal(review.kind, "urgent");
+  assert.deepEqual(await fixture.open().wakes(), [review]);
+  assert.ok(
+    fixture
+      .calls()
+      .every(
+        (url) =>
+          !url.pathname.includes("/labels") &&
+          !url.pathname.includes("/messages/")
+      )
+  );
+  await inbox.settleWake(review, "accepted");
+  assert.deepEqual(await inbox.wakes(), []);
+  const result = await inbox.check("lead", active(), "urgent");
+  assert.deepEqual(
+    result.sample.map(({ id }) => id),
+    ["routine", "project-problem"]
+  );
+  assert.equal((await inbox.check("lead", active(), "urgent")).checkedCount, 0);
+  fixture.advance(6);
+  await inbox.poll(active());
+  const [digest] = await inbox.wakes();
+  assert.equal(digest.kind, "digest");
+  assert.deepEqual(
+    (await inbox.check("lead", active(), "digest")).sample.map(({ id }) => id),
+    ["previously-arrived", "routine", "project-problem"]
+  );
+});
+
+test("optional custom label prioritizes but never filters all-mail review and is not evidence of urgency", async () => {
+  const fixture = setup();
+  const inbox = fixture.open();
+  await inbox.change("lead", true);
+  await inbox.configureWake("lead", {
+    digest: null,
+    reviewNew: true,
+    urgentLabel: "Paseo/Urgent",
+  });
+  fixture.inject("nontagged-problem");
+  fixture.inject("tagged-routine", ["Label_1"]);
+  await inbox.poll(active());
+  const [review] = await inbox.wakes();
+  const result = await inbox.check("lead", active(), "urgent");
+  assert.deepEqual(
+    result.sample.map(({ id, priorityHint }) => [id, priorityHint]),
+    [
+      ["tagged-routine", "owner-label"],
+      ["nontagged-problem", undefined],
+    ]
+  );
+  assert.equal(await inbox.authorizedWake(review), false);
+  assert.deepEqual(await inbox.wakes(), []);
+});

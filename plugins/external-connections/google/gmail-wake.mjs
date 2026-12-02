@@ -28,6 +28,8 @@ export function localClock(now, timezone) {
 export function assertWakeSettings(input) {
   if (!input || typeof input !== "object")
     throw new Error("GMAIL_WAKE_SETTINGS_INVALID");
+  if (input.reviewNew !== undefined && typeof input.reviewNew !== "boolean")
+    throw new Error("GMAIL_WAKE_SETTINGS_INVALID");
   if (input.digest !== null) {
     if (
       typeof input.digest?.time !== "string" ||
@@ -58,7 +60,11 @@ export function validateWake(wake, count) {
         !labelIdPattern.test(wake.labelId)) ||
     typeof wake.flags !== "string" ||
     wake.flags.length !== count ||
-    /[^012]/.test(wake.flags) ||
+    /[^0123]/.test(wake.flags) ||
+    (wake.boost !== undefined &&
+      (typeof wake.boost !== "string" ||
+        wake.boost.length !== count ||
+        /[^01]/.test(wake.boost))) ||
     (wake.last !== null &&
       (typeof wake.last !== "string" || !datePattern.test(wake.last))) ||
     (wake.digestEvent !== null &&
@@ -77,16 +83,27 @@ export function configureWake(previous, settings, labelId, count, now) {
     const current = localClock(now, digest.timezone);
     if (current.time >= digest.time) last = current.date;
   }
-  const sameUrgent = labelId && previous?.labelId === labelId;
+  const reviewNew = settings.reviewNew === true;
+  // A boost-only edit does not change which arrivals a Lead may review.
+  const sameUrgent =
+    Boolean(previous) &&
+    ((reviewNew && previous.reviewNew === true) ||
+      (!reviewNew &&
+        previous.reviewNew !== true &&
+        labelId !== null &&
+        previous.labelId === labelId));
+  const sameBoost = sameUrgent && previous.labelId === labelId;
   const sameDigest =
     digest &&
     previous?.digest?.time === digest.time &&
     previous.digest.timezone === digest.timezone;
   return {
     digest,
+    reviewNew,
     urgentLabel: settings.urgentLabel,
     labelId,
     flags: sameUrgent ? previous.flags : "0".repeat(count),
+    boost: sameBoost ? previous.boost ?? "0".repeat(count) : "0".repeat(count),
     last: digest ? last : null,
     digestEvent: sameDigest ? previous?.digestEvent ?? null : null,
     urgentEvent: sameUrgent ? previous.urgentEvent : null,
@@ -94,17 +111,33 @@ export function configureWake(previous, settings, labelId, count, now) {
   };
 }
 
-export function applyWakeFlags(wake, previousIds, ids, matches) {
-  const old = new Map(previousIds.map((id, i) => [id, wake.flags[i]]));
+export function applyWakeFlags(
+  wake,
+  previousIds,
+  ids,
+  matches,
+  arrivals = new Set()
+) {
+  const old = new Map(
+    previousIds.map((id, i) => [id, [wake.flags[i], wake.boost?.[i]]])
+  );
   const flags = ids
-    .map((id) => old.get(id) ?? (matches.has(id) ? "1" : "0"))
+    .map(
+      (id) =>
+        old.get(id)?.[0] ??
+        (matches.has(id) || (wake.reviewNew && arrivals.has(id)) ? "1" : "0")
+    )
     .join("");
-  return { ...wake, flags };
+  const boost = ids
+    .map((id) => old.get(id)?.[1] ?? (matches.has(id) ? "1" : "0"))
+    .join("");
+  return { ...wake, flags, boost };
 }
 
 export function planWakes(wake, hasMail, now) {
   const next = { ...wake };
-  if (next.flags.includes("1") && next.labelId) next.urgentEvent ??= token();
+  if (next.flags.includes("1") && (next.reviewNew || next.labelId))
+    next.urgentEvent ??= token();
   else next.urgentEvent = null;
   if (next.digest && !next.digestEvent) {
     const { date, time } = localClock(now, next.digest.timezone);

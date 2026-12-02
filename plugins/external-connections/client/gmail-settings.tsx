@@ -26,15 +26,20 @@ function GmailWakeForm({
   onSave(wake: GmailWakeOptions): void;
 }) {
   const [digest, setDigest] = useState(Boolean(grant.wake?.digest));
-  const [urgent, setUrgent] = useState(Boolean(grant.wake?.urgentLabel));
+  const [reviewNew, setReviewNew] = useState(grant.wake?.reviewNew === true);
+  const legacyLabelOnly = Boolean(
+    grant.wake?.urgentLabel && !grant.wake.reviewNew
+  );
   const [time, setTime] = useState(grant.wake?.digest?.time ?? "09:00");
   const [timezone, setTimezone] = useState(
     grant.wake?.digest?.timezone ?? "Asia/Seoul"
   );
-  const [label, setLabel] = useState(grant.wake?.urgentLabel ?? "Paseo/Urgent");
+  const [label, setLabel] = useState(grant.wake?.urgentLabel ?? "");
   const parsed = gmailWakeOptions.safeParse({
     digest: digest ? { time: time.trim(), timezone: timezone.trim() } : null,
-    urgentLabel: urgent ? label.trim() : null,
+    reviewNew,
+    urgentLabel:
+      (reviewNew || legacyLabelOnly) && label.trim() ? label.trim() : null,
   });
   return (
     <>
@@ -68,20 +73,26 @@ function GmailWakeForm({
         </>
       ) : null}
       <SettingsSwitch
-        label="긴급 메일 확인"
-        hint="새 메일 중 지정한 Gmail 라벨과 일치하면 다음 수신 확인 주기에 리드를 깨웁니다."
-        value={urgent}
-        onValueChange={setUrgent}
+        label="새 메일 프로젝트 관련성 확인"
+        hint="라벨 없이 새 메일을 확인하고, 현재 프로젝트에 조치할 문제가 있을 때만 리드가 보고합니다."
+        value={reviewNew}
+        onValueChange={setReviewNew}
         disabled={busy}
       />
-      {urgent ? (
+      {legacyLabelOnly && !reviewNew ? (
+        <SettingsRow
+          label="기존 라벨 전용 확인 유지"
+          hint="모든 새 메일을 검토하려면 위 옵션을 켜세요. 기존 라벨 전용 확인을 끄려면 아래 이름을 비우고 저장하세요."
+        />
+      ) : null}
+      {reviewNew || legacyLabelOnly ? (
         <SettingsInput
-          label="기존 Gmail 라벨 이름"
+          label="우선 확인할 Gmail 라벨 (선택)"
           initialValue={label}
           placeholder="Paseo/Urgent"
           onChangeText={setLabel}
           disabled={busy}
-          hint="Gmail에서 결제 실패나 장애 등 필요한 발신자·조건에 맞는 필터를 만들어 같은 라벨을 적용하세요. 메일 본문이나 제목으로 긴급 여부를 판단하지 않습니다."
+          hint="비워도 모든 새 메일을 검토합니다. 지정하면 해당 라벨을 가진 메일을 먼저 보지만, 자동으로 긴급 판정하지 않습니다."
         />
       ) : null}
       <SettingsAction
@@ -237,8 +248,11 @@ export function GmailSettings({ connected }: { connected: boolean }) {
                     (wake?.digest
                       ? ` · 매일 ${wake.digest.time} (${wake.digest.timezone})`
                       : "") +
+                    (wake?.reviewNew ? " · 프로젝트 관련성 확인" : "") +
                     (wake?.urgentLabel
-                      ? ` · 긴급 라벨: ${wake.urgentLabel}`
+                      ? ` · ${wake.reviewNew ? "우선" : "지정"} 라벨: ${
+                          wake.urgentLabel
+                        }`
                       : "")
                   }
                 />

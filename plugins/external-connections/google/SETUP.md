@@ -69,8 +69,9 @@ performed automatically by installing Paseo.
 
 To verify automatic reporting separately, configure **아침 요약과 긴급 확인**
 for one independent Lead. Use a near-future time in your chosen timezone for
-a fixture digest. For urgency, first create a custom Gmail label and arrange
-for a test message to arrive in the Inbox with that exact label. An ordinary
-message or a misleadingly urgent subject without the selected label must not
-wake the Lead. Leave a busy test Lead running to verify no interruption, and
-remove access to verify pending triggers no longer authorize a wake.
+a fixture digest. For new-mail review, enable **새 메일 프로젝트 관련성 확인**
+with no label and send one routine and one project-relevant test message. The
+Lead should only surface the actionable project issue. A custom Gmail label is
+an optional ordering hint and is not needed for either mail to be detected.
+Leave a busy test Lead running to verify no interruption, and remove access
+to verify pending triggers no longer authorize a wake.
