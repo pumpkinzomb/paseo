@@ -3,14 +3,12 @@ import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import {
   SettingsAction,
   SettingsCard,
-  SettingsInput,
   SettingsRow,
   SettingsSection,
   SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
 import {
   googleBeginRpc,
-  googleConfigureRpc,
   googleCancelRpc,
   googleForgetRpc,
   googleStatusRpc,
@@ -38,7 +36,6 @@ const statusLabels: Record<GoogleConnectionStatus["status"], string> = {
 export function GoogleSettings() {
   const getStatus = useRpc(googleStatusRpc);
   const begin = useRpc(googleBeginRpc);
-  const configure = useRpc(googleConfigureRpc);
   const cancel = useRpc(googleCancelRpc);
   const forget = useRpc(googleForgetRpc);
   const [status, setStatus] = useState<GoogleConnectionStatus | null>(null);
@@ -46,16 +43,12 @@ export function GoogleSettings() {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
-  const [editConfiguration, setEditConfiguration] = useState(false);
-  const [clientId, setClientId] = useState("");
-  const [clientSecret, setClientSecret] = useState("");
-  const [secretInputVersion, setSecretInputVersion] = useState(0);
   const scopesInitialized = useRef(false);
   const [docs, setDocs] = useState(false);
   const [docsWrite, setDocsWrite] = useState(false);
   const [sheets, setSheets] = useState(false);
   const [sheetsWrite, setSheetsWrite] = useState(false);
-  const [gmail, setGmail] = useState(false);
+  const [gmail, setGmail] = useState(true);
   const mounted = useRef(false);
   const statusRequest = useRef(0);
   const refresh = useCallback(async () => {
@@ -72,29 +65,21 @@ export function GoogleSettings() {
           scopesInitialized.current = true;
           if (result.status === "credentials-stored") {
             const grants = result.scopes;
-            const savedDocsWrite = grants.includes(
-              "https://www.googleapis.com/auth/documents"
-            );
+            const savedDocsWrite = grants.includes("https://www.googleapis.com/auth/documents");
             const savedSheetsWrite = grants.includes(
-              "https://www.googleapis.com/auth/spreadsheets"
+              "https://www.googleapis.com/auth/spreadsheets",
             );
             setDocs(
               savedDocsWrite ||
-                grants.includes(
-                  "https://www.googleapis.com/auth/documents.readonly"
-                )
+                grants.includes("https://www.googleapis.com/auth/documents.readonly"),
             );
             setDocsWrite(savedDocsWrite);
             setSheets(
               savedSheetsWrite ||
-                grants.includes(
-                  "https://www.googleapis.com/auth/spreadsheets.readonly"
-                )
+                grants.includes("https://www.googleapis.com/auth/spreadsheets.readonly"),
             );
             setSheetsWrite(savedSheetsWrite);
-            setGmail(
-              grants.includes("https://www.googleapis.com/auth/gmail.readonly")
-            );
+            setGmail(grants.includes("https://www.googleapis.com/auth/gmail.readonly"));
           }
         }
         setError(undefined);
@@ -112,8 +97,7 @@ export function GoogleSettings() {
       statusRequest.current += 1;
     };
   }, [refresh]);
-  const pending =
-    status?.status === "authorizing" || status?.status === "exchanging";
+  const pending = status?.status === "authorizing" || status?.status === "exchanging";
   useEffect(() => {
     if (!pending) return;
     const interval = setInterval(() => {
@@ -127,13 +111,13 @@ export function GoogleSettings() {
       result.push(
         docsWrite
           ? "https://www.googleapis.com/auth/documents"
-          : "https://www.googleapis.com/auth/documents.readonly"
+          : "https://www.googleapis.com/auth/documents.readonly",
       );
     if (sheets)
       result.push(
         sheetsWrite
           ? "https://www.googleapis.com/auth/spreadsheets"
-          : "https://www.googleapis.com/auth/spreadsheets.readonly"
+          : "https://www.googleapis.com/auth/spreadsheets.readonly",
       );
     if (gmail) result.push("https://www.googleapis.com/auth/gmail.readonly");
     return result;
@@ -147,13 +131,7 @@ export function GoogleSettings() {
     if (!value) setSheetsWrite(false);
   }, []);
   const start = useCallback(async () => {
-    if (
-      busy ||
-      pending ||
-      !status ||
-      status.status === "setup-required" ||
-      scopes.length === 0
-    )
+    if (busy || pending || !status || status.status === "setup-required" || scopes.length === 0)
       return;
     setBusy(true);
     setError(undefined);
@@ -174,9 +152,7 @@ export function GoogleSettings() {
       await openExternalUrl(url.toString());
     } catch {
       if (mounted.current)
-        setNotice(
-          "Google 인증 화면을 열지 못했습니다. 상태를 확인한 후 다시 시도해 주세요."
-        );
+        setNotice("Google 인증 화면을 열지 못했습니다. 상태를 확인한 후 다시 시도해 주세요.");
     } finally {
       await refresh();
       if (mounted.current) setBusy(false);
@@ -190,11 +166,10 @@ export function GoogleSettings() {
         setNotice(
           result.cancelled
             ? "인증 요청을 취소했습니다."
-            : "취소되지 않았습니다. 인증 처리가 이미 시작됐거나 완료됐을 수 있습니다."
+            : "취소되지 않았습니다. 인증 처리가 이미 시작됐거나 완료됐을 수 있습니다.",
         );
     } catch {
-      if (mounted.current)
-        setNotice("인증 요청을 취소하지 못했습니다. 다시 확인해 주세요.");
+      if (mounted.current) setNotice("인증 요청을 취소하지 못했습니다. 다시 확인해 주세요.");
     } finally {
       await refresh();
       if (mounted.current) setBusy(false);
@@ -212,61 +187,23 @@ export function GoogleSettings() {
         setNotice(
           result.forgotten
             ? "이 기기의 인증 정보를 제거했습니다. Google 계정에서 허용한 권한은 유지됩니다."
-            : "인증 정보가 제거되지 않았습니다. 상태를 다시 확인해 주세요."
+            : "인증 정보가 제거되지 않았습니다. 상태를 다시 확인해 주세요.",
         );
         setConfirmForget(false);
       }
     } catch {
       if (mounted.current)
-        setNotice(
-          "이 기기의 인증 정보를 제거하지 못했습니다. 다시 확인해 주세요."
-        );
+        setNotice("이 기기의 인증 정보를 제거하지 못했습니다. 다시 확인해 주세요.");
     } finally {
       await refresh();
       if (mounted.current) setBusy(false);
     }
   }, [confirmForget, forget, refresh]);
-  const clearSecret = useCallback(() => {
-    setClientSecret("");
-    // SettingsInput owns its text buffer. Remount as well as clearing React state.
-    setSecretInputVersion((version) => version + 1);
-  }, []);
-  const openConfiguration = useCallback(() => setEditConfiguration(true), []);
-  const closeConfiguration = useCallback(() => {
-    clearSecret();
-    setEditConfiguration(false);
-  }, [clearSecret]);
-  const saveConfiguration = useCallback(async () => {
-    if (busy || pending) return;
-    setBusy(true);
-    setNotice(undefined);
-    try {
-      await configure({
-        clientId: clientId.trim(),
-        ...(clientSecret ? { clientSecret } : {}),
-      });
-      if (mounted.current) {
-        setNotice(
-          "OAuth 앱 설정을 저장했습니다. 계정 인증은 아직 완료되지 않았습니다. 권한을 선택한 후 Google 로그인으로 진행하세요."
-        );
-        setEditConfiguration(false);
-      }
-    } catch {
-      if (mounted.current)
-        setNotice(
-          "OAuth 앱 설정을 저장하지 못했습니다. Desktop 클라이언트 ID와 안전한 인증 저장소 준비 상태를 확인해 주세요."
-        );
-    } finally {
-      if (mounted.current) clearSecret();
-      await refresh();
-      if (mounted.current) setBusy(false);
-    }
-  }, [busy, pending, configure, clientId, clientSecret, clearSecret, refresh]);
   const cancelForget = useCallback(() => setConfirmForget(false), []);
   const setupHint =
     status?.reason === "secure-store-unavailable"
       ? "이 기기에 안전한 인증 정보 저장소가 준비되지 않아 로그인을 시작할 수 없습니다. 비밀번호나 토큰을 일반 설정에 저장하지 않습니다."
-      : "Google OAuth 앱 설정이 필요합니다. 설정이 준비되면 여기서 Google 계정 승인을 진행할 수 있습니다.";
+      : "이 버전에는 Paseo의 Google 로그인 설정이 없습니다. Google 로그인을 지원하는 버전이 필요합니다.";
   let statusLabel = "인증 상태 확인 중…";
   if (error) statusLabel = "인증 상태 확인 실패";
   if (status) statusLabel = statusLabels[status.status];
@@ -282,75 +219,19 @@ export function GoogleSettings() {
               : "인증 저장은 Docs·Sheets·Gmail 도구의 실제 사용 성공을 뜻하지 않습니다."
           }
         />
-        <SettingsAction
-          label="인증 상태 다시 확인"
-          actionLabel="새로고침"
-          onPress={refresh}
-        />
+        <SettingsAction label="인증 상태 다시 확인" actionLabel="새로고침" onPress={refresh} />
         {status && status.scopes.length > 0 ? (
           <SettingsRow
             label="저장 또는 요청 중인 권한"
-            hint={status.scopes
-              .map((scope) => `${scopeLabels[scope]}\n${scope}`)
-              .join("\n\n")}
+            hint={status.scopes.map((scope) => `${scopeLabels[scope]}\n${scope}`).join("\n\n")}
           />
         ) : null}
         {notice ? <SettingsRow label="안내" hint={notice} /> : null}
         {status?.lastError ? (
           <SettingsRow
             label="최근 Google 인증 실패"
-            error="새 Google 승인을 완료하지 못했습니다. OAuth Desktop 앱 설정, API 활성화, 테스트 사용자 등록을 확인한 뒤 다시 로그인하세요. 이전 인증이 표시되어도 이번 승인이 성공한 것은 아닙니다."
+            error="새 Google 승인을 완료하지 못했습니다. Google 계정과 승인 화면을 확인한 뒤 다시 로그인하세요. 이전 인증이 표시되어도 이번 승인이 성공한 것은 아닙니다."
           />
-        ) : null}
-      </SettingsCard>
-    );
-  }
-  function renderCard2() {
-    return (
-      <SettingsCard>
-        <SettingsAction
-          label="Google OAuth Desktop 앱 설정"
-          actionLabel="설정"
-          onPress={openConfiguration}
-          disabled={busy || pending}
-        />
-        {editConfiguration || status?.status === "setup-required" ? (
-          <>
-            <SettingsRow
-              label="Desktop 클라이언트가 필요합니다"
-              hint="Google Cloud에서 만든 Desktop 유형 OAuth 클라이언트 정보를 입력하세요. 공개 클라이언트 ID는 호스트 설정에, 비밀 값은 이 기기의 안전한 인증 저장소에만 저장합니다. 변경하면 기존 계정 인증이 해제되어 다시 로그인해야 합니다."
-            />
-            <SettingsInput
-              label="OAuth 클라이언트 ID"
-              initialValue={clientId}
-              placeholder="…apps.googleusercontent.com"
-              onChangeText={setClientId}
-              disabled={busy || pending}
-            />
-            <SettingsInput
-              key={secretInputVersion}
-              label="클라이언트 비밀 값 (필요한 경우)"
-              initialValue=""
-              secureTextEntry
-              onChangeText={setClientSecret}
-              disabled={busy || pending}
-              hint="일반 설정이나 로그에 저장하지 않습니다. 저장 시도 후 이 입력은 비워집니다."
-            />
-            <SettingsAction
-              label="OAuth 앱 설정 저장"
-              actionLabel="설정 저장"
-              onPress={saveConfiguration}
-              disabled={busy || pending || !clientId.trim()}
-            />
-            {editConfiguration ? (
-              <SettingsAction
-                label="설정 편집 닫기"
-                actionLabel="닫기"
-                onPress={closeConfiguration}
-                disabled={busy}
-              />
-            ) : null}
-          </>
         ) : null}
       </SettingsCard>
     );
@@ -359,9 +240,7 @@ export function GoogleSettings() {
   const docsWriteDisabled = scopesDisabled || !docs;
   const sheetsWriteDisabled = scopesDisabled || !sheets;
   const loginDisabled =
-    scopesDisabled ||
-    status?.status === "setup-required" ||
-    scopes.length === 0;
+    scopesDisabled || status?.status === "setup-required" || scopes.length === 0;
   function renderCard3() {
     return (
       <SettingsCard>
@@ -414,9 +293,7 @@ export function GoogleSettings() {
           label="이번에 요청할 범위"
           hint={
             scopes.length
-              ? scopes
-                  .map((scope) => `${scopeLabels[scope]}\n${scope}`)
-                  .join("\n\n")
+              ? scopes.map((scope) => `${scopeLabels[scope]}\n${scope}`).join("\n\n")
               : "최소 한 가지 권한을 선택하세요."
           }
         />
@@ -462,14 +339,11 @@ export function GoogleSettings() {
     return (
       <SettingsSection title="Google 계정">
         {renderCard1()}
-        {renderCard2()}
         {renderCard3()}
         <GmailSettings
           connected={
             status?.status === "credentials-stored" &&
-            status.scopes.includes(
-              "https://www.googleapis.com/auth/gmail.readonly"
-            )
+            status.scopes.includes("https://www.googleapis.com/auth/gmail.readonly")
           }
         />
       </SettingsSection>

@@ -10,9 +10,9 @@ export function createProvisionedGoogleService({
   store,
   createService = createGoogleConnectionService,
   isAgentActive,
+  distributionClient = null,
 }) {
-  if (!path.isAbsolute(stateDirectory))
-    throw new Error("INVALID_HOST_STATE_DIRECTORY");
+  if (!path.isAbsolute(stateDirectory)) throw new Error("INVALID_HOST_STATE_DIRECTORY");
   const configPath = path.join(stateDirectory, "google-client.json");
   let service = null;
   let disposed = false;
@@ -41,8 +41,7 @@ export function createProvisionedGoogleService({
   }
   function validClient(value) {
     return (
-      typeof value === "string" &&
-      /^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$/.test(value)
+      typeof value === "string" && /^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$/.test(value)
     );
   }
   async function config() {
@@ -58,8 +57,7 @@ export function createProvisionedGoogleService({
       )
         throw new Error("INVALID_CLIENT_CONFIGURATION");
       const parsed = JSON.parse(await fs.readFile(configPath, "utf8"));
-      if (!validClient(parsed.clientId))
-        throw new Error("INVALID_CLIENT_CONFIGURATION");
+      if (!validClient(parsed.clientId)) throw new Error("INVALID_CLIENT_CONFIGURATION");
       return parsed.clientId;
     } catch (error) {
       if (error.code === "ENOENT") return null;
@@ -70,12 +68,13 @@ export function createProvisionedGoogleService({
   }
   async function current() {
     if (service) return service;
-    const clientId = await config();
+    const clientId = distributionClient?.clientId ?? (await config());
     service = createService({
       clientId,
       store,
       isAgentActive,
       getClientSecret: async () => {
+        if (distributionClient) return distributionClient.clientSecret;
         const raw = await store.read("paseo-google-client");
         if (raw === null) return null;
         let parsed;
@@ -86,8 +85,7 @@ export function createProvisionedGoogleService({
         }
         if (
           parsed.clientId !== clientId ||
-          (parsed.clientSecret !== null &&
-            typeof parsed.clientSecret !== "string")
+          (parsed.clientSecret !== null && typeof parsed.clientSecret !== "string")
         )
           throw new Error("INVALID_CLIENT_CONFIGURATION");
         return parsed.clientSecret;
@@ -99,6 +97,7 @@ export function createProvisionedGoogleService({
     {
       configure({ clientId, clientSecret }) {
         return serialize(async () => {
+          if (distributionClient) throw new Error("GOOGLE_OAUTH_MANAGED_BY_DISTRIBUTION");
           if (!store) throw new Error("SECURE_STORE_UNAVAILABLE");
           if (
             !validClient(clientId) ||
@@ -120,12 +119,9 @@ export function createProvisionedGoogleService({
           // Write only to OS credential store; never put the secret in preferences/files.
           await store.write(
             "paseo-google-client",
-            JSON.stringify({ clientId, clientSecret: clientSecret ?? null })
+            JSON.stringify({ clientId, clientSecret: clientSecret ?? null }),
           );
-          const temporary = path.join(
-            stateDirectory,
-            `.client-${randomUUID()}`
-          );
+          const temporary = path.join(stateDirectory, `.client-${randomUUID()}`);
           try {
             await fs.writeFile(temporary, JSON.stringify({ clientId }), {
               mode: 0o600,
@@ -143,19 +139,15 @@ export function createProvisionedGoogleService({
       begin: (scopes) => serialize(async () => (await current()).begin(scopes)),
       cancel: () => serialize(async () => (await current()).cancel()),
       forget: () => serialize(async () => (await current()).forget()),
-      openAgent: (input) =>
-        serialize(async () => (await current()).openAgent(input)),
+      openAgent: (input) => serialize(async () => (await current()).openAgent(input)),
       gmailAccess: async () => (await serialize(current)).gmailAccess(),
-      changeGmailAccess: async (input) =>
-        (await serialize(current)).changeGmailAccess(input),
+      changeGmailAccess: async (input) => (await serialize(current)).changeGmailAccess(input),
       canReadGmail: async (id) => (await serialize(current)).canReadGmail(id),
       checkGmail: async (input) => (await serialize(current)).checkGmail(input),
       pollGmail: async (signal) => (await serialize(current)).pollGmail(signal),
-      configureGmailWake: async (input) =>
-        (await serialize(current)).configureGmailWake(input),
+      configureGmailWake: async (input) => (await serialize(current)).configureGmailWake(input),
       gmailWakes: async () => (await serialize(current)).gmailWakes(),
-      authorizeGmailWake: async (event) =>
-        (await serialize(current)).authorizeGmailWake(event),
+      authorizeGmailWake: async (event) => (await serialize(current)).authorizeGmailWake(event),
       settleGmailWake: async (event, outcome) =>
         (await serialize(current)).settleGmailWake(event, outcome),
       closeAgent: (agentId) => {
@@ -168,6 +160,6 @@ export function createProvisionedGoogleService({
         if (service) await service.dispose();
       },
     },
-    () => downstreamBlockers(service, "google connection service")
+    () => downstreamBlockers(service, "google connection service"),
   );
 }

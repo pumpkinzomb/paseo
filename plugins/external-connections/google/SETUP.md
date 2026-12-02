@@ -3,32 +3,30 @@
 No account setup or real Google authentication has been performed by these
 changes. The current app must show setup-required until prerequisites exist.
 
-## User-controlled Google Cloud steps
+## Release operator configuration, not the end-user sign-in flow
 
-1. Select a Google Cloud project you own or are authorized to administer.
-2. Enable Google Docs API, Google Sheets API and Gmail API for the services you
-   want. Drive API is not required by the current ID-based document/sheet tools;
-   file discovery/Picker would be a separate capability.
-3. Configure Google Auth Platform branding/audience/contact information. For
-   personal development with an external Testing app, add your Google account
-   as a test user. A managed Workspace organization may impose admin restrictions.
-4. Create an OAuth client of type **Desktop app**, not Web application. Preserve
-   its client ID and downloaded installed-app configuration. If a client secret
-   is included, supply it only through the app's host-private secure setup flow,
-   not a conversation, MCP URL, query parameter, agent environment or git file.
-5. Select requested permissions in Paseo and explicitly start Google sign-in.
-   The system browser signs into Google; the app uses an ephemeral 127.0.0.1
-   callback with PKCE/state validation. Never reuse another app's client ID or
-   callback URL.
-6. Review consent: Gmail read, Docs read and Sheets read are separate from Docs
-   edit and Sheets edit. Writing is opt-in. Mail sending is not supported.
-7. After login, run a small authorized read test against a document/sheet ID you
-   own. Perform a harmless test edit only after confirming the target and change.
+Use a Paseo-owned Google Cloud project. Enable Gmail API and register a Desktop
+OAuth client. For an internal/test configuration, restrict who can consent
+using the project's audience settings. Google verification may be required
+for public distribution that requests restricted Gmail access. Do not reuse
+another application's client or credentials.
 
-Testing-mode authorizations involving these scopes can expire after seven days.
-Publishing or sharing the OAuth app more broadly may require verification,
-particularly for restricted Gmail scopes. The app should report reconnect or
-client configuration errors, not repeatedly request broad permissions.
+During the macOS package build, set `PASEO_GOOGLE_DESKTOP_OAUTH_FILE` to the
+absolute path of Google's downloaded Desktop client JSON. The packager
+accepts Desktop public-client metadata only and writes a minimal asset before
+code signing. Do not commit the input JSON. A Desktop client secret, even if
+Google requires it at token exchange, is public-client metadata, not proof of
+identity or a user credential. Do not package any access or refresh token.
+
+The user opens **외부 도구 연결 관리 → Google 계정 → Google 로그인**, then
+chooses their account and consents in their system browser. Home/user
+settings never override a packaged client. If a build does not provide one,
+it cannot offer user sign-in unless it already has legacy host configuration.
+Older host grants are not reused under the new client identity. Gmail read
+is the default on first use; Docs and Sheets remain opt-in and writes are
+separate permissions. The app uses loopback with PKCE/state and Keychain
+for user refresh credentials. Test consent can expire; report expired auth
+and let the user reconnect.
 
 ## Host/app prerequisites (not user Google setup)
 

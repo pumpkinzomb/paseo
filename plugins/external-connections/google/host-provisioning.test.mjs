@@ -100,3 +100,43 @@ test("different host profiles never overwrite or remove each other's Keychain en
   assert.equal(records.get(liveEntry[0]), liveEntry[1]);
   assert.ok([...records.keys()].every((key) => /^[a-f0-9]{64}-/.test(key)));
 });
+
+test("a distributed Desktop OAuth client enables sign-in without host settings or exposing client metadata", async (t) => {
+  const dir = await fs.mkdtemp(
+    path.join(await fs.realpath(os.tmpdir()), "paseo-host-distribution-"),
+  );
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const values = new Map();
+  const service = createHostGoogleService({
+    stateDirectory: dir,
+    runtimeMode: "packaged",
+    loadPackagedOAuth: async () => ({
+      clientId: "distributed-fixture.apps.googleusercontent.com",
+      clientSecret: "desktop-fixture",
+    }),
+    resolvePackagedHelper: () => "/trusted/application/fixture-helper",
+    createStore: () => ({
+      read: async (key) => values.get(key) ?? null,
+      write: async (key, value) => values.set(key, value),
+      delete: async (key) => values.delete(key),
+    }),
+  });
+  t.after(() => service.dispose());
+  assert.deepEqual(await service.status(), { status: "not-connected", scopes: [] });
+  await assert.rejects(fs.access(path.join(dir, "google-client.json")), { code: "ENOENT" });
+  await assert.rejects(
+    service.configure({ clientId: "other.apps.googleusercontent.com" }),
+    /MANAGED_BY_DISTRIBUTION/,
+  );
+  const { authorizationUrl } = await service.begin([
+    "https://www.googleapis.com/auth/gmail.readonly",
+  ]);
+  const url = new URL(authorizationUrl);
+  assert.equal(url.hostname, "accounts.google.com");
+  assert.equal(url.searchParams.get("client_id"), "distributed-fixture.apps.googleusercontent.com");
+  assert.equal(url.searchParams.get("scope"), "https://www.googleapis.com/auth/gmail.readonly");
+  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(url.searchParams.has("client_secret"), false);
+  assert.deepEqual([...values], []);
+  assert.equal(await service.cancel(), true);
+});

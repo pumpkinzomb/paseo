@@ -5,6 +5,7 @@ const { smokePackagedDesktopApp } = require("../e2e/packaged-app-smoke.js");
 
 const { installLinuxLauncher } = require("./linux-sandbox");
 const { buildGoogleKeychainHelper } = require("./google-keychain");
+const { writePackagedGoogleOAuth } = require("./google-oauth-package");
 const { buildMaintenanceRenameHelper } = require("./maintenance-rename");
 
 const EXECUTABLE_NAME = "Paseo";
@@ -120,6 +121,7 @@ exports.default = async function afterPack(context) {
   pruneNativeModules(context.appOutDir, platform, arch);
 
   if (platform === "darwin") {
+    writePackagedGoogleOAuth(context.appOutDir, process.env.PASEO_GOOGLE_DESKTOP_OAUTH_FILE);
     buildGoogleKeychainHelper({ appOutDir: context.appOutDir, arch });
     await buildMaintenanceRenameHelper({ appOutDir: context.appOutDir, arch });
   }

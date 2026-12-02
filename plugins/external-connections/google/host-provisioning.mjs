@@ -7,6 +7,29 @@ import { resolveTrustedGoogleHelper } from "./helper-trust.mjs";
 import { createGoogleKeychainStore } from "./keychain-store.mjs";
 import { createProvisionedGoogleService } from "./provisioned-service.mjs";
 
+async function readPackagedOAuth() {
+  const file = new URL("./distribution-oauth.json", import.meta.url);
+  try {
+    const info = await fs.lstat(file);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 4096)
+      throw new Error("INVALID_PACKAGED_GOOGLE_OAUTH");
+    const value = JSON.parse(await fs.readFile(file, "utf8"));
+    if (
+      !value ||
+      typeof value.clientId !== "string" ||
+      !/^[A-Za-z0-9_-]{1,200}\.apps\.googleusercontent\.com$/.test(value.clientId) ||
+      (value.clientSecret !== null &&
+        (typeof value.clientSecret !== "string" ||
+          !/^[A-Za-z0-9_-]{1,500}$/.test(value.clientSecret)))
+    )
+      throw new Error("INVALID_PACKAGED_GOOGLE_OAUTH");
+    return { clientId: value.clientId, clientSecret: value.clientSecret };
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw new Error("INVALID_PACKAGED_GOOGLE_OAUTH");
+  }
+}
+
 /** Parameters are injected only by the daemon's builtin-plugin host context. */
 export function createHostGoogleService({
   stateDirectory,
@@ -16,17 +39,31 @@ export function createHostGoogleService({
   createStore = createGoogleKeychainStore,
   createProvisioned = createProvisionedGoogleService,
   isAgentActive,
+  loadPackagedOAuth = readPackagedOAuth,
 }) {
-  if (
-    !path.isAbsolute(stateDirectory) ||
-    !["development", "packaged"].includes(runtimeMode)
-  )
+  if (!path.isAbsolute(stateDirectory) || !["development", "packaged"].includes(runtimeMode))
     throw new Error("INVALID_GOOGLE_HOST_CONTEXT");
   let prepared = null;
   let preparing = null;
   let stopped = false;
+  const packagedOAuth =
+    runtimeMode === "packaged"
+      ? Promise.resolve()
+          .then(loadPackagedOAuth)
+          .then(
+            (value) => ({ value }),
+            () => ({ error: true }),
+          )
+      : Promise.resolve({ value: null });
+
+  async function distributionClient() {
+    const result = await packagedOAuth;
+    if (result.error) throw new Error("INVALID_PACKAGED_GOOGLE_OAUTH");
+    return result.value;
+  }
 
   async function configured() {
+    if (await distributionClient()) return true;
     try {
       const file = path.join(stateDirectory, "google-client.json");
       const info = await fs.lstat(file);
@@ -52,6 +89,7 @@ export function createHostGoogleService({
     if (prepared) return prepared;
     if (!preparing)
       preparing = (async () => {
+        const distribution = await distributionClient();
         let store;
         if (runtimeMode === "development") {
           store = await prepareDevelopmentStore({
@@ -71,17 +109,18 @@ export function createHostGoogleService({
         // The host state path is stable across releases, never supplied through RPC.
         const namespace = createHash("sha256")
           .update(stateDirectory)
+          .update(distribution ? "\0distribution\0" + distribution.clientId : "")
           .digest("hex");
         const scopedStore = {
           read: (account) => store.read(`${namespace}-${account}`),
-          write: (account, value) =>
-            store.write(`${namespace}-${account}`, value),
+          write: (account, value) => store.write(`${namespace}-${account}`, value),
           delete: (account) => store.delete(`${namespace}-${account}`),
         };
         const service = createProvisioned({
           stateDirectory,
           store: scopedStore,
           isAgentActive,
+          distributionClient: distribution,
         });
         if (stopped) {
           await service.dispose();
@@ -99,12 +138,12 @@ export function createHostGoogleService({
       async status() {
         if (stopped) throw new Error("GOOGLE_SERVICE_STOPPED");
         // No compiler/Keychain activity merely from opening settings before setup.
-        if (!prepared && !(await configured()))
-          return {
-            status: "setup-required",
-            scopes: [],
-            reason: "oauth-client-missing",
-          };
+        try {
+          if (!prepared && !(await configured()))
+            return { status: "setup-required", scopes: [], reason: "oauth-client-missing" };
+        } catch {
+          return { status: "setup-required", scopes: [], reason: "oauth-client-missing" };
+        }
         let service;
         try {
           service = await ensure();
@@ -158,13 +197,10 @@ export function createHostGoogleService({
         return (await configured()) ? (await ensure()).gmailWakes() : [];
       },
       async authorizeGmailWake(event) {
-        return (
-          (await configured()) && (await ensure()).authorizeGmailWake(event)
-        );
+        return (await configured()) && (await ensure()).authorizeGmailWake(event);
       },
       async settleGmailWake(event, outcome) {
-        if (await configured())
-          await (await ensure()).settleGmailWake(event, outcome);
+        if (await configured()) await (await ensure()).settleGmailWake(event, outcome);
       },
       closeAgent(agentId) {
         if (prepared) prepared.closeAgent(agentId);
@@ -178,6 +214,6 @@ export function createHostGoogleService({
     () => [
       ...(preparing ? ["google preparing"] : []),
       ...downstreamBlockers(prepared, "google provisioned service"),
-    ]
+    ],
   );
 }
