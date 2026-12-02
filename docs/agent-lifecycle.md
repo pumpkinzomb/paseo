@@ -649,7 +649,10 @@ The sidebar keeps managed tasks in current work until verified retirement, even
 when their provider is idle. Completion attempts, retry time and persisted blockers
 travel with the task's workspace identity into Files. Retired work stays out of
 normal workspace and Files inventories; its existing archived conversation can
-appear once under the collapsed completed handoff list, opened read-only.
+appear once under the collapsed completed handoff list, opened read-only. Archived task
+records without a completion, review or finalization status are historical only:
+keep them in the collapsed archive-history group, not inline current work or
+verified Done. Their provider history is not presumed deleted.
 
 A captured task already contained in local main and the verified applied release can
 still lack that declaration. The same maintenance service records `review-needed`
