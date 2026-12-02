@@ -550,6 +550,17 @@ export class ProviderSnapshotManager {
     }
   }
 
+  // Only use genuine review modes advertised by the provider on the destination host.
+  // In particular, Codex "auto" is not auto-review, and bypass is never a default.
+  async resolveDefaultProjectLeadMode(input: ProviderSnapshotProviderOptions): Promise<string | undefined> {
+    const preferred = input.provider === "codex"
+      ? "auto-review"
+      : input.provider === "claude" ? "auto" : undefined;
+    if (!preferred) return undefined;
+    const modes = await this.listModes({ ...input, wait: true });
+    return modes.some(({ id }) => id === preferred) ? preferred : undefined;
+  }
+
   async resolveCreateConfig(
     input: ResolveProviderCreateConfigOptions,
   ): Promise<ResolvedProviderCreateConfig> {

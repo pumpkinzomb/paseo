@@ -839,15 +839,17 @@ function createToolCatalog(
           await registerRemoteCreation(name, destination, input, response);
           if (name === "create_project_lead" && destination && destination !== options.serverId &&
               callerAgentId && !response.isError) {
-            const lead = z.object({ agentId: z.string(), workspaceId: z.string(), title: z.string() })
-              .parse(response.structuredContent);
+            const { modeId, ...lead } = z.object({
+              agentId: z.string(), workspaceId: z.string(), title: z.string(),
+              modeId: z.string().nullable().optional(),
+            }).parse(response.structuredContent);
             try {
               await agentManager.rememberRemoteProjectLead(callerAgentId, { ...lead, serverId: destination },
                 () => { requireProjectLeadCoordinator(); return true; });
             } catch (error) {
               throw new Error(`Remote Lead ${lead.agentId} exists on ${destination}, but could not be saved to your Lead list. Retry the exact same request to recover the link: ${error instanceof Error ? error.message : String(error)}`);
             }
-            response.structuredContent = { ...lead, managedByCaller: true };
+            response.structuredContent = { ...lead, modeId, managedByCaller: true };
           }
           return {
             ...response,
@@ -2672,23 +2674,25 @@ function createToolCatalog(
       {
         title: "Create an independent project lead",
         description:
-          "When the user asks for a separate lead, create it in its own visible, registered project workspace. It appears as a normal Lead, owns its own workers, and is linked to you for supervision, not parent-owned. Use create_workspace with forProjectLead:true first if needed. For a connected remote host pass its serverId and an existing destination workspaceId; the independent lead is saved to your managed Lead list without becoming a temporary worker. Retrying the same remote creation returns the same lead. Then assign the objective with send_agent_prompt. Use create_agent for temporary workers instead.",
+          "When the user asks for a separate lead, create it in its own visible, registered project workspace. It appears as a normal Lead, owns its own workers, and is linked to you for supervision, not parent-owned. Use create_workspace with forProjectLead:true first if needed. For a connected remote host pass its serverId and an existing destination workspaceId; the independent lead is saved to your managed Lead list without becoming a temporary worker. Set modeId at creation only if the user requested a specific supported mode (see inspect_provider); otherwise Codex and Claude default to automatic review where available. Retrying creation does not change an existing lead's mode. Then assign the objective with send_agent_prompt. Use create_agent for temporary workers instead.",
         inputSchema: z.object({
           workspaceId: z.string().trim().min(1),
           title: commonCreateAgentFields.title,
           provider: ProviderModelInputSchema,
           thinkingOptionId: z.string().trim().min(1).optional(),
+          modeId: z.string().trim().min(1).optional().describe("Destination provider mode ID. Omit for automatic review where available."),
         }).strict(),
         outputSchema: {
           agentId: z.string(),
           workspaceId: z.string(),
+          modeId: z.string().nullable().optional(),
           reused: z.boolean().optional(),
           managedByCaller: z.boolean().optional(),
           title: z.string().optional(),
           serverId: z.string().optional(),
         },
       },
-      async ({ workspaceId, title, provider, thinkingOptionId }) => {
+      async ({ workspaceId, title, provider, thinkingOptionId, modeId }) => {
         requireProjectLeadCoordinator();
         const result = await serializeProjectLeadCreation(agentManager, workspaceId, async () => {
           const caller = requireProjectLeadCoordinator();
@@ -2715,12 +2719,21 @@ function createToolCatalog(
           if (active.length) {
             const linked = await agentManager.listLinkedProjectLeads(coordinatorId);
             const existing = linked.find((lead) => active.some((record) => record.id === lead.agentId));
-            if (existing) return { agentId: existing.agentId, workspaceId, reused: true };
+            if (existing) {
+              const record = active.find(({ id }) => id === existing.agentId);
+              const currentMode = agentManager.getAgent(existing.agentId)?.currentModeId ??
+                record?.lastModeId ?? record?.config?.modeId ?? null;
+              return { agentId: existing.agentId, workspaceId, modeId: currentMode, reused: true };
+            }
             throw new PaseoToolInputError(
               "This workspace already has an independent lead. Use the existing lead after the owner links it.",
             );
           }
-          await requireSelectableModel(resolveRequiredProviderModel(provider), cwd);
+          const choice = resolveRequiredProviderModel(provider);
+          await requireSelectableModel(choice, cwd);
+          const mode = modeId ?? (await providerSnapshotManager.resolveDefaultProjectLeadMode({
+            provider: choice.provider, cwd,
+          }));
           requireProjectLeadCoordinator();
           const { snapshot } = await createAgentCommand(
             { agentManager, agentStorage, logger: childLogger, providerSnapshotManager },
@@ -2731,6 +2744,7 @@ function createToolCatalog(
               cwd: workspace.cwd,
               workspaceId,
               thinking: thinkingOptionId,
+              mode,
               labels: { "paseo.role": "assistant" },
               background: false,
               notifyOnFinish: false,
@@ -2746,7 +2760,7 @@ function createToolCatalog(
               `Independent lead ${snapshot.id} was created, but linking failed: ${error instanceof Error ? error.message : String(error)}. Inspect that lead before retrying.`,
             );
           }
-          return { agentId: snapshot.id, workspaceId, reused: false };
+          return { agentId: snapshot.id, workspaceId, modeId: snapshot.currentModeId, reused: false };
         });
         return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
       },

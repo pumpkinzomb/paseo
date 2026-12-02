@@ -170,6 +170,7 @@ test("a bound lead creates a visible independent project lead and that lead can 
     mcpEnabled: true,
     agentClients: createTestAgentClients({
       supportsMcpServers: true,
+      additionalModes: { codex: [{ id: "auto-review", label: "Auto-review" }] },
       beforeCreateSession: async (config) => {
         const server = config.mcpServers?.paseo;
         if (server?.type === "http") {
@@ -208,6 +209,7 @@ test("a bound lead creates a visible independent project lead and that lead can 
       id?: string;
       workspaceId?: string;
       agentId?: string;
+      modeId?: string | null;
       reused?: boolean;
     };
   };
@@ -238,6 +240,11 @@ test("a bound lead creates a visible independent project lead and that lead can 
     const workspaceId = workspace.workspaceId!;
     expect(workspaceId).toBeTruthy();
     const request = { workspaceId, title: "Research Lead", provider: "claude/sonnet" };
+    const schema = (await parentMcp.listTools()).tools.find(({ name }) => name === "create_project_lead");
+    expect(schema?.inputSchema.properties?.modeId).toBeDefined();
+    const invalid = await call(parentMcp, "create_project_lead", { ...request, modeId: "bogus" });
+    expect(invalid.isError).toBe(true);
+    expect(JSON.stringify(invalid.content)).toContain("Invalid mode 'bogus'");
     const [first, second] = (
       await Promise.all([
         call(parentMcp, "create_project_lead", request),
@@ -248,7 +255,10 @@ test("a bound lead creates a visible independent project lead and that lead can 
     expect([first.reused, second.reused].sort()).toEqual([false, true]);
     const childId = first.agentId!;
     const child = (await owner.fetchAgent(childId))!.agent;
-    expect(child).toMatchObject({ title: "Research Lead", provider: "claude", workspaceId });
+    expect(child).toMatchObject({ title: "Research Lead", provider: "claude", workspaceId, currentModeId: "auto" });
+    expect(first.modeId).toBe("auto");
+    expect(result(await call(parentMcp, "create_project_lead", { ...request, modeId: "default" })))
+      .toMatchObject({ agentId: childId, reused: true, modeId: "auto" });
     expect(child.labels).toEqual({ "paseo.role": "assistant" });
     const conversation = await owner.getDefaultAssistantConversation({ agentId: childId });
     expect(conversation.error).toBeFalsy();
@@ -278,6 +288,7 @@ test("a bound lead creates a visible independent project lead and that lead can 
         provider: "codex/gpt-5.4",
       }),
     ).agentId!;
+    expect((await owner.fetchAgent(grandchildId))?.agent.currentModeId).toBe("auto-review");
     expect((await owner.fetchAgent(grandchildId))?.agent.labels).toEqual({
       "paseo.role": "assistant",
     });

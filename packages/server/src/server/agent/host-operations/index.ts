@@ -226,6 +226,7 @@ export function createHostResolver(input: {
               title: z.string().min(1).max(60),
               provider: z.string().min(1),
               thinkingOptionId: z.string().optional(),
+              modeId: z.string().trim().min(1).optional(),
             }).strict().parse(args);
             const { provider, model } = resolveRequiredProviderModel(parsed.provider);
             const workspace = await client.findWorkspace(parsed.workspaceId);
@@ -233,6 +234,7 @@ export function createHostResolver(input: {
             const fingerprint = createHash("sha256").update(JSON.stringify([
               input.serverId, input.callerAgentId, parsed.workspaceId, provider, model,
               parsed.title, parsed.thinkingOptionId,
+              ...(parsed.modeId === undefined ? [] : [parsed.modeId]),
             ])).digest("hex");
             const snapshot = await client.createAgent({
               independentProjectLead: true,
@@ -240,6 +242,7 @@ export function createHostResolver(input: {
               config: {
                 provider, model, cwd: workspace.workspaceDirectory, title: parsed.title,
                 thinkingOptionId: parsed.thinkingOptionId,
+                ...(parsed.modeId === undefined ? {} : { modeId: parsed.modeId }),
               },
               workspaceId: parsed.workspaceId,
               labels: { "paseo.role": "assistant" },
@@ -247,6 +250,7 @@ export function createHostResolver(input: {
             return result({
               agentId: snapshot.id, workspaceId: parsed.workspaceId,
               title: snapshot.title ?? parsed.title,
+              modeId: snapshot.currentModeId,
             });
           },
           async createAgent(args) {

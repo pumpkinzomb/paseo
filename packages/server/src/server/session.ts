@@ -5912,8 +5912,8 @@ export class Session {
         createAgent: async (id, _workspace, onReady) => {
           try {
             const { independentProjectLead, ...input } = request;
-            const create = () =>
-              this.createSessionAgent({ ...input, type: "create_agent_request" }, id, onReady);
+            const create = (config = input.config) =>
+              this.createSessionAgent({ ...input, config, type: "create_agent_request" }, id, onReady);
             if (!independentProjectLead) return await create();
             if (
               !this.authorization.allowsPermission("workspace.write") ||
@@ -5970,7 +5970,12 @@ export class Session {
               ) {
                 throw new Error("Select a model available on the destination host.");
               }
-              return create();
+              const modeId = input.config.modeId ?? (
+                await this.providerSnapshotManager.resolveDefaultProjectLeadMode({
+                  provider, cwd: workspace.cwd,
+                })
+              );
+              return create({ ...input.config, modeId });
             });
           } catch (error) {
             throw new WorktreeRequestError(toWorktreeWireError(error));

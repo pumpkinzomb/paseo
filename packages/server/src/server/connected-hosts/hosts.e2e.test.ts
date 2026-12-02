@@ -1664,8 +1664,8 @@ test("an existing bound lead discovers and creates an independent lead on a newl
     provider: "claude/sonnet",
   };
   const remote = await call("create_project_lead", input);
-  expect(remote).toMatchObject({ serverId, workspaceId, managedByCaller: true });
-  expect(await call("create_project_lead", input)).toMatchObject({ agentId: remote.agentId });
+  expect(remote).toMatchObject({ serverId, workspaceId, managedByCaller: true, modeId: "auto" });
+  expect(await call("create_project_lead", input)).toMatchObject({ agentId: remote.agentId, modeId: "auto" });
   expect(await call("list_project_leads")).toMatchObject({
     leads: [{ serverId, agentId: remote.agentId, workspaceId, title: input.title }],
   });
@@ -1678,6 +1678,7 @@ test("an existing bound lead discovers and creates an independent lead on a newl
   const lead = (await bApi.client.fetchAgent(String(remote.agentId)))?.agent;
   expect(lead?.labels).toEqual({ "paseo.role": "assistant" });
   expect(lead?.workspaceId).toBe(workspaceId);
+  expect(lead?.currentModeId).toBe("auto");
   const duplicate = await mcp.callTool({
     name: "create_project_lead",
     arguments: { ...input, title: "Different lead" },
@@ -1727,6 +1728,18 @@ test("an existing bound lead discovers and creates an independent lead on a newl
   expect(await call("list_project_leads")).toMatchObject({ leads: [{ agentId: remote.agentId }] });
   expect((await bApi.client.fetchAgent(existing.id))?.agent.labels).toEqual({
     "paseo.role": "assistant",
+  });
+  const explicitDir = join(b.staticDir, "explicit-review-lead");
+  await mkdir(explicitDir);
+  const { workspaceId: explicitWorkspaceId } = await call("create_workspace", {
+    serverId, isolation: "local", path: explicitDir, forProjectLead: true, title: "Explicit mode",
+  });
+  const explicitRequest = { ...input, workspaceId: explicitWorkspaceId, modeId: "default" };
+  const explicit = await call("create_project_lead", explicitRequest);
+  expect(explicit.modeId).toBe("default");
+  expect((await bApi.client.fetchAgent(String(explicit.agentId)))?.agent.currentModeId).toBe("default");
+  expect(await call("create_project_lead", explicitRequest)).toMatchObject({
+    agentId: explicit.agentId, modeId: "default",
   });
 }, 60000);
 

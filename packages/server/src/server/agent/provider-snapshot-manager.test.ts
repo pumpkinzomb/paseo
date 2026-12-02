@@ -367,6 +367,28 @@ describe("ProviderSnapshotManager public surface", () => {
     }
   });
 
+  test("Lead creation never mistakes Codex auto or full access for auto-review", async () => {
+    const fetchCatalog = vi.fn(async () => ({
+      models: [] as AgentModelDefinition[],
+      modes: [
+        { id: "auto", label: "Default" },
+        { id: "full-access", label: "Full access", isUnattended: true },
+      ],
+    }));
+    const manager = new ProviderSnapshotManager({
+      logger: createTestLogger(),
+      extraClients: { codex: createExtraClient("codex", { isAvailable: async () => true, fetchCatalog }) },
+    });
+    try {
+      await expect(
+        manager.resolveDefaultProjectLeadMode({ provider: "codex" }),
+      ).resolves.toBeUndefined();
+      expect(fetchCatalog).toHaveBeenCalled();
+    } finally {
+      manager.destroy();
+    }
+  });
+
   test("getSnapshot returns loading entries for built-in providers before warmup", () => {
     const manager = new ProviderSnapshotManager({ logger: createTestLogger() });
     try {
