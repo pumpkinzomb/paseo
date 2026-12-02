@@ -295,6 +295,20 @@ function isMissingPathError(error: unknown): boolean {
   return error.code === "ENOENT" || error.code === "ENOTDIR";
 }
 
+async function pointsToCoordinatorDirectory(
+  targetRealpath: string,
+  coordinatorCwd: string,
+): Promise<boolean> {
+  try {
+    return targetRealpath === (await realpath(coordinatorCwd));
+  } catch (error) {
+    // A recovered coordinator may keep a registered checkout on a removed volume.
+    // Only the new Lead's working directory has to be available.
+    if (isMissingPathError(error)) return false;
+    throw error;
+  }
+}
+
 function resolveWorkspaceWorktreeTarget(input: WorkspaceWorktreeOptions): WorkspaceWorktreeTarget {
   switch (input.mode ?? "branch-off") {
     case "branch-off":
@@ -1742,8 +1756,13 @@ function createToolCatalog(
         if (!(await isExistingDirectory(cwd))) {
           throw new PaseoToolInputError(`Directory not found: ${cwd}`);
         }
-        if (coordinator && await realpath(cwd) === await realpath(coordinator.cwd)) {
-          throw new PaseoToolInputError("Choose a separate directory or use worktree isolation for the new lead.");
+        if (
+          coordinator &&
+          (await pointsToCoordinatorDirectory(await realpath(cwd), coordinator.cwd))
+        ) {
+          throw new PaseoToolInputError(
+            "Choose a separate directory or use worktree isolation for the new lead.",
+          );
         }
         assertOptionsAbsent(
           [
@@ -2681,9 +2700,14 @@ function createToolCatalog(
               "Choose an active, visible project workspace, not a temporary task or preparation workspace.",
             );
           }
+          if (workspaceId === caller.workspaceId) {
+            throw new PaseoToolInputError("Choose a separate working directory for the new lead.");
+          }
+          if (!(await isExistingDirectory(workspace.cwd))) {
+            throw new PaseoToolInputError(`Directory not found: ${workspace.cwd}`);
+          }
           const cwd = await realpath(workspace.cwd);
-          if (!(await isExistingDirectory(cwd)) ||
-              workspaceId === caller.workspaceId || cwd === await realpath(caller.cwd)) {
+          if (await pointsToCoordinatorDirectory(cwd, caller.cwd)) {
             throw new PaseoToolInputError("Choose a separate working directory for the new lead.");
           }
           const active = (await agentStorage.listByWorkspace(workspaceId))

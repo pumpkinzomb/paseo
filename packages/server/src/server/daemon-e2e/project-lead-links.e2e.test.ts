@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -393,6 +393,48 @@ test("a bound lead creates a visible independent project lead and that lead can 
         { timeout: 9000 },
       )
       .toBe(true);
+
+    // A recovered coordinator can still talk after its original volume has moved away.
+    const nextCwd = join(root, "next lead checkout");
+    const preparedCwd = join(root, "prepared lead checkout");
+    await Promise.all([mkdir(nextCwd), mkdir(preparedCwd)]);
+    const prepared = result(
+      await call(parentMcp, "create_workspace", { ...prepare, path: preparedCwd }),
+    );
+    expect(
+      (await call(parentMcp, "create_workspace", { ...prepare, path: cwdA })).isError,
+    ).toBe(true);
+    const originalCallerCwd = (await owner.fetchAgent(parent.id))?.agent.cwd;
+    await rename(cwdA, join(root, "coordinator volume removed"));
+    const [createdWorkspace, createdLead] = await Promise.all([
+      call(parentMcp, "create_workspace", { ...prepare, path: nextCwd }),
+      call(parentMcp, "create_project_lead", {
+        ...request,
+        workspaceId: prepared.workspaceId,
+        title: "Lead after disconnecting the original workspace",
+      }),
+    ]);
+    expect(
+      [Boolean(createdWorkspace.isError), Boolean(createdLead.isError)],
+      JSON.stringify([createdWorkspace.content, createdLead.content]),
+    ).toEqual([false, false]);
+    const newLead = (await owner.fetchAgent(result(createdLead).agentId!))?.agent;
+    expect(newLead).toMatchObject({ workspaceId: prepared.workspaceId });
+    expect(await realpath(newLead!.cwd)).toBe(await realpath(preparedCwd));
+
+    await rename(nextCwd, join(root, "destination volume removed"));
+    const unavailableDestination = await call(parentMcp, "create_project_lead", {
+      ...request,
+      workspaceId: result(createdWorkspace).workspaceId,
+      title: "Do not create in a missing checkout",
+    });
+    expect(unavailableDestination.isError).toBe(true);
+    expect(JSON.stringify(unavailableDestination.content)).toContain("Directory not found:");
+    expect((await owner.fetchAgent(parent.id))?.agent).toMatchObject({
+      id: parent.id,
+      cwd: originalCallerCwd,
+      workspaceId: room.id,
+    });
   } finally {
     await Promise.allSettled(clients.map((client) => client.close()));
     await owner.close();
