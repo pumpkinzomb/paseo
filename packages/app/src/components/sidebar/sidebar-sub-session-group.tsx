@@ -1,6 +1,6 @@
 import { retiredDelegatedTask as isRetiredDelegatedTask } from "@/components/sidebar/task-lifecycle";
 import { createControlGeometry } from "@/components/ui/control-geometry";
-import { isManagedTask, isVerifiedRetiredTask } from "./task-lifecycle";
+import { isArchivedUnverifiedTask, isManagedTask, isVerifiedRetiredTask } from "./task-lifecycle";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import {
   Text,
@@ -95,10 +95,13 @@ export function SidebarSubSessionGroup({
   const sessionArchives = visibleArchives.filter(
     (item) => item.sessionCount !== 0 && (item.agentId !== null || (item.sessionCount ?? 0) > 0),
   );
+  const inactiveTaskArchives = sessionArchives.filter(isArchivedUnverifiedTask);
   const currentArchives = sessionArchives.filter(
-    (item) => isManagedTask(item) && !isVerifiedRetiredTask(item),
+    (item) => isManagedTask(item) && !isVerifiedRetiredTask(item) && !isArchivedUnverifiedTask(item),
   );
-  const archivedSessions = sessionArchives.filter((item) => !currentArchives.includes(item));
+  const archivedSessions = sessionArchives.filter(
+    (item) => !currentArchives.includes(item) && !inactiveTaskArchives.includes(item),
+  );
   const workspaceHistory = assistantSessionTree
     ? []
     : visibleArchives.filter((item) => !sessionArchives.includes(item));
@@ -211,6 +214,19 @@ export function SidebarSubSessionGroup({
           ))}
         </View>
       ) : null}
+      <SidebarArchivedTaskHistory
+        groupKey={groupKey}
+        archives={inactiveTaskArchives}
+        renderArchive={(subSession) => (
+          <ArchivedSubSessionRow
+            key={subSession.workspaceId}
+            serverId={serverId}
+            subSession={subSession}
+            parentWorkspaceId={parentWorkspaceId}
+            scopedDeletion={assistantSessionTree || strictWorkspaceScope}
+          />
+        )}
+      />
       {workspaceHistory.length ? (
         <>
           <SidebarGroupToggleRow
@@ -235,6 +251,37 @@ export function SidebarSubSessionGroup({
         </>
       ) : null}
     </View>
+  );
+}
+
+/** Historical task records are not live work or verified completion. */
+export function SidebarArchivedTaskHistory({
+  groupKey,
+  archives,
+  renderArchive,
+}: {
+  groupKey: string;
+  archives: readonly ArchivedSubSession[];
+  renderArchive: (archive: ArchivedSubSession) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const toggle = useCallback(() => setExpanded((value) => !value), []);
+  if (!archives.length) return null;
+  return (
+    <>
+      <SidebarGroupToggleRow
+        expanded={expanded}
+        onPress={toggle}
+        label={t("developmentReview.archivedTaskHistory", { count: archives.length })}
+        testID={`sidebar-archived-task-history-toggle-${groupKey}`}
+      />
+      {expanded ? (
+        <View testID={`sidebar-archived-task-history-${groupKey}`}>
+          {archives.map(renderArchive)}
+        </View>
+      ) : null}
+    </>
   );
 }
 

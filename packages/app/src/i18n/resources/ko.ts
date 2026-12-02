@@ -7,12 +7,14 @@ export const ko: TranslationResources = {
   developmentReview: {
     lifecycle: {
       working: "작업 진행 중",
+      archived: "보관됨 · 완료 확인 안 됨",
       review: "완료 검토 필요",
       pending: "완료 처리 대기",
       blocked: "정리 차단",
       invalidated: "새 작업으로 완료 취소",
       retired: "완료 · 정리 확인됨",
     },
+    archivedTaskHistory: "보관된 작업 기록 ({{count}})",
     lifecycleRetry: "시도 {{count}}회 · 다음 재시도 {{at}}",
 
     accounting: {

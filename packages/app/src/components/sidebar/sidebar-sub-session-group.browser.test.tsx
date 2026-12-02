@@ -313,6 +313,47 @@ describe("SidebarSubSessionGroup", () => {
     expect(container.querySelector('[data-testid="row-finished-worker"]')).toBeNull();
   });
 
+  it("collapses archived tasks without completion evidence outside active work and Done deletion", async () => {
+    const container = await mountGroup("en", [entry("finished-worker", "done")], [
+      {
+        workspaceId: "archived-pm",
+        name: "Archived PM task",
+        archivedAt: "2026-11-11T00:00:00.000Z",
+        workspacePurpose: "task",
+        agentId: "old-pm",
+      },
+      {
+        workspaceId: "blocked-archive",
+        name: "Blocked archived task",
+        archivedAt: "2026-11-11T00:00:00.000Z",
+        workspacePurpose: "task",
+        agentId: "blocked-agent",
+        taskFinalization: { ...retiredJournal, phase: "blocked", workspaceId: "blocked-archive" },
+      },
+    ]);
+    const archiveRow = '[data-testid="sidebar-archived-sub-session-host:archived-pm"]';
+    const history = testElement(container, "sidebar-archived-task-history-toggle-host:parent");
+    expect(history.textContent).toBe("Archived task history (1)");
+    expect(container.querySelector(archiveRow)).toBeNull();
+    expect(container.textContent).not.toContain("Task in progress");
+    expect(testElement(container, "task-finalization-blocked-archive").textContent).toContain(
+      "Cleanup blocked",
+    );
+    expect(testElement(container, "sidebar-sub-sessions-done-toggle-host:parent").textContent).toBe(
+      "Done (1)",
+    );
+    expect(actions.bulkScopes).toHaveBeenLastCalledWith("host", "parent", ["finished-worker"]);
+    act(() => history.click());
+    expect(container.querySelector(archiveRow)).not.toBeNull();
+    expect(testElement(container, "task-finalization-archived-pm").textContent).toBe(
+      "Archived · completion not verified",
+    );
+    expect(testElement(container, "sidebar-archived-sub-session-delete-host:archived-pm")).toBeTruthy();
+    expect(actions.remove).not.toHaveBeenCalled();
+    act(() => history.click());
+    expect(container.querySelector(archiveRow)).toBeNull();
+  });
+
   it("keeps empty preparation history separate from completed sessions", async () => {
     const container = await mountGroup(
       "en",
@@ -1043,6 +1084,32 @@ describe("logical lead task hierarchy", () => {
     for (const index of [2, 3, 4, 5, 8]) expect(fallback[index].disabled).toBe(true);
     expect(fallback[0].disabled).toBe(false);
   });
+  it("also collapses archived tasks with unassigned recovery ownership", async () => {
+    const { container, archive, redraw } = await mountLeads(320, false, true);
+    archive.push({
+      workspaceId: "old-recovery-task",
+      name: "Old recovery task",
+      workspacePurpose: "task",
+      archivedAt: "2026-11-14T00:00:00Z",
+      agentId: "old-recovery-agent",
+      sessionCount: 1,
+    });
+    redraw();
+    const recovery = testElement(container, "sidebar-room-recovery-host:parent");
+    const row = '[data-testid="sidebar-archived-sub-session-host:old-recovery-task"]';
+    expect(recovery.querySelector(row)).toBeNull();
+    const toggle = testElement(recovery, "sidebar-archived-task-history-toggle-host:parent:recovery");
+    act(() => toggle.click());
+    expect(recovery.querySelector(row)).not.toBeNull();
+    expect(testElement(recovery, "task-finalization-old-recovery-task").textContent).toBe(
+      "Archived · completion not verified",
+    );
+    expect(actions.scopes).toHaveBeenCalledWith("host", "old-recovery-task", {
+      historyScope: { roomWorkspaceId: "parent", leadAssociation: undefined },
+    });
+    expect(actions.remove).not.toHaveBeenCalled();
+  });
+
   it("keeps each lead's Done toggle and deletion target list independent", async () => {
     const { container } = await mountLeads(320, false, true);
     expect(

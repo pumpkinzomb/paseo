@@ -1,4 +1,7 @@
-import { retiredDelegatedTask as isRetiredDelegatedTask } from "@/components/sidebar/task-lifecycle";
+import {
+  isArchivedUnverifiedTask,
+  retiredDelegatedTask as isRetiredDelegatedTask,
+} from "@/components/sidebar/task-lifecycle";
 import { Trash2 } from "lucide-react-native";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { DensityIcon } from "@/components/ui/density-icon";
@@ -42,7 +45,11 @@ import {
   deriveSidebarStateBucket,
 } from "@/utils/sidebar-agent-state";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
-import { SidebarSubSessionGroup, ArchivedSubSessionRow } from "./sidebar-sub-session-group";
+import {
+  SidebarSubSessionGroup,
+  ArchivedSubSessionRow,
+  SidebarArchivedTaskHistory,
+} from "./sidebar-sub-session-group";
 import { useSidebarRoomWork } from "./sidebar-room-work-context";
 import { partitionRoomWork, leadCollapseKey } from "./sidebar-sub-sessions";
 import type {
@@ -215,6 +222,16 @@ export function SidebarRoomLeads({
   const retry = useCallback(() => {
     void refetch();
   }, [refetch]);
+  const renderRecoveryArchive = (item: Archived) => (
+    <ArchivedSubSessionRow
+      key={item.workspaceId}
+      serverId={serverId}
+      parentWorkspaceId={workspaceId}
+      subSession={item}
+      historyRecord={!item.agentId}
+      scopedDeletion
+    />
+  );
   let recovery: ReactNode = null;
   if (recoveryItems.length || recoveryArchives.length)
     recovery = assistantTree ? (
@@ -223,16 +240,12 @@ export function SidebarRoomLeads({
           {t("sidebar.workspace.subSessions.ownershipUnavailable")}
         </Text>
         {recoveryItems.map((item) => renderRoomRow(item.placement))}
-        {recoveryArchives.map((item) => (
-          <ArchivedSubSessionRow
-            key={item.workspaceId}
-            serverId={serverId}
-            parentWorkspaceId={workspaceId}
-            subSession={item}
-            historyRecord={!item.agentId}
-            scopedDeletion
-          />
-        ))}
+        {recoveryArchives.filter((item) => !isArchivedUnverifiedTask(item)).map(renderRecoveryArchive)}
+        <SidebarArchivedTaskHistory
+          groupKey={`${serverId}:${workspaceId}:recovery`}
+          archives={recoveryArchives.filter(isArchivedUnverifiedTask)}
+          renderArchive={renderRecoveryArchive}
+        />
       </View>
     ) : (
       <SidebarSubSessionGroup

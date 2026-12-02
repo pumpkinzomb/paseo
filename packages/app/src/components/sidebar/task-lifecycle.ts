@@ -13,6 +13,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 
 export interface TaskLifecycleInput {
+  archivedAt?: string | Date | null;
   workspacePurpose?: WorkspacePurpose;
   leadAssociation?: import("@getpaseo/protocol/messages").WorkspaceLeadAssociation;
   taskCleanupAccounting?: TaskCleanupAccounting;
@@ -65,7 +66,13 @@ export function taskLifecyclePresentation(workspace: TaskLifecycleInput) {
       stage: "review" as const,
       reason: [review.reason, review.blocker, review.notificationError].filter(Boolean).join(" · "),
     };
-  return { stage: "working" as const };
+  return workspace.archivedAt
+    ? { stage: "archived" as const }
+    : { stage: "working" as const };
+}
+
+export function isArchivedUnverifiedTask(workspace: TaskLifecycleInput): boolean {
+  return taskLifecyclePresentation(workspace)?.stage === "archived";
 }
 
 /** UI retirement evidence only; this grants no cleanup or native-history deletion authority. */

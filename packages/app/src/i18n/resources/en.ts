@@ -4,12 +4,14 @@ export const en = {
   developmentReview: {
     lifecycle: {
       working: "Task in progress",
+      archived: "Archived · completion not verified",
       review: "Completion review required",
       pending: "Completion pending",
       blocked: "Cleanup blocked",
       invalidated: "Completion canceled by new work",
       retired: "Completed · cleanup verified",
     },
+    archivedTaskHistory: "Archived task history ({{count}})",
     lifecycleRetry: "Attempts {{count}} · next retry {{at}}",
 
     accounting: {
