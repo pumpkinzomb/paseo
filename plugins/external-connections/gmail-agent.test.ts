@@ -97,3 +97,73 @@ it("polls only while running, prunes deleted agents, and exposes counts without 
   await vi.advanceTimersByTimeAsync(120_000);
   expect(pollGmail).toHaveBeenCalledTimes(1);
 });
+
+it("delivers only trusted opaque wake events, retries explicit busy, and fences revoked or uncertain events", async () => {
+  vi.useFakeTimers();
+  const urgent = {
+    agentId: allowedId,
+    kind: "urgent" as const,
+    eventId: "111111111111111111111111",
+  };
+  const digest = {
+    agentId: allowedId,
+    kind: "digest" as const,
+    eventId: "222222222222222222222222",
+  };
+  const events = [urgent, digest];
+  let authorized = true;
+  let attempts = 0;
+  const settleGmailWake = vi.fn(async (event: (typeof events)[number]) => {
+    const index = events.findIndex(
+      (pending) => pending.eventId === event.eventId
+    );
+    if (index >= 0) events.splice(index, 1);
+  });
+  const wakeForGmail = vi.fn(
+    async ({
+      stillAuthorized,
+      ...event
+    }: (typeof urgent | typeof digest) & {
+      stillAuthorized: () => Promise<boolean>;
+    }) => {
+      expect(Object.keys(event).sort()).toEqual(["agentId", "eventId", "kind"]);
+      expect(await stillAuthorized()).toBe(true);
+      if (event.kind === "digest") return "uncertain";
+      return ++attempts === 1 ? "retry" : "accepted";
+    }
+  );
+  const server = {
+    builtinHost: {
+      isAgentActive: async () => true,
+      isGmailLead: async (id: string) => id === allowedId,
+      wakeForGmail,
+    },
+    handle: () => {},
+  } as unknown as PluginServerContext;
+  const service = {
+    gmailAccess: async () => [{ agentId: allowedId, pending: 2, gap: false }],
+    pollGmail: async () => {},
+    gmailWakes: async () => [...events],
+    authorizeGmailWake: async () => authorized,
+    settleGmailWake,
+  } as unknown as GoogleHostService;
+  const stop = startGmailInbox(server, service);
+  try {
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(wakeForGmail).toHaveBeenCalledTimes(2);
+    expect(settleGmailWake).toHaveBeenCalledExactlyOnceWith(
+      digest,
+      "uncertain"
+    );
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(wakeForGmail).toHaveBeenCalledTimes(3);
+    expect(settleGmailWake).toHaveBeenLastCalledWith(urgent, "accepted");
+    expect(events).toEqual([]);
+    events.push({ ...urgent, eventId: "333333333333333333333333" });
+    authorized = false;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(wakeForGmail).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+  }
+});

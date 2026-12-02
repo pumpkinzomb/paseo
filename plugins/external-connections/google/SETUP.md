@@ -66,3 +66,12 @@ the online daemon's next check, and inspect the pending count. Then ask the
 authorized agent to check Gmail; a different agent must not have access.
 This real account check is separate from fake-transport tests and is not
 performed automatically by installing Paseo.
+
+
+To verify automatic reporting separately, configure **아침 요약과 긴급 확인**
+for one independent Lead. Use a near-future time in your chosen timezone for
+a fixture digest. For urgency, first create a custom Gmail label and arrange
+for a test message to arrive in the Inbox with that exact label. An ordinary
+message or a misleadingly urgent subject without the selected label must not
+wake the Lead. Leave a busy test Lead running to verify no interruption, and
+remove access to verify pending triggers no longer authorize a wake.

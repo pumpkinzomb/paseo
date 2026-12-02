@@ -1,4 +1,14 @@
 import { googleReadScopes, GoogleReadError } from "./rest.mjs";
+import {
+  assertWakeSettings,
+  validateWake,
+  configureWake,
+  applyWakeFlags,
+  planWakes,
+  eventsFor,
+  acknowledgeWake,
+  labelIdPattern,
+} from "./gmail-wake.mjs";
 
 const entry = "paseo-gmail-inbox";
 const origin = "https://gmail.googleapis.com/gmail/v1/users/me/";
@@ -8,6 +18,7 @@ const messagePattern = /^[\w-]{1,64}$/;
 const MAX_AGENTS = 8;
 // Eight maximum records with 24 opaque IDs each fit the native store's 16 KiB cap.
 const MAX_PENDING = 24;
+const MAX_PENDING_WITH_WAKE = 16;
 const SAMPLE = 10;
 
 function failure(code) {
@@ -36,7 +47,12 @@ function cleanHeader(headers, key) {
 }
 
 /** Trusted adapter; only cursors, opaque routed message IDs and exact agent IDs are persisted in host secure storage. */
-export function createGmailInbox({ store, getAccessToken, request = fetch }) {
+export function createGmailInbox({
+  store,
+  getAccessToken,
+  request = fetch,
+  clock = Date.now,
+}) {
   let queue = Promise.resolve();
   function serialize(task) {
     const pending = queue.catch(() => {}).then(task);
@@ -61,9 +77,15 @@ export function createGmailInbox({ store, getAccessToken, request = fetch }) {
             typeof value.gap !== "boolean"
           )
             throw Error();
+          validateWake(value.wake, value.ids.length);
           return [
             agentKey(id),
-            { cursor: cursor(value.cursor), ids: value.ids, gap: value.gap },
+            {
+              cursor: cursor(value.cursor),
+              ids: value.ids,
+              gap: value.gap,
+              ...(value.wake ? { wake: value.wake } : {}),
+            },
           ];
         })
       );
@@ -72,9 +94,14 @@ export function createGmailInbox({ store, getAccessToken, request = fetch }) {
     }
   }
   function save(state) {
-    return state.size
-      ? store.write(entry, JSON.stringify([...state]))
-      : store.delete(entry);
+    if (!state.size) return store.delete(entry);
+    const data = JSON.stringify([...state]);
+    if (Buffer.byteLength(data) > 16384)
+      throw failure("GMAIL_ACCESS_STATE_LIMIT");
+    return store.write(entry, data);
+  }
+  function changed(next, current) {
+    return JSON.stringify(next) !== JSON.stringify(current);
   }
   async function get(path, params, signal) {
     signal?.throwIfAborted();
@@ -113,6 +140,33 @@ export function createGmailInbox({ store, getAccessToken, request = fetch }) {
     return cursor(
       (await get("profile", "fields=historyId", signal))?.historyId
     );
+  }
+  async function matchLabel(id, labelId, signal) {
+    const match = await get(
+      `messages/${id}`,
+      "format=minimal&fields=labelIds",
+      signal
+    );
+    return (
+      Array.isArray(match?.labelIds) &&
+      match.labelIds.some((id) => id === labelId)
+    );
+  }
+  async function findLabel(name, signal) {
+    if (name === null) return null;
+    const payload = await get("labels", "fields=labels(id,name,type)", signal);
+    const matches = Array.isArray(payload?.labels)
+      ? payload.labels.filter(
+          (label) => label.type === "user" && label.name === name
+        )
+      : [];
+    if (
+      matches.length !== 1 ||
+      typeof matches[0].id !== "string" ||
+      !labelIdPattern.test(matches[0].id)
+    )
+      throw failure("GMAIL_URGENT_LABEL_NOT_FOUND");
+    return matches[0].id;
   }
   async function sync(current, signal) {
     const since = current.cursor;
@@ -156,13 +210,44 @@ export function createGmailInbox({ store, getAccessToken, request = fetch }) {
       } while (nextPage);
     } catch (error) {
       if (error?.code !== "GMAIL_HISTORY_EXPIRED") throw error;
-      return { cursor: await baseline(signal), ids: current.ids, gap: true };
+      const rebased = { ...current, cursor: await baseline(signal), gap: true };
+      if (rebased.wake) rebased.wake = planWakes(rebased.wake, true, clock());
+      return rebased;
     }
-    const ids = [...new Set([...current.ids, ...messageIds])];
+    const allIds = [...new Set([...current.ids, ...messageIds])];
+    const limit = current.wake ? MAX_PENDING_WITH_WAKE : MAX_PENDING;
+    const ids = allIds.slice(-limit);
+    let wake = current.wake;
+    if (wake?.labelId && messageIds.size) {
+      const previouslyQueued = new Set(current.ids);
+      const fresh = ids.filter((id) => !previouslyQueued.has(id));
+      const flags = await Promise.all(
+        fresh.map(async (id) =>
+          (await matchLabel(id, wake.labelId, signal)) ? id : null
+        )
+      );
+      wake = applyWakeFlags(
+        wake,
+        current.ids,
+        ids,
+        new Set(flags.filter(Boolean))
+      );
+    } else if (wake) {
+      wake = applyWakeFlags(wake, current.ids, ids, new Set());
+    }
     return {
       cursor: latest,
-      ids: ids.slice(-MAX_PENDING),
-      gap: current.gap || ids.length > MAX_PENDING,
+      ids,
+      gap: current.gap || allIds.length > limit,
+      ...(wake
+        ? {
+            wake: planWakes(
+              wake,
+              ids.length > 0 || current.gap || allIds.length > limit,
+              clock()
+            ),
+          }
+        : {}),
     };
   }
   function asStatus(state) {
@@ -170,6 +255,15 @@ export function createGmailInbox({ store, getAccessToken, request = fetch }) {
       agentId,
       pending: value.ids.length,
       gap: value.gap,
+      ...(value.wake
+        ? {
+            wake: {
+              digest: value.wake.digest,
+              urgentLabel: value.wake.urgentLabel,
+              uncertain: value.wake.uncertain === true,
+            },
+          }
+        : {}),
     }));
   }
   return {
@@ -190,6 +284,79 @@ export function createGmailInbox({ store, getAccessToken, request = fetch }) {
         }
         return asStatus(state);
       }),
+    configureWake: (id, settings, signal) =>
+      serialize(async () => {
+        assertWakeSettings(settings);
+        const key = agentKey(id);
+        const state = await read();
+        let current = state.get(key);
+        if (!current) throw failure("GMAIL_AGENT_NOT_AUTHORIZED");
+        // Establish a current baseline before enabling/changing an urgency label.
+        if (
+          settings.urgentLabel &&
+          settings.urgentLabel !== current.wake?.urgentLabel
+        )
+          current = await sync(current, signal);
+        const labelId =
+          settings.urgentLabel &&
+          settings.urgentLabel === current.wake?.urgentLabel
+            ? current.wake.labelId
+            : await findLabel(settings.urgentLabel, signal);
+        const next = { ...current };
+        if (!settings.digest && !labelId) delete next.wake;
+        else {
+          next.ids = current.ids.slice(-MAX_PENDING_WITH_WAKE);
+          next.gap = current.gap || next.ids.length < current.ids.length;
+          next.wake = configureWake(
+            current.wake,
+            settings,
+            labelId,
+            current.ids.length,
+            clock()
+          );
+          next.wake = applyWakeFlags(
+            next.wake,
+            current.ids,
+            next.ids,
+            new Set()
+          );
+        }
+        signal?.throwIfAborted();
+        state.set(key, next);
+        await save(state);
+        return asStatus(state);
+      }),
+    wakes: () =>
+      serialize(async () =>
+        [...(await read())].flatMap(([id, record]) =>
+          eventsFor(id, record.wake)
+        )
+      ),
+    authorizedWake: (event) =>
+      serialize(async () => {
+        const wake = (await read()).get(agentKey(event.agentId))?.wake;
+        return eventsFor(event.agentId, wake).some(
+          (item) => item.kind === event.kind && item.eventId === event.eventId
+        );
+      }),
+    settleWake: (event, outcome) =>
+      serialize(async () => {
+        if (outcome !== "accepted" && outcome !== "uncertain") return;
+        const state = await read();
+        const key = agentKey(event.agentId);
+        const current = state.get(key);
+        if (!current?.wake) return;
+        const next = acknowledgeWake(current.wake, event);
+        if (next === current.wake) return;
+        state.set(key, {
+          ...current,
+          wake: {
+            ...next,
+            uncertain: current.wake.uncertain || outcome === "uncertain",
+          },
+        });
+        await save(state);
+      }),
     poll: (signal) =>
       serialize(async () => {
         const state = await read();
@@ -197,17 +364,13 @@ export function createGmailInbox({ store, getAccessToken, request = fetch }) {
           signal?.throwIfAborted();
           const next = await sync(current, signal);
           signal?.throwIfAborted();
-          if (
-            next.cursor !== current.cursor ||
-            next.ids.length !== current.ids.length ||
-            next.gap !== current.gap
-          ) {
+          if (changed(next, current)) {
             state.set(key, next);
             await save(state);
           }
         }
       }),
-    check: (id, signal) =>
+    check: (id, signal, kind = "digest") =>
       serialize(async () => {
         const key = agentKey(id);
         const state = await read();
@@ -216,15 +379,18 @@ export function createGmailInbox({ store, getAccessToken, request = fetch }) {
         const next = await sync(current, signal);
         // Persist the sync before loading envelopes, but leave queued IDs in place
         // if an upstream failure or cancellation prevents delivering the batch.
-        if (
-          next.cursor !== current.cursor ||
-          next.ids.length !== current.ids.length ||
-          next.gap !== current.gap
-        ) {
+        if (changed(next, current)) {
           state.set(key, next);
           await save(state);
         }
-        const ids = next.ids.slice(0, SAMPLE);
+        const eligible =
+          kind === "urgent"
+            ? next.ids.filter((_id, index) =>
+                ["1", "2"].includes(next.wake?.flags[index])
+              )
+            : next.ids;
+        const ids = eligible.slice(0, SAMPLE);
+        const processed = new Set(ids);
         const sample = (
           await Promise.all(
             ids.map(async (messageId) => {
@@ -243,15 +409,28 @@ export function createGmailInbox({ store, getAccessToken, request = fetch }) {
           )
         ).filter(Boolean);
         signal?.throwIfAborted();
-        const remaining = next.ids.slice(ids.length);
-        if (ids.length || next.gap) {
-          state.set(key, { cursor: next.cursor, ids: remaining, gap: false });
+        const remaining = next.ids.filter((mailId) => !processed.has(mailId));
+        if (ids.length || (next.gap && kind !== "urgent")) {
+          const gap = kind === "urgent" && next.gap;
+          const wake = next.wake
+            ? planWakes(
+                applyWakeFlags(next.wake, next.ids, remaining, new Set()),
+                remaining.length > 0 || gap,
+                clock()
+              )
+            : undefined;
+          state.set(key, {
+            cursor: next.cursor,
+            ids: remaining,
+            gap,
+            ...(wake ? { wake } : {}),
+          });
           await save(state);
         }
         return {
           gap: next.gap,
           checkedCount: ids.length,
-          remaining: remaining.length,
+          remaining: eligible.length - ids.length,
           sample,
         };
       }),

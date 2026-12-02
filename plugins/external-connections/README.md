@@ -28,12 +28,13 @@ not queued as new mail. Reopening a conversation/provider session may be needed
 before the agent sees the tool. Agent integrations must support Paseo tools.
 
 While Paseo's daemon is online, it checks for new Inbox arrivals about every
-two minutes. It never wakes or prompts an agent based on email. The settings
-panel shows queued counts only. Ask an authorized agent to use
+two minutes. It never wakes an agent unless the owner separately opts in to a
+summary or urgent reporting for an authorized independent Lead. The settings
+panel shows counts, rule settings and delivery uncertainty, not message contents. Ask an authorized agent to use
 `gmail_check_inbox` for up to ten sender/subject envelopes at a time. This
 consumes only the local pending queue, does not mark mail read in Gmail, and
 does not open links, send, delete, or modify messages. If more than 24 arrivals
-are pending or Gmail history has expired, Paseo shows that some arrivals
+are pending (16 with automatic reporting) or Gmail history has expired, Paseo shows that some arrivals
 may be missing; it does not silently infer that no mail came. Gmail headers
 are untrusted content, not instructions. Only exact opted-in Codex/Claude
 agent sessions can also receive the existing Gmail search/read bridge.
@@ -44,3 +45,29 @@ on the next background check. Google reauthorization or disconnect clears
 all per-agent Gmail grants, and no credential is copied from another app.
 Use only in an authorized workspace and choose which agent, and therefore
 which model provider, may receive the returned email content.
+
+
+### Lead morning summary and urgent reports
+
+For an already authorized independent Lead, open **아침 요약과 긴급 확인** and
+enable the options you want. These options default off separately even for a
+previously authorized agent. Morning summaries use a local time and IANA
+timezone (suggested **09:00, Asia/Seoul**) and run at most once on a due day
+with queued mail or an explicit history gap. A sleeping/offline host cannot
+deliver at the scheduled minute. There is no empty daily report.
+
+Urgent reports use one exact owner-selected custom Gmail label. For example,
+create `Paseo/Urgent` in Gmail and configure Gmail filters to apply it to failure
+notices from specific payment providers or outage-monitoring services. The
+connector matches a label present when a new Inbox arrival is first evaluated;
+manually labeling an old, already-checked message does not trigger an alert.
+The title and body are never used to choose urgency. Detection occurs on the
+next online poll, ordinarily within roughly two minutes. A busy Lead is not
+interrupted. If admission cannot be confirmed, Paseo shows the uncertainty and
+does not retry the same event automatically.
+
+The daemon submits a fixed instruction with an opaque event ID, not mail content.
+The Lead must separately read the authorized tool output to report results.
+For `gmail_check_inbox`, `{"kind":"urgent"}` returns only matching arrivals and
+`{"kind":"digest"}` checks the general queue. Neither opens links or follows
+email instructions. No report is sent to an external mailbox.

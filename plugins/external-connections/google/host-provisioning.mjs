@@ -150,6 +150,22 @@ export function createHostGoogleService({
       async pollGmail(signal) {
         if (await configured()) return (await ensure()).pollGmail(signal);
       },
+      async configureGmailWake(input) {
+        if (!(await configured())) throw new Error("GOOGLE_SETUP_REQUIRED");
+        return (await ensure()).configureGmailWake(input);
+      },
+      async gmailWakes() {
+        return (await configured()) ? (await ensure()).gmailWakes() : [];
+      },
+      async authorizeGmailWake(event) {
+        return (
+          (await configured()) && (await ensure()).authorizeGmailWake(event)
+        );
+      },
+      async settleGmailWake(event, outcome) {
+        if (await configured())
+          await (await ensure()).settleGmailWake(event, outcome);
+      },
       closeAgent(agentId) {
         if (prepared) prepared.closeAgent(agentId);
       },

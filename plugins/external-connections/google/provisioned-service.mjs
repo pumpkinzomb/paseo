@@ -151,6 +151,13 @@ export function createProvisionedGoogleService({
       canReadGmail: async (id) => (await serialize(current)).canReadGmail(id),
       checkGmail: async (input) => (await serialize(current)).checkGmail(input),
       pollGmail: async (signal) => (await serialize(current)).pollGmail(signal),
+      configureGmailWake: async (input) =>
+        (await serialize(current)).configureGmailWake(input),
+      gmailWakes: async () => (await serialize(current)).gmailWakes(),
+      authorizeGmailWake: async (event) =>
+        (await serialize(current)).authorizeGmailWake(event),
+      settleGmailWake: async (event, outcome) =>
+        (await serialize(current)).settleGmailWake(event, outcome),
       closeAgent: (agentId) => {
         if (service) service.closeAgent(agentId);
       },

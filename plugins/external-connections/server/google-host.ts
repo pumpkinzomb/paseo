@@ -4,7 +4,11 @@ import { pathToFileURL } from "node:url";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { GoogleConnectionService } from "./google-controller.js";
 import { z } from "zod";
-import type { GmailGrant } from "../shared/gmail-rpc.js";
+import type {
+  GmailGrant,
+  GmailWakeOptions,
+  GmailWakeEvent,
+} from "../shared/gmail-rpc.js";
 
 export interface GoogleHostService extends GoogleConnectionService {
   openAgent(input: { agentId: string; provider: string }): Promise<{
@@ -18,7 +22,21 @@ export interface GoogleHostService extends GoogleConnectionService {
     allowed: boolean;
   }): Promise<GmailGrant[]>;
   canReadGmail(id: string): Promise<boolean>;
-  checkGmail(input: { agentId: string; signal: AbortSignal }): Promise<unknown>;
+  checkGmail(input: {
+    agentId: string;
+    signal: AbortSignal;
+    kind?: "digest" | "urgent";
+  }): Promise<unknown>;
+  configureGmailWake(input: {
+    agentId: string;
+    wake: GmailWakeOptions;
+  }): Promise<GmailGrant[]>;
+  gmailWakes(): Promise<GmailWakeEvent[]>;
+  authorizeGmailWake(event: GmailWakeEvent): Promise<boolean>;
+  settleGmailWake(
+    event: GmailWakeEvent,
+    outcome: "accepted" | "uncertain"
+  ): Promise<void>;
   pollGmail(signal: AbortSignal): Promise<void>;
   closeAgent(agentId: string): void;
   dispose(): Promise<void>;
@@ -44,6 +62,10 @@ const serviceSchema = z.custom<GoogleHostService>(
       "canReadGmail",
       "checkGmail",
       "pollGmail",
+      "configureGmailWake",
+      "gmailWakes",
+      "authorizeGmailWake",
+      "settleGmailWake",
     ].every((key) => typeof value[key] === "function")
 );
 export const bridgeSessionSchema = z.object({
@@ -147,6 +169,13 @@ export function deferredGoogleService(
       tracked(async () => (await service).checkGmail(input)),
     pollGmail: (signal) =>
       tracked(async () => (await service).pollGmail(signal)),
+    configureGmailWake: (input) =>
+      tracked(async () => (await service).configureGmailWake(input)),
+    gmailWakes: () => tracked(async () => (await service).gmailWakes()),
+    authorizeGmailWake: (event) =>
+      tracked(async () => (await service).authorizeGmailWake(event)),
+    settleGmailWake: (event, outcome) =>
+      tracked(async () => (await service).settleGmailWake(event, outcome)),
     closeAgent: (agentId) => {
       void tracked(async () => (await service).closeAgent(agentId)).catch(
         () => {}

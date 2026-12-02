@@ -2,12 +2,48 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
 const agentId = z.uuid();
+export const gmailWakeOptions = z
+  .object({
+    digest: z
+      .object({
+        time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+        timezone: z
+          .string()
+          .min(1)
+          .max(48)
+          .refine((value) => {
+            try {
+              new Intl.DateTimeFormat("en", { timeZone: value });
+              return true;
+            } catch {
+              return false;
+            }
+          }),
+      })
+      .strict()
+      .nullable(),
+    urgentLabel: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .regex(/^[^\p{Cc}\p{Cf}]+$/u)
+      .nullable(),
+  })
+  .strict();
+export type GmailWakeOptions = z.output<typeof gmailWakeOptions>;
+export type GmailWakeEvent = {
+  agentId: string;
+  kind: "digest" | "urgent";
+  eventId: string;
+};
 export const gmailGrants = z
   .array(
     z.object({
       agentId,
       pending: z.number().int().min(0).max(24),
       gap: z.boolean(),
+      wake: gmailWakeOptions.extend({ uncertain: z.boolean() }).optional(),
     })
   )
   .max(8);
@@ -22,7 +58,14 @@ export const gmailAccessRpc = defineRpc({
 });
 export const gmailChangeRpc = defineRpc({
   name: "google.gmail.change",
-  input: z.object({ agentId, allowed: z.boolean() }).strict(),
+  input: z
+    .object({
+      agentId,
+      allowed: z.boolean(),
+      wake: gmailWakeOptions.optional(),
+    })
+    .strict()
+    .refine((value) => value.allowed || value.wake === undefined),
   output: z.object({ grants: gmailGrants }),
 });
 export type GmailAccess = z.output<typeof status>;

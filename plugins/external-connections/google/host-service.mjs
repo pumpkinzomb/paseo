@@ -14,6 +14,7 @@ export function createGoogleConnectionService({
   openCallback = startGoogleOAuthCallback,
   createBridge = createGoogleMcpBridge,
   isAgentActive = async () => true,
+  clock = Date.now,
 } = {}) {
   const account = "paseo-google";
   let phase = null;
@@ -50,6 +51,7 @@ export function createGoogleConnectionService({
     : createGmailInbox({
         store,
         request,
+        clock,
         getAccessToken: (scope) => broker.getAccessToken({ account, scope }),
       });
   // A bridge wrapper exposes no credentials through status/begin RPC.
@@ -259,7 +261,7 @@ export function createGoogleConnectionService({
           inbox.allowed(agentId)
         );
       },
-      async checkGmail({ agentId, signal }) {
+      async checkGmail({ agentId, signal, kind }) {
         ready();
         const guard = AbortSignal.any([
           ...(signal ? [signal] : []),
@@ -273,12 +275,65 @@ export function createGoogleConnectionService({
         )
           throw new Error("GMAIL_AGENT_NOT_AUTHORIZED");
         guard.throwIfAborted();
-        const result = await inbox.check(agentId, guard);
+        const result = await inbox.check(agentId, guard, kind);
         guard.throwIfAborted();
         if (!(await isAgentActive(agentId)))
           throw new Error("GMAIL_AGENT_NOT_AUTHORIZED");
         guard.throwIfAborted();
         return result;
+      },
+      async configureGmailWake({ agentId, wake }) {
+        ready();
+        const guard = AbortSignal.any([
+          inboxAbort.signal,
+          AbortSignal.timeout(20000),
+        ]);
+        if (
+          phase ||
+          revokedInboxAgents.has(agentId) ||
+          !(await isAgentActive(agentId))
+        )
+          throw new Error("GMAIL_AGENT_NOT_AUTHORIZED");
+        const state = await broker.status(account);
+        if (!state.scopes.includes(googleReadScopes.gmail))
+          throw new Error("GMAIL_SCOPE_NOT_GRANTED");
+        guard.throwIfAborted();
+        return inbox.configureWake(agentId, wake, guard);
+      },
+      async gmailWakes() {
+        ready();
+        const state = await broker.status(account);
+        return phase || !state.scopes.includes(googleReadScopes.gmail)
+          ? []
+          : inbox.wakes();
+      },
+      async authorizeGmailWake(event) {
+        ready();
+        const guard = inboxAbort.signal;
+        if (
+          phase ||
+          revokedInboxAgents.has(event.agentId) ||
+          !(await isAgentActive(event.agentId))
+        )
+          return false;
+        const state = await broker.status(account);
+        if (
+          phase ||
+          revokedInboxAgents.has(event.agentId) ||
+          !state.scopes.includes(googleReadScopes.gmail)
+        )
+          return false;
+        const current = await inbox.authorizedWake(event);
+        return (
+          !guard.aborted &&
+          !phase &&
+          !revokedInboxAgents.has(event.agentId) &&
+          current
+        );
+      },
+      async settleGmailWake(event, outcome) {
+        if (disposed || phase) return;
+        return inbox.settleWake(event, outcome);
       },
       async pollGmail(signal) {
         ready();

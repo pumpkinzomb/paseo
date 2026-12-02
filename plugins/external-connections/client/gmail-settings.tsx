@@ -5,12 +5,96 @@ import {
   SettingsCard,
   SettingsInput,
   SettingsRow,
+  SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
 import {
   gmailAccessRpc,
   gmailChangeRpc,
+  gmailWakeOptions,
   type GmailAccess,
+  type GmailGrant,
+  type GmailWakeOptions,
 } from "../shared/gmail-rpc.js";
+
+function GmailWakeForm({
+  grant,
+  busy,
+  onSave,
+}: {
+  grant: GmailGrant;
+  busy: boolean;
+  onSave(wake: GmailWakeOptions): void;
+}) {
+  const [digest, setDigest] = useState(Boolean(grant.wake?.digest));
+  const [urgent, setUrgent] = useState(Boolean(grant.wake?.urgentLabel));
+  const [time, setTime] = useState(grant.wake?.digest?.time ?? "09:00");
+  const [timezone, setTimezone] = useState(
+    grant.wake?.digest?.timezone ?? "Asia/Seoul"
+  );
+  const [label, setLabel] = useState(grant.wake?.urgentLabel ?? "Paseo/Urgent");
+  const parsed = gmailWakeOptions.safeParse({
+    digest: digest ? { time: time.trim(), timezone: timezone.trim() } : null,
+    urgentLabel: urgent ? label.trim() : null,
+  });
+  return (
+    <>
+      <SettingsRow
+        label="리드 자동 보고"
+        hint="이 권한을 가진 독립 리드에서만 켤 수 있습니다. 이미 작업 중이면 중단하지 않고 여유가 생긴 뒤 다시 시도합니다."
+      />
+      <SettingsSwitch
+        label="아침 메일 요약"
+        hint="새 메일이 있는 날 지정 시각 이후 한 번 확인합니다."
+        value={digest}
+        onValueChange={setDigest}
+        disabled={busy}
+      />
+      {digest ? (
+        <>
+          <SettingsInput
+            label="메일 요약 시각 (24시간제)"
+            initialValue={time}
+            placeholder="09:00"
+            onChangeText={setTime}
+            disabled={busy}
+          />
+          <SettingsInput
+            label="시간대 (IANA 이름)"
+            initialValue={timezone}
+            placeholder="Asia/Seoul"
+            onChangeText={setTimezone}
+            disabled={busy}
+          />
+        </>
+      ) : null}
+      <SettingsSwitch
+        label="긴급 메일 확인"
+        hint="새 메일 중 지정한 Gmail 라벨과 일치하면 다음 수신 확인 주기에 리드를 깨웁니다."
+        value={urgent}
+        onValueChange={setUrgent}
+        disabled={busy}
+      />
+      {urgent ? (
+        <SettingsInput
+          label="기존 Gmail 라벨 이름"
+          initialValue={label}
+          placeholder="Paseo/Urgent"
+          onChangeText={setLabel}
+          disabled={busy}
+          hint="Gmail에서 결제 실패나 장애 등 필요한 발신자·조건에 맞는 필터를 만들어 같은 라벨을 적용하세요. 메일 본문이나 제목으로 긴급 여부를 판단하지 않습니다."
+        />
+      ) : null}
+      <SettingsAction
+        label="이 리드의 자동 보고 설정"
+        actionLabel="저장"
+        onPress={() => {
+          if (parsed.success) onSave(parsed.data);
+        }}
+        disabled={busy || !parsed.success}
+      />
+    </>
+  );
+}
 
 export function GmailSettings({ connected }: { connected: boolean }) {
   const getAccess = useRpc(gmailAccessRpc);
@@ -18,6 +102,7 @@ export function GmailSettings({ connected }: { connected: boolean }) {
   const [access, setAccess] = useState<GmailAccess | null>(null);
   const [agentId, setAgentId] = useState("");
   const [confirmation, setConfirmation] = useState<string>();
+  const [editingWake, setEditingWake] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [version, setRefresh] = useState(0);
@@ -50,26 +135,45 @@ export function GmailSettings({ connected }: { connected: boolean }) {
       if (timer) clearInterval(timer);
     };
   }, [connected, getAccess, version]);
-  async function updateAccess(id: string, allowed: boolean) {
+  async function updateAccess(
+    id: string,
+    allowed: boolean,
+    wake?: GmailWakeOptions
+  ) {
     if (busy) return;
-    if (allowed && confirmation !== id) {
+    if (allowed && !wake && confirmation !== id) {
       setConfirmation(id);
       return;
     }
     setBusy(true);
     setError(undefined);
     try {
-      const result = await changeAccess({ agentId: id, allowed });
+      const result = await changeAccess({
+        agentId: id,
+        allowed,
+        ...(wake ? { wake } : {}),
+      });
       setAccess({
         state: result.grants.length ? "watching" : "inactive",
         grants: result.grants,
       });
       setConfirmation(undefined);
+      setEditingWake(undefined);
       refresh();
-    } catch {
-      setError(
-        "권한을 변경하지 못했습니다. 같은 호스트의 보관되지 않은 에이전트 ID와 Gmail 읽기 인증을 확인해 주세요."
-      );
+    } catch (failure) {
+      const error = failure instanceof Error ? failure.message : "";
+      if (error.includes("GMAIL_URGENT_LABEL_NOT_FOUND"))
+        setError(
+          "해당 Gmail 라벨이 없습니다. Gmail에 만든 사용자 라벨의 정확한 이름을 입력하세요."
+        );
+      else if (error.includes("GMAIL_WAKE_REQUIRES_LEAD"))
+        setError("자동 보고는 이 호스트의 독립 리드에서만 켤 수 있습니다.");
+      else
+        setError(
+          wake
+            ? "자동 보고 설정을 저장하지 못했습니다. Gmail 읽기 연결과 수신 라벨을 확인해 주세요."
+            : "권한을 변경하지 못했습니다. 같은 호스트의 보관되지 않은 에이전트 ID와 Gmail 읽기 인증을 확인해 주세요."
+        );
     } finally {
       setBusy(false);
     }
@@ -91,7 +195,7 @@ export function GmailSettings({ connected }: { connected: boolean }) {
         label="Gmail 새 메일"
         hint={
           status +
-          ". 허용한 에이전트만 새 메일을 확인할 수 있습니다. 데몬이 켜져 있을 때 약 2분마다 수신 여부만 확인하며 메일 때문에 에이전트를 자동 실행하지 않습니다."
+          ". 데몬이 켜져 있을 때 약 2분마다 수신 여부를 확인합니다. 독립 리드의 아침 요약·긴급 확인은 별도로 켜야 작동합니다."
         }
         error={error}
       />
@@ -120,18 +224,54 @@ export function GmailSettings({ connected }: { connected: boolean }) {
             onPress={() => updateAccess(target, true)}
             disabled={busy || !validId}
           />
-          {(access?.grants ?? []).map(({ agentId: id, pending, gap }) => (
-            <SettingsAction
-              key={id}
-              label={id}
-              hint={`${pending}건 대기${
-                gap ? " · 일부 수신 기록 누락 가능" : ""
-              }`}
-              actionLabel="권한 제거"
-              onPress={() => updateAccess(id, false)}
-              disabled={busy}
-            />
-          ))}
+          {(access?.grants ?? []).map((grant) => {
+            const { agentId: id, pending, gap, wake } = grant;
+            return (
+              <SettingsCard key={id}>
+                <SettingsRow
+                  label={id}
+                  hint={
+                    `${pending}건 대기${
+                      gap ? " · 일부 수신 기록 누락 가능" : ""
+                    }` +
+                    (wake?.digest
+                      ? ` · 매일 ${wake.digest.time} (${wake.digest.timezone})`
+                      : "") +
+                    (wake?.urgentLabel
+                      ? ` · 긴급 라벨: ${wake.urgentLabel}`
+                      : "")
+                  }
+                />
+                {wake?.uncertain ? (
+                  <SettingsRow
+                    label="자동 보고 전달 확인 필요"
+                    hint="이전에 전달 여부를 확인하지 못해 같은 이벤트를 자동으로 다시 보내지 않습니다. 리드 대화나 받은편지함을 직접 확인하세요."
+                  />
+                ) : null}
+                <SettingsAction
+                  label="아침 요약과 긴급 확인"
+                  actionLabel={editingWake === id ? "닫기" : "설정"}
+                  onPress={() =>
+                    setEditingWake(editingWake === id ? undefined : id)
+                  }
+                  disabled={busy}
+                />
+                {editingWake === id ? (
+                  <GmailWakeForm
+                    grant={grant}
+                    busy={busy}
+                    onSave={(next) => void updateAccess(id, true, next)}
+                  />
+                ) : null}
+                <SettingsAction
+                  label="이 에이전트의 Gmail 읽기 권한"
+                  actionLabel="권한 제거"
+                  onPress={() => updateAccess(id, false)}
+                  disabled={busy}
+                />
+              </SettingsCard>
+            );
+          })}
         </>
       ) : null}
     </SettingsCard>
