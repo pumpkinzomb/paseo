@@ -1,8 +1,11 @@
+import { assertDesktopTestWindowPolicy } from "./support/window-policy.mjs";
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron, expect } from "playwright/test";
+
+assertDesktopTestWindowPolicy();
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), "paseo-window-startup-")));
 const modulePath = fileURLToPath(new URL("../dist/window/show-when-ready.js", import.meta.url));

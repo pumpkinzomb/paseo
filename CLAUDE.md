@@ -15,6 +15,16 @@ report tested changes for separate deployment. Unrelated existing work in the
 original checkout must remain untouched. This is workflow isolation, not an
 OS security sandbox; arbitrary shell access is not confined by these rules.
 
+## Desktop tests must not take over the user's screen
+
+Run automated Electron checks with a separate profile and no visible or
+focusable windows. For the browser identity regression use
+`PASEO_DESKTOP_BROWSER_IDENTITY_ONLY=1` with the browser-tabs E2E command;
+the harness enforces hidden mode and checks the OS-level window state.
+Foreground Electron test scripts on Mac and Windows stop before launch by
+default. Set `PASEO_DESKTOP_ALLOW_VISIBLE_TESTS=1` only after the user agrees
+to a window opening. Leave their normal development windows alone.
+
 ## Dependency preparation in every worktree
 
 Do not run `npm ci`/`npm install` or copy an existing `node_modules` merely to

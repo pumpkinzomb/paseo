@@ -6,6 +6,29 @@ import {
 } from "./browser-proxy/partition.js";
 
 export const PASEO_BROWSER_PROFILE_PARTITION = "persist:paseo-browser";
+// Electron builds on Chromium. Keep its native platform, engine and reduced
+// Chromium version, but omit the Electron/app product tokens from page requests.
+// Don't invent a version or modify Chromium's client hints.
+export function chromiumBrowserUserAgent(userAgent: string): string {
+  const match =
+    /^(Mozilla\/5\.0 \([^\r\n]*?\) AppleWebKit\/[\d.]+ \(KHTML, like Gecko\)) [^\r\n]*?\b(Chrome\/[\d.]+)\b[^\r\n]*? (Safari\/[\d.]+)$/u.exec(
+      userAgent,
+    );
+  if (!match || !/\bElectron\/[\d.]+\b/u.test(userAgent)) return userAgent;
+  const [, enginePrefix, chromium, safari] = match;
+  return `${enginePrefix.trimEnd()} ${chromium} ${safari}`;
+}
+
+export function prepareChromiumBrowserProfile(profile: {
+  getUserAgent(): string;
+  setUserAgent(value: string): void;
+}): string {
+  const nativeUserAgent = profile.getUserAgent();
+  const userAgent = chromiumBrowserUserAgent(nativeUserAgent);
+  if (userAgent !== nativeUserAgent) profile.setUserAgent(userAgent);
+  return userAgent;
+}
+
 const LEGACY_BROWSER_ID_PATTERN =
   /^(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|\d{13,}-[0-9a-f]+)$/i;
 const MAX_LEGACY_BROWSER_PROFILES = 1000;

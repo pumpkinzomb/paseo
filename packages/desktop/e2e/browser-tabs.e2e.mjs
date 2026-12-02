@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { assertDesktopTestWindowPolicy } from "./support/window-policy.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { createServer } from "node:http";
@@ -224,6 +225,16 @@ async function startTargetPage() {
       response.end(fillFixture);
       return;
     }
+    if (request.url === "/chromium-identity") {
+      const userAgent = (request.headers["user-agent"] ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;");
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(
+        `<!doctype html><h1>Chromium identity</h1><pre id="received-ua">${userAgent}</pre>`,
+      );
+      return;
+    }
     if (request.url === CSP_PAGE_PATH) {
       response.writeHead(200, {
         "content-type": "text/html; charset=utf-8",
@@ -257,6 +268,80 @@ async function startTargetPage() {
   const address = server.address();
   assert(address && typeof address !== "string", "Target page did not bind a TCP port");
   return { server, url: `http://127.0.0.1:${address.port}/` };
+}
+
+async function verifyChromiumIdentity(page, client, targetUrl, scope) {
+  const url = new URL("/chromium-identity", targetUrl).href;
+  const shell = await page.evaluate(() => navigator.userAgent);
+  const expectedChromium = shell.match(/\bChrome\/[\d.]+\b/u)?.[0];
+  assert(
+    expectedChromium && /\bElectron\//u.test(shell),
+    "Expected unchanged desktop shell identity",
+  );
+  const assertIdentity = ({ http, javascript }, profile) => {
+    assert(
+      http === javascript,
+      `HTTP and JavaScript identity disagree in the ${profile} partition`,
+    );
+    assert(
+      http.includes(expectedChromium) && !/\b(?:Electron|Paseo)\//iu.test(http),
+      `The ${profile} partition does not report its native Chromium version: ${http}`,
+    );
+  };
+  const readIdentity =
+    "() => ({http: document.getElementById('received-ua').textContent, javascript: navigator.userAgent})";
+  const { browserId } = await callBrowserTool(client, "browser_new_tab", {
+    url,
+    profile: "shared",
+  });
+  assert(browserId, "No browser ID for the shared partition");
+  try {
+    await callBrowserTool(client, "browser_wait", {
+      browserId,
+      text: "Chromium identity",
+      timeoutMs: 15_000,
+    });
+    const result = await callBrowserTool(client, "browser_evaluate", {
+      browserId,
+      function: readIdentity,
+    });
+    assertIdentity(JSON.parse(result.resultJson), "shared");
+  } finally {
+    await callBrowserTool(client, "browser_close_tab", { browserId });
+  }
+  // This suite uses the public MCP test caller, not a provider-bound agent RPC.
+  // Use the trusted desktop profile IPC and real webview for the agent partition.
+  const isolated = await page.evaluate(
+    async ({ url, scope, readIdentity }) => {
+      const partition = await window.paseoDesktop.browser.prepareAgentProfile(scope);
+      const guest = document.createElement("webview");
+      guest.setAttribute("partition", partition);
+      guest.setAttribute("src", url);
+      try {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Agent webview did not load")), 12_000);
+          guest.addEventListener(
+            "did-finish-load",
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+          document.body.appendChild(guest);
+        });
+        return await guest.executeJavaScript(`(${readIdentity})()`);
+      } finally {
+        guest.remove();
+      }
+    },
+    { url, scope, readIdentity },
+  );
+  assertIdentity(isolated, "agent");
+  assert(
+    (await page.evaluate(() => navigator.userAgent)) === shell,
+    "Browser policy altered the desktop shell",
+  );
 }
 
 async function closeServer(server) {
@@ -1232,6 +1317,8 @@ async function main() {
   const artifactDir =
     process.env.PASEO_DESKTOP_BROWSER_E2E_ARTIFACT_DIR ??
     fs.mkdtempSync(path.join(os.tmpdir(), "paseo-desktop-browser-e2e-artifacts-"));
+  const identityOnly = process.env.PASEO_DESKTOP_BROWSER_IDENTITY_ONLY === "1";
+  assertDesktopTestWindowPolicy({ background: identityOnly });
   const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-desktop-browser-e2e-"));
   fs.mkdirSync(artifactDir, { recursive: true });
   const paseoHome = path.join(runtimeDir, "paseo-home");
@@ -1334,6 +1421,7 @@ async function main() {
           EXPO_DEV_URL: `http://localhost:${expoPort}`,
           PASEO_ELECTRON_REMOTE_DEBUGGING_PORT: String(cdpPort),
           PASEO_ELECTRON_USER_DATA_DIR: userData,
+          ...(identityOnly ? { PASEO_ELECTRON_TEST_BACKGROUND: "1" } : {}),
           PASEO_ELECTRON_FLAGS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${cdpPort}`,
         },
       },
@@ -1347,6 +1435,36 @@ async function main() {
     await hideDeveloperToasts(page);
     const status = await waitForDesktopStatus(page);
     await settleDesktopStartup(page);
+
+    if (identityOnly) {
+      const assertHidden = async () =>
+        assert(
+          await evaluateDesktopWindow(
+            inspectorPort,
+            "return win.isVisible() === false && win.isFocused() === false;",
+          ),
+          "Native test window became visible or focused",
+        );
+      await assertHidden();
+      const callerAgentId = await createCallerAgent(daemonPort);
+      await page.getByTestId(`sidebar-workspace-row-${status.serverId}:${workspaceIds[0]}`).click();
+      const transport = new StreamableHTTPClientTransport(
+        new URL(
+          `http://127.0.0.1:${daemonPort}/mcp/agents?callerAgentId=${encodeURIComponent(callerAgentId)}`,
+        ),
+      );
+      client = await experimental_createMCPClient({ transport });
+      await verifyChromiumIdentity(page, client, target.url, {
+        serverId: status.serverId,
+        workspaceId: workspaceIds[0],
+        agentId: callerAgentId,
+      });
+      await assertHidden();
+      console.log(
+        "Embedded Chromium HTTP and JavaScript identities passed in shared and agent tabs.",
+      );
+      return;
+    }
 
     const checkPluginLinks = () =>
       runPluginLinksRegression({
@@ -1395,6 +1513,11 @@ async function main() {
       ),
     );
     client = await experimental_createMCPClient({ transport });
+    await verifyChromiumIdentity(page, client, target.url, {
+      serverId: status.serverId,
+      workspaceId: workspaceIds[0],
+      agentId: callerAgentId,
+    });
     const report = await runRegression({
       page,
       client,

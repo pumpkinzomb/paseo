@@ -96,6 +96,7 @@ import {
   getPaseoBrowserProfileSessions,
   listDiskHostBrowserProxyPartitions,
   listPaseoBrowserProfileGuests,
+  prepareChromiumBrowserProfile,
   readHostBrowserProxyPartitions,
   readLegacyPaseoBrowserIds,
 } from "./features/browser-profile.js";
@@ -290,7 +291,8 @@ function getBrowserPopupWindowOptions(
 ): Electron.BrowserWindowConstructorOptions {
   return {
     parent: mainWindow,
-    show: true,
+    show: !backgroundDevTest,
+    focusable: !backgroundDevTest,
     autoHideMenuBar: true,
     webPreferences: buildBrowserPopupWebPreferences(openerSession),
   };
@@ -353,6 +355,13 @@ function installBrowserWindowOpenHandler(input: {
 // Electron windows can run side-by-side (separate userData = separate lock).
 let devWorktreeName: string | null = null;
 const forcedUserDataDir = process.env.PASEO_ELECTRON_USER_DATA_DIR?.trim();
+const backgroundDevTest = !app.isPackaged && process.env.PASEO_ELECTRON_TEST_BACKGROUND === "1";
+if (backgroundDevTest) {
+  if (!forcedUserDataDir) throw new Error("Background Electron tests require isolated userData");
+  if (process.platform === "darwin") {
+    app.once("ready", () => app.setActivationPolicy("accessory"));
+  }
+}
 if (forcedUserDataDir) {
   app.setPath("userData", forcedUserDataDir);
   log.info("[dev-user-data] forced userData dir:", forcedUserDataDir);
@@ -822,6 +831,7 @@ async function createWindowImpl(
     title,
     ...resolveWindowBounds(restoredWindowState),
     show: false,
+    focusable: !backgroundDevTest,
     backgroundColor: getWindowBackgroundColor(systemTheme),
     ...(iconPath ? { icon: iconPath } : {}),
     ...getMainWindowChromeOptions({
@@ -866,7 +876,7 @@ async function createWindowImpl(
     app.dock?.setBadge(devWorktreeName);
   }
 
-  if (restoredWindowState?.isMaximized) {
+  if (!backgroundDevTest && restoredWindowState?.isMaximized) {
     mainWindow.maximize();
   }
 
@@ -897,6 +907,9 @@ async function createWindowImpl(
       event.preventDefault();
       return;
     }
+    // Set the browser partition before loading any page. Popups inherit it
+    // and the trusted webview setting overrides any renderer-supplied UA.
+    params.useragent = prepareChromiumBrowserProfile(session.fromPartition(params.partition));
     webPreferences.nodeIntegration = false;
     if (allowAgentPartition(params.partition))
       webPreferences.autoplayPolicy = "user-gesture-required";
@@ -945,10 +958,12 @@ async function createWindowImpl(
     registerBrowserWebviewNavigationGuards(contents);
   });
 
-  showWindowWhenReady(mainWindow, {
-    showOnLoad: process.platform === "linux",
-    ...(process.platform === "darwin" ? { fallbackDelayMs: 800 } : {}),
-  });
+  if (!backgroundDevTest) {
+    showWindowWhenReady(mainWindow, {
+      showOnLoad: process.platform === "linux",
+      ...(process.platform === "darwin" ? { fallbackDelayMs: 800 } : {}),
+    });
+  }
 
   if (!app.isPackaged) {
     const { loadReactDevTools } = await import("./features/react-devtools.js");
@@ -970,9 +985,9 @@ function ownedDesktopWindow(win: BrowserWindow): OwnedDesktopWindow<AgentDeepLin
     isDestroyed: () => win.isDestroyed(),
     isVisible: () => win.isVisible(),
     isMinimized: () => win.isMinimized(),
-    restore: () => win.restore(),
-    show: () => win.show(),
-    focus: () => win.focus(),
+    restore: () => { if (!backgroundDevTest) win.restore(); },
+    show: () => { if (!backgroundDevTest) win.show(); },
+    focus: () => { if (!backgroundDevTest) win.focus(); },
     sendAgent: (target) => win.webContents.send("paseo:event:open-agent", target),
   };
 }
@@ -1112,6 +1127,7 @@ async function bootstrap(): Promise<void> {
   }, initializeRegisteredDaemonConnection);
   if (!startup.ok) {
     log.error("[desktop] startup needs recovery", startup.issue, startup.cause);
+    if (backgroundDevTest) throw new Error(`Background desktop startup failed: ${startup.issue}`);
     await openStartupRecoveryWindow(startup.issue);
     return;
   }
@@ -1241,7 +1257,7 @@ async function bootstrap(): Promise<void> {
   }
 
   app.on("activate", () => {
-    if (quitLifecycle.isQuitting()) return;
+    if (backgroundDevTest || quitLifecycle.isQuitting()) return;
     void desktopWindowOwner.restoreWhenActivated().catch((error) => {
       console.error("Failed to restore a desktop window after activation", error);
     });

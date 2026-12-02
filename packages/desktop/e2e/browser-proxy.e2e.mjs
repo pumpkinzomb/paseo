@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { assertDesktopTestWindowPolicy } from "./support/window-policy.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { createServer } from "node:http";
@@ -614,6 +615,7 @@ async function openNewBrowserTabAndNavigate(page, url) {
 }
 
 async function main() {
+  assertDesktopTestWindowPolicy();
   const artifactDir =
     process.env.PASEO_DESKTOP_BROWSER_PROXY_E2E_ARTIFACT_DIR ??
     fs.mkdtempSync(path.join(os.tmpdir(), "paseo-browser-proxy-e2e-artifacts-"));
