@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import {
   SettingsAction,
@@ -10,17 +10,18 @@ import {
 import {
   googleBeginRpc,
   googleCancelRpc,
+  googleFeaturesSetRpc,
   googleForgetRpc,
   googleStatusRpc,
   type GoogleConnectionStatus,
   type GoogleScope,
 } from "../shared/google-rpc.js";
-
 import { GmailSettings } from "./gmail-settings.js";
 import {
-  googleScopeChanges,
-  googleScopeRequest,
-  initialGoogleScopeSelection,
+  defaultGoogleConsentScopes,
+  getGoogleFeatureState,
+  updateGoogleFeaturePreference,
+  type GoogleFeature,
 } from "./google-scope-selection.js";
 
 const scopeLabels: Record<GoogleScope, string> = {
@@ -28,19 +29,33 @@ const scopeLabels: Record<GoogleScope, string> = {
   "https://www.googleapis.com/auth/documents": "Google Docs 읽기·수정",
   "https://www.googleapis.com/auth/spreadsheets.readonly": "Google Sheets 읽기",
   "https://www.googleapis.com/auth/spreadsheets": "Google Sheets 읽기·수정",
-  "https://www.googleapis.com/auth/gmail.readonly": "Gmail 읽기 (발송 없음)",
+  "https://www.googleapis.com/auth/gmail.readonly": "Gmail 읽기",
 };
+
+const featureRows: ReadonlyArray<{ id: GoogleFeature; label: string; hint: string }> = [
+  { id: "gmail", label: "Gmail 읽기", hint: "메일 발송·삭제는 허용하지 않습니다." },
+  { id: "docsRead", label: "Google Docs 읽기", hint: "끄면 Docs 수정도 함께 꺼집니다." },
+  { id: "docsWrite", label: "Google Docs 수정", hint: "수정만 꺼도 문서는 읽을 수 있습니다." },
+  { id: "sheetsRead", label: "Google Sheets 읽기", hint: "끄면 Sheets 수정도 함께 꺼집니다." },
+  {
+    id: "sheetsWrite",
+    label: "Google Sheets 수정",
+    hint: "수정만 꺼도 스프레드시트는 읽을 수 있습니다.",
+  },
+];
+
 const statusLabels: Record<GoogleConnectionStatus["status"], string> = {
-  "setup-required": "연결 준비 필요",
-  "not-connected": "인증 없음",
+  "setup-required": "Google 연결 준비 필요",
+  "not-connected": "Google 동의 필요",
   authorizing: "Google 승인 대기 중",
-  exchanging: "인증 정보 교환 중",
-  "credentials-stored": "인증 저장됨 · 실제 연결 미확인",
+  exchanging: "실제 승인 범위 확인 중",
+  "credentials-stored": "Google 동의 저장됨",
 };
 
 export function GoogleSettings() {
   const getStatus = useRpc(googleStatusRpc);
   const begin = useRpc(googleBeginRpc);
+  const setFeatures = useRpc(googleFeaturesSetRpc);
   const cancel = useRpc(googleCancelRpc);
   const forget = useRpc(googleForgetRpc);
   const [status, setStatus] = useState<GoogleConnectionStatus | null>(null);
@@ -48,12 +63,7 @@ export function GoogleSettings() {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
-  const scopesInitialized = useRef(false);
-  const [docs, setDocs] = useState(true);
-  const [docsWrite, setDocsWrite] = useState(true);
-  const [sheets, setSheets] = useState(true);
-  const [sheetsWrite, setSheetsWrite] = useState(true);
-  const [gmail, setGmail] = useState(true);
+  const updating = useRef(false);
   const mounted = useRef(false);
   const statusRequest = useRef(0);
   const refresh = useCallback(async () => {
@@ -62,24 +72,11 @@ export function GoogleSettings() {
       const result = await getStatus({});
       if (mounted.current && request === statusRequest.current) {
         setStatus(result);
-        if (
-          !scopesInitialized.current &&
-          result.status !== "authorizing" &&
-          result.status !== "exchanging"
-        ) {
-          scopesInitialized.current = true;
-          const selected = initialGoogleScopeSelection(result);
-          setDocs(selected.docsRead);
-          setDocsWrite(selected.docsWrite);
-          setSheets(selected.sheetsRead);
-          setSheetsWrite(selected.sheetsWrite);
-          setGmail(selected.gmail);
-        }
         setError(undefined);
       }
     } catch {
       if (mounted.current && request === statusRequest.current)
-        setError("Google 인증 상태를 확인하지 못했습니다. 다시 확인해 주세요.");
+        setError("Google 상태를 확인하지 못했습니다. 다시 확인해 주세요.");
     }
   }, [getStatus]);
   useEffect(() => {
@@ -93,41 +90,22 @@ export function GoogleSettings() {
   const pending = status?.status === "authorizing" || status?.status === "exchanging";
   useEffect(() => {
     if (!pending) return;
-    const interval = setInterval(() => {
-      void refresh();
-    }, 2000);
+    const interval = setInterval(() => void refresh(), 2000);
     return () => clearInterval(interval);
   }, [pending, refresh]);
-  const scopes = useMemo(
-    () => googleScopeRequest({ docsRead: docs, docsWrite, sheetsRead: sheets, sheetsWrite, gmail }),
-    [docs, docsWrite, sheets, sheetsWrite, gmail],
-  );
-  const changes = googleScopeChanges(scopes, status);
-  const changed = Boolean(changes && (changes.needsApproval.length || changes.replacing.length));
-  const changeDocs = useCallback((value: boolean) => {
-    setDocs(value);
-    if (!value) setDocsWrite(false);
-  }, []);
-  const changeSheets = useCallback((value: boolean) => {
-    setSheets(value);
-    if (!value) setSheetsWrite(false);
-  }, []);
-  const selectDefaultScopes = useCallback(() => {
-    setDocs(true);
-    setDocsWrite(true);
-    setSheets(true);
-    setSheetsWrite(true);
-    setGmail(true);
-  }, []);
+
+  const granted = status?.status === "credentials-stored" ? status.scopes : [];
+  const prefs = status?.enabledScopes;
+  const features = getGoogleFeatureState(granted, prefs ?? []);
+  const missing = defaultGoogleConsentScopes.filter((scope) => !granted.includes(scope));
+
   const start = useCallback(async () => {
-    if (busy || pending || !status || status.status === "setup-required" || scopes.length === 0)
-      return;
+    if (updating.current || pending || !status || status.status === "setup-required") return;
+    updating.current = true;
     setBusy(true);
-    setError(undefined);
     setNotice(undefined);
     try {
-      const result = await begin({ scopes });
-      // The RPC schema validates the URL too; keep the browser boundary explicit.
+      const result = await begin({ scopes: [...defaultGoogleConsentScopes] });
       const url = new URL(result.authorizationUrl);
       if (
         url.protocol !== "https:" ||
@@ -141,228 +119,190 @@ export function GoogleSettings() {
       await openExternalUrl(url.toString());
     } catch {
       if (mounted.current)
-        setNotice("Google 인증 화면을 열지 못했습니다. 상태를 확인한 후 다시 시도해 주세요.");
+        setNotice("Google 승인 화면을 열지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.");
     } finally {
       await refresh();
+      updating.current = false;
       if (mounted.current) setBusy(false);
     }
-  }, [begin, busy, pending, refresh, scopes, status]);
+  }, [begin, pending, refresh, status]);
+
+  const toggle = async (feature: GoogleFeature, checked: boolean) => {
+    if (updating.current || pending || !prefs || !features[feature].authorized || error) return;
+    updating.current = true;
+    statusRequest.current += 1;
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      const result = await setFeatures({
+        scopes: updateGoogleFeaturePreference(prefs, feature, checked),
+      });
+      if (mounted.current) setStatus(result);
+    } catch {
+      await refresh();
+      if (mounted.current)
+        setNotice("사용 스위치 변경을 확인하지 못했습니다. 표시된 상태를 확인해 주세요.");
+    } finally {
+      updating.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  };
+
   const cancelAuthorization = useCallback(async () => {
+    if (updating.current) return;
+    updating.current = true;
     setBusy(true);
     try {
       const result = await cancel({});
       if (mounted.current)
         setNotice(
           result.cancelled
-            ? "인증 요청을 취소했습니다."
-            : "취소되지 않았습니다. 인증 처리가 이미 시작됐거나 완료됐을 수 있습니다.",
+            ? "승인 요청을 취소했습니다."
+            : "이미 승인 처리를 시작했거나 완료했을 수 있습니다.",
         );
     } catch {
-      if (mounted.current) setNotice("인증 요청을 취소하지 못했습니다. 다시 확인해 주세요.");
+      if (mounted.current) setNotice("승인 요청을 취소하지 못했습니다. 상태를 다시 확인하세요.");
     } finally {
       await refresh();
+      updating.current = false;
       if (mounted.current) setBusy(false);
     }
   }, [cancel, refresh]);
+
   const forgetCredentials = useCallback(async () => {
+    if (updating.current) return;
     if (!confirmForget) {
       setConfirmForget(true);
       return;
     }
+    updating.current = true;
     setBusy(true);
     try {
       const result = await forget({});
       if (mounted.current) {
         setNotice(
           result.forgotten
-            ? "이 기기의 인증 정보를 제거했습니다. Google 계정에서 허용한 권한은 유지됩니다."
-            : "인증 정보가 제거되지 않았습니다. 상태를 다시 확인해 주세요.",
+            ? "이 기기의 Google 연결을 해제했습니다."
+            : "연결 해제를 확인하지 못했습니다.",
         );
         setConfirmForget(false);
       }
     } catch {
-      if (mounted.current)
-        setNotice("이 기기의 인증 정보를 제거하지 못했습니다. 다시 확인해 주세요.");
+      if (mounted.current) setNotice("이 기기의 연결을 해제하지 못했습니다. 다시 확인하세요.");
     } finally {
       await refresh();
+      updating.current = false;
       if (mounted.current) setBusy(false);
     }
   }, [confirmForget, forget, refresh]);
-  const cancelForget = useCallback(() => setConfirmForget(false), []);
-  const setupHint =
-    status?.reason === "secure-store-unavailable"
-      ? "이 기기에 안전한 인증 정보 저장소가 준비되지 않아 로그인을 시작할 수 없습니다. 비밀번호나 토큰을 일반 설정에 저장하지 않습니다."
-      : "이 버전에는 Paseo의 Google 로그인 설정이 없습니다. Google 로그인을 지원하는 버전이 필요합니다.";
-  let statusLabel = "인증 상태 확인 중…";
-  if (error) statusLabel = "인증 상태 확인 실패";
-  if (status) statusLabel = statusLabels[status.status];
-  function renderCard1() {
-    return (
+
+  return (
+    <SettingsSection title="Google 계정">
       <SettingsCard>
         <SettingsRow
-          label={statusLabel}
+          label={
+            error
+              ? "Google 상태 확인 실패"
+              : status
+                ? statusLabels[status.status]
+                : "Google 상태 확인 중…"
+          }
           error={error}
           hint={
             status?.status === "setup-required"
-              ? setupHint
-              : "인증 저장은 Docs·Sheets·Gmail 도구의 실제 사용 성공을 뜻하지 않습니다."
+              ? status.reason === "secure-store-unavailable"
+                ? "이 기기에서 안전한 인증 저장소를 사용할 수 없습니다."
+                : "이 호스트에는 Paseo Google 로그인이 준비되지 않았습니다."
+              : "Google 승인과 Paseo 내부 사용은 별도입니다."
           }
         />
-        <SettingsAction label="인증 상태 다시 확인" actionLabel="새로고침" onPress={refresh} />
-        {status?.status === "credentials-stored" || pending ? (
+        {status?.status === "credentials-stored" ? (
           <SettingsRow
-            label={pending ? "Google에 요청한 권한 · 승인 대기 중" : "현재 적용된 Google 권한"}
-            hint={status?.scopes.map((scope) => scopeLabels[scope]).join(" · ")}
+            label="Google이 승인한 권한"
+            hint={granted.length ? granted.map((scope) => scopeLabels[scope]).join(" · ") : "없음"}
           />
         ) : null}
-        {notice ? <SettingsRow label="안내" hint={notice} /> : null}
-        {status?.lastError ? (
-          <SettingsRow
-            label="최근 Google 인증 실패"
-            error="새 Google 승인을 완료하지 못했습니다. Google 계정과 승인 화면을 확인한 뒤 다시 로그인하세요. 이전 인증이 표시되어도 이번 승인이 성공한 것은 아닙니다."
-          />
-        ) : null}
-      </SettingsCard>
-    );
-  }
-  const scopesDisabled = !status || busy || pending;
-  const docsWriteDisabled = scopesDisabled || !docs;
-  const sheetsWriteDisabled = scopesDisabled || !sheets;
-  const loginDisabled =
-    scopesDisabled || status?.status === "setup-required" || scopes.length === 0;
-  function renderCard3() {
-    return (
-      <SettingsCard>
-        <SettingsRow
-          label="오래 열린 에이전트의 도구 연결"
-          hint="Google 로그인과 별개로 에이전트의 도구 연결은 최대 24시간 유지됩니다. 만료되면 에이전트를 다시 연결하세요. Google 로그인 자체가 만료된 경우에만 다시 로그인해야 합니다."
-        />
-        <SettingsRow
-          label="요청할 Google 권한"
-          hint="처음 연결할 때 Gmail 읽기와 Docs·Sheets 읽기·수정이 선택됩니다. 스위치는 요청할 권한이고, Google에서 동의하기 전에는 실제 권한이 바뀌지 않습니다."
-        />
-        {!(docs && docsWrite && sheets && sheetsWrite && gmail) ? (
-          <SettingsAction
-            label="Gmail 읽기와 Docs·Sheets 읽기·수정"
-            actionLabel="기본 권한 선택"
-            onPress={selectDefaultScopes}
-            disabled={scopesDisabled}
-          />
-        ) : null}
-        <SettingsSwitch
-          label="Google Docs 읽기"
-          value={docs}
-          onValueChange={changeDocs}
-          disabled={scopesDisabled}
-        />
-        <SettingsSwitch
-          label="Google Docs 수정도 허용"
-          hint="전체 문서 읽기·수정 권한을 요청합니다."
-          value={docsWrite}
-          onValueChange={setDocsWrite}
-          disabled={docsWriteDisabled}
-        />
-        <SettingsSwitch
-          label="Google Sheets 읽기"
-          value={sheets}
-          onValueChange={changeSheets}
-          disabled={scopesDisabled}
-        />
-        <SettingsSwitch
-          label="Google Sheets 수정도 허용"
-          hint="전체 스프레드시트 읽기·수정 권한을 요청합니다."
-          value={sheetsWrite}
-          onValueChange={setSheetsWrite}
-          disabled={sheetsWriteDisabled}
-        />
-        <SettingsSwitch
-          label="Gmail 읽기"
-          hint="메일 발송 권한은 요청하지 않습니다."
-          value={gmail}
-          onValueChange={setGmail}
-          disabled={scopesDisabled}
-        />
-        <SettingsRow
-          label="재로그인이 필요할 수 있습니다"
-          hint="Google OAuth 앱이 Testing 상태이면 갱신 토큰이 7일 후 만료될 수 있습니다. 연결이 해제되면 Google 로그인으로 다시 승인하세요."
-        />
-        <SettingsRow
-          label="이번에 요청할 범위"
-          hint={
-            scopes.length
-              ? scopes.map((scope) => `${scopeLabels[scope]}\n${scope}`).join("\n\n")
-              : "최소 한 가지 권한을 선택하세요."
-          }
-        />
-        {changed && changes ? (
-          <SettingsRow
-            label="권한 변경 미적용"
-            hint={[
-              changes.needsApproval.length
-                ? `승인 필요: ${changes.needsApproval.map((scope) => scopeLabels[scope]).join(" · ")}`
-                : null,
-              changes.replacing.length
-                ? `대체할 현재 권한: ${changes.replacing.map((scope) => scopeLabels[scope]).join(" · ")}`
-                : null,
-              scopes.length
-                ? "‘변경 적용’으로 이동해 Google에서 다시 동의하세요."
-                : "모두 끄려면 아래에서 로컬 연결을 해제하세요.",
-            ]
-              .filter(Boolean)
-              .join("\n")}
-          />
-        ) : null}
-        <SettingsAction
-          label={changed ? "Google에서 권한 변경 승인" : "선택한 권한으로 Google 인증"}
-          actionLabel={busy ? "처리 중…" : changed ? "변경 적용" : "Google 로그인"}
-          onPress={start}
-          disabled={loginDisabled}
-        />
         {pending ? (
           <SettingsAction
-            label="진행 중인 인증 요청"
+            label="진행 중인 Google 승인"
             actionLabel="취소"
             onPress={cancelAuthorization}
             disabled={busy}
           />
         ) : null}
-        {status?.status === "credentials-stored" ? (
+        {!pending && missing.length && status && status.status !== "setup-required" ? (
           <SettingsAction
             label={
-              confirmForget
-                ? "로컬 연결을 해제하고 저장된 Google 인증을 제거할까요?"
-                : "로컬 연결 해제"
+              status.status === "credentials-stored"
+                ? `Google 승인 필요: ${missing.map((scope) => scopeLabels[scope]).join(" · ")}`
+                : "Gmail 읽기와 Docs·Sheets 읽기·수정을 한 번에 요청"
             }
-            hint="로컬 인증 정보만 제거하며 Google 계정의 앱 접근 권한은 취소하지 않습니다."
-            actionLabel={confirmForget ? "제거 확인" : "제거"}
+            actionLabel={
+              status.status === "credentials-stored" ? "Google에서 권한 승인" : "Google 연결"
+            }
+            onPress={start}
+            disabled={busy || Boolean(error)}
+          />
+        ) : null}
+        {status?.lastError ? (
+          <SettingsRow
+            label="최근 Google 승인 실패"
+            error="이번 승인에 실패했습니다. 기존 승인이 있으면 위에 별도로 표시됩니다."
+          />
+        ) : null}
+        <SettingsAction
+          label="상태 다시 확인"
+          actionLabel="새로고침"
+          onPress={refresh}
+          disabled={busy}
+        />
+      </SettingsCard>
+      <SettingsCard>
+        <SettingsRow
+          label="Paseo에서 사용"
+          hint="Google에서 이미 승인한 기능만 켜고 끌 수 있습니다. 스위치는 저장 즉시 적용되며 Google 동의창은 열리지 않습니다. 이미 열린 리드에 도구가 표시되지 않으면 해당 리드를 다시 연결하세요."
+        />
+        {status?.status === "credentials-stored" && !prefs ? (
+          <SettingsRow
+            label="이 호스트의 Paseo 업데이트 필요"
+            hint="현재 버전에서는 별도의 사용 스위치를 지원하지 않습니다."
+          />
+        ) : null}
+        {featureRows.map(({ id, label, hint }) => {
+          const feature = features[id];
+          return (
+            <SettingsSwitch
+              key={id}
+              label={label}
+              hint={feature.authorized ? hint : "Google 승인 전에는 사용할 수 없습니다."}
+              value={feature.enabled}
+              onValueChange={(value) => void toggle(id, value)}
+              disabled={busy || pending || Boolean(error) || !prefs || !feature.authorized}
+            />
+          );
+        })}
+        {notice ? <SettingsRow label="안내" hint={notice} /> : null}
+      </SettingsCard>
+      {features.gmail.enabled ? <GmailSettings connected /> : null}
+      {status?.status === "credentials-stored" ? (
+        <SettingsCard>
+          <SettingsAction
+            label={confirmForget ? "이 기기의 Google 연결을 해제할까요?" : "이 기기의 Google 연결"}
+            hint="이 기기의 인증을 제거합니다. Google 계정에 부여한 접근 권한은 Google 계정 설정에서 별도로 철회할 수 있습니다."
+            actionLabel={confirmForget ? "해제 확인" : "연결 해제"}
             onPress={forgetCredentials}
             disabled={busy}
           />
-        ) : null}
-        {confirmForget ? (
-          <SettingsAction
-            label="인증 제거 취소"
-            actionLabel="취소"
-            onPress={cancelForget}
-            disabled={busy}
-          />
-        ) : null}
-      </SettingsCard>
-    );
-  }
-  function renderSettings() {
-    return (
-      <SettingsSection title="Google 계정">
-        {renderCard1()}
-        {renderCard3()}
-        <GmailSettings
-          connected={
-            status?.status === "credentials-stored" &&
-            status.scopes.includes("https://www.googleapis.com/auth/gmail.readonly")
-          }
-        />
-      </SettingsSection>
-    );
-  }
-  return renderSettings();
+          {confirmForget ? (
+            <SettingsAction
+              label="연결 해제 취소"
+              actionLabel="취소"
+              onPress={() => setConfirmForget(false)}
+              disabled={busy}
+            />
+          ) : null}
+        </SettingsCard>
+      ) : null}
+    </SettingsSection>
+  );
 }

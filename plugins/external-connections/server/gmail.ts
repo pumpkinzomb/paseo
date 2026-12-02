@@ -5,6 +5,7 @@ import {
 import { z } from "zod";
 import {
   gmailAccessRpc,
+  gmailAutoReviewEnabled,
   gmailChangeRpc,
   gmailGrants,
 } from "../shared/gmail-rpc.js";
@@ -82,7 +83,7 @@ export function startGmailInbox(
     try {
       const grants = gmailGrants.parse(await service.gmailAccess());
       return {
-        state: grants.length
+        state: grants.some((grant) => gmailAutoReviewEnabled(grant.wake))
           ? failed
             ? "check-failed"
             : "watching"
@@ -126,16 +127,20 @@ export function startGmailInbox(
     if (!service || !isAgentActive || active || lifetime.signal.aborted) return;
     active = true;
     try {
+      let autoReview = false;
       for (const grant of await service.gmailAccess()) {
         if (lifetime.signal.aborted) return;
-        if (!(await isAgentActive(grant.agentId)))
-          await service.changeGmailAccess({
-            agentId: grant.agentId,
-            allowed: false,
-          });
+        if (!(await isAgentActive(grant.agentId))) {
+          await service.changeGmailAccess({ agentId: grant.agentId, allowed: false });
+        } else if (
+          isGmailLead && wakeForGmail && gmailAutoReviewEnabled(grant.wake) &&
+          (await isGmailLead(grant.agentId))
+        ) {
+          autoReview = true;
+        }
       }
-      if (!lifetime.signal.aborted) await service.pollGmail(lifetime.signal);
-      if (isGmailLead && wakeForGmail && !lifetime.signal.aborted) {
+      if (autoReview && isGmailLead && wakeForGmail && !lifetime.signal.aborted) {
+        await service.pollGmail(lifetime.signal);
         for (const event of await service.gmailWakes()) {
           if (lifetime.signal.aborted) break;
           const stillAuthorized = async () =>

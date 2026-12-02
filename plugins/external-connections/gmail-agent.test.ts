@@ -51,7 +51,7 @@ it("binds Gmail reads to the authenticated agent and rechecks identity before re
   expect(await tool.execute({}, context)).toMatchObject({ isError: true });
 });
 
-it("polls only while running, prunes deleted agents, and exposes counts without metadata", async () => {
+it("plain read grants never poll in the background, also prune deleted agents without exposing metadata", async () => {
   vi.useFakeTimers();
   const methods = new Map<string, (input: any) => Promise<unknown>>();
   const server = {
@@ -75,7 +75,7 @@ it("polls only while running, prunes deleted agents, and exposes counts without 
   const stop = startGmailInbox(server, service);
   try {
     expect(await methods.get("google.gmail.access")!({})).toEqual({
-      state: "watching",
+      state: "inactive",
       grants: [
         { agentId: allowedId, pending: 2, gap: false },
         { agentId: removedId, pending: 1, gap: true },
@@ -90,12 +90,12 @@ it("polls only while running, prunes deleted agents, and exposes counts without 
       agentId: removedId,
       allowed: false,
     });
-    expect(pollGmail).toHaveBeenCalledTimes(1);
+    expect(pollGmail).not.toHaveBeenCalled();
   } finally {
     stop();
   }
   await vi.advanceTimersByTimeAsync(120_000);
-  expect(pollGmail).toHaveBeenCalledTimes(1);
+  expect(pollGmail).not.toHaveBeenCalled();
 });
 
 it("delivers only trusted opaque wake events, retries explicit busy, and fences revoked or uncertain events", async () => {
@@ -111,6 +111,7 @@ it("delivers only trusted opaque wake events, retries explicit busy, and fences 
     eventId: "222222222222222222222222",
   };
   const events = [urgent, digest];
+  const pollGmail = vi.fn(async () => {});
   let authorized = true;
   let attempts = 0;
   const settleGmailWake = vi.fn(async (event: (typeof events)[number]) => {
@@ -141,8 +142,11 @@ it("delivers only trusted opaque wake events, retries explicit busy, and fences 
     handle: () => {},
   } as unknown as PluginServerContext;
   const service = {
-    gmailAccess: async () => [{ agentId: allowedId, pending: 2, gap: false }],
-    pollGmail: async () => {},
+    gmailAccess: async () => [{
+      agentId: allowedId, pending: 2, gap: false,
+      wake: { reviewNew: true, digest: null, urgentLabel: null },
+    }],
+    pollGmail,
     gmailWakes: async () => [...events],
     authorizeGmailWake: async () => authorized,
     settleGmailWake,
@@ -150,6 +154,7 @@ it("delivers only trusted opaque wake events, retries explicit busy, and fences 
   const stop = startGmailInbox(server, service);
   try {
     await vi.advanceTimersByTimeAsync(120_000);
+    expect(pollGmail).toHaveBeenCalledTimes(1);
     expect(wakeForGmail).toHaveBeenCalledTimes(2);
     expect(settleGmailWake).toHaveBeenCalledExactlyOnceWith(
       digest,

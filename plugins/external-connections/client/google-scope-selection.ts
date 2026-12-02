@@ -1,6 +1,6 @@
-import type { GoogleConnectionStatus, GoogleScope } from "../shared/google-rpc.js";
+import type { GoogleScope } from "../shared/google-rpc.js";
 
-const scope = {
+export const googleFeatureScopes = {
   docsRead: "https://www.googleapis.com/auth/documents.readonly",
   docsWrite: "https://www.googleapis.com/auth/documents",
   sheetsRead: "https://www.googleapis.com/auth/spreadsheets.readonly",
@@ -8,13 +8,18 @@ const scope = {
   gmail: "https://www.googleapis.com/auth/gmail.readonly",
 } as const satisfies Record<string, GoogleScope>;
 
-type Selection = Record<keyof typeof scope, boolean>;
+export type GoogleFeature = keyof typeof googleFeatureScopes;
+type Selection = Record<GoogleFeature, boolean>;
 
-export function initialGoogleScopeSelection(status: GoogleConnectionStatus): Selection {
-  if (status.status !== "credentials-stored")
-    return { docsRead: true, docsWrite: true, sheetsRead: true, sheetsWrite: true, gmail: true };
+export const defaultGoogleConsentScopes = [
+  googleFeatureScopes.gmail,
+  googleFeatureScopes.docsWrite,
+  googleFeatureScopes.sheetsWrite,
+] as const;
 
-  const grants = new Set(status.scopes);
+export function googleFeatureSelection(scopes: readonly GoogleScope[]): Selection {
+  const grants = new Set(scopes);
+  const scope = googleFeatureScopes;
   return {
     docsRead: grants.has(scope.docsRead) || grants.has(scope.docsWrite),
     docsWrite: grants.has(scope.docsWrite),
@@ -24,30 +29,32 @@ export function initialGoogleScopeSelection(status: GoogleConnectionStatus): Sel
   };
 }
 
-export function googleScopeRequest(selection: Selection): GoogleScope[] {
-  return [
-    ...(selection.docsRead ? [selection.docsWrite ? scope.docsWrite : scope.docsRead] : []),
-    ...(selection.sheetsRead ? [selection.sheetsWrite ? scope.sheetsWrite : scope.sheetsRead] : []),
-    ...(selection.gmail ? [scope.gmail] : []),
-  ];
+export function getGoogleFeatureState(
+  granted: readonly GoogleScope[],
+  prefs: readonly GoogleScope[],
+) {
+  const authorized = googleFeatureSelection(granted);
+  const preferred = googleFeatureSelection(prefs);
+  return Object.fromEntries(
+    (Object.keys(googleFeatureScopes) as GoogleFeature[]).map((feature) => [
+      feature,
+      { authorized: authorized[feature], enabled: authorized[feature] && preferred[feature] },
+    ]),
+  ) as Record<GoogleFeature, { authorized: boolean; enabled: boolean }>;
 }
 
-export function googleScopeChanges(
-  requested: GoogleScope[],
-  status: GoogleConnectionStatus | null,
-) {
-  // An in-flight status contains the proposal, not the previous approved grants.
-  if (status?.status !== "credentials-stored") return null;
-  const exact = (scopes: GoogleScope[]) =>
-    scopes.filter(
-      (item) =>
-        !(item === scope.docsRead && scopes.includes(scope.docsWrite)) &&
-        !(item === scope.sheetsRead && scopes.includes(scope.sheetsWrite)),
-    );
-  const approved = exact(status.scopes);
-  const next = exact(requested);
-  return {
-    needsApproval: next.filter((item) => !approved.includes(item)),
-    replacing: approved.filter((item) => !next.includes(item)),
-  };
+export function updateGoogleFeaturePreference(
+  prefs: readonly GoogleScope[],
+  feature: GoogleFeature,
+  checked: boolean,
+): GoogleScope[] {
+  const selection = { ...googleFeatureSelection(prefs), [feature]: checked };
+  if (feature === "docsRead" && !checked) selection.docsWrite = false;
+  if (feature === "sheetsRead" && !checked) selection.sheetsWrite = false;
+  if (feature === "docsWrite" && checked) selection.docsRead = true;
+  if (feature === "sheetsWrite" && checked) selection.sheetsRead = true;
+
+  return (Object.keys(googleFeatureScopes) as GoogleFeature[])
+    .filter((name) => selection[name])
+    .map((name) => googleFeatureScopes[name]);
 }

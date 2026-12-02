@@ -1,59 +1,42 @@
 import { describe, expect, it } from "vitest";
 import {
-  googleScopeChanges,
-  googleScopeRequest,
-  initialGoogleScopeSelection,
+  defaultGoogleConsentScopes,
+  getGoogleFeatureState,
+  googleFeatureScopes as s,
+  updateGoogleFeaturePreference,
 } from "./google-scope-selection.js";
 
-const gmail = "https://www.googleapis.com/auth/gmail.readonly";
-const docs = "https://www.googleapis.com/auth/documents";
-const docsRead = "https://www.googleapis.com/auth/documents.readonly";
-const sheets = "https://www.googleapis.com/auth/spreadsheets";
-
-describe("Google permission selection", () => {
-  it("preselects Gmail read and Docs/Sheets read-write on first setup without marking them approved", () => {
-    const status = { status: "not-connected", scopes: [] } as const;
-    const unconnected = { ...status, scopes: [...status.scopes] };
-    const requested = googleScopeRequest(initialGoogleScopeSelection(unconnected));
-    expect(requested).toEqual([docs, sheets, gmail]);
-    expect(googleScopeChanges(requested, unconnected)).toBeNull();
+describe("Google consent and local usage switches", () => {
+  it("requests the three services in one consent, with no email-write permissions", () => {
+    expect(defaultGoogleConsentScopes).toEqual([s.gmail, s.docsWrite, s.sheetsWrite]);
   });
 
-  it("preserves existing authorization and flags new switches until Google confirms", () => {
-    const current = { status: "credentials-stored", scopes: [gmail] } as const;
-    const status = { ...current, scopes: [...current.scopes] };
-    const selection = initialGoogleScopeSelection(status);
-    expect(googleScopeRequest(selection)).toEqual([gmail]);
-    const requested = googleScopeRequest({
-      ...selection,
-      docsRead: true,
-      docsWrite: true,
-      sheetsRead: true,
-      sheetsWrite: true,
-    });
-    expect(googleScopeChanges(requested, status)).toEqual({
-      needsApproval: [docs, sheets],
-      replacing: [],
-    });
-    expect(googleScopeChanges(requested, { status: "authorizing", scopes: requested })).toBeNull();
-    expect(
-      googleScopeChanges(requested, { status: "credentials-stored", scopes: [gmail, docs] }),
-    ).toEqual({ needsApproval: [sheets], replacing: [] });
-    expect(
-      googleScopeChanges(requested, { status: "credentials-stored", scopes: requested }),
-    ).toEqual({ needsApproval: [], replacing: [] });
+  it("shows real OAuth approvals instead of claiming the local defaults were granted", () => {
+    const state = getGoogleFeatureState([s.gmail, s.docsRead], defaultGoogleConsentScopes);
+    expect(state.gmail).toEqual({ authorized: true, enabled: true });
+    expect(state.docsRead).toEqual({ authorized: true, enabled: true });
+    expect(state.docsWrite).toEqual({ authorized: false, enabled: false });
+    expect(state.sheetsRead).toEqual({ authorized: false, enabled: false });
   });
 
-  it("shows a downgrade or deselection as unapplied, and does not request write when read is off", () => {
-    const status = { status: "credentials-stored", scopes: [docs, docsRead, gmail] } as const;
-    const saved = { ...status, scopes: [...status.scopes] };
-    expect(googleScopeChanges([docs, gmail], saved)).toEqual({ needsApproval: [], replacing: [] });
-    expect(googleScopeChanges([docsRead], saved)).toEqual({
-      needsApproval: [docsRead],
-      replacing: [docs, gmail],
-    });
-    expect(googleScopeRequest({ ...initialGoogleScopeSelection(saved), docsRead: false })).toEqual([
-      gmail,
-    ]);
+  it("keeps Docs read and all unrelated features when Docs write is disabled and enabled", () => {
+    const prefs = updateGoogleFeaturePreference(defaultGoogleConsentScopes, "docsWrite", false);
+    const state = getGoogleFeatureState(defaultGoogleConsentScopes, prefs);
+    expect(state.docsRead.enabled).toBe(true);
+    expect(state.docsWrite).toEqual({ authorized: true, enabled: false });
+    expect(state.gmail.enabled).toBe(true);
+    expect(state.sheetsWrite.enabled).toBe(true);
+    const restored = updateGoogleFeaturePreference(prefs, "docsWrite", true);
+    expect(getGoogleFeatureState(defaultGoogleConsentScopes, restored).docsWrite.enabled).toBe(
+      true,
+    );
+  });
+
+  it("does not silently re-enable write when turning read on again", () => {
+    const paused = updateGoogleFeaturePreference(defaultGoogleConsentScopes, "sheetsRead", false);
+    const restored = updateGoogleFeaturePreference(paused, "sheetsRead", true);
+    const state = getGoogleFeatureState(defaultGoogleConsentScopes, restored);
+    expect(state.sheetsRead.enabled).toBe(true);
+    expect(state.sheetsWrite.enabled).toBe(false);
   });
 });

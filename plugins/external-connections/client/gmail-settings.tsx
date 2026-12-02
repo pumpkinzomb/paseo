@@ -9,6 +9,7 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import {
   gmailAccessRpc,
+  gmailAutoReviewEnabled,
   gmailChangeRpc,
   gmailWakeOptions,
   type GmailAccess,
@@ -165,7 +166,7 @@ export function GmailSettings({ connected }: { connected: boolean }) {
         ...(wake ? { wake } : {}),
       });
       setAccess({
-        state: result.grants.length ? "watching" : "inactive",
+        state: result.grants.some((grant) => gmailAutoReviewEnabled(grant.wake)) ? "watching" : "inactive",
         grants: result.grants,
       });
       setConfirmation(undefined);
@@ -196,8 +197,9 @@ export function GmailSettings({ connected }: { connected: boolean }) {
   }).success;
   let status = "상태 확인 중";
   if (!connected) status = "Gmail 읽기 연결 필요";
-  else if (access?.state === "inactive") status = "받은편지함 확인 꺼짐";
-  else if (access?.state === "watching") status = "받은편지함 확인 중";
+  else if (access?.state === "inactive")
+    status = access.grants.length ? "요청할 때만 메일 확인" : "Gmail을 사용할 리드가 없음";
+  else if (access?.state === "watching") status = "새 메일 자동 확인 켜짐";
   else if (access?.state === "check-failed")
     status = "최근 확인 실패 · Google 연결 상태 확인 필요";
   return (
@@ -206,7 +208,7 @@ export function GmailSettings({ connected }: { connected: boolean }) {
         label="Gmail 새 메일"
         hint={
           status +
-          ". 데몬이 켜져 있을 때 약 2분마다 수신 여부를 확인합니다. 독립 리드의 아침 요약·긴급 확인은 별도로 켜야 작동합니다."
+          ". 자동 보고를 켠 경우에만 앱이 동작하는 동안 약 2분마다 수신 여부를 확인합니다."
         }
         error={error}
       />

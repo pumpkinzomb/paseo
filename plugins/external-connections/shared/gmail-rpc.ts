@@ -70,4 +70,7 @@ export const gmailChangeRpc = defineRpc({
   output: z.object({ grants: gmailGrants }),
 });
 export type GmailAccess = z.output<typeof status>;
+export function gmailAutoReviewEnabled(wake?: GmailWakeOptions): boolean {
+  return Boolean(wake?.digest || wake?.reviewNew || wake?.urgentLabel);
+}
 export type GmailGrant = z.output<typeof gmailGrants>[number];
