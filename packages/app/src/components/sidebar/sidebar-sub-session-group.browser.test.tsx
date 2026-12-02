@@ -72,6 +72,7 @@ const leadClient = {
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [],
   useHostRuntimeClient: () => leadClient,
+  useHostRuntimeSnapshot: () => null,
   useHostRuntimeIsConnected: () => true,
   getHostRuntimeStore: () => ({
     prepareAgentTimeline: actions.prepareTimeline,
