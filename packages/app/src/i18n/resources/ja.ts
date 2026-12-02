@@ -2945,6 +2945,24 @@ export const ja: TranslationResources = {
       },
     },
     host: {
+      metrics: {
+        title: "ホストの状態",
+        cpu: "CPU 使用率",
+        memory: "メモリプレッシャー",
+        systemDisk: "システムディスクの空き容量",
+        mountedDisk: "{{name}} の空き容量",
+        leads: "実行中のリード",
+        normal: "正常",
+        warning: "警告",
+        critical: "重大",
+        unavailable: "取得不可",
+        unsupported: "メトリクスを表示するには、このホストを更新してください。",
+        loading: "ホストのメトリクスを取得中…",
+        failed: "メトリクスを取得できませんでした。",
+        disconnected: "未接続",
+        sampledAt: "最終測定: {{time}}",
+        staleAt: "最終測定 (リアルタイムではありません): {{time}}",
+      },
       password: {
         guidance:
           "このホストを削除し、このデーモンが求めるパスワードを入力して追加し直してください。",

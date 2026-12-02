@@ -46,6 +46,17 @@ describe("SessionAuthorization", () => {
     ).toBe(true);
   });
 
+  test("host metrics require daemon read authority in both directions", () => {
+    const request = inboundMessage("daemon.get_host_metrics.request");
+    const response = outboundMessage("daemon.get_host_metrics.response");
+    const reader = new SessionAuthorization(["daemon.read"]);
+    const workspaceOnly = new SessionAuthorization(["workspace.read"]);
+    expect(reader.allowsInbound(request)).toBe(true);
+    expect(reader.allowsOutbound(response)).toBe(true);
+    expect(workspaceOnly.allowsInbound(request)).toBe(false);
+    expect(workspaceOnly.allowsOutbound(response)).toBe(false);
+  });
+
   test("semantic permissions authorize operations instead of RPC namespaces", () => {
     const authorization = new SessionAuthorization(["hub.execute"]);
 

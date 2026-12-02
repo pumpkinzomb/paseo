@@ -2982,6 +2982,24 @@ export const fr: TranslationResources = {
       },
     },
     host: {
+      metrics: {
+        title: "État de l’hôte",
+        cpu: "Utilisation du processeur",
+        memory: "Pression sur la mémoire",
+        systemDisk: "Espace libre sur le disque système",
+        mountedDisk: "Espace libre sur {{name}}",
+        leads: "Agents principaux en cours d’exécution",
+        normal: "Normale",
+        warning: "Avertissement",
+        critical: "Critique",
+        unavailable: "Indisponible",
+        unsupported: "Mettez à jour cet hôte pour afficher les mesures.",
+        loading: "En attente des mesures de l’hôte…",
+        failed: "Impossible de récupérer les mesures.",
+        disconnected: "Non connecté",
+        sampledAt: "Dernière mesure : {{time}}",
+        staleAt: "Dernière mesure (pas en direct) : {{time}}",
+      },
       password: {
         guidance:
           "Supprimez cet hôte puis ajoutez-le à nouveau avec le mot de passe demandé par ce daemon.",

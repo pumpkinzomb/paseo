@@ -1730,6 +1730,11 @@ export const WaitForFinishRequestSchema = z.object({
   timeoutMs: z.number().int().positive().optional(),
 });
 
+export const DaemonGetHostMetricsRequestSchema = z.object({
+  type: z.literal("daemon.get_host_metrics.request"),
+  requestId: z.string(),
+});
+
 export const DaemonGetStatusRequestSchema = z.object({
   type: z.literal("daemon.get_status.request"),
   requestId: z.string(),
@@ -4426,6 +4431,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AvatarActionRequestSchema,
   SendAgentMessageRequestSchema,
   WaitForFinishRequestSchema,
+  DaemonGetHostMetricsRequestSchema,
   DaemonGetStatusRequestSchema,
   DaemonGetPairingOfferRequestSchema,
   DaemonConfigReloadRequestSchema,
@@ -4857,6 +4863,7 @@ export const ServerInfoStatusPayloadSchema = z
         // floor is >= v0.2.0.
         forgeSearch: z.boolean().optional(),
         // COMPAT(daemonStatusRpc): added in v0.1.76, remove gate after 2026-11-18.
+        hostMetrics: z.boolean().optional(),
         daemonStatusRpc: z.boolean().optional(),
         projectStorageManagementRpc: z.boolean().optional(),
         externalWorkspaceParkRpc: z.boolean().optional(),
@@ -6459,6 +6466,31 @@ export const ConnectedClientSchema = z.object({
   isCurrentClient: z.boolean(),
 });
 export type ConnectedClient = z.infer<typeof ConnectedClientSchema>;
+
+const HostDiskMetricsSchema = z.object({
+  kind: z.enum(["system", "mounted"]),
+  name: z.string().nullable(),
+  availableBytes: z.number().int().nonnegative(),
+  totalBytes: z.number().int().positive(),
+});
+
+export const DaemonHostMetricsSchema = z.object({
+  sampledAt: z.iso.datetime(),
+  cpuPercent: z.number().min(0).max(100).nullable(),
+  memoryPressure: z.enum(["normal", "warning", "critical"]).nullable(),
+  disks: z.array(HostDiskMetricsSchema).max(9),
+  runningLeadCount: z.number().int().nonnegative(),
+});
+
+export type DaemonHostMetrics = z.infer<typeof DaemonHostMetricsSchema>;
+
+export const DaemonGetHostMetricsResponseSchema = z.object({
+  type: z.literal("daemon.get_host_metrics.response"),
+  payload: z.object({
+    requestId: z.string(),
+    metrics: DaemonHostMetricsSchema,
+  }),
+});
 
 export const DaemonGetStatusResponseSchema = z.object({
   type: z.literal("daemon.get_status.response"),
@@ -8587,6 +8619,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AvatarPresenceResponseSchema,
   AvatarGestureResponseSchema,
   AvatarActionResponseSchema,
+  DaemonGetHostMetricsResponseSchema,
   DaemonGetStatusResponseSchema,
   DaemonGetPairingOfferResponseSchema,
   DaemonConfigReloadResponseSchema,

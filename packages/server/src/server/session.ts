@@ -1,6 +1,7 @@
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { serializeProjectLeadCreation } from "./agent/project-lead-links.js";
+import { readHostResources } from "./host-resources.js";
 import { parseOwnerProjectLeadCommand, projectLeadPair } from "./agent/project-lead-requests.js";
 import { isRegisteredMaintenanceLead } from "./agent/tools/paseo-product-gap.js";
 import { verifyTaskFailedDependencyScratch } from "./workspace-managed-dependencies.js";
@@ -2865,6 +2866,7 @@ export class Session {
         "agent.timeline.search.request",
         "agent.timeline.list_prompts.request",
         "assistant.conversation.get.request",
+        "daemon.get_host_metrics.request",
         "daemon.get_status.request",
         "fetch_workspaces_request",
         "workspace.development.read.request",
@@ -3257,6 +3259,9 @@ export class Session {
     msg: SessionInboundMessage,
     source?: object,
   ): Promise<void> | undefined {
+    if (msg.type === "daemon.get_host_metrics.request") {
+      return this.handleGetHostMetrics(msg.requestId);
+    }
     if (msg.type === "answer-reroll.settings.request")
       return this.handleAnswerOnlyRerollSettings(msg, source);
     if (msg.type === "workspace.external.park.request")
@@ -5697,6 +5702,20 @@ export class Session {
       });
       emitResponse(false, null, getErrorMessageOr(error, "Failed to pin workspace"));
     }
+  }
+
+  private async handleGetHostMetrics(requestId: string): Promise<void> {
+    const resources = await readHostResources();
+    const runningLeadCount = this.agentManager
+      .listAgents()
+      .filter(
+        (agent) =>
+          !agent.owner && isIndependentLead(agent) && this.agentManager.hasInFlightRun(agent.id),
+      ).length;
+    this.emit({
+      type: "daemon.get_host_metrics.response",
+      payload: { requestId, metrics: { ...resources, runningLeadCount } },
+    });
   }
 
   private async handleWorkspaceRecoveryInspectRequest(

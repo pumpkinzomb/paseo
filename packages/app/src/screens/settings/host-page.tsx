@@ -64,6 +64,7 @@ import { formatLatency } from "@/utils/latency";
 import { ICON_SIZE } from "@/styles/theme";
 import type { Theme } from "@/styles/theme";
 import { useProviderIcon } from "@/components/provider-icons";
+import { HostMetricsSection } from "./host-metrics-section";
 import { BrowserToolsOptInCard } from "./browser-tools-card";
 import { PaseoToolsCard } from "./paseo-tools-card";
 import { RestartRecoveryCard } from "./restart-recovery-card";
@@ -378,6 +379,8 @@ export function HostSettingsPage({
     <View>
       <HostStatusBadges serverId={serverId} />
       <HostConnectionError serverId={serverId} />
+
+      <HostMetricsSection key={serverId} serverId={serverId} />
 
       <HostAppearanceSection host={host} />
 

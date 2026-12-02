@@ -127,6 +127,7 @@ import type {
   ProviderDiagnosticResponseMessage,
   ProviderUsageListResponseMessage,
   UsageReportEntry,
+  DaemonHostMetrics,
   DaemonGetStatusResponse,
   DaemonGetPairingOfferResponse,
   DaemonConfigReloadResponse,
@@ -6790,6 +6791,19 @@ export class DaemonClient {
       },
       responseType: "get_daemon_config_response",
     });
+  }
+
+  async getHostMetrics(): Promise<DaemonHostMetrics> {
+    if (!this.lastServerInfoMessage) throw new DaemonConnectionError("Transport not connected");
+    if (this.lastServerInfoMessage.features?.hostMetrics !== true) {
+      throw new Error("Update the host to read host metrics.");
+    }
+    const { metrics } =
+      await this.sendNamespacedCorrelatedSessionRequest<"daemon.get_host_metrics.response">({
+        message: { type: "daemon.get_host_metrics.request" },
+        timeout: 4_000,
+      });
+    return metrics;
   }
 
   async getDaemonStatus(options?: DaemonStatusOptions): Promise<DaemonStatusPayload> {
