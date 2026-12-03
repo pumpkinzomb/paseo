@@ -316,6 +316,85 @@ test.each(["codex", "claude"])(
   30_000,
 );
 
+test("Claude to Codex handoff preserves running delegated work and the same Lead conversation", async () => {
+  const workerFinish = Promise.withResolvers<void>();
+  const daemon = await createTestPaseoDaemon({
+    agentClients: {
+      claude: createTestAgentClient("claude", {
+        onStartTurn: (prompt, _config, emit) => {
+          if (prompt !== "Start fixture background task") return;
+          emit({
+            type: "background_work",
+            provider: "claude",
+            items: [{ id: "fixture-native-child", kind: "subagent", description: "Fixture child" }],
+          });
+        },
+        beforeTurnComplete: async (prompt) => {
+          if (prompt === "Run independently") await workerFinish.promise;
+        },
+      }),
+      codex: createTestAgentClient("codex"),
+    },
+  });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    const first = await client.ensureDefaultAssistant({ newSession: true, provider: "claude" });
+    const original = first.agent;
+    if (!original || !first.workspace) throw new Error("Expected source Lead");
+    const worker = await client.createAgent({
+      provider: "claude",
+      cwd: original.cwd,
+      workspaceId: first.workspace.id,
+      labels: { "paseo.parent-agent-id": original.id },
+    });
+    await client.sendMessage(worker.id, "Run independently");
+    await client.sendMessage(original.id, "Start fixture background task");
+    await client.waitForFinish(original.id);
+    const source = (await client.fetchAgent(original.id))?.agent;
+    expect(source).toMatchObject({ status: "idle", backgroundWork: { count: 1 } });
+    expect((await client.fetchAgent(worker.id))?.agent.status).toBe("running");
+
+    const switched = await client.ensureDefaultAssistant({
+      newSession: true,
+      provider: "codex",
+      model: "gpt-5.4",
+      handoff: {
+        sourceAgentId: original.id,
+        sourceUpdatedAt: source!.updatedAt,
+        text: "The fixture children are already running. Do not restart them.",
+      },
+    });
+    expect(switched.error).toBeNull();
+    expect(switched.agent).toMatchObject({
+      provider: "codex",
+      model: "gpt-5.4",
+      workspaceId: original.workspaceId,
+    });
+    expect(switched.conversation).toMatchObject({
+      logicalId: first.conversation?.logicalId,
+      activeAgentId: switched.agent?.id,
+      segments: [{ agentId: original.id }, { agentId: switched.agent?.id }],
+    });
+    expect((await client.fetchAgent(original.id))?.agent).toMatchObject({
+      status: "idle",
+      backgroundWork: { count: 1 },
+    });
+    expect((await client.fetchAgent(worker.id))?.agent).toMatchObject({
+      id: worker.id,
+      status: "running",
+      labels: { "paseo.parent-agent-id": original.id },
+    });
+    workerFinish.resolve();
+    expect((await client.waitForFinish(worker.id)).status).toBe("idle");
+    expect((await client.ensureDefaultAssistant()).agent?.id).toBe(switched.agent?.id);
+  } finally {
+    workerFinish.resolve();
+    await client.close();
+    await daemon.close();
+  }
+}, 30_000);
+
 test("unspecified new conversations choose catalog frontier high while reopen and explicit choices stay intact", async () => {
   const codex = createTestAgentClient("codex");
   const catalog = codex.fetchCatalog.bind(codex);
@@ -414,7 +493,9 @@ test.each(["codex", "claude"] as const)(
     const providerFixture = createTestAgentClient(provider);
     const prompts: Array<{ profile?: string; text: AgentPromptInput }> = [];
     providerFixture.accountProfileUsageScope = async ({ profile }) => ({
-      provider, sourceId: provider, env: { TEST_ACCOUNT: profile },
+      provider,
+      sourceId: provider,
+      env: { TEST_ACCOUNT: profile },
     });
     const createSession = providerFixture.createSession.bind(providerFixture);
     providerFixture.createSession = async (config, context, options) => {
@@ -439,7 +520,8 @@ test.each(["codex", "claude"] as const)(
             probe: async (profile: string, scope: { env: Record<string, string> }) => {
               expect(scope.env.TEST_ACCOUNT).toBe(profile);
               return {
-                id: profile, identity: (profile === "primary" ? "a" : "b").repeat(64),
+                id: profile,
+                identity: (profile === "primary" ? "a" : "b").repeat(64),
                 availability: profile === "primary" && exhausted ? "exhausted" : "ready",
               };
             },
@@ -452,13 +534,20 @@ test.each(["codex", "claude"] as const)(
     try {
       await client.connect();
       const start = await client.ensureDefaultAssistant({
-        requestId: "create-lead", newSession: true, provider,
+        requestId: "create-lead",
+        newSession: true,
+        provider,
       });
       expect(start.error).toBeNull();
       const original = start.agent!.id;
-      const objective = await client.sendAgentMessage(original, "/objective Retain the project goal");
+      const objective = await client.sendAgentMessage(
+        original,
+        "/objective Retain the project goal",
+      );
       expect(objective).toEqual({});
-      expect(fixture.daemon.agentManager.getAgent(original)?.accountPoolBinding?.id).toBe("primary");
+      expect(fixture.daemon.agentManager.getAgent(original)?.accountPoolBinding?.id).toBe(
+        "primary",
+      );
       await client.sendAgentMessage(original, "Initial original context");
       await client.waitForFinish(original, 5_000);
       expect(prompts[0]?.profile).toBe("primary");

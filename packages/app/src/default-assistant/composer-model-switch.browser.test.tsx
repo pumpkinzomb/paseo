@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   setModel: vi.fn(),
   error: vi.fn(),
   status: "idle",
+  provider: "codex",
+  backgroundCount: 0,
   role: "assistant",
   runtime: "legacy-unisolated",
   supported: true,
@@ -42,7 +44,8 @@ vi.mock("@/stores/session-store", () => {
           [
             "lead",
             {
-              provider: "codex",
+              provider: mocks.provider,
+              backgroundWork: { count: mocks.backgroundCount },
               model: "gpt-test",
               labels: { "paseo.role": mocks.role },
               runtimeInfo: { extra: { paseoLeadRuntimeStatus: mocks.runtime } },
@@ -93,6 +96,8 @@ function show() {
 beforeEach(() => {
   vi.stubGlobal("React", React);
   mocks.status = "idle";
+  mocks.provider = "codex";
+  mocks.backgroundCount = 0;
   mocks.role = "assistant";
   mocks.runtime = "legacy-unisolated";
   mocks.supported = true;
@@ -126,6 +131,24 @@ describe("lead migration entry", () => {
     fireEvent.click(screen.getByText("defaultAssistant.isolationAction"));
     expect(mocks.error).toHaveBeenCalledWith("defaultAssistant.handoffWaitIdle");
     expect(screen.queryByText("preview:codex:isolation")).toBeNull();
+  });
+  it("opens Claude → Codex handoff while the source Lead's background work remains active", () => {
+    mocks.provider = "claude";
+    mocks.runtime = "isolated";
+    mocks.backgroundCount = 2;
+    show();
+    fireEvent.click(screen.getByText("codex"));
+    expect(screen.getByText("preview:codex:model")).toBeTruthy();
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(mocks.setModel).not.toHaveBeenCalled();
+  });
+  it("does not apply an in-place change to a Lead with running background work", () => {
+    mocks.runtime = "isolated";
+    mocks.backgroundCount = 2;
+    show();
+    fireEvent.click(screen.getByText("codex"));
+    expect(mocks.error).toHaveBeenCalledWith("defaultAssistant.handoffWaitBackground");
+    expect(mocks.setModel).not.toHaveBeenCalled();
   });
   it("retains same-provider in-place changes after isolation", async () => {
     mocks.runtime = "isolated";

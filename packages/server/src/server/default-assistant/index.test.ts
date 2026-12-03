@@ -49,15 +49,36 @@ it("only flags an untouched canonical default-assistant scratch slot", () => {
   };
   expect(isUnusedDefaultAssistantPlaceholder(input)).toBe(true);
   expect(isUnusedDefaultAssistantPlaceholder({ ...input, directory: "/repo/user" })).toBe(false);
-  expect(isUnusedDefaultAssistantPlaceholder({ ...input, workspaceTitle: "Custom Lead" })).toBe(false);
+  expect(isUnusedDefaultAssistantPlaceholder({ ...input, workspaceTitle: "Custom Lead" })).toBe(
+    false,
+  );
   expect(isUnusedDefaultAssistantPlaceholder({ ...input, pinnedAt: "pinned" })).toBe(false);
-  expect(isUnusedDefaultAssistantPlaceholder({ ...input, records: [{ ...agent, lastStatus: "running" }] })).toBe(false);
-  expect(isUnusedDefaultAssistantPlaceholder({ ...input, records: [{ ...agent, lastUserMessageAt: "sent" }] })).toBe(false);
-  expect(isUnusedDefaultAssistantPlaceholder({ ...input, records: [{ ...agent, persistence: {} }] })).toBe(false);
-  expect(isUnusedDefaultAssistantPlaceholder({
-    ...input,
-    records: [{ ...agent, labels: { ...agent.labels, [DEFAULT_ASSISTANT_EXPLICIT_CREATE_LABEL]: "true" } }],
-  })).toBe(false);
+  expect(
+    isUnusedDefaultAssistantPlaceholder({
+      ...input,
+      records: [{ ...agent, lastStatus: "running" }],
+    }),
+  ).toBe(false);
+  expect(
+    isUnusedDefaultAssistantPlaceholder({
+      ...input,
+      records: [{ ...agent, lastUserMessageAt: "sent" }],
+    }),
+  ).toBe(false);
+  expect(
+    isUnusedDefaultAssistantPlaceholder({ ...input, records: [{ ...agent, persistence: {} }] }),
+  ).toBe(false);
+  expect(
+    isUnusedDefaultAssistantPlaceholder({
+      ...input,
+      records: [
+        {
+          ...agent,
+          labels: { ...agent.labels, [DEFAULT_ASSISTANT_EXPLICIT_CREATE_LABEL]: "true" },
+        },
+      ],
+    }),
+  ).toBe(false);
   expect(isUnusedDefaultAssistantPlaceholder({ ...input, records: [agent, agent] })).toBe(false);
 });
 
@@ -262,7 +283,6 @@ describe("reviewed assistant handoff", () => {
       { ...source, labels: {} },
       { ...source, pendingPermissions: [{}] },
       { ...source, activeTurn: {} },
-      { ...source, backgroundWork: { count: 1 } },
     ]) {
       expect(() => validateAssistantHandoff(handoff, changed, "source")).toThrow();
     }
@@ -621,27 +641,47 @@ describe("automatic account continuation", () => {
     const old = { agent: { id: "old", provider: "claude", workspaceId: "project" } };
     const next = { agent: { id: "next", provider: "claude", workspaceId: "project" } };
     const other = { agent: { id: "other", provider: "codex", workspaceId: "other" } };
-    const lookup = new Map([[old.agent.id, old], [next.agent.id, next], [other.agent.id, other]]);
+    const lookup = new Map([
+      [old.agent.id, old],
+      [next.agent.id, next],
+      [other.agent.id, other],
+    ]);
     const find = async (id: string) => lookup.get(id) ?? null;
     await f.selection.ensure({
-      newSession: true, requestId: "create-original", find, create: async () => old,
+      newSession: true,
+      requestId: "create-original",
+      find,
+      create: async () => old,
     });
     await f.selection.ensure({
-      newSession: true, requestId: "create-unrelated", find, create: async () => other,
+      newSession: true,
+      requestId: "create-unrelated",
+      find,
+      create: async () => other,
     });
     let created = 0;
     const input = {
-      agentId: "old", messageId: "unsent-input", fingerprint: "same-request", find,
-      create: async () => { created++; return next; },
+      agentId: "old",
+      messageId: "unsent-input",
+      fingerprint: "same-request",
+      find,
+      create: async () => {
+        created++;
+        return next;
+      },
     };
-    await expect(f.selection.continueAccount({
-      ...input, create: async () => ({ agent: { ...next.agent, provider: "codex" } }),
-    })).rejects.toThrow("same provider and workspace");
+    await expect(
+      f.selection.continueAccount({
+        ...input,
+        create: async () => ({ agent: { ...next.agent, provider: "codex" } }),
+      }),
+    ).rejects.toThrow("same provider and workspace");
     expect(await f.selection.continueAccount(input)).toBe("next");
     const reopened = new DefaultAssistantSelection(f.home);
     expect(await reopened.continueAccount({ ...input, agentId: "next" })).toBe("next");
-    await expect(reopened.continueAccount({ ...input, fingerprint: "changed-text" }))
-      .rejects.toThrow("agent_request_key_conflict");
+    await expect(
+      reopened.continueAccount({ ...input, fingerprint: "changed-text" }),
+    ).rejects.toThrow("agent_request_key_conflict");
     expect(created).toBe(1);
     expect(await reopened.accountReceiptOwner("next")).toBe("old");
     expect(await reopened.getConversation({ agentId: "old", find })).toMatchObject({
@@ -658,12 +698,17 @@ describe("automatic account continuation", () => {
 
 it("reuses the durable continuation and original receipt owner after a lost reply", async () => {
   const { home, selection } = await fixture();
-  const source = { agent: { id: "source", provider: "codex", model: "same", workspaceId: "project" } };
+  const source = {
+    agent: { id: "source", provider: "codex", model: "same", workspaceId: "project" },
+  };
   const successor = { agent: { ...source.agent, id: "successor" } };
   const agents = new Map([[source.agent.id, source]]);
   const find = async (id: string) => agents.get(id) ?? null;
   await selection.ensure({
-    newSession: true, requestId: "original", find, create: async () => source,
+    newSession: true,
+    requestId: "original",
+    find,
+    create: async () => source,
   });
   let created = 0;
   let simulateLossBeforeDispatch = true;
@@ -692,8 +737,12 @@ it("reuses the durable continuation and original receipt owner after a lost repl
         if (simulateLossBeforeDispatch) throw new Error("lost after switch");
         return id;
       },
-      onDestination: (id) => { destination = id; },
-      send: async () => { delivered.push(destination); },
+      onDestination: (id) => {
+        destination = id;
+      },
+      send: async () => {
+        delivered.push(destination);
+      },
     });
   };
   await expect(request("source")).rejects.toThrow("lost after switch");

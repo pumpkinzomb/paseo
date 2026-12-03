@@ -69,22 +69,24 @@ export function AssistantComposerModelSwitch({
         toast.error(t("defaultAssistant.handoffDisconnected"));
         return;
       }
+      const changeKind = assistantModelChangeKind(
+        source.provider,
+        next.provider,
+        needsAssistantRuntimeMigration(source),
+      );
       if (
         source.status !== "idle" ||
         source.turn.phase === "open" ||
-        source.pendingPermissions.length ||
-        (source.backgroundWork?.count ?? 0) > 0
+        source.pendingPermissions.length
       ) {
         toast.error(t("defaultAssistant.handoffWaitIdle"));
         return;
       }
-      if (
-        assistantModelChangeKind(
-          source.provider,
-          next.provider,
-          needsAssistantRuntimeMigration(source),
-        ) === "in-place"
-      ) {
+      if (changeKind === "in-place") {
+        if ((source.backgroundWork?.count ?? 0) > 0) {
+          toast.error(t("defaultAssistant.handoffWaitBackground"));
+          return;
+        }
         changingModel.current = true;
         void client
           .setAgentModel(agentId, next.model)

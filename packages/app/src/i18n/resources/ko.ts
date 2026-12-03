@@ -351,7 +351,9 @@ export const ko: TranslationResources = {
     handoffConfirm: "내용을 승인하고 새 대화 만들기",
     handoffCounts:
       "포함 {{included}}건 · 제외 {{omitted}}건 · 민감정보 의심 제외 {{sensitive}}건 · 기록 일부 생략: {{truncated}}",
-    handoffWaitIdle: "현재 작업이 끝나고 대기 중인 승인이 해결된 뒤 모델을 변경해주세요.",
+    handoffWaitIdle: "리드의 응답이 끝나고 대기 중인 승인이 해결된 뒤 모델을 변경해주세요.",
+    handoffWaitBackground:
+      "현재 제공자에서 모델을 바꾸려면 리드의 백그라운드 작업이 끝날 때까지 기다려주세요.",
     managerModelTitle: "상위 에이전트 모델",
     switchProvider: "상위 에이전트 공급자·모델 변경 (새 대화)",
     chooseModel: "모델을 골라 새 대화",

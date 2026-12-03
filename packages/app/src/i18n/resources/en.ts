@@ -350,7 +350,9 @@ export const en = {
     handoffCounts:
       "Included: {{included}} · Omitted: {{omitted}} · Sensitive-message exclusions: {{sensitive}} · Truncated: {{truncated}}",
     handoffWaitIdle:
-      "Wait for this conversation to finish and resolve pending approvals before changing models.",
+      "Wait for the Lead’s current turn to finish and resolve its pending approvals before changing models.",
+    handoffWaitBackground:
+      "Wait for this Lead’s background work before changing the model in its current provider session.",
     managerModelTitle: "Lead agent model",
     switchProvider: "Change lead agent provider / model (new conversation)",
     chooseModel: "New conversation with model",
