@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AttachmentMetadata, AttachmentStore, SaveAttachmentInput } from "@/attachments/types";
 import { __setAttachmentStoreForTests } from "./store";
 import {
   encodeAttachmentsForSend,
   garbageCollectAttachments,
+  persistAttachmentFromBlob,
   persistAttachmentFromBytes,
+  persistAttachmentFromFileUri,
 } from "./service";
 
 function createAttachment(input: Partial<AttachmentMetadata> = {}): AttachmentMetadata {
@@ -92,11 +94,51 @@ describe("attachment service", () => {
   it("keeps provider send output byte-compatible", async () => {
     const store = createRecordingStore();
     __setAttachmentStoreForTests(store);
-    const attachment = createAttachment({ id: "att_send", mimeType: "image/jpeg" });
+    const attachment = createAttachment({
+      id: "att_send",
+      mimeType: "image/jpeg",
+    });
 
     await expect(encodeAttachmentsForSend([attachment])).resolves.toEqual([
       { data: "att_send:base64", mimeType: "image/jpeg" },
     ]);
+  });
+
+  it("keeps desktop pasted and picked images working while cleanup is stalled", async () => {
+    const cleanupStarted = Promise.withResolvers<void>();
+    const releaseCleanup = Promise.withResolvers<void>();
+    const store = {
+      ...createRecordingStore(),
+      storageType: "desktop-file" as const,
+      async garbageCollect() {
+        cleanupStarted.resolve();
+        await releaseCleanup.promise;
+      },
+    };
+    __setAttachmentStoreForTests(store);
+
+    const collect = garbageCollectAttachments({ referencedIds: new Set() });
+    await cleanupStarted.promise;
+    const paste = persistAttachmentFromBlob({
+      id: "clipboard",
+      blob: new Blob(["png"], { type: "image/png" }),
+    });
+    const pick = persistAttachmentFromFileUri({
+      id: "picker",
+      uri: "/synthetic/screenshot.png",
+      mimeType: "image/png",
+    });
+    try {
+      await vi.waitFor(
+        () => expect(store.savedSources.map(({ id }) => id)).toEqual(["clipboard", "picker"]),
+        { timeout: 300 },
+      );
+      const [pasted, picked] = await Promise.all([paste, pick]);
+      expect([pasted.id, picked.id]).toEqual(["clipboard", "picker"]);
+    } finally {
+      releaseCleanup.resolve();
+      await Promise.all([collect, paste, pick]);
+    }
   });
 
   it("does not collect an attachment persisted while garbage collection is starting", async () => {

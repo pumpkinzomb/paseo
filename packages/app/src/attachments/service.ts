@@ -19,9 +19,15 @@ async function waitForPersistenceBarrier(): Promise<void> {
 }
 
 async function persistAttachment(input: SaveAttachmentInput): Promise<AttachmentMetadata> {
+  const store = await getAttachmentStore();
+  // Desktop GC protects fresh writes in the main process, including writes
+  // from other windows. Don't let a stuck cleanup block this window's picker
+  // and clipboard saves. The stores without that grace period still serialize.
+  if (store.storageType === "desktop-file") {
+    return await store.save(input);
+  }
   await waitForPersistenceBarrier();
   const pending = (async () => {
-    const store = await getAttachmentStore();
     const attachment = await store.save(input);
     if (pendingGarbageCollections > 0) {
       persistedDuringGarbageCollection.add(attachment.id);
@@ -137,7 +143,10 @@ export async function releaseAttachmentPreviewUrl(input: {
   if (!store.releasePreviewUrl) {
     return;
   }
-  await store.releasePreviewUrl({ attachment: input.attachment, url: input.url });
+  await store.releasePreviewUrl({
+    attachment: input.attachment,
+    url: input.url,
+  });
 }
 
 export async function deleteAttachments(
