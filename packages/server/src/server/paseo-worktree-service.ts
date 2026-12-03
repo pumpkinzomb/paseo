@@ -14,6 +14,7 @@ import type { PersistedWorkspaceRecord } from "./workspace-registry.js";
 import type { WorkspaceProvisioningService } from "./session/workspace-provisioning/workspace-provisioning-service.js";
 import {
   createWorktreeCore,
+  resolveWorktreeRepoRoot,
   type CreateWorktreeCoreDeps,
   type CreateWorktreeCoreInput,
 } from "./worktree-core.js";
@@ -76,7 +77,10 @@ export interface AttemptFirstAgentBranchAutoNameResult {
 export interface CreatePaseoWorktreeDeps extends CreateWorktreeCoreDeps {
   lifecycle?: Pick<PluginLifecycle, "wait" | "before">;
   workspaceGitService: WorkspaceGitService;
-  workspaceProvisioning: Pick<WorkspaceProvisioningService, "createWorkspaceForWorktree">;
+  workspaceProvisioning: Pick<
+    WorkspaceProvisioningService,
+    "createWorkspaceForWorktree" | "findRegisteredProjectForWorktree"
+  >;
   /** Native private rollout port; unset until archive/restore and recovery are verified. */
   ownerPlacement?: (
     input: CreatePaseoWorktreeInput & { ownerStorageAdmission: OwnerTaskStorageAdmission },
@@ -96,6 +100,7 @@ async function createPaseoWorktreeWithPriority(
 ): Promise<CreatePaseoWorktreeResult> {
   const external = await placeNativeOwnerWorktree(input, deps.ownerPlacement);
   if (external) return external;
+  await assertInternalWorktreePlacementAllowed(input, deps);
   const workspaceCwdPlan = await planWorkspaceCwdForWorktree(input.cwd, deps.workspaceGitService);
   const createdWorktree = await createWorktreeCore(input, deps);
   try {
@@ -177,6 +182,36 @@ async function createPaseoWorktreeWithPriority(
       error,
     );
   }
+}
+
+/** A route without an external allocator must not silently ignore the project's choice. */
+async function assertInternalWorktreePlacementAllowed(
+  input: CreatePaseoWorktreeInput,
+  deps: CreatePaseoWorktreeDeps,
+): Promise<void> {
+  if (input.storageChoice === "internal") return;
+  const project = await deps.workspaceProvisioning.findRegisteredProjectForWorktree({
+    sourceCwd: resolve(input.cwd),
+    projectId: input.projectId,
+    repoRoot: input.projectId ? "" : await resolveWorktreeRepoRoot(input, deps.workspaceGitService),
+  });
+  const storage = project?.projectStorageLocations;
+  if (!storage?.preferredLocationId) return;
+  const selected = storage.locations.find(
+    (location) => location.id === storage.preferredLocationId,
+  );
+  const location = selected?.placement.mount;
+  const detail =
+    input.action === "checkout" || input.checkoutSource || input.githubPrNumber !== undefined
+      ? "this checkout operation does not support the project's external allocator"
+      : deps.ownerPlacement && input.ownerStorageAdmission
+        ? "the preferred external volume is not mounted or its active preference changed"
+        : "this request has no authorized external allocator (agent, scheduled or unsupported client route)";
+  throw Error(
+    `Cannot create a worktree on the preferred SSD${location ? ` (${location})` : ""}: ${detail}. ` +
+      "No internal worktree was created. Use an authenticated owner New Task with the SSD mounted, " +
+      "or explicitly select internal storage.",
+  );
 }
 
 async function placeNativeOwnerWorktree(

@@ -1061,7 +1061,7 @@ test.each([
   { auth: "desktop", profileValid: false, projectEnabled: false },
   { auth: "bare-loopback", profileValid: false, projectEnabled: true },
 ] as const)(
-  "authenticated ordinary New Task uses actual storage route ($auth, valid: $profileValid, admitted project: $projectEnabled)",
+  "preferred SSD never falls back silently ($auth, valid: $profileValid, admitted project: $projectEnabled)",
   async ({ auth, profileValid, projectEnabled }) => {
     const { repoDir, tempRoot: inputRoot } = createGitRepoWithBranch();
     const tempRoot = await realpath(inputRoot);
@@ -1104,6 +1104,7 @@ test.each([
     const daemon = await createTestPaseoDaemon({
       paseoHomeRoot: tempRoot,
       worktreesRoot: internal,
+      mcpEnabled: auth === "bare-loopback",
       ...(auth === "password" ? { auth: { password: hashSync("fixture-only-password", 4) } } : {}),
       isolatedOwnerStorageProjectIds: projectEnabled ? [projectId] : ["prj_unrelated_fixture"],
     });
@@ -1129,14 +1130,44 @@ test.each([
           baseBranch: "main",
         },
       });
-      if (profileValid || auth === "bare-loopback" || !projectEnabled) {
-        expect(automatic.error).toBeNull();
-        expect(automatic.workspace?.workspaceDirectory.startsWith(internal + path.sep)).toBe(true);
+      expect(automatic.workspace).toBeNull();
+      if (auth === "bare-loopback" || !projectEnabled) {
+        expect(automatic.error).toContain("no authorized external allocator");
+      } else if (profileValid) {
+        expect(automatic.error).toContain("preferred external volume is not mounted");
+        expect(automatic.error).toContain(mount);
       } else {
-        // This rejection proves the normal handler reached the guarded allocator
-        // rather than silently using the legacy internal path.
-        expect(automatic.workspace).toBeNull();
         expect(automatic.error).toContain("Invalid external project storage profile");
+      }
+      // No branch, worktree registration, or workspace was created on failure.
+      expect(runGit(repoDir, "branch", "--list", "automatic-fixture").trim()).toBe("");
+      expect(runGit(repoDir, "worktree", "list", "--porcelain")).not.toContain(internal);
+      expect((await client.fetchWorkspaces()).entries).toHaveLength(0);
+      if (auth === "bare-loopback") {
+        // MCP agents reach the bootstrap workflow via cwd, without owner admission.
+        const mcp = new Client({ name: "preferred-storage-test", version: "1.0.0" });
+        try {
+          await mcp.connect(
+            new StreamableHTTPClientTransport(
+              new URL(`http://127.0.0.1:${daemon.port}/mcp/agents`),
+            ),
+          );
+          const result = await mcp.callTool({
+            name: "create_workspace",
+            arguments: { isolation: "worktree", path: repoDir, worktreeSlug: "mcp-preferred-ssd" },
+          });
+          expect(result.isError).toBe(true);
+          expect(result.content).toEqual([
+            expect.objectContaining({
+              type: "text",
+              text: expect.stringContaining("No internal worktree was created"),
+            }),
+          ]);
+          expect(runGit(repoDir, "branch", "--list", "mcp-preferred-ssd").trim()).toBe("");
+          expect(runGit(repoDir, "worktree", "list", "--porcelain")).not.toContain(internal);
+        } finally {
+          await mcp.close();
+        }
       }
       const forcedInternal = await client.createWorkspace({
         source: {

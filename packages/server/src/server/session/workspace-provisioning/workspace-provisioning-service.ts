@@ -122,6 +122,11 @@ export interface WorkspaceProvisioningService {
     candidate: NativeWorktreeCandidate,
   ): Promise<PersistedWorkspaceRecord>;
   findOrCreateProjectForDirectory(cwd: string): Promise<PersistedProjectRecord>;
+  findRegisteredProjectForWorktree(input: {
+    sourceCwd: string;
+    projectId?: string;
+    repoRoot: string;
+  }): Promise<PersistedProjectRecord | null>;
   ensureWorkspaceRecordUnarchived(
     workspace: PersistedWorkspaceRecord,
   ): Promise<PersistedWorkspaceRecord>;
@@ -603,14 +608,12 @@ export function createWorkspaceProvisioningService(deps: {
     });
   }
 
-  async function resolveSourceProjectForWorktree(input: {
+  async function findAssignedProjectForWorktree(input: {
     sourceCwd: string;
     projectId?: string;
     repoRoot: string;
-  }): Promise<PersistedProjectRecord> {
-    if (input.projectId) {
-      return refreshProjectKind(await requireActiveProject(input.projectId));
-    }
+  }): Promise<PersistedProjectRecord | null> {
+    if (input.projectId) return requireActiveProject(input.projectId);
 
     const workspaces = await workspaceRegistry.listActive();
     const sourceWorkspace =
@@ -622,11 +625,39 @@ export function createWorkspaceProvisioningService(deps: {
       );
     if (sourceWorkspace) {
       const project = await projectRegistry.get(sourceWorkspace.projectId);
-      if (project) return refreshProjectKind(project);
+      if (project) return project;
       // COMPAT(worktreeMissingSourceProject): added in v0.1.107, remove after 2027-01-15.
       // Orphaned legacy workspace FKs fall through to exact-root allocation.
     }
 
+    return null;
+  }
+
+  async function findRegisteredProjectForWorktree(
+    input: Parameters<typeof findAssignedProjectForWorktree>[0],
+  ): Promise<PersistedProjectRecord | null> {
+    const assigned = await findAssignedProjectForWorktree(input);
+    if (assigned) return assigned;
+    // Match getOrCreateActiveByRoot's selection without creating or refreshing a project.
+    const [active] = (await projectRegistry.list())
+      .filter(
+        (project) => !project.archivedAt && areEquivalentPaths(project.rootPath, input.repoRoot),
+      )
+      .sort(
+        (left, right) =>
+          Date.parse(left.createdAt) - Date.parse(right.createdAt) ||
+          left.projectId.localeCompare(right.projectId),
+      );
+    return active ?? null;
+  }
+
+  async function resolveSourceProjectForWorktree(input: {
+    sourceCwd: string;
+    projectId?: string;
+    repoRoot: string;
+  }): Promise<PersistedProjectRecord> {
+    const registered = await findAssignedProjectForWorktree(input);
+    if (registered) return refreshProjectKind(registered);
     const checkout = await workspaceGitService.getCheckout(input.repoRoot);
     const project = await projectRegistry.getOrCreateActiveByRoot({
       rootPath: input.repoRoot,
@@ -813,6 +844,7 @@ export function createWorkspaceProvisioningService(deps: {
     prepareOwnedNativeWorktreeCandidate,
     publishOwnedNativeWorktreeCandidate,
     findOrCreateProjectForDirectory,
+    findRegisteredProjectForWorktree,
     ensureWorkspaceRecordUnarchived,
   };
 }
