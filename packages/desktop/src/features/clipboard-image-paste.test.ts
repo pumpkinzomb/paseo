@@ -16,6 +16,27 @@ describe("readScreenshotForPaste", () => {
     expect(getType).toHaveBeenCalledExactlyOnceWith("image/png");
   });
 
+  it("reads a fresh native PNG after an earlier canonical PNG without caching the pasteboard", async () => {
+    const rawPng = 'electron application/osclipboard;format="public.png"';
+    const canonical = vi.fn(async () => new Blob([new Uint8Array(Buffer.from(png, "base64"))]));
+    const native = vi.fn(async () => new Blob([new Uint8Array(Buffer.from(png, "base64"))]));
+    const readClipboard = vi
+      .fn()
+      .mockResolvedValueOnce([{ types: ["image/png"], getType: canonical }])
+      .mockResolvedValueOnce([
+        { types: ["image/png"], getType: async () => new Blob([]) },
+        {
+          types: [rawPng, 'electron application/osclipboard;format="public.tiff"'],
+          getType: native,
+        },
+      ]);
+    const source = { canRead: () => true, readClipboard };
+    await expect(readScreenshotForPaste(source)).resolves.toBe(png);
+    await expect(readScreenshotForPaste(source)).resolves.toBe(png);
+    expect(readClipboard).toHaveBeenCalledTimes(2);
+    expect(native).toHaveBeenCalledExactlyOnceWith(rawPng);
+  });
+
   it("does not read the clipboard when not authorized", async () => {
     const readClipboard = vi.fn(async () => []);
     await expect(

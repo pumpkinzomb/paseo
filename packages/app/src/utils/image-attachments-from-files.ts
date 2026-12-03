@@ -33,6 +33,7 @@ export function collectTransferredFiles(data?: ClipboardDataLike | null): File[]
 }
 
 function asImage(file: File, itemType?: string): ClipboardImageFile[] {
+  if (file.size === 0) return [];
   const mimeType = resolveRasterImageMimeType({
     mimeType: file.type || itemType,
     path: file.name,

@@ -97,6 +97,17 @@ describe("collectImageFilesFromClipboardData", () => {
     expect(files).toEqual([{ file: imagePng, mimeType: "image/png" }]);
   });
 
+  it("allows the desktop fallback for empty Chromium image placeholders", async () => {
+    const empty = new File([], "screenshot.png", { type: "image/png" });
+    const files = collectImageFilesFromClipboardData({
+      files: [empty],
+      items: [createClipboardItem({ kind: "file", type: "image/png", file: empty })],
+    });
+    expect(files).toEqual([]);
+    const result = await readImagePasteWithDesktopFallback(files, async () => "iVBORw==");
+    expect(result[0]?.file.size).toBe(4);
+  });
+
   it("recovers clipboard images exposed only through the file list", () => {
     const file = new File(["image"], "Screenshot.PNG", { type: "" });
     const files = collectImageFilesFromClipboardData({ files: [file], items: [] });
