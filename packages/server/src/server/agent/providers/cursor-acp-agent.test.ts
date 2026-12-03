@@ -6,8 +6,12 @@ import { describe, expect, test, vi } from "vitest";
 
 import { ACPAgentSession } from "./acp-agent.js";
 import type { SpawnedACPProcess, SessionStateResponse } from "./acp-agent.js";
-import type { AgentSessionConfig } from "../agent-sdk-types.js";
-import { CURSOR_FAST_FEATURE_OPTION, CursorACPAgentClient } from "./cursor-acp-agent.js";
+import type { AgentPromptInput, AgentSessionConfig } from "../agent-sdk-types.js";
+import {
+  CURSOR_FAST_FEATURE_OPTION,
+  CursorACPAgentClient,
+  validateCursorACPPrompt,
+} from "./cursor-acp-agent.js";
 import { GenericACPAgentClient } from "./generic-acp-agent.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 
@@ -217,6 +221,7 @@ describe("CursorACPAgentClient session start", () => {
     session: {
       currentModelId: string;
       configOptions: SessionConfigOption[];
+      prompt?: ReturnType<typeof vi.fn>;
       setSessionConfigOption?: (request: {
         value: string;
       }) => Promise<{ configOptions: SessionConfigOption[] }>;
@@ -228,6 +233,8 @@ describe("CursorACPAgentClient session start", () => {
         return {
           child: { kill: vi.fn(), exitCode: 0, signalCode: null, once: vi.fn() },
           connection: {
+            signal: new AbortController().signal,
+            prompt: session.prompt,
             newSession: vi.fn().mockResolvedValue({
               sessionId: "session-1",
               models: {
@@ -259,9 +266,37 @@ describe("CursorACPAgentClient session start", () => {
         defaultModes: [],
         capabilities: { supportsStreaming: true, supportsSessionPersistence: true },
         configFeatureOptions: [CURSOR_FAST_FEATURE_OPTION],
+        validatePrompt: validateCursorACPPrompt,
       },
     );
   }
+
+  const unsupportedCursorCommands: AgentPromptInput[] = [
+    "/compact",
+    "  /COMPRESS ",
+    "/compact Keep the release notes.",
+    [{ type: "text", text: "/summarize" }],
+  ];
+
+  test("does not send standalone compaction commands as normal Cursor prompts", async () => {
+    const prompt = vi.fn();
+    const session = createCursorSession(
+      {},
+      { currentModelId: "kimi-k3", configOptions: KIMI_K3_CONFIG_OPTIONS, prompt },
+    );
+    await session.initializeNewSession();
+    for (const command of unsupportedCursorCommands) {
+      await expect(session.startTurn(command)).rejects.toThrow(
+        "Cursor ACP does not support native context compaction.",
+      );
+    }
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  test("does not block ordinary messages referencing slash commands", () => {
+    expect(() => validateCursorACPPrompt("Explain what /summarize does")).not.toThrow();
+    expect(() => validateCursorACPPrompt("/copy-request-id")).not.toThrow();
+  });
 
   test("starts on a model without a fast variant while Fast is still stored", async () => {
     // The composer stored Fast while a fast-capable model was selected, and it is

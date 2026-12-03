@@ -906,6 +906,7 @@ test("stops an OpenCode execution already active when its conversation is reopen
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-opencode-resume-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   const harness = new V2Harness();
+  harness.api.session.instructions.entry.put = async () => {};
   harness.info.location.directory = workdir;
   harness.startExecution();
   const client = new OpenCodeV2AgentClient({
@@ -937,6 +938,7 @@ test("stops an OpenCode execution already active when its conversation is reopen
 test("a completed OpenCode model switch does not depend on another session read", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-opencode-model-"));
   const harness = new V2Harness();
+  harness.api.session.instructions.entry.put = async () => {};
   harness.info.location.directory = workdir;
   harness.info.model = { providerID: "provider", id: "source" };
   let observationUnavailable = false;
@@ -3857,6 +3859,7 @@ test("createAgent passes daemon launch env through the provider launch context",
     provider: "codex",
     cwd: workdir,
     model: "gpt-5.4",
+    daemonAppendSystemPrompt: expect.stringContaining("Paseo operation recovery"),
   });
   expect(client.lastLaunchContext).toEqual({
     agentId: snapshot.id,
@@ -13105,6 +13108,7 @@ test("authoritative timeline records a daemon-handled submitted prompt before it
         type: "user_message",
         text: "/handled",
         clientMessageId: "msg-client-daemon-handled",
+        confirmedPlainUserText: true,
       },
       { type: "assistant_message", text: "Handled by the daemon" },
     ]);
@@ -13118,6 +13122,7 @@ test("authoritative timeline records a daemon-handled submitted prompt before it
         type: "user_message",
         text: "/handled",
         clientMessageId: "msg-client-daemon-handled",
+        confirmedPlainUserText: true,
       },
       { type: "assistant_message", text: "Handled by the daemon" },
     ]);
@@ -17227,38 +17232,44 @@ test.each([true, false])(
   },
 );
 
-test.each([
+const automaticCompactionCases = [
   [1_000_000, 499_999, true, "turn_completed", 0],
   [1_000_000, 500_000, true, "turn_completed", 1],
   [500_000, 500_000, true, "turn_completed", 0],
   [1_000_000, 530_000, false, "turn_completed", 0],
   [1_000_000, 530_000, true, "turn_canceled", 0],
-] as const)(
-  "500k automatic compaction keeps native context: %s %s %s %s",
-  async (max, used, enabled, terminal, expected) => {
+] as const;
+
+test.each(
+  (["pi", "opencode"] as const).flatMap((provider) =>
+    automaticCompactionCases.map((entry) => [provider, ...entry] as const),
+  ),
+)(
+  "500k automatic compaction keeps %s native context: %s %s %s %s",
+  async (provider, max, used, enabled, terminal, expected) => {
     const cwd = mkdtempSync(join(tmpdir(), "agent-compaction-ceiling-"));
     const compact = vi.fn(async () => {});
     const session = new (class extends SteeringTestSession {
       runManagedCompaction = compact;
       canRunAutomaticCompaction = async () => enabled;
-    })({ provider: "pi", cwd });
+    })({ provider, cwd });
     const client = new (class extends TestAgentClient {
       override async createSession() {
         return session;
       }
-    })("pi");
+    })(provider);
     const manager = new AgentManager({
-      clients: { pi: client },
+      clients: { [provider]: client },
       registry: new AgentStorage(join(cwd, "agents"), logger),
       logger,
     });
     try {
-      const agent = await manager.createAgent({ provider: "pi", cwd }, undefined, {});
+      const agent = await manager.createAgent({ provider, cwd }, undefined, {});
       const run = drainAsyncGenerator(manager.streamAgent(agent.id, "Continue"));
       await manager.waitForAgentRunStart(agent.id);
       session.pushEvent({
         type: "usage_updated",
-        provider: "pi",
+        provider,
         turnId: "active-turn-1",
         usage: { contextWindowMaxTokens: max, contextWindowUsedTokens: used },
       });
@@ -17266,7 +17277,7 @@ test.each([
         expect(manager.getAgent(agent.id)?.lastUsage?.contextWindowMaxTokens).toBe(max),
       );
       expect(compact).not.toHaveBeenCalled();
-      session.pushEvent({ type: terminal, provider: "pi", turnId: "active-turn-1" });
+      session.pushEvent({ type: terminal, provider, turnId: "active-turn-1" });
       await run;
       if (expected) await vi.waitFor(() => expect(compact).toHaveBeenCalledTimes(expected));
       else {
@@ -17282,25 +17293,36 @@ test.each([
   },
 );
 
-test.each(["turn_completed", "turn_canceled"] as const)(
-  "lead checkpoint is durable and compaction observes %s",
-  async (terminal) => {
+test.each([
+  ["pi", "turn_completed"],
+  ["pi", "turn_canceled"],
+  ["opencode", "turn_completed"],
+  ["opencode", "turn_canceled"],
+] as const)(
+  "lead checkpoint is durable and %s native compaction observes %s",
+  async (provider, terminal) => {
     const workdir = mkdtempSync(join(tmpdir(), "lead-context-"));
     const storage = new AgentStorage(join(workdir, "agents"), logger);
     const compact = vi.fn(async () => {});
     const session = new (class extends SteeringTestSession {
       runManagedCompaction = compact;
-    })({ provider: "pi", cwd: workdir });
+    })({ provider, cwd: workdir });
     const client = new (class extends TestAgentClient {
       override async createSession() {
         return session;
       }
-    })("pi");
-    const manager = new AgentManager({ clients: { pi: client }, registry: storage, logger });
+    })(provider);
+    const manager = new AgentManager({
+      clients: { [provider]: client },
+      registry: storage,
+      logger,
+    });
     try {
-      const lead = await manager.createAgent({ provider: "pi", cwd: workdir }, undefined, {
+      const lead = await manager.createAgent({ provider, cwd: workdir }, undefined, {
         labels: { "paseo.role": "assistant" },
       });
+      const nativeSessionId = session.id;
+      expect((await manager.readOwnLeadContext(lead.id)).canRequestCompaction).toBe(true);
       const run = drainAsyncGenerator(manager.streamAgent(lead.id, "Finish the important work"));
       await manager.waitForAgentRunStart(lead.id);
       const note = { progress: "Checked the regression.", nextStep: "Run the focused test." };
@@ -17311,7 +17333,7 @@ test.each(["turn_completed", "turn_canceled"] as const)(
       expect((await manager.readOwnLeadContext(lead.id)).checkpoint).toMatchObject(note);
       session.pushEvent({
         type: terminal,
-        provider: "pi",
+        provider,
         turnId: "active-turn-1",
       });
       await run;
@@ -17321,6 +17343,8 @@ test.each(["turn_completed", "turn_canceled"] as const)(
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(compact).not.toHaveBeenCalled();
       }
+      expect(manager.getAgent(lead.id)?.session.id).toBe(nativeSessionId);
+      expect(session.startPrompts).toEqual(["Finish the important work"]);
       expect(session.startCount).toBe(1);
       expect(session.interruptCount).toBe(0);
       await manager.flush();

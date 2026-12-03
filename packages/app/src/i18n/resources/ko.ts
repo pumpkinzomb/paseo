@@ -1669,6 +1669,17 @@ export const ko: TranslationResources = {
       automaticDependenciesDescription:
         "내장 작업공간의 새 작업에서 npm 의존성 캐시를 준비하고 재사용합니다. 기존 파일은 교체하지 않습니다.",
       preferInternal: "내장 우선 설정 저장",
+      registeredLocations: "등록된 저장공간",
+      newLocation: "새 저장공간 등록",
+      registrationHint:
+        "폴더를 선택하는 것만으로는 저장되지 않아요. 두 폴더를 고른 뒤 저장공간 연결 등록을 누르세요.",
+      noFolderSelected: "선택한 폴더 없음",
+      chooseVolume: "외장 드라이브 선택",
+      volumeRegistrationHint:
+        "외장 APFS 드라이브를 고르세요. 아래 폴더는 등록할 때만 만들어집니다.",
+      useCustomFolders: "폴더 직접 지정",
+      useDefaultFolders: "기본 폴더 사용",
+      selectVolumeRoot: "드라이브 안의 폴더가 아니라 드라이브 자체를 고르세요.",
       chooseWorktrees: "작업공간 폴더 선택",
       chooseReleases: "의존성 원본 릴리스 폴더 선택",
       register: "저장공간 연결 등록",
@@ -2318,6 +2329,10 @@ export const ko: TranslationResources = {
     },
   },
   modelSelector: {
+    standardProviders: "기본 제공자",
+    executionProfiles: "추가 실행 프로필",
+    traderCodexLabel: "Trader용 Codex · Sol",
+    traderClaudeLabel: "Trader용 Claude",
     title: "프로바이더 선택",
     selectModel: "모델 선택",
     selectedModel: "모델 선택 ({{model}})",
@@ -2625,6 +2640,9 @@ export const ko: TranslationResources = {
     pendingApprovals: "승인 대기 {{count}}건",
     reviewRemoteApproval: "{{lead}} · 승인 요청 보기",
     unavailable: "열 수 없는 프로젝트 리드",
+    remoteOffline: "{{lead}} · 호스트 연결 끊김",
+    remoteChecking: "{{lead}} · 연결 확인 중",
+    unlinkMissing: "{{lead}} · 대상 없는 연결 해제",
     unlink: "{{lead}} 연결 해제",
     link: "기존 프로젝트 리드 연결",
     none: "이 호스트에 연결할 수 있는 리드가 없어",

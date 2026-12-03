@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assertWorkspaceTaskStorage,
+  ensureExternalProjectParent,
   inspectSelectedProjectStorage,
+  prepareDefaultProjectStorage,
   requirePinnedExternalTaskPlacement,
   selectNewProjectPlacement,
 } from "./project-worktree-volume.ts";
@@ -177,4 +179,76 @@ test("registry mutation guard exempts internal records and refuses a detached ta
   f.files.delete(profile.mount);
   await assert.rejects(assertWorkspaceTaskStorage(record, f.ports), /Reconnect/);
   await assertWorkspaceTaskStorage({ ...record, externalTaskPlacement: undefined }, f.ports);
+});
+
+function defaultFixture() {
+  const f = fixture();
+  const made = [];
+  const base = profile.mount + "/Paseo";
+  const worktreesRoot = base + "/worktrees";
+  const releases = base + "/dependency-releases";
+  const ports = {
+    ...f.ports,
+    async create(file) {
+      assert.equal(f.files.has(file), false);
+      made.push(file);
+      f.files.set(file, dir());
+    },
+  };
+  return { ...f, made, ports, base, worktreesRoot, releases };
+}
+
+test("default storage creates only its fixed folders and exact project parent, reusing existing entries", async () => {
+  const f = defaultFixture();
+  const assertAllowed = () => {};
+  f.files.set(f.base, dir(22, 321));
+  f.files.set(f.releases, dir(22, 987));
+  const prepared = await prepareDefaultProjectStorage(profile.mount, assertAllowed, f.ports);
+  assert.deepEqual(f.made, [f.worktreesRoot]);
+  const projectId = "prj_test";
+  await ensureExternalProjectParent(prepared, projectId, assertAllowed, f.ports);
+  await ensureExternalProjectParent(prepared, projectId, assertAllowed, f.ports);
+  assert.deepEqual(f.made, [f.worktreesRoot, f.worktreesRoot + "/" + projectId]);
+  assert.equal(f.files.get(f.releases).ino, 987);
+  assert.equal(f.files.get(f.base).ino, 321);
+});
+
+test("default storage refuses invalid mounts, aliased roots, or revoked authorization without creating folders", async () => {
+  const assertAllowed = () => {};
+  for (const invalid of ["", "/Volumes/Test SSD/child", "/Users", "/Volumes/../escape"]) {
+    const f = defaultFixture();
+    await assert.rejects(
+      prepareDefaultProjectStorage(invalid, assertAllowed, f.ports),
+      /external APFS/,
+    );
+    assert.deepEqual(f.made, []);
+  }
+  const shadow = defaultFixture();
+  shadow.files.set(profile.mount, dir(21));
+  await assert.rejects(
+    prepareDefaultProjectStorage(profile.mount, assertAllowed, shadow.ports),
+    /identity/,
+  );
+  assert.deepEqual(shadow.made, []);
+  const alias = defaultFixture();
+  alias.files.set(alias.base, dir());
+  alias.links.set(alias.base, "/somewhere/else");
+  await assert.rejects(
+    prepareDefaultProjectStorage(profile.mount, assertAllowed, alias.ports),
+    /physical folder/,
+  );
+  assert.deepEqual(alias.made, []);
+  const revoked = defaultFixture();
+  let permissionsChecks = 0;
+  await assert.rejects(
+    prepareDefaultProjectStorage(
+      profile.mount,
+      () => {
+        if (++permissionsChecks > 1) throw Error("revoked");
+      },
+      revoked.ports,
+    ),
+    /revoked/,
+  );
+  assert.deepEqual(revoked.made, []);
 });

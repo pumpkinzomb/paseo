@@ -1671,6 +1671,17 @@ export const en = {
       automaticDependenciesDescription:
         "Prepare and reuse cached npm dependencies for new internal task workspaces. Existing files are not replaced.",
       preferInternal: "Save internal preference",
+      registeredLocations: "Registered storage locations",
+      newLocation: "Register a new location",
+      registrationHint:
+        "Choosing folders does not save them. Choose both folders, then select Register location.",
+      noFolderSelected: "No folder selected",
+      chooseVolume: "Choose external drive",
+      volumeRegistrationHint:
+        "Choose the root of an external APFS drive. The folders below will be created only when you register the location.",
+      useCustomFolders: "Choose custom folders",
+      useDefaultFolders: "Use default folders",
+      selectVolumeRoot: "Choose the drive itself, not a folder on it.",
       chooseWorktrees: "Choose worktree folder",
       chooseReleases: "Choose donor releases folder",
       register: "Register location",
@@ -2334,6 +2345,10 @@ export const en = {
     },
   },
   modelSelector: {
+    standardProviders: "Standard providers",
+    executionProfiles: "Additional execution profiles",
+    traderCodexLabel: "Trader Codex · Sol",
+    traderClaudeLabel: "Trader Claude",
     title: "Select provider",
     selectModel: "Select model",
     selectedModel: "Select model ({{model}})",
@@ -2643,6 +2658,9 @@ export const en = {
     title: "Project leads",
     supervisor: "Coordinator",
     unavailable: "Unavailable project lead",
+    remoteOffline: "{{lead}} · Host offline",
+    remoteChecking: "{{lead}} · Checking link",
+    unlinkMissing: "Remove stale link: {{lead}}",
     unlink: "Unlink {{lead}}",
     link: "Link an existing project lead",
     none: "No eligible leads on this host",

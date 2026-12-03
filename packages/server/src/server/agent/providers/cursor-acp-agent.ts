@@ -7,6 +7,7 @@ import type {
   AgentClient,
   AgentModelDefinition,
   AgentPersistenceHandle,
+  AgentPromptInput,
 } from "../agent-sdk-types.js";
 import {
   deriveSelectorOptions,
@@ -95,6 +96,25 @@ async function fetchCursorModelCatalog(connection: ACPCatalogModelResolverContex
   }
 }
 
+// Cursor's interactive CLI handles these commands itself; Cursor ACP does not
+// provide that native operation. A session/prompt would become a normal turn
+// instead of compacting the provider's context.
+export function validateCursorACPPrompt(prompt: AgentPromptInput): void {
+  let text: string;
+  if (typeof prompt === "string") {
+    text = prompt;
+  } else {
+    const [block] = prompt;
+    if (prompt.length !== 1 || block?.type !== "text") return;
+    text = block.text;
+  }
+  if (/^\/(?:summarize|compress|compact)(?:[ \t]+[^\r\n]*)?$/i.test(text.trim())) {
+    throw new Error(
+      "Cursor ACP does not support native context compaction. No command was sent to Cursor.",
+    );
+  }
+}
+
 export class CursorACPAgentClient extends GenericACPAgentClient {
   constructor(private readonly cursorOptions: CursorACPAgentClientOptions) {
     const options = cursorOptions;
@@ -111,6 +131,7 @@ export class CursorACPAgentClient extends GenericACPAgentClient {
       clientCapabilityMeta: CURSOR_CLIENT_CAPABILITY_META,
       configFeatureOptions: [CURSOR_FAST_FEATURE_OPTION],
       catalogModelResolver: resolveCursorCatalogModels,
+      validatePrompt: validateCursorACPPrompt,
     });
   }
 

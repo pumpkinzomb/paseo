@@ -1281,6 +1281,17 @@ export const fr: TranslationResources = {
       automaticDependenciesDescription:
         "Prépare et réutilise les dépendances npm pour les nouvelles tâches sur le stockage interne. Les fichiers existants ne sont pas remplacés.",
       preferInternal: "Enregistrer la préférence pour le stockage interne",
+      registeredLocations: "Emplacements de stockage enregistrés",
+      newLocation: "Enregistrer un nouvel emplacement",
+      registrationHint:
+        "Le choix des dossiers ne les enregistre pas. Choisissez les deux dossiers, puis enregistrez l’emplacement.",
+      noFolderSelected: "Aucun dossier sélectionné",
+      chooseVolume: "Choisir un disque externe",
+      volumeRegistrationHint:
+        "Choisissez la racine d’un disque APFS externe. Les dossiers ne sont créés qu’à l’enregistrement.",
+      useCustomFolders: "Choisir d’autres dossiers",
+      useDefaultFolders: "Utiliser les dossiers par défaut",
+      selectVolumeRoot: "Choisissez le disque, pas un dossier sur le disque.",
       chooseWorktrees: "Choisir le dossier des arbres de travail",
       chooseReleases: "Choisir le dossier des versions de dépendances",
       register: "Enregistrer l’emplacement",
@@ -1932,6 +1943,10 @@ export const fr: TranslationResources = {
     },
   },
   modelSelector: {
+    standardProviders: "Fournisseurs standard",
+    executionProfiles: "Profils d’exécution supplémentaires",
+    traderCodexLabel: "Codex · Sol pour Trader",
+    traderClaudeLabel: "Claude pour Trader",
     title: "Sélectionner le fournisseur",
     selectModel: "Sélectionner le modèle",
     selectedModel: "Sélectionner le modèle ({{model}})",
@@ -2225,6 +2240,9 @@ export const fr: TranslationResources = {
     title: "Responsables de projet",
     supervisor: "Coordinateur",
     unavailable: "Responsable de projet indisponible",
+    remoteOffline: "{{lead}} · Hôte hors ligne",
+    remoteChecking: "{{lead}} · Vérification du lien",
+    unlinkMissing: "Retirer le lien obsolète : {{lead}}",
     unlink: "Dissocier {{lead}}",
     link: "Associer un responsable de projet existant",
     none: "Aucun responsable éligible sur cet hôte",

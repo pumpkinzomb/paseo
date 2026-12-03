@@ -1288,6 +1288,17 @@ export const es: TranslationResources = {
       automaticDependenciesDescription:
         "Prepara y reutiliza las dependencias de npm para tareas nuevas en el almacenamiento interno. No reemplaza archivos existentes.",
       preferInternal: "Guardar preferencia de almacenamiento interno",
+      registeredLocations: "Ubicaciones de almacenamiento registradas",
+      newLocation: "Registrar una ubicación nueva",
+      registrationHint:
+        "Elegir carpetas no las guarda. Elige ambas carpetas y registra la ubicación.",
+      noFolderSelected: "Ninguna carpeta seleccionada",
+      chooseVolume: "Elegir unidad externa",
+      volumeRegistrationHint:
+        "Elige la raíz de una unidad APFS externa. Las carpetas no se crearán hasta que registres la ubicación.",
+      useCustomFolders: "Elegir otras carpetas",
+      useDefaultFolders: "Usar carpetas predeterminadas",
+      selectVolumeRoot: "Elige la unidad, no una carpeta dentro de ella.",
       chooseWorktrees: "Elegir carpeta de árboles de trabajo",
       chooseReleases: "Elegir carpeta de versiones de dependencias",
       register: "Registrar ubicación",
@@ -1933,6 +1944,10 @@ export const es: TranslationResources = {
     },
   },
   modelSelector: {
+    standardProviders: "Proveedores estándar",
+    executionProfiles: "Perfiles de ejecución adicionales",
+    traderCodexLabel: "Codex · Sol para Trader",
+    traderClaudeLabel: "Claude para Trader",
     title: "Seleccionar proveedor",
     selectModel: "Seleccionar modelo",
     selectedModel: "Seleccionar modelo ({{model}})",
@@ -2226,6 +2241,9 @@ export const es: TranslationResources = {
     title: "Líderes de proyecto",
     supervisor: "Coordinador",
     unavailable: "Líder de proyecto no disponible",
+    remoteOffline: "{{lead}} · Host sin conexión",
+    remoteChecking: "{{lead}} · Comprobando vínculo",
+    unlinkMissing: "Quitar vínculo obsoleto: {{lead}}",
     unlink: "Desvincular {{lead}}",
     link: "Vincular un líder de proyecto existente",
     none: "No hay líderes aptos en este host",

@@ -47,6 +47,7 @@ import {
   buildSelectedTriggerLabel,
   filterAndRankModelRows,
   getAllProviderModelRows,
+  getModelBrowserProviderLabelKey,
   getProviderModelRows,
   resolveSelectedModelLabel,
   type ProviderSelectionModelRow,
@@ -56,6 +57,7 @@ import { useProviderSettingsStore } from "@/stores/provider-settings-store";
 import { useCurrentOverlayLayer } from "@/lib/overlay-root";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import {
+  groupModelBrowserProviders,
   groupProfilesByProviderModel,
   resolveInitialModelBrowserView,
   resolveModelBrowserAllView,
@@ -336,8 +338,10 @@ export function useModelBrowser({
         },
       };
     }
+    const labelKey = getModelBrowserProviderLabelKey(view.providerId, view.providerLabel);
+    const providerLabel = labelKey ? t(labelKey) : view.providerLabel;
     return {
-      title: view.providerLabel,
+      title: providerLabel,
       leading: (
         <ModelProviderGlyph
           provider={view.providerId}
@@ -353,7 +357,7 @@ export function useModelBrowser({
             serverId={serverId}
             provider={view.providerId}
             accessibilityLabel={t("modelSelector.openProviderSettings", {
-              provider: view.providerLabel,
+              provider: providerLabel,
             })}
           />
         </View>
@@ -686,7 +690,10 @@ function ModelRow({
     [row.provider, serverId],
   );
 
-  const description = showProviderLabel ? buildProviderQualifiedDescription(row) : row.description;
+  const labelKey = getModelBrowserProviderLabelKey(row.provider, row.providerLabel);
+  const description = showProviderLabel
+    ? buildProviderQualifiedDescription(labelKey ? { ...row, providerLabel: t(labelKey) } : row)
+    : row.description;
   const primary = profiledRows[profiledRows.length - 1];
 
   const handleCreateProfile = useCallback(() => {
@@ -975,6 +982,7 @@ function GroupProviderButton({
   onDrillDown: (providerId: string, providerLabel: string) => void;
 }) {
   const { t } = useTranslation();
+  const labelKey = getModelBrowserProviderLabelKey(provider.id, provider.label);
   const selection = provider.modelSelection;
   const handlePress = useCallback(() => {
     onDrillDown(provider.id, provider.label);
@@ -1024,7 +1032,7 @@ function GroupProviderButton({
 
   return (
     <ModelBrowserRow
-      label={provider.label}
+      label={labelKey ? t(labelKey) : provider.label}
       leadingSlot={leadingSlot}
       trailingSlot={trailingSlot}
       tone="drillDown"
@@ -1052,6 +1060,47 @@ function GroupedProviderRows({
           <GroupProviderButton provider={provider} serverId={serverId} onDrillDown={onDrillDown} />
         </View>
       ))}
+    </View>
+  );
+}
+
+function ProviderBrowseSections({
+  providers,
+  serverId,
+  onDrillDown,
+}: {
+  providers: ProviderSelectorProvider[];
+  serverId: string | null;
+  onDrillDown: (providerId: string, providerLabel: string) => void;
+}) {
+  const { t } = useTranslation();
+  const { standard, additional } = groupModelBrowserProviders(providers);
+  return (
+    <View>
+      {standard.length > 0 && (
+        <View testID="model-section-standard-providers">
+          <View style={styles.sectionHeading}>
+            <Text accessibilityRole="header" style={styles.sectionHeadingText}>
+              {t("modelSelector.standardProviders")}
+            </Text>
+          </View>
+          <GroupedProviderRows providers={standard} serverId={serverId} onDrillDown={onDrillDown} />
+        </View>
+      )}
+      {additional.length > 0 && (
+        <View testID="model-section-execution-profiles">
+          <View style={styles.sectionHeading}>
+            <Text accessibilityRole="header" style={styles.sectionHeadingText}>
+              {t("modelSelector.executionProfiles")}
+            </Text>
+          </View>
+          <GroupedProviderRows
+            providers={additional}
+            serverId={serverId}
+            onDrillDown={onDrillDown}
+          />
+        </View>
+      )}
     </View>
   );
 }
@@ -1472,18 +1521,11 @@ function ModelBrowserContent({
       ) : null}
       {rootBrowseContent ??
         (providers.length > 0 ? (
-          <View>
-            {showProfilesSection && profiles ? (
-              <View style={styles.sectionHeading}>
-                <Text style={styles.sectionHeadingText}>{t("modelSelector.providers")}</Text>
-              </View>
-            ) : null}
-            <GroupedProviderRows
-              providers={providers}
-              serverId={serverId}
-              onDrillDown={onDrillDown}
-            />
-          </View>
+          <ProviderBrowseSections
+            providers={providers}
+            serverId={serverId}
+            onDrillDown={onDrillDown}
+          />
         ) : null)}
       {!hasResults ? <ModelSearchEmptyState /> : null}
     </View>

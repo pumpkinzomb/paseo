@@ -6789,6 +6789,11 @@ export class DaemonClient {
   ): Promise<z.infer<typeof ProjectStorageManageResponseSchema>["payload"]> {
     if (this.lastServerInfoMessage?.features?.projectStorageManagementRpc !== true)
       throw new Error("Update the host to manage project storage locations.");
+    if (
+      operation.kind === "registerVolume" &&
+      this.lastServerInfoMessage?.features?.projectStorageVolumeRegistration !== true
+    )
+      throw new Error("Update the host to register a volume with default folders.");
     return this.sendNamespacedCorrelatedSessionRequest({
       requestId,
       message: { type: "project.storage.manage.request", projectId, operation },

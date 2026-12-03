@@ -45,6 +45,9 @@ const mocks = vi.hoisted(() => ({
   getElectronLogFile: vi.fn(),
 }));
 
+// This suite runs in Node; Electron provides original-fs only in the packaged runtime.
+vi.mock("original-fs", async () => ({ promises: (await import("node:fs")).promises }));
+
 vi.mock("electron", () => ({
   app: {
     getPath: vi.fn(() => mocks.paseoHome),

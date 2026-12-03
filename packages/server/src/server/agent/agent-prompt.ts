@@ -26,7 +26,7 @@ export type AgentRunController = Pick<
 };
 
 export interface StartAgentRunOptions {
-  /** Called after selecting the run, before consuming its events. */
+  /** Confirms dispatch; when awaiting provider start, runs only after its start acknowledgment. */
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
   /** Receives an immediate admission notice for input held behind compaction. */
   onContextQueued?: () => void | Promise<void>;
@@ -203,8 +203,8 @@ async function startAgentRunInner(
     },
     "agent.session.start_stream.iterator_returned",
   );
-  options?.onDispatch?.("turn_started");
   const start = options?.waitForProviderStart ? createProviderStartReceipt() : null;
+  if (!start) options?.onDispatch?.("turn_started");
   void (async () => {
     try {
       try {
@@ -251,6 +251,7 @@ async function startAgentRunInner(
       snapshot?.provider ?? "provider",
       options?.waitForProviderStart === true ? undefined : options?.waitForProviderStart,
     );
+    options?.onDispatch?.("turn_started");
   }
   return { disposition: "turn_started" };
 }

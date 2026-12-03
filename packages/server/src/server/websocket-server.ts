@@ -14,6 +14,8 @@ import {
 import { sendPreparedPromptToAgent, sendPromptToAgent } from "./agent/agent-prompt.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { ProjectLeadReports } from "./agent/project-lead-reports.js";
+import { ProjectRetrospectives } from "./agent/project-retrospectives.js";
+import { ProjectRetrospectiveStore } from "./agent/project-retrospective-store.js";
 import { HOST_ROUTE_OPCODE } from "@getpaseo/protocol/binary-frames/index";
 import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { ConnectedHosts } from "./connected-hosts/index.js";
@@ -595,6 +597,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly contextRecoveryStop = new AbortController();
   readonly agentMessages: AgentMessageDelivery;
   readonly projectLeadReports: ProjectLeadReports;
+  readonly projectRetrospectives: ProjectRetrospectives;
   private readonly creationService: CreationService;
   private readonly projectRegistry: ProjectRegistry;
   private readonly workspaceRegistry: WorkspaceRegistry;
@@ -837,7 +840,18 @@ export class VoiceAssistantWebSocketServer {
       attention: (coordinatorId) => agentManager.markAgentUnread(coordinatorId),
       now: Date.now,
     });
-    if (this.connectionLifecycle === "accepting") this.projectLeadReports.start();
+    this.projectRetrospectives = new ProjectRetrospectives({
+      store: new ProjectRetrospectiveStore(join(paseoHome, "project-retrospectives.json")),
+      agents: this.agentStorage,
+      workspaces: this.workspaceRegistry,
+      projects: this.projectRegistry,
+      manager: agentManager,
+      logger: this.logger,
+    });
+    if (this.connectionLifecycle === "accepting") {
+      this.projectLeadReports.start();
+      this.projectRetrospectives.start();
+    }
     this.passwordHash = auth?.password;
     this.daemonConfigStore = daemonConfigStore;
     this.mcpBaseUrl = mcpBaseUrl;
@@ -1341,6 +1355,7 @@ export class VoiceAssistantWebSocketServer {
 
   public prepareForShutdown(): void {
     this.contextRecoveryStop.abort();
+    this.projectRetrospectives.stop();
     this.connectionLifecycle = "stopping";
     if (this.completionTimer) clearTimeout(this.completionTimer);
     this.completionTimer = undefined;
@@ -1352,6 +1367,7 @@ export class VoiceAssistantWebSocketServer {
     if (this.connectionLifecycle === "starting") {
       this.connectionLifecycle = "accepting";
       this.projectLeadReports.start();
+      this.projectRetrospectives.start();
       this.unsubscribeCompletionEvents = this.agentManager.subscribe(
         (event) => {
           if (
@@ -1375,6 +1391,7 @@ export class VoiceAssistantWebSocketServer {
     this.networkTunnel.close();
     await this.agentMessages.close();
     await this.projectLeadReports.close();
+    await this.projectRetrospectives.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -1890,6 +1907,7 @@ export class VoiceAssistantWebSocketServer {
       },
       sourceId: options.sourceId,
       isOwnerTaskSourceCurrent: options.isOwnerTaskSourceCurrent,
+      projectRetrospectives: this.projectRetrospectives,
       isolatedOwnerStorageProjectIds: this.isolatedOwnerStorageProjectIds,
       nativeDesktopOwnerStorage: this.nativeDesktopOwnerStorage,
       installedOwnerStorage: this.installedOwnerStorage,
@@ -2382,6 +2400,9 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(daemonConfigReload): added in v0.4.0, remove gate after 2027-02-14.
         daemonConfigReload: true,
         projectStorageManagementRpc: true,
+        projectStorageVolumeRegistration:
+          process.platform === "darwin" &&
+          (this.nativeDesktopOwnerStorage || Boolean(this.installedOwnerStorage)),
         externalWorkspaceParkRpc:
           this.nativeDesktopOwnerStorage ||
           Boolean(this.installedOwnerStorage) ||

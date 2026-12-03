@@ -2034,6 +2034,13 @@ const ProjectStorageOperationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("list") }).strict(),
   z
     .object({
+      kind: z.literal("registerVolume"),
+      revision: projectStorageRevision,
+      mount: z.string().min(1).max(1024),
+    })
+    .strict(),
+  z
+    .object({
       kind: z.literal("register"),
       revision: projectStorageRevision,
       worktreesRoot: z.string().min(1).max(1024),
@@ -4871,6 +4878,7 @@ export const ServerInfoStatusPayloadSchema = z
         hostMetrics: z.boolean().optional(),
         daemonStatusRpc: z.boolean().optional(),
         projectStorageManagementRpc: z.boolean().optional(),
+        projectStorageVolumeRegistration: z.boolean().optional(),
         externalWorkspaceParkRpc: z.boolean().optional(),
         // COMPAT(daemonConfigReload): added in v0.4.0, remove gate after 2027-02-14.
         daemonConfigReload: z.boolean().optional(),

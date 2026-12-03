@@ -168,8 +168,60 @@ describe("quit-lifecycle", () => {
       },
     });
 
-    expect(events.at(-1)).toBe("close-transports");
+    expect(events.at(-1)).toBe("exit:0");
     expect(events).not.toContain("second-prevent-default");
+  });
+
+  it("cleans up once and relaunches once if the app is explicitly reopened during quit", async () => {
+    const close = deferred<void>();
+    const deadline = new AbortController();
+    const events: string[] = [];
+    const lifecycle = createQuitLifecycle({
+      app: { exit: (code) => events.push(`exit:${code}`) },
+      closeTransportSessions: () => {
+        events.push("close");
+        return close.promise;
+      },
+      stopDesktopManagedDaemonIfNeeded: async () => false,
+      installAppUpdateOnQuit: async () => {
+        events.push("unexpected-update");
+        return false;
+      },
+      createUpdateDeadlineSignal: () => deadline.signal,
+      createTransportCloseDeadlineSignal: () => deadline.signal,
+      relaunchApp: () => events.push("relaunch"),
+      onStopError: () => {},
+      onUpdateError: () => {},
+    });
+    lifecycle.handleBeforeQuit({ preventDefault: () => {} });
+    lifecycle.queueRelaunchAfterQuit();
+    lifecycle.queueRelaunchAfterQuit();
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["close"]);
+    close.resolve(undefined);
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["close", "relaunch", "exit:0"]);
+  });
+
+  it("still exits without relaunch when desktop cleanup stalls", async () => {
+    const deadline = new AbortController();
+    const events: string[] = [];
+    const lifecycle = createQuitLifecycle({
+      app: { exit: (code) => events.push(`exit:${code}`) },
+      closeTransportSessions: () => new Promise<void>(() => {}),
+      stopDesktopManagedDaemonIfNeeded: async () => false,
+      installAppUpdateOnQuit: async () => false,
+      createUpdateDeadlineSignal: () => new AbortController().signal,
+      createTransportCloseDeadlineSignal: () => deadline.signal,
+      relaunchApp: () => events.push("unexpected-relaunch"),
+      onTransportCloseError: () => events.push("cleanup-timeout"),
+      onStopError: () => {},
+      onUpdateError: () => {},
+    });
+    lifecycle.handleBeforeQuit({ preventDefault: () => {} });
+    deadline.abort();
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["cleanup-timeout", "exit:0"]);
   });
 
   it("exits the UI without starting an update if daemon shutdown is unresponsive", async () => {
@@ -233,9 +285,13 @@ describe("quit-lifecycle", () => {
       onUpdateError: () => {},
     });
 
-    quitLifecycle.handleBeforeQuit({ preventDefault: () => preventedQuitCount++ });
+    quitLifecycle.handleBeforeQuit({
+      preventDefault: () => preventedQuitCount++,
+    });
     await waitForQuitLifecycle();
-    quitLifecycle.handleBeforeQuit({ preventDefault: () => preventedQuitCount++ });
+    quitLifecycle.handleBeforeQuit({
+      preventDefault: () => preventedQuitCount++,
+    });
     await waitForQuitLifecycle();
 
     expect(preventedQuitCount).toBe(1);
@@ -266,11 +322,13 @@ describe("quit-lifecycle", () => {
     expect(exits).toEqual([0]);
   });
 
-  it("does not intercept a quit started by a manual update", () => {
+  it("does not intercept a quit started by a manual update", async () => {
     const events: string[] = [];
     const quitLifecycle = createQuitLifecycle({
       app: { exit: (code) => events.push(`exit:${code}`) },
-      closeTransportSessions: () => events.push("close-transports"),
+      closeTransportSessions: () => {
+        events.push("close-transports");
+      },
       stopDesktopManagedDaemonIfNeeded: async () => {
         events.push("stop-daemon");
         return false;
@@ -289,6 +347,7 @@ describe("quit-lifecycle", () => {
       preventDefault: () => events.push("prevent-default"),
     });
 
+    await waitForQuitLifecycle();
     expect(events).toEqual(["close-transports"]);
   });
 

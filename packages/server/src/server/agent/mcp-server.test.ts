@@ -1063,6 +1063,15 @@ describe("browser MCP tools", () => {
       expect(listedTools.tools.map((tool) => tool.name)).toEqual(
         expect.arrayContaining(["browser_list_tabs", "list_agents"]),
       );
+      const descriptions = new Map(listedTools.tools.map((tool) => [tool.name, tool.description]));
+      expect(descriptions.get("browser_list_tabs")).toContain("use browser_snapshot first");
+      expect(descriptions.get("browser_snapshot")).toContain("page content or status");
+      expect(descriptions.get("browser_snapshot")).toContain("browser_logs or browser_wait");
+      expect(descriptions.get("browser_wait")).toContain("take a fresh browser_snapshot");
+      expect(descriptions.get("browser_logs")).toContain("does not verify visible page content");
+      expect(descriptions.get("browser_screenshot")).toContain("charts, canvas, or layout");
+      expect(descriptions.get("browser_screenshot")).toContain("use browser_snapshot first");
+
       for (const tool of listedTools.tools) {
         expect(tool, `${tool.name} outputSchema`).not.toHaveProperty("outputSchema");
       }

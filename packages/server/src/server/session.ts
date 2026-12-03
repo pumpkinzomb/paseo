@@ -3,6 +3,10 @@ import { createToolHosts } from "./agent/host-operations/index.js";
 import { serializeProjectLeadCreation } from "./agent/project-lead-links.js";
 import { readHostResources } from "./host-resources.js";
 import { parseOwnerProjectLeadCommand, projectLeadPair } from "./agent/project-lead-requests.js";
+import {
+  parseRetrospectiveCommand,
+  type ProjectRetrospectives,
+} from "./agent/project-retrospectives.js";
 import { isRegisteredMaintenanceLead } from "./agent/tools/paseo-product-gap.js";
 import { verifyTaskFailedDependencyScratch } from "./workspace-managed-dependencies.js";
 import {
@@ -14,6 +18,7 @@ import { readExternalOwnerRetentionEnrollment } from "./external-worktree-enroll
 import {
   nativeOwnerSessionPlacement,
   verifyInstalledOwnerProjectSelection,
+  prepareInstalledOwnerProjectVolume,
 } from "./session-owner-worktree-placement.js";
 import { issueOwnerTaskStorageAdmission } from "./owner-task-storage-admission.js";
 import { manageProjectStorage, projectStorageError } from "./project-storage-locations.js";
@@ -592,6 +597,7 @@ function taskFinalizationOptions(options: SessionOptions) {
 }
 
 export interface SessionOptions {
+  projectRetrospectives?: ProjectRetrospectives;
   nativeDesktopOwnerStorage?: boolean;
   installedOwnerStorage?: () => Promise<boolean>;
   isolatedOwnerStorageProjectIds?: readonly string[];
@@ -907,6 +913,7 @@ export class Session {
   private readonly isolatedOwnerStorageProjectIds: ReadonlySet<string>;
   private readonly answerVoiceBridge: SessionOptions["voiceBridge"];
   private readonly isOwnerTaskSourceCurrent: SessionOptions["isOwnerTaskSourceCurrent"];
+  private readonly projectRetrospectives: SessionOptions["projectRetrospectives"];
   private appVersion: string | null;
   private clientCapabilities: ReadonlySet<ClientCapability>;
   private readonly sessionId: string;
@@ -1303,6 +1310,7 @@ export class Session {
     this.authorization = new SessionAuthorization(permissions);
     this.answerVoiceBridge = voiceBridge;
     this.isOwnerTaskSourceCurrent = options.isOwnerTaskSourceCurrent;
+    this.projectRetrospectives = options.projectRetrospectives;
     this.nativeDesktopOwnerStorage = options.nativeDesktopOwnerStorage === true;
     this.installedOwnerStorage = options.installedOwnerStorage;
     this.isolatedOwnerStorageProjectIds = new Set(options.isolatedOwnerStorageProjectIds);
@@ -4215,8 +4223,10 @@ export class Session {
           canManage,
           ...(installed
             ? {
-                resolveSelection: (input) =>
-                  verifyInstalledOwnerProjectSelection(input, request.projectId),
+                resolveSelection: (input, assertAuthorized) =>
+                  verifyInstalledOwnerProjectSelection(input, request.projectId, assertAuthorized),
+                prepareVolume: (mount, assertAuthorized) =>
+                  prepareInstalledOwnerProjectVolume(mount, request.projectId, assertAuthorized),
               }
             : {}),
           get: (id) => this.projectRegistry.get(id),
@@ -11601,20 +11611,33 @@ export class Session {
       : undefined;
 
     try {
-      const snapshot = await ensureAgentLoaded(msg.agentId, {
-        agentManager: this.agentManager,
-        agentStorage: this.agentStorage,
-        logger: this.sessionLogger,
-        purpose: "history",
-      });
-      const agentPayload = await this.buildAgentPayload(snapshot);
-
-      const fetchedControlTimeline = this.agentManager.fetchTimeline(msg.agentId, {
+      const timelineOptions = {
         direction,
         cursor,
         limit: msg.limit,
         wholeTurns: msg.wholeTurns,
-      });
+      };
+      const live = this.agentManager.getAgent(msg.agentId);
+      const stored = !live || live.cwd.startsWith("/Volumes/")
+        ? await this.agentStorage.get(msg.agentId)
+        : null;
+      const offline = stored?.cwd.startsWith("/Volumes/")
+        ? await this.agentManager.fetchDisconnectedTimeline(stored, timelineOptions)
+        : null;
+      const disconnected = offline && stored ? { timeline: offline, stored } : null;
+      const snapshot = disconnected
+        ? null
+        : await ensureAgentLoaded(msg.agentId, {
+            agentManager: this.agentManager,
+            agentStorage: this.agentStorage,
+            logger: this.sessionLogger,
+            purpose: "history",
+          });
+      const agentPayload = snapshot
+        ? await this.buildAgentPayload(snapshot)
+        : this.buildStoredAgentPayload(disconnected!.stored);
+      const fetchedControlTimeline =
+        disconnected?.timeline ?? this.agentManager.fetchTimeline(msg.agentId, timelineOptions);
       const selectedTimeline = {
         timeline: fetchedControlTimeline,
         entries: fetchedControlTimeline.rows,
@@ -11662,7 +11685,7 @@ export class Session {
             ...(msg.mergeWindow === true ? { mergeWindow: true } : {}),
             entries: entries.map((entry) => {
               const payloadEntry = {
-                provider: snapshot.provider,
+                provider: agentPayload.provider,
                 item: entry.item,
                 timestamp: entry.timestamp,
                 seqStart: entry.seqStart,
@@ -12267,6 +12290,23 @@ export class Session {
           queued();
           await receipt.dispatched;
           return;
+        }
+        if (!msg.images?.length && !msg.attachments?.length) {
+          const retrospective = parseRetrospectiveCommand(msg.text);
+          if (retrospective) {
+            const authorize = () =>
+              Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) &&
+              !this.isCleanedUp &&
+              this.authorization.allowsPermission("workspace.manage") &&
+              this.authorization.allowsPermission("access.manage");
+            if (!this.projectRetrospectives || !authorize())
+              throw Error("Authenticated owner permission is required for project retrospectives");
+            if (!this.agentManager.getAgent(agentId))
+              throw Error("Open the project Lead before managing retrospectives");
+            const reply = await this.projectRetrospectives.ownerCommand(agentId, retrospective, authorize);
+            await this.agentManager.appendTimelineItem(agentId, { type: "assistant_message", text: reply });
+            return;
+          }
         }
         const leadLink =
           !msg.images?.length && !msg.attachments?.length

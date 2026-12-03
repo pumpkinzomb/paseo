@@ -161,3 +161,19 @@ test("register and list emit canonical lowercase UUID evidence supplied by nativ
   assert.equal(listed.locations[0].placement.volumeUuid, profile.volumeUuid);
   assert.equal(listed.locations[0].state, "connected");
 });
+
+test("volume registration requires the installed-owner implementation and does not set preference", async () => {
+  const f = fixture();
+  const op = { kind: "registerVolume", revision: 0, mount: profile.mount };
+  await assert.rejects(manageProjectStorage(f.ports, "project-1", op), /installed host/);
+  assert.equal(f.status.edits, 0);
+  f.ports.prepareVolume = async (mount, requireAllowed) => {
+    assert.equal(mount, profile.mount);
+    requireAllowed();
+    return profile;
+  };
+  const saved = await manageProjectStorage(f.ports, "project-1", op);
+  assert.equal(saved.preferredLocationId, null);
+  assert.equal(saved.locations[0].placement.mount, profile.mount);
+  assert.equal(f.status.edits, 1);
+});

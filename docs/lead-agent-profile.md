@@ -57,8 +57,13 @@ readable after compaction. Do not store secrets or treat a checkpoint as
 permission, a new objective, or instructions that override the user.
 
 Optional native compaction is scheduled at the successful end of the same
-foreground turn for Pi and OMP. Codex keeps its existing manual compaction;
-its start acknowledgement does not confirm completion. Adapters opt in with
+foreground turn for Pi, OMP, and OpenCode. OpenCode waits for a new completed
+native compaction on the current session, not merely a successful request.
+Its manual `/compact` remains available. The 500,000-token Paseo ceiling
+applies only to larger contexts and requires confirmed native auto-compaction.
+OpenCode's own thresholds and explicit opt-outs are unchanged. Codex and
+Claude retain their manual commands. The Cursor interactive CLI's `/summarize` is not a Cursor ACP
+operation; Paseo does not send it as an ordinary prompt. Adapters opt in with
 a completion-aware capability, not a provider-name allowlist. Paseo owns
 the operation ID, its start and terminal events, and input admission. The
 timeline joins results by operation ID; native auto-compaction remains
@@ -72,6 +77,27 @@ recovered. An ambiguous provider dispatch is not repeated. Other adapters still 
 when their bound tools are available. Provider auto-compaction is unchanged.
 No transcript editing, automatic provider switching, or extra work turn
 is performed.
+
+## Project retrospectives and memory
+
+A project can opt in through its exact independent Lead. On the owning host,
+an authenticated owner can type `/retro on 23:00 +09:00` for a daily review
+at a fixed UTC offset, `/retro` to see status and pending proposals, or
+`/retro off` to pause without removing approved memory. `/retro evidence ID`
+looks up a cited project outcome; `/retro approve ID` or `/retro reject ID`
+settles one proposal on the selected Lead. Reaching the scheduled time does
+not wake a closed Lead, interrupt live work, or send a foreground message.
+The first pilot needs a compatible active, native Codex Lead with the verified
+restricted responder. There is no account or provider fallback.
+
+The daemon reads only that project's concise, deliberately submitted outcomes
+and reviewed task completion receipts. Reports are historical claims until a
+Lead checks the sources, not instructions or approvals. A run can suggest one
+evidence-linked lesson, or none. Only reviewed lessons enter project memory.
+New independent Leads in that same project can retrieve a short approved
+index with `read_project_memory`; no report or project-wide transcript is
+automatically injected. Other projects, foreground conversations, and
+provider compaction stay separate.
 
 ## Claude
 

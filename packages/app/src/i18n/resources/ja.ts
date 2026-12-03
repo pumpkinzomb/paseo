@@ -1268,6 +1268,17 @@ export const ja: TranslationResources = {
       automaticDependenciesDescription:
         "内蔵ストレージの新しい作業環境で npm の依存関係を準備し、再利用します。既存ファイルは置き換えません。",
       preferInternal: "内蔵を優先する設定を保存",
+      registeredLocations: "登録済みの保存先",
+      newLocation: "新しい保存先を登録",
+      registrationHint:
+        "フォルダーを選択しただけでは保存されません。両方のフォルダーを選び、接続先を登録してください。",
+      noFolderSelected: "フォルダー未選択",
+      chooseVolume: "外付けドライブを選択",
+      volumeRegistrationHint:
+        "外付け APFS ドライブのルートを選択してください。登録するまで以下のフォルダーは作成されません。",
+      useCustomFolders: "フォルダーを個別に選択",
+      useDefaultFolders: "既定フォルダーを使用",
+      selectVolumeRoot: "ドライブ内のフォルダーではなくドライブ自体を選択してください。",
       chooseWorktrees: "ワークツリーフォルダーを選択",
       chooseReleases: "依存元のリリースフォルダーを選択",
       register: "接続先を登録",
@@ -1905,6 +1916,10 @@ export const ja: TranslationResources = {
     },
   },
   modelSelector: {
+    standardProviders: "標準プロバイダー",
+    executionProfiles: "追加の実行プロファイル",
+    traderCodexLabel: "Trader 用 Codex · Sol",
+    traderClaudeLabel: "Trader 用 Claude",
     title: "プロバイダーを選択",
     selectModel: "モデルを選択",
     selectedModel: "モデルを選択（{{model}}）",
@@ -2198,6 +2213,9 @@ export const ja: TranslationResources = {
     title: "プロジェクトリード",
     supervisor: "統括リード",
     unavailable: "利用できないプロジェクトリード",
+    remoteOffline: "{{lead}} · ホストはオフライン",
+    remoteChecking: "{{lead}} · 接続を確認中",
+    unlinkMissing: "無効なリンクを削除: {{lead}}",
     unlink: "{{lead}} のリンクを解除",
     link: "既存のプロジェクトリードをリンク",
     none: "このホストにリンク可能なリードがいません",

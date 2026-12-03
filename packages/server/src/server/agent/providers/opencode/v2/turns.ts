@@ -306,13 +306,20 @@ export class SessionTurns {
         usage: usageFromV2(info),
       });
   }
-  private async readExecution(): Promise<ExecutionEvent | null> {
+  // Managed compaction does not create a visible foreground turn. Advance the
+  // durable floor so delayed SSE events can't create one after it settles.
+  async discardManagedExecution(signal: AbortSignal): Promise<void> {
+    const execution = await this.readExecution(signal);
+    if (!execution) return;
+    this.sequence = Math.max(this.sequence, execution.durable.seq);
+  }
+  private async readExecution(signal = this.options.signal): Promise<ExecutionEvent | null> {
     let execution = this.execution;
     for await (const event of this.options
       .client()
       .session.log(
         { sessionID: this.options.id, follow: false, after: this.sequence },
-        { signal: this.options.signal },
+        { signal },
       )) {
       if (isExecutionEvent(event) && event.durable.seq > (execution?.durable.seq ?? this.sequence))
         execution = event;

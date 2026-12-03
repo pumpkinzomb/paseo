@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React, { type ReactNode } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -8,13 +8,18 @@ import { mayManageProjectStorage, ProjectStorageManager } from "./project-storag
 
 const native = vi.hoisted(() => ({ pick: vi.fn(), confirm: vi.fn(), local: true }));
 vi.mock("react-native", () => {
-  function Container({ children }: { children?: ReactNode }) {
-    return <div>{children}</div>;
+  function Container({ children, testID }: { children?: ReactNode; testID?: string }) {
+    return <div data-testid={testID}>{children}</div>;
   }
   return { View: Container, Text: Container };
 });
 vi.mock("react-native-unistyles", () => ({ StyleSheet: { create: () => ({}) } }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { path?: string }) =>
+      options?.path ? `${key}: ${options.path}` : key,
+  }),
+}));
 vi.mock("@/desktop/host", () => ({ getDesktopHost: () => ({ dialog: { open: vi.fn() } }) }));
 vi.mock("@/desktop/pick-directory", () => ({ pickDirectory: native.pick }));
 vi.mock("@/hooks/use-is-local-daemon", () => ({ useIsLocalDaemon: () => native.local }));
@@ -50,13 +55,18 @@ const location = {
 };
 type Client = Pick<DaemonClient, "manageProjectStorage">;
 type Snapshot = NonNullable<Awaited<ReturnType<Client["manageProjectStorage"]>>["snapshot"]>;
-function clientFor(rpc: Client["manageProjectStorage"]): Client {
-  return { manageProjectStorage: rpc };
+function clientFor(
+  rpc: Client["manageProjectStorage"],
+  settings?: Pick<DaemonClient, "getDaemonConfig" | "patchDaemonConfig">,
+) {
+  return { manageProjectStorage: rpc, ...settings };
 }
 
 function fixture(
   initial: Snapshot["locations"] = [],
   settings?: Pick<DaemonClient, "getDaemonConfig" | "patchDaemonConfig">,
+  supportsVolume = false,
+  registrationError?: string,
 ) {
   let snapshot: Snapshot = {
     revision: 9,
@@ -65,8 +75,23 @@ function fixture(
     placementEnabled: false,
   };
   const rpc = vi.fn<Client["manageProjectStorage"]>(async (_id, operation) => {
-    if (operation.kind === "register")
-      snapshot = { ...snapshot, revision: 10, locations: [location] };
+    if (operation.kind === "register" || operation.kind === "registerVolume") {
+      if (registrationError)
+        return { requestId: "fixture", snapshot: null, error: registrationError };
+      const registered =
+        operation.kind === "register"
+          ? location
+          : {
+              ...location,
+              placement: {
+                ...location.placement,
+                mount: operation.mount,
+                worktreesRoot: `${operation.mount}/Paseo/worktrees`,
+                releases: `${operation.mount}/Paseo/dependency-releases`,
+              },
+            };
+      snapshot = { ...snapshot, revision: 10, locations: [registered] };
+    }
     if (operation.kind === "prefer")
       snapshot = {
         ...snapshot,
@@ -77,14 +102,21 @@ function fixture(
       snapshot = { ...snapshot, revision: snapshot.revision + 1, locations: [] };
     return { requestId: "fixture", snapshot, error: null };
   });
-  const client = { ...clientFor(rpc), ...settings };
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <ProjectStorageManager client={client} serverId="local" projectId="exact-project" />
-    </QueryClientProvider>,
-  );
-  return rpc;
+  const client = clientFor(rpc, settings);
+  const open = () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <ProjectStorageManager
+          client={client}
+          serverId="local"
+          projectId="exact-project"
+          volumeRegistrationSupported={supportsVolume}
+        />
+      </QueryClientProvider>,
+    );
+  };
+  return Object.assign(rpc, { open, view: open() });
 }
 
 beforeEach(() => {
@@ -108,9 +140,9 @@ it("does not register until both existing directories are chosen and the user sa
     .mockResolvedValueOnce(location.placement.releases);
   const rpc = fixture();
   fireEvent.click(await screen.findByText("sidebar.storage.chooseWorktrees"));
-  await screen.findByText(location.placement.worktreesRoot);
+  await screen.findByText(`sidebar.storage.worktreePath: ${location.placement.worktreesRoot}`);
   fireEvent.click(screen.getByText("sidebar.storage.chooseReleases"));
-  await screen.findByText(location.placement.releases);
+  await screen.findByText(`sidebar.storage.releasePath: ${location.placement.releases}`);
   expect(rpc.mock.calls.map(([, operation]) => operation.kind)).toEqual(["list"]);
   expect(native.pick).toHaveBeenCalledTimes(2);
   expect(native.pick).toHaveBeenCalledWith(undefined, { createDirectory: false });
@@ -175,10 +207,59 @@ it("changes only this project's automatic dependency setting", async () => {
     Object.assign(config.automaticProjectDependencyDonors, input.automaticProjectDependencyDonors);
     return { requestId: "fixture", config };
   });
-  const read = vi.fn<DaemonClient["getDaemonConfig"]>(async () => ({ requestId: "fixture", config }));
+  const read = vi.fn<DaemonClient["getDaemonConfig"]>(async () => ({
+    requestId: "fixture",
+    config,
+  }));
   fixture([], { getDaemonConfig: read, patchDaemonConfig: patch });
   fireEvent.click(await screen.findByText("sidebar.storage.enableAutomaticDependencies"));
   await screen.findByText("sidebar.storage.disableAutomaticDependencies");
-  expect(patch).toHaveBeenCalledWith({ automaticProjectDependencyDonors: { "exact-project": true } });
+  expect(patch).toHaveBeenCalledWith({
+    automaticProjectDependencyDonors: { "exact-project": true },
+  });
   expect(config.automaticProjectDependencyDonors.prj_other).toBe(true);
+});
+
+it("previews two default paths from one selection and reloads their saved values after reopening", async () => {
+  const mount = "/Volumes/Work SSD";
+  native.pick.mockResolvedValueOnce(mount);
+  const rpc = fixture([], undefined, true);
+  fireEvent.click(await screen.findByText("sidebar.storage.chooseVolume"));
+  const draft = within(screen.getByTestId("project-storage-registration"));
+  const worktrees = `sidebar.storage.worktreePath: ${mount}/Paseo/worktrees`;
+  const releases = `sidebar.storage.releasePath: ${mount}/Paseo/dependency-releases`;
+  await draft.findByText(worktrees);
+  await draft.findByText(releases);
+  expect(rpc.mock.calls.map(([, op]) => op.kind)).toEqual(["list"]);
+  expect(screen.getByText("sidebar.storage.noLocations")).toBeTruthy();
+  fireEvent.click(draft.getByText("sidebar.storage.register"));
+  await waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith("exact-project", {
+      kind: "registerVolume",
+      revision: 9,
+      mount,
+    }),
+  );
+  await within(screen.getByTestId("registered-project-storage")).findByText(worktrees);
+  rpc.view.unmount();
+  rpc.open();
+  await screen.findByText(mount);
+  const saved = within(screen.getByTestId("registered-project-storage"));
+  expect(saved.getByText(worktrees)).toBeTruthy();
+  expect(saved.getByText(releases)).toBeTruthy();
+  expect(
+    within(screen.getByTestId("project-storage-registration")).queryByText(worktrees),
+  ).toBeNull();
+});
+
+it("does not present a failed registration as saved or erase the chosen paths", async () => {
+  const mount = "/Volumes/Work SSD";
+  native.pick.mockResolvedValueOnce(mount);
+  fixture([], undefined, true, "Volume was disconnected");
+  fireEvent.click(await screen.findByText("sidebar.storage.chooseVolume"));
+  await screen.findByText(`sidebar.storage.worktreePath: ${mount}/Paseo/worktrees`);
+  fireEvent.click(screen.getByText("sidebar.storage.register"));
+  await screen.findByText("Volume was disconnected");
+  expect(screen.getByText("sidebar.storage.noLocations")).toBeTruthy();
+  expect(screen.getByText(`sidebar.storage.worktreePath: ${mount}/Paseo/worktrees`)).toBeTruthy();
 });

@@ -11,8 +11,9 @@ import type { WorkspaceProvisioningService } from "./session/workspace-provision
 import type { ProjectRegistry, WorkspaceRegistry } from "./workspace-registry.js";
 import { runGitCommand } from "../utils/run-git-command.js";
 import {
+  ensureExternalProjectParent,
   inspectSelectedProjectStorage,
-  selectNewProjectPlacement,
+  prepareDefaultProjectStorage,
   type ExternalProjectStorage,
 } from "./project-worktree-volume.js";
 
@@ -158,13 +159,25 @@ function requirePaseoRegistrationRoots(profile: ExternalProjectStorage): void {
 export async function verifyInstalledOwnerProjectSelection(
   input: Parameters<typeof inspectSelectedProjectStorage>[0],
   projectId: string,
+  assertAuthorized: () => void,
 ): Promise<ExternalProjectStorage> {
   if (!/^prj_[A-Za-z0-9_-]{1,128}$/.test(projectId))
     throw Error("Invalid registered project identity");
   const profile = await inspectSelectedProjectStorage(input);
   requirePaseoRegistrationRoots(profile);
-  const placement = await selectNewProjectPlacement(profile);
-  if (placement.kind !== "external") throw Error("Reconnect the exact volume before registering");
-  await placement.assertCurrent(path.join(profile.worktreesRoot, projectId));
+  await ensureExternalProjectParent(profile, projectId, assertAuthorized);
   return profile;
+}
+
+export async function prepareInstalledOwnerProjectVolume(
+  mount: string,
+  projectId: string,
+  assertAuthorized: () => void,
+): Promise<ExternalProjectStorage> {
+  if (!/^prj_[A-Za-z0-9_-]{1,128}$/.test(projectId))
+    throw Error("Invalid registered project identity");
+  const prepared = await prepareDefaultProjectStorage(mount, assertAuthorized);
+  requirePaseoRegistrationRoots(prepared);
+  await ensureExternalProjectParent(prepared, projectId, assertAuthorized);
+  return prepared;
 }

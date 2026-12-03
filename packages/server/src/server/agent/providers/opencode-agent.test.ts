@@ -654,6 +654,124 @@ describe("OpenCodeAgentClient adapter smoke tests", () => {
     rmSync(cwd, { recursive: true, force: true });
   });
 
+  test.each(["enabled", "disabled", "unknown", "already compacted"] as const)(
+    "managed automatic compaction respects native OpenCode v1 setting and history (%s)",
+    async (state) => {
+      const { parent, openCode } = await createParentSession("session-1", (native) => {
+        native.configGetResponse = {
+          data: state === "unknown" ? {} : { compaction: { auto: state !== "disabled" } },
+        };
+        native.sessionMessagesResponse = {
+          data: [
+            { info: { id: "last-answer", role: "assistant" }, parts: [] },
+            ...(state === "already compacted"
+              ? [
+                  {
+                    info: { id: "latest-compaction", role: "user" },
+                    parts: [{ type: "compaction", auto: true }],
+                  },
+                ]
+              : []),
+          ],
+        };
+      });
+      try {
+        await expect(parent.canRunAutomaticCompaction!()).resolves.toBe(state === "enabled");
+        expect(openCode.calls.sessionSummarize).toEqual([]);
+      } finally {
+        await parent.close();
+      }
+    },
+  );
+
+  test.each(["completed", "failed", "busy"] as const)(
+    "managed compaction settles only from native OpenCode v1 evidence (%s)",
+    async (outcome) => {
+      const { parent, openCode } = await createParentSession("session-1", (native) => {
+        native.sessionSummarizeResponse = { data: true };
+        native.sessionSummarizeEvents = manualCompactEvents();
+        const user = {
+          info: {
+            id: "prior",
+            role: "user",
+            model: { providerID: "test-provider", modelID: "vendor/model" },
+          },
+          parts: [],
+        };
+        native.sessionStatusResponse =
+          outcome === "busy" ? { data: { "session-1": { type: "busy" } } } : { data: {} };
+        native.sessionMessagesImplementation = async () => ({
+          data: [
+            user,
+            {
+              info: { id: "old-compact", role: "user" },
+              parts: [{ type: "compaction", auto: false }],
+            },
+            {
+              info: {
+                id: "old-summary",
+                parentID: "old-compact",
+                role: "assistant",
+                summary: true,
+                time: { completed: 1 },
+              },
+              parts: [{ type: "text", text: "old summary" }],
+            },
+            ...(native.calls.sessionSummarize.length > 0
+              ? [
+                  {
+                    info: { id: "compact", role: "user" },
+                    parts: [{ type: "compaction", auto: false }],
+                  },
+                  {
+                    info: {
+                      id: "summary",
+                      parentID: "compact",
+                      role: "assistant",
+                      summary: true,
+                      time: { completed: 2 },
+                      ...(outcome === "failed"
+                        ? { error: new Error("provider rejected compaction") }
+                        : {}),
+                    },
+                    parts: [{ type: "text", text: "new summary" }],
+                  },
+                ]
+              : []),
+          ],
+        });
+      });
+      const events: AgentStreamEvent[] = [];
+      const unsubscribe = parent.subscribe((event) => events.push(event));
+      try {
+        const operation = parent.runManagedCompaction!();
+        if (outcome === "completed") await expect(operation).resolves.toBeUndefined();
+        if (outcome === "failed")
+          await expect(operation).rejects.toThrow("provider rejected compaction");
+        if (outcome === "busy") await expect(operation).rejects.toThrow("session is not idle");
+        expect(openCode.calls.sessionSummarize).toEqual(
+          outcome === "busy"
+            ? []
+            : [
+                {
+                  sessionID: "session-1",
+                  directory: "/workspace/repo",
+                  providerID: "test-provider",
+                  modelID: "vendor/model",
+                },
+              ],
+        );
+        expect(openCode.calls.sessionPromptAsync).toEqual([]);
+        expect(
+          events.filter((event) => event.type === "turn_started" || event.type === "timeline"),
+        ).toEqual([]);
+      } finally {
+        unsubscribe();
+        await parent.close();
+      }
+    },
+  );
+
   test("manual compact hides the generated summary text", async () => {
     const cwd = tmpCwd();
     const runtime = new TestOpenCodeHarness();

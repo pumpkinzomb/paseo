@@ -77,7 +77,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "List browser tabs",
       description:
-        "List tabs in the separate agent browser, or pass profile: shared to inspect the existing workspace browser. Browser IDs route subsequent commands automatically.",
+        "List tabs in the separate agent browser, or pass profile: shared to inspect the existing workspace browser. Browser IDs route subsequent commands automatically. To read page content or status on the selected tab, use browser_snapshot first.",
       inputSchema: { profile: BrowserProfileInput },
     },
     async ({ profile } = {}) => {
@@ -140,7 +140,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Snapshot browser page",
       description:
-        "Return a model-readable snapshot of a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs; refs come from the latest browser_snapshot of the same tab and expire when the page changes.",
+        "Read page content or status first with this structured snapshot (visible text, headings, and controls). Use the selected browserId from browser_new_tab or browser_list_tabs. If the page is blank or expected content is missing, use browser_logs or browser_wait on that same tab, then take a fresh snapshot. Refs expire when the page changes; a text-only page may have no refs.",
       inputSchema: {
         browserId: BrowserAutomationBrowserIdSchema,
       },
@@ -236,7 +236,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Wait for browser condition",
       description:
-        "Wait until a Paseo browser tab contains text or reaches a URL fragment. Use browserId from browser_new_tab or browser_list_tabs; waits up to 5s by default on the browser host.",
+        "Wait on the same browserId for one expected visible text or URL fragment (5s by default). To confirm rendered status, prefer the expected heading or text; after the wait, take a fresh browser_snapshot. A matching URL is not proof that content rendered.",
       inputSchema: BrowserWaitInputSchema,
     },
     async ({ text, url, timeoutMs, browserId }) => {
@@ -372,7 +372,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       command: "reload",
       title: "Browser reload",
       description:
-        "Reload a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs.",
+        "Reload a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs. To verify content or status after the reload, take a fresh browser_snapshot on the same tab.",
     },
   ] as const) {
     options.registerTool(
@@ -406,7 +406,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Capture browser screenshot",
       description:
-        "Capture a PNG screenshot of a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs. Set fullPage to true to capture the full page.",
+        "Capture a PNG when the task requires visual evidence, such as charts, canvas, or layout, or explicitly requests a screenshot. For page text or status, use browser_snapshot first. If a status page is blank, check the same tab with browser_logs or a bounded browser_wait rather than repeating screenshots. Set fullPage to capture the full tab.",
       inputSchema: {
         browserId: BrowserAutomationBrowserIdSchema,
         fullPage: z.boolean().default(false),
@@ -568,7 +568,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Read browser logs",
       description:
-        "Read recent console messages and browser performance network entries for a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs; maxEntries defaults to 50.",
+        "Diagnose blank or failed loads using recent console messages and network entries for the same browserId (50 entries by default). A successful HTTP response does not verify visible page content; after recovery, take a fresh browser_snapshot.",
       inputSchema: {
         maxEntries: z.number().int().positive().max(200).optional(),
         browserId: BrowserAutomationBrowserIdSchema,

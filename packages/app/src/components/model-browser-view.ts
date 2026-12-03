@@ -1,3 +1,4 @@
+import { ACP_PROVIDER_CATALOG } from "@/data/acp-provider-catalog";
 import {
   filterAndRankModelRows,
   getAllProviderModelRows,
@@ -108,4 +109,20 @@ export function resolveInitialModelBrowserView({
   }
 
   return { kind: "all" };
+}
+
+const catalogProviderIds = new Set(ACP_PROVIDER_CATALOG.map(({ id }) => id));
+
+/** Catalog providers (like Cursor) are installed as custom ACP entries, but
+ * remain named providers rather than separate user-defined execution aliases.
+ * Legacy snapshots without a source stay in the standard group. */
+export function groupModelBrowserProviders(providers: ProviderSelectorProvider[]) {
+  const standard: ProviderSelectorProvider[] = [];
+  const additional: ProviderSelectorProvider[] = [];
+  for (const provider of providers) {
+    const isAdditionalProfile =
+      provider.source === "custom" && !catalogProviderIds.has(provider.id);
+    (isAdditionalProfile ? additional : standard).push(provider);
+  }
+  return { standard, additional };
 }

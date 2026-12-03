@@ -1,5 +1,7 @@
 import type { Logger } from "pino";
 
+import type { AgentPromptInput } from "../agent-sdk-types.js";
+
 import { checkProviderLaunchAvailable, resolveProviderLaunch } from "../provider-launch-config.js";
 import {
   ACPAgentClient,
@@ -29,6 +31,7 @@ interface GenericACPAgentClientOptions {
   clientCapabilityMeta?: ACPClientCapabilityMeta;
   configFeatureOptions?: ACPConfigFeatureOption[];
   extensionCommandsParser?: ACPExtensionCommandsParser;
+  validatePrompt?: (prompt: AgentPromptInput) => void;
   catalogModelResolver?: ACPCatalogModelResolver;
   now?: () => number;
 }
@@ -56,6 +59,7 @@ export class GenericACPAgentClient extends ACPAgentClient {
       clientCapabilityMeta: options.clientCapabilityMeta,
       configFeatureOptions: options.configFeatureOptions,
       extensionCommandsParser: options.extensionCommandsParser,
+      validatePrompt: options.validatePrompt,
       catalogModelResolver: options.catalogModelResolver,
       now: options.now,
     });

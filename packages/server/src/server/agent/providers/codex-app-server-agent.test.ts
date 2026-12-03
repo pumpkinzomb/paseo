@@ -7655,10 +7655,47 @@ describe("Codex app-server provider", () => {
     if (verified) await expect(result).resolves.toBeUndefined();
     else await expect(result).rejects.toThrow("did not verify the original thread");
     expect(request).toHaveBeenCalledWith("thread/resume", {
-      threadId: "original-thread", excludeTurns: true, cwd: workspace,
+      threadId: "original-thread",
+      excludeTurns: true,
+      cwd: workspace,
+      approvalPolicy: "never",
+      sandbox: "read-only",
+      developerInstructions: expect.stringContaining("without tools"),
+      config: expect.objectContaining({
+        "features.shell_tool": false,
+        "features.goals": false,
+        mcp_servers: {},
+        sandbox_mode: "read-only",
+      }),
     });
     expect(session.currentThreadId).toBe("original-thread");
     expect(request.mock.calls.some(([method]) => method === "thread/start")).toBe(false);
+  });
+
+  test("blocks inherited native MCP servers before detached resume", async () => {
+    const cwd = "/local/conversation/workspace";
+    const session = createSession({ cwd, detachedLeadProjectCwd: "/disconnected/project" });
+    session.currentThreadId = "original-thread";
+    const request = vi.fn(async (method: string) => {
+      if (method === "config/read")
+        return {
+          config: { mcp_servers: { direct: {} } },
+          layers: [{ config: { profiles: { profile: { mcp_servers: { inherited: {} } } } } }],
+        };
+      if (method === "thread/loaded/list") return { data: [] };
+      return { cwd, thread: { id: "original-thread" } };
+    });
+    session.client = { request };
+    const internals = asInternals(session) as CodexSessionTestAccess & {
+      verifyDetachedToolConfig(client: { request: typeof request }): Promise<void>;
+    };
+    await internals.verifyDetachedToolConfig({ request });
+    await internals.ensureThreadLoaded();
+    expect(request).toHaveBeenCalledWith("thread/resume", expect.objectContaining({
+      config: expect.objectContaining({
+        mcp_servers: { direct: { enabled: false }, inherited: { enabled: false } },
+      }),
+    }));
   });
 
   test.each(["matching", "wrong cwd", "wrong thread", "missing cwd"])(
@@ -7687,7 +7724,9 @@ describe("Codex app-server provider", () => {
       else await expect(reuse).rejects.toThrow("refusing to change it in place");
       expect(request.mock.calls).toEqual([
         ["thread/loaded/list", {}],
-        ["thread/resume", { threadId, excludeTurns: true, cwd }],
+        ["thread/resume", expect.objectContaining({
+          threadId, excludeTurns: true, cwd, approvalPolicy: "never", sandbox: "read-only",
+        })],
         ["thread/loaded/list", {}],
         ["thread/read", { threadId, includeTurns: false }],
       ]);

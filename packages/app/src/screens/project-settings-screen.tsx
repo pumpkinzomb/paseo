@@ -228,6 +228,10 @@ function ProjectSettingsBody({
 
   const data = readQuery.data;
   const storageSupported = useHostFeature(selectedHost.serverId, "projectStorageManagementRpc");
+  const volumeRegistrationSupported = useHostFeature(
+    selectedHost.serverId,
+    "projectStorageVolumeRegistration",
+  );
   const localStorageHost = useIsLocalDaemon(selectedHost.serverId);
   const showStorage =
     localStorageHost &&
@@ -318,6 +322,7 @@ function ProjectSettingsBody({
           serverId={selectedHost.serverId}
           projectId={selectedHost.projectId}
           client={client}
+          volumeRegistrationSupported={volumeRegistrationSupported}
         />
       ) : null}
       <ProjectAccountRolloverSettings
@@ -345,7 +350,10 @@ function ProjectSettingsBody({
 }
 
 function ProjectAccountRolloverSettings({
-  client, serverId, projectId, disabled,
+  client,
+  serverId,
+  projectId,
+  disabled,
 }: {
   client: DaemonClient;
   serverId: string;
@@ -375,27 +383,36 @@ function ProjectAccountRolloverSettings({
   const pools = Object.entries(query.data?.config.leadAccountPools?.[projectId] ?? {});
   if (!pools.some(([, pool]) => pool && pool.order.length >= 2)) return null;
   return (
-    <SettingsGroup title={t("settings.project.accountRollover.title")}
-      info={t("settings.project.accountRollover.info")} testID="project-account-rollover">
+    <SettingsGroup
+      title={t("settings.project.accountRollover.title")}
+      info={t("settings.project.accountRollover.info")}
+      testID="project-account-rollover"
+    >
       <View style={settingsStyles.card}>
-        {pools.map(([provider, pool]) => pool && pool.order.length >= 2 ? (
-          <View key={provider} style={settingsStyles.row}>
-            <View style={{ flex: 1 }}>
-              <Text style={settingsStyles.rowTitle}>{provider}</Text>
-              <Text style={settingsStyles.rowHint}>{pool.order.join(" → ")}</Text>
+        {pools.map(([provider, pool]) =>
+          pool && pool.order.length >= 2 ? (
+            <View key={provider} style={settingsStyles.row}>
+              <View style={{ flex: 1 }}>
+                <Text style={settingsStyles.rowTitle}>{provider}</Text>
+                <Text style={settingsStyles.rowHint}>{pool.order.join(" → ")}</Text>
+              </View>
+              <Switch
+                testID={`account-rollover-${provider}`}
+                accessibilityLabel={`${t("settings.project.accountRollover.title")}: ${provider}`}
+                value={pool.enabled !== false}
+                disabled={disabled || mutate.isPending}
+                onValueChange={(enabled) => mutate.mutate({ provider, enabled })}
+              />
             </View>
-            <Switch
-              testID={`account-rollover-${provider}`}
-              accessibilityLabel={`${t("settings.project.accountRollover.title")}: ${provider}`}
-              value={pool.enabled !== false}
-              disabled={disabled || mutate.isPending}
-              onValueChange={(enabled) => mutate.mutate({ provider, enabled })}
-            />
-          </View>
-        ) : null)}
+          ) : null,
+        )}
       </View>
       {mutate.isError ? (
-        <Alert size="sm" variant="warning" title={t("settings.project.accountRollover.saveError")} />
+        <Alert
+          size="sm"
+          variant="warning"
+          title={t("settings.project.accountRollover.saveError")}
+        />
       ) : null}
     </SettingsGroup>
   );

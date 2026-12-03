@@ -142,6 +142,7 @@ export class TestOpenCodeClient {
     | ((options: unknown) => Promise<{ stream: AsyncIterable<unknown> }>)
     | null = null;
   questionRejectResponse: OpenCodeResponse = {};
+  configGetResponse: OpenCodeResponse = { data: {} };
   questionListResponse: OpenCodeResponse = { data: [] };
   questionListImplementation:
     | ((parameters: unknown, options: unknown) => Promise<OpenCodeResponse>)
@@ -212,6 +213,9 @@ export class TestOpenCodeClient {
           this.calls.commandList.push(parameters);
           return this.commandListResponse;
         },
+      },
+      config: {
+        get: async () => this.configGetResponse,
       },
       event: {
         subscribe: async (parameters: unknown, options: unknown) => {

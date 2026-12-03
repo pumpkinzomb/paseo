@@ -1059,11 +1059,16 @@ function setupSingleInstanceLock(): boolean {
 
   const gotLock = app.requestSingleInstanceLock();
   if (!gotLock) {
-    app.quit();
+    // The owner handles the launch. This process owns neither the daemon nor updates.
+    app.exit(0);
     return false;
   }
 
   app.on("second-instance", (_event, commandLine) => {
+    if (quitLifecycle.isQuitting()) {
+      quitLifecycle.queueRelaunchAfterQuit();
+      return;
+    }
     const agentTarget = parseAgentDeepLinkFromArgv(commandLine);
     if (agentTarget) {
       void bootstrapComplete
@@ -1257,7 +1262,11 @@ async function bootstrap(): Promise<void> {
   }
 
   app.on("activate", () => {
-    if (backgroundDevTest || quitLifecycle.isQuitting()) return;
+    if (backgroundDevTest) return;
+    if (quitLifecycle.isQuitting()) {
+      quitLifecycle.queueRelaunchAfterQuit();
+      return;
+    }
     void desktopWindowOwner.restoreWhenActivated().catch((error) => {
       console.error("Failed to restore a desktop window after activation", error);
     });
@@ -1290,9 +1299,11 @@ const quitLifecycle = createQuitLifecycle({
   app,
   closeTransportSessions: () => {
     closeAllTransportSessions();
-    void browserProxy.dispose().catch((error) => {
-      log.warn("[browser-proxy] failed to dispose browser proxies on quit", error);
-    });
+    return browserProxy.dispose();
+  },
+  relaunchApp: () => app.relaunch({ args: [] }),
+  onTransportCloseError: (error) => {
+    log.warn("[desktop] failed to clean up app resources or relaunch on quit", error);
   },
   isDevUpdateCommitted: devUpdateHandoff.isCommitted,
   stopDesktopManagedDaemonIfNeeded: () =>

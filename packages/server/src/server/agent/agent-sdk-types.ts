@@ -660,7 +660,7 @@ export interface AgentSessionConfig {
   daemonAppendSystemPrompt?: string;
   /** Runtime-only host instruction profile; never persisted or accepted from the wire. */
   instructionProfile?: "paseo-lead";
-  /** Host-only: the historical project path when a Codex Lead resumes in a safe local directory. */
+  /** Host-only: the historical working path when a native conversation resumes in a safe local directory. */
   detachedLeadProjectCwd?: string;
   modeId?: string;
   model?: string;
@@ -764,7 +764,22 @@ export interface LatestAssistantAlternative {
   };
 }
 
+export interface ProjectRetrospectiveRequest {
+  evidence: readonly { id: string; kind: string; text: string }[];
+  memory: readonly string[];
+  signal: AbortSignal;
+}
+
+export interface ProjectRetrospectiveProposal {
+  lesson: string;
+  evidenceIds: string[];
+}
+
 export interface AgentSession {
+  /** No-tool proposal lane; never starts or steers the provider conversation. */
+  proposeProjectRetrospective?(
+    request: ProjectRetrospectiveRequest,
+  ): Promise<ProjectRetrospectiveProposal | null>;
   /** Purpose-owned response lane; never starts or steers this session's work turn. */
   reactToAvatar?(request: AvatarReactionRequest): Promise<AvatarReactionResult>;
   listNativeVoices?(): Promise<string[]>;

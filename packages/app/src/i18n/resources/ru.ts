@@ -1272,6 +1272,17 @@ export const ru: TranslationResources = {
       automaticDependenciesDescription:
         "Подготавливает и повторно использует зависимости npm для новых задач во внутреннем хранилище. Существующие файлы не заменяются.",
       preferInternal: "Сохранить предпочтение внутреннего хранилища",
+      registeredLocations: "Зарегистрированные хранилища",
+      newLocation: "Зарегистрировать новое хранилище",
+      registrationHint:
+        "Выбор папок не сохраняет их. Выберите обе папки, затем зарегистрируйте хранилище.",
+      noFolderSelected: "Папка не выбрана",
+      chooseVolume: "Выбрать внешний диск",
+      volumeRegistrationHint:
+        "Выберите корень внешнего диска APFS. Папки будут созданы только при регистрации хранилища.",
+      useCustomFolders: "Выбрать другие папки",
+      useDefaultFolders: "Использовать папки по умолчанию",
+      selectVolumeRoot: "Выберите сам диск, а не папку на нём.",
       chooseWorktrees: "Выбрать папку рабочих деревьев",
       chooseReleases: "Выбрать папку выпусков зависимостей",
       register: "Зарегистрировать место",
@@ -1919,6 +1930,10 @@ export const ru: TranslationResources = {
     },
   },
   modelSelector: {
+    standardProviders: "Основные провайдеры",
+    executionProfiles: "Дополнительные профили запуска",
+    traderCodexLabel: "Codex · Sol для Trader",
+    traderClaudeLabel: "Claude для Trader",
     title: "Выберите провайдера",
     selectModel: "Выберите модель",
     selectedModel: "Выберите модель ({{model}})",
@@ -2213,6 +2228,9 @@ export const ru: TranslationResources = {
     title: "Руководители проектов",
     supervisor: "Координатор",
     unavailable: "Руководитель проекта недоступен",
+    remoteOffline: "{{lead}} · Хост не в сети",
+    remoteChecking: "{{lead}} · Проверяем связь",
+    unlinkMissing: "Удалить устаревшую связь: {{lead}}",
     unlink: "Отвязать {{lead}}",
     link: "Привязать существующего руководителя проекта",
     none: "На этом хосте нет подходящих руководителей",

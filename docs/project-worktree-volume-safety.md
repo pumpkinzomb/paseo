@@ -438,12 +438,16 @@ on the native macOS Desktop-managed daemon and only after a positively
 authenticated Desktop socket selected that project. It does not start
 using external storage for an unconfigured project. Project settings
 show availability only to that native owner when the exact project
-has the host's configured donor recipe. New external registrations
-require physical worktree/donor directories under the selected volume's
-existing `Paseo` folder and the existing exact `<worktreesRoot>/<projectId>`
-parent. The native creator never creates an external path on a stale
-mount, and initializes its private internal journal only on an admitted
-mounted attempt. Absent/explicit internal creation therefore does not
+has the host's configured donor recipe. Selecting an external APFS drive
+previews `Paseo/worktrees` and `Paseo/dependency-releases` without writing
+anything. Only the installed desktop owner's explicit Register action
+creates missing default directories and the exact project parent, after checking
+the native mount identity and rejecting redirected paths. Custom registration
+still requires the two selected roots to exist under `Paseo` and prepares only
+the exact project parent when absent. Registration never changes the placement
+preference or installs dependencies. The native task creator does not create
+external directories during dispatch; it initializes its private internal
+journal only on an admitted mounted attempt. Absent/explicit internal creation therefore does not
 write an external intent. No disk label is an authority.
 
 `workspace.external.park` is an authenticated, separately advertised

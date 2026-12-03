@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
@@ -454,8 +454,10 @@ test.each(["mode", "thinking", "rewind"])(
       expect(runtime.latestSession().prompts).toEqual([
         expect.objectContaining({ message: "continue" }),
       ]);
+      runtime.latestSession().beginTurn();
+      await vi.waitFor(() => expect(manager.getAgent(agentId)?.lifecycle).toBe("running"));
       runtime.latestSession().finishTurn();
-      await manager.waitForAgentEvent(agentId);
+      expect((await manager.waitForAgentEvent(agentId)).status).toBe("idle");
       await manager.archiveAgent(agentId);
       await manager.closeAgent(agentId);
       await ensureAgentLoaded(agentId, { agentManager: manager, agentStorage: storage, logger });
@@ -472,21 +474,63 @@ test.each(["mode", "thinking", "rewind"])(
   30000,
 );
 
+test("offline external volume history is available without reopening an unsupported provider", async () => {
+  let resumes = 0;
+  const clients = createTestAgentClients({ beforeResumeSession: async () => { resumes++; } });
+  const root = await mkdtemp(path.join(tmpdir(), "paseo-disconnected-history-"));
+  const ctx = await createDaemonTestContext({ agentClients: clients });
+  try {
+    const agent = await ctx.client.createAgent({ provider: "opencode", cwd: root });
+    await ctx.client.sendMessage(agent.id, "remember the previous turn on this provider");
+    await ctx.client.waitForFinish(agent.id, 15_000);
+    const before = await ctx.client.fetchAgentTimeline(agent.id);
+    expect(before.entries.length).toBeGreaterThan(0);
+
+    const { agentManager, agentStorage } = ctx.daemon.daemon;
+    await agentManager.closeAgent(agent.id);
+    await agentManager.flush();
+    const stored = await agentStorage.get(agent.id);
+    if (!stored) throw new Error("Missing fixture record");
+    const offline = { ...stored, cwd: `/Volumes/${path.basename(root)}/project` };
+    await agentStorage.upsert(offline);
+    await agentStorage.flush();
+
+    const disconnected = await ctx.client.fetchAgentTimeline(agent.id);
+    expect(disconnected.agent?.id).toBe(agent.id);
+    expect(disconnected.agent?.provider).toBe("opencode");
+    expect(disconnected.agent?.cwd).toBe(offline.cwd);
+    expect(disconnected.entries).toEqual(before.entries);
+    expect(resumes).toBe(0);
+    expect(await agentStorage.get(agent.id)).toEqual(offline);
+
+    const withoutCache = new AgentManager({ clients, logger: createTestLogger() });
+    await expect(withoutCache.fetchDisconnectedTimeline(offline)).resolves.toBeNull();
+    expect(withoutCache.getAgent(agent.id)).toBeNull();
+  } finally {
+    await ctx.cleanup();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
 test.each([
-  ["codex", true],
-  ["codex", false],
-  ["claude", true],
-  ["claude", false],
+  ["codex", true, true],
+  ["codex", false, true],
+  ["claude", true, true],
+  ["claude", false, true],
+  ["codex", true, false],
+  ["claude", true, false],
 ] as const)(
-  "a %s Lead retains its agent and history after disconnect (cold=%s)",
-  async (provider, cold) => {
+  "a %s conversation retains its agent and history after disconnect (cold=%s, Lead=%s)",
+  async (provider, cold, lead) => {
     const ctx = await createDaemonTestContext();
-    const cwd = await mkdtemp(path.join(tmpdir(), "lead-unavailable-project-"));
+    const initialCwd = await mkdtemp(path.join(tmpdir(), "lead-unavailable-project-"));
+    // Model an already disconnected external volume without creating a real mount.
+    const cwd = lead ? initialCwd : `/Volumes/${path.basename(initialCwd)}/project`;
     try {
       const agent = await ctx.client.createAgent({
         provider,
-        cwd,
-        labels: { "paseo.role": "assistant" },
+        cwd: initialCwd,
+        labels: lead ? { "paseo.role": "assistant" } : undefined,
       });
       await ctx.client.sendMessage(agent.id, "remember my previous turn");
       await ctx.client.waitForFinish(agent.id, 15000);
@@ -496,19 +540,34 @@ test.each([
       expect(original).toBeTruthy();
       if (cold) await manager.closeAgent(agent.id);
       await manager.flush();
-      await rm(cwd, { recursive: true, force: true });
+      if (!lead) {
+        const storage = ctx.daemon.daemon.agentStorage;
+        const record = await storage.get(agent.id);
+        if (!record?.persistence) throw new Error("Missing fixture persistence");
+        await storage.upsert({
+          ...record,
+          cwd,
+          persistence: {
+            ...record.persistence,
+            metadata: { ...record.persistence.metadata, cwd },
+          },
+        });
+        await storage.flush();
+      }
+      await rm(initialCwd, { recursive: true, force: true });
 
       expect((await ctx.client.fetchAgentTimeline(agent.id)).entries).toEqual(before.entries);
       await ctx.client.sendMessage(agent.id, "continue without opening project files");
       expect((await ctx.client.waitForFinish(agent.id, 15000)).status).toBe("idle");
       expect(manager.getAgent(agent.id)?.persistence?.sessionId).toBe(original);
       expect(manager.getAgent(agent.id)?.config.cwd).toBe(cwd);
+      expect(manager.getAgent(agent.id)?.persistence?.metadata?.cwd).toBe(cwd);
       expect(manager.getAgent(agent.id)?.workspaceId).toBe(agent.workspaceId);
       const after = (await ctx.client.fetchAgentTimeline(agent.id)).entries;
       expect(after.length).toBeGreaterThan(before.entries.length);
     } finally {
       await ctx.cleanup();
-      await rm(cwd, { recursive: true, force: true });
+      await rm(initialCwd, { recursive: true, force: true });
     }
   },
   30000,

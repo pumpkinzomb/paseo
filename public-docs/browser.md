@@ -60,7 +60,7 @@ The primary tool is `browser_snapshot`, which returns the page as an accessibili
 
 Interactive elements carry refs like `@e3`. The agent passes a ref to `browser_click`, `browser_fill`, and the other action tools. Refs come from the latest snapshot of that tab and expire when the page changes — a stale ref returns an error instead of acting on the wrong element.
 
-For anything the tree can't capture, agents fall back to `browser_screenshot`, and `browser_logs` exposes console messages and network timing.
+For visual evidence such as a chart, a canvas, or layout, use `browser_screenshot`. To verify a page's content or progress, start with a snapshot. If the expected content is missing, use `browser_logs` or a bounded `browser_wait` for expected text on the same tab, then take a fresh snapshot. A matching URL or successful HTTP response alone does not confirm the page rendered.
 
 ## Architecture
 

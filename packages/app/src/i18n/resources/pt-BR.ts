@@ -1278,6 +1278,17 @@ export const ptBR: TranslationResources = {
       automaticDependenciesDescription:
         "Prepara e reutiliza dependências npm para novas tarefas no armazenamento interno. Os arquivos existentes não são substituídos.",
       preferInternal: "Salvar preferência por armazenamento interno",
+      registeredLocations: "Locais de armazenamento registrados",
+      newLocation: "Registrar um novo local",
+      registrationHint:
+        "Selecionar pastas não as salva. Selecione as duas pastas e registre o local.",
+      noFolderSelected: "Nenhuma pasta selecionada",
+      chooseVolume: "Escolher unidade externa",
+      volumeRegistrationHint:
+        "Escolha a raiz de uma unidade APFS externa. As pastas só serão criadas ao registrar o local.",
+      useCustomFolders: "Escolher outras pastas",
+      useDefaultFolders: "Usar as pastas padrão",
+      selectVolumeRoot: "Escolha a unidade, não uma pasta dentro dela.",
       chooseWorktrees: "Escolher pasta de árvores de trabalho",
       chooseReleases: "Escolher pasta de versões das dependências",
       register: "Registrar local",
@@ -1914,6 +1925,10 @@ export const ptBR: TranslationResources = {
     },
   },
   modelSelector: {
+    standardProviders: "Provedores padrão",
+    executionProfiles: "Perfis de execução adicionais",
+    traderCodexLabel: "Codex · Sol para Trader",
+    traderClaudeLabel: "Claude para Trader",
     title: "Selecionar provedor",
     selectModel: "Selecionar modelo",
     selectedModel: "Selecionar modelo ({{model}})",
@@ -2207,6 +2222,9 @@ export const ptBR: TranslationResources = {
     title: "Líderes de projeto",
     supervisor: "Coordenador",
     unavailable: "Líder de projeto indisponível",
+    remoteOffline: "{{lead}} · Host offline",
+    remoteChecking: "{{lead}} · Verificando vínculo",
+    unlinkMissing: "Remover vínculo desatualizado: {{lead}}",
     unlink: "Desvincular {{lead}}",
     link: "Vincular um líder de projeto existente",
     none: "Nenhum líder elegível neste host",

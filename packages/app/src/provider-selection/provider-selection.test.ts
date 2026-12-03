@@ -8,6 +8,7 @@ import {
   buildSelectableProviderSelectorProviders,
   buildSelectedTriggerLabel,
   filterAndRankModelRows,
+  getModelBrowserProviderLabelKey,
   matchesModelSearch,
   resolveEffectiveComposerModeId,
   resolveSelectedModelLabel,
@@ -81,6 +82,30 @@ describe("combined model selector data", () => {
         },
       },
     ]);
+  });
+
+  it("keeps exact provider identity and old search aliases for renamed Trader rows", () => {
+    const [p] = buildSelectableProviderSelectorProviders([
+      snapshotEntry({
+        provider: "trader-company-codex",
+        label: "운용사 Codex Sol",
+        source: "custom",
+        models: [codexModel],
+      }),
+    ]);
+    expect(p.source).toBe("custom");
+    if (p.modelSelection.kind !== "models") throw Error("expected models");
+    const [row] = p.modelSelection.rows;
+    expect(row.provider).toBe("trader-company-codex");
+    expect(row.favoriteKey).toBe("trader-company-codex:gpt-5.4");
+    expect(matchesModelSearch(row, "운용사")).toBe(true);
+    expect(matchesModelSearch(row, "trader")).toBe(true);
+    expect(getModelBrowserProviderLabelKey(p.id, p.label)).toBe("modelSelector.traderCodexLabel");
+    expect(getModelBrowserProviderLabelKey("trader-company-claude", "운용사 Claude")).toBe(
+      "modelSelector.traderClaudeLabel",
+    );
+    expect(getModelBrowserProviderLabelKey(p.id, "My team")).toBeNull();
+    expect(getModelBrowserProviderLabelKey("custom-codex", p.label)).toBeNull();
   });
 
   it("hides compatibility-only model entries from new clients", () => {

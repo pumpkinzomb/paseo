@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -236,6 +236,77 @@ export async function requirePinnedExternalTaskPlacement(
   return selected;
 }
 
+/** Only the installed host owner's explicit save may create these fixed directories.
+ * Never recurse, follow aliases, create a mount point, or move existing content. */
+export async function prepareDefaultProjectStorage(
+  mount: string,
+  assertAuthorized: () => void,
+  ports: Ports & { create(file: string): Promise<void> } = {
+    ...defaultPorts,
+    create: async (file) => {
+      await mkdir(file, { mode: 0o700 });
+    },
+  },
+): Promise<ExternalProjectStorage> {
+  if (!child(mountsRoot, mount) || path.dirname(mount) !== mountsRoot)
+    throw Error("Choose the root of a mounted external APFS volume");
+  assertAuthorized();
+  const initial = await ports.stat(mount);
+  const mounts = await ports.stat(mountsRoot);
+  const disk = await ports.disk(mount);
+  if (typeof disk.VolumeUUID !== "string")
+    throw Error("Cannot verify the external volume identity");
+  const volumeUuid = disk.VolumeUUID.toLowerCase();
+  const base = path.join(mount, "Paseo");
+  const worktreesRoot = path.join(base, "worktrees");
+  const releases = path.join(base, "dependency-releases");
+  const profile = { mount, volumeUuid, worktreesRoot, releases };
+  validateProfile(profile);
+  const assertMount = async () => {
+    const [observed, current] = await Promise.all([ports.stat(mount), ports.disk(mount)]);
+    if (
+      !observed.isDirectory() ||
+      observed.dev === mounts.dev ||
+      observed.dev !== initial.dev ||
+      observed.ino !== initial.ino ||
+      (await ports.canonical(mount)) !== mount ||
+      current.MountPoint !== mount ||
+      typeof current.VolumeUUID !== "string" ||
+      current.VolumeUUID.toLowerCase() !== volumeUuid ||
+      current.FilesystemType !== "apfs" ||
+      current.Internal !== false
+    )
+      throw Error("External APFS project volume identity changed or is not available");
+  };
+  const verifyDirectory = async (file: string, entry: Stat) => {
+    if (!entry.isDirectory() || entry.dev !== initial.dev || (await ports.canonical(file)) !== file)
+      throw Error("A default Paseo directory is not a physical folder on the selected volume");
+  };
+  // Refuse an invalid existing path before creating any of its siblings.
+  await assertMount();
+  for (const file of [base, worktreesRoot, releases]) {
+    const entry = await statIfPresent(file, ports);
+    if (entry) await verifyDirectory(file, entry);
+  }
+  for (const file of [base, worktreesRoot, releases]) {
+    await assertMount();
+    if (file !== base) await verifyDirectory(base, await ports.stat(base));
+    const entry = await statIfPresent(file, ports);
+    if (!entry) {
+      assertAuthorized();
+      try {
+        await ports.create(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+    await verifyDirectory(file, await ports.stat(file));
+  }
+  await assertMount();
+  assertAuthorized();
+  return profile;
+}
+
 /** Convert owner-selected, already-existing folders to a profile. The client
  * does not tell us the UUID, filesystem, or device number. This is a safe
  * preflight for a future owner-only registration action, not persistence. */
@@ -256,6 +327,38 @@ export async function inspectSelectedProjectStorage(
   );
   if (selected.kind !== "external") throw Error("The selected external volume was disconnected");
   return selected.profile;
+}
+
+/** Create only the exact project's parent, which external Git dispatch
+ * requires to already exist. Existing directories are verified and reused. */
+export async function ensureExternalProjectParent(
+  profile: ExternalProjectStorage,
+  projectId: string,
+  assertAuthorized: () => void,
+  ports: Ports & { create(file: string): Promise<void> } = {
+    ...defaultPorts,
+    create: async (file) => {
+      await mkdir(file, { mode: 0o700 });
+    },
+  },
+): Promise<void> {
+  if (!/^prj_[A-Za-z0-9_-]{1,128}$/.test(projectId))
+    throw Error("Invalid registered project identity");
+  assertAuthorized();
+  const placement = await selectNewProjectPlacement(profile, ports);
+  if (placement.kind !== "external") throw Error("Reconnect the exact volume before registering");
+  const parent = path.join(profile.worktreesRoot, projectId);
+  if (!(await statIfPresent(parent, ports))) {
+    await placement.assertCurrent();
+    assertAuthorized();
+    try {
+      await ports.create(parent);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+  await placement.assertCurrent(parent);
+  assertAuthorized();
 }
 
 interface BoundWorkspace {

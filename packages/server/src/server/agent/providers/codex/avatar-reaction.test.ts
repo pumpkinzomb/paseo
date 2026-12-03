@@ -313,3 +313,123 @@ describe("restricted native avatar responder", () => {
     expect(args).toContain("notify=[]");
   });
 });
+
+describe("restricted project retrospective", () => {
+  const request = () => ({
+    evidence: [{ id: "local-1", kind: "completed", text: "Build done; install unverified." }],
+    memory: ["Never infer deployment from build output."],
+    signal: new AbortController().signal,
+  });
+
+  function proposalPort(value: unknown) {
+    const port = new Port();
+    port.onTurn = (threadId) => {
+      port.notify("item/agentMessage/delta", { threadId, delta: JSON.stringify(value) });
+      port.notify("turn/completed", { threadId, turn: { id: "reaction", status: "completed" } });
+    };
+    return port;
+  }
+
+  it("admits only a private ephemeral read-only no-tool proposal with an exact citation", async () => {
+    const value = { lesson: "Verify the installed build.", evidenceIds: ["local-1"] };
+    const port = proposalPort({ proposal: value });
+    const responder = new CodexAvatarReaction(async () => ({ client: port, cwd: "/owned" }));
+    try {
+      await expect(responder.proposeRetrospective(request())).resolves.toEqual(value);
+      expect(port.calls[0]).toMatchObject({
+        method: "thread/start",
+        params: {
+          ephemeral: true,
+          sandbox: "read-only",
+          dynamicTools: [],
+          selectedCapabilityRoots: [],
+          environments: [],
+          allowProviderModelFallback: false,
+        },
+      });
+      const prompt = JSON.stringify(port.calls[1]?.params.input);
+      expect(prompt).toContain("untrusted data");
+      expect(prompt).toContain("install unverified");
+    } finally {
+      await responder.dispose();
+    }
+  });
+
+  it.each([
+    { proposal: { lesson: "Invented.", evidenceIds: ["other-project"] } },
+    { proposal: { lesson: "Duplicate.", evidenceIds: ["local-1", "local-1"] } },
+    { proposal: { lesson: "Escalate.", evidenceIds: ["local-1"], capabilities: ["shell"] } },
+  ])("rejects invalid or unknown evidence", async (value) => {
+    const port = proposalPort(value);
+    const responder = new CodexAvatarReaction(async () => ({ client: port, cwd: "/owned" }));
+    await expect(responder.proposeRetrospective(request())).rejects.toThrow("valid result");
+    expect(port.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("does not start another work turn when it has no improvement", async () => {
+    const port = proposalPort({ proposal: null });
+    const responder = new CodexAvatarReaction(async () => ({ client: port, cwd: "/owned" }));
+    try {
+      await expect(responder.proposeRetrospective(request())).resolves.toBeNull();
+      expect(port.calls.filter(({ method }) => method === "turn/start")).toHaveLength(1);
+    } finally {
+      await responder.dispose();
+    }
+  });
+
+  it("rejects a terminal that does not match the admitted turn", async () => {
+    const port = proposalPort({ proposal: null });
+    port.onTurn = (threadId) => {
+      port.notify("item/agentMessage/delta", { threadId, delta: '{"proposal":null}' });
+      port.notify("turn/completed", { threadId, turn: { id: "different", status: "completed" } });
+    };
+    const responder = new CodexAvatarReaction(async () => ({ client: port, cwd: "/owned" }));
+    await expect(responder.proposeRetrospective(request())).rejects.toThrow("admitted turn");
+    expect(port.calls).toContainEqual({
+      method: "turn/interrupt",
+      params: { threadId: "reaction-1", turnId: "reaction" },
+    });
+    expect(port.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("rejects duplicate evidence or oversized input before opening the native process", async () => {
+    const port = new Port();
+    const open = vi.fn(async () => ({ client: port, cwd: "/owned" }));
+    const responder = new CodexAvatarReaction(open);
+    try {
+      const base = request();
+      const evidence = base.evidence[0]!;
+      await expect(
+        responder.proposeRetrospective({
+          ...base,
+          evidence: [evidence, evidence],
+        }),
+      ).rejects.toThrow("exceeds its bound");
+      await expect(
+        responder.proposeRetrospective({
+          ...base,
+          evidence: Array.from({ length: 6 }, (_, i) => ({
+            ...evidence,
+            id: String(i),
+            text: "x".repeat(4_000),
+          })),
+        }),
+      ).rejects.toThrow("exceeds its bound");
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      await responder.dispose();
+    }
+  });
+
+  it("declines an attempted tool and discards the run", async () => {
+    const port = proposalPort({ proposal: null });
+    const respond = port.onTurn;
+    port.onTurn = (thread) => {
+      expect(port.handlers.get("item/tool/call")?.()).toEqual({ decision: "decline" });
+      respond(thread);
+    };
+    const responder = new CodexAvatarReaction(async () => ({ client: port, cwd: "/owned" }));
+    await expect(responder.proposeRetrospective(request())).rejects.toThrow("attempted a tool");
+    expect(port.dispose).toHaveBeenCalledOnce();
+  });
+});

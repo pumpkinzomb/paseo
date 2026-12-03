@@ -30,7 +30,11 @@ interface StoragePorts<P extends Project = Project> {
   update(id: string, apply: (project: P) => P): Promise<P | null>;
   listWorkspaceBindings(projectId: string): Promise<readonly PinnedExternalTaskPlacement[]>;
   canManage(): boolean;
-  resolveSelection?: typeof inspectSelectedProjectStorage;
+  resolveSelection?: (
+    input: Pick<ExternalProjectStorage, "worktreesRoot" | "releases">,
+    assertAuthorized: () => void,
+  ) => Promise<Readonly<ExternalProjectStorage>>;
+  prepareVolume?: (mount: string, assertAuthorized: () => void) => Promise<ExternalProjectStorage>;
   mountCheck?: typeof selectNewProjectPlacement;
   newId?: () => string;
 }
@@ -38,6 +42,7 @@ interface StoragePorts<P extends Project = Project> {
 export type StorageOperation =
   | { kind: "list" }
   | { kind: "register"; revision: number; worktreesRoot: string; releases: string }
+  | { kind: "registerVolume"; revision: number; mount: string }
   | { kind: "prefer"; revision: number; locationId: string | null }
   | { kind: "remove"; revision: number; locationId: string };
 
@@ -68,6 +73,31 @@ function sameLocation(a: ExternalProjectStorage, b: ExternalProjectStorage) {
   return sameVolume(a, b) && a.worktreesRoot === b.worktreesRoot && a.releases === b.releases;
 }
 
+async function resolveRegistration<P extends Project>(
+  ports: StoragePorts<P>,
+  operation: Extract<StorageOperation, { kind: "register" | "registerVolume" }>,
+): Promise<ExternalProjectStorage> {
+  if (operation.kind === "registerVolume") {
+    const { mount } = operation;
+    if (!ports.prepareVolume || typeof mount !== "string" || mount.length > 1024)
+      throw new ProjectStorageError("Select an external volume on the installed host");
+    return canonicalExternalProjectStorage(
+      await ports.prepareVolume(mount, () => requireAllowed(ports.canManage)),
+    );
+  } else {
+    const { worktreesRoot, releases } = operation;
+    if ([worktreesRoot, releases].some((v) => typeof v !== "string" || v.length > 1024))
+      throw new ProjectStorageError("Invalid selected storage paths");
+    return canonicalExternalProjectStorage(
+      ports.resolveSelection
+        ? await ports.resolveSelection({ worktreesRoot, releases }, () =>
+            requireAllowed(ports.canManage),
+          )
+        : await inspectSelectedProjectStorage({ worktreesRoot, releases }),
+    );
+  }
+}
+
 async function planMutation<P extends Project>(
   ports: StoragePorts<P>,
   projectId: string,
@@ -75,18 +105,11 @@ async function planMutation<P extends Project>(
   operation: Exclude<StorageOperation, { kind: "list" }>,
 ): Promise<ProjectStorageLocations> {
   switch (operation.kind) {
-    case "register": {
+    case "register":
+    case "registerVolume": {
       if (current.locations.length >= projectStorageLimit)
         throw new ProjectStorageError("Project storage location limit reached");
-      const { worktreesRoot, releases } = operation;
-      if ([worktreesRoot, releases].some((v) => typeof v !== "string" || v.length > 1024))
-        throw new ProjectStorageError("Invalid selected storage paths");
-      const placement = canonicalExternalProjectStorage(
-        await (ports.resolveSelection ?? inspectSelectedProjectStorage)({
-          worktreesRoot,
-          releases,
-        }),
-      );
+      const placement = await resolveRegistration(ports, operation);
       if (current.locations.some((loc) => sameLocation(loc.placement, placement)))
         throw new ProjectStorageError("Storage location already registered");
       // Re-read the native mount before the exact registry comparison-and-swap.

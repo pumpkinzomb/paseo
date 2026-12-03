@@ -22,6 +22,7 @@ interface QuitLifecycle {
   handleBeforeQuit(event: BeforeQuitEvent): void;
   handleBeforeQuitForUpdate(): void;
   isQuitting(): boolean;
+  queueRelaunchAfterQuit(): void;
 }
 
 interface DeferredUpdateQuit {
@@ -100,16 +101,22 @@ export function createQuitLifecycle({
   installAppUpdateOnQuit,
   createUpdateDeadlineSignal,
   createDaemonStopDeadlineSignal = () => AbortSignal.timeout(20_000),
+  createTransportCloseDeadlineSignal = () => AbortSignal.timeout(2_000),
+  relaunchApp = () => {},
+  onTransportCloseError = () => {},
   onStopError,
   onUpdateError,
 }: {
   app: BeforeQuitApp;
-  closeTransportSessions: () => void;
+  closeTransportSessions: () => void | Promise<void>;
   isDevUpdateCommitted?: () => boolean;
   stopDesktopManagedDaemonIfNeeded: () => Promise<boolean>;
   installAppUpdateOnQuit: (signal: AbortSignal) => Promise<boolean>;
   createUpdateDeadlineSignal: () => AbortSignal;
   createDaemonStopDeadlineSignal?: () => AbortSignal;
+  createTransportCloseDeadlineSignal?: () => AbortSignal;
+  relaunchApp?: () => void;
+  onTransportCloseError?: (error: unknown) => void;
   onStopError: (error: unknown) => void;
   onUpdateError: (error: unknown) => void;
 }): QuitLifecycle {
@@ -119,9 +126,34 @@ export function createQuitLifecycle({
   let quitting = false;
   let quittingForUpdate = false;
   const updateQuit = createDeferredUpdateQuit();
+  let relaunchRequested = false;
+  let transportClose: Promise<boolean> | undefined;
+
+  function finishQuit(): void {
+    try {
+      if (relaunchRequested) relaunchApp();
+    } catch (error) {
+      onTransportCloseError(error);
+    } finally {
+      app.exit(0);
+    }
+  }
 
   function handleBeforeQuit(event: BeforeQuitEvent): void {
-    closeTransportSessions();
+    if (!transportClose) {
+      try {
+        transportClose = Promise.resolve(closeTransportSessions()).then(
+          () => true,
+          (error) => {
+            onTransportCloseError(error);
+            return true;
+          },
+        );
+      } catch (error) {
+        onTransportCloseError(error);
+        transportClose = Promise.resolve(true);
+      }
+    }
     // A committed supervisor UI restart retains the daemon and skips the packaged updater.
     if (isDevUpdateCommitted()) return;
     if (quittingForUpdate) return;
@@ -135,6 +167,14 @@ export function createQuitLifecycle({
     event.preventDefault();
 
     void (async () => {
+      if (
+        !(await Promise.race([
+          transportClose,
+          waitForDeadline(createTransportCloseDeadlineSignal()),
+        ]))
+      ) {
+        onTransportCloseError(new Error("Timed out closing desktop transports on quit."));
+      }
       const stopDeadline = createDaemonStopDeadlineSignal();
       let daemonStopTimedOut = false;
       const stopFinished = await Promise.race([
@@ -153,10 +193,14 @@ export function createQuitLifecycle({
         daemonStopTimedOut = true;
         onStopError(new Error("Timed out waiting for the managed daemon on quit."));
         // Do not begin an update while the previous shutdown is still unconfirmed.
-        app.exit(0);
+        finishQuit();
         return;
       }
 
+      if (relaunchRequested) {
+        finishQuit();
+        return;
+      }
       const signal = createUpdateDeadlineSignal();
       const updateInstallation = installAppUpdateOnQuit(signal).catch((error) => {
         onUpdateError(error);
@@ -173,12 +217,15 @@ export function createQuitLifecycle({
         }
       }
 
-      app.exit(0);
+      finishQuit();
     })();
   }
 
   return {
     handleBeforeQuit,
+    queueRelaunchAfterQuit() {
+      if (quitting && !quittingForUpdate && !isDevUpdateCommitted()) relaunchRequested = true;
+    },
     isQuitting: () => quitting || quittingForUpdate || isDevUpdateCommitted(),
     handleBeforeQuitForUpdate() {
       quittingForUpdate = true;

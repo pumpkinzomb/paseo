@@ -350,13 +350,41 @@ interface NormalizeConfigOptions {
   labels?: Record<string, string>;
   resolveDefaultModel?: boolean;
   env?: Record<string, string>;
-  recoverMissingLeadDirectory?: boolean;
+  recoverMissingConversationDirectory?: boolean;
   /** Defaults to interactive. A history load reads persisted state and runs nothing. */
   purpose?: AgentResumePurpose;
 }
 
-function supportsDetachedLeadConversation(provider: AgentProvider | undefined): boolean {
-  return provider === "codex" || provider === "claude";
+function supportsDetachedConversation(
+  provider: AgentProvider | undefined,
+  agent: Parameters<typeof isIndependentLead>[0] & { owner?: AgentOwner },
+  cwd: string,
+): boolean {
+  // Preserve independent Lead recovery. Extend it to ordinary conversations only
+  // for external-volume paths, not a genuinely deleted internal working directory.
+  // Delegated workers and custom adapter aliases must never take the fallback.
+  return (provider === "codex" || provider === "claude") &&
+    !agent.owner && !agent.internal && !isDelegatedAgent(agent) &&
+    (cwd.startsWith("/Volumes/") || isIndependentLead(agent));
+}
+
+async function externalConversationDirectoryMissing(cwd: string): Promise<boolean> {
+  if (!cwd.startsWith("/Volumes/")) return false;
+  try {
+    return !(await stat(cwd)).isDirectory();
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return true;
+    throw error;
+  }
+}
+
+async function assertExternalConversationDirectory(cwd: string): Promise<void> {
+  // Never send live prompts on a missing macOS volume to an adapter that could
+  // silently start in another directory. History reads remain independent.
+  if (await externalConversationDirectoryMissing(cwd))
+    throw new Error(
+      "The project directory is unavailable. Its conversation history is retained; reconnect the original volume before running this session.",
+    );
 }
 
 interface TimeoutOptions {
@@ -2082,6 +2110,25 @@ export class AgentManager {
     return this.timelineStore.fetch(id, options);
   }
 
+  /** Open the already-committed history only; never reattach or start a provider. */
+  async fetchDisconnectedTimeline(
+    record: StoredAgentRecord,
+    options?: AgentTimelineFetchOptions,
+  ): Promise<AgentTimelineFetchResult | null> {
+    if (!(await externalConversationDirectoryMissing(record.cwd))) return null;
+    if (this.timelineStore.has(record.id) && this.timelineStore.getHead(record.id).seq > 0)
+      return this.timelineStore.fetch(record.id, options);
+    const rows = await this.durableTimelineStore?.getCommittedRows(record.id);
+    // Production currently delegates native history to providers after daemon
+    // restart. An absent cache is not proof that the conversation was empty.
+    if (!rows?.length) return null;
+    // Use an independent read projection rather than inserting a partial history
+    // into the live manager. A later provider re-open gets its own fresh epoch.
+    const offline = new InMemoryAgentTimelineStore();
+    offline.initialize(record.id, { rows, epoch: `disconnected-history:${record.id}` });
+    return offline.fetch(record.id, options);
+  }
+
   listProviderSubagents(parentAgentId: string): ProviderSubagentDescriptor[] {
     this.requirePublicAgent(parentAgentId);
     return this.providerSubagents.list(parentAgentId);
@@ -2419,8 +2466,8 @@ export class AgentManager {
         purpose,
         env: launchEnv,
         labels: options?.labels ?? record?.labels,
-        recoverMissingLeadDirectory: Boolean(
-          record && !record.owner && isIndependentLead(record) && supportsDetachedLeadConversation(handle.provider),
+        recoverMissingConversationDirectory: Boolean(
+          record && supportsDetachedConversation(handle.provider, record, mergedConfig.cwd),
         ),
       },
     );
@@ -2444,6 +2491,7 @@ export class AgentManager {
         workspaceId,
         title: record?.title ?? mergedConfig.title ?? null,
         ...agentEntityData(record ?? options),
+        conversationOnly: Boolean(launchConfig.detachedLeadProjectCwd),
       },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
@@ -2642,10 +2690,10 @@ export class AgentManager {
       {
         env: existing.launchEnv,
         labels: existing.labels,
-        recoverMissingLeadDirectory: Boolean(
-          supportsDetachedLeadConversation(handle?.provider) && !existing.owner && isIndependentLead({
-            ...existing, internal: existing.config.internal,
-          }),
+        recoverMissingConversationDirectory: Boolean(
+          supportsDetachedConversation(handle?.provider, {
+            ...existing, internal: existing.internal || existing.config.internal,
+          }, refreshConfig.cwd),
         ),
       },
     );
@@ -2664,6 +2712,7 @@ export class AgentManager {
         title: await this.resolveInitialPersistedTitle(agentId, existing.config, null),
         labels: existing.labels,
         metadata: existing.metadata,
+        conversationOnly: Boolean(launchConfig.detachedLeadProjectCwd),
       },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
@@ -4690,6 +4739,7 @@ export class AgentManager {
           throw new Error("This prompt was canceled while waiting for context maintenance.");
       }
       const cwd = this.detachedLeadSessionDirectories.get(agent.session) ?? agent.config.cwd;
+      await assertExternalConversationDirectory(cwd);
       if (needsManagedDependencyCheck(cwd))
         await ensureManagedDependenciesReady(cwd);
       const result = await agent.session.startTurn(
@@ -4742,9 +4792,13 @@ export class AgentManager {
   }
 
   private needsDetachedLeadReopen(agent: ActiveManagedAgent): boolean {
-    return Boolean(this.paseoHome && supportsDetachedLeadConversation(agent.persistence?.provider) &&
-      !agent.owner && isIndependentLead({ ...agent, internal: agent.config.internal }) &&
-      !this.detachedLeadSessionDirectories.has(agent.session) && !existsSync(agent.config.cwd));
+    return Boolean(
+      this.paseoHome &&
+      supportsDetachedConversation(agent.persistence?.provider, {
+        ...agent, internal: agent.internal || agent.config.internal,
+      }, agent.config.cwd) &&
+      !this.detachedLeadSessionDirectories.has(agent.session) && !existsSync(agent.config.cwd)
+    );
   }
 
   private async ensureInteractiveSession(agentId: string): Promise<ActiveManagedAgent> {
@@ -9442,7 +9496,7 @@ export class AgentManager {
     options: NormalizeConfigOptions = {},
   ): Promise<PreparedSessionConfig> {
     let localConversationCwd: string | undefined;
-    if (options.recoverMissingLeadDirectory && this.paseoHome && config.cwd &&
+    if (options.recoverMissingConversationDirectory && this.paseoHome && config.cwd &&
         options.purpose !== "history") {
       try {
         await stat(config.cwd);
@@ -9452,6 +9506,7 @@ export class AgentManager {
       }
     }
     if (!localConversationCwd) {
+      if (options.purpose !== "history") await assertExternalConversationDirectory(config.cwd);
       await ensureManagedDependenciesReady(config.cwd, { purpose: options.purpose });
     }
     const storedConfig = await this.normalizeConfig(stripInternalPaseoMcpServer(config), {
@@ -9459,7 +9514,7 @@ export class AgentManager {
       purpose: localConversationCwd ? "history" : options.purpose,
       resolveDefaultModel: options.resolveDefaultModel,
     });
-    const paseoToolPolicy = this.paseoToolsEnabled
+    const paseoToolPolicy = !localConversationCwd && this.paseoToolsEnabled
       ? this.resolvePaseoToolPolicy(storedConfig.provider)
       : { enabled: false };
     const launchConfig = applyLeadInstructionProfile(
@@ -9481,7 +9536,13 @@ export class AgentManager {
     return {
       storedConfig,
       launchConfig: localConversationCwd
-        ? { ...launchConfig, cwd: localConversationCwd, detachedLeadProjectCwd: storedConfig.cwd }
+        ? {
+            ...launchConfig,
+            cwd: localConversationCwd,
+            detachedLeadProjectCwd: storedConfig.cwd,
+            mcpServers: {},
+            toolPolicy: undefined,
+          }
         : launchConfig,
       paseoToolPolicy,
     };
@@ -9527,6 +9588,7 @@ export class AgentManager {
       title?: string | null;
       labels?: Record<string, string>;
       metadata?: AgentMetadata;
+      conversationOnly?: boolean;
     },
   ): Promise<AgentLaunchContext> {
     // A plugin changing during this open must still make the resulting session stale.
@@ -9534,7 +9596,7 @@ export class AgentManager {
     this.detachPluginTools(agentId);
     let mcpServers: AgentSessionConfig["mcpServers"];
     let mcpServerOwners: Record<string, string> | undefined;
-    if (this.pluginLifecycle) {
+    if (this.pluginLifecycle && !opening?.conversationOnly) {
       const request = {
         agentId,
         provider: client.provider,

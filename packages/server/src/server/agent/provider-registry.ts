@@ -473,6 +473,7 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     startTurn: (prompt, options) => inner.startTurn(prompt, options),
     steerActiveTurn: inner.steerActiveTurn?.bind(inner),
     reactToAvatar: inner.reactToAvatar?.bind(inner),
+    proposeProjectRetrospective: inner.proposeProjectRetrospective?.bind(inner),
     subscribe: (callback) => inner.subscribe((event) => callback(mapStreamEvent(provider, event))),
     async *streamHistory() {
       for await (const event of inner.streamHistory()) {

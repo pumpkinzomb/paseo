@@ -323,46 +323,53 @@ test("v2 rewinds conversation and files and reports autonomous subagents", async
   }
 }, 180_000);
 
-test("v2 executes commands and retains context after compaction", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "paseo-opencode-v2-commands-"));
-  const commandDir = path.join(root, ".opencode", "command");
-  await mkdir(commandDir, { recursive: true });
-  await writeFile(
-    path.join(commandDir, "validation.md"),
-    "---\ndescription: Validation command\n---\nReply with exactly COMMAND_OK. Do not use tools.\n",
-  );
-  const client = new OpenCodeV2AgentClient({ logger: createTestLogger() });
-  let session: Awaited<ReturnType<typeof client.createSession>> | undefined;
-  try {
-    session = await client.createSession(
-      {
-        provider: "opencode",
-        cwd: root,
-        model: process.env.OPENCODE_TEST_MODEL ?? "openai/gpt-6-astra",
-      },
-      undefined,
-      { persistSession: false },
+test.each(["manual", "managed"] as const)(
+  "v2 executes commands and retains context after %s native compaction",
+  async (route) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "paseo-opencode-v2-commands-"));
+    const commandDir = path.join(root, ".opencode", "command");
+    await mkdir(commandDir, { recursive: true });
+    await writeFile(
+      path.join(commandDir, "validation.md"),
+      "---\ndescription: Validation command\n---\nReply with exactly COMMAND_OK. Do not use tools.\n",
     );
-    await session.setThinkingOption!("low");
-    expect((await session.getRuntimeInfo!()).thinkingOptionId).toBe("low");
-    const commands = await session.listCommands!();
-    expect(commands).toEqual(
-      expect.arrayContaining([expect.objectContaining({ name: "validation", kind: "command" })]),
-    );
-    expect((await session.run("/validation")).finalText).toContain("COMMAND_OK");
-    await session.run("Remember the secret word ORANGE. Reply OK without tools.");
-    await session.run("/compact");
-    expect(
-      (await session.run("What secret word did I ask you to remember? Reply with only that word."))
-        .finalText,
-    ).toContain("ORANGE");
-  } finally {
-    await session?.interrupt();
-    await session?.close();
-    await client.shutdown();
-    await rm(root, { recursive: true, force: true });
-  }
-}, 180_000);
+    const client = new OpenCodeV2AgentClient({ logger: createTestLogger() });
+    let session: Awaited<ReturnType<typeof client.createSession>> | undefined;
+    try {
+      session = await client.createSession(
+        {
+          provider: "opencode",
+          cwd: root,
+          model: process.env.OPENCODE_TEST_MODEL ?? "openai/gpt-6-astra",
+        },
+        undefined,
+        { persistSession: false },
+      );
+      await session.setThinkingOption!("low");
+      expect((await session.getRuntimeInfo!()).thinkingOptionId).toBe("low");
+      const commands = await session.listCommands!();
+      expect(commands).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: "validation", kind: "command" })]),
+      );
+      expect((await session.run("/validation")).finalText).toContain("COMMAND_OK");
+      await session.run("Remember the secret word ORANGE. Reply OK without tools.");
+      const nativeId = requireSessionId(session);
+      if (route === "manual") await session.run("/compact");
+      else await session.runManagedCompaction();
+      expect(requireSessionId(session)).toBe(nativeId);
+      expect(
+        (await session.run("What secret word did I ask you to remember? Reply with only that word."))
+          .finalText,
+      ).toContain("ORANGE");
+    } finally {
+      await session?.interrupt();
+      await session?.close();
+      await client.shutdown();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  180_000,
+);
 
 test("v2 executes discovered skills and accepts image attachments", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "paseo-opencode-v2-attachments-"));
