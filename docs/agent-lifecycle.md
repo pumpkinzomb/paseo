@@ -492,6 +492,18 @@ Each agent is a single JSON file. Fields relevant to this doc:
 
 See [`docs/data-model.md`](./data-model.md) for the full agent record.
 
+## Change the model of an existing linked remote lead
+
+An authenticated coordinator can call `update_agent` with the linked lead's `serverId`,
+`agentId`, and `settings: { model: "<model ID>" }`. Obtain the IDs from
+`list_project_leads`. The model must be selectable for the lead's current provider on
+the destination host. The tool reads back the model on the same session and does not
+send a new prompt. If verification fails or the connection drops, check the lead's
+current model before retrying.
+
+An owner using the CLI can run `paseo agent update <id> --model <id> --host <host>` to
+apply the same model-only change. Moving to a different provider is a different action.
+
 ## Local provider sessions and manager model selection
 
 The global `/local-sessions` route browses recent native Codex/Claude coding sessions without a workspace filter. It is not a complete archive or a browser for ordinary ChatGPT/Claude chats. Already connected entries open their existing Paseo agent. Unconnected entries require an explicit confirmation that the original app/CLI is idle, then reuse the original provider session ID and cwd. External ownership cannot be reliably detected; this is not a cross-application lock. Import can load substantial history, so listing never automatically resumes a session.

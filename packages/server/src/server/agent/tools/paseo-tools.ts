@@ -782,6 +782,7 @@ function createToolCatalog(
     ["get_agent_status", "getStatus"],
     ["get_agent_activity", "getActivity"],
     ["list_agents", "listAgents"],
+    ["update_agent", "updateAgent"],
   ] as const satisfies ReadonlyArray<readonly [string, keyof HostOperations]>);
   const hostResolver = createHostResolver({
     serverId: options.serverId ?? "self",
@@ -802,6 +803,7 @@ function createToolCatalog(
       getStatus: (args, context) => localHostOperations.get("get_agent_status")!(args, context),
       getActivity: (args, context) => localHostOperations.get("get_agent_activity")!(args, context),
       listAgents: (args, context) => localHostOperations.get("list_agents")!(args, context),
+      updateAgent: (args, context) => localHostOperations.get("update_agent")!(args, context),
     },
   });
   const registerTool = (
@@ -837,8 +839,18 @@ function createToolCatalog(
         const destination = serverId ?? options.serverId;
         const remoteNotification = await prepareRemoteNotification(name, destination, input);
         try {
+          let callInput = input;
+          if (name === "update_agent" && destination && destination !== (options.serverId ?? "self")) {
+            if (scope !== "agent" || !options.agentCallerBound || !callerAgentId) {
+              throw new PaseoToolInputError("Use an authenticated linked lead or the destination host's model picker.");
+            }
+            const links = await agentManager.listRememberedRemoteProjectLeads(callerAgentId);
+            const link = links.find((entry) => entry.serverId === destination && entry.agentId === input.agentId);
+            if (!link) throw new PaseoToolInputError("This remote agent is not in your linked project leads.");
+            callInput = { ...input, workspaceId: link.workspaceId };
+          }
           const response = await hostResolver.use(serverId, (host) =>
-            host[operation](input, context),
+            host[operation](callInput, context),
           );
           if (response.isError) await remoteNotification?.reject();
           else remoteNotification?.accept();
@@ -3266,7 +3278,7 @@ function createToolCatalog(
     "update_agent",
     {
       title: "Update agent",
-      description: "Update an agent name, labels, and/or runtime settings.",
+      description: "Update local agent settings or metadata. To switch the existing model of a linked project lead on another host, pass its serverId and agentId from list_project_leads and settings.model only. Keeps its conversation and provider; does not send a task.",
       inputSchema: {
         agentId: z.string(),
         name: z.string().optional(),
@@ -3277,6 +3289,10 @@ function createToolCatalog(
       },
       outputSchema: {
         success: z.boolean(),
+        agentId: z.string().optional(),
+        serverId: z.string().optional(),
+        provider: z.string().optional(),
+        model: z.string().nullable().optional(),
       },
     },
     async ({ agentId, name, labels, settings }) => {

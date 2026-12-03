@@ -1698,8 +1698,17 @@ test("an existing bound lead discovers and creates an independent lead on a newl
     provider: "claude",
     cwd: otherDirectory,
     title: "Existing lead",
+    model: "sonnet",
     labels: { "paseo.role": "assistant" },
   });
+  const modelUpdate = {
+    name: "update_agent",
+    arguments: { agentId: existing.id, serverId, settings: { model: "haiku" } },
+  };
+  const unlinked = await mcp.callTool(modelUpdate);
+  expect(unlinked.isError).toBe(true);
+  expect(JSON.stringify(unlinked)).toContain("not in your linked project leads");
+  expect((await bApi.client.fetchAgent(existing.id))?.agent.model).toBe("sonnet");
   const link = { projectLeadId: existing.id, serverId, linked: true };
   await expect(client.updateAgent(parent.id, { projectLeadLink: link })).rejects.toThrow(
     "Authenticated owner permission",
@@ -1724,6 +1733,27 @@ test("an existing bound lead discovers and creates an independent lead on a newl
       },
     ]),
   });
+  const wrongModel = await mcp.callTool({
+    ...modelUpdate,
+    arguments: { ...modelUpdate.arguments, settings: { model: "not-an-available-model" } },
+  });
+  expect(wrongModel.isError).toBe(true);
+  expect(JSON.stringify(wrongModel)).toContain("not selectable");
+  const before = (await bApi.client.fetchAgent(existing.id))!.agent;
+  expect(await call(modelUpdate.name, modelUpdate.arguments)).toMatchObject({
+    success: true, agentId: existing.id, serverId, provider: before.provider, model: "haiku",
+  });
+  expect((await bApi.client.fetchAgent(existing.id))?.agent).toMatchObject({
+    id: before.id, workspaceId: before.workspaceId, provider: before.provider, model: "haiku",
+    lastUserMessageAt: before.lastUserMessageAt, currentModeId: before.currentModeId,
+    ...(before.persistence ? { persistence: { sessionId: before.persistence.sessionId } } : {}),
+  });
+  const unrelatedSettings = await mcp.callTool({
+    ...modelUpdate,
+    arguments: { ...modelUpdate.arguments, name: "Do not rename" },
+  });
+  expect(unrelatedSettings.isError).toBe(true);
+  expect((await bApi.client.fetchAgent(existing.id))?.agent.title).toBe("Existing lead");
   await owner.updateAgent(parent.id, { projectLeadLink: { ...link, linked: false } });
   expect(await call("list_project_leads")).toMatchObject({ leads: [{ agentId: remote.agentId }] });
   expect((await bApi.client.fetchAgent(existing.id))?.agent.labels).toEqual({

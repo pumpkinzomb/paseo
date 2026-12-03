@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentProviderNotice } from "@getpaseo/protocol/agent-types";
 import {
   applyAgentChanges,
+  parseAgentChanges,
   toAgentUpdateResult,
   type AgentMetadataChanges,
   type AgentUpdateClient,
@@ -14,6 +15,7 @@ class RecordingAgentUpdateClient implements AgentUpdateClient {
   }> = [];
   readonly thinkingUpdates: Array<{ agentId: string; thinkingOptionId: string }> = [];
   thinkingNotice: AgentProviderNotice | null = null;
+  readonly modelUpdates: Array<{ agentId: string; modelId: string }> = [];
 
   constructor(private readonly supportsThinkingUpdate = true) {}
 
@@ -23,6 +25,10 @@ class RecordingAgentUpdateClient implements AgentUpdateClient {
 
   async updateAgent(agentId: string, updates: AgentMetadataChanges): Promise<void> {
     this.metadataUpdates.push({ agentId, updates });
+  }
+
+  async setAgentModel(agentId: string, modelId: string): Promise<void> {
+    this.modelUpdates.push({ agentId, modelId });
   }
 
   async setAgentThinkingOption(
@@ -35,6 +41,14 @@ class RecordingAgentUpdateClient implements AgentUpdateClient {
 }
 
 describe("applyAgentChanges", () => {
+  it("changes only the model on the connected host client", async () => {
+    const client = new RecordingAgentUpdateClient();
+    await applyAgentChanges(client, "agent-1", parseAgentChanges({ model: " haiku " }));
+    expect(client.modelUpdates).toEqual([{ agentId: "agent-1", modelId: "haiku" }]);
+    expect(client.thinkingUpdates).toEqual([]);
+    expect(client.metadataUpdates).toEqual([]);
+    expect(() => parseAgentChanges({ model: "haiku", thinking: "high" })).toThrow();
+  });
   it("updates an agent's thinking without issuing an empty metadata update", async () => {
     const client = new RecordingAgentUpdateClient();
 
@@ -92,6 +106,7 @@ describe("toAgentUpdateResult", () => {
         title: "Renamed agent",
         labels: { team: "platform" },
         effectiveThinkingOptionId: "high",
+        model: "sonnet",
       },
       { notice: null },
     );
@@ -101,6 +116,7 @@ describe("toAgentUpdateResult", () => {
       name: "Renamed agent",
       labels: "team=platform",
       thinkingOptionId: "high",
+      model: "sonnet",
       noticeType: null,
       notice: null,
     });

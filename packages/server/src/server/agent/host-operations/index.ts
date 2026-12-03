@@ -1,5 +1,6 @@
 import type { AgentStreamEvent } from "../agent-sdk-types.js";
 import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
+import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import type { ActiveTurnBehavior, AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -49,6 +50,7 @@ export interface HostOperations {
   getStatus: HostOperation;
   getActivity: HostOperation;
   listAgents: HostOperation;
+  updateAgent: HostOperation;
 }
 /** Connection authority at the host boundary, independent of child lifecycle. */
 export class HostObservationError extends Error {
@@ -332,6 +334,34 @@ export function createHostResolver(input: {
                   ? "Queued for delivery after two quiet seconds. You will get notified when the prompted agent finishes, errors, or needs permission unless notifyOnFinish is false."
                   : "Dispatch acknowledged. Observe completion using get_agent_status/get_agent_activity or SDK/RPC subscriptions and wait APIs.",
             });
+          },
+          async updateAgent(args) {
+            const parsed = z.object({
+              agentId: z.string().min(1),
+              workspaceId: z.string().min(1),
+              settings: z.object({ model: z.string().trim().min(1) }).strict(),
+            }).strict().parse(args);
+            const before = (await client.fetchAgent(parsed.agentId))?.agent;
+            if (!before || !isIndependentLead(before) || before.workspaceId !== parsed.workspaceId) {
+              throw new Error("The linked lead could not be verified on its destination workspace.");
+            }
+            const { models = [], error } = await client.listProviderModels(before.provider, { cwd: before.cwd });
+            if (error) throw new Error(error);
+            const model = models.find((entry) => entry.isSelectable !== false && entry.id === parsed.settings.model)
+              ?? models.find((entry) => entry.isSelectable !== false && entry.aliases?.includes(parsed.settings.model));
+            if (!model) {
+              throw new Error(`Model '${parsed.settings.model}' is not selectable for '${before.provider}' on this host.`);
+            }
+            // The existing destination RPC applies the change to the same provider session.
+            // It neither sends a prompt nor starts a replacement agent.
+            if (before.model !== model.id) await client.setAgentModel(before.id, model.id);
+            const after = (await client.fetchAgent(before.id))?.agent;
+            if (!after || after.provider !== before.provider || after.workspaceId !== before.workspaceId ||
+                (before.persistence && after.persistence?.sessionId !== before.persistence.sessionId) ||
+                after.model !== model.id) {
+              throw new Error("Model change could not be verified in the same session. Check its current model before retrying.");
+            }
+            return result({ success: true, agentId: after.id, provider: after.provider, model: after.model });
           },
           async getStatus(args) {
             const agent = (await client.fetchAgent(args.agentId as string))?.agent;
