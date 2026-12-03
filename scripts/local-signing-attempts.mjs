@@ -568,7 +568,11 @@ export async function runManagedSigning(
   const retained = { id, state: "failure-retained", status: result.status || 1 };
   if (!normalExit(result)) return retained;
   if (claimed.binding?.approvalToken && Number.isSafeInteger(result.status) && result.status > 0)
-    await writeDurableRecord(attempt, "terminal-builder-exit.json", JSON.stringify({ id, status: result.status }));
+    await writeDurableRecord(
+      attempt,
+      "terminal-builder-exit.json",
+      JSON.stringify({ id, status: result.status }),
+    );
   // Only a definitively unsigned bundle in our own newly-created attempt is
   // eligible; failed verification of a signed app never makes it disposable.
   const owned = await captureUnsignedFailure(attempt, unsigned, active);
@@ -609,6 +613,32 @@ export async function runManagedSigning(
 
 /** Retire only a terminal attempt claimed by the official producer. Current
  * app, update references and unknown output are never cleanup inputs. */
+async function assertDiscardableVerificationFailure(attempt) {
+  if (await inspect(path.join(attempt, "managed-release-proof.json")))
+    throw Error("A proven release must use the normal unoffered retirement path");
+  const load = async (name) =>
+    JSON.parse(String(await readPrivate(path.join(attempt, name), 2048)));
+  const intent = await load("verification-extract-cleanup-intent.json");
+  const { state, ...result } = await load("verification-extract-cleanup-result.json");
+  const scratch = path.join(attempt, "verified-extract");
+  const zip = await inspect(path.join(attempt, "candidate.zip"));
+  if (
+    state !== "reclaimed" ||
+    intent.schemaVersion !== 1 ||
+    intent.outcome !== "verification-failed" ||
+    JSON.stringify(result) !== JSON.stringify(intent) ||
+    !hashPattern.test(intent.snapshot?.treeDigest ?? "") ||
+    !sameIdentity(await privateDirectory(scratch), intent.extraction) ||
+    (await fs.readdir(scratch)).length !== 0 ||
+    !zip?.isFile() ||
+    zip.isSymbolicLink() ||
+    zip.nlink !== 1n ||
+    zip.uid !== BigInt(process.getuid()) ||
+    (zip.mode & 0o777n) !== 0o600n
+  )
+    throw Error("Release verification failure is not proven terminal");
+}
+
 export async function retireTerminalManagedAttempt(
   root,
   owned,
@@ -616,25 +646,47 @@ export async function retireTerminalManagedAttempt(
   assertHeld,
   { userHome = os.homedir(), active = attemptInUse } = {},
 ) {
-  if (typeof assertHeld !== "function" || !["failed-signing", "discarded-unoffered"].includes(reason))
+  if (
+    typeof assertHeld !== "function" ||
+    !["failed-signing", "discarded-unoffered", "discarded-verification-failed"].includes(reason)
+  )
     throw Error("Exact terminal producer authority required");
   const plan = await verifyLocalSigningLab(root);
-  const store = storeFor(plan), original = attemptFor(plan, owned.id);
-  if (owned.root !== root || owned.attempt !== original ||
-      !sameIdentity(await verifyStore(plan), owned.storeIdentity))
+  const store = storeFor(plan),
+    original = attemptFor(plan, owned.id);
+  if (
+    owned.root !== root ||
+    owned.attempt !== original ||
+    !sameIdentity(await verifyStore(plan), owned.storeIdentity)
+  )
     throw Error("Unknown terminal release attempt");
   const token = owned.binding?.approvalToken;
   if (!/^[a-f0-9]{32}$/.test(token ?? "")) throw Error("Managed release token required");
   const quarantine = path.join(store, `retired-terminal-${owned.id}`);
   const receipt = path.join(store, `retired-terminal-${owned.id}.json`);
   const ownerBytes = JSON.stringify(owned);
-  const recorded = JSON.stringify({ schema: 1, reason, ownerSha256: sha256(ownerBytes), attemptIdentity: owned.attemptIdentity, token });
+  const recorded = JSON.stringify({
+    schema: 1,
+    reason,
+    ownerSha256: sha256(ownerBytes),
+    attemptIdentity: owned.attemptIdentity,
+    token,
+  });
   const verifyNoReferences = async () => {
     const installed = path.join(userHome, ".paseo-installed");
-    for (const name of [`candidates/${token}`, `version-references-v1/${token}.json`,
-      `maintenance-transactions-v1/${token}`, `published-scratch-retirements-v1/${token}.json`])
-      if (await inspect(path.join(installed, name))) throw Error("Release is referenced by installed state");
-    for (const name of ["approved-update.json", "applied-handoff-v1.json", "daemon-update-v1/approval.json"]) {
+    for (const name of [
+      `candidates/${token}`,
+      `version-references-v1/${token}.json`,
+      `maintenance-transactions-v1/${token}`,
+      `published-scratch-retirements-v1/${token}.json`,
+    ])
+      if (await inspect(path.join(installed, name)))
+        throw Error("Release is referenced by installed state");
+    for (const name of [
+      "approved-update.json",
+      "applied-handoff-v1.json",
+      "daemon-update-v1/approval.json",
+    ]) {
       const file = path.join(installed, name);
       if (!(await inspect(file))) continue;
       const row = JSON.parse(String(await readPrivate(file, 65536)));
@@ -649,18 +701,31 @@ export async function retireTerminalManagedAttempt(
     if (await active(original)) throw Error("Terminal release attempt is in use");
     if (reason === "failed-signing") {
       await assertNoReleaseEvidence(original);
-      const failure = JSON.parse(String(await readPrivate(path.join(original, "terminal-builder-exit.json"), 2048)));
+      const failure = JSON.parse(
+        String(await readPrivate(path.join(original, "terminal-builder-exit.json"), 2048)),
+      );
       if (failure.id !== owned.id || !Number.isSafeInteger(failure.status) || failure.status <= 0)
         throw Error("Builder termination is unverified");
+    } else if (reason === "discarded-verification-failed") {
+      if (!owned.binding.request) throw Error("Expected an exact verification request");
+      await assertDiscardableVerificationFailure(original);
     } else {
-      const proof = JSON.parse(String(await readPrivate(path.join(original, "managed-release-proof.json"), 131072)));
+      const proof = JSON.parse(
+        String(await readPrivate(path.join(original, "managed-release-proof.json"), 131072)),
+      );
       const zip = await inspect(path.join(original, "candidate.zip"));
-      if (!owned.binding.request || proof.signed !== true ||
-          proof.artifact?.token !== token || proof.artifact?.nextRevision !== owned.binding.request.nextRevision ||
-          proof.request?.buildVersion !== owned.binding.request.buildVersion ||
-          !hashPattern.test(proof.archive?.sha256 ?? "") ||
-          !zip?.isFile() || zip.isSymbolicLink() || zip.nlink !== 1n ||
-          !sameIdentity(zip, proof.archiveIdentity))
+      if (
+        !owned.binding.request ||
+        proof.signed !== true ||
+        proof.artifact?.token !== token ||
+        proof.artifact?.nextRevision !== owned.binding.request.nextRevision ||
+        proof.request?.buildVersion !== owned.binding.request.buildVersion ||
+        !hashPattern.test(proof.archive?.sha256 ?? "") ||
+        !zip?.isFile() ||
+        zip.isSymbolicLink() ||
+        zip.nlink !== 1n ||
+        !sameIdentity(zip, proof.archiveIdentity)
+      )
         throw Error("Superseded release proof is unverified");
     }
     await writeDurableRecord(store, path.basename(receipt), recorded);
@@ -669,21 +734,43 @@ export async function retireTerminalManagedAttempt(
     throw Error("Terminal retirement receipt changed");
   if (await inspect(original)) {
     await verifyManagedSigningAttempt(root, owned);
-    if (await active(original) || await inspect(quarantine))
+    if ((await active(original)) || (await inspect(quarantine)))
       throw Error("Terminal release attempt cannot be isolated");
     await assertHeld();
     await verifyNoReferences();
     await fs.rename(original, quarantine);
   }
   if (await inspect(quarantine)) {
-    if (!sameIdentity(await privateDirectory(quarantine), owned.attemptIdentity) ||
-        await active(quarantine))
+    if (
+      !sameIdentity(await privateDirectory(quarantine), owned.attemptIdentity) ||
+      (await active(quarantine))
+    )
       throw Error("Terminal release quarantine changed or is in use");
     await assertHeld();
     await verifyNoReferences();
     await fs.rm(quarantine, { recursive: true });
   }
   return { state: "retired", reason };
+}
+
+/** For an interrupted lease after terminal retirement but before its active slot cleared. */
+export async function readSigningTerminalReason(owned) {
+  try {
+    const receipt = JSON.parse(
+      String(
+        await readPrivate(
+          path.join(path.dirname(owned.attempt), `retired-terminal-${owned.id}.json`),
+          2048,
+        ),
+      ),
+    );
+    if (!["failed-signing", "discarded-verification-failed"].includes(receipt.reason))
+      throw Error("Unexpected active producer terminal state");
+    return receipt.reason;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 export function inspectOrPruneSigning(root, id, { planDigest } = {}, dependencies = {}) {

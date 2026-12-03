@@ -417,16 +417,19 @@ test("terminal signing failure retires only its claimed partial output", async (
   const owned = await createManagedSigningAttempt(f.root, { approvalToken: "a".repeat(32) });
   const active = async () => false;
   await runManagedSigning(f.root, "20261128.6.0", {
-    ownedAttempt: owned, active, unsigned: async () => false,
+    ownedAttempt: owned,
+    active,
+    unsigned: async () => false,
     run: async ({ output }) => {
       await fs.writeFile(path.join(output, "partial"), "partially signed fixture");
-      return {status: 1, signal: null, interrupted: false};
+      return { status: 1, signal: null, interrupted: false };
     },
   });
   const opts = { userHome: f.live, active };
-  const retire = () => retireTerminalManagedAttempt(f.root, owned, "failed-signing", async () => {}, opts);
+  const retire = () =>
+    retireTerminalManagedAttempt(f.root, owned, "failed-signing", async () => {}, opts);
   assert.equal((await retire()).state, "retired");
-  await assert.rejects(fs.stat(owned.attempt), {code: "ENOENT"});
+  await assert.rejects(fs.stat(owned.attempt), { code: "ENOENT" });
   assert.equal((await retire()).state, "retired");
   assert.equal(await fs.readFile(path.join(f.live, "retained"), "utf8"), "not ours");
 });
@@ -434,27 +437,93 @@ test("terminal signing failure retires only its claimed partial output", async (
 test("a superseded attempt is retained if approved, running, or not proven terminal", async (t) => {
   const f = await fixture(t);
   const token = "b".repeat(32);
-  const request = {nextRevision: "c".repeat(40), buildVersion: "20261128.1.0"};
+  const request = { nextRevision: "c".repeat(40), buildVersion: "20261128.1.0" };
   const owned = await createManagedSigningAttempt(f.root, { approvalToken: token, request });
   const installed = path.join(f.live, ".paseo-installed");
-  await fs.mkdir(installed, {mode: 0o700});
+  await fs.mkdir(installed, { mode: 0o700 });
   const offer = path.join(installed, "approved-update.json");
-  await fs.writeFile(offer, JSON.stringify({capability:{token}}), {mode: 0o600});
+  await fs.writeFile(offer, JSON.stringify({ capability: { token } }), { mode: 0o600 });
   const retire = (reason, active = async () => false) =>
-    retireTerminalManagedAttempt(f.root, owned, reason, async () => {}, {userHome:f.live, active});
+    retireTerminalManagedAttempt(f.root, owned, reason, async () => {}, {
+      userHome: f.live,
+      active,
+    });
   await assert.rejects(retire("discarded-unoffered"), /current or approved/);
   await fs.unlink(offer);
-  await assert.rejects(retire("discarded-unoffered", async () => true), /in use/);
-  await assert.rejects(retire("failed-signing"), {code: "ENOENT"});
+  await assert.rejects(
+    retire("discarded-unoffered", async () => true),
+    /in use/,
+  );
+  await assert.rejects(retire("failed-signing"), { code: "ENOENT" });
   assert((await fs.stat(owned.attempt)).isDirectory());
-  await assert.rejects(retire("discarded-unoffered"), {code: "ENOENT"});
+  await assert.rejects(retire("discarded-unoffered"), { code: "ENOENT" });
   const zip = path.join(owned.attempt, "candidate.zip");
-  await fs.writeFile(zip, "fixture", {mode:0o600});
-  const st = await fs.lstat(zip, {bigint:true});
-  await fs.writeFile(path.join(owned.attempt,"managed-release-proof.json"), JSON.stringify({
-    signed:true, artifact:{token,nextRevision:request.nextRevision}, request,
-    archive:{sha256:"d".repeat(64)}, archiveIdentity:{dev:String(st.dev),ino:String(st.ino)},
-  }), {mode:0o600});
+  await fs.writeFile(zip, "fixture", { mode: 0o600 });
+  const st = await fs.lstat(zip, { bigint: true });
+  await fs.writeFile(
+    path.join(owned.attempt, "managed-release-proof.json"),
+    JSON.stringify({
+      signed: true,
+      artifact: { token, nextRevision: request.nextRevision },
+      request,
+      archive: { sha256: "d".repeat(64) },
+      archiveIdentity: { dev: String(st.dev), ino: String(st.ino) },
+    }),
+    { mode: 0o600 },
+  );
   assert.equal((await retire("discarded-unoffered")).state, "retired");
-  await assert.rejects(fs.stat(owned.attempt), {code: "ENOENT"});
+  await assert.rejects(fs.stat(owned.attempt), { code: "ENOENT" });
+});
+
+test("only an exact reclaimed verification failure can retire an unoffered attempt", async (t) => {
+  const f = await fixture(t);
+  const token = "a".repeat(32);
+  const owned = await createManagedSigningAttempt(f.root, {
+    approvalToken: token,
+    request: { nextRevision: "b".repeat(40), buildVersion: "20261203.2.0" },
+  });
+  const scratch = path.join(owned.attempt, "verified-extract");
+  await fs.mkdir(scratch, { mode: 0o700 });
+  const st = await fs.lstat(scratch, { bigint: true });
+  const intent = {
+    schemaVersion: 1,
+    outcome: "verification-failed",
+    snapshot: { treeDigest: "c".repeat(64) },
+    extraction: { dev: String(st.dev), ino: String(st.ino) },
+  };
+  const result = path.join(owned.attempt, "verification-extract-cleanup-result.json");
+  await fs.writeFile(path.join(owned.attempt, "candidate.zip"), "fixture", { mode: 0o600 });
+  await fs.writeFile(
+    path.join(owned.attempt, "verification-extract-cleanup-intent.json"),
+    JSON.stringify(intent),
+    { mode: 0o600 },
+  );
+  const retire = () =>
+    retireTerminalManagedAttempt(f.root, owned, "discarded-verification-failed", async () => {}, {
+      userHome: f.live,
+      active: async () => false,
+    });
+  await assert.rejects(retire(), { code: "ENOENT" });
+  await fs.writeFile(result, JSON.stringify({ ...intent, state: "retained-uncertain" }), {
+    mode: 0o600,
+  });
+  await assert.rejects(retire(), /not proven terminal/);
+  await fs.writeFile(result, JSON.stringify({ ...intent, state: "reclaimed" }), { mode: 0o600 });
+  const installed = path.join(f.live, ".paseo-installed");
+  await fs.mkdir(installed, { mode: 0o700 });
+  const approval = path.join(installed, "approved-update.json");
+  await fs.writeFile(approval, JSON.stringify({ capability: { token } }), { mode: 0o600 });
+  await assert.rejects(retire(), /current or approved/);
+  await fs.unlink(approval);
+  await assert.rejects(
+    retireTerminalManagedAttempt(f.root, owned, "discarded-verification-failed", async () => {}, {
+      userHome: f.live,
+      active: async () => true,
+    }),
+    /in use/,
+  );
+  assert.equal((await retire()).reason, "discarded-verification-failed");
+  await assert.rejects(fs.stat(owned.attempt), { code: "ENOENT" });
+  assert.equal((await retire()).state, "retired");
+  assert.equal(await fs.readFile(path.join(f.live, "retained"), "utf8"), "not ours");
 });

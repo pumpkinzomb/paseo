@@ -13,6 +13,7 @@ import {
   reclaimManagedPreSignAttempt,
   runManagedSigning,
   retireTerminalManagedAttempt,
+  readSigningTerminalReason,
   verifyManagedSigningAttempt,
 } from "./local-signing-attempts.mjs";
 import { verifyLocalReleaseVersions } from "./local-release-version.mjs";
@@ -219,12 +220,22 @@ async function startProducer(
     if (signed.state === "unsigned-failure-reclaimed") await control?.setActive(null);
     else if (control && signed.state === "failure-retained") {
       const marker = path.join(ownedAttempt.attempt, "terminal-builder-exit.json");
-      if (await fs.lstat(marker).then(() => true, (error) => {
-        if (error.code === "ENOENT") return false;
-        throw error;
-      })) {
+      if (
+        await fs.lstat(marker).then(
+          () => true,
+          (error) => {
+            if (error.code === "ENOENT") return false;
+            throw error;
+          },
+        )
+      ) {
         try {
-          const cleanup = await retireTerminalManagedAttempt(root, ownedAttempt, "failed-signing", control.assertHeld);
+          const cleanup = await retireTerminalManagedAttempt(
+            root,
+            ownedAttempt,
+            "failed-signing",
+            control.assertHeld,
+          );
           await control.setActive(null);
           return { early: { ...signed, state: "failed-signing-cleaned", cleanup } };
         } catch (error) {
@@ -446,7 +457,8 @@ export function isOlderManagedProducerJob(job, current) {
   const compare = (a, b) => {
     const triplet = /^\d+\.\d+\.\d+$/;
     if (!triplet.test(a) || !triplet.test(b)) return null;
-    const x = a.split(".").map(BigInt), y = b.split(".").map(BigInt);
+    const x = a.split(".").map(BigInt),
+      y = b.split(".").map(BigInt);
     for (let i = 0; i < x.length; ++i) {
       if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
     }
@@ -463,7 +475,10 @@ async function retireOlderUnofferedBuilds(control, current) {
       if (!isOlderManagedProducerJob(job, current)) continue;
       try {
         await retireTerminalManagedAttempt(
-          producer.owned.root, producer.owned, "discarded-unoffered", control.assertHeld,
+          producer.owned.root,
+          producer.owned,
+          "discarded-unoffered",
+          control.assertHeld,
         );
       } catch (error) {
         // A referenced build, changed inode or uncertain consumer remains intact.
@@ -510,12 +525,9 @@ async function recoverPriorProducer(control, ports) {
     await control.setActive(null);
     return;
   }
-  const terminal = path.join(path.dirname(owned.attempt), `retired-terminal-${owned.id}.json`);
-  if (await fs.lstat(terminal).then(() => true, (error) => {
-    if (error.code === "ENOENT") return false;
-    throw error;
-  })) {
-    await retireTerminalManagedAttempt(owned.root, owned, "failed-signing", control.assertHeld);
+  const retiredReason = await readSigningTerminalReason(owned);
+  if (retiredReason) {
+    await retireTerminalManagedAttempt(owned.root, owned, retiredReason, control.assertHeld);
     await control.setActive(null);
     return;
   }
