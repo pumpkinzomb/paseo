@@ -12,6 +12,7 @@ interface ScriptedTurn {
   // Assistant text the model wrote before or after it.
   before?: string;
   after?: string;
+  thinkingOnly?: boolean;
   isError: boolean;
   subtype?:
     | "error_max_turns"
@@ -23,6 +24,30 @@ interface ScriptedTurn {
     cachedInputTokens: number;
     outputTokens: number;
     totalCostUsd: number;
+  };
+}
+
+function scriptedResult(turn: ScriptedTurn, index: number) {
+  return {
+    type: "result",
+    subtype: turn.subtype ?? "success",
+    session_id: "error-session",
+    duration_ms: 1,
+    duration_api_ms: 0,
+    is_error: turn.isError,
+    ...(turn.subtype ? { errors: ["Reached maximum number of turns (1)"] } : {}),
+    num_turns: 1,
+    result: turn.isError ? (turn.errorReply ?? "") : (turn.after ?? turn.errorReply ?? ""),
+    stop_reason: turn.thinkingOnly ? "end_turn" : "stop_sequence",
+    total_cost_usd: turn.usage?.totalCostUsd ?? 0,
+    usage: {
+      input_tokens: turn.usage?.inputTokens ?? 0,
+      output_tokens: turn.usage?.outputTokens ?? 0,
+      cache_read_input_tokens: turn.usage?.cachedInputTokens ?? 0,
+    },
+    modelUsage: {},
+    permission_denials: [],
+    uuid: `result-${index}`,
   };
 }
 
@@ -57,30 +82,21 @@ function scriptedQuery(turns: ScriptedTurn[]): ClaudeQueryFactory {
           permissionMode: "default",
           model: "claude-opus-5-5",
         };
+        if (turn.thinkingOnly) {
+          const reply = assistant(`thinking-${index}`, "");
+          yield {
+            ...reply,
+            message: {
+              ...reply.message,
+              stop_reason: "end_turn",
+              content: [{ type: "thinking", thinking: "Considering the prompt." }],
+            },
+          };
+        }
         if (turn.before) yield assistant(`before-${index}`, turn.before);
         if (turn.errorReply) yield assistant(`error-${index}`, turn.errorReply, "rate_limit");
         if (turn.after) yield assistant(`after-${index}`, turn.after);
-        yield {
-          type: "result",
-          subtype: turn.subtype ?? "success",
-          session_id: "error-session",
-          duration_ms: 1,
-          duration_api_ms: 0,
-          is_error: turn.isError,
-          ...(turn.subtype ? { errors: ["Reached maximum number of turns (1)"] } : {}),
-          num_turns: 1,
-          result: turn.isError ? (turn.errorReply ?? "") : (turn.after ?? turn.errorReply ?? ""),
-          stop_reason: "stop_sequence",
-          total_cost_usd: turn.usage?.totalCostUsd ?? 0,
-          usage: {
-            input_tokens: turn.usage?.inputTokens ?? 0,
-            output_tokens: turn.usage?.outputTokens ?? 0,
-            cache_read_input_tokens: turn.usage?.cachedInputTokens ?? 0,
-          },
-          modelUsage: {},
-          permission_denials: [],
-          uuid: `result-${index}`,
-        };
+        yield scriptedResult(turn, index);
       }
     })();
     return Object.assign(messages, {
@@ -221,6 +237,29 @@ test.each([
     error: "Reached maximum number of turns (1)",
   });
   expect(assistantTexts(failed)).toEqual(["Running the command."]);
+  expect(terminal(next)).toMatchObject({ type: "turn_completed" });
+  expect(assistantTexts(next)).toEqual(["Done."]);
+});
+
+test("Claude's reasoning-only end turn fails visibly and leaves the conversation reusable", async () => {
+  const usage = {
+    inputTokens: 150,
+    cachedInputTokens: 30,
+    outputTokens: 31,
+    totalCostUsd: 0.01,
+  };
+  const [empty, next] = await runTurns([
+    { thinkingOnly: true, isError: false, usage },
+    { after: "Done.", isError: false },
+  ]);
+  expect(assistantTexts(empty)).toEqual([]);
+  expect(empty).toContainEqual(
+    expect.objectContaining({ type: "usage_updated", usage: expect.objectContaining(usage) }),
+  );
+  expect(terminal(empty)).toMatchObject({
+    type: "turn_failed",
+    error: "Claude ended the turn without sending a reply.",
+  });
   expect(terminal(next)).toMatchObject({ type: "turn_completed" });
   expect(assistantTexts(next)).toEqual(["Done."]);
 });

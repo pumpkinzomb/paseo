@@ -2584,6 +2584,8 @@ class ClaudeAgentSession implements AgentSession {
    */
   private mainTurnInFlight = false;
   private foregroundHasVisibleActivity = false;
+  private foregroundHasReasoning = false;
+  private foregroundHasToolActivity = false;
   private activeTurnHasAssistantText = false;
   /**
    * The reply Claude Code writes when a turn stops on an API error ("You've hit your session
@@ -2747,6 +2749,8 @@ class ClaudeAgentSession implements AgentSession {
     const turnId = this.createTurnId("foreground");
     this.activeForegroundTurnId = turnId;
     this.foregroundHasVisibleActivity = false;
+    this.foregroundHasReasoning = false;
+    this.foregroundHasToolActivity = false;
     this.activeTurnHasAssistantText = false;
     this.withheldErrorReply = [];
     this.contextUsage.beginTurn();
@@ -4761,7 +4765,21 @@ class ClaudeAgentSession implements AgentSession {
       this.foregroundHasVisibleActivity = true;
     }
 
+    this.observeForegroundReplyEvents(events);
     this.dispatchEvents(events);
+  }
+
+  private observeForegroundReplyEvents(events: AgentStreamEvent[]): void {
+    if (this.activeForegroundTurnId) {
+      for (const event of events) {
+        if (event.type === "permission_requested") this.foregroundHasToolActivity = true;
+        if (event.type !== "timeline") continue;
+        if (event.item.type === "reasoning" && event.item.text.trim()) {
+          this.foregroundHasReasoning = true;
+        }
+        if (event.item.type === "tool_call") this.foregroundHasToolActivity = true;
+      }
+    }
   }
 
   private async buildPumpedMessageEvents(
@@ -5388,31 +5406,7 @@ class ClaudeAgentSession implements AgentSession {
     const releasedErrorReply = this.withheldErrorReply.length > 0;
     this.releaseWithheldErrorReply(events);
     if (message.subtype === "success") {
-      events.push(...this.sidechainTracker.finishAll("completed"));
-      // Built-in slash commands (e.g. /voice, /usage, "Unknown command: …")
-      // run client-side in the Claude CLI with no model turn — output_tokens
-      // is 0 and the user-visible text is carried in `result`. Surface it only
-      // when the turn has not already emitted assistant text so zero-token
-      // accounting from provider gateways does not duplicate streamed output.
-      const resultText = typeof message.result === "string" ? message.result.trim() : "";
-      const outputTokens = message.usage?.output_tokens;
-      if (
-        resultText.length > 0 &&
-        outputTokens === 0 &&
-        !this.activeTurnHasAssistantText &&
-        !releasedErrorReply
-      ) {
-        events.push({
-          type: "timeline",
-          provider: "claude",
-          item: {
-            type: "assistant_message",
-            text: resultText,
-            messageId: message.uuid,
-          },
-        });
-      }
-      events.push({ type: "turn_completed", provider: "claude", usage });
+      this.appendSuccessfulResult(message, events, usage, releasedErrorReply);
       return;
     }
     const errorMessage =
@@ -5422,6 +5416,56 @@ class ClaudeAgentSession implements AgentSession {
     if (usage) events.push({ type: "usage_updated", provider: "claude", usage });
     events.push(...this.sidechainTracker.finishAll("failed"));
     events.push(this.buildTurnFailedEvent(errorMessage));
+  }
+
+  private appendSuccessfulResult(
+    message: Extract<SDKResultMessage, { subtype: "success" }>,
+    events: AgentStreamEvent[],
+    usage: ReturnType<ClaudeAgentSession["convertUsage"]>,
+    releasedErrorReply: boolean,
+  ): void {
+    // Built-in slash commands (e.g. /voice, /usage, "Unknown command: …")
+    // run client-side in the Claude CLI with no model turn — output_tokens
+    // is 0 and the user-visible text is carried in `result`. Surface it only
+    // when the turn has not already emitted assistant text so zero-token
+    // accounting from provider gateways does not duplicate streamed output.
+    const resultText = typeof message.result === "string" ? message.result.trim() : "";
+    const outputTokens = message.usage?.output_tokens;
+    if (
+      this.activeForegroundTurnId &&
+      this.foregroundHasReasoning &&
+      !this.foregroundHasToolActivity &&
+      !this.activeTurnHasAssistantText &&
+      !releasedErrorReply &&
+      !resultText &&
+      (outputTokens ?? 0) > 0 &&
+      message.stop_reason === "end_turn"
+    ) {
+      // Claude can return a successful termination even when it only reasoned. Don't silently
+      // settle an unanswered prompt, or retry it on the user's behalf.
+      if (usage) events.push({ type: "usage_updated", provider: "claude", usage });
+      events.push(...this.sidechainTracker.finishAll("failed"));
+      events.push(this.buildTurnFailedEvent("Claude ended the turn without sending a reply."));
+      return;
+    }
+    events.push(...this.sidechainTracker.finishAll("completed"));
+    if (
+      resultText.length > 0 &&
+      outputTokens === 0 &&
+      !this.activeTurnHasAssistantText &&
+      !releasedErrorReply
+    ) {
+      events.push({
+        type: "timeline",
+        provider: "claude",
+        item: {
+          type: "assistant_message",
+          text: resultText,
+          messageId: message.uuid,
+        },
+      });
+    }
+    events.push({ type: "turn_completed", provider: "claude", usage });
   }
 
   private releaseWithheldErrorReply(events: AgentStreamEvent[]): void {

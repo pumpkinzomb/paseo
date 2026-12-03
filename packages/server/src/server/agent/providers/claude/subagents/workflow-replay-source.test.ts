@@ -203,7 +203,10 @@ describe("Claude workflow replay", () => {
 });
 
 it("awaits image materialization before publishing replay observations", async () => {
-  const bytes = Buffer.from("async replay image fixture");
+  const bytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XQa0AAAAASUVORK5CYII=",
+    "base64",
+  );
   const convertEntry = async () => {
     const item = await renderProviderImageOutputAsAssistantMarkdown(
       { data: bytes.toString("base64"), mimeType: "image/png" },

@@ -315,23 +315,27 @@ describe("SidebarSubSessionGroup", () => {
   });
 
   it("collapses archived tasks without completion evidence outside active work and Done deletion", async () => {
-    const container = await mountGroup("en", [entry("finished-worker", "done")], [
-      {
-        workspaceId: "archived-pm",
-        name: "Archived PM task",
-        archivedAt: "2026-11-11T00:00:00.000Z",
-        workspacePurpose: "task",
-        agentId: "old-pm",
-      },
-      {
-        workspaceId: "blocked-archive",
-        name: "Blocked archived task",
-        archivedAt: "2026-11-11T00:00:00.000Z",
-        workspacePurpose: "task",
-        agentId: "blocked-agent",
-        taskFinalization: { ...retiredJournal, phase: "blocked", workspaceId: "blocked-archive" },
-      },
-    ]);
+    const container = await mountGroup(
+      "en",
+      [entry("finished-worker", "done")],
+      [
+        {
+          workspaceId: "archived-pm",
+          name: "Archived PM task",
+          archivedAt: "2026-11-11T00:00:00.000Z",
+          workspacePurpose: "task",
+          agentId: "old-pm",
+        },
+        {
+          workspaceId: "blocked-archive",
+          name: "Blocked archived task",
+          archivedAt: "2026-11-11T00:00:00.000Z",
+          workspacePurpose: "task",
+          agentId: "blocked-agent",
+          taskFinalization: { ...retiredJournal, phase: "blocked", workspaceId: "blocked-archive" },
+        },
+      ],
+    );
     const archiveRow = '[data-testid="sidebar-archived-sub-session-host:archived-pm"]';
     const history = testElement(container, "sidebar-archived-task-history-toggle-host:parent");
     expect(history.textContent).toBe("Archived task history (1)");
@@ -349,7 +353,9 @@ describe("SidebarSubSessionGroup", () => {
     expect(testElement(container, "task-finalization-archived-pm").textContent).toBe(
       "Archived · completion not verified",
     );
-    expect(testElement(container, "sidebar-archived-sub-session-delete-host:archived-pm")).toBeTruthy();
+    expect(
+      testElement(container, "sidebar-archived-sub-session-delete-host:archived-pm"),
+    ).toBeTruthy();
     expect(actions.remove).not.toHaveBeenCalled();
     act(() => history.click());
     expect(container.querySelector(archiveRow)).toBeNull();
@@ -748,6 +754,96 @@ function removeActiveSegment() {
   act(() => useSessionStore.getState().setAgents("host", next));
 }
 describe("logical lead task hierarchy", () => {
+  it("shows named active and idle staff directly beneath their lead, not just the four shared or solo task folders", async () => {
+    const { container, records, redraw } = await mountLeads(320);
+    const staff = [
+      ["daon", "Trader · 다온 (PM)", "staff"],
+      ["seojin", "Trader · 서진 (CIO)", "staff"],
+      ["jihu", "Trader · 지후 (리스크)", "staff"],
+      ["ian", "Trader · 이안 (퀀트 A)", "staff"],
+      ["doyun", "Trader · 도윤 (퀀트 B)", "staff"],
+      ["sea", "Trader · 세아 (검증)", "staff"],
+      ["haram", "Trader · 하람 (반대검토)", "staff"],
+      ["yuna", "Trader · 유나 (디자이너)", "step5"],
+      ["roa", "Trader · 로아 (개발 2)", "env"],
+      ["jun", "Trader · 준 (개발 1)", "step3"],
+    ] as const;
+    records.splice(0, records.length);
+    records.push(
+      ...(["staff", "step5", "env", "step3"] as const).map((id) => ({
+        ...entry(id, id === "env" ? "running" : "done"),
+        workspaceKind: id === "staff" ? ("directory" as const) : ("worktree" as const),
+        sessionCount: staff.filter(([, , workspaceId]) => workspaceId === id).length,
+        leadAssociation: {
+          serverId: "host",
+          roomWorkspaceId: "parent",
+          logicalId: "logical-a",
+          anchorAgentId: "lead-a",
+        },
+      })),
+      { ...entry("recovery-unassigned", "done"), sessionCount: 0 },
+    );
+    const agents = new Map(useSessionStore.getState().sessions.host!.agents);
+    for (const [id, title, workspaceId] of staff) {
+      agents.set(id, {
+        ...baseAgent,
+        id,
+        title,
+        serverId: "host",
+        workspaceId,
+        background: false,
+        archivedAt: null,
+        status: id === "roa" ? "running" : "idle",
+        turn: { phase: "idle", cancellationRequestId: null },
+        requiresAttention: false,
+        attentionReason: null,
+        pendingPermissions: [],
+        labels: { "paseo.parent-agent-id": "lead-a", "paseo.parent-server-id": "host" },
+      });
+    }
+    for (const id of ["background-staff", "archived-staff", "inferred-other-host"]) {
+      agents.set(id, {
+        ...agents.get("daon")!,
+        id,
+        background: id === "background-staff",
+        archivedAt: id === "archived-staff" ? new Date() : null,
+        labels:
+          id === "inferred-other-host"
+            ? { "paseo.parent-agent-id": "lead-a", "paseo.parent-server-id": "other-host" }
+            : { "paseo.parent-agent-id": "lead-a", "paseo.parent-server-id": "host" },
+      });
+    }
+    act(() => {
+      useSessionStore.getState().setAgents("host", agents);
+      redraw();
+    });
+    const lead = testElement(container, "sidebar-sub-sessions-host:parent:lead:logical-a");
+    const sibling = testElement(container, "sidebar-sub-sessions-host:parent:lead:logical-b");
+    for (const [id, title] of staff) {
+      const row = testElement(lead, `sidebar-lead-work-host:${id}`);
+      expect(row.textContent).toBe(title);
+      expect(sibling.querySelector(`[data-testid="sidebar-lead-work-host:${id}"]`)).toBeNull();
+    }
+    for (const id of ["background-staff", "archived-staff", "inferred-other-host"])
+      expect(container.querySelector(`[data-testid="sidebar-lead-work-host:${id}"]`)).toBeNull();
+    expect(testElement(container, "sidebar-lead-work-status-lead-a:running").textContent).toBe(
+      "10",
+    );
+
+    // Clicking an employee opens their actual existing session in its own workspace.
+    act(() => testElement(lead, "sidebar-lead-work-host:daon").click());
+    expect(actions.navigate).toHaveBeenLastCalledWith({
+      serverId: "host",
+      workspaceId: "staff",
+      agentId: "daon",
+      pin: true,
+    });
+    expect(testElement(lead, "row-env")).toBeTruthy();
+    expect(testElement(container, "sidebar-room-recovery-host:parent").textContent).toContain(
+      "need their lead or purpose",
+    );
+  });
+
   it("removes only verified retired delegated rows counts and actions while blocked cleanup remains", async () => {
     const { container, records, archive, redraw } = await mountLeads();
     const journal: WorkspaceTaskFinalization = {
@@ -1099,7 +1195,10 @@ describe("logical lead task hierarchy", () => {
     const recovery = testElement(container, "sidebar-room-recovery-host:parent");
     const row = '[data-testid="sidebar-archived-sub-session-host:old-recovery-task"]';
     expect(recovery.querySelector(row)).toBeNull();
-    const toggle = testElement(recovery, "sidebar-archived-task-history-toggle-host:parent:recovery");
+    const toggle = testElement(
+      recovery,
+      "sidebar-archived-task-history-toggle-host:parent:recovery",
+    );
     act(() => toggle.click());
     expect(recovery.querySelector(row)).not.toBeNull();
     expect(testElement(recovery, "task-finalization-old-recovery-task").textContent).toBe(

@@ -18,6 +18,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/shallow";
 import type { AssistantConversation } from "@getpaseo/protocol/messages";
+import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import {
   useSessionStore,
   selectAgentTurnPresentation,
@@ -240,7 +241,9 @@ export function SidebarRoomLeads({
           {t("sidebar.workspace.subSessions.ownershipUnavailable")}
         </Text>
         {recoveryItems.map((item) => renderRoomRow(item.placement))}
-        {recoveryArchives.filter((item) => !isArchivedUnverifiedTask(item)).map(renderRecoveryArchive)}
+        {recoveryArchives
+          .filter((item) => !isArchivedUnverifiedTask(item))
+          .map(renderRecoveryArchive)}
         <SidebarArchivedTaskHistory
           groupKey={`${serverId}:${workspaceId}:recovery`}
           archives={recoveryArchives.filter(isArchivedUnverifiedTask)}
@@ -544,17 +547,38 @@ function LeadRow({
       ),
     ),
   );
-  // An unassigned/shared workspace does not replace a child's proven agent parentage.
+  // A task folder and a session are different: a shared folder can contain several named
+  // staff, and an individual's task folder can still be useful beside their conversation.
+  // Preserve the existing workspace projection, but never let it consume explicit children.
   const representedWorkspaceIds = new Set([
     ...subSessions.map((item) => item.workspaceId),
     ...archivedSubSessions.map((item) => item.workspaceId),
   ]);
+  const leadAgentIds = new Set(conversation.segments.map((lead) => lead.agentId));
+  const namedChildren = new Set(
+    children
+      .filter((agent) => {
+        const parent = getParentAddressFromLabels(agent.labels, serverId);
+        return parent?.serverId === serverId && leadAgentIds.has(parent.agentId);
+      })
+      .map(({ id }) => id),
+  );
   const direct = children.filter(
-    (agent) => !agent.workspaceId || !representedWorkspaceIds.has(agent.workspaceId),
+    (agent) =>
+      namedChildren.has(agent.id) ||
+      !agent.workspaceId ||
+      !representedWorkspaceIds.has(agent.workspaceId),
+  );
+  const directWorkspaceIds = new Set(
+    direct.flatMap((agent) => (agent.workspaceId ? [agent.workspaceId] : [])),
   );
   const directRows = (done: boolean) =>
     direct
-      .filter((agent) => (buckets[children.indexOf(agent)] === "done") === done)
+      .filter((agent) => {
+        // Idle, open nonarchived staff are waiting for work, not completed workspaces.
+        if (agent.status === "idle" && namedChildren.has(agent.id)) return !done;
+        return (buckets[children.indexOf(agent)] === "done") === done;
+      })
       .map((agent) => <LeadWorkRow key={agent.id} agent={agent} serverId={serverId} />);
   const delegatedBuckets = [
     ...buckets,
@@ -565,8 +589,11 @@ function LeadRow({
   const workBucket = aggregateSidebarStateBuckets(delegatedBuckets);
   const count =
     direct.length +
-    subSessions.length +
-    archivedSubSessions.filter((item) => (item.sessionCount ?? 0) > 0 || item.agentId).length;
+    subSessions.filter((item) => !directWorkspaceIds.has(item.workspaceId)).length +
+    archivedSubSessions.filter(
+      (item) =>
+        !directWorkspaceIds.has(item.workspaceId) && ((item.sessionCount ?? 0) > 0 || item.agentId),
+    ).length;
   return (
     <>
       <View style={[styles.row, selected && styles.selected]}>
