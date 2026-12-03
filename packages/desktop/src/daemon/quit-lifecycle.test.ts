@@ -127,6 +127,7 @@ describe("quit-lifecycle", () => {
       },
       stopDesktopManagedDaemonIfNeeded: () => stopDecision.promise,
       installAppUpdateOnQuit: () => updateDecision.promise,
+      onFinalQuit: () => events.push("final-quit"),
       createUpdateDeadlineSignal: () => new AbortController().signal,
       onStopError: () => {
         events.push("stop-error");
@@ -159,6 +160,7 @@ describe("quit-lifecycle", () => {
       "prevent-default",
       "daemon-stopped",
       "update-checked",
+      "final-quit",
       "exit:0",
     ]);
 

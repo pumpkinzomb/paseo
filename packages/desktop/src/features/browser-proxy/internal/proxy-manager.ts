@@ -528,12 +528,23 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
     }
     entry.activeSockets.clear();
 
+    // Release the Node listener independently of Chromium's async profile
+    // operations. A stuck profile must not leave a live socket during quit.
+    const server = entry.socksServer;
+    entry.socksServer = null;
+    const closeServer = server
+      ? new Promise<void>((resolve) => {
+          server.close(() => resolve());
+        })
+      : Promise.resolve();
+
     // Keep mounted sessions proxy-only even after release. Never reset to
     // system/direct mode (the same localhost URL would land on the wrong host).
     const sessions = [...entry.agentProfiles.values(), ...(entry.session ? [entry.session] : [])];
     entry.agentProfiles.clear();
-    await Promise.allSettled(
-      sessions.map(async (profile) => {
+    await Promise.allSettled([
+      closeServer,
+      ...sessions.map(async (profile) => {
         await profile.setProxy({
           mode: "fixed_servers",
           proxyRules: "socks5://[::1]:1",
@@ -541,14 +552,7 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
         });
         await profile.closeAllConnections();
       }),
-    );
-    const server = entry.socksServer;
-    entry.socksServer = null;
-    if (server) {
-      await new Promise<void>((resolve) => {
-        server.close(() => resolve());
-      });
-    }
+    ]);
   }
 
   async function releaseHostProxy(serverId: string): Promise<void> {

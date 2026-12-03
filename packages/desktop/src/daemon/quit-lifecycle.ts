@@ -103,6 +103,7 @@ export function createQuitLifecycle({
   createDaemonStopDeadlineSignal = () => AbortSignal.timeout(20_000),
   createTransportCloseDeadlineSignal = () => AbortSignal.timeout(2_000),
   relaunchApp = () => {},
+  onFinalQuit = () => {},
   onTransportCloseError = () => {},
   onStopError,
   onUpdateError,
@@ -116,6 +117,7 @@ export function createQuitLifecycle({
   createDaemonStopDeadlineSignal?: () => AbortSignal;
   createTransportCloseDeadlineSignal?: () => AbortSignal;
   relaunchApp?: () => void;
+  onFinalQuit?: () => void;
   onTransportCloseError?: (error: unknown) => void;
   onStopError: (error: unknown) => void;
   onUpdateError: (error: unknown) => void;
@@ -135,7 +137,13 @@ export function createQuitLifecycle({
     } catch (error) {
       onTransportCloseError(error);
     } finally {
-      app.exit(0);
+      try {
+        onFinalQuit();
+      } catch (error) {
+        onTransportCloseError(error);
+      } finally {
+        app.exit(0);
+      }
     }
   }
 

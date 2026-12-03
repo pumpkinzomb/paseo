@@ -173,6 +173,40 @@ describe("BrowserProxyManager", () => {
     }
   });
 
+  test("closes the owned listener even while Chromium profile cleanup is stalled", async () => {
+    const session = createFakeSession();
+    const manager = createBrowserProxyManager({
+      verifySocketOwner: async () => true,
+      requestTicket: async () => "fixture-ticket",
+      openTunnelWire: async () => createEchoTunnelWire().wire,
+      getSessionForPartition: () => session,
+    });
+    managers.push(manager);
+    const ready = await manager.ensureHostProxy({
+      serverId: "remote-quit",
+      target: { type: "directTcp", endpoint: "10.0.0.5:6767" },
+    });
+    const port = ready.socksPort;
+    if (!port) throw new Error("Expected test proxy listener");
+    const gate = Promise.withResolvers<void>();
+    session.setProxy = () => gate.promise;
+    const disposing = manager.disposeAll();
+    try {
+      const connection = await new Promise<string>((resolve) => {
+        const socket = net.connect(port, "127.0.0.1");
+        socket.once("connect", () => {
+          socket.destroy();
+          resolve("connected");
+        });
+        socket.once("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? "unknown"));
+      });
+      expect(connection).toBe("ECONNREFUSED");
+    } finally {
+      gate.resolve();
+      await disposing;
+    }
+  });
+
   test("configures fixed-port SOCKS5 + session proxy, verifies resolveProxy, and keeps the same port across tunnel reconnect", async () => {
     const sessionsByPartition = new Map<string, ReturnType<typeof createFakeSession>>();
     const wires: Array<ReturnType<typeof createEchoTunnelWire>> = [];

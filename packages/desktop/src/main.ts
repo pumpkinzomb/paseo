@@ -44,6 +44,7 @@ import {
 } from "./daemon/daemon-manager.js";
 import { parsePassthroughCliArgsFromArgv, runPassthroughCli } from "./daemon/cli/passthrough.js";
 import { closeAllTransportSessions } from "./daemon/local-transport.js";
+import { armMacFinalQuitWatchdog } from "./daemon/macos-final-quit.js";
 import {
   applyDesktopWindowChromeMode,
   registerWindowManager,
@@ -1302,6 +1303,11 @@ const quitLifecycle = createQuitLifecycle({
     return browserProxy.dispose();
   },
   relaunchApp: () => app.relaunch({ args: [] }),
+  onFinalQuit: () => {
+    app.once("quit", () => armMacFinalQuitWatchdog({
+      onError: (error) => log.warn("[desktop] Could not watch native quit completion", error),
+    }));
+  },
   onTransportCloseError: (error) => {
     log.warn("[desktop] failed to clean up app resources or relaunch on quit", error);
   },
