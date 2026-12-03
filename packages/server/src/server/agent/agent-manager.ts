@@ -3958,7 +3958,7 @@ export class AgentManager {
     coordinatorId: string,
     change: ProjectLeadLinkChange,
     authorized: () => boolean,
-  ): Promise<void> {
+  ): Promise<boolean> {
     // Serialize the graph validation and mutation across coordinators.
     const operation = this.projectLeadLinkTail.then(() =>
       this.runLifecycleMutation(coordinatorId, async () => {
@@ -3975,14 +3975,14 @@ export class AgentManager {
         }
         if (!authorized()) throw Error("Owner authorization expired");
         const current = readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]);
-        if (next.length === current.length && next.every((id, i) => id === current[i])) return;
+        if (next.length === current.length && next.every((id, i) => id === current[i])) return false;
         const live = this.agents.get(coordinatorId);
         const value = next.length > 0 ? next : null;
         const patch = { [PROJECT_LEAD_LINKS_KEY]: value };
         if (!live) {
           const record = await this.writeStoredMetadata(coordinatorId, { metadata: patch });
           this.dispatchStoredAgentState(record);
-          return;
+          return true;
         }
         const previous = live.metadata;
         live.metadata = applyRecordPatch<JsonValue>(previous, patch);
@@ -3993,10 +3993,11 @@ export class AgentManager {
           throw error;
         }
         this.emitState(live, { persist: false });
+        return true;
       }),
     );
     this.projectLeadLinkTail = operation.catch(() => undefined);
-    await operation;
+    return operation;
   }
 
   async rememberRemoteProjectLead(
@@ -4004,7 +4005,7 @@ export class AgentManager {
     lead: RemoteProjectLead,
     authorized: () => boolean,
     linked = true,
-  ): Promise<void> {
+  ): Promise<boolean> {
     return this.runLifecycleMutation(coordinatorId, async () => {
       const coordinator = await this.requireRegistry().get(coordinatorId);
       if (!coordinator || coordinator.owner || !isIndependentLead(coordinator) || !authorized())
@@ -4014,7 +4015,7 @@ export class AgentManager {
       const current = readRemoteProjectLeads(metadata[REMOTE_PROJECT_LEADS_KEY]);
       const matches = (entry: RemoteProjectLead) =>
         entry.serverId === lead.serverId && entry.agentId === lead.agentId;
-      if (current.some(matches) === linked) return;
+      if (current.some(matches) === linked) return false;
       const next = linked
         ? [...current, { ...lead, reportBindingId: randomUUID() }]
         : current.filter((entry) => !matches(entry));
@@ -4022,7 +4023,7 @@ export class AgentManager {
       if (!live) {
         const record = await this.writeStoredMetadata(coordinatorId, { metadata: patch });
         this.dispatchStoredAgentState(record);
-        return;
+        return true;
       }
       live.metadata = applyRecordPatch<JsonValue>(metadata, patch);
       try {
@@ -4032,6 +4033,7 @@ export class AgentManager {
         throw error;
       }
       this.emitState(live, { persist: false });
+      return true;
     });
   }
 

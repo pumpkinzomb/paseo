@@ -2912,6 +2912,49 @@ function createToolCatalog(
     },
   );
 
+  builtinNames.add("unlink_project_lead");
+  if (scope === "agent" && (!callerAgentId || options.agentCallerBound)) {
+    registerTool(
+      "unlink_project_lead",
+      {
+        title: "Remove a project lead from your managed list",
+        description: "Remove exactly one outgoing link from your own managed lead list when the user asks. Use agentId and, for a remote link, serverId from list_project_leads. Works even when the target is missing or disconnected. This stops management through that link, not the target's work; it never archives, deletes, or changes the target. Unavailable does not mean deleted; do not clean up links just because a host is offline.",
+        inputSchema: z.object({
+          agentId: z.string().trim().min(1).max(256),
+          serverId: z.string().trim().min(1).max(256).optional(),
+        }).strict(),
+        outputSchema: {
+          agentId: z.string(),
+          serverId: z.string().optional(),
+          removed: z.boolean(),
+        },
+      },
+      async ({ agentId, serverId }, context) => {
+        const authorized = () => {
+          const caller = callerAgentId ? agentManager.getAgent(callerAgentId) : null;
+          return Boolean(!context.signal?.aborted && options.agentCallerBound &&
+            caller && !caller.owner && isIndependentLead(caller));
+        };
+        if (!callerAgentId || !authorized()) {
+          throw new PaseoToolInputError("Only the authenticated independent lead can remove its own project lead links.");
+        }
+        // The authority and stored link are local. Never resolve or contact the destination.
+        const removed = serverId && serverId !== options.serverId
+          ? await agentManager.rememberRemoteProjectLead(
+              callerAgentId, { serverId, agentId, title: "", workspaceId: "" }, authorized, false,
+            )
+          : await agentManager.changeProjectLeadLink(
+              callerAgentId, { projectLeadId: agentId, linked: false }, authorized,
+            );
+        const value = { agentId, ...(serverId ? { serverId } : {}), removed };
+        return {
+          content: [{ type: "text", text: JSON.stringify(value) }],
+          structuredContent: value,
+        };
+      },
+    );
+  }
+
   const leadReportTools = [
     "report_to_home_lead", "get_home_lead_report_status", "list_linked_lead_reports",
   ];

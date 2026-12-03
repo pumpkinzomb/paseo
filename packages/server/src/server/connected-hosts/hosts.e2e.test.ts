@@ -1754,11 +1754,30 @@ test("an existing bound lead discovers and creates an independent lead on a newl
   });
   expect(unrelatedSettings.isError).toBe(true);
   expect((await bApi.client.fetchAgent(existing.id))?.agent.title).toBe("Existing lead");
-  await owner.updateAgent(parent.id, { projectLeadLink: { ...link, linked: false } });
-  expect(await call("list_project_leads")).toMatchObject({ leads: [{ agentId: remote.agentId }] });
-  expect((await bApi.client.fetchAgent(existing.id))?.agent.labels).toEqual({
-    "paseo.role": "assistant",
+  const unlink = "unlink_project_lead";
+  const linkAddress = { agentId: existing.id, serverId };
+  expect(await call(unlink, { ...linkAddress, serverId: "wrong-host" })).toMatchObject({ removed: false });
+  expect(await call("list_project_leads")).toMatchObject({
+    leads: expect.arrayContaining([expect.objectContaining(linkAddress)]),
   });
+  expect(await call(unlink, linkAddress)).toEqual({ ...linkAddress, removed: true });
+  expect(await call(unlink, linkAddress)).toEqual({ ...linkAddress, removed: false });
+  expect(await call("list_project_leads")).toMatchObject({ leads: [{ agentId: remote.agentId }] });
+  expect((await bApi.client.fetchAgent(existing.id))?.agent).toMatchObject({
+    id: before.id, workspaceId: before.workspaceId, provider: before.provider, model: "haiku",
+    title: "Existing lead", labels: { "paseo.role": "assistant" },
+  });
+
+  // A disappeared destination is still removable by exact stored host + agent ID.
+  await owner.updateAgent(parent.id, { projectLeadLink: link });
+  await bApi.client.deleteAgent(existing.id);
+  expect(await call("list_project_leads")).toMatchObject({
+    leads: expect.arrayContaining([expect.objectContaining({
+      ...linkAddress, status: "unavailable",
+    })]),
+  });
+  expect(await call(unlink, linkAddress)).toEqual({ ...linkAddress, removed: true });
+  expect(await call("list_project_leads")).toMatchObject({ leads: [{ agentId: remote.agentId }] });
   const explicitDir = join(b.staticDir, "explicit-review-lead");
   await mkdir(explicitDir);
   const { workspaceId: explicitWorkspaceId } = await call("create_workspace", {
@@ -1771,6 +1790,21 @@ test("an existing bound lead discovers and creates an independent lead on a newl
   expect(await call("create_project_lead", explicitRequest)).toMatchObject({
     agentId: explicit.agentId, modeId: "default",
   });
+
+  // No destination request is required when the target host is no longer registered.
+  await owner.removeHost(saved.registrationId);
+  expect(await call("list_project_leads")).toMatchObject({
+    leads: expect.arrayContaining([
+      expect.objectContaining({ agentId: explicit.agentId, status: "unavailable" }),
+    ]),
+  });
+  expect(await call(unlink, { agentId: explicit.agentId, serverId })).toEqual({
+    agentId: explicit.agentId, serverId, removed: true,
+  });
+  expect(await call("list_project_leads")).toMatchObject({
+    leads: [{ agentId: remote.agentId, status: "unavailable" }],
+  });
+  expect((await bApi.client.fetchAgent(String(explicit.agentId)))?.agent.currentModeId).toBe("default");
 }, 60000);
 
 test(

@@ -348,7 +348,16 @@ test("a bound lead creates a visible independent project lead and that lead can 
     expect(await linkedIds()).toContain(spare.id);
     expect((await call(childMcp, propose, { agentId: spare.id, direction: "subordinate" })).isError).toBe(true);
     const unlink = () => owner.updateAgent(parent.id, { projectLeadLink: { projectLeadId: spare.id, linked: false } });
-    await unlink();
+    const unlinkTool = "unlink_project_lead";
+    expect((await call(legacy, unlinkTool, { agentId: spare.id })).isError).toBe(true);
+    expect((await call(await bound(task.agentId!), unlinkTool, { agentId: spare.id })).isError).toBe(true);
+    expect((await call(childMcp, unlinkTool, { agentId: spare.id })).structuredContent)
+      .toEqual({ agentId: spare.id, removed: false });
+    expect(await linkedIds()).toContain(spare.id);
+    expect((await call(parentMcp, unlinkTool, { agentId: spare.id })).structuredContent)
+      .toEqual({ agentId: spare.id, removed: true });
+    expect(await linkedIds()).not.toContain(spare.id);
+    expect(await linkedIds()).toContain(childId);
     const incoming = getProposal(await call(parentMcp, propose, { agentId: spare.id, direction: "subordinate" }));
     expect((await call(spareMcp, respond, { requestId: incoming, decision: "accept" })).structuredContent)
       .toMatchObject({ status: "linked" });

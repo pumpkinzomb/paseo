@@ -233,6 +233,12 @@ export const PASEO_TOOL_CATALOG = {
     completedLabel: "Listed managed project Leads",
     detail: { outputFields: ["leads"] },
   },
+  unlink_project_lead: {
+    label: "Remove lead link",
+    completedLabel: "Removed lead link",
+    context: targetAgent(),
+    detail: { inputOrder: ["agentId", "serverId"], outputFields: ["removed"] },
+  },
   list_owned_archived_worker_sessions: {
     label: "Review archived workers",
     completedLabel: "Reviewed archived workers",
