@@ -49,26 +49,19 @@ describe("Claude spawn override", () => {
     vi.restoreAllMocks();
   });
 
-  test("detached continuation retains the Claude session but disables native and MCP tools", async () => {
+  test("detached continuation retains the Claude session and its normal native and MCP tools", async () => {
     const id = "d9a3d479-1b24-49b3-b921-eeb9aa881c15";
     const queryFactory = vi.fn(({ options }: ClaudeQueryInput) => {
       expect(options).toMatchObject({
         resume: id,
         cwd: process.cwd(),
-        tools: [],
-        allowedTools: [],
-        mcpServers: {},
-        strictMcpConfig: true,
-        settingSources: [],
-        skills: [],
-        plugins: [],
+        allowedTools: ["Bash"],
+        mcpServers: { paseo: { type: "http", url: "http://127.0.0.1:3210/mcp" } },
         permissionMode: "default",
-        allowDangerouslySkipPermissions: false,
-        enableFileCheckpointing: false,
-        settings: { disableAllHooks: true },
+        enableFileCheckpointing: true,
       });
-      expect(options.extraArgs).toBeUndefined();
-      expect(options.hooks).toBeUndefined();
+      expect(options.tools).not.toEqual([]);
+      expect(options.systemPrompt).not.toContain("without tools");
       return createQueryMock([
         { type: "system", subtype: "init", session_id: id, permissionMode: "default", model: "opus" },
         { type: "assistant", message: { content: "still here" } },
@@ -91,6 +84,7 @@ describe("Claude spawn override", () => {
         cwd: process.cwd(),
         detachedLeadProjectCwd: originalCwd,
         providerOptions: { allowedTools: ["Bash"] },
+        mcpServers: { paseo: { type: "http", url: "http://127.0.0.1:3210/mcp" } },
       });
       try {
         await session.run("continue chatting");

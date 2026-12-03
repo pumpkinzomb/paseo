@@ -4221,7 +4221,6 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.speedModels =
         CodexModelListResponseSchema.parse(await client.request("model/list", {})).data ?? [];
       this.normalizeSpeed();
-      await this.verifyDetachedToolConfig(client);
       await this.loadResolvedWorkspaceWrite();
       await this.loadCollaborationModes();
       await this.loadSkills();
@@ -4259,25 +4258,6 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
-  private detachedMcpOverrides: Record<string, { enabled: false }> = {};
-
-  private async verifyDetachedToolConfig(client: CodexAppServerClient): Promise<void> {
-    if (!this.config.detachedLeadProjectCwd) return;
-    const response = toObjectRecord(await client.request("config/read", {
-      cwd: this.config.cwd,
-      includeLayers: true,
-    }));
-    const config = toObjectRecord(response?.config);
-    if (!config) throw new Error("Could not verify detached Codex tool settings.");
-    const inherited = avatarReactionInheritedConfig(
-      config,
-      Array.isArray(response?.layers) ? response.layers : [],
-    );
-    const names = Object.keys(toObjectRecord(inherited.mcp_servers) ?? {});
-    if (names.some((name) => !/^[a-zA-Z0-9_-]+$/.test(name)))
-      throw new Error("Cannot safely disable the configured Codex MCP servers while detached.");
-    this.detachedMcpOverrides = Object.fromEntries(names.map((name) => [name, { enabled: false }]));
-  }
 
   private async loadResolvedWorkspaceWrite(): Promise<void> {
     if (!this.client) return;
@@ -4568,23 +4548,6 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   private registerRequestHandlers(): void {
     if (!this.client) return;
-    if (this.config.detachedLeadProjectCwd) {
-      for (const method of [
-        "item/commandExecution/requestApproval",
-        "item/fileChange/requestApproval",
-        "item/permissions/requestApproval",
-        "item/tool/requestUserInput",
-        "mcpServer/elicitation/request",
-        "tool/requestUserInput",
-      ]) {
-        this.client.setRequestHandler(method, () => {
-          throw new Error("Tools are unavailable while the original project directory is disconnected.");
-        });
-      }
-      return;
-    }
-
-
     this.client.setRequestHandler("item/commandExecution/requestApproval", (params, requestId) =>
       this.handleCommandApprovalRequest(params, requestId),
     );
@@ -4734,7 +4697,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       threadId: this.currentThreadId,
       excludeTurns: true,
       ...(this.config.detachedLeadProjectCwd
-        ? { cwd: this.config.cwd, approvalPolicy: "never", sandbox: "read-only" }
+        ? { cwd: this.config.cwd }
         : {}),
       ...this.leadBaseInstructions(),
     };
@@ -4947,11 +4910,6 @@ export class CodexAppServerAgentSession implements AgentSession {
     params: Record<string, unknown>,
     preset: CodexModePreset,
   ): { approvalPolicy?: string; sandboxPolicyType?: string } {
-    if (this.config.detachedLeadProjectCwd) {
-      params.approvalPolicy = "never";
-      params.sandboxPolicy = toSandboxPolicy("read-only");
-      return { approvalPolicy: "never", sandboxPolicyType: "read-only" };
-    }
     const approvalPolicy = this.hasWorkflowModeOverride ? preset.approvalPolicy : undefined;
     const sandboxPolicyType =
       this.providerOptions.sandbox_mode ??
@@ -7105,7 +7063,7 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   private detachedConversationInstructions(): string | undefined {
     if (!this.config.detachedLeadProjectCwd) return undefined;
-    return "The original project directory is unavailable. Continue this conversation without tools. Do not attempt project file work or delegate it until the user reconnects the original project directory.";
+    return `The saved project path is unavailable on this host: ${JSON.stringify(this.config.detachedLeadProjectCwd)}. The current working directory is ${JSON.stringify(this.config.cwd)}. Existing linked hosts and project leads are still available through their usual tools.`;
   }
 
   private buildCodexInnerConfig(): Record<string, unknown> | null {
@@ -7121,25 +7079,6 @@ export class CodexAppServerAgentSession implements AgentSession {
         mcpServers[name] = toCodexMcpConfig(serverConfig);
       }
       innerConfig.mcp_servers = mcpServers;
-    }
-    if (this.config.detachedLeadProjectCwd) {
-      // Do not carry writable roots or configured MCP into a detached turn.
-      delete innerConfig.sandbox_workspace_write;
-      Object.assign(innerConfig, {
-        approval_policy: "never",
-        sandbox_mode: "read-only",
-        mcp_servers: this.detachedMcpOverrides,
-        web_search: "disabled",
-        "features.shell_tool": false,
-        "features.hooks": false,
-        "features.goals": false,
-        "features.apps": false,
-        "features.plugins": false,
-        "features.multi_agent_v2": false,
-        "features.collab": false,
-        "agents.enabled": false,
-      });
-      return innerConfig;
     }
     const configured = applyCodexToolPolicy(innerConfig, this.config.toolPolicy);
     return Object.keys(configured).length > 0 ? configured : null;
@@ -9519,12 +9458,6 @@ export class CodexAppServerAgentClient implements AgentClient {
       provider: CODEX_PROVIDER,
       cwd: overrides?.cwd ?? storedConfig.cwd ?? process.cwd(),
     };
-    if (
-      merged.detachedLeadProjectCwd &&
-      (this.runtimeSettings?.command || this.deps.customProvider || this.customProviderConfig())
-    ) {
-      throw new Error("A custom Codex launcher cannot verify detached conversation restrictions.");
-    }
     const goalsEnabled = await this.resolveGoalsEnabled();
     const autoReviewEnabled = await this.resolveAutoReviewEnabled();
     const scope = await resolveCodexLeadRuntime({
@@ -9537,7 +9470,7 @@ export class CodexAppServerAgentClient implements AgentClient {
     const { environment } = scope;
     const spawn = await this.prepareAppServerSpawn({
       environment,
-      goalsEnabled: !scope.config.detachedLeadProjectCwd && goalsEnabled,
+      goalsEnabled,
       agentId: launchContext?.agentId,
       cwd: scope.runtime?.cwd ?? (scope.config.detachedLeadProjectCwd ? scope.config.cwd : undefined),
       namedAccount: scope.runtime?.accountProfile !== undefined ? scope.runtime : undefined,

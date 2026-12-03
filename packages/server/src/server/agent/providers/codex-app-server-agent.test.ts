@@ -7654,46 +7654,35 @@ describe("Codex app-server provider", () => {
     const result = asInternals(session).ensureThreadLoaded();
     if (verified) await expect(result).resolves.toBeUndefined();
     else await expect(result).rejects.toThrow("did not verify the original thread");
-    expect(request).toHaveBeenCalledWith("thread/resume", {
+    expect(request).toHaveBeenCalledWith("thread/resume", expect.objectContaining({
       threadId: "original-thread",
       excludeTurns: true,
       cwd: workspace,
-      approvalPolicy: "never",
-      sandbox: "read-only",
-      developerInstructions: expect.stringContaining("without tools"),
-      config: expect.objectContaining({
-        "features.shell_tool": false,
-        "features.goals": false,
-        mcp_servers: {},
-        sandbox_mode: "read-only",
-      }),
-    });
+      developerInstructions: expect.stringContaining("current working directory"),
+    }));
     expect(session.currentThreadId).toBe("original-thread");
     expect(request.mock.calls.some(([method]) => method === "thread/start")).toBe(false);
   });
 
-  test("blocks inherited native MCP servers before detached resume", async () => {
+  test("uses the normal Codex tool and approval configuration after a folder disconnect", async () => {
     const cwd = "/local/conversation/workspace";
-    const session = createSession({ cwd, detachedLeadProjectCwd: "/disconnected/project" });
-    session.currentThreadId = "original-thread";
-    const request = vi.fn(async (method: string) => {
-      if (method === "config/read")
-        return {
-          config: { mcp_servers: { direct: {} } },
-          layers: [{ config: { profiles: { profile: { mcp_servers: { inherited: {} } } } } }],
-        };
-      if (method === "thread/loaded/list") return { data: [] };
-      return { cwd, thread: { id: "original-thread" } };
+    const session = createSession({
+      cwd,
+      detachedLeadProjectCwd: "/disconnected/project",
+      mcpServers: { paseo: { type: "http", url: "http://127.0.0.1:3210/mcp" } },
+      providerOptions: { approval_policy: "on-request", sandbox_mode: "workspace-write" },
     });
+    session.currentThreadId = "original-thread";
+    const request = vi.fn(async (method: string) => method === "thread/loaded/list"
+      ? { data: [] }
+      : { cwd, thread: { id: "original-thread" } });
     session.client = { request };
-    const internals = asInternals(session) as CodexSessionTestAccess & {
-      verifyDetachedToolConfig(client: { request: typeof request }): Promise<void>;
-    };
-    await internals.verifyDetachedToolConfig({ request });
-    await internals.ensureThreadLoaded();
+    await asInternals(session).ensureThreadLoaded();
     expect(request).toHaveBeenCalledWith("thread/resume", expect.objectContaining({
       config: expect.objectContaining({
-        mcp_servers: { direct: { enabled: false }, inherited: { enabled: false } },
+        approval_policy: "on-request",
+        sandbox_mode: "workspace-write",
+        mcp_servers: { paseo: expect.objectContaining({ url: "http://127.0.0.1:3210/mcp" }) },
       }),
     }));
   });

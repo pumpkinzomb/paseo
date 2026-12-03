@@ -1741,8 +1741,6 @@ export class ClaudeAgentClient implements AgentClient {
       provider: "claude",
       cwd: merged.cwd,
     };
-    if (mergedConfig.detachedLeadProjectCwd && this.runtimeSettings?.command)
-      throw new Error("A custom Claude launcher cannot verify detached conversation restrictions.");
     const claudeConfig = this.assertConfig(mergedConfig);
     const namedAccount = await this.selectNamedAccount(
       launchContext?.env,
@@ -3923,7 +3921,7 @@ class ClaudeAgentSession implements AgentSession {
         this.config.systemPrompt,
         this.config.daemonAppendSystemPrompt,
         this.config.detachedLeadProjectCwd
-          ? "The stored project directory is unavailable. Continue this conversation without tools. Do not attempt project file work or delegate it until the user reconnects the original project directory."
+          ? `The saved project path is unavailable on this host: ${JSON.stringify(this.config.detachedLeadProjectCwd)}. The current working directory is ${JSON.stringify(this.config.cwd)}. Existing linked hosts and project leads are still available through their usual tools.`
           : undefined,
       ) ?? ""
     );
@@ -3958,12 +3956,8 @@ class ClaudeAgentSession implements AgentSession {
     // `fast_mode` is a composer control the provider applies through flag settings.
     const { fast_mode: _fastMode, ...sdkProviderOptions } = this.config.providerOptions;
     const providerOptions = applyClaudeToolPolicy(sdkProviderOptions, this.config.toolPolicy);
-    const detached = Boolean(this.config.detachedLeadProjectCwd);
-    const settingsOptions = detached
-      ? {}
-      : await this.buildSettingsOptions(providerOptions, { ultracode });
+    const settingsOptions = await this.buildSettingsOptions(providerOptions, { ultracode });
     const sdkEnv = this.harnessEnvironment;
-    if (detached) permissionMode = "default";
     assertClaudeModeCanRun(permissionMode, sdkEnv);
 
     const claudeBinary = await this.resolveBinary();
@@ -4056,28 +4050,6 @@ class ClaudeAgentSession implements AgentSession {
         ...(base.disallowedTools ?? []),
         ...this.runtimeSettings.disallowedTools,
       ];
-    }
-    if (this.config.detachedLeadProjectCwd) {
-      // Last, so profile settings cannot re-enable tools, plugins or hooks.
-      base.systemPrompt = appendedSystemPrompt;
-      base.settingSources = [];
-      base.tools = [];
-      base.allowedTools = [];
-      base.mcpServers = {};
-      base.strictMcpConfig = true;
-      base.skills = [];
-      base.agents = undefined;
-      base.hooks = undefined;
-      base.plugins = [];
-      base.extraArgs = undefined;
-      base.settings = { disableAllHooks: true };
-      base.permissionMode = "default";
-      base.allowDangerouslySkipPermissions = false;
-      base.enableFileCheckpointing = false;
-      base.canUseTool = async () => ({
-        behavior: "deny",
-        message: "Reconnect the original project directory before using tools.",
-      });
     }
     return base;
   }

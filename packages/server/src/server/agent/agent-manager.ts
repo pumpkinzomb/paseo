@@ -2491,7 +2491,6 @@ export class AgentManager {
         workspaceId,
         title: record?.title ?? mergedConfig.title ?? null,
         ...agentEntityData(record ?? options),
-        conversationOnly: Boolean(launchConfig.detachedLeadProjectCwd),
       },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
@@ -2712,7 +2711,6 @@ export class AgentManager {
         title: await this.resolveInitialPersistedTitle(agentId, existing.config, null),
         labels: existing.labels,
         metadata: existing.metadata,
-        conversationOnly: Boolean(launchConfig.detachedLeadProjectCwd),
       },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
@@ -9514,7 +9512,7 @@ export class AgentManager {
       purpose: localConversationCwd ? "history" : options.purpose,
       resolveDefaultModel: options.resolveDefaultModel,
     });
-    const paseoToolPolicy = !localConversationCwd && this.paseoToolsEnabled
+    const paseoToolPolicy = this.paseoToolsEnabled
       ? this.resolvePaseoToolPolicy(storedConfig.provider)
       : { enabled: false };
     const launchConfig = applyLeadInstructionProfile(
@@ -9540,8 +9538,6 @@ export class AgentManager {
             ...launchConfig,
             cwd: localConversationCwd,
             detachedLeadProjectCwd: storedConfig.cwd,
-            mcpServers: {},
-            toolPolicy: undefined,
           }
         : launchConfig,
       paseoToolPolicy,
@@ -9588,7 +9584,6 @@ export class AgentManager {
       title?: string | null;
       labels?: Record<string, string>;
       metadata?: AgentMetadata;
-      conversationOnly?: boolean;
     },
   ): Promise<AgentLaunchContext> {
     // A plugin changing during this open must still make the resulting session stale.
@@ -9596,7 +9591,7 @@ export class AgentManager {
     this.detachPluginTools(agentId);
     let mcpServers: AgentSessionConfig["mcpServers"];
     let mcpServerOwners: Record<string, string> | undefined;
-    if (this.pluginLifecycle && !opening?.conversationOnly) {
+    if (this.pluginLifecycle) {
       const request = {
         agentId,
         provider: client.provider,
