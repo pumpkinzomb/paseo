@@ -39,6 +39,8 @@ const foregroundMutedColorMapping = (theme: Theme) => ({
 export interface SubagentsTrackProps {
   serverId: string;
   rows: SubagentRow[];
+  /** In a sheet there is no composer rail to give an unlabelled count context. */
+  showName?: boolean;
   onOpenSubagent: (address: AgentAddress) => void;
   onOpenProviderSubagent: (parentAgentId: string, subagentId: string) => void;
   /**
@@ -46,7 +48,7 @@ export interface SubagentsTrackProps {
    * Back returns to it; a tab replaces the list's pane, so choosing it ends the list.
    */
   sheetTabFor: (row: SubagentRow) => SheetTab | null;
-  onArchiveSubagent: (address: AgentAddress) => void;
+  onArchiveSubagent?: (address: AgentAddress) => void;
   onArchiveFinished?: () => void;
   archiveFinishedStatus?: ArchiveFinishedStatus;
   onDetachSubagent?: (address: AgentAddress) => void;
@@ -71,6 +73,7 @@ function useRowPresentation(row: SubagentRow, serverId: string): WorkspaceTabPre
 export function SubagentsTrack({
   serverId,
   rows,
+  showName = false,
   onOpenSubagent,
   onOpenProviderSubagent,
   sheetTabFor,
@@ -98,7 +101,18 @@ export function SubagentsTrack({
     <ComposerTrackPill
       pages={pages}
       testID="subagents-track-header"
-      segments={pill.segments}
+      segments={
+        showName
+          ? [
+              {
+                bucket: null,
+                text: t(rows.length === 1 ? "subagents.pillLabelOne" : "subagents.pillLabelMany", {
+                  count: rows.length,
+                }),
+              },
+            ]
+          : pill.segments
+      }
       accessibilityLabel={pill.accessibilityLabel}
       panelTitle={t("subagents.title")}
     >
@@ -192,7 +206,7 @@ interface SubagentsTrackRowProps {
   onOpenProviderSubagent: (parentAgentId: string, subagentId: string) => void;
   /** The sheet page the row opens in place of the list, when it opens in a sheet. */
   sheetTabId: string | null;
-  onArchiveSubagent: (address: AgentAddress) => void;
+  onArchiveSubagent?: (address: AgentAddress) => void;
   onDetachSubagent?: (address: AgentAddress) => void;
 }
 
@@ -220,7 +234,7 @@ function SubagentsTrackRow({
     }
   }, [onOpenProviderSubagent, onOpenSubagent, row]);
   const handleArchivePress = useCallback(() => {
-    if (row.kind === "paseo") onArchiveSubagent(row.address);
+    if (row.kind === "paseo") onArchiveSubagent?.(row.address);
   }, [onArchiveSubagent, row]);
   const handleDetachPress = useCallback(() => {
     if (row.kind === "paseo") onDetachSubagent?.(row.address);
@@ -244,7 +258,7 @@ function SubagentsTrackRow({
             <SubagentFacts rowId={row.id} text={presentation.subtitle} />
           )}
         </View>
-        {row.kind === "paseo" ? (
+        {row.kind === "paseo" && onArchiveSubagent ? (
           <SubagentRowActions
             rowId={row.id}
             displayLabel={displayLabel}
@@ -262,6 +276,7 @@ function SubagentsTrackRow({
       handleArchivePress,
       handleDetachPress,
       isCompact,
+      onArchiveSubagent,
       onDetachSubagent,
       presentation,
       row.kind,

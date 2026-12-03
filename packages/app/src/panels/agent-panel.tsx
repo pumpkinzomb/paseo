@@ -93,7 +93,7 @@ import {
 } from "@/screens/agent/agent-ready-screen-bottom-anchor";
 import { WorkspaceDraftComposer } from "@/composer/draft/workspace-tab";
 import { type DraftConversation, useDraftTimeline } from "@/composer/draft/timeline";
-import { AgentTracks } from "@/panels/agent-tracks";
+import { AgentSubagentsTrack, AgentTracks } from "@/panels/agent-tracks";
 import { OverlayDismissalScope } from "@/components/ui/overlay-dismissal";
 import { useParentAgentId } from "@/subagents/parent";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
@@ -1288,6 +1288,14 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     >
       <AssistantConversationHistory serverId={serverId} agentId={agentId} />
       {showsComposer ? null : <SheetAgentFacts serverId={serverId} agentId={agentId} />}
+      {paneHost === "sheet" && !draft && agentState.archivedAt === null ? (
+        <AgentSubagentsTrack
+          serverId={serverId}
+          workspaceId={workspaceId}
+          agentId={agentId}
+          readOnly
+        />
+      ) : null}
       <RenderProfile id={`AgentStreamSection:${agentId}`}>
         <AgentStreamSection
           streamViewRef={streamViewRef}
