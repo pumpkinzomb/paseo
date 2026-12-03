@@ -7714,7 +7714,8 @@ describe("Codex app-server provider", () => {
       expect(request.mock.calls).toEqual([
         ["thread/loaded/list", {}],
         ["thread/resume", expect.objectContaining({
-          threadId, excludeTurns: true, cwd, approvalPolicy: "never", sandbox: "read-only",
+          threadId, excludeTurns: true, cwd,
+          developerInstructions: expect.stringContaining("current working directory"),
         })],
         ["thread/loaded/list", {}],
         ["thread/read", { threadId, includeTurns: false }],

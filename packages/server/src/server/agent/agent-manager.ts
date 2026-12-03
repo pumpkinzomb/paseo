@@ -4789,23 +4789,31 @@ export class AgentManager {
     }
   }
 
-  private needsDetachedLeadReopen(agent: ActiveManagedAgent): boolean {
-    return Boolean(
-      this.paseoHome &&
-      supportsDetachedConversation(agent.persistence?.provider, {
-        ...agent, internal: agent.internal || agent.config.internal,
-      }, agent.config.cwd) &&
-      !this.detachedLeadSessionDirectories.has(agent.session) && !existsSync(agent.config.cwd)
-    );
+  private needsWorkingDirectoryReload(agent: ActiveManagedAgent): boolean {
+    if (
+      !this.paseoHome ||
+      !supportsDetachedConversation(
+        agent.persistence?.provider,
+        { ...agent, internal: agent.internal || agent.config.internal },
+        agent.config.cwd,
+      )
+    ) {
+      return false;
+    }
+    const usingFallback = this.detachedLeadSessionDirectories.has(agent.session);
+    const originalExists = existsSync(agent.config.cwd);
+    if (!usingFallback) return !originalExists;
+    // Reopen the same session after its original path comes back, without interrupting a turn.
+    return originalExists && !this.hasInFlightRun(agent.id) && this.backgroundWork.list(agent.id).length === 0;
   }
 
   private async ensureInteractiveSession(agentId: string): Promise<ActiveManagedAgent> {
     const agent = this.requireSessionAgent(agentId);
-    const detach = this.needsDetachedLeadReopen(agent);
+    const reopen = this.needsWorkingDirectoryReload(agent);
     const cwd = this.detachedLeadSessionDirectories.get(agent.session) ?? agent.config.cwd;
-    if (!detach && needsManagedDependencyCheck(cwd))
+    if (!reopen && needsManagedDependencyCheck(cwd))
       await ensureManagedDependenciesReady(cwd);
-    if (this.historySessions.has(agent.session) || detach) {
+    if (this.historySessions.has(agent.session) || reopen) {
       await this.runLifecycleMutation(agentId, () =>
         this.ensureInteractiveSessionUnlocked(agentId),
       );
@@ -4816,11 +4824,11 @@ export class AgentManager {
   /** Inside the agent's lane: a history session is upgraded before anything is applied to it. */
   private async ensureInteractiveSessionUnlocked(agentId: string): Promise<ActiveManagedAgent> {
     const agent = this.requireSessionAgent(agentId);
-    const detach = this.needsDetachedLeadReopen(agent);
-    if (this.historySessions.has(agent.session) || detach) {
+    const reopen = this.needsWorkingDirectoryReload(agent);
+    if (this.historySessions.has(agent.session) || reopen) {
       const record = await this.registry?.get(agentId);
       if (record?.archivedAt) throw new Error(`Agent is archived: ${agentId}`);
-      if (detach && this.hasInFlightRun(agentId))
+      if (reopen && this.hasInFlightRun(agentId))
         throw new Error("Wait for the active conversation before resuming with the project disconnected.");
       // Reload validates the local directory before releasing readable history.
       await this.trackAgentRegistrationOperation(() => this.reloadAgentSessionInternal(agentId));
@@ -4864,7 +4872,7 @@ export class AgentManager {
     if (this.collectingRuntimes.has(agentId) || (!this.agents.has(agentId) && this.registry))
       return this.streamAfterRuntimeCollection(agentId, prompt, options);
     const existingAgent = this.requireSessionAgent(agentId);
-    if (this.historySessions.has(existingAgent.session) || this.needsDetachedLeadReopen(existingAgent))
+    if (this.historySessions.has(existingAgent.session) || this.needsWorkingDirectoryReload(existingAgent))
       return this.streamAfterHistoryLoad(agentId, prompt, options);
     this.logger.trace(
       {
