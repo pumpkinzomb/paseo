@@ -80,6 +80,7 @@ export function useImageAttachmentPicker(): UseImageAttachmentPickerResult {
 
       return await normalizePickedImageAssets(result.assets);
     } catch (error) {
+      if (isWeb && isElectronRuntime()) throw error;
       console.error("[ImageAttachmentPicker] Failed to pick image:", error);
       Alert.alert(t("imageAttachmentPicker.errorTitle"), t("imageAttachmentPicker.failedToSelect"));
       return null;

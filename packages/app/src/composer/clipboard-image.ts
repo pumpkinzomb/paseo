@@ -27,3 +27,16 @@ export async function readClipboardImage(
     fileName: "clipboard.png",
   };
 }
+
+/** Read only after an explicit selection of the desktop paste command. */
+export async function readDesktopClipboardImage(
+  readImage: () => Promise<string | null>,
+): Promise<PickedImageAttachmentInput | null> {
+  const base64 = await readImage();
+  if (!base64) return null;
+  return {
+    source: { kind: "data_url", dataUrl: `data:image/png;base64,${base64}` },
+    mimeType: "image/png",
+    fileName: "clipboard.png",
+  };
+}

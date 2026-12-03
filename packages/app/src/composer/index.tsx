@@ -135,9 +135,16 @@ import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import { submitAgentInput } from "@/composer/submit";
-import { dispatchRemoteApprovalReply, selectRemoteApprovalReply } from "@/project-leads/approval-reply";
+import {
+  dispatchRemoteApprovalReply,
+  selectRemoteApprovalReply,
+} from "@/project-leads/approval-reply";
 import { selectLinkedRemoteToolApprovals } from "@/project-leads/remote-approvals";
-import { isIndependentLead, readRemoteProjectLeads, REMOTE_PROJECT_LEADS_KEY } from "@getpaseo/protocol/project-lead-links";
+import {
+  isIndependentLead,
+  readRemoteProjectLeads,
+  REMOTE_PROJECT_LEADS_KEY,
+} from "@getpaseo/protocol/project-lead-links";
 import { ComposerRecall } from "@/composer/recall";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { ComposerKeyboardScopeProvider, useComposerKeyboardScope } from "@/composer/keyboard-scope";
@@ -182,7 +189,8 @@ import { useCheckoutPrStatusQuery } from "@/git/use-pr-status-query";
 import { getForgePresentation } from "@/git/forge";
 import { ForgeBrandIcon } from "@/git/forge-icon";
 import { useComposerForgeAutoAttach } from "./forge-auto-attach";
-import { readClipboardImage } from "./clipboard-image";
+import { readClipboardImage, readDesktopClipboardImage } from "./clipboard-image";
+import { getDesktopHost } from "@/desktop/host";
 import { normalizeNativePastedImages, type NativePastedFile } from "./native-pasted-image";
 import { PluginResourceAttachmentPill, usePluginAttachmentPicker } from "@/plugins";
 import { resolveClientSlashCommand, type ClientSlashCommand } from "@/client-slash-commands";
@@ -1792,14 +1800,30 @@ function ComposerContentImpl({
       const sessions = useSessionStore.getState().sessions;
       const origin = sessions[serverId];
       const coordinator = origin?.agents.get(agentId) ?? origin?.agentDetails.get(agentId);
-      const approvals = !readOnly && !isAgentRunning && !outgoingAttachments.length &&
-        !hasExternalContent && !onSubmitMessageRef.current && coordinator && isIndependentLead(coordinator)
-        ? readRemoteProjectLeads(coordinator.metadata?.[REMOTE_PROJECT_LEADS_KEY]).flatMap((lead) => {
-            const result = selectLinkedRemoteToolApprovals(serverId, lead, sessions[lead.serverId]);
-            return result ? [{ lead, ...result }] : [];
-          })
-        : [];
-      const approval = selectRemoteApprovalReply(outgoingMessage, origin?.agentStreamTail.get(agentId), approvals);
+      const approvals =
+        !readOnly &&
+        !isAgentRunning &&
+        !outgoingAttachments.length &&
+        !hasExternalContent &&
+        !onSubmitMessageRef.current &&
+        coordinator &&
+        isIndependentLead(coordinator)
+          ? readRemoteProjectLeads(coordinator.metadata?.[REMOTE_PROJECT_LEADS_KEY]).flatMap(
+              (lead) => {
+                const result = selectLinkedRemoteToolApprovals(
+                  serverId,
+                  lead,
+                  sessions[lead.serverId],
+                );
+                return result ? [{ lead, ...result }] : [];
+              },
+            )
+          : [];
+      const approval = selectRemoteApprovalReply(
+        outgoingMessage,
+        origin?.agentStreamTail.get(agentId),
+        approvals,
+      );
       const result = await submitAgentInput({
         message: outgoingMessage,
         attachments: outgoingAttachments,
@@ -1895,20 +1919,34 @@ function ComposerContentImpl({
     ],
   );
 
+  const desktopHost = getDesktopHost();
+  const readDesktopPasteImage =
+    desktopHost?.platform === "darwin" ? desktopHost.clipboard?.readImageForPaste : undefined;
+
   const handlePickImage = useCallback(async () => {
-    const newImages = await pickAndPersistImages({
-      pickImages,
-      persister: composerImageAttachmentPersister,
-    });
-    if (newImages.length === 0) return;
-    addImages(newImages);
-  }, [addImages, pickImages]);
+    try {
+      const newImages = await pickAndPersistImages({
+        pickImages,
+        persister: composerImageAttachmentPersister,
+      });
+      if (newImages.length > 0) addImages(newImages);
+    } catch (error) {
+      // The native dialog has already returned; failures here are in the
+      // desktop attachment bridge or local storage, not the file picker.
+      console.error("[Composer] Failed to store picked image", {
+        errorType: error instanceof Error ? error.name : "unknown",
+      });
+      toastErrorRef.current(t("composer.errors.uploadFailed"));
+    }
+  }, [addImages, pickImages, t]);
 
   const handlePasteImage = useCallback(async () => {
     try {
       const newImages = await pickAndPersistImages({
         pickImages: async () => {
-          const image = await readClipboardImage(Clipboard);
+          const image = readDesktopPasteImage
+            ? await readDesktopClipboardImage(readDesktopPasteImage)
+            : await readClipboardImage(Clipboard);
           return image ? [image] : null;
         },
         persister: composerImageAttachmentPersister,
@@ -1922,7 +1960,7 @@ function ComposerContentImpl({
       console.error("[Composer] Failed to paste clipboard image:", error);
       toastErrorRef.current(t("composer.errors.pasteImageFailed"));
     }
-  }, [addImages, t]);
+  }, [addImages, readDesktopPasteImage, t]);
 
   const handleNativePasteImages = useCallback(
     (files: readonly NativePastedFile[]) => {
@@ -2318,7 +2356,7 @@ function ComposerContentImpl({
         },
       },
     ];
-    if (isNative) {
+    if (isNative || readDesktopPasteImage) {
       items.push({
         id: "paste-image",
         label: t("composer.attachments.pasteImage"),
@@ -2353,6 +2391,7 @@ function ComposerContentImpl({
   }, [
     forgePresentation,
     handlePasteImage,
+    readDesktopPasteImage,
     handlePickFile,
     handlePickImage,
     pluginAttachments.menuItems,
