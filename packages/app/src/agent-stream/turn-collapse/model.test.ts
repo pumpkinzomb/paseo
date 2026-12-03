@@ -64,7 +64,40 @@ function collapse(tail: StreamItem[], options: Partial<CollapseTurnsInput> = {})
 const ids = (items: StreamItem[]) => items.map((item) => item.id);
 
 describe("collapseTurns", () => {
-  it("keeps every card of the final reply outside the folded turn", () => {
+  it("keeps the answer above a trailing Send message action, even if another reply follows", () => {
+    const send = shell("send");
+    if (send.payload.source !== "agent") throw new Error("Expected agent tool");
+    send.payload.data.name = "mcp__paseo__send_agent_prompt";
+    send.payload.data.detail = { type: "unknown", input: { prompt: "Review this" }, output: null };
+    const tail = [user("prompt"), reply("substantive-answer"), send];
+    for (const items of [tail, [...tail, reply("sent-confirmation")]]) {
+      const repliesAfterSend = items.slice(3).map((item) => item.id);
+      const closed = collapse(items);
+      expect(ids(closed.tail)).toEqual([
+        "prompt",
+        "substantive-answer",
+        "turn-summary:prompt",
+        ...repliesAfterSend,
+      ]);
+      expect(closed.summaryRowsByHostId.get("prompt")?.tools.paseoActions).toEqual({
+        "Sent message": 1,
+      });
+      expect(closed.hostIdByFoldedMessageId.has("substantive-answer")).toBe(false);
+      expect(closed.hostIdByHiddenRowId.get("send")).toBe("prompt");
+
+      const opened = collapse(items, { expandedHostIds: new Set(["prompt"]) });
+      expect(ids(opened.tail)).toEqual([
+        "prompt",
+        "substantive-answer",
+        "turn-summary:prompt",
+        "send",
+        ...repliesAfterSend,
+      ]);
+      expect([...opened.nestedItemIds]).toEqual(["send"]);
+    }
+  });
+
+  it("keeps every assistant reply and plugin card visible regardless of the fold", () => {
     const items = [
       user("prompt"),
       reply("acknowledgment"),
@@ -75,28 +108,29 @@ describe("collapseTurns", () => {
     const result = collapse(items);
     expect(ids(result.tail)).toEqual([
       "prompt",
+      "acknowledgment",
       "turn-summary:prompt",
       "math/final/left",
       "math/final/right",
     ]);
-    expect(result.hostIdByFoldedMessageId.get("acknowledgment")).toBe("prompt");
+    expect(result.hostIdByFoldedMessageId.has("acknowledgment")).toBe(false);
     expect(result.hostIdByFoldedMessageId.has("final")).toBe(false);
     const expanded = collapse(items, { expandedHostIds: new Set(["prompt"]) });
     expect(ids(expanded.tail)).toEqual([
       "prompt",
-      "turn-summary:prompt",
       "acknowledgment",
+      "turn-summary:prompt",
       "call",
       "math/final/left",
       "math/final/right",
     ]);
-    expect([...expanded.nestedItemIds]).toEqual(["acknowledgment", "call"]);
+    expect([...expanded.nestedItemIds]).toEqual(["call"]);
   });
 
-  it("folds intermediate plugin replies even without tool calls", () => {
+  it("does not fold multiple plugin replies with no actions", () => {
     const result = collapse([user("prompt"), pluginReply("intermediate"), pluginReply("final")]);
-    expect(ids(result.tail)).toEqual(["prompt", "turn-summary:prompt", "math/final/0"]);
-    expect(result.hostIdByFoldedMessageId.get("intermediate")).toBe("prompt");
+    expect(ids(result.tail)).toEqual(["prompt", "math/intermediate/0", "math/final/0"]);
+    expect(result.hostIdByFoldedMessageId.has("intermediate")).toBe(false);
   });
 
   it.each([undefined, "thought", "tool_call"] as const)(
@@ -201,7 +235,7 @@ describe("collapseTurns", () => {
       reply("final"),
     ]);
 
-    expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "final"]);
+    expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "early", "final"]);
     expect(result.tail[1]).toEqual({
       kind: "turn_summary",
       id: "turn-summary:u1",
@@ -211,7 +245,7 @@ describe("collapseTurns", () => {
       tools: expect.objectContaining({ commandCount: 2 }),
     });
     expect(result.summaryRowsByHostId.get("u1")).toBe(result.tail[1]);
-    expect(result.hostIdByFoldedMessageId.get("early")).toBe("u1");
+    expect(result.hostIdByFoldedMessageId.has("early")).toBe(false);
   });
 
   it("shows an expanded turn's work as nested rows between the prompt and the reply", () => {
@@ -233,7 +267,7 @@ describe("collapseTurns", () => {
     expect([...result.summaryRowsByHostId.keys()]).toEqual(["u1"]);
   });
 
-  it("keeps rows after the reply, and turns with no work before the reply, as they are", () => {
+  it("folds actions before and after a reply without folding text-only turns", () => {
     const result = collapse([
       user("u1"),
       shell("c1"),
@@ -243,8 +277,9 @@ describe("collapseTurns", () => {
       reply("r2"),
     ]);
 
-    expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "r1", "after", "u2", "r2"]);
+    expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "r1", "u2", "r2"]);
     expect([...result.summaryRowsByHostId.keys()]).toEqual(["u1"]);
+    expect(result.summaryRowsByHostId.get("u1")?.tools.commandCount).toBe(2);
   });
 
   it("does not fold a turn that only thought before its reply", () => {

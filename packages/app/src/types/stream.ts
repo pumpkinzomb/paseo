@@ -857,8 +857,8 @@ export interface PluginTimelineStreamItem {
 }
 
 /**
- * The row a folded turn leaves between its host and its reply, standing in for the work it
- * hides. Turn collapse produces it from the loaded rows; it is never stored.
+ * The row that stands in for the work hidden by turn collapse, without hiding replies.
+ * Turn collapse produces it from the loaded rows; it is never stored.
  */
 export interface TurnSummaryItem {
   kind: "turn_summary";

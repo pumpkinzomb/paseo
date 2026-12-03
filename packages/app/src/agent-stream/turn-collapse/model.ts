@@ -100,8 +100,15 @@ function summaryRow(
   };
 }
 
-function staysVisibleWhenCollapsed(item: StreamItem): boolean {
-  return isTurnTrigger(item) || item.kind === "compaction" || Boolean(readOpenedBrowserId(item));
+function isFoldableWork(item: StreamItem): boolean {
+  return (
+    !isTurnTrigger(item) &&
+    !readOpenedBrowserId(item) &&
+    (item.kind === "tool_call" ||
+      item.kind === "thought" ||
+      (item.kind === "plugin" &&
+        (item.sourceKind === "tool_call" || item.sourceKind === "thought")))
+  );
 }
 
 function isAssistantReply(item: StreamItem): boolean {
@@ -111,27 +118,9 @@ function isAssistantReply(item: StreamItem): boolean {
   );
 }
 
-function findLastReplyIndex(tail: StreamItem[], start: number, end: number): number {
-  for (let index = end - 1; index >= start; index -= 1) {
-    const item = tail[index]!;
-    if (!isAssistantReply(item)) continue;
-    const messageId = getStreamItemMessageId(item);
-    // A transformer can split one reply into several cards; keep the whole reply visible.
-    while (index > start) {
-      const previous = tail[index - 1]!;
-      if (!isAssistantReply(previous) || getStreamItemMessageId(previous) !== messageId) break;
-      index -= 1;
-    }
-    return index;
-  }
-  return -1;
-}
-
 /**
- * Folds each answered turn behind a summary row under its user message: everything the agent
- * did before its last message collapses into that row, and the last message stays in the chat.
- * A turn folds only once it is complete, its user message is loaded, and it sent messages or
- * called tools before its reply. Reasoning is revealed only when the turn opens.
+ * Fold the work of completed, answered turns without hiding any conversation rows.
+ * The badge replaces the first folded action even when all of the actions follow a reply.
  */
 export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
   const { tail } = input;
@@ -145,20 +134,20 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
   const flushRun = (runEnd: number) => {
     const host = tail[runStart - 1];
     const isClosed = runEnd < tail.length || !input.isLatestTurnOpen;
-    const replyIndex = findLastReplyIndex(tail, runStart, runEnd);
+    const items = tail.slice(runStart, runEnd);
     if (
       !host ||
       (host.kind !== "user_message" && host.kind !== "tool_call") ||
       !isClosed ||
-      replyIndex <= runStart
+      !items.some(isAssistantReply)
     ) {
-      output.push(...tail.slice(runStart, runEnd));
+      output.push(...items);
       return;
     }
-    const folded = tail.slice(runStart, replyIndex);
+    const folded = items.filter(isFoldableWork);
     const tools = summarizeTurn(folded, input.getGroupedCalls);
-    if (!hasWork(tools) && !folded.some(isAssistantReply)) {
-      output.push(...tail.slice(runStart, runEnd));
+    if (!hasWork(tools)) {
+      output.push(...items);
       return;
     }
     const expanded = input.expandedHostIds.has(host.id);
@@ -169,24 +158,26 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
       input.previousSummaryRowsByHostId.get(host.id),
     );
     summaryRowsByHostId.set(host.id, summary);
-    const revealed = expanded
-      ? folded.flatMap<StreamItem>((item) =>
-          item.kind === "tool_call" || item.kind === "thought"
-            ? [...(input.getGroupedCalls(item.id) ?? [item])]
-            : [item],
-        )
-      : folded;
-    for (const item of revealed) {
-      if (staysVisibleWhenCollapsed(item)) continue;
-      hostIdByFoldedMessageId.set(getStreamItemMessageId(item), host.id);
-      if (expanded) nestedItemIds.add(item.id);
-      else hostIdByHiddenRowId.set(item.id, host.id);
+    for (const item of items) {
+      if (!isFoldableWork(item)) {
+        output.push(item);
+        continue;
+      }
+      if (item === folded[0]) output.push(summary);
+      const work =
+        expanded && (item.kind === "tool_call" || item.kind === "thought")
+          ? (input.getGroupedCalls(item.id) ?? [item])
+          : [item];
+      for (const row of work) {
+        hostIdByFoldedMessageId.set(getStreamItemMessageId(row), host.id);
+        if (expanded) {
+          nestedItemIds.add(row.id);
+          output.push(row);
+        } else {
+          hostIdByHiddenRowId.set(row.id, host.id);
+        }
+      }
     }
-    output.push(
-      summary,
-      ...(expanded ? revealed : folded.filter((item) => staysVisibleWhenCollapsed(item))),
-    );
-    output.push(...tail.slice(replyIndex, runEnd));
   };
 
   for (let index = 0; index < tail.length; index += 1) {

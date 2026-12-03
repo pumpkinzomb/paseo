@@ -7,8 +7,8 @@ import { useOverviewSummaryLabel } from "@/tool-calls/detail-level/overview/labe
 import type { TurnSummaryItem } from "@/types/stream";
 
 /**
- * The row a collapsed turn leaves under its user message, styled like a tool-call group.
- * Pressing it opens the turn's rows beneath it.
+ * The badge for a completed turn's tool activity, styled like a tool-call group.
+ * Pressing it reveals the actions in timeline order without moving the conversation.
  */
 export const TurnSummaryLine = memo(function TurnSummaryLine({
   item,

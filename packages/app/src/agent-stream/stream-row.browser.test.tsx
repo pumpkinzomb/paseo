@@ -678,3 +678,89 @@ it("shows a Lead reaction inside exactly one user bubble without an assistant re
     useSessionStore.getState().clearSession(serverId);
   }
 });
+
+it("keeps both chat replies visible when the Send message action is opened and closed", async () => {
+  useSessionStore.getState().initializeSession(wirePaneContext.serverId, null);
+  pluginProbe.transform.mockReset();
+  const query = new QueryClient();
+  const timestamp = new Date();
+  const actionText = "Only the other agent should receive this text.";
+  const items: StreamItem[] = [
+    { ...turnHost, timestamp },
+    {
+      kind: "assistant_message",
+      id: "answer-before-tool",
+      text: "Here is what I found and why it matters.",
+      timestamp,
+    },
+    {
+      kind: "tool_call",
+      id: "send-to-agent",
+      timestamp,
+      payload: {
+        source: "agent",
+        data: {
+          provider: "claude",
+          callId: "send-to-agent",
+          name: "mcp__paseo__send_agent_prompt",
+          status: "completed",
+          error: null,
+          detail: { type: "unknown", input: { prompt: actionText }, output: null },
+        },
+      },
+    },
+    {
+      kind: "assistant_message",
+      id: "answer-after-tool",
+      text: "I sent it to the other agent.",
+      timestamp,
+    },
+  ];
+  host.style.cssText = "display:flex;flex-direction:column;width:600px;height:500px";
+  try {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={query}>
+          <ToastProvider>
+            <PaneFocusProvider
+              value={createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true })}
+            >
+              <AgentStreamView
+                agentId={wirePaneContext.id}
+                serverId={wirePaneContext.serverId}
+                context={wirePaneContext}
+                streamItems={items}
+                streamHead={[]}
+                pendingPermissions={new Map()}
+                turnPresentation={wireTurnPresentation}
+                isInitialHistoryLoading={false}
+                revealInitialHistory
+                readOnly
+                historyPagination={wireHistoryPagination}
+              />
+            </PaneFocusProvider>
+          </ToastProvider>
+        </QueryClientProvider>,
+      );
+    });
+    const summary = page.getByTestId("turn-summary");
+    const before = page.getByText("Here is what I found and why it matters.", { exact: true });
+    const after = page.getByText("I sent it to the other agent.", { exact: true });
+    const action = page.getByText(actionText, { exact: true });
+    await expect.element(summary).toHaveTextContent("Sent message");
+    await expect.element(before).toBeVisible();
+    await expect.element(after).toBeVisible();
+    await expect.element(action).not.toBeInTheDocument();
+    await act(() => summary.click());
+    await expect.element(action).toBeVisible();
+    await expect.element(before).toBeVisible();
+    await expect.element(after).toBeVisible();
+    await act(() => summary.click());
+    await expect.element(action).not.toBeInTheDocument();
+    await expect.element(before).toBeVisible();
+    await expect.element(after).toBeVisible();
+  } finally {
+    query.clear();
+    useSessionStore.getState().clearSession(wirePaneContext.serverId);
+  }
+});
