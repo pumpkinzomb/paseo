@@ -38,7 +38,14 @@ function GmailWakeForm({
     grant.wake?.digest?.timezone ?? "Asia/Seoul"
   );
   const [label, setLabel] = useState(grant.wake?.urgentLabel ?? "");
+  const [recommend, setRecommend] = useState(Boolean(grant.wake?.recommendations));
+  const [topics, setTopics] = useState(grant.wake?.recommendations?.topics.join(", ") ?? "");
+  const [muted, setMuted] = useState(grant.wake?.recommendations?.muted.join(", ") ?? "");
+  const phrases = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
   const parsed = gmailWakeOptions.safeParse({
+    ...(recommend && (digest || reviewNew || legacyLabelOnly)
+      ? { recommendations: { topics: phrases(topics), muted: phrases(muted) } }
+      : {}),
     digest: digest ? { time: time.trim(), timezone: timezone.trim() } : null,
     reviewNew,
     urgentLabel:
@@ -97,6 +104,35 @@ function GmailWakeForm({
           disabled={busy}
           hint="비워도 모든 새 메일을 검토합니다. 지정하면 해당 라벨을 가진 메일을 먼저 보지만, 자동으로 긴급 판정하지 않습니다."
         />
+      ) : null}
+      {digest || reviewNew || legacyLabelOnly ? (
+        <SettingsSwitch
+          label="맞춤 추천"
+          hint="이 리드의 관심 주제와 제외 키워드로 새 메일을 거릅니다. 관심 주제를 비우면 신청·회신·마감 같은 신호만 먼저 확인합니다."
+          value={recommend}
+          onValueChange={setRecommend}
+          disabled={busy}
+        />
+      ) : null}
+      {recommend && (digest || reviewNew || legacyLabelOnly) ? (
+        <>
+          <SettingsInput
+            label="관심 주제 (선택)"
+            hint="쉼표로 구분해 최대 3개, 항목당 2~40자"
+            initialValue={topics}
+            placeholder="예: 투자 상담, 지원사업"
+            onChangeText={setTopics}
+            disabled={busy}
+          />
+          <SettingsInput
+            label="제외 키워드 (선택)"
+            hint="쉼표로 구분해 최대 3개, 항목당 2~40자"
+            initialValue={muted}
+            placeholder="예: 뉴스레터, 광고"
+            onChangeText={setMuted}
+            disabled={busy}
+          />
+        </>
       ) : null}
       <SettingsAction
         label="이 리드의 자동 보고 설정"

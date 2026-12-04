@@ -245,3 +245,42 @@ it("owner diagnostic distinguishes exact grants and attachments; only explicit r
     stop();
   }
 });
+
+it("recommendation preview suppresses routine arrivals without waking the Lead", async () => {
+  vi.useFakeTimers();
+  const event = { agentId: allowedId, kind: "urgent" as const, eventId: "111111111111111111111111" };
+  const wakeForGmail = vi.fn(async () => "accepted");
+  const checkGmail = vi.fn().mockResolvedValueOnce({ recommendationCandidate: false })
+    .mockResolvedValueOnce({ recommendationCandidate: true });
+  const settleGmailWake = vi.fn(async () => {});
+  const server = {
+    builtinHost: {
+      isAgentActive: async () => true,
+      isGmailLead: async () => true,
+      wakeForGmail,
+    },
+    handle: () => {},
+  } as unknown as PluginServerContext;
+  const service = {
+    gmailAccess: async () => [{
+      agentId: allowedId, pending: 1, gap: false,
+      wake: { reviewNew: true, digest: null, urgentLabel: null, recommendations: { topics: [], muted: [] } },
+    }],
+    pollGmail: async () => {},
+    gmailWakes: async () => [event],
+    authorizeGmailWake: async () => true,
+    settleGmailWake,
+    checkGmail,
+  } as unknown as GoogleHostService;
+  const stop = startGmailInbox(server, service);
+  try {
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(checkGmail).toHaveBeenCalledWith(expect.objectContaining({ previewEvent: event.eventId }));
+    expect(wakeForGmail).not.toHaveBeenCalled();
+    expect(settleGmailWake).toHaveBeenCalledWith(event, "accepted");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(wakeForGmail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(event));
+  } finally {
+    stop();
+  }
+});

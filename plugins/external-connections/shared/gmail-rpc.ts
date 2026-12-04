@@ -2,6 +2,14 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
 const agentId = z.uuid();
+const phrase = z.string().trim().min(2).max(40).regex(/^[^\p{Cc}\p{Cf}]+$/u);
+const recommendations = z.object({
+  topics: z.array(phrase).max(3),
+  muted: z.array(phrase).max(3),
+}).strict().refine(
+  (value) => new TextEncoder().encode(JSON.stringify(value)).length <= 300,
+  "Gmail recommendation preferences are too long"
+);
 export const gmailWakeOptions = z
   .object({
     digest: z
@@ -23,6 +31,7 @@ export const gmailWakeOptions = z
       .strict()
       .nullable(),
     reviewNew: z.boolean().optional(),
+    recommendations: recommendations.optional(),
     urgentLabel: z
       .string()
       .trim()

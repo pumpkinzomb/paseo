@@ -54,7 +54,10 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
       onChange={(event) => onChangeText(event.currentTarget.value)}
     />
   ),
-  SettingsSwitch: () => null,
+  SettingsSwitch: ({ label, value, onValueChange }: {
+    label: string; value: boolean; onValueChange(value: boolean): void;
+  }) => <input aria-label={label} type="checkbox" checked={value}
+    onChange={(event) => onValueChange(event.currentTarget.checked)} />,
 }));
 
 afterEach(() => {
@@ -110,4 +113,27 @@ it("diagnoses exact ID without looking at mail, and only probes Gmail on explici
   ).toBeTruthy();
   expect(rpc.diagnose).toHaveBeenLastCalledWith({ agentId: id, verify: true });
   expect(rpc.change).not.toHaveBeenCalled();
+});
+
+it("lets the owner explicitly save recommendation criteria for one Lead", async () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  rpc.access.mockResolvedValue({
+    state: "watching",
+    grants: [{ agentId: id, pending: 0, gap: false,
+      wake: { reviewNew: true, digest: null, urgentLabel: null } }],
+  });
+  rpc.change.mockResolvedValue({ grants: [] });
+  render(<GmailSettings connected />);
+  fireEvent.click(await screen.findByRole("button", { name: "아침 요약과 긴급 확인" }));
+  const toggle = screen.getByRole<HTMLInputElement>("checkbox", { name: "맞춤 추천" });
+  expect(toggle.checked).toBe(false);
+  fireEvent.click(toggle);
+  fireEvent.change(screen.getByRole("textbox", { name: "관심 주제 (선택)" }), { target: { value: "지원사업, IR" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "제외 키워드 (선택)" }), { target: { value: "광고" } });
+  expect(rpc.change).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "이 리드의 자동 보고 설정" }));
+  expect(rpc.change).toHaveBeenCalledWith({ agentId: id, allowed: true,
+    wake: { reviewNew: true, digest: null, urgentLabel: null,
+      recommendations: { topics: ["지원사업", "IR"], muted: ["광고"] } },
+  });
 });

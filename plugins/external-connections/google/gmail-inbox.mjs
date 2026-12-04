@@ -20,6 +20,18 @@ const MAX_AGENTS = 8;
 const MAX_PENDING = 24;
 const MAX_PENDING_WITH_WAKE = 16;
 const SAMPLE = 10;
+const normalize = (value) => value.normalize("NFKC").toLowerCase();
+// A subject signal queues a review, not a claim about the actual deadline or status.
+const actionSignal = /마감|신청|회신|확인 요청|승인|거절|중단|장애|수정 요청|deadline|action required|reply requested|application|interview|outage|decision|approval/u;
+
+export function matchGmailRecommendation(mail, settings) {
+  const text = normalize(`${mail.subject} ${mail.from}`);
+  if (settings.muted.some((item) => text.includes(normalize(item)))) return null;
+  const urgentSignal = actionSignal.test(normalize(mail.subject));
+  const topic = settings.topics.find((item) => text.includes(normalize(item)));
+  if (!topic && (settings.topics.length > 0 || !urgentSignal)) return null;
+  return { ...(topic ? { topic } : {}), actionSignal: urgentSignal };
+}
 
 function failure(code) {
   return new GoogleReadError(code);
@@ -46,7 +58,7 @@ function cleanHeader(headers, key) {
     : "";
 }
 
-/** Trusted adapter; only cursors, opaque routed message IDs and exact agent IDs are persisted in host secure storage. */
+/** Trusted adapter; persists cursors, opaque routing IDs and owner-authored settings only, never email headers. */
 export function createGmailInbox({
   store,
   getAccessToken,
@@ -262,6 +274,9 @@ export function createGmailInbox({
               digest: value.wake.digest,
               reviewNew: value.wake.reviewNew === true,
               urgentLabel: value.wake.urgentLabel,
+              ...(value.wake.recommendations
+                ? { recommendations: value.wake.recommendations }
+                : {}),
               uncertain: value.wake.uncertain === true,
             },
           }
@@ -381,13 +396,17 @@ export function createGmailInbox({
           }
         }
       }),
-    check: (id, signal, kind = "digest") =>
+    check: (id, signal, kind, previewEvent) =>
       serialize(async () => {
         const key = agentKey(id);
         const state = await read();
         const current = state.get(key);
         if (!current) throw failure("GMAIL_AGENT_NOT_AUTHORIZED");
-        const next = await sync(current, signal);
+        if (previewEvent && (!current.wake?.recommendations || !eventsFor(key, current.wake)
+          .some((event) => event.kind === kind && event.eventId === previewEvent)))
+          return { recommendationCandidate: false };
+        const next = previewEvent ? current : await sync(current, signal);
+        const preferences = kind ? next.wake?.recommendations : undefined;
         // Persist the sync before loading envelopes, but leave queued IDs in place
         // if an upstream failure or cancellation prevents delivering the batch.
         if (changed(next, current)) {
@@ -407,11 +426,10 @@ export function createGmailInbox({
                     Number(boosted(right)) - Number(boosted(left))
                 )
             : next.ids;
-        const ids = eligible.slice(0, SAMPLE);
-        const processed = new Set(ids);
-        const sample = (
+        const candidates = (previewEvent || preferences) ? eligible : eligible.slice(0, SAMPLE);
+        const envelopes = (
           await Promise.all(
-            ids.map(async (messageId) => {
+            candidates.map(async (messageId) => {
               const query = new URLSearchParams({ format: "metadata" });
               query.append("metadataHeaders", "From");
               query.append("metadataHeaders", "Subject");
@@ -428,9 +446,24 @@ export function createGmailInbox({
           )
         ).filter(Boolean);
         signal?.throwIfAborted();
+        const matching = preferences
+          ? envelopes.flatMap((mail) => {
+              const recommendation = matchGmailRecommendation(mail, preferences);
+              return recommendation && (kind !== "urgent" || recommendation.actionSignal)
+                ? [{ ...mail, recommendation }]
+                : [];
+            }).sort((a, b) => Number(b.recommendation.actionSignal) - Number(a.recommendation.actionSignal))
+          : envelopes;
+        if (previewEvent) return { recommendationCandidate: matching.length > 0 || (kind === "digest" && next.gap) };
+        const sample = matching.slice(0, SAMPLE);
+        const unreported = new Set(matching.slice(SAMPLE).map((mail) => mail.id));
+        const ids = preferences && kind === "urgent"
+          ? sample.map((mail) => mail.id)
+          : candidates.filter((id) => !unreported.has(id));
+        const processed = new Set(ids);
         // In all-mail review mode, an early triage must not empty the morning digest.
         const preserveDigest =
-          kind === "urgent" && next.wake?.reviewNew && next.wake.digest;
+          kind === "urgent" && next.wake?.reviewNew && next.wake.digest && !preferences;
         const remaining = preserveDigest
           ? next.ids
           : next.ids.filter((mailId) => !processed.has(mailId));
@@ -457,8 +490,8 @@ export function createGmailInbox({
         }
         return {
           gap: next.gap,
-          checkedCount: ids.length,
-          remaining: eligible.length - ids.length,
+          checkedCount: Math.min(ids.length, SAMPLE),
+          remaining: preferences ? matching.length - sample.length : eligible.length - ids.length,
           sample,
         };
       }),

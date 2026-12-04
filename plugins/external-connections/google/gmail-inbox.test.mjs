@@ -347,3 +347,75 @@ test("two messages in one thread survive a transient envelope failure and restar
   );
   assert.equal(result.remaining, 0);
 });
+
+test("personal recommendations preview without consuming mail and only show actionable matching arrivals", async () => {
+  const store = recordsFor();
+  const subjects = {
+    a: "네코챗 투자 상담 신청 마감",
+    b: "네코챗 뉴스레터 신청 안내",
+    c: "네코챗 소개 기사",
+    d: "다른 팀 승인 요청",
+  };
+  let cursor = "100";
+  const inbox = createGmailInbox({
+    store,
+    getAccessToken: async () => "fixture",
+    request: async (url) => {
+      if (url.pathname.endsWith("/profile")) return Response.json({ historyId: "100" });
+      if (url.pathname.endsWith("/history")) return Response.json({
+        historyId: cursor,
+        history: url.searchParams.get("startHistoryId") === cursor ? [] : [{
+          messagesAdded: Object.keys(subjects).map((id) => ({ message: { id } })),
+        }],
+      });
+      assert.equal(url.searchParams.get("format"), "metadata");
+      return Response.json({ payload: { headers: [
+        { name: "Subject", value: subjects[url.pathname.split("/").at(-1)] },
+      ], body: { data: "DO NOT EXPOSE" } } });
+    },
+  });
+  await inbox.change("owner-lead", true);
+  await inbox.configureWake("owner-lead", {
+    digest: null, reviewNew: true, urgentLabel: null,
+    recommendations: { topics: ["네코챗"], muted: ["뉴스레터"] },
+  });
+  cursor = "101";
+  await inbox.poll();
+  const [event] = await inbox.wakes();
+  assert.deepEqual(await inbox.check("owner-lead", undefined, "urgent", "invalid"),
+    { recommendationCandidate: false });
+  assert.deepEqual(await inbox.check("owner-lead", undefined, "urgent", event.eventId),
+    { recommendationCandidate: true });
+  assert.equal((await inbox.list())[0].pending, 4);
+  await inbox.settleWake(event, "accepted");
+  const picked = await inbox.check("owner-lead", undefined, "urgent");
+  assert.deepEqual(picked.sample, [{
+    id: "a", from: "", subject: subjects.a,
+    recommendation: { topic: "네코챗", actionSignal: true },
+  }]);
+  assert.equal((await inbox.check("owner-lead", undefined, "urgent")).sample.length, 0);
+  const manual = await inbox.check("owner-lead");
+  assert.deepEqual(manual.sample.map((mail) => mail.id), ["b", "c", "d"]);
+  assert.ok(manual.sample.every((mail) => !("recommendation" in mail)));
+  assert.equal(JSON.stringify([...store.records]).includes("DO NOT EXPOSE"), false);
+});
+
+test("recommendation reference cases separate project relevance from urgency", async () => {
+  const { matchGmailRecommendation } = await import("./gmail-inbox.mjs");
+  const cases = [
+    { subject: "ＮｅｋｏＣｈａｔ: application deadline", from: "official.invalid", expected: { topic: "NekoChat", actionSignal: true } },
+    { subject: "NekoChat industry recap", from: "official.invalid", expected: { topic: "NekoChat", actionSignal: false } },
+    { subject: "NekoChat newsletter: deadline", from: "official.invalid", expected: null },
+    { subject: "Different company: application deadline", from: "official.invalid", expected: null },
+  ];
+  for (const { subject, from, expected } of cases)
+    assert.deepEqual(matchGmailRecommendation({ subject, from }, {
+      topics: ["NekoChat"], muted: ["newsletter"],
+    }), expected, subject);
+  assert.deepEqual(matchGmailRecommendation({
+    subject: "결제 장애 확인 요청", from: "support.invalid",
+  }, { topics: [], muted: [] }), { actionSignal: true });
+  assert.equal(matchGmailRecommendation({
+    subject: "이번 주 업데이트", from: "support.invalid",
+  }, { topics: [], muted: [] }), null);
+});

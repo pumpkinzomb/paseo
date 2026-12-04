@@ -24,6 +24,10 @@ const gmailCheckResult = z.object({
         from: z.string().max(320),
         subject: z.string().max(320),
         priorityHint: z.literal("owner-label").optional(),
+        recommendation: z.object({
+          topic: z.string().max(40).optional(),
+          actionSignal: z.boolean(),
+        }).optional(),
       })
     )
     .max(10),
@@ -76,6 +80,8 @@ export function startGmailInbox(
   let failed = false;
   let active = false;
   const lifetime = new AbortController();
+  // Keep only a boolean for the active event, never the subject or sender.
+  const positivePreviews = new Map<string, { eventId: string; expiresAt: number }>();
   const isAgentActive = server.builtinHost?.isAgentActive;
   const isGmailLead = server.builtinHost?.isGmailLead;
   const wakeForGmail = server.builtinHost?.wakeForGmail;
@@ -179,6 +185,7 @@ export function startGmailInbox(
     active = true;
     try {
       let autoReview = false;
+      const recommendFor = new Set<string>();
       for (const grant of await service.gmailAccess()) {
         if (lifetime.signal.aborted) return;
         if (!(await isAgentActive(grant.agentId))) {
@@ -193,8 +200,11 @@ export function startGmailInbox(
           (await isGmailLead(grant.agentId))
         ) {
           autoReview = true;
+          if (grant.wake?.recommendations) recommendFor.add(grant.agentId);
         }
       }
+      for (const key of positivePreviews.keys())
+        if (!recommendFor.has(key.slice(0, key.lastIndexOf(":")))) positivePreviews.delete(key);
       if (
         autoReview &&
         isGmailLead &&
@@ -209,14 +219,37 @@ export function startGmailInbox(
             (await isGmailLead(event.agentId)) &&
             (await service.authorizeGmailWake(event));
           if (!(await stillAuthorized())) continue;
+          const previewKey = `${event.agentId}:${event.kind}`;
+          const cached = positivePreviews.get(previewKey);
+          if (recommendFor.has(event.agentId) &&
+            (!cached || cached.eventId !== event.eventId || Date.now() >= cached.expiresAt)) {
+            const preview = z.object({ recommendationCandidate: z.boolean() }).parse(
+              await service.checkGmail({
+                agentId: event.agentId,
+                kind: event.kind,
+                previewEvent: event.eventId,
+                signal: lifetime.signal,
+              })
+            );
+            if (!(await stillAuthorized())) continue;
+            if (!preview.recommendationCandidate) {
+              await service.settleGmailWake(event, "accepted");
+              continue;
+            }
+            positivePreviews.set(previewKey, {
+              eventId: event.eventId, expiresAt: Date.now() + 10 * 60_000,
+            });
+          }
           // The secure-state transaction is over. This may synchronously open
           // the destination Lead, which must be able to re-read Gmail grants.
           const outcome = await wakeForGmail({
             ...event,
             stillAuthorized,
           }).catch(() => "uncertain" as const);
-          if (outcome === "accepted" || outcome === "uncertain")
+          if (outcome === "accepted" || outcome === "uncertain") {
+            positivePreviews.delete(previewKey);
             await service.settleGmailWake(event, outcome);
+          }
         }
       }
       failed = false;

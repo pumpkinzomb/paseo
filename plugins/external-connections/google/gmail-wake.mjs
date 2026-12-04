@@ -30,6 +30,23 @@ export function assertWakeSettings(input) {
     throw new Error("GMAIL_WAKE_SETTINGS_INVALID");
   if (input.reviewNew !== undefined && typeof input.reviewNew !== "boolean")
     throw new Error("GMAIL_WAKE_SETTINGS_INVALID");
+  if (input.recommendations !== undefined) {
+    const settings = input.recommendations;
+    if (
+      !settings ||
+      Object.keys(settings).length !== 2 ||
+      Buffer.byteLength(JSON.stringify(settings)) > 300 ||
+      ![settings.topics, settings.muted].every(
+        (list) =>
+          Array.isArray(list) &&
+          list.length <= 3 &&
+          list.every((phrase) =>
+            typeof phrase === "string" && phrase === phrase.trim() &&
+            phrase.length >= 2 && phrase.length <= 40 && !/[\p{Cc}\p{Cf}]/u.test(phrase)
+          )
+      )
+    ) throw new Error("GMAIL_WAKE_SETTINGS_INVALID");
+  }
   if (input.digest !== null) {
     if (
       typeof input.digest?.time !== "string" ||
@@ -93,6 +110,9 @@ export function configureWake(previous, settings, labelId, count, now) {
         labelId !== null &&
         previous.labelId === labelId));
   const sameBoost = sameUrgent && previous.labelId === labelId;
+  const sameCriteria =
+    JSON.stringify(previous?.recommendations ?? null) ===
+    JSON.stringify(settings.recommendations ?? null);
   const sameDigest =
     digest &&
     previous?.digest?.time === digest.time &&
@@ -101,12 +121,13 @@ export function configureWake(previous, settings, labelId, count, now) {
     digest,
     reviewNew,
     urgentLabel: settings.urgentLabel,
+    ...(settings.recommendations ? { recommendations: settings.recommendations } : {}),
     labelId,
     flags: sameUrgent ? previous.flags : "0".repeat(count),
     boost: sameBoost ? previous.boost ?? "0".repeat(count) : "0".repeat(count),
     last: digest ? last : null,
-    digestEvent: sameDigest ? previous?.digestEvent ?? null : null,
-    urgentEvent: sameUrgent ? previous.urgentEvent : null,
+    digestEvent: sameDigest && sameCriteria ? previous?.digestEvent ?? null : null,
+    urgentEvent: sameUrgent && sameCriteria ? previous.urgentEvent : null,
     uncertain: false,
   };
 }
