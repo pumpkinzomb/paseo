@@ -3125,6 +3125,9 @@ export const ja: TranslationResources = {
         },
       },
       workspaces: {
+        archiveAfterMergeTitle: "PR のマージ後にワークスペースをアーカイブ",
+        archiveAfterMergeHint: "プルリクエストがマージされると、未コミットの変更がない Neko Agent のワークスペースを自動でアーカイブします。",
+        archiveUpdateFailed: "ワークスペースの設定を更新できませんでした",
         unavailable: "ワークスペースを管理するにはこのホストに接続してください",
       },
       terminalProfiles: {

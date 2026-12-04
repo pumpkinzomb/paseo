@@ -3126,6 +3126,9 @@ export const ar: TranslationResources = {
         },
       },
       workspaces: {
+        archiveAfterMergeTitle: "أرشفة مساحات العمل بعد دمج طلب السحب",
+        archiveAfterMergeHint: "أرشفة مساحات عمل Neko Agent التي لا تحتوي على تغييرات غير محفوظة تلقائيًا عند دمج طلب السحب الخاص بها.",
+        archiveUpdateFailed: "تعذّر تحديث إعدادات مساحة العمل",
         unavailable: "Connect to this host to manage workspaces",
       },
       terminalProfiles: {

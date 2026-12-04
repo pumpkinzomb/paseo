@@ -21,7 +21,7 @@ export async function ensureRegisteredDaemon(
     return registration;
   }
   return ports.registerColdStart(registration, async () => {
-    if (await ports.readLive()) throw Error("Another daemon appeared during Paseo startup");
+    if (await ports.readLive()) throw Error("Another daemon appeared during Neko Agent startup");
     await ports.authorizeColdStart();
     const { spawned, instance } = await ports.start();
     if (
@@ -29,7 +29,7 @@ export async function ensureRegisteredDaemon(
       instance.listen !== registration.listen || !Number.isSafeInteger(instance.pid) ||
       instance.pid <= 0 || !instance.startedAt ||
       (instance.pid === registration.pid && instance.startedAt === registration.startedAt)
-    ) throw Error("The started daemon does not match Paseo's registered workspace");
+    ) throw Error("The started daemon does not match the Neko Agent registered workspace");
     const next = { ...registration, pid: instance.pid, startedAt: instance.startedAt };
     await ports.verify(next);
     return next;

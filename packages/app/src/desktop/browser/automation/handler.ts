@@ -273,7 +273,7 @@ async function handleBrowserAutomationRequest(params: {
         requestId: request.requestId,
         code: "browser_unsupported",
         message:
-          "Agent browser isolation requires a connected and updated Paseo daemon and desktop app.",
+          "Agent browser isolation requires a connected and updated Neko Agent daemon and desktop app.",
       }),
     });
     return;
@@ -392,7 +392,7 @@ async function handleBrowserAutomationRequest(params: {
         requestId: request.requestId,
         code: "browser_unsupported",
         message:
-          "This isolated tab uses the public network. Call browser_new_tab with the localhost URL from the workspace on the machine running the service to use its existing Paseo host route.",
+          "This isolated tab uses the public network. Call browser_new_tab with the localhost URL from the workspace on the machine running the service to use its existing Neko Agent host route.",
       }),
     });
     return;

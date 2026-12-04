@@ -3134,6 +3134,9 @@ export const ptBR: TranslationResources = {
         },
       },
       workspaces: {
+        archiveAfterMergeTitle: "Arquivar espaços de trabalho após mesclar um PR",
+        archiveAfterMergeHint: "Arquiva automaticamente os espaços de trabalho do Neko Agent sem alterações pendentes quando a solicitação de pull é mesclada.",
+        archiveUpdateFailed: "Não foi possível atualizar as configurações do espaço de trabalho",
         unavailable: "Conecte-se a este host para gerenciar workspaces",
       },
       terminalProfiles: {

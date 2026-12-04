@@ -3704,6 +3704,9 @@ export const en = {
         },
       },
       workspaces: {
+        archiveAfterMergeTitle: "Archive workspaces after merging a PR",
+        archiveAfterMergeHint: "Automatically archive clean Neko Agent workspaces after their pull request is merged.",
+        archiveUpdateFailed: "Could not update workspace settings",
         unavailable: "Connect to this host to manage workspaces",
       },
       terminalProfiles: {

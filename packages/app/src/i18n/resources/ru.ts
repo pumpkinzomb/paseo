@@ -3151,6 +3151,9 @@ export const ru: TranslationResources = {
         },
       },
       workspaces: {
+        archiveAfterMergeTitle: "Архивировать рабочие области после слияния PR",
+        archiveAfterMergeHint: "Автоматически архивирует рабочие области Neko Agent без незакоммиченных изменений после слияния их запроса на внесение изменений.",
+        archiveUpdateFailed: "Не удалось обновить настройки рабочей области",
         unavailable: "Подключитесь к этому хосту, чтобы управлять рабочими пространствами",
       },
       terminalProfiles: {

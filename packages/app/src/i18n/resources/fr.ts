@@ -3162,6 +3162,9 @@ export const fr: TranslationResources = {
         },
       },
       workspaces: {
+        archiveAfterMergeTitle: "Archiver les espaces de travail après la fusion d’une PR",
+        archiveAfterMergeHint: "Archive automatiquement les espaces de travail Neko Agent sans modifications en attente après la fusion de leur demande de tirage.",
+        archiveUpdateFailed: "Impossible de mettre à jour les paramètres de l’espace de travail",
         unavailable: "Connectez-vous à cet hôte pour gérer les espaces de travail",
       },
       terminalProfiles: {

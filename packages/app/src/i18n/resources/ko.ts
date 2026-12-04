@@ -3586,6 +3586,9 @@ export const ko: TranslationResources = {
         },
       },
       workspaces: {
+        archiveAfterMergeTitle: "PR 병합 후 워크스페이스 보관",
+        archiveAfterMergeHint: "연결된 풀 리퀘스트가 병합되면 변경 사항이 없는 Neko Agent 워크스페이스를 자동으로 보관합니다.",
+        archiveUpdateFailed: "워크스페이스 설정을 업데이트하지 못했습니다",
         unavailable: "워크스페이스를 관리하려면 이 호스트에 연결하세요",
       },
       terminalProfiles: {

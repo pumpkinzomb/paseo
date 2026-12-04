@@ -831,7 +831,7 @@ describe("mountBrowserAutomationHandler", () => {
           error: {
             code: "browser_unsupported",
             message:
-              "Agent browser isolation requires a connected and updated Paseo daemon and desktop app.",
+              "Agent browser isolation requires a connected and updated Neko Agent daemon and desktop app.",
             retryable: false,
           },
         },

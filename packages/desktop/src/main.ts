@@ -1226,7 +1226,7 @@ async function bootstrap(): Promise<void> {
   ipcMain.handle("paseo:usage:authenticate", (event, sourceId: unknown) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
     if (!owner || event.senderFrame !== event.sender.mainFrame) {
-      throw new Error("Authentication must start from the Paseo window.");
+      throw new Error("Authentication must start from the Neko Agent window.");
     }
     return authenticateUsage(sourceId);
   });

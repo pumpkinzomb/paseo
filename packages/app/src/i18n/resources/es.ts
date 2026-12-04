@@ -2224,7 +2224,7 @@ export const es: TranslationResources = {
   serviceUrl: {
     title: "Servicio abiertoURL",
     message: "¿Abrir{{url}}?",
-    inPaseo: "EnPaseo",
+    inPaseo: "En Neko Agent",
     externalBrowser: "Navegador externo",
     dontAskAgain: "no vuelvas a preguntar",
   },
@@ -3157,6 +3157,9 @@ export const es: TranslationResources = {
         },
       },
       workspaces: {
+        archiveAfterMergeTitle: "Archivar espacios de trabajo al fusionar una PR",
+        archiveAfterMergeHint: "Archiva automáticamente los espacios de trabajo de Neko Agent sin cambios pendientes al fusionar su solicitud de cambios.",
+        archiveUpdateFailed: "No se pudo actualizar la configuración del espacio de trabajo",
         unavailable: "Connect to this host to manage workspaces",
       },
       terminalProfiles: {

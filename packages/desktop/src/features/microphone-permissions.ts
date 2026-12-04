@@ -16,8 +16,8 @@ export function registerMicrophonePermissionHandlers(): void {
           ? "음성 기능을 사용하려면 macOS에서 이 앱의 마이크 접근을 허용해주세요."
           : "Allow microphone access for this app in macOS to use voice features.",
         detail: korean
-          ? "개인정보 보호 및 보안 → 마이크에서 현재 실행 중인 Paseo 또는 Electron을 허용한 뒤 앱을 다시 열어주세요."
-          : "In Privacy & Security → Microphone, allow the running Paseo or Electron app, then quit and reopen the app.",
+          ? "개인정보 보호 및 보안 → 마이크에서 현재 실행 중인 Neko Agent 또는 Electron을 허용한 뒤 앱을 다시 열어주세요."
+          : "In Privacy & Security → Microphone, allow the running Neko Agent or Electron app, then quit and reopen the app.",
         buttons: korean ? ["설정 열기", "취소"] : ["Open Settings", "Cancel"],
         defaultId: 0,
         cancelId: 1,

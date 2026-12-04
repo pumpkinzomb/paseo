@@ -115,7 +115,7 @@ export async function initializeRegisteredDaemonConnection(): Promise<void> {
     authorizeColdStart: async () => {
       const bundle = path.join(os.homedir(), "Documents", "Paseo", "Paseo.app");
       if (app.getAppPath() !== path.join(bundle, "Contents", "Resources", "app.asar"))
-        throw Error("Cold server start requires the installed Paseo app");
+        throw Error("Cold server start requires the installed Neko Agent app");
       const signed = await verifySignedInstalledBundle(bundle, INSTALLED_MAINTENANCE_TRUST.teamId);
       const { receipt } = await readInstalledMaintenancePredecessor(os.homedir());
       if (signed.version !== previous.version || signed.revision !== receipt.revision ||

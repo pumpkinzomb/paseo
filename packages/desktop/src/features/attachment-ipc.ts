@@ -21,7 +21,7 @@ const handlers = {
 export function registerAttachmentIpc(isTrustedSender: (event: IpcMainInvokeEvent) => boolean) {
   ipcMain.handle("paseo:attachments:invoke", async (event, method: unknown, args: unknown) => {
     if (!isTrustedSender(event))
-      throw Error("Attachment commands require the Paseo application frame.");
+      throw Error("Attachment commands require the Neko Agent application frame.");
     if (typeof method !== "string" || !Object.hasOwn(handlers, method))
       throw Error("Unknown attachment command.");
     if (typeof args !== "object" || args === null || Array.isArray(args))

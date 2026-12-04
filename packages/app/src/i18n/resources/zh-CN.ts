@@ -3054,6 +3054,9 @@ export const zhCN: TranslationResources = {
         },
       },
       workspaces: {
+        archiveAfterMergeTitle: "合并拉取请求后归档工作区",
+        archiveAfterMergeHint: "拉取请求合并后，自动归档没有未提交更改的 Neko Agent 工作区。",
+        archiveUpdateFailed: "无法更新工作区设置",
         unavailable: "连接到这个 Host 以管理 Workspace",
       },
       terminalProfiles: {

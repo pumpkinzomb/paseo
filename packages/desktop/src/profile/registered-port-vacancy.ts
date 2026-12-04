@@ -10,11 +10,11 @@ export async function assertRegisteredPortVacant(listen: string) {
     socket.setTimeout(1000);
     socket.once("connect", () => {
       socket.destroy();
-      reject(Error("The registered Paseo port is already in use"));
+      reject(Error("The registered Neko Agent port is already in use"));
     });
     socket.once("timeout", () => {
       socket.destroy();
-      reject(Error("Could not confirm that the registered Paseo port is free"));
+      reject(Error("Could not confirm that the registered Neko Agent port is free"));
     });
     socket.once("error", (error: NodeJS.ErrnoException) => {
       if (error.code === "ECONNREFUSED") resolve();
