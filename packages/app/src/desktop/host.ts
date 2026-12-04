@@ -325,6 +325,7 @@ export interface DesktopHostBridge {
   clipboard?: { readImageForPaste(): Promise<string | null> };
   windowChromeMode?: string;
   invoke?: DesktopInvokeBridge["invoke"];
+  attachments?: { invoke(command: string, args: Record<string, unknown>): Promise<unknown> };
   getPendingOpenProject?: () => Promise<string | null>;
   agentNavigation?: DesktopAgentNavigationBridge;
   events?: DesktopEventsBridge;

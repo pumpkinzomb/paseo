@@ -73,6 +73,7 @@ import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
 import { resolveAppIconPath } from "./features/stamped-icon.js";
 import { setupApplicationMenu } from "./features/menu.js";
 import { readScreenshotForPaste } from "./features/clipboard-image-paste.js";
+import { registerAttachmentIpc } from "./features/attachment-ipc.js";
 import {
   BROWSER_NEW_TAB_REQUEST_EVENT,
   buildBrowserPopupWebPreferences,
@@ -1179,6 +1180,18 @@ async function bootstrap(): Promise<void> {
   });
   ensureNotificationCenterRegistration();
   registerDaemonManager();
+  registerAttachmentIpc((event) => {
+    const sender = event.sender;
+    if (!localUpdateWindowIds.has(sender.id) || sender.isDestroyed()) return false;
+    if (isTrustedLocalUpdateSender(event, sender)) return true;
+    // Development loads the explicitly configured dev server instead of paseo://app.
+    if (app.isPackaged || !event.senderFrame || sender.mainFrame !== event.senderFrame) return false;
+    try {
+      return new URL(event.senderFrame.url).origin === new URL(DEV_SERVER_URL).origin;
+    } catch {
+      return false;
+    }
+  });
   // No local approval manifest means no update capability or button.
   // Exact signed/approved updates alone use the scoped handoff coordinator;
   // ordinary registered daemon controls remain connection-only.

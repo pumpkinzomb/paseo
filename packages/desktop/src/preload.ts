@@ -90,6 +90,10 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
   windowChromeMode: readWindowChromeMode(),
   invoke: (command: string, args?: Record<string, unknown>) =>
     ipcRenderer.invoke("paseo:invoke", command, args),
+  attachments: {
+    invoke: (command: string, args: Record<string, unknown>) =>
+      ipcRenderer.invoke("paseo:attachments:invoke", command, args),
+  },
   getPendingOpenProject: () =>
     ipcRenderer.invoke("paseo:get-pending-open-project") as Promise<string | null>,
   agentNavigation: {
