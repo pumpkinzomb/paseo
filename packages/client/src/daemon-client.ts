@@ -6800,6 +6800,15 @@ export class DaemonClient {
     });
   }
 
+  async manageOwnerMemory(operation: import("@getpaseo/protocol/messages").OwnerMemoryOperation) {
+    const reply = await this.sendCorrelatedSessionRequest({
+      message: {type: "owner.memory.manage.request", operation},
+      responseType: "owner.memory.manage.response",
+    });
+    if (!reply.memory) throw new Error(reply.error ?? "Personal memory is unavailable.");
+    return reply.memory;
+  }
+
   async getDaemonConfig(
     requestId?: string,
   ): Promise<{ requestId: string; config: MutableDaemonConfig }> {

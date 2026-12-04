@@ -1,4 +1,5 @@
 import { stripAvatarContext } from "../avatar-context.js";
+import { stripOwnerMemory } from "../owner-memory.js";
 import { stripLeadObjective } from "../lead-objective.js";
 import {
   AVATAR_GESTURE_PREFIX,
@@ -161,6 +162,7 @@ export function prepareAgentMessage(
       !isSystemInjectedEnvelope(submittedText) &&
       stripAvatarContext(submittedText) === submittedText &&
       stripLeadObjective(submittedText) === submittedText &&
+      stripOwnerMemory(submittedText) === submittedText &&
       !submittedText.startsWith(AVATAR_GESTURE_PREFIX)
     ) {
       return { prompt, messageId: id };
@@ -190,7 +192,7 @@ export function projectAgentMessages(
     const { leadReaction, ...withoutReaction } = item;
     item = {
       ...(options?.providerInput ? withoutReaction : item),
-      text: stripAvatarContext(stripLeadObjective(item.text)),
+      text: stripOwnerMemory(stripAvatarContext(stripLeadObjective(item.text))),
     };
   }
   if (item.type === "user_message") {

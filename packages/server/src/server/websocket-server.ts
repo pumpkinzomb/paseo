@@ -14,6 +14,7 @@ import {
 import { sendPreparedPromptToAgent, sendPromptToAgent } from "./agent/agent-prompt.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { ProjectLeadReports } from "./agent/project-lead-reports.js";
+import { OwnerMemory } from "./agent/owner-memory.js";
 import { ProjectRetrospectives } from "./agent/project-retrospectives.js";
 import { ProjectRetrospectiveStore } from "./agent/project-retrospective-store.js";
 import { HOST_ROUTE_OPCODE } from "@getpaseo/protocol/binary-frames/index";
@@ -597,6 +598,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly contextRecoveryStop = new AbortController();
   readonly agentMessages: AgentMessageDelivery;
   readonly projectLeadReports: ProjectLeadReports;
+  private readonly ownerMemory: OwnerMemory;
   readonly projectRetrospectives: ProjectRetrospectives;
   private readonly creationService: CreationService;
   private readonly projectRegistry: ProjectRegistry;
@@ -840,6 +842,7 @@ export class VoiceAssistantWebSocketServer {
       attention: (coordinatorId) => agentManager.markAgentUnread(coordinatorId),
       now: Date.now,
     });
+    this.ownerMemory = new OwnerMemory(paseoHome);
     this.projectRetrospectives = new ProjectRetrospectives({
       store: new ProjectRetrospectiveStore(join(paseoHome, "project-retrospectives.json")),
       agents: this.agentStorage,
@@ -1908,6 +1911,7 @@ export class VoiceAssistantWebSocketServer {
       sourceId: options.sourceId,
       isOwnerTaskSourceCurrent: options.isOwnerTaskSourceCurrent,
       projectRetrospectives: this.projectRetrospectives,
+      ownerMemory: this.ownerMemory,
       isolatedOwnerStorageProjectIds: this.isolatedOwnerStorageProjectIds,
       nativeDesktopOwnerStorage: this.nativeDesktopOwnerStorage,
       installedOwnerStorage: this.installedOwnerStorage,
@@ -2337,6 +2341,7 @@ export class VoiceAssistantWebSocketServer {
         defaultAssistantWorkspaceCreation: true,
         defaultAssistantContextHandoff: true,
         leadIdentitySettings: true,
+        ownerMemory: true,
         defaultAssistantConversations: true,
         assistantOriginalHistory: true,
         assistantOriginalHistorySources: true,

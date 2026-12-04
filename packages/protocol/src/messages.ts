@@ -1992,6 +1992,39 @@ export const AgentSkillsImportLegacySelectionRequestSchema = z
   })
   .strict();
 
+export const OwnerMemorySnapshotSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  enabled: z.boolean(),
+  entries: z.array(z.object({
+    key: z.string().min(1).max(60),
+    text: z.string().min(1).max(600),
+    updatedAt: z.iso.datetime(),
+    source: z.discriminatedUnion("kind", [
+      z.object({kind: z.literal("settings")}).strict(),
+      z.object({kind: z.literal("conversation"), agentId: z.string().max(200), messageId: z.string().max(200).optional()}).strict(),
+    ]),
+  }).strict()).max(64),
+}).strict();
+export type OwnerMemorySnapshot = z.infer<typeof OwnerMemorySnapshotSchema>;
+const memoryName = z.string().trim().min(1).max(60);
+const memoryRevision = z.number().int().nonnegative().optional();
+export const OwnerMemoryOperationSchema = z.discriminatedUnion("kind", [
+  z.object({kind: z.literal("read")}).strict(),
+  z.object({kind: z.literal("save"), key: memoryName, text: z.string().trim().min(1).max(600), revision: memoryRevision}).strict(),
+  z.object({kind: z.literal("remove"), key: memoryName, revision: memoryRevision}).strict(),
+  z.object({kind: z.literal("toggle"), enabled: z.boolean(), revision: memoryRevision}).strict(),
+]);
+export type OwnerMemoryOperation = z.infer<typeof OwnerMemoryOperationSchema>;
+export const OwnerMemoryRequestMessageSchema = z.object({
+  type: z.literal("owner.memory.manage.request"),
+  requestId: z.string(),
+  operation: OwnerMemoryOperationSchema,
+}).strict();
+export const OwnerMemoryResponseMessageSchema = z.object({
+  type: z.literal("owner.memory.manage.response"),
+  payload: z.object({requestId: z.string(), memory: OwnerMemorySnapshotSchema.nullable(), error: z.string().nullable()}),
+}).strict();
+
 export const GetDaemonConfigRequestMessageSchema = z.object({
   type: z.literal("get_daemon_config_request"),
   requestId: z.string(),
@@ -4474,6 +4507,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentSkillsUninstallRequestSchema,
   AgentSkillsSaveSelectionRequestSchema,
   AgentSkillsImportLegacySelectionRequestSchema,
+  OwnerMemoryRequestMessageSchema,
   GetDaemonConfigRequestMessageSchema,
   SetDaemonConfigRequestMessageSchema,
   ProjectStorageManageRequestSchema,
@@ -5051,6 +5085,7 @@ export const ServerInfoStatusPayloadSchema = z
         defaultAssistantWorkspaceCreation: z.boolean().optional(),
         defaultAssistantContextHandoff: z.boolean().optional(),
         leadIdentitySettings: z.boolean().optional(),
+        ownerMemory: z.boolean().optional(),
         defaultAssistantConversations: z.boolean().optional(),
         assistantOriginalHistory: z.boolean().optional(),
         assistantOriginalHistorySources: z.boolean().optional(),
@@ -8643,6 +8678,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   HubManagementDaemonDisconnectResponseSchema,
   HubManagementDaemonPermissionsUpdateResponseSchema,
   DiagnosticsResponseSchema,
+  OwnerMemoryResponseMessageSchema,
   GetDaemonConfigResponseMessageSchema,
   SetDaemonConfigResponseMessageSchema,
   ProjectStorageManageResponseSchema,

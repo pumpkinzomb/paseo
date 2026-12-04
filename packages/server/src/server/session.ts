@@ -1,3 +1,4 @@
+import { parseOwnerMemoryCommand, withOwnerMemory, type OwnerMemory } from "./agent/owner-memory.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { serializeProjectLeadCreation } from "./agent/project-lead-links.js";
@@ -598,6 +599,7 @@ function taskFinalizationOptions(options: SessionOptions) {
 
 export interface SessionOptions {
   projectRetrospectives?: ProjectRetrospectives;
+  ownerMemory?: OwnerMemory;
   nativeDesktopOwnerStorage?: boolean;
   installedOwnerStorage?: () => Promise<boolean>;
   isolatedOwnerStorageProjectIds?: readonly string[];
@@ -913,6 +915,7 @@ export class Session {
   private readonly isolatedOwnerStorageProjectIds: ReadonlySet<string>;
   private readonly answerVoiceBridge: SessionOptions["voiceBridge"];
   private readonly isOwnerTaskSourceCurrent: SessionOptions["isOwnerTaskSourceCurrent"];
+  private readonly ownerMemory: SessionOptions["ownerMemory"];
   private readonly projectRetrospectives: SessionOptions["projectRetrospectives"];
   private appVersion: string | null;
   private clientCapabilities: ReadonlySet<ClientCapability>;
@@ -1311,6 +1314,7 @@ export class Session {
     this.answerVoiceBridge = voiceBridge;
     this.isOwnerTaskSourceCurrent = options.isOwnerTaskSourceCurrent;
     this.projectRetrospectives = options.projectRetrospectives;
+    this.ownerMemory = options.ownerMemory;
     this.nativeDesktopOwnerStorage = options.nativeDesktopOwnerStorage === true;
     this.installedOwnerStorage = options.installedOwnerStorage;
     this.isolatedOwnerStorageProjectIds = new Set(options.isolatedOwnerStorageProjectIds);
@@ -4039,6 +4043,8 @@ export class Session {
           },
         });
         return undefined;
+      case "owner.memory.manage.request":
+        return this.handleOwnerMemory(msg, source);
       case "get_daemon_config_request":
         this.emit({
           type: "get_daemon_config_response",
@@ -12215,6 +12221,46 @@ export class Session {
     }
   }
 
+  private nativeMemoryOwner(source?: object): boolean {
+    return Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) &&
+      !this.isCleanedUp && this.authorization.allowsPermission("workspace.manage") &&
+      this.authorization.allowsPermission("access.manage");
+  }
+
+  private async handleOwnerMemory(
+    msg: Extract<SessionInboundMessage, {type: "owner.memory.manage.request"}>,
+    source?: object,
+  ): Promise<void> {
+    const authorize = () => this.nativeMemoryOwner(source);
+    const operation = msg.operation;
+    let memory = null;
+    let error: string | null = null;
+    try {
+      if (!authorize() || !this.ownerMemory) throw Error("Open the direct native owner connection to manage memory.");
+      if (operation.kind !== "read" && operation.revision === undefined)
+        throw Error("Reload memory before editing.");
+      memory = await this.ownerMemory.apply(operation, authorize);
+    } catch (err) {
+      error = err instanceof Error && (err.message.startsWith("Memory changed") || err.message.startsWith("Open the direct"))
+        ? err.message : "Could not manage personal memory. Check the input and reload.";
+    }
+    // Never broadcast private contents, even if the originating attachment disappeared.
+    this.delivery.reply({
+      type: "owner.memory.manage.response",
+      payload: {requestId: msg.requestId, memory: authorize() ? memory : null, error},
+    });
+  }
+
+  private async canUsePersonalMemory(agentId: string, source?: object): Promise<boolean> {
+    if (!this.ownerMemory || !this.nativeMemoryOwner(source)) return false;
+    const agent = this.agentManager.getAgent(agentId) ?? await this.agentStorage.get(agentId);
+    // Personal home conversations only, never project, worker, linked or imported sessions.
+    const home = resolve(this.paseoHome, "assistant");
+    return Boolean(agent && !agent.owner && agent.labels["paseo.role"] === "assistant" &&
+      dirname(resolve(agent.cwd)) === home && /^[a-f0-9]{24}$/.test(basename(agent.cwd)) &&
+      this.nativeMemoryOwner(source));
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
     source?: object,
@@ -12236,6 +12282,9 @@ export class Session {
     try {
       const agentId = resolved.agentId;
       let destinationAgentId = agentId;
+      const memoryCommand =
+        !msg.sourceAgentId && !msg.images?.length && !msg.attachments?.length
+          ? parseOwnerMemoryCommand(msg.text) : null;
       const canContinueAccount =
         this.authorization.allowsPermission("workspace.write") &&
         !msg.sourceAgentId &&
@@ -12243,6 +12292,7 @@ export class Session {
         Boolean(msg.messageId) &&
         !msg.images?.length &&
         !msg.attachments?.length &&
+        !memoryCommand &&
         !msg.text.trimStart().startsWith("/") &&
         msg.activeTurnBehavior !== "steer" &&
         Boolean(
@@ -12259,7 +12309,7 @@ export class Session {
           agentId,
           messageId: msg.messageId,
           activeTurnBehavior: msg.activeTurnBehavior,
-          textPrefix: msg.text.slice(0, 80),
+          ...(memoryCommand ? {} : {textPrefix: msg.text.slice(0, 80)}),
         },
         "agent.session.send_agent_message",
       );
@@ -12289,6 +12339,30 @@ export class Session {
           deliveryStatus = "queued";
           queued();
           await receipt.dispatched;
+          return;
+        }
+        if (memoryCommand) {
+          if (!(await this.canUsePersonalMemory(agentId, source)) || !this.ownerMemory)
+            throw Error("Open your personal Lead on its native owner connection to save memory.");
+          if (memoryCommand !== "help") {
+            await this.ownerMemory.apply(
+              {kind: "save", ...memoryCommand},
+              () => this.nativeMemoryOwner(source),
+              {agentId, messageId: msg.messageId},
+            );
+          }
+          await this.agentManager.appendTimelineItem(agentId, {
+            type: "user_message",
+            text: memoryCommand === "help" ? "/memory" : "/memory save [private preference]",
+            clientMessageId: msg.messageId,
+            confirmedPlainUserText: true,
+          });
+          await this.agentManager.appendTimelineItem(agentId, {
+            type: "assistant_message",
+            text: memoryCommand === "help"
+              ? "Save a preference with /memory save name = preference or 기억해줘: 이름 = 내용. View, edit or delete in Lead identity → Personal memory."
+              : "Saved to personal memory. View or change it in Lead identity → Personal memory.",
+          });
           return;
         }
         if (!msg.images?.length && !msg.attachments?.length) {
@@ -12352,6 +12426,15 @@ export class Session {
           agentStorage: this.agentStorage,
           agentId: destinationAgentId,
           prompt,
+          personalize: async (prepared) => {
+            if (msg.text.trimStart().startsWith("/") ||
+                !(await this.canUsePersonalMemory(destinationAgentId, source))) return prepared;
+            const memory = await this.ownerMemory?.read().catch(() => {
+              this.sessionLogger.warn("Could not read personal memory; continuing without it");
+              return null;
+            });
+            return memory && this.nativeMemoryOwner(source) ? withOwnerMemory(prepared, memory, msg.text) : prepared;
+          },
           messageId: msg.messageId,
           activeTurnBehavior: msg.activeTurnBehavior ?? "interrupt",
           sessionMode: msg.sessionMode,
@@ -12400,7 +12483,7 @@ export class Session {
                 msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
             },
             prepare: async () => {
-              if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text);
+              if (!msg.sourceAgentId && !memoryCommand) await this.prepareAgentMessage(agentId, msg.text);
             },
             send,
           })

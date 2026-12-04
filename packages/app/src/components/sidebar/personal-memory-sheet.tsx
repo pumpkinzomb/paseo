@@ -1,0 +1,211 @@
+import { useEffect, useMemo, useState } from "react";
+import { Text, View } from "react-native";
+import { useTranslation } from "react-i18next";
+import type {
+  OwnerMemoryOperation,
+  OwnerMemorySnapshot,
+} from "@getpaseo/protocol/messages";
+import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import { Button } from "@/components/ui/button";
+import { Field, FormTextInput } from "@/components/ui/form-field";
+import { confirmDialog } from "@/utils/confirm-dialog";
+
+type Manage = (operation: OwnerMemoryOperation) => Promise<OwnerMemorySnapshot>;
+type Entry = OwnerMemorySnapshot["entries"][number];
+
+export function PersonalMemorySheet({
+  name,
+  manage,
+  onClose,
+}: {
+  name: string;
+  manage: Manage;
+  onClose(): void;
+}) {
+  const { t, i18n } = useTranslation();
+  const [snapshot, setSnapshot] = useState<OwnerMemorySnapshot>();
+  const [failure, setFailure] = useState("");
+  const [loading, setLoading] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [keyInput, setKey] = useState("");
+  const [textInput, setText] = useState("");
+  const [reset, setReset] = useState(0);
+  const header = useMemo(
+    () => ({
+      title: t("leadIdentity.memory.title"),
+      subtitle: <Text>{name}</Text>,
+    }),
+    [t, name]
+  );
+
+  useEffect(() => {
+    let live = true;
+    setFailure("");
+    void manage({ kind: "read" }).then(
+      (data) => {
+        if (live) setSnapshot(data);
+      },
+      (err: unknown) => {
+        if (live) setFailure(err instanceof Error ? err.message : "");
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, [manage, loading]);
+
+  const select = (entry?: Entry) => {
+    setKey(entry?.key ?? "");
+    setText(entry?.text ?? "");
+    setReset((value) => value + 1);
+  };
+  const change = async (operation: OwnerMemoryOperation, clear = false) => {
+    if (busy || !snapshot) return;
+    setBusy(true);
+    setFailure("");
+    try {
+      setSnapshot(await manage(operation));
+      if (clear) select();
+    } catch (error) {
+      setFailure(
+        error instanceof Error ? error.message : t("leadIdentity.failed")
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AdaptiveModalSheet
+      visible
+      onClose={onClose}
+      header={header}
+      testID="lead-personal-memory"
+    >
+      <View style={{ padding: 16, gap: 12 }}>
+        <Text selectable>{t("leadIdentity.memory.scope")}</Text>
+        {failure ? <Text selectable>{failure}</Text> : null}
+        {!snapshot || failure ? (
+          <Button
+            variant="outline"
+            onPress={() => setLoading((value) => value + 1)}
+          >
+            {t("leadIdentity.retry")}
+          </Button>
+        ) : null}
+        {snapshot ? (
+          <>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onPress={() =>
+                void change({
+                  kind: "toggle",
+                  enabled: !snapshot.enabled,
+                  revision: snapshot.revision,
+                })
+              }
+            >
+              {t(
+                snapshot.enabled
+                  ? "leadIdentity.memory.pause"
+                  : "leadIdentity.memory.resume"
+              )}
+            </Button>
+            <Field label={t("leadIdentity.memory.key")}>
+              <FormTextInput
+                initialValue={keyInput}
+                resetKey={reset}
+                onChangeText={setKey}
+                maxLength={60}
+              />
+            </Field>
+            <Field label={t("leadIdentity.memory.value")}>
+              <FormTextInput
+                initialValue={textInput}
+                resetKey={reset}
+                onChangeText={setText}
+                multiline
+                maxLength={600}
+              />
+            </Field>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Button
+                disabled={busy || !keyInput.trim() || !textInput.trim()}
+                onPress={() =>
+                  void change(
+                    {
+                      kind: "save",
+                      key: keyInput,
+                      text: textInput,
+                      revision: snapshot.revision,
+                    },
+                    true
+                  )
+                }
+              >
+                {t("leadIdentity.save")}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onPress={() => select()}
+              >
+                {t("leadIdentity.memory.new")}
+              </Button>
+            </View>
+            {snapshot.entries.map((entry) => (
+              <View key={entry.key} style={{ gap: 6, paddingVertical: 6 }}>
+                <Text selectable>
+                  {entry.key}: {entry.text}
+                </Text>
+                <Text selectable>
+                  {t(
+                    entry.source.kind === "settings"
+                      ? "leadIdentity.memory.settingsSource"
+                      : "leadIdentity.memory.chatSource"
+                  )}
+                  {" · "}
+                  {new Date(entry.updatedAt).toLocaleString(i18n.language)}
+                </Text>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onPress={() => select(entry)}
+                  >
+                    {t("leadIdentity.memory.edit")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onPress={async () => {
+                      if (
+                        await confirmDialog({
+                          title: t("leadIdentity.memory.delete"),
+                          message: entry.key,
+                          confirmLabel: t("leadIdentity.memory.delete"),
+                          cancelLabel: t("leadIdentity.cancel"),
+                        })
+                      )
+                        await change(
+                          {
+                            kind: "remove",
+                            key: entry.key,
+                            revision: snapshot.revision,
+                          },
+                          true
+                        );
+                    }}
+                  >
+                    {t("leadIdentity.memory.delete")}
+                  </Button>
+                </View>
+              </View>
+            ))}
+          </>
+        ) : null}
+      </View>
+    </AdaptiveModalSheet>
+  );
+}

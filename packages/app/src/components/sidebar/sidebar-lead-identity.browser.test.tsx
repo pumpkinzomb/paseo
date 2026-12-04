@@ -11,9 +11,11 @@ const state = vi.hoisted(() => ({
   get: vi.fn(),
   patch: vi.fn(),
   confirm: vi.fn(),
+  memory: vi.fn(),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
+    i18n: { language: "en" },
     t: (key: string, values?: { count: number; maximum: number }) =>
       key === "leadIdentity.characterCount" && values ? `${values.count} / ${values.maximum}` : key,
   }),
@@ -23,7 +25,7 @@ vi.mock("@/runtime/host-features", () => ({ useHostFeature: () => state.supporte
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [{ serverId: "host", label: "Mac" }],
   useHostRuntimeIsConnected: () => state.connected,
-  useHostRuntimeClient: () => ({ getDaemonConfig: state.get, patchDaemonConfig: state.patch }),
+  useHostRuntimeClient: () => ({ getDaemonConfig: state.get, patchDaemonConfig: state.patch, manageOwnerMemory: state.memory }),
 }));
 vi.mock("@/data/query", () => ({
   useFetchQuery: () => ({
@@ -99,6 +101,7 @@ beforeEach(() => {
     config: { leadPersona: leadPersona || defaultPersona },
   }));
   state.confirm.mockReset().mockResolvedValue(true);
+  state.memory.mockReset().mockResolvedValue({revision:0,enabled:true,entries:[]});
 });
 afterEach(cleanup);
 it("saves a common identity and restores the daemon default", async () => {
@@ -166,4 +169,22 @@ it("updates the character count while editing without saving", () => {
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "써니 hello" } });
   expect(screen.getByTestId("lead-identity-character-count").textContent).toBe("8 / 12000");
   expect(state.patch).not.toHaveBeenCalled();
+});
+
+it("edits owner memory with the current revision and shows its source", async () => {
+  state.memory.mockImplementation(async (operation) => operation.kind === "read"
+    ? {revision:4, enabled:true, entries:[{
+      key:"style", text:"brief", updatedAt:"2026-12-04T00:00:00.000Z", source:{kind:"conversation"},
+    }]}
+    : {revision:5, enabled:true, entries:[]});
+  render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
+  fireEvent.click(screen.getByText("leadIdentity.memory.title"));
+  await screen.findByText(/style: brief/);
+  expect(screen.getByText(/leadIdentity.memory.chatSource/)).toBeTruthy();
+  fireEvent.click(screen.getByText("leadIdentity.memory.edit"));
+  fireEvent.change(screen.getAllByRole("textbox")[1], {target:{value:"two sentences"}});
+  fireEvent.click(screen.getByText("leadIdentity.save"));
+  await waitFor(() => expect(state.memory).toHaveBeenCalledWith({
+    kind:"save", key:"style", text:"two sentences", revision:4,
+  }));
 });

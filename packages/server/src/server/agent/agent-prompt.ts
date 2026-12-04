@@ -283,6 +283,7 @@ export interface SendPromptToAgentParams {
   agentId: string;
   /** Prompt to dispatch to the provider (may include image blocks or wrapped text). */
   prompt: AgentPromptInput;
+  personalize?: (prompt: AgentPromptInput) => Promise<AgentPromptInput>;
   source?: AgentPromptSource;
   messageId?: string;
   activeTurnBehavior?: ActiveTurnBehavior;
@@ -413,7 +414,7 @@ export async function sendPromptToAgent(
   const delivery = prepareAgentMessage(params.prompt, source, params.messageId);
   return sendPreparedPromptToAgent({
     ...params,
-    prompt: delivery.prompt,
+    prompt: !source && params.personalize ? await params.personalize(delivery.prompt) : delivery.prompt,
     runOptions: delivery.messageId
       ? { ...params.runOptions, clientMessageId: delivery.messageId }
       : params.runOptions,

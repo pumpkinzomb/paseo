@@ -10,6 +10,8 @@ import { useHosts, useHostRuntimeClient, useHostRuntimeIsConnected } from "@/run
 import { useHostFeature } from "@/runtime/host-features";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { confirmDialog } from "@/utils/confirm-dialog";
+import { PersonalMemorySheet } from "./personal-memory-sheet";
+import type { OwnerMemoryOperation } from "@getpaseo/protocol/messages";
 import { openLeadIdentityForm } from "./lead-identity-form-model";
 
 export function SidebarLeadIdentitySheet({
@@ -84,6 +86,12 @@ function HostIdentity({
   const client = useHostRuntimeClient(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
   const supported = useHostFeature(serverId, "leadIdentitySettings");
+  const memorySupported = useHostFeature(serverId, "ownerMemory");
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const manageMemory = useCallback((operation: OwnerMemoryOperation) => {
+    if (!connected || !client) throw new Error("Host disconnected");
+    return client.manageOwnerMemory(operation);
+  }, [client, connected]);
   const query = useFetchQuery({
     dataShape: "value",
     queryKey: ["lead-identity", serverId],
@@ -118,6 +126,9 @@ function HostIdentity({
   const retry = useCallback(() => {
     void refetch();
   }, [refetch]);
+  if (memoryOpen && connected && memorySupported) {
+    return <PersonalMemorySheet name={name} manage={manageMemory} onClose={() => setMemoryOpen(false)} />;
+  }
   if (query.isFetchedAfterMount && query.data?.leadPersona !== undefined) {
     return (
       <IdentityEditor
@@ -126,6 +137,7 @@ function HostIdentity({
         connected={connected}
         onClose={onClose}
         persist={persist}
+        onOpenMemory={memorySupported && connected ? () => setMemoryOpen(true) : undefined}
       />
     );
   }
@@ -152,11 +164,13 @@ function IdentityEditor({
   connected,
   persist,
   onClose,
+  onOpenMemory,
 }: {
   initial: string;
   name: string;
   connected: boolean;
   persist(text: string, previous: string): Promise<string>;
+  onOpenMemory?: () => void;
   onClose(): void;
 }) {
   const { t } = useTranslation();
@@ -238,6 +252,9 @@ function IdentityEditor({
       <View style={styles.content}>
         <Text style={styles.detail}>{t("leadIdentity.scope")}</Text>
         <Text style={styles.detail}>{t("leadIdentity.optional")}</Text>
+        {onOpenMemory ? <Button variant="outline" disabled={dirty || state.saving} onPress={onOpenMemory}>
+          {t("leadIdentity.memory.title")}
+        </Button> : null}
         <Field
           label={t("leadIdentity.persona")}
           error={state.error ? t(`leadIdentity.${state.error}`) : null}
