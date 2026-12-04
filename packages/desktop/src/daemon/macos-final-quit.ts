@@ -31,7 +31,7 @@ export function armMacFinalQuitWatchdog({
   platform = process.platform,
   executable = process.execPath,
   pid = process.pid,
-  graceMs = 8_000,
+  graceMs = 2_000,
   start = spawn,
   onError,
 }: {

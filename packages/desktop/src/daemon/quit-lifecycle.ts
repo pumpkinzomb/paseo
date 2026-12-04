@@ -100,9 +100,11 @@ export function createQuitLifecycle({
   stopDesktopManagedDaemonIfNeeded,
   installAppUpdateOnQuit,
   createUpdateDeadlineSignal,
+  createQuitDeadlineSignal = () => AbortSignal.timeout(2_000),
   createDaemonStopDeadlineSignal = () => AbortSignal.timeout(20_000),
-  createTransportCloseDeadlineSignal = () => AbortSignal.timeout(2_000),
+  createTransportCloseDeadlineSignal = () => AbortSignal.timeout(350),
   relaunchApp = () => {},
+  onQuitAccepted = () => {},
   onFinalQuit = () => {},
   onTransportCloseError = () => {},
   onStopError,
@@ -114,9 +116,11 @@ export function createQuitLifecycle({
   stopDesktopManagedDaemonIfNeeded: () => Promise<boolean>;
   installAppUpdateOnQuit: (signal: AbortSignal) => Promise<boolean>;
   createUpdateDeadlineSignal: () => AbortSignal;
+  createQuitDeadlineSignal?: () => AbortSignal;
   createDaemonStopDeadlineSignal?: () => AbortSignal;
   createTransportCloseDeadlineSignal?: () => AbortSignal;
   relaunchApp?: () => void;
+  onQuitAccepted?: () => void;
   onFinalQuit?: () => void;
   onTransportCloseError?: (error: unknown) => void;
   onStopError: (error: unknown) => void;
@@ -173,17 +177,27 @@ export function createQuitLifecycle({
     }
     quitting = true;
     event.preventDefault();
+    // Give any later before-quit listeners (e.g. final window state) the
+    // synchronous event first, then take the UI offscreen while cleanup runs.
+    queueMicrotask(() => {
+      try {
+        onQuitAccepted();
+      } catch (error) {
+        onTransportCloseError(error);
+      }
+    });
+    const quitDeadline = createQuitDeadlineSignal();
 
     void (async () => {
       if (
         !(await Promise.race([
           transportClose,
-          waitForDeadline(createTransportCloseDeadlineSignal()),
+          waitForDeadline(AbortSignal.any([quitDeadline, createTransportCloseDeadlineSignal()])),
         ]))
       ) {
         onTransportCloseError(new Error("Timed out closing desktop transports on quit."));
       }
-      const stopDeadline = createDaemonStopDeadlineSignal();
+      const stopDeadline = AbortSignal.any([quitDeadline, createDaemonStopDeadlineSignal()]);
       let daemonStopTimedOut = false;
       const stopFinished = await Promise.race([
         Promise.resolve()
@@ -205,11 +219,11 @@ export function createQuitLifecycle({
         return;
       }
 
-      if (relaunchRequested) {
+      if (relaunchRequested || quitDeadline.aborted) {
         finishQuit();
         return;
       }
-      const signal = createUpdateDeadlineSignal();
+      const signal = AbortSignal.any([quitDeadline, createUpdateDeadlineSignal()]);
       const updateInstallation = installAppUpdateOnQuit(signal).catch((error) => {
         onUpdateError(error);
         return false;
@@ -218,7 +232,7 @@ export function createQuitLifecycle({
       if (installingUpdate) {
         const handoffStarted = await Promise.race([
           updateQuit.promise,
-          waitForDeadline(createUpdateDeadlineSignal()),
+          waitForDeadline(AbortSignal.any([quitDeadline, createUpdateDeadlineSignal()])),
         ]);
         if (handoffStarted) {
           return;

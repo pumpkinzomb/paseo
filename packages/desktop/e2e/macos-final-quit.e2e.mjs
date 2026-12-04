@@ -31,13 +31,20 @@ app.setActivationPolicy("accessory");
 app.whenReady().then(() => {
   assert.equal(BrowserWindow.getAllWindows().length, 0);
   const fail = (error) => { throw error; };
+  const daemonStall = process.argv.includes("--fixture-daemon-stall");
   const quit = createQuitLifecycle({
     app,
     closeTransportSessions: () => process.stdout.write("transport closed\\n"),
-    stopDesktopManagedDaemonIfNeeded: async () => false,
+    stopDesktopManagedDaemonIfNeeded: () => daemonStall
+      ? new Promise(() => {})
+      : Promise.resolve(false),
+    onQuitAccepted: () => process.stdout.write("quit accepted\\n"),
     installAppUpdateOnQuit: async () => false,
     createUpdateDeadlineSignal: () => AbortSignal.timeout(2000),
-    onStopError: fail,
+    onStopError: (error) => {
+      if (!daemonStall) fail(error);
+      else process.stdout.write("daemon wait bounded\\n");
+    },
     onUpdateError: fail,
     onTransportCloseError: fail,
     onFinalQuit: () => app.once("quit", () => {
@@ -62,16 +69,18 @@ app.whenReady().then(() => {
 `,
 );
 
-async function verify(stall, signalQuit) {
+async function verify(stall, signalQuit, daemonStall = false) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   const args = [main];
   if (stall) args.push("--fixture-stall");
   if (signalQuit) args.push("--fixture-external-signal");
+  if (daemonStall) args.push("--fixture-daemon-stall");
   const child = spawn(electron, args, {
     env,
     stdio: ["ignore", "pipe", "pipe"],
   });
+  const start = performance.now();
   let output = "";
   child.stdout.on("data", (chunk) => (output += chunk));
   child.stderr.on("data", (chunk) => (output += chunk));
@@ -86,10 +95,21 @@ async function verify(stall, signalQuit) {
       child.once("exit", (code, signal) => resolve({ code, signal }));
     });
     assert.ok(!timedOut, `Isolated Electron did not exit: ${output}`);
-    assert.match(output, /transport closed\r?\nnative quit reached/);
+    assert.match(output, /transport closed\r?\nquit accepted/);
+    assert.match(output, /native quit reached/);
+    if (daemonStall) {
+      assert.match(output, /daemon wait bounded/);
+      assert.ok(performance.now() - start < 6000, "Blocked daemon delayed GUI exit");
+    }
     if (stall) assert.equal(signal, "SIGKILL", output);
     else assert.equal(code, 0, output);
-    console.log(stall ? "PASS: stalled final quit releases the exact GUI" : "PASS: ordinary quit");
+    console.log(
+      daemonStall
+        ? "PASS: blocked daemon does not hold the Electron app open"
+        : stall
+          ? "PASS: stalled final quit releases the exact GUI"
+          : "PASS: ordinary quit",
+    );
   } finally {
     clearTimeout(deadline);
   }
@@ -102,6 +122,7 @@ try {
     await verify(false, true);
     await verify(true, true);
   }
+  await verify(false, false, true);
 } finally {
   await rm(root, { recursive: true, force: true });
 }

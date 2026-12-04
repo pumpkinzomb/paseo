@@ -1316,6 +1316,11 @@ const quitLifecycle = createQuitLifecycle({
     return browserProxy.dispose();
   },
   relaunchApp: () => app.relaunch({ args: [] }),
+  onQuitAccepted: () => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) window.hide();
+    }
+  },
   onFinalQuit: () => {
     app.once("quit", () => armMacFinalQuitWatchdog({
       onError: (error) => log.warn("[desktop] Could not watch native quit completion", error),

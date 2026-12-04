@@ -254,6 +254,45 @@ describe("quit-lifecycle", () => {
     expect(events).toEqual(["stop-error", "exit:0"]);
   });
 
+  it("hides promptly and shares one deadline across stalled transports and daemon stop", async () => {
+    const deadline = new AbortController();
+    const events: string[] = [];
+    const lifecycle = createQuitLifecycle({
+      app: { exit: (code) => events.push(`exit:${code}`) },
+      closeTransportSessions: () => new Promise<void>(() => {}),
+      createTransportCloseDeadlineSignal: () => new AbortController().signal,
+      createQuitDeadlineSignal: () => deadline.signal,
+      stopDesktopManagedDaemonIfNeeded: () => {
+        events.push("stop");
+        return new Promise<boolean>(() => {});
+      },
+      installAppUpdateOnQuit: async () => {
+        events.push("update");
+        return false;
+      },
+      createUpdateDeadlineSignal: () => new AbortController().signal,
+      onQuitAccepted: () => events.push("hide"),
+      onTransportCloseError: () => events.push("transport-timeout"),
+      onStopError: () => events.push("stop-timeout"),
+      onUpdateError: () => {},
+    });
+    lifecycle.handleBeforeQuit({ preventDefault: () => events.push("prevent-default") });
+    events.push("flush-window-state");
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["prevent-default", "flush-window-state", "hide"]);
+    deadline.abort();
+    await waitForQuitLifecycle();
+    expect(events).toEqual([
+      "prevent-default",
+      "flush-window-state",
+      "hide",
+      "transport-timeout",
+      "stop",
+      "stop-timeout",
+      "exit:0",
+    ]);
+  });
+
   it("lets the updater own process exit when a validated update is installing", async () => {
     const exits: number[] = [];
     const quitLifecycle = createQuitLifecycle({
