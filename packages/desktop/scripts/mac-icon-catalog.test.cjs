@@ -9,6 +9,7 @@ const {
   prepareMacIconCatalog,
   buildMacIconCatalog,
   ICON_NAME,
+  FALLBACK_ICON,
 } = require("./mac-icon-catalog");
 
 const master = path.resolve(__dirname, "../assets/neko-agent/master.png");
@@ -36,7 +37,7 @@ test("uses opaque full-bleed desktop renditions without changing the master", as
 });
 
 test(
-  "compiles an Apple asset catalog and preserves the legacy ICNS fallback",
+  "packages the cat icon and exposes Neko Agent to Spotlight without renaming the app",
   { skip: process.platform !== "darwin" },
   async () => {
     const dir = await fs.mkdtemp(
@@ -46,9 +47,13 @@ test(
       const contents = path.join(dir, "Paseo.app", "Contents");
       await fs.mkdir(path.join(contents, "Resources"), { recursive: true });
       const plist = path.join(contents, "Info.plist");
+      const fallback = await fs.readFile(path.resolve(__dirname, "../assets/neko-agent/icon.icns"));
+      await fs.writeFile(path.join(contents, "Resources", "icon.icns"), fallback);
+      await fs.mkdir(path.join(contents, "MacOS"));
+      await fs.writeFile(path.join(contents, "MacOS", "Paseo"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
       await fs.writeFile(
         plist,
-        '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIconFile</key><string>icon.icns</string></dict></plist>'
+        '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIconFile</key><string>icon.icns</string><key>CFBundleName</key><string>Paseo</string><key>CFBundleDisplayName</key><string>Paseo</string><key>CFBundleDevelopmentRegion</key><string>en</string><key>CFBundleIdentifier</key><string>invalid.local.neko-packaging-test</string><key>CFBundleExecutable</key><string>Paseo</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>'
       );
       await buildMacIconCatalog({
         appOutDir: dir,
@@ -65,7 +70,15 @@ test(
           { encoding: "utf8" }
         ).trim();
       assert.equal(read("CFBundleIconName"), ICON_NAME);
-      assert.equal(read("CFBundleIconFile"), "icon.icns");
+      assert.equal(read("CFBundleIconFile"), FALLBACK_ICON);
+      assert.deepEqual(await fs.readFile(path.join(contents, "Resources", FALLBACK_ICON)), fallback);
+      assert.equal(read("CFBundleName"), "Paseo");
+      assert.equal(read("CFBundleExecutable"), "Paseo");
+      const spotlight = execFileSync(
+        "/usr/bin/mdimport", ["-t", "-d2", path.join(dir, "Paseo.app")],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+      );
+      assert.match(spotlight, /kMDItemDisplayName =\s*\{[^}]*en = "Neko Agent";[^}]*ko = "Neko Agent";/);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

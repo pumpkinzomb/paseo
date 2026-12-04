@@ -20,7 +20,7 @@ test("Neko Agent is the visible product without changing the managed update iden
   assert.equal(local.appId, "sh.paseo.local");
   assert.equal(local.productName, "Paseo");
   assert.equal(local.executableName, "Paseo");
-  assert.deepEqual(local.mac.extendInfo, { CFBundleDisplayName: "Neko Agent" });
+  assert.deepEqual(local.mac.extendInfo, { CFBundleDisplayName: "Paseo", CFBundleDevelopmentRegion: "en" });
   assert.equal(desktop.mac.icon, "assets/neko-agent/icon.icns");
   assert.equal(desktop.win.icon, "assets/neko-agent/icon.ico");
   assert.equal(desktop.linux.icon, "assets/neko-agent/icon.png");

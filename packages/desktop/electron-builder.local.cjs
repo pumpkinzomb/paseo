@@ -37,8 +37,9 @@ module.exports = {
     },
   },
   mac: {
-    // CFBundleName still identifies the Electron helper family; the display name does not.
-    extendInfo: { CFBundleDisplayName: "Neko Agent" },
+    // On macOS the unlocalized name must match the on-disk bundle before
+    // Finder and Spotlight use the localized display name installed by afterPack.
+    extendInfo: { CFBundleDisplayName: "Paseo", CFBundleDevelopmentRegion: "en" },
     identity: "-",
     notarize: false,
     hardenedRuntime: true,
