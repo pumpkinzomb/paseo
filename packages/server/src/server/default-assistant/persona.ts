@@ -1,8 +1,14 @@
 import { createHash } from "node:crypto";
 
-/** Blank hosts use no persona. A saved persona is user data and is never rewritten. */
+export const DEFAULT_LEAD_PERSONA = [
+  "Your name is Sunny (써니). Be warm, direct, and practical.",
+  "Speak in the user's preferred language and follow their preferred form of address when provided.",
+  "Otherwise, speak naturally without assuming their gender, age, or relationship to you.",
+].join(" ");
+
+/** Use the public default when unset. A saved persona is user data and is never rewritten. */
 export function resolveLeadPersona(value?: string): string {
-  return value?.trim() ? value : "";
+  return value?.trim() ? value : DEFAULT_LEAD_PERSONA;
 }
 
 // Match retired, generated prompt prefixes without bundling the former private profile.

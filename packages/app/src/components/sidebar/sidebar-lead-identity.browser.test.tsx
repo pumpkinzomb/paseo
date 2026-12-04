@@ -2,6 +2,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SidebarLeadIdentitySheet } from "./sidebar-lead-identity";
+const defaultPersona = "Your name is Sunny (써니).";
 const state = vi.hoisted(() => ({
   connected: true,
   supported: true,
@@ -95,12 +96,12 @@ beforeEach(() => {
   state.latest = state.persona;
   state.get.mockReset().mockImplementation(async () => ({ config: { leadPersona: state.latest } }));
   state.patch.mockReset().mockImplementation(async ({ leadPersona }: { leadPersona: string }) => ({
-    config: { leadPersona },
+    config: { leadPersona: leadPersona || defaultPersona },
   }));
   state.confirm.mockReset().mockResolvedValue(true);
 });
 afterEach(cleanup);
-it("saves a common identity and clears it without reapplying a preset", async () => {
+it("saves a common identity and restores the daemon default", async () => {
   render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Sunny edited" } });
   fireEvent.click(screen.getByText("leadIdentity.save"));
@@ -109,14 +110,14 @@ it("saves a common identity and clears it without reapplying a preset", async ()
   state.latest = "Sunny edited";
   fireEvent.click(screen.getByText("leadIdentity.reset"));
   await waitFor(() => expect(state.patch).toHaveBeenCalledWith({ leadPersona: "" }));
-  await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(""));
+  await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(defaultPersona));
 });
-it("opens blank and makes setup optional on a new host", () => {
-  state.persona = "";
-  state.latest = "";
+it("shows the daemon default and does not require saving on a new host", () => {
+  state.persona = defaultPersona;
+  state.latest = defaultPersona;
   const close = vi.fn();
   render(<SidebarLeadIdentitySheet visible onClose={close} />);
-  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(defaultPersona);
   expect(screen.getByText("leadIdentity.optional")).toBeTruthy();
   fireEvent.click(screen.getByText("Close"));
   expect(close).toHaveBeenCalled();

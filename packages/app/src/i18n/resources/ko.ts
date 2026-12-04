@@ -205,7 +205,7 @@ export const ko: TranslationResources = {
     chooseHost: "아이덴티티를 편집할 기기를 선택해 주세요.",
     noHosts: "기기를 연결하면 아이덴티티를 편집할 수 있어요.",
     persona: "공통 아이덴티티",
-    optional: "선택 사항이에요. 비워 두고 리드를 그대로 사용해도 돼요.",
+    optional: "기본 아이덴티티는 써니예요. 아래에서 원하는 이름과 말투로 바꿀 수 있어요.",
     scope:
       "이 기기의 Codex·Claude 리드 에이전트가 함께 사용해요. 하위 에이전트와 기존 공급자 설정은 바꾸지 않아요.",
     application:
@@ -213,8 +213,8 @@ export const ko: TranslationResources = {
     saved: "저장했어요. 새 리드 세션이나 다시 연결할 때 적용되며 실행 중인 작업은 그대로예요.",
     save: "저장",
     saving: "저장 중…",
-    reset: "아이덴티티 지우기",
-    resetConfirm: "저장된 아이덴티티를 지울까요? 개인 설정 없이도 리드를 그대로 사용할 수 있어요.",
+    reset: "기본값으로 되돌리기",
+    resetConfirm: "저장된 아이덴티티를 지우고 기본 써니로 되돌릴까요?",
     discardTitle: "수정 내용을 버릴까요?",
     discard: "저장하지 않은 아이덴티티 수정 내용이 사라져요.",
     discardAction: "버리기",

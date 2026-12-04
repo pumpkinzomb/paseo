@@ -3,7 +3,7 @@ import {
   DEFAULT_ASSISTANT_PROMPT,
 } from "../default-assistant/index.js";
 import { describe, expect, it } from "vitest";
-import { resolveLeadPersona } from "../default-assistant/persona.js";
+import { DEFAULT_LEAD_PERSONA, resolveLeadPersona } from "../default-assistant/persona.js";
 import {
   applyLeadInstructionProfile,
   LEAD_CONTEXT_POLICY,
@@ -25,7 +25,7 @@ describe("lead instruction profile", () => {
     expect(applyLeadInstructionProfile(config, { "paseo.role": "assistant" })).toEqual({
       ...config,
       instructionProfile: "paseo-lead",
-      systemPrompt: `${DEFAULT_ASSISTANT_IDENTITY}\n\n<paseo-lead-persona-v1>\n${TASK_ARTIFACT_POLICY}\n${LEAD_OBJECTIVE_POLICY}\n${LEAD_DELEGATION_POLICY}\n${LEAD_CONTEXT_POLICY}\n</paseo-lead-persona-v1>\n\n${config.systemPrompt}`,
+      systemPrompt: `${DEFAULT_ASSISTANT_IDENTITY}\n\n<paseo-lead-persona-v1>\n${JSON.stringify(DEFAULT_LEAD_PERSONA)}\n${TASK_ARTIFACT_POLICY}\n${LEAD_OBJECTIVE_POLICY}\n${LEAD_DELEGATION_POLICY}\n${LEAD_CONTEXT_POLICY}\n</paseo-lead-persona-v1>\n\n${config.systemPrompt}`,
     });
     expect(config).not.toHaveProperty("instructionProfile");
   });
@@ -38,11 +38,13 @@ describe("lead instruction profile", () => {
         systemPrompt: DEFAULT_ASSISTANT_IDENTITY + "\nReviewed project context",
       };
       const labels = { "paseo.role": "assistant" };
-      const savedPersona = "  Be Sunny, my personal assistant.\n";
+      const savedPersona = "  Be Sunny, my personal assistant. Call me 오빠.\n";
       const neutral = applyLeadInstructionProfile(old, labels);
-      expect(neutral.systemPrompt).not.toMatch(/Sunny|zombcat|오빠/);
+      expect(neutral.systemPrompt).toContain("Sunny (써니)");
+      expect(neutral.systemPrompt).not.toMatch(/zombcat|오빠/);
       const first = applyLeadInstructionProfile(neutral, labels, savedPersona);
       expect(first.systemPrompt).toContain(JSON.stringify(savedPersona));
+      expect(first.systemPrompt).not.toContain(DEFAULT_LEAD_PERSONA);
       expect(first.systemPrompt).toContain("Reviewed project context");
       expect(applyLeadInstructionProfile(first, labels, savedPersona)).toEqual(first);
     },
@@ -55,7 +57,7 @@ describe("lead instruction profile", () => {
       ).systemPrompt,
     ).toContain(DEFAULT_ASSISTANT_PROMPT.slice(DEFAULT_ASSISTANT_IDENTITY.length).trim());
   });
-  it("replaces previous host persona, preserves reviewed context, and clears the identity", () => {
+  it("replaces previous host persona, preserves reviewed context, and restores the default identity", () => {
     const context = 'Reviewed context: "Custom alpha"';
     const first = applyLeadInstructionProfile(
       { ...config, systemPrompt: context },
@@ -72,7 +74,8 @@ describe("lead instruction profile", () => {
     expect(cleared.systemPrompt).not.toContain("Custom beta");
     expect(cleared.systemPrompt).toContain(context);
     expect(cleared.systemPrompt).not.toContain('\n""\n');
-    expect(resolveLeadPersona(" \n")).toBe("");
+    expect(cleared.systemPrompt).toContain(DEFAULT_LEAD_PERSONA);
+    expect(resolveLeadPersona(" \n")).toBe(DEFAULT_LEAD_PERSONA);
   });
   it("removes a generated old identity prefix, not matching words in project context", () => {
     const oldIdentity =

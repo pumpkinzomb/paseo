@@ -201,7 +201,7 @@ export const en = {
     chooseHost: "Choose the host whose lead identity you want to edit.",
     noHosts: "Connect a host to edit its identity.",
     persona: "Common identity",
-    optional: "Optional. Leave this blank to use the lead without a personal identity.",
+    optional: "Sunny is the default. You can customize the identity below.",
     scope:
       "Shared by Codex and Claude lead agents on this host. Worker agents and native provider settings are unchanged.",
     application:
@@ -209,8 +209,8 @@ export const en = {
     saved: "Saved. New or resumed lead sessions use this identity; running turns are unchanged.",
     save: "Save",
     saving: "Saving…",
-    reset: "Clear identity",
-    resetConfirm: "Clear this saved identity? Lead agents can still be used without it.",
+    reset: "Restore default",
+    resetConfirm: "Replace the saved identity with the default Sunny profile?",
     discardTitle: "Discard changes?",
     discard: "Your unsaved identity edits will be lost.",
     discardAction: "Discard",

@@ -237,7 +237,7 @@ function IdentityEditor({
     >
       <View style={styles.content}>
         <Text style={styles.detail}>{t("leadIdentity.scope")}</Text>
-        {!state.saved && <Text style={styles.detail}>{t("leadIdentity.optional")}</Text>}
+        <Text style={styles.detail}>{t("leadIdentity.optional")}</Text>
         <Field
           label={t("leadIdentity.persona")}
           error={state.error ? t(`leadIdentity.${state.error}`) : null}

@@ -8,6 +8,7 @@ import {
   applyMutableProviderConfigToOverrides,
   toWireDaemonConfig,
 } from "./daemon-config-store.js";
+import { DEFAULT_LEAD_PERSONA } from "./default-assistant/persona.js";
 import { loadConfig } from "./config.js";
 import { loadPersistedConfig } from "./persisted-config.js";
 import { readSpeechSettings, revealSavedSpeechApiKey } from "./speech/speech-settings.js";
@@ -113,11 +114,12 @@ describe("DaemonConfigStore", () => {
     }
   });
 
-  test("lead persona starts blank, persists edits, clears, and enforces size", async () => {
+  test("lead persona defaults to Sunny, persists edits, resets, and enforces size", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "paseo-persona-store-"));
     tempDirs.push(home);
     const store = new DaemonConfigStore(home, reloadableConfig({ version: 1 }));
-    expect(toWireDaemonConfig(store.get()).leadPersona).toBe("");
+    expect(toWireDaemonConfig(store.get()).leadPersona).toBe(DEFAULT_LEAD_PERSONA);
+    expect(loadPersistedConfig(home).daemon?.leadPersona).toBeUndefined();
     const changed: unknown[] = [];
     store.onFieldChange("leadPersona", (value) => changed.push(value));
     await store.patch({ leadPersona: "써니 사용자 설정" });
@@ -127,8 +129,8 @@ describe("DaemonConfigStore", () => {
     await expect(store.patch({ leadPersona: "a".repeat(12001) })).rejects.toThrow();
     expect(toWireDaemonConfig(store.get()).leadPersona).toBe("써니 사용자 설정");
     await store.patch({ leadPersona: "" });
-    expect(toWireDaemonConfig(store.get()).leadPersona).toBe("");
-    expect(loadConfig(home, { env: {} }).leadPersona).toBe("");
+    expect(toWireDaemonConfig(store.get()).leadPersona).toBe(DEFAULT_LEAD_PERSONA);
+    expect(loadConfig(home, { env: {} }).leadPersona).toBe(DEFAULT_LEAD_PERSONA);
     expect(changed).toEqual(["써니 사용자 설정", ""]);
   });
 

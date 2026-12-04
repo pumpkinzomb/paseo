@@ -464,22 +464,28 @@ test("host identity settings reach future Codex and Claude leads without alterin
   try {
     await client.connect();
     const baseline = (await client.getDaemonConfig()).config.leadPersona;
-    expect(baseline).toBe("");
+    expect(baseline).toContain("Sunny (써니)");
+    expect(baseline).not.toMatch(/zombcat|오빠/);
     await client.ensureDefaultAssistant({ newSession: true, provider: "codex" });
     const originalPrompt = configs[0]?.systemPrompt;
-    await client.patchDaemonConfig({ leadPersona: "Edited host persona marker" });
-    expect((await client.getDaemonConfig()).config.leadPersona).toBe("Edited host persona marker");
+    expect(originalPrompt).toContain(baseline);
+    expect(originalPrompt).not.toMatch(/zombcat|오빠/);
+    await client.patchDaemonConfig({ leadPersona: "Edited host persona marker: Call me 오빠." });
+    expect((await client.getDaemonConfig()).config.leadPersona).toBe("Edited host persona marker: Call me 오빠.");
     expect(configs).toHaveLength(1);
     expect(configs[0]?.systemPrompt).toBe(originalPrompt);
     await client.ensureDefaultAssistant({ newSession: true, provider: "codex" });
     await client.ensureDefaultAssistant({ newSession: true, provider: "claude" });
-    for (const config of configs.slice(1))
-      expect(config.systemPrompt).toContain("Edited host persona marker");
+    for (const config of configs.slice(1)) {
+      expect(config.systemPrompt).toContain("Edited host persona marker: Call me 오빠.");
+      expect(config.systemPrompt).not.toContain(baseline);
+    }
     await client.patchDaemonConfig({ leadPersona: "" });
     expect((await client.getDaemonConfig()).config.leadPersona).toBe(baseline);
     await client.ensureDefaultAssistant({ newSession: true, provider: "claude" });
     expect(configs.at(-1)?.systemPrompt).not.toContain("Edited host persona marker");
-    expect(configs.at(-1)?.systemPrompt).not.toMatch(/Sunny|zombcat|오빠/);
+    expect(configs.at(-1)?.systemPrompt).toContain(baseline);
+    expect(configs.at(-1)?.systemPrompt).not.toMatch(/zombcat|오빠/);
   } finally {
     await client.close();
     await daemon.close();
