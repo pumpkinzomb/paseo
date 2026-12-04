@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Linking, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
+import { StyleSheet } from "react-native-unistyles";
 import type {
   OwnerMemoryOperation,
   OwnerMemorySnapshot,
@@ -33,7 +34,7 @@ export function PersonalMemorySheet({
   const header = useMemo(
     () => ({
       title: t("leadIdentity.memory.title"),
-      subtitle: <Text>{name}</Text>,
+      subtitle: <Text style={styles.detail}>{name}</Text>,
     }),
     [t, name]
   );
@@ -82,9 +83,13 @@ export function PersonalMemorySheet({
       header={header}
       testID="lead-personal-memory"
     >
-      <View style={{ padding: 16, gap: 12 }}>
-        <Text selectable>{t("leadIdentity.memory.scope")}</Text>
-        {failure ? <Text selectable>{failure}</Text> : null}
+      <View style={styles.content}>
+        <Text selectable style={styles.detail}>{t("leadIdentity.memory.scope")}</Text>
+        {failure ? (
+          <View style={styles.notice} accessibilityRole="alert">
+            <Text selectable style={styles.text}>{failure}</Text>
+          </View>
+        ) : null}
         {!snapshot || failure ? (
           <Button
             variant="outline"
@@ -96,9 +101,9 @@ export function PersonalMemorySheet({
         {snapshot ? (
           <>
             {snapshot.proactive ? (
-              <View style={{ gap: 8 }} testID="owner-proactive-settings">
-                <Text>{t("leadIdentity.proactive.title")}</Text>
-                <Text selectable>{t("leadIdentity.proactive.scope")}</Text>
+              <View style={styles.panel} testID="owner-proactive-settings">
+                <Text style={styles.heading}>{t("leadIdentity.proactive.title")}</Text>
+                <Text selectable style={styles.detail}>{t("leadIdentity.proactive.scope")}</Text>
                 <Button variant="outline" disabled={busy} onPress={() => {
                   const state = snapshot.proactive!;
                   void change({ kind: "proactive-toggle", enabled: !state.enabled, revision: state.revision });
@@ -107,7 +112,7 @@ export function PersonalMemorySheet({
                 </Button>
                 {snapshot.proactive.enabled ? (
                   <>
-                    <Text selectable>{t("leadIdentity.proactive.publicScope")}</Text>
+                    <Text selectable style={styles.detail}>{t("leadIdentity.proactive.publicScope")}</Text>
                     <Button variant="outline" disabled={busy} onPress={() => {
                       const state = snapshot.proactive!;
                       void change({ kind: "proactive-public", enabled: !state.publicEnabled, revision: state.revision });
@@ -117,16 +122,16 @@ export function PersonalMemorySheet({
                   </>
                 ) : null}
                 {snapshot.proactive.current ? (
-                  <View style={{ gap: 6 }} testID="owner-proactive-current">
-                    <Text selectable>{snapshot.proactive.current.title}</Text>
-                    <Text selectable>
+                  <View style={styles.suggestion} testID="owner-proactive-current">
+                    <Text selectable style={styles.heading}>{snapshot.proactive.current.title}</Text>
+                    <Text selectable style={styles.detail}>
                       {snapshot.proactive.current.reason === "deadline"
                         ? t("leadIdentity.proactive.deadline", { date: snapshot.proactive.current.dueDate })
                         : snapshot.proactive.current.reason === "public-opportunity"
                           ? t("leadIdentity.proactive.publicWhy", { date: snapshot.proactive.current.dueDate })
                           : t("leadIdentity.proactive.blocked")}
                     </Text>
-                    <Text selectable>
+                    <Text selectable style={styles.detail}>
                       {snapshot.proactive.current.source.kind === "memory"
                         ? t("leadIdentity.proactive.memory", { key: snapshot.proactive.current.source.key })
                         : t(snapshot.proactive.current.source.kind === "conversation"
@@ -187,7 +192,7 @@ export function PersonalMemorySheet({
                 maxLength={600}
               />
             </Field>
-            <View style={{ flexDirection: "row", gap: 8 }}>
+            <View style={styles.actions}>
               <Button
                 disabled={busy || !keyInput.trim() || !textInput.trim()}
                 onPress={() =>
@@ -213,11 +218,11 @@ export function PersonalMemorySheet({
               </Button>
             </View>
             {snapshot.entries.map((entry) => (
-              <View key={entry.key} style={{ gap: 6, paddingVertical: 6 }}>
-                <Text selectable>
+              <View key={entry.key} style={styles.panel}>
+                <Text selectable style={styles.text}>
                   {entry.key}: {entry.text}
                 </Text>
-                <Text selectable>
+                <Text selectable style={styles.detail}>
                   {t(
                     entry.source.kind === "settings"
                       ? "leadIdentity.memory.settingsSource"
@@ -226,7 +231,7 @@ export function PersonalMemorySheet({
                   {" · "}
                   {new Date(entry.updatedAt).toLocaleString(i18n.language)}
                 </Text>
-                <View style={{ flexDirection: "row", gap: 8 }}>
+                <View style={styles.actions}>
                   <Button
                     variant="outline"
                     disabled={busy}
@@ -267,3 +272,37 @@ export function PersonalMemorySheet({
     </AdaptiveModalSheet>
   );
 }
+
+const styles = StyleSheet.create((theme) => ({
+  content: { padding: theme.spacing[4], gap: theme.spacing[3] },
+  text: { color: theme.colors.foreground, fontSize: theme.fontSize.base },
+  heading: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    fontWeight: theme.fontWeight.medium,
+  },
+  detail: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+  panel: {
+    gap: theme.spacing[2],
+    padding: theme.spacing[3],
+    backgroundColor: theme.colors.surface1,
+    borderColor: theme.colors.border,
+    borderWidth: theme.borderWidth[1],
+    borderRadius: theme.borderRadius.lg,
+  },
+  suggestion: {
+    gap: theme.spacing[2],
+    marginTop: theme.spacing[1],
+    padding: theme.spacing[3],
+    backgroundColor: theme.colors.surface2,
+    borderRadius: theme.borderRadius.md,
+  },
+  notice: {
+    padding: theme.spacing[3],
+    backgroundColor: theme.colors.surface1,
+    borderLeftWidth: theme.borderWidth[1],
+    borderLeftColor: theme.colors.destructive,
+    borderRadius: theme.borderRadius.md,
+  },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[2] },
+}));

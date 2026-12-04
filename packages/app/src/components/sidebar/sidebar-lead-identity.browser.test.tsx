@@ -218,3 +218,23 @@ it("offers explicit public discovery opt-in and explains the official suggestion
   }));
   await waitFor(() => expect(screen.queryByText("Sample startup opportunity")).toBeNull());
 });
+
+it("uses themed foreground and surfaces for Personal Memory copy and suggestions", async () => {
+  state.memory.mockResolvedValue({
+    revision: 1,
+    enabled: true,
+    entries: [{ key: "style", text: "brief", updatedAt: "2026-12-04T00:00:00.000Z", source: { kind: "settings" } }],
+    proactive: { enabled: false, publicEnabled: false, revision: 1, current: null },
+  });
+  render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
+  fireEvent.click(screen.getByText("leadIdentity.memory.title"));
+  const entry = await screen.findByText("style: brief");
+  const read = (text: string) => getComputedStyle(screen.getByText(text)).color;
+  expect(getComputedStyle(entry).color).toBe("rgb(17, 17, 17)");
+  expect(read("leadIdentity.proactive.title")).toBe("rgb(17, 17, 17)");
+  expect(read("leadIdentity.memory.scope")).toBe("rgb(102, 102, 102)");
+  expect(read("leadIdentity.proactive.scope")).toBe("rgb(102, 102, 102)");
+  expect(getComputedStyle(screen.getByTestId("owner-proactive-settings")).backgroundColor).toBe("rgb(250, 250, 250)");
+  const host = screen.getAllByTestId("identity-subtitle").at(-1);
+  expect(getComputedStyle(host!.firstElementChild!).color).toBe("rgb(102, 102, 102)");
+});
