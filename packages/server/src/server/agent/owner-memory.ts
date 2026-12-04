@@ -29,6 +29,43 @@ export function parseOwnerMemoryCommand(
   return /^\/memory(?:\s|$)|^기억해\s*줘\s*[:：]/iu.test(input) ? "help" : null;
 }
 
+type CaptureSource = { agentId: string; messageId?: string };
+type CaptureRule = {
+  key: string;
+  matches: RegExp;
+  ko: string;
+  en: string;
+};
+
+// Store a canonical preference, never the original dialogue or arbitrary text.
+// Keep this intentionally narrow: ordinary questions, lists, quotes, past events,
+// project-specific requests and sensitive fragments are not learning signals.
+const automaticPreferences: CaptureRule[] = [
+  { key: "Default reply language", matches: /(?:한국어|한글)(?:로|\s*답변)|(?:respond|reply|answer|write|use)\s+in\s+Korean\b/i, ko: "기본 답변 언어는 한국어를 선호해요.", en: "Prefer Korean for replies by default." },
+  { key: "Default reply language", matches: /영어(?:로|\s*답변)|(?:respond|reply|answer|write|use)\s+in\s+English\b/i, ko: "기본 답변 언어는 영어를 선호해요.", en: "Prefer English for replies by default." },
+  { key: "Reply structure", matches: /(?:결론|요점)(?:을|은|부터|\s)*(?:먼저|부터)|\b(?:bottom line|conclusion|key point)\s+first\b/i, ko: "답변은 결론이나 요점부터 알려주는 방식을 선호해요.", en: "Prefer the conclusion or key point first." },
+  { key: "Reply length", matches: /(?:짧게|간결하게)\s*(?:답변|설명|말해|알려|해\s*줘)|(?:답변|설명)(?:은|을)?\s*(?:짧게|간결하게)|(?:짧은|간단한)\s*답변|\b(?:concise|brief|short|succinct)\s+(?:answers|responses|replies)|\bkeep\b.{0,28}\b(?:brief|short|concise)\b/i, ko: "기본적으로 짧고 간결한 답변을 선호해요.", en: "Prefer brief and concise replies by default." },
+  { key: "Reply length", matches: /(?:자세히|상세하게)\s*(?:설명|답변|알려)|(?:자세한|상세한)\s*(?:설명|답변)|\b(?:detailed|thorough)\s+(?:answers|explanations|replies)\b/i, ko: "설명은 자세하고 구체적인 편을 선호해요.", en: "Prefer detailed and concrete explanations." },
+  { key: "Reply tone", matches: /존댓말|\b(?:formal|polite)\s+(?:tone|language)\b/i, ko: "대화에서 존댓말을 선호해요.", en: "Prefer a polite, formal tone." },
+  { key: "Reply tone", matches: /반말|\b(?:informal|casual)\s+(?:tone|language)\b/i, ko: "대화에서 편한 말투를 선호해요.", en: "Prefer a relaxed, informal tone." },
+  { key: "Coding workflow", matches: /(?:빌드|배포|설치)\s*(?:하기\s*)?전에\s*(?:항상\s*)?테스트|테스트(?:를)?\s*먼저|\b(?:test|run tests)\b.{0,24}\bbefore (?:build|deploy|install)/i, ko: "빌드나 배포 전에 테스트부터 확인하는 작업 방식을 선호해요.", en: "Prefer running tests before building or deploying." },
+];
+
+export function inferAutomaticOwnerPreferences(message: string): { key: string; text: string }[] {
+  const normalized = message.normalize("NFKC").trim();
+  if (!normalized || normalized.length > 180 || /[\p{Cc}\p{Cf}`"<>“”]/u.test(normalized) ||
+      /(?:https?:|@|[?？]|\d{4,}|비밀번호|토큰|주소|계좌|신용|건강|주민번호|password|secret|token|address|credential|account|diagnosis|\b(?:sk|ghp)[-_])/iu.test(normalized) ||
+      /(?:이번(?:만|에)|오늘만|이\s*(?:프로젝트|답변|작업)만|기억하지\s*마|저장하지\s*마|하지\s*말|말고|싫|원하지|않아|아니라|\b(?:just this|only today|for this|do not|don't|not|instead of)\b)/iu.test(normalized))
+    return [];
+  const durable = /^(?:(?:저는|나는|난)\s+)?(?:앞으로(?:는)?|평소(?:에는|엔)?|기본(?:값)?으로|항상|매번|난|나는|저는)\s|^(?:I\s+(?:(?:generally|usually|always)\s+)?prefer|from now on|by default|please always)\b/iu;
+  if (!durable.test(normalized)) return [];
+  const matched = automaticPreferences.filter((rule) => rule.matches.test(normalized));
+  const korean = /\p{Script=Hangul}/u.test(normalized);
+  return matched.filter((rule) => matched.filter((candidate) => candidate.key === rule.key).length === 1)
+    .slice(0, 3)
+    .map((rule) => ({ key: rule.key, text: korean ? rule.ko : rule.en }));
+}
+
 export class OwnerMemory {
   private readonly file: string;
   constructor(home: string) {
@@ -56,10 +93,23 @@ export class OwnerMemory {
     return OwnerMemorySnapshotSchema.parse(JSON.parse(raw));
   }
 
+  async captureFromConversation(
+    message: string,
+    authorize: () => boolean,
+    source: CaptureSource,
+  ): Promise<void> {
+    if (!authorize()) return;
+    for (const candidate of inferAutomaticOwnerPreferences(message)) {
+      if (!authorize()) return;
+      await this.apply({ kind: "save", ...candidate }, authorize, source, true);
+    }
+  }
+
   async apply(
     operation: OwnerMemoryOperation,
     authorize: () => boolean,
-    source?: { agentId: string; messageId?: string }
+    source?: CaptureSource,
+    automaticallyCaptured = false,
   ): Promise<OwnerMemorySnapshot> {
     if (!authorize()) throw Error("A native owner connection is required");
     if (operation.kind === "proactive-read" || operation.kind === "proactive-toggle" || operation.kind === "proactive-dismiss" || operation.kind === "proactive-public")
@@ -91,6 +141,10 @@ export class OwnerMemory {
           const index = value.entries.findIndex(
             (entry) => entry.key.toLowerCase() === key.toLowerCase()
           );
+          // Automatic capture is additive, respects pause, and never overwrites
+          // a user-managed entry or a previous durable preference.
+          if (automaticallyCaptured && (!value.enabled || index !== -1 || value.entries.length >= MAX_ENTRIES))
+            return value;
           if (operation.kind === "remove") {
             if (index === -1) return value;
             value.entries.splice(index, 1);

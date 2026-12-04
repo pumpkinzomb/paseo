@@ -12489,6 +12489,20 @@ export class Session {
           waitForProviderStart: this.delivery.requestSignal,
           logger: this.sessionLogger,
         });
+        // This runs inside the once-per-message dispatch, after provider admission,
+        // rather than for previews, retries, forwarded, or background messages.
+        if (this.ownerMemory && !msg.sourceAgentId && !msg.sourceAgentServerId &&
+            !msg.images?.length && !msg.attachments?.length && !msg.sessionMode &&
+            !msg.text.trimStart().startsWith("/") && this.nativeMemoryOwner(source)) {
+          const memory = this.ownerMemory;
+          void this.canUsePersonalMemory(destinationAgentId, source).then((allowed) => {
+            if (!allowed) return;
+            return memory.captureFromConversation(msg.text, () => this.nativeMemoryOwner(source), {
+              agentId: destinationAgentId,
+              ...(msg.messageId ? { messageId: msg.messageId } : {}),
+            });
+          }).catch(() => this.sessionLogger.warn("Could not capture a personal preference"));
+        }
       };
       const sent = msg.messageId
         ? this.messageReceipts.send({

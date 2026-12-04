@@ -140,3 +140,41 @@ test("proactive follow-up comes from a normal owner chat, not an extra agent tur
     await server.close();
   }
 }, 60_000);
+
+test("ordinary native personal Lead turns create opt-controlled private memories without an extra turn", async () => {
+  let turns = 0;
+  const server = await createTestPaseoDaemon({
+    agentClients: createTestAgentClients({ onStartTurn: () => { turns++; } }),
+  });
+  const address = `127.0.0.1:${server.port}`;
+  const owner = createHostClient(address, {
+    clientId: randomUUID(), reconnect: { enabled: false },
+    localCredential: async () => (await readFile(join(server.paseoHome, "local-credential"), "utf8")).trim(),
+  });
+  const guest = createHostClient(address, { clientId: randomUUID(), reconnect: { enabled: false } });
+  try {
+    await owner.connect();
+    await guest.connect();
+    const { agent } = await owner.ensureDefaultAssistant({ newSession: true, provider: "codex" });
+    if (!agent) throw Error("Could not create test Lead");
+    const id = randomUUID();
+    await owner.sendAgentMessage(agent.id, "앞으로 답변은 짧게 해줘", { messageId: id });
+    await expect.poll(async () => (await owner.manageOwnerMemory({ kind: "read" })).entries)
+      .toMatchObject([{ key: "Reply length", source: { kind: "conversation", agentId: agent.id, messageId: id } }]);
+    expect(turns).toBe(1);
+    await guest.sendAgentMessage(agent.id, "By default reply in English.", { messageId: randomUUID() });
+    const project = await owner.createAgent({ provider: "codex", cwd: server.staticDir });
+    await owner.sendAgentMessage(project.id, "From now on, use a formal tone.", { messageId: randomUUID() });
+    const beforePause = await owner.manageOwnerMemory({ kind: "read" });
+    expect(beforePause.entries.map((entry) => entry.key)).toEqual(["Reply length"]);
+    await owner.manageOwnerMemory({ kind: "toggle", enabled: false, revision: beforePause.revision });
+    await owner.sendAgentMessage(agent.id, "From now on, answer in Korean.", { messageId: randomUUID() });
+    expect((await owner.manageOwnerMemory({ kind: "read" })).entries).toHaveLength(1);
+    await expect(guest.manageOwnerMemory({ kind: "read" })).rejects.toThrow(/native owner|unavailable/i);
+    expect(turns).toBe(4);
+  } finally {
+    await guest.close();
+    await owner.close();
+    await server.close();
+  }
+}, 60_000);
