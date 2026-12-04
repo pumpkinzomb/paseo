@@ -1,5 +1,5 @@
 import type { ProactiveSuggestions } from "./agent/proactive-suggestions.js";
-import { parseOwnerMemoryCommand, withOwnerMemory, type OwnerMemory } from "./agent/owner-memory.js";
+import { isPersonalMemoryLead, parseOwnerMemoryCommand, withOwnerMemory, type OwnerMemory } from "./agent/owner-memory.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { serializeProjectLeadCreation } from "./agent/project-lead-links.js";
@@ -12260,6 +12260,10 @@ export class Session {
         if (operation.kind !== "read" && operation.revision === undefined)
           throw Error("Reload memory before editing.");
         const base = await this.ownerMemory.apply(operation, authorize);
+        if (operation.kind === "toggle" && !operation.enabled)
+          await this.ownerMemory.forgetCandidates(authorize);
+        else if (operation.kind === "remove")
+          await this.ownerMemory.forgetCandidates(authorize, operation.key);
         if (proactive) {
           if (operation.kind !== "read") void proactive.tick().catch(() =>
             this.sessionLogger.warn("Could not refresh proactive recommendations"));
@@ -12283,10 +12287,7 @@ export class Session {
     if (!this.ownerMemory || !this.nativeMemoryOwner(source)) return false;
     const agent = this.agentManager.getAgent(agentId) ?? await this.agentStorage.get(agentId);
     // Personal home conversations only, never project, worker, linked or imported sessions.
-    const home = resolve(this.paseoHome, "assistant");
-    return Boolean(agent && !agent.owner && agent.labels["paseo.role"] === "assistant" &&
-      dirname(resolve(agent.cwd)) === home && /^[a-f0-9]{24}$/.test(basename(agent.cwd)) &&
-      this.nativeMemoryOwner(source));
+    return isPersonalMemoryLead(this.paseoHome, agent) && this.nativeMemoryOwner(source);
   }
 
   private async handleSendAgentMessageRequest(

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { z } from "zod";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   OwnerMemorySnapshotSchema,
   type OwnerMemoryOperation,
@@ -51,25 +52,76 @@ const automaticPreferences: CaptureRule[] = [
   { key: "Coding workflow", matches: /(?:빌드|배포|설치)\s*(?:하기\s*)?전에\s*(?:항상\s*)?테스트|테스트(?:를)?\s*먼저|\b(?:test|run tests)\b.{0,24}\bbefore (?:build|deploy|install)/i, ko: "빌드나 배포 전에 테스트부터 확인하는 작업 방식을 선호해요.", en: "Prefer running tests before building or deploying." },
 ];
 
-export function inferAutomaticOwnerPreferences(message: string): { key: string; text: string }[] {
+export function inferAutomaticOwnerPreferences(message: string): { key: string; text: string; variant: string }[] {
   const normalized = message.normalize("NFKC").trim();
   if (!normalized || normalized.length > 180 || /[\p{Cc}\p{Cf}`"<>“”]/u.test(normalized) ||
       /(?:https?:|@|[?？]|\d{4,}|비밀번호|토큰|주소|계좌|신용|건강|주민번호|password|secret|token|address|credential|account|diagnosis|\b(?:sk|ghp)[-_])/iu.test(normalized) ||
       /(?:이번(?:만|에)|오늘만|이\s*(?:프로젝트|답변|작업)만|기억하지\s*마|저장하지\s*마|하지\s*말|말고|싫|원하지|않아|아니라|\b(?:just this|only today|for this|do not|don't|not|instead of)\b)/iu.test(normalized))
     return [];
   const durable = /^(?:(?:저는|나는|난)\s+)?(?:앞으로(?:는)?|평소(?:에는|엔)?|기본(?:값)?으로|항상|매번|난|나는|저는)\s|^(?:I\s+(?:(?:generally|usually|always)\s+)?prefer|from now on|by default|please always)\b/iu;
-  if (!durable.test(normalized)) return [];
+  const everydayPreference = /^(?:짧은 답변|자세한 설명|존댓말|반말|한국어 답변|영어 답변)(?:이|가|을|를)?\s*(?:더\s*)?(?:좋아|선호해|편해)[.!。]?$/u;
+  if (!durable.test(normalized) && !everydayPreference.test(normalized)) return [];
   const matched = automaticPreferences.filter((rule) => rule.matches.test(normalized));
   const korean = /\p{Script=Hangul}/u.test(normalized);
   return matched.filter((rule) => matched.filter((candidate) => candidate.key === rule.key).length === 1)
     .slice(0, 3)
-    .map((rule) => ({ key: rule.key, text: korean ? rule.ko : rule.en }));
+    .map((rule) => ({ key: rule.key, text: korean ? rule.ko : rule.en, variant: rule.en }));
+}
+
+const EVIDENCE_TTL_MS = 14 * 24 * 60 * 60_000;
+const SAME_SESSION_GAP_MS = 20 * 60_000;
+const DAILY_REVIEW_GAP_MS = 24 * 60 * 60_000;
+const EVIDENCE_CAP = 96;
+const EvidenceSchema = z.object({
+  key: z.string().max(60), text: z.string().max(160), variant: z.string().max(160),
+  agentId: z.string().max(200), messageId: z.string().max(200), at: z.number().int().nonnegative(),
+}).strict();
+const CandidateStateSchema = z.object({
+  evidence: z.array(EvidenceSchema).max(EVIDENCE_CAP),
+  lastReviewAt: z.number().int().nonnegative(),
+}).strict();
+type CandidateState = z.infer<typeof CandidateStateSchema>;
+
+export function isPersonalMemoryLead(
+  home: string,
+  agent: { cwd: string; labels: Record<string, string>; owner?: unknown } | null | undefined,
+): boolean {
+  return Boolean(agent && !agent.owner && agent.labels["paseo.role"] === "assistant" &&
+    dirname(resolve(agent.cwd)) === resolve(home, "assistant") &&
+    /^[a-f0-9]{24}$/.test(basename(agent.cwd)));
 }
 
 export class OwnerMemory {
   private readonly file: string;
-  constructor(home: string) {
+  private readonly candidateFile: string;
+  private candidateState?: CandidateState;
+  private pending: Promise<unknown> = Promise.resolve();
+
+  constructor(home: string, private readonly now: () => number = Date.now) {
     this.file = join(home, "personal-memory-v1.json");
+    this.candidateFile = join(home, "personal-memory-candidates-v1.json");
+  }
+
+  private withCandidates<T>(work: (state: CandidateState) => Promise<T>): Promise<T> {
+    const next = this.pending.catch(() => undefined).then(async () => {
+      if (!this.candidateState) {
+        const raw = await readFile(this.candidateFile, "utf8").catch((error) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        this.candidateState = raw === null
+          ? { evidence: [], lastReviewAt: 0 }
+          : CandidateStateSchema.parse(JSON.parse(raw));
+      }
+      return work(structuredClone(this.candidateState));
+    });
+    this.pending = next;
+    return next;
+  }
+
+  private async saveCandidates(state: CandidateState): Promise<void> {
+    await writePrivateFileAtomic(this.candidateFile, JSON.stringify(state) + "\n");
+    this.candidateState = state;
   }
 
   private loaded?: Promise<OwnerMemorySnapshot>;
@@ -98,11 +150,79 @@ export class OwnerMemory {
     authorize: () => boolean,
     source: CaptureSource,
   ): Promise<void> {
-    if (!authorize()) return;
-    for (const candidate of inferAutomaticOwnerPreferences(message)) {
-      if (!authorize()) return;
-      await this.apply({ kind: "save", ...candidate }, authorize, source, true);
-    }
+    if (!authorize() || !source.messageId) return;
+    const candidates = inferAutomaticOwnerPreferences(message);
+    if (!candidates.length) return;
+    const { agentId, messageId } = source;
+    await this.withCandidates(async (state) => {
+      if (!(await this.read()).enabled || !authorize()) return;
+      const now = this.now();
+      const previous = state.evidence.filter((item) => item.at > now - EVIDENCE_TTL_MS);
+      const fresh = candidates.filter((candidate) => !previous.some(
+        (item) => item.key === candidate.key && item.agentId === agentId && item.messageId === messageId
+      ));
+      if (!fresh.length) return;
+      state.evidence = [...previous, ...fresh.map((item) => ({
+        ...item, agentId, messageId, at: now,
+      }))].slice(-EVIDENCE_CAP);
+      if (authorize()) await this.saveCandidates(state);
+    });
+  }
+
+  async forgetCandidates(accept: () => boolean, key?: string): Promise<void> {
+    await this.withCandidates(async (state) => {
+      if (!accept()) return;
+      const retained = key === undefined ? [] : state.evidence.filter(
+        (item) => item.key.toLowerCase() !== key.trim().toLowerCase()
+      );
+      if (retained.length === state.evidence.length) return;
+      state.evidence = retained;
+      await this.saveCandidates(state);
+    });
+  }
+
+  /** Compaction only reviews already observed owner evidence, never provider summaries. */
+  async consolidateCandidates(
+    reason: "retrospective" | "compaction",
+    active: () => boolean,
+    agentId?: string,
+  ): Promise<number> {
+    if (!active()) return 0;
+    return this.withCandidates(async (state) => {
+      if (!state.evidence.length || !active() || !(await this.read()).enabled) return 0;
+      const now = this.now();
+      if (reason === "retrospective" && state.lastReviewAt &&
+          now - state.lastReviewAt < DAILY_REVIEW_GAP_MS) return 0;
+      const previous = state.evidence;
+      state.evidence = previous.filter((item) => item.at > now - EVIDENCE_TTL_MS);
+      if (reason === "retrospective") state.lastReviewAt = now;
+      const groups = new Map<string, typeof state.evidence>();
+      for (const item of state.evidence)
+        groups.set(item.key, [...(groups.get(item.key) ?? []), item]);
+      let saved = 0;
+      for (const [key, items] of groups) {
+        if (!active() || saved >= 3) break;
+        if (reason === "compaction" && !items.some((item) => item.agentId === agentId)) continue;
+        if (new Set(items.map((item) => item.variant)).size !== 1) continue;
+        const first = items[0]!;
+        const last = items.at(-1)!;
+        const independent = items.some((item) => item.agentId !== first.agentId) ||
+          (items.length >= 2 && last.at - first.at >= SAME_SESSION_GAP_MS);
+        if (!independent) continue;
+        const before = (await this.read()).revision;
+        const result = await this.apply({ kind: "save", key, text: last.text }, active, {
+          agentId: last.agentId, messageId: last.messageId,
+        }, true);
+        if (!result.enabled || !active()) break;
+        if (result.revision > before && result.entries.some((entry) => entry.key === key))
+          saved++;
+        // Consumed evidence cannot re-create a subsequently deleted memory.
+        state.evidence = state.evidence.filter((item) => item.key !== key);
+      }
+      if (active() && (reason === "retrospective" || state.evidence.length !== previous.length))
+        await this.saveCandidates(state);
+      return saved;
+    });
   }
 
   async apply(

@@ -92,11 +92,11 @@ test("only explicit requests become commands; recall is bounded and an empty upd
 
 test("recognizes a specific durable preference and never persists dialogue, credentials, transient asks or ambiguous choices", () => {
   expect(inferAutomaticOwnerPreferences("앞으로 답변은 짧게, 결론부터 알려줘")).toEqual([
-    { key: "Reply structure", text: "답변은 결론이나 요점부터 알려주는 방식을 선호해요." },
-    { key: "Reply length", text: "기본적으로 짧고 간결한 답변을 선호해요." },
+    { key: "Reply structure", text: "답변은 결론이나 요점부터 알려주는 방식을 선호해요.", variant: "Prefer the conclusion or key point first." },
+    { key: "Reply length", text: "기본적으로 짧고 간결한 답변을 선호해요.", variant: "Prefer brief and concise replies by default." },
   ]);
   expect(inferAutomaticOwnerPreferences("I generally prefer concise replies.")).toEqual([
-    { key: "Reply length", text: "Prefer brief and concise replies by default." },
+    { key: "Reply length", text: "Prefer brief and concise replies by default.", variant: "Prefer brief and concise replies by default." },
   ]);
   for (const message of [
     "이번 답변은 짧게 해줘", "앞으로 이 프로젝트만 짧게 답변해 줘",
@@ -107,29 +107,57 @@ test("recognizes a specific durable preference and never persists dialogue, cred
   ]) expect(inferAutomaticOwnerPreferences(message), message).toEqual([]);
 });
 
-test("automatic capture respects pause, ownership, deduplication and an existing manual entry", async () => {
+test("personal memory keeps a private candidate until corroborated and consolidated", async () => {
   const home = await mkdtemp(join(tmpdir(), "neko-owner-auto-memory-"));
   try {
-    const memory = new OwnerMemory(home);
+    let now = Date.parse("2026-12-04T10:00:00Z");
     const auth = () => true;
-    const source = { agentId: "lead1", messageId: "message1" };
-    await memory.captureFromConversation("I prefer concise replies.", () => false, source);
+    const memory = new OwnerMemory(home, () => now);
+    const a = { agentId: "lead1", messageId: "message1" };
+    const b = { agentId: "lead2", messageId: "message2" };
+    await memory.captureFromConversation("I prefer concise replies.", () => false, a);
+    await memory.captureFromConversation("I prefer concise replies.", auth, a);
+    await memory.captureFromConversation("I prefer concise replies.", auth, a);
+    expect(await memory.consolidateCandidates("compaction", auth, "lead1")).toBe(0);
     expect((await memory.read()).entries).toEqual([]);
-    await memory.apply({ kind: "save", key: "Reply length", text: "Use the level of detail I ask for." }, auth);
-    await memory.captureFromConversation("I prefer concise replies.", auth, source);
-    expect((await memory.read()).entries).toHaveLength(1);
-    expect((await memory.read()).entries[0].text).toBe("Use the level of detail I ask for.");
-    await memory.captureFromConversation("By default reply in Korean.", auth, source);
-    const learned = await memory.read();
-    expect(learned.entries).toMatchObject([
-      { key: "Reply length", source: { kind: "settings" } },
-      { key: "Default reply language", source: { kind: "conversation", ...source } },
+    const restored = new OwnerMemory(home, () => now);
+    await restored.captureFromConversation("짧은 답변이 좋아", auth, b);
+    expect((await restored.read()).entries).toEqual([]);
+    expect(await restored.consolidateCandidates("compaction", auth, "irrelevant")).toBe(0);
+    expect(await restored.consolidateCandidates("compaction", auth, "lead2")).toBe(1);
+    expect((await restored.read()).entries).toMatchObject([
+      { key: "Reply length", source: { kind: "conversation", ...b } },
     ]);
-    await memory.captureFromConversation("By default reply in Korean.", auth, source);
-    expect((await memory.read()).revision).toBe(learned.revision);
-    await memory.apply({kind:"toggle", enabled:false}, auth);
-    await memory.captureFromConversation("I prefer a polite tone.", auth, source);
-    expect((await new OwnerMemory(home).read()).entries).toEqual(learned.entries);
+    const beforeRemove = await restored.read();
+    await restored.apply({kind:"remove", key:"Reply length", revision:beforeRemove.revision}, auth);
+    expect(await restored.consolidateCandidates("retrospective", auth)).toBe(0);
+    expect((await restored.read()).entries).toEqual([]);
+
+    await restored.apply({kind:"save", key:"Default reply language", text:"Manual language entry"}, auth);
+    await restored.captureFromConversation("By default reply in Korean.", auth, a);
+    await restored.captureFromConversation("By default reply in Korean.", auth, b);
+    await restored.captureFromConversation("I prefer a polite tone.", auth, a);
+    await restored.captureFromConversation("I prefer a casual tone.", auth, b);
+    expect(await restored.consolidateCandidates("retrospective", auth)).toBe(0);
+    expect((await restored.read()).entries).toMatchObject([
+      { key: "Default reply language", text: "Manual language entry", source: {kind:"settings"} },
+    ]);
+
+    await restored.apply({kind:"toggle", enabled:false}, auth);
+    await restored.forgetCandidates(auth);
+    await restored.captureFromConversation("I prefer concise replies.", auth, a);
+    await restored.apply({kind:"toggle", enabled:true}, auth);
+    await restored.captureFromConversation("I prefer concise replies.", auth, b);
+    expect(await restored.consolidateCandidates("compaction", auth, "lead2")).toBe(0);
+    now += 21 * 60_000;
+    await restored.captureFromConversation("I prefer concise replies.", auth, { ...b, messageId: "new-later" });
+    // Daily reviews are throttled even when there is new evidence.
+    expect(await restored.consolidateCandidates("retrospective", auth)).toBe(0);
+    now += 24 * 60 * 60_000;
+    expect(await restored.consolidateCandidates("retrospective", auth)).toBe(1);
+    expect((await restored.read()).entries.map((item) => item.key)).toEqual([
+      "Default reply language", "Reply length",
+    ]);
   } finally {
     await rm(home,{recursive:true,force:true});
   }

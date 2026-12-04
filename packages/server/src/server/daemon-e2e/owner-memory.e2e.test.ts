@@ -141,7 +141,7 @@ test("proactive follow-up comes from a normal owner chat, not an extra agent tur
   }
 }, 60_000);
 
-test("ordinary native personal Lead turns create opt-controlled private memories without an extra turn", async () => {
+test("ordinary native Lead chat becomes memory only after corroboration and completed compaction", async () => {
   let turns = 0;
   const server = await createTestPaseoDaemon({
     agentClients: createTestAgentClients({ onStartTurn: () => { turns++; } }),
@@ -152,25 +152,38 @@ test("ordinary native personal Lead turns create opt-controlled private memories
     localCredential: async () => (await readFile(join(server.paseoHome, "local-credential"), "utf8")).trim(),
   });
   const guest = createHostClient(address, { clientId: randomUUID(), reconnect: { enabled: false } });
+  const finishCompaction = (agentId: string, status: "loading" | "completed" = "completed") =>
+    server.daemon.agentManager.appendTimelineItem(agentId, {type:"compaction", status, trigger:"manual"});
+  const evidenceCount = async () => {
+    const raw = await readFile(join(server.paseoHome, "personal-memory-candidates-v1.json"), "utf8").catch(() => "");
+    return raw ? JSON.parse(raw).evidence.length as number : 0;
+  };
   try {
     await owner.connect();
     await guest.connect();
-    const { agent } = await owner.ensureDefaultAssistant({ newSession: true, provider: "codex" });
-    if (!agent) throw Error("Could not create test Lead");
+    const first = await owner.ensureDefaultAssistant({ newSession: true, provider: "codex" });
+    const second = await owner.ensureDefaultAssistant({ newSession: true, provider: "claude" });
+    if (!first.agent || !second.agent) throw Error("Could not create test Leads");
+    const a = first.agent.id;
+    const b = second.agent.id;
     const id = randomUUID();
-    await owner.sendAgentMessage(agent.id, "앞으로 답변은 짧게 해줘", { messageId: id });
-    await expect.poll(async () => (await owner.manageOwnerMemory({ kind: "read" })).entries)
-      .toMatchObject([{ key: "Reply length", source: { kind: "conversation", agentId: agent.id, messageId: id } }]);
-    expect(turns).toBe(1);
-    await guest.sendAgentMessage(agent.id, "By default reply in English.", { messageId: randomUUID() });
-    const project = await owner.createAgent({ provider: "codex", cwd: server.staticDir });
-    await owner.sendAgentMessage(project.id, "From now on, use a formal tone.", { messageId: randomUUID() });
-    const beforePause = await owner.manageOwnerMemory({ kind: "read" });
-    expect(beforePause.entries.map((entry) => entry.key)).toEqual(["Reply length"]);
-    await owner.manageOwnerMemory({ kind: "toggle", enabled: false, revision: beforePause.revision });
-    await owner.sendAgentMessage(agent.id, "From now on, answer in Korean.", { messageId: randomUUID() });
-    expect((await owner.manageOwnerMemory({ kind: "read" })).entries).toHaveLength(1);
-    await expect(guest.manageOwnerMemory({ kind: "read" })).rejects.toThrow(/native owner|unavailable/i);
+    await owner.sendAgentMessage(a, "앞으로 답변은 짧게 해줘", { messageId: id });
+    await expect.poll(evidenceCount).toBe(1);
+    await finishCompaction(a);
+    expect((await owner.manageOwnerMemory({kind:"read"})).entries).toEqual([]);
+    await guest.sendAgentMessage(b, "By default reply in English.", {messageId:randomUUID()});
+    const project = await owner.createAgent({provider:"codex",cwd:server.staticDir});
+    await owner.sendAgentMessage(project.id, "From now on, use a formal tone.", {messageId:randomUUID()});
+    const secondId = randomUUID();
+    await owner.sendAgentMessage(b, "짧은 답변이 좋아", {messageId:secondId});
+    await expect.poll(evidenceCount).toBe(2);
+    await finishCompaction(b, "loading");
+    expect((await owner.manageOwnerMemory({kind:"read"})).entries).toEqual([]);
+    await finishCompaction(project.id);
+    expect((await owner.manageOwnerMemory({kind:"read"})).entries).toEqual([]);
+    await finishCompaction(b);
+    await expect.poll(async () => (await owner.manageOwnerMemory({kind:"read"})).entries)
+      .toMatchObject([{ key: "Reply length", source: {kind:"conversation",agentId:b,messageId:secondId} }]);
     expect(turns).toBe(4);
   } finally {
     await guest.close();

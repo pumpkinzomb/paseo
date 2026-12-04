@@ -14,7 +14,7 @@ import {
 import { sendPreparedPromptToAgent, sendPromptToAgent } from "./agent/agent-prompt.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { ProjectLeadReports } from "./agent/project-lead-reports.js";
-import { OwnerMemory } from "./agent/owner-memory.js";
+import { isPersonalMemoryLead, OwnerMemory } from "./agent/owner-memory.js";
 import { ProactiveSuggestions } from "./agent/proactive-suggestions.js";
 import { ProjectRetrospectives } from "./agent/project-retrospectives.js";
 import { ProjectRetrospectiveStore } from "./agent/project-retrospective-store.js";
@@ -600,6 +600,7 @@ export class VoiceAssistantWebSocketServer {
   readonly agentMessages: AgentMessageDelivery;
   readonly projectLeadReports: ProjectLeadReports;
   private readonly ownerMemory: OwnerMemory;
+  private unsubscribeMemoryCompaction?: () => void;
   private readonly proactiveSuggestions: ProactiveSuggestions;
   readonly projectRetrospectives: ProjectRetrospectives;
   private readonly creationService: CreationService;
@@ -859,8 +860,12 @@ export class VoiceAssistantWebSocketServer {
       projects: this.projectRegistry,
       manager: agentManager,
       logger: this.logger,
+      reviewPersonalMemory: () => this.ownerMemory.consolidateCandidates(
+        "retrospective", () => this.connectionLifecycle === "accepting",
+      ),
     });
     if (this.connectionLifecycle === "accepting") {
+      this.startMemoryCompactionReview();
       this.projectLeadReports.start();
       this.projectRetrospectives.start();
       this.proactiveSuggestions.start();
@@ -1366,11 +1371,26 @@ export class VoiceAssistantWebSocketServer {
     });
   }
 
+  private startMemoryCompactionReview(): void {
+    if (this.unsubscribeMemoryCompaction) return;
+    this.unsubscribeMemoryCompaction = this.agentManager.subscribe((change) => {
+      if (change.type !== "agent_stream" || change.event.type !== "timeline" ||
+          change.event.item.type !== "compaction" || change.event.item.status !== "completed") return;
+      const active = () => this.connectionLifecycle === "accepting" &&
+        isPersonalMemoryLead(this.paseoHome, this.agentManager.getAgent(change.agentId));
+      if (active()) void this.ownerMemory.consolidateCandidates(
+        "compaction", active, change.agentId,
+      ).catch(() => this.logger.warn("Could not review personal memory after compaction"));
+    }, { replayState: false });
+  }
+
   public prepareForShutdown(): void {
     this.contextRecoveryStop.abort();
     this.projectRetrospectives.stop();
     this.proactiveSuggestions.stop();
     this.connectionLifecycle = "stopping";
+    this.unsubscribeMemoryCompaction?.();
+    this.unsubscribeMemoryCompaction = undefined;
     if (this.completionTimer) clearTimeout(this.completionTimer);
     this.completionTimer = undefined;
     this.unsubscribeCompletionEvents?.();
@@ -1380,6 +1400,7 @@ export class VoiceAssistantWebSocketServer {
   public beginAcceptingConnections(): void {
     if (this.connectionLifecycle === "starting") {
       this.connectionLifecycle = "accepting";
+      this.startMemoryCompactionReview();
       this.projectLeadReports.start();
       this.projectRetrospectives.start();
       this.proactiveSuggestions.start();

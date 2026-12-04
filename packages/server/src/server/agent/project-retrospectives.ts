@@ -96,6 +96,7 @@ interface Dependencies {
   };
   logger: Logger;
   now?: () => number;
+  reviewPersonalMemory?: () => Promise<number>;
 }
 
 export class ProjectRetrospectives {
@@ -329,6 +330,10 @@ export class ProjectRetrospectives {
   }
 
   private async runDue(): Promise<void> {
+    // Same existing heartbeat; no project data is passed to personal review.
+    await this.deps.reviewPersonalMemory?.().catch(() =>
+      this.deps.logger.warn("Personal memory retrospective deferred or failed"),
+    );
     for (const projectId of await this.deps.store.due(this.now())) {
       if (this.stopSignal.signal.aborted) return;
       try {
