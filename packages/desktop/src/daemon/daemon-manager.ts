@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { matchesOwnedQuitDaemon, type OwnedQuitTarget } from "./quit-owned-daemon.js";
 import path from "node:path";
 import os from "node:os";
 import { assertRegisteredPortVacant } from "../profile/registered-port-vacancy.js";
@@ -83,6 +85,7 @@ const DAEMON_LOG_FILENAME = "daemon.log";
 let ownedLaunch: { home: string; instance: DaemonInstance; retained?: boolean } | null = null;
 let checkedDevUpdateDaemonHandoff = false;
 let registeredDaemon: RegisteredDaemon | null = null;
+let ownedRegisteredQuit: OwnedQuitTarget | null = null;
 
 export async function initializeRegisteredDaemonConnection(): Promise<void> {
   if (!app.isPackaged) return;
@@ -103,6 +106,7 @@ export async function initializeRegisteredDaemonConnection(): Promise<void> {
   )
     throw new Error("Registered installed connection refuses development profile overrides");
   const previous = registeredDaemon;
+  let startedHere = false;
   registeredDaemon = await ensureRegisteredDaemon(previous, {
     uid: process.getuid!(),
     readLive: () => readDaemonInstance(previous.home),
@@ -148,9 +152,26 @@ export async function initializeRegisteredDaemonConnection(): Promise<void> {
         desktopManaged: false,
         timeoutMs: 30_000,
         signal: AbortSignal.timeout(29_000),
+      }).then((result) => {
+        startedHere = result.spawned;
+        return result;
       });
     },
   });
+  if (startedHere) {
+    // Do not acquire ownership from an existing registered connection.
+    const live = await readDaemonInstance(registeredDaemon.home);
+    if (
+      live &&
+      live.pid === registeredDaemon.pid &&
+      live.startedAt === registeredDaemon.startedAt &&
+      live.listen === registeredDaemon.listen &&
+      live.serverId === registeredDaemon.serverId &&
+      live.uid === process.getuid!()
+    ) {
+      ownedRegisteredQuit = { home: registeredDaemon.home, identity: live };
+    }
+  }
 }
 async function validateRegisteredConnection(expected = registeredDaemon): Promise<Record<string, unknown>> {
   if (!expected) throw new Error("No registered daemon");
@@ -240,20 +261,58 @@ function logFilePath(): string {
   return path.join(getPaseoHome(), DAEMON_LOG_FILENAME);
 }
 
-export function isDesktopManagedDaemonRunningSync(): boolean {
-  if (registeredDaemon || !ownedLaunch) return false;
+function getOwnedQuitTarget(): OwnedQuitTarget | null {
+  const target = registeredDaemon
+    ? ownedRegisteredQuit
+    : ownedLaunch
+      ? { home: ownedLaunch.home, identity: ownedLaunch.instance }
+      : null;
+  if (!target) return null;
   try {
-    const lock = JSON.parse(readFileSync(path.join(ownedLaunch.home, "paseo.pid"), "utf8"));
-    return isSameDaemonInstance(lock, ownedLaunch.instance) && isProcessRunning(lock.pid);
+    const lock = JSON.parse(readFileSync(path.join(target.home, "paseo.pid"), "utf8"));
+    const uid = process.getuid?.() ?? target.identity.uid;
+    return matchesOwnedQuitDaemon(target.identity, lock, uid) && isProcessRunning(lock.pid)
+      ? target
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export async function stopDesktopDaemonViaCli(
-  reason: DesktopDaemonStopReason = DEFAULT_DESKTOP_DAEMON_STOP_REASON,
-): Promise<void> {
-  await stopDesktopDaemon(reason);
+export function isDesktopManagedDaemonRunningSync(): boolean {
+  return getOwnedQuitTarget() !== null;
+}
+
+/** Keep a bounded, exact stop in flight even after the desktop UI exits. */
+export async function stopOwnedDaemonWhenQuitting(): Promise<void> {
+  // Keep Windows's existing graceful lifecycle RPC; a raw local force stop
+  // there would skip the graceful channel entirely.
+  if (process.platform === "win32") {
+    await stopDesktopDaemon("quit");
+    return;
+  }
+  const target = getOwnedQuitTarget();
+  if (!target) return;
+  const invocation = createNodeEntrypointInvocation({
+    entrypoint: { entryPath: path.join(__dirname, "quit-owned-daemon-entrypoint.js"), execArgv: [] },
+    argvMode: "node-script",
+    args: [JSON.stringify(target)],
+    baseEnv: process.env,
+  });
+  await new Promise<void>((resolve, reject) => {
+    const helper = spawn(invocation.command, invocation.args, {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      env: invocation.env,
+    });
+    helper.once("error", reject);
+    helper.once("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error("The desktop daemon quit helper could not confirm shutdown"));
+    });
+    helper.unref();
+  });
 }
 
 function isProcessRunning(pid: number): boolean {

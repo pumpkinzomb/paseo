@@ -122,7 +122,7 @@ import { getDesktopSettingsStore } from "./settings/desktop-settings-electron.js
 import { clampWindowStateToWorkAreas, createWindowStateStore } from "./settings/window-state.js";
 import {
   isDesktopManagedDaemonRunningSync,
-  stopDesktopDaemonViaCli,
+  stopOwnedDaemonWhenQuitting,
 } from "./daemon/daemon-manager.js";
 import {
   createQuitLifecycle,
@@ -1334,7 +1334,7 @@ const quitLifecycle = createQuitLifecycle({
     stopDesktopManagedDaemonOnQuitIfNeeded({
       settingsStore: getDesktopSettingsStore(),
       isDesktopManagedDaemonRunning: isDesktopManagedDaemonRunningSync,
-      stopDaemon: () => stopDesktopDaemonViaCli("quit"),
+      stopDaemon: stopOwnedDaemonWhenQuitting,
       showShutdownFeedback: showDaemonShutdownDialog,
     }),
   installAppUpdateOnQuit: async (signal) => {

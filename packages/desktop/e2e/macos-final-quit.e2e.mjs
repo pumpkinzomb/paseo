@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
+import { once } from "node:events";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,6 +15,9 @@ if (process.platform !== "darwin") {
 const electron = createRequire(import.meta.url)("electron");
 const watchdog = fileURLToPath(new URL("../dist/daemon/macos-final-quit.js", import.meta.url));
 const lifecycle = fileURLToPath(new URL("../dist/daemon/quit-lifecycle.js", import.meta.url));
+const ownedStop = fileURLToPath(
+  new URL("../dist/daemon/quit-owned-daemon-entrypoint.js", import.meta.url),
+);
 const root = await mkdtemp(join(tmpdir(), "paseo-macos-final-quit-"));
 const main = join(root, "main.cjs");
 
@@ -115,6 +119,60 @@ async function verify(stall, signalQuit, daemonStall = false) {
   }
 }
 
+async function verifyOwnedDaemonStops() {
+  const home = join(root, "owned-daemon-home");
+  await mkdir(home, { mode: 0o700 });
+  // This fixture is the only process recorded in the temporary PID file.
+  const daemon = spawn(
+    process.execPath,
+    ["-e", "process.on('SIGTERM',()=>{}); console.log('ready'); setInterval(()=>{},1000)"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const exited = once(daemon, "exit");
+  try {
+    await once(daemon.stdout, "data");
+    const identity = {
+      pid: daemon.pid,
+      uid: process.getuid(),
+      startedAt: new Date().toISOString(),
+      listen: "127.0.0.1:17299",
+      serverId: "quit-fixture",
+      hostname: hostname(),
+      desktopManaged: true,
+    };
+    await writeFile(join(home, "paseo.pid"), JSON.stringify(identity), { mode: 0o600 });
+    const stop = async (owner) => {
+      const child = spawn(
+        process.execPath,
+        [ownedStop, JSON.stringify({ home, identity: owner })],
+        {
+          stdio: ["ignore", "ignore", "pipe"],
+        },
+      );
+      let stderr = "";
+      child.stderr.on("data", (part) => (stderr += part));
+      const timeout = setTimeout(() => child.kill("SIGKILL"), 7000);
+      try {
+        const [status] = await once(child, "close");
+        return { status, stderr };
+      } finally {
+        clearTimeout(timeout);
+      }
+    };
+    const mismatch = await stop({ ...identity, serverId: "different-service" });
+    assert.equal(mismatch.status, 1, mismatch.stderr);
+    assert.match(mismatch.stderr, /refusing to stop/);
+    assert.equal(process.kill(daemon.pid, 0), true);
+    const correct = await stop(identity);
+    assert.equal(correct.status, 0, correct.stderr);
+    const [_code, signal] = await exited;
+    assert.equal(signal, "SIGKILL");
+    console.log("PASS: bounded quit helper stops only the exact captured local daemon");
+  } finally {
+    if (daemon.exitCode === null && daemon.signalCode === null) daemon.kill("SIGKILL");
+  }
+}
+
 try {
   for (let run = 0; run < 3; run += 1) {
     await verify(false, false);
@@ -123,6 +181,7 @@ try {
     await verify(true, true);
   }
   await verify(false, false, true);
+  await verifyOwnedDaemonStops();
 } finally {
   await rm(root, { recursive: true, force: true });
 }
