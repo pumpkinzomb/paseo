@@ -19,6 +19,7 @@ export interface AssistantImageFileAcquisitionPort {
 
 export interface AssistantImageAcquisition {
   key: string;
+  read: () => Promise<FileReadResult>;
   locate: () => Promise<AttachmentMetadata>;
 }
 
@@ -33,6 +34,14 @@ export function createAssistantImageFileAcquisition(input: {
     return null;
   }
   const { port, resolution } = input;
+  const read = async () => {
+    if (!port) throw new Error(input.unavailableMessage);
+    const file = await port.readFile(resolution.cwd, resolution.path);
+    if (file.kind !== "image" || file.bytes.byteLength === 0) {
+      throw new Error(input.unavailableMessage);
+    }
+    return file;
+  };
   return {
     key: createAssistantImageFileAcquisitionKey({
       serverId: input.serverId,
@@ -40,14 +49,10 @@ export function createAssistantImageFileAcquisition(input: {
       cwd: resolution.cwd,
       path: resolution.path,
     }),
+    read,
     locate: async () => {
-      if (!port) {
-        throw new Error(input.unavailableMessage);
-      }
-      const file = await port.readFile(resolution.cwd, resolution.path);
-      if (file.kind !== "image") {
-        throw new Error(input.unavailableMessage);
-      }
+      if (!port) throw new Error(input.unavailableMessage);
+      const file = await read();
       return await port.persist({
         id: createAssistantImageFilePreviewAttachmentId({
           serverId: input.serverId,

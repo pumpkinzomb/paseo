@@ -1,6 +1,6 @@
 import { Image } from "react-native";
 import { isWeb } from "@/constants/platform";
-import { useMemo, useEffect, useId } from "react";
+import { useMemo, useEffect, useId, useRef, useState } from "react";
 import { useFetchQueries } from "@/data/query";
 import { createAssistantImageFileAcquisition } from "@/assistant-image/file-acquisition";
 import {
@@ -17,7 +17,11 @@ import { resolveMarkdownPreviewImageSource } from "./image-source";
 import { prepareMarkdownSource } from "./source";
 import { decodeMarkdownImage, getMarkdownImageStatus } from "./image-decoding";
 
-const urls = createAssistantImageAcquisitionCache<{ uri: string; attachment: AttachmentMetadata }>({
+type StoredPreview = { kind: "stored"; uri: string; attachment: AttachmentMetadata };
+type RasterBytes = { kind: "bytes"; blob: Blob };
+type FilePreview = StoredPreview | RasterBytes;
+
+const urls = createAssistantImageAcquisitionCache<StoredPreview>({
   capacity: 500,
   onRetain: ({ uri, attachment }) => {
     const release = retainAttachmentForGarbageCollection(attachment.id);
@@ -27,6 +31,36 @@ const urls = createAssistantImageAcquisitionCache<{ uri: string; attachment: Att
     };
   },
 });
+
+/** Own browser object URLs only while this mounted message references them. */
+function useMarkdownObjectUrls(entries: readonly { key: string; blob: Blob }[]) {
+  const owned = useRef(new Map<string, { blob: Blob; uri: string }>());
+  const [current, setCurrent] = useState<ReadonlyMap<string, string>>(() => new Map());
+  useEffect(() => {
+    const wanted = new Map(entries.map(({ key, blob }) => [key, blob]));
+    let changed = false;
+    for (const [key, entry] of owned.current) {
+      if (wanted.get(key) === entry.blob) continue;
+      URL.revokeObjectURL(entry.uri);
+      owned.current.delete(key);
+      changed = true;
+    }
+    for (const [key, blob] of wanted) {
+      if (owned.current.has(key)) continue;
+      owned.current.set(key, { blob, uri: URL.createObjectURL(blob) });
+      changed = true;
+    }
+    if (changed) setCurrent(new Map([...owned.current].map(([key, { uri }]) => [key, uri])));
+  }, [entries]);
+  useEffect(
+    () => () => {
+      for (const { uri } of owned.current.values()) URL.revokeObjectURL(uri);
+      owned.current.clear();
+    },
+    [],
+  );
+  return current;
+}
 
 export interface MarkdownImageContext {
   client?: Pick<DaemonClient, "readFile"> | null;
@@ -73,19 +107,28 @@ export function useMarkdownSource(
       unavailableMessage: "Image unavailable",
     });
   });
-  const results = useFetchQueries(
+  const results = useFetchQueries<FilePreview>(
     acquisitions.map((acquisition, index) => ({
       queryKey: ["markdownImage", acquisition?.key ?? sources[index]],
-      enabled: acquisition !== null,
+      enabled: acquisition !== null && Boolean(context.client),
+      refetchOnReconnect: true,
       immutableWhen: () => true,
       dataShape: "value",
       gcTime: 0,
       queryFn: async () => {
         if (!acquisition) throw new Error("No image acquisition");
+        if (isWeb) {
+          // The daemon already delivered the image. Display these bytes
+          // without writing a duplicate through the desktop bridge or IDB.
+          const file = await acquisition.read();
+          const bytes = new Uint8Array(file.bytes.byteLength);
+          bytes.set(file.bytes);
+          return { kind: "bytes", blob: new Blob([bytes], { type: file.mime }) };
+        }
         return urls.acquire(acquisition.key, async () => {
           const attachment = await acquisition.locate();
           const uri = await resolveAttachmentPreviewUrl(attachment);
-          return { attachment, uri };
+          return { kind: "stored", attachment, uri };
         });
       },
     })),
@@ -93,15 +136,23 @@ export function useMarkdownSource(
   useEffect(() => {
     const releases = results.flatMap((result, index) => {
       const acquisition = acquisitions[index];
-      if (!result.data || !acquisition) return [];
+      if (result.data?.kind !== "stored" || !acquisition) return [];
       const value = result.data;
       return [urls.acquireRetained(acquisition.key, async () => value).release];
     });
     return () => releases.forEach((release) => release());
   }, [results, acquisitions]);
+  const objectUrls = useMarkdownObjectUrls(
+    results.flatMap(({ data }, index) => {
+      const key = acquisitions[index]?.key;
+      return data?.kind === "bytes" && key ? [{ key, blob: data.blob }] : [];
+    }),
+  );
   const resolved = new Map<string, string>();
-  results.forEach((result, index) => {
-    if (result.data) resolved.set(sources[index]!, result.data.uri);
+  results.forEach(({ data }, index) => {
+    const key = acquisitions[index]?.key;
+    const uri = data?.kind === "stored" ? data.uri : key ? objectUrls.get(key) : undefined;
+    if (uri) resolved.set(sources[index]!, uri);
   });
   const displayUrls = sources.map(
     (source) =>
