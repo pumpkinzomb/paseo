@@ -346,6 +346,7 @@ function renderLeftContent(args: RenderLeftContentArgs): ReactElement | null {
 interface PendingFileAttachment {
   id: number;
   file: SelectedFile;
+  controller: AbortController;
 }
 
 interface RenderAttachmentTrayArgs {
@@ -355,7 +356,9 @@ interface RenderAttachmentTrayArgs {
   isComposerLocked: boolean;
   handleOpenAttachment: (attachment: ComposerAttachment) => void;
   handleRemoveAttachment: (index: number) => void;
+  cancelPendingFile: (entry: PendingFileAttachment) => void;
   labels: {
+    cancelUpload: string;
     openImage: string;
     removeImage: string;
     removeFile: string;
@@ -372,6 +375,7 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
     isComposerLocked,
     handleOpenAttachment,
     handleRemoveAttachment,
+    cancelPendingFile,
     labels,
   } = args;
   if (selectedAttachments.length === 0 && pendingFiles.length === 0) return null;
@@ -388,12 +392,19 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
           labels,
         }),
       )}
-      {pendingFiles.map(({ id, file }) => (
-        <AttachmentFrame key={id} testID="composer-pending-file-attachment">
+      {pendingFiles.map((entry) => (
+        <AttachmentFrame
+          key={entry.id}
+          testID="composer-pending-file-attachment"
+          cancel={{
+            onPress: () => cancelPendingFile(entry),
+            accessibilityLabel: labels.cancelUpload,
+          }}
+        >
           <AttachmentLabel
             icon={pendingFilePillIcon}
-            title={file.fileName}
-            subtitle={getFileTypeLabel(file.fileName) ?? ""}
+            title={entry.file.fileName}
+            subtitle={getFileTypeLabel(entry.file.fileName) ?? ""}
           />
         </AttachmentFrame>
       ))}
@@ -1418,6 +1429,18 @@ function ComposerContentImpl({
   const [isProcessing, setIsProcessing] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<PendingFileAttachment[]>([]);
   const nextPendingFileId = useRef(0);
+  const activeFileUploads = useRef(new Set<AbortController>());
+  const cancelPendingFile = useCallback((entry: PendingFileAttachment) => {
+    entry.controller.abort();
+    setPendingFiles((pending) => pending.filter((file) => file !== entry));
+  }, []);
+  useEffect(() => {
+    const active = activeFileUploads.current;
+    return () => {
+      for (const controller of active) controller.abort();
+      active.clear();
+    };
+  }, [serverId, agentId]);
   const isUploadingFile = pendingFiles.length > 0;
   const [pendingNativeImagePastes, setPendingNativeImagePastes] = useState(0);
   const editingSession = useComposerEditingSession(inputMode, providedEditingSession);
@@ -1994,18 +2017,34 @@ function ComposerContentImpl({
         return;
       }
 
-      const placeholders = files.map((file) => ({ id: nextPendingFileId.current++, file }));
+      const placeholders = files.map((file) => ({
+        id: nextPendingFileId.current++,
+        file,
+        controller: new AbortController(),
+      }));
+      const active = activeFileUploads.current;
+      for (const { controller } of placeholders) active.add(controller);
       setPendingFiles((pending) => [...pending, ...placeholders]);
-      try {
-        const uploaded = await uploadFileAttachments({ client, files });
-        addFiles(uploaded);
-      } catch (error) {
-        console.error("[Composer] Failed to upload file:", error);
-        toastErrorRef.current(
-          error instanceof Error ? error.message : t("composer.errors.uploadFailed"),
-        );
-      } finally {
-        setPendingFiles((pending) => pending.filter((entry) => !placeholders.includes(entry)));
+      for (const entry of placeholders) {
+        const { controller, file } = entry;
+        try {
+          if (controller.signal.aborted) continue;
+          const uploaded = await uploadFileAttachments({
+            client,
+            files: [file],
+            signal: controller.signal,
+          });
+          if (!controller.signal.aborted) addFiles(uploaded);
+        } catch (error) {
+          if (controller.signal.aborted) continue;
+          console.error("[Composer] Failed to upload file:", error);
+          toastErrorRef.current(
+            error instanceof Error ? error.message : t("composer.errors.uploadFailed"),
+          );
+        } finally {
+          active.delete(controller);
+          setPendingFiles((pending) => pending.filter((file) => file !== entry));
+        }
       }
     },
     [addFiles, client, t],
@@ -2528,7 +2567,9 @@ function ComposerContentImpl({
         isComposerLocked,
         handleOpenAttachment,
         handleRemoveAttachment,
+        cancelPendingFile,
         labels: {
+          cancelUpload: t("common.cancel"),
           openImage: t("composer.attachments.openImage"),
           removeImage: t("composer.attachments.removeImage"),
           removeFile: t("composer.attachments.removeFile"),
@@ -2539,6 +2580,7 @@ function ComposerContentImpl({
         },
       }),
     [
+      cancelPendingFile,
       handleOpenAttachment,
       handleRemoveAttachment,
       isComposerLocked,

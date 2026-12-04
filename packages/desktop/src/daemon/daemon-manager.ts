@@ -698,6 +698,13 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
   };
 }
 
+const attachmentIngressCommands = new Set([
+  "write_attachment_base64",
+  "write_attachment_bytes",
+  "copy_attachment_file",
+  "read_file_base64",
+]);
+
 export function registerDaemonManager(): void {
   const handlers = createDaemonCommandHandlers();
 
@@ -708,7 +715,25 @@ export function registerDaemonManager(): void {
       if (!handler) {
         throw new Error(`Unknown desktop command: ${command}`);
       }
-      return await handler(args);
+      if (!attachmentIngressCommands.has(command)) return await handler(args);
+
+      // A renderer timeout alone cannot establish whether the IPC request
+      // reached this process. Correlate admission and completion without data.
+      const startedAt = Date.now();
+      const senderId = _event.sender.id;
+      log.info("[AttachmentPipeline] Desktop started", { command, senderId });
+      try {
+        const value = await handler(args);
+        log.info("[AttachmentPipeline] Desktop completed", {
+          command, senderId, elapsedMs: Date.now() - startedAt,
+        });
+        return value;
+      } catch (error) {
+        log.warn("[AttachmentPipeline] Desktop failed", {
+          command, senderId, elapsedMs: Date.now() - startedAt,
+        });
+        throw error;
+      }
     },
   );
 }

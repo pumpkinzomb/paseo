@@ -77,17 +77,38 @@ export function AttachmentPill({
 interface AttachmentFrameProps {
   onPress?: () => void;
   accessibilityLabel?: string;
+  cancel?: { onPress: () => void; accessibilityLabel: string };
   testID?: string;
   children: ReactNode;
 }
 
-/** Bare attachment frame for read-only surfaces (sent messages) — no remove button. */
+/** A bare attachment frame; a pending file can opt into a visible cancel button. */
 export function AttachmentFrame({
   onPress,
   accessibilityLabel,
+  cancel,
   testID,
   children,
 }: AttachmentFrameProps) {
+  if (cancel) {
+    return (
+      <View style={styles.wrapper}>
+        <View testID={testID} style={styles.frame}>
+          {children}
+        </View>
+        <Pressable
+          testID="cancel-pending-file-upload"
+          onPress={cancel.onPress}
+          accessibilityRole="button"
+          accessibilityLabel={cancel.accessibilityLabel}
+          hitSlop={8}
+          style={styles.closeButton}
+        >
+          <ThemedX size={12} uniProps={iconForegroundMutedMapping} />
+        </Pressable>
+      </View>
+    );
+  }
   if (!onPress) {
     return (
       <View testID={testID} style={styles.frame}>
