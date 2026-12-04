@@ -318,7 +318,8 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
   },
   bubble: {
     backgroundColor: theme.colors.surface3,
-    borderRadius: theme.borderRadius["2xl"],
+    borderRadius: 20,
+    // Keep the compact top-right corner that forms the outgoing bubble tail.
     borderTopRightRadius: theme.borderRadius.sm,
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[4],
@@ -485,7 +486,7 @@ export const UserMessage = memo(function UserMessage({
         onPointerLeave={handlePointerLeave}
       >
         {sender ? <MessageSender sender={sender} serverId={serverId} /> : null}
-        <View style={userMessageStylesheet.bubble}>
+        <View style={userMessageStylesheet.bubble} testID="user-message-bubble">
           <MessagePreview>
             {hasImages ? (
               <View style={imagePreviewContainerStyle}>
