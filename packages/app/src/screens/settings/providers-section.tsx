@@ -19,6 +19,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { buildProviderDefinitions } from "@/utils/provider-definitions";
+import { groupProviderSettings } from "@/utils/provider-settings-inventory";
 import {
   buildAcpProviderConfigPatch,
   getAcpProviderCatalog,
@@ -372,7 +373,23 @@ export function ProvidersSection({ serverId }: ProvidersSectionProps) {
   const removingProviderIdRef = useRef<string | null>(null);
   const [installingProviderId, setInstallingProviderId] = useState<string | null>(null);
 
-  const providerDefinitions = useMemo(() => buildProviderDefinitions(entries), [entries]);
+  const providerDefinitions = useMemo(
+    () => buildProviderDefinitions(config ? entries : entries?.filter((entry) => entry.source !== "custom")),
+    [entries, config],
+  );
+  const definitionsById = useMemo(
+    () => new Map(providerDefinitions.map((definition) => [definition.id, definition])),
+    [providerDefinitions],
+  );
+  const entriesById = useMemo(
+    () => new Map(entries?.map((entry) => [entry.provider, entry])),
+    [entries],
+  );
+  const providerGroups = useMemo(
+    () => groupProviderSettings(providerDefinitions.map((provider) => provider.id), config?.providers),
+    [providerDefinitions, config?.providers],
+  );
+  const [expandedProfiles, setExpandedProfiles] = useState<Record<string, boolean>>({});
   const hasServer = serverId.length > 0;
 
   /** Config owns derived providers and opt-in bundled catalog providers. */
@@ -464,6 +481,28 @@ export function ProvidersSection({ serverId }: ProvidersSectionProps) {
     [installingProviderId, patchConfig, refresh, serverId, toast],
   );
 
+  const renderProvider = (providerId: string, isFirst: boolean) => {
+    const def = definitionsById.get(providerId);
+    const entry = entriesById.get(providerId);
+    if (!def || !entry) return null;
+    return (
+      <ProviderRow
+        key={def.id}
+        serverId={serverId}
+        def={def}
+        entry={entry}
+        enabled={entry.enabled ?? true}
+        isToggling={pendingProviderId === def.id}
+        isRemoving={removingProviderId === def.id}
+        canRemove={supportsProviderRemoval && entry.source === "custom" && isConfigOwnedProvider(def.id)}
+        isFirst={isFirst}
+        onPress={handleOpenProviderSettings}
+        onToggleEnabled={handleToggleEnabled}
+        onRemove={handleRemoveProvider}
+      />
+    );
+  };
+
   return (
     <>
       <SettingsSection
@@ -477,30 +516,36 @@ export function ProvidersSection({ serverId }: ProvidersSectionProps) {
           </View>
         ) : null}
         {hasServer && isConnected && isLoading ? <ProviderRowsSkeleton /> : null}
-        {hasServer && isConnected && !isLoading && providerDefinitions.length > 0 ? (
+        {hasServer && isConnected && !isLoading && providerGroups.length > 0 ? (
           <View style={settingsStyles.card}>
-            {providerDefinitions.map((def, index) => {
-              const entry = entries?.find((candidate) => candidate.provider === def.id);
-              if (!entry) return null;
+            {providerGroups.map(({ providerId, profileIds }, index) => {
+              const profileKey = `${serverId}:${providerId}`;
+              const expanded = expandedProfiles[profileKey] === true;
               return (
-                <ProviderRow
-                  key={def.id}
-                  serverId={serverId}
-                  def={def}
-                  entry={entry}
-                  enabled={entry.enabled ?? true}
-                  isToggling={pendingProviderId === def.id}
-                  isRemoving={removingProviderId === def.id}
-                  canRemove={
-                    supportsProviderRemoval &&
-                    entry.source === "custom" &&
-                    isConfigOwnedProvider(def.id)
-                  }
-                  isFirst={index === 0}
-                  onPress={handleOpenProviderSettings}
-                  onToggleEnabled={handleToggleEnabled}
-                  onRemove={handleRemoveProvider}
-                />
+                <View key={providerId} testID={`provider-group-${providerId}`}>
+                  {renderProvider(providerId, index === 0)}
+                  {profileIds.length ? (
+                    <View style={styles.profileGroup}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded }}
+                        testID={`provider-profiles-${providerId}`}
+                        style={styles.profileToggle}
+                        onPress={() => setExpandedProfiles((previous) => ({
+                          ...previous,
+                          [profileKey]: !previous[profileKey],
+                        }))}
+                      >
+                        <Text style={settingsStyles.rowHint}>
+                          {definitionsById.get(providerId)?.label} · {t("modelSelector.profiles")} ({profileIds.length})
+                        </Text>
+                      </Pressable>
+                      {expanded ? profileIds.map((id, profileIndex) =>
+                        renderProvider(id, profileIndex === 0),
+                      ) : null}
+                    </View>
+                  ) : null}
+                </View>
               );
             })}
           </View>
@@ -554,6 +599,13 @@ const styles = StyleSheet.create((theme) => ({
   },
   rowHovered: {
     backgroundColor: theme.colors.surface2,
+  },
+  profileGroup: { paddingLeft: theme.spacing[4], paddingRight: theme.spacing[2] },
+  profileToggle: {
+    justifyContent: "center",
+    alignSelf: "flex-start",
+    paddingHorizontal: theme.spacing[4],
+    minHeight: 36,
   },
   skeletonIcon: {
     width: 20,

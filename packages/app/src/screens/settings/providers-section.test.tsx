@@ -408,6 +408,33 @@ describe("ProvidersSection", () => {
     expect(findRow("Claude provider details").querySelector('[role="switch"]')).toBeNull();
   });
 
+  it("lists real providers first and opens an account only inside its provider group", () => {
+    snapshotState.entries = [
+      claudeEntry,
+      disabledCodexEntry,
+      { ...claudeEntry, provider: "company-claude", source: "custom", label: "Company account", models: [] },
+      { ...claudeEntry, provider: "acp-tool", source: "custom", label: "Independent ACP provider", models: [] },
+    ];
+    configState.config = makeConfig({
+      "company-claude": { extends: "claude", enabled: true },
+      "acp-tool": { extends: "acp", enabled: true },
+    });
+    render();
+    expect(findRow("Claude provider details")).toBeTruthy();
+    expect(findRow("Independent ACP provider provider details")).toBeTruthy();
+    expect(container?.querySelector('[aria-label="Company account provider details"]')).toBeNull();
+    const toggle = container?.querySelector<HTMLElement>('[data-testid="provider-profiles-claude"]');
+    expect(toggle?.textContent).toContain("Claude");
+    act(() => toggle?.click());
+    const account = findRow("Company account provider details");
+    expect(account.closest('[data-testid="provider-group-claude"]')).toBeTruthy();
+    act(() => account.click());
+    expect(openProviderSettingsMock).toHaveBeenCalledWith("server-1", "company-claude");
+    act(() => toggle?.click());
+    expect(container?.querySelector('[aria-label="Company account provider details"]')).toBeNull();
+    expect(patchConfigMock).not.toHaveBeenCalled();
+  });
+
   it("renders the disabled provider with its server-provided label in snapshot order", () => {
     snapshotState.entries = [claudeEntry, disabledCodexEntry];
     configState.config = makeConfig({ codex: { enabled: false } });
