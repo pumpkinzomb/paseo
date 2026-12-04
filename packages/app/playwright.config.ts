@@ -14,6 +14,9 @@ function videoMode(): "on" | "on-first-retry" | "retain-on-failure" {
 
 export default defineConfig({
   testDir: "./e2e/browser",
+  // This fixture is already native ESM; transpiling it through a CJS test
+  // import strips its module scope, breaking import.meta.url at runtime.
+  build: { external: ["**/isolated-runtime-env.mjs"] },
   globalSetup: "./e2e/support/global-setup.ts",
   timeout: 60_000,
   expect: {
