@@ -271,8 +271,12 @@ function getOwnedQuitTarget(): OwnedQuitTarget | null {
   try {
     const lock = JSON.parse(readFileSync(path.join(target.home, "paseo.pid"), "utf8"));
     const uid = process.getuid?.() ?? target.identity.uid;
-    return matchesOwnedQuitDaemon(target.identity, lock, uid) && isProcessRunning(lock.pid)
-      ? target
+    // The ordinary supervisor publishes its endpoint and server ID after
+    // acquisition. Accept that promotion only for the exact owned PID and
+    // start stamp, then send the helper the current, complete identity.
+    return matchesOwnedQuitDaemon(target.identity, lock, uid, !registeredDaemon) &&
+      isProcessRunning(lock.pid)
+      ? { home: target.home, identity: lock }
       : null;
   } catch {
     return null;
@@ -513,6 +517,11 @@ async function startDaemon(): Promise<DesktopDaemonStatus> {
       desktopManaged: true,
       onAcquired: (instance) => {
         ownedLaunch = { home, instance };
+      },
+      onReady: (instance) => {
+        if (ownedLaunch?.home === home && isSameDaemonInstance(ownedLaunch.instance, instance)) {
+          ownedLaunch = { home, instance };
+        }
       },
     });
   } catch (error) {

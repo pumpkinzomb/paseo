@@ -24,4 +24,11 @@ describe("desktop-owned daemon quit identity", () => {
   ])("does not stop a replaced or differently scoped instance: %j", (change) => {
     expect(matchesOwnedQuitDaemon(daemon, { ...daemon, ...change }, 501)).toBe(false);
   });
+  it("accepts readiness publication only from the very same owned supervisor", () => {
+    const starting = { ...daemon, listen: null, serverId: null };
+    expect(matchesOwnedQuitDaemon(starting, daemon, 501)).toBe(false);
+    expect(matchesOwnedQuitDaemon(starting, daemon, 501, true)).toBe(true);
+    expect(matchesOwnedQuitDaemon(starting, { ...daemon, pid: 456 }, 501, true)).toBe(false);
+    expect(matchesOwnedQuitDaemon(daemon, { ...daemon, serverId: "other" }, 501, true)).toBe(false);
+  });
 });

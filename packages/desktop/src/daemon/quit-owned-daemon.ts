@@ -13,6 +13,7 @@ export function matchesOwnedQuitDaemon(
   expected: QuitIdentity,
   live: QuitIdentity | null,
   uid: number,
+  allowOwnedStartupPromotion = false,
 ): boolean {
   return Boolean(
     live &&
@@ -23,7 +24,8 @@ export function matchesOwnedQuitDaemon(
     live.uid === uid &&
     expected.startedAt &&
     expected.startedAt === live.startedAt &&
-    expected.listen === live.listen &&
-    (expected.serverId ?? null) === (live.serverId ?? null),
+    (expected.listen === live.listen || (allowOwnedStartupPromotion && expected.listen === null)) &&
+    ((expected.serverId ?? null) === (live.serverId ?? null) ||
+      (allowOwnedStartupPromotion && expected.serverId == null)),
   );
 }
