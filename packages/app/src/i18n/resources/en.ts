@@ -217,9 +217,9 @@ export const en = {
     },
     memory: {
       title: "Personal memory",
-      scope: "Used only in your personal Lead chats on this host. Separate from project memory. Don't save passwords or tokens.",
-      pause: "Pause recall",
-      resume: "Resume recall",
+      scope: "Automatically remembers lasting preferences from new chats with your personal Lead on this host, separate from project memory. Turning it off pauses both automatic saving and recall.",
+      pause: "Turn off personal memory",
+      resume: "Turn on personal memory",
       key: "Memory name",
       value: "Preference to remember",
       new: "New memory",
