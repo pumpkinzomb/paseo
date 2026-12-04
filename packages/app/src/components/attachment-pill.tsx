@@ -37,7 +37,7 @@ export function AttachmentPill({
   const alwaysShow = isNative || isCompact;
   const showRemove = alwaysShow || isBodyHovered || isCloseHovered;
   const closeButtonStyle = useMemo(
-    () => [styles.closeButton, !showRemove && styles.closeButtonHidden],
+    () => [styles.closeButton, styles.closeButtonLeft, !showRemove && styles.closeButtonHidden],
     [showRemove],
   );
   const handleBodyHoverIn = useCallback(() => setIsBodyHovered(true), []);
@@ -102,7 +102,7 @@ export function AttachmentFrame({
           accessibilityRole="button"
           accessibilityLabel={cancel.accessibilityLabel}
           hitSlop={8}
-          style={styles.closeButton}
+          style={[styles.closeButton, styles.closeButtonRight]}
         >
           <ThemedX size={12} uniProps={iconForegroundMutedMapping} />
         </Pressable>
@@ -213,7 +213,6 @@ const styles = StyleSheet.create((theme) => ({
   closeButton: {
     position: "absolute",
     top: -8,
-    left: -8,
     width: 24,
     height: 24,
     borderRadius: 12,
@@ -224,6 +223,8 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
     zIndex: 1,
   },
+  closeButtonLeft: { left: -8 },
+  closeButtonRight: { right: -8 },
   closeButtonHidden: {
     opacity: 0,
     pointerEvents: "none",
