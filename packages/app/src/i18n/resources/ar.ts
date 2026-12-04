@@ -762,6 +762,14 @@ export const ar: TranslationResources = {
         terminalProfilesMenu: "Terminal profiles",
         editTerminalProfiles: "Edit profiles",
       },
+      explorerNewTab: {
+        open: "فتح",
+        more: "أدوات أخرى",
+        placeholder: "ابحث عن ملفات أو أدخِل عنوان URL",
+        openUrl: "فتح عنوان URL",
+        noFiles: "لا توجد ملفات مطابقة",
+        filesFailed: "تعذّر البحث في مساحة العمل هذه",
+      },
       explorerSidebar: {
         open: "افتح اللوحة الجانبية",
         close: "إغلاق اللوحة الجانبية",

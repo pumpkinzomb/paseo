@@ -762,6 +762,14 @@ export const zhCN: TranslationResources = {
         terminalProfilesMenu: "Terminal profiles",
         editTerminalProfiles: "Edit profiles",
       },
+      explorerNewTab: {
+        open: "打开",
+        more: "更多工具",
+        placeholder: "搜索文件或输入网址",
+        openUrl: "打开网址",
+        noFiles: "没有匹配的文件",
+        filesFailed: "无法在此工作区中搜索",
+      },
       explorerSidebar: {
         open: "打开侧边面板",
         close: "关闭侧边面板",

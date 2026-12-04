@@ -769,6 +769,14 @@ export const ja: TranslationResources = {
         terminalProfilesMenu: "ターミナルプロファイル",
         editTerminalProfiles: "プロファイルを編集",
       },
+      explorerNewTab: {
+        open: "開く",
+        more: "その他のツール",
+        placeholder: "ファイルを検索するかURLを入力",
+        openUrl: "URLを開く",
+        noFiles: "一致するファイルはありません",
+        filesFailed: "このワークスペースを検索できませんでした",
+      },
       explorerSidebar: {
         open: "サイドパネルを開く",
         close: "サイドパネルを閉じる",

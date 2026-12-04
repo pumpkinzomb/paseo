@@ -769,6 +769,14 @@ export const fr: TranslationResources = {
         terminalProfilesMenu: "Profils de terminal",
         editTerminalProfiles: "Modifier les profils",
       },
+      explorerNewTab: {
+        open: "Ouvrir",
+        more: "Autres outils",
+        placeholder: "Recherchez des fichiers ou saisissez une URL",
+        openUrl: "Ouvrir l’URL",
+        noFiles: "Aucun fichier correspondant",
+        filesFailed: "Impossible d’effectuer une recherche dans cet espace de travail",
+      },
       explorerSidebar: {
         open: "Ouvrir la barre latérale de l’explorateur",
         close: "Fermer la barre latérale de l’explorateur",

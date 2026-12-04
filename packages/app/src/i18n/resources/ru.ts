@@ -769,6 +769,14 @@ export const ru: TranslationResources = {
         terminalProfilesMenu: "Профили терминала",
         editTerminalProfiles: "Изменить профили",
       },
+      explorerNewTab: {
+        open: "Открыть",
+        more: "Другие инструменты",
+        placeholder: "Найдите файлы или введите URL",
+        openUrl: "Открыть URL",
+        noFiles: "Подходящих файлов нет",
+        filesFailed: "Не удалось выполнить поиск в этом рабочем пространстве",
+      },
       explorerSidebar: {
         open: "Открыть боковую панель",
         close: "Закрыть боковую панель",

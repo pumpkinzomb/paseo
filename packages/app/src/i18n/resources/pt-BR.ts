@@ -767,6 +767,14 @@ export const ptBR: TranslationResources = {
         terminalProfilesMenu: "Perfis de terminal",
         editTerminalProfiles: "Editar perfis",
       },
+      explorerNewTab: {
+        open: "Abrir",
+        more: "Mais ferramentas",
+        placeholder: "Pesquise arquivos ou digite uma URL",
+        openUrl: "Abrir URL",
+        noFiles: "Nenhum arquivo correspondente",
+        filesFailed: "Não foi possível pesquisar neste espaço de trabalho",
+      },
       explorerSidebar: {
         open: "Abrir painel lateral",
         close: "Fechar painel lateral",
