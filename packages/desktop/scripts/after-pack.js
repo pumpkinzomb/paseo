@@ -7,6 +7,7 @@ const { installLinuxLauncher } = require("./linux-sandbox");
 const { buildGoogleKeychainHelper } = require("./google-keychain");
 const { writePackagedGoogleOAuth } = require("./google-oauth-package");
 const { buildMaintenanceRenameHelper } = require("./maintenance-rename");
+const { buildMacIconCatalog } = require("./mac-icon-catalog");
 
 
 // electron-builder arch enum → Node.js arch string
@@ -121,6 +122,7 @@ exports.default = async function afterPack(context) {
   pruneNativeModules(context.appOutDir, platform, arch, bundleName);
 
   if (platform === "darwin") {
+    await buildMacIconCatalog({ appOutDir: context.appOutDir, bundleName });
     writePackagedGoogleOAuth(context.appOutDir, process.env.PASEO_GOOGLE_DESKTOP_OAUTH_FILE, bundleName);
     buildGoogleKeychainHelper({ appOutDir: context.appOutDir, arch, bundleName });
     await buildMaintenanceRenameHelper({ appOutDir: context.appOutDir, arch, bundleName });
