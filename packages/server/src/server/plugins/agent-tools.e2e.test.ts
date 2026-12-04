@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "vitest";
@@ -93,6 +93,7 @@ async function setup(
   source = pluginSource,
   policy?: { enabled?: boolean; disabledTools?: string[] },
   providerOptions?: TestAgentClientOptions,
+  preparePlugin?: (directory: string) => Promise<void>,
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "paseo-agent-tools-"));
   const recorder = recordingProvider(native, providerOptions);
@@ -110,6 +111,7 @@ async function setup(
   async function install(id: string, code: string) {
     const pluginDirectory = path.join(directory, id);
     await mkdir(pluginDirectory);
+    await preparePlugin?.(pluginDirectory);
     await writeFile(
       path.join(pluginDirectory, "paseo-plugin.json"),
       JSON.stringify({ id, requirements: { paseo: ">=0.14.0-beta.1" } }),
@@ -1297,6 +1299,92 @@ test("rendered preview MCP retains a separate editable original", async () => {
     expect(artifact.content.kind).toBe("pdf");
     expect(artifact.download.format).toBe("docx");
     expect(await readFile(path.join(directory, artifact.download.asset))).toEqual(original);
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
+test("development daemon calls the actual Gmail inbox MCP tool for current titles and recovery", async () => {
+  const root = new URL("../../../../../plugins/external-connections/", import.meta.url);
+  const h = await setup(false, `
+import { createGmailInbox } from "./server/gmail-inbox.mjs";
+import { gmailInboxTool } from "./server/gmail.ts";
+const entries = new Map();
+let recoveredAttempts = 0;
+let currentInboxChecked = false;
+const inbox = createGmailInbox({
+  store: {
+    read: async key => entries.get(key) ?? null,
+    write: async (key, value) => entries.set(key, value),
+    delete: async key => entries.delete(key),
+  },
+  getAccessToken: async () => "synthetic-test-token",
+  request: async (url, options) => {
+    if (url.hostname !== "gmail.googleapis.com" || options.method !== "GET") throw Error("unexpected request");
+    const id = url.pathname.split("/").at(-1);
+    if (id === "profile") return Response.json({ historyId: "100" });
+    if (id === "history") {
+      if (!currentInboxChecked) throw Error("did not exercise the current-inbox path");
+      return Response.json({ historyId: "101", history: [{
+        messagesAdded: ["matching-new", "missing-new"].map(id => ({ message: { id } })),
+      }] });
+    }
+    if (id === "messages") {
+      if (url.searchParams.get("labelIds") !== "INBOX") throw Error("not inbox");
+      return Response.json({ messages: (url.searchParams.get("maxResults") === "10"
+        ? ["already-seen"] : ["matching-new", "unrelated"]).map(id => ({ id })) });
+    }
+    if (id === "missing-new" || (id === "matching-new" && recoveredAttempts++ === 0))
+      return new Response(null, { status: 404 });
+    if (id === "already-seen") currentInboxChecked = true;
+    if (id !== "matching-new" && id !== "already-seen") throw Error("out-of-scope mail read");
+    if (url.searchParams.get("format") !== "metadata" || url.searchParams.get("fields") !== "payload(headers)")
+      throw Error("body access forbidden");
+    return Response.json({ payload: { headers: [{ name: "Subject", value: id + " title" }] } });
+  },
+});
+export default function contribute(server) {
+  server.addHook("agent.open.before", async ({ request }) => {
+    if (request.labels.x !== "y") return;
+    await inbox.change(request.agentId, true);
+    const tool = gmailInboxTool({
+      checkGmail: ({ agentId, signal, kind, previewEvent, source }) =>
+        inbox.check(agentId, signal, kind, previewEvent, source),
+    }, id => inbox.allowed(id));
+    return { ...request, tools: [...request.tools, tool] };
+  });
+  return () => {};
+}
+`, undefined, undefined, async (directory) => {
+    await Promise.all(["server", "shared"].map((child) =>
+      cp(new URL(child, root), path.join(directory, child), { recursive: true })
+    ));
+    await Promise.all(["gmail-inbox.mjs", "gmail-wake.mjs", "rest.mjs"].map((file) =>
+      copyFile(new URL("google/" + file, root), path.join(directory, "server", file))
+    ));
+  });
+  try {
+    await h.create({ x: "y" });
+    const mcp = await h.mcp();
+    expect((await mcp.listTools()).tools.some((tool) => tool.name === "gmail_check_inbox")).toBe(true);
+    const current = await mcp.callTool({
+      name: "gmail_check_inbox", arguments: { source: "current-inbox" },
+    });
+    expect(current.isError).not.toBe(true);
+    expect(current.structuredContent).toMatchObject({
+      source: "current-inbox",
+      counts: { attempted: 1, returned: 1, withSubject: 1, recovered: 0 },
+      sample: [{ id: "already-seen", subject: "already-seen title" }],
+    });
+    const arrivals = await mcp.callTool({ name: "gmail_check_inbox", arguments: {} });
+    expect(arrivals.isError).not.toBe(true);
+    expect(arrivals.structuredContent).toMatchObject({
+      counts: { attempted: 2, returned: 1, withSubject: 1, notFound: 1, recovered: 1 },
+      sample: [{ id: "matching-new", subject: "matching-new title" }],
+    });
+    await h.create();
+    const unauthorized = await h.mcp();
+    expect((await unauthorized.listTools()).tools.some((tool) => tool.name === "gmail_check_inbox")).toBe(false);
   } finally {
     await h.close();
   }
