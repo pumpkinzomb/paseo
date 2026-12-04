@@ -43,7 +43,7 @@ mac:
   artifactName: "Paseo-${version}-${arch}.${ext}"
   minimumSystemVersion: "13.0.0"
   category: public.app-category.developer-tools
-  icon: assets/icon.icns
+  icon: assets/neko-agent/icon.icns
   hardenedRuntime: true
   notarize: true
   entitlements: build/entitlements.mac.plist
@@ -51,7 +51,7 @@ mac:
   extraResources:
     - from: bin/paseo
       to: bin/paseo
-    - from: assets/icon.png
+    - from: assets/neko-agent/icon.png
       to: icon.png
   target:
     - dmg
@@ -87,7 +87,7 @@ appImage:
   artifactName: "Paseo-${arch}.${ext}"
 win:
   artifactName: "Paseo-Setup-${version}-${arch}.${ext}"
-  icon: assets/icon.ico
+  icon: assets/neko-agent/icon.ico
   extraResources:
     - from: bin/paseo.cmd
       to: bin/paseo.cmd
