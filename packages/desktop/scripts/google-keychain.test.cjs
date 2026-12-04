@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { compileArguments, helperPath } = require("./google-keychain");
 test("helper lives outside asar in macOS signed helper location", () => {
   assert.equal(helperPath("/build"), "/build/Paseo.app/Contents/Helpers/paseo-google-keychain");
+  assert.equal(helperPath("/build", "Neko Agent"), "/build/Neko Agent.app/Contents/Helpers/paseo-google-keychain");
 });
 test("compiler targets match supported macOS minimum and app architecture", () => {
   assert.deepEqual(compileArguments("/source", "/output", "arm64"), [

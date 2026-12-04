@@ -1,4 +1,3 @@
-import { DEFAULT_ASSISTANT_PERSONA } from "./default-assistant/persona.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -114,11 +113,11 @@ describe("DaemonConfigStore", () => {
     }
   });
 
-  test("lead persona reads effective default, persists edits, resets, and enforces size", async () => {
+  test("lead persona starts blank, persists edits, clears, and enforces size", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "paseo-persona-store-"));
     tempDirs.push(home);
     const store = new DaemonConfigStore(home, reloadableConfig({ version: 1 }));
-    expect(toWireDaemonConfig(store.get()).leadPersona).toBe(DEFAULT_ASSISTANT_PERSONA);
+    expect(toWireDaemonConfig(store.get()).leadPersona).toBe("");
     const changed: unknown[] = [];
     store.onFieldChange("leadPersona", (value) => changed.push(value));
     await store.patch({ leadPersona: "써니 사용자 설정" });
@@ -128,7 +127,8 @@ describe("DaemonConfigStore", () => {
     await expect(store.patch({ leadPersona: "a".repeat(12001) })).rejects.toThrow();
     expect(toWireDaemonConfig(store.get()).leadPersona).toBe("써니 사용자 설정");
     await store.patch({ leadPersona: "" });
-    expect(toWireDaemonConfig(store.get()).leadPersona).toBe(DEFAULT_ASSISTANT_PERSONA);
+    expect(toWireDaemonConfig(store.get()).leadPersona).toBe("");
+    expect(loadConfig(home, { env: {} }).leadPersona).toBe("");
     expect(changed).toEqual(["써니 사용자 설정", ""]);
   });
 

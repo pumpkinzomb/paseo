@@ -67,7 +67,7 @@ function assertExecutable(filePath, label) {
 
 function getExecutablePath(appPath) {
   if (process.platform === "darwin") {
-    return path.join(appPath, "Contents", "MacOS", EXECUTABLE_NAME);
+    return getMacMainExecutablePath(appPath);
   }
 
   if (process.platform === "win32") {
@@ -90,7 +90,17 @@ function getCliShimPath(appPath) {
 }
 
 function getMacMainExecutablePath(appPath) {
-  return path.join(appPath, "Contents", "MacOS", EXECUTABLE_NAME);
+  // A staged signed bundle may be renamed (e.g. candidate.app) without
+  // renaming its executable or its helper family.
+  const plist = path.join(appPath, "Contents", "Info.plist");
+  const query = spawnSync("/usr/libexec/PlistBuddy", ["-c", "Print CFBundleExecutable", plist], {
+    encoding: "utf8",
+  });
+  const executable = query.stdout?.trim();
+  if (query.status !== 0 || !executable || path.basename(executable) !== executable) {
+    throw new Error("Packaged app has no valid CFBundleExecutable");
+  }
+  return path.join(appPath, "Contents", "MacOS", executable);
 }
 
 function getLaunchCommand(executablePath, args) {
@@ -1052,10 +1062,10 @@ async function smokePhysicalAsarHash({ appPath, utilityPath }) {
           appPath,
           "Contents",
           "Frameworks",
-          "Paseo Helper.app",
+          `${path.basename(getMacMainExecutablePath(appPath))} Helper.app`,
           "Contents",
           "MacOS",
-          "Paseo Helper",
+          `${path.basename(getMacMainExecutablePath(appPath))} Helper`,
         )
       : getExecutablePath(appPath);
   const home = createTempDir("paseo-physical-asar-");
@@ -1296,7 +1306,7 @@ if (require.main === module) {
   const appIndex = process.argv.indexOf("--app");
   const appPath = appIndex >= 0 ? process.argv[appIndex + 1] : null;
   if (!appPath) {
-    process.stderr.write("Usage: node smoke-packaged-desktop-app.js --app <Paseo.app>\n");
+    process.stderr.write("Usage: node smoke-packaged-desktop-app.js --app <path-to-app>\n");
     process.exit(2);
   }
 

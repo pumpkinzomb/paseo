@@ -204,7 +204,7 @@ function IdentityEditor({
       <View style={styles.actions}>
         <Button
           variant="outline"
-          disabled={state.saving || !connected}
+          disabled={state.saving || !connected || !state.saved}
           onPress={reset}
           testID="lead-identity-reset"
         >
@@ -221,7 +221,7 @@ function IdentityEditor({
         </Button>
       </View>
     ),
-    [state.saving, state.text, connected, dirty, reset, save, t],
+    [state.saving, state.saved, state.text, connected, dirty, reset, save, t],
   );
   let notice = "leadIdentity.application";
   if (!connected) notice = "leadIdentity.offline";
@@ -237,6 +237,7 @@ function IdentityEditor({
     >
       <View style={styles.content}>
         <Text style={styles.detail}>{t("leadIdentity.scope")}</Text>
+        {!state.saved && <Text style={styles.detail}>{t("leadIdentity.optional")}</Text>}
         <Field
           label={t("leadIdentity.persona")}
           error={state.error ? t(`leadIdentity.${state.error}`) : null}

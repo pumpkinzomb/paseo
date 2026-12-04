@@ -1,9 +1,9 @@
 npmRebuild: false
 appId: sh.paseo.desktop
-productName: Paseo
+productName: Neko Agent
 executableName: Paseo
 protocols:
-  - name: Paseo agent link
+  - name: Neko Agent link
     schemes:
       - paseo
 afterPack: ./scripts/after-pack.js
@@ -40,7 +40,7 @@ publish:
   owner: getpaseo
   repo: paseo
 mac:
-  artifactName: "Paseo-${version}-${arch}.${ext}"
+  artifactName: "Neko-Agent-${version}-${arch}.${ext}"
   minimumSystemVersion: "13.0.0"
   category: public.app-category.developer-tools
   icon: assets/neko-agent/icon.icns
@@ -58,14 +58,17 @@ mac:
     - zip
 linux:
   category: Development
-  icon: assets
+  icon: assets/neko-agent/icon.png
   artifactName: "Paseo-${version}-${arch}.${ext}"
   maintainer: "Mohamed Boudra <hello@moboudra.com>"
-  vendor: "Paseo"
+  vendor: "Neko Agent"
+  desktop:
+    entry:
+      Name: Neko Agent
   extraResources:
     - from: bin/paseo
       to: bin/paseo
-    - from: assets/icon.png
+    - from: assets/neko-agent/icon.png
       to: icon.png
   target:
     - AppImage
@@ -86,11 +89,15 @@ appImage:
   # version stays discoverable via the release tag and the in-app version.
   artifactName: "Paseo-${arch}.${ext}"
 win:
-  artifactName: "Paseo-Setup-${version}-${arch}.${ext}"
+  artifactName: "Neko-Agent-Setup-${version}-${arch}.${ext}"
   icon: assets/neko-agent/icon.ico
   extraResources:
     - from: bin/paseo.cmd
       to: bin/paseo.cmd
+    - from: assets/neko-agent/icon.ico
+      to: icon.ico
+    - from: assets/neko-agent/icon.png
+      to: icon.png
   target:
     - target: nsis
       arch:
@@ -101,6 +108,7 @@ win:
         - x64
         - arm64
 nsis:
+  shortcutName: Neko Agent
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true

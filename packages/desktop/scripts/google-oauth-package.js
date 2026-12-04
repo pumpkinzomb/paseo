@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 /** Bundle only Google Desktop's public-client metadata, never user tokens or arbitrary endpoints. */
-function writePackagedGoogleOAuth(appOutDir, input) {
+function writePackagedGoogleOAuth(appOutDir, input, bundleName = "Paseo") {
   if (!input) return;
   let installed;
   try {
@@ -28,7 +28,7 @@ function writePackagedGoogleOAuth(appOutDir, input) {
   }
   const dir = path.join(
     appOutDir,
-    "Paseo.app",
+    `${bundleName}.app`,
     "Contents",
     "Resources",
     "builtin-plugins",

@@ -18,7 +18,7 @@ if (
 module.exports = {
   extends: path.join(__dirname, "electron-builder.yml"),
   appId: "sh.paseo.local",
-  // Keep bundle executable names compatible with the existing helper/CLI packaging.
+  // A managed upgrade keeps the existing bundle, executable, and helper paths.
   productName: "Paseo",
   executableName: "Paseo",
   electronDist: path.join(path.dirname(require.resolve("electron/package.json")), "dist"),
@@ -37,6 +37,8 @@ module.exports = {
     },
   },
   mac: {
+    // CFBundleName still identifies the Electron helper family; the display name does not.
+    extendInfo: { CFBundleDisplayName: "Neko Agent" },
     identity: "-",
     notarize: false,
     hardenedRuntime: true,

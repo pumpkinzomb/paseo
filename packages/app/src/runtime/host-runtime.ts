@@ -576,7 +576,7 @@ function createDefaultDeps(
       }
     : undefined;
   const appCapabilities = {
-    deviceLabel: getDesktopHost() ? "Paseo Desktop" : "Paseo",
+    deviceLabel: getDesktopHost() ? "Neko Agent Desktop" : "Neko Agent",
     ...browserAutomationCapabilities,
   };
 

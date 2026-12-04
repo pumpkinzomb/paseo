@@ -31,9 +31,8 @@ function toRecord(value: unknown): Record<string, unknown> | undefined {
 
 function getNotificationIcon(): Electron.NativeImage | null {
   const candidates = [
-    path.resolve(__dirname, "../assets/icon.png"),
-    path.resolve(__dirname, "../assets/64x64.png"),
-    path.resolve(__dirname, "../assets/128x128.png"),
+    path.join(process.resourcesPath, "icon.png"),
+    path.resolve(__dirname, "../../assets/neko-agent/icon.png"),
   ];
 
   for (const iconPath of candidates) {

@@ -95,12 +95,12 @@ beforeEach(() => {
   state.latest = state.persona;
   state.get.mockReset().mockImplementation(async () => ({ config: { leadPersona: state.latest } }));
   state.patch.mockReset().mockImplementation(async ({ leadPersona }: { leadPersona: string }) => ({
-    config: { leadPersona: leadPersona || "Sunny default" },
+    config: { leadPersona },
   }));
   state.confirm.mockReset().mockResolvedValue(true);
 });
 afterEach(cleanup);
-it("saves a common identity and restores the effective default", async () => {
+it("saves a common identity and clears it without reapplying a preset", async () => {
   render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Sunny edited" } });
   fireEvent.click(screen.getByText("leadIdentity.save"));
@@ -109,9 +109,18 @@ it("saves a common identity and restores the effective default", async () => {
   state.latest = "Sunny edited";
   fireEvent.click(screen.getByText("leadIdentity.reset"));
   await waitFor(() => expect(state.patch).toHaveBeenCalledWith({ leadPersona: "" }));
-  await waitFor(() =>
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Sunny default"),
-  );
+  await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(""));
+});
+it("opens blank and makes setup optional on a new host", () => {
+  state.persona = "";
+  state.latest = "";
+  const close = vi.fn();
+  render(<SidebarLeadIdentitySheet visible onClose={close} />);
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+  expect(screen.getByText("leadIdentity.optional")).toBeTruthy();
+  fireEvent.click(screen.getByText("Close"));
+  expect(close).toHaveBeenCalled();
+  expect(state.patch).not.toHaveBeenCalled();
 });
 it("keeps unsaved text on disconnection and refuses a stale overwrite", async () => {
   const close = vi.fn();

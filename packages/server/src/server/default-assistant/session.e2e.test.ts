@@ -464,7 +464,7 @@ test("host identity settings reach future Codex and Claude leads without alterin
   try {
     await client.connect();
     const baseline = (await client.getDaemonConfig()).config.leadPersona;
-    expect(baseline).toContain("오빠");
+    expect(baseline).toBe("");
     await client.ensureDefaultAssistant({ newSession: true, provider: "codex" });
     const originalPrompt = configs[0]?.systemPrompt;
     await client.patchDaemonConfig({ leadPersona: "Edited host persona marker" });
@@ -479,7 +479,7 @@ test("host identity settings reach future Codex and Claude leads without alterin
     expect((await client.getDaemonConfig()).config.leadPersona).toBe(baseline);
     await client.ensureDefaultAssistant({ newSession: true, provider: "claude" });
     expect(configs.at(-1)?.systemPrompt).not.toContain("Edited host persona marker");
-    expect(configs.at(-1)?.systemPrompt).toContain("오빠");
+    expect(configs.at(-1)?.systemPrompt).not.toMatch(/Sunny|zombcat|오빠/);
   } finally {
     await client.close();
     await daemon.close();

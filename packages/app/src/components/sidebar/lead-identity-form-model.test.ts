@@ -15,7 +15,11 @@ describe("lead identity editor", () => {
     });
     expect(openLeadIdentityForm("latest").getState().text).toBe("latest");
   });
-  it("saves once during repeated clicks and resets to the returned effective default", async () => {
+  it("starts empty and lets the host operate without persisting a profile", async () => {
+    const model = openLeadIdentityForm("");
+    expect(model.getState()).toMatchObject({ text: "", saved: "", error: null });
+  });
+  it("saves once during repeated clicks and clears the saved identity", async () => {
     const model = openLeadIdentityForm("original");
     model.setText("edited");
     let resolve!: (text: string) => void;
@@ -32,10 +36,10 @@ describe("lead identity editor", () => {
     resolve("edited");
     await pending;
     expect(model.getState()).toMatchObject({ text: "edited", saved: "edited", savedNotice: true });
-    const reset = vi.fn(async () => "default");
+    const reset = vi.fn(async () => "");
     await model.save(reset, true);
     expect(reset).toHaveBeenCalledWith("", "edited");
-    expect(model.getState().text).toBe("default");
+    expect(model.getState()).toMatchObject({ text: "", saved: "" });
   });
   it("rejects invalid input and reports a concurrent edit without overwriting", async () => {
     const model = openLeadIdentityForm("original");

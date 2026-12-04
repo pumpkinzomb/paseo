@@ -4,10 +4,10 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { compileArguments } = require("./google-keychain");
 const exec = promisify(execFile);
-async function buildMaintenanceRenameHelper({ appOutDir, arch }) {
+async function buildMaintenanceRenameHelper({ appOutDir, arch, bundleName = "Paseo" }) {
   if (process.platform !== "darwin" || !["arm64", "x64"].includes(arch))
     throw Error("Maintenance exclusive rename requires a supported macOS architecture");
-  const output = path.join(appOutDir, "Paseo.app/Contents/Helpers/paseo-maintenance-rename");
+  const output = path.join(appOutDir, `${bundleName}.app/Contents/Helpers/paseo-maintenance-rename`);
   await mkdir(path.dirname(output), { recursive: true });
   await exec(
     "/usr/bin/swiftc",

@@ -2,22 +2,22 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
-function helperPath(appOutDir) {
-  return path.join(appOutDir, "Paseo.app", "Contents", "Helpers", "paseo-google-keychain");
+function helperPath(appOutDir, bundleName = "Paseo") {
+  return path.join(appOutDir, `${bundleName}.app`, "Contents", "Helpers", "paseo-google-keychain");
 }
 function compileArguments(source, output, arch) {
   const targets = { arm64: "arm64-apple-macos13.0", x64: "x86_64-apple-macos13.0" };
   if (!targets[arch]) throw new Error("Unsupported Google Keychain helper architecture");
   return ["-O", "-target", targets[arch], source, "-o", output];
 }
-function buildGoogleKeychainHelper({ appOutDir, arch }) {
+function buildGoogleKeychainHelper({ appOutDir, arch, bundleName }) {
   if (process.platform !== "darwin")
     throw new Error("Google Keychain helper requires a macOS build host");
   const source = path.resolve(
     __dirname,
     "../../../plugins/external-connections/google/keychain-helper.swift",
   );
-  const output = helperPath(appOutDir);
+  const output = helperPath(appOutDir, bundleName);
   fs.mkdirSync(path.dirname(output), { recursive: true });
   const run = (args) => execFileSync("/usr/bin/swiftc", args, { stdio: "pipe", timeout: 120000 });
   if (arch !== "universal") {
@@ -41,8 +41,8 @@ function buildGoogleKeychainHelper({ appOutDir, arch }) {
   // afterPack precedes electron-builder signing; no ad-hoc signature here.
   return output;
 }
-function verifyGoogleKeychainHelper(appOutDir) {
-  execFileSync("/usr/bin/codesign", ["--verify", "--strict", helperPath(appOutDir)], {
+function verifyGoogleKeychainHelper(appOutDir, bundleName) {
+  execFileSync("/usr/bin/codesign", ["--verify", "--strict", helperPath(appOutDir, bundleName)], {
     stdio: "pipe",
     timeout: 10000,
   });

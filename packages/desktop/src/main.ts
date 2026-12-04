@@ -1,3 +1,4 @@
+import { COMPATIBLE_DESKTOP_PROFILE, PRODUCT_DISPLAY_NAME } from "./product-brand.js";
 import { recoverInterruptedArchiveRetirement } from "@getpaseo/server/daemon-control";
 import { createLiveInstalledUpdateCoordinator } from "./local-update/installed-update-coordinator.js";
 import { registerLocalUpdateIpc } from "./local-update/ipc.js";
@@ -165,7 +166,7 @@ const DEV_SERVER_URL = process.env.EXPO_DEV_URL ?? "http://localhost:8081";
 const APP_SCHEME = "paseo";
 const PASEO_DEBUG = process.env.PASEO_DEBUG === "1";
 const DISABLE_SINGLE_INSTANCE_LOCK = process.env.PASEO_DISABLE_SINGLE_INSTANCE_LOCK === "1";
-const APP_NAME = process.env.PASEO_TEST_APP_NAME?.trim() || "Paseo";
+const APP_NAME = process.env.PASEO_TEST_APP_NAME?.trim() || PRODUCT_DISPLAY_NAME;
 const DESKTOP_WINDOW_CHROME_MODE = resolveDesktopWindowChromeMode({
   platform: process.platform,
   override: process.env.PASEO_DESKTOP_WINDOW_CONTROLS,
@@ -184,6 +185,11 @@ const bootstrapComplete = new Promise<void>((resolve) => {
 });
 let bootstrapIsComplete = false;
 
+// Electron normally derives userData from the product name. Keep the
+// existing profile (session credentials, hosts and drafts) under its old path.
+if (!process.env.PASEO_ELECTRON_USER_DATA_DIR?.trim() && !process.env.PASEO_TEST_APP_NAME?.trim()) {
+  app.setPath("userData", path.join(app.getPath("appData"), COMPATIBLE_DESKTOP_PROFILE));
+}
 app.setName(APP_NAME);
 log.info("[desktop] app startup", {
   version: app.getVersion(),
@@ -724,14 +730,12 @@ function getWindowIconCandidates(): string[] {
   }
   if (process.platform === "win32") {
     return [
-      path.resolve(__dirname, "../assets/icon-dev.png"),
-      path.resolve(__dirname, "../assets/icon.ico"),
-      path.resolve(__dirname, "../assets/icon.png"),
+      path.resolve(__dirname, "../assets/neko-agent/icon.ico"),
+      path.resolve(__dirname, "../assets/neko-agent/icon.png"),
     ];
   }
   return [
-    path.resolve(__dirname, "../assets/icon-dev.png"),
-    path.resolve(__dirname, "../assets/icon.png"),
+    path.resolve(__dirname, "../assets/neko-agent/icon.png"),
   ];
 }
 

@@ -197,10 +197,11 @@ export const en = {
   },
   leadIdentity: {
     characterCount: "{{count}} / {{maximum}} characters",
-    title: "Sunny identity",
+    title: "Lead identity",
     chooseHost: "Choose the host whose lead identity you want to edit.",
     noHosts: "Connect a host to edit its identity.",
     persona: "Common identity",
+    optional: "Optional. Leave this blank to use the lead without a personal identity.",
     scope:
       "Shared by Codex and Claude lead agents on this host. Worker agents and native provider settings are unchanged.",
     application:
@@ -208,8 +209,8 @@ export const en = {
     saved: "Saved. New or resumed lead sessions use this identity; running turns are unchanged.",
     save: "Save",
     saving: "Saving…",
-    reset: "Restore default",
-    resetConfirm: "Replace the saved identity with the built-in Sunny identity?",
+    reset: "Clear identity",
+    resetConfirm: "Clear this saved identity? Lead agents can still be used without it.",
     discardTitle: "Discard changes?",
     discard: "Your unsaved identity edits will be lost.",
     discardAction: "Discard",
@@ -227,15 +228,15 @@ export const en = {
     historyMenu: "Remove record",
     historyTitle: "Remove this workspace record?",
     cascadeConfirm:
-      "Running Paseo sessions to stop: {{running}}. Session records to delete: {{count}}. Original provider conversations, project files, task outputs and previews stay. Deleted Paseo records cannot be restored.",
+      "Running Neko Agent sessions to stop: {{running}}. Session records to delete: {{count}}. Original provider conversations, project files, task outputs and previews stay. Deleted Neko Agent records cannot be restored.",
     idleConfirm:
-      "Permanently delete {{count}} Paseo session records and their timelines in this group. Original provider conversations, project files, task outputs and previews stay.",
+      "Permanently delete {{count}} Neko Agent session records and their timelines in this group. Original provider conversations, project files, task outputs and previews stay.",
     emptyConfirm:
-      "This workspace has no Paseo sessions. Remove only its workspace record from the list? Project files and outputs stay.",
+      "This workspace has no Neko Agent sessions. Remove only its workspace record from the list? Project files and outputs stay.",
     completedMenu: "Delete completed sessions",
     completedTitle: "Delete all completed sub-sessions?",
     completedConfirm:
-      "Delete {{groups}} completed sub-session groups ({{count}} Paseo records and timelines)? The parent and other groups, provider conversations, project files, task outputs and previews stay. If the scope changes or a group becomes active, the batch stops. Deleted Paseo records cannot be restored.",
+      "Delete {{groups}} completed sub-session groups ({{count}} Neko Agent records and timelines)? The parent and other groups, provider conversations, project files, task outputs and previews stay. If the scope changes or a group becomes active, the batch stops. Deleted Neko Agent records cannot be restored.",
     completedBusy:
       "One of these groups is active. Use that group’s Delete action if you want to stop its work and remove it.",
 
@@ -246,7 +247,7 @@ export const en = {
     menu: "Delete",
     title: "Delete this session group?",
     busy: "This group still has active work, pending approval, or a child session outside the group. Finish the work or detach the child first. Nothing was deleted.",
-    done: "Session group deleted from Paseo.",
+    done: "Session group deleted from Neko Agent.",
     moved: "This session moved to another workspace. Reopen its menu.",
   },
   localSessions: {
@@ -257,7 +258,7 @@ export const en = {
     connected: "Connected",
     confirmTitle: "Connect this existing session?",
     confirmBody:
-      "Stop this session's work in its original app or CLI before connecting. Paseo cannot reliably detect another app's control of it. This resumes the original session, not a copy. Very long histories may take time to load.",
+      "Stop this session's work in its original app or CLI before connecting. Neko Agent cannot reliably detect another app's control of it. This resumes the original session, not a copy. Very long histories may take time to load.",
     confirmIdle: "It is idle; connect",
     updateHost: "Update this host to use the independent local-session list.",
   },
@@ -266,19 +267,19 @@ export const en = {
     actions: "Session actions",
     notFound: "This session no longer exists.",
     confirm:
-      "Permanently delete only this Paseo session record and timeline? This cannot be undone in Paseo. Provider originals, project files, attachments and other sessions are preserved. Active work must finish first.",
+      "Permanently delete only this Neko Agent session record and timeline? This cannot be undone in Neko Agent. Provider originals, project files, attachments and other sessions are preserved. Active work must finish first.",
     cascadeIdleTitle: "Delete session records?",
     cascadeIdleConfirm:
-      "Permanently delete the selected session’s conversation and work history and the records of its {{descendantCount}} attached child sessions from Paseo, including archived records? This cannot be undone. Detached sessions, original provider sessions, project files and attachments are preserved.",
+      "Permanently delete the selected session’s conversation and work history and the records of its {{descendantCount}} attached child sessions from Neko Agent, including archived records? This cannot be undone. Detached sessions, original provider sessions, project files and attachments are preserved.",
     cascadeTitle: "Stop running child sessions and delete?",
     cascadeConfirm:
-      "{{activeCount}} running child sessions will stop and their in-progress work will be cancelled. This deletes the selected session and its {{descendantCount}} attached child sessions from Paseo, including inactive and archived records. Deleted records cannot be recovered. Detached sessions, original provider sessions, project files and attachments are preserved. Stop and delete?",
+      "{{activeCount}} running child sessions will stop and their in-progress work will be cancelled. This deletes the selected session and its {{descendantCount}} attached child sessions from Neko Agent, including inactive and archived records. Deleted records cannot be recovered. Detached sessions, original provider sessions, project files and attachments are preserved. Stop and delete?",
     cascadeAction: "Stop and delete",
     cascadeUnverified:
       "Could not verify that every session was deleted. Refresh and check the remaining sessions before trying again.",
     cascadeUnavailable:
       "This host could not verify the deletion scope. No delete request was sent.",
-    done: "Session deleted from Paseo.",
+    done: "Session deleted from Neko Agent.",
   },
   assistantLifecycle: {
     completedRefreshFailed:
@@ -295,18 +296,18 @@ export const en = {
       "Archive all segments of this conversation? You can restore it from session history. It will no longer reopen as the default conversation.",
     restoreConfirm: "Restore all segments of this archived conversation?",
     deleteConfirm:
-      "Permanently delete this conversation and all its segments from Paseo? This cannot be undone in Paseo. Original provider records, project files and attachments are preserved. Subagents are not deleted; active or unarchived child work must be handled first.",
+      "Permanently delete this conversation and all its segments from Neko Agent? This cannot be undone in Neko Agent. Original provider records, project files and attachments are preserved. Subagents are not deleted; active or unarchived child work must be handled first.",
   },
   defaultAssistant: {
     isolationNotice:
-      "This lead still uses its original Codex settings. Continue in a new Sunny-only segment while preserving this conversation.",
-    isolationAction: "Continue with Sunny settings",
-    isolationChooseModel: "Select a model to continue in the independent Sunny runtime.",
-    isolationTitle: "Move to Sunny settings",
+      "This lead still uses its original Codex settings. Continue in a new managed lead segment while preserving this conversation.",
+    isolationAction: "Continue with managed lead settings",
+    isolationChooseModel: "Select a model to continue in the independent lead runtime.",
+    isolationTitle: "Move to managed lead settings",
     isolationPreviewNotice:
-      "After you confirm, Paseo opens the new independent segment automatically. The original messages stay in this conversation; only the reviewed context below is carried forward.",
+      "After you confirm, Neko Agent opens the new independent segment automatically. The original messages stay in this conversation; only the reviewed context below is carried forward.",
     isolationMoved:
-      "Continued in a new Sunny-only segment. The original conversation is preserved.",
+      "Continued in a new managed lead segment. The original conversation is preserved.",
 
     pricePaid: "Paid · catalog pricing",
     priceUnknown: "Price unknown",
@@ -336,7 +337,7 @@ export const en = {
     originalHistoryLoading: "Reading the original history…",
     handoffOpenSource: "View previous conversation",
     managerModelNotice:
-      "This selects the lead agent only, not its workers. Within the same provider, the model changes in the current conversation unless this legacy lead needs an independent Sunny segment. For another provider, review and edit a context handoff before creating a separate conversation.",
+      "This selects the lead agent only, not its workers. Within the same provider, the model changes in the current conversation unless this legacy lead needs an independent lead segment. For another provider, review and edit a context handoff before creating a separate conversation.",
     handoffTitle: "Review context handoff",
     handoffNotice:
       "Destination: {{provider}} / {{model}}. Review exactly what will be shared. Approval creates a separate conversation with the selected provider and preserves the original. No model turn runs now; the approved handoff is stored in that session and becomes reference context on your next message.",
@@ -1375,7 +1376,7 @@ export const en = {
             "Update isn't available because this branch is already up to date with {{baseRef}}",
           mergePrNoGithub: "Merge PR isn't available right now because GitHub isn't connected",
           archiveNotWorktree:
-            "Archive isn't available here because this workspace was not created as a Paseo worktree",
+            "Archive isn't available here because this workspace was not created as a Neko Agent worktree",
           mergePrNoForge:
             "Merge {{noun}} isn't available right now because {{brand}} isn't connected",
           mergePrMissing: "Merge PR isn't available because there isn't a pull request yet",
@@ -1801,7 +1802,7 @@ export const en = {
       discord: "Discord",
       github: "Create GitHub issue",
       whatsNew: "What's new",
-      appName: "Paseo",
+      appName: "Neko Agent",
     },
     sections: {
       projects: "Projects",
@@ -1835,14 +1836,14 @@ export const en = {
       },
       confirmations: {
         removeNativeMessage:
-          'Permanently remove "{{projectName}}", its {{workspaceCount}} groups, {{sessionCount}} Paseo records and their linked original provider conversations? Close those sessions in other apps first. This cannot be undone. Running/shared sessions block deletion. Source folders, installed apps, worktrees, auth, settings and protected/shared files are preserved; no source-directory deletion is performed. Offline cache removal cannot delete remote originals. Session-owned generated outputs and preview copies are also deleted.',
+          'Permanently remove "{{projectName}}", its {{workspaceCount}} groups, {{sessionCount}} Neko Agent records and their linked original provider conversations? Close those sessions in other apps first. This cannot be undone. Running/shared sessions block deletion. Source folders, installed apps, worktrees, auth, settings and protected/shared files are preserved; no source-directory deletion is performed. Offline cache removal cannot delete remote originals. Session-owned generated outputs and preview copies are also deleted.',
         forgetOfflineTitle: "Remove offline project cache?",
         forgetOfflineMessage:
           'Remove the cached project "{{projectName}}" and its cached groups from this device? The old host is not connected. This does NOT delete remote conversations, Codex/Claude originals or source files. If the host reconnects and still has this project, it may appear again.',
         forgetOfflineConfirm: "Remove local cache",
         removeTitle: "Remove project?",
         removeMessage:
-          'Remove "{{projectName}}", its {{workspaceCount}} session groups and {{sessionCount}} agent sessions, including child sessions?\n\nPaseo conversation records will be permanently deleted and cannot be restored. Project files and original conversation records stored by the agent providers will not be deleted.',
+          'Remove "{{projectName}}", its {{workspaceCount}} session groups and {{sessionCount}} agent sessions, including child sessions?\n\nNeko Agent conversation records will be permanently deleted and cannot be restored. Project files and original conversation records stored by the agent providers will not be deleted.',
         removeConfirm: "Remove",
         cancel: "Cancel",
       },
@@ -2003,7 +2004,7 @@ export const en = {
       close: "Close window",
     },
     quitting: {
-      title: "Quitting Paseo...",
+      title: "Quitting Neko Agent...",
       detail: "Stopping the local daemon.",
     },
     daemon: {
@@ -2034,20 +2035,20 @@ export const en = {
       },
       management: {
         title: "Manage built-in daemon",
-        hint: "Let Paseo start and stop the built-in daemon",
+        hint: "Let Neko Agent start and stop the built-in daemon",
         pauseTitle: "Pause built-in daemon",
         pauseMessage:
           "This will stop the built-in daemon immediately. Running agents and terminals connected to the built-in daemon will be stopped.",
         pauseAndStop: "Pause and stop",
         registrationFailed:
-          "Built-in daemon started, but Paseo could not save the localhost connection. Toggle daemon management off and on again, or add localhost manually.",
+          "Built-in daemon started, but Neko Agent could not save the localhost connection. Toggle daemon management off and on again, or add localhost manually.",
         pausedStopFailed:
-          "Built-in daemon management was paused, but Paseo could not stop the daemon.",
+          "Built-in daemon management was paused, but Neko Agent could not stop the daemon.",
         updateFailed: "Unable to update built-in daemon management.",
       },
       keepRunning: {
         title: "Keep daemon running after quit",
-        hint: "Daemon keeps running when you quit Paseo",
+        hint: "Daemon keeps running when you quit Neko Agent",
       },
       logs: {
         title: "Log file",
@@ -2114,7 +2115,7 @@ export const en = {
     },
     rosetta: {
       title: "Download the Apple Silicon build",
-      runningIntel: "You're running the Intel build of Paseo under Rosetta on Apple Silicon.",
+      runningIntel: "You're running the Intel build of Neko Agent under Rosetta on Apple Silicon.",
       highCpu: "This causes high CPU usage. Download the Apple Silicon build to fix it.",
       download: "Download",
     },
@@ -2158,7 +2159,7 @@ export const en = {
         microphone: "Microphone status has not been checked yet.",
       },
       testNotification: {
-        title: "Paseo notification test",
+        title: "Neko Agent notification test",
         body: "If you can see this, desktop notifications work.",
         notDelivered: "Notification was not delivered. Check System Settings > Notifications.",
         failed: "Failed to send notification.",
@@ -2167,15 +2168,15 @@ export const en = {
     integrations: {
       cli: {
         statusFailed: "Unable to check CLI install status.",
-        installFailed: "Unable to install the Paseo CLI.",
-        uninstallFailed: "Unable to uninstall the Paseo CLI.",
+        installFailed: "Unable to install the Neko Agent CLI.",
+        uninstallFailed: "Unable to uninstall the Neko Agent CLI.",
         keptForeign:
-          "Kept a paseo command that Paseo didn't install. Remove it yourself to uninstall it.",
+          "Kept a paseo command that Neko Agent didn't install. Remove it yourself to uninstall it.",
       },
     },
   },
   rootError: {
-    title: "Paseo ran into a problem.",
+    title: "Neko Agent ran into a problem.",
     body: "Try again to reload the app. If this keeps happening, include the details below when you report it.",
     details: "Details",
   },
@@ -2284,7 +2285,7 @@ export const en = {
   },
   onboarding: {
     setup: {
-      title: "Paseo",
+      title: "Neko Agent",
       stepCounter: "Step {{current}} of {{total}}",
       skip: "Skip setup",
       continue: "Continue",
@@ -2292,13 +2293,13 @@ export const en = {
       steps: {
         appearance: {
           label: "Appearance",
-          title: "Welcome to Paseo",
+          title: "Welcome to Neko Agent",
           description: "Let's start by picking a look",
         },
         providers: {
           label: "Providers",
           title: "Your agents",
-          description: "Paseo runs the agent CLIs already on this computer",
+          description: "Neko Agent runs the agent CLIs already on this computer",
         },
         projects: {
           label: "Projects",
@@ -2318,14 +2319,14 @@ export const en = {
         },
         orchestration: {
           label: "Orchestration",
-          title: "Let agents use Paseo",
+          title: "Let agents use Neko Agent",
           description: "Let your agents create workspaces and talk to other agents",
         },
         phone: {
           label: "Mobile",
           title: "Take your agents with you",
           description:
-            "The fully featured native mobile app allows you to control any Paseo computer from your phone",
+            "The fully featured native mobile app allows you to control any Neko Agent computer from your phone",
           appStore: "App Store",
           googlePlay: "Google Play",
           connectTitle: "Choose how to connect",
@@ -2340,7 +2341,7 @@ export const en = {
         },
       },
     },
-    title: "Welcome to Paseo",
+    title: "Welcome to Neko Agent",
     subtitle: "Connect your computer to get started",
     actions: {
       settings: "Settings",
@@ -2452,7 +2453,7 @@ export const en = {
     },
     direct: {
       title: "Direct connection",
-      helper: "Enter the address of a Paseo server.",
+      helper: "Enter the address of a Neko Agent server.",
       fields: {
         host: "Host",
         port: "Port",
@@ -2494,7 +2495,7 @@ export const en = {
     },
     remoteSsh: {
       title: "Remote SSH",
-      helper: "Connect to a Paseo daemon running on the remote host.",
+      helper: "Connect to a Neko Agent daemon running on the remote host.",
       fields: {
         target: "SSH host",
         password: "Daemon password",
@@ -2558,7 +2559,7 @@ export const en = {
       enableDescription:
         "Relay lets this device connect from anywhere. Pairing traffic is end-to-end encrypted.",
       relayDocs: "How relay works",
-      relayDocsAccessibility: "Read how Paseo relay works",
+      relayDocsAccessibility: "Read how Neko Agent relay works",
       enableRelay: "Enable relay",
       enablingRelay: "Enabling...",
       notNow: "Not now",
@@ -2566,9 +2567,9 @@ export const en = {
         "Without relay, connect directly over TCP, Tailscale, or another VPN. No QR code is created.",
       tailscaleDocs: "Set up Tailscale",
       tailscaleDocsAccessibility: "Read how to connect over Tailscale",
-      updateRequired: "Update the host to enable relay from Paseo Desktop.",
+      updateRequired: "Update the host to enable relay from Neko Agent Desktop.",
       unavailable: "Pairing offer unavailable.",
-      hint: "Scan this QR code with Paseo on your phone, or copy the link below.",
+      hint: "Scan this QR code with Neko Agent on your phone, or copy the link below.",
       securityWarning:
         "Treat this pairing link like a password. Anyone with it can access this daemon.",
       qrUnavailable: "QR code unavailable.",
@@ -2635,7 +2636,7 @@ export const en = {
   serviceUrl: {
     title: "Open service URL",
     message: "Open {{url}}?",
-    inPaseo: "In Paseo",
+    inPaseo: "In Neko Agent",
     externalBrowser: "External browser",
     dontAskAgain: "Don't ask again",
   },
@@ -2653,10 +2654,10 @@ export const en = {
   projectLeads: {
     pendingApprovals: "Awaiting approval: {{count}}",
     reviewRemoteApproval: "{{lead}} · Review approval",
-    setMaintenance: "Use this Lead for Paseo maintenance",
-    clearMaintenance: "Turn off Paseo maintenance routing",
+    setMaintenance: "Use this Lead for Neko Agent maintenance",
+    clearMaintenance: "Turn off Neko Agent maintenance routing",
     maintenanceConfirmation:
-      "Choose this Lead only if it has an isolated Paseo development workspace. The host will send it redacted defect reports from other Leads.",
+      "Choose this Lead only if it has an isolated Neko Agent development workspace. The host will send it redacted defect reports from other Leads.",
     title: "Project leads",
     supervisor: "Coordinator",
     unavailable: "Unavailable project lead",
@@ -2706,7 +2707,7 @@ export const en = {
         alwaysUseFilename: "Always use for {{filename}}",
         option: "{{title}} — {{owner}}",
         builtin: {
-          owner: "Paseo",
+          owner: "Neko Agent",
           pdf: "PDF",
           renderedDocument: "Document / workbook preview",
           markdown: "Markdown",
@@ -2805,8 +2806,8 @@ export const en = {
       other: "used {{count}} other tools",
     },
     paseoCalls: {
-      one: "called Paseo {{count}} time",
-      other: "called Paseo {{count}} times",
+      one: "called Neko Agent {{count}} time",
+      other: "called Neko Agent {{count}} times",
     },
     and: "and",
   },
@@ -3033,7 +3034,7 @@ export const en = {
       send: "Send",
       sending: "Sending...",
       sentTitle: "Test notification sent",
-      sentDescription: "Paseo handed the notification to the operating system.",
+      sentDescription: "Neko Agent handed the notification to the operating system.",
       sendFailedTitle: "Unable to send test notification",
     },
     hostSections: {
@@ -3116,14 +3117,14 @@ export const en = {
     metadataGeneration: {
       title: "Metadata generation",
       description:
-        "Choose the model Paseo uses for workspace titles, branch names, commit messages, and pull request drafts",
+        "Choose the model Neko Agent uses for workspace titles, branch names, commit messages, and pull request drafts",
       selection: "Model selection",
       automatic: "Automatic",
       preferred: "Manual",
-      automaticHint: "Paseo picks a fast available model",
-      preferredHint: "Choose the model Paseo uses",
+      automaticHint: "Neko Agent picks a fast available model",
+      preferredHint: "Choose the model Neko Agent uses",
       model: "Model",
-      modelHint: "Only this model is used. If it fails, Paseo does not try another model",
+      modelHint: "Only this model is used. If it fails, Neko Agent does not try another model",
       docs: "Docs",
       saveError: "Unable to update metadata generation",
     },
@@ -3203,7 +3204,7 @@ export const en = {
       browserData: {
         title: "Browser data",
         siteData: "Cookies and site data",
-        description: "Browser tabs share sign-ins and site data across Paseo.",
+        description: "Browser tabs share sign-ins and site data across Neko Agent.",
         clear: "Clear browser data",
         clearing: "Clearing...",
         confirmTitle: "Clear browser data?",
@@ -3242,7 +3243,7 @@ export const en = {
       serviceUrls: {
         options: {
           ask: "Ask",
-          inApp: "In Paseo",
+          inApp: "In Neko Agent",
           external: "External browser",
         },
       },
@@ -3322,7 +3323,7 @@ export const en = {
         label: "App updates",
         readyToInstall: "Ready to install: {{version}}",
         installTitle: "Install desktop update",
-        installMessage: "This updates Paseo on this computer",
+        installMessage: "This updates Neko Agent on this computer",
         installConfirm: "Install update",
         update: "Update",
         updateTo: "Update to {{version}}",
@@ -3492,7 +3493,7 @@ export const en = {
       commandLine: {
         title: "Command line",
         description: "Control and script agents from your terminal",
-        accessibilityLabel: "Install the Paseo CLI",
+        accessibilityLabel: "Install the Neko Agent CLI",
       },
     },
     permissions: {
@@ -3587,7 +3588,7 @@ export const en = {
       skills: {
         sectionTitle: "Orchestration skills",
         title: "Orchestration skills",
-        description: "Teach your agents how to use Paseo tools",
+        description: "Teach your agents how to use Neko Agent tools",
         docs: "Skills",
         openDocs: "Open skills documentation",
         unavailable: "Connect to this host to manage orchestration skills",
@@ -3597,10 +3598,10 @@ export const en = {
         uninstallFailed: "Unable to uninstall orchestration skills.",
         saveSelectionFailed: "Unable to save the orchestration skills selection.",
         updateAvailable: "Update available",
-        updateTitle: "Update Paseo skills?",
-        uninstallTitle: "Uninstall Paseo skills?",
+        updateTitle: "Update Neko Agent skills?",
+        uninstallTitle: "Uninstall Neko Agent skills?",
         uninstallMessage:
-          "Removes all Paseo orchestration skills from ~/.agents, ~/.claude, ~/.codex on this host.",
+          "Removes all Neko Agent orchestration skills from ~/.agents, ~/.claude, ~/.codex on this host.",
         choose: "Choose skills",
         chooseAll: "All skills",
         chooseAllHint: "Keep every bundled skill installed, including ones added later.",
@@ -3629,10 +3630,10 @@ export const en = {
         title: "Orchestration",
         unavailable: "Connect to this host to manage orchestration",
         enableTools: {
-          title: "Enable Paseo tools",
+          title: "Enable Neko Agent tools",
           hint: "Agents will be able to manage worktrees, agents and schedules",
-          accessibilityLabel: "Inject Paseo tools",
-          updateFailed: "Unable to update Paseo tools.",
+          accessibilityLabel: "Inject Neko Agent tools",
+          updateFailed: "Unable to update Neko Agent tools.",
         },
         systemPrompt: {
           title: "System prompt",
@@ -3748,10 +3749,10 @@ export const en = {
             "This host is not connected. Wait for it to come online before restarting.",
           offlineTitle: "Host offline",
           offlineMessage:
-            "This host is offline. Paseo reconnects automatically-wait until it's back online before restarting.",
+            "This host is offline. Neko Agent reconnects automatically-wait until it's back online before restarting.",
           requestFailedTitle: "Error",
           requestFailedMessage:
-            "Failed to send the restart request. Paseo reconnects automatically-try again once the host shows as online.",
+            "Failed to send the restart request. Neko Agent reconnects automatically-try again once the host shows as online.",
           closeTerminals: "Restart and close terminals",
           closeTerminalsHint: "Restart and also close every terminal running on this host.",
           closeTerminalsConfirmMessage:
@@ -3760,7 +3761,7 @@ export const en = {
         },
         update: {
           desktopManagedHint:
-            "This daemon is managed by Paseo Desktop. Update Paseo Desktop on the host.",
+            "This daemon is managed by Neko Agent Desktop. Update Neko Agent Desktop on the host.",
           title: "Update daemon",
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
@@ -3921,7 +3922,7 @@ export const en = {
         newScript: "New script",
         editScript: "Edit {{name}}",
         runAsService: "Run as a service",
-        serviceHint: "Paseo supervises the process and assigns a port via $PASEO_PORT",
+        serviceHint: "Neko Agent supervises the process and assigns a port via $PASEO_PORT",
         actions: {
           add: "Add script",
           edit: "Edit",
@@ -3930,7 +3931,7 @@ export const en = {
       },
       metadata: {
         title: "Metadata generation",
-        info: "Project-specific instructions injected into the AI prompts Paseo uses to generate metadata - use them to enforce your team's conventions like branch naming, commit style, or PR format",
+        info: "Project-specific instructions injected into the AI prompts Neko Agent uses to generate metadata - use them to enforce your team's conventions like branch naming, commit style, or PR format",
         branchName: "Branch names",
         branchNamePlaceholder: "Prefix branches with feat/ or fix/, mb/ for personal branches",
         commitMessage: "Commit messages",
