@@ -112,3 +112,25 @@ test("transport errors are sanitized", async () => {
     { message: "NETWORK_OR_TIMEOUT" },
   );
 });
+
+test("explicit Gmail subject lookup requests only headers and surfaces a specific not-found result", async () => {
+  const options = {
+    tool: "gmail.read",
+    input: { id: "fixture", format: "metadata" },
+    getAccessToken: async () => "fixture",
+  };
+  assert.deepEqual(await executeGoogleRead({ ...options, request: async (url, request) => {
+    assert.equal(request.method, "GET");
+    assert.equal(url.searchParams.get("format"), "metadata");
+    assert.deepEqual(url.searchParams.getAll("metadataHeaders"), ["Subject", "From"]);
+    assert.equal(url.searchParams.get("fields"), "id,threadId,payload(headers)");
+    return Response.json({ payload: { headers: [{ name: "Subject", value: "synthetic" }] } });
+  } }), { payload: { headers: [{ name: "Subject", value: "synthetic" }] } });
+  await assert.rejects(executeGoogleRead({
+    ...options, request: async () => new Response(null, { status: 404 }),
+  }), { code: "GMAIL_MESSAGE_NOT_FOUND" });
+  await assert.rejects(executeGoogleRead({
+    ...options, input: { id: "fixture", format: null },
+    getAccessToken: async () => assert.fail("invalid format must be rejected first"),
+  }), { code: "INVALID_INPUT" });
+});

@@ -491,6 +491,14 @@ export function createGmailInbox({
         return {
           gap: next.gap,
           checkedCount: Math.min(ids.length, SAMPLE),
+          counts: {
+            attempted: candidates.length,
+            notFound: candidates.length - envelopes.length,
+            returned: sample.length,
+            withSubject: sample.filter((mail) => mail.subject.trim().length > 0).length,
+            withoutSubject: sample.filter((mail) => mail.subject.trim().length === 0).length,
+            filtered: envelopes.length - matching.length,
+          },
           remaining: preferences ? matching.length - sample.length : eligible.length - ids.length,
           sample,
         };

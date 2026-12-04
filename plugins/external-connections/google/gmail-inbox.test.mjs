@@ -82,6 +82,7 @@ test("read authorization, arrival pagination, duplicate suppression and pending 
   assert.deepEqual(result, {
     gap: false,
     checkedCount: 2,
+    counts: { attempted: 2, notFound: 0, returned: 2, withSubject: 2, withoutSubject: 0, filtered: 0 },
     remaining: 0,
     sample: [
       {
@@ -125,6 +126,7 @@ test("expired Gmail history rebaselines and reports a gap rather than a clean em
   assert.deepEqual(await inbox.check("a"), {
     gap: true,
     checkedCount: 0,
+    counts: { attempted: 0, notFound: 0, returned: 0, withSubject: 0, withoutSubject: 0, filtered: 0 },
     remaining: 0,
     sample: [],
   });
@@ -418,4 +420,31 @@ test("recommendation reference cases separate project relevance from urgency", a
   assert.equal(matchGmailRecommendation({
     subject: "이번 주 업데이트", from: "support.invalid",
   }, { topics: [], muted: [] }), null);
+});
+
+test("separates Gmail 404s, empty subjects, and readable titles instead of treating attempts as new mail", async () => {
+  const inbox = createGmailInbox({
+    store: recordsFor(),
+    getAccessToken: async () => "fixture",
+    request: async (url) => {
+      if (url.pathname.endsWith("/profile")) return Response.json({ historyId: "100" });
+      if (url.pathname.endsWith("/history")) return Response.json({
+        historyId: "101",
+        history: url.searchParams.get("startHistoryId") === "101" ? [] : [{
+          messagesAdded: ["available", "blank", "unavailable"].map((id) => ({ message: { id } })),
+        }],
+      });
+      if (url.pathname.endsWith("/unavailable")) return new Response(null, { status: 404 });
+      const subject = url.pathname.endsWith("/blank") ? "  " : "synthetic title";
+      return Response.json({ payload: { headers: [{ name: "Subject", value: subject }] } });
+    },
+  });
+  await inbox.change("lead", true);
+  const check = await inbox.check("lead");
+  assert.equal(check.checkedCount, 3);
+  assert.deepEqual(check.counts, {
+    attempted: 3, notFound: 1, returned: 2, withSubject: 1, withoutSubject: 1, filtered: 0,
+  });
+  assert.deepEqual(check.sample.map(({ id }) => id), ["available", "blank"]);
+  assert.equal((await inbox.check("lead")).counts.attempted, 0);
 });

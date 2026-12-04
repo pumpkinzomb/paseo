@@ -43,13 +43,21 @@ function plan(tool, input) {
         url.searchParams.set("pageToken", text(input.pageToken, 4096));
       return { url, scope: googleReadScopes.gmail };
     }
-    case "gmail.read":
-      return {
-        url: new URL(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${identifier(input.id)}?format=full`,
-        ),
-        scope: googleReadScopes.gmail,
-      };
+    case "gmail.read": {
+      const format = input.format === undefined ? "full" : input.format;
+      if (format !== "full" && format !== "metadata")
+        throw new GoogleReadError("INVALID_INPUT");
+      const url = new URL(
+        `https://gmail.googleapis.com/gmail/v1/users/me/messages/${identifier(input.id)}`,
+      );
+      url.searchParams.set("format", format);
+      if (format === "metadata") {
+        for (const header of ["Subject", "From"])
+          url.searchParams.append("metadataHeaders", header);
+        url.searchParams.set("fields", "id,threadId,payload(headers)");
+      }
+      return { url, scope: googleReadScopes.gmail };
+    }
     case "docs.read":
       return {
         url: new URL(`https://docs.googleapis.com/v1/documents/${identifier(input.id)}`),
@@ -85,6 +93,8 @@ export async function executeGoogleRead({ tool, input, getAccessToken, request =
     // Do not expose URLs, tokens, or response bodies through transport errors.
     throw new GoogleReadError("NETWORK_OR_TIMEOUT");
   }
+  if (tool === "gmail.read" && response.status === 404)
+    throw new GoogleReadError("GMAIL_MESSAGE_NOT_FOUND");
   if (response.status === 401) throw new GoogleReadError("LOGIN_REQUIRED");
   if (response.status === 403) throw new GoogleReadError("PERMISSION_OR_API_DISABLED");
   if (response.status === 429) throw new GoogleReadError("RATE_LIMITED");
