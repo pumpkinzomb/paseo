@@ -429,7 +429,7 @@ describe("ProvidersSection", () => {
     const account = findRow("Company account provider details");
     expect(account.closest('[data-testid="provider-group-claude"]')).toBeTruthy();
     act(() => account.click());
-    expect(openProviderSettingsMock).toHaveBeenCalledWith("server-1", "company-claude");
+    expect(openProviderSettingsMock).toHaveBeenCalledWith({ serverId: "server-1", provider: "company-claude" });
     act(() => toggle?.click());
     expect(container?.querySelector('[aria-label="Company account provider details"]')).toBeNull();
     expect(patchConfigMock).not.toHaveBeenCalled();
