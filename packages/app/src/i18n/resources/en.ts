@@ -1190,6 +1190,14 @@ export const en = {
         terminalProfilesMenu: "Terminal profiles",
         editTerminalProfiles: "Edit profiles",
       },
+      explorerNewTab: {
+        open: "Open",
+        more: "More tools",
+        placeholder: "Search files or enter a URL",
+        openUrl: "Open URL",
+        noFiles: "No matching files",
+        filesFailed: "Couldn’t search this workspace",
+      },
       explorerSidebar: {
         open: "Open Explorer sidebar",
         close: "Close Explorer sidebar",

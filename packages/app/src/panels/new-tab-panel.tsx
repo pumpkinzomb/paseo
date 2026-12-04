@@ -4,13 +4,22 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type ComponentType,
   type ReactElement,
 } from "react";
-import { Pressable, ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+  type PressableStateCallbackType,
+} from "react-native";
 import { useTranslation } from "react-i18next";
-import { Pencil, Plus } from "lucide-react-native";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { ChevronDown, ChevronUp, File, Globe, Pencil, Plus, Search } from "lucide-react-native";
+import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
+import { useWorkspaceFileSearch } from "@/command-center/workspace-file-search";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
 import { Shortcut } from "@/components/ui/shortcut";
 import { isWeb } from "@/constants/platform";
@@ -18,10 +27,17 @@ import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
+import { resolveExplorerLaunchInput, selectExplorerLaunchResult } from "./explorer-new-tab-input";
 import { definePanel, type PanelIconProps } from "@/panels/panel-registry";
+import {
+  createWorkspaceFileTabTarget,
+  normalizeWorkspaceFileLocation,
+} from "@/workspace/file-open";
 import { ICON_SIZE, SPACING, type Theme } from "@/styles/theme";
 import {
+  useNewTabLauncher,
   useWorkspaceTabLaunchCatalog,
+  type WorkspaceTabLaunchGroup,
   type WorkspaceTabLaunchItem,
 } from "@/workspace-tabs/launcher";
 
@@ -34,6 +50,8 @@ const extraMutedColorMapping = (theme: Theme) => ({
 /** Every launcher row leads with the same glyph box so labels share one rail. */
 const LAUNCHER_ICON_SIZE = ICON_SIZE.md;
 const LAUNCHER_MAX_WIDTH = 380;
+const EXPLORER_TILE_WRAP_WIDTH = 274;
+const EXPLORER_TILE_IDS = ["terminal", "browser", "files", "changes", "agent", "diff"];
 const EDIT_PROFILES_HIT_SIZE = ICON_SIZE.xs + SPACING[2];
 const ROW_DATA_SET = { newTabLauncherRow: "true" };
 const ROW_SELECTOR = '[data-new-tab-launcher-row="true"]';
@@ -87,7 +105,7 @@ function EditProfilesButton({ label, onPress }: { label: string; onPress: () => 
   );
 }
 
-function LauncherRow({ item }: { item: WorkspaceTabLaunchItem }) {
+function LauncherRow({ item, tile = false }: { item: WorkspaceTabLaunchItem; tile?: boolean }) {
   const { tabId } = usePaneContext();
   const handlePress = useCallback(() => {
     item.launch({ kind: "replace", tabId });
@@ -100,19 +118,209 @@ function LauncherRow({ item }: { item: WorkspaceTabLaunchItem }) {
       dataSet={ROW_DATA_SET}
       disabled={item.disabled}
       onPress={handlePress}
-      style={rowStyle}
-      tabIndex={-1}
+      style={
+        tile
+          ? (state) => [...rowStyle(state), styles.tile, item.disabled && styles.disabledTile]
+          : rowStyle
+      }
+      tabIndex={tile ? 0 : -1}
       testID={`workspace-new-tab-${item.id}`}
     >
       {item.Icon ? <ThemedLauncherIcon Icon={item.Icon} uniProps={mutedColorMapping} /> : null}
       {item.terminalIconKey ? (
         <TerminalProfileIcon iconKey={item.terminalIconKey} size={LAUNCHER_ICON_SIZE} />
       ) : null}
-      <Text numberOfLines={1} style={styles.rowLabel}>
+      <Text numberOfLines={tile ? 2 : 1} style={tile ? styles.tileLabel : styles.rowLabel}>
         {item.label}
       </Text>
-      {item.shortcutActionId ? <LauncherShortcut actionId={item.shortcutActionId} /> : null}
+      {!tile && item.shortcutActionId ? <LauncherShortcut actionId={item.shortcutActionId} /> : null}
     </Pressable>
+  );
+}
+
+function ExplorerNewTabLanding({ groups }: { groups: readonly WorkspaceTabLaunchGroup[] }) {
+  const { serverId, workspaceId, tabId, retargetCurrentTab } = usePaneContext();
+  const { focusPane, isInteractive } = usePaneFocus();
+  const launcher = useNewTabLauncher();
+  const { theme } = useUnistyles();
+  const { t } = useTranslation();
+  const [query, setQuery] = useState("");
+  const [width, setWidth] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const browserAvailable = groups.some((group) =>
+    group.items.some((item) => item.id === "browser" && !item.disabled),
+  );
+  const input = resolveExplorerLaunchInput(query, browserAvailable);
+  const { entries, loading, error } = useWorkspaceFileSearch({
+    enabled: isInteractive && Boolean(input.searchQuery),
+    query: input.searchQuery,
+    workspace: { serverId, workspaceId },
+    limit: 8,
+  });
+  const readyEntries = loading ? [] : entries;
+  const placeholder = browserAvailable
+    ? t("workspace.tabs.explorerNewTab.placeholder")
+    : t("shell.commandCenter.filePlaceholder");
+
+  const launchFile = (path: string) => {
+    const location = normalizeWorkspaceFileLocation({ path });
+    if (!location) return;
+    focusPane();
+    retargetCurrentTab(createWorkspaceFileTabTarget(location));
+  };
+  const launchBrowser = (url: string) => {
+    focusPane();
+    launcher.launch({ kind: "browser", initialUrl: url }, { kind: "replace", tabId });
+  };
+  const submit = () => {
+    // A bare address can also be a file name. Allow the scoped lookup to finish
+    // before guessing; explicit URLs do not start a file search.
+    if (input.searchQuery && loading) return;
+    const result = selectExplorerLaunchResult(input, readyEntries);
+    if (result?.kind === "file") launchFile(result.path);
+    if (result?.kind === "browser") launchBrowser(result.url);
+  };
+
+  const baseItems = groups.find((group) => group.id === "tabs")?.items ?? [];
+  const pinned = EXPLORER_TILE_IDS.flatMap((id) => {
+    const item = baseItems.find((candidate) => candidate.id === id);
+    return item ? [item] : [];
+  }).slice(0, 4);
+  const otherGroups = groups.flatMap((group) => {
+    const items = group.items.filter((item) => !pinned.includes(item));
+    return items.length ? [{ ...group, items }] : [];
+  });
+  const Chevron = expanded ? ChevronUp : ChevronDown;
+  const twoColumns = width >= EXPLORER_TILE_WRAP_WIDTH;
+  const showingResults = Boolean(query.trim());
+
+  return (
+    <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <View
+        style={styles.explorerRail}
+        onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+        testID="workspace-explorer-new-tab-landing"
+      >
+        <View style={styles.omnibox}>
+          <Search size={ICON_SIZE.sm} color={theme.colors.foregroundMuted} />
+          <TextInput
+            accessibilityLabel={placeholder}
+            autoCapitalize="none"
+            autoCorrect={false}
+            value={query}
+            placeholder={placeholder}
+            placeholderTextColor={theme.colors.foregroundMuted}
+            onChangeText={setQuery}
+            onFocus={focusPane}
+            onSubmitEditing={submit}
+            returnKeyType="go"
+            submitBehavior="submit"
+            style={styles.omniboxInput}
+            testID="workspace-explorer-new-tab-input"
+          />
+        </View>
+        {showingResults ? (
+          <View style={styles.results}>
+            {readyEntries.map(({ path, name, directory }) => (
+              <Pressable
+                key={path}
+                accessibilityRole="button"
+                accessibilityLabel={path}
+                onPress={() => launchFile(path)}
+                style={rowStyle}
+                testID="workspace-explorer-new-tab-file-result"
+              >
+                <File size={LAUNCHER_ICON_SIZE} color={theme.colors.foregroundMuted} />
+                <View style={styles.resultText}>
+                  <Text numberOfLines={1} style={styles.resultTitle}>
+                    {name}
+                  </Text>
+                  {directory ? (
+                    <Text numberOfLines={1} style={styles.resultDescription}>
+                      {directory}
+                    </Text>
+                  ) : null}
+                </View>
+              </Pressable>
+            ))}
+            {input.url ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => input.url && launchBrowser(input.url)}
+                style={rowStyle}
+                testID="workspace-explorer-new-tab-url-result"
+              >
+                <Globe size={LAUNCHER_ICON_SIZE} color={theme.colors.foregroundMuted} />
+                <View style={styles.resultText}>
+                  <Text style={styles.resultTitle}>
+                    {t("workspace.tabs.explorerNewTab.openUrl")}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.resultDescription}>
+                    {input.url}
+                  </Text>
+                </View>
+              </Pressable>
+            ) : null}
+            {loading || error || (!readyEntries.length && !input.url) ? (
+              <Text accessibilityLiveRegion="polite" style={styles.resultDescription}>
+                {loading
+                  ? t("shell.commandCenter.searchingFiles")
+                  : error
+                    ? t("workspace.tabs.explorerNewTab.filesFailed")
+                    : t("workspace.tabs.explorerNewTab.noFiles")}
+              </Text>
+            ) : null}
+          </View>
+        ) : (
+          <View style={styles.group}>
+            <View style={styles.groupHeader}>
+              <Text accessibilityRole="header" style={styles.groupLabel}>
+                {t("workspace.tabs.explorerNewTab.open")}
+              </Text>
+              {otherGroups.length ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("workspace.tabs.explorerNewTab.more")}
+                  accessibilityState={{ expanded }}
+                  onPress={() => setExpanded((value) => !value)}
+                  style={styles.moreTools}
+                  testID="workspace-explorer-new-tab-more"
+                >
+                  <Chevron size={ICON_SIZE.sm} color={theme.colors.foregroundMuted} />
+                </Pressable>
+              ) : null}
+            </View>
+            <View style={styles.tileGrid}>
+              {pinned.map((item) => (
+                <View key={item.id} style={twoColumns ? styles.tileHalf : styles.tileFull}>
+                  <LauncherRow item={item} tile />
+                </View>
+              ))}
+            </View>
+            {expanded
+              ? otherGroups.map((group) => (
+                  <View key={group.id} style={styles.overflowGroup}>
+                    {group.label ? (
+                      <View style={styles.groupHeader}>
+                        <Text style={styles.groupLabel}>{group.label}</Text>
+                        {group.accessory ? (
+                          <EditProfilesButton
+                            label={group.accessory.label}
+                            onPress={group.accessory.run}
+                          />
+                        ) : null}
+                      </View>
+                    ) : null}
+                    {group.items.map((item) => (
+                      <LauncherRow key={item.id} item={item} tile />
+                    ))}
+                  </View>
+                ))
+              : null}
+          </View>
+        )}
+      </View>
+    </ScrollView>
   );
 }
 
@@ -146,7 +354,7 @@ const NewTabPanel = memo(function NewTabPanel(): ReactElement {
   const handlesWorkspaceShortcuts = isInteractive && host === "main";
 
   useEffect(() => {
-    if (!isWeb || !isInteractive) return;
+    if (!isWeb || !isInteractive || host === "explorer") return;
     const container: unknown = containerRef.current;
     if (!(container instanceof HTMLElement)) return;
     const webContainer = container as HTMLElement;
@@ -194,7 +402,7 @@ const NewTabPanel = memo(function NewTabPanel(): ReactElement {
       webContainer.removeEventListener("pointerdown", handlePointerDown, true);
       webContainer.removeEventListener("keydown", handleKeyDown);
     };
-  }, [focusPane, isInteractive]);
+  }, [focusPane, host, isInteractive]);
 
   const handleKeyboardAction = useCallback(
     (action: KeyboardActionDefinition): boolean => {
@@ -244,28 +452,32 @@ const NewTabPanel = memo(function NewTabPanel(): ReactElement {
 
   return (
     <View ref={containerRef} style={styles.container} testID="workspace-new-tab-panel">
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={styles.rail}>
-          {groups.map((group) => (
-            <View key={group.id} style={styles.group}>
-              {group.label ? (
-                <View style={styles.groupHeader}>
-                  <Text style={styles.groupLabel}>{group.label}</Text>
-                  {group.accessory ? (
-                    <EditProfilesButton
-                      label={group.accessory.label}
-                      onPress={group.accessory.run}
-                    />
-                  ) : null}
-                </View>
-              ) : null}
-              {group.items.map((item) => (
-                <LauncherRow key={item.id} item={item} />
-              ))}
-            </View>
-          ))}
-        </View>
-      </ScrollView>
+      {host === "explorer" ? (
+        <ExplorerNewTabLanding groups={groups} />
+      ) : (
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          <View style={styles.rail}>
+            {groups.map((group) => (
+              <View key={group.id} style={styles.group}>
+                {group.label ? (
+                  <View style={styles.groupHeader}>
+                    <Text style={styles.groupLabel}>{group.label}</Text>
+                    {group.accessory ? (
+                      <EditProfilesButton
+                        label={group.accessory.label}
+                        onPress={group.accessory.run}
+                      />
+                    ) : null}
+                  </View>
+                ) : null}
+                {group.items.map((item) => (
+                  <LauncherRow key={item.id} item={item} />
+                ))}
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+      )}
     </View>
   );
 });
@@ -293,6 +505,58 @@ const styles = StyleSheet.create((theme) => ({
   group: {
     gap: theme.spacing[1],
   },
+  explorerRail: {
+    width: "100%",
+    maxWidth: LAUNCHER_MAX_WIDTH,
+    gap: theme.spacing[7],
+  },
+  omnibox: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    paddingHorizontal: theme.spacing[4],
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: theme.colors.surface2,
+  },
+  omniboxInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 42,
+    fontSize: theme.fontSize.base,
+    color: theme.colors.foreground,
+  },
+  tileGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    marginHorizontal: -theme.spacing[1],
+  },
+  tileHalf: { width: "50%", padding: theme.spacing[1] },
+  tileFull: { width: "100%", padding: theme.spacing[1] },
+  tile: {
+    minHeight: 78,
+    borderRadius: theme.borderRadius["2xl"],
+    paddingVertical: theme.spacing[3],
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    flexDirection: "column",
+  },
+  disabledTile: { opacity: theme.opacity[50] },
+  tileLabel: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+  },
+  results: { gap: theme.spacing[2] },
+  resultText: { flex: 1, minWidth: 0, paddingVertical: theme.spacing[2] },
+  resultTitle: { color: theme.colors.foreground, fontSize: theme.fontSize.base },
+  resultDescription: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+  moreTools: {
+    width: 34,
+    height: 34,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  overflowGroup: { marginTop: theme.spacing[3], gap: theme.spacing[2] },
   row: {
     flexDirection: "row",
     alignItems: "center",

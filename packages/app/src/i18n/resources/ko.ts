@@ -1193,6 +1193,14 @@ export const ko: TranslationResources = {
         terminalProfilesMenu: "터미널 프로필",
         editTerminalProfiles: "프로필 편집",
       },
+      explorerNewTab: {
+        open: "열기",
+        more: "다른 도구",
+        placeholder: "파일을 검색하거나 URL을 입력하세요",
+        openUrl: "URL 열기",
+        noFiles: "일치하는 파일 없음",
+        filesFailed: "이 작업공간의 파일을 검색하지 못했어요",
+      },
       explorerSidebar: {
         open: "사이드 패널 열기",
         close: "사이드 패널 닫기",

@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test, expect } from "../support/fixtures";
 import type { Locator } from "@playwright/test";
 import {
@@ -155,6 +157,29 @@ test.describe("Tab creation", () => {
         page.getByTestId("workspace-new-tab-panel").filter({ visible: true }),
       ).toBeVisible();
     });
+  });
+
+  test("the Explorer plus opens a landing and replaces it with the selected workspace file", async ({ page }) => {
+    const fileName = "neko-explorer-launch-fixture.txt";
+    await writeFile(join(workspace.repoPath, fileName), "launcher fixture");
+    await gotoWorkspace(page, workspace.workspaceId);
+    await openNewTabMenuWithShortcut(page);
+    await pressDirectNewTabShortcut(page, "e");
+
+    const explorer = page.getByTestId("workspace-explorer-sidebar");
+    await expect(explorer).toBeVisible();
+    await explorer.getByTestId("workspace-explorer-new-tab-button").click();
+    const landing = explorer.getByTestId("workspace-explorer-new-tab-landing");
+    await expect(landing).toBeVisible();
+    await expect(landing.getByRole("button", { name: "Terminal", exact: true })).toBeVisible();
+    const input = landing.getByTestId("workspace-explorer-new-tab-input");
+    await input.fill("neko-explorer-launch-fixture");
+    const found = landing.getByTestId("workspace-explorer-new-tab-file-result");
+    await expect(found).toHaveCount(1);
+    await expect(found).toHaveAccessibleName(new RegExp(fileName));
+    await input.press("Enter");
+    await expect(landing).not.toBeVisible();
+    await expect(explorer.getByText(fileName, { exact: true }).first()).toBeVisible();
   });
 
   test("New tab exposes shortcuts and supports arrow navigation after refocus", async ({

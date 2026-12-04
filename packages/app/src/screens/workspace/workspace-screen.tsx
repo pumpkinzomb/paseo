@@ -1934,7 +1934,10 @@ function WorkspaceScreenContent({
         });
         return;
       }
-      openWorkspaceBrowserPage(persistenceKey);
+      if (!getIsElectron()) {
+        return;
+      }
+      openWorkspaceBrowserPage(persistenceKey, selection.initialUrl);
       if (destination.kind === "replace")
         useWorkspaceLayoutStore.getState().closeTab(persistenceKey, destination.tabId);
     },
