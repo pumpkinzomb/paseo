@@ -6806,7 +6806,9 @@ export class DaemonClient {
     });
   }
 
-  async manageOwnerMemory(operation: import("@getpaseo/protocol/messages").OwnerMemoryOperation) {
+  async manageOwnerMemory(
+    operation: import("@getpaseo/protocol/messages").OwnerMemoryOperation,
+  ): Promise<import("@getpaseo/protocol/messages").OwnerMemorySnapshot> {
     const reply = await this.sendCorrelatedSessionRequest({
       message: {type: "owner.memory.manage.request", operation},
       responseType: "owner.memory.manage.response",

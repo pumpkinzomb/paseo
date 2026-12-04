@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { OwnerMemoryOperation } from "@getpaseo/protocol/messages";
+import type { OwnerMemoryOperation, OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
 import { Button } from "@/components/ui/button";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHosts, useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { PersonalMemorySheet } from "./personal-memory-sheet";
+
+const proactiveStatus = (snapshot: OwnerMemorySnapshot) => snapshot.proactive;
 
 export function SidebarProactiveSuggestions() {
   const hosts = useHosts();
@@ -23,7 +25,7 @@ function HostSuggestion({ serverId, name }: { serverId: string; name: string }) 
   const manage = useCallback(async (op: OwnerMemoryOperation) => {
     if (!client || !connected) throw Error("Host disconnected");
     const snapshot = await client.manageOwnerMemory(op);
-    setAvailable(Boolean(snapshot.proactive?.current));
+    setAvailable(Boolean(proactiveStatus(snapshot)?.current));
     return snapshot;
   }, [client, connected]);
   useEffect(() => {
@@ -38,8 +40,9 @@ function HostSuggestion({ serverId, name }: { serverId: string; name: string }) 
       try {
         const response = await client.manageOwnerMemory({ kind: "proactive-read" });
         if (disposed) return;
-        setAvailable(Boolean(response.proactive?.current));
-        if (!timer && response.proactive) timer = setInterval(() => void poll(), 120_000);
+        const status = proactiveStatus(response);
+        setAvailable(Boolean(status?.current));
+        if (!timer && status) timer = setInterval(() => void poll(), 120_000);
       } catch {
         if (!disposed) {
           setAvailable(false);
