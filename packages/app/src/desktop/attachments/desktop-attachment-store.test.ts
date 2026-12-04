@@ -31,7 +31,7 @@ describe("desktop attachment store", () => {
     });
   });
 
-  it("saves blob/data-url sources via desktop filesystem writes", async () => {
+  it("saves data-url sources via desktop filesystem writes", async () => {
     const fake = createFakeDesktopAttachmentBridge();
     const store = createDesktopAttachmentStore(fake.bridge);
 
@@ -52,6 +52,33 @@ describe("desktop attachment store", () => {
         source: { kind: "base64", base64: "AAECAw==" },
       },
     ]);
+  });
+
+  it("passes actual clipboard or dropped Blob bytes through the same desktop byte write", async () => {
+    const fake = createFakeDesktopAttachmentBridge();
+    const store = createDesktopAttachmentStore(fake.bridge);
+    const bytes = new Uint8Array([0, 1, 2, 3]);
+    const attachment = await store.save({
+      id: "blob",
+      fileName: "Screenshot.png",
+      source: { kind: "blob", blob: new Blob([bytes], { type: "image/png" }) },
+    });
+    expect(fake.savedEntries[0]?.source).toEqual({ kind: "bytes", bytes });
+    expect(attachment).toMatchObject({ byteSize: 4, storageKey: "/managed/blob.png" });
+  });
+
+  it("rejects a failed clipboard or dropped file read without publishing an attachment", async () => {
+    const fake = createFakeDesktopAttachmentBridge();
+    const store = createDesktopAttachmentStore(fake.bridge);
+    const error = new DOMException("test file is unreadable", "NotReadableError");
+    const blob = new Blob(["fixture"], { type: "image/png" });
+    Object.defineProperty(blob, "arrayBuffer", {
+      value: async () => {
+        throw error;
+      },
+    });
+    await expect(store.save({ source: { kind: "blob", blob } })).rejects.toBe(error);
+    expect(fake.savedEntries).toEqual([]);
   });
 
   it("saves raw byte sources via desktop filesystem writes", async () => {

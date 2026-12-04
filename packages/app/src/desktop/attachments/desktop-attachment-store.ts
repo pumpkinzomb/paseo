@@ -1,6 +1,6 @@
+import { traceAttachmentOperation } from "@/attachments/operation-diagnostics";
 import type { AttachmentMetadata, AttachmentStore } from "@/attachments/types";
 import {
-  blobToBase64,
   fileUriToPath,
   generateAttachmentId,
   getFileExtensionFromName,
@@ -202,10 +202,14 @@ export function createDesktopAttachmentStore(bridge: DesktopAttachmentBridge): A
       }
 
       const mimeType = normalizeMimeType(input.mimeType ?? input.source.blob.type);
-      const base64 = await blobToBase64(input.source.blob);
-      return await saveDesktopAttachmentFromBase64(bridge, {
+      const blob = input.source.blob;
+      const bytes = await traceAttachmentOperation(
+        "read-image-bytes",
+        async () => new Uint8Array(await blob.arrayBuffer()),
+      );
+      return await saveDesktopAttachmentFromBytes(bridge, {
         id,
-        base64,
+        bytes,
         mimeType,
         fileName,
       });

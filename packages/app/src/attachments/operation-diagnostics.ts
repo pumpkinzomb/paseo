@@ -1,5 +1,7 @@
 type AttachmentOperation =
   | "initialize-store"
+  | "read-native-clipboard-image"
+  | "read-image-bytes"
   | "save-image-bytes"
   | "save-image-base64"
   | "copy-picked-file"

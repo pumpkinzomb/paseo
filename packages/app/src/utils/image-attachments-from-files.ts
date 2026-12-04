@@ -1,3 +1,4 @@
+import { traceAttachmentOperation } from "@/attachments/operation-diagnostics";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { persistAttachmentFromBlob } from "@/attachments/service";
 import { resolveRasterImageMimeType } from "@/attachments/file-types";
@@ -59,7 +60,7 @@ export async function readImagePasteWithDesktopFallback(
   readDesktopImage?: () => Promise<string | null>,
 ): Promise<ClipboardImageFile[]> {
   if (files.length > 0 || !readDesktopImage) return files;
-  const encoded = await readDesktopImage();
+  const encoded = await traceAttachmentOperation("read-native-clipboard-image", readDesktopImage);
   if (!encoded) return [];
   const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
   const mimeType = "image/png";
