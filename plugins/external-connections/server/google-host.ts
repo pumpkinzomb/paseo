@@ -33,7 +33,8 @@ export interface GoogleHostService extends GoogleConnectionService {
     signal: AbortSignal;
     kind?: "digest" | "urgent";
     previewEvent?: string;
-    source?: "current-inbox";
+    source?: "current-inbox" | "new-arrivals";
+    pageToken?: string;
   }): Promise<unknown>;
   configureGmailWake(input: {
     agentId: string;

@@ -450,7 +450,7 @@ export function createGmailInbox({
           }
         }
       }),
-    check: (id, signal, kind, previewEvent, source) =>
+    check: (id, signal, kind, previewEvent, source, pageToken) =>
       serialize(async () => {
         const key = agentKey(id);
         const state = await read();
@@ -458,9 +458,22 @@ export function createGmailInbox({
         if (!current) throw failure("GMAIL_AGENT_NOT_AUTHORIZED");
         if (source === "current-inbox") {
           // Direct owner-requested checks do not advance or consume the arrivals queue.
-          const page = await listInboxPage(SAMPLE, undefined, signal);
+          if (pageToken !== undefined && (typeof pageToken !== "string" ||
+            !pageToken || pageToken.length > 4096 || /[\p{Cc}\p{Cf}]/u.test(pageToken))) {
+            throw failure("INVALID_GOOGLE_RESPONSE");
+          }
+          const page = await listInboxPage(SAMPLE, pageToken, signal);
+          let recovered = 0;
           const sample = (await Promise.all(
-            page.ids.map((messageId) => readEnvelope(messageId, signal))
+            page.ids.map(async (messageId) => {
+              const first = await readEnvelope(messageId, signal);
+              if (first) return first;
+              // The current list confirmed this exact ID. Retry once rather than
+              // treating a transient detail lookup failure as a title-less mail.
+              const second = await readEnvelope(messageId, signal);
+              if (second) recovered++;
+              return second;
+            })
           )).filter(Boolean);
           signal?.throwIfAborted();
           return {
@@ -468,8 +481,9 @@ export function createGmailInbox({
             gap: false,
             checkedCount: page.ids.length,
             remaining: 0,
-            moreInInbox: Boolean(page.next),
-            counts: countsFor(page.ids.length, sample, sample),
+            moreInInbox: Boolean(page.next && page.next !== pageToken),
+            ...(page.next && page.next !== pageToken ? { nextPageToken: page.next } : {}),
+            counts: countsFor(page.ids.length, sample, sample, 0, recovered),
             sample,
           };
         }

@@ -323,7 +323,7 @@ export function GmailSettings({ connected }: { connected: boolean }) {
             setDiagnostic(undefined);
           }}
           disabled={busy}
-          hint="에이전트 화면의 명령 메뉴에서 에이전트 ID를 복사해 입력하세요. 첫 설정에서는 기존 받은편지함을 새 메일로 표시하지 않습니다."
+          hint="에이전트 화면에서 ID를 복사해 입력하세요. 직접 요청하면 현재 받은편지함을 조회하고, 새 메일 감지는 허용한 시점부터 시작합니다."
         />
         <SettingsAction
           label="이 에이전트의 Gmail 연결 상태"
@@ -360,7 +360,7 @@ export function GmailSettings({ connected }: { connected: boolean }) {
             label="이 에이전트에서 Gmail 읽기와 수신 확인"
             hint={
               confirmation === target
-                ? "선택한 에이전트에 Gmail 읽기 권한을 부여합니다. 일부 에이전트는 다시 열어야 도구가 표시됩니다."
+                ? "이 에이전트가 현재 받은편지함을 읽을 수 있게 합니다. 자동 확인은 따로 켜야 하며, 일부 에이전트는 다시 열어야 도구가 표시됩니다."
                 : undefined
             }
             actionLabel={

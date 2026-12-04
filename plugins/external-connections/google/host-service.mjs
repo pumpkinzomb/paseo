@@ -354,7 +354,7 @@ export function createGoogleConnectionService({
           inbox.allowed(agentId)
         );
       },
-      async checkGmail({ agentId, signal, kind, previewEvent, source }) {
+      async checkGmail({ agentId, signal, kind, previewEvent, source, pageToken }) {
         ready();
         const guard = AbortSignal.any([
           ...(signal ? [signal] : []),
@@ -375,7 +375,7 @@ export function createGoogleConnectionService({
         guard.throwIfAborted();
         // inbox.check authorizes this exact agent before refreshing its own cursor.
         // Manual checks never poll or consume another agent's mailbox queue.
-        const result = await inbox.check(agentId, guard, kind, previewEvent, source);
+        const result = await inbox.check(agentId, guard, kind, previewEvent, source, pageToken);
         guard.throwIfAborted();
         if (!(await isAgentActive(agentId)))
           throw new Error("GMAIL_AGENT_NOT_AUTHORIZED");

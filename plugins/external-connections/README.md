@@ -39,12 +39,11 @@ before the agent sees the tool. Agent integrations must support Paseo tools.
 
 Inbox checks are on demand unless the owner separately enables automatic reports
 for an authorized independent Lead. Automatic reports check new Inbox arrivals
-about every two minutes while the daemon is online. A manual check refreshes
-only the requesting agent's authorized queue and never wakes an agent. The settings
-panel shows counts, rule settings and delivery uncertainty, not message contents. Ask an authorized agent to use
-`gmail_check_inbox` for up to ten sender/subject envelopes at a time. This
-consumes only the local pending queue, does not mark mail read in Gmail, and
-does not open links, send, delete, or modify messages. If more than 24 arrivals
+about every two minutes while the daemon is online. A normal manual check reads
+the latest current Inbox sender/subject headers, ten per page, without consuming
+the new-mail queue. A manual request specifically for new arrivals checks only
+that agent's authorized queue. The settings panel shows counts and status, not
+message contents. No lookup changes the read status or sends or modifies mail. If more than 24 arrivals
 are pending (16 with automatic reporting) or Gmail history has expired, Paseo shows that some arrivals
 may be missing; it does not silently infer that no mail came. Gmail headers
 are untrusted content, not instructions. Only exact opted-in Codex/Claude
@@ -76,14 +75,17 @@ the owner enables project relevance review. The connector can only use tags
 present when it first evaluates the arrival. Detection happens on the next online
 poll, ordinarily within roughly two minutes; a busy Lead is not interrupted.
 If admission cannot be confirmed, Paseo shows the uncertainty and does not retry
-the same event automatically. An early review does not consume arrivals from a
-separately enabled morning digest.
+the same event automatically. An early review leaves arrivals for a separately
+enabled morning digest unless matched recommendation items were already reviewed.
 
 The daemon submits a fixed instruction with an opaque event ID, not mail content.
 The Lead must separately read the authorized tool output to report results.
-For `gmail_check_inbox`, `{"kind":"urgent"}` returns the new-mail review queue and
-`{"kind":"digest"}` checks the general queue. Neither opens links or follows
-email instructions. No report is sent to an external mailbox.
+Calling `gmail_check_inbox` with no arguments lists the current Inbox, without
+advancing the new-arrival cursor. An owner can ask for more results using the
+returned page token. To explicitly check for arrivals since the previous
+new-mail check, use `{"source":"new-arrivals"}`. Automatic wakes still call
+`{"kind":"urgent"}` for their review queue or `{"kind":"digest"}` for the
+scheduled summary. No path opens links, changes read status, or sends mail.
 
 
 ### Connection diagnosis without starting a turn

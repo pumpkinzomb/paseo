@@ -1311,6 +1311,7 @@ import { createGmailInbox } from "./server/gmail-inbox.mjs";
 import { gmailInboxTool } from "./server/gmail.ts";
 const entries = new Map();
 let recoveredAttempts = 0;
+let olderAttempts = 0;
 let currentInboxChecked = false;
 const inbox = createGmailInbox({
   store: {
@@ -1331,13 +1332,19 @@ const inbox = createGmailInbox({
     }
     if (id === "messages") {
       if (url.searchParams.get("labelIds") !== "INBOX") throw Error("not inbox");
-      return Response.json({ messages: (url.searchParams.get("maxResults") === "10"
-        ? ["already-seen"] : ["matching-new", "unrelated"]).map(id => ({ id })) });
+      if (url.searchParams.get("maxResults") === "10") {
+        const token = url.searchParams.get("pageToken");
+        if (!token) return Response.json({ messages: [{ id: "already-seen" }], nextPageToken: "next-fixture-page" });
+        if (token !== "next-fixture-page") throw Error("incorrect continuation token");
+        return Response.json({ messages: [{ id: "older-visible" }] });
+      }
+      return Response.json({ messages: [{ id: "matching-new" }, { id: "unrelated" }] });
     }
-    if (id === "missing-new" || (id === "matching-new" && recoveredAttempts++ === 0))
+    if (id === "missing-new" || (id === "matching-new" && recoveredAttempts++ === 0) ||
+      (id === "older-visible" && olderAttempts++ === 0))
       return new Response(null, { status: 404 });
     if (id === "already-seen") currentInboxChecked = true;
-    if (id !== "matching-new" && id !== "already-seen") throw Error("out-of-scope mail read");
+    if (!["matching-new", "already-seen", "older-visible"].includes(id)) throw Error("out-of-scope mail read");
     if (url.searchParams.get("format") !== "metadata" || url.searchParams.get("fields") !== "payload(headers)")
       throw Error("body access forbidden");
     return Response.json({ payload: { headers: [{ name: "Subject", value: id + " title" }] } });
@@ -1348,8 +1355,8 @@ export default function contribute(server) {
     if (request.labels.x !== "y") return;
     await inbox.change(request.agentId, true);
     const tool = gmailInboxTool({
-      checkGmail: ({ agentId, signal, kind, previewEvent, source }) =>
-        inbox.check(agentId, signal, kind, previewEvent, source),
+      checkGmail: ({ agentId, signal, kind, previewEvent, source, pageToken }) =>
+        inbox.check(agentId, signal, kind, previewEvent, source, pageToken),
     }, id => inbox.allowed(id));
     return { ...request, tools: [...request.tools, tool] };
   });
@@ -1368,17 +1375,30 @@ export default function contribute(server) {
     const mcp = await h.mcp();
     expect((await mcp.listTools()).tools.some((tool) => tool.name === "gmail_check_inbox")).toBe(true);
     const current = await mcp.callTool({
-      name: "gmail_check_inbox", arguments: { source: "current-inbox" },
+      name: "gmail_check_inbox", arguments: {},
     });
     expect(current.isError).not.toBe(true);
     expect(current.structuredContent).toMatchObject({
       source: "current-inbox",
+      nextPageToken: "next-fixture-page",
       counts: { attempted: 1, returned: 1, withSubject: 1, recovered: 0 },
       sample: [{ id: "already-seen", subject: "already-seen title" }],
     });
-    const arrivals = await mcp.callTool({ name: "gmail_check_inbox", arguments: {} });
+    const older = await mcp.callTool({
+      name: "gmail_check_inbox", arguments: { pageToken: "next-fixture-page" },
+    });
+    expect(older.isError, JSON.stringify(older.content)).not.toBe(true);
+    expect(older.structuredContent).toMatchObject({
+      source: "current-inbox", moreInInbox: false, counts: { recovered: 1, withSubject: 1 },
+      sample: [{ id: "older-visible", subject: "older-visible title" }],
+    });
+    expect(await mcp.callTool({
+      name: "gmail_check_inbox", arguments: { source: "new-arrivals", pageToken: "next-fixture-page" },
+    })).toMatchObject({ isError: true });
+    const arrivals = await mcp.callTool({ name: "gmail_check_inbox", arguments: { source: "new-arrivals" } });
     expect(arrivals.isError).not.toBe(true);
     expect(arrivals.structuredContent).toMatchObject({
+      source: "new-arrivals",
       counts: { attempted: 2, returned: 1, withSubject: 1, notFound: 1, recovered: 1 },
       sample: [{ id: "matching-new", subject: "matching-new title" }],
     });

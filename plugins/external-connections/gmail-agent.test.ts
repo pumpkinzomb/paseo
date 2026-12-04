@@ -45,6 +45,7 @@ it("binds Gmail reads to the authenticated agent and rechecks identity before re
   );
   expect(checkGmail).toHaveBeenCalledWith({
     agentId: allowedId,
+    source: "current-inbox",
     signal: context.signal,
   });
   active.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
@@ -298,4 +299,18 @@ it("forwards an explicit live inbox lookup but rejects mixed automatic modes", a
   } as AgentToolContext);
   expect(checkGmail).toHaveBeenCalledExactlyOnceWith({ agentId: allowedId, source: "current-inbox", signal });
   expect(response).toMatchObject({ structuredContent: { source: "current-inbox", moreInInbox: true } });
+});
+
+
+it("keeps both scheduled read modes off the default current inbox path", async () => {
+  const checkGmail = vi.fn(async () => ({ checkedCount: 0, remaining: 0, gap: false, sample: [] }));
+  const tool = gmailInboxTool({ checkGmail } as unknown as GoogleHostService, async () => true);
+  const signal = new AbortController().signal;
+  const context = { agent: { id: allowedId }, signal } as AgentToolContext;
+  for (const kind of ["urgent", "digest"] as const) {
+    expect(await tool.execute({ kind }, context)).toMatchObject({
+      structuredContent: { source: "new-arrivals" },
+    });
+    expect(checkGmail).toHaveBeenLastCalledWith({ agentId: allowedId, signal, kind, source: "new-arrivals" });
+  }
 });
