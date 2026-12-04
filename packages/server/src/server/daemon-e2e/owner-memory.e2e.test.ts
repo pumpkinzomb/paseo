@@ -34,7 +34,7 @@ test("personal memory follows provider changes but never reaches project or uncr
     await owner.connect();
     await uncredentialed.connect();
     const baseline = await owner.manageOwnerMemory({ kind: "read" });
-    expect(baseline).toEqual({ revision: 0, enabled: true, entries: [] });
+    expect(baseline).toMatchObject({ revision: 0, enabled: true, entries: [], proactive: { enabled: false } });
     await expect(
       uncredentialed.manageOwnerMemory({ kind: "read" })
     ).rejects.toThrow(/native owner|unavailable/i);
@@ -96,3 +96,47 @@ test("personal memory follows provider changes but never reaches project or uncr
     await server.close();
   }
 });
+
+test("proactive follow-up comes from a normal owner chat, not an extra agent turn or a guest", async () => {
+  let turns = 0;
+  const server = await createTestPaseoDaemon({
+    agentClients: createTestAgentClients({ onStartTurn: () => { turns++; } }),
+  });
+  const address = `127.0.0.1:${server.port}`;
+  const owner = createHostClient(address, {
+    clientId: randomUUID(), reconnect: { enabled: false },
+    localCredential: async () => (await readFile(join(server.paseoHome, "local-credential"), "utf8")).trim(),
+  });
+  const guest = createHostClient(address, { clientId: randomUUID(), reconnect: { enabled: false } });
+  try {
+    await owner.connect();
+    await guest.connect();
+    const initial = await owner.manageOwnerMemory({ kind: "proactive-read" });
+    expect(initial).toMatchObject({ entries: [], proactive: { enabled: false, revision: 0, current: null } });
+    await expect(guest.manageOwnerMemory({ kind: "proactive-read" })).rejects.toThrow(/native owner|unavailable/i);
+    await owner.manageOwnerMemory({ kind: "proactive-toggle", enabled: true, revision: 0 });
+    expect(turns).toBe(0);
+    const { agent } = await owner.ensureDefaultAssistant({ newSession: true, provider: "codex" });
+    if (!agent) throw Error("Could not create test Lead");
+    const id = randomUUID();
+    await owner.sendAgentMessage(agent.id, "지원사업 신청 내일까지 해야 해", { messageId: id });
+    await expect.poll(async () => (await owner.manageOwnerMemory({ kind: "proactive-read" })).proactive?.current)
+      .toMatchObject({
+        reason: "deadline", title: "지원사업 신청 내일까지 해야 해",
+        source: { kind: "conversation", agentId: agent.id, messageId: id },
+      });
+    expect(turns).toBe(1);
+    const status = (await owner.manageOwnerMemory({ kind: "proactive-read" })).proactive!;
+    await expect(guest.manageOwnerMemory({
+      kind: "proactive-dismiss", id: status.current!.id, revision: status.revision,
+    })).rejects.toThrow(/native owner|unavailable/i);
+    await owner.sendAgentMessage(agent.id, "지원사업 신청 완료했어", { messageId: randomUUID() });
+    await expect.poll(async () => (await owner.manageOwnerMemory({ kind: "proactive-read" })).proactive?.current)
+      .toBeNull();
+    expect(turns).toBe(2);
+  } finally {
+    await guest.close();
+    await owner.close();
+    await server.close();
+  }
+}, 60_000);

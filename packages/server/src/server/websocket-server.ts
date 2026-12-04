@@ -15,6 +15,7 @@ import { sendPreparedPromptToAgent, sendPromptToAgent } from "./agent/agent-prom
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { ProjectLeadReports } from "./agent/project-lead-reports.js";
 import { OwnerMemory } from "./agent/owner-memory.js";
+import { ProactiveSuggestions } from "./agent/proactive-suggestions.js";
 import { ProjectRetrospectives } from "./agent/project-retrospectives.js";
 import { ProjectRetrospectiveStore } from "./agent/project-retrospective-store.js";
 import { HOST_ROUTE_OPCODE } from "@getpaseo/protocol/binary-frames/index";
@@ -599,6 +600,7 @@ export class VoiceAssistantWebSocketServer {
   readonly agentMessages: AgentMessageDelivery;
   readonly projectLeadReports: ProjectLeadReports;
   private readonly ownerMemory: OwnerMemory;
+  private readonly proactiveSuggestions: ProactiveSuggestions;
   readonly projectRetrospectives: ProjectRetrospectives;
   private readonly creationService: CreationService;
   private readonly projectRegistry: ProjectRegistry;
@@ -844,6 +846,12 @@ export class VoiceAssistantWebSocketServer {
       now: Date.now,
     });
     this.ownerMemory = new OwnerMemory(paseoHome);
+    this.proactiveSuggestions = new ProactiveSuggestions({
+      home: paseoHome,
+      memory: () => this.ownerMemory.read(),
+      workspaces: () => this.workspaceRegistry.listAll(),
+      warn: () => this.logger.warn("Could not update proactive recommendations"),
+    });
     this.projectRetrospectives = new ProjectRetrospectives({
       store: new ProjectRetrospectiveStore(join(paseoHome, "project-retrospectives.json")),
       agents: this.agentStorage,
@@ -855,6 +863,7 @@ export class VoiceAssistantWebSocketServer {
     if (this.connectionLifecycle === "accepting") {
       this.projectLeadReports.start();
       this.projectRetrospectives.start();
+      this.proactiveSuggestions.start();
     }
     this.passwordHash = auth?.password;
     this.daemonConfigStore = daemonConfigStore;
@@ -1360,6 +1369,7 @@ export class VoiceAssistantWebSocketServer {
   public prepareForShutdown(): void {
     this.contextRecoveryStop.abort();
     this.projectRetrospectives.stop();
+    this.proactiveSuggestions.stop();
     this.connectionLifecycle = "stopping";
     if (this.completionTimer) clearTimeout(this.completionTimer);
     this.completionTimer = undefined;
@@ -1372,6 +1382,7 @@ export class VoiceAssistantWebSocketServer {
       this.connectionLifecycle = "accepting";
       this.projectLeadReports.start();
       this.projectRetrospectives.start();
+      this.proactiveSuggestions.start();
       this.unsubscribeCompletionEvents = this.agentManager.subscribe(
         (event) => {
           if (
@@ -1396,6 +1407,7 @@ export class VoiceAssistantWebSocketServer {
     await this.agentMessages.close();
     await this.projectLeadReports.close();
     await this.projectRetrospectives.close();
+    await this.proactiveSuggestions.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -1913,6 +1925,7 @@ export class VoiceAssistantWebSocketServer {
       isOwnerTaskSourceCurrent: options.isOwnerTaskSourceCurrent,
       projectRetrospectives: this.projectRetrospectives,
       ownerMemory: this.ownerMemory,
+      proactiveSuggestions: this.proactiveSuggestions,
       isolatedOwnerStorageProjectIds: this.isolatedOwnerStorageProjectIds,
       nativeDesktopOwnerStorage: this.nativeDesktopOwnerStorage,
       installedOwnerStorage: this.installedOwnerStorage,

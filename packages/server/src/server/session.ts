@@ -1,3 +1,4 @@
+import type { ProactiveSuggestions } from "./agent/proactive-suggestions.js";
 import { parseOwnerMemoryCommand, withOwnerMemory, type OwnerMemory } from "./agent/owner-memory.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { createToolHosts } from "./agent/host-operations/index.js";
@@ -600,6 +601,7 @@ function taskFinalizationOptions(options: SessionOptions) {
 export interface SessionOptions {
   projectRetrospectives?: ProjectRetrospectives;
   ownerMemory?: OwnerMemory;
+  proactiveSuggestions?: ProactiveSuggestions;
   nativeDesktopOwnerStorage?: boolean;
   installedOwnerStorage?: () => Promise<boolean>;
   isolatedOwnerStorageProjectIds?: readonly string[];
@@ -916,6 +918,7 @@ export class Session {
   private readonly answerVoiceBridge: SessionOptions["voiceBridge"];
   private readonly isOwnerTaskSourceCurrent: SessionOptions["isOwnerTaskSourceCurrent"];
   private readonly ownerMemory: SessionOptions["ownerMemory"];
+  private readonly proactiveSuggestions: SessionOptions["proactiveSuggestions"];
   private readonly projectRetrospectives: SessionOptions["projectRetrospectives"];
   private appVersion: string | null;
   private clientCapabilities: ReadonlySet<ClientCapability>;
@@ -1315,6 +1318,7 @@ export class Session {
     this.isOwnerTaskSourceCurrent = options.isOwnerTaskSourceCurrent;
     this.projectRetrospectives = options.projectRetrospectives;
     this.ownerMemory = options.ownerMemory;
+    this.proactiveSuggestions = options.proactiveSuggestions;
     this.nativeDesktopOwnerStorage = options.nativeDesktopOwnerStorage === true;
     this.installedOwnerStorage = options.installedOwnerStorage;
     this.isolatedOwnerStorageProjectIds = new Set(options.isolatedOwnerStorageProjectIds);
@@ -12237,9 +12241,33 @@ export class Session {
     let error: string | null = null;
     try {
       if (!authorize() || !this.ownerMemory) throw Error("Open the direct native owner connection to manage memory.");
-      if (operation.kind !== "read" && operation.revision === undefined)
-        throw Error("Reload memory before editing.");
-      memory = await this.ownerMemory.apply(operation, authorize);
+      const proactive = this.proactiveSuggestions;
+      if (operation.kind === "proactive-read" || operation.kind === "proactive-toggle" ||
+        operation.kind === "proactive-dismiss" || operation.kind === "proactive-public") {
+        if (!proactive) throw Error("Suggestions are unavailable");
+        if (operation.kind === "proactive-toggle")
+          await proactive.toggle(operation.enabled, operation.revision, authorize);
+        if (operation.kind === "proactive-dismiss")
+          await proactive.dismiss(operation.id, operation.revision, authorize);
+        if (operation.kind === "proactive-public")
+          await proactive.togglePublic(operation.enabled, operation.revision, authorize);
+        const base = await this.ownerMemory.apply({ kind: "read" }, authorize);
+        const status = await proactive.state(authorize, base.enabled);
+        memory = operation.kind === "proactive-read"
+          ? { revision: 0, enabled: base.enabled, entries: [], proactive: status }
+          : { ...base, proactive: status };
+      } else {
+        if (operation.kind !== "read" && operation.revision === undefined)
+          throw Error("Reload memory before editing.");
+        const base = await this.ownerMemory.apply(operation, authorize);
+        if (proactive) {
+          if (operation.kind !== "read") void proactive.tick().catch(() =>
+            this.sessionLogger.warn("Could not refresh proactive recommendations"));
+          memory = { ...base, proactive: await proactive.state(authorize, base.enabled).catch(() => undefined) };
+        } else {
+          memory = base;
+        }
+      }
     } catch (err) {
       error = err instanceof Error && (err.message.startsWith("Memory changed") || err.message.startsWith("Open the direct"))
         ? err.message : "Could not manage personal memory. Check the input and reload.";
@@ -12350,6 +12378,8 @@ export class Session {
               () => this.nativeMemoryOwner(source),
               {agentId, messageId: msg.messageId},
             );
+            void this.proactiveSuggestions?.tick().catch(() =>
+              this.sessionLogger.warn("Could not refresh proactive recommendations"));
           }
           await this.agentManager.appendTimelineItem(agentId, {
             type: "user_message",
@@ -12494,6 +12524,19 @@ export class Session {
         }
       });
       await Promise.race([sent, admitted]);
+
+      if (!memoryCommand && !msg.sourceAgentId && !msg.images?.length &&
+          !msg.attachments?.length && this.proactiveSuggestions && this.nativeMemoryOwner(source)) {
+        const target = this.agentManager.getAgent(destinationAgentId);
+        // Only direct, owner-authored Lead messages. Never inspect imports, worker
+        // output, tools, forwarded messages or another host's conversations.
+        if (target && !target.owner && isIndependentLead(target)) {
+          const auth = () => this.nativeMemoryOwner(source);
+          void this.proactiveSuggestions.note(msg.text, {
+            agentId: destinationAgentId, ...(msg.messageId ? { messageId: msg.messageId } : {}),
+          }, auth).catch(() => this.sessionLogger.warn("Could not consider owner follow-up"));
+        }
+      }
 
       this.emit({
         type: "send_agent_message_response",

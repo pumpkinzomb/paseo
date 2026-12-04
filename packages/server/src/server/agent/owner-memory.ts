@@ -62,6 +62,8 @@ export class OwnerMemory {
     source?: { agentId: string; messageId?: string }
   ): Promise<OwnerMemorySnapshot> {
     if (!authorize()) throw Error("A native owner connection is required");
+    if (operation.kind === "proactive-read" || operation.kind === "proactive-toggle" || operation.kind === "proactive-dismiss" || operation.kind === "proactive-public")
+      throw Error("Use the independent proactive store");
     if (operation.kind === "read") {
       const value = await this.read();
       if (!authorize()) throw Error("A native owner connection is required");

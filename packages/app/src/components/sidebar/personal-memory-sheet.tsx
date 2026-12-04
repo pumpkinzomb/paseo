@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Linking, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type {
   OwnerMemoryOperation,
@@ -95,6 +95,64 @@ export function PersonalMemorySheet({
         ) : null}
         {snapshot ? (
           <>
+            {snapshot.proactive ? (
+              <View style={{ gap: 8 }} testID="owner-proactive-settings">
+                <Text>{t("leadIdentity.proactive.title")}</Text>
+                <Text selectable>{t("leadIdentity.proactive.scope")}</Text>
+                <Button variant="outline" disabled={busy} onPress={() => {
+                  const state = snapshot.proactive!;
+                  void change({ kind: "proactive-toggle", enabled: !state.enabled, revision: state.revision });
+                }}>
+                  {t(snapshot.proactive.enabled ? "leadIdentity.proactive.disable" : "leadIdentity.proactive.enable")}
+                </Button>
+                {snapshot.proactive.enabled ? (
+                  <>
+                    <Text selectable>{t("leadIdentity.proactive.publicScope")}</Text>
+                    <Button variant="outline" disabled={busy} onPress={() => {
+                      const state = snapshot.proactive!;
+                      void change({ kind: "proactive-public", enabled: !state.publicEnabled, revision: state.revision });
+                    }}>
+                      {t(snapshot.proactive.publicEnabled ? "leadIdentity.proactive.disablePublic" : "leadIdentity.proactive.enablePublic")}
+                    </Button>
+                  </>
+                ) : null}
+                {snapshot.proactive.current ? (
+                  <View style={{ gap: 6 }} testID="owner-proactive-current">
+                    <Text selectable>{snapshot.proactive.current.title}</Text>
+                    <Text selectable>
+                      {snapshot.proactive.current.reason === "deadline"
+                        ? t("leadIdentity.proactive.deadline", { date: snapshot.proactive.current.dueDate })
+                        : snapshot.proactive.current.reason === "public-opportunity"
+                          ? t("leadIdentity.proactive.publicWhy", { date: snapshot.proactive.current.dueDate })
+                          : t("leadIdentity.proactive.blocked")}
+                    </Text>
+                    <Text selectable>
+                      {snapshot.proactive.current.source.kind === "memory"
+                        ? t("leadIdentity.proactive.memory", { key: snapshot.proactive.current.source.key })
+                        : t(snapshot.proactive.current.source.kind === "conversation"
+                          ? "leadIdentity.proactive.conversation"
+                          : snapshot.proactive.current.source.kind === "official-kstartup"
+                            ? "leadIdentity.proactive.publicSource" : "leadIdentity.proactive.workspace")}
+                    </Text>
+                    {snapshot.proactive.current.source.kind === "official-kstartup" ? (
+                      <Button variant="outline" onPress={() => {
+                        const source = snapshot.proactive?.current?.source;
+                        if (source?.kind === "official-kstartup") void Linking.openURL(source.url).catch(() => setFailure(t("leadIdentity.failed")));
+                      }}>
+                        {t("leadIdentity.proactive.openSource")}
+                      </Button>
+                    ) : null}
+                    <Button variant="outline" disabled={busy} onPress={() => {
+                      const state = snapshot.proactive!;
+                      if (state.current)
+                        void change({ kind: "proactive-dismiss", id: state.current.id, revision: state.revision });
+                    }}>
+                      {t("leadIdentity.proactive.dismiss")}
+                    </Button>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
             <Button
               variant="outline"
               disabled={busy}

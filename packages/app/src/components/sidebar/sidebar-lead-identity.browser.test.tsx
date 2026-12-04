@@ -188,3 +188,33 @@ it("edits owner memory with the current revision and shows its source", async ()
     kind:"save", key:"style", text:"two sentences", revision:4,
   }));
 });
+
+it("offers explicit public discovery opt-in and explains the official suggestion", async () => {
+  const current = {
+    id: "11111111111111111111111111111111", title: "Sample startup opportunity",
+    reason: "public-opportunity", dueDate: "2026-12-10",
+    source: { kind: "official-kstartup", topic: "ir",
+      url: "https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do?schM=view&pbancSn=179929&pbancEndYn=N" },
+  };
+  const memory = { revision: 0, enabled: true, entries: [] };
+  state.memory.mockImplementation(async (operation) => ({
+    ...memory,
+    proactive: operation.kind === "read"
+      ? { enabled: true, publicEnabled: false, revision: 4, current: null }
+      : operation.kind === "proactive-public"
+        ? { enabled: true, publicEnabled: true, revision: 5, current }
+        : { enabled: true, publicEnabled: true, revision: 6, current: null },
+  }));
+  render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
+  fireEvent.click(screen.getByText("leadIdentity.memory.title"));
+  fireEvent.click(await screen.findByText("leadIdentity.proactive.enablePublic"));
+  await screen.findByText("Sample startup opportunity");
+  expect(state.memory).toHaveBeenCalledWith({ kind: "proactive-public", enabled: true, revision: 4 });
+  expect(screen.getByText("leadIdentity.proactive.publicSource")).toBeTruthy();
+  expect(screen.getByText("leadIdentity.proactive.publicWhy")).toBeTruthy();
+  fireEvent.click(screen.getByText("leadIdentity.proactive.dismiss"));
+  await waitFor(() => expect(state.memory).toHaveBeenCalledWith({
+    kind: "proactive-dismiss", id: current.id, revision: 5,
+  }));
+  await waitFor(() => expect(screen.queryByText("Sample startup opportunity")).toBeNull());
+});

@@ -1,4 +1,5 @@
 import { ConnectedAppVersionStatus } from "./app-version-status";
+import { SidebarProactiveSuggestions } from "./sidebar/sidebar-proactive-suggestions";
 import { SidebarLeadIdentitySheet } from "./sidebar/sidebar-lead-identity";
 import { SidebarConnectedDevicesMenu } from "./sidebar/sidebar-connected-devices";
 import { SidebarViewSlot } from "@/plugins/sidebar-view";
@@ -456,6 +457,7 @@ function SidebarFooter({
     <UsageSidebarRoot>
       <View style={styles.footerContainer} testID="sidebar-footer">
         <SidebarFooterRows onBeforeNavigate={onBeforeNavigate} />
+        <SidebarProactiveSuggestions />
         <ConnectedAppVersionStatus />
         <View
           style={styles.sidebarFooter}
