@@ -30,16 +30,16 @@ class FakeObjectStore {
   }
 }
 
-class FakeTransaction {
-  error: Error | null = null;
+class FakeTransaction extends FakeRequest {
 
-  constructor(private readonly store: FakeObjectStore) {}
+  constructor(private readonly store: FakeObjectStore) {
+    super();
+    queueMicrotask(() => this.emit("complete"));
+  }
 
   objectStore(): FakeObjectStore {
     return this.store;
   }
-
-  addEventListener(): void {}
 }
 
 class FakeDatabase {
