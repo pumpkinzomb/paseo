@@ -1,3 +1,4 @@
+import { traceAttachmentOperation } from "@/attachments/operation-diagnostics";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
 
 interface AttachmentFileResult {
@@ -10,11 +11,13 @@ export async function writeDesktopAttachmentBase64(input: {
   base64: string;
   extension?: string | null;
 }): Promise<AttachmentFileResult> {
-  return await invokeDesktopCommand<AttachmentFileResult>("write_attachment_base64", {
-    attachmentId: input.attachmentId,
-    base64: input.base64,
-    extension: input.extension ?? null,
-  });
+  return await traceAttachmentOperation("save-image-base64", () =>
+    invokeDesktopCommand<AttachmentFileResult>("write_attachment_base64", {
+      attachmentId: input.attachmentId,
+      base64: input.base64,
+      extension: input.extension ?? null,
+    }),
+  );
 }
 
 export async function writeDesktopAttachmentBytes(input: {
@@ -22,11 +25,13 @@ export async function writeDesktopAttachmentBytes(input: {
   bytes: Uint8Array;
   extension?: string | null;
 }): Promise<AttachmentFileResult> {
-  return await invokeDesktopCommand<AttachmentFileResult>("write_attachment_bytes", {
-    attachmentId: input.attachmentId,
-    bytes: input.bytes,
-    extension: input.extension ?? null,
-  });
+  return await traceAttachmentOperation("save-image-bytes", () =>
+    invokeDesktopCommand<AttachmentFileResult>("write_attachment_bytes", {
+      attachmentId: input.attachmentId,
+      bytes: input.bytes,
+      extension: input.extension ?? null,
+    }),
+  );
 }
 
 export async function copyDesktopAttachmentFile(input: {
@@ -34,11 +39,13 @@ export async function copyDesktopAttachmentFile(input: {
   sourcePath: string;
   extension?: string | null;
 }): Promise<AttachmentFileResult> {
-  return await invokeDesktopCommand<AttachmentFileResult>("copy_attachment_file", {
-    attachmentId: input.attachmentId,
-    sourcePath: input.sourcePath,
-    extension: input.extension ?? null,
-  });
+  return await traceAttachmentOperation("copy-picked-file", () =>
+    invokeDesktopCommand<AttachmentFileResult>("copy_attachment_file", {
+      attachmentId: input.attachmentId,
+      sourcePath: input.sourcePath,
+      extension: input.extension ?? null,
+    }),
+  );
 }
 
 export async function deleteDesktopAttachmentFile(input: { path: string }): Promise<boolean> {

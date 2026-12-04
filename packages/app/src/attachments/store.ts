@@ -1,4 +1,5 @@
 import { isElectronRuntime } from "@/desktop/host";
+import { traceAttachmentOperation } from "@/attachments/operation-diagnostics";
 import type { AttachmentStore } from "@/attachments/types";
 import { isWeb } from "@/constants/platform";
 
@@ -24,7 +25,13 @@ async function createAttachmentStore(): Promise<AttachmentStore> {
 
 export async function getAttachmentStore(): Promise<AttachmentStore> {
   if (!attachmentStorePromise) {
-    attachmentStorePromise = createAttachmentStore();
+    const initializing = traceAttachmentOperation("initialize-store", createAttachmentStore);
+    attachmentStorePromise = initializing;
+    void initializing.catch(() => {
+      // A rejected initialization is not a store. Let the next user action retry
+      // the setup, but do not replace a successful or explicitly injected store.
+      if (attachmentStorePromise === initializing) attachmentStorePromise = null;
+    });
   }
   return await attachmentStorePromise;
 }
