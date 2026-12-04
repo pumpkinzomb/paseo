@@ -284,3 +284,18 @@ it("recommendation preview suppresses routine arrivals without waking the Lead",
     stop();
   }
 });
+
+it("forwards an explicit live inbox lookup but rejects mixed automatic modes", async () => {
+  const checkGmail = vi.fn(async () => ({
+    source: "current-inbox", checkedCount: 1, remaining: 0, gap: false,
+    moreInInbox: true, sample: [{ id: "visible", from: "", subject: "visible" }],
+  }));
+  const tool = gmailInboxTool({ checkGmail } as unknown as GoogleHostService, async () => true);
+  expect(tool.input.safeParse({ source: "current-inbox", kind: "urgent" }).success).toBe(false);
+  const signal = new AbortController().signal;
+  const response = await tool.execute({ source: "current-inbox" }, {
+    agent: { id: allowedId }, signal,
+  } as AgentToolContext);
+  expect(checkGmail).toHaveBeenCalledExactlyOnceWith({ agentId: allowedId, source: "current-inbox", signal });
+  expect(response).toMatchObject({ structuredContent: { source: "current-inbox", moreInInbox: true } });
+});

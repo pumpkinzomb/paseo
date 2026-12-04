@@ -82,7 +82,7 @@ test("read authorization, arrival pagination, duplicate suppression and pending 
   assert.deepEqual(result, {
     gap: false,
     checkedCount: 2,
-    counts: { attempted: 2, notFound: 0, returned: 2, withSubject: 2, withoutSubject: 0, filtered: 0 },
+    counts: { attempted: 2, notFound: 0, returned: 2, withSubject: 2, withoutSubject: 0, filtered: 0, recovered: 0 },
     remaining: 0,
     sample: [
       {
@@ -126,7 +126,7 @@ test("expired Gmail history rebaselines and reports a gap rather than a clean em
   assert.deepEqual(await inbox.check("a"), {
     gap: true,
     checkedCount: 0,
-    counts: { attempted: 0, notFound: 0, returned: 0, withSubject: 0, withoutSubject: 0, filtered: 0 },
+    counts: { attempted: 0, notFound: 0, returned: 0, withSubject: 0, withoutSubject: 0, filtered: 0, recovered: 0 },
     remaining: 0,
     sample: [],
   });
@@ -434,6 +434,7 @@ test("separates Gmail 404s, empty subjects, and readable titles instead of treat
           messagesAdded: ["available", "blank", "unavailable"].map((id) => ({ message: { id } })),
         }],
       });
+      if (url.pathname.endsWith("/messages")) return Response.json({ messages: [{ id: "available" }] });
       if (url.pathname.endsWith("/unavailable")) return new Response(null, { status: 404 });
       const subject = url.pathname.endsWith("/blank") ? "  " : "synthetic title";
       return Response.json({ payload: { headers: [{ name: "Subject", value: subject }] } });
@@ -443,8 +444,79 @@ test("separates Gmail 404s, empty subjects, and readable titles instead of treat
   const check = await inbox.check("lead");
   assert.equal(check.checkedCount, 3);
   assert.deepEqual(check.counts, {
-    attempted: 3, notFound: 1, returned: 2, withSubject: 1, withoutSubject: 1, filtered: 0,
+    attempted: 3, notFound: 1, returned: 2, withSubject: 1, withoutSubject: 1, filtered: 0, recovered: 0,
   });
   assert.deepEqual(check.sample.map(({ id }) => id), ["available", "blank"]);
   assert.equal((await inbox.check("lead")).counts.attempted, 0);
+});
+
+test("a queued 404 is recovered by its exact current inbox ID without opening unrelated mail", async () => {
+  let directAttempts = 0;
+  const paths = [];
+  const inbox = createGmailInbox({
+    store: recordsFor(),
+    getAccessToken: async () => "fixture",
+    request: async (url) => {
+      const name = url.pathname.split("/").at(-1);
+      paths.push(name);
+      if (name === "profile") return Response.json({ historyId: "100" });
+      if (name === "history") return Response.json({
+        historyId: "101", history: [{
+          messagesAdded: ["showing", "gone"].map((id) => ({ message: { id } })),
+        }],
+      });
+      if (name === "messages") {
+        assert.equal(url.searchParams.get("labelIds"), "INBOX");
+        assert.equal(url.searchParams.get("fields"), "messages(id),nextPageToken");
+        return Response.json({ messages: [{ id: "showing" }, { id: "unrelated" }] });
+      }
+      if (name === "gone" || (name === "showing" && ++directAttempts === 1))
+        return new Response(null, { status: 404 });
+      assert.equal(name, "showing");
+      assert.equal(url.searchParams.get("format"), "metadata");
+      return Response.json({ payload: { headers: [{ name: "Subject", value: "still visible" }] } });
+    },
+  });
+  await inbox.change("lead", true);
+  const result = await inbox.check("lead");
+  assert.deepEqual(result.counts,
+    { attempted: 2, returned: 1, notFound: 1, withSubject: 1, withoutSubject: 0, filtered: 0, recovered: 1 });
+  assert.deepEqual(result.sample.map(({ id, subject }) => [id, subject]), [["showing", "still visible"]]);
+  assert.equal(paths.includes("unrelated"), false);
+  assert.equal(paths.filter((name) => name === "messages").length, 1);
+});
+
+test("current inbox title lookup is explicitly scoped, sees old visible mail, and does not advance arrival state", async () => {
+  const store = recordsFor();
+  const calls = [];
+  const inbox = createGmailInbox({
+    store,
+    getAccessToken: async () => "fixture",
+    request: async (url) => {
+      const name = url.pathname.split("/").at(-1);
+      calls.push(name);
+      if (name === "profile") return Response.json({ historyId: "100" });
+      if (name === "messages") {
+        assert.equal(url.searchParams.get("maxResults"), "10");
+        return Response.json({ messages: [{ id: "old-visible" }], nextPageToken: "next" });
+      }
+      assert.equal(name, "old-visible");
+      assert.equal(url.searchParams.get("format"), "metadata");
+      assert.equal(url.searchParams.get("fields"), "payload(headers)");
+      return Response.json({ payload: { headers: [{ name: "Subject", value: "visible title" }] } });
+    },
+  });
+  await inbox.change("lead", true);
+  const baseline = JSON.stringify([...store.records]);
+  await assert.rejects(
+    inbox.check("not-authorized", undefined, undefined, undefined, "current-inbox"),
+    { code: "GMAIL_AGENT_NOT_AUTHORIZED" }
+  );
+  const result = await inbox.check("lead", undefined, undefined, undefined, "current-inbox");
+  assert.equal(result.source, "current-inbox");
+  assert.equal(result.moreInInbox, true);
+  assert.equal(result.counts.withSubject, 1);
+  assert.equal(result.sample[0].subject, "visible title");
+  assert.deepEqual(calls, ["profile", "messages", "old-visible"]);
+  assert.equal(JSON.stringify([...store.records]), baseline);
 });

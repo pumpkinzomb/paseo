@@ -20,6 +20,8 @@ const MAX_AGENTS = 8;
 const MAX_PENDING = 24;
 const MAX_PENDING_WITH_WAKE = 16;
 const SAMPLE = 10;
+const RECOVERY_LIST_LIMIT = 50;
+const RECOVERY_MAX_PAGES = 2;
 const normalize = (value) => value.normalize("NFKC").toLowerCase();
 // A subject signal queues a review, not a claim about the actual deadline or status.
 const actionSignal = /마감|신청|회신|확인 요청|승인|거절|중단|장애|수정 요청|deadline|action required|reply requested|application|interview|outage|decision|approval/u;
@@ -147,6 +149,58 @@ export function createGmailInbox({
       if (error instanceof GoogleReadError) throw error;
       throw failure("GMAIL_NETWORK_OR_RESPONSE_ERROR");
     }
+  }
+  async function listInboxPage(limit, pageToken, signal) {
+    const query = new URLSearchParams({
+      labelIds: "INBOX",
+      maxResults: String(limit),
+      fields: "messages(id),nextPageToken",
+    });
+    if (pageToken) query.set("pageToken", pageToken);
+    const page = await get("messages", query, signal);
+    const ids = page?.messages ?? [];
+    const next = page?.nextPageToken;
+    if (!page || !Array.isArray(ids) || ids.length > limit ||
+      ids.some((entry) => typeof entry?.id !== "string" || !messagePattern.test(entry.id)) ||
+      (next !== undefined && (typeof next !== "string" || !next || next.length > 4096)))
+      throw failure("INVALID_GOOGLE_RESPONSE");
+    return { ids: [...new Set(ids.map((entry) => entry.id))], next };
+  }
+  async function readEnvelope(id, signal, priorityHint = false) {
+    const query = new URLSearchParams({ format: "metadata" });
+    query.append("metadataHeaders", "From");
+    query.append("metadataHeaders", "Subject");
+    query.set("fields", "payload(headers)");
+    const message = await get(`messages/${id}`, query, signal);
+    if (message === null) return null;
+    return {
+      id,
+      from: cleanHeader(message?.payload?.headers, "from"),
+      subject: cleanHeader(message?.payload?.headers, "subject"),
+      ...(priorityHint ? { priorityHint: "owner-label" } : {}),
+    };
+  }
+  async function findCurrentInboxMatches(ids, signal) {
+    const missing = new Set(ids);
+    const matches = [];
+    let token;
+    for (let page = 0; page < RECOVERY_MAX_PAGES && missing.size; page++) {
+      const inbox = await listInboxPage(RECOVERY_LIST_LIMIT, token, signal);
+      for (const id of inbox.ids) {
+        if (missing.delete(id)) matches.push(id);
+      }
+      if (!inbox.next || inbox.next === token) break;
+      token = inbox.next;
+    }
+    return matches;
+  }
+  function countsFor(attempted, envelopes, sample, filtered = 0, recovered = 0) {
+    const withSubject = sample.filter((mail) => mail.subject.trim().length > 0).length;
+    return {
+      attempted, notFound: attempted - envelopes.length,
+      returned: sample.length, withSubject, withoutSubject: sample.length - withSubject,
+      filtered, recovered,
+    };
   }
   async function baseline(signal) {
     return cursor(
@@ -396,12 +450,29 @@ export function createGmailInbox({
           }
         }
       }),
-    check: (id, signal, kind, previewEvent) =>
+    check: (id, signal, kind, previewEvent, source) =>
       serialize(async () => {
         const key = agentKey(id);
         const state = await read();
         const current = state.get(key);
         if (!current) throw failure("GMAIL_AGENT_NOT_AUTHORIZED");
+        if (source === "current-inbox") {
+          // Direct owner-requested checks do not advance or consume the arrivals queue.
+          const page = await listInboxPage(SAMPLE, undefined, signal);
+          const sample = (await Promise.all(
+            page.ids.map((messageId) => readEnvelope(messageId, signal))
+          )).filter(Boolean);
+          signal?.throwIfAborted();
+          return {
+            source,
+            gap: false,
+            checkedCount: page.ids.length,
+            remaining: 0,
+            moreInInbox: Boolean(page.next),
+            counts: countsFor(page.ids.length, sample, sample),
+            sample,
+          };
+        }
         if (previewEvent && (!current.wake?.recommendations || !eventsFor(key, current.wake)
           .some((event) => event.kind === kind && event.eventId === previewEvent)))
           return { recommendationCandidate: false };
@@ -427,24 +498,23 @@ export function createGmailInbox({
                 )
             : next.ids;
         const candidates = (previewEvent || preferences) ? eligible : eligible.slice(0, SAMPLE);
-        const envelopes = (
-          await Promise.all(
-            candidates.map(async (messageId) => {
-              const query = new URLSearchParams({ format: "metadata" });
-              query.append("metadataHeaders", "From");
-              query.append("metadataHeaders", "Subject");
-              query.set("fields", "payload(headers)");
-              const message = await get(`messages/${messageId}`, query, signal);
-              if (message === null) return null; // Deleted after history discovery.
-              return {
-                id: messageId,
-                from: cleanHeader(message?.payload?.headers, "from"),
-                subject: cleanHeader(message?.payload?.headers, "subject"),
-                ...(boosted(messageId) ? { priorityHint: "owner-label" } : {}),
-              };
-            })
-          )
-        ).filter(Boolean);
+        const first = await Promise.all(
+          candidates.map((id) => readEnvelope(id, signal, boosted(id)))
+        );
+        const missing = candidates.filter((_, index) => first[index] === null);
+        let recovered = [];
+        if (missing.length) {
+          // The history cursor can reference a currently missing message. Only
+          // reread exact IDs confirmed in the live inbox; never substitute a
+          // different message or expand the Lead's automatic mail scope.
+          const retryIds = await findCurrentInboxMatches(missing, signal);
+          recovered = (await Promise.all(
+            retryIds.map((id) => readEnvelope(id, signal, boosted(id)))
+          )).filter(Boolean);
+        }
+        const recoveredById = new Map(recovered.map((mail) => [mail.id, mail]));
+        const envelopes = first.map((mail, index) => mail ?? recoveredById.get(candidates[index]))
+          .filter(Boolean);
         signal?.throwIfAborted();
         const matching = preferences
           ? envelopes.flatMap((mail) => {
@@ -491,14 +561,8 @@ export function createGmailInbox({
         return {
           gap: next.gap,
           checkedCount: Math.min(ids.length, SAMPLE),
-          counts: {
-            attempted: candidates.length,
-            notFound: candidates.length - envelopes.length,
-            returned: sample.length,
-            withSubject: sample.filter((mail) => mail.subject.trim().length > 0).length,
-            withoutSubject: sample.filter((mail) => mail.subject.trim().length === 0).length,
-            filtered: envelopes.length - matching.length,
-          },
+          counts: countsFor(candidates.length, envelopes, sample,
+            envelopes.length - matching.length, recovered.length),
           remaining: preferences ? matching.length - sample.length : eligible.length - ids.length,
           sample,
         };
