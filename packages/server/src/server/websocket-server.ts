@@ -828,6 +828,7 @@ export class VoiceAssistantWebSocketServer {
     this.projectLeadReports = new ProjectLeadReports(join(paseoHome, "project-lead-reports.json"), {
       agents: this.agentStorage,
       workspaces: this.workspaceRegistry,
+      localServerId: serverId,
       hosts: this.toolHosts(),
       admit: async (coordinatorId, subordinate, store) => {
         if (this.connectionLifecycle !== "accepting") return [];
@@ -2327,6 +2328,7 @@ export class VoiceAssistantWebSocketServer {
         projectLeadLinks: true,
         projectLeadHierarchy: true,
         projectLeadReports: true,
+        projectLeadWorkerReports: true,
         maintenanceLeadRoute: true,
         avatarExpressions: true,
         avatarPresence: true,

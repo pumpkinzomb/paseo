@@ -13,6 +13,8 @@ export const LeadReportSchema = z
     kind: LeadReportKindSchema,
     text: z.string().trim().min(1).max(4000),
     createdAt: z.iso.datetime(),
+    // Stamped by the subordinate daemon; never supplied by an agent tool caller.
+    sender: z.object({ agentId: ReportAddressIdSchema, title: z.string().max(240) }).strict().optional(),
   })
   .strict();
 export type LeadReport = z.infer<typeof LeadReportSchema>;
@@ -26,6 +28,7 @@ export const LeadReportsSyncRequestSchema = z
     subordinateId: ReportAddressIdSchema,
     workspaceId: ReportAddressIdSchema,
     acknowledgedReportIds: z.array(z.uuid()).max(32),
+    workerReports: z.literal(true).optional(),
   })
   .strict();
 export type LeadReportsSyncRequest = z.infer<typeof LeadReportsSyncRequestSchema>;

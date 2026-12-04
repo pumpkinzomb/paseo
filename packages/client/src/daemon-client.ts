@@ -1918,8 +1918,14 @@ export class DaemonClient {
       throw Object.assign(new Error("Update the linked daemon to exchange Lead reports."), {
         code: "unsupported_capability",
       });
+    const { workerReports, ...supportedInput } = input;
     return this.sendCorrelatedSessionRequest({
-      message: { type: "projectLead.reports.sync.request", ...input },
+      message: {
+        type: "projectLead.reports.sync.request",
+        ...supportedInput,
+        ...(workerReports && this.lastServerInfoMessage?.features?.projectLeadWorkerReports
+          ? {workerReports:true as const} : {}),
+      },
       responseType: "projectLead.reports.sync.response",
       timeout: 5000,
     });

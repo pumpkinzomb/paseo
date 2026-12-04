@@ -242,6 +242,33 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
       expect.arrayContaining([expect.objectContaining({ reportId: revoked.reportId })]),
     );
     expect(await receipt(revoked.reportId)).toMatchObject({ status: "link_changed" });
+    // No reverse host registration. The delegated worker reports directly without
+    // prompting its project Lead and Home can reply by the returned sender address.
+    expect((await b.listHosts()).hosts).toEqual([]);
+    const delegated = await b.createAgent({
+      provider: "codex",
+      cwd: worker.server.staticDir,
+      title: "Project worker",
+      labels: { "paseo.parent-agent-id": subordinate.id, "paseo.parent-server-id": bId },
+    });
+    const outsider = await b.createAgent({
+      provider: "codex",
+      cwd: worker.server.staticDir,
+      title: "Cross-host parent spoof",
+      labels: { "paseo.parent-agent-id": subordinate.id, "paseo.parent-server-id": aId },
+    });
+    const delegateMcp = await mcp(worker.bindings.get(delegated.id)!);
+    const outsiderMcp = await mcp(worker.bindings.get(outsider.id)!);
+    const direct = { ...report, reportId: randomUUID(), text: "Synthetic worker update" };
+    expect((await call(outsiderMcp, "report_to_home_lead", direct)).isError).toBe(true);
+    expect((await call(delegateMcp, "report_to_home_lead", { ...direct, sender: { agentId: subordinate.id } })).isError).toBe(true);
+    expect(await content(delegateMcp, "report_to_home_lead", direct)).toMatchObject({ status: "queued" });
+    await expect.poll(() => content(delegateMcp, "get_home_lead_report_status", { reportId: direct.reportId }), eventually)
+      .toMatchObject({ reportId: direct.reportId, status: "delivered", supervisor: { serverId: aId, agentId: supervisor.id } });
+    expect(await receipt(direct.reportId)).toEqual({ status: "not_found" });
+    expect((await inbox()).reports).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ...direct, sender: { serverId: bId, agentId: delegated.id, title: "Project worker" } }),
+    ]));
     const timeline = await a.fetchAgentTimeline(supervisor.id, {
       direction: "tail",
       limit: 20,
@@ -249,6 +276,11 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
     });
     expect(timeline.entries).toEqual([]);
     expect(starts).toEqual([]);
+    const returning = "Synthetic Home reply to the identified worker.";
+    expect(await content(homeMcp, "send_agent_prompt", {
+      serverId: bId, agentId: delegated.id, prompt: returning, notifyOnFinish: false,
+    })).toMatchObject({ success:true });
+    await expect.poll(() => starts.some((prompt) => prompt.includes(returning)), eventually).toBe(true);
   } finally {
     for (const cleanup of cleanups.reverse()) await cleanup();
   }

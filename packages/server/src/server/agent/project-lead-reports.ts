@@ -1,3 +1,4 @@
+import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
@@ -41,6 +42,7 @@ const bindingSchema = z
     workspaceId: z.string(),
     connection: connectionSchema,
     seenAt: z.number().int().nonnegative(),
+    workerReports: z.literal(true).optional(),
   })
   .strict();
 type Binding = z.infer<typeof bindingSchema>;
@@ -142,6 +144,7 @@ interface Dependencies {
   agents: Pick<AgentStorage, "get" | "listAll">;
   workspaces: Pick<WorkspaceRegistry, "get">;
   hosts: ToolHosts;
+  localServerId?: string;
   admit(
     coordinatorId: string,
     subordinate: RemoteProjectLead,
@@ -216,6 +219,37 @@ export class ProjectLeadReports {
     return !!workspace && !workspace.archivedAt;
   }
 
+  /**
+   * A worker may use only the mailbox leased to its locally persisted project Lead.
+   * A copied title, cwd, or caller-supplied address cannot authorize another project.
+   */
+  private async workerLead(agentId: string) {
+    const localServerId = this.deps.localServerId;
+    if (!localServerId) return null;
+    const author = await this.deps.agents.get(agentId);
+    if (!author?.workspaceId || author.owner || author.internal || author.archivedAt ||
+        author.labels["paseo.role"] === "assistant") return null;
+    const workspace = await this.deps.workspaces.get(author.workspaceId);
+    if (!workspace?.projectId || workspace.archivedAt) return null;
+    const seen = new Set([agentId]);
+    let current = author;
+    for (let depth = 0; depth < 32; depth++) {
+      const address = getParentAddressFromLabels(current.labels, localServerId);
+      if (!address || address.serverId !== localServerId || seen.has(address.agentId)) return null;
+      seen.add(address.agentId);
+      const parent = await this.deps.agents.get(address.agentId);
+      if (!parent?.workspaceId || parent.owner || parent.internal || parent.archivedAt) return null;
+      const parentSpace = await this.deps.workspaces.get(parent.workspaceId);
+      if (!parentSpace || parentSpace.archivedAt || parentSpace.projectId !== workspace.projectId)
+        return null;
+      if (isIndependentLead(parent))
+        return {leadId:parent.id, workspaceId:parent.workspaceId, title:(author.title || "Worker").slice(0,240)};
+      if (parent.labels["paseo.role"] === "assistant") return null;
+      current = parent;
+    }
+    return null;
+  }
+
   /** Called only on the coordinator's admitted virtual channel, not from MCP inputs. */
   async synchronize(connection: Connection, input: SyncInput, stillAuthorized: () => boolean) {
     if (!(await this.exactLead(input.subordinateId, input.workspaceId)) || !stillAuthorized())
@@ -231,6 +265,7 @@ export class ProjectLeadReports {
         workspaceId: input.workspaceId,
         connection,
         seenAt: now,
+        ...(input.workerReports ? {workerReports:true as const} : {}),
       };
       const existing = state.bindings.find((entry) => hasExactBinding(entry, binding));
       state.bindings = state.bindings.filter(
@@ -238,7 +273,7 @@ export class ProjectLeadReports {
           entry.seenAt + LEASE_MS > now &&
           (!sameBindingParties(entry, binding) || hasExactBinding(entry, binding)),
       );
-      if (!existing || existing.seenAt + TOUCH_EVERY_MS <= now) {
+      if (!existing || existing.workerReports !== binding.workerReports || existing.seenAt + TOUCH_EVERY_MS <= now) {
         state.bindings = state.bindings.filter((entry) => !hasExactBinding(entry, binding));
         state.bindings.push(binding);
       }
@@ -251,6 +286,14 @@ export class ProjectLeadReports {
           continue;
         }
         if (!hasExactBinding(row.binding, binding)) continue;
+        if (row.report.sender && !binding.workerReports) continue;
+        if (row.report.sender) {
+          const worker = await this.workerLead(row.report.sender.agentId);
+          if (!worker || worker.leadId !== binding.subordinateId || worker.workspaceId !== binding.workspaceId) {
+            row.supersededAt = new Date(now).toISOString();
+            continue;
+          }
+        }
         if (ack.has(row.report.reportId)) row.deliveredAt = new Date(now).toISOString();
         else if (
           Date.parse(row.report.createdAt) + PENDING_MS > now &&
@@ -258,32 +301,38 @@ export class ProjectLeadReports {
         )
           reports.push(row.report);
       }
+      if (!stillAuthorized()) throw Error("Remote report relationship is not available");
       return reports;
     });
   }
 
   async submit(agentId: string, input: Pick<LeadReport, "reportId" | "kind" | "text">) {
     return this.mutate(async (state) => {
-      if (!(await this.exactLead(agentId))) throw Error("An active independent Lead is required");
+      const lead = await this.exactLead(agentId);
+      const worker = lead ? null : await this.workerLead(agentId);
+      if (!lead && !worker) throw Error("An active linked Lead or its own project worker is required");
+      const subordinate = worker?.leadId ?? agentId;
       const existing = state.outbound.find(
         (entry) =>
-          entry.binding.subordinateId === agentId && entry.report.reportId === input.reportId,
+          entry.binding.subordinateId === subordinate && entry.report.reportId === input.reportId,
       );
       if (existing) {
-        if (existing.report.kind !== input.kind || existing.report.text !== input.text)
+        if ((existing.report.sender?.agentId ?? existing.binding.subordinateId) !== agentId ||
+            existing.report.kind !== input.kind || existing.report.text !== input.text)
           throw Error("This report ID is already bound to different content");
         return reportReceipt(existing, this.deps.now());
       }
       const now = this.deps.now();
       const bindings = state.bindings.filter(
-        (entry) => entry.subordinateId === agentId && entry.seenAt + LEASE_MS > now,
+        (entry) => entry.subordinateId === subordinate && entry.seenAt + LEASE_MS > now &&
+          (!worker || (entry.workerReports && entry.workspaceId === worker.workspaceId)),
       );
       if (bindings.length !== 1)
         return {
           status: (bindings.length ? "ambiguous_supervisor" : "link_unavailable") as ReceiptStatus,
         };
       const binding = bindings[0]!;
-      if (!(await this.exactLead(agentId, binding.workspaceId)))
+      if (!(await this.exactLead(subordinate, binding.workspaceId)))
         return { status: "link_unavailable" as ReceiptStatus };
       const outstanding = state.outbound.filter(
         (entry) =>
@@ -298,6 +347,7 @@ export class ProjectLeadReports {
         binding,
         report: LeadReportSchema.parse({
           ...input,
+          ...(worker ? {sender:{agentId,title:worker.title}} : {}),
           createdAt: new Date(now).toISOString(),
         }),
       };
@@ -307,10 +357,10 @@ export class ProjectLeadReports {
   }
 
   async receipt(agentId: string, reportId: string) {
-    if (!(await this.exactLead(agentId))) throw Error("An active independent Lead is required");
     await this.tail;
     const item = (await this.load()).outbound.find(
-      (entry) => entry.binding.subordinateId === agentId && entry.report.reportId === reportId,
+      (entry) => (entry.report.sender?.agentId ?? entry.binding.subordinateId) === agentId &&
+        entry.report.reportId === reportId,
     );
     return item ? reportReceipt(item, this.deps.now()) : { status: "not_found" as ReceiptStatus };
   }
@@ -332,7 +382,7 @@ export class ProjectLeadReports {
         .map(({ report, receivedAt, serverId, subordinateId, title }) => ({
           ...report,
           receivedAt,
-          sender: { serverId, agentId: subordinateId, title },
+          sender: { serverId, agentId: report.sender?.agentId ?? subordinateId, title: report.sender?.title ?? title },
         })),
       nextOffset: items.length > offset + 24 ? offset + 24 : null,
     };
@@ -415,6 +465,7 @@ export class ProjectLeadReports {
                 coordinatorId: coordinator.id,
                 subordinateId: subordinate.agentId,
                 workspaceId: subordinate.workspaceId,
+                workerReports: true as const,
               };
               const { reports } = await client.syncLinkedLeadReports({
                 ...scope,

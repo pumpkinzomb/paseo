@@ -5071,6 +5071,7 @@ export const ServerInfoStatusPayloadSchema = z
         projectLeadLinks: z.boolean().optional(),
         projectLeadHierarchy: z.boolean().optional(),
         projectLeadReports: z.boolean().optional(),
+        projectLeadWorkerReports: z.boolean().optional(),
         maintenanceLeadRoute: z.boolean().optional(),
         avatarExpressions: z.boolean().optional(),
         avatarPresence: z.boolean().optional(),
