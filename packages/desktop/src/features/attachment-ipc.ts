@@ -1,24 +1,19 @@
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import log from "electron-log/main";
-import {
-  copyAttachmentFileToManagedStorage,
-  deleteManagedAttachmentFile,
-  garbageCollectManagedAttachmentFiles,
-  readManagedFileBase64,
-  writeAttachmentBase64,
-  writeAttachmentBytes,
-} from "./attachments.js";
+import { defaultDesktopAttachmentManager, type DesktopAttachmentManager } from "./attachments.js";
 
-const handlers = {
-  write_attachment_base64: writeAttachmentBase64,
-  write_attachment_bytes: writeAttachmentBytes,
-  copy_attachment_file: copyAttachmentFileToManagedStorage,
-  read_file_base64: readManagedFileBase64,
-  delete_attachment_file: deleteManagedAttachmentFile,
-  garbage_collect_attachment_files: garbageCollectManagedAttachmentFiles,
-};
-
-export function registerAttachmentIpc(isTrustedSender: (event: IpcMainInvokeEvent) => boolean) {
+export function registerAttachmentIpc(
+  isTrustedSender: (event: IpcMainInvokeEvent) => boolean,
+  attachments: DesktopAttachmentManager = defaultDesktopAttachmentManager,
+) {
+  const handlers = {
+    write_attachment_base64: attachments.writeAttachmentBase64,
+    write_attachment_bytes: attachments.writeAttachmentBytes,
+    copy_attachment_file: attachments.copyAttachmentFileToManagedStorage,
+    read_file_base64: attachments.readManagedFileBase64,
+    delete_attachment_file: attachments.deleteManagedAttachmentFile,
+    garbage_collect_attachment_files: attachments.garbageCollectManagedAttachmentFiles,
+  };
   ipcMain.handle("paseo:attachments:invoke", async (event, method: unknown, args: unknown) => {
     if (!isTrustedSender(event))
       throw Error("Attachment commands require the Neko Agent application frame.");
@@ -33,7 +28,7 @@ export function registerAttachmentIpc(isTrustedSender: (event: IpcMainInvokeEven
       command !== "garbage_collect_attachment_files" && command !== "delete_attachment_file";
     if (trace) log.info("[AttachmentPipeline] Native started", { command, senderId });
     try {
-      const value = await handlers[command](args);
+      const value = await handlers[command](args, senderId);
       if (trace)
         log.info("[AttachmentPipeline] Native completed", {
           command,

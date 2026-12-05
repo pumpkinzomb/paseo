@@ -44,6 +44,7 @@ import {
   webContents,
 } from "electron";
 import { registerDaemonManager } from "./daemon/daemon-manager.js";
+import { defaultDesktopAttachmentManager as desktopAttachments } from "./features/attachments.js";
 import { parsePassthroughCliArgsFromArgv, runPassthroughCli } from "./daemon/cli/passthrough.js";
 import { closeAllTransportSessions } from "./daemon/local-transport.js";
 import { armMacFinalQuitWatchdog } from "./daemon/macos-final-quit.js";
@@ -971,16 +972,19 @@ async function createWindowImpl(
   }
   const webContentsId = mainWindow.webContents.id;
   localUpdateWindowIds.add(webContentsId);
+  desktopAttachments.registerWindow(webContentsId);
   options.onCreated?.(webContentsId);
   mainWindow.webContents.on("did-start-navigation", (_event, _url, isSameDocument, isMainFrame) => {
     if (isMainFrame && !isSameDocument) {
       agentNavigationInbox.windowLoading(webContentsId);
+      desktopAttachments.windowLoading(webContentsId);
     }
   });
   mainWindow.on("closed", () => {
     localUpdateWindowIds.delete(webContentsId);
     options.onClosed?.(webContentsId);
     agentNavigationInbox.removeWindow(webContentsId);
+    desktopAttachments.unregisterWindow(webContentsId);
     unregisterPaseoBrowserHost(webContentsId);
     browserKeyboard.detachHost(webContentsId);
   });
@@ -1307,7 +1311,6 @@ async function bootstrap(): Promise<void> {
     },
   });
   ensureNotificationCenterRegistration();
-  registerDaemonManager();
   const isTrustedAttachmentFrame = (event: Electron.IpcMainInvokeEvent) => {
     const sender = event.sender;
     if (!localUpdateWindowIds.has(sender.id) || sender.isDestroyed()) return false;
@@ -1320,7 +1323,8 @@ async function bootstrap(): Promise<void> {
       return false;
     }
   };
-  registerAttachmentIpc(isTrustedAttachmentFrame);
+  registerDaemonManager({ attachments: desktopAttachments, isTrustedAttachmentFrame });
+  registerAttachmentIpc(isTrustedAttachmentFrame, desktopAttachments);
   // No local approval manifest means no update capability or button.
   // Exact signed/approved updates alone use the scoped handoff coordinator;
   // ordinary registered daemon controls remain connection-only.

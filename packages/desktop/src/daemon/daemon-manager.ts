@@ -32,12 +32,8 @@ import {
   type DaemonInstance,
 } from "@getpaseo/server/daemon-control";
 import {
-  copyAttachmentFileToManagedStorage,
-  deleteManagedAttachmentFile,
-  garbageCollectManagedAttachmentFiles,
-  readManagedFileBase64,
-  writeAttachmentBase64,
-  writeAttachmentBytes,
+  createDesktopAttachmentManager,
+  type DesktopAttachmentManager,
 } from "../features/attachments.js";
 import {
   checkForAppUpdate,
@@ -701,7 +697,10 @@ async function resolveRequestedReleaseChannel(
 // IPC registration
 // ---------------------------------------------------------------------------
 
-export function createDaemonCommandHandlers(): Record<string, DesktopCommandHandler> {
+export function createDaemonCommandHandlers(options?: {
+  attachments?: DesktopAttachmentManager;
+}): Record<string, DesktopCommandHandler> {
+  const attachments = options?.attachments ?? createDesktopAttachmentManager();
   return {
     ...createDesktopSettingsCommandHandlers({ settingsStore: getDesktopSettingsStore() }),
     desktop_get_runtime_info: () => ({
@@ -732,12 +731,18 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
     desktop_update_diagnostics: () => getDesktopUpdaterDiagnostics(),
     desktop_get_system_idle_time: () => powerMonitor.getSystemIdleTime() * 1000,
     cli_daemon_status: () => getCliDaemonStatus(),
-    write_attachment_base64: (args) => writeAttachmentBase64(args ?? {}),
-    write_attachment_bytes: (args) => writeAttachmentBytes(args ?? {}),
-    copy_attachment_file: (args) => copyAttachmentFileToManagedStorage(args ?? {}),
-    read_file_base64: (args) => readManagedFileBase64(args ?? {}),
-    delete_attachment_file: (args) => deleteManagedAttachmentFile(args ?? {}),
-    garbage_collect_attachment_files: (args) => garbageCollectManagedAttachmentFiles(args ?? {}),
+    write_attachment_base64: (args, context) =>
+      attachments.writeAttachmentBase64(args ?? {}, context?.senderWebContentsId),
+    write_attachment_bytes: (args, context) =>
+      attachments.writeAttachmentBytes(args ?? {}, context?.senderWebContentsId),
+    copy_attachment_file: (args, context) =>
+      attachments.copyAttachmentFileToManagedStorage(args ?? {}, context?.senderWebContentsId),
+    read_file_base64: (args, context) =>
+      attachments.readManagedFileBase64(args ?? {}, context?.senderWebContentsId),
+    delete_attachment_file: (args, context) =>
+      attachments.deleteManagedAttachmentFile(args ?? {}, context?.senderWebContentsId),
+    garbage_collect_attachment_files: (args, context) =>
+      attachments.garbageCollectManagedAttachmentFiles(args ?? {}, context?.senderWebContentsId),
     open_local_daemon_transport: async (args) => await openLocalTransportSession(args),
     send_local_daemon_transport_message: async (args) => {
       await sendLocalTransportMessage(
@@ -786,8 +791,11 @@ const attachmentIngressCommands = new Set([
   "read_file_base64",
 ]);
 
-export function registerDaemonManager(): void {
-  const handlers = createDaemonCommandHandlers();
+export function registerDaemonManager(options?: {
+  attachments?: DesktopAttachmentManager;
+  isTrustedAttachmentFrame?: (event: Electron.IpcMainInvokeEvent) => boolean;
+}): void {
+  const handlers = createDaemonCommandHandlers(options);
 
   ipcMain.handle(
     "paseo:invoke",
@@ -796,15 +804,21 @@ export function registerDaemonManager(): void {
       if (!handler) {
         throw new Error(`Unknown desktop command: ${command}`);
       }
-      if (!attachmentIngressCommands.has(command)) return await handler(args);
+      const senderId = _event.sender.id;
+      const context = { senderWebContentsId: senderId };
+      const ingress = attachmentIngressCommands.has(command);
+      const attachment = ingress || command === "delete_attachment_file" ||
+        command === "garbage_collect_attachment_files";
+      if (attachment && options?.isTrustedAttachmentFrame && !options.isTrustedAttachmentFrame(_event))
+        throw Error("Attachment commands require the Neko Agent application frame.");
+      if (!ingress) return await handler(args, context);
 
       // A renderer timeout alone cannot establish whether the IPC request
       // reached this process. Correlate admission and completion without data.
       const startedAt = Date.now();
-      const senderId = _event.sender.id;
       log.info("[AttachmentPipeline] Desktop started", { command, senderId });
       try {
-        const value = await handler(args);
+        const value = await handler(args, context);
         log.info("[AttachmentPipeline] Desktop completed", {
           command, senderId, elapsedMs: Date.now() - startedAt,
         });
