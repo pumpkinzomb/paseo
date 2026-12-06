@@ -13,6 +13,29 @@ const dependencyFields = [
 ];
 const bundledNames = ["cli", "client", "protocol", "relay", "server"];
 
+const markdownWorkspace = "packages/react-native-enriched-markdown";
+const markdownName = "react-native-enriched-markdown";
+
+export function releaseWorkspaceIdentity(workspace, name) {
+  return workspace === markdownWorkspace
+    ? name === markdownName
+    : typeof name === "string" && /^@getpaseo\/[a-z\d-]+$/.test(name);
+}
+
+export function releaseWorkspaceLockName(workspace, name, lockName) {
+  // npm omits name in a workspace lock entry when it equals the folder name.
+  return lockName === name ||
+    (workspace === markdownWorkspace && name === markdownName && lockName === undefined);
+}
+
+export function releaseWorkspaceVersion(workspace, name, current, expected) {
+  if (workspace === "packages/workflows" && name === "@getpaseo/workflows") {
+    assertReleaseVersion(current);
+    return current; // Upstream workflows has an independent release lifecycle.
+  }
+  return expected;
+}
+
 function assertSame(actual, expected, label) {
   if (actual !== expected)
     throw Error(`${label}: expected ${JSON.stringify(expected)}, found ${JSON.stringify(actual)}`);
@@ -85,16 +108,17 @@ export async function verifyLocalReleaseVersions({ repoRoot, expectedVersion }) 
     const item = await readRepoJson(root, `${workspace}/package.json`);
     const name = item.name;
     if (
-      typeof name !== "string" ||
-      !/^@getpaseo\/[a-z\d-]+$/.test(name) ||
+      !releaseWorkspaceIdentity(workspace, name) ||
       workspaceNames.has(name)
     )
       throw Error(`Invalid or duplicate package name at ${workspace}`);
     workspaceNames.add(name);
-    assertSame(item.version, expectedVersion, `${workspace}/package.json version`);
+    const workspaceVersion = releaseWorkspaceVersion(workspace, name, item.version, expectedVersion);
+    assertSame(item.version, workspaceVersion, `${workspace}/package.json version`);
     const lockItem = assertObject(entries[workspace], `package-lock.json ${workspace} entry`);
-    assertSame(lockItem.name, name, `package-lock.json ${workspace} name`);
-    assertSame(lockItem.version, expectedVersion, `package-lock.json ${workspace} version`);
+    if (!releaseWorkspaceLockName(workspace, name, lockItem.name))
+      throw Error(`package-lock.json ${workspace} name mismatch`);
+    assertSame(lockItem.version, workspaceVersion, `package-lock.json ${workspace} version`);
     const link = assertObject(
       entries[`node_modules/${name}`],
       `package-lock.json workspace link ${name}`,

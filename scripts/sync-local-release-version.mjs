@@ -3,7 +3,10 @@ import { randomUUID } from "node:crypto";
 import { lstat, open, readFile, realpath, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifyLocalReleaseVersions } from "./local-release-version.mjs";
+import {
+  releaseWorkspaceIdentity, releaseWorkspaceLockName, releaseWorkspaceVersion,
+  verifyLocalReleaseVersions,
+} from "./local-release-version.mjs";
 import { resolvePlan } from "./isolated-lab.mjs";
 
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.[1-9]\d*)?$/;
@@ -155,7 +158,7 @@ async function verifyGraph(root, rootMeta, lock) {
   const names = new Set(metas.map(({ data }) => data.name));
   if (
     names.size !== workspaces.length ||
-    [...names].some((name) => typeof name !== "string" || !/^@getpaseo\/[a-z\d-]+$/.test(name))
+    metas.some(({ data }, index) => !releaseWorkspaceIdentity(workspaces[index], data.name))
   )
     throw Error("Expected unique first-party workspace package identities");
   const records = lock.data.packages;
@@ -180,16 +183,16 @@ async function buildPlan(root, expectedVersion) {
     const { data } = metas[index],
       locked = records[workspace],
       link = records[`node_modules/${data.name}`];
-    if (locked?.name !== data.name || link?.link !== true || link.resolved !== workspace)
+    if (!locked || !releaseWorkspaceLockName(workspace, data.name, locked.name) || link?.link !== true || link.resolved !== workspace)
       throw Error(`Lock workspace identity or resolution changed: ${workspace}`);
-    pairs.push([data, locked, workspace]);
+    pairs.push([data, locked, workspace, releaseWorkspaceVersion(workspace, data.name, data.version, expectedVersion)]);
   }
   const nested = await appendNestedLocks(root, workspaces, metas, pairs, expectedVersion);
   updateVersion(lock.data, expectedVersion, "package-lock.json");
-  for (const [left, right, label] of pairs) {
+  for (const [left, right, label, workspaceVersion = expectedVersion] of pairs) {
     assertPinShape(left, right, label);
     for (const entry of [left, right]) {
-      updateVersion(entry, expectedVersion, label);
+      updateVersion(entry, workspaceVersion, label);
       updatePins(entry, names, expectedVersion, label);
     }
   }
