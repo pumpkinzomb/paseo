@@ -2,6 +2,7 @@ import { getDesktopHost, type DesktopDialogBridge } from "./host";
 
 export async function pickDirectory(
   dialog: DesktopDialogBridge | null = getDesktopHost()?.dialog ?? null,
+  options: { createDirectory?: boolean } = {},
 ): Promise<string | null> {
   const open = dialog?.open;
   if (typeof open !== "function") {
@@ -11,7 +12,7 @@ export async function pickDirectory(
   const selection = await open({
     directory: true,
     multiple: false,
-    createDirectory: true,
+    createDirectory: options.createDirectory ?? true,
   });
   if (selection === null) {
     return null;

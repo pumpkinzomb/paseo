@@ -267,6 +267,9 @@ export function createWorkerTerminalManager(
     };
 
     const session: TerminalSession = {
+      get programIdentity() {
+        return record.state.programIdentity;
+      },
       get createdAt() {
         return record.state.createdAt;
       },
@@ -802,6 +805,24 @@ export function createWorkerTerminalManager(
   }
 
   return {
+    async countRetainedWorkspaceWriters(workspaceId, worktreeRoot) {
+      assertAbsolutePath(worktreeRoot);
+      const listed = (await sendRequest({ type: "listTerminals" })) as TerminalWorkerListResult;
+      if (!Array.isArray(listed)) throw Error("Terminal worker inventory is unavailable");
+      const ids = new Set<string>();
+      return listed.filter(({ terminal }) => {
+        if (!terminal || typeof terminal.id !== "string" || !terminal.id || ids.has(terminal.id))
+          throw Error("Terminal worker returned invalid ownership evidence");
+        ids.add(terminal.id);
+        assertAbsolutePath(terminal.cwd);
+        // Include unscoped or differently stamped terminals in the exact task
+        // tree. Those are not safe to ignore or terminate for this task.
+        return (
+          terminal.workspaceId === workspaceId || isSameOrDescendantPath(worktreeRoot, terminal.cwd)
+        );
+      }).length;
+    },
+
     async getTerminals(
       cwd: string,
       options?: { workspaceId?: string },
@@ -1217,6 +1238,7 @@ export async function startWorkerTerminalManager(
     return {
       manager,
       workerPid: record.pid,
+      workerRecordId: record.recordId,
       exited,
       ready: async () => {
         await recovery;
@@ -1310,6 +1332,21 @@ export async function startWorkerTerminalManager(
     current,
     draining,
     incompatible: null,
+    async assertInventoryOwned(owners) {
+      const files = await listTerminalWorkerRecords(options.paseoHome);
+      const expected = new Set(owners.map(({ pid, recordId }) => JSON.stringify([pid, recordId])));
+      if (
+        expected.size !== owners.length || files.length !== owners.length ||
+        files.some(
+          (file) =>
+            "error" in file ||
+            file.record.closing ||
+            !expected.delete(JSON.stringify([file.record.pid, file.record.recordId])),
+        )
+      ) {
+        throw Error("Terminal worker ownership or cleanup cannot be verified");
+      }
+    },
     startCurrent,
     closeAll,
     onDrained: (member) => {

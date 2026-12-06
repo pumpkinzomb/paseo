@@ -1,10 +1,36 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  adoptWorkspaceServicePort,
   ensureWorkspaceServicePortPlan,
   refreshWorkspaceServicePort,
   releaseWorkspaceServicePortPlan,
 } from "./workspace-service-port-registry.js";
+
+describe("adoptWorkspaceServicePort", () => {
+  it("keeps a verified adopted port exclusive and rolls back only its own reservation", async () => {
+    const workspaceId = "retained-adoption";
+    const other = "retained-adoption-other";
+    try {
+      const rollback = adoptWorkspaceServicePort(workspaceId, "api", 6730);
+      expect(() => adoptWorkspaceServicePort(other, "web", 6730)).toThrow("already owned");
+      adoptWorkspaceServicePort(workspaceId, "api", 6730)();
+      expect(() => adoptWorkspaceServicePort(workspaceId, "web", 6730)).toThrow("already owned");
+      expect(() => adoptWorkspaceServicePort(workspaceId, "api", 6731)).toThrow("already owned");
+      expect((await ensureWorkspaceServicePortPlan({
+        workspaceId, services: [{ scriptName: "api" }],
+        allocatePort: async () => { throw Error("Unexpected allocation"); },
+      })).get("api")).toBe(6730);
+      rollback();
+      adoptWorkspaceServicePort(other, "web", 6730);
+      rollback();
+      expect(() => adoptWorkspaceServicePort(workspaceId, "api", 6730)).toThrow("already owned");
+    } finally {
+      releaseWorkspaceServicePortPlan(workspaceId);
+      releaseWorkspaceServicePortPlan(other);
+    }
+  });
+});
 
 describe("ensureWorkspaceServicePortPlan", () => {
   it("allocates ports for all declared services in declaration order", async () => {

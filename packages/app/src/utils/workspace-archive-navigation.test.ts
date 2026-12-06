@@ -121,6 +121,22 @@ describe("redirectIfArchivingActiveWorkspace", () => {
     expect(routes).toEqual([]);
   });
 
+  it("does not use a deleted workspace's cached checkout to start a new task", () => {
+    const { deps, routes } = createFakeRouter([workspace({ id: "deleted" })]);
+    expect(
+      redirectIfArchivingActiveWorkspace(
+        {
+          serverId: "server-1",
+          workspaceId: "deleted",
+          removedWorkspaceIds: ["deleted"],
+          activeWorkspaceSelection: { serverId: "server-1", workspaceId: "deleted" },
+        },
+        deps,
+      ),
+    ).toBe(true);
+    expect(routes).toEqual(["/h/server-1"]);
+  });
+
   it("replaces the route at action time when archiving the active workspace", () => {
     const { deps, routes } = createFakeRouter([
       workspace({ id: "main", workspaceKind: "local_checkout" }),

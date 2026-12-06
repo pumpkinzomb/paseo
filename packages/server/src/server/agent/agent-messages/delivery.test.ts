@@ -3860,3 +3860,63 @@ test("finish notices under a waiting human message still honor the 10-second col
 
   await delivery.close();
 });
+
+
+test("waits for a scoped dispatch check before sending and refuses a revoked target", async () => {
+  const clock = createClock();
+  let rejectCheck!: (error: Error) => void;
+  const check = vi.fn(() => new Promise<void>((_, reject) => { rejectCheck = reject; }));
+  const dispatch = vi.fn(async () => "turn_started" as const);
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    dispatch,
+  });
+  const receipt = await delivery.enqueue({
+    recipientId: "parent",
+    text: "Test notification",
+    source: { kind: "agent-message", agentId: "worker" },
+    validateBeforeDispatch: check,
+  });
+  clock.advance(2000);
+  await vi.waitFor(() => expect(check).toHaveBeenCalledOnce());
+  expect(dispatch).not.toHaveBeenCalled();
+  rejectCheck(new Error("Authorization revoked"));
+  await expect(receipt.dispatched).rejects.toThrow("Authorization revoked");
+  expect(dispatch).not.toHaveBeenCalled();
+  await delivery.close();
+});
+
+
+test("does not attach a direct-only continuation receipt to a prior destination queue entry", async () => {
+  const clock = createClock();
+  const dispatch = vi.fn(async () => "turn_started" as const);
+  const send = vi.fn(async () => ({ disposition: "steered" as const }));
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    dispatch,
+    onError: () => {},
+  });
+  try {
+    const existing = await delivery.enqueue({
+      recipientId: "successor",
+      messageId: "m1",
+      fingerprint: "same",
+      text: "original queued message",
+    });
+    void existing.dispatched.catch(() => undefined);
+    await expect(delivery.sendDirect({
+      recipientId: "successor",
+      messageId: "m1",
+      fingerprint: "same",
+      prompt: "original queued message",
+      directOnly: true,
+    }, send)).rejects.toThrow("already has this message queued");
+    expect(send).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect((await delivery.list("successor")).items.map((item) => item.id)).toEqual(["m1"]);
+  } finally {
+    await delivery.close();
+  }
+});

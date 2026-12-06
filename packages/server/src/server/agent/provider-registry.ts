@@ -1,3 +1,4 @@
+import { ACCOUNT_PROFILE_ENV, ACCOUNT_PROFILE_PROVIDERS } from "./account-profile.js";
 import type { Logger } from "pino";
 import type { ProviderOptions, ToolPolicy } from "@getpaseo/protocol/agent-types";
 
@@ -490,6 +491,10 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     get steerActiveTurn() {
       return inner.steerActiveTurn?.bind(inner);
     },
+    reactToAvatar: inner.reactToAvatar?.bind(inner),
+    proposeProjectRetrospective: inner.proposeProjectRetrospective?.bind(inner),
+    listNativeVoices: inner.listNativeVoices?.bind(inner),
+    startNativeVoice: inner.startNativeVoice?.bind(inner),
     subscribe: (callback) => inner.subscribe((event) => callback(mapStreamEvent(provider, event))),
     async *streamHistory() {
       for await (const event of inner.streamHistory()) {
@@ -504,14 +509,26 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     respondToPermission: (requestId, response) => inner.respondToPermission(requestId, response),
     describePersistence: () => mapPersistenceHandle(provider, inner.describePersistence()),
     interrupt: () => inner.interrupt(),
+    interruptForInstalledUpdate: inner.interruptForInstalledUpdate?.bind(inner),
+    drainBackgroundForInstalledUpdate: inner.drainBackgroundForInstalledUpdate?.bind(inner),
+    waitForInstalledUpdateInterrupt: inner.waitForInstalledUpdateInterrupt?.bind(inner),
+    discardLeadPlanForInstalledUpdate: inner.discardLeadPlanForInstalledUpdate?.bind(inner),
+    peekLeadPlanForInstalledUpdate: inner.peekLeadPlanForInstalledUpdate?.bind(inner),
+    getInstalledUpdateRestartablePermissionIds: inner.getInstalledUpdateRestartablePermissionIds?.bind(inner),
+    probeRuntimeStop: inner.probeRuntimeStop?.bind(inner),
     stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
     close: () => inner.close(),
     canStopRuntime: inner.canStopRuntime?.bind(inner),
+    runManagedCompaction: inner.runManagedCompaction?.bind(inner),
+    canRunAutomaticCompaction: inner.canRunAutomaticCompaction?.bind(inner),
     hasPendingWakeup: inner.hasPendingWakeup?.bind(inner),
     listCommands: inner.listCommands?.bind(inner),
     setModel: inner.setModel?.bind(inner),
     setThinkingOption: inner.setThinkingOption?.bind(inner),
     applyOptions: inner.applyOptions?.bind(inner),
+    editLatestPostToolAnswer: inner.editLatestPostToolAnswer?.bind(inner),
+    omitLatestAssistantResponse: inner.omitLatestAssistantResponse?.bind(inner),
+    sampleLatestAssistantAlternative: inner.sampleLatestAssistantAlternative?.bind(inner),
     revertConversation: inner.revertConversation?.bind(inner),
     revertFiles: inner.revertFiles?.bind(inner),
     revertBoth: inner.revertBoth?.bind(inner),
@@ -546,6 +563,7 @@ function wrapClientProvider(
   profileModelsAreAdditive: boolean,
   configuredOptions: ProviderOptions | undefined,
   supportsLaunchWrap: boolean,
+  runtimeSettings?: ProviderRuntimeSettings,
 ): AgentClient {
   const listImportableSessions = inner.listImportableSessions?.bind(inner);
   const importSession = inner.importSession?.bind(inner);
@@ -560,6 +578,14 @@ function wrapClientProvider(
   const withDefaults = (own: ProviderOptions | undefined) =>
     mergeProviderOptions(configuredDefaults(), own);
 
+  const hasNamedAccount = (env?: Record<string, string>) =>
+    (env?.[ACCOUNT_PROFILE_ENV] ??
+      runtimeSettings?.env?.[ACCOUNT_PROFILE_ENV] ??
+      process.env[ACCOUNT_PROFILE_ENV]) !== undefined;
+  const requireSupportedAccount = (env?: Record<string, string>) => {
+    if (hasNamedAccount(env) && !ACCOUNT_PROFILE_PROVIDERS.has(inner.provider))
+      throw new Error(`Named account profiles are not supported for provider "${provider}".`);
+  };
   const wrapped: AgentClient = {
     ...bindClientDirectMethods(inner),
     provider,
@@ -568,8 +594,21 @@ function wrapClientProvider(
     },
     catalogRefresh: inner.catalogRefresh,
     supportsLaunchWrap,
-    createSession: async (config, launchContext, options) =>
-      wrapSessionProvider(
+    hasExplicitAccountProfile: hasNamedAccount,
+    accountProfileUsageScope: inner.accountProfileUsageScope
+      ? (input) => hasNamedAccount(input.env) ? Promise.resolve(null) : inner.accountProfileUsageScope!(input)
+      : undefined,
+    configuredUsageScope: inner.configuredUsageScope
+      ? (input) =>
+          hasNamedAccount(input.env) && !ACCOUNT_PROFILE_PROVIDERS.has(inner.provider)
+            ? null
+            : inner.configuredUsageScope!(input)
+      : undefined,
+    readPersistedSessionContext: inner.readPersistedSessionContext?.bind(inner),
+    readOriginalLeadHistory: inner.readOriginalLeadHistory?.bind(inner),
+    createSession: async (config, launchContext, options) => {
+      requireSupportedAccount(launchContext?.env);
+      return wrapSessionProvider(
         provider,
         await inner.createSession(
           {
@@ -580,9 +619,11 @@ function wrapClientProvider(
           launchContext,
           { ...options, configuredModelIds },
         ),
-      ),
-    resumeSession: async (handle, overrides, launchContext, options) =>
-      wrapSessionProvider(
+      );
+    },
+    resumeSession: async (handle, overrides, launchContext, options) => {
+      requireSupportedAccount(launchContext?.env);
+      return wrapSessionProvider(
         provider,
         await inner.resumeSession(
           {
@@ -597,7 +638,8 @@ function wrapClientProvider(
           launchContext,
           { ...options, configuredModelIds },
         ),
-      ),
+      );
+    },
     fetchCatalog: async (options, context) => {
       const catalog = await inner.fetchCatalog(
         { ...options, providerOptions: configuredDefaults() },
@@ -815,6 +857,7 @@ function createResolvedProviderClient(
     resolved.profileModelsAreAdditive,
     resolved.providerOptions,
     resolved.contract.supportsLaunchWrap === true,
+    resolved.runtimeSettings,
   );
 }
 

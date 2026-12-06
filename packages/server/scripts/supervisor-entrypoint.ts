@@ -13,6 +13,7 @@ import { daemonLogPath } from "../src/server/daemon-instance.js";
 import { PRIVATE_FILE_MODE } from "../src/server/private-files.js";
 import { loadPersistedConfig } from "../src/server/persisted-config.js";
 import { reapTerminalWorkers } from "../src/terminal/terminal-worker-reaper.js";
+import { checkMigrationAfterPidLock } from "../src/server/migration-startup-barrier.js";
 import { runSupervisor } from "./supervisor.js";
 import { resolveSupervisorLogFile } from "./supervisor-log-config.js";
 
@@ -122,6 +123,10 @@ async function main(): Promise<void> {
     }
     throw error;
   }
+
+  await checkMigrationAfterPidLock(paseoHome, () =>
+    releasePidLock(paseoHome, { ownerPid: process.pid }),
+  );
 
   let lockReleased = false;
   let requestSupervisorShutdown: ((reason: string) => void) | null = null;

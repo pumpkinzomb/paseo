@@ -11,6 +11,7 @@ import { waitForLocationReady, awaitPaseoPlugin } from "./readiness.js";
 import type { SessionInfo, SessionMessageInfo } from "@opencode/client";
 
 import { randomUUID } from "node:crypto";
+import { createOpenCodeMessageId } from "../message-id.js";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Logger } from "pino";
 import type {
@@ -94,6 +95,9 @@ export class OpenCodeV2Session implements AgentSession {
   private dirty = false;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
+  private managedCompactionRunning = false;
+  private unconfirmedCompaction = false;
+  private readonly managedCompactionIds = new Set<string>();
   private history: SessionMessageInfo[] = [];
   private readonly background: OpenCodeBackgroundInventory;
   private modes: AgentMode[] = [];
@@ -166,6 +170,7 @@ export class OpenCodeV2Session implements AgentSession {
         ),
     });
     this.turns = new SessionTurns({
+      isManagedBackground: () => this.managedCompactionRunning,
       client: () => this.client,
       id: info.id,
       cwd: config.cwd,
@@ -545,10 +550,155 @@ export class OpenCodeV2Session implements AgentSession {
         item.type === "assistant_message" ? current + item.text : current,
     });
   }
+  async canRunAutomaticCompaction(): Promise<boolean> {
+    if (this.closed || this.managedCompactionRunning || this.turns.id) return false;
+    const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(5_000)]);
+    try {
+      await this.reconnectIfExited();
+      const client = this.client;
+      const entries = await client.config?.get(
+        { location: { directory: this.config.cwd } },
+        { signal },
+      );
+      const settings = entries?.flatMap((entry) =>
+        entry.type === "document" ? [entry.info.compaction?.auto] : [],
+      );
+      // The v2 API returns layered config documents, not one merged policy.
+      // Explicit conflict/absence falls back to the provider's own compaction.
+      if (!settings?.includes(true) || settings.includes(false)) return false;
+      await this.assertNoUnconfirmedCompaction(client, signal);
+      const { data } = await client.message.list(
+        { sessionID: this.id, order: "desc", limit: 20 },
+        { signal },
+      );
+      // Avoid an extra request when OpenCode already compacted after its most
+      // recent model call and the manager's recorded usage still reflects it.
+      return (
+        data.find((item) => item.type === "assistant" || item.type === "compaction")?.type ===
+        "assistant"
+      );
+    } catch {
+      return false;
+    }
+  }
+  async runManagedCompaction(): Promise<void> {
+    if (this.closed || this.managedCompactionRunning || this.turns.id) {
+      throw new Error("OpenCode session is not idle");
+    }
+    this.managedCompactionRunning = true;
+    const inputId = createOpenCodeMessageId();
+    const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(90_000)]);
+    try {
+      await this.reconnectIfExited();
+      const client = this.client;
+      await this.connection.bindSession(this.id, this.config.cwd);
+      const native = await client.session.get({ sessionID: this.id }, { signal });
+      if (native.id !== this.id || !native.model) {
+        throw new Error("OpenCode could not verify the native session and selected model");
+      }
+      const selection = { ...native.model };
+      if (
+        this.turns.id ||
+        (await raceProviderRefreshAbort(signal, client.session.active({ signal })))[this.id]
+      ) {
+        throw new Error("OpenCode session is not idle");
+      }
+      if (this.unconfirmedCompaction) {
+        await this.assertNoUnconfirmedCompaction(client, signal);
+      }
+      this.managedCompactionIds.add(inputId);
+      this.unconfirmedCompaction = true;
+      const receipt = await client.session.compact({ sessionID: this.id, id: inputId }, { signal });
+      if (
+        receipt.id !== inputId ||
+        receipt.sessionID !== this.id ||
+        receipt.type !== "compaction"
+      ) {
+        throw new Error("OpenCode returned a mismatched compaction receipt");
+      }
+
+      await this.waitForManagedCompaction({ client, inputId, signal });
+      // The provider can use a separately configured compactor model or
+      // opaque provider state. The session's selected model must not change.
+      const settled = await client.session.get({ sessionID: this.id }, { signal });
+      if (
+        settled.id !== native.id ||
+        settled.model?.providerID !== selection.providerID ||
+        settled.model.id !== selection.id ||
+        settled.model.variant !== selection.variant
+      ) {
+        throw new Error("OpenCode session or selected model changed during compaction");
+      }
+      this.unconfirmedCompaction = false;
+      await raceProviderRefreshAbort(signal, this.reconcile());
+    } finally {
+      this.managedCompactionRunning = false;
+    }
+  }
+  private async waitForManagedCompaction(input: {
+    client: V2Connection["client"];
+    inputId: string;
+    signal: AbortSignal;
+  }): Promise<void> {
+    const { client, inputId, signal } = input;
+    // The compaction input ID is also the native compaction history ID.
+    // Only that exact record can settle this operation.
+    for (;;) {
+      signal.throwIfAborted();
+      if (this.client !== client) {
+        throw new Error("OpenCode connection changed before compaction could be verified");
+      }
+      const { data } = await client.message.list(
+        { sessionID: this.id, order: "desc", limit: 20 },
+        { signal },
+      );
+      const result = data.find((item) => item.type === "compaction" && item.id === inputId);
+      if (result?.type !== "compaction" || result.status === "running") {
+        await delay(500, undefined, { signal });
+        continue;
+      }
+      if (result.status === "failed") throw new Error(result.error.message);
+      if (
+        result.reason !== "manual" ||
+        (!result.summary.trim() &&
+          !Object.keys(result.providerState ?? {}).length &&
+          !result.providerContext)
+      ) {
+        throw new Error("OpenCode did not confirm the expected native compaction");
+      }
+      if ((await raceProviderRefreshAbort(signal, client.session.active({ signal })))[this.id]) {
+        await delay(500, undefined, { signal });
+        continue;
+      }
+
+      return;
+    }
+  }
   async startTurn(prompt: AgentPromptInput, options?: AgentRunOptions) {
     await this.reconnectIfExited();
     await this.connection.bindSession(this.id, this.config.cwd);
+    if (this.managedCompactionRunning) throw new Error("OpenCode compaction is active");
+    if (this.unconfirmedCompaction) {
+      const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(5_000)]);
+      await this.assertNoUnconfirmedCompaction(this.client, signal);
+      if (this.managedCompactionRunning) throw new Error("OpenCode compaction is active");
+      this.unconfirmedCompaction = false;
+    }
     return this.turns.startTurn(prompt, options);
+  }
+  private async assertNoUnconfirmedCompaction(
+    client: V2Connection["client"],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const pending = await client.session.inbox.list({ sessionID: this.id }, { signal });
+    const active = await raceProviderRefreshAbort(signal, client.session.active({ signal }));
+    if (
+      this.client !== client ||
+      active[this.id] ||
+      pending.some((item) => item.type === "compaction")
+    ) {
+      throw new Error("OpenCode compaction has not finished");
+    }
   }
   steerActiveTurn(prompt: AgentPromptInput, options: SteerActiveTurnOptions): Promise<SteerResult> {
     return this.turns.steerActiveTurn(prompt, options);
@@ -603,6 +753,7 @@ export class OpenCodeV2Session implements AgentSession {
     this.history = synced.history;
     await this.timeline.messages(synced.history, (event) => this.emitTimeline(event), undefined, {
       startIndex: synced.startIndex,
+      skipMessage: (item) => item.type === "compaction" && this.managedCompactionIds.has(item.id),
     });
     this.reportSessionMetrics(sessionMetrics(this.info, this.history));
     await this.permissions.reconcile(this.id);
@@ -632,7 +783,7 @@ export class OpenCodeV2Session implements AgentSession {
     if (this.closed || signal.aborted) return;
     await this.children.reconcile(this.id);
     if (this.closed || signal.aborted) return;
-    await this.turns.reconcile();
+    if (!this.managedCompactionRunning) await this.turns.reconcile();
   }
   private scheduleConnectionReconcile(signal: AbortSignal) {
     this.connectionDirty = true;

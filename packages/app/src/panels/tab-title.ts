@@ -56,6 +56,8 @@ export function readTabTitle({ serverId, workspaceId, target }: TabTitleInput): 
         url: browser?.url ?? "https://example.com",
       });
     }
+    case "avatar":
+      return i18n.t("avatar.title");
     case "changes_tree":
       return i18n.t("panels.diff.changesLabel");
     case "files":

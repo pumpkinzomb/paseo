@@ -17,6 +17,7 @@ import type { AgentProfile } from "@getpaseo/protocol/messages";
 import type { TailscaleNetwork } from "../listeners.js";
 
 interface TestPaseoDaemonOptions {
+  isolatedOwnerStorageProjectIds?: readonly string[];
   daemonVersion?: string;
   desktopManaged?: boolean;
   downloadTokenTtlMs?: number;
@@ -114,6 +115,7 @@ export async function createTestPaseoDaemon(
       await prepareTestDaemonConfig(options);
     const logger = options.logger ?? pino({ level: "silent" });
     const daemon = await createPaseoDaemon(config, logger, {
+      isolatedOwnerStorageProjectIds: options.isolatedOwnerStorageProjectIds,
       getTailscaleNetwork: options.getTailscaleNetwork,
       builtinPlugins: options.builtinPlugins ?? new BuiltinPluginLoader(undefined, []),
       lazyTerminalWorker: options.lazyTerminalWorker ?? true,

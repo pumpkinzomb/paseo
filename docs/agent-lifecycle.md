@@ -258,6 +258,22 @@ Permission requests are notification checkpoints, not the end of that subscripti
 The permission notification includes the normalized request plus the child and request IDs, so the caller can inspect it and respond without fetching agent status.
 A watched child that closes before its finish event also notifies the caller so delegated work cannot disappear silently during archive or workspace teardown.
 
+### Independent project leads
+
+Supervision links between project leads are separate from worker ownership. Each linked lead
+keeps its own conversation, workspace, sidebar position and workers. An independent lead can
+create an already-linked lead with `create_project_lead`, or propose an existing different lead as
+`supervisor` or `subordinate` using `request_project_lead_link`. The proposal is not a link.
+Only its addressed lead can accept or decline; the requester can withdraw it. A missed wakeup
+does not lose the request: both participants can discover pending requests after a daemon restart
+with `list_project_lead_requests`.
+
+The owner can set an exact link directly from the Project Leads track or by sending
+`/lead-link supervisor <lead ID>` or `/lead-link subordinate <lead ID>` in the relevant lead chat.
+The command is handled by the authenticated host, not interpreted by a provider. A lead cannot
+move an already-supervised lead to a new coordinator: the owner must unlink the old relationship
+first. The host rechecks cycle and supervisor constraints when accepting, not just when proposing.
+
 ## Provider-managed child agents
 
 Some providers can create their own child sessions inside one provider runtime. OMP's task tool reports these with `child_session` events; `AgentManager` imports the live provider handle, stamps `paseo.parent-agent-id`, and surfaces the result as a normal subagent in the parent's subagents track.
@@ -551,3 +567,259 @@ Each agent is a single JSON file. Fields relevant to this doc:
 | `lastStatus`                                 | `AgentStatus` | `initializing` / `idle` / `running` / `error` / `closed`                           |
 
 See [`docs/data-model.md`](./data-model.md) for the full agent record.
+
+> **Neko Agent integration reference:** The sections below describe the fork’s pre-merge behavior. During the 0.19.1 integration, treat them as regression requirements, not as claims about the merged build. See [the merge ledger](./neko-0191-merge-ledger.md) for verification status.
+
+## Change the model of an existing linked remote lead
+
+An authenticated coordinator can call `update_agent` with the linked lead's `serverId`,
+`agentId`, and `settings: { model: "<model ID>" }`. Obtain the IDs from
+`list_project_leads`. The model must be selectable for the lead's current provider on
+the destination host. The tool reads back the model on the same session and does not
+send a new prompt. If verification fails or the connection drops, check the lead's
+current model before retrying.
+
+An owner using the CLI can run `paseo agent update <id> --model <id> --host <host>` to
+apply the same model-only change. Moving to a different provider is a different action.
+
+## Local provider sessions and manager model selection
+
+The global `/local-sessions` route browses recent native Codex/Claude coding sessions without a workspace filter. It is not a complete archive or a browser for ordinary ChatGPT/Claude chats. Already connected entries open their existing Paseo agent. Unconnected entries require an explicit confirmation that the original app/CLI is idle, then reuse the original provider session ID and cwd. External ownership cannot be reliably detected; this is not a cross-application lock. Import can load substantial history, so listing never automatically resumes a session.
+
+The manager can use `list_provider_sessions` and `connect_provider_session`, with `externalSessionIdleConfirmed: true` required for connection. Connection preserves native identity and does not automatically send a prompt or reparent the agent. Subsequent delegation uses the returned agent ID with existing agent messaging tools.
+
+Manager model selection lists every selectable model from each ready provider's current catalog, deduplicated by ID. OpenCode models with explicit free pricing are excluded; unclassified pricing remains selectable with a warning. Ready/catalog availability is not proof of authentication, balance, or successful inference. The top-level new-conversation model picker creates a new manager conversation; the previous conversation is preserved and its context is not automatically transferred. The active manager composer supports the separate switching flow described below. Unavailable explicit selections fail without replacing the current default. An ordinary new conversation without an explicit model/provider uses the catalog's advanced Codex frontier choice and supported high reasoning, honoring an existing configured default where available. Reopening a conversation never changes its model. Explicit model/provider choices are preserved; high reasoning can consume more time and usage than lower settings.
+
+### Reviewed cross-provider handoff
+
+In the manager composer's model menu, selection within the current provider uses the existing in-place model control when idle. Selection of another provider opens an editable handoff review. The draft contains only bounded recent user/assistant prose, excludes tool/reasoning/internal messages, and omits messages matching common secret patterns. This is not comprehensive secret detection: the user must review the exact text before sending it to the named destination provider. At most 12,000 characters are accepted; older history, attachments and tool details are not automatically transferred. The approved handoff is retained as reference data on the new segment. A subsequent provider switch carries that reference into the editable draft and requires approval again for the new destination; it never recollects omitted raw history or exposes provider system instructions. Segments created before reference retention do not retroactively recover their handoff.
+
+The server validates the source is the active, idle segment of its logical conversation and its updatedAt still matches the reviewed snapshot. An older logical conversation can be resumed without first sending a message; inactive segments within a conversation cannot initiate a handoff. The new native session retains source-ID metadata and a UI link to the original conversation. Only the approved text is stored as a JSON-quoted reference-context section in its system prompt; it is explicitly not new authority or copied permissions. Session creation sends no model prompt, and the approved context is first used on a subsequent user message. The context persists for that new session. This is a linked successor, not a unified transcript or a native cross-provider session migration. External applications still cannot be atomically locked by Paseo.
+
+The top-level "New conversation with model" action deliberately starts a separate conversation without a handoff. It is distinct from changing the model of the active manager through its composer.
+
+### Logical manager conversations
+
+The default-assistant state now persists logical conversations with ordered native session segments. Existing managers are lazily registered as a single segment without rewriting their records. A successful cross-provider handoff appends a segment and changes activeAgentId; failures and retries do not create a new logical conversation. New handoff segments reuse the source workspace. A normal new conversation remains separate.
+
+The first segment remains the app's stable tab/workspace anchor. Its panel resolves the active segment before exposing the composer, approvals, stop controls and current stream. Earlier segments are available as paginated read-only user/assistant history in the same pane; tools and attachments are not merged into that presentation. Native transcripts remain intact. This is a single app conversation container, not identical native state or invisible transfer of all context between models.
+
+A room can own several independent logical lead conversations. Its sidebar children and top tabs
+refer to the same first-segment anchors: selection, names and open-tab ordering stay in sync.
+Provider segments belong to their existing lead; they do not become additional sidebar leads.
+Explicit parent labels identify delegated work even when an agent carries the assistant role.
+
+**New lead agent** opens a draft. The first submission persists the lead in that room; an empty
+draft is only client layout. Closing a lead tab leaves it available in the sidebar for reopening,
+including after reload. Archive and Delete are separate logical-conversation lifecycle actions;
+see [Tabs vs archive](#tabs-vs-archive).
+
+Each lead has its own collapsible delegated-work tree and Done group. The collapse preference is
+scoped to host, room and logical conversation, so changing provider or reopening a tab keeps it.
+The lead's status follows its current provider segment; the separate work count summarizes only
+its delegated tasks, including while collapsed. An idle lead with running children remains idle.
+
+Workspace creation through an authenticated agent tool retains its creator address through archive
+and folder cleanup. Intended lead association is separate: a lead can prepare planned or source
+workspaces for another lead before any agent starts. Provider continuation keeps that logical
+association. Legacy records without an association can use unambiguous parent-address evidence
+from their exact stored agents. Paths, names, session counts and selected tabs never establish
+ownership. Conflicting or missing evidence leaves workspaces visibly room-scoped.
+
+Planned, source, task and preparation purpose is explicit; missing purpose stays unknown. A zero
+registered Paseo session count does not imply planned work or absence of external native history.
+The assistant tree shows actual child sessions and explicitly planned **Not started** tasks under
+their lead. Retained sources stay in Files/development scopes; empty preparation records are
+internal workspace storage, not session history. Ordinary project workspace navigation remains
+available. Source links and pinned review identities in Files stay independent. Actual sessions
+with missing or conflicting ownership show an explicit recovery state instead of being assigned
+to a neighboring lead. Each lead's Done group contains actual completed sessions only.
+
+**Remove record** uses the existing protected deletion lifecycle for actual sessions and explicit
+planned items. A scoped preview freezes the exact item, room, intended owner, ancestry, record
+revision and session inventory; changes require another preview. Retained sources are protected
+by declared purpose and actual source references. Removal marks the retained registry record;
+safety and review evidence remain. Session-record deletion removes confirmed Paseo records and
+timelines, preserving provider originals, generated outputs and preview copies, project/worktree
+files, user documents, attachments and unrelated records. The workspace records-only preview
+also freezes attached descendants and the sessions that are running. Only reviewed running
+sessions may be stopped, and the confirmed group is hidden only after its sessions are gone.
+Explicit native deletion and project/artifact cleanup are separate protected actions. Empty preparation folders do not
+appear as sessions merely to expose a delete action. Ordinary archived workspace views can remove
+their records through the same guarded lifecycle.
+
+Navigation consolidates native segment tabs in client layout only. It does not archive or delete agents. Legacy segments in other workspaces are not moved or hidden automatically. A second client can refresh the logical record after assistant events/focus; there is no cross-application native-session ownership lock.
+
+### Message controls across providers
+
+The common timeline controls target an exact agent segment, message and timeline version, not
+the provider selected in a model picker or a child currently running. The active segment can
+offer edit, remove and regenerate based on separate capabilities of its native runtime. Prior
+segments shown in the same lead panel stay read-only. Regenerating in a different provider is
+a reviewed handoff, not an implicit retry or a transfer of the original native session.
+
+Edit and Regenerate are actions on the AI answer. Editing opens the current answer text and
+changes the same Paseo tab's future context only after an explicit save. It does not send a
+new prompt, rerun tools, or rewrite the original provider transcript. Removing an answer
+also affects context only, not files or past tool effects. A provider
+must positively attest that it supports the operation, and the server still verifies message
+origin, timeline position and whether the session is idle. General rewind availability does not
+prove that a provider can remove a particular answer or regenerate it without invoking tools.
+
+A native answer alternative must use the exact originating provider connection, leave the same
+original conversation untouched until the user chooses the alternative, and never dispatch a
+work turn or tool action while preparing the preview. Recheck the exact native session and
+timeline before accepting a preview. If the adapter or target cannot meet those guarantees,
+leave the original alone and explain the limitation rather than retrying against a different
+provider. A cross-provider handoff continues to require a review of the specific context it sends.
+
+### Project removal with confirmed session deletion
+
+`project.remove.inspect.request` previews all registered workspaces in a project,
+including archived records, and their explicit `parentWorkspaceId` descendants.
+The client shows the workspace/session counts before sending the exact inventory
+as `project.remove.request.deleteSessions`. This opt-in path permanently removes Paseo session records and timelines using
+the same deletion path as session-group deletion; it has no in-app undo. It preserves provider-native
+history and project/worktree source files. Busy records, cycles, or inventory changes
+reject removal; an error after mutation explicitly requires refreshing and reviewing
+the partial result before retrying. Workspace mutation gates and repeated inventory
+checks protect the selected records; this is not a global project-creation transaction.
+
+Requests without `deleteSessions` keep the legacy remove-project behavior (archive
+active workspaces, then remove the project registry entry). Ordinary workspace/worktree
+archive and its filesystem reference-count/undo contracts are unchanged. An old daemon
+cannot mistake the new inspect endpoint for a destructive remove request.
+
+### Resuming after managed artifact reclamation
+
+Interactive provider creation/resume/reload, a new turn on an already loaded agent,
+and terminal creation check for the nearest managed dependency receipt, stopping at
+a repository boundary. A `state: retired` receipt requires the trusted daemon setup
+helper to recreate verified dependencies before execution starts. The helper receives
+the managed worktree root, never an arbitrary shell command; there is no install or
+build fallback. Ordinary repositories and history-only reads do not prepare anything.
+Concurrent requests for one canonical worktree share the preparation promise. Aliased
+paths/receipts, unavailable helpers/donors, and incomplete restoration block execution.
+
+## Development subtask isolation
+
+Agent-scoped `create_agent` in a Git project defaults to a fresh managed branch and
+worktree. `workspaceId` selects the source, not a shared editing destination.
+Canonical calls and legacy subagent placement follow the same rule. Each task
+branches from the source checkout's committed HEAD; uncommitted parent edits are
+not copied. The existing managed workspace lifecycle preserves project-relative
+cwd, runs dependency setup/reuse, and registers dependencies for reclamation.
+Provisioning failure does not silently fall back to the shared checkout.
+
+Set `taskKind: "read-only"` for research/review without edits. This is workflow
+guidance, not an OS write sandbox. Non-Git conversations remain shared unless
+explicit development was requested, which requires a Git project. Top-level and
+resumed sessions are not moved. A cwd-locked caller cannot create an out-of-scope
+worktree through this path.
+
+Children report committed changes and test evidence. The lead reviews the exact
+committed tip and source, then accepts the whole task once with the SDK's
+`finalization.complete(headSha, {sourceWorkspaceId})` or the owning lead's
+`complete_task` tool (`workspaceId`, `headSha`, `sourceWorkspaceId`,
+`declareComplete: true`). The host atomically stores matching review evidence and
+accepted intent; an existing capture must match and is never overwritten. Omitting
+the source keeps the existing captured-evidence path. An optional `evidenceId`
+pins that capture explicitly. Acceptance is durable before disposable-file inspection,
+integration or release application. Unknown user files leave one persisted blocked
+intent rather than losing the parent's acceptance. Repeating the same accepted
+source, tip and capture returns its current state, including after folder removal;
+a different reviewed scope is refused. It does not complete a continuing task
+merely because a turn finished. Never infer or automatically declare completion
+from idle or a finished turn. The child cannot declare its own task complete.
+Report source work ready or merged with finalization pending until
+`finalization.status()` reports `phase: retired`; only then report the whole task
+complete. Include the persisted blocker when retirement is pending.
+
+The sidebar keeps managed tasks in current work until verified retirement, even
+when their provider is idle. Completion attempts, retry time and persisted blockers
+travel with the task's workspace identity into Files. Retired work stays out of
+normal workspace and Files inventories; its existing archived conversation can
+appear once under the collapsed completed handoff list, opened read-only. Archived task
+records without a completion, review or finalization status are historical only:
+keep them in the collapsed archive-history group, not inline current work or
+verified Done. Their provider history is not presumed deleted.
+
+A captured task already contained in local main and the verified applied release can
+still lack that declaration. The same maintenance service records `review-needed`
+and sends its owning logical lead one review request through the existing message
+receipt/delivery path. Status exposes this separately from completion. Restart
+resumes pending review delivery; uncertain provider acceptance stays visible and is
+not automatically resent. New task activity suppresses reminders for that capture;
+a fresh capture permits another review. No reminder declares completion or retires
+anything. Missing ownership prevents a reminder; active work leaves a pending review
+with its liveness blocker. The existing maintenance pass rechecks pending reviews.
+Settled reminders create no further model turns.
+
+Daemon maintenance rechecks pending declarations every five seconds, with per-task
+retry backoff capped at five minutes. Restart resumes pending and blocked intents.
+Cleanup uses the existing finalizer only after main and the verified applied
+release contain the captured tip and all runtime/delivery/terminal/consumer gates
+pass. Status exposes the declaration, attempt count, next retry and blocker reason.
+A new prompt or queued work cancels approval; changed tip, ownership or reviewed
+scope requires a fresh declaration. Maintenance never adopts an advanced tip.
+Unknown files remain blocked for review; do not substitute shell deletion. Validate inspection against the
+entire ignored inventory after the real build, including generated package outputs.
+A fixture covering one cache does not establish that a built task can retire.
+
+Keep persistent daemon, GUI and provider temp outside task/controller scratch.
+A process can still depend on an inherited temp directory without an open file.
+Attachments created there can also outlive the process through history links;
+retain the task and report cleanup pending while those references remain.
+
+Use `paseo workspace finalize <workspace-id> --inspect` for a read-only preview,
+`--status` for the persisted result, or the interactive command without either
+flag to review and confirm the full tip immediately. The SDK retains
+`finalization.inspect()`, `apply(token)` and `status()` for this manual path.
+Interactive inspection and application share one connection; preview tokens
+cannot be carried to a new invocation. `retired` is the cleanup completion proof.
+
+A never-started task with no task-local sessions can finalize only through its persisted
+creator, whose parent chain must resolve to the canonical owning lead conversation.
+Empty legacy tasks without creator provenance still fail closed. Empty inventory does
+not skip exact capture, integration, signed applied-release, idle or consumer checks.
+
+A failed setup does not need a successful install just to retire its owned task. A server-issued
+preparation with a confirmed closed writer can finalize before dependency publication when
+its exact root/repository/branch/host still match. That path permits only the task's lab
+manifest and exact private writer-fence bookkeeping. Dependency receipts, dependency/build
+trees and unknown scratch or user files remain blocked for review/recovery; they are not
+adopted as successful preparation or silently discarded.
+
+Finalization supports verified self-development tasks with an exact applied
+installed-release receipt. Standalone projects without that authority remain
+unsupported. Missing creator provenance additionally requires an explicitly
+reviewed host-managed lead association and task purpose. Mutable parent labels
+only corroborate that declaration. Sources, planned work and preparation records
+are ineligible. Supported new activity invalidates pending approval; admission is
+fenced during archive. Unknown external consumers block removal, but filesystem
+and process snapshots cannot lock out uncooperative external writers.
+
+The reviewed operation closes eligible idle task runtimes, archives the exact
+owned checkout and verifies its removal before nonforced deletion of the
+unchanged merged local branch. Its preview includes the generated output roots
+that leave with that checkout. Conversation/native history and immutable review
+evidence remain; permanent session deletion is separate. Retired tasks leave the
+normal session and Files inventories. General dependency-registry repair and
+retained build/updater-candidate policies remain separate maintenance work.
+
+### Failed clone scratch during whole-task retirement
+
+An issued, positively closed preparation may retain its private partial clone. The
+finalizer must verify that exact preparation's original host-issued context and
+external scratch owner, original kernel-writer inode and scratch binding, sealed donor
+manifest, and every remaining payload/link as a donor subset. Unknown files, foreign
+owners, changed bytes, in-use trees, pending reclaim or publication intents remain
+blocked. This is read-only inventory proof, not setup retry or dependency adoption;
+normal finalization rechecks it before guarded whole-worktree retirement. External
+owner/context audit history remains retained. Never remove scratch by shell to make
+finalization pass.
+
+Failed scratch may predate subsequent reviewed source commits. Retirement verifies
+the original external writer/scratch bindings and donor payload, not a newly derived
+binding from current package metadata. This never proves dependencies ready or
+permits setup/adoption; current source remains subject to exact reviewed Git scope.

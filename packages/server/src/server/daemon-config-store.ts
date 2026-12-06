@@ -1,3 +1,5 @@
+import { resolveLeadPersona } from "./default-assistant/persona.js";
+import { resolveNativeAvatarSpeechCredential } from "./speech/providers/openai/config.js";
 import type { createDaemonListeners } from "./listeners.js";
 import {
   loadPersistedConfig,
@@ -48,6 +50,12 @@ interface SupportedMutableConfigPatch {
   providers?: MutableDaemonConfig["providers"];
   removeProviders?: string[];
   metadataGeneration?: Partial<MutableDaemonConfig["metadataGeneration"]>;
+  projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
+  projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
+  leadAccountPools?: MutableDaemonConfig["leadAccountPools"];
+  leadPersona?: string;
+  maintenanceLeadRoute?: MutableDaemonConfig["maintenanceLeadRoute"];
+  automaticProjectDependencyDonors?: MutableDaemonConfig["automaticProjectDependencyDonors"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
   idleRuntimeCleanup?: boolean;
@@ -282,8 +290,13 @@ function foldConfigProfiles<T extends { agentProfiles?: AgentProfile[] }>(input:
 
 /** The config API boundary: the unchanged app reads profile options from `featureValues`. */
 export function toWireDaemonConfig(config: MutableDaemonConfig): MutableDaemonConfig {
-  if (!config.agentProfiles) return config;
-  return { ...config, agentProfiles: config.agentProfiles.map(withLegacyProfileFeatureValues) };
+  return {
+    ...config,
+    leadPersona: resolveLeadPersona(config.leadPersona),
+    ...(config.agentProfiles
+      ? { agentProfiles: config.agentProfiles.map(withLegacyProfileFeatureValues) }
+      : {}),
+  };
 }
 
 function getValueAtPath(config: MutableDaemonConfig, path: string): unknown {
@@ -313,6 +326,12 @@ const RELOADABLE_PATHS = [
   "daemon.trustedProxies",
   "daemon.git.maxProcessesPerSecond",
   "daemon.git.maxProcessConcurrency",
+  "daemon.projectDependencyRecipe",
+  "daemon.projectDependencyRecipes",
+  "daemon.leadAccountPools",
+  "daemon.leadPersona",
+  "daemon.maintenanceLeadRoute",
+  "daemon.automaticProjectDependencyDonors",
   "daemon.autoArchiveAfterMerge",
   "daemon.enableTerminalAgentHooks",
   "daemon.appendSystemPrompt",
@@ -346,6 +365,12 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["daemon.trustedProxies", "trustedProxies"],
   ["daemon.git.maxProcessesPerSecond", "git.maxProcessesPerSecond"],
   ["daemon.git.maxProcessConcurrency", "git.maxProcessConcurrency"],
+  ["daemon.projectDependencyRecipe", "projectDependencyRecipe"],
+  ["daemon.projectDependencyRecipes", "projectDependencyRecipes"],
+  ["daemon.leadAccountPools", "leadAccountPools"],
+  ["daemon.leadPersona", "leadPersona"],
+  ["daemon.maintenanceLeadRoute", "maintenanceLeadRoute"],
+  ["daemon.automaticProjectDependencyDonors", "automaticProjectDependencyDonors"],
   ["daemon.autoArchiveAfterMerge", "autoArchiveAfterMerge"],
   ["daemon.enableTerminalAgentHooks", "enableTerminalAgentHooks"],
   ["daemon.appendSystemPrompt", "appendSystemPrompt"],
@@ -533,6 +558,12 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
     ...(patch.providers !== undefined ? { providers: patch.providers } : {}),
     ...(patch.removeProviders !== undefined ? { removeProviders: patch.removeProviders } : {}),
     ...pickMetadataGenerationPatch(patch.metadataGeneration),
+    projectDependencyRecipe: patch.projectDependencyRecipe,
+    projectDependencyRecipes: patch.projectDependencyRecipes,
+    leadAccountPools: patch.leadAccountPools,
+    leadPersona: patch.leadPersona,
+    maintenanceLeadRoute: patch.maintenanceLeadRoute,
+    automaticProjectDependencyDonors: patch.automaticProjectDependencyDonors,
     ...(patch.autoArchiveAfterMerge !== undefined
       ? { autoArchiveAfterMerge: patch.autoArchiveAfterMerge }
       : {}),
@@ -647,6 +678,11 @@ export class DaemonConfigStore {
     return this.current;
   }
 
+  /** Server-only reuse, gated by the requesting renderer's explicit native-avatar lease. */
+  public nativeAvatarCredential() {
+    return resolveNativeAvatarSpeechCredential(this.lastKnownPersisted, process.env);
+  }
+
   public patch(
     partial:
       | MutableDaemonConfigPatch
@@ -689,7 +725,13 @@ export class DaemonConfigStore {
     }
     const { removeProviders = [], ...submittedPatch } = parsedPatch;
     const patch = this.foldPatchProfiles(submittedPatch);
-    const { features: speechPatch, ...configPatch } = patch;
+    const {
+      features: speechPatch,
+      projectDependencyRecipes,
+      leadAccountPools,
+      automaticProjectDependencyDonors,
+      ...configPatch
+    } = patch;
     const removedProviders = Array.from(new Set(removeProviders));
     const merged = deepMerge(this.current, configPatch);
     merged.providers = withNormalizedProvidersShownModels(merged.providers);
@@ -699,6 +741,22 @@ export class DaemonConfigStore {
       merged.skills = { selection: parsedPatch.skills.selection };
     }
     if (parsedPatch.plugins !== undefined) merged.plugins = parsedPatch.plugins;
+    if (parsedPatch.projectDependencyRecipe !== undefined)
+      merged.projectDependencyRecipe = parsedPatch.projectDependencyRecipe;
+    if (projectDependencyRecipes !== undefined)
+      merged.projectDependencyRecipes = {
+        ...this.current.projectDependencyRecipes,
+        ...projectDependencyRecipes,
+      };
+    if (leadAccountPools !== undefined) {
+      merged.leadAccountPools = mergeLeadAccountPools(this.current.leadAccountPools, leadAccountPools);
+    }
+    if (automaticProjectDependencyDonors !== undefined) {
+      merged.automaticProjectDependencyDonors = {
+        ...this.current.automaticProjectDependencyDonors,
+        ...automaticProjectDependencyDonors,
+      };
+    }
     const next = MutableDaemonConfigSchema.parse(
       normalizeMetadataGeneration(
         omitMetadataGenerationProvidersFromConfig(
@@ -1133,6 +1191,23 @@ function mergeMutableDaemonPatch(
   }
   mergeToolsDaemonPatch(next, patch);
   if (patch.usage) next.usage = patch.usage;
+  if (patch.projectDependencyRecipe !== undefined) {
+    next.projectDependencyRecipe = patch.projectDependencyRecipe;
+  }
+  if (patch.leadPersona !== undefined) next.leadPersona = patch.leadPersona;
+  if (patch.maintenanceLeadRoute !== undefined) next.maintenanceLeadRoute = patch.maintenanceLeadRoute;
+  if (patch.leadAccountPools !== undefined) next.leadAccountPools = mergeLeadAccountPools(next.leadAccountPools, patch.leadAccountPools);
+  if (patch.projectDependencyRecipes !== undefined) {
+    next.projectDependencyRecipes = {
+      ...next.projectDependencyRecipes,
+      ...patch.projectDependencyRecipes,
+    };
+  }
+  if (patch.automaticProjectDependencyDonors !== undefined)
+    next.automaticProjectDependencyDonors = {
+      ...next.automaticProjectDependencyDonors,
+      ...patch.automaticProjectDependencyDonors,
+    };
   if (patch.autoArchiveAfterMerge !== undefined) {
     next.autoArchiveAfterMerge = patch.autoArchiveAfterMerge;
   }
@@ -1184,4 +1259,22 @@ function restartRecoveryPatch(patch: SupportedMutableConfigPatch) {
     ...(patch.resumeOnStartup !== undefined ? { resumeOnStartup: patch.resumeOnStartup } : {}),
     ...(patch.resumePrompt !== undefined ? { resumePrompt: patch.resumePrompt } : {}),
   };
+}
+
+/** Patch only the named project/provider pairs; null removes that pool. */
+function mergeLeadAccountPools(
+  current: MutableDaemonConfig["leadAccountPools"],
+  patch: NonNullable<MutableDaemonConfig["leadAccountPools"]>,
+) {
+  const result = { ...current };
+  for (const [project, pools] of Object.entries(patch)) {
+    const providers = { ...result[project] };
+    for (const [provider, pool] of Object.entries(pools)) {
+      if (pool === null) delete providers[provider];
+      else providers[provider] = pool;
+    }
+    if (Object.keys(providers).length) result[project] = providers;
+    else delete result[project];
+  }
+  return result;
 }

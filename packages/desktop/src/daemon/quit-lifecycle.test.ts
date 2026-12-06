@@ -127,6 +127,7 @@ describe("quit-lifecycle", () => {
       },
       stopDesktopManagedDaemonIfNeeded: () => stopDecision.promise,
       installAppUpdateOnQuit: () => updateDecision.promise,
+      onFinalQuit: () => events.push("final-quit"),
       createUpdateDeadlineSignal: () => new AbortController().signal,
       onStopError: () => {
         events.push("stop-error");
@@ -159,6 +160,7 @@ describe("quit-lifecycle", () => {
       "prevent-default",
       "daemon-stopped",
       "update-checked",
+      "final-quit",
       "exit:0",
     ]);
 
@@ -168,8 +170,146 @@ describe("quit-lifecycle", () => {
       },
     });
 
-    expect(events.at(-1)).toBe("close-transports");
+    expect(events.at(-1)).toBe("exit:0");
     expect(events).not.toContain("second-prevent-default");
+  });
+
+  it("cleans up once and relaunches once if the app is explicitly reopened during quit", async () => {
+    const close = deferred<void>();
+    const deadline = new AbortController();
+    const events: string[] = [];
+    const lifecycle = createQuitLifecycle({
+      app: { exit: (code) => events.push(`exit:${code}`) },
+      closeTransportSessions: () => {
+        events.push("close");
+        return close.promise;
+      },
+      stopDesktopManagedDaemonIfNeeded: async () => false,
+      installAppUpdateOnQuit: async () => {
+        events.push("unexpected-update");
+        return false;
+      },
+      createUpdateDeadlineSignal: () => deadline.signal,
+      createTransportCloseDeadlineSignal: () => deadline.signal,
+      relaunchApp: () => events.push("relaunch"),
+      onStopError: () => {},
+      onUpdateError: () => {},
+    });
+    lifecycle.handleBeforeQuit({ preventDefault: () => {} });
+    lifecycle.queueRelaunchAfterQuit();
+    lifecycle.queueRelaunchAfterQuit();
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["close"]);
+    close.resolve(undefined);
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["close", "relaunch", "exit:0"]);
+  });
+
+  it("still exits without relaunch when desktop cleanup stalls", async () => {
+    const deadline = new AbortController();
+    const events: string[] = [];
+    const lifecycle = createQuitLifecycle({
+      app: { exit: (code) => events.push(`exit:${code}`) },
+      closeTransportSessions: () => new Promise<void>(() => {}),
+      stopDesktopManagedDaemonIfNeeded: async () => false,
+      installAppUpdateOnQuit: async () => false,
+      createUpdateDeadlineSignal: () => new AbortController().signal,
+      createTransportCloseDeadlineSignal: () => deadline.signal,
+      relaunchApp: () => events.push("unexpected-relaunch"),
+      onTransportCloseError: () => events.push("cleanup-timeout"),
+      onStopError: () => {},
+      onUpdateError: () => {},
+    });
+    lifecycle.handleBeforeQuit({ preventDefault: () => {} });
+    deadline.abort();
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["cleanup-timeout", "exit:0"]);
+  });
+
+  it("exits the UI without starting an update if daemon shutdown is unresponsive", async () => {
+    const stop = deferred<boolean>();
+    const deadline = new AbortController();
+    const events: string[] = [];
+    const lifecycle = createQuitLifecycle({
+      app: { exit: (code) => events.push(`exit:${code}`) },
+      closeTransportSessions: () => {},
+      stopDesktopManagedDaemonIfNeeded: () => stop.promise,
+      installAppUpdateOnQuit: async () => {
+        events.push("update");
+        return false;
+      },
+      createUpdateDeadlineSignal: () => new AbortController().signal,
+      createDaemonStopDeadlineSignal: () => deadline.signal,
+      onStopError: () => events.push("stop-error"),
+      onUpdateError: () => events.push("update-error"),
+    });
+
+    expect(lifecycle.isQuitting()).toBe(false);
+    lifecycle.handleBeforeQuit({ preventDefault: () => {} });
+    expect(lifecycle.isQuitting()).toBe(true);
+    deadline.abort();
+    await waitForQuitLifecycle();
+    stop.resolve(true);
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["stop-error", "exit:0"]);
+  });
+
+  it("hides promptly and shares one deadline across stalled transports and daemon stop", async () => {
+    const deadline = new AbortController();
+    const events: string[] = [];
+    const lifecycle = createQuitLifecycle({
+      app: { exit: (code) => events.push(`exit:${code}`) },
+      closeTransportSessions: () => new Promise<void>(() => {}),
+      createTransportCloseDeadlineSignal: () => new AbortController().signal,
+      createQuitDeadlineSignal: () => deadline.signal,
+      stopDesktopManagedDaemonIfNeeded: () => {
+        events.push("stop");
+        return new Promise<boolean>(() => {});
+      },
+      installAppUpdateOnQuit: async () => {
+        events.push("update");
+        return false;
+      },
+      createUpdateDeadlineSignal: () => new AbortController().signal,
+      onQuitAccepted: () => events.push("hide"),
+      onTransportCloseError: () => events.push("transport-timeout"),
+      onStopError: () => events.push("stop-timeout"),
+      onUpdateError: () => {},
+    });
+    lifecycle.handleBeforeQuit({ preventDefault: () => events.push("prevent-default") });
+    events.push("flush-window-state");
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["prevent-default", "flush-window-state", "hide", "stop"]);
+    deadline.abort();
+    await waitForQuitLifecycle();
+    expect(events).toEqual([
+      "prevent-default",
+      "flush-window-state",
+      "hide",
+      "stop",
+      "transport-timeout",
+      "stop-timeout",
+      "exit:0",
+    ]);
+  });
+
+  it("does not hand off to the updater if the daemon stop helper rejects", async () => {
+    const events: string[] = [];
+    const lifecycle = createQuitLifecycle({
+      app: { exit: () => events.push("exit") },
+      closeTransportSessions: () => {},
+      stopDesktopManagedDaemonIfNeeded: async () => { throw new Error("stop not confirmed"); },
+      installAppUpdateOnQuit: async () => {
+        events.push("unexpected-update");
+        return false;
+      },
+      createUpdateDeadlineSignal: () => new AbortController().signal,
+      onStopError: () => events.push("stop-error"),
+      onUpdateError: () => {},
+    });
+    lifecycle.handleBeforeQuit({ preventDefault: () => {} });
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["stop-error", "exit"]);
   });
 
   it("lets the updater own process exit when a validated update is installing", async () => {
@@ -205,9 +345,13 @@ describe("quit-lifecycle", () => {
       onUpdateError: () => {},
     });
 
-    quitLifecycle.handleBeforeQuit({ preventDefault: () => preventedQuitCount++ });
+    quitLifecycle.handleBeforeQuit({
+      preventDefault: () => preventedQuitCount++,
+    });
     await waitForQuitLifecycle();
-    quitLifecycle.handleBeforeQuit({ preventDefault: () => preventedQuitCount++ });
+    quitLifecycle.handleBeforeQuit({
+      preventDefault: () => preventedQuitCount++,
+    });
     await waitForQuitLifecycle();
 
     expect(preventedQuitCount).toBe(1);
@@ -238,11 +382,13 @@ describe("quit-lifecycle", () => {
     expect(exits).toEqual([0]);
   });
 
-  it("does not intercept a quit started by a manual update", () => {
+  it("does not intercept a quit started by a manual update", async () => {
     const events: string[] = [];
     const quitLifecycle = createQuitLifecycle({
       app: { exit: (code) => events.push(`exit:${code}`) },
-      closeTransportSessions: () => events.push("close-transports"),
+      closeTransportSessions: () => {
+        events.push("close-transports");
+      },
       stopDesktopManagedDaemonIfNeeded: async () => {
         events.push("stop-daemon");
         return false;
@@ -261,6 +407,7 @@ describe("quit-lifecycle", () => {
       preventDefault: () => events.push("prevent-default"),
     });
 
+    await waitForQuitLifecycle();
     expect(events).toEqual(["close-transports"]);
   });
 

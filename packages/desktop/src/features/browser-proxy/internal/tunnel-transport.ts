@@ -9,6 +9,13 @@ import {
   type WSTunnelHandshakeResponse,
 } from "@getpaseo/protocol/messages";
 import { buildSshSpawnEnv } from "../../../daemon/ssh-proxy.js";
+import type { RoutedBrowserTarget } from "./routed-wire.js";
+
+export type BrowserProxyTarget = HostTransportSpec | RoutedBrowserTarget;
+
+export function isRoutedBrowserTarget(target: BrowserProxyTarget): target is RoutedBrowserTarget {
+  return typeof target !== "string" && "type" in target && target.type === "routed";
+}
 
 export interface TunnelReadyLimits {
   maxFramePayloadBytes: number;
@@ -38,7 +45,7 @@ export class TunnelHandshakeError extends Error {
 export type LocalCredentialReader = NonNullable<HostTransportOptions["localCredential"]>;
 
 export interface OpenTunnelWireInput {
-  target: HostTransportSpec;
+  target: BrowserProxyTarget;
   ticket: string;
   timeoutMs?: number;
   localCredential?: LocalCredentialReader;
@@ -200,6 +207,9 @@ export async function openTunnelWireConnection(
   input: OpenTunnelWireInput,
 ): Promise<TunnelWireConnection> {
   const timeoutMs = input.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+  if (isRoutedBrowserTarget(input.target)) {
+    throw new Error("Routed targets require the registered host channel");
+  }
   const transport = createHostTransportFactory(input.target, undefined, {
     sshEnv: buildSshSpawnEnv(),
     connectTimeoutMs: timeoutMs,

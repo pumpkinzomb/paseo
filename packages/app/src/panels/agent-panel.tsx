@@ -1,3 +1,10 @@
+import { AssistantComposerModelSwitch } from "@/default-assistant/composer-model-switch";
+import { collectInternalReportSenderKeys } from "@/agent-stream/internal-report-senders";
+import {
+  AssistantConversationProvider,
+  useAssistantConversation,
+  useViewedAssistantSegment,
+} from "@/default-assistant/conversation";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useNativeSplashHold } from "@/native-splash";
 import { Button } from "@/components/ui/button";
@@ -73,7 +80,7 @@ import { useStableEvent } from "@/hooks/use-stable-event";
 import { useContainerWidthBelow } from "@/hooks/use-container-width";
 import { reconcileMissingAgentStateWithPresentAgent } from "@/panels/agent-panel-load-state";
 import { TimelineSyncStatus } from "@/timeline/sync-status";
-import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
+import { PaneProvider, usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import { useAgentFactsLine } from "@/panels/agent-facts-line";
 import { PaneSubtitle } from "@/panels/pane-subtitle";
 import { definePanel } from "@/panels/panel-registry";
@@ -93,7 +100,7 @@ import {
 } from "@/screens/agent/agent-ready-screen-bottom-anchor";
 import { WorkspaceDraftComposer } from "@/composer/draft/workspace-tab";
 import { type DraftConversation, useDraftTimeline } from "@/composer/draft/timeline";
-import { AgentTracks } from "@/panels/agent-tracks";
+import { AgentSubagentsTrack, AgentTracks } from "@/panels/agent-tracks";
 import { OverlayDismissalScope } from "@/components/ui/overlay-dismissal";
 import { ParentAgentCallout, useParentAgentId } from "@/subagents/parent";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
@@ -353,23 +360,42 @@ function resolveConversationAgentId(target: ConversationTarget): string | undefi
  * first prompt creates the agent and the tab retargets. The agent gates are idle for a draft.
  */
 export function AgentConversationPanel() {
-  const { serverId, workspaceId, target, openFileInWorkspace } = usePaneContext();
+  const pane = usePaneContext();
+  const { serverId, workspaceId, target, openFileInWorkspace } = pane;
   const { isInteractive } = usePaneFocus();
   invariant(
     target.kind === "agent" || target.kind === "draft",
     "AgentConversationPanel requires an agent or draft target",
   );
 
+  const segment = useAssistantConversation(serverId, target.kind === "agent" ? target.agentId : undefined);
+  const conversation = segment.data ?? null;
+  // Extra logical-segment lookup cannot gate opening the requested chat.
+  // Only retarget when this host positively returned the active segment.
+  useViewedAssistantSegment(serverId, pane.tabId, conversation?.activeAgentId);
+  const resolvedTarget = useMemo(
+    () => target.kind === "agent" && conversation ? { ...target, agentId: conversation.activeAgentId } : target,
+    [target, conversation],
+  );
+  const effectiveWorkspaceId = conversation?.activeWorkspaceId ?? workspaceId;
+  const resolvedPane = useMemo(
+    () => ({ ...pane, target: resolvedTarget, workspaceId: effectiveWorkspaceId }),
+    [pane, resolvedTarget, effectiveWorkspaceId],
+  );
   return (
-    <RetainedChatContent>
-      <AgentPanelContent
-        serverId={serverId}
-        workspaceId={workspaceId}
-        target={target}
-        isPaneFocused={isInteractive}
-        onOpenWorkspaceFile={openFileInWorkspace}
-      />
-    </RetainedChatContent>
+    <AssistantConversationProvider value={conversation}>
+      <PaneProvider value={resolvedPane}>
+        <RetainedChatContent>
+          <AgentPanelContent
+            serverId={serverId}
+            workspaceId={effectiveWorkspaceId}
+            target={resolvedTarget}
+            isPaneFocused={isInteractive}
+            onOpenWorkspaceFile={openFileInWorkspace}
+          />
+        </RetainedChatContent>
+      </PaneProvider>
+    </AssistantConversationProvider>
   );
 }
 
@@ -1280,6 +1306,14 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       onStartShouldSetResponderCapture={handleAttentionInteraction}
     >
       {showsComposer ? null : <SheetAgentFacts serverId={serverId} agentId={agentId} />}
+      {paneHost === "sheet" && !draft && agentState.archivedAt === null ? (
+        <AgentSubagentsTrack
+          serverId={serverId}
+          workspaceId={workspaceId}
+          agentId={agentId}
+          readOnly
+        />
+      ) : null}
       <RenderProfile id={`AgentStreamSection:${agentId}`}>
         <AgentStreamSection
           streamViewRef={streamViewRef}
@@ -1556,6 +1590,30 @@ const AgentStreamSection = memo(function AgentStreamSection({
   const bottomOverlayControlClearance = hasActiveComposer
     ? resolveComposerTrackControlClearance(isCompactFormFactor)
     : 0;
+  const selectInternalReportSenderKeys = useMemo(() => {
+    type State = ReturnType<typeof useSessionStore.getState>;
+    let previousDirectories: unknown[] = [];
+    let keys: string[] = [];
+    return (state: State) => {
+      if (!agentId) return keys;
+      const directories = Object.entries(state.sessions);
+      const inputs = directories.flatMap(([host, session]) => [
+        host,
+        session.agents,
+        session.agentDetails,
+      ]);
+      if (shallow(previousDirectories, inputs)) return keys;
+      previousDirectories = inputs;
+      keys = collectInternalReportSenderKeys(directories, { serverId, agentId });
+      return keys;
+    };
+  }, [agentId, serverId]);
+  const reportSenderKeys = useStoreWithEqualityFn(
+    useSessionStore,
+    selectInternalReportSenderKeys,
+    shallow,
+  );
+  const internalReportSenderKeys = useMemo(() => new Set(reportSenderKeys), [reportSenderKeys]);
   const streamItemsRaw = useAgentStreamTail(serverId, agentId);
   const pendingMessageSubmissions = useSessionStore(
     useShallow((state) =>
@@ -1630,6 +1688,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
       serverId={serverId}
       context={agent}
       streamItems={streamItems}
+      internalReportSenderKeys={internalReportSenderKeys}
       pendingPermissions={pendingPermissions}
       routeBottomAnchorRequest={routeBottomAnchorRequest}
       isAuthoritativeHistoryReady={hasAppliedAuthoritativeHistory}
@@ -1732,19 +1791,21 @@ const AgentComposerSection = memo(function AgentComposerSection({
   }
 
   return (
-    <ActiveAgentComposer
-      agentId={agentId}
-      serverId={serverId}
-      isPaneFocused={isPaneFocused}
-      cwd={cwd}
-      isSubmitLoading={isSubmitLoading}
-      agentInputDraft={agentInputDraft}
-      editingSession={editingSession}
-      onAttentionInputFocus={onAttentionInputFocus}
-      onAttentionPromptSend={onAttentionPromptSend}
-      onComposerHeightChange={onComposerHeightChange}
-      onMessageSent={onMessageSent}
-    />
+    <AssistantComposerModelSwitch key={JSON.stringify([serverId, agentId])} serverId={serverId} agentId={agentId}>
+      <ActiveAgentComposer
+        agentId={agentId}
+        serverId={serverId}
+        isPaneFocused={isPaneFocused}
+        cwd={cwd}
+        isSubmitLoading={isSubmitLoading}
+        agentInputDraft={agentInputDraft}
+        editingSession={editingSession}
+        onAttentionInputFocus={onAttentionInputFocus}
+        onAttentionPromptSend={onAttentionPromptSend}
+        onComposerHeightChange={onComposerHeightChange}
+        onMessageSent={onMessageSent}
+      />
+    </AssistantComposerModelSwitch>
   );
 });
 

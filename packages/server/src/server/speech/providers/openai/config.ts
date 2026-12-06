@@ -6,6 +6,16 @@ import type { STTConfig } from "./stt.js";
 import type { TTSConfig } from "./tts.js";
 
 export const DEFAULT_OPENAI_TTS_MODEL = "tts-1";
+/** Explicit avatar opt-in may reuse voice STT, then TTS credentials. Never export this to the app. */
+export function resolveNativeAvatarSpeechCredential(
+  persisted: PersistedConfig,
+  env: NodeJS.ProcessEnv,
+) {
+  return (
+    resolveStt(persisted.features?.voiceMode?.stt, env) ??
+    resolveTts(persisted.features?.voiceMode?.tts, env)
+  );
+}
 export type OpenAiSttFeature = "dictation" | "voiceMode";
 
 export interface OpenAiSpeechProviderConfig {

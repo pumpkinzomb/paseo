@@ -81,6 +81,37 @@ export function requirePlannedWorkspaceServicePort(
   return port;
 }
 
+/** Reattach only a separately proven live service before allocating any new ports. */
+export function adoptWorkspaceServicePort(
+  workspaceId: string,
+  scriptName: string,
+  port: number,
+): () => void {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid retained service port");
+  const plan = workspaceServicePortPlans.get(workspaceId) ?? new Map<string, number>();
+  const owner = dynamicPortOwners.get(port);
+  if (
+    pendingWorkspaceServicePortPlans.has(workspaceId) ||
+    (owner !== undefined && owner !== toServiceOwner(workspaceId, scriptName)) ||
+    [...plan].some(([name, planned]) => name !== scriptName && planned === port) ||
+    (plan.has(scriptName) && plan.get(scriptName) !== port)
+  ) {
+    throw new Error("Retained workspace service port is already owned");
+  }
+  // An existing plan must not lose its reservation when adoption fails.
+  const alreadyOwned = plan.has(scriptName);
+  if (alreadyOwned) return () => {};
+  reserveDynamicPort({ workspaceId, scriptName, port });
+  plan.set(scriptName, port);
+  workspaceServicePortPlans.set(workspaceId, plan);
+  return () => {
+    if (workspaceServicePortPlans.get(workspaceId) !== plan || plan.get(scriptName) !== port) return;
+    plan.delete(scriptName);
+    releaseDynamicPort({ workspaceId, scriptName, port });
+    if (!plan.size) workspaceServicePortPlans.delete(workspaceId);
+  };
+}
+
 export function releaseWorkspaceServicePortPlan(workspaceId: string): void {
   const pendingToken = pendingWorkspaceServicePortPlanTokens.get(workspaceId);
   if (pendingToken) pendingToken.isReleased = true;

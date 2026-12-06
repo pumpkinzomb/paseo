@@ -18,6 +18,10 @@ export function normalizeWorkspaceTabTarget(
   if (value.kind === "new_tab") {
     return { kind: "new_tab" };
   }
+  if (value.kind === "avatar") {
+    const agentId = trimNonEmpty(value.agentId);
+    return agentId ? { kind: "avatar", agentId } : { kind: "avatar" };
+  }
   if (value.kind === "agent") {
     const agentId = trimNonEmpty(value.agentId);
     return agentId ? { kind: "agent", agentId } : null;
@@ -135,6 +139,9 @@ function secondaryWorkspaceTabTargetsEqual(
   left: WorkspaceTabTarget,
   right: WorkspaceTabTarget,
 ): boolean {
+  if (left.kind === "avatar" && right.kind === "avatar") {
+    return left.agentId === right.agentId;
+  }
   if (left.kind === "browser" && right.kind === "browser") {
     return left.browserId === right.browserId;
   }
@@ -202,6 +209,9 @@ export function buildDeterministicWorkspaceTabId(target: WorkspaceTabTarget): st
   }
   if (target.kind === "draft") {
     return target.draftId;
+  }
+  if (target.kind === "avatar") {
+    return target.agentId ? `avatar_agent_${target.agentId}` : "avatar_choose";
   }
   if (target.kind === "agent") {
     return `agent_${target.agentId}`;

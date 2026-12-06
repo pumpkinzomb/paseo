@@ -22,9 +22,14 @@ export interface BrowserRecord {
   viewport: BrowserViewport;
   routingMode?: BrowserRoutingMode;
   createdAt: number;
+  /** Agent browser records are live-only, never restored into the personal partition. */
+  agentScopeKey?: string;
+  agentNetworkMode?: "remote-loopback" | "remote-public";
 }
 
-export type BrowserRecordPatch = Partial<Omit<BrowserRecord, "browserId" | "createdAt">>;
+export type BrowserRecordPatch = Partial<
+  Omit<BrowserRecord, "browserId" | "createdAt" | "agentScopeKey" | "agentNetworkMode">
+>;
 
 export interface BrowserIndexState {
   browsersById: Record<string, BrowserRecord>;
@@ -143,6 +148,8 @@ export function createBrowserRecord(input: {
   routingMode?: BrowserRoutingMode;
   profileSlug?: string;
   now: number;
+  agentScopeKey?: string;
+  agentNetworkMode?: BrowserRecord["agentNetworkMode"];
 }): BrowserRecord {
   const url = input.initialUrl == null ? "about:blank" : normalizeBrowserUrl(input.initialUrl);
   return {
@@ -158,6 +165,8 @@ export function createBrowserRecord(input: {
     viewport: RESPONSIVE_BROWSER_VIEWPORT,
     ...(input.routingMode ? { routingMode: input.routingMode } : {}),
     createdAt: input.now,
+    ...(input.agentScopeKey ? { agentScopeKey: input.agentScopeKey } : {}),
+    ...(input.agentNetworkMode ? { agentNetworkMode: input.agentNetworkMode } : {}),
   };
 }
 
@@ -235,10 +244,12 @@ export function sanitizeBrowsersForPersist(state: BrowserIndexState): {
 } {
   return {
     browsersById: Object.fromEntries(
-      Object.entries(state.browsersById).map(([browserId, browser]) => [
-        browserId,
-        { ...browser, isLoading: false, lastError: null },
-      ]),
+      Object.entries(state.browsersById)
+        .filter(([, browser]) => !browser.agentScopeKey)
+        .map(([browserId, browser]) => [
+          browserId,
+          { ...browser, isLoading: false, lastError: null },
+        ]),
     ),
   };
 }

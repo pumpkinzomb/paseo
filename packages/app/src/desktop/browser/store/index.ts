@@ -1,6 +1,9 @@
 import { useSyncExternalStore } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { BrowserAutomationBrowserIdSchema } from "@getpaseo/protocol/browser-automation/rpc-schemas";
+import {
+  AGENT_BROWSER_ID_PREFIX,
+  BrowserAutomationBrowserIdSchema,
+} from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
@@ -35,6 +38,8 @@ interface BrowserStoreState extends BrowserIndexState {
     initialUrl?: string;
     routingMode?: BrowserRoutingMode;
     profileSlug?: string;
+    agentScopeKey?: string;
+    agentNetworkMode?: BrowserRecord["agentNetworkMode"];
   }) => string;
   updateBrowser: (browserId: string, patch: BrowserRecordPatch) => void;
   setBrowserViewport: (browserId: string, viewport: BrowserViewport) => void;
@@ -42,7 +47,7 @@ interface BrowserStoreState extends BrowserIndexState {
   removeBrowser: (browserId: string) => void;
 }
 
-function createBrowserId(): string {
+function createBrowserId(agentOnly = false): string {
   let browserId: string;
   if (typeof globalThis.crypto?.randomUUID === "function") {
     browserId = globalThis.crypto.randomUUID();
@@ -50,7 +55,9 @@ function createBrowserId(): string {
     const randomSuffix = Math.random().toString(16).slice(2) || "0";
     browserId = `${Date.now()}-${randomSuffix}`;
   }
-  return BrowserAutomationBrowserIdSchema.parse(browserId);
+  return BrowserAutomationBrowserIdSchema.parse(
+    agentOnly ? AGENT_BROWSER_ID_PREFIX + browserId : browserId,
+  );
 }
 
 export const useBrowserStore = create<BrowserStoreState>()(
@@ -58,13 +65,15 @@ export const useBrowserStore = create<BrowserStoreState>()(
     (set) => ({
       browsersById: {},
       createBrowser: (input) => {
-        const browserId = createBrowserId();
+        const browserId = createBrowserId(Boolean(input?.agentScopeKey));
         const record = createBrowserRecord({
           browserId,
           initialUrl: input?.initialUrl,
           routingMode: input?.routingMode,
           profileSlug: input?.profileSlug,
           now: Date.now(),
+          agentScopeKey: input?.agentScopeKey,
+          agentNetworkMode: input?.agentNetworkMode,
         });
 
         set((state) => ({
@@ -113,6 +122,8 @@ export function createWorkspaceBrowser(input?: {
   initialUrl?: string;
   routingMode?: BrowserRoutingMode;
   profileSlug?: string;
+  agentScopeKey?: string;
+  agentNetworkMode?: BrowserRecord["agentNetworkMode"];
 }): {
   browserId: string;
   url: string;

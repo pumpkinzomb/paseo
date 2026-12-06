@@ -38,11 +38,17 @@ function sourceTimelineItem(item: StreamItem): AgentTimelineItem | null {
         text: item.text,
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
+        ...(item.source ? { source: item.source } : {}),
+        ...(item.voiceCallId ? { voiceCallId: item.voiceCallId } : {}),
+        ...(item.avatarGesture ? { avatarGesture: item.avatarGesture } : {}),
+        ...(item.avatarAction ? { avatarAction: item.avatarAction } : {}),
       };
     case "assistant_message":
       return {
         type: "assistant_message",
         text: item.text,
+        ...(item.source ? { source: item.source } : {}),
+        ...(item.voiceCallId ? { voiceCallId: item.voiceCallId } : {}),
         ...(item.messageId ? { messageId: item.messageId } : {}),
       };
     case "thought":

@@ -1,7 +1,11 @@
+import { SidebarProactiveSuggestions } from "./sidebar/sidebar-proactive-suggestions";
+import { SidebarLeadIdentitySheet } from "./sidebar/sidebar-lead-identity";
+import { SidebarConnectedDevicesMenu } from "./sidebar/sidebar-connected-devices";
 import { SidebarViewSlot } from "@/plugins/sidebar-view";
 import { useAddHost } from "@/hosts/add-host";
 import {
   CircleGauge,
+  CircleUserRound,
   FolderPlus,
   GitBranch,
   Server,
@@ -456,6 +460,10 @@ function SidebarFooter({
   handleOpenHostSettings: (serverId: string) => void;
   onBeforeNavigate?: () => void;
 }) {
+  const { t } = useTranslation();
+  const [identityOpen, setIdentityOpen] = useState(false);
+  const openIdentity = useCallback(() => setIdentityOpen(true), []);
+  const closeIdentity = useCallback(() => setIdentityOpen(false), []);
   const newAgentKeys = useShortcutKeys("new-agent");
   const settingsKeys = useShortcutKeys("toggle-settings");
   const isCompactLayout = useIsCompactFormFactor();
@@ -481,6 +489,7 @@ function SidebarFooter({
     <UsageSidebarRoot>
       <View style={styles.footerContainer} testID="sidebar-footer">
         <SidebarFooterRows onBeforeNavigate={onBeforeNavigate} />
+        <SidebarProactiveSuggestions />
         <View
           style={styles.sidebarFooter}
           onLayout={handleRowLayout}
@@ -503,11 +512,22 @@ function SidebarFooter({
               onOpenHostSettings={handleOpenHostSettings}
             />
           ) : null}
+          {isInline("devices") ? <SidebarConnectedDevicesMenu /> : null}
+          {isInline("identity") ? (
+            <FooterIconButton
+              onPress={openIdentity}
+              testID="sidebar-identity"
+              label={t("leadIdentity.title")}
+              icon={CircleUserRound}
+            />
+          ) : null}
+          <SidebarLeadIdentitySheet visible={identityOpen} onClose={closeIdentity} />
           <View style={styles.footerSpacer} />
           {isInline("help") ? <SidebarHelpMenu /> : null}
           {overflow.length > 0 ? (
             <SidebarFooterOverflowMenu
               actions={overflow}
+              onIdentity={openIdentity}
               labels={labels}
               onAddProject={handleOpenProject}
               onSettings={handleSettings}

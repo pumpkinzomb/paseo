@@ -624,6 +624,7 @@ export function createPluginWorker(options: {
           provider: source.provider,
           providers: source.providers ? [...source.providers] : undefined,
           refresh: source.refresh,
+          ...(source.verifiesDormantAccount === true ? { verifiesDormantAccount: true } : {}),
           icon: source.icon
             ? await readPluginProviderIcon(message.pluginDirectory, source.icon)
             : undefined,

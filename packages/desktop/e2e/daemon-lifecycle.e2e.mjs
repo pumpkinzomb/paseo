@@ -1,3 +1,4 @@
+import { assertDesktopTestWindowPolicy } from "./support/window-policy.mjs";
 import { verifyAttachedDaemonControls } from "./daemon-lifecycle-renderer.electron.mjs";
 import { once } from "node:events";
 import assert from "node:assert/strict";
@@ -15,6 +16,8 @@ import {
 } from "@getpaseo/server/daemon-control";
 
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
+assertDesktopTestWindowPolicy();
+
 const root = await mkdtemp(path.join(tmpdir(), "paseo desktop lifecycle "));
 const home = path.join(root, "daemon");
 const env = Object.fromEntries(

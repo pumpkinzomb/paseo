@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   collectImageFilesFromClipboardData,
+  collectTransferredFiles,
   filesToImageAttachments,
+  readImagePasteWithDesktopFallback,
 } from "./image-attachments-from-files";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
 import type { AttachmentStore } from "@/attachments/types";
@@ -98,6 +100,41 @@ describe("collectImageFilesFromClipboardData", () => {
     expect(files).toEqual([{ file: imagePng, mimeType: "image/png" }]);
   });
 
+  it("allows the desktop fallback for empty Chromium image placeholders", async () => {
+    const empty = new File([], "screenshot.png", { type: "image/png" });
+    const files = collectImageFilesFromClipboardData({
+      files: [empty],
+      items: [createClipboardItem({ kind: "file", type: "image/png", file: empty })],
+    });
+    expect(files).toEqual([]);
+    const result = await readImagePasteWithDesktopFallback(files, async () => "iVBORw==");
+    expect(result[0]?.file.size).toBe(4);
+  });
+
+  it("recovers clipboard images exposed only through the file list", () => {
+    const file = new File(["image"], "Screenshot.PNG", { type: "" });
+    const files = collectImageFilesFromClipboardData({ files: [file], items: [] });
+    expect(files).toEqual([{ file, mimeType: "image/png" }]);
+  });
+
+  it("uses the file MIME when an item does not report a MIME", () => {
+    const file = new File(["image"], "paste.png", { type: "image/png" });
+    const files = collectImageFilesFromClipboardData({
+      items: [createClipboardItem({ kind: "file", type: "", file })],
+    });
+    expect(files).toEqual([{ file, mimeType: "image/png" }]);
+  });
+
+  it("does not attach the same file from both transfer representations", () => {
+    const file = new File(["image"], "paste.png", { type: "image/png" });
+    expect(
+      collectImageFilesFromClipboardData({
+        files: [file],
+        items: [createClipboardItem({ kind: "file", type: "image/png", file })],
+      }),
+    ).toEqual([{ file, mimeType: "image/png" }]);
+  });
+
   it("ignores SVG clipboard files", () => {
     const svgFile = new File(["<svg />"], "logo.svg", {
       type: "image/svg+xml",
@@ -118,6 +155,21 @@ describe("collectImageFilesFromClipboardData", () => {
 
   it("returns an empty array when clipboard data is missing", () => {
     expect(collectImageFilesFromClipboardData(undefined)).toEqual([]);
+  });
+});
+
+describe("collectTransferredFiles", () => {
+  it("recovers a dropped file from the items list without treating the URL as a file", () => {
+    const file = new File(["image"], "drop.png", { type: "image/png" });
+    expect(
+      collectTransferredFiles({
+        files: [],
+        items: [
+          createClipboardItem({ kind: "string", type: "text/uri-list" }),
+          createClipboardItem({ kind: "file", type: file.type, file }),
+        ],
+      }),
+    ).toEqual([file]);
   });
 });
 
@@ -166,5 +218,28 @@ describe("filesToImageAttachments", () => {
 
     expect(attachment?.storageType).toBe("web-indexeddb");
     expect(attachment?.byteSize).toBe(4 * 1024 * 1024);
+  });
+});
+
+describe("readImagePasteWithDesktopFallback", () => {
+  it("recovers a PNG when the paste event delivered no files", async () => {
+    const results = await readImagePasteWithDesktopFallback([], async () => "iVBORw==");
+    expect(results).toHaveLength(1);
+    expect(results[0]?.file.name).toBe("pasted-image.png");
+    expect(results[0]?.mimeType).toBe("image/png");
+    expect(Array.from(new Uint8Array(await results[0]!.file.arrayBuffer()))).toEqual([
+      137, 80, 78, 71,
+    ]);
+  });
+
+  it("leaves normal images untouched and does not query the desktop clipboard twice", async () => {
+    const file = new File(["image"], "paste.png", { type: "image/png" });
+    const files = [{ file, mimeType: "image/png" }];
+    await expect(
+      readImagePasteWithDesktopFallback(files, async () => {
+        throw new Error("should not run");
+      }),
+    ).resolves.toBe(files);
+    await expect(readImagePasteWithDesktopFallback([], async () => null)).resolves.toEqual([]);
   });
 });

@@ -107,6 +107,8 @@ export interface UsageSourceRegistration {
    * not retried. Use it when each fetch costs the user something, such as a vendor's quota check.
    */
   refresh?: "automatic" | "manual";
+  /** Built-in sources must recheck the discovered account against the very credential they use to fetch. */
+  verifiesDormantAccount?: boolean;
   /** Accounts for this scope only. The same key in any scope identifies the same account. */
   discover(scope: UsageScope): Promise<UsageAccount[]>;
   /** Re-reads the login store; never writes it. */

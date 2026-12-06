@@ -28,6 +28,10 @@ vi.mock("expo-router", () => ({
   usePathname: () => pathnameState.value,
 }));
 
+vi.mock("@/hooks/use-is-local-daemon", () => ({
+  useLocalDaemonServerIdState: () => ({ status: "resolved", serverId: null }),
+}));
+
 import {
   createSidebarWorkspaceEntry,
   type SidebarProjectEntry,

@@ -64,6 +64,27 @@ describe.each(
     expect(published).toEqual([1, 2, 3]);
   });
 
+  it("records a reaction without duplicating a row and invalidates older revisions", async () => {
+    const timeline = createTimeline();
+    const scope = root("lead");
+    const head = await timeline.create(scope, { epoch: "initial" });
+    const { commits } = await timeline.append(scope, [
+      { item: { type: "user_message", text: "real prompt", clientMessageId: "admitted" }, providerMessageId: "native" },
+      { item: { type: "user_message", text: "rejected prompt", clientMessageId: "rejected" }, rejected: true },
+    ]);
+    const input = { seq: commits[0]!.row.seq, reaction: "👍" as const, epoch: head.epoch, admits: () => true };
+    expect(await timeline.setLeadMessageReaction(scope, { ...input, admits: () => false })).toBeNull();
+    expect(await timeline.setLeadMessageReaction(scope, { ...input, seq: commits[1]!.row.seq })).toBeNull();
+    const revised = await timeline.setLeadMessageReaction(scope, input);
+    expect(revised?.epoch).not.toBe(head.epoch);
+    expect(revised?.seq).toBe(commits[1]!.row.seq);
+    expect(await timeline.setLeadMessageReaction(scope, input)).toBeNull();
+    expect(await timeline.readRows(scope)).toMatchObject([
+      { item: { text: "real prompt", leadReaction: "👍" }, providerMessageId: "native" },
+      { item: { text: "rejected prompt" }, rejected: true },
+    ]);
+  });
+
   it("keeps the provider that wrote each row, and a merged row the one it started with", async () => {
     const timeline = createTimeline();
     await timeline.create(root("a"), { epoch: "e" });

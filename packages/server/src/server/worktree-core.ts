@@ -1,3 +1,5 @@
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type {
   PluginWorktreeCreateInput,
   PluginWorktreeCreateRequest,
@@ -241,6 +243,79 @@ async function tryCreateWithWorktreeManager(options: {
     },
   });
   return { worktree, preparedBranchOff };
+}
+
+/**
+ * Plan a branch-off inside an already-authorized external project parent.
+ * The normal before hook sees the actual destination. A hook may veto but
+ * cannot substitute the repository, branch, base, checkout, slug or path
+ * after the daemon selected this exact enrollment authority.
+ */
+export async function prepareExternalBranchOff(
+  options: {
+    input: CreateWorktreeCoreInput;
+    projectParent: string;
+    expectedProjectRoot: string;
+  },
+  deps: CreateWorktreeCoreDeps,
+): Promise<{ request: PluginWorktreeCreateRequest; baseCommit: string }> {
+  const { input, projectParent, expectedProjectRoot } = options;
+  const repoRoot = await resolveWorktreeRepoRoot(input, deps.workspaceGitService);
+  if (
+    repoRoot !== expectedProjectRoot ||
+    !path.isAbsolute(projectParent) ||
+    path.normalize(projectParent) !== projectParent ||
+    input.action === "checkout" ||
+    input.checkoutSource !== undefined ||
+    input.githubPrNumber !== undefined
+  ) {
+    throw Error("External storage accepts only a fresh branch-off in the exact registered project");
+  }
+  const forge = await resolveForge(repoRoot, deps, {
+    action: "branch-off",
+    worktreeSlug: "external",
+  });
+  const intent = await resolveWorktreeCreationIntent(
+    {
+      action: "branch-off",
+      refName: input.refName,
+      branchName: input.branchName?.trim(),
+      worktreeSlug: input.worktreeSlug
+        ? normalizeWorktreeSlug(input.worktreeSlug)
+        : normalizeWorktreeSlug(createNameId()),
+    },
+    repoRoot,
+    {
+      forge: forge.forge,
+      forgeService: forge.service,
+      resolveDefaultBranch: (root) => resolveDefaultBranch(root, deps),
+      fetchRef: ({ repoRoot: cwd, sources, destination }) =>
+        fetchFirstAvailableRef({ cwd, sources, destination }),
+    },
+  );
+  if (intent.kind !== "branch-off") throw Error("External worktree must create a fresh branch");
+  const slug = normalizeWorktreeSlug(input.worktreeSlug ?? intent.branchName);
+  const base = await runGitCommand(
+    ["rev-parse", "--verify", "--end-of-options", `${intent.baseBranch}^{commit}`],
+    { cwd: repoRoot },
+  );
+  const baseCommit = base.stdout.trim();
+  if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(baseCommit)) {
+    throw Error("Invalid external worktree base commit");
+  }
+  const checkout = await runGitCommand(["rev-parse", "--show-toplevel"], { cwd: input.cwd });
+  const expected = describeCreationRequest(intent, {
+    repoRoot,
+    sourceCheckout: checkout.stdout.trimEnd(),
+    slug,
+    path: path.join(projectParent, slug),
+  });
+  const transformed =
+    (await deps.lifecycle?.before("worktree.create.before", { ...expected })) ?? expected;
+  if (!isDeepStrictEqual(expected, transformed)) {
+    throw Error("The worktree creation hook attempted to change the approved external task");
+  }
+  return { request: expected, baseCommit };
 }
 
 function describeCreationRequest(

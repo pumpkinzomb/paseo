@@ -40,6 +40,7 @@ export function createDesktopWindowOwner<TAgentTarget>(
 ): DesktopWindowOwner<TAgentTarget> {
   const pendingProjects = new PendingOpenProjectStore();
   let agentWindowCreation: Promise<void> | null = null;
+  let activationWindowCreation: Promise<void> | null = null;
 
   const open = async (input: {
     initialRoute: string | null;
@@ -92,7 +93,26 @@ export function createDesktopWindowOwner<TAgentTarget>(
       if (deliverable) window.sendAgent(deliverable);
     },
     async restoreWhenActivated() {
-      if (port.windows().length === 0) await owner.openPrimary();
+      if (activationWindowCreation) {
+        await activationWindowCreation;
+        return;
+      }
+      const windows = port.windows().filter((candidate) => !candidate.isDestroyed());
+      const focused = port.focusedWindow();
+      const window =
+        (focused && !focused.isDestroyed() ? focused : null) ??
+        windows.find((candidate) => candidate.isVisible() && !candidate.isMinimized()) ??
+        windows[0];
+      if (window) {
+        if (window.isMinimized()) window.restore();
+        if (!window.isVisible()) window.show();
+        window.focus();
+        return;
+      }
+      activationWindowCreation = owner.openPrimary().finally(() => {
+        activationWindowCreation = null;
+      });
+      await activationWindowCreation;
     },
     takePendingProject: (webContentsId) => pendingProjects.take(webContentsId),
   };

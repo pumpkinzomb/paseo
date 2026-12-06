@@ -817,7 +817,7 @@ describe("createSqliteAgentMessageQueueStore persistence & schema", () => {
         "agent_message_queues",
       ),
     );
-    expect(version).toEqual({ version: 1, min_reader_version: 1 });
+    expect(version).toEqual({ version: 3, min_reader_version: 3 });
 
     const store = createSqliteAgentMessageQueueStore(database);
     expect(await store.listByRecipient("agent-1")).toEqual([]);

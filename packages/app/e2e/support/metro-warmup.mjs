@@ -1,7 +1,13 @@
 /** @param {number} port */
 export async function warmMetro(port) {
+  // Cold desktop bundles can take several minutes on smaller build hosts.
+  // Keep the default and all actual browser assertions unchanged.
+  const configured = Number(process.env.E2E_METRO_WARMUP_TIMEOUT_MS ?? 120_000);
+  const timeoutMs = Number.isInteger(configured) && configured >= 120_000
+    ? Math.min(configured, 600_000)
+    : 120_000;
   const origin = `http://127.0.0.1:${port}`;
-  const documentResponse = await fetch(origin, { signal: AbortSignal.timeout(120_000) });
+  const documentResponse = await fetch(origin, { signal: AbortSignal.timeout(timeoutMs) });
   if (!documentResponse.ok) {
     throw new Error(`Metro document warmup failed with HTTP ${documentResponse.status}`);
   }
@@ -15,7 +21,7 @@ export async function warmMetro(port) {
   for (const source of scriptSources) {
     const scriptUrl = new URL(source, origin);
     if (scriptUrl.origin !== origin) continue;
-    const response = await fetch(scriptUrl, { signal: AbortSignal.timeout(120_000) });
+    const response = await fetch(scriptUrl, { signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) {
       throw new Error(
         `Metro bundle warmup failed for ${scriptUrl.pathname}: HTTP ${response.status}`,

@@ -248,10 +248,7 @@ export function shouldOpenUrlInProxiedWorkspaceBrowser(input: {
   url: string;
   routing: HostBrowserRouting;
 }): boolean {
-  return (
-    input.isElectron &&
-    isLoopbackBrowserUrl(input.url) &&
-    input.routing.kind === "remote" &&
-    input.routing.support === "supported"
-  );
+  // Keep a remote service link in its host context even when the proxy is not ready.
+  // The browser pane can show the connection issue instead of opening this Mac's localhost.
+  return input.isElectron && isLoopbackBrowserUrl(input.url) && input.routing.kind === "remote";
 }

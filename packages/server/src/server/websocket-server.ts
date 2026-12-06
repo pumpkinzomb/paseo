@@ -6,18 +6,26 @@ import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import {
   createAgentMessageDelivery,
   createMemoryAgentMessageQueueStore,
+  RecoveredMessageScopeError,
   type AgentMessageDelivery,
   type AgentMessageQueueStore,
 } from "./agent/agent-messages/index.js";
 import { createAgentQueueBackend, type AgentQueueBackend } from "./session/agent-queue-source.js";
 import {
+  AgentTurnBusyError,
   sendPreparedPromptToAgent,
   waitForAgentRunStartWithTimeout,
   waitForQueuedRunStart,
 } from "./agent/agent-prompt.js";
 import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
-import { loadAgentHistory } from "./agent/agent-loading.js";
+import { ensureAgentLoaded, loadAgentHistory } from "./agent/agent-loading.js";
+import { writeUploadedImage } from "./file-upload/index.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
+import { ProjectLeadReports } from "./agent/project-lead-reports.js";
+import { isPersonalMemoryLead, OwnerMemory } from "./agent/owner-memory.js";
+import { ProactiveSuggestions } from "./agent/proactive-suggestions.js";
+import { ProjectRetrospectives } from "./agent/project-retrospectives.js";
+import { ProjectRetrospectiveStore } from "./agent/project-retrospective-store.js";
 import { HOST_ROUTE_OPCODE } from "@getpaseo/protocol/binary-frames/index";
 import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { ConnectedHosts } from "./connected-hosts/index.js";
@@ -36,6 +44,7 @@ import {
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 import { CreationService } from "./creation/index.js";
 import { MessageReceipts } from "./message-receipts/index.js";
+import { createGmailLeadWake } from "./plugins/builtin/gmail-lead-wake.js";
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage, Server as HTTPServer } from "http";
 import { join } from "path";
@@ -145,6 +154,7 @@ import {
   type DaemonAuthConfig,
 } from "./auth.js";
 import { resolveSessionAdmission } from "./session-admission-auth.js";
+import { isAuthenticatedOwnerTaskSource } from "./owner-task-storage-admission.js";
 import {
   WebSocketRuntimeMetricsWindow,
   type WebSocketRuntimeCounters,
@@ -187,6 +197,7 @@ export interface ExternalSocketMetadata {
 }
 
 export interface SessionAdmission {
+  nativeOwnerCredentialVerified?: true;
   principalId: string;
   permissions: readonly DaemonPermission[];
   hubExecutionAgents?: HubExecutionAgents;
@@ -218,6 +229,9 @@ interface WebSocketConnectionIdentity {
 }
 
 interface WebSocketServerConfig {
+  nativeDesktopOwnerStorage?: boolean;
+  installedOwnerStorage?: () => Promise<boolean>;
+  isolatedOwnerStorageProjectIds?: readonly string[];
   allowedOrigins?: Set<string>;
   hostnames?: HostnamesConfig;
   getAllowedOrigins?: () => Set<string>;
@@ -538,6 +552,7 @@ interface PluginSessionConnection extends SessionConnectionBase {
 type SessionConnection = ReconnectableSessionConnection | PluginSessionConnection;
 
 interface SocketSessionOptions {
+  isOwnerTaskSourceCurrent?: (source: object) => boolean;
   principalId: string;
   sourceId?: string;
   clientId: string;
@@ -647,6 +662,18 @@ export class VoiceAssistantWebSocketServer {
   readonly agentMessages: AgentMessageDelivery;
   /** Synced agent queues. Callers evict an agent's partition when it is archived or deleted. */
   readonly agentQueue: AgentQueueBackend;
+  readonly wakeForGmail: ReturnType<typeof createGmailLeadWake>;
+  private readonly contextRecoveryStop = new AbortController();
+  private readonly nativeOwnerCredentialSockets = new WeakSet<object>();
+  private readonly nativeDesktopOwnerStorage: boolean;
+  private readonly installedOwnerStorage?: () => Promise<boolean>;
+  private readonly isolatedOwnerStorageProjectIds: readonly string[];
+  private readonly durableContextRecovery: boolean;
+  readonly projectLeadReports: ProjectLeadReports;
+  private readonly ownerMemory: OwnerMemory;
+  private unsubscribeMemoryCompaction?: () => void;
+  private readonly proactiveSuggestions: ProactiveSuggestions;
+  readonly projectRetrospectives: ProjectRetrospectives;
   private readonly creationService: CreationService;
   private readonly projectRegistry: ProjectRegistry;
   private readonly workspaceRegistry: WorkspaceRegistry;
@@ -806,6 +833,12 @@ export class VoiceAssistantWebSocketServer {
     this.orchestrationSkills = orchestrationSkills;
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
+    this.durableContextRecovery = agentMessageQueueStore !== undefined;
+    this.nativeDesktopOwnerStorage = wsConfig.nativeDesktopOwnerStorage === true;
+    this.installedOwnerStorage = wsConfig.installedOwnerStorage;
+    this.isolatedOwnerStorageProjectIds = Object.freeze([
+      ...new Set(wsConfig.isolatedOwnerStorageProjectIds),
+    ]);
     this.agentMessages = createAgentMessageDelivery({
       store: resolveAgentMessageQueueStore(agentMessageQueueStore),
       paseoHome,
@@ -823,7 +856,11 @@ export class VoiceAssistantWebSocketServer {
           logger: this.logger,
           purpose: "history",
         });
-        return agentManager.getTimeline(agentId);
+        // A rejected send can still leave a display row with its exact ID. It is
+        // not evidence of provider admission and cannot settle a recovered queue item.
+        return (await agentManager.getTimelineRows(agentId))
+          .filter((row) => row.rejected !== true)
+          .map((row) => row.item);
       },
       onDelivered: async ({ recipientId, id, fingerprint }) => {
         if (fingerprint)
@@ -857,6 +894,28 @@ export class VoiceAssistantWebSocketServer {
         ),
       onStop: (notify) => agentManager.onStop(notify),
       dispatch: async (batch) => {
+        const recovered = batch.recoveredBinding;
+        const sameLiveSession = () => {
+          if (!recovered) return true;
+          const agent = agentManager.getAgent(batch.recipientId);
+          return this.connectionLifecycle === "accepting" &&
+            agent?.provider === recovered.provider &&
+            agent.persistence?.sessionId === recovered.sessionId &&
+            !agent.owner &&
+            !agent.internal &&
+            agent.labels["paseo.role"] === "assistant" &&
+            !agent.labels["paseo.parent-agent-id"];
+        };
+        if (recovered) {
+          if (!await this.canRecoverContext(batch.recipientId, recovered)) {
+            throw new RecoveredMessageScopeError();
+          }
+          await ensureAgentLoaded(batch.recipientId, {agentManager, agentStorage, logger: this.logger});
+          if (!sameLiveSession()) throw new RecoveredMessageScopeError();
+          if (agentManager.hasPendingPermissions(batch.recipientId)) {
+            throw new AgentTurnBusyError("Recovered message is waiting for the session");
+          }
+        }
         const send = {
           agentManager,
           agentStorage,
@@ -864,8 +923,16 @@ export class VoiceAssistantWebSocketServer {
           prompt: batch.prompt,
           ...(batch.uploadedImages.length > 0 ? { uploadedImages: batch.uploadedImages } : {}),
           activeTurnBehavior: batch.activeTurnBehavior,
-          idleOnly: batch.idleOnly,
-          admit: batch.admit,
+          markProviderHandoff: batch.markProviderHandoff,
+          clearProviderHandoff: batch.clearProviderHandoff,
+          idleOnly: Boolean(recovered) || batch.idleOnly,
+          admit: () => {
+            if (!sameLiveSession()) throw new RecoveredMessageScopeError();
+            if (recovered && agentManager.hasPendingPermissions(batch.recipientId)) {
+              throw new AgentTurnBusyError("Recovered message is waiting for the session");
+            }
+            return batch.admit();
+          },
           clearPendingPermissions: batch.clearPendingPermissions,
           unarchive: batch.unarchive,
           logger: this.logger,
@@ -900,6 +967,13 @@ export class VoiceAssistantWebSocketServer {
         this.logger.error({ err, agentId }, "Failed to emit agent queue update"),
     });
     this.messageReceipts = new MessageReceipts(join(paseoHome, "agent-requests"));
+    this.wakeForGmail = createGmailLeadWake({
+      agentManager,
+      agentStorage,
+      receipts: this.messageReceipts,
+      queued: (agentId) => this.agentMessages.hasPending(agentId),
+      logger: this.logger,
+    });
     this.creationService = new CreationService(
       join(paseoHome, "creations"),
       this.logger.child({ module: "creation" }),
@@ -932,6 +1006,48 @@ export class VoiceAssistantWebSocketServer {
       label: getHostName(),
       version: this.daemonVersion,
     });
+    this.projectLeadReports = new ProjectLeadReports(join(paseoHome, "project-lead-reports.json"), {
+      agents: this.agentStorage,
+      workspaces: this.workspaceRegistry,
+      localServerId: serverId,
+      hosts: this.toolHosts(),
+      admit: async (coordinatorId, subordinate, store) => {
+        if (this.connectionLifecycle !== "accepting") return [];
+        const release = agentManager.updateAdmission?.enter();
+        if (agentManager.updateAdmission && !release) return [];
+        try {
+          return await agentManager.admitRemoteProjectLeadReport(coordinatorId, subordinate, store);
+        } finally {
+          release?.();
+        }
+      },
+      attention: (coordinatorId) => agentManager.markAgentUnread(coordinatorId),
+      now: Date.now,
+    });
+    this.ownerMemory = new OwnerMemory(paseoHome);
+    this.proactiveSuggestions = new ProactiveSuggestions({
+      home: paseoHome,
+      memory: () => this.ownerMemory.read(),
+      workspaces: () => this.workspaceRegistry.listAll(),
+      warn: () => this.logger.warn("Could not update proactive recommendations"),
+    });
+    this.projectRetrospectives = new ProjectRetrospectives({
+      store: new ProjectRetrospectiveStore(join(paseoHome, "project-retrospectives.json")),
+      agents: this.agentStorage,
+      workspaces: this.workspaceRegistry,
+      projects: this.projectRegistry,
+      manager: agentManager,
+      logger: this.logger,
+      reviewPersonalMemory: () => this.ownerMemory.consolidateCandidates(
+        "retrospective", () => this.connectionLifecycle === "accepting",
+      ),
+    });
+    if (this.connectionLifecycle === "accepting") {
+      this.startMemoryCompactionReview();
+      this.projectLeadReports.start();
+      this.projectRetrospectives.start();
+      this.proactiveSuggestions.start();
+    }
     this.passwordHash = auth?.password;
     this.daemonConfigStore = daemonConfigStore;
     this.mcpBaseUrl = mcpBaseUrl;
@@ -1174,7 +1290,12 @@ export class VoiceAssistantWebSocketServer {
         request,
         undefined,
         false,
-        hasHeaderCredential ? OWNER_SESSION_ADMISSION : null,
+        hasHeaderCredential
+          ? {
+              ...OWNER_SESSION_ADMISSION,
+              ...(password ? { nativeOwnerCredentialVerified: true as const } : {}),
+            }
+          : null,
       );
     } finally {
       ws.resume();
@@ -1313,13 +1434,166 @@ export class VoiceAssistantWebSocketServer {
     this.connectedClientsNotifier.notify();
   }
 
+  private readonly completionRechecks = new Set<string>();
+  private unsubscribeCompletionEvents?: () => void;
+  private completionSession?: Session;
+  private completionTimer?: ReturnType<typeof setTimeout>;
+  private completionRun?: Promise<void>;
+
+  private taskCompletionSession() {
+    return (this.completionSession ??= this.createSocketSession({
+      principalId: OWNER_SESSION_ADMISSION.principalId,
+      clientId: "task-completion-maintenance",
+      sourceId: "task-completion-maintenance",
+      appVersion: null,
+      clientCapabilities: null,
+      permissions: OWNER_PERMISSIONS,
+      connectionLogger: this.logger,
+      onMessage: () => {},
+    }));
+  }
+
+  public ensureTaskDependencies(callerAgentId: string, signal?: AbortSignal) {
+    return this.taskCompletionSession().ensureTaskDependencies(callerAgentId, signal);
+  }
+
+  public async prepareTaskDependencies(workspaceId: string, signal: AbortSignal) {
+    return this.taskCompletionSession().prepareTaskDependencies(workspaceId, signal);
+  }
+
+  public async declareTaskCompletion(
+    workspaceId: string,
+    headSha: string,
+    callerAgentId: string,
+    review?: import("@getpaseo/protocol/messages").WorkspaceTaskAcceptanceReview,
+  ) {
+    return this.taskCompletionSession().declareTaskCompletion(
+      workspaceId,
+      headSha,
+      callerAgentId,
+      review,
+    );
+  }
+
+  private scheduleTaskCompletionCheck() {
+    if (this.connectionLifecycle !== "accepting" || this.completionTimer) return;
+    this.completionTimer = setTimeout(() => {
+      this.completionTimer = undefined;
+      const relevant = new Set(this.completionRechecks);
+      this.completionRechecks.clear();
+      this.completionRun = this.taskCompletionSession()
+        .reconcileTaskCompletions(relevant)
+        .catch((err) => this.logger.error({ err }, "Task completion retry failed"))
+        .finally(() => {
+          this.completionRun = undefined;
+          this.scheduleTaskCompletionCheck();
+        });
+    }, 5_000);
+    this.completionTimer.unref();
+  }
+
+  private async canRecoverContext(
+    agentId: string,
+    expected: { provider: string; sessionId: string },
+  ): Promise<boolean> {
+    if (this.contextRecoveryStop.signal.aborted) return false;
+    const record = await this.agentStorage.get(agentId);
+    return Boolean(record &&
+      !record.archivedAt &&
+      !record.internal &&
+      !record.owner &&
+      record.labels["paseo.role"] === "assistant" &&
+      !record.labels["paseo.parent-agent-id"] &&
+      record.provider === expected.provider &&
+      record.persistence?.sessionId === expected.sessionId);
+  }
+
+  async recoverContextMessages(
+    waitForResume: (agentId: string, signal: AbortSignal) => Promise<void>,
+  ): Promise<void> {
+    if (!this.durableContextRecovery) return;
+    const signal = this.contextRecoveryStop.signal;
+    await this.messageReceipts.migrateLegacyQueued({
+      mayAdmit: async ({ request, provider, sessionId }) => {
+        if (!await this.canRecoverContext(request.agentId, { provider, sessionId })) return false;
+        await waitForResume(request.agentId, signal);
+        return this.canRecoverContext(request.agentId, { provider, sessionId });
+      },
+      admit: async ({ request, provider, sessionId }, fingerprint) => {
+        const binding = { provider, sessionId };
+        const images = await Promise.all((request.images ?? []).map((image) =>
+          writeUploadedImage({ paseoHome: this.paseoHome, ...image }),
+        ));
+        if (!await this.canRecoverContext(request.agentId, binding)) {
+          throw new RecoveredMessageScopeError();
+        }
+        const receipt = await this.agentMessages.enqueue({
+          recipientId: request.agentId,
+          messageId: request.messageId,
+          fingerprint,
+          text: request.text,
+          attachments: [...images, ...(request.attachments ?? [])],
+          sessionMode: request.sessionMode,
+          recoveredBinding: binding,
+          activeTurnBehavior: "queue",
+          unarchive: false,
+          clearPendingPermissions: false,
+        });
+        void receipt.dispatched.catch(() => undefined);
+      },
+      onWithheld: (reason) =>
+        this.logger.warn({ reason }, "Preserved a legacy queued message without dispatching it"),
+    });
+  }
+
+  private startMemoryCompactionReview(): void {
+    if (this.unsubscribeMemoryCompaction) return;
+    this.unsubscribeMemoryCompaction = this.agentManager.subscribe((change) => {
+      if (change.type !== "agent_stream" || change.event.type !== "timeline" ||
+          change.event.item.type !== "compaction" || change.event.item.status !== "completed" ||
+          change.event.item.completionEvidence === "turn-ended" ||
+          (change.event.item.outcome !== undefined && change.event.item.outcome !== "succeeded")) return;
+      const active = () => this.connectionLifecycle === "accepting" &&
+        isPersonalMemoryLead(this.paseoHome, this.agentManager.getAgent(change.agentId));
+      if (active()) void this.ownerMemory.consolidateCandidates(
+        "compaction", active, change.agentId,
+      ).catch(() => this.logger.warn("Could not review personal memory after compaction"));
+    }, { replayState: false });
+  }
+
   public prepareForShutdown(): void {
+    this.contextRecoveryStop.abort();
+    this.projectRetrospectives.stop();
+    this.proactiveSuggestions.stop();
     this.connectionLifecycle = "stopping";
+    this.unsubscribeMemoryCompaction?.();
+    this.unsubscribeMemoryCompaction = undefined;
+    if (this.completionTimer) clearTimeout(this.completionTimer);
+    this.completionTimer = undefined;
+    this.unsubscribeCompletionEvents?.();
+    this.unsubscribeCompletionEvents = undefined;
   }
 
   public beginAcceptingConnections(): void {
     if (this.connectionLifecycle === "starting") {
       this.connectionLifecycle = "accepting";
+      this.startMemoryCompactionReview();
+      this.projectLeadReports.start();
+      this.projectRetrospectives.start();
+      this.proactiveSuggestions.start();
+      this.unsubscribeCompletionEvents = this.agentManager.subscribe(
+        (event) => {
+          if (
+            event.type === "agent_state" &&
+            event.agent.workspaceId &&
+            event.agent.lifecycle !== "running"
+          ) {
+            this.completionRechecks.add(event.agent.workspaceId);
+          }
+        },
+        { replayState: false },
+      );
+      this.scheduleTaskCompletionCheck();
     }
   }
 
@@ -1328,7 +1602,12 @@ export class VoiceAssistantWebSocketServer {
     this.networkTunnel.close();
     this.agentQueue.close();
     this.connectedClientsNotifier.close();
+    await this.completionRun;
+    await this.completionSession?.cleanup();
     await this.agentMessages.close();
+    await this.projectLeadReports.close();
+    await this.projectRetrospectives.close();
+    await this.proactiveSuggestions.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -1747,6 +2026,14 @@ export class VoiceAssistantWebSocketServer {
     let connection: SessionConnection | null = null;
 
     const session = this.createSocketSession({
+      isOwnerTaskSourceCurrent: (source) =>
+        isAuthenticatedOwnerTaskSource({
+          principalId: admission.principalId,
+          sessionKind: lifecycle.kind,
+          virtualSource: source instanceof VirtualHostSocket,
+          credentialVerified: this.nativeOwnerCredentialSockets.has(source),
+          attached: Boolean(connection?.sockets.has(source as WebSocketLike)),
+        }),
       principalId: admission.principalId,
       clientId,
       appVersion,
@@ -1848,6 +2135,13 @@ export class VoiceAssistantWebSocketServer {
         return total;
       },
       sourceId: options.sourceId,
+      isOwnerTaskSourceCurrent: options.isOwnerTaskSourceCurrent,
+      projectRetrospectives: this.projectRetrospectives,
+      ownerMemory: this.ownerMemory,
+      proactiveSuggestions: this.proactiveSuggestions,
+      isolatedOwnerStorageProjectIds: this.isolatedOwnerStorageProjectIds,
+      nativeDesktopOwnerStorage: this.nativeDesktopOwnerStorage,
+      installedOwnerStorage: this.installedOwnerStorage,
       browserToolsBroker: this.browserToolsBroker,
       clientId: options.clientId,
       appVersion: options.appVersion,
@@ -2049,6 +2343,9 @@ export class VoiceAssistantWebSocketServer {
 
     pending.authenticating = true;
     if (!pending.admission && !(await this.admitPendingHello(ws, message, pending))) return;
+    // Track the physical connection, including the already-authenticated header path.
+    if (pending.admission?.nativeOwnerCredentialVerified && !message.routed)
+      this.nativeOwnerCredentialSockets.add(ws);
 
     const clientId = message.clientId.trim();
     if (clientId.length === 0) {
@@ -2296,6 +2593,9 @@ export class VoiceAssistantWebSocketServer {
       ...(this.serverCapabilities ? { capabilities: this.serverCapabilities } : {}),
       features: {
         connectedHosts: true,
+        connectedHostIdentityPin: true,
+        independentProjectLeadCreation: true,
+        remoteProjectLeadLink: true,
         hostMultiplexing: true,
         // COMPAT(relayProtectedSecurity): added in v0.13.0, remove gate after 2027-04-21.
         relayProtectedSecurity: true,
@@ -2307,6 +2607,39 @@ export class VoiceAssistantWebSocketServer {
         ownedSubscriptions: true,
         providerOptionControls: true,
         entityMetadata: true,
+        projectLeadLinks: true,
+        projectLeadHierarchy: true,
+        projectLeadReports: true,
+        projectLeadWorkerReports: true,
+        maintenanceLeadRoute: true,
+        avatarExpressions: true,
+        avatarPresence: true,
+        avatarGestures: true,
+        avatarActions: true,
+        avatarContextualReplies: true,
+        nativeAvatarExpressions: true,
+        developmentReview: true,
+        developmentReviewConversationScope: true,
+        defaultAssistant: true,
+        defaultAssistantModelSelection: true,
+        defaultAssistantWorkspaceCreation: true,
+        defaultAssistantContextHandoff: true,
+        leadIdentitySettings: true,
+        ownerMemory: true,
+        defaultAssistantConversations: true,
+        assistantOriginalHistory: true,
+        assistantOriginalHistorySources: true,
+        assistantConversationLifecycle: true,
+        workspaceLeadAssociation: true,
+        workspaceTaskFinalization: true,
+        workspaceTaskCompletion: true,
+        workspaceTaskAcceptance: true,
+        agentRecordDeletion: true,
+        agentRecordCascadeDeletion: true,
+        workspaceRecordCascadeDeletion: true,
+        workspaceSessionDeletion: true,
+        nativeSessionDeletion: true,
+        localProviderSessions: true,
         diffSubscription: true,
         binaryChunkingV1: true,
         agentRequestReceipts: true,
@@ -2317,6 +2650,7 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
         backgroundAgents: true,
         workspaceBaseBranch: true,
+        workspaceFolderReassign: true,
         // COMPAT(checkoutWorktreeList): added after v0.16.2, remove gate after 2027-11-19.
         checkoutWorktreeList: true,
         // COMPAT(worktreeRefActions): added after v0.16.2, remove gate after 2027-11-19.
@@ -2355,6 +2689,7 @@ export class VoiceAssistantWebSocketServer {
         // is >= v0.2.0.
         forgeSearch: true,
         // COMPAT(daemonStatusRpc): added in v0.1.76, remove gate after 2026-11-18.
+        hostMetrics: true,
         ...(this.advertiseDaemonStatusRpc ? { daemonStatusRpc: true } : {}),
         // COMPAT(daemonConfigReload): added in v0.4.0, remove gate after 2027-02-14.
         daemonConfigReload: true,
@@ -2364,6 +2699,14 @@ export class VoiceAssistantWebSocketServer {
           : {}),
         // COMPAT(connectedClients): added in v0.19.0, remove gate after 2027-06-01.
         connectedClients: true,
+        projectStorageManagementRpc: true,
+        projectStorageVolumeRegistration:
+          process.platform === "darwin" &&
+          (this.nativeDesktopOwnerStorage || Boolean(this.installedOwnerStorage)),
+        externalWorkspaceParkRpc:
+          this.nativeDesktopOwnerStorage ||
+          Boolean(this.installedOwnerStorage) ||
+          this.isolatedOwnerStorageProjectIds.length > 0,
         // COMPAT(speechSettings): added in v0.12.0, remove gate after 2027-04-18.
         speechSettings: true,
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
@@ -2472,6 +2815,7 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain advertisement.
         projectedSubagentTimeline: true,
         wholeTurnTimeline: true,
+        storedOnlyTimeline: true,
         // COMPAT(providerSubagentNesting): added in v0.7, remove gate after 2027-03-04.
         providerSubagentNesting: true,
         // COMPAT(workspacePinning): added in v0.1.107, remove gate after 2027-01-12.
@@ -2937,7 +3281,8 @@ export class VoiceAssistantWebSocketServer {
     const admittedCeiling = pending.admission?.permissions ?? null;
     if (
       !redeemed.permissions.includes("workspace.write") ||
-      (admittedCeiling && !admittedCeiling.includes("workspace.write"))
+      (pending.admission && (pending.admission.principalId !== redeemed.principalId ||
+        !admittedCeiling?.includes("workspace.write")))
     ) {
       pending.connectionLogger.warn(
         { principalId: redeemed.principalId },
@@ -2959,6 +3304,7 @@ export class VoiceAssistantWebSocketServer {
     this.networkTunnel.attachTunnelSocket(ws, {
       principalId: redeemed.principalId,
       logger: pending.connectionLogger,
+      loopbackOnly: ws instanceof VirtualHostSocket,
     });
   }
 
@@ -3114,6 +3460,54 @@ export class VoiceAssistantWebSocketServer {
     activeConnection: SessionConnection,
     message: Extract<WSInboundMessage, { type: "session" }>,
   ): Promise<void> {
+    if (message.message.type === "projectLead.reports.sync.request") {
+      const request = message.message;
+      const { session } = activeConnection;
+      const conduit = session.getHostSourceId();
+      const parts = conduit.split(":");
+      const stillAuthorized = () => this.connectionLifecycle === "accepting" &&
+        ws instanceof VirtualHostSocket && ws.readyState === 1 &&
+        this.sessions.get(ws) === activeConnection && session.isRouted() &&
+        session.getHostSourceId() === conduit && session.allowsInbound(request) &&
+        parts.length === 4 && parts[0] === "route" && parts[3] === "mcp";
+      await session.delivery.request(ws, request, async () => {
+        const failure = () => void session.delivery.reply({
+          type: "rpc_error",
+          payload: {
+            requestId: request.requestId,
+            requestType: request.type,
+            code: "permission_denied",
+            error: "Lead report exchange requires an admitted daemon link and exact subordinate.",
+          },
+        });
+        if (!stillAuthorized()) return failure();
+        const release = this.agentManager.updateAdmission?.enter();
+        if (this.agentManager.updateAdmission && !release) {
+          return void session.delivery.reply({
+            type: "rpc_error",
+            payload: {
+              requestId: request.requestId, requestType: request.type, code: "update_in_progress",
+              error: "A safe update is in progress. The report exchange will retry.",
+            },
+          });
+        }
+        try {
+          const serverId = decodeURIComponent(parts[2]!);
+          if (!serverId || serverId === this.serverId) return failure();
+          const reports = await this.projectLeadReports.synchronize({ serverId, conduit }, request, stillAuthorized);
+          if (!stillAuthorized()) return failure();
+          return void session.delivery.reply({
+            type: "projectLead.reports.sync.response",
+            payload: { requestId: request.requestId, reports },
+          });
+        } catch {
+          return failure();
+        } finally {
+          release?.();
+        }
+      });
+      return;
+    }
     const link =
       message.message.type === "hosts.link.open.request" || this.hostLinks.has(ws)
         ? this.hostLink(ws, activeConnection)

@@ -165,6 +165,10 @@ export function buildToolCallDisplayModel(input: ToolCallDisplayInput): ToolCall
   const displayName =
     unknownDetailOverride.displayName ??
     canonicalDisplay.displayName ??
+    buildPaseoToolDisplay({
+      toolName: input.name,
+      detail: { type: "unknown", input: null, output: null },
+    })?.displayName ??
     humanizeToolName(input.name);
   const summary = unknownDetailOverride.summary ?? canonicalDisplay.summary;
 

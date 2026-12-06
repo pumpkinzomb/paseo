@@ -142,11 +142,66 @@ export interface DesktopBrowserNewTabRequestEvent {
   url: string;
 }
 
+export interface DesktopAgentBrowserScope {
+  networkMode?: "remote-loopback" | "remote-public";
+  serverId: string;
+  workspaceId: string;
+  agentId: string;
+}
+
 export interface DesktopAttachedBrowserRegistration {
   partition: string;
   browserId: string;
   workspaceId: string;
   webContentsId: number;
+  agentScope?: DesktopAgentBrowserScope;
+}
+
+export type RoutedBrowserProxyTarget = { type: "routed"; serverId: string; originServerId: string };
+export type RoutedBrowserProxyEvent =
+  | { kind: "open"; routeId: string; target: RoutedBrowserProxyTarget }
+  | { kind: "send"; routeId: string; frameId: string; bytes: Uint8Array }
+  | { kind: "close"; routeId: string };
+
+export type RoutedBrowserProxyReply =
+  | {
+      kind: "ready";
+      routeId: string;
+      limits: {
+        maxFramePayloadBytes: number;
+        initialStreamWindowBytes: number;
+        initialConnectionWindowBytes: number;
+      };
+    }
+  | { kind: "data"; routeId: string; bytes: Uint8Array }
+  | { kind: "ack"; routeId: string; frameId: string }
+  | { kind: "close"; routeId: string };
+
+export type DesktopBrowserProxyTarget =
+  | RoutedBrowserProxyTarget
+  | {
+      type: "directTcp";
+      endpoint: string;
+      useTls?: boolean;
+    }
+  | {
+      type: "remoteSsh";
+      host: string;
+      sshPort?: number;
+      daemonPort?: number;
+    }
+  | {
+      type: "relay";
+      serverId: string;
+      relayEndpoint: string;
+      useTls?: boolean;
+      daemonPublicKeyB64: string;
+      minimumSecurityMode?: "protected";
+    };
+
+export interface DesktopBrowserProxyTicketRequestEvent {
+  requestId: string;
+  serverId: string;
 }
 
 export type BrowserProfileColor = IdentityColorName;
@@ -203,6 +258,7 @@ export interface DesktopBrowserBridge {
   }) => Promise<BrowserProfileMutationResult>;
   removeProfile?: (input: { slug: string }) => Promise<BrowserProfileRemoveResult>;
   setShortcutPolicy?: (input: BrowserKeyboardPolicy) => Promise<void>;
+  prepareAgentProfile?: (scope: DesktopAgentBrowserScope) => Promise<string>;
   registerAttachedBrowser?: (input: DesktopAttachedBrowserRegistration) => Promise<void>;
   unregisterWorkspaceBrowser?: (browserId: string) => Promise<void>;
   setWorkspaceActiveBrowser?: (input: {
@@ -218,13 +274,14 @@ export interface DesktopBrowserBridge {
   }) => Promise<void>;
   ensureHostProxy?: (input: {
     serverId: string;
-    target: HostTransportSpec;
+    target: HostTransportSpec | RoutedBrowserProxyTarget;
     profileSlug?: string;
     forceReconnect?: boolean;
   }) => Promise<DesktopBrowserProxyStatusSnapshot>;
-  updateHostProxyTarget?: (input: { serverId: string; target: HostTransportSpec }) => Promise<void>;
+  updateHostProxyTarget?: (input: { serverId: string; target: HostTransportSpec | RoutedBrowserProxyTarget }) => Promise<void>;
   getHostProxyStatus?: (serverId: string) => Promise<DesktopBrowserProxyStatusSnapshot | null>;
   releaseHostProxy?: (serverId: string) => Promise<void>;
+  replyToRoutedProxy?: (reply: RoutedBrowserProxyReply) => Promise<void>;
   deliverProxyTicket?: (input: {
     requestId: string;
     ticket?: string;
@@ -232,8 +289,11 @@ export interface DesktopBrowserBridge {
   }) => Promise<void>;
   executeAutomationCommand?: (
     request: BrowserAutomationExecuteRequest,
+    serverId?: string,
   ) => Promise<BrowserAutomationExecuteResponse["payload"]>;
   acknowledgeFocusGuard?: (input: { token: string; composing: boolean }) => void;
+  /** Best-effort viewport thumbnail for a locally tracked agent-owned browser. */
+  captureChatPreview?: (browserId: string, workspaceId: string) => Promise<string | null>;
   /** Capture a PNG screenshot of the guest viewport cropped to `rect`. */
   captureElement?: (
     browserId: string,
@@ -247,12 +307,42 @@ export interface DesktopInvokeBridge {
   invoke?: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
 }
 
+export type DesktopLocalUpdateRuntimeReason =
+  | "runtime_busy"
+  | "foreground_turn"
+  | "approval_pending"
+  | "codex_background_command";
+export interface DesktopLocalUpdateStatus {
+  failure?: {
+    code: "blocked" | "failed" | "recovery_required";
+    retryable: boolean;
+    reason?: "transport_mismatch" | DesktopLocalUpdateRuntimeReason;
+  };
+  /** Native-verified daemon targeted by this update, never the selected remote host. */
+  serverId?: string;
+  currentVersion: string;
+  phase: "idle" | "applying" | "waiting" | "failed";
+  waitingFor?: DesktopLocalUpdateRuntimeReason;
+  canCancel?: boolean;
+  canApply: boolean;
+  prepared?: { status: "prepared"; candidateRevision: string };
+  candidate?: { version: string; token: string };
+}
+export interface DesktopLocalUpdateBridge {
+  status(): Promise<DesktopLocalUpdateStatus>;
+  request(token: string): Promise<void | { status: "canceled" | "superseded" }>;
+  cancel?(): Promise<boolean>;
+}
 export interface DesktopHostBridge {
+  localUpdate?: DesktopLocalUpdateBridge;
+  usageAuth?: { start(sourceId: string): Promise<void> };
   platform?: string;
+  clipboard?: { readImageForPaste(): Promise<string | null> };
   windowChromeMode?: string;
   browserHostLabel?: string;
   browserHostInstanceId?: string;
   invoke?: DesktopInvokeBridge["invoke"];
+  attachments?: { invoke(command: string, args: Record<string, unknown>): Promise<unknown> };
   getPendingOpenProject?: () => Promise<string | null>;
   agentNavigation?: DesktopAgentNavigationBridge;
   events?: DesktopEventsBridge;

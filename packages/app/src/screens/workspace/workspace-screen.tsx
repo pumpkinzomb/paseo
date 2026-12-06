@@ -1816,7 +1816,8 @@ function WorkspaceScreenContent({
         });
         return;
       }
-      const { browserId } = createWorkspaceBrowser();
+      if (!getIsElectron()) return;
+      const { browserId } = createWorkspaceBrowser({ initialUrl: selection.initialUrl });
       openTarget({ kind: "browser", browserId });
     },
     [createTerminal, createWorkspaceTab, persistenceKey, replaceWorkspaceTabTarget],

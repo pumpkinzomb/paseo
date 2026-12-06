@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import type { CommandOptions, OutputSchema, SingleResult } from "../../output/index.js";
+import type { CommandOptions, ListResult, OutputSchema, SingleResult } from "../../output/index.js";
 import { withOutput } from "../../output/index.js";
 import { addJsonAndDaemonHostOptions } from "../../utils/command-options.js";
 import { parseDuration } from "../../utils/duration.js";
@@ -51,6 +51,57 @@ async function requireOwnedHeartbeat(
   }
   if (payload.schedule.target.type !== "agent" || payload.schedule.target.agentId !== agentId) {
     throw new Error(`Heartbeat ${id} does not belong to agent ${agentId}`);
+  }
+}
+
+async function runListHeartbeats(
+  options: HeartbeatOptions,
+  _command: Command,
+): Promise<ListResult<ScheduleRow>> {
+  const agentId = requireCallerAgentId();
+  const { client } = await connectScheduleClient(options.daemonTarget);
+  try {
+    const payload = await client.scheduleList();
+    if (payload.error) throw new Error(payload.error);
+    return {
+      type: "list",
+      data: payload.schedules
+        .filter((item) => item.target.type === "agent" && item.target.agentId === agentId)
+        .map(toScheduleRow),
+      schema: scheduleSchema,
+    };
+  } catch (error) {
+    throw toScheduleCommandError("HEARTBEAT_LIST_FAILED", "list heartbeats", error);
+  } finally {
+    await client.close().catch(() => undefined);
+  }
+}
+
+async function runSetHeartbeatState(
+  id: string,
+  options: HeartbeatOptions,
+  action: "pause" | "resume",
+): Promise<SingleResult<ScheduleRow>> {
+  const agentId = requireCallerAgentId();
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) throw new Error("Invalid Heartbeat ID");
+  const { client } = await connectScheduleClient(options.daemonTarget);
+  try {
+    await requireOwnedHeartbeat(client, id, agentId);
+    const payload = await (action === "pause"
+      ? client.schedulePause({ id })
+      : client.scheduleResume({ id }));
+    if (payload.error || !payload.schedule) {
+      throw new Error(payload.error ?? `Failed to ${action} heartbeat: ${id}`);
+    }
+    return { type: "single", data: toScheduleRow(payload.schedule), schema: scheduleSchema };
+  } catch (error) {
+    throw toScheduleCommandError(
+      `HEARTBEAT_${action.toUpperCase()}_FAILED`,
+      `${action} heartbeat`,
+      error,
+    );
+  } finally {
+    await client.close().catch(() => undefined);
   }
 }
 
@@ -176,5 +227,20 @@ export function createHeartbeatCommand(): Command {
   addJsonAndDaemonHostOptions(
     heartbeat.command("delete").description("Delete a heartbeat").argument("<id>", "Heartbeat ID"),
   ).action(withOutput(runDeleteHeartbeat));
+  addJsonAndDaemonHostOptions(
+    heartbeat.command("ls").description("List this agent's Heartbeats (including paused)"),
+  ).action(withOutput(runListHeartbeats));
+  for (const action of ["pause", "resume"] as const) {
+    addJsonAndDaemonHostOptions(
+      heartbeat
+        .command(action)
+        .description(`${action} this agent's Heartbeat`)
+        .argument("<id>", "Heartbeat ID"),
+    ).action(
+      withOutput((id: string, options: HeartbeatOptions, _command: Command) =>
+        runSetHeartbeatState(id, options, action),
+      ),
+    );
+  }
   return heartbeat;
 }

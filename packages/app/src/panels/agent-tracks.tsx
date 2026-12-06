@@ -1,3 +1,6 @@
+import { View } from "react-native";
+import { StyleSheet } from "react-native-unistyles";
+import { ProjectLeadsTrack } from "@/project-leads/track";
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { memo, useCallback, useMemo, type ReactElement } from "react";
 import { BackgroundWorkTrack, createHostBackgroundWorkModel } from "@/background-work";
@@ -24,44 +27,26 @@ import { buildWorkspaceTabPersistenceKey, type WorkspaceTabTarget } from "@/work
 import { openPreferredWorkspaceTarget } from "@/workspace-tabs/open-beside";
 import { openComposerChanges } from "@/workspace-tabs/open-supporting-view";
 
-/**
- * The pane's ambient context — workspace changes, subagents, and tasks — as a row of pills above
- * the composer.
- *
- * The row shares the composer's keyboard transform and owns the space between itself and the
- * transcript. Each pill owns its action while tab placement stays behind the workspace boundary.
- */
-export const AgentTracks = memo(function AgentTracks({
-  serverId,
-  workspaceId,
-  agentId,
-  parentAgentId,
-}: {
+interface AgentTrackScope {
   serverId: string;
   workspaceId: string;
   agentId: string;
-  parentAgentId: string | null;
-}): ReactElement {
+}
+
+/** The roster belongs to the parent conversation, even when a sheet has no composer. */
+export function AgentSubagentsTrack({
+  serverId,
+  workspaceId,
+  agentId,
+  readOnly = false,
+}: AgentTrackScope & { readOnly?: boolean }): ReactElement | null {
   const subagentRows = useSubagentsForParent({ serverId, parentAgentId: agentId });
-  const tasks = useSessionStore((state): TodoEntry[] | undefined =>
-    state.sessions[serverId]?.agentTasks.get(agentId),
-  );
   const archiveFinishedSubagents = useArchiveFinishedSubagents({
     serverId,
     parentAgentId: agentId,
     rows: subagentRows,
   });
   const { tabId } = usePaneContext();
-  const backgroundWorkCount = useSessionStore((state) => {
-    const session = state.sessions[serverId];
-    const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
-    return agent?.backgroundWork?.count ?? 0;
-  });
-  const backgroundModel = useMemo(
-    () => createHostBackgroundWorkModel(serverId, agentId),
-    [serverId, agentId],
-  );
-  const isCompact = useIsCompactFormFactor();
   const openInSidePane = useSettings((settings) => settings.openInSidePane);
   const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
   const canDetachSubagents = useSessionStore(
@@ -108,6 +93,51 @@ export const AgentTracks = memo(function AgentTracks({
     [openSubagentTarget],
   );
   const sheetTabFor = useSubagentSheetTab(workspaceKey, tabId);
+  const roster = (
+    <SubagentsTrack
+      serverId={serverId}
+      rows={subagentRows}
+      showName={readOnly}
+      onOpenSubagent={handleOpenSubagent}
+      onOpenProviderSubagent={handleOpenProviderSubagent}
+      sheetTabFor={sheetTabFor}
+      onArchiveSubagent={readOnly ? undefined : archiveSubagent}
+      onArchiveFinished={readOnly ? undefined : archiveFinishedSubagents.archiveFinished}
+      archiveFinishedStatus={readOnly ? undefined : archiveFinishedSubagents.status}
+      onDetachSubagent={!readOnly && canDetachSubagents ? detachSubagent : undefined}
+    />
+  );
+  return readOnly ? (
+    subagentRows.length > 0 ? (
+      <View style={styles.previewRoster}>{roster}</View>
+    ) : null
+  ) : (
+    roster
+  );
+}
+
+/** The active pane's context as a row of pills above the composer. */
+export const AgentTracks = memo(function AgentTracks({
+  serverId,
+  workspaceId,
+  agentId,
+  parentAgentId,
+}: AgentTrackScope & { parentAgentId: string | null }): ReactElement {
+  const tasks = useSessionStore((state): TodoEntry[] | undefined =>
+    state.sessions[serverId]?.agentTasks.get(agentId),
+  );
+  const backgroundWorkCount = useSessionStore((state) => {
+    const session = state.sessions[serverId];
+    const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+    return agent?.backgroundWork?.count ?? 0;
+  });
+  const backgroundModel = useMemo(
+    () => createHostBackgroundWorkModel(serverId, agentId),
+    [serverId, agentId],
+  );
+  const isCompact = useIsCompactFormFactor();
+  const openInSidePane = useSettings((settings) => settings.openInSidePane);
+  const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
   const handleOpenChanges = useCallback(() => {
     if (!workspaceKey) {
       return;
@@ -123,18 +153,9 @@ export const AgentTracks = memo(function AgentTracks({
     <ComposerTrackBar>
       <BackgroundWorkTrack model={backgroundModel} count={backgroundWorkCount} />
       {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
+      <ProjectLeadsTrack serverId={serverId} agentId={agentId} />
       <AgentTaskList tasks={tasks} />
-      <SubagentsTrack
-        serverId={serverId}
-        rows={subagentRows}
-        onOpenSubagent={handleOpenSubagent}
-        onOpenProviderSubagent={handleOpenProviderSubagent}
-        sheetTabFor={sheetTabFor}
-        onArchiveSubagent={archiveSubagent}
-        onArchiveFinished={archiveFinishedSubagents.archiveFinished}
-        archiveFinishedStatus={archiveFinishedSubagents.status}
-        onDetachSubagent={canDetachSubagents ? detachSubagent : undefined}
-      />
+      <AgentSubagentsTrack serverId={serverId} workspaceId={workspaceId} agentId={agentId} />
       <PluginComposerPills
         serverId={serverId}
         workspaceId={workspaceId}
@@ -149,3 +170,11 @@ export const AgentTracks = memo(function AgentTracks({
     </ComposerTrackBar>
   );
 });
+
+const styles = StyleSheet.create((theme) => ({
+  previewRoster: {
+    alignItems: "flex-start",
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[1],
+  },
+}));

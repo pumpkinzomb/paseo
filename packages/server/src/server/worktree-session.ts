@@ -1,3 +1,4 @@
+import { persistedAutonomousDependencyFailure } from "./autonomous-task-dependencies.js";
 import { commandRunHook } from "./command-run-hook.js";
 import type { PluginLifecycle } from "./plugins/lifecycle/index.js";
 import type { Logger } from "pino";
@@ -51,6 +52,8 @@ const SAFE_GIT_REF_PATTERN = /^[A-Za-z0-9._/-]+$/;
 type EmitSessionMessage = (message: SessionOutboundMessage) => void;
 
 interface CreatePaseoWorktreeInBackgroundDependencies {
+  prepareTaskDependencies?: (workspaceId: string, signal: AbortSignal) => Promise<boolean>;
+  assertTaskRuntimeReady?: (workspaceId: string) => Promise<void>;
   paseoHome?: string;
   worktreesRoot?: string;
   emitWorkspaceUpdateForWorkspaceId: (workspaceId: string) => Promise<void>;
@@ -100,6 +103,8 @@ interface HandleWorkspaceSetupStatusRequestDependencies {
 interface HandleWorkspaceSetupRunRequestDependencies extends CreatePaseoWorktreeInBackgroundDependencies {
   getWorkspace: (workspaceId: string) => Promise<PersistedWorkspaceRecord | null>;
   clearAutomationBlock: (workspaceId: string) => Promise<boolean>;
+  canRetryTaskSetup?: (workspace: PersistedWorkspaceRecord) => boolean;
+  canFinishIssuedTaskSetup?: (workspace: PersistedWorkspaceRecord) => boolean;
   startWorkspaceSetup: (workspaceId: string, operation: WorkspaceSetupOperation) => void;
 }
 
@@ -406,6 +411,7 @@ export async function createPaseoWorktreeWorkflow(
           slug,
           worktreePath: createdWorktree.worktree.worktreePath,
           workspaceCwd: workspace.cwd,
+          requireManagedDependencies: Boolean(workspace.externalOwnerTaskOrigin),
         },
         signal,
       );
@@ -440,8 +446,24 @@ export async function handleWorkspaceSetupStatusRequest(
         error: null,
         blockedSource: workspace.untrustedSource,
       };
+    } else if (workspace) {
+      const persisted = persistedAutonomousDependencyFailure(workspace);
+      if (persisted)
+        snapshot = {
+          status: "failed",
+          error: persisted.error,
+          detail: buildWorktreeSetupDetail({
+            worktree: {
+              worktreePath: workspace.worktreeRoot ?? workspace.cwd,
+              branchName: workspace.branch ?? "",
+            },
+            results: [],
+          }),
+        };
     }
   }
+
+
 
   dependencies.emit({
     type: "workspace_setup_status_response",
@@ -453,6 +475,37 @@ export async function handleWorkspaceSetupStatusRequest(
   });
 }
 
+async function finishIssuedTaskSetup(
+  dependencies: HandleWorkspaceSetupRunRequestDependencies,
+  workspace: PersistedWorkspaceRecord,
+  signal: AbortSignal,
+) {
+  const workspaceId = workspace.workspaceId;
+  const detail = buildWorktreeSetupDetail({
+    worktree: { worktreePath: workspace.cwd, branchName: workspace.branch ?? "" },
+    results: [],
+  });
+  function report(status: "running" | "completed" | "failed", error: string | null) {
+    const snapshot = { status, detail, error };
+    dependencies.cacheWorkspaceSetupSnapshot(workspaceId, snapshot);
+    dependencies.emit({ type: "workspace_setup_progress", payload: { workspaceId, ...snapshot } });
+  }
+  report("running", null);
+  try {
+    if (
+      !dependencies.prepareTaskDependencies ||
+      !dependencies.assertTaskRuntimeReady ||
+      !(await dependencies.prepareTaskDependencies(workspaceId, signal))
+    )
+      throw new Error("Task dependency preparation is not available for this workspace");
+    await dependencies.assertTaskRuntimeReady(workspaceId);
+    report("completed", null);
+  } catch (error) {
+    report("failed", error instanceof Error ? error.message : "Task dependency preparation failed");
+  }
+  await dependencies.emitWorkspaceUpdateForWorkspaceId(workspaceId);
+}
+
 export async function handleWorkspaceSetupRunRequest(
   dependencies: HandleWorkspaceSetupRunRequestDependencies,
   request: Extract<SessionInboundMessage, { type: "workspace.setup.run.request" }>,
@@ -462,8 +515,15 @@ export async function handleWorkspaceSetupRunRequest(
     if (!workspace || workspace.archivedAt) {
       throw new Error(`Workspace not found: ${request.workspaceId}`);
     }
-    const started = await dependencies.clearAutomationBlock(request.workspaceId);
-    if (started) {
+    const consent = await dependencies.clearAutomationBlock(request.workspaceId);
+    const finishIssued = !consent && dependencies.canFinishIssuedTaskSetup?.(workspace) === true;
+    const started = consent || finishIssued || dependencies.canRetryTaskSetup?.(workspace) === true;
+    if (finishIssued) {
+      dependencies.startWorkspaceSetup(request.workspaceId, (signal) =>
+        finishIssuedTaskSetup(dependencies, workspace, signal),
+      );
+      await dependencies.emitWorkspaceUpdateForWorkspaceId(request.workspaceId);
+    } else if (started) {
       const worktree: WorktreeConfig = {
         worktreePath: workspace.worktreeRoot ?? workspace.cwd,
         branchName: workspace.branch ?? "",
@@ -480,6 +540,7 @@ export async function handleWorkspaceSetupRunRequest(
             slug: basename(worktree.worktreePath),
             worktreePath: worktree.worktreePath,
             workspaceCwd: workspace.cwd,
+            requireManagedDependencies: Boolean(workspace.externalOwnerTaskOrigin || (!consent && workspace.managedDependencyPreparation)),
           },
           signal,
         ),
@@ -519,6 +580,7 @@ export async function runWorktreeSetupInBackground(
     slug: string;
     worktreePath: string;
     workspaceCwd?: string;
+    requireManagedDependencies?: boolean;
   },
   signal?: AbortSignal,
 ): Promise<void> {
@@ -558,7 +620,13 @@ export async function runWorktreeSetupInBackground(
         emitSetupProgress("completed", null);
       } else {
         const workspaceCwd = options.workspaceCwd ?? worktree.worktreePath;
-        const setupCommands = await getWorktreeSetupCommands(workspaceCwd);
+        if (options.requireManagedDependencies) {
+          if (!dependencies.prepareTaskDependencies || !dependencies.assertTaskRuntimeReady ||
+              !(await dependencies.prepareTaskDependencies(workspaceId, signal ?? new AbortController().signal)))
+            throw new Error("External owner task setup requires a verified managed dependency receipt");
+          await dependencies.assertTaskRuntimeReady(workspaceId);
+        }
+        const setupCommands = options.requireManagedDependencies ? [] : await getWorktreeSetupCommands(workspaceCwd);
         const runtimeEnv = await resolveWorktreeRuntimeEnv({
           worktreePath: worktree.worktreePath,
           branchName: worktree.branchName,

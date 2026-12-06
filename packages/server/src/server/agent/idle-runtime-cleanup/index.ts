@@ -10,7 +10,19 @@ export interface RuntimeCleanupCandidate {
   readonly sessionId: string | null;
   readonly lastActivityAt: number;
   isEligible(): boolean;
+  /** Daemon replacement can carry provider-certified durable replies without widening idle GC. */
+  isEligibleForInstalledUpdate?(): boolean;
+  /** Only a registered blank conversation may stop without a native resume handle. */
+  isUnstartedForInstalledUpdate?(): boolean | Promise<boolean>;
+  hasPendingApproval?(): boolean;
+  /** Positively identified active foreground on this exact resident runtime. */
+  isBusyForeground?(): boolean;
+  /** Positively identified foreground waiting on an explicit permission request. */
+  isAwaitingApproval?(): boolean;
   canStopRuntime?(): Promise<boolean>;
+  probeRuntimeStop?(): Promise<
+    "ready" | "codex_background_command" | "runtime_settling" | "approval_pending" | "unknown"
+  >;
   closeIfEligible(revalidate: () => boolean): Promise<boolean>;
 }
 interface Options {

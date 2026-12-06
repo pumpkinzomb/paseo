@@ -85,6 +85,7 @@ export interface FinishSubscriptions {
   start(): Promise<void>;
   /** Pending notification intent, including registration, recovery and unacknowledged delivery. */
   hasPendingForCaller(agentId: string): boolean;
+  hasPendingForAgent(agentId: string): boolean;
   register(
     input: Omit<FinishSubscription, "id">,
     pendingDispatch?: boolean,
@@ -120,6 +121,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   let unsubscribeEnqueued: (() => void) | undefined;
   const registering = new Map<string, number>();
   let mutations = Promise.resolve();
+  let pendingMutations = 0;
   function normalizeServerId(serverId: string | undefined): string | undefined {
     return serverId === deps.serverId ? undefined : serverId;
   }
@@ -141,7 +143,8 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     });
   }
   function serialize<T>(action: () => Promise<T>): Promise<T> {
-    const result = mutations.then(action);
+    pendingMutations++;
+    const result = mutations.then(action).finally(() => { pendingMutations--; });
     mutations = result.then(
       () => undefined,
       () => undefined,
@@ -323,6 +326,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         text: formatFinishNotificationBody({
           childAgentId: record.childAgentId,
           serverId: record.serverId ?? deps.serverId,
+          remote: !!record.serverId && record.serverId !== deps.serverId,
           title,
           reason,
           lastAssistantMessage: result?.lastMessage ?? null,
@@ -336,6 +340,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           serverId: record.serverId ?? deps.serverId,
           title,
           event: finishNotificationEvents[reason],
+          ...(reason === "needs permission" && request ? { permissionRequestId: request.id } : {}),
         },
         // A finish report steers when the provider supports it and queues until turn end otherwise.
         activeTurnBehavior: "steer",
@@ -513,6 +518,11 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   return {
     hasPendingForCaller(agentId) {
       return recovering || delegates(agentId);
+    },
+    hasPendingForAgent(agentId) {
+      if (recovering || registering.size || pendingMutations) return true;
+      return [...watches.values()].some(group => [...group].some(watch =>
+        watch.records.some(record => record.callerAgentId === agentId || record.childAgentId === agentId)));
     },
     start: () =>
       serialize(async () => {

@@ -543,6 +543,58 @@ describe("ProviderSnapshotManager public surface", () => {
     }
   });
 
+  test("Lead creation never mistakes Codex auto or full access for auto-review", async () => {
+    const fetchCatalog = vi.fn(async () => ({
+      models: [] as AgentModelDefinition[],
+      modes: [
+        { id: "auto", label: "Default" },
+        { id: "full-access", label: "Full access", isUnattended: true },
+      ],
+    }));
+    const manager = new ProviderSnapshotManager({
+      logger: createTestLogger(),
+      extraClients: { codex: createExtraClient("codex", { isAvailable: async () => true, fetchCatalog }) },
+    });
+    try {
+      await expect(
+        manager.resolveDefaultProjectLeadMode({ provider: "codex" }),
+      ).resolves.toBeUndefined();
+      expect(fetchCatalog).toHaveBeenCalled();
+    } finally {
+      manager.destroy();
+    }
+  });
+
+  test.each([
+    { provider: "cursor", modes: [{ id: "agent", label: "Agent" }, { id: "plan", label: "Plan" }, { id: "ask", label: "Ask" }], expected: undefined },
+    { provider: "cursor", modes: [{ id: "auto-review", label: "Auto-review" }], expected: "auto-review" },
+    { provider: "cursor", modes: [{ id: "auto-review", label: "Auto-review", isUnattended: true }], expected: undefined },
+    { provider: "cursor", modes: [{ id: "auto", label: "Auto" }, { id: "auto-review", label: "Full access" }], expected: undefined },
+    { provider: "grok", modes: [{ id: "auto", label: "Auto", description: "Uses a classifier to review permissions" }, { id: "always-approve", label: "Always approve" }], expected: "auto" },
+    { provider: "grok", modes: [{ id: "auto", label: "Auto" }, { id: "always-approve", label: "Always approve" }], expected: undefined },
+    { provider: "company-claude", modes: [{ id: "auto", label: "Auto mode" }], expected: "auto" },
+  ])("uses only explicit review capabilities on $provider ($expected)", async ({ provider, modes, expected }) => {
+    const manager = new ProviderSnapshotManager({
+      logger: createTestLogger(),
+      providerOverrides: {
+        cursor: { extends: "acp", label: "Cursor", command: ["cursor-agent", "acp"] },
+        grok: { extends: "acp", label: "Grok", command: ["grok", "agent", "stdio"] },
+        "company-claude": { extends: "claude", label: "Company Claude" },
+      },
+      extraClients: {
+        [provider]: createExtraClient(provider, {
+          isAvailable: async () => true,
+          fetchCatalog: async () => ({ models: [], modes }),
+        }),
+      },
+    });
+    try {
+      await expect(manager.resolveDefaultProjectLeadMode({ provider })).resolves.toBe(expected);
+    } finally {
+      manager.destroy();
+    }
+  });
+
   test("getSnapshot returns loading entries for built-in providers before warmup", () => {
     const manager = new ProviderSnapshotManager({ logger: createTestLogger() });
     try {

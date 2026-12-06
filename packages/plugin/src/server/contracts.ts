@@ -43,6 +43,27 @@ export interface PluginSettings<Schema extends ZodType> {
 }
 
 export interface PluginServerContext extends PluginLifecycleRegistration {
+  /** Host-owned storage root. Supplied only to a trusted built-in, never external plugins. */
+  readonly builtinHost?: {
+    readonly stateDirectory: string;
+    readonly pluginDirectory: string;
+    readonly runtimeMode: "development" | "packaged";
+    /** Host-local lookup for an existing, non-internal, unarchived agent. */
+    readonly isAgentActive?: (agentId: string) => Promise<boolean>;
+    /** Inspect existing Gmail tool configuration; do not open the agent or execute a tool. */
+    readonly inspectGmailTool?: (agentId: string) => "not-open" | "blocked" | "missing" | "attached";
+    readonly isGmailLead?: (agentId: string) => Promise<boolean>;
+    /** Admit an owner-enabled Gmail review on the local independent Lead. No mail content crosses this boundary. */
+    readonly wakeForGmail?: (input: {
+      agentId: string;
+      eventId: string;
+      kind: "digest" | "urgent";
+      stillAuthorized: () => Promise<boolean>;
+    }) => Promise<"accepted" | "retry" | "uncertain">;
+    /** Synchronous host-owned work snapshot; must not perform I/O. */
+    readonly registerUpdateProbe?: (probe: () => readonly string[]) => () => void;
+  };
+
   registerSettings<Schema extends ZodType>(
     definition: import("../settings.js").SettingsDefinition<Schema>,
   ): PluginSettings<Schema>;

@@ -1,3 +1,5 @@
+import type { AvatarGestureAudit, AvatarActionAudit } from "@getpaseo/protocol/avatar-gesture";
+import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type {
   AgentMetric,
@@ -151,6 +153,12 @@ export function toDaemonUploadedImageAttachments(
 }
 
 export interface UserMessageItem {
+  avatarGesture?: AvatarGestureAudit;
+  avatarAction?: AvatarActionAudit;
+  source?: string;
+  confirmedPlainUserText?: true;
+  leadReaction?: LeadMessageReaction;
+  voiceCallId?: string;
   /** Attribution added by presentation for received agent messages. */
   sender?: AgentMessage["sender"];
   kind: "user_message";
@@ -166,6 +174,12 @@ export interface UserMessageItem {
 }
 
 export interface UserMessageInput {
+  avatarGesture?: AvatarGestureAudit;
+  avatarAction?: AvatarActionAudit;
+  source?: string;
+  confirmedPlainUserText?: true;
+  leadReaction?: LeadMessageReaction;
+  voiceCallId?: string;
   id?: string;
   clientMessageId?: string;
   messageId?: string;
@@ -184,6 +198,12 @@ export function createUserMessage(input: UserMessageInput): UserMessageItem {
   }
   return {
     kind: "user_message",
+    ...(input.leadReaction ? { leadReaction: input.leadReaction } : {}),
+    ...(input.confirmedPlainUserText ? { confirmedPlainUserText: true } : {}),
+    ...(input.avatarGesture ? { avatarGesture: input.avatarGesture } : {}),
+    ...(input.avatarAction ? { avatarAction: input.avatarAction } : {}),
+    ...(input.source ? { source: input.source } : {}),
+    ...(input.voiceCallId ? { voiceCallId: input.voiceCallId } : {}),
     id,
     ...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
     ...(input.messageId ? { messageId: input.messageId } : {}),
@@ -303,6 +323,26 @@ interface UserMessageProductionResult {
   matched: boolean;
 }
 
+function sameUserMessage(existing: UserMessageItem, merged: UserMessageItem): boolean {
+  return (
+    existing.id === merged.id &&
+    existing.turnId === merged.turnId &&
+    existing.source === merged.source &&
+    existing.leadReaction === merged.leadReaction &&
+    existing.confirmedPlainUserText === merged.confirmedPlainUserText &&
+    existing.avatarGesture === merged.avatarGesture &&
+    existing.avatarAction === merged.avatarAction &&
+    existing.voiceCallId === merged.voiceCallId &&
+    existing.clientMessageId === merged.clientMessageId &&
+    existing.messageId === merged.messageId &&
+    existing.timelineCursor === merged.timelineCursor &&
+    existing.text === merged.text &&
+    existing.timestamp === merged.timestamp &&
+    existing.images === merged.images &&
+    existing.attachments === merged.attachments
+  );
+}
+
 function produceUserMessage(
   items: StreamItem[],
   incoming: UserMessageItem,
@@ -333,21 +373,19 @@ function produceUserMessage(
   const fallback = presentationPolicy === "incoming" ? existing : incoming;
   const merged = createUserMessage({
     ...presentation,
-    images: presentation.images ?? fallback.images,
+    images: presentation.images?.length ? presentation.images : fallback.images,
+    attachments: presentation.attachments?.length ? presentation.attachments : fallback.attachments,
+    source: incoming.source ?? existing.source,
+    leadReaction: incoming.leadReaction ?? existing.leadReaction,
+    confirmedPlainUserText: incoming.confirmedPlainUserText ?? existing.confirmedPlainUserText,
+    avatarGesture: incoming.avatarGesture ?? existing.avatarGesture,
+    avatarAction: incoming.avatarAction ?? existing.avatarAction,
+    voiceCallId: incoming.voiceCallId ?? existing.voiceCallId,
     clientMessageId: incoming.clientMessageId ?? existing.clientMessageId,
     messageId: incoming.messageId ?? existing.messageId,
     ...advanceTimelinePosition(existing.timelineCursor, incoming.timelineCursor),
   });
-  if (
-    existing.id === merged.id &&
-    existing.clientMessageId === merged.clientMessageId &&
-    existing.messageId === merged.messageId &&
-    existing.timelineCursor === merged.timelineCursor &&
-    existing.text === merged.text &&
-    existing.timestamp === merged.timestamp &&
-    existing.images === merged.images &&
-    existing.attachments === merged.attachments
-  ) {
+  if (sameUserMessage(existing, merged)) {
     return { items, index, message: existing, matched: true };
   }
   const next = [...items];
@@ -558,23 +596,9 @@ function mergeRetainedLifecycleItem(tail: StreamItem[], retained: StreamItem): S
     };
     return next;
   }
-  if (retained.kind === "compaction" && retained.status === "completed") {
-    const tailIndex = tail.findIndex(
-      (item) => item.kind === "compaction" && item.status === "loading",
-    );
-    const existing = tail[tailIndex];
-    if (tailIndex < 0 || !existing || existing.kind !== "compaction") {
-      return null;
-    }
-    const next = [...tail];
-    next[tailIndex] = {
-      ...existing,
-      ...advanceTimelinePosition(existing.timelineCursor, retained.timelineCursor),
-      status: "completed",
-      trigger: retained.trigger ?? existing.trigger,
-      preTokens: retained.preTokens ?? existing.preTokens,
-    };
-    return next;
+  if (retained.kind === "compaction") {
+    const reconciled = reconcileCompaction(tail, retained);
+    if (reconciled !== null) return reconciled;
   }
   return null;
 }
@@ -835,6 +859,8 @@ export function replaceWithCanonicalStream(
 
 export interface AssistantMessageItem {
   kind: "assistant_message";
+  source?: string;
+  voiceCallId?: string;
   id: string;
   messageId?: string;
   turnId?: string;
@@ -966,6 +992,8 @@ export interface CompactionItem {
   status: "loading" | "completed";
   trigger?: "auto" | "manual";
   preTokens?: number;
+  operationId?: string;
+  outcome?: "succeeded" | "failed" | "canceled";
 }
 
 export interface PluginTimelineStreamItem {
@@ -988,8 +1016,8 @@ export interface PluginTimelineStreamItem {
 }
 
 /**
- * The row a folded turn leaves between its host and its reply, standing in for the work it
- * hides. Turn collapse produces it from the loaded rows; it is never stored.
+ * The row that stands in for the work hidden by turn collapse, without hiding replies.
+ * Turn collapse produces it from the loaded rows; it is never stored.
  */
 export interface TurnSummaryItem {
   kind: "turn_summary";
@@ -1075,37 +1103,6 @@ export function handoffCreatedAgentUserMessageToStream(params: {
   });
 }
 
-function appendUserMessage(
-  state: StreamItem[],
-  text: string,
-  timestamp: Date,
-  _source: StreamUpdateSource,
-  messageId?: string,
-  clientMessageId?: string,
-  timelineCursor?: TimelinePosition,
-  turnId?: string,
-  images?: UserMessageImageAttachment[],
-): StreamItem[] {
-  const { chunk, hasContent } = normalizeChunk(text);
-  const hasImages = Boolean(images && images.length > 0);
-  if (!hasContent && !hasImages) {
-    return state;
-  }
-
-  const chunkSeed = chunk.trim() || chunk || images?.[0]?.id || "image";
-  const nextItem = createUserMessage({
-    id: clientMessageId || messageId || createUniqueTimelineId(state, "user", chunkSeed, timestamp),
-    clientMessageId,
-    messageId,
-    timelineCursor,
-    turnId,
-    text: chunk,
-    images,
-    timestamp,
-  });
-  return upsertUserMessage(state, nextItem);
-}
-
 function findSteeredAssistantIndex(
   items: StreamItem[],
   messageId: string,
@@ -1118,10 +1115,58 @@ function findSteeredAssistantIndex(
   const candidate = items[index];
   return index < items.length - 1 &&
     candidate?.kind === "assistant_message" &&
+    candidate.source !== "avatar_reaction" &&
     candidate.messageId === messageId &&
     candidate.turnId === turnId
     ? index
     : -1;
+}
+
+/** Avatar output is a separate identified row, not a continuation of the coding reply. */
+function asAvatarReaction(event: AgentStreamEventPayload) {
+  const item = event.type === "timeline" ? event.item : undefined;
+  return item?.type === "assistant_message" && item.source === "avatar_reaction" && item.messageId
+    ? { ...item, messageId: item.messageId }
+    : undefined;
+}
+
+function mergeAvatarReaction(
+  rows: StreamItem[],
+  item: NonNullable<ReturnType<typeof asAvatarReaction>>,
+  timestamp: Date,
+  cursor: TimelinePosition | undefined,
+  canonical: boolean,
+): StreamItem[] {
+  if (!item.text) return rows;
+  const index = rows.findIndex(
+    (row) => row.kind === "assistant_message" &&
+      row.source === "avatar_reaction" && row.messageId === item.messageId,
+  );
+  const old = rows[index];
+  if (old?.kind === "assistant_message") {
+    if (
+      canonical &&
+      (!item.text.startsWith(old.text) ||
+        (cursor && old.timelineCursor?.epoch === cursor.epoch && cursor.seq < old.timelineCursor.seq))
+    ) return rows;
+    const timeline = advanceTimelinePosition(old.timelineCursor, cursor);
+    const text = canonical ? item.text : old.text + item.text;
+    if (old.text === text && old.timelineCursor === timeline.timelineCursor) return rows;
+    return [
+      ...rows.slice(0, index),
+      { ...old, text, ...timeline },
+      ...rows.slice(index + 1),
+    ];
+  }
+  return [...rows, {
+    kind: "assistant_message",
+    id: createUniqueTimelineId(rows, "avatar-reaction", item.messageId, timestamp),
+    source: "avatar_reaction",
+    messageId: item.messageId,
+    text: item.text,
+    timestamp,
+    ...(cursor ? { timelineCursor: cursor } : {}),
+  }];
 }
 
 function appendAssistantMessage(
@@ -1133,6 +1178,7 @@ function appendAssistantMessage(
   reservedItemIds?: ReadonlySet<string>,
   timelineCursor?: TimelinePosition,
   turnId?: string,
+  provenance?: { source?: string; voiceCallId?: string },
 ): StreamItem[] {
   const { chunk, hasContent } = normalizeChunk(text);
   if (!chunk) {
@@ -1144,6 +1190,7 @@ function appendAssistantMessage(
   let index = -1;
   if (
     last?.kind === "assistant_message" &&
+    last.source !== "avatar_reaction" &&
     (messageId === undefined || last.messageId === messageId)
   ) {
     index = lastIndex;
@@ -1152,16 +1199,19 @@ function appendAssistantMessage(
       index = findSteeredAssistantIndex(state, messageId, turnId);
     } else if (
       last?.kind === "user_message" &&
-      state[lastIndex - 1]?.kind === "assistant_message"
+      state[lastIndex - 1]?.kind === "assistant_message" &&
+      (state[lastIndex - 1] as AssistantMessageItem).source !== "avatar_reaction"
     ) {
       index = lastIndex - 1;
     }
   }
 
   const previous = state[index];
-  if (previous?.kind === "assistant_message") {
+  if (previous?.kind === "assistant_message" && previous.source !== "avatar_reaction") {
     const updated: AssistantMessageItem = {
       ...previous,
+      ...(provenance?.source ? { source: provenance.source } : {}),
+      ...(provenance?.voiceCallId ? { voiceCallId: provenance.voiceCallId } : {}),
       text: `${previous.text}${chunk}`,
       timestamp,
       ...advanceTimelinePosition(previous.timelineCursor, timelineCursor),
@@ -1179,6 +1229,8 @@ function appendAssistantMessage(
     kind: "assistant_message",
     id: entryId,
     ...(messageId ? { messageId } : {}),
+    ...(provenance?.source ? { source: provenance.source } : {}),
+    ...(provenance?.voiceCallId ? { voiceCallId: provenance.voiceCallId } : {}),
     ...(timelineCursor ? { timelineCursor } : {}),
     text: chunk,
     timestamp,
@@ -1672,6 +1724,29 @@ function reduceTimelineToolCall(
   });
 }
 
+// Operation IDs cross turn and page boundaries. Legacy records must not use an
+// earlier turn's orphaned loading marker to represent a later successful operation.
+function reconcileCompaction(state: StreamItem[], incoming: CompactionItem): StreamItem[] | null {
+  if (incoming.status === "loading" && !incoming.operationId) return null;
+  const index = state.findLastIndex((row) => {
+    if (row.kind !== "compaction") return false;
+    if (incoming.operationId) return row.operationId === incoming.operationId;
+    return !row.operationId && row.status === "loading" && row.turnId === incoming.turnId;
+  });
+  const existing = state[index];
+  if (!existing || existing.kind !== "compaction") return null;
+  if (existing.status === "completed" || incoming.status === "loading") return state;
+  const updated: CompactionItem = {
+    ...existing,
+    ...advanceTimelinePosition(existing.timelineCursor, incoming.timelineCursor),
+    status: "completed",
+    trigger: incoming.trigger ?? existing.trigger,
+    preTokens: incoming.preTokens ?? existing.preTokens,
+    outcome: incoming.outcome,
+  };
+  return [...state.slice(0, index), updated, ...state.slice(index + 1)];
+}
+
 function reduceTimelineCompaction(
   state: StreamItem[],
   item: Extract<
@@ -1680,34 +1755,22 @@ function reduceTimelineCompaction(
   >,
   timestamp: Date,
   timelineCursor?: TimelinePosition,
+  turnId?: string,
 ): StreamItem[] {
-  if (item.status === "completed") {
-    const loadingIdx = state.findIndex((s) => s.kind === "compaction" && s.status === "loading");
-    const existing = loadingIdx >= 0 ? state[loadingIdx] : undefined;
-    if (loadingIdx >= 0 && existing && existing.kind === "compaction") {
-      const updated: CompactionItem = {
-        ...existing,
-        ...advanceTimelinePosition(existing.timelineCursor, timelineCursor),
-        status: "completed",
-        trigger: item.trigger ?? existing.trigger,
-        preTokens: item.preTokens ?? existing.preTokens,
-      };
-      return [...state.slice(0, loadingIdx), updated, ...state.slice(loadingIdx + 1)];
-    }
-    if (loadingIdx >= 0) {
-      return state;
-    }
-  }
   const compaction: CompactionItem = {
     kind: "compaction",
     id: createUniqueTimelineId(state, "compaction", item.status, timestamp),
     ...(timelineCursor ? { timelineCursor } : {}),
+    ...(turnId ? { turnId } : {}),
     timestamp,
     status: item.status,
     trigger: item.trigger,
     preTokens: item.preTokens,
+    ...(typeof item.operationId === "string" && item.operationId ? { operationId: item.operationId } : {}),
+    ...(item.outcome === "succeeded" || item.outcome === "failed" || item.outcome === "canceled"
+      ? { outcome: item.outcome } : {}),
   };
-  return [...state, compaction];
+  return reconcileCompaction(state, compaction) ?? [...state, compaction];
 }
 
 function reduceTimelineProviderSwitch(
@@ -1804,18 +1867,12 @@ function reduceTimelineEvent(
 ): StreamItem[] {
   const item = event.item;
   switch (item.type) {
-    case "user_message":
-      return appendUserMessage(
-        state,
-        item.text,
-        timestamp,
-        source,
-        item.messageId,
-        item.clientMessageId,
-        timelineCursor,
-        event.turnId,
-        toDaemonUploadedImageAttachments(item.images),
-      );
+    case "user_message": {
+      const { canonical, hasContent } = buildCanonicalUserMessage({
+        tail: state, head: [], item, timestamp, timelineCursor, turnId: event.turnId,
+      });
+      return hasContent ? upsertUserMessage(state, canonical) : state;
+    }
     case "assistant_message":
       return appendAssistantMessage(
         state,
@@ -1826,6 +1883,7 @@ function reduceTimelineEvent(
         reservedItemIds,
         timelineCursor,
         event.turnId,
+        item,
       );
     case "reasoning":
       return appendThought(state, item.text, timestamp, timelineCursor, event.turnId);
@@ -1866,9 +1924,10 @@ function reduceTimelineEvent(
       return appendNotification(state, notification);
     }
     case "compaction":
-      return reduceTimelineCompaction(state, item, timestamp, timelineCursor);
+      return reduceTimelineCompaction(state, item, timestamp, timelineCursor, event.turnId);
     case "provider_switch":
       return reduceTimelineProviderSwitch(state, item, timestamp, timelineCursor);
+
     case "plugin":
       return appendPluginTimelineItem(state, item, timestamp, timelineCursor);
     default:
@@ -1885,6 +1944,8 @@ export function reduceStreamUpdate(
   timestamp: Date,
   options?: StreamUpdateOptions,
 ): StreamItem[] {
+  const reaction = asAvatarReaction(event);
+  if (reaction) return mergeAvatarReaction(state, reaction, timestamp, options?.timelineCursor, options?.source === "canonical");
   const source = options?.source ?? "live";
   switch (event.type) {
     case "timeline": {
@@ -1931,7 +1992,7 @@ function applyTimelineTurnId(
     return reconcileCanonicalUserTurnMembership(items, clientMessageId, event.turnId);
   }
 
-  if (!event.turnId || items === previous) return items;
+  if (!event.turnId || items === previous || event.item.type === "compaction") return items;
   // Assign membership only to rows written by this event, before finalizing
   // unrelated reasoning rows. Late lifecycle updates can replace an earlier row.
   return items.map((item, index) =>
@@ -2084,6 +2145,7 @@ function getTailAssistantResumeIndex(params: {
   const last = tail.at(-1);
   if (
     last?.kind === "assistant_message" &&
+    last.source !== "avatar_reaction" &&
     (messageId === undefined || last.messageId === messageId)
   ) {
     return tail.length - 1;
@@ -2192,6 +2254,12 @@ function buildCanonicalUserMessage(params: {
       createUniqueTimelineId([...tail, ...head], "user", fallbackKey, timestamp),
     messageId: item.messageId,
     clientMessageId: item.clientMessageId,
+    source: item.source,
+    confirmedPlainUserText: item.confirmedPlainUserText,
+    leadReaction: item.leadReaction,
+    avatarGesture: item.avatarGesture,
+    avatarAction: item.avatarAction,
+    voiceCallId: item.voiceCallId,
     turnId,
     timelineCursor,
     text: normalized.chunk,
@@ -2260,8 +2328,9 @@ function applyCanonicalUserMessageEvent(params: {
     };
   }
 
-  const flushedTail = head.length > 0 ? flushHeadToTail(tail, head) : tail;
-  const flushedHead = head.length > 0 ? [] : head;
+  const flushBeforeMessage = head.length > 0 && event.item.source !== "avatar_gesture";
+  const flushedTail = flushBeforeMessage ? flushHeadToTail(tail, head) : tail;
+  const flushedHead = flushBeforeMessage ? [] : head;
   const reconciled = placeCanonicalUserMessageAtTail(flushedTail, canonical, hasContent);
   const reconciledTail = reconcileUserTurnIfPresent(
     reconciled.items,
@@ -2301,6 +2370,17 @@ export function applyStreamEvent(params: {
   unmatchedUserMessageInsert?: "tail" | "head";
 }): ApplyStreamEventResult {
   const { tail, head, event, timestamp } = params;
+  const reaction = asAvatarReaction(event);
+  if (reaction) {
+    const alreadyInHead = head.some((row) =>
+      row.kind === "assistant_message" && row.source === "avatar_reaction" && row.messageId === reaction.messageId
+    );
+    const rows = alreadyInHead ? head : tail;
+    const next = mergeAvatarReaction(rows, reaction, timestamp, params.timelineCursor, params.source === "canonical");
+    return alreadyInHead
+      ? { tail, head: next, changedTail: false, changedHead: next !== head }
+      : { tail: next, head, changedTail: next !== tail, changedHead: false };
+  }
   const canonicalUserResult = applyCanonicalUserMessageEvent({
     tail,
     head,

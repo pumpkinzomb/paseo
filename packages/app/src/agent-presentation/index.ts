@@ -1,3 +1,4 @@
+import type { AssistantConversation } from "@getpaseo/protocol/messages";
 import { useShallow } from "zustand/shallow";
 import { useTranslation } from "react-i18next";
 import { i18n } from "@/i18n/i18next";
@@ -22,7 +23,7 @@ function formatProviderLabel(provider: Agent["provider"]): string {
 
 export function useAgentDescriptor(
   target: { kind: "agent"; agentId: string },
-  context: { serverId: string },
+  context: { serverId: string; conversation?: AssistantConversation },
 ): PanelDescriptor {
   useTranslation();
   const descriptorState = useSessionStore(
@@ -30,15 +31,22 @@ export function useAgentDescriptor(
       const session = state.sessions[context.serverId];
       const agent =
         session?.agents?.get(target.agentId) ?? session?.agentDetails?.get(target.agentId) ?? null;
+      const activeId = context.conversation?.activeAgentId;
+      const current = context.conversation
+        ? (activeId ? session?.agents.get(activeId) ?? session?.agentDetails.get(activeId) : null)
+        : agent;
       return {
-        provider: agent?.provider ?? "codex",
+        provider: agent?.provider ?? current?.provider ?? "codex",
         title: agent?.title ?? null,
-        status: agent?.status ?? null,
-        backgroundWork: agent?.backgroundWork,
-        pendingPermissionCount: agent?.pendingPermissions.length ?? 0,
-        requiresAttention: agent?.requiresAttention ?? false,
-        attentionReason: agent?.attentionReason ?? null,
-        isTurnActive: selectAgentTurnPresentation(session, target.agentId).isActive,
+        status: current?.status ?? null,
+        backgroundWork: current?.backgroundWork,
+        pendingPermissionCount: current?.pendingPermissions.length ?? 0,
+        requiresAttention: current?.requiresAttention ?? false,
+        attentionReason: current?.attentionReason ?? null,
+        isTurnActive: selectAgentTurnPresentation(
+          session,
+          context.conversation ? activeId ?? "" : target.agentId,
+        ).isActive,
       };
     }),
   );

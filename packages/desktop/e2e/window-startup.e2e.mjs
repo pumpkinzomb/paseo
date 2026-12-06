@@ -1,10 +1,13 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { assertDesktopTestWindowPolicy } from "./support/window-policy.mjs";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron, expect } from "playwright/test";
 
-const root = await mkdtemp(path.join(tmpdir(), "paseo-window-startup-"));
+assertDesktopTestWindowPolicy();
+
+const root = await realpath(await mkdtemp(path.join(tmpdir(), "paseo-window-startup-")));
 const showWhenReadyPath = fileURLToPath(
   new URL("../dist/window/show-when-ready.js", import.meta.url),
 );

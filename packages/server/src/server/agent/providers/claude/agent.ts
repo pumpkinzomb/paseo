@@ -1,3 +1,14 @@
+import { ACCOUNT_PROFILE_ENV } from "../../account-profile.js";
+import {
+  CLAUDE_ACCOUNT_MARKER,
+  selectClaudeNamedAccount,
+  type ClaudeNamedAccount,
+} from "./account-profile.js";
+import { resolveClaudeCompactionCeiling } from "./compaction-ceiling.js";
+import {
+  deleteClaudeNativeSession,
+  inspectClaudeNativeTaskDeletion,
+} from "./native-session-deletion.js";
 import { setImmediate } from "node:timers/promises";
 import { ClaudeResultMeter } from "./metrics.js";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
@@ -515,12 +526,15 @@ type ClaudeImportDescriptorResult =
   | { type: "unreadable"; error: Error };
 
 interface ClaudeAgentSessionOptions {
+  images?: AgentLaunchContext["images"];
   defaults?: { agents?: Record<string, AgentDefinition> };
   runtimeSettings?: ProviderRuntimeSettings;
   handle?: AgentPersistenceHandle;
   agentId?: string;
   launchEnv?: Record<string, string>;
   wrap?: AgentLaunchContext["wrap"];
+  namedAccount?: ClaudeNamedAccount;
+  verifyNamedAccount?: () => Promise<void>;
   persistSession?: boolean;
   logger: Logger;
   queryFactory?: ClaudeQueryFactory;
@@ -1835,18 +1849,65 @@ export class ClaudeAgentClient implements AgentClient {
     return resolveConfiguredClaudeModel(model);
   }
 
+  private selectNamedAccount(
+    env: Record<string, string> | undefined,
+    isResume: boolean,
+    isLead: boolean,
+    metadata?: Record<string, unknown>,
+  ) {
+    return selectClaudeNamedAccount({
+      env: this.buildProviderEnv(env),
+      metadata,
+      isResume,
+      isLead,
+      customLaunch: !!this.runtimeSettings?.command,
+      readStatus: async (baseEnv, cwd) => {
+        try {
+          const { stdout } = await execCommand(
+            await this.resolveBinary(),
+            ["auth", "status", "--json"],
+            {
+              baseEnv,
+              cwd,
+              timeout: 5_000,
+            },
+          );
+          return JSON.parse(stdout);
+        } catch {
+          return null;
+        }
+      },
+    });
+  }
+
   async createSession(
     config: AgentSessionConfig,
     launchContext?: AgentLaunchContext,
     options?: AgentCreateSessionOptions,
   ): Promise<AgentSession> {
     const claudeConfig = this.assertConfig(config);
+    const namedAccount = await this.selectNamedAccount(
+      launchContext?.env,
+      false,
+      config.instructionProfile === "paseo-lead",
+    );
     return new ClaudeAgentSession(claudeConfig, {
       defaults: this.defaults,
       runtimeSettings: this.runtimeSettings,
       agentId: launchContext?.agentId,
-      launchEnv: launchContext?.env,
+      images: launchContext?.images,
       wrap: launchContext?.wrap,
+      launchEnv: namedAccount
+        ? { ...launchContext?.env, CLAUDE_CONFIG_DIR: namedAccount.configDir }
+        : launchContext?.env,
+      namedAccount: namedAccount ?? undefined,
+      verifyNamedAccount: namedAccount
+        ? async () => {
+            await this.selectNamedAccount(launchContext?.env, true, false, {
+              [CLAUDE_ACCOUNT_MARKER]: namedAccount,
+            });
+          }
+        : undefined,
       persistSession: options?.persistSession,
       logger: this.logger,
       queryFactory: this.queryFactory,
@@ -1873,13 +1934,30 @@ export class ClaudeAgentClient implements AgentClient {
       cwd: merged.cwd,
     };
     const claudeConfig = this.assertConfig(mergedConfig);
+    const namedAccount = await this.selectNamedAccount(
+      launchContext?.env,
+      true,
+      false,
+      handle.metadata,
+    );
     const session = new ClaudeAgentSession(claudeConfig, {
       defaults: this.defaults,
       runtimeSettings: this.runtimeSettings,
       handle,
       agentId: launchContext?.agentId,
-      launchEnv: launchContext?.env,
+      images: launchContext?.images,
       wrap: launchContext?.wrap,
+      launchEnv: namedAccount
+        ? { ...launchContext?.env, CLAUDE_CONFIG_DIR: namedAccount.configDir }
+        : launchContext?.env,
+      namedAccount: namedAccount ?? undefined,
+      verifyNamedAccount: namedAccount
+        ? async () => {
+            await this.selectNamedAccount(launchContext?.env, true, false, {
+              [CLAUDE_ACCOUNT_MARKER]: namedAccount,
+            });
+          }
+        : undefined,
       logger: this.logger,
       queryFactory: this.queryFactory,
       resolveBinary: this.resolveBinary,
@@ -1968,6 +2046,51 @@ export class ClaudeAgentClient implements AgentClient {
     return buildProviderUsageLaunch("claude", this.runtimeSettings, this.buildProviderEnv());
   }
 
+  async accountProfileUsageScope(
+    input: Parameters<NonNullable<AgentClient["accountProfileUsageScope"]>>[0],
+  ) {
+    const env = this.buildProviderEnv(input.env);
+    if (env[ACCOUNT_PROFILE_ENV] !== undefined || input.config.instructionProfile !== "paseo-lead")
+      return null;
+    const account = await this.selectNamedAccount(
+      { ...input.env, [ACCOUNT_PROFILE_ENV]: input.profile },
+      false,
+      true,
+    );
+    return account
+      ? {
+          provider: this.provider,
+          sourceId: "claude",
+          model: input.config.model,
+          env: { ...env, CLAUDE_CONFIG_DIR: account.configDir },
+        }
+      : null;
+  }
+
+  configuredUsageScope({
+    model,
+    env,
+    metadata,
+  }: {
+    model?: string;
+    env?: Record<string, string>;
+    metadata?: Record<string, unknown>;
+  }) {
+    // Command wrappers and flags can select a different login in the child.
+    if (this.runtimeSettings?.command || metadata?.[CLAUDE_ACCOUNT_MARKER] !== undefined)
+      return null;
+    const effective = this.buildProviderEnv(env);
+    if (effective[ACCOUNT_PROFILE_ENV] !== undefined) return null;
+    if (
+      effective.ANTHROPIC_API_KEY ||
+      effective.ANTHROPIC_AUTH_TOKEN ||
+      effective.CLAUDE_CODE_OAUTH_TOKEN ||
+      effective.CLAUDE_CODE_USE_FOUNDRY
+    )
+      return null;
+    return { provider: this.provider, model, env: effective };
+  }
+
   private buildProviderEnv(launchEnv?: Record<string, string>): Record<string, string> {
     return createProviderEnv({
       baseEnv: process.env,
@@ -1984,6 +2107,35 @@ export class ClaudeAgentClient implements AgentClient {
       ),
       options: config.providerOptions ?? {},
     };
+  }
+
+  async inspectNativeTaskDeletion(
+    handle: AgentPersistenceHandle,
+    context: { cwd: string; env?: Record<string, string> },
+  ): Promise<string[]> {
+    if (this.runtimeSettings?.command)
+      throw new Error("Claude native ownership cannot be verified for a command wrapper");
+    const namedAccount = await this.selectNamedAccount(context.env, true, false, handle.metadata);
+    return inspectClaudeNativeTaskDeletion(
+      handle,
+      namedAccount?.configDir ?? claudeConfigDir(this.buildProviderEnv(context.env)),
+      context.cwd,
+    );
+  }
+
+  async deleteNativeSession(
+    handle: AgentPersistenceHandle,
+    context?: Parameters<NonNullable<AgentClient["deleteNativeSession"]>>[1],
+  ): Promise<void> {
+    if (context?.task && this.runtimeSettings?.command)
+      throw new Error("Claude native ownership cannot be verified for a command wrapper");
+    const namedAccount = await this.selectNamedAccount(context?.env, true, false, handle.metadata);
+    await deleteClaudeNativeSession(
+      handle,
+      namedAccount?.configDir ?? claudeConfigDir(this.buildProviderEnv(context?.env)),
+      undefined,
+      context?.task,
+    );
   }
 
   private async supportsIndependentUltracode(): Promise<boolean> {
@@ -2453,6 +2605,7 @@ class ClaudeContextUsageState {
   private streamRequestOutputTokens: number | undefined;
   private compactedContextWindowUsedTokens: number | undefined;
   private completedResultTurns = 0;
+  private observedOpus55BeyondLegacyWindow = false;
 
   constructor(initialContextWindowMaxTokens?: number) {
     this.contextWindowMaxTokens = initialContextWindowMaxTokens;
@@ -2466,17 +2619,41 @@ class ClaudeContextUsageState {
 
   setInitialContextWindowMaxTokens(contextWindowMaxTokens: number | undefined): void {
     this.contextWindowMaxTokens = contextWindowMaxTokens;
+    this.observedOpus55BeyondLegacyWindow = false;
+  }
+
+  private reconcileReportedWindow(
+    limit: number | undefined,
+    modelId: string | null | undefined,
+  ): number | undefined {
+    // Some usage reports can carry the legacy 200k value. Only discard it if
+    // this model has actually served a single top-level request above that
+    // limit; session totals and generated output are not evidence.
+    if (
+      limit === 200_000 &&
+      this.observedOpus55BeyondLegacyWindow &&
+      normalizeClaudeRuntimeModelId(modelId) === "claude-opus-5-5"
+    ) {
+      return getClaudeContextWindowMaxTokens(modelId);
+    }
+    return limit;
   }
 
   recordModelUsage(modelUsage: unknown, modelId: string | null | undefined): number | undefined {
-    const contextWindowMaxTokens = extractContextWindowSize(modelUsage, modelId);
+    const contextWindowMaxTokens = this.reconcileReportedWindow(
+      extractContextWindowSize(modelUsage, modelId),
+      modelId,
+    );
     if (contextWindowMaxTokens !== undefined) {
       this.contextWindowMaxTokens = contextWindowMaxTokens;
     }
     return this.contextWindowMaxTokens;
   }
 
-  buildStreamUsageEvent(event: unknown): AgentStreamEvent | null {
+  buildStreamUsageEvent(
+    event: unknown,
+    modelId: string | null | undefined,
+  ): AgentStreamEvent | null {
     const streamEvent = toObjectRecord(event);
     if (!streamEvent) {
       return null;
@@ -2500,6 +2677,19 @@ class ClaudeContextUsageState {
           this.streamRequestInputUsage,
           streamEvent,
         );
+        const { inputTokens, cacheCreationInputTokens, cacheReadInputTokens } =
+          this.streamRequestInputUsage;
+        const requestInputTokens = inputTokens + cacheCreationInputTokens + cacheReadInputTokens;
+        if (
+          requestInputTokens > 200_000 &&
+          normalizeClaudeRuntimeModelId(modelId) === "claude-opus-5-5"
+        ) {
+          this.observedOpus55BeyondLegacyWindow = true;
+          this.contextWindowMaxTokens = this.reconcileReportedWindow(
+            this.contextWindowMaxTokens,
+            modelId,
+          );
+        }
       }
     } else {
       return null;
@@ -2602,6 +2792,8 @@ class ClaudeAgentSession implements AgentSession {
   private readonly config: ClaudeAgentConfig;
   private readonly launchEnv?: Record<string, string>;
   private readonly wrap?: AgentLaunchContext["wrap"];
+  private readonly namedAccount?: ClaudeNamedAccount;
+  private readonly verifyNamedAccount?: () => Promise<void>;
   private readonly agentId?: string;
   private readonly defaults?: { agents?: Record<string, AgentDefinition> };
   private readonly runtimeSettings?: ProviderRuntimeSettings;
@@ -2707,7 +2899,7 @@ class ClaudeAgentSession implements AgentSession {
   private lastRuntimeModel: string | null = null;
   private readonly resultMeter = new ClaudeResultMeter();
   private compacting = false;
-  private compactionMarkerOpen = false;
+  private compactionOperationId: string | undefined;
   private queryRestartNeeded = false;
   /** True from the moment a query's launch options are copied until the query exists. */
   private queryStarting = false;
@@ -2721,6 +2913,8 @@ class ClaudeAgentSession implements AgentSession {
    */
   private mainTurnInFlight = false;
   private foregroundHasVisibleActivity = false;
+  private foregroundHasReasoning = false;
+  private foregroundHasToolActivity = false;
   private activeTurnHasAssistantText = false;
   /**
    * The reply Claude Code writes when a turn stops on an API error ("You've hit your session
@@ -2738,11 +2932,16 @@ class ClaudeAgentSession implements AgentSession {
   private closed = false;
   readonly openOptionsPatch: Record<string, unknown> = {};
 
+  private readonly images: AgentLaunchContext["images"];
+
   constructor(config: ClaudeAgentConfig, options: ClaudeAgentSessionOptions) {
+    this.images = options.images;
     this.config = config;
     assertClaudeThinkingOptionSupported(config.model, config.thinkingOptionId);
     this.launchEnv = options.launchEnv;
     this.wrap = options.wrap;
+    this.namedAccount = options.namedAccount;
+    this.verifyNamedAccount = options.verifyNamedAccount;
     this.agentId = options.agentId;
     this.defaults = options.defaults;
     this.runtimeSettings = options.runtimeSettings;
@@ -2872,6 +3071,13 @@ class ClaudeAgentSession implements AgentSession {
       throw new Error("A foreground turn is already active");
     }
 
+    // Account refresh is native; status must still match before reusing a live SDK query.
+    if (this.query && this.verifyNamedAccount) {
+      await this.verifyNamedAccount();
+      if (this.closed || this.activeForegroundTurnId)
+        throw new Error("Claude session changed while checking its named account.");
+    }
+
     const slashCommand = this.resolveSlashCommandInvocation(prompt);
     if (slashCommand?.commandName === REWIND_COMMAND_NAME) {
       const turnId = this.createTurnId("foreground");
@@ -2893,6 +3099,8 @@ class ClaudeAgentSession implements AgentSession {
     this.activeForegroundTurnId = turnId;
     this.notificationTurnId = null;
     this.foregroundHasVisibleActivity = false;
+    this.foregroundHasReasoning = false;
+    this.foregroundHasToolActivity = false;
     this.activeTurnHasAssistantText = false;
     this.withheldErrorReply = [];
     this.contextUsage.beginTurn();
@@ -3460,13 +3668,18 @@ class ClaudeAgentSession implements AgentSession {
     const {
       providerOptions: _providerOptions,
       pluginAppendSystemPrompt: _pluginAppendSystemPrompt,
+      detachedLeadProjectCwd,
       ...persistedConfig
     } = this.config;
     this.persistence = {
       provider: "claude",
       sessionId: this.claudeSessionId,
       nativeHandle: this.claudeSessionId,
-      metadata: { ...persistedConfig },
+      metadata: {
+        ...persistedConfig,
+        cwd: detachedLeadProjectCwd ?? persistedConfig.cwd,
+        ...(this.namedAccount ? { [CLAUDE_ACCOUNT_MARKER]: this.namedAccount } : {}),
+      },
     };
     return this.persistence;
   }
@@ -3517,6 +3730,7 @@ class ClaudeAgentSession implements AgentSession {
     // AgentManager settles the run after runtime release. Preserve cleanup records
     // without reporting this closure as an explicit turn cancellation.
     this.flushPendingToolCalls();
+    this.settleUnfinishedCompaction("turn_canceled");
     this.subscribers.clear();
     this.activeForegroundTurnId = null;
     this.activeForegroundQuery = null;
@@ -4028,6 +4242,7 @@ class ClaudeAgentSession implements AgentSession {
   private async retireQuery(): Promise<void> {
     const oldQuery = this.query;
     if (!oldQuery) return;
+    this.settleUnfinishedCompaction("turn_canceled");
     const oldInput = this.input;
     for (const finish of this.backgroundStops.values()) finish("connection lost");
     // Null out query/input BEFORE awaiting the old iterator's return so the
@@ -4102,9 +4317,9 @@ class ClaudeAgentSession implements AgentSession {
     this.persistence = null;
 
     const input = createAsyncMessageInput<SDKUserMessage>();
-    // buildOptions copies the launch options before it waits, so from here they are fixed.
-    // Spend the restart mark here: settings written before this point are already in these
-    // options, and only a change after it makes ensureQuery retire and relaunch.
+    if (this.verifyNamedAccount) await this.verifyNamedAccount();
+    if (this.closed) throw new Error("Claude session is closed");
+    // Spend the restart mark at the launch snapshot, after account verification.
     this.queryRestartNeeded = false;
     this.queryStarting = true;
     let query: Query;
@@ -4241,6 +4456,9 @@ class ClaudeAgentSession implements AgentSession {
         this.config.systemPrompt,
         this.config.daemonAppendSystemPrompt,
         ...(this.config.pluginAppendSystemPrompt ?? []),
+        this.config.detachedLeadProjectCwd
+          ? `The saved project path is unavailable on this host: ${JSON.stringify(this.config.detachedLeadProjectCwd)}. The current working directory is ${JSON.stringify(this.config.cwd)}. Existing linked hosts and project leads are still available through their usual tools.`
+          : undefined,
       ) ?? ""
     );
   }
@@ -4344,6 +4562,19 @@ class ClaudeAgentSession implements AgentSession {
       env: sdkEnv,
     };
 
+    // A Paseo lead has a host-owned identity and configuration surface, not the
+    // user's standalone Claude Code persona. Keep the native auth environment and
+    // managed permission enforcement, but do not load filesystem settings or MCP.
+    // Apply after provider options so a profile cannot undo this boundary.
+    if (this.config.instructionProfile === "paseo-lead" || this.namedAccount) {
+      base.systemPrompt = appendedSystemPrompt;
+      base.settingSources = [];
+      // Omitting skills preserves CLI discovery defaults; an empty list explicitly
+      // excludes native skills from the model and Skill tool (not filesystem access).
+      base.skills = [];
+      base.strictMcpConfig = true;
+    }
+
     if (this.config.mcpServers) {
       base.mcpServers = this.normalizeMcpServers(this.config.mcpServers);
       if (Object.keys(base.mcpServers).length > 0) {
@@ -4381,13 +4612,25 @@ class ClaudeAgentSession implements AgentSession {
     // Internal agents do daemon work such as naming a branch, so the user's and
     // project's hooks must not run for them.
     const disableAllHooks = this.config.internal === true;
-    if (fastMode === null && ultracode === undefined && !disableAllHooks) {
+    const compactionCeiling = disableAllHooks
+      ? undefined
+      : await resolveClaudeCompactionCeiling({
+          maxTokens: getClaudeContextWindowMaxTokens(this.config.model),
+          env: this.harnessEnvironment,
+          cwd: this.config.cwd,
+          loadFilesystemSettings:
+            this.config.instructionProfile !== "paseo-lead" && !this.namedAccount,
+          settings: providerOptions.settings,
+          extraArgs: providerOptions.extraArgs,
+        });
+    if (fastMode === null && ultracode === undefined && !disableAllHooks && !compactionCeiling) {
       return {};
     }
     const updates = {
       ...(fastMode === null ? {} : { fastMode }),
       ...(ultracode === undefined ? {} : { ultracode }),
       ...(disableAllHooks ? { disableAllHooks: true } : {}),
+      ...(compactionCeiling ? { autoCompactWindow: compactionCeiling } : {}),
     };
     // The SDK replaces extraArgs.settings with Options.settings, so a user's
     // `--settings` would be dropped whenever Paseo sets flag settings. Fold it in.
@@ -4645,25 +4888,44 @@ class ClaudeAgentSession implements AgentSession {
     if (event.type === "turn_failed" || event.type === "turn_canceled") {
       this.flushPendingToolCalls();
     }
+    this.settleUnfinishedCompaction(event.type);
     this.notifySubscribers(event);
     this.activeForegroundTurnId = null;
     this.activeForegroundQuery = null;
     this.activeForegroundInput = null;
     this.cancelCurrentTurn = null;
     this.activeTurnHasAssistantText = false;
-    this.compactionMarkerOpen = false;
     this.syncTurnState("foreground turn terminal");
+  }
+
+  private settleUnfinishedCompaction(terminal: AgentStreamEvent["type"]): void {
+    const operationId = this.compactionOperationId;
+    if (!operationId) return;
+    this.compactionOperationId = undefined;
+    this.compacting = false;
+    // A turn ending without a compact boundary must never record a successful compaction
+    // or clear the last measured context. Settle only the operation we actually opened.
+    this.notifySubscribers({
+      type: "timeline",
+      provider: "claude",
+      item: {
+        type: "compaction",
+        status: "completed",
+        operationId,
+        outcome: terminal === "turn_failed" ? "failed" : "canceled",
+      },
+    });
   }
 
   private dispatchEvents(events: AgentStreamEvent[]): void {
     let terminalSeen = false;
     for (const event of events) {
+      if (this.isTerminalTurnEvent(event)) this.settleUnfinishedCompaction(event.type);
       this.notifySubscribers(event);
       terminalSeen ||= this.isTerminalTurnEvent(event);
     }
 
     if (terminalSeen) {
-      this.compactionMarkerOpen = false;
       if (this.activeForegroundTurnId) {
         this.activeForegroundTurnId = null;
         this.activeForegroundQuery = null;
@@ -4701,12 +4963,12 @@ class ClaudeAgentSession implements AgentSession {
     if (!this.autonomousTurn) {
       return;
     }
+    this.settleUnfinishedCompaction("turn_completed");
     this.notifySubscribers({ type: "turn_completed", provider: "claude" });
     this.autonomousTurn = null;
     this.activeForegroundQuery = null;
     this.activeForegroundInput = null;
     this.activeTurnHasAssistantText = false;
-    this.compactionMarkerOpen = false;
     this.syncTurnState("autonomous turn completed");
   }
 
@@ -4719,7 +4981,9 @@ class ClaudeAgentSession implements AgentSession {
     }
     if (this.autonomousTurn) {
       this.dispatchEvents([failure]);
+      return;
     }
+    this.settleUnfinishedCompaction("turn_failed");
   }
 
   // Background Bash shells, Monitor watches and workflows live inside the Claude
@@ -5043,7 +5307,21 @@ class ClaudeAgentSession implements AgentSession {
       this.foregroundHasVisibleActivity = true;
     }
 
+    this.observeForegroundReplyEvents(events);
     this.dispatchEvents(events);
+  }
+
+  private observeForegroundReplyEvents(events: AgentStreamEvent[]): void {
+    if (this.activeForegroundTurnId) {
+      for (const event of events) {
+        if (event.type === "permission_requested") this.foregroundHasToolActivity = true;
+        if (event.type !== "timeline") continue;
+        if (event.item.type === "reasoning" && event.item.text.trim()) {
+          this.foregroundHasReasoning = true;
+        }
+        if (event.item.type === "tool_call") this.foregroundHasToolActivity = true;
+      }
+    }
   }
 
   private async buildPumpedMessageEvents(
@@ -5476,14 +5754,16 @@ class ClaudeAgentSession implements AgentSession {
       const status = toObjectRecord(message)?.status;
       if (status === "compacting") {
         this.compacting = true;
-        // Claude Code repeats this status every 30 seconds until the compaction
-        // finishes. Each repeat used to open its own marker, and the app only ever
-        // resolves one of them, so the rest stayed on "Compacting..." forever.
-        if (!this.compactionMarkerOpen) {
-          this.compactionMarkerOpen = true;
+        // Repeated provider status frames belong to the same native operation.
+        if (!this.compactionOperationId) {
+          this.compactionOperationId = randomUUID();
           events.push({
             type: "timeline",
-            item: { type: "compaction", status: "loading" },
+            item: {
+              type: "compaction",
+              status: "loading",
+              operationId: this.compactionOperationId,
+            },
             provider: "claude",
           });
         }
@@ -5491,13 +5771,15 @@ class ClaudeAgentSession implements AgentSession {
       return;
     }
     if (message.subtype === "compact_boundary") {
-      this.compactionMarkerOpen = false;
+      const operationId = this.compactionOperationId;
+      this.compactionOperationId = undefined;
       const compactMetadata = readCompactionMetadata(message);
       events.push({
         type: "timeline",
         item: {
           type: "compaction",
           status: "completed",
+          ...(operationId ? { operationId } : {}),
           trigger: compactMetadata?.trigger === "manual" ? "manual" : "auto",
           preTokens: compactMetadata?.preTokens,
         },
@@ -5678,7 +5960,10 @@ class ClaudeAgentSession implements AgentSession {
     events: AgentStreamEvent[],
     options: { suppressAssistantText?: boolean; suppressReasoning?: boolean } | undefined,
   ): Promise<void> {
-    const usageUpdatedEvent = this.contextUsage.buildStreamUsageEvent(message.event);
+    const usageUpdatedEvent = this.contextUsage.buildStreamUsageEvent(
+      message.event,
+      this.lastRuntimeModel ?? this.config.model,
+    );
     if (usageUpdatedEvent) {
       events.push(usageUpdatedEvent);
     }
@@ -5733,31 +6018,7 @@ class ClaudeAgentSession implements AgentSession {
     const releasedErrorReply = this.withheldErrorReply.length > 0;
     this.releaseWithheldErrorReply(events);
     if (message.subtype === "success") {
-      events.push(...this.sidechainTracker.finishAll("completed"));
-      // Built-in slash commands (e.g. /voice, /usage, "Unknown command: …")
-      // run client-side in the Claude CLI with no model turn — output_tokens
-      // is 0 and the user-visible text is carried in `result`. Surface it only
-      // when the turn has not already emitted assistant text so zero-token
-      // accounting from provider gateways does not duplicate streamed output.
-      const resultText = typeof message.result === "string" ? message.result.trim() : "";
-      const outputTokens = message.usage?.output_tokens;
-      if (
-        resultText.length > 0 &&
-        outputTokens === 0 &&
-        !this.activeTurnHasAssistantText &&
-        !releasedErrorReply
-      ) {
-        events.push({
-          type: "timeline",
-          provider: "claude",
-          item: {
-            type: "assistant_message",
-            text: resultText,
-            messageId: message.uuid,
-          },
-        });
-      }
-      events.push({ type: "turn_completed", provider: "claude", usage, metrics: turnMetrics });
+      this.appendSuccessfulResult(message, events, usage, releasedErrorReply, turnMetrics);
       return;
     }
     const errorMessage =
@@ -5767,6 +6028,57 @@ class ClaudeAgentSession implements AgentSession {
     if (usage) events.push({ type: "usage_updated", provider: "claude", usage });
     events.push(...this.sidechainTracker.finishAll("failed"));
     events.push(this.buildTurnFailedEvent(errorMessage));
+  }
+
+  private appendSuccessfulResult(
+    message: Extract<SDKResultMessage, { subtype: "success" }>,
+    events: AgentStreamEvent[],
+    usage: ReturnType<ClaudeAgentSession["convertUsage"]>,
+    releasedErrorReply: boolean,
+    metrics: AgentMetric[],
+  ): void {
+    // Built-in slash commands (e.g. /voice, /usage, "Unknown command: …")
+    // run client-side in the Claude CLI with no model turn — output_tokens
+    // is 0 and the user-visible text is carried in `result`. Surface it only
+    // when the turn has not already emitted assistant text so zero-token
+    // accounting from provider gateways does not duplicate streamed output.
+    const resultText = typeof message.result === "string" ? message.result.trim() : "";
+    const outputTokens = message.usage?.output_tokens;
+    if (
+      this.activeForegroundTurnId &&
+      this.foregroundHasReasoning &&
+      !this.foregroundHasToolActivity &&
+      !this.activeTurnHasAssistantText &&
+      !releasedErrorReply &&
+      !resultText &&
+      (outputTokens ?? 0) > 0 &&
+      message.stop_reason === "end_turn"
+    ) {
+      // Claude can return a successful termination even when it only reasoned. Don't silently
+      // settle an unanswered prompt, or retry it on the user's behalf.
+      if (usage) events.push({ type: "usage_updated", provider: "claude", usage });
+      events.push(...this.sidechainTracker.finishAll("failed"));
+      events.push(this.buildTurnFailedEvent("Claude ended the turn without sending a reply."));
+      return;
+    }
+    events.push(...this.sidechainTracker.finishAll("completed"));
+    if (
+      resultText.length > 0 &&
+      outputTokens === 0 &&
+      !this.activeTurnHasAssistantText &&
+      !releasedErrorReply
+    ) {
+      events.push({
+        type: "timeline",
+        provider: "claude",
+        item: {
+          type: "assistant_message",
+          text: resultText,
+          messageId: message.uuid,
+        },
+      });
+    }
+    events.push({ type: "turn_completed", provider: "claude", usage, metrics });
   }
 
   private releaseWithheldErrorReply(events: AgentStreamEvent[]): void {
@@ -5809,6 +6121,11 @@ class ClaudeAgentSession implements AgentSession {
     if (this.claudeSessionId === sessionId) {
       this.pendingFreshSessionId = null;
       return { threadStartedSessionId: null, notice: null };
+    }
+    if (this.config.detachedLeadProjectCwd) {
+      throw new Error(
+        "Claude did not resume the original session in the local conversation directory.",
+      );
     }
     const oldSessionId = this.claudeSessionId;
     // Session ID changed mid-stream (e.g. a hook caused Claude to restart
@@ -5857,6 +6174,11 @@ class ClaudeAgentSession implements AgentSession {
       this.pendingFreshSessionId = null;
       this.logger.debug({ sessionId: newSessionId }, "Claude session ID unchanged (same value)");
     } else {
+      if (this.config.detachedLeadProjectCwd) {
+        throw new Error(
+          "Claude did not resume the original session in the local conversation directory.",
+        );
+      }
       // Session ID changed in an init message (e.g. a hook restarted Claude
       // with a new session mid-turn). Accept the new ID and continue.
       this.logger.warn(
@@ -6198,6 +6520,8 @@ class ClaudeAgentSession implements AgentSession {
       this.taskState.reset();
       historyPath = await this.resolveHistoryPath(sessionId);
       if (!historyPath || !(await transcriptExists(historyPath))) {
+        if (this.config.detachedLeadProjectCwd)
+          throw new Error("The original Claude transcript is unavailable.");
         this.logger.info(
           { sessionId, cwd: this.config.cwd, historyPath },
           "No Claude transcript to load history from",
@@ -6227,6 +6551,7 @@ class ClaudeAgentSession implements AgentSession {
       });
     } catch (error) {
       this.resetPersistedHistoryReplayState();
+      if (this.config.detachedLeadProjectCwd) throw error;
       if (historyPath && isMissingTranscriptError({ error, historyPath })) {
         this.logger.info(
           { sessionId, cwd: this.config.cwd, historyPath },
@@ -6393,7 +6718,7 @@ class ClaudeAgentSession implements AgentSession {
   }
 
   private async resolveHistoryPath(sessionId: string): Promise<string | null> {
-    const cwd = this.config.cwd;
+    const cwd = this.config.detachedLeadProjectCwd ?? this.config.cwd;
     if (!cwd) return null;
     return claudeTranscriptPath({
       cwd,
@@ -6617,9 +6942,12 @@ class ClaudeAgentSession implements AgentSession {
     this.rememberSettledSubagentToolCall(settledToolCall, entry);
 
     for (const image of images) {
-      const imageItem = await renderProviderImageOutputAsAssistantMarkdown(image, {
-        materialize: materializeProviderImage,
-      });
+      const imageItem = await renderProviderImageOutputAsAssistantMarkdown(
+        image,
+        this.images ?? {
+          materialize: materializeProviderImage,
+        },
+      );
       if (imageItem) {
         items.push(imageItem);
       }

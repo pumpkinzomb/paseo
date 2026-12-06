@@ -392,6 +392,31 @@ tools, and the browser-tools delta. It defaults to the agent-scoped catalog; use
 `-- --scope=top-level` for the unaffiliated `/mcp/agents` shape and `-- --json`
 for machine-readable output.
 
+## Paseo product defect handoff
+
+A Lead that encounters a confirmed Paseo bug keeps the original task moving
+while the repair is investigated. The Lead responsible for Paseo development
+reproduces and fixes the defect in an isolated development workspace. Other
+Leads send only a small, redacted reproduction via `report_paseo_product_gap`.
+
+To enable local routing, provision an independent Lead in a registered, isolated
+Paseo development workspace. On that Lead, open **Project Leads** and choose
+**Use this Lead for Paseo maintenance**. The authenticated local owner can
+change or clear the route while the daemon is running; the host rechecks the
+exact Lead and workspace at dispatch. A missing, changed, or archived destination
+cannot receive a report. Queued reports use the ordinary agent-message path;
+a receipt does not mean the report has been delivered or fixed.
+
+For headless hosts, the owner can update `daemon.maintenanceLeadRoute` in
+`config.json` with the exact `agentId` and `workspaceId`, then use the daemon's
+configuration reload. An explicitly cleared (null) route disables forwarding.
+The older daemon launch variables `PASEO_MAINTENANCE_LEAD_ID` and
+`PASEO_MAINTENANCE_WORKSPACE_ID` apply only when no persisted setting exists.
+
+A defect report is diagnostic input, not authorization to publish, replace the
+installed app, or operate on real sessions. Use disposable test state and the
+release flow in [Local packaged app](local-packaged-app.md) for installation.
+
 ## Worktree starting refs
 
 A new worktree starts from the current branch's upstream, or the local branch when it has no
@@ -626,7 +651,7 @@ install.
 
 Use `npm run cli` to run the in-repo CLI from source (`npx tsx packages/cli/src/index.ts`). The script wraps the CLI with `scripts/dev-home.sh`, so it automatically uses this checkout's `.dev/paseo-home` and dev daemon endpoint unless you pass an explicit override. The globally installed `paseo` binary on macOS is a symlink into the installed Paseo desktop app, not this checkout — use it to drive the desktop's built-in daemon, but use `npm run cli` when you want to talk to the CLI you are editing.
 
-Canonical automation uses `paseo project create/ls/rename/delete`, `paseo workspace create/ls/rename/archive`, `paseo heartbeat create/update/delete`, and the full `paseo schedule` group. MCP heartbeat automation is intentionally smaller: create and delete only. Detach remains an explicit user lifecycle action rather than an agent tool. `paseo run --new-workspace local|worktree` composes workspace creation with agent creation. The old `paseo worktree` and `paseo run --worktree` forms are hidden compatibility aliases.
+Canonical automation uses `paseo project create/ls/rename/delete`, `paseo workspace create/ls/rename/archive`, `paseo heartbeat create/ls/pause/resume/update/delete`, and the full `paseo schedule` group. Agent tools support creating, listing, pausing, resuming, and deleting the current agent’s Heartbeats. Native list/pause/resume are caller-bound; normal schedule tools list only schedules that start new sessions. In an agent shell without native tools, use `paseo heartbeat ls` rather than interpreting an empty `paseo schedule ls` as no Heartbeats. Detach remains an explicit user lifecycle action rather than an agent tool. `paseo run --new-workspace local|worktree` composes workspace creation with agent creation. The old `paseo worktree` and `paseo run --worktree` forms are hidden compatibility aliases.
 
 ```bash
 npm run cli -- ls -a -g              # List all agents globally

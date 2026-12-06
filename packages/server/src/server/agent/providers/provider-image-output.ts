@@ -1,3 +1,7 @@
+import { constants, type Stats } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { inspectTaskArtifacts, prepareTaskArtifactDirectory, type TaskArtifactOwner } from "@getpaseo/plugin/server";
+import type { AgentImageStore } from "../agent-sdk-types.js";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
@@ -78,10 +82,156 @@ async function refillDecodeBudget(): Promise<void> {
   pendingDecodeYield = undefined;
 }
 
-export async function materializeProviderImage(image: {
-  data: string;
-  mimeType: string | null;
-}): Promise<MaterializedProviderImage> {
+function assertPrivateOwner(stats: Stats, mode: number): void {
+  if (
+    (process.getuid && stats.uid !== process.getuid()) ||
+    (process.platform !== "win32" && (stats.mode & 0o777) !== mode)
+  ) {
+    throw new Error("Unsafe provider attachment ownership or permissions");
+  }
+}
+
+function assertImageSignature(bytes: Buffer, extension: string): void {
+  let valid = false;
+  switch (extension) {
+    case "png":
+      valid = bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"));
+      break;
+    case "jpg":
+      valid = bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"));
+      break;
+    case "webp":
+      valid = bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+      break;
+    case "gif":
+      valid = /^GIF8[79]a$/.test(bytes.toString("ascii", 0, 6));
+      break;
+    case "bmp":
+      valid = bytes.toString("ascii", 0, 2) === "BM";
+      break;
+    case "tiff":
+      valid = ["49492a00", "4d4d002a"].includes(bytes.subarray(0, 4).toString("hex"));
+      break;
+  }
+  if (!valid) throw new Error("Invalid provider image signature");
+}
+
+async function validateAttachment(filePath: string): Promise<void> {
+  const dir = path.dirname(filePath);
+  const parent = await fs.lstat(dir);
+  assertPrivateOwner(parent, PRIVATE_ATTACHMENT_DIR_MODE);
+  if (!parent.isDirectory() || (await fs.realpath(dir)) !== dir)
+    throw new Error("Unsafe attachment parent");
+  const file = await fs.open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const before = await file.stat();
+    assertPrivateOwner(before, MATERIALIZED_IMAGE_FILE_MODE);
+    if (
+      !before.isFile() ||
+      before.nlink !== 1 ||
+      before.size === 0 ||
+      before.size > MAX_PROVIDER_IMAGE_BYTES
+    ) {
+      throw new Error("Unsafe provider image file");
+    }
+    const hash = createHash("sha256");
+    const buffer = Buffer.alloc(256 * 1024);
+    let position = 0;
+    while (position < before.size) {
+      const { bytesRead } = await file.read(
+        buffer,
+        0,
+        Math.min(buffer.length, before.size - position),
+        position,
+      );
+      if (!bytesRead) throw new Error("Provider image changed during read");
+      if (position === 0)
+        assertImageSignature(buffer.subarray(0, bytesRead), path.extname(filePath).slice(1));
+      hash.update(buffer.subarray(0, bytesRead));
+      position += bytesRead;
+      await setImmediate();
+    }
+    const after = await file.stat();
+    const named = await fs.lstat(filePath);
+    const parentAfter = await fs.lstat(dir);
+    if (
+      parent.dev !== parentAfter.dev ||
+      parent.ino !== parentAfter.ino ||
+      before.dev !== named.dev ||
+      before.ino !== named.ino ||
+      named.nlink !== 1 ||
+      before.size !== after.size ||
+      before.mtimeMs !== after.mtimeMs ||
+      before.ctimeMs !== after.ctimeMs ||
+      path.basename(filePath).split(".")[0] !== hash.digest("hex")
+    ) {
+      throw new Error("Provider image identity or content changed");
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+async function syncDirectory(dir: string): Promise<void> {
+  if (process.platform === "win32") return;
+  const handle = await fs.open(dir, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+const roomDirectories = new Map<string, Promise<string>>();
+
+export function createProviderImageStore(owner: TaskArtifactOwner): AgentImageStore {
+  const scope = { cwd: owner.cwd, workspaceId: owner.workspaceId };
+  const key = JSON.stringify([scope.cwd, scope.workspaceId]);
+  async function createDirectory() {
+    const pending = roomDirectories.get(key);
+    if (pending) return pending;
+    const task = (async () => {
+      const room = await prepareTaskArtifactDirectory(scope);
+      const dir = path.join(room, PROVIDER_IMAGE_ATTACHMENT_DIR);
+      await fs.mkdir(dir, { mode: PRIVATE_ATTACHMENT_DIR_MODE }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "EEXIST") throw error;
+      });
+      const info = await fs.lstat(dir);
+      assertPrivateOwner(info, PRIVATE_ATTACHMENT_DIR_MODE);
+      if (!info.isDirectory() || (await fs.realpath(dir)) !== dir)
+        throw new Error("Unsafe room image directory");
+      return dir;
+    })().finally(() => roomDirectories.delete(key));
+    roomDirectories.set(key, task);
+    return task;
+  }
+  return {
+    materialize: (image) => materializeImageWithDirectory(image, createDirectory),
+    resolvePath: async (source) => {
+      if (!/(?:^|[/\\])\.paseo-task-artifacts(?:[/\\]|$)/i.test(source)) return source;
+      try {
+        const local = source.startsWith("file:") ? fileURLToPath(source) : source;
+        const room = await inspectTaskArtifacts(scope);
+        if (!room || path.dirname(local) !== path.join(room, PROVIDER_IMAGE_ATTACHMENT_DIR) ||
+            !/^[0-9a-f]{64}\.(png|jpg|gif|webp|bmp|tiff)$/.test(path.basename(local))) return null;
+        await validateAttachment(local);
+        return local;
+      } catch {
+        // An unavailable scoped image must not become a reference to another workspace.
+        return null;
+      }
+    },
+  };
+}
+
+export function materializeProviderImage(image: { data: string; mimeType: string | null }): Promise<MaterializedProviderImage> {
+  return materializeImageWithDirectory(image);
+}
+
+async function materializeImageWithDirectory(
+  image: { data: string; mimeType: string | null },
+  ownedDirectory?: () => Promise<string>,
+): Promise<MaterializedProviderImage> {
   const maxEncodedCharacters = Math.ceil(MAX_PROVIDER_IMAGE_BYTES / 3) * 4;
   // Check length before inspecting/copying the payload, including a bounded data URI header.
   if (image.data.length > maxEncodedCharacters + 256) {
@@ -100,8 +250,23 @@ export async function materializeProviderImage(image: {
     throw new Error(`Image attachment exceeds ${MAX_PROVIDER_IMAGE_BYTES} bytes`);
   }
   const hash = createHash("sha256");
-  for await (const bytes of decodeImage(data)) hash.update(bytes);
+  const extension = getImageExtension(mimeType);
+  let headerChecked = false;
+  for await (const bytes of decodeImage(data)) {
+    if (ownedDirectory && !headerChecked && bytes.length > 0) {
+      assertImageSignature(bytes, extension);
+      headerChecked = true;
+    }
+    hash.update(bytes);
+  }
+  if (ownedDirectory && !headerChecked) throw new Error("Empty room image");
   const filename = `${hash.digest("hex")}.${getImageExtension(mimeType)}`;
+  if (ownedDirectory) {
+    const dir = await ownedDirectory();
+    const written = await materializeInDirectory(dir, filename, data, true);
+    await validateAttachment(written.path);
+    return written;
+  }
   const directory = getMaterializedImageAttachmentDir();
   const dir = await directory;
   try {
@@ -119,12 +284,13 @@ function materializeInDirectory(
   dir: string,
   filename: string,
   data: string,
+  durable = false,
 ): Promise<MaterializedProviderImage> {
   const filePath = path.join(dir, filename);
   const pending = pendingWrites.get(filePath);
   if (pending) return pending;
 
-  const write = publishImage(dir, filePath, data).finally(() => {
+  const write = publishImage(dir, filePath, data, durable).finally(() => {
     pendingWrites.delete(filePath);
   });
   pendingWrites.set(filePath, write);
@@ -135,6 +301,7 @@ async function publishImage(
   dir: string,
   filePath: string,
   data: string,
+  durable: boolean,
 ): Promise<MaterializedProviderImage> {
   const [directory, existing] = await Promise.allSettled([fs.lstat(dir), fs.stat(filePath)]);
   if (directory.status === "rejected") throw directory.reason;
@@ -159,10 +326,12 @@ async function publishImage(
       await file.chmod(MATERIALIZED_IMAGE_FILE_MODE);
       // Decode again only for new content, retaining one chunk at a time.
       for await (const bytes of decodeImage(data)) await file.writeFile(bytes);
+      if (durable) await file.sync();
     } finally {
       await file.close();
     }
     await fs.rename(stagingPath, filePath);
+    if (durable) await syncDirectory(dir);
     return { path: filePath };
   } catch (error) {
     await fs.unlink(stagingPath).catch((cleanupError) => {
@@ -215,6 +384,7 @@ export function isProviderImageMarkdown(text: string): boolean {
 }
 
 interface RenderProviderImageOutputOptions {
+  resolvePath?: (source: string) => Promise<string | null>;
   materialize?: (image: {
     data: string;
     mimeType: string | null;
@@ -282,7 +452,8 @@ export async function renderProviderImageOutputAsAssistantMarkdown(
 ): Promise<AgentTimelineItem | null> {
   const source = nonEmptyString(image.path) ?? nonEmptyString(image.url);
   if (source && !isDataImageSource(source)) {
-    const resolvedSource = markdownImageSource(source);
+    const local = options.resolvePath ? await options.resolvePath(source) : source;
+    const resolvedSource = local ? markdownImageSource(local) : null;
     if (resolvedSource) {
       const altText = escapeMarkdownImageAlt(nonEmptyString(image.altText) ?? "Image");
       return {

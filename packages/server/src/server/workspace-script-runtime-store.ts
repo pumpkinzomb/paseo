@@ -1,3 +1,5 @@
+import type { RetainedWorkspaceService } from "./retained-workspace-services.js";
+
 export interface ScriptRuntimeEntry {
   workspaceId: string;
   scriptName: string;
@@ -40,6 +42,30 @@ export class WorkspaceScriptRuntimeStore {
     for (const listener of this.listeners) listener();
   }
 
+  private readonly pendingRestore = new Map<string, RetainedWorkspaceService>();
+  hasPendingRestoreForWorkspace(workspaceId: string): boolean {
+    return [...this.pendingRestore.values()].some((receipt) => receipt.workspaceId === workspaceId);
+  }
+
+  getRestorePending(key: RuntimeEntryKey) {
+    return this.pendingRestore.get(this.toEntryKey(key));
+  }
+  replaceRestorePending(receipts: readonly RetainedWorkspaceService[]) {
+    const next = new Map(receipts.map((receipt) => [this.toEntryKey(receipt), receipt]));
+    const changed = new Map<string, string>();
+    for (const [key, previous] of this.pendingRestore)
+      if (!next.has(key) || JSON.stringify(next.get(key)) !== JSON.stringify(previous))
+        changed.set(previous.workspaceId, previous.cwd);
+    for (const [key, receipt] of next)
+      if (
+        !this.pendingRestore.has(key) ||
+        JSON.stringify(this.pendingRestore.get(key)) !== JSON.stringify(receipt)
+      )
+        changed.set(receipt.workspaceId, receipt.cwd);
+    this.pendingRestore.clear();
+    for (const [key, receipt] of next) this.pendingRestore.set(key, receipt);
+    return changed;
+  }
   private readonly entries = new Map<string, ScriptRuntimeEntry>();
   private readonly scriptsByWorkspace = new Map<string, Set<string>>();
 

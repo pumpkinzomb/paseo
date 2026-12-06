@@ -218,7 +218,9 @@ function mountTimeline(
       rowElement(id).getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top,
     rowBottom: (id: string) =>
       rowElement(id).getBoundingClientRect().bottom - scrollContainer.getBoundingClientRect().top,
-    scrollTo: (top: number) => {
+    scrollTo: (top: number, wheelDelta?: number) => {
+      if (wheelDelta !== undefined)
+        scrollContainer.dispatchEvent(new WheelEvent("wheel", { deltaY: wheelDelta }));
       scrollContainer.scrollTop = top;
     },
     // A wheel listener runs before the browser applies the scroll the wheel causes.
@@ -369,6 +371,27 @@ describe("web disclosure hold", () => {
       await timeline.settle();
       expect(timeline.rowBottom(`message-${index}`)).toBe(triggerBottom);
     }
+  });
+
+  it("does not follow incoming rows after a programmatic move to the end while reading", async () => {
+    const history = [1, 2, 3, 4, 5, 6, 7, 8].map((index) => row(index));
+    const timeline = mountTimeline(history);
+    await timeline.settle();
+    timeline.scrollTo(45, -180);
+    await timeline.settle();
+    expect(timeline.distanceFromEnd()).toBeGreaterThan(100);
+
+    timeline.scrollTo(10000);
+    await timeline.settle();
+    timeline.render({ liveHead: [row(9), row(10)] });
+    await timeline.settle();
+    expect(timeline.distanceFromEnd()).toBeGreaterThan(20);
+
+    timeline.scrollTo(10000, 180);
+    await timeline.settle();
+    timeline.render({ liveHead: [row(9), row(10), row(11)] });
+    await timeline.settle();
+    expect(timeline.distanceFromEnd()).toBeLessThanOrEqual(1);
   });
 
   it("resumes following when collapsing an anchored row lands back at the end", async () => {

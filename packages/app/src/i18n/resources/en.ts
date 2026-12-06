@@ -1,3 +1,4 @@
+import { avatarTranslations } from "./avatar";
 import { pluginGallery } from "./plugin-gallery";
 
 export const en = {
@@ -128,6 +129,7 @@ export const en = {
       fastModeSearchKeywords: "fast speed low latency",
       settingOn: "On",
       settingOff: "Off",
+      agents: "Agents",
     },
   },
   composer: {
@@ -210,6 +212,8 @@ export const en = {
       removeBrowserElement: "Remove browser element attachment",
       openReview: "Open review attachment",
       removeReview: "Remove review attachment",
+      editQueuedMessage: "Edit queued message",
+      sendQueuedMessageNow: "Send queued message now",
     },
     errors: {
       removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
@@ -284,7 +288,6 @@ export const en = {
       rejectedPlan: "Rejected plan",
       approvedPlan: "Approved plan",
       canceledPlan: "Canceled plan",
-
       plan: "Plan",
       required: "Permission Required",
       deny: "Deny",
@@ -293,6 +296,8 @@ export const en = {
       question: "How would you like to proceed?",
       proposedPlan: "Proposed plan",
     },
+    firstResponseWait: "Waiting for the first response",
+    firstResponseChecking: "Checking",
   },
   agentPanel: {
     states: {
@@ -323,6 +328,10 @@ export const en = {
       callout: "This agent is archived",
       unarchive: "Unarchive",
       unarchiving: "Unarchiving...",
+    },
+    completedTask: {
+      title: "Completed task · Read-only history",
+      callout: "This task has ended. Open the parent agent to continue.",
     },
   },
   sessions: {
@@ -411,7 +420,7 @@ export const en = {
       details: "Details",
     },
     dictation: {
-      insecureContext: "Open Paseo over HTTPS or localhost to use the microphone.",
+      insecureContext: "Open Neko Agent over HTTPS or localhost to use the microphone.",
       unsupported: "Dictation is unavailable in this browser.",
       noMicrophone: "Connect a microphone and try again.",
       permissionDenied: "Allow microphone access and try again.",
@@ -478,6 +487,8 @@ export const en = {
       manual: "Context manually compacted",
       withTokens: "Context compacted ({{tokens}}K tokens)",
       completed: "Context compacted",
+      failed: "Context compaction failed",
+      canceled: "Context compaction canceled",
     },
   },
   importSession: {
@@ -548,7 +559,7 @@ export const en = {
       copied: "Copied",
     },
     linkActions: {
-      openInPaseo: "Open in Paseo",
+      openInPaseo: "Open in Neko Agent",
       openInDefaultBrowser: "Open in default browser",
       copyLink: "Copy link",
       linkCopiedLabel: "Link",
@@ -636,6 +647,12 @@ export const en = {
         filePlaceholder: "File name",
         folderPlaceholder: "Folder name",
       },
+      folderRecovery: {
+        chooseAgain: "Choose working folder again",
+        pathPlaceholder: "Enter or search for a folder on this host",
+        confirm: "Use this folder",
+        saving: "Changing working folder…",
+      },
     },
     setup: {
       updateHost: "Update the host to view workspace setup details",
@@ -670,6 +687,17 @@ export const en = {
       },
       log: {
         noOutput: "No output",
+      },
+      failure: {
+        dependencies: "Dependency preparation failed",
+        beforeCommands: "Setup failed before any commands ran",
+        command: "Setup command failed",
+        setup: "Setup didn’t complete",
+        retry: "Retry setup",
+        notStarted: "Setup did not start. Check its current status before retrying.",
+        noDiagnostic: "The host didn’t report a reason. Check the setup log or host logs.",
+        sourceOnly:
+          "You can still edit source files. Retry setup before building or running tests.",
       },
     },
     browser: {
@@ -740,6 +768,13 @@ export const en = {
         offlineDescription: "Wait for the host to reconnect or browse locally.",
         errorTitle: "Could not connect browser proxy",
         browseLocally: "Browse locally",
+        routedTitle: "Browser proxy is not available for routed hosts",
+        routedDescription: "Connect directly to this host or browse locally.",
+      },
+      chatPreview: {
+        title: "Browser preview",
+        open: "Open the browser tab",
+        closed: "Browser tab closed",
       },
     },
     terminal: {
@@ -830,6 +865,7 @@ export const en = {
           "Reloaded agent, but the provider's history doesn't match this chat, so it wasn't synced",
         failedToReloadAgent: "Failed to reload agent",
         failedToCloseAgent: "Failed to close agent",
+        filePathCopiedLabel: "File path",
       },
       confirmations: {
         close: "Close",
@@ -862,6 +898,14 @@ export const en = {
           agents: "This will archive {{agents}} agent(s).",
         },
       },
+      explorerNewTab: {
+        open: "Open",
+        more: "More tools",
+        placeholder: "Search files or enter a URL",
+        openUrl: "Open URL",
+        noFiles: "No matching files",
+        filesFailed: "Couldn’t search this workspace",
+      },
     },
     header: {
       actions: {
@@ -892,6 +936,7 @@ export const en = {
         run: "Run",
         stop: "Stop",
         view: "View terminal",
+        chooseUrl: "Choose URL",
       },
       accessibility: {
         trigger: "Workspace scripts",
@@ -906,6 +951,7 @@ export const en = {
         stopTunnel: "Stop {{scriptName}} tunnel",
         tunnel: "{{scriptName}} tunnel",
         script: "{{scriptName}} script",
+        chooseUrl: "Choose URL for {{scriptName}}",
       },
       tunnel: {
         title: "Tunnel",
@@ -930,6 +976,11 @@ export const en = {
         stopFailed: "Failed to stop {{scriptName}}",
         running: "Running",
         runningCount: "{{count}} running",
+      },
+      routes: {
+        public: "Reverse proxy",
+        paseo: "Memorable",
+        direct: "Direct",
       },
     },
     tree: {
@@ -1045,7 +1096,7 @@ export const en = {
             "Update isn't available because this branch is already up to date with {{baseRef}}",
           mergePrNoGithub: "Merge PR isn't available right now because GitHub isn't connected",
           archiveNotWorktree:
-            "Archive isn't available here because this workspace was not created as a Paseo worktree",
+            "Archive isn't available here because this workspace was not created as a Neko Agent worktree",
           mergePrNoForge:
             "Merge {{noun}} isn't available right now because {{brand}} isn't connected",
           mergePrMissing: "Merge PR isn't available because there isn't a pull request yet",
@@ -1274,7 +1325,10 @@ export const en = {
     creating: "Creating…",
     name: "Label name",
     updateHostUse: "Update this host to use labels.",
-    errors: { update: "Unable to update label", load: "Unable to load labels" },
+    errors: {
+      update: "Unable to update label",
+      load: "Unable to load labels",
+    },
     colors: {
       violet: "Violet",
       sky: "Sky",
@@ -1418,12 +1472,14 @@ export const en = {
       discord: "Discord",
       github: "Create GitHub issue",
       whatsNew: "What's new",
-      appName: "Paseo",
+      appName: "Neko Agent",
     },
     sections: {
       sessions: "History",
       search: "Search",
       schedules: "Schedules",
+      projects: "Projects",
+      workspaces: "Workspaces",
     },
     worktreeSetup: {
       title: "Set up worktree scripts",
@@ -1441,6 +1497,7 @@ export const en = {
         openFolderFailed: "Couldn't open folder",
         remove: "Remove project",
         removing: "Removing...",
+        rename: "Rename project",
       },
       confirmations: {
         removeTitle: "Remove project?",
@@ -1448,15 +1505,27 @@ export const en = {
           'Remove "{{projectName}}" from the sidebar?\n\nFiles on disk will not be changed.',
         removeConfirm: "Remove",
         cancel: "Cancel",
+        removeNativeMessage:
+          'Permanently remove "{{projectName}}", its {{workspaceCount}} groups, {{sessionCount}} Neko Agent records and their linked original provider conversations? Close those sessions in other apps first. This cannot be undone. Running/shared sessions block deletion. Source folders, installed apps, worktrees, auth, settings and protected/shared files are preserved; no source-directory deletion is performed. Offline cache removal cannot delete remote originals. Session-owned generated outputs and preview copies are also deleted.',
+        forgetOfflineTitle: "Remove offline project cache?",
+        forgetOfflineMessage:
+          'Remove the cached project "{{projectName}}" and its cached groups from this device? The old host is not connected. This does NOT delete remote conversations, Codex/Claude originals or source files. If the host reconnects and still has this project, it may appear again.',
+        forgetOfflineConfirm: "Remove local cache",
       },
       toasts: {
         hostDisconnected: "Host is not connected",
         removeFailed: "Failed to remove some workspaces",
         updateHostToRemove: "Update the host to remove projects.",
+        added: "Project added: {{projectName}}",
       },
       empty: {
         title: "No projects yet",
         description: "Add a project to get started",
+      },
+      accountRollover: {
+        title: "Automatic account rollover",
+        info: "For this project’s lead, use the next registered account when the current account’s quota is exhausted. A running turn stays on its current account.",
+        saveError: "Could not change account rollover.",
       },
     },
     workspace: {
@@ -1520,6 +1589,85 @@ export const en = {
         undoArchive: "Undo",
         undoArchiveFailed: "Couldn't undo the archive",
       },
+      subSessions: {
+        needsReview: "Review needed",
+        notStarted: "Not started",
+        finalizationPending: "Task cleanup pending",
+        finalizationBlocked: "Task cleanup blocked",
+        finalizationInvalidated: "Task completion canceled",
+        ownershipUnavailable:
+          "Some items need their lead or purpose confirmed. Refresh the host or review their assignment.",
+        purpose: {
+          planned: "Planned",
+          source: "Source",
+          task: "Task",
+          preparation: "Preparation",
+          unknown: "Workspace",
+        },
+        unassigned: "Room workspaces",
+        workspaceHistory: "Workspace history ({{count}})",
+        delegatedCount: "Delegated work: {{count}}",
+        group: "Sub-sessions of {{name}}",
+        done: "Done ({{count}})",
+        archivedAgent: "Archived",
+      },
+    },
+    executions: {
+      unassigned: "Other open terminals · {{count}}",
+      title: "Running · {{count}}",
+      unavailable: "Could not load running terminals. Reconnect or update this host.",
+      stop: "Stop",
+      stopConfirm: "Stop “{{name}}”? Project files and conversation history will be kept.",
+      stopped: "Service stopped.",
+      stopRequested: "Interrupt sent. Check the terminal to confirm the program has stopped.",
+      service: "Service",
+      script: "Script",
+      terminal: "Open terminal",
+      actions: "Execution actions",
+      openTerminal: "Open terminal",
+      openAddress: "Open address",
+    },
+    storage: {
+      active:
+        "Automatic placement applies to new workspaces only. Existing workspaces will not be moved.",
+      manage: "Manage storage locations",
+      inactive:
+        "This saves a preference only. Automatic placement and moving existing workspaces are not enabled.",
+      enableAutomaticDependencies: "Enable automatic dependencies",
+      disableAutomaticDependencies: "Disable automatic dependencies",
+      automaticDependenciesDescription:
+        "Prepare and reuse cached npm dependencies for new internal task workspaces. Existing files are not replaced.",
+      preferInternal: "Save internal preference",
+      registeredLocations: "Registered storage locations",
+      newLocation: "Register a new location",
+      registrationHint:
+        "Choosing folders does not save them. Choose both folders, then select Register location.",
+      noFolderSelected: "No folder selected",
+      chooseVolume: "Choose external drive",
+      volumeRegistrationHint:
+        "Choose the root of an external APFS drive. The folders below will be created only when you register the location.",
+      useCustomFolders: "Choose custom folders",
+      useDefaultFolders: "Use default folders",
+      selectVolumeRoot: "Choose the drive itself, not a folder on it.",
+      chooseWorktrees: "Choose worktree folder",
+      chooseReleases: "Choose donor releases folder",
+      register: "Register location",
+      localPickerOnly: "To register a location, open this project in the desktop app on its host.",
+      remove: "Unregister",
+      removeDescription: "Unregister {{mount}}? Files and folders will not be deleted.",
+      noLocations: "No locations registered.",
+      saved: "Saved preference",
+      prefer: "Save preference",
+      worktreePath: "Worktree folder: {{path}}",
+      releasePath: "Donor releases folder: {{path}}",
+      state: {
+        connected: "Connected",
+        disconnected: "Disconnected",
+        unavailable: "Storage unavailable",
+        checking: "Checking mount",
+      },
+      unavailable: "Storage unavailable",
+      refresh: "Check again",
     },
   },
   newWorkspace: {
@@ -1581,6 +1729,7 @@ export const en = {
       inProjectDirectory: "In project directory",
       inWorktree: "In a worktree",
       title: "Start from",
+      searchPlaceholder: "Search branches and PRs",
     },
     worktreePicker: {
       title: "Worktree",
@@ -1596,6 +1745,19 @@ export const en = {
       promptPlaceholder: "Prompt {{name}}",
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
+    storage: {
+      saved: "Saved location, not active: {{path}}",
+      preferred: "Project storage: {{path}}",
+      disconnected:
+        "Project storage unavailable: {{path}}. Reconnect it or choose internal storage.",
+      internal: "Internal storage for this workspace",
+      useInternal: "Use internal for this workspace",
+      useDefault: "Use project default",
+      unavailable: "Workspace storage setting is unavailable. Recheck the host before continuing.",
+    },
+    environmentTitle: "New working environment",
+    environmentOptions: "Working environment · Advanced",
+    environmentOnly: "Create only an environment when the prompt is empty",
   },
   desktop: {
     windowControls: {
@@ -1605,7 +1767,7 @@ export const en = {
       close: "Close window",
     },
     quitting: {
-      title: "Quitting Paseo...",
+      title: "Quitting Neko Agent...",
       detail: "Stopping the local daemon.",
     },
     daemon: {
@@ -1636,20 +1798,20 @@ export const en = {
       },
       management: {
         title: "Manage built-in daemon",
-        hint: "Let Paseo start and stop the built-in daemon",
+        hint: "Let Neko Agent start and stop the built-in daemon",
         pauseTitle: "Pause built-in daemon",
         pauseMessage:
           "This will stop the built-in daemon immediately. Running agents and terminals connected to the built-in daemon will be stopped.",
         pauseAndStop: "Pause and stop",
         registrationFailed:
-          "Built-in daemon started, but Paseo could not save the localhost connection. Toggle daemon management off and on again, or add localhost manually.",
+          "Built-in daemon started, but Neko Agent could not save the localhost connection. Toggle daemon management off and on again, or add localhost manually.",
         pausedStopFailed:
-          "Built-in daemon management was paused, but Paseo could not stop the daemon.",
+          "Built-in daemon management was paused, but Neko Agent could not stop the daemon.",
         updateFailed: "Unable to update built-in daemon management.",
       },
       keepRunning: {
         title: "Keep daemon running after quit",
-        hint: "Daemon keeps running when you quit Paseo",
+        hint: "Daemon keeps running when you quit Neko Agent",
       },
       logs: {
         title: "Log file",
@@ -1733,7 +1895,7 @@ export const en = {
     },
     rosetta: {
       title: "Download the Apple Silicon build",
-      runningIntel: "You're running the Intel build of Paseo under Rosetta on Apple Silicon.",
+      runningIntel: "You're running the Intel build of Neko Agent under Rosetta on Apple Silicon.",
       highCpu: "This causes high CPU usage. Download the Apple Silicon build to fix it.",
       download: "Download",
     },
@@ -1769,13 +1931,15 @@ export const en = {
         requestDenied: "Microphone permission was denied by the user or system.",
         noDevice: "No microphone device was found.",
         requestFailed: "Failed to request microphone permission: {{message}}",
+        nativeBridgeUnavailable:
+          "Update and reopen the desktop app to request microphone permission.",
       },
       empty: {
         notifications: "Notification status has not been checked yet.",
         microphone: "Microphone status has not been checked yet.",
       },
       testNotification: {
-        title: "Paseo notification test",
+        title: "Neko Agent notification test",
         body: "If you can see this, desktop notifications work.",
         notDelivered: "Notification was not delivered. Check System Settings > Notifications.",
         failed: "Failed to send notification.",
@@ -1784,15 +1948,15 @@ export const en = {
     integrations: {
       cli: {
         statusFailed: "Unable to check CLI install status.",
-        installFailed: "Unable to install the Paseo CLI.",
-        uninstallFailed: "Unable to uninstall the Paseo CLI.",
+        installFailed: "Unable to install the Neko Agent CLI.",
+        uninstallFailed: "Unable to uninstall the Neko Agent CLI.",
         keptForeign:
-          "Kept a paseo command that Paseo didn't install. Remove it yourself to uninstall it.",
+          "Kept a paseo command that Neko Agent didn't install. Remove it yourself to uninstall it.",
       },
     },
   },
   rootError: {
-    title: "Paseo ran into a problem.",
+    title: "Neko Agent ran into a problem.",
     body: "Try again to reload the app. If this keeps happening, include the details below when you report it.",
     details: "Details",
   },
@@ -1804,6 +1968,12 @@ export const en = {
       loading: "Loading daemon logs...",
       unavailable: "No daemon logs available.",
       loadFailed: "Unable to load daemon logs: {{message}}",
+    },
+    workspaceRestore: {
+      title: "Could not restore your workspace",
+      description:
+        "Your saved host is unavailable or its workspace list could not be loaded. Your saved workspace has not been changed. Retry the connection, check this host’s settings, or choose a project yourself.",
+      hostSettings: "Host settings",
     },
   },
   openProject: {
@@ -1895,7 +2065,7 @@ export const en = {
   },
   onboarding: {
     setup: {
-      title: "Paseo",
+      title: "Neko Agent",
       stepCounter: "Step {{current}} of {{total}}",
       skip: "Skip setup",
       continue: "Continue",
@@ -1903,13 +2073,13 @@ export const en = {
       steps: {
         appearance: {
           label: "Appearance",
-          title: "Welcome to Paseo",
+          title: "Welcome to Neko Agent",
           description: "Let's start by picking a look",
         },
         providers: {
           label: "Providers",
           title: "Your providers",
-          description: "Paseo runs the agent CLIs already on this computer",
+          description: "Neko Agent runs the agent CLIs already on this computer",
         },
         projects: {
           label: "Projects",
@@ -1929,20 +2099,32 @@ export const en = {
         },
         orchestration: {
           label: "Orchestration",
-          title: "Let agents use Paseo",
+          title: "Let agents use Neko Agent",
           description: "Let your agents create workspaces and talk to other agents",
         },
         phone: {
           label: "Mobile",
           title: "Take your agents with you",
           description:
-            "The fully featured native mobile app allows you to control any Paseo computer from your phone",
+            "The fully featured native mobile app allows you to control any Neko Agent computer from your phone",
           appStore: "App Store",
           googlePlay: "Google Play",
+          connectTitle: "Choose how to connect",
+          connectDocs: "Docs",
+          openConnectDocs: "Open connectivity documentation",
+          recommended: "Recommended",
+          relay: {
+            title: "Relay",
+            hint: "End-to-end encrypted, scan a QR code",
+          },
+          tailscale: {
+            title: "Tailscale",
+            hint: "Requires some setup",
+          },
         },
       },
     },
-    title: "Welcome to Paseo",
+    title: "Welcome to Neko Agent",
     subtitle: "Connect your computer to get started",
     actions: {
       settings: "Settings",
@@ -1984,6 +2166,10 @@ export const en = {
     allModels: "All models ({{count}})",
     olderTag: "Older",
     allModelsTag: "All models",
+    standardProviders: "Standard providers",
+    executionProfiles: "Additional execution profiles",
+    traderCodexLabel: "Trader Codex · Sol",
+    traderClaudeLabel: "Trader Claude",
   },
   providerCatalog: {
     title: "Add provider",
@@ -2027,7 +2213,10 @@ export const en = {
     waysToConnect: "Ways to connect",
     docs: "Docs",
     docsAccessibility: "Open connectivity documentation",
-    relay: { title: "Relay", hint: "No setup, end-to-end encrypted, scan a QR code" },
+    relay: {
+      title: "Relay",
+      hint: "No setup, end-to-end encrypted, scan a QR code",
+    },
     tailscale: {
       hint: "Direct over your tailnet, enter an address",
       unavailable: "Tailscale is not running on this host",
@@ -2134,7 +2323,7 @@ export const en = {
       keyChanged: {
         title: "Host identity changed",
         description:
-          "This link uses the same host ID as “{{label}}”, but a different encryption key. This happens if you reset Paseo on that machine, or if someone is trying to impersonate your host.",
+          "This link uses the same host ID as “{{label}}”, but a different encryption key. This happens if you reset Neko Agent on that machine, or if someone is trying to impersonate your host.",
         passwordNote:
           "Replacing the identity clears any saved password for this host. Only continue if you reset this host yourself.",
         savedKeyLabel: "Saved key",
@@ -2201,10 +2390,16 @@ export const en = {
         unableToConnect: "Unable to connect. Check the host/port and that the daemon is reachable.",
         details: "Details: {{detail}}",
       },
+      helper: "Enter the address of a Neko Agent server.",
+      advanced: {
+        label: "Advanced",
+        show: "Show advanced",
+        hide: "Hide advanced",
+      },
     },
     remoteSsh: {
       title: "Remote SSH",
-      helper: "Connect to a Paseo daemon running on the remote host.",
+      helper: "Connect to a Neko Agent daemon running on the remote host.",
       fields: {
         target: "SSH host",
         password: "Daemon password",
@@ -2223,6 +2418,8 @@ export const en = {
         targetRequired: "SSH host is required",
         invalidTarget: "Enter a valid ssh:// host",
         failedToConnect: "Unable to connect over SSH. {{detail}}",
+        delegation:
+          "The app connection was saved, but lead delegation was not set up. Check the local daemon and retry.",
       },
     },
     link: {
@@ -2266,7 +2463,7 @@ export const en = {
       enableDescription:
         "Relay lets this device connect from anywhere. Pairing traffic is end-to-end encrypted.",
       relayDocs: "How relay works",
-      relayDocsAccessibility: "Read how Paseo relay works",
+      relayDocsAccessibility: "Read how Neko Agent relay works",
       enableRelay: "Enable relay",
       enablingRelay: "Enabling...",
       notNow: "Not now",
@@ -2274,9 +2471,9 @@ export const en = {
         "Without relay, connect directly over TCP, Tailscale, or another VPN. No QR code is created.",
       tailscaleDocs: "Set up Tailscale",
       tailscaleDocsAccessibility: "Read how to connect over Tailscale",
-      updateRequired: "Update the host to enable relay from Paseo Desktop.",
+      updateRequired: "Update the host to enable relay from Neko Agent Desktop.",
       unavailable: "Pairing offer unavailable.",
-      hint: "Scan this QR code with Paseo on your phone, or copy the link below.",
+      hint: "Scan this QR code with Neko Agent on your phone, or copy the link below.",
       securityWarning:
         "Treat this pairing link like a password. Anyone with it can access this daemon.",
       qrUnavailable: "QR code unavailable.",
@@ -2300,9 +2497,41 @@ export const en = {
       conversation: "Rewind conversation",
       files: "Rewind files",
       both: "Rewind conversation and files",
+      editAnswer: "Edit answer",
+      reroll: "Regenerate answer",
+      omitAssistant: "Delete answer",
+      editMessage: "Edit message",
     },
     errors: {
       failed: "Failed to rewind agent",
+      editDraft: "Save or clear your current draft first.",
+    },
+    omitAssistantBody:
+      "Remove this answer from this tab and its future context? Your question and any existing files stay unchanged.",
+    rerollConsent:
+      "Generate an alternative using this conversation’s provider and model? The original stays until you choose the alternative. No tools or tasks will run.",
+    keepOriginal: "Keep original",
+    useAnswer: "Use this answer",
+    editAnswerBody:
+      "Change the text of this answer in the current conversation. No model request or tools will run.",
+    saveAnswer: "Save answer",
+    answerActions: {
+      childResult: "A child agent’s result was delivered after this answer.",
+      childResultAdded: "A child agent’s result was added after this answer.",
+      childPermission: "A child agent’s permission request was added after this answer.",
+      newMessage: "There is a newer message after this answer.",
+      ownerCorrection: "Edited by you",
+      preserveActions:
+        "Only the final answer text changes. The tools and their results stay in the conversation.",
+      removeTextOnly: "Remove just the final answer text? Tool calls and their results will stay.",
+      toolActivity:
+        "This turn used tools. Editing or regenerating it would leave the answer out of sync with its actions.",
+      notLast: "Only the latest answer in this conversation can be edited or regenerated.",
+      unsupportedContext:
+        "This answer cannot be changed because the original plain-text turn could not be verified.",
+      waiting: "Wait for the current response to finish before editing or regenerating.",
+      loading: "Answer actions are waiting for this conversation to load.",
+      tooLong: "Answers can be up to 32,000 characters.",
     },
   },
   diffViewer: {
@@ -2311,7 +2540,7 @@ export const en = {
   serviceUrl: {
     title: "Open service URL",
     message: "Open {{url}}?",
-    inPaseo: "In Paseo",
+    inPaseo: "In Neko Agent",
     externalBrowser: "External browser",
     dontAskAgain: "Don't ask again",
   },
@@ -2365,11 +2594,13 @@ export const en = {
         alwaysUseFilename: "Always use for {{filename}}",
         option: "{{title}} — {{owner}}",
         builtin: {
-          owner: "Paseo",
+          owner: "Neko Agent",
           markdown: "Markdown",
           html: "HTML",
           image: "Image",
           source: "Source",
+          pdf: "PDF",
+          renderedDocument: "Document / workbook preview",
         },
       },
       directoryMissing: "Workspace directory not found.",
@@ -2462,8 +2693,8 @@ export const en = {
       other: "used {{count}} other tools",
     },
     paseoCalls: {
-      one: "called Paseo {{count}} time",
-      other: "called Paseo {{count}} times",
+      one: "called Neko Agent {{count}} time",
+      other: "called Neko Agent {{count}} times",
     },
     and: "and",
   },
@@ -2482,6 +2713,7 @@ export const en = {
     tokens: "{{used}} / {{max}} tokens",
     sessionCost: "Session cost {{cost}}",
     accessibility: "Context window {{percentage}}% used",
+    lastMeasured: "Last measured",
   },
   review: {
     feedback: {
@@ -2512,7 +2744,6 @@ export const en = {
     checkUsageHint: "Applies to {{host}} on every device",
     off: "Usage is off on {{host}}.",
     turnOn: "Turn on",
-
     options: "Settings",
     host: "Host",
     refreshFailed: "Unable to refresh usage",
@@ -2587,7 +2818,19 @@ export const en = {
       hoursAgo: "{{value}}h ago",
       minutesAgo: "{{value}}m ago",
       updated: "Updated {{relativeTime}}",
+      runsOutNow: "runs out now",
+      runsOutIn: "runs out in {{duration}}",
     },
+    cachedReports: "Showing previously loaded usage; the latest request failed.",
+    reconnect: "Reconnect",
+    reconnectHint:
+      "Start the provider’s native CLI sign-in. Complete the browser login to rediscover usage accounts. Other tools’ credentials are not changed.",
+    reconnectManual:
+      "Automatic sign-in is not supported for this provider/host yet. Sign in on that host, then use Refresh.",
+    reconnectFailed:
+      "Sign-in did not complete. Check that the provider CLI is installed, then retry and finish the browser login.",
+    loginRefreshAvailable:
+      "Claude Code has not refreshed its access yet. Open Claude Code, then refresh usage here.",
   },
   settings: {
     title: "Settings",
@@ -2633,7 +2876,7 @@ export const en = {
       backToHosts: "Back to hosts",
       routesTitle: "How this device connects",
       routesInfo:
-        "Saved routes this device uses to reach this host. Paseo picks the fastest available route.",
+        "Saved routes this device uses to reach this host. Neko Agent picks the fastest available route.",
       addRoute: "Add route",
       activeRoute: "Active",
     },
@@ -2743,7 +2986,7 @@ export const en = {
       send: "Send",
       sending: "Sending...",
       sentTitle: "Test notification sent",
-      sentDescription: "Paseo handed the notification to the operating system.",
+      sentDescription: "Neko Agent handed the notification to the operating system.",
       sendFailedTitle: "Unable to send test notification",
     },
     hostSections: {
@@ -2775,7 +3018,7 @@ export const en = {
       clientExecution: {
         promptTitle: "Allow plugin in this app?",
         promptDescription:
-          "This plugin runs unsandboxed code in Paseo and can reach your connected hosts. Only allow plugins you trust.",
+          "This plugin runs unsandboxed code in Neko Agent and can reach your connected hosts. Only allow plugins you trust.",
         pluginLabel: "Plugin",
         hostLabel: "Host",
         queueProgress: "{{step}} of {{total}}",
@@ -2809,7 +3052,11 @@ export const en = {
         errorTitle: "Unable to load plugin logs",
         empty: "No plugin output yet",
       },
-      status: { running: "running", disabled: "disabled", failed: "failed" },
+      status: {
+        running: "running",
+        disabled: "disabled",
+        failed: "failed",
+      },
       actions: {
         menu: "Actions for {{name}}",
         settings: "Settings",
@@ -2849,14 +3096,14 @@ export const en = {
     metadataGeneration: {
       title: "Metadata generation",
       description:
-        "Choose the model and instructions Paseo uses for workspace titles, branch names, commit messages, and pull request drafts",
+        "Choose the model and instructions Neko Agent uses for workspace titles, branch names, commit messages, and pull request drafts",
       selection: "Model selection",
       automatic: "Automatic",
       preferred: "Manual",
-      automaticHint: "Paseo picks a fast available model",
-      preferredHint: "Choose the model Paseo uses",
+      automaticHint: "Neko Agent picks a fast available model",
+      preferredHint: "Choose the model Neko Agent uses",
       model: "Model",
-      modelHint: "Only this model is used. If it fails, Paseo does not try another model",
+      modelHint: "Only this model is used. If it fails, Neko Agent does not try another model",
       instructions: "Instructions",
       instructionsHint: "Applied to all generated metadata on this host",
       instructionsPlaceholder:
@@ -2906,6 +3153,8 @@ export const en = {
         missingKey: "API key missing",
         baseUrl: "Base URL",
         baseUrlHint: "For OpenAI-compatible servers. Leave empty to use OpenAI.",
+        showKey: "Show API key",
+        hideKey: "Hide API key",
       },
       models: {
         loading: "Loading models...",
@@ -2938,10 +3187,10 @@ export const en = {
       pluginExecutionBypass: {
         label: "Run plugins without asking",
         description:
-          "Any connected host can run plugin code inside Paseo and reach your other hosts",
+          "Any connected host can run plugin code inside Neko Agent and reach your other hosts",
         confirmTitle: "Run plugins without asking?",
         confirmMessage:
-          "Any connected host can run plugin code inside Paseo and reach your other connected hosts. Only turn this on if you trust every host you connect to.",
+          "Any connected host can run plugin code inside Neko Agent and reach your other connected hosts. Only turn this on if you trust every host you connect to.",
         confirmAction: "Turn on",
       },
       browserData: {
@@ -3007,7 +3256,7 @@ export const en = {
       serviceUrls: {
         options: {
           ask: "Ask",
-          inApp: "In Paseo",
+          inApp: "In Neko Agent",
           external: "External browser",
         },
       },
@@ -3100,13 +3349,13 @@ export const en = {
         label: "App updates",
         readyToInstall: "Ready to install: {{version}}",
         downloadTitle: "Download desktop update",
-        downloadMessage: "This downloads and installs the Paseo update on this computer",
+        downloadMessage: "This downloads and installs the Neko Agent update on this computer",
         downloadConfirm: "Download & install",
         download: "Download",
         downloadTo: "Download {{version}}",
         downloading: "Downloading...",
         installTitle: "Install desktop update",
-        installMessage: "This updates Paseo on this computer",
+        installMessage: "This updates Neko Agent on this computer",
         installConfirm: "Install update",
         update: "Update",
         updateTo: "Update to {{version}}",
@@ -3186,6 +3435,9 @@ export const en = {
         contentWidthWide: "Wide",
         contentWidthFull: "Full",
         contentWidthCustom: "Custom width · {{width}} px",
+        contentWidthAccessibility: "Content width in pixels",
+        reset: "Reset",
+        resetAccessibility: "Reset content width to default",
       },
       syntax: {
         title: "Syntax",
@@ -3279,7 +3531,7 @@ export const en = {
       commandLine: {
         title: "Command line",
         description: "Control and script agents from your terminal",
-        accessibilityLabel: "Install the Paseo CLI",
+        accessibilityLabel: "Install the Neko Agent CLI",
       },
     },
     permissions: {
@@ -3375,10 +3627,12 @@ export const en = {
       },
       pairDevices: {
         rowTitle: "Pair a device",
+        title: "Pair devices",
+        rowHint: "Scan a QR code or copy a link to connect your phone to this host",
       },
       skills: {
         sectionTitle: "Skills",
-        title: "Paseo skills",
+        title: "Neko Agent skills",
         description: "Install bundled help, plugin, and orchestration skills",
         docs: "Skills",
         openDocs: "Open skills documentation",
@@ -3389,10 +3643,10 @@ export const en = {
         uninstallFailed: "Unable to uninstall orchestration skills.",
         saveSelectionFailed: "Unable to save the orchestration skills selection.",
         updateAvailable: "Update available",
-        updateTitle: "Update Paseo skills?",
-        uninstallTitle: "Uninstall Paseo skills?",
+        updateTitle: "Update Neko Agent skills?",
+        uninstallTitle: "Uninstall Neko Agent skills?",
         uninstallMessage:
-          "Removes all Paseo orchestration skills from ~/.agents, ~/.claude, ~/.codex, and ~/.gemini/config on this host.",
+          "Removes all Neko Agent orchestration skills from ~/.agents, ~/.claude, ~/.codex, and ~/.gemini/config on this host.",
         choose: "Choose skills",
         chooseAll: "All skills",
         chooseAllHint: "Keep every bundled skill installed, including ones added later.",
@@ -3420,7 +3674,7 @@ export const en = {
       tools: {
         instructionsTitle: "Instructions",
         toolsTitle: "Agent tools",
-        pluginNote: "Tools added by plugins also follow Enable tools",
+        pluginNote: "Tools added by plugins also follow Enable Neko Agent tools",
         updateHostForGroups: "Update this host to configure individual tool groups",
         groups: {
           orchestration: {
@@ -3437,7 +3691,7 @@ export const en = {
           },
           browser: {
             title: "Browser",
-            hint: "Control Paseo browser tabs, including logged-in state. Enable only for agents you trust.",
+            hint: "Control Neko Agent browser tabs, including logged-in state. Enable only for agents you trust.",
           },
         },
       },
@@ -3445,9 +3699,9 @@ export const en = {
         title: "Orchestration",
         unavailable: "Connect to this host to manage orchestration",
         enableTools: {
-          title: "Enable tools",
-          hint: "Let Paseo and plugins give tools to agents.",
-          accessibilityLabel: "Enable tools",
+          title: "Enable Neko Agent tools",
+          hint: "Let Neko Agent and plugins give tools to agents.",
+          accessibilityLabel: "Enable Neko Agent tools",
           updateFailed: "Unable to update tools.",
         },
         systemPrompt: {
@@ -3480,6 +3734,9 @@ export const en = {
       },
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",
+        archiveAfterMergeTitle: "Archive workspaces after merging a PR",
+        archiveAfterMergeHint: "Automatically archive clean Neko Agent workspaces after their pull request is merged.",
+        archiveUpdateFailed: "Could not update workspace settings",
       },
       terminalProfiles: {
         unavailable: "Connect to this host to manage terminal profiles",
@@ -3595,10 +3852,10 @@ export const en = {
             "This host is not connected. Wait for it to come online before restarting.",
           offlineTitle: "Host offline",
           offlineMessage:
-            "This host is offline. Paseo reconnects automatically-wait until it's back online before restarting.",
+            "This host is offline. Neko Agent reconnects automatically-wait until it's back online before restarting.",
           requestFailedTitle: "Error",
           requestFailedMessage:
-            "Failed to send the restart request. Paseo reconnects automatically-try again once the host shows as online.",
+            "Failed to send the restart request. Neko Agent reconnects automatically-try again once the host shows as online.",
           closeTerminals: "Restart and close terminals",
           closeTerminalsHint: "Restart and also close every terminal running on this host.",
           closeTerminalsConfirmMessage:
@@ -3607,7 +3864,7 @@ export const en = {
         },
         update: {
           desktopManagedHint:
-            "This daemon is managed by Paseo Desktop. Update Paseo Desktop on the host.",
+            "This daemon is managed by Neko Agent Desktop. Update Neko Agent Desktop on the host.",
           title: "Update daemon",
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
@@ -3645,6 +3902,24 @@ export const en = {
           errorMessage: "Unable to remove host",
           localErrorMessage: "Unable to remove localhost connection",
         },
+      },
+      metrics: {
+        title: "Host status",
+        cpu: "CPU usage",
+        memory: "Memory pressure",
+        systemDisk: "System disk free",
+        mountedDisk: "{{name}} free",
+        leads: "Running Leads",
+        normal: "Normal",
+        warning: "Warning",
+        critical: "Critical",
+        unavailable: "Unavailable",
+        unsupported: "Update this host to view metrics.",
+        loading: "Waiting for host metrics…",
+        failed: "Metrics unavailable.",
+        disconnected: "Not connected",
+        sampledAt: "Last sample: {{time}}",
+        staleAt: "Last sample (not live): {{time}}",
       },
     },
     providers: {
@@ -3719,6 +3994,7 @@ export const en = {
         title: "Models",
         custom: "Custom models",
         updated: "Updated {{time}}",
+        discovered: "Discovered",
       },
       installation: {
         title: "Installation",
@@ -3813,7 +4089,7 @@ export const en = {
         newScript: "New script",
         editScript: "Edit {{name}}",
         runAsService: "Run as a service",
-        serviceHint: "Paseo supervises the process and assigns a port via $PASEO_PORT",
+        serviceHint: "Neko Agent supervises the process and assigns a port via $PASEO_PORT",
         actions: {
           add: "Add script",
           edit: "Edit",
@@ -3822,7 +4098,7 @@ export const en = {
       },
       metadata: {
         title: "Metadata generation",
-        info: "Project-specific instructions injected into the AI prompts Paseo uses to generate metadata - use them to enforce your team's conventions like branch naming, commit style, or PR format",
+        info: "Project-specific instructions injected into the AI prompts Neko Agent uses to generate metadata - use them to enforce your team's conventions like branch naming, commit style, or PR format",
         branchName: "Branch names",
         branchNamePlaceholder: "Prefix branches with feat/ or fix/, mb/ for personal branches",
         commitMessage: "Commit messages",
@@ -3845,6 +4121,469 @@ export const en = {
         cancel: "Cancel",
       },
     },
+  },
+  avatar: avatarTranslations["en"],
+  developmentReview: {
+    lifecycle: {
+      working: "Task in progress",
+      archived: "Archived · completion not verified",
+      review: "Completion review required",
+      pending: "Completion pending",
+      blocked: "Cleanup blocked",
+      invalidated: "Completion canceled by new work",
+      retired: "Completed · cleanup verified",
+    },
+    archivedTaskHistory: "Archived task history ({{count}})",
+    lifecycleRetry: "Attempts {{count}} · next retry {{at}}",
+    accounting: {
+      unavailable: "Cleanup byte accounting unavailable",
+      "not-recorded": "No dependency cleanup receipt",
+      pending: "Dependency purge pending",
+      blocked: "Dependency cleanup blocked",
+      purged: "Dependency purge verified",
+    },
+    accountingBytes: "{{bytes}} logical bytes reclaimed",
+    accountingRoots: "{{roots}} dependency folders reclaimed",
+    history: "History",
+    conversation: "Conversation outputs",
+    readonly: "Read-only review",
+    refresh: "Refresh",
+    back: "Parent directory",
+    unavailable: "Selected work is unavailable. Select it again in Files.",
+    update: "Update the host to use development review.",
+    legacy: "Legacy task: capture requires a reviewed base SHA through the API.",
+    live: "Working folder",
+    committed: "Saved review",
+    integrated: "Integrated",
+    empty: "No uncommitted changes",
+    emptyReview: "No changes in this saved review",
+    open: "Open file",
+  },
+  localAppUpdate: {
+    waitingForApproval:
+      "An agent is waiting for approval. Stop its current run or resolve the approval in that agent to continue. The update will retry for up to 2 minutes.",
+    approvalStillPending:
+      "An agent is still waiting for approval. Stop its current run or resolve the approval, then retry. Conversation history and the original session are not deleted.",
+    waitingForCodexCommand:
+      "A Codex background command can’t be carried over during this update. Retrying for up to 2 minutes.",
+    codexCommandStillRunning:
+      "A Codex background command is still running and can’t be carried over. Let it finish, or stop the specific command in Background work, then retry.",
+    waitingForForeground:
+      "Waiting for the current agent turn to finish. Retrying for up to 2 minutes.",
+    foregroundStillRunning:
+      "The current agent turn is still running. Let it finish, then retry the update.",
+    waitingForRuntime: "Waiting for the agent. The update will retry for up to 2 minutes.",
+    runtimeStillBusy: "The agent isn’t ready for an update yet. Your work was left running.",
+    prepared: "Update prepared, not yet available to install",
+    update: "Update",
+    restartHint:
+      "Normally stop lead and child runs, apply the update, and restart. Eligible leads resume through configured recovery.",
+    retryHint: "Retry the update and restart the app",
+    transportMismatch: "The update connection points to another host or instance.",
+    blocked: "Update blocked. Check the host before retrying.",
+    failed: "Update request failed.",
+    recoveryRequired: "Update status needs recovery checks.",
+    version: "App version {{version}}",
+    developmentBuild: "Development build: {{label}}",
+    updateAndRestart: "Update and restart",
+    updating: "Updating…",
+  },
+  pdfViewer: {
+    printPreparing: "Preparing all PDF pages for printing…",
+    printFailed: "Could not prepare printing. Download the PDF and print from its original viewer.",
+    printTooLarge:
+      "This PDF is too large for in-app printing. Download it and print from its original viewer.",
+    title: "PDF preview",
+    loading: "Loading PDF…",
+    failed: "Could not render this PDF.",
+    toggle: "Toggle page thumbnails",
+    resize: "Resize page thumbnails",
+    previous: "Previous page",
+    next: "Next page",
+    page: "Page",
+    zoomOut: "Zoom out",
+    zoomIn: "Zoom in",
+    fitWidth: "Fit width",
+    openOriginal: "Open original viewer",
+    password: "Password-protected PDFs must be opened in the original viewer.",
+  },
+  documentPreview: {
+    liveWorkbook: "Live workbook preview",
+    liveWorkbookNotice: "Read-only. Refreshes when the workbook is saved in its workspace.",
+    workbookUpdating: "Refreshing…",
+    workbookFailed:
+      "Could not preview this XLSX. Check that it is saved and the host supports macOS Quick Look.",
+    workbookTooLarge: "This XLSX is too large to preview. Open it in a spreadsheet app.",
+    originalUnavailable: "{{format}} original export is not ready for download",
+    download: "Download {{format}}",
+    downloadFailed: "Could not download this file",
+    print: "Print PDF",
+    rendererWarning:
+      "Rendered by macOS Quick Look; fonts, charts and advanced Office features may differ.",
+    resourcesWarning: "Some embedded resources could not be displayed.",
+    zoomOut: "Zoom out",
+    zoomIn: "Zoom in",
+    zoomReset: "Reset zoom",
+    document: "Connected document",
+    snapshot: "Cached file preview",
+    openOriginal: "Open original",
+    snapshotNotice:
+      "Read-only file rendering. Refresh after editing the source. Word/Excel use the host renderer and may differ from Microsoft Office.",
+    invalidSnapshot: "Cannot read this document preview. Ask the assistant to refresh it.",
+    openFailed: "Could not open the original. Try again.",
+    saveBeforeMoving: "Save or discard this file’s edits before moving it into Files.",
+  },
+  fileCitation: {
+    openPreview: "Open preview",
+    openOriginal: "Open original",
+  },
+  voiceCall: {
+    nextVoiceSelection: "Next call: {{voice}}",
+    changeVoice: "Change voice",
+    nextCallVoiceHint:
+      "Your selection applies to the next call. This call will keep its current voice.",
+    previousRecords: "Previous records",
+    nativeRecovery:
+      "The selected voice cannot start a Codex call. Choose a supported voice below, then retry.",
+    chooseSupportedVoice:
+      "The saved voice {{voice}} is not available for Codex V3. Choose a listed voice or the provider default. Your saved choice has not been changed.",
+    savedVoiceUnavailable: "{{voice}} (saved choice, unavailable)",
+    catalogFailed: "Could not load Codex voices. Reconnect the host and retry.",
+    catalogNeedsConversation: "Open a Codex conversation to load its available voices.",
+    catalogLoading: "Loading Codex V3 voices…",
+    nativeReferenceHint:
+      "Same-name official API reference only, not a Codex call preview. Tone and delivery can differ in realtime calls. No microphone or API key is used.",
+    referenceTone: "API reference: {{tone}}",
+    playReference: "Play API reference",
+    sampleMissing:
+      "No verified public sample for this voice. Try another voice with an API reference.",
+    selectVoiceForPreview:
+      "Choose a named voice to hear its API reference. The provider default does not report a voice name.",
+    previewDuringCall: "End the current voice call before playing a reference sample.",
+    toneUnverified: "Perceived tone not verified",
+    connecting: "Connecting...",
+    ending: "Ending call...",
+    speaking: "Speaking",
+    listening: "Listening",
+    connected: "Connected",
+    muted: "Microphone muted",
+    end: "End call",
+    callConnected: "Voice call · View conversation",
+    legacyTranscript: "Legacy call transcripts",
+    callTranscriptHint:
+      "Only spoken turns from the selected call. Automatic transcription may contain errors.",
+    legacyTranscriptHint:
+      "Older transcripts without call identifiers. These are preserved without guessing call boundaries.",
+    transcriptIncomplete: "Could not load the complete call transcript. Please try again.",
+    transcript: "Conversation record",
+    transcriptHint:
+      "Spoken transcript from loaded call history. Automatic transcription may contain errors.",
+    empty: "No spoken transcript yet",
+    you: "You",
+    assistant: "Assistant",
+    nativeTitle: "Codex realtime calls",
+    nativeHint:
+      "Live Codex V3 voice list for this conversation. Applies to the next call; reconnect to change an active call.",
+    providerDefault: "Codex configured default (voice not reported)",
+    previewUnavailable: "Preview unavailable",
+    nativePreviewHint:
+      "API TTS samples do not represent Codex realtime voices. No verified call preview is available.",
+    apiHint:
+      "API TTS only. Does not change a Codex realtime call. Reconnect speech calls after saving.",
+    apiPreview: "API voice reference",
+    apiPreviewHint:
+      "Official OpenAI API voice sample, without API keys or generation charges. Delivery varies by model; this is not a Codex call sample.",
+    previewFailed: "Unable to load or play preview. Try again.",
+    preview: "Play preview",
+    stopPreview: "Stop preview",
+    cancelPreview: "Loading... Cancel",
+    toneHint: "Subjective perceived tone, not a provider gender identity",
+    masculine: "masculine perceived tone",
+    feminine: "feminine perceived tone",
+    neutral: "neutral perceived tone",
+    routeNative: "Codex realtime",
+    routeSpeech: "Speech service",
+  },
+  supervisedUpdate: {
+    cancel: "Cancel restart",
+    title: "Update ready",
+    saving: "Saving your work before restarting.",
+    canceling: "Canceling restart…",
+    cancelFailed: "Could not confirm cancellation. Try again.",
+    interrupted: "Restart canceled. Please repeat your last input.",
+    countdown: "Restarting in {{count}} seconds. Your saved work will reopen.",
+    browser: "Waiting for browser activity to finish before restarting.",
+    activity: "Waiting until you finish using the app.",
+    savingWait: "Checking that your work is saved.",
+    blocked: "Waiting until the app is ready to restart.",
+  },
+  leadIdentity: {
+    proactive: {
+      title: "Proactive suggestions",
+      badge: "One follow-up to consider",
+      scope: "If you turn this on, Neko can suggest an upcoming commitment from your personal memory or future direct Lead messages, or a recent blocked project task. It does not scan past chats, send anything, or take action for you.",
+      publicScope: "Optionally check the official K-Startup portal once a day for funding, IR or startup support relevant to your recent interests. Your messages, memories and mail are not sent to the portal.",
+      enablePublic: "Check public opportunities",
+      disablePublic: "Stop checking public opportunities",
+      publicWhy: "Why now: this official opportunity matches a recent interest and closes on {{date}} (Korea time). Check eligibility in the announcement.",
+      publicSource: "Source: official K-Startup announcement",
+      openSource: "Open official announcement",
+      enable: "Turn on proactive suggestions",
+      disable: "Turn off proactive suggestions",
+      dismiss: "Dismiss suggestion",
+      deadline: "Why now: a deadline you mentioned is coming up ({{date}}).",
+      blocked: "Why now: this project task is still blocked.",
+      memory: "Source: personal memory · {{key}}",
+      conversation: "Source: a commitment in your Lead chat",
+      workspace: "Source: this host's project task status",
+    },
+    memory: {
+      title: "Personal memory",
+      scope: "Reviews repeated preferences from your personal Lead chats on this host during context compaction or review, separate from project memory. Turning it off pauses automatic saving and recall.",
+      pause: "Turn off personal memory",
+      resume: "Turn on personal memory",
+      key: "Memory name",
+      value: "Preference to remember",
+      new: "New memory",
+      edit: "Edit",
+      delete: "Delete memory",
+      settingsSource: "Saved in settings",
+      chatSource: "Saved by your explicit chat request",
+    },
+    characterCount: "{{count}} / {{maximum}} characters",
+    title: "Lead identity",
+    chooseHost: "Choose the host whose lead identity you want to edit.",
+    noHosts: "Connect a host to edit its identity.",
+    persona: "Common identity",
+    optional: "Sunny is the default. You can customize the identity below.",
+    scope:
+      "Shared by Codex and Claude lead agents on this host. Worker agents and native provider settings are unchanged.",
+    application:
+      "Changes apply to new or resumed lead sessions. Running turns are not interrupted; native threads may need a new lead segment.",
+    saved: "Saved. New or resumed lead sessions use this identity; running turns are unchanged.",
+    save: "Save",
+    saving: "Saving…",
+    reset: "Restore default",
+    resetConfirm: "Replace the saved identity with the default Sunny profile?",
+    discardTitle: "Discard changes?",
+    discard: "Your unsaved identity edits will be lost.",
+    discardAction: "Discard",
+    cancel: "Cancel",
+    offline: "Host disconnected. Reconnect to load or save; your edits stay here.",
+    unsupported: "Update this host to edit the common lead identity.",
+    loading: "Loading identity…",
+    failed: "Could not load or save. Check the connection and retry.",
+    conflict:
+      "The identity changed elsewhere. Close and reopen to review the latest version before saving.",
+    invalid: "Enter between 1 and 12,000 characters.",
+    retry: "Retry",
+  },
+  workspaceSessionDeletion: {
+    historyMenu: "Remove record",
+    historyTitle: "Remove this workspace record?",
+    cascadeConfirm:
+      "Running Neko Agent sessions to stop: {{running}}. Session records to delete: {{count}}. Original provider conversations, project files, task outputs and previews stay. Deleted Neko Agent records cannot be restored.",
+    idleConfirm:
+      "Permanently delete {{count}} Neko Agent session records and their timelines in this group. Original provider conversations, project files, task outputs and previews stay.",
+    emptyConfirm:
+      "This workspace has no Neko Agent sessions. Remove only its workspace record from the list? Project files and outputs stay.",
+    completedMenu: "Delete completed sessions",
+    completedTitle: "Delete all completed sub-sessions?",
+    completedConfirm:
+      "Delete {{groups}} completed sub-session groups ({{count}} Neko Agent records and timelines)? The parent and other groups, provider conversations, project files, task outputs and previews stay. If the scope changes or a group becomes active, the batch stops. Deleted Neko Agent records cannot be restored.",
+    completedBusy:
+      "One of these groups is active. Use that group’s Delete action if you want to stop its work and remove it.",
+    uncertain:
+      "The deletion result could not be confirmed. Reload and check the group before trying again.",
+    partial:
+      "Some session records were deleted, but group cleanup did not finish. The view was refreshed. Do not repeat Delete without checking the remaining sessions.",
+    menu: "Delete",
+    title: "Delete this session group?",
+    busy: "This group still has active work, pending approval, or a child session outside the group. Finish the work or detach the child first. Nothing was deleted.",
+    done: "Session group deleted from Neko Agent.",
+    moved: "This session moved to another workspace. Reopen its menu.",
+  },
+  localSessions: {
+    title: "Local sessions",
+    description:
+      "Coding-agent sessions saved on this host, across all workspaces. General ChatGPT and Claude chats are not included.",
+    history: "Connected history",
+    connected: "Connected",
+    confirmTitle: "Connect this existing session?",
+    confirmBody:
+      "Stop this session's work in its original app or CLI before connecting. Neko Agent cannot reliably detect another app's control of it. This resumes the original session, not a copy. Very long histories may take time to load.",
+    confirmIdle: "It is idle; connect",
+    updateHost: "Update this host to use the independent local-session list.",
+  },
+  sessionRecordDeletion: {
+    title: "Delete session…",
+    actions: "Session actions",
+    notFound: "This session no longer exists.",
+    confirm:
+      "Permanently delete only this Neko Agent session record and timeline? This cannot be undone in Neko Agent. Provider originals, project files, attachments and other sessions are preserved. Active work must finish first.",
+    cascadeIdleTitle: "Delete session records?",
+    cascadeIdleConfirm:
+      "Permanently delete the selected session’s conversation and work history and the records of its {{descendantCount}} attached child sessions from Neko Agent, including archived records? This cannot be undone. Detached sessions, original provider sessions, project files and attachments are preserved.",
+    cascadeTitle: "Stop running child sessions and delete?",
+    cascadeConfirm:
+      "{{activeCount}} running child sessions will stop and their in-progress work will be cancelled. This deletes the selected session and its {{descendantCount}} attached child sessions from Neko Agent, including inactive and archived records. Deleted records cannot be recovered. Detached sessions, original provider sessions, project files and attachments are preserved. Stop and delete?",
+    cascadeAction: "Stop and delete",
+    cascadeUnverified:
+      "Could not verify that every session was deleted. Refresh and check the remaining sessions before trying again.",
+    cascadeUnavailable:
+      "This host could not verify the deletion scope. No delete request was sent.",
+    done: "Session deleted from Neko Agent.",
+  },
+  assistantLifecycle: {
+    completedRefreshFailed:
+      "The action completed, but refreshing the view failed. Reload the view; do not repeat the action.",
+    close: "Close view",
+    archive: "Archive conversation",
+    restore: "Restore conversation",
+    delete: "Permanently delete",
+    scope:
+      "Applies to the whole lead agent conversation, including all provider segments. Closing only hides this view.",
+    busyArchive: "Wait for active work to finish before archiving or restoring.",
+    busy: "Wait for active work to finish before archiving or deleting.",
+    archiveConfirm:
+      "Archive all segments of this conversation? You can restore it from session history. It will no longer reopen as the default conversation.",
+    restoreConfirm: "Restore all segments of this archived conversation?",
+    deleteConfirm:
+      "Permanently delete this conversation and all its segments from Neko Agent? This cannot be undone in Neko Agent. Original provider records, project files and attachments are preserved. Subagents are not deleted; active or unarchived child work must be handled first.",
+  },
+  defaultAssistant: {
+    isolationNotice:
+      "This lead still uses its original Codex settings. Continue in a new managed lead segment while preserving this conversation.",
+    isolationAction: "Continue with managed lead settings",
+    isolationChooseModel: "Select a model to continue in the independent lead runtime.",
+    isolationTitle: "Move to managed lead settings",
+    isolationPreviewNotice:
+      "After you confirm, Neko Agent opens the new independent segment automatically. The original messages stay in this conversation; only the reviewed context below is carried forward.",
+    isolationMoved:
+      "Continued in a new managed lead segment. The original conversation is preserved.",
+    pricePaid: "Paid · catalog pricing",
+    priceUnknown: "Price unknown",
+    searchModels: "Search provider or model",
+    historyTitle: "Earlier segments ({{count}})",
+    historyNotice:
+      "Earlier user and assistant messages, read-only. Tools and attachments are not displayed here. New messages, approvals and stop controls belong only to the active segment below.",
+    historyCalls: "Call history",
+    historySegment: "Segment {{index}} · {{provider}} · {{model}}",
+    historyLoading: "Loading earlier messages…",
+    historyOlder: "Load older messages",
+    historyUser: "You",
+    historyEmpty: "No messages in this segment.",
+    handoffOmittedYes: "yes",
+    handoffOmittedNo: "no",
+    handoffIncomplete: "The history snapshot is incomplete. Close and reopen the preview.",
+    handoffSourceNotice:
+      "This is a new session carrying only the reviewed handoff. The full history remains in the previous conversation.",
+    originalHistoryTitle: "View conversation before rewind",
+    originalHistoryNotice:
+      "Read-only preview. Nothing is resumed or shared with the current provider.",
+    originalHistoryUser: "You",
+    originalHistoryAssistant: "Assistant",
+    originalHistoryEmpty: "No displayable text was found in this preview.",
+    originalHistoryLimited: "The preview shows a limited portion of the original history.",
+    originalHistoryUnavailable: "No verified pre-rewind history is available.",
+    originalHistoryLoading: "Reading the original history…",
+    handoffOpenSource: "View previous conversation",
+    managerModelNotice:
+      "This selects the lead agent only, not its workers. Within the same provider, the model changes in the current conversation unless this legacy lead needs an independent lead segment. For another provider, review and edit a context handoff before creating a separate conversation.",
+    handoffModelMenu: "Lead model and context handoff",
+    handoffPendingProviderSwitch: "Finish or cancel the staged provider switch first.",
+    handoffTitle: "Review context handoff",
+    handoffNotice:
+      "Destination: {{provider}} / {{model}}. Review exactly what will be shared. Approval creates a separate conversation with the selected provider and preserves the original. No model turn runs now; the approved handoff is stored in that session and becomes reference context on your next message.",
+    handoffLoading: "Preparing a local draft from recent user and assistant messages…",
+    handoffDisconnected: "The host is disconnected.",
+    handoffSourceMissing: "The source conversation is unavailable. Close and reopen this preview.",
+    handoffTextLabel: "Context to share with the selected provider",
+    handoffReviewNotice:
+      "Review the saved handoff and recent messages again for this destination. Older sessions without a saved handoff include recent messages only. Remove private or unnecessary information. Tools, attachments and hidden reasoning are excluded. Secret detection is incomplete. If the source changes, close and reopen this preview.",
+    handoffConfirm: "Approve handoff and create conversation",
+    handoffCounts:
+      "Included: {{included}} · Omitted: {{omitted}} · Sensitive-message exclusions: {{sensitive}} · Truncated: {{truncated}}",
+    handoffWaitIdle:
+      "Wait for the Lead’s current turn to finish and resolve its pending approvals before changing models.",
+    handoffWaitBackground:
+      "Wait for this Lead’s background work before changing the model in its current provider session.",
+    managerModelTitle: "Lead agent model",
+    switchProvider: "Change lead agent provider / model (new conversation)",
+    chooseModel: "New conversation with model",
+    providerDefault: "Provider default",
+    modelSelectionNotice:
+      "Starts a new lead agent conversation. Previous conversations are preserved; their context is not transferred automatically.",
+    modelShortlistNotice:
+      "All available models are shown. OpenCode models with explicit zero pricing are excluded; missing or incomplete prices remain selectable and are marked unknown.",
+    loadingModels: "Loading provider models…",
+    noModels:
+      "No selectable models are available. Check the provider connection or refresh the catalog.",
+    modelAuthNotice:
+      "A listed model does not guarantee sign-in, subscription access or credits. No conversation turn is started until you send a message.",
+    refreshModels: "Refresh models",
+    startWithModel: "Start new conversation",
+    title: "Lead agent",
+    newConversation: "New conversation",
+    connecting: "Connecting to your lead agent host…",
+    opening: "Opening your latest conversation…",
+    updateHost:
+      "Update this host to a build that supports the lead agent. Your projects are still available.",
+    providers: "Agent settings",
+    projects: "Open projects",
+  },
+  browserDock: {
+    agentBrowser: "Agent Browser",
+    personalBrowser: "Personal Browser",
+    title: "Browser",
+    open: "Open browser",
+    hide: "Hide browser",
+    newPage: "New browser tab",
+    closePage: "Close {{title}}",
+  },
+  connectedDevices: {
+    title: "Connected devices",
+    description:
+      "Active app and tool connections to each host. Multiple app sessions on one device may appear separately.",
+    offline: "Host offline",
+    failed: "Could not load connections. Close and reopen to retry.",
+    loading: "Loading…",
+    unsupported: "Update this host to view connected devices.",
+    empty: "No active connections",
+    thisClient: "This app",
+    noHosts: "No hosts configured",
+  },
+  voiceSetup: {
+    title: "Set up voice conversation",
+    description:
+      "Choose speech recognition and speaking settings here, then enable and start. Local models may need to download; cloud speech uses your configured service.",
+    languages:
+      "Choose a speech model that supports your language. The default Parakeet v2 model supports English only.",
+    enableAndStart: "Enable and start",
+    start: "Start voice",
+    waiting: "Start when ready",
+    preparing:
+      "Preparing voice. You can adjust models below. Close this window to cancel automatic start.",
+    close: "Close",
+    enableFailed: "Voice could not be enabled. Check the host settings override.",
+  },
+  projectLeads: {
+    pendingApprovals: "Awaiting approval: {{count}}",
+    reviewRemoteApproval: "{{lead}} · Review approval",
+    setMaintenance: "Use this Lead for Neko Agent maintenance",
+    clearMaintenance: "Turn off Neko Agent maintenance routing",
+    maintenanceConfirmation:
+      "Choose this Lead only if it has an isolated Neko Agent development workspace. The host will send it redacted defect reports from other Leads.",
+    title: "Project leads",
+    supervisor: "Coordinator",
+    unavailable: "Unavailable project lead",
+    remoteOffline: "{{lead}} · Host offline",
+    remoteChecking: "{{lead}} · Checking link",
+    unlinkMissing: "Remove stale link: {{lead}}",
+    unlink: "Unlink {{lead}}",
+    link: "Link an existing project lead",
+    none: "No eligible leads on this host",
+    disconnected: "Host is disconnected",
   },
 } as const;
 

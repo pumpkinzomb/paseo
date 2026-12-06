@@ -1,3 +1,10 @@
+import {
+  AutomaticProjectDependencyDonorsSchema,
+  LeadAccountPoolsSchema,
+  MaintenanceLeadRouteSchema,
+  ProjectDependencyRecipeSchema,
+  ProjectDependencyRecipesSchema,
+} from "@getpaseo/protocol/messages";
 import { readFile } from "node:fs/promises";
 import { PluginRegistriesSchema } from "@getpaseo/protocol/plugin-registry";
 import { existsSync, readFileSync } from "node:fs";
@@ -323,6 +330,12 @@ export const PersistedConfigSchema = z
           })
           .strict()
           .optional(),
+        projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
+        projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
+        leadAccountPools: LeadAccountPoolsSchema.optional(),
+        leadPersona: z.string().max(12000).optional(),
+        maintenanceLeadRoute: MaintenanceLeadRouteSchema.nullable().optional(),
+        automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),
         autoArchiveAfterMerge: z.boolean().optional(),
         enableTerminalAgentHooks: z.boolean().optional(),
         appendSystemPrompt: z.string().optional(),

@@ -1,3 +1,7 @@
+import type { ProjectStorageManageRequestSchema, ProjectStorageManageResponseSchema, ExternalWorkspaceParkResponseSchema } from "@getpaseo/protocol/messages";
+import type { AvatarPresenceInput } from "@getpaseo/protocol/avatar-expression";
+import type { AvatarGestureInput, AvatarActionInput } from "@getpaseo/protocol/avatar-gesture";
+import type { NativeVoiceActivityState } from "@getpaseo/protocol/messages";
 import {
   DiffStreamRouter,
   DiffSubscriptionError,
@@ -56,6 +60,7 @@ import type {
   RestartRequestedStatusPayloadSchema,
   ShutdownRequestedStatusPayloadSchema,
   DaemonUpdateResponseSchema,
+  DaemonHostMetrics,
   ActiveTurnBehavior,
   AgentActiveTurnBehavior,
   ServerInfoStatusPayload,
@@ -589,6 +594,7 @@ export interface AgentAttentionRequiredNotification {
 type AgentConfigOverrides = Partial<Omit<AgentSessionConfig, "provider" | "cwd">>;
 
 export interface CreateAgentRequestOptions extends AgentConfigOverrides {
+  independentProjectLead?: true;
   agentId?: string;
   onEvent?: (snapshot: CreationSnapshot) => void;
   config?: AgentSessionConfig;
@@ -824,6 +830,8 @@ export interface FetchAgentOptions {
 }
 type LegacyFetchAgentOptions = Omit<FetchAgentOptions, "agentId">;
 export interface FetchAgentTimelineOptions {
+  /** Read committed rows without loading or resuming the provider. */
+  storedOnly?: boolean;
   /** Prefer whole-turn pages when supported; older hosts retain item-based paging. */
   wholeTurns?: boolean;
   direction?: FetchAgentTimelineDirection;
@@ -3739,6 +3747,8 @@ export class DaemonClientCore {
         "Legacy git/worktreeName agent placement was removed. Use createWorkspace({ source, agent, idempotencyKey }) or create a workspace first and pass workspaceId.",
       );
     }
+    if (options.independentProjectLead && this.lastServerInfoMessage?.features?.independentProjectLeadCreation !== true)
+      throw new Error("Update the host to create independent project leads.");
     if (options.background !== undefined) this.requireBackgroundCreation(options);
     if (options.metadata !== undefined) this.requireEntityMetadata();
     const config = resolveAgentConfig(options);
@@ -3897,11 +3907,21 @@ export class DaemonClientCore {
 
   async updateAgent(
     agentId: string,
-    updates: { name?: string; labels?: Record<string, string> },
+    updates: {
+      name?: string;
+      labels?: Record<string, string>;
+      projectLeadLink?: { projectLeadId: string; serverId?: string; linked: boolean };
+    },
   ): Promise<void> {
+    const features = this.lastServerInfoMessage?.features;
+    if (updates.projectLeadLink && (
+      features?.projectLeadLinks !== true ||
+      (updates.projectLeadLink.serverId && features?.remoteProjectLeadLink !== true)
+    )) throw new Error("This host does not support the requested project lead link.");
     const requestId = this.createRequestId();
     const message = this.codec.parseInbound({
       type: "update_agent_request",
+      ...(updates.projectLeadLink ? { projectLeadLink: updates.projectLeadLink } : {}),
       agentId,
       ...(updates.name !== undefined ? { name: updates.name } : {}),
       ...(updates.labels && Object.keys(updates.labels).length > 0
@@ -4069,6 +4089,19 @@ export class DaemonClientCore {
     return { baseRef: payload.baseRef };
   }
 
+  async reassignWorkspaceFolder(
+    workspaceId: string,
+    expectedCwd: string,
+    directory: string,
+  ): Promise<string> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.folder.reassign.response">({
+        message: { type: "workspace.folder.reassign.request", workspaceId, expectedCwd, directory },
+      });
+    if (!payload.directory) throw new Error(payload.error ?? "Workspace folder change failed");
+    return payload.directory;
+  }
+
   async inspectWorkspaceRecovery(
     workspaceId: string,
     requestId?: string,
@@ -4224,9 +4257,13 @@ export class DaemonClientCore {
     // COMPAT(wholeTurnTimeline): added after v0.13.2 (#8010); remove after 2027-04-27 once the daemon floor supports whole-turn pages.
     // Reading history predates this capability and must keep working on older hosts.
     const supportsWholeTurns = this.lastServerInfoMessage?.features?.wholeTurnTimeline === true;
+    if (options.storedOnly && this.lastServerInfoMessage?.features?.storedOnlyTimeline !== true) {
+      throw new Error("This host does not support reading stored history without resuming the agent.");
+    }
     const resolvedRequestId = this.createRequestId(options.requestId);
     const message = this.codec.parseInbound({
       type: "fetch_agent_timeline_request",
+      ...(options.storedOnly ? { storedOnly: true } : {}),
       ...(supportsWholeTurns && options.wholeTurns !== undefined
         ? { wholeTurns: options.wholeTurns }
         : {}),
@@ -4749,6 +4786,86 @@ export class DaemonClientCore {
     options?: SendMessageOptions,
   ): Promise<AgentMessageReceipt> {
     return this.sendAgentMessage(agentId, text, options);
+  }
+
+  async editLatestAssistantAnswer(input: {
+    agentId: string;
+    messageId: string;
+    boundary: FetchAgentTimelineCursor;
+    replacement?: string;
+    allowPostTool?: true;
+  }): Promise<void> {
+    if (this.getLastServerInfoMessage()?.features?.agentLatestAssistantEdit !== true)
+      throw new Error("This host does not support editing AI answers.");
+    const response = await this.sendCorrelatedSessionRequest({
+      message: { type: "answer-edit.request", ...input },
+      responseType: "answer-edit.response",
+      timeout: 35_000,
+    });
+    if (!response.ok) throw new Error(response.error ?? "AI answer edit failed.");
+  }
+
+  async omitLatestAssistantAnswer(input: {
+    agentId: string;
+    messageId: string;
+    boundary: FetchAgentTimelineCursor;
+  }): Promise<void> {
+    if (this.getLastServerInfoMessage()?.features?.agentAssistantOmitBound !== true)
+      throw new Error("This host does not support removing a single AI answer.");
+    const response = await this.sendCorrelatedSessionRequest({
+      message: { type: "answer-edit.request", ...input, omitPlain: true },
+      responseType: "answer-edit.response",
+      timeout: 35_000,
+    });
+    if (!response.ok) throw new Error(response.error ?? "AI answer removal failed.");
+  }
+
+  async regenerateAnswer(input: {
+    agentId: string;
+    messageId: string;
+    boundary: FetchAgentTimelineCursor;
+    expectedProvider: string;
+    expectedModel: string;
+  }): Promise<{ token: string; text: string; model: string }> {
+    this.assertNativeAnswerRerollSupported();
+    const payload = await this.requestAnswerReroll({
+      type: "answer-reroll.preview.request",
+      ...input,
+      consent: true,
+    });
+    if (!payload.draft) throw new Error("No regenerated answer was returned.");
+    return payload.draft;
+  }
+
+  async selectRegeneratedAnswer(input: {
+    agentId: string;
+    messageId: string;
+    boundary: FetchAgentTimelineCursor;
+    token: string;
+  }): Promise<void> {
+    this.assertNativeAnswerRerollSupported();
+    await this.requestAnswerReroll({ type: "answer-reroll.select.request", ...input });
+  }
+
+  private assertNativeAnswerRerollSupported(): void {
+    const features = this.getLastServerInfoMessage()?.features;
+    if (features?.agentAnswerReroll !== true || features?.agentNativeAnswerReroll !== true) {
+      throw new Error("This host does not support provider-native answer regeneration.");
+    }
+  }
+
+  private async requestAnswerReroll(
+    input:
+      | Omit<Extract<SessionInboundMessage, { type: "answer-reroll.preview.request" }>, "requestId">
+      | Omit<Extract<SessionInboundMessage, { type: "answer-reroll.select.request" }>, "requestId">,
+  ) {
+    const response = await this.sendCorrelatedSessionRequest({
+      message: input,
+      responseType: "answer-reroll.response",
+      timeout: 35_000,
+    });
+    if (response.error) throw new Error(response.error);
+    return response;
   }
 
   async rewindAgent(
@@ -6664,6 +6781,129 @@ export class DaemonClientCore {
   }
 
   /** The Tailscale disconnect flag describes the connection used for this request. */
+  async updateAvatarPresence(input: AvatarPresenceInput): Promise<number | null> {
+    const result = await this.sendCorrelatedSessionRequest({
+      message: { type: "avatar.presence.update.request", ...input },
+      responseType: "avatar.presence.update.response",
+      timeout: 5000,
+    });
+    return result.expiresAt;
+  }
+
+  async sendAvatarGesture(input: AvatarGestureInput): Promise<void> {
+    if (!this.lastServerInfoMessage?.features?.avatarGestures)
+      throw new Error("Update this host to interact with an avatar.");
+    const result = await this.sendCorrelatedSessionRequest({
+      message: { type: "avatar.gesture.send.request", ...input },
+      responseType: "avatar.gesture.send.response",
+      //8s busy queue plus bounded metadata/provider acceptance; never automatically retry.
+      timeout: 12000,
+    });
+    if (!result.accepted) throw new Error(result.error ?? "Avatar interaction was not accepted");
+  }
+
+  async sendAvatarAction(input: AvatarActionInput): Promise<void> {
+    if (!this.lastServerInfoMessage?.features?.avatarActions)
+      throw new Error("Update this host for natural avatar touches.");
+    // COMPAT(avatarContextualReplies): added after v0.16.25; remove after
+    // 2027-05-22 when host floor supports the contextual native response lane.
+    const { contextualReply, ...action } = input;
+    const contextual =
+      contextualReply && this.lastServerInfoMessage?.features?.avatarContextualReplies;
+    const result = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "avatar.action.send.request",
+        ...action,
+        ...(contextual ? { contextualReply: true } : {}),
+      },
+      responseType: "avatar.action.send.response",
+      timeout: contextual ? 20000 : 12000,
+    });
+    if (!result.accepted) throw new Error(result.error ?? "Avatar interaction was not accepted");
+  }
+
+  async listNativeVoiceCatalog(agentId: string): Promise<{ version: "v3"; voices: string[] }> {
+    const result = await this.sendCorrelatedSessionRequest({
+      message: { type: "voice.native.catalog.request", agentId },
+      responseType: "voice.native.catalog.response",
+      timeout: 15000,
+    });
+    if (result.error) throw new Error(result.error);
+    return { version: result.version, voices: result.voices };
+  }
+
+  async startNativeVoice(agentId: string, offerSdp: string, voice?: string): Promise<string> {
+    return (await this.startNativeVoiceConnection(agentId, offerSdp, voice, false)).answerSdp;
+  }
+
+  async startNativeVoiceConnection(
+    agentId: string,
+    offerSdp: string,
+    voice?: string,
+    enhance = true,
+  ): Promise<{
+    answerSdp: string;
+    reportActivity?: (state: NativeVoiceActivityState) => Promise<void | "retryable">;
+  }> {
+    const transport = this.transport;
+    // COMPAT(nativeAvatarReactions): optional enhancement after v0.16.28;
+    // remove negotiation shim after 2027-05-22. Existing voice start stays available.
+    const avatarReactions =
+      enhance && this.lastServerInfoMessage?.features?.nativeAvatarReactions === true;
+    const result = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "voice.native.start.request",
+        agentId,
+        offerSdp,
+        voice,
+        ...(avatarReactions ? { avatarReactions: true } : {}),
+      },
+      responseType: "voice.native.start.response",
+      timeout: 40000,
+    });
+    if (!result.accepted || !result.answerSdp)
+      throw new Error(result.error ?? "Native voice signaling failed");
+    const callId = result.avatarReactionCallId;
+    if (!avatarReactions || !callId) return { answerSdp: result.answerSdp };
+    let sequence = 0;
+    return {
+      answerSdp: result.answerSdp,
+      reportActivity: async (state) => {
+        if (this.transport !== transport || this.connectionState.status !== "connected")
+          throw new Error("Native voice activity connection changed");
+        try {
+          const response = await this.sendCorrelatedSessionRequest({
+            message: {
+              type: "voice.native.activity.request",
+              agentId,
+              callId,
+              sequence: ++sequence,
+              known: state.known,
+              inputActive: state.inputActive,
+              outputActive: state.outputActive,
+            },
+            responseType: "voice.native.activity.response",
+            timeout: 2000,
+          });
+          if (this.transport !== transport || this.connectionState.status !== "connected")
+            throw new Error("Native voice activity connection changed");
+          if (!response.accepted)
+            throw new Error(response.error ?? "Native voice activity rejected");
+          return undefined;
+        } catch (error) {
+          if (
+            error instanceof DaemonConnectionError &&
+            error.code === "DAEMON_REQUEST_TIMEOUT" &&
+            this.transport === transport &&
+            this.connectionState.status === "connected"
+          )
+            return "retryable";
+          throw error;
+        }
+      },
+    };
+  }
+
   async getDaemonStatus(options?: DaemonStatusOptions): Promise<DaemonStatusPayload> {
     if (!this.lastServerInfoMessage) throw new DaemonConnectionError("Transport not connected");
     if (this.lastServerInfoMessage?.features?.daemonStatusRpc !== true) {
@@ -8908,6 +9148,414 @@ export class DaemonClientCore {
     };
 
     return { promise, cancel };
+  }
+
+  async syncLinkedLeadReports(
+    input: Omit<Extract<SessionInboundMessage, { type: "projectLead.reports.sync.request" }>, "type" | "requestId">,
+  ) {
+    if (this.lastServerInfoMessage?.features?.projectLeadReports !== true)
+      throw Object.assign(new Error("Update the linked daemon to exchange Lead reports."), {
+        code: "unsupported_capability",
+      });
+    const { workerReports, ...supportedInput } = input;
+    return this.sendCorrelatedSessionRequest({
+      message: {
+        type: "projectLead.reports.sync.request",
+        ...supportedInput,
+        ...(workerReports && this.lastServerInfoMessage?.features?.projectLeadWorkerReports
+          ? {workerReports:true as const} : {}),
+      },
+      responseType: "projectLead.reports.sync.response",
+      timeout: 5000,
+    });
+  }
+
+  async readDevelopmentReview(
+    input: Omit<
+      import("@getpaseo/protocol/messages").DevelopmentReviewReadRequest,
+      "type" | "requestId"
+    >,
+  ) {
+    if (!this.getLastServerInfoMessage()?.features?.developmentReview)
+      throw new Error("Update the host to review linked development sources");
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.development.read.response">({
+      message: { type: "workspace.development.read.request", ...input },
+    });
+  }
+
+  private requireTaskFinalization() {
+    if (!this.lastServerInfoMessage?.features?.workspaceTaskFinalization)
+      throw new Error("Update this host to finalize reviewed development tasks");
+  }
+
+  async declareWorkspaceTaskComplete(
+    workspaceId: string,
+    headSha: string,
+    review: import("@getpaseo/protocol/messages").WorkspaceTaskAcceptanceReview = {},
+  ) {
+    if (!this.lastServerInfoMessage?.features?.workspaceTaskCompletion)
+      throw new Error("Update the host to declare task completion");
+    if (
+      (review.sourceWorkspaceId !== undefined || review.evidenceId !== undefined) &&
+      !this.lastServerInfoMessage?.features?.workspaceTaskAcceptance
+    )
+      throw new Error("Update the host to atomically accept an exact reviewed task source");
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.taskCompletion.declare.response">(
+      {
+        message: {
+          type: "workspace.taskCompletion.declare.request",
+          workspaceId,
+          headSha,
+          ...review,
+          declareComplete: true,
+        },
+      },
+    );
+  }
+
+  async inspectWorkspaceTaskFinalization(workspaceId: string) {
+    this.requireTaskFinalization();
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.taskFinalization.inspect.response">(
+      { message: { type: "workspace.taskFinalization.inspect.request", workspaceId } },
+    );
+  }
+
+  async applyWorkspaceTaskFinalization(previewToken: string) {
+    this.requireTaskFinalization();
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.taskFinalization.apply.response">(
+      {
+        message: {
+          type: "workspace.taskFinalization.apply.request",
+          previewToken,
+          declareComplete: true,
+        },
+      },
+    );
+  }
+
+  async getWorkspaceTaskFinalization(workspaceId: string) {
+    this.requireTaskFinalization();
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.taskFinalization.status.response">(
+      { message: { type: "workspace.taskFinalization.status.request", workspaceId } },
+    );
+  }
+
+  private requireWorkspaceLeadAssociation(required = true): void {
+    if (required && !this.lastServerInfoMessage?.features?.workspaceLeadAssociation)
+      throw new Error("Update this host to manage lead-linked work.");
+  }
+
+  async inspectWorkspaceLeadAssociations(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "workspace.leadAssociation.inspect.request" }>,
+      "type" | "requestId"
+    >,
+  ) {
+    this.requireWorkspaceLeadAssociation();
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.leadAssociation.inspect.response">(
+      { message: { type: "workspace.leadAssociation.inspect.request", ...input } },
+    );
+  }
+
+  async applyWorkspaceLeadAssociations(previewToken: string) {
+    this.requireWorkspaceLeadAssociation();
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.leadAssociation.apply.response">({
+      message: { type: "workspace.leadAssociation.apply.request", previewToken },
+    });
+  }
+
+  async linkDevelopmentSource(workspaceId: string, sourceWorkspaceId: string) {
+    if (!this.getLastServerInfoMessage()?.features?.developmentReview)
+      throw new Error("Update the host to link development sources");
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.development.link.response">({
+      message: { type: "workspace.development.link.request", workspaceId, sourceWorkspaceId },
+    });
+  }
+
+  async captureDevelopmentReview(
+    workspaceId: string,
+    taskWorkspaceId: string,
+    sourceWorkspaceId: string,
+    baseSha?: string,
+  ) {
+    if (!this.getLastServerInfoMessage()?.features?.developmentReview)
+      throw new Error("Update the host to capture development review");
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.development.capture.response">({
+      message: {
+        type: "workspace.development.capture.request",
+        workspaceId,
+        taskWorkspaceId,
+        sourceWorkspaceId,
+        ...(baseSha ? { baseSha } : {}),
+      },
+    });
+  }
+
+  async inspectWorkspaceSessionDeletion(
+    workspaceId: string,
+    historyScope?: Extract<
+      SessionInboundMessage,
+      { type: "workspace.sessions.delete.inspect.request" }
+    >["historyScope"],
+    options?: { cascadeRecordsOnly?: true },
+  ) {
+    this.requireWorkspaceLeadAssociation(Boolean(historyScope));
+    if (
+      options?.cascadeRecordsOnly &&
+      !this.lastServerInfoMessage?.features?.workspaceRecordCascadeDeletion
+    )
+      throw new Error("Update this host to safely delete workspace records.");
+    if (!this.lastServerInfoMessage?.features?.workspaceSessionDeletion)
+      throw new Error("Update this host to delete grouped sessions.");
+    return this.sendCorrelatedSessionRequest({
+      message: {
+        type: "workspace.sessions.delete.inspect.request",
+        workspaceId,
+        includeDescendants: !historyScope,
+        ...(historyScope ? { historyScope } : {}),
+        ...(options?.cascadeRecordsOnly ? { cascadeRecordsOnly: true as const } : {}),
+      },
+      responseType: "workspace.sessions.delete.inspect.response",
+    });
+  }
+
+  async deleteWorkspaceSessions(
+    workspaceId: string,
+    expectedAgentIds: string[],
+    expectedWorkspaceIds?: string[],
+    deleteNativeSessions = false,
+    history?: {
+      scope: Extract<
+        SessionInboundMessage,
+        { type: "workspace.sessions.delete.inspect.request" }
+      >["historyScope"];
+      revision: string;
+    },
+    options?: { deletePlanToken?: string },
+  ) {
+    if (!this.lastServerInfoMessage?.features?.workspaceSessionDeletion)
+      throw new Error("Update this host to delete grouped sessions.");
+    this.requireWorkspaceLeadAssociation(Boolean(history));
+    if (options?.deletePlanToken !== undefined) {
+      if (!this.lastServerInfoMessage?.features?.workspaceRecordCascadeDeletion)
+        throw new Error("Update this host to safely delete workspace records.");
+      if (deleteNativeSessions)
+        throw new Error("Records-only deletion cannot delete original provider sessions.");
+    }
+    if (deleteNativeSessions && !this.lastServerInfoMessage?.features?.nativeSessionDeletion)
+      throw new Error("Update this host to delete original provider sessions.");
+    return this.sendCorrelatedSessionRequest({
+      message: {
+        type: "workspace.sessions.delete.request",
+        workspaceId,
+        expectedAgentIds,
+        expectedWorkspaceIds,
+        ...(history
+          ? { historyScope: history.scope, expectedWorkspaceRevision: history.revision }
+          : {}),
+        ...(deleteNativeSessions ? { deleteNativeSessions: true as const } : {}),
+        ...(options?.deletePlanToken !== undefined
+          ? { deletePlanToken: options.deletePlanToken }
+          : {}),
+      },
+      responseType: "workspace.sessions.delete.response",
+    });
+  }
+
+  async prepareAgentRecordDeletion(agentId: string, expectedWorkspaceId?: string) {
+    if (!this.lastServerInfoMessage?.features?.agentRecordCascadeDeletion)
+      throw new Error("Update this host to safely delete an attached session tree.");
+    return this.sendCorrelatedSessionRequest({
+      message: {
+        type: "agent.record.delete.prepare.request",
+        agentId,
+        ...(expectedWorkspaceId ? { expectedWorkspaceId } : {}),
+      },
+      responseType: "agent.record.delete.prepare.response",
+    });
+  }
+
+  async cascadeDeleteAgentRecord(agentId: string, deletePlanToken: string) {
+    if (!this.lastServerInfoMessage?.features?.agentRecordCascadeDeletion)
+      throw new Error("Update this host to safely delete an attached session tree.");
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "agent.record.delete.cascade.request", agentId, deletePlanToken },
+      responseType: "agent.record.delete.cascade.response",
+    });
+  }
+
+  async deleteAgentRecord(agentId: string) {
+    if (!this.lastServerInfoMessage?.features?.agentRecordDeletion)
+      throw new Error("Update this host to delete individual sessions.");
+    const result = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.record.delete.request", agentId },
+      responseType: "agent.record.delete.response",
+    });
+    if (result.error) throw new Error(result.error);
+    return result;
+  }
+
+  async mutateAssistantConversation(agentId: string, action: "archive" | "restore" | "delete") {
+    if (!this.lastServerInfoMessage?.features?.assistantConversationLifecycle)
+      throw new Error("Update this host to manage assistant conversations.");
+    const result = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "assistant.conversation.lifecycle.request",
+        agentId,
+        action,
+      },
+      responseType: "assistant.conversation.lifecycle.response",
+    });
+    if (result.error) throw new Error(result.error);
+    return result;
+  }
+
+  async readAssistantOriginalHistory(
+    agentId: string,
+    options?: { sourceAgentId?: string; listOnly?: true },
+  ) {
+    if (!this.lastServerInfoMessage?.features?.assistantOriginalHistory)
+      throw new Error("Update this host to view original assistant history.");
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "assistant.original-history.read.request", agentId, ...options },
+      responseType: "assistant.original-history.read.response",
+    });
+  }
+
+  async getDefaultAssistantConversation(
+    input: { agentId?: string; logicalId?: string; requestId?: string } = {},
+  ) {
+    if (!this.lastServerInfoMessage?.features?.defaultAssistantConversations) {
+      throw Object.assign(new Error("Update this host to view assistant conversation segments."), {
+        code: "unsupported_assistant_conversation_segments",
+      });
+    }
+    return this.sendCorrelatedSessionRequest({
+      requestId: input.requestId,
+      message: {
+        type: "assistant.conversation.get.request",
+        agentId: input.agentId,
+        logicalId: input.logicalId,
+      },
+      responseType: "assistant.conversation.get.response",
+    });
+  }
+
+  async ensureDefaultAssistant(
+    input: {
+      newSession?: boolean;
+      workspaceId?: string;
+      cwd?: string;
+      modeId?: string;
+      providerOptions?: AgentSessionConfig["providerOptions"];
+      metadata?: CreateAgentRequestMessage["metadata"];
+      requestId?: string;
+      provider?: string;
+      model?: string;
+      thinkingOptionId?: string;
+      handoff?: {
+        sourceAgentId: string;
+        sourceUpdatedAt: string;
+        text: string;
+      };
+    } = {},
+  ) {
+    if (!this.lastServerInfoMessage?.features?.defaultAssistant) {
+      throw new Error("Update this host to use the default assistant.");
+    }
+    if (input.handoff && !this.lastServerInfoMessage?.features?.defaultAssistantContextHandoff) {
+      throw new Error("Update this host to transfer assistant context.");
+    }
+    if (
+      input.workspaceId &&
+      !this.lastServerInfoMessage?.features?.defaultAssistantWorkspaceCreation
+    ) {
+      throw new Error("Update this host to create an assistant in a project workspace.");
+    }
+    const hasSelection =
+      input.provider !== undefined ||
+      input.model !== undefined ||
+      input.thinkingOptionId !== undefined;
+    if (hasSelection && !this.lastServerInfoMessage?.features?.defaultAssistantModelSelection) {
+      throw new Error("Update this host to select the default assistant model.");
+    }
+    return this.sendCorrelatedSessionRequest({
+      requestId: input.requestId,
+      message: {
+        type: "assistant.ensure.request",
+        newSession: input.newSession,
+        workspaceId: input.workspaceId,
+        cwd: input.cwd,
+        modeId: input.modeId,
+        providerOptions: input.providerOptions,
+        metadata: input.metadata,
+        provider: input.provider,
+        model: input.model,
+        thinkingOptionId: input.thinkingOptionId,
+        handoff: input.handoff,
+      },
+      responseType: "assistant.ensure.response",
+      timeout: 120_000,
+    });
+  }
+
+  async setExternalWorkspaceParked(
+    workspaceId: string,
+    parked: boolean,
+    requestId?: string,
+  ): Promise<z.infer<typeof ExternalWorkspaceParkResponseSchema>["payload"]> {
+    if (this.lastServerInfoMessage?.features?.externalWorkspaceParkRpc !== true)
+      throw Error("This host does not support metadata-only external workspace parking.");
+    return this.sendNamespacedCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "workspace.external.park.request",
+        workspaceId,
+        operation: parked ? "park" : "unpark",
+      },
+    });
+  }
+
+  async manageProjectStorage(
+    projectId: string,
+    operation: z.infer<typeof ProjectStorageManageRequestSchema>["operation"],
+    requestId?: string,
+  ): Promise<z.infer<typeof ProjectStorageManageResponseSchema>["payload"]> {
+    if (this.lastServerInfoMessage?.features?.projectStorageManagementRpc !== true)
+      throw new Error("Update the host to manage project storage locations.");
+    if (
+      operation.kind === "registerVolume" &&
+      this.lastServerInfoMessage?.features?.projectStorageVolumeRegistration !== true
+    )
+      throw new Error("Update the host to register a volume with default folders.");
+    return this.sendNamespacedCorrelatedSessionRequest({
+      requestId,
+      message: { type: "project.storage.manage.request", projectId, operation },
+    });
+  }
+
+  async manageOwnerMemory(
+    operation: import("@getpaseo/protocol/messages").OwnerMemoryOperation,
+  ): Promise<import("@getpaseo/protocol/messages").OwnerMemorySnapshot> {
+    const reply = await this.sendCorrelatedSessionRequest({
+      message: {type: "owner.memory.manage.request", operation},
+      responseType: "owner.memory.manage.response",
+    });
+    if (!reply.memory) throw new Error(reply.error ?? "Personal memory is unavailable.");
+    return reply.memory;
+  }
+
+  async getHostMetrics(): Promise<DaemonHostMetrics> {
+    if (!this.lastServerInfoMessage) throw new DaemonConnectionError("Transport not connected");
+    if (this.lastServerInfoMessage.features?.hostMetrics !== true) {
+      throw new Error("Update the host to read host metrics.");
+    }
+    const { metrics } =
+      await this.sendNamespacedCorrelatedSessionRequest<"daemon.get_host_metrics.response">({
+        message: { type: "daemon.get_host_metrics.request" },
+        timeout: 4_000,
+      });
+    return metrics;
   }
 }
 

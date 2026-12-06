@@ -1,3 +1,5 @@
+import type { LeadMessageReaction } from "./message-reaction.js";
+import type { AvatarGestureAudit, AvatarActionAudit } from "./avatar-gesture.js";
 import type { AgentMessage } from "./agent-message.js";
 import type {
   AgentAttachment,
@@ -393,6 +395,9 @@ export interface CompactionTimelineItem {
   type: "compaction";
   status: "loading" | "completed";
   trigger?: "auto" | "manual";
+  /** Closed for display when a provider turn ended without confirming compaction. */
+  completionEvidence?: "turn-ended";
+  outcome?: "succeeded" | "failed" | "canceled";
   preTokens?: number;
 }
 
@@ -443,18 +448,31 @@ export interface UploadedImage {
 export type AgentTimelineItem =
   | {
       type: "user_message";
+      avatarGesture?: AvatarGestureAudit;
+      avatarAction?: AvatarActionAudit;
+      voiceCallId?: string;
+      source?: string;
+      confirmedPlainUserText?: true;
+      leadReaction?: LeadMessageReaction;
       text: string;
       messageId?: string;
       clientMessageId?: string;
       images?: UploadedImage[];
     }
-  | { type: "assistant_message"; text: string; messageId?: string }
+  | {
+      type: "assistant_message";
+      voiceCallId?: string;
+      source?: string;
+      text: string;
+      messageId?: string;
+    }
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem
   | { type: "todo"; items: AgentTaskItem[] }
   | { type: "error"; message: string }
   | {
       type: "notification";
+      voiceCallId?: string;
       level: "info" | "warning" | "error";
       message: string;
     }

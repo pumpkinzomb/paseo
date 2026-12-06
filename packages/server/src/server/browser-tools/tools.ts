@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BrowserAutomationBrowserIdSchema } from "@getpaseo/protocol/browser-automation/rpc-schemas";
+import { BrowserAutomationBrowserIdSchema, isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import type { BrowserToolsBroker } from "./broker.js";
 import type { BrowserHostTarget, BrowserToolsResponsePayload } from "./errors.js";
 import type { BuiltInToolName } from "../agent/tools/tool-metadata.js";
@@ -27,6 +27,7 @@ export interface RegisterBrowserToolsOptions {
   ) => void;
   broker: Pick<BrowserToolsBroker, "execute" | "listBrowserHosts">;
   callerAgentId?: string;
+  preferAgentBrowser?: boolean;
   resolveCallerAgent: () => CallerAgentContext | null;
 }
 
@@ -64,7 +65,22 @@ const BrowserWaitInputSchema = z
     message: "browser_wait requires exactly one of text or url",
   });
 
+const BrowserProfileInput = z
+  .enum(["agent", "shared"])
+  .optional()
+  .describe(
+    "agent is this agent's separate browser for independent work. shared is the existing workspace browser with its existing tabs and login. Authenticated agents default to agent.",
+  );
+
 export function registerBrowserTools(options: RegisterBrowserToolsOptions): void {
+  const executeBrowser: BrowserToolsBroker["execute"] = (input) => {
+    const args = input.command.args;
+    return options.broker.execute(
+      input.agentId && "browserId" in args && isAgentBrowserId(args.browserId)
+        ? { ...input, agentBrowserIsolation: true }
+        : input,
+    );
+  };
   options.registerTool(
     "browser_list_hosts",
     {
@@ -88,19 +104,22 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "List browser tabs",
       description:
-        "List open Paseo browser tabs for this agent's workspace across connected browser automation hosts. Use returned browserId values with tab-scoped tools.",
-      inputSchema: {},
+        "List tabs in the separate agent browser, or pass profile: shared to inspect the existing workspace browser. Browser IDs route subsequent commands automatically. To read page content or status on the selected tab, use browser_snapshot first.",
+      inputSchema: { profile: BrowserProfileInput },
     },
-    async () => {
+    async ({ profile } = {}) => {
       const context = resolveBrowserToolContext(options);
       const missingWorkspace = requireWorkspaceContext(context);
       if (missingWorkspace) {
         return missingWorkspace;
       }
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
+        ...((profile ? profile === "agent" : options.preferAgentBrowser)
+          ? { agentBrowserIsolation: true }
+          : {}),
         command: {
           command: "list_tabs",
           args: {},
@@ -115,8 +134,9 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Create browser tab",
       description:
-        "Open a background browser tab in this agent's workspace. Choose a browserHostId when multiple browser hosts can open tabs. Use the returned browserId for tab commands.",
+        "Open a background browser tab in the isolated agent browser, or pass profile: shared for the workspace browser. Choose a browserHostId when multiple browser hosts can open tabs. Use the returned browserId for tab commands.",
       inputSchema: {
+        profile: BrowserProfileInput,
         url: BrowserHttpUrlInputSchema.optional().describe(
           "An HTTP or HTTPS URL. A URL without a scheme uses HTTP.",
         ),
@@ -128,17 +148,20 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
           .describe("Destination ID from browser_list_hosts."),
       },
     },
-    async ({ url, browserHostId }) => {
+    async ({ url, browserHostId, profile }) => {
       const context = resolveBrowserToolContext(options);
       const missingWorkspace = requireWorkspaceContext(context);
       if (missingWorkspace) {
         return missingWorkspace;
       }
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
         ...(browserHostId ? { browserHostId } : {}),
+        ...((profile ? profile === "agent" : options.preferAgentBrowser)
+          ? { agentBrowserIsolation: true }
+          : {}),
         command: {
           command: "new_tab",
           args: url ? { url } : {},
@@ -153,18 +176,17 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Snapshot browser page",
       description:
-        "Return a model-readable snapshot of a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs; refs come from the latest browser_snapshot of the same tab and expire when the page changes.",
+        "Read page content or status first with this structured snapshot (visible text, headings, and controls). Use the selected browserId from browser_new_tab or browser_list_tabs. If the page is blank or expected content is missing, use browser_logs or browser_wait on that same tab, then take a fresh snapshot. Refs expire when the page changes; a text-only page may have no refs.",
       inputSchema: {
         browserId: BrowserAutomationBrowserIdSchema,
       },
     },
     async ({ browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "snapshot",
           args: {
@@ -192,11 +214,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ ref, browserId, button, doubleClick, modifiers }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "click",
           args: {
@@ -226,11 +247,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ ref, value, browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "fill",
           args: {
@@ -249,12 +269,12 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Wait for browser condition",
       description:
-        "Wait until a Paseo browser tab contains text or reaches a URL fragment. Use browserId from browser_new_tab or browser_list_tabs; waits up to 5s by default on the browser host.",
+        "Wait on the same browserId for one expected visible text or URL fragment (5s by default). To confirm rendered status, prefer the expected heading or text; after the wait, take a fresh browser_snapshot. A matching URL is not proof that content rendered.",
       inputSchema: BrowserWaitInputSchema,
     },
     async ({ text, url, timeoutMs, browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
@@ -288,11 +308,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ text, ref, browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "type",
           args: {
@@ -320,11 +339,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ key, ref, browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "keypress",
           args: {
@@ -343,16 +361,15 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Navigate browser",
       description:
-        "Navigate a Paseo browser tab to a URL. Use browserId from browser_new_tab or browser_list_tabs; pass an http(s) URL or a scheme-less host URL, which is treated as http.",
+        "Navigate a Paseo browser tab to an http(s) URL. The tab keeps its existing host and network profile. For localhost on a remote workspace, use browser_new_tab with the localhost URL from that workspace instead of navigating an existing public tab.",
       inputSchema: { url: BrowserHttpUrlInputSchema, browserId: BrowserAutomationBrowserIdSchema },
     },
     async ({ url, browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "navigate",
           args: {
@@ -385,7 +402,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       command: "reload",
       title: "Browser reload",
       description:
-        "Reload a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs.",
+        "Reload a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs. To verify content or status after the reload, take a fresh browser_snapshot on the same tab.",
     },
   ] as const) {
     options.registerTool(
@@ -397,7 +414,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       },
       async ({ browserId }) => {
         const context = resolveBrowserToolContext(options);
-        const payload = await options.broker.execute({
+        const payload = await executeBrowser({
           agentId: context.agentId,
           cwd: context.cwd,
           ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
@@ -419,7 +436,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Capture browser screenshot",
       description:
-        "Capture a PNG screenshot of a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs. Set fullPage to true to capture the full page.",
+        "Capture a PNG when the task requires visual evidence, such as charts, canvas, or layout, or explicitly requests a screenshot. For page text or status, use browser_snapshot first. If a status page is blank, check the same tab with browser_logs or a bounded browser_wait rather than repeating screenshots. Set fullPage to capture the full tab.",
       inputSchema: {
         browserId: BrowserAutomationBrowserIdSchema,
         fullPage: z.boolean().default(false),
@@ -427,11 +444,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ browserId, fullPage }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "screenshot",
           args: {
@@ -458,11 +474,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ ref, filePaths, browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "upload",
           args: {
@@ -494,7 +509,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       },
       async ({ ref, browserId }) => {
         const context = resolveBrowserToolContext(options);
-        const payload = await options.broker.execute({
+        const payload = await executeBrowser({
           agentId: context.agentId,
           cwd: context.cwd,
           ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
@@ -526,11 +541,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ ref, value, browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "select",
           args: {
@@ -558,11 +572,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ sourceRef, targetRef, browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "drag",
           args: {
@@ -581,7 +594,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Read browser logs",
       description:
-        "Read recent console messages and browser performance network entries for a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs; maxEntries defaults to 50.",
+        "Diagnose blank or failed loads using recent console messages and network entries for the same browserId (50 entries by default). A successful HTTP response does not verify visible page content; after recovery, take a fresh browser_snapshot.",
       inputSchema: {
         maxEntries: z.number().int().positive().max(200).optional(),
         browserId: BrowserAutomationBrowserIdSchema,
@@ -589,11 +602,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ maxEntries, browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "logs",
           args: {
@@ -620,11 +632,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ function: functionSource, ref, browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "evaluate",
           args: {
@@ -653,11 +664,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ browserId, ref, deltaX, deltaY }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "scroll",
           args: {
@@ -686,11 +696,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ browserId, width, height }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "resize",
           args: {
@@ -716,11 +725,10 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
     async ({ browserId }) => {
       const context = resolveBrowserToolContext(options);
-      const payload = await options.broker.execute({
+      const payload = await executeBrowser({
         agentId: context.agentId,
         cwd: context.cwd,
         ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
-
         command: {
           command: "close_tab",
           args: {

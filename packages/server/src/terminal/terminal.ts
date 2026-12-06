@@ -99,6 +99,8 @@ export interface TerminalActivityTransition {
 }
 
 export interface TerminalSession {
+  /** Present only when the worker recorded the owned shell PID and OS birth time. */
+  readonly programIdentity?: { pid: number; startedAt: string };
   /** Absent on terminal workers started before creation timestamps were tracked. */
   createdAt?: string;
   id: string;

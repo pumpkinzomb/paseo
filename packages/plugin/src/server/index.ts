@@ -65,3 +65,10 @@ export type {
   PluginWorktreeRestoreResult,
   WorktreeManagerRegistration,
 } from "./worktree.js";
+
+export {
+  prepareTaskArtifactDirectory,
+  inspectTaskArtifacts,
+  removeTaskArtifacts,
+  type TaskArtifactOwner,
+} from "./task-artifacts.js";

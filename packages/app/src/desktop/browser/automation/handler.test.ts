@@ -77,6 +77,12 @@ class FakeBrowserBridge {
     browserId: string | null;
     workspaceId: string;
   }> = [];
+  public readonly agentProfiles: unknown[] = [];
+  public prepareAgentProfile = async (scope: unknown) => {
+    this.agentProfiles.push(scope);
+    return "paseo-agent-browser-" + "a".repeat(64);
+  };
+  public registerAttachedBrowser = async () => {};
   public response: BrowserAutomationResponsePayload | null = null;
   public thrownError: unknown = null;
 
@@ -117,7 +123,7 @@ class FakeResidentBrowser {
     partition?: string;
   }): HTMLElement | null => {
     this.ensuredWebviews.push(input);
-    return null;
+    return {} as HTMLElement;
   };
 }
 
@@ -142,9 +148,7 @@ class BrowserAutomationHandlerHarness {
       ...(input.serverId ? { serverId: input.serverId } : {}),
       getHost: () => (input.host === undefined ? { browser: this.browser } : input.host),
       ensureResidentBrowserWebview: this.resident.ensure,
-      ...(input.readHostBrowserRouting
-        ? { readHostBrowserRouting: input.readHostBrowserRouting }
-        : {}),
+      readHostBrowserRouting: input.readHostBrowserRouting ?? (() => ({ kind: "local" })),
       ...(input.prepareHostBrowserPartition
         ? { prepareHostBrowserPartition: input.prepareHostBrowserPartition }
         : {}),
@@ -685,6 +689,99 @@ describe("mountBrowserAutomationHandler", () => {
         partition: "persist:paseo-browser-host-0123456789abcdef",
       },
     ]);
+  });
+
+  test("remote agent browser_new_tab prepares an isolated profile over the host route", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    const preparedServers: string[] = [];
+    browser.mount({
+      serverId: "remote-1",
+      readHostBrowserRouting: () => ({
+        kind: "remote",
+        support: "supported",
+        target: "tcp://10.0.0.5:6767",
+      }),
+      prepareHostBrowserPartition: async (serverId) => {
+        preparedServers.push(serverId);
+        return {
+          ok: true,
+          partition: "persist:paseo-browser-host-0123456789abcdef",
+          isRemoteHost: true,
+        };
+      },
+    });
+
+    browser.receive({ ...browserNewTabRequest({ url: "http://localhost:5173" }), agentBrowserIsolation: true });
+    await flushAsyncWork();
+
+    const result = newTabResultFrom(browser.client.payloadAt(0), "http://localhost:5173");
+    expect(preparedServers).toEqual(["remote-1"]);
+    expect(useBrowserStore.getState().browsersById[result.browserId]?.agentScopeKey).toBeDefined();
+    expect(browser.browser.agentProfiles).toEqual([
+      expect.objectContaining({ serverId: "remote-1", networkMode: "remote-loopback" }),
+    ]);
+    expect(browser.resident.ensuredWebviews).toEqual([
+      {
+        browserId: result.browserId,
+        workspaceId: "wks_workspace_a",
+        url: "http://localhost:5173",
+        keepGuestMounted: true,
+        agentScope: expect.objectContaining({
+          serverId: "remote-1",
+          networkMode: "remote-loopback",
+        }),
+        profileHost: expect.objectContaining({
+          profilePartition: "paseo-agent-browser-" + "a".repeat(64),
+        }),
+      },
+    ]);
+  });
+
+  test("remote public research keeps an independent profile without needing a tunnel", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    browser.mount({
+      serverId: "remote-offline",
+      readHostBrowserRouting: () => ({ kind: "remote", support: "host_offline" }),
+      prepareHostBrowserPartition: async () => {
+        throw new Error("Unexpected tunnel request");
+      },
+    });
+    browser.receive({ ...browserNewTabRequest({ url: "https://example.com" }), agentBrowserIsolation: true });
+    await flushAsyncWork();
+    newTabResultFrom(browser.client.payloadAt(0), "https://example.com");
+    expect(browser.browser.agentProfiles).toEqual([
+      expect.objectContaining({ serverId: "remote-offline", networkMode: "remote-public" }),
+    ]);
+  });
+
+  test("tells an agent to reopen a remote localhost URL on its host route instead of navigating a public tab", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    browser.mount({
+      serverId: "remote-1",
+      readHostBrowserRouting: () => ({ kind: "remote", support: "host_offline" }),
+    });
+    browser.receive({ ...browserNewTabRequest(), agentBrowserIsolation: true });
+    await flushAsyncWork();
+    const tab = newTabResultFrom(browser.client.payloadAt(0), "https://example.com");
+    const existingCalls = browser.browser.executedRequests.length;
+    browser.receive({
+      ...browserAutomationRequest(),
+      agentId: "agent-1",
+      workspaceId: "wks_workspace_a",
+      agentBrowserIsolation: true,
+      requestId: "navigate-remote-localhost",
+      command: {
+        command: "navigate",
+        args: { browserId: tab.browserId, url: "http://127.0.0.1:3140/live" },
+      },
+    });
+    await flushAsyncWork();
+    expect(browser.browser.executedRequests).toHaveLength(existingCalls);
+    expect(browser.client.payloadAt(1)).toMatchObject({
+      requestId: "navigate-remote-localhost",
+      ok: false,
+      error: { message: expect.stringContaining("Call browser_new_tab with the localhost URL") },
+    });
   });
 
   test("remote agent browser_new_tab fails closed without creating a webview when host proxy cannot prepare", async () => {

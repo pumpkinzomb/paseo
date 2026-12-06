@@ -1,4 +1,5 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, type ComponentPropsWithRef, type ReactNode } from "react";
+import { isWeb } from "@/constants/platform";
 import {
   Text,
   View,
@@ -61,6 +62,8 @@ interface ToolbarButtonCommonProps extends Omit<
   tooltip?: ReactNode;
   selected?: boolean;
   compact?: boolean;
+  /** Keep unavailable icon actions focusable so their reason can be read. */
+  focusableDisabled?: boolean;
   /** A circular highlight, for buttons inside a pill-shaped container. */
   round?: boolean;
   shortcut?: ShortcutKey[][] | null;
@@ -78,12 +81,48 @@ type ToolbarButtonProps = ToolbarButtonCommonProps &
  * The icon action used by pane toolbars and tab tracks. It owns the hitbox,
  * interaction states, tooltip, and action/menu trigger composition.
  */
+/** A div preserves keyboard focus; React Native Web automatically disables a native button with aria-disabled. */
+function FocusableDisabledToolbarTrigger({
+  ref,
+  children,
+  onMouseEnter,
+  onMouseLeave,
+  onPointerEnter,
+  onPointerLeave,
+  onFocus,
+  onBlur,
+  "aria-label": label,
+  "aria-description": description,
+  "data-testid": testID,
+}: ComponentPropsWithRef<"div"> & { "aria-description"?: string; "data-testid"?: string }) {
+  return (
+    <div
+      ref={ref}
+      role="button"
+      aria-disabled="true"
+      aria-label={label}
+      aria-description={description}
+      data-testid={testID}
+      tabIndex={0}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onFocus={onFocus}
+      onBlur={onBlur}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function ToolbarButton({
   children,
   label,
   tooltip: tooltipBody,
   selected = false,
   compact = false,
+  focusableDisabled = false,
   round = false,
   shortcut,
   tooltipSide = "bottom",
@@ -106,10 +145,12 @@ export function ToolbarButton({
     () => ({ disabled: Boolean(disabled), selected }),
     [disabled, selected],
   );
+  const tooltipContent = tooltipBody ?? label;
+  const isTextTooltip = typeof tooltipContent === "string" || typeof tooltipContent === "number";
   const tooltip = (
     <TooltipContent side={tooltipSide} align="center" offset={8}>
       <View style={styles.tooltipRow}>
-        {tooltipBody ?? <Text style={styles.tooltipText}>{label}</Text>}
+        {isTextTooltip ? <Text style={styles.tooltipText}>{tooltipContent}</Text> : tooltipContent}
         {shortcut ? <Shortcut chord={shortcut} /> : null}
       </View>
     </TooltipContent>
@@ -131,6 +172,36 @@ export function ToolbarButton({
             {children}
           </DropdownMenuTrigger>
         </TooltipTrigger>
+        {tooltip}
+      </Tooltip>
+    );
+  }
+
+  if (disabled && focusableDisabled) {
+    const trigger = isWeb ? (
+      <FocusableDisabledToolbarTrigger
+        data-testid={testID}
+        aria-label={label}
+        aria-description={props.accessibilityHint}
+      >
+        <View style={buttonStyle({})}>{children}</View>
+      </FocusableDisabledToolbarTrigger>
+    ) : (
+      <View
+        testID={testID}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityHint={props.accessibilityHint}
+        accessibilityState={accessibilityState}
+        style={buttonStyle({})}
+      >
+        {children}
+      </View>
+    );
+    return (
+      <Tooltip delayDuration={300} enabledOnDesktop enabledOnMobile={false}>
+        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
         {tooltip}
       </Tooltip>
     );

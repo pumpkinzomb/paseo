@@ -55,7 +55,10 @@ export class CreationClient {
 
   createAgent(input: CreateAgentRequestOptions): Promise<CreationResult> {
     const { onEvent, ...request } = input;
-    return this.start("agent", request, onEvent, () => this.legacyAgent(request));
+    return this.start("agent", request, onEvent, () => {
+      if (request.independentProjectLead) throw new Error("This host cannot create an independent project lead.");
+      return this.legacyAgent(request);
+    });
   }
   createWorkspace(input: CreateWorkspaceRequestOptions): Promise<CreationResult> {
     const { onEvent, ...request } = input;

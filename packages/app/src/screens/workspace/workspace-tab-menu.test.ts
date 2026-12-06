@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_WORKSPACE_TAB_MENU_LABELS,
+  buildLeadSessionFallbackMenu,
   buildWorkspaceDesktopTabActions,
   buildWorkspaceTabMenuEntries,
 } from "@/screens/workspace/workspace-tab-menu";
@@ -82,6 +84,35 @@ describe("buildWorkspaceTabMenuEntries", () => {
       "Reload agent",
       "Close",
     ]);
+  });
+
+  it("closes an Avatar tab without treating it as a file or agent", () => {
+    const onCloseTab = vi.fn();
+    const input = {
+      tab: { key: "avatar1", tabId: "avatar1", kind: "avatar", target: { kind: "avatar" } } satisfies WorkspaceTabDescriptor,
+      index: 0,
+      tabCount: 1,
+      menuTestIDBase: "avatar1",
+      onCopyResumeCommand: vi.fn(),
+      onCopyAgentId: vi.fn(),
+      onCopyTerminalId: vi.fn(),
+      onReloadAgent: vi.fn(),
+      onRenameTab: vi.fn(),
+      onCloseTab,
+      onCloseTabsBefore: vi.fn(),
+      onCloseTabsAfter: vi.fn(),
+      onCloseOtherTabs: vi.fn(),
+    };
+    expect(buildWorkspaceDesktopTabActions({
+      ...input,
+      onCloseTabsToLeft: input.onCloseTabsBefore,
+      onCloseTabsToRight: input.onCloseTabsAfter,
+    }).closeButtonTestId).toBe("workspace-avatar-close-avatar1");
+    const entries = buildWorkspaceTabMenuEntries({ ...input, surface: "mobile" });
+    const close = entries.find((entry) => entry.kind === "item" && entry.key === "close");
+    expect(close).toMatchObject({ kind: "item", testID: "avatar1-close" });
+    if (close?.kind === "item") close.onSelect();
+    expect(onCloseTab).toHaveBeenCalledOnce();
   });
 
   it("omits agent copy actions and rename for draft tabs", () => {
@@ -347,4 +378,22 @@ describe("buildWorkspaceTabMenuEntries", () => {
     expect(agentSeparator?.key).toBe("rename-separator");
     expect(terminalSeparator?.key).toBe("rename-separator");
   });
+});
+
+
+it("keeps Lead session actions on the real session when no tab exists", () => {
+  const onCopyAgentId = vi.fn();
+  const onDeleteAgent = vi.fn();
+  const entries = buildLeadSessionFallbackMenu({
+    agentId: "agent-real", menuTestIDBase: "sidebar-lead", labels: DEFAULT_WORKSPACE_TAB_MENU_LABELS,
+    onCopyResumeCommand: vi.fn(), onCopyAgentId, onReloadAgent: vi.fn(), onDeleteAgent,
+  });
+  const items = entries.filter(entry => entry.kind === "item");
+  items.find(entry => entry.key === "copy-agent-id")?.onSelect();
+  items.find(entry => entry.key === "delete-agent")?.onSelect();
+  expect(onCopyAgentId).toHaveBeenCalledExactlyOnceWith("agent-real");
+  expect(onDeleteAgent).toHaveBeenCalledExactlyOnceWith("agent-real");
+  expect(items.filter(entry => entry.disabled).map(entry => entry.key)).toEqual([
+    "rename", "close-before", "close-after", "close-others", "close",
+  ]);
 });

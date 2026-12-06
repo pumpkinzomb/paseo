@@ -14,7 +14,7 @@ import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { buildAgentStreamRenderModel } from "./model";
-import { createStreamPresentation } from "./presentation";
+import { createStreamPresentation, isTaskChatItem, isVisibleTaskChatItem } from "./presentation";
 import { createReadingAnchor } from "./reading-anchor";
 
 const runtime = {
@@ -111,6 +111,83 @@ const presentationOptions = {
   expandedTurnHostIds: new Set<string>(),
   isTurnActive: true,
 };
+
+describe("compaction lifecycle presentation", () => {
+  const compaction = (
+    id: string,
+    status: "loading" | "completed",
+    turnId: string,
+    operationId?: string
+  ): StreamItem => ({
+    kind: "compaction",
+    id,
+    timestamp: new Date(0),
+    status,
+    turnId,
+    operationId,
+  });
+
+  it("shows only the completed compression when legacy history contains six starts and a shell still runs", () => {
+    const starts = Array.from({ length: 6 }, (_, i) =>
+      compaction(`start-${i}`, "loading", `foreground-${i}`)
+    );
+    const completed = compaction("completed", "completed", "foreground-5");
+    const shell = toolCall("shell", "Bash");
+    if (shell.payload.source !== "agent")
+      throw new Error("Expected agent tool");
+    shell.payload.data.status = "running";
+    const present = createStreamPresentation();
+    const result = present({
+      ...presentationOptions,
+      display: "full",
+      activeTurnId: "foreground-5",
+      transform: undefined,
+      tail: starts,
+      head: [completed, shell],
+    });
+    const displayed = [...result.tail, ...result.head];
+    expect(displayed.filter((row) => row.kind === "compaction")).toEqual([
+      completed,
+    ]);
+    expect(displayed).toContain(shell);
+    expect(starts).toHaveLength(6);
+  });
+
+  it("reconciles a completion loaded before its older start without confusing another operation", () => {
+    const a = "37a0f9b7-6c2b-46a2-84cb-7749e0716e83";
+    const b = "0286358f-1e30-42fc-97b5-7d5ce9a01752";
+    const start = compaction("start", "loading", "first", a);
+    const done = compaction("done", "completed", "next", a);
+    const current = compaction("current", "loading", "next", b);
+    const present = createStreamPresentation();
+    const input = {
+      ...presentationOptions,
+      display: "full" as const,
+      activeTurnId: "next",
+      transform: undefined,
+    };
+    present({ ...input, tail: [done], head: [current] });
+    const result = present({ ...input, tail: [start, done], head: [current] });
+    expect([...result.tail, ...result.head]).toEqual([done, current]);
+  });
+  it("does not confuse an orphaned turn marker with active between-turn maintenance", () => {
+    const orphan = compaction("orphan", "loading", "previous", "op-previous");
+    const managed = {
+      ...compaction("managed", "loading", "unused", "op-managed"),
+      turnId: undefined,
+    };
+    const result = createStreamPresentation()({
+      ...presentationOptions,
+      display: "full",
+      isTurnActive: false,
+      transform: undefined,
+      tail: [orphan, managed],
+      head: [],
+    });
+    expect(result.tail).toEqual([managed]);
+  });
+
+});
 
 function streamHarness(transform?: TimelineItemTransform) {
   let state: { tail: StreamItem[]; head: StreamItem[] } = { tail: [], head: [] };
@@ -838,6 +915,84 @@ it("presents a legacy notification as the plain tool call current daemons send",
     status: "completed",
     error: null,
     detail: { type: "plain_text", label: "Child", text: "Done", icon: "bot" },
+  });
+});
+
+it("omits known direct child reports from chat without hiding work or mutating the transcript", () => {
+  const received = (
+    id: string,
+    senderId: string,
+    event: "message" | "finished" | "permission-required",
+    serverId?: string,
+  ) => {
+    const row = toolCall(id, "agent_message");
+    if (row.payload.source !== "agent") throw new Error("Expected agent tool");
+    row.payload.data.agentMessage = {
+      event,
+      sender: { id: senderId, ...(serverId ? { serverId } : {}) },
+      text: id,
+    };
+    return row;
+  };
+  const childReport = received("worker-report", "worker", "message");
+  const remoteReport = received("remote-report", "remote-worker", "message", "remote");
+  const otherHost = received("other-host", "worker", "message", "remote");
+  const parentInstruction = received("parent-instruction", "parent", "message");
+  const completion = received("completion", "worker", "finished");
+  const permission = received("permission", "worker", "permission-required");
+  const work = toolCall("own-work", "Bash");
+  const human: StreamItem = {
+    kind: "user_message",
+    id: "human",
+    text: "Fix it",
+    timestamp: new Date(),
+  };
+  const answer: StreamItem = {
+    kind: "assistant_message",
+    id: "answer",
+    text: "Done",
+    timestamp: new Date(),
+  };
+  const tail = [
+    human,
+    childReport,
+    work,
+    completion,
+    permission,
+    parentInstruction,
+    otherHost,
+    answer,
+  ];
+  const head = [remoteReport];
+  const present = createStreamPresentation();
+  const input = {
+    ...presentationOptions,
+    display: "full" as const,
+    transform: undefined,
+    tail,
+    head,
+    serverId: "local",
+  };
+  const keys = new Set([
+    JSON.stringify(["local", "worker"]),
+    JSON.stringify(["remote", "remote-worker"]),
+  ]);
+  expect(present(input).tail.map((item) => item.id)).toContain(childReport.id);
+  const hidden = present({ ...input, internalReportSenderKeys: keys });
+  expect(hidden.tail.map((item) => item.id)).toEqual(
+    tail.filter((item) => item !== childReport).map((item) => item.id),
+  );
+  expect(hidden.head).toEqual([]);
+  expect(tail.filter((row) => isVisibleTaskChatItem(row, "local", keys))).toEqual(
+    tail.filter((item) => item !== childReport),
+  );
+  expect(present(input).head[0]).toMatchObject({
+    kind: "user_message",
+    id: remoteReport.id,
+  });
+  expect(childReport).toMatchObject({
+    kind: "tool_call",
+    payload: { data: { agentMessage: { text: "worker-report" } } },
   });
 });
 

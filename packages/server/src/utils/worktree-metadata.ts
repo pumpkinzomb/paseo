@@ -28,6 +28,7 @@ const PaseoWorktreeMetadataV1Schema = z.object({
   version: z.literal(1),
   baseRefName: z.string().min(1),
   baseRef: z.string().min(1).optional(),
+  reviewBaseSha: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/).optional(),
   changeRequestLookupTarget: ChangeRequestLookupTargetSchema.optional(),
   worktreeManagerPluginId: z.string().min(1).optional(),
   untrustedSource: UntrustedWorktreeSourceSchema.optional(),
@@ -37,6 +38,7 @@ const PaseoWorktreeMetadataV2Schema = z.object({
   version: z.literal(2),
   baseRefName: z.string().min(1),
   baseRef: z.string().min(1).optional(),
+  reviewBaseSha: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/).optional(),
   changeRequestLookupTarget: ChangeRequestLookupTargetSchema.optional(),
   worktreeManagerPluginId: z.string().min(1).optional(),
   untrustedSource: UntrustedWorktreeSourceSchema.optional(),
@@ -255,6 +257,7 @@ export async function writePaseoWorktreeMetadata(
     baseRefName: string;
     baseRef?: string;
     changeRequestLookupTarget?: PaseoWorktreeChangeRequestHint;
+    reviewBaseSha?: string;
     worktreeManagerPluginId?: string;
     untrustedSource?: PaseoWorktreeUntrustedSource;
   },
@@ -278,6 +281,7 @@ export async function writePaseoWorktreeMetadata(
         ? { worktreeManagerPluginId: options.worktreeManagerPluginId }
         : {}),
       ...(options.untrustedSource ? { untrustedSource: options.untrustedSource } : {}),
+      ...(options.reviewBaseSha ? { reviewBaseSha: options.reviewBaseSha } : {}),
     };
     await writePaseoWorktreeMetadataFile(root, metadata);
   });

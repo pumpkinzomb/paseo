@@ -63,6 +63,17 @@ describe("built-in file panels", () => {
     expect(resolution.associatedPanelId).toBeNull();
   });
 
+  it("opens an XLSX file directly in the workbook panel", () => {
+    expect(candidateIds({ path: "report.XLSX", kind: "binary" })).toEqual(["builtin:workbook"]);
+    expect(panelId(textFile("fake.xlsx"))).toBe("builtin:source");
+  });
+
+  it("opens editable Office Studio documents in the existing file dock", () => {
+    expect(candidateIds(textFile("Office Studio/report.paseostudio"))).toEqual([
+      "builtin:office-studio",
+    ]);
+  });
+
   it("has no Source for files that are not text", () => {
     expect(candidateIds({ path: "archive.zip", kind: "binary" })).toEqual([]);
   });

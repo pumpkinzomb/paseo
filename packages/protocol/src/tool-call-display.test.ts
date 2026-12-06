@@ -165,6 +165,23 @@ describe("shared tool-call display mapping", () => {
     expect(display.displayName).toBe("List agents");
   });
 
+  it.each(["mcp__paseo__list_agents", "paseo.list_agents", "paseo_list_agents"])(
+    "keeps the legacy identifier %s out of a built-in tool's plain-text label",
+    (name) => {
+      const call: Parameters<typeof buildToolCallDisplayModel>[0] = {
+        name,
+        status: "completed",
+        error: null,
+        detail: { type: "plain_text", label: "2 agents", text: "" },
+      };
+      expect(buildToolCallDisplayModel(call)).toEqual({
+        displayName: "List agents",
+        summary: "2 agents",
+      });
+      expect(call.name).toBe(name);
+    },
+  );
+
   it("does not override speak tool display name", () => {
     const display = buildToolCallDisplayModel({
       name: "speak",

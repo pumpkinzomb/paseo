@@ -1,5 +1,22 @@
+import { readDevUpdateDaemonHandoff, writeDevUpdateDaemonOwnership } from "../dev-update/daemon-handoff.js";
 import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { matchesOwnedQuitDaemon, type OwnedQuitTarget } from "./quit-owned-daemon.js";
 import path from "node:path";
+import os from "node:os";
+import { assertRegisteredPortVacant } from "../profile/registered-port-vacancy.js";
+import {
+  readRegisteredDaemon,
+  isRegisteredCredentialTarget,
+  assertRegisteredDaemonEvidence,
+  assertDaemonLifecycleAllowed,
+  type RegisteredDaemon,
+} from "../profile/registered-daemon.js";
+import { ensureRegisteredDaemon } from "../profile/registered-daemon-start.js";
+import { installedDaemonEnv } from "../local-update/installed-daemon-env.js";
+import { maintenanceRecord } from "../local-update/installed-maintenance.js";
+import { registerInstalledColdStart } from "../local-update/installed-registration-cas.js";
+import { verifySignedInstalledBundle } from "../local-update/signed-installed-bundle.js";
 import { app, ipcMain, powerMonitor } from "electron";
 import log from "electron-log/main";
 import {
@@ -8,6 +25,8 @@ import {
   DaemonInstanceError,
   stopDaemonInstance,
   readDaemonInstance,
+  readInstalledMaintenancePredecessor,
+  INSTALLED_MAINTENANCE_TRUST,
   isSameDaemonInstance,
   readLocalCredentialForTarget,
   type DaemonInstance,
@@ -60,7 +79,110 @@ import {
 import { tailFile } from "../diagnostics/tail-file.js";
 
 const DAEMON_LOG_FILENAME = "daemon.log";
-let ownedLaunch: { home: string; instance: DaemonInstance } | null = null;
+let ownedLaunch: { home: string; instance: DaemonInstance; retained?: boolean } | null = null;
+let checkedDevUpdateDaemonHandoff = false;
+let registeredDaemon: RegisteredDaemon | null = null;
+let ownedRegisteredQuit: OwnedQuitTarget | null = null;
+
+export async function initializeRegisteredDaemonConnection(): Promise<void> {
+  if (!app.isPackaged) return;
+  const metadata: unknown = JSON.parse(
+    readFileSync(path.join(app.getAppPath(), "package.json"), "utf8"),
+  );
+  registeredDaemon = readRegisteredDaemon({
+    packaged: app.isPackaged,
+    metadata,
+    userHome: os.homedir(),
+    version: app.getVersion(),
+  });
+  if (!registeredDaemon) return;
+  if (
+    process.env.PASEO_ELECTRON_USER_DATA_DIR ||
+    process.env.PASEO_HOME ||
+    process.env.PASEO_DISABLE_SINGLE_INSTANCE_LOCK
+  )
+    throw new Error("Registered installed connection refuses development profile overrides");
+  const previous = registeredDaemon;
+  let startedHere = false;
+  registeredDaemon = await ensureRegisteredDaemon(previous, {
+    uid: process.getuid!(),
+    readLive: () => readDaemonInstance(previous.home),
+    verify: async (expected) => { await validateRegisteredConnection(expected); },
+    registerColdStart: (expected, start) => registerInstalledColdStart(os.homedir(), expected, start),
+    authorizeColdStart: async () => {
+      const bundle = path.join(os.homedir(), "Documents", "Paseo", "Paseo.app");
+      if (app.getAppPath() !== path.join(bundle, "Contents", "Resources", "app.asar"))
+        throw Error("Cold server start requires the installed Neko Agent app");
+      const signed = await verifySignedInstalledBundle(bundle, INSTALLED_MAINTENANCE_TRUST.teamId);
+      const { receipt } = await readInstalledMaintenancePredecessor(os.homedir());
+      if (signed.version !== previous.version || signed.revision !== receipt.revision ||
+          receipt.instance.uid !== process.getuid!() ||
+          !(["home", "serverId", "listen", "version"] as const).every(
+            (key) => receipt.instance[key] === previous[key],
+          ) ||
+          (await maintenanceRecord(path.join(previous.home, "server-id"))).bytes.trim() !== previous.serverId)
+        throw Error("The signed app does not match the registered server and workspace");
+      await assertRegisteredPortVacant(previous.listen);
+    },
+    start: () => {
+      const invocation = createNodeEntrypointInvocation({
+        entrypoint: resolveDaemonRunnerEntrypoint(),
+        argvMode: "node-script",
+        args: [],
+        baseEnv: installedDaemonEnv({
+          HOME: os.homedir(),
+          USER: os.userInfo().username,
+          PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+          LANG: process.env.LANG,
+        }),
+      });
+      return startDaemonInstance({
+        home: previous.home,
+        ...invocation,
+        env: {
+          ...invocation.env,
+          PASEO_CLI: getBundledCliShimPath(),
+          PASEO_LISTEN: previous.listen,
+          PASEO_INSTALLED_UPDATE_CONTROL: "1",
+        },
+        mode: "managed",
+        desktopManaged: false,
+        timeoutMs: 30_000,
+        signal: AbortSignal.timeout(29_000),
+      }).then((result) => {
+        startedHere = result.spawned;
+        return result;
+      });
+    },
+  });
+  if (startedHere) {
+    // Do not acquire ownership from an existing registered connection.
+    const live = await readDaemonInstance(registeredDaemon.home);
+    if (
+      live &&
+      live.pid === registeredDaemon.pid &&
+      live.startedAt === registeredDaemon.startedAt &&
+      live.listen === registeredDaemon.listen &&
+      live.serverId === registeredDaemon.serverId &&
+      live.uid === process.getuid!()
+    ) {
+      ownedRegisteredQuit = { home: registeredDaemon.home, identity: live };
+    }
+  }
+}
+async function validateRegisteredConnection(expected = registeredDaemon): Promise<Record<string, unknown>> {
+  if (!expected) throw new Error("No registered daemon");
+  const instance = await readDaemonInstance(expected.home);
+  const status = (await runExternalCliJsonCommand([
+    "daemon",
+    "status",
+    "--home",
+    expected.home,
+    "--json",
+  ])) as Record<string, unknown>;
+  assertRegisteredDaemonEvidence(expected, instance, status);
+  return status;
+}
 
 type DesktopDaemonState = "starting" | "running" | "stopped" | "errored";
 const DESKTOP_DAEMON_STOP_REASON_VALUES = [
@@ -129,11 +251,20 @@ function parseDesktopDaemonStopReason(
 // ---------------------------------------------------------------------------
 
 function getPaseoHome(): string {
-  return resolvePaseoHome(process.env);
+  return registeredDaemon?.home ?? resolvePaseoHome(process.env);
 }
 
 /** The local credential, only when `listen` is the daemon this desktop app manages. */
 export async function readDesktopManagedLocalCredential(listen: string): Promise<string | null> {
+  if (registeredDaemon) {
+    const registration = registeredDaemon;
+    if (!isRegisteredCredentialTarget(registration, listen)) return null;
+    const status = await validateRegisteredConnection(registration);
+    assertRegisteredDaemonEvidence(registration, await readDaemonInstance(registration.home), status);
+    const credential = readLocalCredentialForTarget(registration.home, registration.listen);
+    assertRegisteredDaemonEvidence(registration, await readDaemonInstance(registration.home), status);
+    return credential;
+  }
   const instance = await readDaemonInstance(getPaseoHome());
   if (!instance?.desktopManaged) return null;
   return readLocalCredentialForTarget(getPaseoHome(), listen);
@@ -143,20 +274,62 @@ function logFilePath(): string {
   return path.join(getPaseoHome(), DAEMON_LOG_FILENAME);
 }
 
-export function isDesktopManagedDaemonRunningSync(): boolean {
-  if (!ownedLaunch) return false;
+function getOwnedQuitTarget(): OwnedQuitTarget | null {
+  const target = registeredDaemon
+    ? ownedRegisteredQuit
+    : ownedLaunch
+      ? { home: ownedLaunch.home, identity: ownedLaunch.instance }
+      : null;
+  if (!target) return null;
   try {
-    const lock = JSON.parse(readFileSync(path.join(ownedLaunch.home, "paseo.pid"), "utf8"));
-    return isSameDaemonInstance(lock, ownedLaunch.instance) && isProcessRunning(lock.pid);
+    const lock = JSON.parse(readFileSync(path.join(target.home, "paseo.pid"), "utf8"));
+    const uid = process.getuid?.() ?? target.identity.uid;
+    // The ordinary supervisor publishes its endpoint and server ID after
+    // acquisition. Accept that promotion only for the exact owned PID and
+    // start stamp, then send the helper the current, complete identity.
+    return matchesOwnedQuitDaemon(target.identity, lock, uid, !registeredDaemon) &&
+      isProcessRunning(lock.pid)
+      ? { home: target.home, identity: lock }
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export async function stopDesktopDaemonViaCli(
-  reason: DesktopDaemonStopReason = DEFAULT_DESKTOP_DAEMON_STOP_REASON,
-): Promise<void> {
-  await stopDesktopDaemon(reason);
+export function isDesktopManagedDaemonRunningSync(): boolean {
+  return getOwnedQuitTarget() !== null;
+}
+
+/** Keep a bounded, exact stop in flight even after the desktop UI exits. */
+export async function stopOwnedDaemonWhenQuitting(): Promise<void> {
+  // Keep Windows's existing graceful lifecycle RPC; a raw local force stop
+  // there would skip the graceful channel entirely.
+  if (process.platform === "win32") {
+    await stopDesktopDaemon("quit");
+    return;
+  }
+  const target = getOwnedQuitTarget();
+  if (!target) return;
+  const invocation = createNodeEntrypointInvocation({
+    entrypoint: { entryPath: path.join(__dirname, "quit-owned-daemon-entrypoint.js"), execArgv: [] },
+    argvMode: "node-script",
+    args: [JSON.stringify(target)],
+    baseEnv: process.env,
+  });
+  await new Promise<void>((resolve, reject) => {
+    const helper = spawn(invocation.command, invocation.args, {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      env: invocation.env,
+    });
+    helper.once("error", reject);
+    helper.once("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error("The desktop daemon quit helper could not confirm shutdown"));
+    });
+    helper.unref();
+  });
 }
 
 function isProcessRunning(pid: number): boolean {
@@ -238,7 +411,20 @@ export async function resolveDesktopDaemonStatus(): Promise<DesktopDaemonStatus>
   try {
     // The app polls this while no local daemon runs. Answer that case in-process,
     // since launching the CLI once per poll keeps spawning processes while idle.
-    if (!(await readDaemonInstance(home))) {
+    if (registeredDaemon) return statusFromDaemonProbe(await validateRegisteredConnection(), registeredDaemon.home);
+    const instance = await readDaemonInstance(home);
+    if (!checkedDevUpdateDaemonHandoff && instance && !ownedLaunch && !app.isPackaged) {
+      checkedDevUpdateDaemonHandoff = true;
+      const handoff = { isPackaged: app.isPackaged, directory: process.env.PASEO_DEV_UPDATE_CONTROL_DIR,
+        generation: process.env.PASEO_DEV_UPDATE_GENERATION, home, instance };
+      const adopted = readDevUpdateDaemonHandoff(handoff);
+      if (adopted) {
+        writeDevUpdateDaemonOwnership(handoff);
+        ownedLaunch = { home, instance: adopted, retained: true };
+        logDesktopDaemonLifecycle("adopted retained supervisor", { pid: adopted.pid });
+      }
+    }
+    if (!instance) {
       return statusFromDaemonProbe({ localDaemon: "stopped" }, home);
     }
 
@@ -289,6 +475,8 @@ function assertBuiltInDaemonManagementEnabled(settings: DesktopSettings): void {
 }
 
 async function startDaemon(): Promise<DesktopDaemonStatus> {
+  if (registeredDaemon)
+    return statusFromDaemonProbe(await validateRegisteredConnection(), registeredDaemon.home);
   assertBuiltInDaemonManagementEnabled(await getDesktopSettingsStore().get());
 
   const current = await resolveDesktopDaemonStatus();
@@ -330,6 +518,11 @@ async function startDaemon(): Promise<DesktopDaemonStatus> {
       onAcquired: (instance) => {
         ownedLaunch = { home, instance };
       },
+      onReady: (instance) => {
+        if (ownedLaunch?.home === home && isSameDaemonInstance(ownedLaunch.instance, instance)) {
+          ownedLaunch = { home, instance };
+        }
+      },
     });
   } catch (error) {
     if (!(error instanceof DaemonInstanceError && error.code === "DAEMON_NOT_READY")) throw error;
@@ -341,6 +534,7 @@ export async function stopDesktopDaemon(
   reason: DesktopDaemonStopReason = DEFAULT_DESKTOP_DAEMON_STOP_REASON,
   confirmedInstance?: { pid: number; startedAt: string },
 ): Promise<DesktopDaemonStatus> {
+  assertDaemonLifecycleAllowed(registeredDaemon);
   const home = getPaseoHome();
   const instance = await readDaemonInstance(home);
   const launchedThisSession = Boolean(
@@ -403,6 +597,7 @@ export interface StopCapturedDaemonInput {
 
 /** Stops the supervisor desktop captured, keeping its terminals when asked and supported. */
 export async function stopCapturedDaemon(input: StopCapturedDaemonInput): Promise<void> {
+  assertDaemonLifecycleAllowed(registeredDaemon);
   const stopInstance = input.stopInstance ?? stopDaemonInstance;
   const runCliJson = input.runCliJson ?? runExternalCliJsonCommand;
   const logLifecycle = input.log ?? logDesktopDaemonLifecycle;
@@ -458,6 +653,7 @@ export function keepsTerminalsOnStop(
 }
 
 async function restartDaemon(): Promise<DesktopDaemonStatus> {
+  assertDaemonLifecycleAllowed(registeredDaemon);
   await runExternalCliJsonCommand(["daemon", "restart", "--home", getPaseoHome(), "--json"]);
   return resolveDesktopDaemonStatus();
 }
@@ -583,6 +779,13 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
   };
 }
 
+const attachmentIngressCommands = new Set([
+  "write_attachment_base64",
+  "write_attachment_bytes",
+  "copy_attachment_file",
+  "read_file_base64",
+]);
+
 export function registerDaemonManager(): void {
   const handlers = createDaemonCommandHandlers();
 
@@ -593,7 +796,25 @@ export function registerDaemonManager(): void {
       if (!handler) {
         throw new Error(`Unknown desktop command: ${command}`);
       }
-      return await handler(args);
+      if (!attachmentIngressCommands.has(command)) return await handler(args);
+
+      // A renderer timeout alone cannot establish whether the IPC request
+      // reached this process. Correlate admission and completion without data.
+      const startedAt = Date.now();
+      const senderId = _event.sender.id;
+      log.info("[AttachmentPipeline] Desktop started", { command, senderId });
+      try {
+        const value = await handler(args);
+        log.info("[AttachmentPipeline] Desktop completed", {
+          command, senderId, elapsedMs: Date.now() - startedAt,
+        });
+        return value;
+      } catch (error) {
+        log.warn("[AttachmentPipeline] Desktop failed", {
+          command, senderId, elapsedMs: Date.now() - startedAt,
+        });
+        throw error;
+      }
     },
   );
 }

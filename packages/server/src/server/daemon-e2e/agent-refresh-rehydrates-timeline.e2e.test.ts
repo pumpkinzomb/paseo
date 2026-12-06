@@ -289,6 +289,13 @@ describe("daemon E2E - an archived agent's history reads without its provider", 
         item: { type: "assistant_message", text: "Child result" },
       },
     });
+    provider.session.push({
+      type: "timeline",
+      provider: "mock",
+      item: { type: "assistant_message", text: "Stored parent result" },
+    });
+    await expect.poll(async () => (await client!.fetchAgentTimeline(agent.id)).entries.map((row) => row.item))
+      .toContainEqual(expect.objectContaining({ type: "assistant_message", text: "Stored parent result" }));
     const live = await client.fetchProviderSubagentTimeline(agent.id, "child");
     expect(live.rows.map((row) => row.item)).toEqual([
       { type: "assistant_message", text: "Child result" },
@@ -305,6 +312,10 @@ describe("daemon E2E - an archived agent's history reads without its provider", 
       { type: "assistant_message", text: "Child result" },
     ]);
     expect(stored.epoch).toBe(live.epoch);
+    const parent = await client.fetchAgentTimeline(agent.id, { storedOnly: true, direction: "tail" });
+    expect(parent.entries.map((row) => row.item)).toContainEqual(
+      expect.objectContaining({ type: "assistant_message", text: "Stored parent result" }),
+    );
     expect(provider.resumes).toBe(0);
   }, 30_000);
 });

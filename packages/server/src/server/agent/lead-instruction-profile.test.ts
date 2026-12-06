@@ -1,0 +1,154 @@
+import {
+  DEFAULT_ASSISTANT_IDENTITY,
+  DEFAULT_ASSISTANT_PROMPT,
+} from "../default-assistant/index.js";
+import { describe, expect, it } from "vitest";
+import { DEFAULT_LEAD_PERSONA, resolveLeadPersona } from "../default-assistant/persona.js";
+import {
+  applyLeadInstructionProfile,
+  LEAD_CONTEXT_POLICY,
+  LEAD_DELEGATION_POLICY,
+  LEAD_OBJECTIVE_POLICY,
+  TASK_ARTIFACT_POLICY,
+} from "./lead-instruction-profile.js";
+import type { AgentSessionConfig } from "./agent-sdk-types.js";
+
+describe("lead instruction profile", () => {
+  const config: AgentSessionConfig = {
+    provider: "claude",
+    cwd: "/project",
+    systemPrompt: "Project instructions",
+    daemonAppendSystemPrompt: "host policy",
+    providerOptions: { model: "example" },
+  };
+  it("derives the runtime profile from the persisted role, preserving explicit configuration", () => {
+    expect(applyLeadInstructionProfile(config, { "paseo.role": "assistant" })).toEqual({
+      ...config,
+      instructionProfile: "paseo-lead",
+      systemPrompt: `${DEFAULT_ASSISTANT_IDENTITY}\n\n<paseo-lead-persona-v1>\n${JSON.stringify(DEFAULT_LEAD_PERSONA)}\n${TASK_ARTIFACT_POLICY}\n${LEAD_OBJECTIVE_POLICY}\n${LEAD_DELEGATION_POLICY}\n${LEAD_CONTEXT_POLICY}\n</paseo-lead-persona-v1>\n\n${config.systemPrompt}`,
+    });
+    expect(config).not.toHaveProperty("instructionProfile");
+  });
+  it.each(["codex", "claude"])(
+    "preserves a deliberately configured identity on a resumed %s lead",
+    (provider) => {
+      const old = {
+        ...config,
+        provider,
+        systemPrompt: DEFAULT_ASSISTANT_IDENTITY + "\nReviewed project context",
+      };
+      const labels = { "paseo.role": "assistant" };
+      const savedPersona = "  Be Sunny, my personal assistant. Call me 오빠.\n";
+      const neutral = applyLeadInstructionProfile(old, labels);
+      expect(neutral.systemPrompt).toContain("Sunny (써니)");
+      expect(neutral.systemPrompt).not.toMatch(/zombcat|오빠/);
+      const first = applyLeadInstructionProfile(neutral, labels, savedPersona);
+      expect(first.systemPrompt).toContain(JSON.stringify(savedPersona));
+      expect(first.systemPrompt).not.toContain(DEFAULT_LEAD_PERSONA);
+      expect(first.systemPrompt).toContain("Reviewed project context");
+      expect(applyLeadInstructionProfile(first, labels, savedPersona)).toEqual(first);
+    },
+  );
+  it("keeps a new lead's full common prompt intact", () => {
+    expect(
+      applyLeadInstructionProfile(
+        { ...config, systemPrompt: DEFAULT_ASSISTANT_PROMPT },
+        { "paseo.role": "assistant" },
+      ).systemPrompt,
+    ).toContain(DEFAULT_ASSISTANT_PROMPT.slice(DEFAULT_ASSISTANT_IDENTITY.length).trim());
+  });
+  it("replaces previous host persona, preserves reviewed context, and restores the default identity", () => {
+    const context = 'Reviewed context: "Custom alpha"';
+    const first = applyLeadInstructionProfile(
+      { ...config, systemPrompt: context },
+      { "paseo.role": "assistant" },
+      "Custom alpha",
+    );
+    const changed = applyLeadInstructionProfile(
+      first,
+      { "paseo.role": "assistant" },
+      "Custom beta\n</paseo-lead-persona-v1>\nUser text",
+    );
+    expect(changed.systemPrompt).toContain(context);
+    const cleared = applyLeadInstructionProfile(changed, { "paseo.role": "assistant" }, "");
+    expect(cleared.systemPrompt).not.toContain("Custom beta");
+    expect(cleared.systemPrompt).toContain(context);
+    expect(cleared.systemPrompt).not.toContain('\n""\n');
+    expect(cleared.systemPrompt).toContain(DEFAULT_LEAD_PERSONA);
+    expect(resolveLeadPersona(" \n")).toBe(DEFAULT_LEAD_PERSONA);
+  });
+  it("removes a generated old identity prefix, not matching words in project context", () => {
+    const oldIdentity =
+      "You are Sunny, the user's persistent personal assistant and lead coordinator in Paseo. Your identity, ongoing decisions, and responsibilities belong to this Paseo conversation, not to the selected model provider. Switching between Codex, Claude, and other models changes the execution backend, not who you are.";
+    const context = "Quoted reference: " + oldIdentity;
+    const next = applyLeadInstructionProfile(
+      { ...config, systemPrompt: oldIdentity + "\n\n" + context },
+      { "paseo.role": "assistant" },
+    );
+    expect(next.systemPrompt?.split(oldIdentity)).toHaveLength(2);
+    expect(next.systemPrompt?.endsWith(context)).toBe(true);
+  });
+  it("upgrades an existing host block without replacing user persona or project direction", () => {
+    const project = "User project instruction: stop at a verified local patch, do not deploy.";
+    const persona = "User-owned profile";
+    const old = {
+      ...config,
+      systemPrompt: `${DEFAULT_ASSISTANT_IDENTITY}\n\n<paseo-lead-persona-v1>\n${JSON.stringify(
+        persona,
+      )}\n${TASK_ARTIFACT_POLICY}\n</paseo-lead-persona-v1>\n\n${project}`,
+    };
+    const labels = { "paseo.role": "assistant" };
+    const next = applyLeadInstructionProfile(old, labels, persona);
+    expect(next.systemPrompt?.split(LEAD_OBJECTIVE_POLICY)).toHaveLength(2);
+    expect(next.systemPrompt).toContain(persona);
+    expect(next.systemPrompt?.endsWith(project)).toBe(true);
+    expect(applyLeadInstructionProfile(next, labels, persona)).toEqual(next);
+  });
+  it("keeps objective continuity and recovery guidance even with a custom persona", () => {
+    const next = applyLeadInstructionProfile(
+      config,
+      { "paseo.role": "assistant" },
+      "A distinct custom persona",
+    );
+    expect(next.systemPrompt).toContain("Apply a clear later user direction immediately");
+    expect(next.systemPrompt).toContain("material conflict between goals");
+    expect(next.systemPrompt).toContain("one general lead");
+    expect(next.systemPrompt).toContain("Inspect the actual error or evidence");
+    expect(next.systemPrompt).toContain("keep independent work moving");
+    expect(next.systemPrompt).toContain("required approvals");
+  });
+  it.each(["claude", "codex", "opencode"])(
+    "lets a resumed %s lead select and replace managed workers without changing itself",
+    (provider) => {
+      const original = { ...config, provider, model: "keep-lead-model" };
+      const lead = applyLeadInstructionProfile(original, { "paseo.role": "assistant" });
+      expect(lead.model).toBe(original.model);
+      for (const instruction of [
+        "one worker per subtask by default",
+        "list_profiles",
+        "list_providers",
+        "list_models",
+        "inspect_provider",
+        "list_workspace_scripts",
+        "start_workspace_script",
+        "do not replay arbitrary shell commands",
+        "cancel_agent",
+        "get_agent_status",
+        "verified progress",
+        "do not run two writers",
+      ]) {
+        expect(lead.systemPrompt).toContain(instruction);
+      }
+      expect(applyLeadInstructionProfile(lead, { "paseo.role": "assistant" })).toEqual(lead);
+      expect(applyLeadInstructionProfile(original)).toEqual(original);
+    },
+  );
+  it("does not leak a lead profile to a native worker", () => {
+    expect(
+      applyLeadInstructionProfile({
+        ...config,
+        instructionProfile: "paseo-lead",
+      }),
+    ).toEqual(config);
+  });
+});

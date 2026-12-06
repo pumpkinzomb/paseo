@@ -1,3 +1,14 @@
+import { COMPATIBLE_DESKTOP_PROFILE, PRODUCT_DISPLAY_NAME } from "./product-brand.js";
+import { recoverInterruptedArchiveRetirement } from "@getpaseo/server/daemon-control";
+import { createLiveInstalledUpdateCoordinator } from "./local-update/installed-update-coordinator.js";
+import { registerLocalUpdateIpc } from "./local-update/ipc.js";
+import { isTrustedLocalUpdateSender } from "./local-update/trusted-sender.js";
+import { createUsageAuthenticator } from "./features/usage-auth.js";
+import { updateActivity } from "./dev-update/activity.js";
+import { createDevUpdateHandoff } from "./dev-update/handoff.js";
+import { inheritSupervisedLoginShellEnv } from "./dev-update/environment.js";
+import { installBrowserUpdateGuard, observeBrowserForUpdate } from "./dev-update/browser-guard.js";
+import { registerMicrophonePermissionHandlers } from "./features/microphone-permissions.js";
 import { protectConsoleStreams } from "./diagnostics/console-streams.js";
 protectConsoleStreams();
 
@@ -12,7 +23,7 @@ import { inheritLoginShellEnv } from "./login-shell-env.js";
 import { createBrowserProfileCatalog } from "./features/browser-profile-catalog.js";
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
-import { hostname } from "node:os";
+import os, { hostname } from "node:os";
 import { pathToFileURL } from "node:url";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -35,6 +46,7 @@ import {
 import { registerDaemonManager } from "./daemon/daemon-manager.js";
 import { parsePassthroughCliArgsFromArgv, runPassthroughCli } from "./daemon/cli/passthrough.js";
 import { closeAllTransportSessions } from "./daemon/local-transport.js";
+import { armMacFinalQuitWatchdog } from "./daemon/macos-final-quit.js";
 import {
   applyDesktopWindowChromeMode,
   registerWindowManager,
@@ -62,6 +74,8 @@ import { createBrowserCaptureService } from "./features/browser-capture.js";
 import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
 import { resolveAppIconPath } from "./features/stamped-icon.js";
 import { setupApplicationMenu } from "./features/menu.js";
+import { readScreenshotForPaste } from "./features/clipboard-image-paste.js";
+import { registerAttachmentIpc } from "./features/attachment-ipc.js";
 import {
   BROWSER_NEW_TAB_REQUEST_EVENT,
   buildBrowserPopupWebPreferences,
@@ -88,6 +102,7 @@ import {
   listBrowserPartitionDirectories,
   listPaseoBrowserProfileGuests,
   pruneOrphanedBrowserProfilePartitions,
+  prepareChromiumBrowserProfile,
   readHostBrowserProxyPartitions,
   readLegacyPaseoBrowserIds,
 } from "./features/browser-profile.js";
@@ -96,6 +111,12 @@ import {
   installBrowserWebviewSessionPermissions,
   resolveAppTrustedOrigin,
 } from "./features/session-permissions.js";
+import {
+  AgentBrowserProfileGrants,
+  agentBrowserPartition,
+  readAgentBrowserScope,
+  type AgentBrowserScope,
+} from "./features/browser-webviews/agent-profile.js";
 import {
   applyProxiedWebContentsPolicy,
   createElectronBrowserProxyController,
@@ -110,16 +131,21 @@ import { getDesktopSettingsStore } from "./settings/desktop-settings-electron.js
 import { clampWindowStateToWorkAreas, createWindowStateStore } from "./settings/window-state.js";
 import {
   isDesktopManagedDaemonRunningSync,
+  initializeRegisteredDaemonConnection,
   readDesktopManagedLocalCredential,
-  stopDesktopDaemonViaCli,
+  stopOwnedDaemonWhenQuitting,
 } from "./daemon/daemon-manager.js";
 import {
   createQuitLifecycle,
   registerExternalQuitSignals,
   stopDesktopManagedDaemonOnQuitIfNeeded,
 } from "./daemon/quit-lifecycle.js";
-import { runDesktopStartup } from "./desktop-startup.js";
-import { registerBrowserAutomationIpc } from "./features/browser-automation/ipc.js";
+import { checkDesktopStartup, runDesktopStartup } from "./desktop-startup.js";
+import { openStartupRecoveryWindow } from "./window/startup-recovery-window.js";
+import {
+  consumeAutomatedBrowserMouseDown,
+  registerBrowserAutomationIpc,
+} from "./features/browser-automation/ipc.js";
 import { BrowserKeyboard } from "./features/browser-keyboard/index.js";
 import { installAppUpdateOnQuit, startAppUpdatePacing } from "./features/auto-updater.js";
 import {
@@ -133,7 +159,7 @@ const DEV_SERVER_URL = process.env.EXPO_DEV_URL ?? "http://localhost:8081";
 const APP_SCHEME = "paseo";
 const PASEO_DEBUG = process.env.PASEO_DEBUG === "1";
 const DISABLE_SINGLE_INSTANCE_LOCK = process.env.PASEO_DISABLE_SINGLE_INSTANCE_LOCK === "1";
-const APP_NAME = process.env.PASEO_TEST_APP_NAME?.trim() || "Paseo";
+const APP_NAME = process.env.PASEO_TEST_APP_NAME?.trim() || PRODUCT_DISPLAY_NAME;
 const DESKTOP_WINDOW_CHROME_MODE = resolveDesktopWindowChromeMode({
   platform: process.platform,
   override: process.env.PASEO_DESKTOP_WINDOW_CONTROLS,
@@ -151,7 +177,25 @@ const bootstrapComplete = new Promise<void>((resolve) => {
   resolveBootstrapComplete = resolve;
 });
 let bootstrapIsComplete = false;
+let initialRendererLoaded = false;
+// The upstream renderer changed its persistence owners. Do not advertise an
+// open-window checkpoint until each canonical owner has been integrated.
+const devUpdateHandoff = createDevUpdateHandoff({
+  isPackaged: app.isPackaged,
+  directory: process.env.PASEO_DEV_UPDATE_CONTROL_DIR,
+  generation: process.env.PASEO_DEV_UPDATE_GENERATION,
+  windowCount: () => BrowserWindow.getAllWindows().length,
+  webContentsCount: () => webContents.getAllWebContents().length,
+  quit: () => app.quit(),
+  onError: (error) => log.error("[dev-update] handoff failed", error),
+});
+if (!app.isPackaged && process.env.PASEO_DEV_UPDATE_CONTROL_DIR) installBrowserUpdateGuard();
 
+// Electron normally derives userData from the product name. Keep the
+// existing profile (session credentials, hosts and drafts) under its old path.
+if (!process.env.PASEO_ELECTRON_USER_DATA_DIR?.trim() && !process.env.PASEO_TEST_APP_NAME?.trim()) {
+  app.setPath("userData", path.join(app.getPath("appData"), COMPATIBLE_DESKTOP_PROFILE));
+}
 app.setName(APP_NAME);
 log.info("[desktop] app startup", {
   version: app.getVersion(),
@@ -160,11 +204,15 @@ log.info("[desktop] app startup", {
   isPackaged: app.isPackaged,
 });
 
+const agentBrowserGrants = new AgentBrowserProfileGrants();
+const agentBrowserSessions = new WeakSet<object>();
+
 interface AttachedBrowserInput {
   partition: string;
   browserId: string;
   workspaceId: string;
   webContentsId: number;
+  agentScope?: AgentBrowserScope;
 }
 
 function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
@@ -173,9 +221,7 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   }
   const record = input as Record<string, unknown>;
   const partition = record.partition;
-  if (typeof partition !== "string" || parseBrowserPartition(partition) === null) {
-    return null;
-  }
+  if (typeof partition !== "string") return null;
   if (typeof record.browserId !== "string" || record.browserId.trim().length === 0) {
     return null;
   }
@@ -189,11 +235,19 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   ) {
     return null;
   }
+  const agentScope =
+    record.agentScope === undefined ? undefined : readAgentBrowserScope(record.agentScope);
+  if (agentScope === null) return null;
+  if (agentScope
+    ? agentScope.workspaceId !== record.workspaceId || partition !== agentBrowserPartition(agentScope)
+    : parseBrowserPartition(partition) === null)
+    return null;
   return {
     partition,
     browserId: record.browserId.trim(),
     workspaceId: record.workspaceId.trim(),
     webContentsId: record.webContentsId,
+    ...(agentScope ? { agentScope } : {}),
   };
 }
 
@@ -257,7 +311,8 @@ function getBrowserPopupWindowOptions(
 ): Electron.BrowserWindowConstructorOptions {
   return {
     parent: mainWindow,
-    show: true,
+    show: !backgroundDevTest,
+    focusable: !backgroundDevTest,
     autoHideMenuBar: true,
     webPreferences: buildBrowserPopupWebPreferences(openerSession),
   };
@@ -319,6 +374,13 @@ function installBrowserWindowOpenHandler(input: {
 // Electron windows can run side-by-side (separate userData = separate lock).
 let devWorktreeName: string | null = null;
 const forcedUserDataDir = process.env.PASEO_ELECTRON_USER_DATA_DIR?.trim();
+const backgroundDevTest = !app.isPackaged && process.env.PASEO_ELECTRON_TEST_BACKGROUND === "1";
+if (backgroundDevTest) {
+  if (!forcedUserDataDir) throw new Error("Background Electron tests require isolated userData");
+  if (process.platform === "darwin") {
+    app.once("ready", () => app.setActivationPolicy("accessory"));
+  }
+}
 if (forcedUserDataDir) {
   app.setPath("userData", forcedUserDataDir);
   log.info("[dev-user-data] forced userData dir:", forcedUserDataDir);
@@ -483,15 +545,56 @@ ipcMain.handle("paseo:browser:remove-profile", async (_event, input: unknown) =>
   return { ok: true } as const;
 });
 
+ipcMain.handle("paseo:browser:prepare-agent-profile", async (event, value: unknown) => {
+  const scope = readAgentBrowserScope(value);
+  if (!scope || !event.senderFrame || event.senderFrame !== event.sender.mainFrame)
+    throw new Error("Invalid agent browser profile request");
+  const partition = agentBrowserPartition(scope);
+  if (scope.networkMode === "remote-loopback") {
+    await browserProxy.manager.configureAgentProfile(scope.serverId, partition);
+  }
+  agentBrowserGrants.grant(event.sender.id, scope);
+  const profile = session.fromPartition(partition);
+  if (!agentBrowserSessions.has(profile)) {
+    if (scope.networkMode === "remote-public") {
+      // Public research on remote workspaces uses a different profile from
+      // tunneled localhost tabs. A link, redirect, or subresource must not
+      // accidentally send that tab to the desktop's localhost.
+      profile.webRequest.onBeforeRequest((details, callback) => {
+        let cancel = true;
+        try {
+          const host = new URL(details.url).hostname.toLowerCase().replace(/\.$/, "");
+          cancel =
+            host === "localhost" ||
+            host.endsWith(".localhost") ||
+            host === "[::1]" ||
+            host.startsWith("[::ffff:7f") ||
+            /^127\./.test(host);
+        } catch {}
+        callback({ cancel });
+      });
+    }
+    profile.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    profile.setPermissionCheckHandler(() => false);
+    profile.on("will-download", (download) => download.preventDefault());
+    agentBrowserSessions.add(profile);
+  }
+  return partition;
+});
+
 ipcMain.handle("paseo:browser:register-attached", (event, rawInput: unknown) => {
   const input = readAttachedBrowserInput(rawInput);
   if (!input) {
     throw new Error("Invalid attached browser registration");
   }
+  const partition = input.agentScope && agentBrowserPartition(input.agentScope);
+  if (partition && !agentBrowserGrants.allows(event.sender.id, partition))
+    throw new Error("Agent browser profile was not prepared in this window");
   const registered = registerAttachedPaseoBrowser({
     ...input,
     sender: event.sender,
-    sessionFromPartition: (partition) => session.fromPartition(partition),
+    partition: partition ?? input.partition,
+    sessionFromPartition: (candidate) => session.fromPartition(candidate),
     isAllowedHostSession: (candidate) => browserProxy.manager.isProxiedSession(candidate),
     findWebContents: (webContentsId) => webContents.fromId(webContentsId) ?? null,
   });
@@ -627,24 +730,30 @@ ipcMain.handle("paseo:browser:clear-profile", async (_event, rawInput?: unknown)
   ];
   const liveSessions = webContents
     .getAllWebContents()
-    .filter((contents) => getPaseoBrowserIdForWebContents(contents) !== null)
+    .filter(
+      (contents) =>
+        getPaseoBrowserIdForWebContents(contents) !== null &&
+        !agentBrowserSessions.has(contents.session),
+    )
     .map((contents) => contents.session);
   const profileSessions = getPaseoBrowserProfileSessions(session, allDirectories, {
     hostPartitions,
     liveSessions,
     slug,
   });
-  await clearPaseoBrowserProfile({
-    profileSessions,
-    listGuests: () =>
-      listPaseoBrowserProfileGuests({
-        profileSessions,
-        webContents: webContents.getAllWebContents(),
-      }),
-    logReloadError: (webContentsId, error) => {
-      log.warn("[browser-profile] failed to reload guest", { webContentsId, error });
-    },
-  });
+  await updateActivity.run("browser-profile-change", () =>
+    clearPaseoBrowserProfile({
+      profileSessions,
+      listGuests: () =>
+        listPaseoBrowserProfileGuests({
+          profileSessions,
+          webContents: webContents.getAllWebContents(),
+        }),
+      logReloadError: (webContentsId, error) => {
+        log.warn("[browser-profile] failed to reload guest", { webContentsId, error });
+      },
+    }),
+  );
 });
 
 const browserCapture = createBrowserCaptureService<Electron.NativeImage>({
@@ -713,14 +822,12 @@ function getWindowIconCandidates(): string[] {
   }
   if (process.platform === "win32") {
     return [
-      path.resolve(__dirname, "../assets/icon-dev.png"),
-      path.resolve(__dirname, "../assets/icon.ico"),
-      path.resolve(__dirname, "../assets/icon.png"),
+      path.resolve(__dirname, "../assets/neko-agent/icon.ico"),
+      path.resolve(__dirname, "../assets/neko-agent/icon.png"),
     ];
   }
   return [
-    path.resolve(__dirname, "../assets/icon-dev.png"),
-    path.resolve(__dirname, "../assets/icon.png"),
+    path.resolve(__dirname, "../assets/neko-agent/icon.png"),
   ];
 }
 
@@ -791,8 +898,22 @@ const browserHostComputerName =
     .slice(0, 120) || "Desktop";
 const browserHostSessionCode = randomBytes(3).toString("hex").toUpperCase();
 let browserHostWindowNumber = 0;
+// Register only BrowserWindows created with the app's restricted preload.
+// This registry is not a grant to browser guests or navigated external origins.
+const localUpdateWindowIds = new Set<number>();
 
 async function createWindow(
+  ...args: Parameters<typeof createWindowImpl>
+): Promise<BrowserWindow> {
+  const finish = devUpdateHandoff.beginWindowCreation();
+  try {
+    return await createWindowImpl(...args);
+  } finally {
+    finish();
+  }
+}
+
+async function createWindowImpl(
   options: {
     initialRoute?: string | null;
     restoreWindowState?: boolean;
@@ -822,6 +943,7 @@ async function createWindow(
     title,
     ...resolveWindowBounds(restoredWindowState),
     show: false,
+    focusable: !backgroundDevTest,
     backgroundColor: getWindowBackgroundColor(systemTheme),
     ...(iconPath ? { icon: iconPath } : {}),
     ...getMainWindowChromeOptions({
@@ -841,7 +963,14 @@ async function createWindow(
   });
   applyDesktopWindowChromeMode({ win: mainWindow, mode: DESKTOP_WINDOW_CHROME_MODE });
 
+  if (restoreWindowState) {
+    mainWindow.webContents.once("did-finish-load", () => {
+      initialRendererLoaded = true;
+      if (bootstrapIsComplete) devUpdateHandoff.markStarted();
+    });
+  }
   const webContentsId = mainWindow.webContents.id;
+  localUpdateWindowIds.add(webContentsId);
   options.onCreated?.(webContentsId);
   mainWindow.webContents.on("did-start-navigation", (_event, _url, isSameDocument, isMainFrame) => {
     if (isMainFrame && !isSameDocument) {
@@ -849,6 +978,7 @@ async function createWindow(
     }
   });
   mainWindow.on("closed", () => {
+    localUpdateWindowIds.delete(webContentsId);
     options.onClosed?.(webContentsId);
     agentNavigationInbox.removeWindow(webContentsId);
     unregisterPaseoBrowserHost(webContentsId);
@@ -859,7 +989,7 @@ async function createWindow(
     app.dock?.setBadge(devWorktreeName);
   }
 
-  if (restoredWindowState?.isMaximized) {
+  if (!backgroundDevTest && restoredWindowState?.isMaximized) {
     mainWindow.maximize();
   }
 
@@ -871,22 +1001,35 @@ async function createWindow(
   }
   setupDefaultContextMenu(mainWindow);
   setupDragDropPrevention(mainWindow);
+  const browserHostId = mainWindow.webContents.id;
+  mainWindow.webContents.once("destroyed", () => agentBrowserGrants.drop(browserHostId));
   mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    const allowAgentPartition = (partition: string | undefined) =>
+      agentBrowserGrants.allows(browserHostId, partition);
     if (
-      !isPaseoBrowserWebviewAttach({
-        src: params.src,
-        partition: params.partition,
-        isAllowedHostPartition: (partition) =>
-          browserProxy.manager.isAllowedHostPartition(partition),
-      })
+      !isPaseoBrowserWebviewAttach(
+        {
+          src: params.src,
+          partition: params.partition,
+          isAllowedHostPartition: (candidate) =>
+            browserProxy.manager.isAllowedHostPartition(candidate),
+        },
+        allowAgentPartition,
+      )
     ) {
       event.preventDefault();
       return;
     }
     if (params.partition) {
-      installBrowserWebviewSessionPermissions(session.fromPartition(params.partition));
+      const browserSession = session.fromPartition(params.partition);
+      if (!allowAgentPartition(params.partition)) {
+        installBrowserWebviewSessionPermissions(browserSession);
+      }
+      params.useragent = prepareChromiumBrowserProfile(browserSession);
     }
     webPreferences.nodeIntegration = false;
+    if (allowAgentPartition(params.partition))
+      webPreferences.autoplayPolicy = "user-gesture-required";
     // The sandboxed keyboard preload must run in every frame so focused iframes keep
     // the same page-first shortcut boundary. Node integration remains disabled.
     webPreferences.nodeIntegrationInSubFrames = true;
@@ -905,23 +1048,39 @@ async function createWindow(
   mainWindow.webContents.on("did-attach-webview", (_event, contents) => {
     applyProxiedWebContentsPolicy(contents, browserProxy.manager);
     preparePaseoBrowserWebContents(contents);
+    observeBrowserForUpdate(contents);
+    // Electron also publishes CDP mouse-down here. Consume the exact in-flight
+    // automation echo before forwarding a human takeover signal.
+    contents.on("before-mouse-event", (_event, mouse) => {
+      if (
+        mouse.type === "mouseDown" &&
+        !consumeAutomatedBrowserMouseDown(contents.id, mouse) &&
+        !mainWindow.webContents.isDestroyed()
+      ) {
+        mainWindow.webContents.send("paseo:event:browser-manual-input", contents.id);
+      }
+    });
     contents.once("destroyed", () => {
       pendingBrowserWindowOpenRequests.delete(contents.id);
     });
-    installBrowserWindowOpenHandler({
-      contents,
-      sourceContents: contents,
-      mainWindow,
-    });
+    if (agentBrowserSessions.has(contents.session)) {
+      contents.setAudioMuted(true);
+      contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    } else {
+      installBrowserWindowOpenHandler({ contents, sourceContents: contents, mainWindow });
+    }
     contents.on("context-menu", (_contextMenuEvent, params) => {
       showBrowserWebviewContextMenu(mainWindow, contents, params);
     });
     registerBrowserWebviewNavigationGuards(contents);
   });
 
-  showWindowWhenReady(mainWindow, {
-    showOnLoad: process.platform === "linux",
-  });
+  if (!backgroundDevTest) {
+    showWindowWhenReady(mainWindow, {
+      showOnLoad: process.platform === "linux",
+      ...(process.platform === "darwin" ? { fallbackDelayMs: 800 } : {}),
+    });
+  }
 
   if (!app.isPackaged) {
     const { loadReactDevTools } = await import("./features/react-devtools.js");
@@ -943,9 +1102,9 @@ function ownedDesktopWindow(win: BrowserWindow): OwnedDesktopWindow<AgentDeepLin
     isDestroyed: () => win.isDestroyed(),
     isVisible: () => win.isVisible(),
     isMinimized: () => win.isMinimized(),
-    restore: () => win.restore(),
-    show: () => win.show(),
-    focus: () => win.focus(),
+    restore: () => { if (!backgroundDevTest) win.restore(); },
+    show: () => { if (!backgroundDevTest) win.show(); },
+    focus: () => { if (!backgroundDevTest) win.focus(); },
     sendAgent: (target) => win.webContents.send("paseo:event:open-agent", target),
   };
 }
@@ -960,10 +1119,13 @@ desktopWindowOwner = createDesktopWindowOwner<AgentDeepLinkTarget>({
     });
     return ownedDesktopWindow(win);
   },
-  windows: () => BrowserWindow.getAllWindows().map(ownedDesktopWindow),
+  windows: () =>
+    BrowserWindow.getAllWindows()
+      .filter((win) => localUpdateWindowIds.has(win.webContents.id))
+      .map(ownedDesktopWindow),
   focusedWindow: () => {
     const win = BrowserWindow.getFocusedWindow();
-    if (!win) return null;
+    if (!win || !localUpdateWindowIds.has(win.webContents.id)) return null;
     return ownedDesktopWindow(win);
   },
   agentRoute: buildAgentDeepLinkRoute,
@@ -1014,11 +1176,16 @@ function setupSingleInstanceLock(): boolean {
 
   const gotLock = app.requestSingleInstanceLock();
   if (!gotLock) {
-    app.quit();
+    // The owner handles the launch. This process owns neither the daemon nor updates.
+    app.exit(0);
     return false;
   }
 
   app.on("second-instance", (_event, commandLine) => {
+    if (quitLifecycle.isQuitting()) {
+      quitLifecycle.queueRelaunchAfterQuit();
+      return;
+    }
     const agentTarget = parseAgentDeepLinkFromArgv(commandLine);
     if (agentTarget) {
       void bootstrapComplete
@@ -1068,6 +1235,22 @@ async function bootstrap(): Promise<void> {
   if (!setupSingleInstanceLock()) {
     return;
   }
+  // A verified stopped update must resume before the normal connection-only
+  // registration probe. Only the single owning app process may run this phase.
+  const startup = await checkDesktopStartup(async () => {
+    if (app.isPackaged) await recoverInterruptedArchiveRetirement(os.homedir());
+    const installedUpdate = await createLiveInstalledUpdateCoordinator();
+    await installedUpdate?.resumeIfPending();
+    return installedUpdate;
+  }, initializeRegisteredDaemonConnection);
+  if (!startup.ok) {
+    log.error("[desktop] startup needs recovery", startup.issue, startup.cause);
+    if (backgroundDevTest) throw new Error(`Background desktop startup failed: ${startup.issue}`);
+    await openStartupRecoveryWindow(startup.issue);
+    return;
+  }
+  const installedUpdate = startup.update;
+  installedUpdate?.onServerConnected?.();
 
   await app.whenReady();
   installAppSessionPermissions(session.defaultSession, {
@@ -1125,11 +1308,63 @@ async function bootstrap(): Promise<void> {
   });
   ensureNotificationCenterRegistration();
   registerDaemonManager();
+  const isTrustedAttachmentFrame = (event: Electron.IpcMainInvokeEvent) => {
+    const sender = event.sender;
+    if (!localUpdateWindowIds.has(sender.id) || sender.isDestroyed()) return false;
+    if (isTrustedLocalUpdateSender(event, sender)) return true;
+    // Development loads the explicitly configured dev server instead of paseo://app.
+    if (app.isPackaged || !event.senderFrame || sender.mainFrame !== event.senderFrame) return false;
+    try {
+      return new URL(event.senderFrame.url).origin === new URL(DEV_SERVER_URL).origin;
+    } catch {
+      return false;
+    }
+  };
+  registerAttachmentIpc(isTrustedAttachmentFrame);
+  // No local approval manifest means no update capability or button.
+  // Exact signed/approved updates alone use the scoped handoff coordinator;
+  // ordinary registered daemon controls remain connection-only.
+  const disposeLocalUpdate = registerLocalUpdateIpc({
+    ipcMain,
+    isTrustedSender: (event) => {
+      const sender = (event as Electron.IpcMainInvokeEvent | null)?.sender;
+      return Boolean(
+        sender && localUpdateWindowIds.has(sender.id) && isTrustedLocalUpdateSender(event, sender),
+      );
+    },
+    productionReady: installedUpdate !== null,
+    driver: installedUpdate?.driver ?? {
+      readStatus: async () => ({ currentVersion: app.getVersion(), phase: "idle" }),
+      requestUpdate: async () => {
+        throw new Error("Coordinated installed daemon update capability is not provisioned");
+      },
+    },
+  });
+  app.once("will-quit", disposeLocalUpdate);
   registerWindowManager({ mode: DESKTOP_WINDOW_CHROME_MODE });
   registerDialogHandlers();
   registerNotificationHandlers();
+  registerMicrophonePermissionHandlers();
   const openExternalUrl = createExternalUrlOpener({ open: shell.openExternal });
   ipcMain.handle("paseo:opener:openUrl", (_event, value: unknown) => openExternalUrl(value));
+  const authenticateUsage = createUsageAuthenticator();
+  ipcMain.handle("paseo:usage:authenticate", (event, sourceId: unknown) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    if (!owner || !isTrustedAttachmentFrame(event)) {
+      throw new Error("Authentication must start from the Neko Agent window.");
+    }
+    return authenticateUsage(sourceId);
+  });
+  ipcMain.handle("paseo:clipboard:readImageForPaste", async (event) => {
+    const sender = event.sender;
+    const canRead = () =>
+      process.platform === "darwin" &&
+      isTrustedAttachmentFrame(event) &&
+      BrowserWindow.fromWebContents(sender)?.isFocused() === true &&
+      sender.isFocused();
+
+    return readScreenshotForPaste({ canRead, readClipboard: () => clipboard.read() });
+  });
   registerEditorTargetHandlers();
   registerBrowserAutomationIpc();
   browserProxy.registerIpc();
@@ -1157,7 +1392,9 @@ async function bootstrap(): Promise<void> {
 
   // Protocol + IPC handlers and the first window now exist: release any
   // second-instance launches that arrived during cold start.
+  devUpdateHandoff.start();
   bootstrapIsComplete = true;
+  if (initialRendererLoaded) devUpdateHandoff.markStarted();
   resolveBootstrapComplete();
 
   if (pendingAgentNavigation) {
@@ -1167,6 +1404,11 @@ async function bootstrap(): Promise<void> {
   }
 
   app.on("activate", () => {
+    if (backgroundDevTest) return;
+    if (quitLifecycle.isQuitting()) {
+      quitLifecycle.queueRelaunchAfterQuit();
+      return;
+    }
     void desktopWindowOwner.restoreWhenActivated().catch((error) => {
       console.error("Failed to restore a desktop window after activation", error);
     });
@@ -1176,7 +1418,12 @@ async function bootstrap(): Promise<void> {
 void runDesktopStartup({
   hasPendingGuiLaunchRequest: Boolean(pendingOpenProjectPath || pendingAgentNavigation),
   runCliPassthroughIfRequested,
-  inheritLoginShellEnv,
+  inheritLoginShellEnv: () =>
+    inheritSupervisedLoginShellEnv({
+      env: process.env,
+      isPackaged: app.isPackaged,
+      inherit: inheritLoginShellEnv,
+    }),
   bootstrapGui: bootstrap,
 }).catch((error) => {
   const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
@@ -1194,15 +1441,28 @@ const quitLifecycle = createQuitLifecycle({
   app,
   closeTransportSessions: () => {
     closeAllTransportSessions();
-    void browserProxy.dispose().catch((error) => {
-      log.warn("[browser-proxy] failed to dispose browser proxies on quit", error);
-    });
+    return browserProxy.dispose();
   },
+  relaunchApp: () => app.relaunch({ args: [] }),
+  onQuitAccepted: () => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) window.hide();
+    }
+  },
+  onFinalQuit: () => {
+    app.once("quit", () => armMacFinalQuitWatchdog({
+      onError: (error) => log.warn("[desktop] Could not watch native quit completion", error),
+    }));
+  },
+  onTransportCloseError: (error) => {
+    log.warn("[desktop] failed to clean up app resources or relaunch on quit", error);
+  },
+  isDevUpdateCommitted: devUpdateHandoff.isCommitted,
   stopDesktopManagedDaemonIfNeeded: () =>
     stopDesktopManagedDaemonOnQuitIfNeeded({
       settingsStore: getDesktopSettingsStore(),
       isDesktopManagedDaemonRunning: isDesktopManagedDaemonRunningSync,
-      stopDaemon: () => stopDesktopDaemonViaCli("quit"),
+      stopDaemon: stopOwnedDaemonWhenQuitting,
       showShutdownFeedback: showDaemonShutdownDialog,
     }),
   installAppUpdateOnQuit: async (signal) => {
@@ -1235,6 +1495,7 @@ electronAutoUpdater.on("before-quit-for-update", () => {
   log.info("[auto-updater] before-quit-for-update", { currentVersion: app.getVersion() });
   quitLifecycle.handleBeforeQuitForUpdate();
 });
+app.on("before-quit", () => devUpdateHandoff.dispose());
 app.on("before-quit", quitLifecycle.handleBeforeQuit);
 registerExternalQuitSignals({ signals: process, quit: () => app.quit() });
 

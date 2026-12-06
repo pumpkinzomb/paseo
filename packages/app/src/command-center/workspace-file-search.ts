@@ -47,19 +47,25 @@ function describeFileEntries(
   return entries.map(({ path }) => describeWorkspaceFilePath(path));
 }
 
-export function useWorkspaceFileSearch(input: { enabled: boolean; query: string }): {
+export function useWorkspaceFileSearch(input: {
+  enabled: boolean;
+  query: string;
+  workspace?: { serverId: string; workspaceId: string };
+  limit?: number;
+}): {
   entries: readonly WorkspaceFileSearchEntry[];
   loading: boolean;
   error: string | null;
   openFile(path: string): void;
 } {
   const selection = useActiveWorkspaceSelection();
-  const serverId = selection?.serverId ?? null;
-  const workspaceId = selection?.workspaceId ?? null;
+  const serverId = input.workspace?.serverId ?? selection?.serverId ?? null;
+  const workspaceId = input.workspace?.workspaceId ?? selection?.workspaceId ?? null;
   const cwd = useWorkspaceDirectory(serverId, workspaceId);
   const client = useSessionStore((state) =>
     serverId ? (state.sessions[serverId]?.client ?? null) : null,
   );
+  const limit = input.limit ?? FILE_SEARCH_LIMIT;
   const [state, setState] = useState<WorkspaceFileSearchState>(EMPTY_STATE);
   const sourceKey = useMemo(
     () => (serverId && workspaceId && cwd && client ? `${serverId}\0${workspaceId}\0${cwd}` : null),
@@ -93,7 +99,7 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
           query: input.query,
           includeFiles: true,
           includeDirectories: false,
-          limit: FILE_SEARCH_LIMIT,
+          limit,
         });
         if (cancelled) return;
         setState({
@@ -122,7 +128,7 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [client, cwd, input.query, requestKey, sourceKey]);
+  }, [client, cwd, input.query, limit, requestKey, sourceKey]);
 
   const openFile = useCallback(
     (path: string) => {

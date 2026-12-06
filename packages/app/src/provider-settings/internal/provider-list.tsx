@@ -7,10 +7,12 @@ import { useProviderInstallation } from "@/components/provider-installation";
 import { SettingsAddRow, SettingsCard, SettingsSection } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { SkeletonPulse, useSkeletonPulse } from "@/components/ui/skeleton";
+import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { settingsStyles } from "@/styles/settings";
 import { buildProviderDefinitions } from "@/utils/provider-definitions";
+import { readProviderInventory } from "@/utils/provider-settings-inventory";
 import { AddProviderSheet } from "./add-provider-sheet";
 import { useProviderConfigActions, type ProviderEntry } from "./provider-config";
 import { ProviderGlyph } from "./provider-glyph";
@@ -33,7 +35,35 @@ export function ProviderList({ serverId, onOpenProvider, sheetFrame }: ProviderL
   const isConnected = useHostRuntimeIsConnected(serverId) && serverId.length > 0;
   const { entries, isLoading } = useProvidersSnapshot(serverId);
   const { setEnabled, togglingProviderId } = useProviderConfigActions(serverId);
-  const definitions = useMemo(() => buildProviderDefinitions(entries), [entries]);
+  const { config } = useDaemonConfig(serverId);
+  const definitions = useMemo(
+    () => new Map(buildProviderDefinitions(entries).map((definition) => [definition.id, definition])),
+    [entries],
+  );
+  const entriesById = useMemo(
+    () => new Map(entries?.map((entry) => [entry.provider, entry])),
+    [entries],
+  );
+  const inventory = useMemo(
+    () => readProviderInventory(entries ?? [], config?.providers),
+    [entries, config?.providers],
+  );
+  const renderProvider = (providerId: string) => {
+    const entry = entriesById.get(providerId);
+    const definition = definitions.get(providerId);
+    if (!entry || !definition) return null;
+    return (
+      <ListedProvider
+        key={providerId}
+        serverId={serverId}
+        entry={entry}
+        label={definition.label}
+        toggling={togglingProviderId === providerId}
+        onOpen={onOpenProvider}
+        onToggle={setEnabled}
+      />
+    );
+  };
   const [adding, setAdding] = useState(false);
   const openAdd = useCallback(() => setAdding(true), []);
   const closeAdd = useCallback(() => setAdding(false), []);
@@ -69,21 +99,20 @@ export function ProviderList({ serverId, onOpenProvider, sheetFrame }: ProviderL
   } else {
     body = (
       <SettingsCard testID="provider-list">
-        {definitions.map((definition) => {
-          const entry = entries?.find((candidate) => candidate.provider === definition.id);
-          if (!entry) return null;
-          return (
-            <ListedProvider
-              key={definition.id}
-              serverId={serverId}
-              entry={entry}
-              label={definition.label}
-              toggling={togglingProviderId === definition.id}
-              onOpen={onOpenProvider}
-              onToggle={setEnabled}
-            />
-          );
-        })}
+        {inventory.map(({ providerId, profileIds }) => (
+          <View key={JSON.stringify([serverId, providerId])} testID={"provider-group-" + providerId}>
+            {renderProvider(providerId)}
+            {profileIds.length > 0 ? (
+              <ProviderProfiles
+                providerId={providerId}
+                label={definitions.get(providerId)?.label ?? providerId}
+                count={profileIds.length}
+              >
+                {profileIds.map(renderProvider)}
+              </ProviderProfiles>
+            ) : null}
+          </View>
+        ))}
         <SettingsAddRow
           label={t("settings.providers.addProvider")}
           onPress={openAdd}
@@ -112,6 +141,35 @@ export function ProviderList({ serverId, onOpenProvider, sheetFrame }: ProviderL
         />
       ) : null}
     </>
+  );
+}
+
+function ProviderProfiles({
+  providerId,
+  label,
+  count,
+  children,
+}: {
+  providerId: string;
+  label: string;
+  count: number;
+  children: React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const toggle = useCallback(() => setExpanded((value) => !value), []);
+  return (
+    <View style={styles.profiles}>
+      <Button
+        variant="ghost"
+        onPress={toggle}
+        accessibilityState={{ expanded }}
+        testID={"provider-profiles-" + providerId}
+      >
+        {label} · {t("modelSelector.profiles")} ({count})
+      </Button>
+      {expanded ? children : null}
+    </View>
   );
 }
 
@@ -179,6 +237,7 @@ function ProviderRowsSkeleton() {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  profiles: { paddingLeft: theme.spacing[4] },
   skeletonContent: {
     flex: 1,
     flexDirection: "row",

@@ -1,3 +1,4 @@
+import { declineExternalConnectionsInFixture } from "../support/helpers/decline-external-connections";
 import { expect, test } from "../support/fixtures";
 import { clickNewChat } from "../support/helpers/launcher";
 import { expectComposerVisible } from "../support/helpers/composer";
@@ -55,6 +56,10 @@ const TEST_JSON = {
   mimeType: "application/json",
   buffer: Buffer.from(JSON.stringify({ composer: "drop" })),
 };
+
+test.beforeEach(async ({ page }) => {
+  await declineExternalConnectionsInFixture(page);
+});
 
 test.describe("Composer attachments", () => {
   test("selected file shows a loading attachment until upload is acknowledged", async ({
@@ -199,6 +204,14 @@ test.describe("Composer attachments", () => {
       await expectComposerDraft(page, "");
     });
 
+    await test.step("paste a file and an image together", async () => {
+      await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
+      const file = { ...TEST_JSON, name: "clipboard.json" };
+      await pasteFilesIntoComposer(page, [file, TEST_IMAGE]);
+      await expect(page.getByRole("button", { name: file.name, exact: true })).toBeVisible();
+      await expectAttachmentPill(page, "composer-image-attachment-pill");
+    });
+
     await test.step("dropping an image focuses the composer", async () => {
       await blurComposerInput(page);
       await expectComposerNotFocused(page);
@@ -206,15 +219,44 @@ test.describe("Composer attachments", () => {
       await expectAttachmentPill(page, "composer-image-attachment-pill");
       await expectComposerFocused(page);
     });
+  });
 
-    await test.step("paste a file and an image together", async () => {
-      await removeAttachmentPill(page, "composer-image-attachment-pill", "Remove image attachment");
-      await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
-      const file = { ...TEST_JSON, name: "clipboard.json" };
-      await pasteFilesIntoComposer(page, [file, TEST_IMAGE]);
-      await expect(page.getByRole("button", { name: file.name, exact: true })).toBeVisible();
-      await expectAttachmentPill(page, "composer-image-attachment-pill");
-    });
+  test("attaches images from paste and drop when only one transfer list is populated", async ({
+    page,
+    withWorkspace,
+  }) => {
+    const workspace = await withWorkspace({ prefix: "attach-image-transfer-" });
+    await workspace.navigateTo();
+    await clickNewChat(page);
+    await expectComposerVisible(page);
+
+    const root = page.getByTestId("message-input-root").filter({ visible: true }).first();
+    const pills = page.getByTestId("composer-image-attachment-pill");
+    await root.evaluate((element, base64) => {
+      const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+      const paste = new DataTransfer();
+      paste.items.add(new File([bytes], "Screenshot.png"));
+      Object.defineProperty(paste, "items", { value: [] });
+      const input = element.querySelector("textarea, [contenteditable=true]");
+      if (!input) throw new Error("Composer editor was not found");
+      input.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: paste, bubbles: true, cancelable: true }),
+      );
+    }, MINIMAL_PNG.toString("base64"));
+    await expect(pills).toHaveCount(1);
+
+    await root.evaluate((element, base64) => {
+      const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+      const drop = new DataTransfer();
+      drop.items.add(new File([bytes], "Finder-image.png", { type: "image/png" }));
+      Object.defineProperty(drop, "files", { value: [] });
+      for (const type of ["dragenter", "dragover", "drop"]) {
+        element.dispatchEvent(
+          new DragEvent(type, { dataTransfer: drop, bubbles: true, cancelable: true }),
+        );
+      }
+    }, MINIMAL_PNG.toString("base64"));
+    await expect(pills).toHaveCount(2);
   });
 
   test("dropped JSON file renders as a file attachment in New Workspace", async ({ page }) => {

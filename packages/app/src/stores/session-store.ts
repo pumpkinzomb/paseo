@@ -120,7 +120,17 @@ export interface Agent {
 export type AgentOverlay = (agent: Agent) => Agent;
 
 export interface WorkspaceDescriptor {
+  unusedDefaultAssistantPlaceholder?: true;
+  leadAssociation?: WorkspaceDescriptorPayload["leadAssociation"];
+  workspacePurpose?: WorkspaceDescriptorPayload["workspacePurpose"];
+  taskFinalization?: WorkspaceDescriptorPayload["taskFinalization"];
+  taskCompletion?: WorkspaceDescriptorPayload["taskCompletion"];
+  taskCompletionReview?: WorkspaceDescriptorPayload["taskCompletionReview"];
+  taskCleanupAccounting?: WorkspaceDescriptorPayload["taskCleanupAccounting"];
   parentWorkspaceId?: string;
+  creatorAgent?: WorkspaceDescriptorPayload["creatorAgent"];
+  sessionCount?: number;
+  archivedSubSessions?: WorkspaceDescriptorPayload["archivedSubSessions"];
   createdAt: Date | null;
   lastUserMessageAt: Date | null;
   id: string;
@@ -179,8 +189,18 @@ export function normalizeWorkspaceDescriptor(
     setupStatus: payload.setupStatus ?? null,
     projectKind: payload.projectKind,
     workspaceKind: payload.workspaceKind,
+    unusedDefaultAssistantPlaceholder: payload.unusedDefaultAssistantPlaceholder,
     background: payload.background ?? false,
     parentWorkspaceId: normalizeWorkspaceOpaqueId(payload.parentWorkspaceId) ?? undefined,
+    creatorAgent: payload.creatorAgent,
+    leadAssociation: payload.leadAssociation,
+    workspacePurpose: payload.workspacePurpose,
+    taskFinalization: payload.taskFinalization,
+    taskCompletion: payload.taskCompletion,
+    taskCompletionReview: payload.taskCompletionReview,
+    taskCleanupAccounting: payload.taskCleanupAccounting,
+    sessionCount: payload.sessionCount,
+    archivedSubSessions: payload.archivedSubSessions,
     name: payload.name,
     title: payload.title ?? null,
     pinnedAt: payload.pinnedAt ?? null,
@@ -2182,11 +2202,20 @@ export const useSessionStore = create<SessionStore>()(
           if (session.pendingPermissions === nextPerms) {
             return prev;
           }
+          const observed = new Map(nextPerms);
+          for (const [key, item] of observed) {
+            const previous = session.pendingPermissions.get(key);
+            const firstSeenAt = previous?.agentId === item.agentId &&
+              previous.request.id === item.request.id
+              ? previous.firstSeenAt ?? Date.now()
+              : Date.now();
+            if (item.firstSeenAt !== firstSeenAt) observed.set(key, { ...item, firstSeenAt });
+          }
           return {
             ...prev,
             sessions: {
               ...prev.sessions,
-              [serverId]: { ...session, pendingPermissions: nextPerms },
+              [serverId]: { ...session, pendingPermissions: observed },
             },
           };
         });

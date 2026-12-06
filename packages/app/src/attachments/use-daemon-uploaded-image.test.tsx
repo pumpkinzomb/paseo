@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FileReadResult } from "@getpaseo/client/internal/daemon-client";
+import type { ConnectionState, FileReadResult } from "@getpaseo/client/internal/daemon-client";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
 import type { AttachmentStore } from "@/attachments/types";
 import { useDaemonUploadedImage } from "./use-daemon-uploaded-image";
@@ -88,5 +88,43 @@ describe("useDaemonUploadedImage", () => {
       byteSize: 4,
       storageType: "web-indexeddb",
     });
+  });
+
+  it("fetches the original attachment on a same-client reconnect and keeps it offline", async () => {
+    let state: ConnectionState = {status: "disconnected"};
+    const listeners = new Set<(state: ConnectionState) => void>();
+    const change = (next: ConnectionState) => {
+      state = next;
+      for (const listener of [...listeners]) listener(state);
+    };
+    const path = "/home/test/.paseo/uploads/reconnect/photo.png";
+    const readFile = vi.fn(async (): Promise<FileReadResult> => ({
+      path,
+      mime: "image/png",
+      size: 4,
+      modifiedAt: "2026-11-28T00:00:00.000Z",
+      bytes: new Uint8Array([137, 80, 78, 71]),
+    }));
+    const client = {
+      readFile,
+      getConnectionState: () => state,
+      subscribeConnectionStatus(listener: (state: ConnectionState) => void) {
+        listeners.add(listener);
+        listener(state);
+        return () => { listeners.delete(listener); };
+      },
+    };
+    const {result, unmount} = renderHook(() => useDaemonUploadedImage({
+      client, serverId: "saved-host",
+      image: {storageType: "daemon-upload", id: "reconnect", path, mimeType: "image/png", fileName: "photo.png", size: 4},
+    }));
+    expect(readFile).not.toHaveBeenCalled();
+    act(() => change({status: "connected"}));
+    await waitFor(() => expect(result.current?.byteSize).toBe(4));
+    expect(readFile).toHaveBeenCalledExactlyOnceWith("/", path);
+    act(() => change({status: "disconnected"}));
+    expect(result.current?.byteSize).toBe(4);
+    unmount();
+    expect(listeners.size).toBe(0);
   });
 });

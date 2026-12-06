@@ -1,3 +1,4 @@
+import { traceAttachmentOperation } from "@/attachments/operation-diagnostics";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { persistAttachmentFromBlob } from "@/attachments/service";
 import { resolveRasterImageMimeType } from "@/attachments/file-types";
@@ -10,6 +11,7 @@ export interface ClipboardItemLike {
 
 export interface ClipboardDataLike {
   items?: ArrayLike<ClipboardItemLike> | null;
+  files?: ArrayLike<File> | null;
 }
 
 export type ImageAttachmentFromFile = AttachmentMetadata;
@@ -19,30 +21,50 @@ export interface ClipboardImageFile {
   mimeType: string;
 }
 
+// Chromium can expose file payloads via either representation. Prefer the actual
+// FileList when present so the same payload is not attached twice.
+export function collectTransferredFiles(data?: ClipboardDataLike | null): File[] {
+  const files = Array.from(data?.files ?? []);
+  if (files.length > 0) return files;
+  return Array.from(data?.items ?? []).flatMap((item) => {
+    if (item.kind !== "file") return [];
+    const file = item.getAsFile?.();
+    return file ? [file] : [];
+  });
+}
+
+function asImage(file: File, itemType?: string): ClipboardImageFile[] {
+  if (file.size === 0) return [];
+  const mimeType = resolveRasterImageMimeType({
+    mimeType: file.type || itemType,
+    path: file.name,
+  });
+  return mimeType ? [{ file, mimeType }] : [];
+}
+
 export function collectImageFilesFromClipboardData(
   clipboardData?: ClipboardDataLike | null,
 ): ClipboardImageFile[] {
-  if (!clipboardData?.items) {
-    return [];
-  }
+  const files = Array.from(clipboardData?.files ?? []).flatMap((file) => asImage(file));
+  if (files.length > 0) return files;
 
-  const files: ClipboardImageFile[] = [];
-  for (const item of Array.from(clipboardData.items)) {
-    if (item?.kind !== "file") {
-      continue;
-    }
-    const mimeType = resolveRasterImageMimeType({ mimeType: item.type });
-    if (!mimeType) {
-      continue;
-    }
+  return Array.from(clipboardData?.items ?? []).flatMap((item) => {
+    if (item.kind !== "file") return [];
     const file = item.getAsFile?.();
-    if (!file) {
-      continue;
-    }
-    files.push({ file, mimeType });
-  }
+    return file ? asImage(file, item.type) : [];
+  });
+}
 
-  return files;
+export async function readImagePasteWithDesktopFallback(
+  files: ClipboardImageFile[],
+  readDesktopImage?: () => Promise<string | null>,
+): Promise<ClipboardImageFile[]> {
+  if (files.length > 0 || !readDesktopImage) return files;
+  const encoded = await traceAttachmentOperation("read-native-clipboard-image", readDesktopImage);
+  if (!encoded) return [];
+  const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+  const mimeType = "image/png";
+  return [{ file: new File([bytes], "pasted-image.png", { type: mimeType }), mimeType }];
 }
 
 export async function filesToImageAttachments(

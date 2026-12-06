@@ -8,6 +8,7 @@ import {
   applyMutableProviderConfigToOverrides,
   toWireDaemonConfig,
 } from "./daemon-config-store.js";
+import { DEFAULT_LEAD_PERSONA } from "./default-assistant/persona.js";
 import { loadConfig } from "./config.js";
 import { loadPersistedConfig } from "./persisted-config.js";
 import { readSpeechSettings } from "./speech/speech-settings.js";
@@ -43,6 +44,12 @@ function reloadableConfig(
     browserTools: { enabled: daemon.browserTools?.enabled ?? false },
     providers: (agents.providers ?? {}) as MutableDaemonConfig["providers"],
     metadataGeneration: { providers: agents.metadataGeneration?.providers ?? [] },
+    projectDependencyRecipe: daemon.projectDependencyRecipe,
+    projectDependencyRecipes: daemon.projectDependencyRecipes,
+    leadPersona: daemon.leadPersona,
+    leadAccountPools: daemon.leadAccountPools,
+    maintenanceLeadRoute: daemon.maintenanceLeadRoute,
+    automaticProjectDependencyDonors: daemon.automaticProjectDependencyDonors,
     autoArchiveAfterMerge: daemon.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: daemon.enableTerminalAgentHooks ?? false,
     idleRuntimeCleanup: agents.idleRuntimeCleanup !== false,
@@ -116,6 +123,26 @@ describe("DaemonConfigStore", () => {
     for (const dir of tempDirs) {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("lead persona defaults to Sunny, persists edits, resets, and enforces size", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "paseo-persona-store-"));
+    tempDirs.push(home);
+    const store = new DaemonConfigStore(home, reloadableConfig({ version: 1 }));
+    expect(toWireDaemonConfig(store.get()).leadPersona).toBe(DEFAULT_LEAD_PERSONA);
+    expect(loadPersistedConfig(home).daemon?.leadPersona).toBeUndefined();
+    const changed: unknown[] = [];
+    store.onFieldChange("leadPersona", (value) => changed.push(value));
+    await store.patch({ leadPersona: "써니 사용자 설정" });
+    expect(toWireDaemonConfig(store.get()).leadPersona).toBe("써니 사용자 설정");
+    expect(loadPersistedConfig(home).daemon?.leadPersona).toBe("써니 사용자 설정");
+    expect(loadConfig(home, { env: {} }).leadPersona).toBe("써니 사용자 설정");
+    await expect(store.patch({ leadPersona: "a".repeat(12001) })).rejects.toThrow();
+    expect(toWireDaemonConfig(store.get()).leadPersona).toBe("써니 사용자 설정");
+    await store.patch({ leadPersona: "" });
+    expect(toWireDaemonConfig(store.get()).leadPersona).toBe(DEFAULT_LEAD_PERSONA);
+    expect(loadConfig(home, { env: {} }).leadPersona).toBe(DEFAULT_LEAD_PERSONA);
+    expect(changed).toEqual(["써니 사용자 설정", ""]);
   });
 
   test("patch persists relay state and emits its field change", async () => {
@@ -2219,6 +2246,144 @@ test("usage policy persists across restart and live reload", async () => {
     );
     await store.reload();
     expect(store.get().usage).toEqual({ enabled: true });
+  } finally {
+    rmSync(paseoHome, { recursive: true, force: true });
+  }
+});
+
+test("project dependency recipe persists through the existing config store and explicit null disables it", async () => {
+  const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-project-recipe-"));
+  try {
+    const store = new DaemonConfigStore(paseoHome, {
+      mcp: { injectIntoAgents: false },
+      browserTools: { enabled: false },
+      providers: {},
+      metadataGeneration: { providers: [] },
+      autoArchiveAfterMerge: false,
+      enableTerminalAgentHooks: false,
+      appendSystemPrompt: "",
+    });
+    const recipe = {
+      serverId: "host",
+      projectId: "project",
+      sourceWorkspaceId: "source",
+      sourceRoot: "/source",
+      repository: "/source/.git:1:2",
+      releases: "/releases",
+      donor: { id: "reviewed", digest: "a".repeat(64) },
+    };
+    expect(
+      (await store.patch({ projectDependencyRecipe: recipe })).projectDependencyRecipe,
+    ).toEqual(recipe);
+    expect(loadPersistedConfig(paseoHome).daemon?.projectDependencyRecipe).toEqual(recipe);
+    expect(loadConfig(paseoHome, { env: {} }).projectDependencyRecipe).toEqual(recipe);
+    const a = { ...recipe, projectId: "prj_alpha" };
+    const b = {
+      ...recipe,
+      projectId: "prj_beta",
+      sourceRoot: "/Volumes/Test Drive/project beta",
+    };
+    await store.patch({ projectDependencyRecipe: a });
+    await Promise.all([
+      store.patch({ projectDependencyRecipes: { prj_alpha: a } }),
+      store.patch({ projectDependencyRecipes: { prj_beta: b } }),
+    ]);
+    await Promise.all([
+      store.patch({ automaticProjectDependencyDonors: { prj_alpha: true } }),
+      store.patch({ automaticProjectDependencyDonors: { prj_beta: true } }),
+    ]);
+    await store.patch({ automaticProjectDependencyDonors: { prj_alpha: false } });
+    expect(store.get().automaticProjectDependencyDonors).toEqual({ prj_alpha: false, prj_beta: true });
+    expect(loadConfig(paseoHome, { env: {} }).automaticProjectDependencyDonors)
+      .toEqual(store.get().automaticProjectDependencyDonors);
+    const replacement = { ...a, donor: { id: "next", digest: "b".repeat(64) } };
+    await store.patch({ projectDependencyRecipes: { prj_alpha: replacement } });
+    expect(store.get().projectDependencyRecipes).toEqual({
+      prj_alpha: replacement,
+      prj_beta: b,
+    });
+    await expect(
+      store.patch({
+        projectDependencyRecipes: { prj_alpha: b, prj_beta: null },
+      }),
+    ).rejects.toThrow("Each dependency recipe must match its project key");
+    await store.patch({ projectDependencyRecipes: { prj_alpha: null } });
+    expect(store.get().projectDependencyRecipe).toEqual(a);
+    expect(loadConfig(paseoHome, { env: {} }).projectDependencyRecipes).toEqual({
+      prj_alpha: null,
+      prj_beta: b,
+    });
+    await store.patch({ projectDependencyRecipe: null });
+    expect(store.get().projectDependencyRecipe).toBeNull();
+    expect(loadPersistedConfig(paseoHome).daemon?.projectDependencyRecipe).toBeNull();
+    expect(loadConfig(paseoHome, { env: {} }).projectDependencyRecipe).toBeNull();
+    await expect(
+      store.patch({
+        projectDependencyRecipe: { ...recipe, donor: { id: "bad", digest: "invalid" } },
+      }),
+    ).rejects.toThrow();
+    expect(store.get().projectDependencyRecipe).toBeNull();
+  } finally {
+    rmSync(paseoHome, { recursive: true, force: true });
+  }
+});
+
+test("normal speech settings do not disclose stored or environment credentials", () => {
+  const persisted: PersistedConfig = {
+    features: {
+      dictation: { stt: { provider: "openai", apiKey: "fake-dictation" } },
+      voiceMode: { stt: { provider: "openai", apiKey: "fake-voice" }, tts: { provider: "openai" } },
+    },
+  };
+  const normal = readSpeechSettings(persisted, { OPENAI_API_KEY: "fake-env" });
+  expect(JSON.stringify(normal)).not.toContain("fake-dictation");
+  expect(JSON.stringify(normal)).not.toContain("fake-voice");
+  expect(JSON.stringify(normal)).not.toContain("fake-env");
+});
+
+test("native avatar credential reuses saved voice secret server-side without adding it to wire settings", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "paseo-native-avatar-config-"));
+  const persisted: PersistedConfig = {
+    features: { voiceMode: { stt: { provider: "openai", apiKey: "fake-native-avatar-key" } } },
+  };
+  try {
+    const store = new DaemonConfigStore(home, reloadableConfig(persisted), undefined, {
+      startupPersisted: persisted,
+    });
+    expect(store.nativeAvatarCredential()?.apiKey).toBe("fake-native-avatar-key");
+    expect(JSON.stringify(toWireDaemonConfig(store.get()))).not.toContain("fake-native-avatar-key");
+    expect(() => readFileSync(path.join(home, "config.json"))).toThrow();
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("lead account pools persist by project and provider and remove only the named pool", async () => {
+  const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-lead-pools-"));
+  try {
+    const store = new DaemonConfigStore(paseoHome, {
+      mcp: { injectIntoAgents: false },
+      browserTools: { enabled: false },
+      providers: {},
+      metadataGeneration: { providers: [] },
+      autoArchiveAfterMerge: false,
+      enableTerminalAgentHooks: false,
+      appendSystemPrompt: "",
+    });
+    const personal = { order: ["personal", "business"] };
+    const disabled = { ...personal, enabled: false };
+    await Promise.all([
+      store.patch({ leadAccountPools: { prj_alpha: { codex: personal } } }),
+      store.patch({ leadAccountPools: { prj_alpha: { claude: disabled } } }),
+      store.patch({ leadAccountPools: { prj_beta: { codex: disabled } } }),
+    ]);
+    await store.patch({ leadAccountPools: { prj_alpha: { codex: null } } });
+    const expected = { prj_alpha: { claude: disabled }, prj_beta: { codex: disabled } };
+    expect(store.get().leadAccountPools).toEqual(expected);
+    expect(loadConfig(paseoHome, { env: {} }).leadAccountPools).toEqual(expected);
+    await expect(store.patch({
+      leadAccountPools: { prj_alpha: { claude: { order: ["same", "same"] } } },
+    })).rejects.toThrow("Duplicate account profile");
   } finally {
     rmSync(paseoHome, { recursive: true, force: true });
   }

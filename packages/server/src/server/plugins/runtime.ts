@@ -1,3 +1,5 @@
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { liveWorkbookPreviewRpc, studioApplyRpc, studioExportRpc } from "@getpaseo/plugin";
 import { validateWorktreePath } from "../../utils/worktree-path.js";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
 import type { PluginLifecycleBeforeName, PluginWireBeforeRequests } from "./lifecycle/index.js";
@@ -66,6 +68,7 @@ import {
 } from "./runtime-subscription.js";
 import { PluginSessionSocket } from "./session-socket.js";
 import { InternalPluginChild } from "./internal-child.js";
+import { builtinHostContext } from "./builtin/host-context.js";
 import { evaluateBundle } from "./bundle-evaluator.js";
 import { PluginNotificationDispatcher, type ValidatedPluginNotification } from "./notifications.js";
 
@@ -212,6 +215,11 @@ interface RemoteTunnelExposure {
 }
 
 interface PluginRuntimeDependencies {
+  builtinIsAgentActive?: (agentId: string) => Promise<boolean>;
+  builtinInspectGmailTool?: NonNullable<PluginServerContext["builtinHost"]>["inspectGmailTool"];
+  builtinIsGmailLead?: (agentId: string) => Promise<boolean>;
+  builtinWakeForGmail?: NonNullable<PluginServerContext["builtinHost"]>["wakeForGmail"];
+  builtinRuntimeMode?: "development" | "packaged";
   settingsDirectory?: string;
   onSettingsChanged?: (pluginId: string, settingsId: string) => void;
   onTunnelProvidersChanged?: (pluginId: string) => void;
@@ -386,8 +394,89 @@ function send(child: PluginChild, message: PluginProcessRequest): Promise<void> 
   });
 }
 
+// Reviewed bundled registrations retained with the daemon during renderer-only updates.
+// New IDs or contribution shapes require review; an external plugin cannot opt in by ID.
+const RETAINED_USAGE_BUILTINS = new Set([
+  "claude",
+  "codex",
+  "copilot",
+  "cursor",
+  "grok",
+  "kimi",
+  "minimax",
+  "opencode-go",
+  "zai",
+]);
+const RETAINED_PROVIDER_BUILTINS = new Set(["antigravity", "fx", "hoplite", "muse"]);
+function hasSingleRegistration(registrations: readonly { id: string }[], id: string): boolean {
+  return registrations.length === 1 && registrations[0]?.id === id;
+}
+function hasReviewedRendererRegistration(plugin: LoadedPlugin): boolean {
+  if (plugin.methods.size || plugin.subscriptionMethods.size) return false;
+  if (plugin.id === "worktree-include")
+    return (
+      plugin.providers.length === 0 &&
+      plugin.usageSources.length === 0 &&
+      plugin.hooks.length === 1 &&
+      plugin.hooks[0] === "worktree.create.after"
+    );
+  if (plugin.hooks.length) return false;
+  const usage = plugin.id.replace(/-usage-source$/, "");
+  if (plugin.id === `${usage}-usage-source` && RETAINED_USAGE_BUILTINS.has(usage))
+    return (
+      plugin.providers.length === 0 &&
+      plugin.usageSources.length === 1 &&
+      plugin.usageSources[0]?.id === usage
+    );
+  const provider = plugin.id.replace(/-provider$/, "");
+  if (plugin.id !== `${provider}-provider` || !RETAINED_PROVIDER_BUILTINS.has(provider))
+    return false;
+  return (
+    hasSingleRegistration(plugin.providers, provider) &&
+    (provider === "muse"
+      ? hasSingleRegistration(plugin.usageSources, "muse")
+      : plugin.usageSources.length === 0)
+  );
+}
+
+function hasReviewedServiceRegistration(plugin: LoadedPlugin): boolean {
+  if (plugin.providers.length || plugin.usageSources.length || plugin.subscriptionMethods.size)
+    return false;
+  if (plugin.id === "document-preview")
+    return (
+      plugin.methods.size === 3 &&
+      [liveWorkbookPreviewRpc, studioApplyRpc, studioExportRpc].every((rpc) => plugin.methods.has(rpc.name)) &&
+      plugin.hooks.length === 1 &&
+      plugin.hooks[0] === "agent.open.before"
+    );
+  if (plugin.id !== "external-connections") return false;
+  const methods = [
+    "google.status",
+    "google.features.set",
+    "google.configure",
+    "google.begin",
+    "google.cancel",
+    "google.forget",
+    "google.gmail.access",
+    "google.gmail.change",
+    "google.gmail.diagnose",
+    "settings.connections.read",
+    "settings.connections.reset",
+    "settings.connections.write",
+  ];
+  return (
+    plugin.methods.size === methods.length &&
+    methods.every((method) => plugin.methods.has(method)) &&
+    plugin.hooks.length === 2 &&
+    plugin.hooks.includes("agent.open.before") &&
+    plugin.hooks.includes("agent.close.after")
+  );
+}
+
 export class PluginRuntime {
   private readonly plugins = new Map<string, LoadedPlugin>();
+  private readonly retainedBuiltins = new WeakSet<LoadedPlugin>();
+  private readonly builtinUpdateProbes = new WeakMap<LoadedPlugin, () => readonly string[]>();
   private readonly pendingEvents = new Set<Promise<void>>();
   private readonly logTails = new Map<string, PluginLogTail>();
   private readonly logger: pino.Logger;
@@ -461,14 +550,44 @@ export class PluginRuntime {
     const bundles = await compileDirectoryPlugin(directory, this.daemonVersion, input.id);
     const { manifest } = bundles;
     if (!bundles.serverBundle) throw new Error(`Built-in plugin ${input.id} needs a server entry`);
+    const contribute = evaluateBundle(bundles.serverBundle);
+    // Credential helpers must never take a path from settings, RPC or environment.
+    // Only this trusted built-in receives a daemon-owned state directory.
+    let updateProbe: (() => readonly string[]) | undefined;
+    const baseBuiltinHost = builtinHostContext(
+      input.id,
+      directory,
+      this.dependencies.settingsDirectory,
+      this.dependencies.builtinRuntimeMode,
+    );
+    const builtinHost = baseBuiltinHost
+      ? {
+          ...baseBuiltinHost,
+          isAgentActive: this.dependencies.builtinIsAgentActive,
+          isGmailLead: this.dependencies.builtinIsGmailLead,
+          inspectGmailTool: this.dependencies.builtinInspectGmailTool,
+          wakeForGmail: this.dependencies.builtinWakeForGmail,
+          registerUpdateProbe: (probe: () => readonly string[]) => {
+            if (updateProbe) throw new Error("Builtin update probe already registered");
+            updateProbe = probe;
+            return () => {
+              if (updateProbe === probe) updateProbe = undefined;
+            };
+          },
+        }
+      : undefined;
     const loaded = await this.launchPlugin({
       pluginId: input.id,
       pluginDirectory: directory,
       requirements: manifest.requirements,
-      child: new InternalPluginChild(evaluateBundle(bundles.serverBundle)),
+      child: new InternalPluginChild((server) => contribute(builtinHost ? { ...server, builtinHost } : server)),
       bundle: "",
       clientBundle: bundles.clientBundle ?? "",
     });
+    this.retainedBuiltins.add(loaded);
+    if (baseBuiltinHost) this.builtinUpdateProbes.set(loaded, () =>
+      updateProbe ? updateProbe() : ["builtin work snapshot unavailable"],
+    );
     this.plugins.set(input.id, loaded);
     this.appendLog(input.id, "stdout", "[paseo] Plugin ready");
   }
@@ -842,6 +961,34 @@ export class PluginRuntime {
       this.pendingEvents.add(request);
       void request.finally(() => this.pendingEvents.delete(request));
     }
+  }
+
+  getUpdateBlockers(): string[] {
+    const blockers = this.pendingEvents.size ? ["plugin lifecycle events active"] : [];
+    for (const plugin of this.plugins.values()) {
+      const reviewedService =
+        this.retainedBuiltins.has(plugin) && hasReviewedServiceRegistration(plugin);
+      if (reviewedService && plugin.child instanceof InternalPluginChild) {
+        blockers.push(...plugin.child.getUpdateBlockers().map((value) => `${plugin.id}: ${value}`));
+        if (plugin.id === "external-connections") {
+          try {
+            const probe = this.builtinUpdateProbes.get(plugin);
+            blockers.push(
+              ...(probe ? probe() : ["builtin work snapshot unavailable"]).map(
+                (value) => `${plugin.id}: ${value}`,
+              ),
+            );
+          } catch {
+            blockers.push(`${plugin.id}: builtin work snapshot failed`);
+          }
+        }
+      } else if (!this.retainedBuiltins.has(plugin) || !hasReviewedRendererRegistration(plugin)) {
+        blockers.push(`plugin renderer safety unknown: ${plugin.id}`);
+      }
+      if (plugin.pending.size || plugin.subscriptions.size || plugin.providerConnections.size || plugin.tunnelExposures.size)
+        blockers.push(`plugin work active: ${plugin.id}`);
+    }
+    return blockers;
   }
 
   async drainEvents(): Promise<void> {

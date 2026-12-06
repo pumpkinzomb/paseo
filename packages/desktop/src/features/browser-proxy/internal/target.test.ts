@@ -73,3 +73,12 @@ describe("targetsEqual", () => {
     expect(targetsEqual(right, left)).toBe(expected);
   });
 });
+
+
+test("keeps legacy authenticated renderer routes distinct from the direct-daemon grammar", () => {
+  const raw = { type: "routed", serverId: " target ", originServerId: " origin " };
+  const target = parseBrowserProxyTarget(raw);
+  expect(target).toEqual({ type: "routed", serverId: "target", originServerId: "origin" });
+  expect(parseBrowserProxyTarget({ ...raw, originServerId: "target" })).toBeNull();
+  expect(targetsEqual(target!, { via: "unix:///tmp/paseo.sock", serverId: "target" })).toBe(false);
+});

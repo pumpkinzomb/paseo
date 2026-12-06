@@ -50,7 +50,7 @@ interface SidebarViewStoreState {
   groupMode: SidebarGroupMode;
   workspaceSort: WorkspaceSort;
   showBackground: boolean;
-  // Empty means "all hosts". A non-empty list pins the sidebar to those hosts.
+  // Empty means the desktop's local host, or all hosts on web/mobile.
   hostFilters: string[];
   /**
    * Empty means "all projects". A non-empty list is an allowlist over
@@ -68,6 +68,7 @@ interface SidebarViewStoreState {
   setGroupMode: (mode: SidebarGroupMode) => void;
   setWorkspaceSort: (sort: WorkspaceSort) => void;
   toggleHostFilter: (serverId: string) => void;
+  selectHostFilter: (serverId: string) => void;
   clearHostFilters: () => void;
   focusHost: (serverId: string) => void;
   toggleProjectFilter: (viewKey: string) => void;
@@ -205,6 +206,7 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
       setWorkspaceSort: (workspaceSort) => set({ workspaceSort }),
       toggleHostFilter: (serverId) =>
         set((state) => ({ hostFilters: toggleFilterEntry(state.hostFilters, serverId) })),
+      selectHostFilter: (serverId) => set({ hostFilters: [serverId] }),
       clearHostFilters: () => set({ hostFilters: [] }),
       // An explicit navigation target must not be hidden by another host's facets.
       focusHost: (serverId) =>

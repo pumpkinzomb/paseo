@@ -1,6 +1,15 @@
 import type { FilePanelCandidate } from "./resolve";
 
 const renderingPanels = [
+  { id: "builtin:office-studio", builtin: true, files: { extensions: ["paseostudio"] }, fileKind: "text" },
+  { id: "builtin:workbook", builtin: true, files: { extensions: ["xlsx"] }, fileKind: "binary" },
+  { id: "builtin:pdf", builtin: true, files: { extensions: ["pdf"] }, fileKind: "binary" },
+  {
+    id: "builtin:document-preview",
+    builtin: true,
+    files: { extensions: ["paseoview"] },
+    fileKind: "text",
+  },
   {
     id: "builtin:markdown",
     builtin: true,

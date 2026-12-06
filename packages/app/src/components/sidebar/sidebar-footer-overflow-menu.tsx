@@ -1,3 +1,4 @@
+import { SidebarConnectedDevicesContent } from "./sidebar-connected-devices";
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -53,6 +54,7 @@ export interface SidebarFooterOverflowMenuProps {
   labels: { addProject: string; hosts: string; settings: string; usage: string };
   onAddProject: () => void;
   onSettings: () => void;
+  onIdentity: () => void;
   onAddHost: () => void;
   onOpenHostSettings: (serverId: string) => void;
 }
@@ -67,6 +69,7 @@ export function SidebarFooterOverflowMenu({
   labels,
   onAddProject,
   onSettings,
+  onIdentity,
   onAddHost,
   onOpenHostSettings,
 }: SidebarFooterOverflowMenuProps): ReactElement {
@@ -94,11 +97,18 @@ export function SidebarFooterOverflowMenu({
         content: <HostsPage onAddHost={onAddHost} onOpenHostSettings={onOpenHostSettings} />,
       });
     }
+    if (actions.includes("devices")) {
+      result.push({
+        id: "devices",
+        title: t("connectedDevices.title"),
+        content: <SidebarConnectedDevicesContent active={open} />,
+      });
+    }
     if (actions.includes("help")) {
       result.push({ id: HELP_PAGE_ID, title: helpLabel, content: <SidebarHelpMenuItems /> });
     }
     return result;
-  }, [actions, helpLabel, labels.hosts, onAddHost, onOpenHostSettings]);
+  }, [actions, helpLabel, labels.hosts, onAddHost, onOpenHostSettings, open, t]);
 
   function renderAction(action: SidebarFooterAction): ReactElement {
     switch (action) {
@@ -135,6 +145,18 @@ export function SidebarFooterOverflowMenu({
           >
             {labels.hosts}
           </DropdownMenuSubTrigger>
+        );
+      case "devices":
+        return (
+          <DropdownMenuSubTrigger key={action} id="devices" testID="sidebar-devices-trigger">
+            {t("connectedDevices.title")}
+          </DropdownMenuSubTrigger>
+        );
+      case "identity":
+        return (
+          <DropdownMenuItem key={action} testID="sidebar-identity" onSelect={onIdentity}>
+            {t("leadIdentity.title")}
+          </DropdownMenuItem>
         );
       case "help":
         return (

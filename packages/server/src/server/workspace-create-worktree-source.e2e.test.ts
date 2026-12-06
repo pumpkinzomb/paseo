@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { readFile, realpath, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { hashSync } from "bcryptjs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, onTestFinished, test } from "vitest";
@@ -14,6 +16,8 @@ import {
   type WebSocketLike,
 } from "@getpaseo/client/internal/daemon-client";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
+import { createPersistedProjectRecord, FileBackedProjectRegistry } from "./workspace-registry.js";
+import { createTestLogger } from "../test-utils/test-logger.js";
 
 // The reshaped workspace.create.request forwards its worktree `source`
 // (action/refName/branchName/githubPrNumber/worktreeSlug) into createWorktreeCore.
@@ -1012,3 +1016,153 @@ test("agent creation rejects legacy worktree intent without provisioning or exec
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test.each([
+  { auth: "password", profileValid: true, projectEnabled: true },
+  { auth: "password", profileValid: false, projectEnabled: true },
+  { auth: "desktop", profileValid: true, projectEnabled: true },
+  { auth: "desktop", profileValid: false, projectEnabled: true },
+  { auth: "desktop", profileValid: false, projectEnabled: false },
+  { auth: "bare-loopback", profileValid: false, projectEnabled: true },
+] as const)(
+  "preferred SSD never falls back silently ($auth, valid: $profileValid, admitted project: $projectEnabled)",
+  async ({ auth, profileValid, projectEnabled }) => {
+    const { repoDir, tempRoot: inputRoot } = createGitRepoWithBranch();
+    const tempRoot = await realpath(inputRoot);
+    const projectRoot = await realpath(repoDir);
+    const projectId = "prj_storage_fixture";
+    const preference = randomUUID();
+    const mount = path.join("/Volumes", "paseo-absent-fixture-" + randomUUID());
+    const paseoHome = path.join(tempRoot, ".paseo");
+    const internal = path.join(tempRoot, "internal");
+    const registry = new FileBackedProjectRegistry(
+      path.join(paseoHome, "projects", "projects.json"),
+      createTestLogger(),
+    );
+    const time = new Date().toISOString();
+    await registry.upsert({
+      ...createPersistedProjectRecord({
+        projectId,
+        rootPath: projectRoot,
+        displayName: "Fixture",
+        kind: "git",
+        createdAt: time,
+        updatedAt: time,
+      }),
+      projectStorageLocations: {
+        revision: 1,
+        preferredLocationId: preference,
+        locations: [
+          {
+            id: preference,
+            placement: {
+              mount,
+              volumeUuid: randomUUID(),
+              worktreesRoot: profileValid ? path.join(mount, "Paseo", "worktrees") : internal,
+              releases: path.join(mount, "Paseo", "donors"),
+            },
+          },
+        ],
+      },
+    });
+    const daemon = await createTestPaseoDaemon({
+      paseoHomeRoot: tempRoot,
+      worktreesRoot: internal,
+      mcpEnabled: auth === "bare-loopback",
+      ...(auth === "password" ? { auth: { password: hashSync("fixture-only-password", 4) } } : {}),
+      isolatedOwnerStorageProjectIds: projectEnabled ? [projectId] : ["prj_unrelated_fixture"],
+    });
+    const client = new DaemonClient({
+      url: `ws://127.0.0.1:${daemon.port}/ws`,
+      ...(auth === "password" ? { password: "fixture-only-password" } : {}),
+      ...(auth === "desktop"
+        ? {
+            localCredential: async () =>
+              (await readFile(path.join(daemon.paseoHome, "local-credential"), "utf8")).trim(),
+          }
+        : {}),
+    });
+    try {
+      await client.connect();
+      const automatic = await client.createWorkspace({
+        source: {
+          kind: "worktree",
+          projectId,
+          branchName: "automatic-fixture",
+          worktreeSlug: "automatic-fixture",
+          action: "branch-off",
+          baseBranch: "main",
+        },
+      });
+      expect(automatic.workspace).toBeNull();
+      if (auth === "bare-loopback" || !projectEnabled) {
+        expect(automatic.error).toContain("no authorized external allocator");
+      } else if (profileValid) {
+        expect(automatic.error).toContain("preferred external volume is not mounted");
+        expect(automatic.error).toContain(mount);
+      } else {
+        expect(automatic.error).toContain("Invalid external project storage profile");
+      }
+      // No branch, worktree registration, or workspace was created on failure.
+      expect(runGit(repoDir, "branch", "--list", "automatic-fixture").trim()).toBe("");
+      expect(runGit(repoDir, "worktree", "list", "--porcelain")).not.toContain(internal);
+      expect((await client.fetchWorkspaces()).entries).toHaveLength(0);
+      if (auth === "bare-loopback") {
+        // MCP agents reach the bootstrap workflow via cwd, without owner admission.
+        const mcp = new Client({ name: "preferred-storage-test", version: "1.0.0" });
+        try {
+          await mcp.connect(
+            new StreamableHTTPClientTransport(
+              new URL(`http://127.0.0.1:${daemon.port}/mcp/agents`),
+            ),
+          );
+          const result = await mcp.callTool({
+            name: "create_workspace",
+            arguments: { isolation: "worktree", path: repoDir, worktreeSlug: "mcp-preferred-ssd" },
+          });
+          expect(result.isError).toBe(true);
+          expect(result.content).toEqual([
+            expect.objectContaining({
+              type: "text",
+              text: expect.stringContaining("No internal worktree was created"),
+            }),
+          ]);
+          expect(runGit(repoDir, "branch", "--list", "mcp-preferred-ssd").trim()).toBe("");
+          expect(runGit(repoDir, "worktree", "list", "--porcelain")).not.toContain(internal);
+        } finally {
+          await mcp.close();
+        }
+      }
+      const forcedInternal = await client.createWorkspace({
+        source: {
+          kind: "worktree",
+          projectId,
+          branchName: "explicit-fixture",
+          worktreeSlug: "explicit-fixture",
+          action: "branch-off",
+          baseBranch: "main",
+          storageChoice: "internal",
+        },
+      });
+      expect(forcedInternal.error).toBeNull();
+      expect(forcedInternal.workspace?.workspaceDirectory.startsWith(internal + path.sep)).toBe(
+        true,
+      );
+      const internalWorkspace = forcedInternal.workspace;
+      expect(internalWorkspace).not.toBeNull();
+      if (!internalWorkspace) throw Error("Expected internal workspace");
+      const parked = await client.setExternalWorkspaceParked(internalWorkspace.id, true);
+      expect(parked.parked).toBeNull();
+      expect(parked.error).toContain(
+        auth === "bare-loopback" ? "Authenticated owner permission" : "parking is not available",
+      );
+      expect(existsSync(internalWorkspace.workspaceDirectory)).toBe(true);
+      expect(existsSync(mount)).toBe(false);
+      expect(existsSync(path.join(paseoHome, "external-owner-enrollments"))).toBe(false);
+    } finally {
+      await client.close().catch(() => undefined);
+      await daemon.close();
+    }
+  },
+  60_000,
+);

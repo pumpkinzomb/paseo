@@ -1,3 +1,4 @@
+import { avatarTranslations } from "./avatar";
 import { en, type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -16,7 +17,6 @@ export const ja: TranslationResources = {
     loading: "読み込み中…",
     failed: "失敗",
     retry: "再試行",
-
     title: "検索",
     placeholder: "ペイン内を検索",
     close: "検索を閉じる",
@@ -131,6 +131,7 @@ export const ja: TranslationResources = {
       fastModeSearchKeywords: "高速 速度 低遅延",
       settingOn: "オン",
       settingOff: "オフ",
+      agents: "エージェント",
     },
   },
   composer: {
@@ -213,6 +214,8 @@ export const ja: TranslationResources = {
       removeBrowserElement: "ブラウザ要素の添付ファイルを削除",
       openReview: "レビュー添付ファイルを開く",
       removeReview: "レビュー添付ファイルを削除",
+      editQueuedMessage: "キューに入れたメッセージを編集",
+      sendQueuedMessageNow: "キューに入れたメッセージを今すぐ送信",
     },
     errors: {
       removePluginCommandAttachments: "/{{command}} を実行するには添付ファイルを削除してください。",
@@ -288,7 +291,6 @@ export const ja: TranslationResources = {
       rejectedPlan: "却下されたプラン",
       approvedPlan: "承認されたプラン",
       canceledPlan: "キャンセルされたプラン",
-
       plan: "プラン",
       required: "権限が必要です",
       deny: "拒否",
@@ -297,6 +299,8 @@ export const ja: TranslationResources = {
       question: "どのように続けますか？",
       proposedPlan: "提案されたプラン",
     },
+    firstResponseWait: "最初の応答を待っています",
+    firstResponseChecking: "確認中",
   },
   agentPanel: {
     states: {
@@ -329,6 +333,10 @@ export const ja: TranslationResources = {
       callout: "このエージェントはアーカイブされています",
       unarchive: "アーカイブ解除",
       unarchiving: "アーカイブ解除中...",
+    },
+    completedTask: {
+      title: "完了したタスク · 読み取り専用の履歴",
+      callout: "このタスクは終了しました。続けて依頼するには親エージェントを開いてください。",
     },
   },
   sessions: {
@@ -417,7 +425,7 @@ export const ja: TranslationResources = {
       details: "詳細",
     },
     dictation: {
-      insecureContext: "マイクを使用するには、HTTPS または localhost で Paseo を開いてください。",
+      insecureContext: "マイクを使用するには、HTTPS または localhost で Neko Agent を開いてください。",
       unsupported: "このブラウザーでは音声入力を利用できません。",
       noMicrophone: "マイクを接続して、もう一度お試しください。",
       permissionDenied: "マイクへのアクセスを許可して、もう一度お試しください。",
@@ -484,6 +492,8 @@ export const ja: TranslationResources = {
       manual: "コンテキストが手動で圧縮されました",
       withTokens: "コンテキストを圧縮しました（{{tokens}}Kトークン）",
       completed: "コンテキストを圧縮しました",
+      failed: "コンテキストの圧縮に失敗しました",
+      canceled: "コンテキストの圧縮をキャンセルしました",
     },
   },
   importSession: {
@@ -555,7 +565,7 @@ export const ja: TranslationResources = {
       copied: "コピーしました",
     },
     linkActions: {
-      openInPaseo: "Paseo で開く",
+      openInPaseo: "Neko Agent で開く",
       openInDefaultBrowser: "既定のブラウザで開く",
       copyLink: "リンクをコピー",
       linkCopiedLabel: "リンク",
@@ -643,6 +653,7 @@ export const ja: TranslationResources = {
         filePlaceholder: "ファイル名",
         folderPlaceholder: "フォルダ名",
       },
+      folderRecovery: en.workspace.fileExplorer.folderRecovery,
     },
     setup: {
       updateHost: "ワークスペースのセットアップ詳細を表示するにはホストを更新してください",
@@ -678,6 +689,7 @@ export const ja: TranslationResources = {
       log: {
         noOutput: "出力なし",
       },
+      failure: en.workspace.setup.failure,
     },
     browser: {
       unavailable: {
@@ -747,6 +759,13 @@ export const ja: TranslationResources = {
         offlineDescription: "ホストの再接続を待つか、ローカルで閲覧してください。",
         errorTitle: "ブラウザプロキシに接続できませんでした",
         browseLocally: "ローカルで閲覧",
+        routedTitle: "ルーティングされたホストではブラウザプロキシを利用できません",
+        routedDescription: "このホストに直接接続するか、ローカルで閲覧してください。",
+      },
+      chatPreview: {
+        title: "ブラウザーのプレビュー",
+        open: "ブラウザータブを開く",
+        closed: "ブラウザータブは閉じられました",
       },
     },
     terminal: {
@@ -838,6 +857,7 @@ export const ja: TranslationResources = {
           "エージェントを再読み込みしましたが、プロバイダーの履歴がこのチャットと一致しないため同期しませんでした",
         failedToReloadAgent: "エージェントの再読み込みに失敗しました",
         failedToCloseAgent: "エージェントを閉じられませんでした",
+        filePathCopiedLabel: "ファイルパス",
       },
       confirmations: {
         unsavedTitle: "未保存の変更",
@@ -869,6 +889,14 @@ export const ja: TranslationResources = {
           agents: "{{agents}}件のエージェントをアーカイブします。",
         },
       },
+      explorerNewTab: {
+        open: "開く",
+        more: "その他のツール",
+        placeholder: "ファイルを検索するかURLを入力",
+        openUrl: "URLを開く",
+        noFiles: "一致するファイルはありません",
+        filesFailed: "このワークスペースを検索できませんでした",
+      },
     },
     header: {
       actions: {
@@ -899,6 +927,7 @@ export const ja: TranslationResources = {
         run: "実行",
         stop: "停止",
         view: "ターミナルを表示",
+        chooseUrl: "URLを選択",
       },
       accessibility: {
         trigger: "ワークスペーススクリプト",
@@ -913,6 +942,7 @@ export const ja: TranslationResources = {
         stopTunnel: "{{scriptName}}のトンネルを停止",
         tunnel: "{{scriptName}}のトンネル",
         script: "{{scriptName}}スクリプト",
+        chooseUrl: "{{scriptName}}のURLを選択",
       },
       tunnel: {
         title: "トンネル",
@@ -937,6 +967,11 @@ export const ja: TranslationResources = {
         stopFailed: "{{scriptName}}の停止に失敗しました",
         running: "実行中",
         runningCount: "{{count}} 件実行中",
+      },
+      routes: {
+        public: "リバースプロキシ",
+        paseo: "Memorable",
+        direct: "直接接続",
       },
     },
     tree: {
@@ -1047,7 +1082,7 @@ export const ja: TranslationResources = {
           updateCurrent: "このブランチはすでに{{baseRef}}と最新の状態のため、更新は利用できません",
           mergePrNoGithub: "GitHubが接続されていないため、PRのマージは現在利用できません",
           archiveNotWorktree:
-            "このワークスペースはPaseoワークツリーとして作成されていないため、アーカイブはここでは利用できません",
+            "このワークスペースはNeko Agentワークツリーとして作成されていないため、アーカイブはここでは利用できません",
           mergePrNoForge: "{{brand}}が接続されていないため、{{noun}}のマージは現在利用できません",
           mergePrMissing: "プルリクエストがまだないため、PRのマージは利用できません",
           mergePrDraft: "プルリクエストがまだドラフトのため、PRのマージは利用できません",
@@ -1277,7 +1312,10 @@ export const ja: TranslationResources = {
     creating: "作成中…",
     name: "ラベル名",
     updateHostUse: "ラベルを使用するにはホストを更新してください。",
-    errors: { update: "ラベルを更新できません", load: "ラベルを読み込めません" },
+    errors: {
+      update: "ラベルを更新できません",
+      load: "ラベルを読み込めません",
+    },
     colors: {
       violet: "紫",
       sky: "空色",
@@ -1422,12 +1460,14 @@ export const ja: TranslationResources = {
       discord: "Discord",
       github: "GitHub Issueを作成",
       whatsNew: "新着情報",
-      appName: "Paseo",
+      appName: "Neko Agent",
     },
     sections: {
       sessions: "履歴",
       search: "検索",
       schedules: "スケジュール",
+      projects: "プロジェクト",
+      workspaces: "ワークスペース",
     },
     worktreeSetup: {
       title: "ワークツリースクリプトを設定",
@@ -1445,8 +1485,10 @@ export const ja: TranslationResources = {
         openFolderFailed: "Couldn't open folder",
         remove: "プロジェクトを削除",
         removing: "削除中...",
+        rename: "プロジェクト名を変更",
       },
       confirmations: {
+        ...en.sidebar.project.confirmations,
         removeTitle: "プロジェクトを削除しますか？",
         removeMessage:
           '"{{projectName}}"をサイドバーから削除しますか？\n\nディスク上のファイルは変更されません。',
@@ -1457,10 +1499,16 @@ export const ja: TranslationResources = {
         hostDisconnected: "ホストが接続されていません",
         removeFailed: "一部のワークスペースの削除に失敗しました",
         updateHostToRemove: "プロジェクトを削除するにはホストを更新してください。",
+        added: "プロジェクトを追加しました: {{projectName}}",
       },
       empty: {
         title: "プロジェクトがまだありません",
         description: "始めるにはプロジェクトを追加してください",
+      },
+      accountRollover: {
+        title: "アカウントの自動切り替え",
+        info: "現在のアカウントの上限に達すると、このプロジェクトのリードは次の登録済みアカウントを使用します。実行中のリクエストは切り替わりません。",
+        saveError: "自動切り替えの設定を保存できませんでした。",
       },
     },
     workspace: {
@@ -1524,6 +1572,71 @@ export const ja: TranslationResources = {
         undoArchive: "元に戻す",
         undoArchiveFailed: "アーカイブを元に戻せませんでした",
       },
+      subSessions: {
+        needsReview: "Review needed",
+        notStarted: "Not started",
+        finalizationPending: "Task cleanup pending",
+        finalizationBlocked: "Task cleanup blocked",
+        finalizationInvalidated: "Task completion canceled",
+        ownershipUnavailable:
+          "Some items need their lead or purpose confirmed. Refresh the host or review their assignment.",
+        purpose: {
+          planned: "Planned",
+          source: "Source",
+          task: "Task",
+          preparation: "Preparation",
+          unknown: "Workspace",
+        },
+        unassigned: "ルームのワークスペース",
+        workspaceHistory: "ワークスペース履歴 ({{count}})",
+        delegatedCount: "委任された作業: {{count}}",
+        group: "{{name}} のサブセッション",
+        done: "完了 ({{count}})",
+        archivedAgent: "アーカイブ済み",
+      },
+    },
+    executions: en.sidebar.executions,
+    storage: {
+      active: en.sidebar.storage.active,
+      manage: "ストレージ接続を管理",
+      inactive:
+        "優先設定のみ保存します。自動配置や既存ワークスペースの移動はまだ有効ではありません。",
+      enableAutomaticDependencies: "依存関係の自動準備を有効にする",
+      disableAutomaticDependencies: "依存関係の自動準備を無効にする",
+      automaticDependenciesDescription:
+        "内蔵ストレージの新しい作業環境で npm の依存関係を準備し、再利用します。既存ファイルは置き換えません。",
+      preferInternal: "内蔵を優先する設定を保存",
+      registeredLocations: "登録済みの保存先",
+      newLocation: "新しい保存先を登録",
+      registrationHint:
+        "フォルダーを選択しただけでは保存されません。両方のフォルダーを選び、接続先を登録してください。",
+      noFolderSelected: "フォルダー未選択",
+      chooseVolume: "外付けドライブを選択",
+      volumeRegistrationHint:
+        "外付け APFS ドライブのルートを選択してください。登録するまで以下のフォルダーは作成されません。",
+      useCustomFolders: "フォルダーを個別に選択",
+      useDefaultFolders: "既定フォルダーを使用",
+      selectVolumeRoot: "ドライブ内のフォルダーではなくドライブ自体を選択してください。",
+      chooseWorktrees: "ワークツリーフォルダーを選択",
+      chooseReleases: "依存元のリリースフォルダーを選択",
+      register: "接続先を登録",
+      localPickerOnly:
+        "登録するには、ホストのデスクトップアプリでこのプロジェクトを開いてください。",
+      remove: "登録解除",
+      removeDescription: "{{mount}} の登録を解除しますか？ ファイルやフォルダーは削除されません。",
+      noLocations: "登録済みの接続先がありません。",
+      saved: "保存済みの優先設定",
+      prefer: "優先設定を保存",
+      worktreePath: "ワークツリーフォルダー: {{path}}",
+      releasePath: "依存元のリリースフォルダー: {{path}}",
+      state: {
+        connected: "接続済み",
+        disconnected: "未接続",
+        unavailable: "ストレージを確認できません",
+        checking: "マウントを確認中",
+      },
+      unavailable: "ストレージを確認できません",
+      refresh: "再確認",
     },
   },
   newWorkspace: {
@@ -1585,6 +1698,7 @@ export const ja: TranslationResources = {
       inProjectDirectory: "プロジェクトディレクトリ内",
       inWorktree: "ワークツリー内",
       title: "開始点",
+      searchPlaceholder: "ブランチとPRを検索",
     },
     worktreePicker: {
       title: "ワークツリー",
@@ -1600,6 +1714,10 @@ export const ja: TranslationResources = {
       promptPlaceholder: "Prompt {{name}}",
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
+    storage: en.newWorkspace.storage,
+    environmentTitle: "New working environment",
+    environmentOptions: "Working environment · Advanced",
+    environmentOnly: "Create only an environment when the prompt is empty",
   },
   desktop: {
     windowControls: {
@@ -1609,7 +1727,7 @@ export const ja: TranslationResources = {
       close: "ウィンドウを閉じる",
     },
     quitting: {
-      title: "Paseoを終了中...",
+      title: "Neko Agentを終了中...",
       detail: "ローカルデーモンを停止中。",
     },
     daemon: {
@@ -1624,20 +1742,20 @@ export const ja: TranslationResources = {
       },
       management: {
         title: "組み込みデーモンを管理",
-        hint: "Paseoが組み込みデーモンを起動・停止できるようにする",
+        hint: "Neko Agentが組み込みデーモンを起動・停止できるようにする",
         pauseTitle: "組み込みデーモンを一時停止",
         pauseMessage:
           "これにより組み込みデーモンが即座に停止します。組み込みデーモンに接続されている実行中のエージェントとターミナルが停止されます。",
         pauseAndStop: "一時停止して停止",
         registrationFailed:
-          "組み込みデーモンは起動しましたが、Paseoがlocalhostの接続を保存できませんでした。デーモン管理をオフにしてから再度オンにするか、localhostを手動で追加してください。",
+          "組み込みデーモンは起動しましたが、Neko Agentがlocalhostの接続を保存できませんでした。デーモン管理をオフにしてから再度オンにするか、localhostを手動で追加してください。",
         pausedStopFailed:
-          "組み込みデーモン管理は一時停止されましたが、Paseoがデーモンを停止できませんでした。",
+          "組み込みデーモン管理は一時停止されましたが、Neko Agentがデーモンを停止できませんでした。",
         updateFailed: "組み込みデーモン管理を更新できません。",
       },
       keepRunning: {
         title: "終了後もデーモンを実行し続ける",
-        hint: "Paseoを終了してもデーモンは実行し続けます",
+        hint: "Neko Agentを終了してもデーモンは実行し続けます",
       },
       logs: {
         title: "ログファイル",
@@ -1723,7 +1841,7 @@ export const ja: TranslationResources = {
     },
     rosetta: {
       title: "Apple Siliconビルドをダウンロード",
-      runningIntel: "Apple Silicon上のRosettaでPaseoのIntelビルドを実行しています。",
+      runningIntel: "Apple Silicon上のRosettaでNeko AgentのIntelビルドを実行しています。",
       highCpu:
         "これにより高いCPU使用率が発生します。修正するにはApple Siliconビルドをダウンロードしてください。",
       download: "ダウンロード",
@@ -1760,13 +1878,15 @@ export const ja: TranslationResources = {
         requestDenied: "マイクの権限はユーザーまたはシステムによって拒否されました。",
         noDevice: "マイクデバイスが見つかりませんでした。",
         requestFailed: "マイクの権限リクエストに失敗しました: {{message}}",
+        nativeBridgeUnavailable:
+          "Update and reopen the desktop app to request microphone permission.",
       },
       empty: {
         notifications: "通知のステータスはまだ確認されていません。",
         microphone: "マイクのステータスはまだ確認されていません。",
       },
       testNotification: {
-        title: "Paseo通知テスト",
+        title: "Neko Agent通知テスト",
         body: "これが見えれば、デスクトップ通知は機能しています。",
         notDelivered: "通知が届きませんでした。システム設定 > 通知を確認してください。",
         failed: "通知の送信に失敗しました。",
@@ -1775,15 +1895,15 @@ export const ja: TranslationResources = {
     integrations: {
       cli: {
         statusFailed: "CLIのインストール状態を確認できません。",
-        installFailed: "Paseo CLIをインストールできません。",
-        uninstallFailed: "Paseo CLI をアンインストールできません。",
+        installFailed: "Neko Agent CLIをインストールできません。",
+        uninstallFailed: "Neko Agent CLI をアンインストールできません。",
         keptForeign:
-          "Paseoがインストールしていないpaseoコマンドは残しました。アンインストールするには手動で削除してください。",
+          "Neko Agentがインストールしていないpaseoコマンドは残しました。アンインストールするには手動で削除してください。",
       },
     },
   },
   rootError: {
-    title: "Paseo で問題が発生しました。",
+    title: "Neko Agent で問題が発生しました。",
     body: "アプリを再読み込みするにはもう一度お試しください。繰り返し発生する場合は、以下の詳細を添えて報告してください。",
     details: "詳細",
   },
@@ -1795,6 +1915,12 @@ export const ja: TranslationResources = {
       loading: "デーモンログを読み込み中...",
       unavailable: "利用可能なデーモンログがありません。",
       loadFailed: "デーモンログの読み込みに失敗しました: {{message}}",
+    },
+    workspaceRestore: {
+      title: "ワークスペースを復元できませんでした",
+      description:
+        "保存されたホストに接続できないか、ワークスペース一覧を読み込めませんでした。保存された選択は変更していません。再接続するか、ホスト設定を確認するか、プロジェクトを選んでください。",
+      hostSettings: "ホスト設定",
     },
   },
   openProject: {
@@ -1886,7 +2012,7 @@ export const ja: TranslationResources = {
   },
   onboarding: {
     setup: {
-      title: "Paseo",
+      title: "Neko Agent",
       stepCounter: "ステップ {{current}}/{{total}}",
       skip: "セットアップをスキップ",
       continue: "続ける",
@@ -1894,13 +2020,13 @@ export const ja: TranslationResources = {
       steps: {
         appearance: {
           label: "外観",
-          title: "Paseo へようこそ",
+          title: "Neko Agent へようこそ",
           description: "まずは外観を選びましょう",
         },
         providers: {
           label: "プロバイダー",
           title: "プロバイダー",
-          description: "Paseo はこのコンピューターにインストール済みのエージェント CLI を使います",
+          description: "Neko Agent はこのコンピューターにインストール済みのエージェント CLI を使います",
         },
         projects: {
           label: "プロジェクト",
@@ -1920,7 +2046,7 @@ export const ja: TranslationResources = {
         },
         orchestration: {
           label: "オーケストレーション",
-          title: "エージェントに Paseo を使わせる",
+          title: "エージェントに Neko Agent を使わせる",
           description:
             "エージェントがワークスペースを作成し、ほかのエージェントとやり取りできるようにします",
         },
@@ -1928,13 +2054,25 @@ export const ja: TranslationResources = {
           label: "モバイル",
           title: "エージェントを持ち歩く",
           description:
-            "フル機能のネイティブモバイルアプリで、スマートフォンからどの Paseo コンピューターでも操作できます",
+            "フル機能のネイティブモバイルアプリで、スマートフォンからどの Neko Agent コンピューターでも操作できます",
           appStore: "App Store",
           googlePlay: "Google Play",
+          connectTitle: "接続方法を選択",
+          connectDocs: "ドキュメント",
+          openConnectDocs: "接続のドキュメントを開く",
+          recommended: "おすすめ",
+          relay: {
+            title: "リレー",
+            hint: "エンドツーエンド暗号化、QR コードをスキャン",
+          },
+          tailscale: {
+            title: "Tailscale",
+            hint: "少し設定が必要です",
+          },
         },
       },
     },
-    title: "Paseoへようこそ",
+    title: "Neko Agentへようこそ",
     subtitle: "始めるにはコンピューターに接続してください",
     actions: {
       settings: "設定",
@@ -1976,6 +2114,10 @@ export const ja: TranslationResources = {
     allModels: "すべてのモデル ({{count}})",
     olderTag: "以前",
     allModelsTag: "すべてのモデル",
+    standardProviders: "標準プロバイダー",
+    executionProfiles: "追加の実行プロファイル",
+    traderCodexLabel: "Trader 用 Codex · Sol",
+    traderClaudeLabel: "Trader 用 Claude",
   },
   providerCatalog: {
     title: "プロバイダーを追加",
@@ -2019,7 +2161,10 @@ export const ja: TranslationResources = {
     waysToConnect: "接続方法",
     docs: "ドキュメント",
     docsAccessibility: "接続のドキュメントを開く",
-    relay: { title: "リレー", hint: "設定不要、エンドツーエンド暗号化、QR コードをスキャン" },
+    relay: {
+      title: "リレー",
+      hint: "設定不要、エンドツーエンド暗号化、QR コードをスキャン",
+    },
     tailscale: {
       hint: "tailnet 経由で直接接続、アドレスを入力",
       unavailable: "このホストで Tailscale が動作していません",
@@ -2125,7 +2270,7 @@ export const ja: TranslationResources = {
       keyChanged: {
         title: "ホストの識別情報が変わりました",
         description:
-          "このリンクは「{{label}}」と同じホスト ID を使っていますが、暗号化キーが異なります。そのマシンで Paseo をリセットした場合や、誰かがあなたのホストになりすまそうとしている場合に起こります。",
+          "このリンクは「{{label}}」と同じホスト ID を使っていますが、暗号化キーが異なります。そのマシンで Neko Agent をリセットした場合や、誰かがあなたのホストになりすまそうとしている場合に起こります。",
         passwordNote:
           "識別情報を置き換えると、このホストに保存されたパスワードは消去されます。自分でこのホストをリセットした場合のみ続行してください。",
         savedKeyLabel: "保存済みのキー",
@@ -2192,10 +2337,16 @@ export const ja: TranslationResources = {
         unableToConnect: "接続できません。ホスト/ポートとデーモンが到達可能かを確認してください。",
         details: "詳細: {{detail}}",
       },
+      helper: "Neko Agentサーバーのアドレスを入力してください。",
+      advanced: {
+        label: "詳細設定",
+        show: "詳細設定を表示",
+        hide: "詳細設定を非表示",
+      },
     },
     remoteSsh: {
       title: "リモート SSH",
-      helper: "リモートホストで動作する Paseo デーモンに接続します。",
+      helper: "リモートホストで動作する Neko Agent デーモンに接続します。",
       fields: {
         target: "SSH ホスト",
         password: "デーモンのパスワード",
@@ -2214,6 +2365,8 @@ export const ja: TranslationResources = {
         targetRequired: "SSH ホストは必須です",
         invalidTarget: "有効な ssh:// ホストを入力してください",
         failedToConnect: "SSH で接続できません。{{detail}}",
+        delegation:
+          "アプリの接続は保存しましたが、委任は設定できませんでした。ローカルの Neko Agent サーバーを確認して再試行してください。",
       },
     },
     link: {
@@ -2259,7 +2412,7 @@ export const ja: TranslationResources = {
       enableDescription:
         "リレーを使うと、このデバイスからどこでも接続できます。ペアリング通信はエンドツーエンドで暗号化されます。",
       relayDocs: "リレーの仕組み",
-      relayDocsAccessibility: "Paseo リレーの仕組みを読む",
+      relayDocsAccessibility: "Neko Agent リレーの仕組みを読む",
       enableRelay: "リレーを有効にする",
       enablingRelay: "有効化中...",
       notNow: "今はしない",
@@ -2267,9 +2420,9 @@ export const ja: TranslationResources = {
         "リレーを使わない場合は、TCP、Tailscale、または別の VPN で直接接続してください。QR コードは作成されません。",
       tailscaleDocs: "Tailscale を設定",
       tailscaleDocsAccessibility: "Tailscale で接続する方法を読む",
-      updateRequired: "Paseo Desktop からリレーを有効にするにはホストを更新してください。",
+      updateRequired: "Neko Agent Desktop からリレーを有効にするにはホストを更新してください。",
       unavailable: "ペアリングオファーが利用できません。",
-      hint: "スマートフォンのPaseoでこのQRコードをスキャンするか、以下のリンクをコピーしてください。",
+      hint: "スマートフォンのNeko AgentでこのQRコードをスキャンするか、以下のリンクをコピーしてください。",
       securityWarning:
         "このペアリングリンクはパスワードと同様に扱ってください。リンクを知っている人は誰でもこのデーモンにアクセスできます。",
       qrUnavailable: "QRコードが利用できません。",
@@ -2293,10 +2446,24 @@ export const ja: TranslationResources = {
       conversation: "会話を巻き戻す",
       files: "ファイルを巻き戻す",
       both: "会話とファイルを巻き戻す",
+      editAnswer: en.rewind.actions.editAnswer,
+      reroll: "回答を再生成",
+      omitAssistant: "回答を削除",
+      editMessage: "メッセージを編集",
     },
     errors: {
       failed: "エージェントの巻き戻しに失敗しました",
+      editDraft: "先に入力中の下書きを保存するか消去してください。",
     },
+    omitAssistantBody:
+      "この回答を現在のタブと今後の文脈から削除しますか？質問と既存ファイルは変更されません。",
+    rerollConsent:
+      "この会話のプロバイダーとモデルで別の回答を生成しますか？ 別の回答を選ぶまで元の回答は残ります。ツールやタスクは実行されません。",
+    keepOriginal: "元の回答を保持",
+    useAnswer: "この回答を使う",
+    editAnswerBody: en.rewind.editAnswerBody,
+    saveAnswer: en.rewind.saveAnswer,
+    answerActions: en.rewind.answerActions,
   },
   diffViewer: {
     empty: "表示する変更がありません",
@@ -2304,7 +2471,7 @@ export const ja: TranslationResources = {
   serviceUrl: {
     title: "サービスURLを開く",
     message: "{{url}}を開きますか？",
-    inPaseo: "Paseoで",
+    inPaseo: "Neko Agentで",
     externalBrowser: "外部ブラウザ",
     dontAskAgain: "次回から確認しない",
   },
@@ -2358,11 +2525,13 @@ export const ja: TranslationResources = {
         alwaysUseFilename: "{{filename}} に常に使用",
         option: "{{title}} — {{owner}}",
         builtin: {
-          owner: "Paseo",
+          owner: "Neko Agent",
           markdown: "Markdown",
           html: "HTML",
           image: "画像",
           source: "ソース",
+          pdf: en.panels.file.filePanels.builtin.pdf,
+          renderedDocument: en.panels.file.filePanels.builtin.renderedDocument,
         },
       },
       directoryMissing: "ワークスペースディレクトリが見つかりません。",
@@ -2456,8 +2625,8 @@ export const ja: TranslationResources = {
       other: "その他のツールを{{count}}回使用",
     },
     paseoCalls: {
-      one: "Paseoを{{count}}回呼び出し",
-      other: "Paseoを{{count}}回呼び出し",
+      one: "Neko Agentを{{count}}回呼び出し",
+      other: "Neko Agentを{{count}}回呼び出し",
     },
     and: "および",
   },
@@ -2476,6 +2645,7 @@ export const ja: TranslationResources = {
     tokens: "{{used}} / {{max}}トークン",
     sessionCost: "セッションコスト: {{cost}}",
     accessibility: "コンテキストウィンドウ{{percentage}}%使用",
+    lastMeasured: "最終計測値",
   },
   review: {
     feedback: {
@@ -2507,7 +2677,6 @@ export const ja: TranslationResources = {
     checkUsageHint: "すべてのデバイスで {{host}} に適用",
     off: "{{host}} の使用状況確認はオフです。",
     turnOn: "オンにする",
-
     options: "設定",
     host: "ホスト",
     refreshFailed: "使用状況を更新できません",
@@ -2582,7 +2751,16 @@ export const ja: TranslationResources = {
       hoursAgo: "{{value}}時間前",
       minutesAgo: "{{value}}分前",
       updated: "更新: {{relativeTime}}",
+      runsOutNow: "まもなく上限に到達",
+      runsOutIn: "{{duration}}後に上限に到達",
     },
+    cachedReports: en.providerUsage.cachedReports,
+    reconnect: "再接続",
+    reconnectHint: en.providerUsage.reconnectHint,
+    reconnectManual: en.providerUsage.reconnectManual,
+    reconnectFailed: en.providerUsage.reconnectFailed,
+    loginRefreshAvailable:
+      "Claude Code のアクセスがまだ更新されていません。Claude Code を開いてから、ここで使用量を更新してください。",
   },
   settings: {
     title: "設定",
@@ -2628,7 +2806,7 @@ export const ja: TranslationResources = {
       backToHosts: "ホスト一覧に戻る",
       routesTitle: "このデバイスの接続経路",
       routesInfo:
-        "このデバイスがこのホストに到達するために保存された経路です。Paseoは利用可能な最速の経路を選びます。",
+        "このデバイスがこのホストに到達するために保存された経路です。Neko Agentは利用可能な最速の経路を選びます。",
       addRoute: "経路を追加",
       activeRoute: "接続中",
     },
@@ -2700,7 +2878,7 @@ export const ja: TranslationResources = {
       send: "送信",
       sending: "送信中...",
       sentTitle: "テスト通知を送信しました",
-      sentDescription: "Paseo が通知をオペレーティングシステムに渡しました。",
+      sentDescription: "Neko Agent が通知をオペレーティングシステムに渡しました。",
       sendFailedTitle: "テスト通知を送信できません",
     },
     hostSections: {
@@ -2727,10 +2905,10 @@ export const ja: TranslationResources = {
       selection: "モデル選択",
       automatic: "自動",
       preferred: "手動",
-      automaticHint: "Paseo が利用可能な高速モデルを選択します",
-      preferredHint: "Paseo が使用するモデルを選択します",
+      automaticHint: "Neko Agent が利用可能な高速モデルを選択します",
+      preferredHint: "Neko Agent が使用するモデルを選択します",
       model: "モデル",
-      modelHint: "このモデルのみを使用します。失敗しても、Paseo は別のモデルを試しません",
+      modelHint: "このモデルのみを使用します。失敗しても、Neko Agent は別のモデルを試しません",
       instructions: "指示",
       instructionsHint: "このホストで生成されるすべてのメタデータに適用されます",
       instructionsPlaceholder:
@@ -2780,6 +2958,8 @@ export const ja: TranslationResources = {
         missingKey: "API キーがありません",
         baseUrl: "ベース URL",
         baseUrlHint: "OpenAI 互換サーバー用です。OpenAI を使う場合は空欄のままにします。",
+        showKey: "API キーを表示",
+        hideKey: "API キーを非表示",
       },
       models: {
         loading: "モデルを読み込み中...",
@@ -2812,10 +2992,10 @@ export const ja: TranslationResources = {
       pluginExecutionBypass: {
         label: "確認せずにプラグインを実行",
         description:
-          "接続中のどのホストも Paseo 内でプラグインコードを実行し、他のホストにアクセスできます",
+          "接続中のどのホストも Neko Agent 内でプラグインコードを実行し、他のホストにアクセスできます",
         confirmTitle: "確認せずにプラグインを実行しますか？",
         confirmMessage:
-          "接続中のどのホストも Paseo 内でプラグインコードを実行し、接続中の他のホストにアクセスできます。接続するすべてのホストを信頼する場合にのみオンにしてください。",
+          "接続中のどのホストも Neko Agent 内でプラグインコードを実行し、接続中の他のホストにアクセスできます。接続するすべてのホストを信頼する場合にのみオンにしてください。",
         confirmAction: "オンにする",
       },
       browserData: {
@@ -2880,7 +3060,7 @@ export const ja: TranslationResources = {
       serviceUrls: {
         options: {
           ask: "確認する",
-          inApp: "Paseoで",
+          inApp: "Neko Agentで",
           external: "外部ブラウザ",
         },
       },
@@ -2973,13 +3153,13 @@ export const ja: TranslationResources = {
         label: "アプリの更新",
         readyToInstall: "インストール準備完了: {{version}}",
         downloadTitle: "デスクトップの更新をダウンロード",
-        downloadMessage: "このコンピューターにPaseoの更新をダウンロードしてインストールします",
+        downloadMessage: "このコンピューターにNeko Agentの更新をダウンロードしてインストールします",
         downloadConfirm: "ダウンロードしてインストール",
         download: "ダウンロード",
         downloadTo: "{{version}}をダウンロード",
         downloading: "ダウンロード中...",
         installTitle: "デスクトップの更新をインストール",
-        installMessage: "このコンピューターのPaseoを更新します",
+        installMessage: "このコンピューターのNeko Agentを更新します",
         installConfirm: "更新をインストール",
         update: "更新",
         updateTo: "{{version}}に更新",
@@ -3061,6 +3241,9 @@ export const ja: TranslationResources = {
         contentWidthWide: "ワイド",
         contentWidthFull: "全幅",
         contentWidthCustom: "カスタム幅 · {{width}} px",
+        contentWidthAccessibility: "コンテンツ幅 (ピクセル)",
+        reset: "リセット",
+        resetAccessibility: "コンテンツ幅をデフォルトに戻す",
       },
       syntax: {
         title: "構文ハイライト",
@@ -3156,7 +3339,7 @@ export const ja: TranslationResources = {
       commandLine: {
         title: "コマンドライン",
         description: "ターミナルからエージェントを制御し、スクリプトで操作",
-        accessibilityLabel: "Paseo CLI をインストール",
+        accessibilityLabel: "Neko Agent CLI をインストール",
       },
     },
     permissions: {
@@ -3253,17 +3436,19 @@ export const ja: TranslationResources = {
       },
       pairDevices: {
         rowTitle: "デバイスをペアリング",
+        title: "デバイスをペアリング",
+        rowHint: "QRコードをスキャンするかリンクをコピーしてスマートフォンをこのホストに接続",
       },
       skills: {
         ...en.settings.host.skills,
         sectionTitle: "オーケストレーションスキル",
         title: "オーケストレーションスキル",
-        description: "エージェントに Paseo ツールの使い方を教えます",
+        description: "エージェントに Neko Agent ツールの使い方を教えます",
         updateAvailable: "更新が利用可能",
-        updateTitle: "Paseoスキルを更新しますか？",
-        uninstallTitle: "Paseoスキルをアンインストールしますか？",
+        updateTitle: "Neko Agentスキルを更新しますか？",
+        uninstallTitle: "Neko Agentスキルをアンインストールしますか？",
         uninstallMessage:
-          "~/.agents、~/.claude、~/.codex、~/.gemini/configからすべてのPaseoオーケストレーションスキルを削除します。",
+          "~/.agents、~/.claude、~/.codex、~/.gemini/configからすべてのNeko Agentオーケストレーションスキルを削除します。",
         choose: "スキルを選択",
         chooseAll: "すべてのスキル",
         chooseAllHint:
@@ -3313,7 +3498,7 @@ export const ja: TranslationResources = {
           },
           browser: {
             title: "ブラウザ",
-            hint: "ログイン状態を含む Paseo のブラウザタブを操作します。信頼できるエージェントにのみ有効にしてください。",
+            hint: "ログイン状態を含む Neko Agent のブラウザタブを操作します。信頼できるエージェントにのみ有効にしてください。",
           },
         },
       },
@@ -3322,7 +3507,7 @@ export const ja: TranslationResources = {
         unavailable: "オーケストレーションを管理するにはこのホストに接続してください",
         enableTools: {
           title: "ツールを有効にする",
-          hint: "Paseo とプラグインからエージェントへツールを提供します。",
+          hint: "Neko Agent とプラグインからエージェントへツールを提供します。",
           accessibilityLabel: "ツールを有効にする",
           updateFailed: "ツールを更新できませんでした。",
         },
@@ -3356,6 +3541,9 @@ export const ja: TranslationResources = {
       },
       workspaces: {
         unavailable: "ワークスペースを管理するにはこのホストに接続してください",
+        archiveAfterMergeTitle: "PR のマージ後にワークスペースをアーカイブ",
+        archiveAfterMergeHint: "プルリクエストがマージされると、未コミットの変更がない Neko Agent のワークスペースを自動でアーカイブします。",
+        archiveUpdateFailed: "ワークスペースの設定を更新できませんでした",
       },
       terminalProfiles: {
         unavailable: "ターミナルプロファイルを管理するにはこのホストに接続してください",
@@ -3474,10 +3662,10 @@ export const ja: TranslationResources = {
             "このホストは接続されていません。再起動する前にオンラインになるまでお待ちください。",
           offlineTitle: "ホストオフライン",
           offlineMessage:
-            "このホストはオフラインです。Paseoが自動再接続します。再起動は、ホストがオンラインに戻ってから行ってください。",
+            "このホストはオフラインです。Neko Agentが自動再接続します。再起動は、ホストがオンラインに戻ってから行ってください。",
           requestFailedTitle: "エラー",
           requestFailedMessage:
-            "再起動リクエストの送信に失敗しました。Paseoは自動的に再接続します。ホストがオンラインになったら再試行してください。",
+            "再起動リクエストの送信に失敗しました。Neko Agentは自動的に再接続します。ホストがオンラインになったら再試行してください。",
           closeTerminals: "再起動してターミナルを閉じる",
           closeTerminalsHint: "再起動し、このホストのすべてのターミナルも閉じます。",
           closeTerminalsConfirmMessage:
@@ -3486,7 +3674,7 @@ export const ja: TranslationResources = {
         },
         update: {
           desktopManagedHint:
-            "このデーモンはPaseo Desktopによって管理されています。ホスト上のPaseo Desktopを更新してください。",
+            "このデーモンはNeko Agent Desktopによって管理されています。ホスト上のNeko Agent Desktopを更新してください。",
           title: "デーモンを更新",
           hint: "デーモンを最新バージョンに更新して再起動します",
           confirm: "更新",
@@ -3525,6 +3713,24 @@ export const ja: TranslationResources = {
           errorMessage: "ホストを削除できません",
           localErrorMessage: "localhost接続を削除できません",
         },
+      },
+      metrics: {
+        title: "ホストの状態",
+        cpu: "CPU 使用率",
+        memory: "メモリプレッシャー",
+        systemDisk: "システムディスクの空き容量",
+        mountedDisk: "{{name}} の空き容量",
+        leads: "実行中のリード",
+        normal: "正常",
+        warning: "警告",
+        critical: "重大",
+        unavailable: "取得不可",
+        unsupported: "メトリクスを表示するには、このホストを更新してください。",
+        loading: "ホストのメトリクスを取得中…",
+        failed: "メトリクスを取得できませんでした。",
+        disconnected: "未接続",
+        sampledAt: "最終測定: {{time}}",
+        staleAt: "最終測定 (リアルタイムではありません): {{time}}",
       },
     },
     providers: {
@@ -3599,6 +3805,7 @@ export const ja: TranslationResources = {
         title: "モデル",
         custom: "カスタムモデル",
         updated: "{{time}}に更新",
+        discovered: "検出済み",
       },
       installation: {
         title: "インストール",
@@ -3693,7 +3900,7 @@ export const ja: TranslationResources = {
         newScript: "新しいスクリプト",
         editScript: "{{name}}を編集",
         runAsService: "サービスとして実行",
-        serviceHint: "Paseoがプロセスを監督し、$PASEO_PORTを通じてポートを割り当てます",
+        serviceHint: "Neko Agentがプロセスを監督し、$PASEO_PORTを通じてポートを割り当てます",
         actions: {
           add: "スクリプトを追加",
           edit: "編集",
@@ -3702,7 +3909,7 @@ export const ja: TranslationResources = {
       },
       metadata: {
         title: "メタデータ生成",
-        info: "Paseoがメタデータ生成に使うAIプロンプトへ追加する、プロジェクト固有の指示です。ブランチ名、コミット形式、PR形式など、チームの規約を反映するために使います。",
+        info: "Neko Agentがメタデータ生成に使うAIプロンプトへ追加する、プロジェクト固有の指示です。ブランチ名、コミット形式、PR形式など、チームの規約を反映するために使います。",
         branchName: "ブランチ名",
         branchNamePlaceholder: "ブランチ名は feat/ または fix/ で始め、個人ブランチは mb/ にする",
         commitMessage: "コミットメッセージ",
@@ -3725,5 +3932,50 @@ export const ja: TranslationResources = {
         cancel: "キャンセル",
       },
     },
+  },
+  avatar: avatarTranslations["ja"],
+  developmentReview: en.developmentReview,
+  localAppUpdate: {
+    ...en.localAppUpdate,
+    prepared: "アップデート準備済み・まだインストールできません",
+    version: "App version {{version}}",
+    developmentBuild: "Development build: {{label}}",
+    updateAndRestart: "Update and restart",
+    updating: "Requesting update",
+  },
+  pdfViewer: en.pdfViewer,
+  documentPreview: en.documentPreview,
+  fileCitation: en.fileCitation,
+  voiceCall: en.voiceCall,
+  supervisedUpdate: en.supervisedUpdate,
+  leadIdentity: en.leadIdentity,
+  workspaceSessionDeletion: en.workspaceSessionDeletion,
+  browserDock: en.browserDock,
+  connectedDevices: en.connectedDevices,
+  localSessions: en.localSessions,
+  sessionRecordDeletion: en.sessionRecordDeletion,
+  assistantLifecycle: en.assistantLifecycle,
+  defaultAssistant: {
+    ...en.defaultAssistant,
+    title: "リードエージェント",
+  },
+  voiceSetup: en.voiceSetup,
+  projectLeads: {
+    pendingApprovals: "承認待ち：{{count}} 件",
+    reviewRemoteApproval: "{{lead}} · 承認リクエストを確認",
+    setMaintenance: "このリードを Neko Agent の保守担当にする",
+    clearMaintenance: "Neko Agent の保守ルーティングを無効にする",
+    maintenanceConfirmation:
+      "Neko Agent の分離された開発ワークスペースを持つリードのみを選択してください。他のリードから機密情報を除いた不具合報告が届きます。",
+    title: "プロジェクトリード",
+    supervisor: "統括リード",
+    unavailable: "利用できないプロジェクトリード",
+    remoteOffline: "{{lead}} · ホストはオフライン",
+    remoteChecking: "{{lead}} · 接続を確認中",
+    unlinkMissing: "無効なリンクを削除: {{lead}}",
+    unlink: "{{lead}} のリンクを解除",
+    link: "既存のプロジェクトリードをリンク",
+    none: "このホストにリンク可能なリードがいません",
+    disconnected: "ホストに接続されていません",
   },
 } as const;

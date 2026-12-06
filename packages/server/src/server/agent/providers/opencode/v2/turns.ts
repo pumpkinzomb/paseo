@@ -145,6 +145,7 @@ interface TurnSnapshot {
   history: SessionMessageInfo[];
 }
 interface TurnOptions {
+  isManagedBackground?: () => boolean;
   client(): V2Api;
   id: string;
   cwd: string;
@@ -279,6 +280,11 @@ export class SessionTurns {
   }
   observe(event: OpenCodeEvent) {
     if (!isExecutionEvent(event) || event.durable.seq <= this.sequence) return;
+    // Track the sequence of observed background events but do not adopt them as chat turns.
+    if (this.options.isManagedBackground?.()) {
+      this.sequence = event.durable.seq;
+      return;
+    }
     this.revision += 1;
     if (event.type === "session.execution.started") this.observeActiveTurn();
     this.execution = event;
@@ -423,6 +429,7 @@ export class SessionTurns {
     const revision = this.revision;
     const turn = this.turn;
     const active = await this.options.client().session.active({ signal: this.options.signal });
+    if (this.options.isManagedBackground?.()) return;
     if (revision !== this.revision) {
       this.logReconcileReturn("revision_changed_after_active", turn);
       this.dirty = true;

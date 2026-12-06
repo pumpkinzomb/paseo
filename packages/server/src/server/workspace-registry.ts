@@ -1,3 +1,13 @@
+import {
+  WorkspaceLeadAssociationSchema,
+  ProjectStorageLocationsSchema,
+  WorkspacePurposeSchema,
+  WorkspaceTaskFinalizationSchema,
+  WorkspaceTaskCompletionSchema,
+  WorkspaceTaskCompletionReviewSchema,
+  type WorkspaceLeadAssociation,
+  type WorkspacePurpose,
+} from "@getpaseo/protocol/messages";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { promises as fs } from "node:fs";
 
@@ -12,6 +22,7 @@ import {
   type PersistedProjectKind,
   type PersistedWorkspaceKind,
 } from "./workspace-registry-model.js";
+import type { PinnedExternalTaskPlacement } from "./project-worktree-volume.js";
 import type { UntrustedWorkspaceSource } from "./workspace-automation-gate.js";
 
 const UntrustedWorkspaceSourceSchema = z.object({
@@ -48,10 +59,66 @@ const PersistedProjectRecordSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   archivedAt: z.string().nullable(),
+  projectStorageLocations: ProjectStorageLocationsSchema.optional(),
 });
 
+const DevelopmentEvidenceSchema = z.object({
+  id: z.string(),
+  sourceWorkspaceId: z.string(),
+  repository: z.string(),
+  baseSha: z.string(),
+  headSha: z.string(),
+  capturedAt: z.string(),
+});
+
+const ManagedDependencyPreparationSchema = z.object({
+  serverId: z.string(),
+  workspaceId: z.string(),
+  preparationId: z.string().uuid(),
+  generation: z.number().int().positive(),
+  root: z.string(),
+  rootDev: z.number(),
+  rootIno: z.number(),
+  // New project-scoped preparations retain the legacy source ID as provenance only.
+  projectId: z.string().min(1).optional(),
+  sourceWorkspaceId: z.string(),
+  sourceRoot: z.string(),
+  repository: z.string(),
+  branch: z.string(),
+  state: z.enum(["issued", "prepared"]),
+  writerState: z.enum(["running", "closed", "unknown"]).optional(),
+  recipeFingerprint: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  receipt: z
+    .object({ sha256: z.string().regex(/^[a-f0-9]{64}$/), dev: z.number(), ino: z.number() })
+    .optional(),
+});
+export type ManagedDependencyPreparation = z.infer<typeof ManagedDependencyPreparationSchema>;
+
 const PersistedWorkspaceRecordSchema = z.object({
+  managedDependencyPreparation: ManagedDependencyPreparationSchema.optional(),
+  // Kept outside the preparation: the worker's sealed legacy context uses exact bytes.
+  autonomousDependencyRecovery: z
+    .object({
+      attemptId: z.string().uuid(),
+      startedAt: z.string(),
+      recipeAuthority: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      failure: z.object({ code: z.string(), error: z.string() }).optional(),
+    })
+    .optional(),
+  taskFinalization: WorkspaceTaskFinalizationSchema.optional(),
+  taskCompletion: WorkspaceTaskCompletionSchema.optional(),
+  taskCompletionReview: WorkspaceTaskCompletionReviewSchema.optional(),
+  leadAssociation: WorkspaceLeadAssociationSchema.optional(),
+  workspacePurpose: WorkspacePurposeSchema.optional(),
   parentWorkspaceId: z.string().optional(),
+  creatorAgent: z.object({ serverId: z.string(), agentId: z.string() }).optional(),
+  developmentSourceIds: z.array(z.string()).optional(),
+  developmentSourceIdentities: z.record(z.string(), z.string()).optional(),
+  developmentEvidence: DevelopmentEvidenceSchema.optional(),
+  developmentEvidenceHistory: z.array(DevelopmentEvidenceSchema).optional(),
   workspaceId: z.string(),
   projectId: z.string(),
   cwd: z.string(),
@@ -79,6 +146,38 @@ const PersistedWorkspaceRecordSchema = z.object({
   // archive and recovery do not need the directory to still exist in order to
   // recover placement.
   worktreeRoot: z.string().nullable().default(null),
+  externalOwnerTaskOrigin: z
+    .object({
+      kind: z.literal("authenticated-owner"),
+      hostId: z.string().regex(/^[A-Za-z0-9_-]{1,160}$/),
+    })
+    .strict()
+    .optional(),
+  externalDependencyDonor: z
+    .object({
+      id: z.string().regex(/^[A-Za-z0-9_-]{1,160}$/),
+      digest: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .strict()
+    .optional(),
+
+  // Written only by the future validated native placement workflow, not
+  // caller metadata. Keep together with the task's exact registered root.
+  externalTaskPlacement: z
+    .object({
+      storage: z
+        .object({
+          mount: z.string().min(1),
+          volumeUuid: z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i),
+          worktreesRoot: z.string().min(1),
+          releases: z.string().min(1),
+        })
+        .strict(),
+      projectParent: z.string().min(1),
+      worktreeRoot: z.string().min(1),
+    })
+    .strict()
+    .optional(),
   // Current base preserved across worktree deletion and restore. New branch-off
   // workspaces store the resolved ref (e.g. refs/remotes/upstream/main); legacy and
   // PR checkout records may contain a bare branch name. Null means no recorded base.
@@ -164,6 +263,12 @@ export interface ProjectRegistry {
 }
 
 export interface WorkspaceRegistry {
+  commitLeadAssociationMutation?(
+    stage: (
+      records: ReadonlyMap<string, PersistedWorkspaceRecord>,
+    ) => readonly PersistedWorkspaceRecord[],
+    validate: () => Promise<void>,
+  ): Promise<void>;
   initialize(): Promise<void>;
   existsOnDisk(): Promise<boolean>;
   listAll(): Promise<PersistedWorkspaceRecord[]>;
@@ -834,6 +939,30 @@ export class FileBackedWorkspaceRegistry
     }
   }
 
+  /** Validate the whole intended-ownership batch under the registry queue; publish only after atomic commit. */
+  async commitLeadAssociationMutation(
+    stage: (
+      records: ReadonlyMap<string, PersistedWorkspaceRecord>,
+    ) => readonly PersistedWorkspaceRecord[],
+    validate: () => Promise<void>,
+  ): Promise<void> {
+    let changed: PersistedWorkspaceRecord[] = [];
+    await this.mutateCache(
+      (records) => {
+        changed = stage(records).map((record) => PersistedWorkspaceRecordSchema.parse(record));
+        for (const record of changed) records.set(record.workspaceId, record);
+      },
+      { forcePersist: () => true, beforeWrite: validate },
+    );
+    await Promise.all(
+      changed
+        .filter((workspace) => !this.isBroadcastDeferred(workspace.workspaceId))
+        .map((workspace) =>
+          this.notifyMutation({ kind: "upsert", workspaceId: workspace.workspaceId, workspace }),
+        ),
+    );
+  }
+
   async commitWorkspaceLabelMutation<TResult>(input: {
     stage: (records: ReadonlyMap<string, PersistedWorkspaceRecord>) => {
       updates: readonly PersistedWorkspaceRecord[];
@@ -931,7 +1060,11 @@ export function resolveProjectDisplayName(record: PersistedProjectRecord): strin
 }
 
 export function createPersistedWorkspaceRecord(input: {
+  leadAssociation?: WorkspaceLeadAssociation;
+  workspacePurpose?: WorkspacePurpose;
   parentWorkspaceId?: string;
+  creatorAgent?: { serverId: string; agentId: string };
+  externalTaskPlacement?: PinnedExternalTaskPlacement;
   workspaceId: string;
   projectId: string;
   cwd: string;

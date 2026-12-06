@@ -32,6 +32,7 @@ function getFallbackTabOptionLabel(
     setup: string;
     terminal: string;
     browser: string;
+    avatar: string;
     agent: string;
     changes: string;
     files: string;
@@ -52,6 +53,9 @@ function getFallbackTabOptionLabel(
   }
   if (tab.target.kind === "browser") {
     return labels.browser;
+  }
+  if (tab.target.kind === "avatar") {
+    return labels.avatar;
   }
   if (tab.target.kind === "file") {
     return tab.target.path.split("/").findLast(Boolean) ?? tab.target.path;
@@ -80,6 +84,7 @@ function getFallbackTabOptionDescription(
     agent: string;
     terminal: string;
     browser: string;
+    avatar: string;
     changes: string;
     files: string;
     pullRequest: string;
@@ -102,6 +107,9 @@ function getFallbackTabOptionDescription(
   }
   if (tab.target.kind === "browser") {
     return labels.browser;
+  }
+  if (tab.target.kind === "avatar") {
+    return labels.avatar;
   }
   if (tab.target.kind === "provider_subagent") {
     return labels.agent;
@@ -228,6 +236,7 @@ function MobileWorkspaceTabOption({
       setup: t("workspace.tabs.fallback.setup"),
       terminal: t("workspace.tabs.fallback.terminal"),
       browser: t("workspace.tabs.fallback.browser"),
+      avatar: t("avatar.title"),
       agent: t("workspace.tabs.fallback.agent"),
       changes: t("panels.diff.changesLabel"),
       files: t("panels.files.label"),
@@ -313,6 +322,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
       workspaceSetup: t("workspace.tabs.fallback.workspaceSetup"),
       terminal: t("workspace.tabs.fallback.terminal"),
       browser: t("workspace.tabs.fallback.browser"),
+      avatar: t("avatar.title"),
       agent: t("workspace.tabs.fallback.agent"),
       changes: t("panels.diff.changesLabel"),
       files: t("panels.files.label"),

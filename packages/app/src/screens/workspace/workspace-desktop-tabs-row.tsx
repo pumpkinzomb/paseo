@@ -234,6 +234,7 @@ interface WorkspaceNewTabButtonProps {
   paneId?: string;
   shortcutKeys: ShortcutKey[][] | null;
   placement: "inline" | "toolbar";
+  createNewTab: () => void;
 }
 
 function WorkspaceNewTabButton({
@@ -244,9 +245,23 @@ function WorkspaceNewTabButton({
   paneId,
   shortcutKeys,
   placement,
+  createNewTab,
 }: WorkspaceNewTabButtonProps) {
   const { t } = useTranslation();
   const tooltipText = t("workspace.tabs.actions.newTab");
+  if (host === "explorer") {
+    const action = (
+      <ToolbarButton
+        label={tooltipText}
+        onPress={createNewTab}
+        testID="workspace-explorer-new-tab-button"
+        style={placement === "inline" ? styles.inlineNewTabButton : undefined}
+      >
+        <ThemedPlus size={TAB_RAIL_GLYPH_SIZE} uniProps={extraMutedColorMapping} />
+      </ToolbarButton>
+    );
+    return placement === "inline" ? <View style={styles.inlineAddButton}>{action}</View> : action;
+  }
   const menu = (
     <DropdownMenu>
       <ToolbarButton
@@ -282,6 +297,7 @@ function WorkspacePaneToolbarActions({
   serverId,
   paneId,
   newTabShortcutKeys,
+  createNewTab,
   onSplitRight,
   onSplitDown,
   onTogglePaneMaximized,
@@ -296,6 +312,7 @@ function WorkspacePaneToolbarActions({
   serverId: string;
   paneId?: string;
   newTabShortcutKeys: ShortcutKey[][] | null;
+  createNewTab: () => void;
   onSplitRight?: () => void;
   onSplitDown?: () => void;
   onTogglePaneMaximized?: () => void;
@@ -334,6 +351,7 @@ function WorkspacePaneToolbarActions({
           serverId={serverId}
           paneId={paneId}
           shortcutKeys={newTabShortcutKeys}
+          createNewTab={createNewTab}
         />
       ) : null}
       {maximizeActionVisible && onTogglePaneMaximized ? (
@@ -1480,6 +1498,7 @@ function ResolvedWorkspaceDesktopTabsRow({
               serverId={normalizedServerId}
               paneId={paneId}
               shortcutKeys={newTabKeys}
+              createNewTab={createNewTab}
             />
           ) : null}
         </Animated.ScrollView>
@@ -1502,6 +1521,7 @@ function ResolvedWorkspaceDesktopTabsRow({
         serverId={normalizedServerId}
         paneId={paneId}
         newTabShortcutKeys={newTabKeys}
+        createNewTab={createNewTab}
         onSplitRight={onSplitRight}
         onSplitDown={onSplitDown}
         onTogglePaneMaximized={onTogglePaneMaximized}

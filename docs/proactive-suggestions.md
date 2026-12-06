@@ -1,0 +1,9 @@
+# Proactive suggestions
+
+The personal and public editions use the same local host logic. Neither option is enabled by default. The native owner can turn on **Lead identity → Personal memory → Proactive suggestions**. The sidebar shows a private badge when there is a recommendation. A guest or forwarded application session cannot read or change this state.
+
+The host considers a clearly dated commitment in saved personal memory or a new direct message to a Lead, and a known recently blocked project task. It does not scan historical transcripts, emails, tool logs, worker conversations, or browser history. Disabling memory pauses use of past personal and chat cues, and turning the suggestion feature off clears its derived chat cues. A locally detected completion/cancellation or resolved task removes the suggestion. This is deliberately conservative: ambiguous, old, speculative, or undated sentences are not deadlines.
+
+Optionally turn on **Check public opportunities** to check the official K-Startup public listing for funding, IR or startup support. The host derives only broad local interest classes from enabled personal memory and new direct chat; it does not send your words, email, credentials, or account details to the portal. It makes one fixed public list request and at most three fixed-origin announcement requests once per day. It checks the official title and application period, rejects obvious restricted calls, and never assumes the user is eligible. The owner can open the source manually.
+
+The host publishes at most one new suggestion per 24 hours, persists dismissal locally across a restart, and takes no actions on a suggestion. No consistent lack of an answer is treated as a preference. This is a bounded starter source, not general-purpose web monitoring, model-driven interpretation, or cross-device synchronization.

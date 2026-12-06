@@ -1,3 +1,11 @@
+import { AvatarExpressionCueSchema, AvatarPresenceInputSchema } from "./avatar-expression.js";
+import {
+  AvatarGestureAuditSchema,
+  AvatarGestureInputSchema,
+  AvatarActionAuditSchema,
+  AvatarActionInputSchema,
+} from "./avatar-gesture.js";
+import { LeadMessageReactionSchema } from "./message-reaction.js";
 import { AgentMessageSchema } from "./agent-message.js";
 import { AgentQueueCollection } from "./sync/resources.js";
 import {
@@ -13,6 +21,10 @@ import {
   DaemonClientsChangedSchema,
 } from "./daemon-clients.js";
 export * from "./daemon-clients.js";
+import {
+  LeadReportsSyncRequestSchema,
+  LeadReportsSyncResponseSchema,
+} from "./project-lead-reports.js";
 import {
   HostsListRequestSchema,
   HostsAddRequestSchema,
@@ -286,6 +298,63 @@ const MutableRelayConfigSchema = z
   })
   .passthrough();
 
+export const ProjectDependencyRecipeSchema = z.object({
+  serverId: z.string().min(1),
+  projectId: z.string().min(1),
+  // COMPAT(projectDependencySourceHint): added after v0.16.11, remove after 2027-05-20
+  // when the config reader floor allows it. Retained provenance only, not preparation authority.
+  sourceWorkspaceId: z.string().min(1),
+  sourceRoot: z.string().min(1),
+  repository: z.string().min(1),
+  releases: z.string().min(1),
+  donor: z.object({ id: z.string().min(1), digest: z.string().regex(/^[a-f0-9]{64}$/) }),
+  metadataEquivalentDependencies: z.boolean().optional(),
+});
+export type ProjectDependencyRecipe = z.infer<typeof ProjectDependencyRecipeSchema>;
+
+// Null is an explicit removal, retained to mask a matching legacy recipe.
+export const ProjectDependencyRecipesSchema = z
+  .record(z.string().regex(/^prj_[A-Za-z0-9_-]{1,128}$/), ProjectDependencyRecipeSchema.nullable())
+  .refine(
+    (recipes) =>
+      Object.entries(recipes).every(([id, recipe]) => !recipe || recipe.projectId === id),
+    { message: "Each dependency recipe must match its project key" },
+  );
+
+export const AutomaticProjectDependencyDonorsSchema = z.record(
+  z.string().regex(/^prj_[A-Za-z0-9_-]{1,128}$/),
+  z.boolean(),
+);
+
+export const LeadAccountPoolsSchema = z.record(
+  z.string().regex(/^prj_[a-zA-Z0-9_-]{1,64}$/),
+  z.record(
+    AgentProviderSchema,
+    z
+      .object({
+        order: z
+          .array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/))
+          .min(1)
+          .max(8)
+          .refine(
+            (profiles) => new Set(profiles).size === profiles.length,
+            "Duplicate account profile",
+          ),
+        enabled: z.boolean().optional(),
+      })
+      .strict()
+      .nullable(),
+  ),
+);
+
+export const MaintenanceLeadRouteSchema = z
+  .object({
+    agentId: z.uuid(),
+    workspaceId: z.string().regex(/^wks_[a-zA-Z0-9_-]{1,128}$/),
+  })
+  .strict();
+export type MaintenanceLeadRoute = z.infer<typeof MaintenanceLeadRouteSchema>;
+
 export const MutableDaemonConfigSchema = z
   .object({
     // COMPAT(relayConfig): added in v0.2.6, remove after 2027-01-31 when old daemons are unsupported.
@@ -321,6 +390,12 @@ export const MutableDaemonConfigSchema = z
     browserTools: MutableBrowserToolsConfigSchema.default({ enabled: false }),
     providers: z.record(z.string(), MutableDaemonProviderConfigSchema).default({}),
     metadataGeneration: MutableMetadataGenerationConfigSchema.default({ providers: [] }),
+    projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
+    projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
+    leadAccountPools: LeadAccountPoolsSchema.optional(),
+    leadPersona: z.string().max(12000).optional(),
+    maintenanceLeadRoute: MaintenanceLeadRouteSchema.nullable().optional(),
+    automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),
     autoArchiveAfterMerge: z.boolean().default(false),
     enableTerminalAgentHooks: z.boolean().default(false),
     // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, keep optional while old daemons are supported.
@@ -356,6 +431,12 @@ export const MutableDaemonConfigPatchSchema = z
       .optional(),
     removeProviders: z.array(z.string().min(1)).optional(),
     metadataGeneration: MutableMetadataGenerationConfigPatchSchema.optional(),
+    projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
+    projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
+    leadAccountPools: LeadAccountPoolsSchema.optional(),
+    leadPersona: z.string().max(12000).optional(),
+    maintenanceLeadRoute: MaintenanceLeadRouteSchema.nullable().optional(),
+    automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),
     autoArchiveAfterMerge: z.boolean().optional(),
     enableTerminalAgentHooks: z.boolean().optional(),
     idleRuntimeCleanup: z.boolean().optional(),
@@ -860,6 +941,12 @@ export const UploadedImageSchema = z.object({
 export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknown> = z.union([
   z.object({
     type: z.literal("user_message"),
+    voiceCallId: z.string().optional(),
+    source: z.string().optional(),
+    avatarGesture: AvatarGestureAuditSchema.optional(),
+    avatarAction: AvatarActionAuditSchema.optional(),
+    confirmedPlainUserText: z.literal(true).optional(),
+    leadReaction: LeadMessageReactionSchema.optional(),
     text: z.string(),
     messageId: z.string().optional(),
     clientMessageId: z.string().optional(),
@@ -867,6 +954,8 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
   }),
   z.object({
     type: z.literal("assistant_message"),
+    voiceCallId: z.string().optional(),
+    source: z.string().optional(),
     text: z.string(),
     messageId: z.string().optional(),
   }),
@@ -893,6 +982,7 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
   }),
   z.object({
     type: z.literal("notification"),
+    voiceCallId: z.string().optional(),
     level: z.enum(["info", "warning", "error"]),
     message: z.string(),
   }),
@@ -900,6 +990,8 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     type: z.literal("compaction"),
     status: z.enum(["loading", "completed"]),
     trigger: z.enum(["auto", "manual"]).optional(),
+    completionEvidence: z.literal("turn-ended").optional(),
+    outcome: z.enum(["succeeded", "failed", "canceled"]).optional(),
     preTokens: z.number().optional(),
   }),
   z.object({
@@ -1031,6 +1123,7 @@ export const AgentBackgroundWorkSummarySchema = z.object({
 export type AgentBackgroundWorkSummary = z.infer<typeof AgentBackgroundWorkSummarySchema>;
 
 export const AgentSnapshotPayloadSchema = z.object({
+  avatarExpression: AvatarExpressionCueSchema.nullable().optional(),
   id: z.string(),
   provider: AgentProviderSchema,
   cwd: z.string(),
@@ -1104,6 +1197,8 @@ export type AgentListItemPayload = z.infer<typeof AgentListItemPayloadSchema>;
 export type AgentStreamEventPayload = z.infer<typeof AgentStreamEventPayloadSchema>;
 
 export const RecentProviderSessionDescriptorPayloadSchema = z.object({
+  linkedAgentId: z.string().optional(),
+  linkedAgentStatus: z.string().optional(),
   providerId: z.string(),
   providerLabel: z.string(),
   providerHandleId: z.string(),
@@ -1174,6 +1269,13 @@ export const UpdateAgentRequestMessageSchema = z.object({
   agentId: z.string(),
   name: z.string().optional(),
   labels: z.record(z.string(), z.string()).optional(),
+  projectLeadLink: z
+    .object({
+      projectLeadId: z.string().min(1).max(160),
+      serverId: z.string().min(1).max(256).optional(),
+      linked: z.boolean(),
+    })
+    .optional(),
   requestId: z.string(),
 });
 
@@ -1218,6 +1320,14 @@ export const AgentMetadataUpdateRequestSchema = z.object({
   agentId: z.string(),
   // Top-level keys replace; null removes the key.
   patch: EntityMetadataSchema,
+  requestId: z.string(),
+});
+
+export const WorkspaceFolderReassignRequestSchema = z.object({
+  type: z.literal("workspace.folder.reassign.request"),
+  workspaceId: z.string(),
+  expectedCwd: z.string().min(1),
+  directory: z.string().min(1),
   requestId: z.string(),
 });
 
@@ -1303,6 +1413,90 @@ export const WorkspaceRecoveryRestoreRequestSchema = z.object({
 
 // Undoes the latest archive of a workspace: cancels it if it is still running, otherwise
 // restores the workspace, then unarchives the agents that archive took down.
+export const AvatarPresenceRequestSchema = AvatarPresenceInputSchema.extend({
+  type: z.literal("avatar.presence.update.request"),
+  requestId: z.string(),
+});
+export const AvatarPresenceResponseSchema = z.object({
+  type: z.literal("avatar.presence.update.response"),
+  payload: z.object({ requestId: z.string(), expiresAt: z.number().nullable() }),
+});
+export const AvatarGestureRequestSchema = AvatarGestureInputSchema.extend({
+  type: z.literal("avatar.gesture.send.request"),
+  requestId: z.string(),
+});
+export const AvatarGestureResponseSchema = z.object({
+  type: z.literal("avatar.gesture.send.response"),
+  payload: z.object({
+    requestId: z.string(),
+    eventId: z.string().uuid(),
+    accepted: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AvatarActionRequestSchema = AvatarActionInputSchema.extend({
+  type: z.literal("avatar.action.send.request"),
+  requestId: z.string(),
+});
+export const AvatarActionResponseSchema = AvatarGestureResponseSchema.extend({
+  type: z.literal("avatar.action.send.response"),
+});
+
+export const NativeVoiceCatalogRequestSchema = z.object({
+  type: z.literal("voice.native.catalog.request"),
+  requestId: z.string(),
+  agentId: z.guid(),
+});
+export const NativeVoiceCatalogResponseSchema = z.object({
+  type: z.literal("voice.native.catalog.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    version: z.literal("v3"),
+    voices: z.array(z.string()),
+    error: z.string().nullable(),
+  }),
+});
+
+export const NativeVoiceActivityStateSchema = z.object({
+  known: z.boolean(),
+  inputActive: z.boolean(),
+  outputActive: z.boolean(),
+});
+export type NativeVoiceActivityState = z.infer<typeof NativeVoiceActivityStateSchema>;
+export const NativeVoiceActivityRequestSchema = NativeVoiceActivityStateSchema.extend({
+  type: z.literal("voice.native.activity.request"),
+  requestId: z.string(),
+  agentId: z.guid(),
+  callId: z.string().uuid(),
+  sequence: z.number().int().positive(),
+});
+export const NativeVoiceActivityResponseSchema = z.object({
+  type: z.literal("voice.native.activity.response"),
+  payload: z.object({ requestId: z.string(), accepted: z.boolean(), error: z.string().nullable() }),
+});
+
+export const NativeVoiceStartRequestSchema = z.object({
+  type: z.literal("voice.native.start.request"),
+  requestId: z.string(),
+  agentId: z.guid(),
+  offerSdp: z.string().min(1).max(131072),
+  avatarReactions: z.boolean().optional(),
+  voice: z.string().max(64).optional(),
+});
+export const NativeVoiceStartResponseSchema = z.object({
+  type: z.literal("voice.native.start.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    accepted: z.boolean(),
+    answerSdp: z.string().nullable(),
+    error: z.string().nullable(),
+    avatarReactionCallId: z.string().uuid().optional(),
+  }),
+});
+
 export const WorkspaceArchiveUndoRequestSchema = z.object({
   type: z.literal("workspace.archive.undo.request"),
   workspaceId: z.string(),
@@ -1679,6 +1873,11 @@ export const DaemonTailscaleSetRequestSchema = z.object({
   confirmed: z.boolean().optional(),
 });
 
+export const DaemonGetHostMetricsRequestSchema = z.object({
+  type: z.literal("daemon.get_host_metrics.request"),
+  requestId: z.string(),
+});
+
 export const DaemonGetStatusRequestSchema = z.object({
   type: z.literal("daemon.get_status.request"),
   requestId: z.string(),
@@ -1933,6 +2132,67 @@ export const AgentSkillsImportLegacySelectionRequestSchema = z.object({
   selection: AgentSkillSelectionSchema,
 });
 
+export const ProactiveSuggestionSchema = z.object({
+  id: z.string().regex(/^[0-9a-f]{32}$/),
+  title: z.string().min(1).max(160),
+  reason: z.enum(["deadline", "blocked", "public-opportunity"]),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  source: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("memory"), key: z.string().max(60) }).strict(),
+    z.object({ kind: z.literal("conversation"), agentId: z.string().max(200), messageId: z.string().max(200).optional() }).strict(),
+    z.object({ kind: z.literal("workspace"), workspaceId: z.string().max(200), projectId: z.string().max(200) }).strict(),
+    z.object({
+      kind: z.literal("official-kstartup"),
+      url: z.string().regex(/^https:\/\/www\.k-startup\.go\.kr\/web\/contents\/bizpbanc-ongoing\.do\?schM=view&pbancSn=\d{4,10}&pbancEndYn=N$/),
+      topic: z.enum(["ir", "funding", "grants"]),
+    }).strict(),
+  ]),
+}).strict();
+export type ProactiveSuggestion = z.infer<typeof ProactiveSuggestionSchema>;
+const proactiveSnapshot = z.object({
+  enabled: z.boolean(),
+  publicEnabled: z.boolean(),
+  revision: z.number().int().nonnegative(),
+  current: ProactiveSuggestionSchema.nullable(),
+}).strict();
+export const OwnerMemorySnapshotSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  enabled: z.boolean(),
+  entries: z.array(z.object({
+    key: z.string().min(1).max(60),
+    text: z.string().min(1).max(600),
+    updatedAt: z.iso.datetime(),
+    source: z.discriminatedUnion("kind", [
+      z.object({kind: z.literal("settings")}).strict(),
+      z.object({kind: z.literal("conversation"), agentId: z.string().max(200), messageId: z.string().max(200).optional()}).strict(),
+    ]),
+  }).strict()).max(64),
+  proactive: proactiveSnapshot.optional(),
+}).strict();
+export type OwnerMemorySnapshot = z.infer<typeof OwnerMemorySnapshotSchema>;
+const memoryName = z.string().trim().min(1).max(60);
+const memoryRevision = z.number().int().nonnegative().optional();
+export const OwnerMemoryOperationSchema = z.discriminatedUnion("kind", [
+  z.object({kind: z.literal("read")}).strict(),
+  z.object({kind: z.literal("proactive-read")}).strict(),
+  z.object({kind: z.literal("proactive-toggle"), enabled: z.boolean(), revision: z.number().int().nonnegative()}).strict(),
+  z.object({kind: z.literal("proactive-public"), enabled: z.boolean(), revision: z.number().int().nonnegative()}).strict(),
+  z.object({kind: z.literal("proactive-dismiss"), id: z.string().regex(/^[0-9a-f]{32}$/), revision: z.number().int().nonnegative()}).strict(),
+  z.object({kind: z.literal("save"), key: memoryName, text: z.string().trim().min(1).max(600), revision: memoryRevision}).strict(),
+  z.object({kind: z.literal("remove"), key: memoryName, revision: memoryRevision}).strict(),
+  z.object({kind: z.literal("toggle"), enabled: z.boolean(), revision: memoryRevision}).strict(),
+]);
+export type OwnerMemoryOperation = z.infer<typeof OwnerMemoryOperationSchema>;
+export const OwnerMemoryRequestMessageSchema = z.object({
+  type: z.literal("owner.memory.manage.request"),
+  requestId: z.string(),
+  operation: OwnerMemoryOperationSchema,
+}).strict();
+export const OwnerMemoryResponseMessageSchema = z.object({
+  type: z.literal("owner.memory.manage.response"),
+  payload: z.object({requestId: z.string(), memory: OwnerMemorySnapshotSchema.nullable(), error: z.string().nullable()}),
+}).strict();
+
 export const GetDaemonConfigRequestMessageSchema = z.object({
   type: z.literal("get_daemon_config_request"),
   requestId: z.string(),
@@ -1943,6 +2203,84 @@ export const SetDaemonConfigRequestMessageSchema = z.object({
   requestId: z.string(),
   config: MutableDaemonConfigPatchSchema,
 });
+
+export const ProjectStoragePlacementSchema = z
+  .object({
+    mount: z.string().min(1).max(1024),
+    // zod-aot may omit RegExp flags; spell both cases for legacy peers.
+    volumeUuid: z.string().regex(/^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/),
+    worktreesRoot: z.string().min(1).max(1024),
+    releases: z.string().min(1).max(1024),
+  })
+  .strict();
+
+export const ProjectStorageLocationSchema = z
+  .object({
+    id: z.string().uuid(),
+    placement: ProjectStoragePlacementSchema,
+  })
+  .strict();
+
+const projectStorageRevision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+export const ProjectStorageLocationsSchema = z
+  .object({
+    revision: projectStorageRevision,
+    preferredLocationId: z.string().uuid().nullable(),
+    locations: z.array(ProjectStorageLocationSchema).max(4),
+  })
+  .strict();
+
+const ProjectStorageOperationSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("list") }).strict(),
+  z
+    .object({
+      kind: z.literal("registerVolume"),
+      revision: projectStorageRevision,
+      mount: z.string().min(1).max(1024),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("register"),
+      revision: projectStorageRevision,
+      worktreesRoot: z.string().min(1).max(1024),
+      releases: z.string().min(1).max(1024),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("prefer"),
+      revision: projectStorageRevision,
+      locationId: z.string().uuid().nullable(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("remove"),
+      revision: projectStorageRevision,
+      locationId: z.string().uuid(),
+    })
+    .strict(),
+]);
+
+export const ProjectStorageManageRequestSchema = z
+  .object({
+    type: z.literal("project.storage.manage.request"),
+    requestId: z.string().min(1).max(256),
+    projectId: z.string().min(1).max(128),
+    operation: ProjectStorageOperationSchema,
+  })
+  .strict();
+
+export const ExternalWorkspaceParkRequestSchema = z
+  .object({
+    type: z.literal("workspace.external.park.request"),
+    requestId: z.string().min(1).max(256),
+    workspaceId: z.string().min(1).max(128),
+    operation: z.enum(["park", "unpark"]),
+  })
+  .strict();
 
 export const ReadProjectConfigRequestMessageSchema = z.object({
   type: z.literal("read_project_config_request"),
@@ -2057,6 +2395,7 @@ export const CreateAgentRequestMessageSchema = z.object({
 /** Resource IDs are optional on creation; supplied IDs retain their identity on replay. */
 export const AgentCreateRequestSchema = CreateAgentRequestMessageSchema.extend({
   type: z.literal("agent.create.request"),
+  independentProjectLead: z.literal(true).optional(),
   agentId: z.uuid().optional(),
   attachments: z.array(AgentAttachmentSchema).optional(),
   subscribe: z.boolean().optional(),
@@ -2067,6 +2406,7 @@ export const WorkspaceInitialAgentSchema = AgentCreateRequestSchema.omit({
   requestId: true,
   idempotencyKey: true,
   subscribe: true,
+  independentProjectLead: true,
   workspaceId: true,
   worktree: true,
   worktreeName: true,
@@ -2227,6 +2567,7 @@ export const FetchAgentTimelineRequestMessageSchema = z.object({
   // Keep available turns whole for tail/before pages; after catch-up stays incremental.
   wholeTurns: z.boolean().optional(),
   type: z.literal("fetch_agent_timeline_request"),
+  storedOnly: z.boolean().optional(),
   agentId: z.string(),
   requestId: z.string(),
   direction: z.enum(["tail", "before", "after"]).optional(),
@@ -2479,6 +2820,62 @@ export const AgentDetachResponseMessageSchema = z.object({
 
 export const AgentRewindModeSchema = z.enum(["conversation", "files", "both"]);
 
+export const AnswerEditRequestMessageSchema = z
+  .object({
+    type: z.literal("answer-edit.request"),
+    requestId: z.string(),
+    agentId: z.string().min(1),
+    messageId: z.string().min(1),
+    boundary: AgentTimelineCursorSchema,
+    replacement: z.string().trim().min(1).max(32_000).optional(),
+    allowPostTool: z.literal(true).optional(),
+    omitPlain: z.literal(true).optional(),
+  })
+  .strict()
+  .refine((request) =>
+    request.omitPlain
+      ? request.replacement === undefined && request.allowPostTool === undefined
+      : request.replacement !== undefined || request.allowPostTool === true,
+  );
+
+export const AnswerEditResponseMessageSchema = z.object({
+  type: z.literal("answer-edit.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    ok: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AnswerRerollPreviewRequestMessageSchema = z.object({
+  type: z.literal("answer-reroll.preview.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  messageId: z.string(),
+  boundary: AgentTimelineCursorSchema,
+  consent: z.literal(true),
+  expectedProvider: z.string().min(1).max(128).optional(),
+  expectedModel: z.string().min(1).max(256),
+});
+export const AnswerRerollSelectRequestMessageSchema = z.object({
+  type: z.literal("answer-reroll.select.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  messageId: z.string(),
+  boundary: AgentTimelineCursorSchema,
+  token: z.string().uuid(),
+});
+export const AnswerRerollResponseMessageSchema = z.object({
+  type: z.literal("answer-reroll.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    draft: z.object({ token: z.string().uuid(), text: z.string(), model: z.string() }).nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const AgentRewindRequestMessageSchema = z.object({
   type: z.literal("agent.rewind.request"),
   agentId: z.string(),
@@ -2576,6 +2973,16 @@ export const AgentMetadataUpdateResponseSchema = z.object({
     agentId: z.string(),
     accepted: z.boolean(),
     metadata: EntityMetadataSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const WorkspaceFolderReassignResponseSchema = z.object({
+  type: z.literal("workspace.folder.reassign.response"),
+  payload: z.object({
+    requestId: z.string(),
+    workspaceId: z.string(),
+    directory: z.string().nullable(),
     error: z.string().nullable(),
   }),
 });
@@ -3209,6 +3616,401 @@ export const ArchiveWorkspaceRequestSchema = z.object({
 // Create a new workspace record. Unlike open_project, this never deduplicates by
 // directory: it always produces a fresh workspace. The source discriminates
 // between an existing local directory and a newly created paseo worktree.
+export const AssistantConversationSchema = z.object({
+  archivedAt: z.string().nullable().optional(),
+  logicalId: z.string(),
+  activeAgentId: z.string(),
+  activeWorkspaceId: z.string().nullable(),
+  segments: z.array(
+    z.object({
+      agentId: z.string(),
+      workspaceId: z.string().nullable(),
+      provider: z.string(),
+      model: z.string().nullable(),
+      createdAt: z.string(),
+      // User-reviewed reference data, never reusable authorization for another provider.
+      reviewedContext: z.string().max(12000).optional(),
+    }),
+  ),
+});
+export type AssistantConversation = z.infer<typeof AssistantConversationSchema>;
+export const AssistantConversationGetRequestSchema = z.object({
+  type: z.literal("assistant.conversation.get.request"),
+  requestId: z.string(),
+  agentId: z.string().optional(),
+  logicalId: z.string().optional(),
+});
+export const AssistantConversationGetResponseSchema = z.object({
+  type: z.literal("assistant.conversation.get.response"),
+  payload: z.object({
+    requestId: z.string(),
+    conversation: AssistantConversationSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AssistantOriginalHistoryPreviewSchema = z.object({
+  state: z.literal("ready"),
+  messages: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        text: z.string().max(4000),
+        clipped: z.boolean(),
+      }),
+    )
+    .max(40),
+  hasMore: z.boolean(),
+});
+export const AssistantOriginalHistorySchema = z.discriminatedUnion("state", [
+  AssistantOriginalHistoryPreviewSchema,
+  z.object({
+    state: z.literal("unavailable"),
+    reason: z.enum([
+      "lineage-unverified",
+      "no-previous-branch",
+      "bounded-history-unavailable",
+      "read-failed",
+    ]),
+  }),
+]);
+export const AssistantOriginalHistoryRequestSchema = z.object({
+  type: z.literal("assistant.original-history.read.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  sourceAgentId: z.string().optional(),
+  listOnly: z.literal(true).optional(),
+});
+export const AssistantOriginalHistoryResponseSchema = z.object({
+  type: z.literal("assistant.original-history.read.response"),
+  payload: z.object({
+    requestId: z.string(),
+    history: AssistantOriginalHistorySchema.nullable(),
+    error: z.string().nullable(),
+    availableSourceAgentIds: z.array(z.string()).max(64).optional(),
+  }),
+});
+export const AssistantConversationLifecycleRequestSchema = z.object({
+  type: z.literal("assistant.conversation.lifecycle.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  action: z.enum(["archive", "restore", "delete"]),
+});
+export const AssistantConversationLifecycleResponseSchema = z.object({
+  type: z.literal("assistant.conversation.lifecycle.response"),
+  payload: z.object({
+    requestId: z.string(),
+    action: z.enum(["archive", "restore", "delete"]),
+    agentIds: z.array(z.string()),
+    error: z.string().nullable(),
+  }),
+});
+
+// Intended navigation ownership is separate from creation provenance and session activity.
+export const WorkspaceLeadAssociationSchema = z.object({
+  serverId: z.string().min(1),
+  roomWorkspaceId: z.string().min(1),
+  logicalId: z.string().min(1),
+  anchorAgentId: z.string().min(1),
+});
+export const WorkspacePurposeSchema = z.enum(["planned", "source", "task", "preparation"]);
+export type WorkspaceLeadAssociation = z.infer<typeof WorkspaceLeadAssociationSchema>;
+export type WorkspacePurpose = z.infer<typeof WorkspacePurposeSchema>;
+export const TaskCleanupAccountingSchema = z.object({
+  state: z.enum(["unavailable", "not-recorded", "pending", "blocked", "purged"]),
+  logicalBytes: z.number().int().nonnegative().optional(),
+  reclaimedRoots: z.number().int().nonnegative().optional(),
+  transactionId: z.string().optional(),
+  reason: z.string().optional(),
+  checkedAt: z.string().optional(),
+});
+export type TaskCleanupAccounting = z.infer<typeof TaskCleanupAccountingSchema>;
+export const WorkspaceTaskFinalizationSchema = z.object({
+  id: z.string(),
+  phase: z.enum(["pending", "archiving", "branch-pending", "retired", "blocked", "invalidated"]),
+  workspaceId: z.string(),
+  serverId: z.string(),
+  root: z.string(),
+  rootDevice: z.number(),
+  rootInode: z.number(),
+  branch: z.string(),
+  headSha: z.string(),
+  sourceWorkspaceId: z.string(),
+  repository: z.string(),
+  evidenceId: z.string(),
+  appliedRevision: z.string(),
+  ownershipProof: z.enum(["creator-and-parent-evidence", "reviewed-legacy-intent"]),
+  ownershipRevision: z.string(),
+  disposableRoots: z.array(z.string()),
+  managedDependencyReceiptDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  lead: WorkspaceLeadAssociationSchema,
+  approvedAt: z.string(),
+  updatedAt: z.string(),
+  reason: z.string().optional(),
+  pendingWorkerRecordDeletion: z.array(z.string()).max(256).optional(),
+  workerRecordDeletionError: z.string().optional(),
+});
+export type WorkspaceTaskFinalization = z.infer<typeof WorkspaceTaskFinalizationSchema>;
+export const WorkspaceTaskCompletionReviewSchema = z.object({
+  id: z.string(),
+  evidenceId: z.string(),
+  headSha: z.string(),
+  lead: WorkspaceLeadAssociationSchema,
+  ownershipRevision: z.string(),
+  state: z.enum(["review-needed", "suppressed"]),
+  reason: z.string(),
+  notification: z.enum(["pending", "delivered", "unknown"]),
+  notificationError: z.string().optional(),
+  blocker: z.string().optional(),
+});
+export type WorkspaceTaskCompletionReview = z.infer<typeof WorkspaceTaskCompletionReviewSchema>;
+export const WorkspaceTaskCompletionSchema = z.object({
+  task: WorkspaceTaskFinalizationSchema,
+  scopeRevision: z.string(),
+  inventoryPending: z.boolean().optional(),
+  agentIds: z.array(z.string()),
+  state: z.enum(["pending", "blocked", "invalidated", "retired"]),
+  attempts: z.number(),
+  nextAttemptAt: z.string(),
+  reason: z.string().optional(),
+});
+export type WorkspaceTaskCompletion = z.infer<typeof WorkspaceTaskCompletionSchema>;
+export const WorkspaceTaskCompletionRequestSchema = z.object({
+  type: z.literal("workspace.taskCompletion.declare.request"),
+  requestId: z.string(),
+  workspaceId: z.string(),
+  headSha: z.string(),
+  sourceWorkspaceId: z.string().optional(),
+  evidenceId: z.string().optional(),
+  declareComplete: z.literal(true),
+});
+export interface WorkspaceTaskAcceptanceReview {
+  sourceWorkspaceId?: string;
+  evidenceId?: string;
+}
+export const WorkspaceTaskCompletionResponseSchema = z.object({
+  type: z.literal("workspace.taskCompletion.declare.response"),
+  payload: z.object({ requestId: z.string(), completion: WorkspaceTaskCompletionSchema }),
+});
+export const WorkspaceTaskFinalizationPreviewSchema = z.object({
+  workspaceId: z.string(),
+  name: z.string(),
+  previewToken: z.string().optional(),
+  expiresAt: z.string().optional(),
+  task: WorkspaceTaskFinalizationSchema.optional(),
+  blockers: z.array(z.string()),
+});
+export type WorkspaceTaskFinalizationPreview = z.infer<
+  typeof WorkspaceTaskFinalizationPreviewSchema
+>;
+export const WorkspaceTaskFinalizationInspectRequestSchema = z.object({
+  type: z.literal("workspace.taskFinalization.inspect.request"),
+  requestId: z.string(),
+  workspaceId: z.string(),
+});
+export const WorkspaceTaskFinalizationApplyRequestSchema = z.object({
+  type: z.literal("workspace.taskFinalization.apply.request"),
+  requestId: z.string(),
+  previewToken: z.string(),
+  declareComplete: z.literal(true),
+});
+export const WorkspaceTaskFinalizationStatusRequestSchema = z.object({
+  type: z.literal("workspace.taskFinalization.status.request"),
+  requestId: z.string(),
+  workspaceId: z.string(),
+});
+export const WorkspaceTaskFinalizationInspectResponseSchema = z.object({
+  type: z.literal("workspace.taskFinalization.inspect.response"),
+  payload: WorkspaceTaskFinalizationPreviewSchema.extend({ requestId: z.string() }),
+});
+export const WorkspaceTaskFinalizationApplyResponseSchema = z.object({
+  type: z.literal("workspace.taskFinalization.apply.response"),
+  payload: z.object({ requestId: z.string(), task: WorkspaceTaskFinalizationSchema }),
+});
+export const WorkspaceTaskFinalizationStatusResponseSchema = z.object({
+  type: z.literal("workspace.taskFinalization.status.response"),
+  payload: z.object({
+    requestId: z.string(),
+    task: WorkspaceTaskFinalizationSchema.nullable(),
+    completion: WorkspaceTaskCompletionSchema.optional(),
+    review: WorkspaceTaskCompletionReviewSchema.optional(),
+  }),
+});
+const WorkspaceLeadIntentSchema = z.object({
+  lead: WorkspaceLeadAssociationSchema,
+  purpose: WorkspacePurposeSchema,
+});
+export const WorkspaceLeadAssociationInspectRequestSchema = z.object({
+  type: z.literal("workspace.leadAssociation.inspect.request"),
+  requestId: z.string(),
+  roomWorkspaceId: z.string(),
+  assignments: z
+    .array(z.object({ workspaceId: z.string(), ...WorkspaceLeadIntentSchema.shape }))
+    .min(1)
+    .max(20),
+});
+export const WorkspaceLeadAssociationApplyRequestSchema = z.object({
+  type: z.literal("workspace.leadAssociation.apply.request"),
+  requestId: z.string(),
+  previewToken: z.string(),
+});
+export const WorkspaceLeadAssociationInspectResponseSchema = z.object({
+  type: z.literal("workspace.leadAssociation.inspect.response"),
+  payload: z.object({
+    requestId: z.string(),
+    previewToken: z.string(),
+    expiresAt: z.string(),
+    entries: z.array(
+      z.object({
+        workspaceId: z.string(),
+        name: z.string(),
+        lead: WorkspaceLeadAssociationSchema,
+        leadName: z.string(),
+        purpose: WorkspacePurposeSchema,
+        archived: z.boolean(),
+        sessionCount: z.number(),
+        revision: z.string(),
+      }),
+    ),
+  }),
+});
+export const WorkspaceLeadAssociationApplyResponseSchema = z.object({
+  type: z.literal("workspace.leadAssociation.apply.response"),
+  payload: z.object({ requestId: z.string(), workspaceIds: z.array(z.string()) }),
+});
+export type WorkspaceLeadAssociationAssignment = z.infer<
+  typeof WorkspaceLeadAssociationInspectRequestSchema
+>["assignments"][number];
+export type WorkspaceLeadAssociationPreview = z.infer<
+  typeof WorkspaceLeadAssociationInspectResponseSchema
+>["payload"];
+
+export const WorkspaceHistoryScopeSchema = z.object({
+  itemKind: z.enum(["archived", "planned", "session"]).optional(),
+  roomWorkspaceId: z.string(),
+  leadAssociation: WorkspaceLeadAssociationSchema.optional(),
+});
+export type WorkspaceHistoryScope = z.infer<typeof WorkspaceHistoryScopeSchema>;
+const AgentRecordDeletePlanTokenSchema = z.string().regex(/^[a-f0-9]{32}$/);
+export const AgentRecordDeletePlanSchema = z.object({
+  token: AgentRecordDeletePlanTokenSchema,
+  agentIds: z.array(z.string()),
+  descendantCount: z.number().int().nonnegative(),
+  activeDescendantCount: z.number().int().nonnegative(),
+  runningAgentIds: z.array(z.string()),
+});
+export type AgentRecordDeletePlan = z.infer<typeof AgentRecordDeletePlanSchema>;
+
+export const WorkspaceSessionsDeleteInspectRequestSchema = z.object({
+  historyScope: WorkspaceHistoryScopeSchema.optional(),
+  type: z.literal("workspace.sessions.delete.inspect.request"),
+  cascadeRecordsOnly: z.literal(true).optional(),
+  requestId: z.string(),
+  workspaceId: z.string().regex(/^wks_[a-f0-9]{16}$/),
+  includeDescendants: z.boolean().optional(),
+});
+export const WorkspaceSessionsDeleteRequestSchema = z.object({
+  historyScope: WorkspaceHistoryScopeSchema.optional(),
+  expectedWorkspaceRevision: z.string().optional(),
+  type: z.literal("workspace.sessions.delete.request"),
+  deletePlanToken: AgentRecordDeletePlanTokenSchema.optional(),
+  requestId: z.string(),
+  workspaceId: z.string().regex(/^wks_[a-f0-9]{16}$/),
+  expectedAgentIds: z.array(z.string().uuid()),
+  deleteNativeSessions: z.literal(true).optional(),
+  expectedWorkspaceIds: z.array(z.string().regex(/^wks_[a-f0-9]{16}$/)).optional(),
+});
+export const WorkspaceSessionsDeleteInspectResponseSchema = z.object({
+  type: z.literal("workspace.sessions.delete.inspect.response"),
+  payload: z.object({
+    deletePlan: AgentRecordDeletePlanSchema.optional(),
+    workspaceRevision: z.string().optional(),
+    requestId: z.string(),
+    agentIds: z.array(z.string()),
+    workspaceIds: z.array(z.string()).optional(),
+    error: z.string().nullable(),
+  }),
+});
+export const WorkspaceSessionsDeleteResponseSchema = z.object({
+  type: z.literal("workspace.sessions.delete.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentIds: z.array(z.string()),
+    workspaceIds: z.array(z.string()).optional(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentRecordDeleteRequestSchema = z.object({
+  type: z.literal("agent.record.delete.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+});
+export const AgentRecordDeleteResponseSchema = z.object({
+  type: z.literal("agent.record.delete.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentIds: z.array(z.string()),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentRecordDeletePrepareRequestSchema = z.object({
+  type: z.literal("agent.record.delete.prepare.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  expectedWorkspaceId: z.string().optional(),
+});
+export const AgentRecordDeletePrepareResponseSchema = z.object({
+  type: z.literal("agent.record.delete.prepare.response"),
+  payload: z.object({
+    requestId: z.string(),
+    plan: AgentRecordDeletePlanSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});
+export const AgentRecordDeleteCascadeRequestSchema = z.object({
+  type: z.literal("agent.record.delete.cascade.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  deletePlanToken: AgentRecordDeletePlanTokenSchema,
+});
+export const AgentRecordDeleteCascadeResponseSchema = z.object({
+  type: z.literal("agent.record.delete.cascade.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentIds: z.array(z.string()),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AssistantEnsureRequestSchema = z.object({
+  modeId: z.string().optional(),
+  providerOptions: ProviderOptionsSchema.optional(),
+  metadata: EntityMetadataSchema.optional(),
+  cwd: z.string().min(1).optional(),
+  workspaceId: z
+    .string()
+    .regex(/^wks_[a-f0-9]{16}$/)
+    .optional(),
+  type: z.literal("assistant.ensure.request"),
+  requestId: z.string(),
+  newSession: z.boolean().optional(),
+  provider: z.string().min(1).optional(),
+  model: z.string().min(1).optional(),
+  thinkingOptionId: z.string().min(1).optional(),
+  handoff: z
+    .object({
+      sourceAgentId: z.string().min(1),
+      sourceUpdatedAt: z.string().min(1),
+      text: z.string().min(1).max(12000),
+    })
+    .optional(),
+});
+
 export const WorkspaceCreateRequestSchema = z.object({
   type: z.literal("workspace.create.request"),
   workspaceId: z
@@ -3237,6 +4039,7 @@ export const WorkspaceCreateRequestSchema = z.object({
     }),
     z.object({
       kind: z.literal("worktree"),
+      storageChoice: z.enum(["automatic", "internal"]).optional(),
       // The project whose repo the worktree is cut from.
       cwd: z.string().optional(),
       projectId: z.string().optional(),
@@ -3829,8 +4632,134 @@ export const SubscriptionReleaseResponseSchema = z.object({
   payload: z.object({ requestId: z.string(), subscriptionId: z.string() }),
 });
 
+export const DevelopmentReviewScopeSchema = z.object({
+  workspacePurpose: WorkspacePurposeSchema.optional(),
+  taskFinalization: WorkspaceTaskFinalizationSchema.optional(),
+  taskCompletion: WorkspaceTaskCompletionSchema.optional(),
+  taskCompletionReview: WorkspaceTaskCompletionReviewSchema.optional(),
+  taskCleanupAccounting: TaskCleanupAccountingSchema.optional(),
+  scopeToken: z.string().optional(),
+  workspaceId: z.string(),
+  sourceWorkspaceId: z.string(),
+  label: z.string(),
+  path: z.string(),
+  branch: z.string().nullable(),
+  status: z.enum(["live", "committed", "integrated", "unavailable"]),
+  evidenceId: z.string().optional(),
+  baseSha: z.string().optional(),
+  headSha: z.string().optional(),
+  error: z.string().optional(),
+});
+export const DevelopmentReviewReadRequestSchema = z.object({
+  conversationAgentId: z.string().optional(),
+  type: z.literal("workspace.development.read.request"),
+  scopeToken: z.string().optional(),
+  workspaceId: z.string(),
+  scopeWorkspaceId: z.string().optional(),
+  evidenceId: z.string().optional(),
+  operation: z.enum(["list", "files", "file", "diff"]),
+  path: z.string().optional(),
+  requestId: z.string(),
+});
+export const DevelopmentReviewLinkRequestSchema = z.object({
+  type: z.literal("workspace.development.link.request"),
+  workspaceId: z.string(),
+  sourceWorkspaceId: z.string(),
+  requestId: z.string(),
+});
+export const DevelopmentReviewCaptureRequestSchema = z.object({
+  type: z.literal("workspace.development.capture.request"),
+  workspaceId: z.string(),
+  taskWorkspaceId: z.string(),
+  sourceWorkspaceId: z.string(),
+  baseSha: z.string().optional(),
+  requestId: z.string(),
+});
+export const DevelopmentReviewResponseSchema = z.object({
+  type: z.literal("workspace.development.read.response"),
+  payload: z.object({
+    requestId: z.string(),
+    scopes: z.array(DevelopmentReviewScopeSchema),
+    candidates: z
+      .array(z.object({ workspaceId: z.string(), label: z.string(), path: z.string() }))
+      .optional(),
+    files: z.array(ParsedDiffFileSchema).optional(),
+    entries: z.array(FileExplorerEntrySchema).optional(),
+    content: z.string().optional(),
+    diff: z.string().optional(),
+  }),
+});
+export const DevelopmentReviewLinkResponseSchema = z.object({
+  type: z.literal("workspace.development.link.response"),
+  payload: z.object({ requestId: z.string(), accepted: z.boolean() }),
+});
+export const DevelopmentReviewCaptureResponseSchema = z.object({
+  type: z.literal("workspace.development.capture.response"),
+  payload: z.object({ requestId: z.string(), evidenceId: z.string() }),
+});
+export type DevelopmentReviewData = z.infer<typeof DevelopmentReviewResponseSchema>["payload"];
+export type DevelopmentReviewScope = z.infer<typeof DevelopmentReviewScopeSchema>;
+export type DevelopmentReviewReadRequest = z.infer<typeof DevelopmentReviewReadRequestSchema>;
+// Older clients can request retirement status; the daemon never accepts a separate key.
+const AnswerOnlyRerollSettingsModelSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/);
+export const AnswerOnlyRerollSettingsOperationSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("get") }).strict(),
+  z
+    .object({
+      kind: z.literal("set"),
+      enabled: z.boolean(),
+      model: AnswerOnlyRerollSettingsModelSchema.nullable(),
+      apiKey: z
+        .string()
+        .regex(/^[\x21-\x7E]{1,512}$/)
+        .nullable()
+        .optional(),
+    })
+    .strict(),
+]);
+export type AnswerOnlyRerollSettingsOperation = z.infer<
+  typeof AnswerOnlyRerollSettingsOperationSchema
+>;
+const AnswerOnlyRerollSettingsRequestSchema = z.object({
+  type: z.literal("answer-reroll.settings.request"),
+  requestId: z.string(),
+  operation: AnswerOnlyRerollSettingsOperationSchema,
+});
+const AnswerOnlyRerollSettingsResponseSchema = z.object({
+  type: z.literal("answer-reroll.settings.response"),
+  payload: z.object({
+    requestId: z.string(),
+    settings: z
+      .object({
+        enabled: z.boolean(),
+        keyConfigured: z.boolean(),
+        model: AnswerOnlyRerollSettingsModelSchema.nullable(),
+        destination: z.literal("https://api.openai.com/v1/responses"),
+      })
+      .strict()
+      .nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
+  AvatarPresenceRequestSchema,
+  AvatarGestureRequestSchema,
+  AvatarActionRequestSchema,
+  NativeVoiceCatalogRequestSchema,
+  NativeVoiceStartRequestSchema,
+  NativeVoiceActivityRequestSchema,
   DaemonClientsListRequestSchema,
+  WorkspaceTaskCompletionRequestSchema,
+  WorkspaceTaskFinalizationInspectRequestSchema,
+  WorkspaceTaskFinalizationApplyRequestSchema,
+  WorkspaceTaskFinalizationStatusRequestSchema,
+  WorkspaceLeadAssociationInspectRequestSchema,
+  WorkspaceLeadAssociationApplyRequestSchema,
+  DevelopmentReviewReadRequestSchema,
+  DevelopmentReviewLinkRequestSchema,
+  DevelopmentReviewCaptureRequestSchema,
+  LeadReportsSyncRequestSchema,
   HostsListRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
@@ -3867,11 +4796,13 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ArchiveAgentRequestMessageSchema,
   CloseItemsRequestMessageSchema,
   UpdateAgentRequestMessageSchema,
+  AnswerOnlyRerollSettingsRequestSchema,
   ProjectRenameRequestSchema,
   ProjectIconSetRequestSchema,
   ProjectRemoveRequestSchema,
   WorkspaceTitleSetRequestSchema,
   AgentMetadataUpdateRequestSchema,
+  WorkspaceFolderReassignRequestSchema,
   WorkspaceMetadataUpdateRequestSchema,
   WorkspacePinSetRequestSchema,
   WorkspaceBaseBranchSetRequestSchema,
@@ -3887,6 +4818,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   SendAgentMessageRequestSchema,
   AgentProviderSwitchRequestSchema,
   WaitForFinishRequestSchema,
+  DaemonGetHostMetricsRequestSchema,
   DaemonGetStatusRequestSchema,
   DaemonTailscaleSetRequestSchema,
   DaemonGetPairingOfferRequestSchema,
@@ -3920,6 +4852,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentSkillsUninstallRequestSchema,
   AgentSkillsSaveSelectionRequestSchema,
   AgentSkillsImportLegacySelectionRequestSchema,
+  OwnerMemoryRequestMessageSchema,
   GetDaemonConfigRequestMessageSchema,
   SetDaemonConfigRequestMessageSchema,
   ReadProjectConfigRequestMessageSchema,
@@ -3969,6 +4902,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentConfigApplyRequestMessageSchema,
   AgentDetachRequestMessageSchema,
   AgentRewindRequestMessageSchema,
+  AnswerEditRequestMessageSchema,
+  AnswerRerollPreviewRequestMessageSchema,
+  AnswerRerollSelectRequestMessageSchema,
   AgentPermissionResponseMessageSchema,
   DiffSubscribeRequestSchema,
   DiffUnsubscribeRequestSchema,
@@ -4081,6 +5017,17 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   LoopInspectRequestSchema,
   LoopLogsRequestSchema,
   LoopStopRequestSchema,
+  ProjectStorageManageRequestSchema,
+  ExternalWorkspaceParkRequestSchema,
+  AssistantEnsureRequestSchema,
+  AssistantConversationGetRequestSchema,
+  AssistantOriginalHistoryRequestSchema,
+  AssistantConversationLifecycleRequestSchema,
+  AgentRecordDeleteRequestSchema,
+  AgentRecordDeletePrepareRequestSchema,
+  AgentRecordDeleteCascadeRequestSchema,
+  WorkspaceSessionsDeleteInspectRequestSchema,
+  WorkspaceSessionsDeleteRequestSchema,
 ]);
 
 export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
@@ -4136,6 +5083,11 @@ export const TranscriptionResultMessageSchema = z.object({
     format: z.string().optional(),
     debugRecordingPath: z.string().optional(),
   }),
+});
+
+export const VoiceSessionEndedMessageSchema = z.object({
+  type: z.literal("voice_session_ended"),
+  payload: z.object({ agentId: z.string(), error: z.string().nullable() }),
 });
 
 export const VoiceInputStateMessageSchema = z.object({
@@ -4272,6 +5224,9 @@ export const ServerInfoStatusPayloadSchema = z
         backgroundAgents: z.boolean().optional(),
         providersSnapshot: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
+        connectedHostIdentityPin: z.boolean().optional(),
+        independentProjectLeadCreation: z.boolean().optional(),
+        remoteProjectLeadLink: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
         usageSetting: z.boolean().optional(),
@@ -4319,10 +5274,14 @@ export const ServerInfoStatusPayloadSchema = z
         // floor is >= v0.2.0.
         forgeSearch: z.boolean().optional(),
         // COMPAT(daemonStatusRpc): added in v0.1.76, remove gate after 2026-11-18.
+        hostMetrics: z.boolean().optional(),
         daemonStatusRpc: z.boolean().optional(),
         tailscale: z.boolean().optional(),
         // COMPAT(connectedClients): added in v0.19.0, remove gate after 2027-06-01.
         connectedClients: z.boolean().optional(),
+        projectStorageManagementRpc: z.boolean().optional(),
+        projectStorageVolumeRegistration: z.boolean().optional(),
+        externalWorkspaceParkRpc: z.boolean().optional(),
         // COMPAT(daemonConfigReload): added in v0.4.0, remove gate after 2027-02-14.
         daemonConfigReload: z.boolean().optional(),
         // COMPAT(speechSettings): added in v0.12.0, remove gate after 2027-04-18.
@@ -4409,6 +5368,7 @@ export const ServerInfoStatusPayloadSchema = z
         worktreeRestore: z.boolean().optional(),
         // COMPAT(workspaceRecovery): added in v0.1.105, remove after 2027-01-11 once daemon floor >= v0.1.105.
         workspaceRecovery: z.boolean().optional(),
+        workspaceFolderReassign: z.boolean().optional(),
         // COMPAT(workspaceArchiveUndo): added in v0.15.3, remove gate after 2027-05-06.
         workspaceArchiveUndo: z.boolean().optional(),
         // COMPAT(workspaceFileEditing): added in v0.2.0, remove after 2027-01-18 once daemon floor >= v0.2.0.
@@ -4440,6 +5400,7 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain wire field.
         projectedSubagentTimeline: z.boolean().optional(),
         wholeTurnTimeline: z.boolean().optional(),
+        storedOnlyTimeline: z.boolean().optional(),
         // COMPAT(providerSubagentNesting): added in v0.7, remove gate after 2027-03-04.
         providerSubagentNesting: z.boolean().optional(),
         // COMPAT(workspacePinning): added in v0.1.107, remove gate after 2027-01-12.
@@ -4492,6 +5453,45 @@ export const ServerInfoStatusPayloadSchema = z
         ownedSubscriptions: z.boolean().optional(),
         providerOptionControls: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
+        projectLeadLinks: z.boolean().optional(),
+        projectLeadHierarchy: z.boolean().optional(),
+        projectLeadReports: z.boolean().optional(),
+        projectLeadWorkerReports: z.boolean().optional(),
+        maintenanceLeadRoute: z.boolean().optional(),
+        avatarExpressions: z.boolean().optional(),
+        avatarPresence: z.boolean().optional(),
+        avatarGestures: z.boolean().optional(),
+        avatarActions: z.boolean().optional(),
+        avatarContextualReplies: z.boolean().optional(),
+        nativeAvatarReactions: z.boolean().optional(),
+        nativeAvatarExpressions: z.boolean().optional(),
+        developmentReview: z.boolean().optional(),
+        developmentReviewConversationScope: z.boolean().optional(),
+        defaultAssistant: z.boolean().optional(),
+        defaultAssistantModelSelection: z.boolean().optional(),
+        defaultAssistantWorkspaceCreation: z.boolean().optional(),
+        defaultAssistantContextHandoff: z.boolean().optional(),
+        agentLatestAssistantOmit: z.boolean().optional(),
+        agentAssistantOmitBound: z.boolean().optional(),
+        agentLatestAssistantEdit: z.boolean().optional(),
+        agentAnswerReroll: z.boolean().optional(),
+        agentNativeAnswerReroll: z.boolean().optional(),
+        leadIdentitySettings: z.boolean().optional(),
+        ownerMemory: z.boolean().optional(),
+        defaultAssistantConversations: z.boolean().optional(),
+        assistantOriginalHistory: z.boolean().optional(),
+        assistantOriginalHistorySources: z.boolean().optional(),
+        assistantConversationLifecycle: z.boolean().optional(),
+        workspaceLeadAssociation: z.boolean().optional(),
+        workspaceTaskFinalization: z.boolean().optional(),
+        workspaceTaskCompletion: z.boolean().optional(),
+        workspaceTaskAcceptance: z.boolean().optional(),
+        agentRecordDeletion: z.boolean().optional(),
+        agentRecordCascadeDeletion: z.boolean().optional(),
+        workspaceRecordCascadeDeletion: z.boolean().optional(),
+        workspaceSessionDeletion: z.boolean().optional(),
+        nativeSessionDeletion: z.boolean().optional(),
+        localProviderSessions: z.boolean().optional(),
         diffSubscription: z.boolean().optional(),
         binaryChunkingV1: z.boolean().optional(),
         workspaceSetupObservation: z.boolean().optional(),
@@ -4831,10 +5831,38 @@ export const WorkspaceGitHubRuntimePayloadSchema = z
   .optional()
   .nullable();
 
+const workspaceAgentProvenanceFields = {
+  taskFinalization: WorkspaceTaskFinalizationSchema.optional(),
+  taskCompletion: WorkspaceTaskCompletionSchema.optional(),
+  taskCompletionReview: WorkspaceTaskCompletionReviewSchema.optional(),
+  taskCleanupAccounting: TaskCleanupAccountingSchema.optional(),
+  leadAssociation: WorkspaceLeadAssociationSchema.optional(),
+  workspacePurpose: WorkspacePurposeSchema.optional(),
+  creatorAgent: z.object({ serverId: z.string(), agentId: z.string() }).optional(),
+  // Complete durable visible-agent inventory, including archived records. Missing means unknown.
+  sessionCount: z.number().int().nonnegative().optional(),
+};
+
+export const ArchivedSubSessionPayloadSchema = z.object({
+  ...workspaceAgentProvenanceFields,
+  workspaceId: z.string(),
+  name: z.string(),
+  archivedAt: z.string(),
+  // The sub-session's first agent, whose timeline records what the sub-session did.
+  agentId: z.string().nullable(),
+});
+
+export type ArchivedSubSessionPayload = z.infer<typeof ArchivedSubSessionPayloadSchema>;
+
 export const WorkspaceDescriptorPayloadSchema = z
   .object({
-    // Informational creation ancestry; independent of placement and lifecycle.
+    ...workspaceAgentProvenanceFields,
+    // Older hosts omit this; only hide a row with positive host-side provenance.
+    unusedDefaultAssistantPlaceholder: z.literal(true).optional(),
+    // Creation ancestry. Clients nest sub-sessions under this parent; placement and lifecycle
+    // stay independent of it.
     parentWorkspaceId: z.string().optional(),
+    archivedSubSessions: z.array(ArchivedSubSessionPayloadSchema).optional(),
     id: z.string(),
     projectId: z.string(),
     projectDisplayName: z.string(),
@@ -5931,6 +6959,7 @@ export const SendAgentMessageResponseMessageSchema = z.object({
     requestId: z.string(),
     agentId: z.string(),
     accepted: z.boolean(),
+    destinationAgentId: z.string().optional(),
     deliveryStatus: z.literal("queued").optional(),
     /** The queued message ID when admitted to the daemon queue. */
     messageId: z.string().optional(),
@@ -6000,6 +7029,31 @@ export const DaemonTailscaleSetResponseSchema = z.object({
     confirmationRequired: z.boolean(),
     tailscale: TailscaleStatusSchema,
     extraListeners: z.array(ExtraListenerStatusSchema),
+  }),
+});
+
+const HostDiskMetricsSchema = z.object({
+  kind: z.enum(["system", "mounted"]),
+  name: z.string().nullable(),
+  availableBytes: z.number().int().nonnegative(),
+  totalBytes: z.number().int().positive(),
+});
+
+export const DaemonHostMetricsSchema = z.object({
+  sampledAt: z.iso.datetime(),
+  cpuPercent: z.number().min(0).max(100).nullable(),
+  memoryPressure: z.enum(["normal", "warning", "critical"]).nullable(),
+  disks: z.array(HostDiskMetricsSchema).max(9),
+  runningLeadCount: z.number().int().nonnegative(),
+});
+
+export type DaemonHostMetrics = z.infer<typeof DaemonHostMetricsSchema>;
+
+export const DaemonGetHostMetricsResponseSchema = z.object({
+  type: z.literal("daemon.get_host_metrics.response"),
+  payload: z.object({
+    requestId: z.string(),
+    metrics: DaemonHostMetricsSchema,
   }),
 });
 
@@ -8190,9 +9244,58 @@ export const AgentSkillsImportLegacySelectionResponseSchema = z.object({
   }),
 });
 
+export const AssistantEnsureResponseSchema = z.object({
+  type: z.literal("assistant.ensure.response"),
+  payload: z.object({
+    requestId: z.string(),
+    conversation: AssistantConversationSchema.optional(),
+    agent: AgentSnapshotPayloadSchema.nullable(),
+    workspace: WorkspaceDescriptorPayloadSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const ProjectStorageManageResponseSchema = z.object({
+  type: z.literal("project.storage.manage.response"),
+  payload: z.object({
+    requestId: z.string(),
+    snapshot: ProjectStorageLocationsSchema.extend({
+      placementEnabled: z.boolean(),
+      locations: z
+        .array(
+          ProjectStorageLocationSchema.extend({
+            state: z.enum(["connected", "disconnected", "unavailable"]).optional(),
+          }),
+        )
+        .max(4),
+    }).nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const ExternalWorkspaceParkResponseSchema = z.object({
+  type: z.literal("workspace.external.park.response"),
+  payload: z.object({
+    requestId: z.string(),
+    workspaceId: z.string(),
+    parked: z.boolean().nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DaemonClientsListResponseSchema,
   DaemonClientsChangedSchema,
+  WorkspaceTaskCompletionResponseSchema,
+  WorkspaceTaskFinalizationInspectResponseSchema,
+  WorkspaceTaskFinalizationApplyResponseSchema,
+  WorkspaceTaskFinalizationStatusResponseSchema,
+  WorkspaceLeadAssociationInspectResponseSchema,
+  WorkspaceLeadAssociationApplyResponseSchema,
+  DevelopmentReviewResponseSchema,
+  DevelopmentReviewLinkResponseSchema,
+  DevelopmentReviewCaptureResponseSchema,
+  LeadReportsSyncResponseSchema,
   HostsListResponseSchema,
   HostsChangedSchema,
   HostsAddResponseSchema,
@@ -8248,6 +9351,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AssistantChunkMessageSchema,
   AudioOutputMessageSchema,
   TranscriptionResultMessageSchema,
+  VoiceSessionEndedMessageSchema,
   VoiceInputStateMessageSchema,
   DictationStreamAckMessageSchema,
   DictationStreamFinishAcceptedMessageSchema,
@@ -8326,6 +9430,13 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SendAgentMessageResponseMessageSchema,
   AgentProviderSwitchResponseMessageSchema,
   SetVoiceModeResponseMessageSchema,
+  NativeVoiceCatalogResponseSchema,
+  NativeVoiceStartResponseSchema,
+  NativeVoiceActivityResponseSchema,
+  AvatarPresenceResponseSchema,
+  AvatarGestureResponseSchema,
+  AvatarActionResponseSchema,
+  DaemonGetHostMetricsResponseSchema,
   DaemonGetStatusResponseSchema,
   DaemonTailscaleSetResponseSchema,
   DaemonGetPairingOfferResponseSchema,
@@ -8335,6 +9446,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   HubManagementDaemonDisconnectResponseSchema,
   HubManagementDaemonPermissionsUpdateResponseSchema,
   DiagnosticsResponseSchema,
+  OwnerMemoryResponseMessageSchema,
   GetDaemonConfigResponseMessageSchema,
   SetDaemonConfigResponseMessageSchema,
   ReadProjectConfigResponseMessageSchema,
@@ -8346,12 +9458,16 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentConfigApplyResponseMessageSchema,
   AgentDetachResponseMessageSchema,
   AgentRewindResponseMessageSchema,
+  AnswerEditResponseMessageSchema,
+  AnswerRerollResponseMessageSchema,
   UpdateAgentResponseMessageSchema,
+  AnswerOnlyRerollSettingsResponseSchema,
   ProjectRenameResponseSchema,
   ProjectIconSetResponseSchema,
   ProjectRemoveResponseSchema,
   WorkspaceTitleSetResponseSchema,
   AgentMetadataUpdateResponseSchema,
+  WorkspaceFolderReassignResponseSchema,
   WorkspaceMetadataUpdateResponseSchema,
   WorkspacePinSetResponseSchema,
   WorkspaceBaseBranchSetResponseSchema,
@@ -8469,6 +9585,17 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   LoopStopResponseSchema,
   DaemonUpdateProgressMessageSchema,
   DaemonUpdateResponseSchema,
+  AssistantEnsureResponseSchema,
+  AssistantConversationGetResponseSchema,
+  AssistantOriginalHistoryResponseSchema,
+  AssistantConversationLifecycleResponseSchema,
+  AgentRecordDeleteResponseSchema,
+  AgentRecordDeletePrepareResponseSchema,
+  AgentRecordDeleteCascadeResponseSchema,
+  WorkspaceSessionsDeleteInspectResponseSchema,
+  WorkspaceSessionsDeleteResponseSchema,
+  ProjectStorageManageResponseSchema,
+  ExternalWorkspaceParkResponseSchema,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;

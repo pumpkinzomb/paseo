@@ -16,6 +16,7 @@ import type {
   TimelineChild,
   TimelineEntry,
   TimelineHead,
+  TimelineLeadReaction,
   TimelineProviderSwitchIntent,
   TimelineRewindIntent,
   TimelineScope,
@@ -227,6 +228,19 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
       providerMessageId,
       options,
     );
+  }
+
+  setLeadMessageReaction(scope: TimelineScope, seq: number, reaction: TimelineLeadReaction): TimelineHead | null {
+    const state = this.requireState(scope);
+    if (state.rewind || state.providerSwitch || seq <= state.projection.getActiveSegmentStartSeq())
+      return null;
+    const row = state.projection.getRows().find((candidate) => candidate.seq === seq);
+    if (row?.item.type !== "user_message" || row.rejected) return null;
+    if (row.item.leadReaction !== reaction) {
+      state.projection.setLeadMessageReaction(seq, reaction);
+      state.epoch = randomUUID();
+    }
+    return this.describe(state);
   }
 
   stampTurnMetrics(

@@ -62,6 +62,8 @@ import { ICON_SIZE } from "@/styles/theme";
 import type { Theme } from "@/styles/theme";
 import { useProviderIcon } from "@/components/provider-icons";
 import { HostAgentToolsRow } from "./agent-tools-row";
+import { HostMetricsSection } from "./host-metrics-section";
+import { BrowserToolsOptInCard } from "./browser-tools-card";
 import { RestartRecoveryRow } from "./restart-recovery-card";
 import { IdleRuntimeCleanupRow } from "./idle-runtime-cleanup-card";
 import { restartDaemonFromSettings, updateDaemonFromSettings } from "./daemon-lifecycle";
@@ -244,6 +246,7 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
+  const supportsGroupedTools = useHostFeature(serverId, "daemonToolsConfig");
 
   if (!host) {
     return <HostNotFound />;
@@ -262,6 +265,7 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
             <SettingsCard testID="host-page-inject-mcp-card">
               <HostAgentToolsRow serverId={serverId} />
             </SettingsCard>
+            {!supportsGroupedTools ? <BrowserToolsOptInCard serverId={serverId} /> : null}
           </SettingsSection>
         </>
       ) : (
@@ -401,6 +405,7 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
     <View>
       <HostStatusBadges serverId={serverId} />
       <HostConnectionError serverId={serverId} />
+      <HostMetricsSection key={`metrics:${serverId}`} serverId={serverId} />
 
       {isLocalDaemon ? <LocalDaemonSection /> : null}
 
@@ -762,6 +767,7 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
 }
 
 function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const { config, patchConfig } = useDaemonConfig(serverId);
 
@@ -770,12 +776,12 @@ function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
       void patchConfig({ autoArchiveAfterMerge: next }).catch((error) => {
         console.error("[HostPage] Failed to update auto-archive after merge", error);
         Alert.alert(
-          "Unable to update workspaces",
+          t("settings.host.workspaces.archiveUpdateFailed"),
           error instanceof Error ? error.message : String(error),
         );
       });
     },
-    [patchConfig],
+    [patchConfig, t],
   );
 
   if (!isConnected) return null;
@@ -784,15 +790,15 @@ function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
     <View style={settingsStyles.card} testID="host-page-auto-archive-merged-workspaces-card">
       <View style={settingsStyles.row}>
         <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>Archive merged PR workspaces</Text>
+          <Text style={settingsStyles.rowTitle}>{t("settings.host.workspaces.archiveAfterMergeTitle")}</Text>
           <Text style={settingsStyles.rowHint}>
-            Automatically archive clean Paseo workspaces after their pull request is merged
+            {t("settings.host.workspaces.archiveAfterMergeHint")}
           </Text>
         </View>
         <Switch
           value={config?.autoArchiveAfterMerge === true}
           onValueChange={handleValueChange}
-          accessibilityLabel="Archive merged PR workspaces"
+          accessibilityLabel={t("settings.host.workspaces.archiveAfterMergeTitle")}
           testID="host-page-auto-archive-merged-workspaces-switch"
         />
       </View>

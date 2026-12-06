@@ -46,6 +46,17 @@ describe("SessionAuthorization", () => {
     ).toBe(true);
   });
 
+  test("host metrics require daemon read authority in both directions", () => {
+    const request = inboundMessage("daemon.get_host_metrics.request");
+    const response = outboundMessage("daemon.get_host_metrics.response");
+    const reader = new SessionAuthorization(["daemon.read"]);
+    const workspaceOnly = new SessionAuthorization(["workspace.read"]);
+    expect(reader.allowsInbound(request)).toBe(true);
+    expect(reader.allowsOutbound(response)).toBe(true);
+    expect(workspaceOnly.allowsInbound(request)).toBe(false);
+    expect(workspaceOnly.allowsOutbound(response)).toBe(false);
+  });
+
   test("semantic permissions authorize operations instead of RPC namespaces", () => {
     const authorization = new SessionAuthorization(["hub.execute"]);
 
@@ -172,4 +183,24 @@ describe("SessionAuthorization", () => {
     expect(hub.allowsOutbound(outboundMessage("agent.queue.withdraw.response"))).toBe(true);
     expect(hub.allowsOutbound(outboundMessage("agent.queue.promote.response"))).toBe(true);
   });
+});
+
+test("exact-agent Gmail diagnosis requires daemon.manage; agent or workspace access does not authorize it", () => {
+  const request = {
+    type: "plugin.rpc.invoke.request", pluginId: "external-connections",
+    method: "google.gmail.diagnose", requestId: "gmail-check",
+    input: { agentId: "00000000-0000-4000-8000-000000000001", verify: true },
+  } as const;
+  const response = {
+    type: "plugin.rpc.invoke.response",
+    payload: { requestId: "gmail-check", output: { stage: "ready", route: "google-mcp", verification: "passed" } },
+  } as const;
+  for (const permissions of [[], ["daemon.read"], ["workspace.read", "workspace.write"], ["hub.execute"]] as const) {
+    const limited = new SessionAuthorization(permissions);
+    expect(limited.allowsInbound(request)).toBe(false);
+    expect(limited.allowsOutbound(response)).toBe(false);
+  }
+  const owner = new SessionAuthorization(OWNER_PERMISSIONS);
+  expect(owner.allowsInbound(request)).toBe(true);
+  expect(owner.allowsOutbound(response)).toBe(true);
 });

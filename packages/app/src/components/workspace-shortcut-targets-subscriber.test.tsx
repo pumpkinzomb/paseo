@@ -22,6 +22,15 @@ vi.hoisted(() => {
   (globalThis as unknown as { __DEV__: boolean }).__DEV__ = false;
 });
 
+const desktopHost = vi.hoisted(() => ({ enabled: false, serverId: null as string | null }));
+vi.mock("@/desktop/daemon/desktop-daemon", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/desktop/daemon/desktop-daemon")>()),
+  shouldUseDesktopDaemon: () => desktopHost.enabled,
+}));
+vi.mock("@/hooks/use-is-local-daemon", () => ({
+  useLocalDaemonServerIdState: () => ({ status: "resolved", serverId: desktopHost.serverId }),
+}));
+
 function workspaceDescriptor(input: {
   id: string;
   name?: string;
@@ -76,6 +85,8 @@ describe("WorkspaceShortcutTargetsSubscriber", () => {
   let container: HTMLElement | null = null;
 
   beforeEach(() => {
+    desktopHost.enabled = false;
+    desktopHost.serverId = null;
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -137,6 +148,42 @@ describe("WorkspaceShortcutTargetsSubscriber", () => {
       { serverId: "srv", workspaceId: "ws-1" },
       { serverId: "srv", workspaceId: "ws-2" },
     ]);
+  });
+
+  it("only projects the local desktop's workspace until another host is explicitly selected", async () => {
+    desktopHost.enabled = true;
+    desktopHost.serverId = "srv";
+    act(() => {
+      setHostProfiles([hostProfile("host-b"), hostProfile()]);
+      useSessionStore.getState().initializeSession("host-b", null as unknown as DaemonClient);
+      seedRuntimeWorkspaces(
+        "host-b",
+        new Map([["ws-1", workspaceDescriptor({ id: "ws-1", name: "Remote Workspace" })]]),
+      );
+      useSessionStore.getState().setHasHydratedWorkspaces("host-b", true);
+    });
+    await act(async () => {
+      root?.render(
+        <SidebarModelProvider>
+          <WorkspaceShortcutTargetsSubscriber enabled />
+        </SidebarModelProvider>,
+      );
+    });
+    expect(useKeyboardShortcutsStore.getState().sidebarShortcutWorkspaceTargets).toEqual([
+      { serverId: "srv", workspaceId: "ws-1" },
+      { serverId: "srv", workspaceId: "ws-2" },
+    ]);
+    await act(async () => {
+      useSidebarViewStore.getState().selectHostFilter("host-b");
+    });
+    expect(useKeyboardShortcutsStore.getState().sidebarShortcutWorkspaceTargets).toEqual([
+      { serverId: "host-b", workspaceId: "ws-1" },
+    ]);
+    await act(async () => {
+      useSidebarViewStore.getState().clearHostFilters();
+    });
+    expect(useKeyboardShortcutsStore.getState().sidebarShortcutWorkspaceTargets.map((item) => item.serverId))
+      .toEqual(["srv", "srv"]);
   });
 
   it("publishes workspace shortcut targets without rendering the sidebar", async () => {

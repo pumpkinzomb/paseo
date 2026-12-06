@@ -1,5 +1,6 @@
 import { compareMatchScores, scoreTextFields } from "@getpaseo/protocol/search/text-match";
 import { getNextActiveIndex } from "@/components/ui/combobox-keyboard";
+import { ACP_PROVIDER_CATALOG } from "@/data/acp-provider-catalog";
 import {
   filterAndRankModelRows,
   getAllProviderModelRows,
@@ -357,14 +358,16 @@ export function resolveModelBrowserProjection<TProfile extends NavigableProfileR
   }
 
   const profileSection = resolveBrowseProfileSection(input.profiles, input.canCreateProfileRow);
+  const { standard, additional } = groupModelBrowserProviders(input.providers);
+  const providers = [...standard, ...additional];
 
   return {
     kind: "browse",
     profileSection,
-    providers: input.providers,
+    providers,
     showProvidersHeading: input.profiles !== null,
     isEmpty: input.profiles === null && input.providers.length === 0,
-    navItems: [...profileSectionToNavItems(profileSection), ...toProviderNavItems(input.providers)],
+    navItems: [...profileSectionToNavItems(profileSection), ...toProviderNavItems(providers)],
   };
 }
 
@@ -553,4 +556,20 @@ export function resolveModelBrowserKeyCommand({
     searchQuery,
     canGoBack,
   });
+}
+
+const catalogProviderIds = new Set(ACP_PROVIDER_CATALOG.map(({ id }) => id));
+
+/** Catalog providers (like Cursor) are installed as custom ACP entries, but
+ * remain named providers rather than separate user-defined execution aliases.
+ * Legacy snapshots without a source stay in the standard group. */
+export function groupModelBrowserProviders(providers: ProviderSelectorProvider[]) {
+  const standard: ProviderSelectorProvider[] = [];
+  const additional: ProviderSelectorProvider[] = [];
+  for (const provider of providers) {
+    const isAdditionalProfile =
+      provider.source === "custom" && !catalogProviderIds.has(provider.id);
+    (isAdditionalProfile ? additional : standard).push(provider);
+  }
+  return { standard, additional };
 }

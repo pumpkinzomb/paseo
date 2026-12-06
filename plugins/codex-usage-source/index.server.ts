@@ -9,6 +9,7 @@ export default function contribute(server: PluginServerContext) {
     icon: "icon.svg",
     provider: "codex",
     providers: ["codex", "opencode", "pi", "omp"],
+    verifiesDormantAccount: true,
     input: inputSchema,
     discover: (scope) => discover(scope),
     fetch: fetchUsage,

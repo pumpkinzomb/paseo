@@ -73,6 +73,39 @@ describe("desktop window owner", () => {
     expect(h.sent).toEqual([{ id: "agent-7" }]);
   });
 
+  it("restores a minimized window rather than starting another one", async () => {
+    const h = harness();
+    await h.owner.openPrimary();
+    const events: string[] = [];
+    const window = h.windows[0]!;
+    window.isMinimized = () => true;
+    window.isVisible = () => false;
+    window.restore = () => {
+      events.push("restore");
+    };
+    window.show = () => {
+      events.push("show");
+    };
+    window.focus = () => {
+      events.push("focus");
+    };
+
+    await h.owner.restoreWhenActivated();
+
+    expect(h.launches).toHaveLength(1);
+    expect(events).toEqual(["restore", "show", "focus"]);
+  });
+
+  it("recreates one primary window when only stale windows are left", async () => {
+    const h = harness();
+    await h.owner.openPrimary();
+    h.windows[0]!.isDestroyed = () => true;
+    h.setFocused(h.windows[0]!);
+    await Promise.all([h.owner.restoreWhenActivated(), h.owner.restoreWhenActivated()]);
+    expect(h.launches).toHaveLength(2);
+    expect(h.launches.at(-1)?.restoreWindowState).toBe(true);
+  });
+
   it("removes pending routing state when a window closes", async () => {
     const h = harness();
     await h.owner.openAdditional({ pendingProjectPath: "/project/a" });

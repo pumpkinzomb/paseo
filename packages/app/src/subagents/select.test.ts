@@ -109,6 +109,20 @@ describe("selectSubagentsForParent", () => {
           expect.objectContaining({ address: { serverId: "server-2", agentId: childId } }),
         ]),
       );
+      // Dropping the explicit parent host must not attach this ID to another host's
+      // parent. Legacy unqualified labels resolve only within the child's host.
+      useSessionStore.getState().setAgents("server-2", new Map([
+        [childId, { ...remote, labels: { "paseo.parent-agent-id": parentId } }],
+      ]));
+      const state = useSessionStore.getState();
+      expect(
+        selectSubagentsForParent(state, { serverId: SERVER_ID, parentAgentId: parentId }, EMPTY_PENDING_ARCHIVE_IDS)
+          .map((row) => row.kind === "paseo" && row.address),
+      ).toEqual([{ serverId: SERVER_ID, agentId: childId }]);
+      expect(
+        selectSubagentsForParent(state, { serverId: "server-2", parentAgentId: parentId }, EMPTY_PENDING_ARCHIVE_IDS)
+          .map((row) => row.kind === "paseo" && row.address),
+      ).toEqual([{ serverId: "server-2", agentId: childId }]);
     } finally {
       useSessionStore.getState().clearSession("server-2");
     }

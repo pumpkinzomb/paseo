@@ -215,7 +215,7 @@ describe("OpenCodeBridge", () => {
           "Paseo tool not found",
         );
         await expect(submit.execute({}, { sessionID: "disabled" })).rejects.toThrow(
-          "Paseo tools are disabled",
+          "Neko Agent tools are disabled",
         );
         await expect(submit.execute({}, { sessionID: "unrelated" })).rejects.toThrow("not bound");
         expect(calls).toEqual([{ value: "revision" }, { value: "child revision" }]);
@@ -647,7 +647,7 @@ describe("OpenCodeBridge", () => {
       await expect(
         tools.get("paseo_echo_context")!.execute({ value: "blocked" }, { sessionID: "disabled" }),
       ).rejects.toMatchObject({
-        message: "Paseo tools are disabled for this session",
+        message: "Neko Agent tools are disabled for this session",
         status: 403,
       });
       await dispose();

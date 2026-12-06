@@ -66,6 +66,9 @@ export interface TerminalOrigin {
 }
 
 export interface TerminalManager {
+  setWorkspaceAdmission?(admit: (workspaceId: string) => () => void): void;
+  /** Requires fresh ownership evidence, not a potentially stale UI mirror. */
+  countRetainedWorkspaceWriters?(workspaceId: string, worktreeRoot: string): Promise<number>;
   /**
    * Set when this host's terminals cannot be served at all (a worker from a newer Paseo holds
    * them). Callers that answer terminal requests report it instead of an empty list.

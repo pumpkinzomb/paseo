@@ -1,3 +1,13 @@
+import { AccountPoolBindingSchema } from "./account-profile-router.js";
+import { LeadContextCheckpointSchema, type LeadContextCheckpoint } from "./lead-context.js";
+import {
+  AvatarGestureAuditSchema,
+  AvatarActionAuditSchema,
+} from "@getpaseo/protocol/avatar-gesture";
+import {
+  LeadMessageReactionSchema,
+  type LeadMessageReaction,
+} from "@getpaseo/protocol/message-reaction";
 import { promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -10,13 +20,39 @@ import {
   AgentMetricSchema,
   AgentOptionControlSchema,
   AgentStatusSchema,
+  AssistantOriginalHistoryPreviewSchema,
 } from "../messages.js";
 import { toStoredAgentRecord } from "./agent-projections.js";
+import { StoredSessionContextSchema, readStoredSessionContext } from "./stored-session-context.js";
+import { StoredUsageAccountsSchema, type UsageAccountLocator } from "./stored-usage-account.js";
 import type { ManagedAgent } from "./agent-manager.js";
-import type { AgentSessionConfig } from "./agent-sdk-types.js";
+import type { AgentSessionConfig, AgentPersistenceHandle } from "./agent-sdk-types.js";
 import { AgentOwnerSchema, daemonExecutionKey, type DaemonAgentOwner } from "./agent-owner.js";
 import { controlsFromFeatures } from "@getpaseo/protocol/option-controls";
 import { foldFeatureValues } from "./option-controls.js";
+
+const StoredLeadMessageReactionSchema = z.object({
+  sessionId: z.string().min(1).max(512),
+  provider: z.string().min(1).max(128),
+  messageId: z.string().min(1).max(512),
+  emoji: LeadMessageReactionSchema,
+});
+type StoredLeadMessageReaction = z.infer<typeof StoredLeadMessageReactionSchema>;
+const MAX_LEAD_MESSAGE_REACTIONS = 1000;
+
+const NativeVoiceTranscriptSchema = z.object({
+  messageId: z.string().uuid(),
+  role: z.enum(["user", "assistant", "call"]),
+  voiceCallId: z.string().optional(),
+  text: z.string(),
+  timestamp: z.string().datetime(),
+  avatarGesture: AvatarGestureAuditSchema.optional(),
+  avatarAction: AvatarActionAuditSchema.optional(),
+  // The auxiliary conversation store also owns silent avatar replies. They are
+  // never represented as a call or assigned native_voice provenance.
+  source: z.literal("avatar_reaction").optional(),
+});
+export type StoredNativeVoiceTranscript = z.infer<typeof NativeVoiceTranscriptSchema>;
 
 const SERIALIZABLE_CONFIG_SCHEMA = z
   .object({
@@ -64,9 +100,12 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   metadata: z.record(z.string(), z.custom<JsonValue>()).default({}),
   lastStatus: AgentStatusSchema.default("closed"),
   resumeOnStartup: z.boolean().optional(),
+  resumeOnStartupForUpdate: z.boolean().optional(),
+  resumeOnStartupUpdateDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   lastModeId: z.string().nullable().optional(),
   config: SERIALIZABLE_CONFIG_SCHEMA,
   launchEnv: z.record(z.string(), z.string()).optional(),
+  accountPoolBinding: AccountPoolBindingSchema.optional().catch(undefined),
   runtimeInfo: z
     .object({
       provider: z.string(),
@@ -83,6 +122,16 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   persistence: PERSISTENCE_HANDLE_SCHEMA,
   previousSessions: z.array(PERSISTENCE_HANDLE_OBJECT_SCHEMA).optional(),
   sessionMetrics: z.array(AgentMetricSchema).optional(),
+  lastSessionContext: StoredSessionContextSchema.optional().catch(undefined),
+  usageAccounts: StoredUsageAccountsSchema.optional().catch(undefined),
+  // Private view-only data. Never projected into the public agent payload or provider context.
+  beforeRewindHistory: AssistantOriginalHistoryPreviewSchema.optional(),
+  leadContextCheckpoint: LeadContextCheckpointSchema.optional(),
+  leadMessageReactions: z
+    .array(StoredLeadMessageReactionSchema)
+    .max(MAX_LEAD_MESSAGE_REACTIONS)
+    .optional()
+    .catch(undefined),
   lastError: z.string().nullable().optional(),
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
@@ -165,6 +214,40 @@ function resolveSnapshotFields(
   return { title, createdAt: existing?.createdAt, internal };
 }
 
+function isUnownedLead(record: StoredAgentRecord) {
+  return (
+    !record.archivedAt &&
+    !record.internal &&
+    !record.owner &&
+    record.labels["paseo.role"] === "assistant" &&
+    !record.labels["paseo.parent-agent-id"]
+  );
+}
+
+function retainsUpdateCheckpoint(existing: StoredAgentRecord | null | undefined, record: StoredAgentRecord) {
+  return (
+    existing?.resumeOnStartupUpdateDigest !== undefined &&
+    isUnownedLead(record) &&
+    existing.persistence?.sessionId === record.persistence?.sessionId &&
+    existing.persistence?.provider === record.persistence?.provider &&
+    (existing.lastUserMessageAt ?? null) === (record.lastUserMessageAt ?? null) &&
+    record.lastStatus !== "error"
+  );
+}
+
+function inheritRestartIntent(existing: StoredAgentRecord | null | undefined, record: StoredAgentRecord) {
+  const updateRecovery = retainsUpdateCheckpoint(existing, record);
+  record.resumeOnStartupForUpdate = undefined;
+  record.resumeOnStartupUpdateDigest = updateRecovery
+    ? existing?.resumeOnStartupUpdateDigest
+    : undefined;
+  record.resumeOnStartup =
+    existing?.resumeOnStartup &&
+    !existing.resumeOnStartupForUpdate &&
+    record.lastStatus !== "idle" &&
+    record.lastStatus !== "error";
+}
+
 function mergeStoredAgentSnapshot(
   agent: ManagedAgent,
   existing: StoredAgentRecord | null | undefined,
@@ -192,8 +275,26 @@ function mergeStoredAgentSnapshot(
   if (previousSessions && previousSessions.length > 0) {
     record.previousSessions = previousSessions;
   }
-  record.resumeOnStartup =
-    Boolean(existing?.resumeOnStartup) && agent.lifecycle !== "idle" && agent.lifecycle !== "error";
+  if (existing?.beforeRewindHistory) record.beforeRewindHistory = existing.beforeRewindHistory;
+  if (existing?.leadContextCheckpoint) record.leadContextCheckpoint = existing.leadContextCheckpoint;
+  if (existing?.leadMessageReactions) record.leadMessageReactions = existing.leadMessageReactions;
+  const prior = existing?.usageAccounts;
+  const sameLaunch = Boolean(
+    existing && record.persistence?.sessionId &&
+    record.persistence.sessionId === existing.persistence?.sessionId &&
+    record.persistence.provider === existing.persistence?.provider &&
+    record.provider === existing.provider &&
+    record.config?.model === existing.config?.model &&
+    JSON.stringify(record.config?.providerOptions) === JSON.stringify(existing.config?.providerOptions) &&
+    JSON.stringify(record.launchEnv) === JSON.stringify(existing.launchEnv)
+  );
+  if (sameLaunch && prior?.sessionId === record.persistence?.sessionId && prior?.provider === record.provider)
+    record.usageAccounts = prior;
+  if (sameLaunch && !record.lastSessionContext && record.persistence &&
+      readStoredSessionContext(existing?.lastSessionContext, {
+        provider: record.provider, sessionId: record.persistence.sessionId, model: record.config?.model ?? null,
+      })) record.lastSessionContext = existing?.lastSessionContext;
+  inheritRestartIntent(existing, record);
   return record;
 }
 
@@ -218,6 +319,43 @@ export class AgentStorage {
   constructor(baseDir: string, logger: Logger) {
     this.baseDir = baseDir;
     this.logger = logger.child({ module: "agent", component: "agent-storage" });
+  }
+
+  private nativeVoicePath(agentId: string): string {
+    return path.join(this.baseDir, "voice-history", `${encodeURIComponent(agentId)}.voice`);
+  }
+
+  async readNativeVoiceTranscripts(agentId: string): Promise<StoredNativeVoiceTranscript[]> {
+    try {
+      return z
+        .array(NativeVoiceTranscriptSchema)
+        .parse(JSON.parse(await fs.readFile(this.nativeVoicePath(agentId), "utf8")));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  }
+
+  async appendNativeVoiceTranscript(
+    agentId: string,
+    transcript: StoredNativeVoiceTranscript,
+  ): Promise<void> {
+    const value = NativeVoiceTranscriptSchema.parse(transcript);
+    const previous = this.pendingWrites.get(agentId) ?? Promise.resolve();
+    const next = previous.then(async () => {
+      if (this.deleting.has(agentId)) throw new Error("Agent is being deleted");
+      const entries = await this.readNativeVoiceTranscripts(agentId);
+      if (!entries.some((entry) => entry.messageId === value.messageId)) {
+        entries.push(value);
+        await writeJsonFileAtomic(this.nativeVoicePath(agentId), entries);
+      }
+      return undefined;
+    });
+    const tracked = next.finally(() => {
+      if (this.pendingWrites.get(agentId) === tracked) this.pendingWrites.delete(agentId);
+    });
+    this.pendingWrites.set(agentId, tracked);
+    await tracked;
   }
 
   async initialize(): Promise<void> {
@@ -380,7 +518,8 @@ export class AgentStorage {
 
   private queueRecordMutation(
     agentId: string,
-    mutate: (existing: StoredAgentRecord | null) => StoredAgentRecord,
+    mutate: (existing: StoredAgentRecord | null) => StoredAgentRecord | null,
+    afterWrite?: () => void,
   ): Promise<void> {
     const prev = this.pendingWrites.get(agentId) ?? Promise.resolve();
     const next = prev.then(async () => {
@@ -389,7 +528,9 @@ export class AgentStorage {
       }
 
       const record = mutate(this.cache.get(agentId) ?? null);
+      if (!record) return;
       await this.writeRecord(record);
+      afterWrite?.();
       return undefined;
     });
 
@@ -442,17 +583,18 @@ export class AgentStorage {
     this.deleting.delete(agentId);
   }
 
-  async remove(agentId: string): Promise<void> {
+  async remove(agentId: string, options?: { strict?: boolean }): Promise<void> {
     await this.load();
     this.beginDelete(agentId);
     await (this.pendingWrites.get(agentId) ?? Promise.resolve());
     const paths = Array.from(this.pathsById.get(agentId) ?? []);
-    await Promise.all(
+    const deleted = await Promise.allSettled(
       paths.map(async (filePath) => {
         try {
           await fs.unlink(filePath);
         } catch (error) {
           const code = (error as NodeJS.ErrnoException).code;
+          if (options?.strict && code !== "ENOENT") throw error;
           if (code && code !== "ENOENT") {
             this.logger.warn(
               { err: error, agentId, filePath },
@@ -462,6 +604,11 @@ export class AgentStorage {
         }
       }),
     );
+    const failed = deleted.find((result) => result.status === "rejected");
+    if (failed) {
+      this.abandonDelete(agentId);
+      throw failed.reason;
+    }
 
     const workspaceId = this.workspaceById.get(agentId);
     this.workspaceById.delete(agentId);
@@ -500,6 +647,197 @@ export class AgentStorage {
         options,
       }),
     );
+  }
+
+  async recordUsageAccounts(
+    id: string,
+    provider: string,
+    sessionId: string,
+    locators: UsageAccountLocator[],
+    isCurrent: () => boolean,
+  ): Promise<void> {
+    const accounts = locators.length
+      ? StoredUsageAccountsSchema.parse({ provider, sessionId, locators })
+      : undefined;
+    await this.load();
+    await this.queueRecordMutation(id, (record) => {
+      if (
+        !isCurrent() ||
+        !record ||
+        record.internal ||
+        record.archivedAt ||
+        record.provider !== provider ||
+        record.persistence?.sessionId !== sessionId
+      )
+        return null;
+      if (JSON.stringify(record.usageAccounts) === JSON.stringify(accounts)) return null;
+      return { ...record, usageAccounts: accounts };
+    });
+  }
+
+  async saveLeadMessageReaction(
+    agentId: string,
+    input: StoredLeadMessageReaction,
+    assertCurrent: () => void,
+  ): Promise<LeadMessageReaction> {
+    await this.load();
+    const reaction = StoredLeadMessageReactionSchema.parse(input);
+    await this.queueRecordMutation(agentId, (record) => {
+      assertCurrent();
+      if (!record || !isUnownedLead(record) || record.archivedAt)
+        throw new Error("Lead conversation is not available.");
+      const previous = record.leadMessageReactions ?? [];
+      const existing = previous.find(
+        (entry) =>
+          entry.provider === reaction.provider &&
+          entry.sessionId === reaction.sessionId &&
+          entry.messageId === reaction.messageId,
+      );
+      if (existing?.emoji === reaction.emoji) return null;
+      const remaining = previous.filter((entry) => entry !== existing);
+      return {
+        ...record,
+        leadMessageReactions: [...remaining, reaction].slice(-MAX_LEAD_MESSAGE_REACTIONS),
+      };
+    });
+    const saved = this.cache
+      .get(agentId)
+      ?.leadMessageReactions?.find(
+        (entry) =>
+          entry.provider === reaction.provider &&
+          entry.sessionId === reaction.sessionId &&
+          entry.messageId === reaction.messageId,
+      );
+    if (saved?.emoji !== reaction.emoji) throw new Error("Message reaction was not saved.");
+    return saved.emoji;
+  }
+
+  async saveLeadContextCheckpoint(
+    agentId: string,
+    input: LeadContextCheckpoint,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    await this.load();
+    const checkpoint = LeadContextCheckpointSchema.parse(input);
+    await this.queueRecordMutation(agentId, (record) => {
+      assertCurrent();
+      if (!record || !isUnownedLead(record) || record.archivedAt)
+        throw new Error("Lead conversation is not available.");
+      return { ...record, leadContextCheckpoint: checkpoint };
+    });
+    if (this.cache.get(agentId)?.leadContextCheckpoint?.savedAt !== checkpoint.savedAt)
+      throw new Error("Lead context checkpoint was not saved.");
+  }
+
+  async clearLeadContextCheckpoint(agentId: string): Promise<void> {
+    if (!(await this.get(agentId))?.leadContextCheckpoint) return;
+    await this.queueRecordMutation(agentId, (record) => {
+      if (!record?.leadContextCheckpoint) return null;
+      const { leadContextCheckpoint: _discarded, ...remaining } = record;
+      return remaining;
+    });
+  }
+
+  async saveFirstLeadBeforeRewindHistory(
+    agentId: string,
+    workspaceId: string,
+    history: z.infer<typeof AssistantOriginalHistoryPreviewSchema>,
+  ): Promise<void> {
+    await this.load();
+    const parsed = AssistantOriginalHistoryPreviewSchema.parse(history);
+    if (!parsed.messages.length) return;
+    await this.queueRecordMutation(agentId, (current) =>
+      current &&
+      isUnownedLead(current) &&
+      current.workspaceId === workspaceId &&
+      !current.beforeRewindHistory
+        ? { ...current, beforeRewindHistory: parsed }
+        : null,
+    );
+  }
+
+  /** Commit a previously verified provider candidate without replacing any source audit fields. */
+  async commitPostToolAnswerBinding(
+    agentId: string,
+    expected: string,
+    replacement: AgentPersistenceHandle,
+    assertCurrent: () => void,
+    publishBinding: () => void,
+  ): Promise<void> {
+    await this.load();
+    let candidate: StoredAgentRecord | null = null;
+    await this.queueRecordMutation(
+      agentId,
+      (current) => {
+        assertCurrent();
+        if (
+          !current ||
+          current.internal ||
+          current.archivedAt ||
+          current.persistence?.sessionId !== expected ||
+          current.persistence.provider !== replacement.provider ||
+          expected === replacement.sessionId
+        )
+          throw new Error("The saved conversation changed before committing the answer.");
+        candidate = RAW_STORED_AGENT_SCHEMA.parse({
+          ...current,
+          persistence: replacement,
+          usageAccounts: undefined,
+          lastSessionContext: undefined,
+        });
+        return candidate;
+      },
+      publishBinding,
+    );
+    if (!candidate || this.cache.get(agentId)?.persistence?.sessionId !== replacement.sessionId)
+      throw new Error("The new answer binding was not saved.");
+  }
+
+  /** Host-installed update only: preserve current fields inside the serialized write lane. */
+  async checkpointInstalledUpdateLead(
+    agentId: string,
+    sessionId: string,
+    candidateDigest: string,
+  ): Promise<void> {
+    if (!/^[a-f0-9]{64}$/.test(candidateDigest)) throw new Error("Invalid update resume binding");
+    await this.load();
+    let checkpointed = false;
+    await this.queueRecordMutation(agentId, (current) => {
+      if (
+        !current ||
+        current.archivedAt ||
+        current.internal ||
+        current.owner ||
+        current.labels["paseo.role"] !== "assistant" ||
+        current.labels["paseo.parent-agent-id"] ||
+        current.persistence?.sessionId !== sessionId
+      )
+        throw new Error("Installed update lead identity changed before checkpoint");
+      checkpointed = true;
+      return { ...current, resumeOnStartupUpdateDigest: candidateDigest };
+    });
+    if (!checkpointed || this.deleting.has(agentId))
+      throw new Error("Installed update lead checkpoint was not persisted or is being deleted");
+  }
+
+  async consumeInstalledUpdateLead(
+    agentId: string,
+    sessionId: string,
+    candidateDigest: string,
+  ): Promise<StoredAgentRecord | null> {
+    let consumed: StoredAgentRecord | null = null;
+    await this.queueRecordMutation(agentId, (current) => {
+      if (
+        !current ||
+        !isUnownedLead(current) ||
+        current.persistence?.sessionId !== sessionId ||
+        current.resumeOnStartupUpdateDigest !== candidateDigest
+      )
+        return null;
+      consumed = { ...current, resumeOnStartupUpdateDigest: undefined };
+      return consumed;
+    });
+    return consumed;
   }
 
   async setTitle(agentId: string, title: string): Promise<void> {

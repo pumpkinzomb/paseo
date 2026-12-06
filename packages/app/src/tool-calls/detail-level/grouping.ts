@@ -1,3 +1,4 @@
+import { isBrowserOpening } from "@/browser-chat-preview/opening";
 import { isTurnTrigger, isTurnBoundary } from "@/agent-stream/turn-membership";
 import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import type { StreamItem, ToolCallItem, ThoughtItem } from "@/types/stream";
@@ -70,7 +71,7 @@ export function isGroupableToolCall(
   autoExpandReasoning = false,
 ): item is GroupableItem {
   if (item.kind === "thought") return !autoExpandReasoning;
-  if (item.kind !== "tool_call" || isTurnTrigger(item)) {
+  if (item.kind !== "tool_call" || isTurnTrigger(item) || isBrowserOpening(item)) {
     return false;
   }
   const descriptor = describeToolCall(item);

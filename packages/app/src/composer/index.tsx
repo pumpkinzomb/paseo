@@ -147,6 +147,16 @@ import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import { submitAgentInput } from "@/composer/submit";
+import {
+  dispatchRemoteApprovalReply,
+  selectRemoteApprovalReply,
+} from "@/project-leads/approval-reply";
+import { selectLinkedRemoteToolApprovals } from "@/project-leads/remote-approvals";
+import {
+  isIndependentLead,
+  readRemoteProjectLeads,
+  REMOTE_PROJECT_LEADS_KEY,
+} from "@getpaseo/protocol/project-lead-links";
 import { ComposerRecall } from "@/composer/recall";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { ComposerKeyboardScopeProvider, useComposerKeyboardScope } from "@/composer/keyboard-scope";
@@ -198,7 +208,8 @@ import { useCheckoutPrStatusQuery } from "@/git/use-pr-status-query";
 import { getForgePresentation } from "@/git/forge";
 import { ForgeBrandIcon } from "@/git/forge-icon";
 import { useComposerForgeAutoAttach } from "./forge-auto-attach";
-import { readClipboardImage } from "./clipboard-image";
+import { readClipboardImage, readDesktopClipboardImage } from "./clipboard-image";
+import { getDesktopHost } from "@/desktop/host";
 import { normalizeNativePastedImages, type NativePastedFile } from "./native-pasted-image";
 import { PluginResourceAttachmentPill, usePluginAttachmentPicker } from "@/plugins";
 import { resolveClientSlashCommand, type ClientSlashCommand } from "@/client-slash-commands";
@@ -379,16 +390,27 @@ function renderLeftContent(args: RenderLeftContentArgs): ReactElement | null {
 interface PendingFileAttachment {
   id: number;
   file: SelectedFile;
+  controller: AbortController;
+}
+
+interface PendingImageAttachment {
+  id: number;
+  controller: AbortController;
 }
 
 interface RenderAttachmentTrayArgs {
   serverId: string;
   selectedAttachments: ComposerAttachment[];
   pendingFiles: PendingFileAttachment[];
+  pendingImages: PendingImageAttachment[];
+  cancelPendingImage: (entry: PendingImageAttachment) => void;
   isComposerLocked: boolean;
   handleOpenAttachment: (attachment: ComposerAttachment) => void;
   handleRemoveAttachment: (index: number) => void;
+  cancelPendingFile: (entry: PendingFileAttachment) => void;
   labels: {
+    cancelUpload: string;
+    preparingImage: string;
     openImage: string;
     removeImage: string;
     removeFile: string;
@@ -402,12 +424,15 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
     serverId,
     selectedAttachments,
     pendingFiles,
+    pendingImages,
+    cancelPendingImage,
     isComposerLocked,
     handleOpenAttachment,
     handleRemoveAttachment,
+    cancelPendingFile,
     labels,
   } = args;
-  if (selectedAttachments.length === 0 && pendingFiles.length === 0) return null;
+  if (selectedAttachments.length === 0 && pendingFiles.length === 0 && pendingImages.length === 0) return null;
   return (
     <View style={styles.attachmentTray} testID="composer-attachment-tray">
       {selectedAttachments.map((attachment, index) =>
@@ -421,12 +446,31 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
           labels,
         }),
       )}
-      {pendingFiles.map(({ id, file }) => (
-        <AttachmentFrame key={id} testID="composer-pending-file-attachment">
+      {pendingImages.map((entry) => (
+        <AttachmentFrame
+          key={`image-preparing:${entry.id}`}
+          testID="composer-pending-image-attachment"
+          cancel={{
+            onPress: () => cancelPendingImage(entry),
+            accessibilityLabel: labels.cancelUpload,
+          }}
+        >
+          <AttachmentLabel icon={pendingFilePillIcon} title={labels.preparingImage} subtitle="" />
+        </AttachmentFrame>
+      ))}
+      {pendingFiles.map((entry) => (
+        <AttachmentFrame
+          key={entry.id}
+          testID="composer-pending-file-attachment"
+          cancel={{
+            onPress: () => cancelPendingFile(entry),
+            accessibilityLabel: labels.cancelUpload,
+          }}
+        >
           <AttachmentLabel
             icon={pendingFilePillIcon}
-            title={file.fileName}
-            subtitle={getFileTypeLabel(file.fileName) ?? ""}
+            title={entry.file.fileName}
+            subtitle={getFileTypeLabel(entry.file.fileName) ?? ""}
           />
         </AttachmentFrame>
       ))}
@@ -1437,9 +1481,50 @@ function ComposerContentImpl({
   const [isProcessing, setIsProcessing] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<PendingFileAttachment[]>([]);
   const nextPendingFileId = useRef(0);
+  const activeFileUploads = useRef(new Set<AbortController>());
+  const cancelPendingFile = useCallback((entry: PendingFileAttachment) => {
+    entry.controller.abort();
+    setPendingFiles((pending) => pending.filter((file) => file !== entry));
+  }, []);
+  useEffect(() => {
+    const active = activeFileUploads.current;
+    return () => {
+      for (const controller of active) controller.abort();
+      active.clear();
+    };
+  }, [serverId, agentId]);
   const isUploadingFile = pendingFiles.length > 0;
-  const [pendingNativeImagePastes, setPendingNativeImagePastes] = useState(0);
+  const [pendingImages, setPendingImages] = useState<PendingImageAttachment[]>([]);
+  const pendingImageControllers = useRef(new Set<AbortController>());
+  const nextPendingImageId = useRef(0);
   const editingSession = useComposerEditingSession(inputMode, providedEditingSession);
+  const cancelPendingImage = useCallback((entry: PendingImageAttachment) => {
+    entry.controller.abort();
+    pendingImageControllers.current.delete(entry.controller);
+    setPendingImages((pending) => pending.filter((image) => image !== entry));
+  }, []);
+  const beginImagePaste = useCallback(() => {
+    const controller = new AbortController();
+    const entry = {id: nextPendingImageId.current++, controller};
+    pendingImageControllers.current.add(controller);
+    setPendingImages((pending) => [...pending, entry]);
+    return {
+      signal: controller.signal,
+      finish: () => {
+        if (pendingImageControllers.current.delete(controller)) {
+          setPendingImages((pending) => pending.filter((image) => image !== entry));
+        }
+      },
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const controllers = pendingImageControllers.current;
+    return () => {
+      for (const controller of controllers) controller.abort();
+      controllers.clear();
+      setPendingImages([]);
+    };
+  }, [serverId, agentId, editingSession]);
   const isFullscreen = useComposerFullscreen(editingSession);
   const [sendError, setSendError] = useState<string | null>(null);
   const [isMessageInputFocused, setIsMessageInputFocused] = useState(false);
@@ -1644,6 +1729,7 @@ function ComposerContentImpl({
     | null
   >(null);
   const onSubmitMessageRef = useRef(onSubmitMessage);
+  const activeApprovalReplies = useRef(new Set<string>());
 
   const addImages = useCallback(
     (images: ImageAttachment[]) => {
@@ -1860,6 +1946,33 @@ function ComposerContentImpl({
       outgoingAttachments: ComposerAttachment[],
       forceSend?: boolean,
     ) => {
+      const sessions = useSessionStore.getState().sessions;
+      const origin = sessions[serverId];
+      const coordinator = origin?.agents.get(agentId) ?? origin?.agentDetails.get(agentId);
+      const approvals =
+        !readOnly &&
+        !isAgentRunning &&
+        !outgoingAttachments.length &&
+        !hasExternalContent &&
+        !onSubmitMessageRef.current &&
+        coordinator &&
+        isIndependentLead(coordinator)
+          ? readRemoteProjectLeads(coordinator.metadata?.[REMOTE_PROJECT_LEADS_KEY]).flatMap(
+              (lead) => {
+                const result = selectLinkedRemoteToolApprovals(
+                  serverId,
+                  lead,
+                  sessions[lead.serverId],
+                );
+                return result ? [{ lead, ...result }] : [];
+              },
+            )
+          : [];
+      const approval = selectRemoteApprovalReply(
+        outgoingMessage,
+        origin?.agentStreamTail.get(agentId),
+        approvals,
+      );
       const result = await submitAgentInput({
         message: outgoingMessage,
         attachments: outgoingAttachments,
@@ -1881,7 +1994,12 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          await submitMessage(submitText, submitAttachments);
+          if (!approval) {
+            await submitMessage(submitText, submitAttachments);
+            return;
+          }
+          await dispatchRemoteApprovalReply(approval, activeApprovalReplies.current);
+          onMessageSent?.();
         },
         clearDraft,
         getDraftRevision,
@@ -1902,6 +2020,7 @@ function ComposerContentImpl({
       });
     },
     [
+      agentId,
       allowEmptySubmit,
       beginSubmit,
       clearDraft,
@@ -1911,6 +2030,9 @@ function ComposerContentImpl({
       hasExternalContent,
       isAgentRunning,
       supportsQueue,
+      onMessageSent,
+      readOnly,
+      serverId,
       setSelectedAttachments,
       replaceUserInput,
       stagedSwitch,
@@ -1955,38 +2077,61 @@ function ComposerContentImpl({
     ],
   );
 
+  const desktopHost = getDesktopHost();
+  const readDesktopPasteImage =
+    desktopHost?.platform === "darwin" ? desktopHost.clipboard?.readImageForPaste : undefined;
+
   const handlePickImage = useCallback(async () => {
-    const newImages = await pickAndPersistImages({
-      pickImages,
-      persister: composerImageAttachmentPersister,
-    });
-    if (newImages.length === 0) return;
-    addImages(newImages);
-  }, [addImages, pickImages]);
+    const pending = beginImagePaste();
+    try {
+      const newImages = await pickAndPersistImages({
+        pickImages,
+        persister: composerImageAttachmentPersister,
+      });
+      if (!pending.signal.aborted && newImages.length > 0) addImages(newImages);
+    } catch (error) {
+      if (pending.signal.aborted) return;
+      // The native dialog has already returned; failures here are in the
+      // desktop attachment bridge or local storage, not the file picker.
+      console.error("[Composer] Failed to store picked image", {
+        errorType: error instanceof Error ? error.name : "unknown",
+      });
+      toastErrorRef.current(t("composer.errors.uploadFailed"));
+    } finally {
+      pending.finish();
+    }
+  }, [addImages, beginImagePaste, pickImages, t]);
 
   const handlePasteImage = useCallback(async () => {
+    const pending = beginImagePaste();
     try {
       const newImages = await pickAndPersistImages({
         pickImages: async () => {
-          const image = await readClipboardImage(Clipboard);
+          const image = readDesktopPasteImage
+            ? await readDesktopClipboardImage(readDesktopPasteImage)
+            : await readClipboardImage(Clipboard);
           return image ? [image] : null;
         },
         persister: composerImageAttachmentPersister,
       });
+      if (pending.signal.aborted) return;
       if (newImages.length === 0) {
         toastErrorRef.current(t("composer.errors.noClipboardImage"));
         return;
       }
       addImages(newImages);
     } catch (error) {
+      if (pending.signal.aborted) return;
       console.error("[Composer] Failed to paste clipboard image:", error);
       toastErrorRef.current(t("composer.errors.pasteImageFailed"));
+    } finally {
+      pending.finish();
     }
-  }, [addImages, t]);
+  }, [addImages, beginImagePaste, readDesktopPasteImage, t]);
 
   const handleNativePasteImages = useCallback(
     (files: readonly NativePastedFile[]) => {
-      setPendingNativeImagePastes((pending) => pending + 1);
+      const pending = beginImagePaste();
       void pickAndPersistImages({
         pickImages: async () => {
           const pasted = normalizeNativePastedImages(files);
@@ -2009,20 +2154,16 @@ function ComposerContentImpl({
         persister: composerImageAttachmentPersister,
       })
         .then((newImages) => {
-          if (newImages.length > 0) {
-            addImages(newImages);
-          }
-          return undefined;
+          if (!pending.signal.aborted && newImages.length > 0) addImages(newImages);
         })
         .catch((error) => {
+          if (pending.signal.aborted) return;
           console.error("[Composer] Failed to persist pasted image:", error);
           toastErrorRef.current(t("composer.errors.pasteImageFailed"));
         })
-        .finally(() => {
-          setPendingNativeImagePastes((pending) => Math.max(0, pending - 1));
-        });
+        .finally(pending.finish);
     },
-    [addImages, t],
+    [addImages, beginImagePaste, t],
   );
 
   const uploadSelectedFiles = useCallback(
@@ -2033,18 +2174,34 @@ function ComposerContentImpl({
         return;
       }
 
-      const placeholders = files.map((file) => ({ id: nextPendingFileId.current++, file }));
+      const placeholders = files.map((file) => ({
+        id: nextPendingFileId.current++,
+        file,
+        controller: new AbortController(),
+      }));
+      const active = activeFileUploads.current;
+      for (const { controller } of placeholders) active.add(controller);
       setPendingFiles((pending) => [...pending, ...placeholders]);
-      try {
-        const uploaded = await uploadFileAttachments({ client, files });
-        addFiles(uploaded);
-      } catch (error) {
-        console.error("[Composer] Failed to upload file:", error);
-        toastErrorRef.current(
-          error instanceof Error ? error.message : t("composer.errors.uploadFailed"),
-        );
-      } finally {
-        setPendingFiles((pending) => pending.filter((entry) => !placeholders.includes(entry)));
+      for (const entry of placeholders) {
+        const { controller, file } = entry;
+        try {
+          if (controller.signal.aborted) continue;
+          const uploaded = await uploadFileAttachments({
+            client,
+            files: [file],
+            signal: controller.signal,
+          });
+          if (!controller.signal.aborted) addFiles(uploaded);
+        } catch (error) {
+          if (controller.signal.aborted) continue;
+          console.error("[Composer] Failed to upload file:", error);
+          toastErrorRef.current(
+            error instanceof Error ? error.message : t("composer.errors.uploadFailed"),
+          );
+        } finally {
+          active.delete(controller);
+          setPendingFiles((pending) => pending.filter((file) => file !== entry));
+        }
       }
     },
     [addFiles, client, t],
@@ -2385,7 +2542,7 @@ function ComposerContentImpl({
         },
       },
     ];
-    if (isNative) {
+    if (isNative || readDesktopPasteImage) {
       items.push({
         id: "paste-image",
         label: t("composer.attachments.pasteImage"),
@@ -2420,6 +2577,7 @@ function ComposerContentImpl({
   }, [
     forgePresentation,
     handlePasteImage,
+    readDesktopPasteImage,
     handlePickFile,
     handlePickImage,
     pluginAttachments.menuItems,
@@ -2555,10 +2713,15 @@ function ComposerContentImpl({
         serverId,
         selectedAttachments,
         pendingFiles,
+        pendingImages,
+        cancelPendingImage,
         isComposerLocked,
         handleOpenAttachment,
         handleRemoveAttachment,
+        cancelPendingFile,
         labels: {
+          cancelUpload: t("common.cancel"),
+          preparingImage: t("common.loading"),
           openImage: t("composer.attachments.openImage"),
           removeImage: t("composer.attachments.removeImage"),
           removeFile: t("composer.attachments.removeFile"),
@@ -2569,12 +2732,15 @@ function ComposerContentImpl({
         },
       }),
     [
+      cancelPendingFile,
+      cancelPendingImage,
       handleOpenAttachment,
       handleRemoveAttachment,
       isComposerLocked,
       serverId,
       selectedAttachments,
       pendingFiles,
+      pendingImages,
       t,
     ],
   );
@@ -2602,7 +2768,7 @@ function ComposerContentImpl({
   );
 
   const isSubmitLoadingVisible =
-    isProcessing || isSubmitLoading || isUploadingFile || pendingNativeImagePastes > 0;
+    isProcessing || isSubmitLoading || isUploadingFile || pendingImages.length > 0;
   const isSubmitDisabled =
     isSubmitLoadingVisible || (waitForForgeAutoAttachOnSubmit && isForgeResolving);
 
@@ -2715,6 +2881,7 @@ function ComposerContentImpl({
         onAttachButtonRef={handleAttachButtonRef}
         onAddImages={addImages}
         onPasteFiles={handlePasteFiles}
+        beginImagePaste={beginImagePaste}
         onPasteImages={handleNativePasteImages}
         client={client}
         isReadyForDictation={isDictationReady}

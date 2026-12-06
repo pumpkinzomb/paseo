@@ -1,3 +1,5 @@
+import { agentBrowserPartition, type AgentBrowserScope } from "./agent-profile.js";
+
 export interface BrowserWorkspaceRegistration {
   browserId: string;
   workspaceId: string;
@@ -6,6 +8,8 @@ export interface BrowserWorkspaceRegistration {
 export interface BrowserWebContentsRegistration {
   browserId: string;
   hostWebContentsId: number;
+  agentPartition?: string;
+  agentOwner?: string;
 }
 
 export class PaseoBrowserWebviewRegistry {
@@ -18,14 +22,19 @@ export class PaseoBrowserWebviewRegistry {
     webContentsId: number;
     browserId: string;
     hostWebContentsId: number;
+    agentScope?: AgentBrowserScope;
   }): void {
+    const agentPartition = input.agentScope && agentBrowserPartition(input.agentScope);
+    const agentOwner =
+      input.agentScope && agentBrowserPartition({ ...input.agentScope, networkMode: undefined });
     const hostBrowserKey = this.hostBrowserKey(input.hostWebContentsId, input.browserId);
     const replacedWebContentsId = this.webContentsIdsByHostAndBrowserId.get(hostBrowserKey);
     const existingRegistration = this.registrationsByWebContentsId.get(input.webContentsId);
     if (
       replacedWebContentsId === input.webContentsId &&
       existingRegistration?.browserId === input.browserId &&
-      existingRegistration.hostWebContentsId === input.hostWebContentsId
+      existingRegistration.hostWebContentsId === input.hostWebContentsId &&
+      existingRegistration.agentPartition === agentPartition
     ) {
       return;
     }
@@ -39,6 +48,7 @@ export class PaseoBrowserWebviewRegistry {
     this.registrationsByWebContentsId.set(input.webContentsId, {
       browserId: input.browserId,
       hostWebContentsId: input.hostWebContentsId,
+      ...(agentPartition && agentOwner ? { agentPartition, agentOwner } : {}),
     });
     this.webContentsIdsByHostAndBrowserId.set(hostBrowserKey, input.webContentsId);
   }
@@ -69,6 +79,17 @@ export class PaseoBrowserWebviewRegistry {
       this.webContentsIdsByHostAndBrowserId.get(
         this.hostBrowserKey(hostWebContentsId, browserId),
       ) ?? null
+    );
+  }
+
+  public canAutomate(hostId: number, browserId: string, scope?: AgentBrowserScope): boolean {
+    const contentsId = this.getWebContentsIdForBrowserInHostWindow(hostId, browserId);
+    if (contentsId === null) return false;
+    const registered = this.registrationsByWebContentsId.get(contentsId);
+    if (!registered) return false;
+    return (
+      registered.agentOwner ===
+      (scope ? agentBrowserPartition({ ...scope, networkMode: undefined }) : undefined)
     );
   }
 

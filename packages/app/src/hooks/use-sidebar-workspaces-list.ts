@@ -1,6 +1,7 @@
 import { useHostFeatureAvailabilityMap } from "@/runtime/host-features";
 import { useCallback, useEffect, useMemo } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
+import { useShallow } from "zustand/shallow";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectoryServerIds } from "@/stores/session-store-hooks";
@@ -15,12 +16,16 @@ import {
   createSidebarWorkspaceEntry,
   deriveProjectStatusBucket,
   deriveSidebarLoadingState,
+  omitUnusedDefaultAssistantProjects,
   type ProjectStatusSession,
   type SidebarProjectEntry,
   type SidebarWorkspaceEntry,
   type SidebarWorkspacePlacement,
 } from "./sidebar-workspaces-view-model";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
+import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
+import { useLocalDaemonServerIdState } from "./use-is-local-daemon";
+import { resolveSidebarHostScope } from "./sidebar-host-scope";
 
 export {
   appendMissingOrderKeys,
@@ -108,21 +113,23 @@ export function useSidebarWorkspacesList(options?: {
   const storeHostFilters = useSidebarViewStore((state) => state.hostFilters);
   const hostFilters = options?.hostFilters ?? storeHostFilters;
   const reconcileHostFilters = useSidebarViewStore((state) => state.reconcileHostFilters);
+  const clearHostFilters = useSidebarViewStore((state) => state.clearHostFilters);
   const isActive = options?.enabled !== false;
+  const desktop = shouldUseDesktopDaemon();
+  const localDaemon = useLocalDaemonServerIdState();
+  const localServerId = localDaemon.status === "resolved" ? localDaemon.serverId : null;
 
-  const serverIds = useMemo(() => {
-    if (hostFilters.length === 0) {
-      return allServerIds;
-    }
-    const selected = new Set(hostFilters);
-    const matched = allServerIds.filter((id) => selected.has(id));
-    // Registry has settled but none of the pinned hosts still exist — fall back to every
-    // host rather than leaving the sidebar empty.
-    if (hostRegistryLoaded && matched.length === 0) {
-      return allServerIds;
-    }
-    return matched;
-  }, [allServerIds, hostFilters, hostRegistryLoaded]);
+  const serverIds = useMemo(
+    () =>
+      resolveSidebarHostScope({
+        serverIds: allServerIds,
+        hostFilters,
+        registryLoaded: hostRegistryLoaded,
+        desktop,
+        localServerId,
+      }),
+    [allServerIds, hostFilters, hostRegistryLoaded, desktop, localServerId],
+  );
   useEffect(() => {
     if (!isActive) return;
     const releases = serverIds.map((serverId) => runtime.acquireDirectoryDemand(serverId));
@@ -133,8 +140,16 @@ export function useSidebarWorkspacesList(options?: {
     if (!hostRegistryLoaded) {
       return;
     }
-    reconcileHostFilters(allServerIds);
-  }, [allServerIds, hostRegistryLoaded, reconcileHostFilters]);
+    if (desktop && storeHostFilters.length > 1) clearHostFilters();
+    else reconcileHostFilters(allServerIds);
+  }, [
+    allServerIds,
+    hostRegistryLoaded,
+    desktop,
+    storeHostFilters,
+    clearHostFilters,
+    reconcileHostFilters,
+  ]);
 
   const persistedProjectOrder = useSidebarOrderStore((state) => state.projectOrder ?? EMPTY_ORDER);
 
@@ -150,11 +165,26 @@ export function useSidebarWorkspacesList(options?: {
       ? workspaceSort
       : undefined;
   const { projects: hostProjects } = useWorkspaceStructure(directoryServerIds, sort);
+  const unusedPlaceholders = useSessionStore(useShallow((state) => {
+    const keys: string[] = [];
+    for (const serverId of directoryServerIds) {
+      for (const workspace of state.sessions[serverId]?.workspaces.values() ?? []) {
+        if (workspace.unusedDefaultAssistantPlaceholder && !workspace.lastUserMessageAt) {
+          keys.push(`${serverId}:${workspace.id}`);
+        }
+      }
+    }
+    return keys;
+  }));
+  const sidebarProjects = useMemo(
+    () => omitUnusedDefaultAssistantProjects(hostProjects, new Set(unusedPlaceholders)),
+    [hostProjects, unusedPlaceholders],
+  );
 
   const selectPlacements = useMemo(createSidebarWorkspacePlacementSelector, []);
   const sidebarModel = useMemo(
-    () => selectPlacements(hostProjects),
-    [hostProjects, selectPlacements],
+    () => selectPlacements(sidebarProjects),
+    [sidebarProjects, selectPlacements],
   );
 
   const projects = sidebarModel.projects.length > 0 ? sidebarModel.projects : EMPTY_PROJECTS;
@@ -193,12 +223,21 @@ export function useSidebarWorkspacesList(options?: {
     }
   }, [isActive, runtime, serverIds]);
 
-  const { isLoading, isInitialLoad, isRevalidating } = deriveSidebarLoadingState({
+  const loadingState = deriveSidebarLoadingState({
     isActive,
     serverIds,
     hydratedServerIds: directoryServerIds,
     hasProjects: projects.length > 0,
   });
+  if (
+    isActive && desktop && serverIds.length === 0 &&
+    (localDaemon.status === "loading" || !hostRegistryLoaded)
+  ) {
+    loadingState.isLoading = true;
+    loadingState.isInitialLoad = true;
+  }
+
+  const { isLoading, isInitialLoad, isRevalidating } = loadingState;
 
   // The sidebar model spreads this into the value every sidebar surface reads, so it changes only
   // when one of its fields does.

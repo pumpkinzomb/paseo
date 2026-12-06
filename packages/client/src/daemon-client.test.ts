@@ -1863,6 +1863,25 @@ test("preserves legacy fetchAgent id overload", async () => {
   await expect(responsePromise).rejects.toThrow("legacy fetch sentinel");
 });
 
+test("does not fall back to a potentially resuming history request on an older daemon", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "history-read-only",
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+  const connected = client.connect();
+  mock.triggerOpen({ features: { wholeTurnTimeline: true } });
+  await connected;
+
+  const count = mock.sent.length;
+  await expect(client.fetchAgentTimeline("agent-1", { storedOnly: true }))
+    .rejects.toThrow("does not support reading stored history");
+  expect(mock.sent).toHaveLength(count);
+});
+
 test.each([undefined, false, true])(
   "loads history with whole-turn support advertised as %s",
   async (wholeTurnTimeline) => {
@@ -2128,6 +2147,24 @@ test("honors explicit shutdownServer timeout below the session RPC default", asy
   await expect(responsePromise).rejects.toThrow(
     "No response to shutdown_server_request after 1500ms",
   );
+});
+
+test("does not request metrics from an older daemon without the capability", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+  const connection = client.connect();
+  mock.triggerOpen();
+  await connection;
+  const sentCount = mock.sent.length;
+  await expect(client.getHostMetrics()).rejects.toThrow("Update the host");
+  expect(mock.sent).toHaveLength(sentCount);
 });
 
 test("honors explicit getDaemonStatus timeout below the session RPC default", async () => {

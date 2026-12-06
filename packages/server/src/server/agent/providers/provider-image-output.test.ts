@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
   MAX_PROVIDER_IMAGE_BYTES,
+  createProviderImageStore,
   isProviderImageMarkdown,
   renderProviderImageOutputAsAssistantMarkdown,
 } from "./provider-image-output.js";
@@ -527,4 +528,28 @@ test("a busy event loop does not spend the image decode budget", async () => {
   expect(busyTurns).toBeGreaterThan(0);
   // A prior materialization can leave the shared budget nearly depleted.
   expect(decodeYields).toBeLessThanOrEqual(1);
+});
+
+
+test("keeps generated image bytes in the daemon-owned workspace and denies cross-room paths", async () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "neko-room-image-"));
+  try {
+    const a = createProviderImageStore({ cwd: home, workspaceId: "room-a" });
+    const b = createProviderImageStore({ cwd: home, workspaceId: "room-b" });
+    const png = Buffer.from("89504e470d0a1a0a616263", "hex");
+    const [first, same] = await Promise.all([a.materialize({ data: png.toString("base64"), mimeType: "image/png" }),
+      a.materialize({ data: png.toString("base64"), mimeType: "image/png" })]);
+    const second = await b.materialize({ data: png.toString("base64"), mimeType: "image/png" });
+    expect(first.path).toBe(same.path);
+    expect(first.path).not.toBe(second.path);
+    expect(readFileSync(first.path)).toEqual(png);
+    expect(await a.resolvePath(first.path)).toBe(first.path);
+    expect(await b.resolvePath(first.path)).toBeNull();
+    expect(await b.resolvePath("https://example.test/public.png")).toBe("https://example.test/public.png");
+    await expect(renderProviderImageOutputAsAssistantMarkdown({ path: first.path }, b))
+      .resolves.toMatchObject({ text: expect.not.stringContaining(first.path) });
+    await expect(a.materialize({ data: "Zm9v", mimeType: "image/png" })).rejects.toThrow("signature");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

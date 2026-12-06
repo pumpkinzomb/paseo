@@ -68,6 +68,7 @@ export interface NewWorkspaceFormProps {
   isPending: boolean;
   /** Plugin fields, drawn after the base ref. */
   pluginItems: ReactNode;
+  storageChoice?: ReactNode;
   /**
    * Where focus goes when a field's picker closes, so the user keeps typing the prompt. Without
    * one, focus returns to the field that opened the picker.
@@ -393,6 +394,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
     isCompact,
     isPending,
     pluginItems,
+    storageChoice,
     restoreFocusRef,
     project,
     host,
@@ -618,6 +620,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
         {hostField}
         {isolationField}
         {baseField}
+        {storageChoice}
         {pluginItems}
         {launchField}
         {/* Isolation and Base come and go with the project; their rows stay reserved so the
@@ -635,6 +638,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
       <View style={styles.desktopControl}>{hostField}</View>
       {isolationField ? <View style={styles.desktopControl}>{isolationField}</View> : null}
       {baseField ? <View style={styles.desktopControl}>{baseField}</View> : null}
+      {storageChoice}
       {pluginItems}
       <View style={styles.launchSpacer} pointerEvents="none" />
       {launchField}

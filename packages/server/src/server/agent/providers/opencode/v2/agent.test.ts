@@ -79,6 +79,143 @@ describe("OpenCode v2 session lifecycle", () => {
     }
   });
 
+  test.each(["enabled", "disabled", "unknown", "already compacted"] as const)(
+    "managed automatic compaction respects native OpenCode v2 setting and history (%s)",
+    async (state) => {
+      const harness = new V2Harness();
+      harness.api.config = {
+        get: async () =>
+          state === "unknown"
+            ? []
+            : [
+                { type: "document", info: { compaction: { auto: true } } },
+                ...(state === "disabled"
+                  ? [{ type: "document" as const, info: { compaction: { auto: false } } }]
+                  : []),
+              ],
+      };
+      const model = { providerID: "test", id: "model" };
+      harness.info.model = model;
+      harness.history.push({
+        id: "latest-answer",
+        type: "assistant",
+        agent: "build",
+        model,
+        content: [],
+        time: { created: 1 },
+      });
+      if (state === "already compacted")
+        harness.history.unshift({
+          id: "latest-compaction",
+          type: "compaction",
+          status: "completed",
+          reason: "auto",
+          summary: "already compacted",
+          recent: "",
+          time: { created: 2 },
+        });
+      const client = new OpenCodeV2AgentClient({
+        logger: createTestLogger(),
+        runtime: harness.runtime,
+      });
+      const session = await client.createSession({ provider: "opencode", cwd: "/tmp/project" });
+      try {
+        await expect(session.canRunAutomaticCompaction!()).resolves.toBe(state === "enabled");
+        expect(harness.prompts).toEqual([]);
+      } finally {
+        await session.close();
+        await client.shutdown();
+      }
+    },
+  );
+
+  test.each(["completed", "failed", "busy", "mismatched"] as const)(
+    "managed compaction requires its exact native OpenCode v2 result (%s)",
+    async (outcome) => {
+      const harness = new V2Harness();
+      const model = { providerID: "test", id: "model" };
+      harness.info.model = model;
+      const compact = vi
+        .fn<V2Api["session"]["compact"]>()
+        .mockImplementation(async ({ sessionID, id }) => {
+          const inputId = id ?? "missing";
+          if (outcome === "failed") {
+            harness.history.push({
+              id: inputId,
+              type: "compaction",
+              status: "failed",
+              reason: "manual",
+              time: { created: 2 },
+              error: { type: "compaction.failed", message: "native compaction failed" },
+            });
+          } else if (outcome === "completed") {
+            harness.startExecution();
+            harness.history.push({
+              id: inputId,
+              type: "compaction",
+              status: "completed",
+              reason: "manual",
+              time: { created: 2 },
+              model: { providerID: "configured-compactor", id: "summary-model" },
+              summary: "",
+              providerState: { checkpoint: "fixture-checkpoint" },
+              recent: "",
+            });
+            harness.finishExecution();
+          }
+          return {
+            id: outcome === "mismatched" ? "msg_other" : inputId,
+            sessionID,
+            type: "compaction",
+            time: { created: 2 },
+            payload: {},
+            delivery: "steer",
+          };
+        });
+      harness.api.session.compact = compact;
+      const client = new OpenCodeV2AgentClient({
+        logger: createTestLogger(),
+        runtime: harness.runtime,
+      });
+      const session = await client.createSession({ provider: "opencode", cwd: "/tmp/project" });
+      harness.active = outcome === "busy";
+      const events: AgentStreamEvent[] = [];
+      const unsubscribe = session.subscribe((event) => events.push(event));
+      try {
+        const operation = session.runManagedCompaction!();
+        if (outcome === "completed") {
+          await expect(operation).resolves.toBeUndefined();
+          const replay: AgentStreamEvent[] = [];
+          for await (const event of session.streamHistory()) replay.push(event);
+          expect(replay).toEqual([
+            expect.objectContaining({
+              type: "timeline",
+              item: expect.objectContaining({ type: "compaction", status: "completed" }),
+            }),
+          ]);
+        }
+        if (outcome === "failed")
+          await expect(operation).rejects.toThrow("native compaction failed");
+        if (outcome === "busy") await expect(operation).rejects.toThrow("session is not idle");
+        if (outcome === "mismatched")
+          await expect(operation).rejects.toThrow("mismatched compaction receipt");
+        if (outcome === "busy") expect(compact).not.toHaveBeenCalled();
+        else
+          expect(compact).toHaveBeenCalledExactlyOnceWith(
+            { sessionID: "session", id: expect.stringMatching(/^msg_/) },
+            { signal: expect.any(AbortSignal) },
+          );
+        expect(harness.prompts).toEqual([]);
+        expect(
+          events.filter((event) => event.type === "turn_started" || event.type === "timeline"),
+        ).toEqual([]);
+      } finally {
+        unsubscribe();
+        await session.close();
+        await client.shutdown();
+      }
+    },
+  );
   test("refreshes the existing location before reading a forced catalog", async () => {
     const harness = new V2Harness();
     const refreshed: string[] = [];

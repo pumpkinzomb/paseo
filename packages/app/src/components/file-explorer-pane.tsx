@@ -1,3 +1,4 @@
+import { isMissingWorkspaceFolder } from "@/file-explorer/missing-workspace-folder";
 import {
   useCallback,
   useEffect,
@@ -468,6 +469,7 @@ function TreeRowItem({
 }
 
 interface FileExplorerPaneProps {
+  workspaceFolderRecovery?: ReactElement;
   serverId: string;
   workspaceId?: string | null;
   workspaceRoot: string;
@@ -480,6 +482,7 @@ export function FileExplorerPane({
   serverId,
   workspaceId,
   workspaceRoot,
+  workspaceFolderRecovery,
   onOpenFile,
   onOpenFileToSide,
   onAddToChat,
@@ -579,6 +582,15 @@ export function FileExplorerPane({
 
   const hasInitializedRef = useRef(false);
   const wasCanFetchRef = useRef(canFetch);
+  const previousWorkspaceRoot = useRef(normalizedWorkspaceRoot);
+
+  useEffect(() => {
+    if (previousWorkspaceRoot.current === normalizedWorkspaceRoot) return;
+    previousWorkspaceRoot.current = normalizedWorkspaceRoot;
+    invalidateDirectoryListings([]);
+    selectExplorerEntry(null);
+    setPendingEdit(null);
+  }, [normalizedWorkspaceRoot, invalidateDirectoryListings, selectExplorerEntry]);
 
   useEffect(() => {
     hasInitializedRef.current = false;
@@ -1213,6 +1225,11 @@ export function FileExplorerPane({
     >
       <FileExplorerPaneContent
         error={displayedError}
+        workspaceFolderRecovery={
+          canFetch && !selectedEntryPath && isMissingWorkspaceFolder(displayedError, normalizedWorkspaceRoot)
+            ? workspaceFolderRecovery
+            : undefined
+        }
         isCompact={isCompact}
         serverId={serverId}
         workspaceRoot={normalizedWorkspaceRoot}
@@ -1293,6 +1310,7 @@ function RootCreationContextTarget({
 }
 
 interface FileExplorerPaneContentProps {
+  workspaceFolderRecovery?: ReactElement;
   error: string | null;
   isCompact: boolean;
   serverId: string;
@@ -1325,6 +1343,7 @@ function FileExplorerPaneContent(props: FileExplorerPaneContentProps) {
   const { t } = useTranslation();
   const {
     error,
+    workspaceFolderRecovery,
     isCompact,
     serverId,
     workspaceRoot,
@@ -1380,6 +1399,7 @@ function FileExplorerPaneContent(props: FileExplorerPaneContentProps) {
             <Text style={styles.retryButtonText}>{t("workspace.fileExplorer.actions.retry")}</Text>
           </Pressable>
         </View>
+        {workspaceFolderRecovery}
       </View>
     );
   }

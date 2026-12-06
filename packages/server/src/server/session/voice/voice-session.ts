@@ -1,3 +1,7 @@
+import { NativeTouchActivity, NativeTouchCues } from "./native-touch-activity.js";
+import type { AvatarActionAudit } from "@getpaseo/protocol/avatar-gesture";
+import type { AvatarGestureRoute } from "../../agent/avatar-gestures.js";
+import type { NativeVoiceConnection, NativeVoiceEvent } from "../../agent/native-voice.js";
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import type pino from "pino";
@@ -31,6 +35,14 @@ const MIN_STREAMING_SEGMENT_BYTES = Math.round(
   PCM_BYTES_PER_MS * MIN_STREAMING_SEGMENT_DURATION_MS,
 );
 const AgentIdSchema = z.guid();
+
+async function requireNativeTouchTarget(
+  valid: () => boolean,
+  validate: () => Promise<boolean>,
+): Promise<void> {
+  if (!valid() || !(await validate()) || !valid())
+    throw new Error("Native interaction call changed");
+}
 
 type ProcessingPhase = "idle" | "transcribing";
 
@@ -120,6 +132,16 @@ function convertPCMToWavBuffer(
  * abort/inspect the active agent run.
  */
 export interface VoiceSessionHost {
+  openNativeAvatar?(
+    source: object,
+    agentId: string,
+    callId: string,
+    unavailable: () => void,
+  ): {
+    delta(role: string, text: string): void;
+    done(role: string): void;
+    dispose(): void;
+  };
   emit(msg: SessionOutboundMessage): void;
   loadAgent(agentId: string): Promise<ManagedAgent>;
   reloadAgentSession(
@@ -127,12 +149,32 @@ export interface VoiceSessionHost {
     overrides: Partial<AgentSessionConfig>,
     options?: { requireVoiceSpeak?: boolean },
   ): Promise<ManagedAgent>;
+  recordNativeCall(agentId: string, voiceCallId: string, startedAt: string): Promise<void>;
+  recordNativeInteraction?(
+    agentId: string,
+    input: AvatarActionAudit,
+    voiceCallId: string,
+  ): Promise<void>;
+  registerNativeInteractions?(
+    source: object,
+    agentId: string,
+    callId: string,
+    capture: (signal: AbortSignal, validate?: () => Promise<boolean>) => AvatarGestureRoute | null,
+  ): () => void;
+  recordNativeTranscript(
+    agentId: string,
+    role: "user" | "assistant",
+    text: string,
+    messageId: string,
+    voiceCallId?: string,
+  ): Promise<void>;
   sendSpokenInput(agentId: string, text: string): Promise<void>;
   interruptAgentIfRunning(agentId: string): Promise<void>;
   hasActiveAgentRun(agentId: string | null): boolean;
 }
 
 export interface VoiceSessionOptions {
+  source?: object;
   host: VoiceSessionHost;
   logger: pino.Logger;
   sessionId: string;
@@ -176,6 +218,38 @@ export class VoiceSession {
   private processingPhase: ProcessingPhase = "idle";
 
   private isVoiceMode = false;
+  private nativeVoice: NativeVoiceConnection | null = null;
+  private nativeVoiceSelected = false;
+  private nativeVoiceCallId: string | null = null;
+  private nativeTouchActivity: NativeTouchActivity | null = null;
+  private nativeTouchCues: NativeTouchCues | null = null;
+  private releaseNativeInteractions: (() => void) | null = null;
+  private nativeGeneration = 0;
+  private readonly optionsSource?: object;
+  private nativeAvatar?: ReturnType<NonNullable<VoiceSessionHost["openNativeAvatar"]>>;
+  private nativeTranscriptWrites: Promise<void> = Promise.resolve();
+  private nativeTranscriptError: unknown;
+  private nativeTranscriptPending = 0;
+  private nativeStop: Promise<void> | null = null;
+
+  private async drainNativeTranscripts(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.nativeTranscriptWrites,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Voice transcript saving timed out")), 5000);
+        }),
+      ]);
+      if (this.nativeTranscriptError) {
+        const error = this.nativeTranscriptError;
+        this.nativeTranscriptError = undefined;
+        throw error;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   private speechInProgress = false;
 
   private readonly dictationStreamManager: DictationStreamManager;
@@ -212,6 +286,7 @@ export class VoiceSession {
   private voiceModeBaseConfig: VoiceModeBaseConfig | null = null;
 
   constructor(options: VoiceSessionOptions) {
+    this.optionsSource = options.source;
     const { host, logger, sessionId, sttLanguage, tts, stt, voice, voiceBridge, dictation } =
       options;
     this.host = host;
@@ -246,6 +321,7 @@ export class VoiceSession {
   get hasDemand(): boolean {
     return (
       this.isVoiceMode ||
+      this.nativeTranscriptPending > 0 ||
       this.dictationStreamManager.hasDemand ||
       this.processingPhase !== "idle" ||
       this.audioBuffer !== null ||
@@ -255,6 +331,68 @@ export class VoiceSession {
 
   isActiveForAgent(agentId: string): boolean {
     return this.isVoiceMode && this.voiceModeAgentId === agentId;
+  }
+
+  isNativeForAgent(agentId: string): boolean {
+    return this.nativeVoiceSelected && this.voiceModeAgentId === agentId;
+  }
+
+  captureAvatarInteraction(
+    agentId: string,
+    signal: AbortSignal,
+    validate?: () => Promise<boolean>,
+  ): AvatarGestureRoute | null {
+    if (!this.isNativeForAgent(agentId)) return null;
+    const connection = this.nativeVoice,
+      callId = this.nativeVoiceCallId,
+      generation = this.nativeGeneration;
+    const activity = this.nativeTouchActivity;
+    const cues = this.nativeTouchCues;
+    const record = this.host.recordNativeInteraction;
+    if (!connection?.appendInteraction || !callId || !record)
+      throw new Error("This native call cannot receive avatar interactions");
+    const valid = () =>
+      !this.closed &&
+      !signal.aborted &&
+      generation === this.nativeGeneration &&
+      this.nativeVoiceCallId === callId &&
+      this.nativeTouchActivity === activity &&
+      this.nativeTouchCues === cues &&
+      !this.nativeStop &&
+      this.nativeVoice === connection &&
+      this.isNativeForAgent(agentId);
+    return {
+      valid,
+      whenReady: () => () => {},
+      deliver: async (input) => {
+        const revision = cues?.begin();
+        const validateInput = validate ?? (async () => valid());
+        await requireNativeTouchTarget(valid, validateInput);
+        const state = activity?.state() ?? "unknown";
+        let dispatched = false;
+        if (cues && revision !== undefined && state === "quiet")
+          dispatched = await cues.tryDispatch(revision, input, signal, validateInput);
+        if (!dispatched) {
+          await requireNativeTouchTarget(valid, validateInput);
+          // Always admit nonverbal input promptly, even throughout long speech.
+          // Only an optional SAME-event speakable cue waits for observed quiet.
+          await connection.appendInteraction!(input, signal);
+        }
+        if (!valid()) throw new Error("Native interaction call changed during acceptance");
+        await record(agentId, input, callId);
+        this.sessionLogger.debug(
+          {
+            eventId: input.eventId,
+            callId,
+            route: dispatched ? "realtime-reaction" : "quiet-context",
+          },
+          "Native avatar input accepted",
+        );
+        if (!dispatched && cues && revision !== undefined && validate && state !== "unknown")
+          cues.defer(revision, input, signal, validate);
+        return "delivered";
+      },
+    };
   }
 
   handleDictationChunk(params: {
@@ -481,6 +619,291 @@ export class VoiceSession {
     }
   }
 
+  async handleNativeVoiceCatalog(
+    msg: Extract<SessionInboundMessage, { type: "voice.native.catalog.request" }>,
+  ): Promise<void> {
+    let voices: string[] = [];
+    let error: string | null = null;
+    try {
+      const agent = await this.host.loadAgent(msg.agentId);
+      if (!agent.session?.listNativeVoices)
+        throw new Error("This agent does not support a native voice catalog");
+      voices = await agent.session.listNativeVoices();
+    } catch (failure) {
+      error = getErrorMessage(failure);
+    }
+    this.emit({
+      type: "voice.native.catalog.response",
+      payload: { requestId: msg.requestId, agentId: msg.agentId, version: "v3", voices, error },
+    });
+  }
+
+  async handleNativeVoiceOffer(
+    msg: Extract<SessionInboundMessage, { type: "voice.native.start.request" }>,
+    stillAllowed: () => boolean = () => true,
+  ): Promise<void> {
+    try {
+      const connection = await this.tryEnableNativeVoice(msg.agentId, msg.offerSdp, msg.voice, stillAllowed);
+      if (this.closed || this.nativeVoice !== connection || !this.nativeVoiceCallId)
+        throw new Error("Native voice owner changed during signaling");
+      if (msg.avatarReactions && connection.reactToInteraction) {
+        const activity = new NativeTouchActivity();
+        this.nativeTouchActivity = activity;
+        const generation = this.nativeGeneration,
+          callId = this.nativeVoiceCallId;
+        this.nativeTouchCues = new NativeTouchCues(
+          activity,
+          () =>
+            !this.closed &&
+            !this.nativeStop &&
+            this.nativeVoice === connection &&
+            this.nativeTouchActivity === activity &&
+            this.nativeGeneration === generation &&
+            this.nativeVoiceCallId === callId &&
+            this.isNativeForAgent(msg.agentId),
+          (input, signal) => connection.reactToInteraction!(input, signal),
+          (error, input) =>
+            this.sessionLogger.warn(
+              { err: error, eventId: input.eventId, callId },
+              "Optional native avatar cue was not accepted",
+            ),
+        );
+      }
+      this.emit({
+        type: "voice.native.start.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          accepted: true,
+          answerSdp: connection.answerSdp,
+          error: null,
+          ...(this.nativeTouchActivity && this.nativeVoiceCallId
+            ? { avatarReactionCallId: this.nativeVoiceCallId }
+            : {}),
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "voice.native.start.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          accepted: false,
+          answerSdp: null,
+          error: getErrorMessage(error),
+        },
+      });
+    }
+  }
+
+  async handleNativeVoiceActivity(
+    msg: Extract<SessionInboundMessage, { type: "voice.native.activity.request" }>,
+  ): Promise<void> {
+    let error: string | null = null;
+    try {
+      if (
+        !this.isNativeForAgent(msg.agentId) ||
+        msg.callId !== this.nativeVoiceCallId ||
+        !this.nativeTouchActivity ||
+        this.closed
+      )
+        throw new Error("Native voice activity owner changed");
+      this.nativeTouchActivity.update(msg.sequence, {
+        known: msg.known,
+        inputActive: msg.inputActive,
+        outputActive: msg.outputActive,
+      });
+    } catch (failure) {
+      error = getErrorMessage(failure);
+    }
+    this.emit({
+      type: "voice.native.activity.response",
+      payload: { requestId: msg.requestId, accepted: error === null, error },
+    });
+  }
+
+  private async tryEnableNativeVoice(
+    agentId: string,
+    offerSdp: string,
+    voice: string | undefined,
+    stillAllowed: () => boolean,
+  ): Promise<NativeVoiceConnection> {
+    if (!stillAllowed()) throw new Error("Voice source no longer permitted");
+    const agent = await this.host.loadAgent(agentId);
+    if (this.closed || !stillAllowed()) throw new Error("Voice source is closed or no longer permitted");
+    if (this.nativeTranscriptPending > 0)
+      throw new Error("Previous voice transcripts are still saving");
+    if (this.nativeTranscriptError) await this.drainNativeTranscripts();
+    if (!agent.session?.startNativeVoice)
+      throw new Error("This agent does not support native voice");
+    if (this.nativeVoiceSelected) throw new Error("Native voice is already active or starting");
+    if (this.isVoiceMode || this.nativeVoice) await this.disableVoiceModeForActiveAgent(true);
+    const generation = ++this.nativeGeneration;
+    const voiceCallId = uuidv4();
+    const startedAt = new Date().toISOString();
+    let callRecorded = false;
+    const pendingEvents: NativeVoiceEvent[] = [];
+    this.nativeVoiceSelected = true;
+    this.voiceModeAgentId = agentId;
+    let startedConnection: NativeVoiceConnection | undefined;
+    try {
+      // Reserve ownership during bootstrap too: another socket must never route a
+      // touch into an ordinary turn while this agent's native call is starting.
+      if (this.optionsSource)
+        this.releaseNativeInteractions =
+          this.host.registerNativeInteractions?.(
+            this.optionsSource,
+            agentId,
+            voiceCallId,
+            (signal, validate) => this.captureAvatarInteraction(agentId, signal, validate),
+          ) ?? null;
+      if (!stillAllowed()) throw new Error("Voice source no longer permitted");
+      const connection = await agent.session.startNativeVoice(
+        offerSdp,
+        (event) => {
+          if (!this.closed && generation === this.nativeGeneration) {
+            if (callRecorded) this.handleNativeVoiceEvent(agentId, event, voiceCallId);
+            // Partial speech from before this call was recorded is never replayed into the avatar.
+            else if (event.type !== "transcript_delta") pendingEvents.push(event);
+          }
+        },
+        voice,
+      );
+      startedConnection = connection;
+      if (this.closed || generation !== this.nativeGeneration || !stillAllowed()) {
+        throw new Error("Native voice startup was cancelled");
+      }
+      await this.host.recordNativeCall(agentId, voiceCallId, startedAt);
+      if (this.closed || generation !== this.nativeGeneration || !stillAllowed()) {
+        throw new Error("Native voice startup was cancelled");
+      }
+      callRecorded = true;
+      this.nativeVoiceCallId = voiceCallId;
+      this.openNativeAvatarForCall(agentId, voiceCallId);
+      for (const event of pendingEvents) this.handleNativeVoiceEvent(agentId, event, voiceCallId);
+      pendingEvents.length = 0;
+      if (this.closed || generation !== this.nativeGeneration)
+        throw new Error("Native voice closed during startup");
+      this.nativeVoice = connection;
+      this.isVoiceMode = true;
+      return connection;
+    } catch (error) {
+      await this.closeFailedNativeStartup(generation, agentId, startedConnection);
+      throw error;
+    }
+  }
+
+  private openNativeAvatarForCall(agentId: string, voiceCallId: string) {
+    if (this.optionsSource)
+      this.nativeAvatar = this.host.openNativeAvatar?.(
+        this.optionsSource,
+        agentId,
+        voiceCallId,
+        () => {
+          this.emit({
+            type: "activity_log",
+            payload: {
+              id: uuidv4(),
+              timestamp: new Date(),
+              type: "system",
+              content: "Native avatar expressions are unavailable for this call. Voice continues.",
+            },
+          });
+        },
+      );
+  }
+
+  private async closeFailedNativeStartup(
+    generation: number,
+    agentId: string,
+    startedConnection?: NativeVoiceConnection,
+  ) {
+    if (generation === this.nativeGeneration) {
+      this.nativeTouchCues?.close();
+      this.nativeTouchCues = null;
+      this.nativeTouchActivity?.close();
+      this.nativeTouchActivity = null;
+      this.releaseNativeInteractions?.();
+      this.releaseNativeInteractions = null;
+      this.nativeAvatar?.dispose();
+      this.nativeAvatar = undefined;
+      this.nativeVoice = null;
+      this.nativeVoiceSelected = false;
+      this.nativeVoiceCallId = null;
+      this.isVoiceMode = false;
+      this.voiceModeAgentId = null;
+    }
+    // Covers failures after the provider accepted the call (e.g. recording or
+    // avatar setup); cleanup must not leave an unowned audio connection running.
+    if (startedConnection)
+      await startedConnection.stop().catch((cleanupError: unknown) => {
+        this.sessionLogger.warn(
+          { err: cleanupError, agentId },
+          "Failed to close cancelled native voice startup",
+        );
+      });
+  }
+
+  private handleNativeVoiceEvent(
+    agentId: string,
+    event: NativeVoiceEvent,
+    voiceCallId: string,
+  ): void {
+    if (event.type === "transcript_delta") {
+      this.nativeAvatar?.delta(event.role, event.delta);
+    } else if (event.type === "transcript") {
+      this.nativeAvatar?.done(event.role);
+      if ((event.role === "user" || event.role === "assistant") && event.text.trim()) {
+        const role = event.role;
+        const messageId = uuidv4();
+        this.nativeTranscriptPending += 1;
+        this.nativeTranscriptWrites = this.nativeTranscriptWrites
+          .then(() =>
+            this.host.recordNativeTranscript(agentId, role, event.text, messageId, voiceCallId),
+          )
+          .catch((error: unknown) => {
+            this.nativeTranscriptError = error;
+            this.sessionLogger.error({ err: error, agentId }, "Failed to save voice transcript");
+          })
+          .finally(() => {
+            this.nativeTranscriptPending -= 1;
+            this.onIdle?.();
+          });
+      }
+      if (event.role === "user" && event.text.trim())
+        this.emit({
+          type: "transcription_result",
+          payload: {
+            text: event.text,
+            requestId: uuidv4(),
+          },
+        });
+    } else {
+      this.nativeTouchCues?.close();
+      this.nativeTouchCues = null;
+      this.nativeTouchActivity?.close();
+      this.nativeTouchActivity = null;
+      this.releaseNativeInteractions?.();
+      this.releaseNativeInteractions = null;
+      this.nativeAvatar?.dispose();
+      this.nativeAvatar = undefined;
+      ++this.nativeGeneration;
+      this.nativeVoice = null;
+      this.nativeVoiceCallId = null;
+      this.nativeVoiceSelected = false;
+      this.isVoiceMode = false;
+      this.voiceModeAgentId = null;
+      this.emit({
+        type: "voice_session_ended",
+        payload: {
+          agentId,
+          error: event.type === "error" ? event.message : event.reason,
+        },
+      });
+      this.onIdle?.();
+    }
+  }
+
   private parseVoiceTargetAgentId(rawId: string, source: string): string {
     const parsed = AgentIdSchema.safeParse(rawId.trim());
     if (!parsed.success) {
@@ -531,33 +954,60 @@ export class VoiceSession {
   }
 
   private async disableVoiceModeForActiveAgent(restoreAgentConfig: boolean): Promise<void> {
-    await this.stopVoiceTurnController();
-
-    const agentId = this.voiceModeAgentId;
-    if (!agentId) {
-      this.voiceModeBaseConfig = null;
-      return;
+    this.nativeTouchCues?.close();
+    this.nativeTouchCues = null;
+    this.nativeTouchActivity?.close();
+    this.nativeTouchActivity = null;
+    this.releaseNativeInteractions?.();
+    this.releaseNativeInteractions = null;
+    this.nativeAvatar?.dispose();
+    this.nativeAvatar = undefined;
+    const native = this.nativeVoice;
+    if (!native) ++this.nativeGeneration; // Cancel an offer still starting.
+    if (native && !this.nativeStop) {
+      this.nativeStop = native.stop().finally(() => {
+        ++this.nativeGeneration;
+        this.nativeVoice = null;
+      });
     }
-
-    this.unregisterVoiceSpeakHandler?.(agentId);
-    this.unregisterVoiceCallerContext?.(agentId);
-
-    if (restoreAgentConfig && this.voiceModeBaseConfig) {
-      const baseConfig = this.voiceModeBaseConfig;
+    try {
+      await this.nativeStop;
+    } catch (error) {
+      this.sessionLogger.warn({ err: error }, "Failed to stop native voice connection");
+    } finally {
+      this.nativeStop = null;
+      this.nativeVoiceSelected = false;
+      this.nativeVoiceCallId = null;
+      this.isVoiceMode = false;
+    }
+    const agentId = this.voiceModeAgentId;
+    try {
+      await this.drainNativeTranscripts();
+    } finally {
       try {
-        await this.host.reloadAgentSession(agentId, {
-          systemPrompt: buildVoiceModeSystemPrompt(baseConfig.systemPrompt, false),
-        });
-      } catch (error) {
-        this.sessionLogger.warn(
-          { err: error, agentId },
-          "Failed to restore agent config while disabling voice mode",
-        );
+        await this.stopVoiceTurnController();
+        if (agentId && restoreAgentConfig && this.voiceModeBaseConfig) {
+          const baseConfig = this.voiceModeBaseConfig;
+          try {
+            await this.host.reloadAgentSession(agentId, {
+              systemPrompt: buildVoiceModeSystemPrompt(baseConfig.systemPrompt, false),
+            });
+          } catch (error) {
+            this.sessionLogger.warn(
+              { err: error, agentId },
+              "Failed to restore agent config while disabling voice mode",
+            );
+          }
+        }
+      } finally {
+        if (agentId) {
+          this.unregisterVoiceSpeakHandler?.(agentId);
+          this.unregisterVoiceCallerContext?.(agentId);
+        }
+        this.voiceModeBaseConfig = null;
+        this.voiceModeAgentId = null;
       }
     }
-
-    this.voiceModeBaseConfig = null;
-    this.voiceModeAgentId = null;
   }
 
   private handleDictationManagerMessage(msg: DictationStreamOutboundMessage): void {
@@ -760,12 +1210,20 @@ export class VoiceSession {
   async handleAudioChunk(
     msg: Extract<SessionInboundMessage, { type: "voice_audio_chunk" }>,
   ): Promise<void> {
+    // WebRTC media goes directly through the negotiated peer, never the local STT pipeline.
+    if (this.nativeVoiceSelected) return;
     if (!this.isVoiceMode) {
       this.sessionLogger.warn(
         "Received voice_audio_chunk while voice mode is disabled; transcript will be emitted but voice assistant turn is skipped",
       );
     }
 
+    await this.handleLocalAudioChunk(msg);
+  }
+
+  private async handleLocalAudioChunk(
+    msg: Extract<SessionInboundMessage, { type: "voice_audio_chunk" }>,
+  ): Promise<void> {
     const chunkFormat = msg.format || "audio/wav";
 
     if (this.isVoiceMode) {
@@ -1099,6 +1557,13 @@ export class VoiceSession {
    * Handle abort request from client
    */
   async handleAbort(): Promise<void> {
+    if (this.nativeVoiceSelected) {
+      const agentId = this.voiceModeAgentId;
+      await this.disableVoiceModeForActiveAgent(false);
+      if (agentId) this.emit({ type: "voice_session_ended", payload: { agentId, error: null } });
+      this.onIdle?.();
+      return;
+    }
     this.sessionLogger.info(
       { phase: this.processingPhase },
       `Abort request, phase: ${this.processingPhase}`,
@@ -1323,6 +1788,13 @@ export class VoiceSession {
   cancel(): void {
     if (this.closed) return;
     this.closed = true;
+    this.nativeTouchCues?.close();
+    this.nativeTouchCues = null;
+    this.nativeTouchActivity?.close();
+    this.nativeTouchActivity = null;
+    this.nativeAvatar?.dispose();
+    this.nativeAvatar = undefined;
+    ++this.nativeGeneration;
     this.abortController.abort();
     this.clearBufferTimeout();
     this.pendingAudioSegments = [];

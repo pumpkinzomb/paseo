@@ -106,13 +106,17 @@ export async function discover(
   const present: UsageAccount[] = [];
   for (const input of candidates) {
     const auth = await readAuth(input, lookup);
-    if (auth)
+    if (auth) {
+      const { key, label, verified } = accountIdentity(auth, input);
+      const nativeAccount = verified && scope.kind === "session" &&
+        scope.provider === "codex" && input.route.store === "codex";
       present.push({
-        ...accountIdentity(auth, input),
+        key, label,
         harness: harnessLabel(input),
         provider: providerId(input.route.store),
-        input,
+        input: nativeAccount ? { ...input, expectedAccountKey: key } : input,
       });
+    }
   }
   return present;
 }
@@ -328,6 +332,11 @@ export async function fetchUsage(
 ): Promise<UsageReport> {
   const auth = await readAuth(input, lookup);
   if (!auth) throw new Error("Codex login store no longer exists");
+  if (input.expectedAccountKey) {
+    const identity = accountIdentity(auth, input);
+    if (input.route.store !== "codex" || !identity.verified || identity.key !== input.expectedAccountKey)
+      throw new Error("Codex login changed; verify the agent's account again");
+  }
   const refreshedBy = providerId(input.route.store);
   if (auth.expires !== undefined && auth.expires <= (lookup.now ?? Date.now)())
     return unavailable({
@@ -438,23 +447,33 @@ function claimString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function accountIdentity(auth: Auth, input: CodexUsageInput): { key: string; label?: string } {
+function accountIdentity(
+  auth: Auth,
+  input: CodexUsageInput,
+): { key: string; label?: string; verified: boolean } {
   const access = jwtClaims(auth.token);
   const id = jwtClaims(auth.idToken);
   const accessAuth = claimObject(access, "https://api.openai.com/auth");
   const idAuth = claimObject(id, "https://api.openai.com/auth");
-  const key =
-    auth.accountId ??
-    claimString(accessAuth?.["chatgpt_account_id"]) ??
-    claimString(access?.["chatgpt_account_id"]) ??
-    claimString(idAuth?.["chatgpt_account_id"]);
+  const candidates = [
+    auth.accountId,
+    claimString(accessAuth?.["chatgpt_account_id"]),
+    claimString(access?.["chatgpt_account_id"]),
+    claimString(idAuth?.["chatgpt_account_id"]),
+  ].filter((value): value is string => !!value);
+  const key = candidates[0];
+  const verified = key !== undefined && candidates.every((candidate) => candidate === key);
 
   const label =
     claimString(claimObject(access, "https://api.openai.com/profile")?.["email"]) ??
     claimString(access?.["email"]) ??
     claimString(claimObject(id, "https://api.openai.com/profile")?.["email"]) ??
     claimString(id?.["email"]);
-  return { key: key ?? hashAccountKey(JSON.stringify(input.route)), ...(label ? { label } : {}) };
+  return {
+    key: key ?? hashAccountKey(JSON.stringify(input.route)),
+    verified,
+    ...(label ? { label } : {}),
+  };
 }
 
 function harnessLabel(input: CodexUsageInput): string {

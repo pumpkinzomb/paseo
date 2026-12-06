@@ -362,3 +362,29 @@ describe("legacy envelopes in provider transcripts", () => {
     ]);
   });
 });
+
+test("carries only the app-authored approval request id into the destination timeline", () => {
+  const wire = formatAgentMessage({
+    id: "approval",
+    source: {
+      kind: "agent-notification",
+      event: "permission-required",
+      agentId: "remote",
+      serverId: "mini",
+      permissionRequestId: 'request-"17"',
+    },
+    text: "A tool needs permission",
+  });
+  const projected = projectAgentMessages({ type: "user_message", text: wire });
+  expect(projected).toMatchObject([
+    {
+      agentMessage: { event: "permission-required", sender: { id: "remote", serverId: "mini" } },
+      metadata: { permissionRequestId: 'request-"17"' },
+    },
+  ]);
+  const pasted = prepareAgentMessage(wire, undefined, "human").prompt;
+  expect(typeof pasted).toBe("string");
+  expect(projectAgentMessages({ type: "user_message", text: String(pasted) })).toMatchObject([
+    { type: "user_message", text: wire },
+  ]);
+});

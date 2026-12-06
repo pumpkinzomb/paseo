@@ -17,6 +17,7 @@ import {
   resolveModelBrowserKeyCommand,
   resolveModelBrowserNavItems,
   resolveModelBrowserProjection,
+  groupModelBrowserProviders,
 } from "./model-browser-view";
 
 function provider(
@@ -674,5 +675,26 @@ describe("model browser keyboard navigation", () => {
         focusedControlOwnsEnter: false,
       }),
     ).toBeNull();
+  });
+});
+
+describe("model browser provider sections", () => {
+  it("groups advertised execution profiles separately without dropping or reordering rows within either group", () => {
+    const cursor = { ...provider("cursor", "Cursor"), source: "custom" as const };
+    const legacy = provider("legacy", "Legacy");
+    const codex = { ...provider("codex", "Codex"), source: "builtin" as const };
+    const traderCodex = {
+      ...provider("trader-company-codex", "운용사 Codex Sol"),
+      source: "custom" as const,
+      modelSelection: { kind: "error" as const, message: "CLI unavailable" },
+    };
+    const traderClaude = {
+      ...provider("trader-company-claude", "운용사 Claude"),
+      source: "custom" as const,
+    };
+    expect(groupModelBrowserProviders([traderCodex, cursor, codex, traderClaude, legacy])).toEqual({
+      standard: [cursor, codex, legacy],
+      additional: [traderCodex, traderClaude],
+    });
   });
 });

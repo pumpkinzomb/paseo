@@ -202,6 +202,31 @@ export const PASEO_TOOL_CATALOG = {
     context: targetAgent(),
     detail: { inputOrder: ["agentId"] },
   },
+  list_project_leads: {
+    label: "List managed project Leads",
+    completedLabel: "Listed managed project Leads",
+    detail: { outputFields: ["leads"] },
+  },
+  unlink_project_lead: {
+    label: "Remove lead link",
+    completedLabel: "Removed lead link",
+    context: targetAgent(),
+    detail: { inputOrder: ["agentId", "serverId"], outputFields: ["removed"] },
+  },
+  list_owned_archived_worker_sessions: {
+    label: "Review archived workers",
+    completedLabel: "Reviewed archived workers",
+    detail: { inputOrder: ["afterAgentId"], outputFields: ["workers", "nextAfterAgentId"] },
+  },
+  delete_owned_worker_session: {
+    label: "Permanently clean up workers",
+    completedLabel: "Finished worker cleanup",
+    context: targetAgent(),
+    detail: {
+      inputOrder: ["agentId", "agentIds", "confirmPermanentDeletion"],
+      outputFields: ["deletedAgentId", "deletedAgentIds", "retained"],
+    },
+  },
   kill_agent: {
     label: "Kill agent",
     completedLabel: "Killed agent",
@@ -371,6 +396,19 @@ export const PASEO_TOOL_CATALOG = {
   delete_schedule: {
     label: "Delete schedule",
     completedLabel: "Deleted schedule",
+    context: field("id"),
+    detail: { inputOrder: ["id"] },
+  },
+  list_heartbeats: { label: "List heartbeats", completedLabel: "Listed heartbeats" },
+  pause_heartbeat: {
+    label: "Pause heartbeat",
+    completedLabel: "Paused heartbeat",
+    context: field("id"),
+    detail: { inputOrder: ["id"] },
+  },
+  resume_heartbeat: {
+    label: "Resume heartbeat",
+    completedLabel: "Resumed heartbeat",
     context: field("id"),
     detail: { inputOrder: ["id"] },
   },

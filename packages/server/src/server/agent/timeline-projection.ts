@@ -817,6 +817,17 @@ export class TimelineProjection {
     return lastAssistantMessageText(this.rows);
   }
 
+  setLeadMessageReaction(
+    seq: number,
+    reaction: NonNullable<Extract<AgentTimelineItem, { type: "user_message" }>["leadReaction"]>,
+  ): void {
+    const index = this.rows.findIndex((row) => row.seq === seq && row.item.type === "user_message");
+    if (index < 0) throw new Error("The target message is no longer available.");
+    const row = this.rows[index];
+    if (row.item.type !== "user_message") throw new Error("Not a user message.");
+    this.rows[index] = { ...row, item: { ...row.item, leadReaction: reaction } };
+  }
+
   enrichSubmittedUserMessage(
     clientMessageId: string,
     providerMessageId: string,

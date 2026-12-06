@@ -1,3 +1,8 @@
+import { useHostFeature } from "@/runtime/host-features";
+import { LatestAssistantAnswerActions } from "./latest-assistant-answer-actions";
+import { getLaterAnswerContext } from "./later-answer-context";
+import { getPlainAssistantTurnIssue } from "./plain-assistant-turn";
+import { useLinkedRemoteApprovals } from "@/project-leads/use-linked-remote-approvals";
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import React, {
@@ -73,7 +78,7 @@ import {
   useAgentUserMessageExpansion,
 } from "@/components/user-message/expansion-context";
 import { ToolCallSheetProvider } from "@/components/tool-call-sheet";
-import { createStreamPresentation } from "./presentation";
+import { createStreamPresentation, isVisibleTaskChatItem } from "./presentation";
 import { OverviewToolCallGroupView } from "@/tool-calls/detail-level/overview/view";
 import { IndentRail } from "@/components/indent-rail";
 import { TurnSummaryLine } from "./turn-collapse/summary-line";
@@ -95,6 +100,7 @@ import {
   type InFlightTurnForkHandler,
   type TurnContentStrategy,
 } from "./turn-footer";
+import { getFirstResponseStatus } from "./first-response-wait";
 import { resolveBottomOverlayTailInset } from "./bottom-overlay-inset";
 import { layoutStream, type StreamLayoutItem } from "./layout";
 import {
@@ -114,7 +120,9 @@ import {
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useForkAgent } from "@/hooks/use-fork-agent";
-import { isWeb } from "@/constants/platform";
+import { getIsElectron, isWeb } from "@/constants/platform";
+import { BrowserChatPreview } from "@/browser-chat-preview/card";
+import { readOpenedBrowserId } from "@/browser-chat-preview/opening";
 import type { Theme } from "@/styles/theme";
 import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import { useRetainedPanelActive } from "@/components/retained-panel";
@@ -126,7 +134,11 @@ function renderLiveAuxiliaryNode(input: {
   turnFooter: ReactNode;
   bottomOverlayInset: number;
 }): ReactNode {
-  if (!input.pendingPermissions && !input.turnFooter && input.bottomOverlayInset === 0) {
+  if (
+    !input.pendingPermissions &&
+    !input.turnFooter &&
+    input.bottomOverlayInset === 0
+  ) {
     return null;
   }
   return (
@@ -250,6 +262,7 @@ export interface AgentStreamViewProps {
   serverId?: string;
   context: AgentScreenAgent;
   streamItems: StreamItem[];
+  internalReportSenderKeys?: ReadonlySet<string>;
   streamHead?: StreamItem[];
   pendingPermissions: Map<string, PendingPermission>;
   pendingMessageSubmissions?: readonly PendingMessageSubmission[];
@@ -351,6 +364,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       serverId,
       context,
       streamItems,
+      internalReportSenderKeys,
       streamHead: providedStreamHead,
       pendingPermissions,
       pendingMessageSubmissions = EMPTY_PENDING_MESSAGE_SUBMISSIONS,
@@ -398,6 +412,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 
     // Get serverId (fallback to agent's serverId if not provided)
     const resolvedServerId = serverId ?? context.serverId ?? "";
+    const browserPreviewWorkspaceKey = context.workspaceId
+      ? buildWorkspaceTabPersistenceKey({
+          serverId: resolvedServerId,
+          workspaceId: context.workspaceId,
+        })
+      : null;
     const transformTimelineItem = useInstalledTimelineTransform(resolvedServerId);
 
     const client = useSessionStore((state) => state.sessions[resolvedServerId]?.client ?? null);
@@ -531,6 +551,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const effectiveStreamHead = useRetainedValue(streamHead, isActive);
     const effectiveTurnPresentation = useRetainedValue(turnPresentation, isActive);
     const isTurnActive = effectiveTurnPresentation.isActive;
+    const effectiveReportSenderKeys = useRetainedValue(internalReportSenderKeys, isActive);
+    const isVisibleChatItem = useCallback(
+      (item: StreamItem) => isVisibleTaskChatItem(item, resolvedServerId, effectiveReportSenderKeys),
+      [resolvedServerId, effectiveReportSenderKeys],
+    );
     const presentStream = useMemo(() => createStreamPresentation(), []);
     const presentation = useMemo(
       () =>
@@ -538,6 +563,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           tail: effectiveStreamItems,
           head: effectiveStreamHead ?? EMPTY_STREAM_HEAD,
           transform: transformTimelineItem,
+          serverId: resolvedServerId,
+          internalReportSenderKeys: effectiveReportSenderKeys,
           display: chatDisplay,
           autoExpandReasoning,
           expandedTurnHostIds,
@@ -549,6 +576,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         effectiveStreamItems,
         effectiveStreamHead,
         transformTimelineItem,
+        resolvedServerId,
+        effectiveReportSenderKeys,
         chatDisplay,
         autoExpandReasoning,
         expandedTurnHostIds,
@@ -629,8 +658,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       agentId,
       serverId: resolvedServerId,
       timelineEpoch,
-      tail: effectiveStreamItems,
-      head: effectiveStreamHead,
+      tail: effectiveStreamItems.filter(isVisibleChatItem),
+      head: effectiveStreamHead?.filter(isVisibleChatItem),
       enabled: outlineRail.enabled,
       viewportRef,
       onJumpError: handleTimelineHistoryLoadError,
@@ -737,6 +766,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             messageId={item.messageId}
             message={item.text}
             sender={item.sender}
+            leadReaction={item.leadReaction}
             images={item.images}
             attachments={item.attachments}
             timestamp={item.timestamp.getTime()}
@@ -760,6 +790,25 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         resolvedServerId,
       ],
     );
+
+    const editSupported = useHostFeature(resolvedServerId, "agentLatestAssistantEdit");
+    const rerollSupported = useHostFeature(resolvedServerId, "agentNativeAnswerReroll");
+    const omitSupported = useHostFeature(resolvedServerId, "agentAssistantOmitBound");
+    const latestAnswer = useMemo(() => {
+      if (!editSupported && !rerollSupported && !omitSupported) return null;
+      const item = effectiveStreamItems.findLast((entry) => entry.kind === "assistant_message");
+      if (!item?.timelineCursor || item.timelineCursor.epoch !== timelineEpoch ||
+          !isPromptInActiveSegment(item.timelineCursor, activeSegmentStartSeq)) return null;
+      const prompt = effectiveStreamItems.findLast((entry) => entry.kind === "user_message");
+      const tail = item.id === effectiveStreamItems.at(-1)?.id;
+      return {
+        item,
+        tail,
+        laterContext: tail ? null : getLaterAnswerContext(item, effectiveStreamItems),
+        plainTurnIssue: getPlainAssistantTurnIssue(item, prompt, effectiveStreamItems),
+      };
+    }, [editSupported, omitSupported, rerollSupported, effectiveStreamItems, timelineEpoch,
+        activeSegmentStartSeq]);
 
     const renderAssistantMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "assistant_message" }>) => {
@@ -787,6 +836,26 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                 />
               )}
             </ChatFindExpansion>
+            {latestAnswer?.item.id === item.id && !isTimelineDetached ? (
+              <LatestAssistantAnswerActions
+                {...latestAnswer}
+                active={isActive}
+                latest
+                writable={!readOnly}
+                ready={isAuthoritativeHistoryReady}
+                waiting={isTurnActive || context.status !== "idle" || pendingPermissions.size > 0}
+                client={client}
+                serverId={resolvedServerId}
+                agentId={agentId}
+                capabilities={context.capabilities}
+                provider={context.provider}
+                model={context.model}
+                runtimeModel={context.runtimeInfo?.model}
+                editSupported={editSupported}
+                omitSupported={omitSupported}
+                rerollSupported={rerollSupported}
+              />
+            ) : null}
           </AssistantFileLinkResolverProvider>
         );
       },
@@ -794,6 +863,21 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         agentId,
         client,
         context.workspaceId,
+        context.capabilities,
+        context.provider,
+        context.model,
+        context.runtimeInfo?.model,
+        context.status,
+        editSupported,
+        isActive,
+        isAuthoritativeHistoryReady,
+        isTimelineDetached,
+        isTurnActive,
+        latestAnswer,
+        omitSupported,
+        pendingPermissions.size,
+        readOnly,
+        rerollSupported,
         handleInlinePathPress,
         resolvedServerId,
         toast,
@@ -951,8 +1035,21 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           case "thought":
             return renderToolCallItem(layoutItem, item);
 
-          case "tool_call":
-            return renderToolCallItem(layoutItem, item);
+          case "tool_call": {
+            const browserId = getIsElectron() ? readOpenedBrowserId(item) : undefined;
+            if (!browserId || !browserPreviewWorkspaceKey || readOnly)
+              return renderToolCallItem(layoutItem, item);
+            return (
+              <>
+                {renderToolCallItem(layoutItem, item)}
+                <BrowserChatPreview
+                  workspaceKey={browserPreviewWorkspaceKey}
+                  agentId={agentId}
+                  browserId={browserId}
+                />
+              </>
+            );
+          }
 
           case "turn_summary":
             return <TurnSummaryLine item={item} onExpandedChange={setTurnExpanded} />;
@@ -998,6 +1095,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         renderUserMessageItem,
         renderAssistantMessageItem,
         renderToolCallItem,
+        browserPreviewWorkspaceKey,
+        readOnly,
         setTurnExpanded,
         resolvedServerId,
       ],
@@ -1032,13 +1131,33 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [pendingPermissions, agentId],
     );
 
-    const pendingPermissionsNode = useMemo(
-      () =>
-        renderPendingPermissionsNode({
-          pendingPermissions: pendingPermissionItems,
-          client,
-        }),
-      [client, pendingPermissionItems],
+    const remoteApprovals = useLinkedRemoteApprovals(resolvedServerId, agentId, Boolean(readOnly));
+    const pendingPermissionsNode = useMemo(() => {
+      const local = renderPendingPermissionsNode({ pendingPermissions: pendingPermissionItems, client });
+      if (remoteApprovals.length === 0) return local;
+      return (
+        <>
+          {local}
+          {remoteApprovals.map(({ lead, client: destination, permissions }) => (
+            <View key={JSON.stringify([lead.serverId, lead.agentId])} style={stylesheet.permissionsContainer}>
+              <Text style={permissionStyles.question}>
+                {t("projectLeads.reviewRemoteApproval", {
+                  lead: [destination.getLastServerInfoMessage()?.hostname, lead.title].filter(Boolean).join(" · "),
+                })}
+              </Text>
+              {permissions.map((permission) => (
+                <PermissionRequestCard key={permission.key} permission={permission} client={destination} />
+              ))}
+            </View>
+          ))}
+        </>
+      );
+    }, [client, pendingPermissionItems, remoteApprovals, t]);
+    const firstResponseStatus = useMemo(
+      () => isTurnActive && pendingPermissionItems.length === 0 && remoteApprovals.length === 0
+        ? getFirstResponseStatus(effectiveTurnPresentation.turnId, effectiveStreamItems)
+        : null,
+      [effectiveStreamItems, effectiveTurnPresentation.turnId, isTurnActive, pendingPermissionItems.length, remoteApprovals.length],
     );
     const turnFooterNode = useMemo(
       () =>
@@ -1046,6 +1165,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           <TurnFooter
             isRunning={isTurnActive}
             inFlightTurnStartedAt={baseRenderModel.turnTiming.runningStartedAt}
+            firstResponseStatus={firstResponseStatus}
             host={bottomTurnFooterHost}
             strategy={streamRenderStrategy}
             supportsTimelineCursor={supportsAgentForkContextCursor}
@@ -1059,6 +1179,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         readOnly,
         isTurnActive,
         baseRenderModel.turnTiming.runningStartedAt,
+        firstResponseStatus,
         bottomTurnFooterHost,
         streamRenderStrategy,
         supportsAgentForkContextCursor,
@@ -1156,7 +1277,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         turnFooter: auxiliary.turnFooter,
         bottomOverlayInset,
       });
-    }, [auxiliary.pendingPermissions, auxiliary.turnFooter, bottomOverlayTailClearance]);
+    }, [
+      auxiliary.pendingPermissions,
+      auxiliary.turnFooter,
+      bottomOverlayTailClearance,
+    ]);
 
     const renderers = useMemo<StreamSegmentRenderers>(
       () => ({
@@ -1201,8 +1326,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     const findItems = useMemo(
-      () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],
-      [effectiveStreamItems, effectiveStreamHead],
+      () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])].filter(isVisibleChatItem),
+      [effectiveStreamItems, effectiveStreamHead, isVisibleChatItem],
     );
     return (
       <ChatFind
@@ -1367,6 +1492,7 @@ function agentStreamViewPropsEqual(
   if (left.agentId !== right.agentId) reasons.push("agentId");
   if (left.serverId !== right.serverId) reasons.push("serverId");
   reasons.push(...collectAgentScreenAgentDiffs(left.context, right.context));
+  if (left.internalReportSenderKeys !== right.internalReportSenderKeys) reasons.push("internalReportSenderKeys");
   if (left.streamItems !== right.streamItems) reasons.push("streamItems");
   if (left.streamHead !== right.streamHead) reasons.push("streamHead");
   if (left.pendingPermissions !== right.pendingPermissions) reasons.push("pendingPermissions");

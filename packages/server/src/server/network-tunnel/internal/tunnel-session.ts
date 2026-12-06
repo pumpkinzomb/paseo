@@ -50,6 +50,7 @@ export interface TunnelSessionOptions {
   idleTimeoutMs?: number;
   idleCheckIntervalMs?: number;
   resolveHost?: HostResolver;
+  loopbackOnly?: boolean;
   onClose?: () => void;
 }
 
@@ -143,6 +144,7 @@ export class TunnelSession {
   private readonly connectionWindowUpdateThreshold: number;
   private readonly connectTimeoutMs: number;
   private readonly idleTimeoutMs: number;
+  private readonly loopbackOnly: boolean;
   private readonly resolveHost: HostResolver | undefined;
   private readonly onCloseCallback: (() => void) | undefined;
 
@@ -178,6 +180,7 @@ export class TunnelSession {
       options.idleCheckIntervalMs ??
       Math.min(DEFAULT_IDLE_CHECK_INTERVAL_MS, Math.max(10, Math.floor(this.idleTimeoutMs / 3)));
     this.resolveHost = options.resolveHost;
+    this.loopbackOnly = options.loopbackOnly ?? false;
     this.onCloseCallback = options.onClose;
 
     this.connectionSendWindowBytes = this.initialConnectionWindowBytes;
@@ -398,6 +401,22 @@ export class TunnelSession {
         streamId,
         reason,
         message: resolution.message,
+      });
+      return;
+    }
+
+    if (
+      this.loopbackOnly &&
+      resolution.addresses.some(({ address, family }) =>
+        family === 4 ? !address.startsWith("127.") : address !== "::1",
+      )
+    ) {
+      this.cleanupStream(stream);
+      this.sendFrame({
+        type: "close",
+        streamId,
+        reason: mapPolicyCodeToCloseReason("policy_denied"),
+        message: "Routed browser tunnels only allow loopback destinations",
       });
       return;
     }

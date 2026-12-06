@@ -423,6 +423,17 @@ describe("BrowserProxyManager", () => {
       expect(manager.isProxiedSession(session)).toBe(true);
     }
     expect(manager.listKnownPartitions().sort()).toEqual([defaultPartition, workPartition].sort());
+    const privatePartition = "paseo-agent-browser-" + "b".repeat(64);
+    await expect(manager.configureAgentProfile("unknown-host", privatePartition)).rejects.toThrow("not ready");
+    await Promise.all([
+      manager.configureAgentProfile("remote-profiles", privatePartition),
+      manager.configureAgentProfile("remote-profiles", privatePartition),
+    ]);
+    const agentProfile = sessionsByPartition.get(privatePartition)!;
+    expect(agentProfile.lastProxyConfig?.proxyRules).toBe(`socks5://127.0.0.1:${first.socksPort}`);
+    expect(manager.isProxiedSession(agentProfile)).toBe(true);
+    expect(manager.isAllowedHostPartition(privatePartition)).toBe(false);
+    expect(manager.listKnownPartitions()).not.toContain(privatePartition);
     expect(wires).toHaveLength(1);
 
     const reply = await socks5ConnectAndExchange(first.socksPort!, "localhost", 5173, "work");

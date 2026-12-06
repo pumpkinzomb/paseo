@@ -17,5 +17,8 @@ export const routeSchema = z.discriminatedUnion("store", [
     })
     .strict(),
 ]);
-export const inputSchema = z.object({ route: routeSchema }).strict();
+export const inputSchema = z.object({
+  route: routeSchema,
+  expectedAccountKey: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).optional(),
+}).strict();
 export type CodexUsageInput = z.infer<typeof inputSchema>;

@@ -1,3 +1,4 @@
+import { isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import invariant from "tiny-invariant";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { WorkspaceTab, WorkspaceTabTarget } from "@/workspace-tabs/model";
@@ -1300,7 +1301,11 @@ export function collectAllPanesIncludingHidden(root: SplitNode): SplitPane[] {
 }
 
 function isEphemeralTab(tab: WorkspaceTab): boolean {
-  return tab.target.kind === "commit_diff" || tab.target.kind === "new_tab";
+  return (
+    tab.target.kind === "commit_diff" ||
+    tab.target.kind === "new_tab" ||
+    (tab.target.kind === "browser" && isAgentBrowserId(tab.target.browserId))
+  );
 }
 
 function stripEphemeralTabsFromNode(node: SplitNodeInternal): SplitNodeInternal {

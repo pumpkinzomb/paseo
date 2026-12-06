@@ -1,3 +1,4 @@
+import { resolveLeadPersona } from "./default-assistant/persona.js";
 import { configurationEnvironment } from "./config-environment.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -568,6 +569,7 @@ function resolveStaticLoadConfigSettings(
   cli: CliConfigOverrides | undefined,
   persisted: ReturnType<typeof loadPersistedConfig>,
 ) {
+  const daemon = persisted.daemon ?? {};
   const tools = resolveToolsConfig(cli, persisted);
   // COMPAT(legacyToolsConfig): added in v0.18.2, remove after 2027-06-01.
   const mcpEnabled =
@@ -580,7 +582,16 @@ function resolveStaticLoadConfigSettings(
     mcpInjectIntoAgents: tools.enabled,
     usageEnabled: resolveUsageEnabled(persisted),
     browserToolsEnabled: tools.groups.browser,
-    autoArchiveAfterMerge: persisted.daemon?.autoArchiveAfterMerge ?? false,
+    projectDependencyRecipe: daemon.projectDependencyRecipe,
+    projectDependencyRecipes: daemon.projectDependencyRecipes,
+    leadAccountPools: daemon.leadAccountPools,
+    leadPersona: resolveLeadPersona(daemon.leadPersona),
+    maintenanceLeadRoute: daemon.maintenanceLeadRoute,
+    automaticProjectDependencyDonors:
+      process.platform === "darwin" && process.arch === "arm64"
+        ? (daemon.automaticProjectDependencyDonors ?? {})
+        : undefined,
+    autoArchiveAfterMerge: daemon.autoArchiveAfterMerge ?? false,
     appendSystemPrompt: resolveAppendSystemPrompt(persisted),
     ...resolveProfileLists(persisted),
     hostnames: mergeHostnames([
@@ -611,6 +622,12 @@ export type ResolvedDaemonSettings = Pick<
   | "usageEnabled"
   | "browserToolsEnabled"
   | "git"
+  | "projectDependencyRecipe"
+  | "projectDependencyRecipes"
+  | "leadAccountPools"
+  | "leadPersona"
+  | "maintenanceLeadRoute"
+  | "automaticProjectDependencyDonors"
   | "autoArchiveAfterMerge"
   | "enableTerminalAgentHooks"
   | "appendSystemPrompt"

@@ -24,6 +24,18 @@ describe("pickDirectory", () => {
     ]);
   });
 
+  it("can require an existing directory without changing the default picker", async () => {
+    const recordedOptions: DesktopDialogOpenOptions[] = [];
+    const dialog: DesktopDialogBridge = {
+      open: async (options) => {
+        if (options) recordedOptions.push(options);
+        return "/Volumes/Test";
+      },
+    };
+    await expect(pickDirectory(dialog, { createDirectory: false })).resolves.toBe("/Volumes/Test");
+    expect(recordedOptions).toEqual([{ directory: true, multiple: false, createDirectory: false }]);
+  });
+
   it("returns null when the picker is cancelled", async () => {
     const dialog: DesktopDialogBridge = {
       open: async () => null,

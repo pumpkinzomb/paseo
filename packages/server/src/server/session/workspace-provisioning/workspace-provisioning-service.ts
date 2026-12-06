@@ -1,9 +1,14 @@
+import {
+  assertOwnerTaskStorageAdmission,
+  type OwnerTaskStorageAdmission,
+} from "../../owner-task-storage-admission.js";
 import type { WorkspaceArchiveRestoreRequest } from "../../workspace-archive-service.js";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { PluginLifecycle } from "../../plugins/lifecycle/index.js";
 import { describeHookWorkspace } from "../../plugins/lifecycle/index.js";
 import { basename, resolve } from "node:path";
-import type { ProjectCheckoutLitePayload } from "@getpaseo/protocol/messages";
+import { isDeepStrictEqual } from "node:util";
+import type { ProjectCheckoutLitePayload, WorkspacePurpose } from "@getpaseo/protocol/messages";
 import type { Logger } from "pino";
 import {
   generateWorkspaceId,
@@ -48,6 +53,7 @@ export interface ImportWorkspaceResult<T> {
 interface CreateDirectoryWorkspaceContext {
   expectsInitialAgent?: boolean;
   workspaceId?: string;
+  workspacePurpose?: WorkspacePurpose;
   metadata?: Record<string, JsonValue>;
   background?: boolean;
   callerWorkspaceId?: string;
@@ -65,11 +71,17 @@ export interface CreateWorktreeWorkspaceInput {
   baseBranch: string | null;
   worktreeManagerPluginId?: string | null;
   title: string | null;
+  workspacePurpose?: WorkspacePurpose;
   metadata?: Record<string, JsonValue>;
   expectsInitialAgent?: boolean;
   untrustedSource?: UntrustedWorkspaceSource;
   background?: boolean;
   callerWorkspaceId?: string;
+}
+
+export interface NativeWorktreeCandidate {
+  workspace: PersistedWorkspaceRecord;
+  sourceCwd: string;
 }
 
 export interface WorkspaceProvisioningService {
@@ -88,7 +100,20 @@ export interface WorkspaceProvisioningService {
   createWorkspaceForWorktree(
     input: CreateWorktreeWorkspaceInput,
   ): Promise<PersistedWorkspaceRecord>;
+  prepareOwnerNativeWorktreeCandidate(
+    input: CreateWorktreeWorkspaceInput,
+    admission: OwnerTaskStorageAdmission,
+  ): Promise<NativeWorktreeCandidate>;
+  publishOwnerNativeWorktreeCandidate(
+    candidate: NativeWorktreeCandidate,
+    admission: OwnerTaskStorageAdmission,
+  ): Promise<PersistedWorkspaceRecord>;
   findOrCreateProjectForDirectory(cwd: string): Promise<PersistedProjectRecord>;
+  findRegisteredProjectForWorktree(input: {
+    sourceCwd: string;
+    projectId?: string;
+    repoRoot: string;
+  }): Promise<PersistedProjectRecord | null>;
   ensureWorkspaceRecordUnarchived(
     workspace: PersistedWorkspaceRecord,
     archivedAt?: string | null,
@@ -304,6 +329,7 @@ export function createWorkspaceProvisioningService(deps: {
         baseBranch: baseMetadata?.baseRef ?? baseMetadata?.baseRefName ?? null,
         worktreeManagerPluginId: baseMetadata?.worktreeManagerPluginId ?? null,
         title: title?.trim() || null,
+        ...(context?.workspacePurpose ? { workspacePurpose: context.workspacePurpose } : {}),
         metadata: context?.metadata,
         ...(inheritedUntrustedSource ? { untrustedSource: inheritedUntrustedSource } : {}),
         createdAt: timestamp,
@@ -321,18 +347,14 @@ export function createWorkspaceProvisioningService(deps: {
       : create();
   }
 
-  async function createWorkspaceForWorktree(
+  async function buildWorktreeCandidate(
     input: CreateWorktreeWorkspaceInput,
-  ): Promise<PersistedWorkspaceRecord> {
+    project: PersistedProjectRecord,
+  ): Promise<NativeWorktreeCandidate> {
     const sourceCwd = resolve(input.sourceCwd);
     const repoRoot = resolve(input.repoRoot);
     const cwd = resolve(input.cwd);
     const worktreeRoot = resolve(input.worktreeRoot);
-    const project = await resolveSourceProjectForWorktree({
-      sourceCwd,
-      projectId: input.projectId,
-      repoRoot,
-    });
     const timestamp = new Date().toISOString();
     const workspace = createPersistedWorkspaceRecord({
       workspaceId: input.workspaceId ?? generateWorkspaceId(),
@@ -347,17 +369,95 @@ export function createWorkspaceProvisioningService(deps: {
       }),
       worktreeManagerPluginId: input.worktreeManagerPluginId ?? null,
       title: input.title,
+      ...(input.workspacePurpose ? { workspacePurpose: input.workspacePurpose } : {}),
       metadata: input.metadata,
       createdAt: timestamp,
       updatedAt: timestamp,
       ...(input.untrustedSource ? { untrustedSource: input.untrustedSource } : {}),
       ...(await resolveCreationMetadata(input)),
     });
+    return { workspace, sourceCwd };
+  }
+
+  async function createWorkspaceForWorktree(
+    input: CreateWorktreeWorkspaceInput,
+  ): Promise<PersistedWorkspaceRecord> {
+    const project = await resolveSourceProjectForWorktree({
+      sourceCwd: resolve(input.sourceCwd),
+      projectId: input.projectId,
+      repoRoot: resolve(input.repoRoot),
+    });
+    const { workspace } = await buildWorktreeCandidate(input, project);
     await workspaceRegistry.upsert(workspace, {
       expectsInitialAgent: input.expectsInitialAgent,
     });
     emitWorkspaceCreated(workspace);
     return workspace;
+  }
+
+  async function prepareOwnerNativeWorktreeCandidate(
+    input: CreateWorktreeWorkspaceInput,
+    admission: OwnerTaskStorageAdmission,
+  ): Promise<NativeWorktreeCandidate> {
+    const { workspaceId, projectId, repoRoot, cwd, worktreeRoot, branch } = input;
+    if (
+      !workspaceId ||
+      !projectId ||
+      !branch ||
+      branch === "main" ||
+      cwd !== worktreeRoot ||
+      input.callerWorkspaceId ||
+      input.worktreeManagerPluginId ||
+      input.background ||
+      input.untrustedSource
+    ) {
+      throw Error(
+        "Owner enrollment requires an exact new foreground worktree without agent provenance",
+      );
+    }
+    const current = () => assertOwnerTaskStorageAdmission(admission, projectId, workspaceId);
+    current();
+    const project = await requireActiveProject(projectId);
+    if (project.kind !== "git" || project.rootPath !== repoRoot)
+      throw Error("Owner enrollment does not match the exact registered Git project");
+    const candidate = await buildWorktreeCandidate(input, project);
+    candidate.workspace.workspacePurpose = "task";
+    current();
+    return candidate;
+  }
+
+  async function publishOwnerNativeWorktreeCandidate(
+    candidate: NativeWorktreeCandidate,
+    admission: OwnerTaskStorageAdmission,
+  ) {
+    const { workspaceId, projectId } = candidate.workspace;
+    const current = () => assertOwnerTaskStorageAdmission(admission, projectId, workspaceId);
+    current();
+    const stored = await workspaceRegistry.get(workspaceId);
+    if (
+      !stored ||
+      stored.externalOwnerTaskOrigin?.hostId !== deps.serverId ||
+      stored.externalOwnerTaskOrigin?.kind !== "authenticated-owner" ||
+      !stored.externalTaskPlacement ||
+      !stored.externalDependencyDonor
+    ) {
+      throw Error("Verified owner adoption has not committed the exact external workspace");
+    }
+    const {
+      externalOwnerTaskOrigin: _origin,
+      externalTaskPlacement,
+      externalDependencyDonor: _donor,
+      ...identity
+    } = stored;
+    if (
+      !isDeepStrictEqual(identity, candidate.workspace) ||
+      externalTaskPlacement.worktreeRoot !== stored.worktreeRoot
+    ) {
+      throw Error("Committed owner worktree does not match its native reservation");
+    }
+    current();
+    emitWorkspaceCreated(stored);
+    return stored;
   }
 
   function emitWorkspaceCreated(workspace: PersistedWorkspaceRecord): void {
@@ -366,14 +466,12 @@ export function createWorkspaceProvisioningService(deps: {
     });
   }
 
-  async function resolveSourceProjectForWorktree(input: {
+  async function findAssignedProjectForWorktree(input: {
     sourceCwd: string;
     projectId?: string;
     repoRoot: string;
-  }): Promise<PersistedProjectRecord> {
-    if (input.projectId) {
-      return refreshProjectKind(await requireActiveProject(input.projectId));
-    }
+  }): Promise<PersistedProjectRecord | null> {
+    if (input.projectId) return requireActiveProject(input.projectId);
 
     const workspaces = await workspaceRegistry.listActive();
     const sourceWorkspace =
@@ -385,11 +483,39 @@ export function createWorkspaceProvisioningService(deps: {
       );
     if (sourceWorkspace) {
       const project = await projectRegistry.get(sourceWorkspace.projectId);
-      if (project) return refreshProjectKind(project);
+      if (project) return project;
       // COMPAT(worktreeMissingSourceProject): added in v0.1.107, remove after 2027-01-15.
       // Orphaned legacy workspace FKs fall through to exact-root allocation.
     }
 
+    return null;
+  }
+
+  async function findRegisteredProjectForWorktree(
+    input: Parameters<typeof findAssignedProjectForWorktree>[0],
+  ): Promise<PersistedProjectRecord | null> {
+    const assigned = await findAssignedProjectForWorktree(input);
+    if (assigned) return assigned;
+    // Match getOrCreateActiveByRoot's selection without creating or refreshing a project.
+    const [active] = (await projectRegistry.list())
+      .filter(
+        (project) => !project.archivedAt && areEquivalentPaths(project.rootPath, input.repoRoot),
+      )
+      .sort(
+        (left, right) =>
+          Date.parse(left.createdAt) - Date.parse(right.createdAt) ||
+          left.projectId.localeCompare(right.projectId),
+      );
+    return active ?? null;
+  }
+
+  async function resolveSourceProjectForWorktree(input: {
+    sourceCwd: string;
+    projectId?: string;
+    repoRoot: string;
+  }): Promise<PersistedProjectRecord> {
+    const registered = await findAssignedProjectForWorktree(input);
+    if (registered) return refreshProjectKind(registered);
     const checkout = await workspaceGitService.getCheckout(input.repoRoot);
     const project = await projectRegistry.getOrCreateActiveByRoot({
       rootPath: input.repoRoot,
@@ -669,7 +795,10 @@ export function createWorkspaceProvisioningService(deps: {
     resolveOrCreateWorkspaceIdForCreateAgent,
     createWorkspaceForDirectory,
     createWorkspaceForWorktree,
+    prepareOwnerNativeWorktreeCandidate,
+    publishOwnerNativeWorktreeCandidate,
     findOrCreateProjectForDirectory,
+    findRegisteredProjectForWorktree,
     ensureWorkspaceRecordUnarchived,
   };
 }

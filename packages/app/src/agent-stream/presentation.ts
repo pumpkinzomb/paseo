@@ -1,3 +1,5 @@
+import { createAvatarReactionOrder } from "./avatar-reaction-order";
+import { createCompactionPresentation } from "./compaction-presentation";
 import { isTurnBoundary } from "./turn-membership";
 import type { ChatDisplay } from "@/hooks/use-settings";
 import type { TimelineItemTransform } from "@/plugins/timeline/model";
@@ -20,11 +22,51 @@ import {
 import { collapseTurns, type TurnCollapse } from "./turn-collapse/model";
 import type { ReadingRowReplacements } from "./reading-anchor";
 
+function isTaskTimelineItem(item: StreamItem): boolean {
+  return !(
+    "source" in item &&
+    (item.source === "native_voice" || item.source === "realtime_handoff")
+  );
+}
+
+/** Gestures stay in source/audit and plugin input, never in chat/find/outline layout. */
+export function isTaskChatItem(item: StreamItem): boolean {
+  return (
+    isTaskTimelineItem(item) &&
+    !(
+      item.kind === "user_message" &&
+      (item.avatarGesture ||
+        item.avatarAction ||
+        // COMPAT(avatarAuditCache): clients0.16.2–0.16.3 lost audit in cached upserts;
+        // remove after2027-05-20 once those caches are invalidated. Never classify by text.
+        item.source === "avatar_gesture")
+    )
+  );
+}
+
+export function isVisibleTaskChatItem(
+  item: StreamItem,
+  serverId?: string,
+  internalReportSenderKeys?: ReadonlySet<string>,
+): boolean {
+  if (!isTaskChatItem(item)) return false;
+  // Only suppress a typed report from an agent reporting directly to this lead. Completion,
+  // permission, and error records are not ordinary report bubbles.
+  if (item.kind !== "tool_call" || item.payload.source !== "agent") return true;
+  const message = item.payload.data.agentMessage;
+  if (message?.event !== "message" || !internalReportSenderKeys) return true;
+  return !internalReportSenderKeys.has(
+    JSON.stringify([message.sender.serverId ?? serverId, message.sender.id]),
+  );
+}
+
 interface PresentationInput {
   tail: StreamItem[];
   head: StreamItem[];
   transform: TimelineItemTransform | undefined;
   display: ChatDisplay;
+  serverId?: string;
+  internalReportSenderKeys?: ReadonlySet<string>;
   autoExpandReasoning?: boolean;
   /** User messages whose collapsed turn the reader opened. */
   expandedTurnHostIds: ReadonlySet<string>;
@@ -62,6 +104,8 @@ const NO_COLLAPSED_TURNS: StreamPresentation["turns"] = collapseTurns({
 
 /** Source messages reach plugins before display projection. */
 export function createStreamPresentation() {
+  const orderAvatarReactions = createAvatarReactionOrder();
+  const presentCompactions = createCompactionPresentation();
   const userMessageCache = new WeakMap<UserMessageItem, UserMessageItem>();
   const legacyNotificationCache = new WeakMap<AgentToolCallItem, AgentToolCallItem>();
 
@@ -94,6 +138,8 @@ export function createStreamPresentation() {
   }
 
   let historySource: StreamItem[] | undefined;
+  let historyServerId: string | undefined;
+  let historyInternalReportSenderKeys: ReadonlySet<string> | undefined;
   let historyTransform: TimelineItemTransform | undefined;
   let historyRows: StreamItem[] = [];
   let preparedTail: StreamItem[] | undefined;
@@ -125,6 +171,21 @@ export function createStreamPresentation() {
       if (message) return [presentLegacyNotification(item, message)];
     }
     return [item.kind === "user_message" ? presentUserMessage(item) : item];
+  }
+
+  function presentTimeline(
+    items: StreamItem[],
+    input: PresentationInput,
+    phase?: "complete" | "streaming",
+  ): StreamItem[] {
+    const isVisible = (row: StreamItem) =>
+      isVisibleTaskChatItem(row, input.serverId, input.internalReportSenderKeys);
+    return items.filter(isTaskTimelineItem).flatMap((item) => {
+      // Plugins still receive the immutable typed audit, but cannot reintroduce its rows
+      // into the ordinary chat surface by replacing their presentation.
+      const projected = projectPluginTimelineItems([item], input.transform, phase);
+      return isVisible(item) ? projected.filter(isVisible).flatMap(presentRows) : [];
+    });
   }
 
   function collapse(
@@ -182,20 +243,28 @@ export function createStreamPresentation() {
   }
 
   return (input: PresentationInput): StreamPresentation => {
+    const compactions = presentCompactions(
+      input.tail,
+      input.head,
+      input.isTurnActive,
+      input.activeTurnId
+    );
+    const ordered = orderAvatarReactions(compactions.tail, compactions.head);
     const level: ToolCallDetailLevel = input.display === "full" ? "detailed" : "overview";
     // Retained history is not reprojected or regrouped on each live text update.
-    if (historySource !== input.tail || historyTransform !== input.transform) {
-      historyRows = projectPluginTimelineItems(input.tail, input.transform).flatMap<StreamItem>(
-        (item) => presentRows(item),
-      );
-      historySource = input.tail;
+    if (
+      historySource !== ordered.tail ||
+      historyTransform !== input.transform ||
+      historyServerId !== input.serverId ||
+      historyInternalReportSenderKeys !== input.internalReportSenderKeys
+    ) {
+      historyRows = presentTimeline(ordered.tail, input);
+      historyServerId = input.serverId;
+      historyInternalReportSenderKeys = input.internalReportSenderKeys;
+      historySource = ordered.tail;
       historyTransform = input.transform;
     }
-    const head: StreamItem[] = [];
-    for (const item of projectPluginTimelineItems(input.head, input.transform, "streaming")) {
-      const blocks = presentRows(item);
-      head.push(...blocks);
-    }
+    const head = presentTimeline(ordered.head, input, "streaming");
     if (
       preparedTail !== historyRows ||
       preparedLevel !== level ||

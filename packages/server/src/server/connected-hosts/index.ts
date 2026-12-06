@@ -158,11 +158,17 @@ export class ConnectedHosts {
           "This source key already exists. Update its registration explicitly.",
         );
       }
+      if (input.expectedServerId === this.self.serverId)
+        throw new HostError("self_host", "Cannot connect this daemon to itself");
+      const matching = input.expectedServerId
+        ? this.rows.find((row) => row.serverId === input.expectedServerId)
+        : undefined;
+      if (matching) return this.summary(matching);
       if (this.rows.length >= 128)
         throw new HostError("resource_limit", "Remove a host before adding another (limit 128)");
       const row: Saved = {
         registrationId: `hst_${randomUUID()}`,
-        serverId: null,
+        serverId: input.expectedServerId ?? null,
         connection: input.connection,
         label: input.label ?? null,
         metadata: input.metadata ?? {},
@@ -447,6 +453,7 @@ export class ConnectedHosts {
     let closed = false;
     let verified = false;
     let helloSent = false;
+    let tunnelHello = false;
     const timer = setTimeout(() => route.close("host_offline", "Host handshake timed out"), 15000);
     timer.unref();
     const route: Route = {
@@ -502,6 +509,17 @@ export class ConnectedHosts {
         }
         try {
           const envelope = JSON.parse(String(data));
+          if (tunnelHello) {
+            if (envelope.type !== "tunnel_ready") {
+              route.close("permission_denied", "Remote browser tunnel was not authorized");
+              return;
+            }
+            // This virtual socket is carried by the already authenticated,
+            // identity-pinned physical connection for this registration.
+            verified = true;
+            clearTimeout(timer);
+            return input.frame(String(data));
+          }
           if (envelope.type === "hello.rejected") {
             route.close("authentication_failed", "Replace the host credentials");
             return;
@@ -551,7 +569,16 @@ export class ConnectedHosts {
         }
         if (!helloSent) {
           if (binary) throw new HostError("invalid_message", "Expected hello");
-          const hello = JSON.parse(data as string) as WSHelloMessage;
+          const hello = JSON.parse(data as string) as
+            | WSHelloMessage
+            | { type: "tunnel_hello"; ticket?: unknown };
+          if (hello.type === "tunnel_hello") {
+            if (!input.permissions.includes("workspace.write") || typeof hello.ticket !== "string")
+              throw new HostError("permission_denied", "Browser tunnel requires workspace access");
+            tunnelHello = true;
+            helloSent = true;
+            return transport.send(JSON.stringify({ type: "tunnel_hello", ticket: hello.ticket }));
+          }
           if (hello.type !== "hello") throw new HostError("invalid_message", "Expected hello");
           const clientId = `route-${createHash("sha256")
             .update(

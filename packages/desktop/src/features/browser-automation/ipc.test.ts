@@ -1,6 +1,10 @@
 import { describe, expect, test, vi } from "vitest";
 import { executeAutomationCommand, type BrowserRegistry, type TabImage } from "./service.js";
-import { adaptWebContents, HostSnapshotEngineRegistry } from "./ipc.js";
+import {
+  adaptWebContents,
+  consumeAutomatedBrowserMouseDown,
+  HostSnapshotEngineRegistry,
+} from "./ipc.js";
 import type { IsolatedKeyboardInputEvent } from "./trusted-input.js";
 
 class FakeImage implements TabImage {
@@ -248,6 +252,25 @@ describe("browser automation IPC adapter", () => {
 
     firstHost.destroy();
     expect(registry.get(new FakeHostWebContents(1))).not.toBe(firstEngine);
+  });
+
+  test("observes trusted mouse dispatch but never changes command results", async () => {
+    const contents = new FakeWebContents(222);
+    const observe = vi.fn(() => {
+      throw new Error("preview overlay disconnected");
+    });
+    const tab = adaptWebContents(contents, observe);
+    await expect(
+      tab.sendDebugCommand?.("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: 12,
+        y: 20,
+      }),
+    ).resolves.toEqual({ ok: true });
+    expect(observe).toHaveBeenCalledWith({ x: 12, y: 20, pressed: false });
+    await tab.sendDebugCommand?.("Input.dispatchMouseEvent", { type: "mouseWheel", x: 12, y: 20 });
+    await tab.sendDebugCommand?.("Runtime.evaluate", { expression: "true" });
+    expect(observe).toHaveBeenCalledTimes(1);
   });
 
   test("sends contained keyboard input directly to the guest", () => {
@@ -818,4 +841,50 @@ describe("pixel capture frame production", () => {
       }),
     ).rejects.toThrow("capture closed");
   });
+});
+
+describe("parked chat preview capture", () => {
+  test("does not enter the CDP queue while another browser command owns it", async () => {
+    const contents = new FakeWebContents(5901);
+    const tab = adaptWebContents(contents);
+    contents.debugger.blockedCommandNames.add("Runtime.evaluate");
+    const command = tab.sendDebugCommand!("Runtime.evaluate", { expression: "true" });
+    await vi.waitFor(() => expect(contents.debugger.commands).toHaveLength(1));
+    await expect(tab.capturePreviewFrame!()).resolves.toBeNull();
+    expect(contents.debugger.commands.map((entry) => entry.command)).toEqual(["Runtime.evaluate"]);
+    contents.debugger.finishNextCommand();
+    await command;
+    await expect(tab.capturePreviewFrame!()).resolves.toBeNull();
+    expect(contents.debugger.commands.at(-1)).toMatchObject({
+      command: "Page.captureScreenshot",
+      params: { format: "jpeg", fromSurface: true, captureBeyondViewport: false },
+    });
+  });
+
+  test("releases the command queue when an optional preview stalls", async () => {
+    const contents = new FakeWebContents(5902);
+    const tab = adaptWebContents(contents);
+    contents.debugger.blockedCommandNames.add("Page.captureScreenshot");
+    const preview = tab.capturePreviewFrame!();
+    await vi.waitFor(() => expect(contents.debugger.commands).toHaveLength(1));
+    await expect(preview).resolves.toBeNull();
+    await expect(
+      tab.sendDebugCommand!("Runtime.evaluate", { expression: "true" }),
+    ).resolves.toBeDefined();
+    contents.debugger.finishNextCommand();
+  });
+});
+
+test("consumes only the matching in-flight automated click as a native event echo", async () => {
+  const contents = new FakeWebContents(5903);
+  const tab = adaptWebContents(contents);
+  const exact = { x: 40, y: 60, button: "left" };
+  contents.debugger.beforeCommand = () => {
+    expect(consumeAutomatedBrowserMouseDown(contents.id + 1, exact)).toBe(false);
+    expect(consumeAutomatedBrowserMouseDown(contents.id, { ...exact, x: 41 })).toBe(false);
+    expect(consumeAutomatedBrowserMouseDown(contents.id, exact)).toBe(true);
+    expect(consumeAutomatedBrowserMouseDown(contents.id, exact)).toBe(false);
+  };
+  await tab.sendDebugCommand!("Input.dispatchMouseEvent", { type: "mousePressed", ...exact });
+  expect(consumeAutomatedBrowserMouseDown(contents.id, exact)).toBe(false);
 });

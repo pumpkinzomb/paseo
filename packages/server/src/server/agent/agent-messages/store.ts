@@ -7,6 +7,19 @@ export const MAX_AGENT_QUEUE_DEPTH = 100;
 export type QueuedMessageState = "queued" | "dispatching";
 export type QueuedMessageUrgency = "steer" | "interrupt";
 
+/** Restricts a recovered pre-0.19.1 prompt to its original provider conversation. */
+export interface RecoveredQueueBinding {
+  provider: string;
+  sessionId: string;
+}
+
+export function sameRecoveredQueueBinding(
+  a: RecoveredQueueBinding | undefined,
+  b: RecoveredQueueBinding | undefined,
+): boolean {
+  return a?.provider === b?.provider && a?.sessionId === b?.sessionId;
+}
+
 export interface PersistedQueuedMessage {
   id: string;
   recipientId: string;
@@ -25,6 +38,9 @@ export interface PersistedQueuedMessage {
   state: QueuedMessageState;
   dispatchAttemptedAt?: string;
   fingerprint?: string;
+  recoveredBinding?: RecoveredQueueBinding;
+  /** Process-local authorization must not be silently dropped across restart. */
+  requiresDispatchGuard?: true;
 }
 
 export type EnqueueStoreInput = Omit<

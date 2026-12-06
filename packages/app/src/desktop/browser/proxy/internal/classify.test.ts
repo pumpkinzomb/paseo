@@ -173,7 +173,7 @@ describe("classifyHostBrowserRouting", () => {
     ).toEqual({ kind: "remote", support: "host_connecting" });
   });
 
-  it("routes only loopback URLs on supported remote hosts in Electron to a proxied browser tab", () => {
+  it("keeps remote loopback URLs in their host context even while proxy setup is unavailable", () => {
     const supportedRemote = {
       kind: "remote" as const,
       support: "supported" as const,
@@ -202,7 +202,7 @@ describe("classifyHostBrowserRouting", () => {
         url: "http://localhost:5173",
         routing: oldRemote,
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       shouldOpenUrlInProxiedWorkspaceBrowser({
         isElectron: true,

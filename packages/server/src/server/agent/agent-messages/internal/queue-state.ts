@@ -1,5 +1,6 @@
 import {
   MAX_AGENT_QUEUE_DEPTH,
+  sameRecoveredQueueBinding,
   type EnqueueStoreInput,
   type EnqueueStoreResult,
   type PersistedQueuedMessage,
@@ -58,6 +59,7 @@ export function cloneQueuedMessage(record: PersistedQueuedMessage): PersistedQue
   if (record.fingerprint !== undefined) {
     cloned.fingerprint = record.fingerprint;
   }
+  if (record.recoveredBinding) cloned.recoveredBinding = { ...record.recoveredBinding };
   return cloned;
 }
 
@@ -116,7 +118,8 @@ export function enqueueIntoQueue(
 
   const existing = current.items.find((item) => item.id === input.id);
   if (existing) {
-    if (existing.fingerprint !== input.fingerprint) {
+    if (existing.fingerprint !== input.fingerprint ||
+        !sameRecoveredQueueBinding(existing.recoveredBinding, input.recoveredBinding)) {
       return { nextState: current, changed: false, result: { status: "conflict" } };
     }
     return {
@@ -161,6 +164,7 @@ export function enqueueIntoQueue(
       ? { providerSwitch: structuredClone(input.providerSwitch) }
       : {}),
     ...(input.fingerprint !== undefined ? { fingerprint: input.fingerprint } : {}),
+    ...(input.recoveredBinding ? { recoveredBinding: { ...input.recoveredBinding } } : {}),
   };
 
   if (insertIndex >= 0) {

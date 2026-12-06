@@ -138,6 +138,10 @@ export interface TimelineBackendCommitProviderSwitchResult {
   head: TimelineHead;
 }
 
+export type TimelineLeadReaction = NonNullable<
+  Extract<AgentTimelineItem, { type: "user_message" }>["leadReaction"]
+>;
+
 export type MaybePromise<T> = T | Promise<T>;
 
 /**
@@ -197,6 +201,10 @@ export interface AgentTimelineBackend {
     providerMessageId: string,
     options?: { providerPromptText?: string },
   ): MaybePromise<AgentTimelineRow | null>;
+  /** Updates an existing active user row and returns the fresh revision, without appending. */
+  setLeadMessageReaction(
+    scope: TimelineScope, seq: number, reaction: TimelineLeadReaction,
+  ): MaybePromise<TimelineHead | null>;
   /** Records a completed turn's metrics on its footer row. Null when the turn has none. */
   stampTurnMetrics(
     scope: TimelineScope,

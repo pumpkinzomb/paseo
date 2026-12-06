@@ -1,4 +1,6 @@
+import type { UsageConnectionStore } from "./usage-sources/connection-history.js";
 import type { PluginSessionsRuntime } from "./agent-tools.js";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { PluginLifecycle } from "./lifecycle/index.js";
 import path from "node:path";
 import { stat, rm } from "node:fs/promises";
@@ -51,6 +53,7 @@ interface PluginRuntimePort {
   callTool?: PluginRuntime["callTool"];
   emit?: PluginLifecycle["emit"];
   drainEvents?: PluginRuntime["drainEvents"];
+  getUpdateBlockers?: PluginRuntime["getUpdateBlockers"];
   before?: PluginLifecycle["before"];
   wait?: PluginLifecycle["wait"];
   hasWorktreeManager?: PluginWorktreeManagerRuntime["hasWorktreeManager"];
@@ -85,6 +88,12 @@ interface PluginRuntimePort {
 }
 
 interface PluginServiceDependencies {
+  usageConnections?: UsageConnectionStore;
+  builtinRuntimeMode?: "development" | "packaged";
+  builtinIsAgentActive?: (agentId: string) => Promise<boolean>;
+  builtinInspectGmailTool?: NonNullable<PluginServerContext["builtinHost"]>["inspectGmailTool"];
+  builtinIsGmailLead?: (agentId: string) => Promise<boolean>;
+  builtinWakeForGmail?: NonNullable<PluginServerContext["builtinHost"]>["wakeForGmail"];
   usageAgents?: AgentUsageLookup;
   tunnelManager?: TunnelManager;
   settingsDirectory?: string;
@@ -143,12 +152,19 @@ export class PluginService {
       300_000,
       this.logger,
       dependencies.usageAgents,
+      undefined,
+      dependencies.usageConnections,
     );
     this.tunnelManager = dependencies.tunnelManager ?? null;
     this.runtime =
       dependencies.runtime ??
       new PluginRuntime(logger, daemonVersion, {
         settingsDirectory: dependencies.settingsDirectory,
+        builtinRuntimeMode: dependencies.builtinRuntimeMode,
+        builtinIsAgentActive: dependencies.builtinIsAgentActive,
+        builtinIsGmailLead: dependencies.builtinIsGmailLead,
+        builtinInspectGmailTool: dependencies.builtinInspectGmailTool,
+        builtinWakeForGmail: dependencies.builtinWakeForGmail,
         onSettingsChanged: (pluginId, settingsId) => {
           for (const listener of this.settingsListeners) listener(pluginId, settingsId);
         },
@@ -220,6 +236,13 @@ export class PluginService {
     await this.runtime.wait?.(name, payload);
   };
 
+  getUpdateBlockers(): string[] {
+    return [
+      ...(this.runtime.getUpdateBlockers?.() ?? ["plugin update safety unknown"]),
+      ...(this.pendingOperations.size || this.restarts.size ? ["plugin lifecycle operation pending"] : []),
+    ];
+  }
+
   async drainEvents(): Promise<void> {
     await this.runtime.drainEvents?.();
   }
@@ -276,6 +299,14 @@ export class PluginService {
 
   listUsageReports(options?: ListUsageReportsOptions) {
     return this.usageSources.listReports(options);
+  }
+
+  probeNativeAccountQuota(...args: Parameters<UsageSourceRegistry["probeNativeAccountQuota"]>) {
+    return this.usageSources.probeNativeAccountQuota(...args);
+  }
+
+  primeAgentUsageAccounts(agentId: string) {
+    return this.usageSources.primeAgentAccounts(agentId);
   }
 
   listLegacyUsage() {
@@ -843,6 +874,11 @@ export class PluginService {
           label: source.label,
           icon: source.icon,
           refresh: source.refresh,
+          verifiesDormantAccount: this.builtinPluginIds.has(pluginId) &&
+            pluginId === source.id + "-usage-source" &&
+            ["codex", "claude", "cursor"].includes(source.id) &&
+            source.verifiesDormantAccount === true,
+          isEnabled: () => this.configStore.get().providers?.[source.id]?.enabled !== false,
           providers: source.providers ?? (source.provider ? [source.provider] : undefined),
           discover: async (scope) => {
             const launch =

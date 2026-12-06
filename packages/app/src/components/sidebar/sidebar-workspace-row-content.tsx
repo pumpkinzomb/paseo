@@ -38,6 +38,7 @@ import {
   SidebarWorkspaceArchiveButton,
 } from "@/components/sidebar/sidebar-workspace-menu";
 import { useWorkspaceLabelDefinitions } from "@/workspace-labels";
+import { SidebarRoomLeads } from "./sidebar-room-leads";
 
 const needsInputColorMapping = (theme: Theme) => ({
   color: theme.colors.surface0,
@@ -92,19 +93,29 @@ export function SidebarWorkspaceRowFrame({
   );
 
   return (
-    <WorkspaceHoverCard
-      workspace={workspace}
-      prHint={workspace.prHint}
-      isDragging={isDragging}
-      disabled={contextMenuOpen || isEditingTitle || isSelectionMode || showArchiveIndicator}
-    >
-      {children({
-        isHovered: isHovered && !contextMenuOpen && !isDragging && !isEditingTitle,
-        contextMenuOpen,
-        onContextMenuOpenChange: handleContextMenuOpenChange,
-        hoverHandlers,
-      })}
-    </WorkspaceHoverCard>
+    <>
+      <WorkspaceHoverCard
+        workspace={workspace}
+        prHint={workspace.prHint}
+        isDragging={isDragging}
+        disabled={contextMenuOpen || isEditingTitle || isSelectionMode || showArchiveIndicator}
+      >
+        {children({
+          isHovered: isHovered && !contextMenuOpen && !isDragging && !isEditingTitle,
+          contextMenuOpen,
+          onContextMenuOpenChange: handleContextMenuOpenChange,
+          hoverHandlers,
+        })}
+      </WorkspaceHoverCard>
+      {!isSelectionMode && (
+        <SidebarRoomLeads
+          serverId={workspace.serverId}
+          workspaceId={workspace.workspaceId}
+          parentName={workspace.name}
+          archivedSubSessions={workspace.archivedSubSessions}
+        />
+      )}
+    </>
   );
 }
 

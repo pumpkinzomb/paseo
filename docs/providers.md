@@ -99,6 +99,10 @@ Exact MCP preapproval is a separate daemon-owned contract. A new provider must f
 closed for Hub unattended execution until it can approve one exact injected MCP
 server and tool identity without approving native tools.
 
+### Codex additional permission requests
+
+Paseo can display native Codex additional-permission prompts through the existing tool approval card, including for linked remote project Leads. The experimental Codex `request_permissions_tool` feature remains opt-in, and the active Codex policy still decides which requests may be sent to the owner. The card shows the requested absolute paths and whether the request includes broad network access; approval applies only to the current turn. A denial, cancellation, or unsupported permission profile grants nothing. A provider or reviewer denial does not become an approval prompt, and approving a request does not edit system settings or SSH access rules.
+
 ## Core adapter patterns
 
 ### ACP (Agent Client Protocol) -- recommended
@@ -117,6 +121,21 @@ process and refresh deadline. Keep vendor RPCs in the shim. Cursor uses
 preferences and selection history. Cursor versions without that extension must be updated. Kimi
 still probes model selections in its own shim. The initial session supplies modes and the current
 model; it does not override the model list returned by a resolver.
+
+### Permanent native history removal
+
+Do not treat ACP `session/delete` success as proof of permanent removal: the
+protocol permits hiding a session while keeping the original. Implement
+`inspectNativeTaskDeletion` and `deleteNativeSession` only when the provider
+can verify the original and the scope it will remove. Paseo retains its
+record if that verification is unavailable.
+
+Cursor ACP on macOS supports the verified local v1 store used by the default
+`cursor-agent acp` launch. It matches the native ID and registered workspace,
+refuses open or unrecognized stores, and removes only the named local session.
+This does not cover custom launchers, Cursor Cloud Agents, standalone Grok
+providers, or data retained by remote services. Models selected inside Cursor
+use the same local store.
 
 ### Direct
 

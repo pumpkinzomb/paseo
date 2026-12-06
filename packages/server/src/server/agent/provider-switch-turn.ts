@@ -29,6 +29,8 @@ export interface ProviderSwitchTurn {
   interruptRunning?: boolean;
   /** Runs once the target provider is committed, before its first turn starts. */
   beforeDispatch?: () => Promise<void>;
+  markProviderHandoff?: () => void;
+  clearProviderHandoff?: () => void;
   /** Claims the prompt when the target provider admits it. */
   admit?: () => boolean;
 }
@@ -59,6 +61,8 @@ export async function startProviderSwitchTurn(
           skipPluginReload: true,
           switchReservationToken,
           admit: turn.admit,
+          markProviderHandoff: turn.markProviderHandoff,
+          clearProviderHandoff: turn.clearProviderHandoff,
           runOptions: {
             clientMessageId: messageId,
             ...(turn.uploadedImages?.length ? { uploadedImages: turn.uploadedImages } : {}),
@@ -86,6 +90,8 @@ type QueuedSwitchDispatch = Pick<
   | "activeTurnBehavior"
   | "clearPendingPermissions"
   | "unarchive"
+  | "markProviderHandoff"
+  | "clearProviderHandoff"
   | "logger"
 > & {
   providerSwitch: QueuedProviderSwitch;
@@ -115,6 +121,8 @@ export async function runQueuedProviderSwitch(
       messageId,
       interruptRunning: !queued.idleOnly,
       admit: queued.admit,
+      markProviderHandoff: queued.markProviderHandoff,
+      clearProviderHandoff: queued.clearProviderHandoff,
     });
   } catch (error) {
     if (error instanceof AgentAlreadyOnProviderError) {

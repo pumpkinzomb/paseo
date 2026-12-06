@@ -10,6 +10,9 @@ type VoiceMessage = Extract<
       | "abort_request"
       | "audio_played"
       | "set_voice_mode"
+      | "voice.native.catalog.request"
+      | "voice.native.start.request"
+      | "voice.native.activity.request"
       | "dictation_stream_start"
       | "dictation_stream_chunk"
       | "dictation_stream_finish"
@@ -34,6 +37,14 @@ export class VoiceSessions {
     private readonly demandChanged: () => void,
   ) {}
 
+  async revoke(): Promise<void> {
+    const releases = [...this.sources.values()].map((active) => active.owner.release());
+    for (const result of await Promise.allSettled(releases)) {
+      if (result.status === "rejected")
+        this.options.logger.error({ err: result.reason }, "Failed to release revoked voice source");
+    }
+  }
+
   get hasDemand(): boolean {
     return [...this.sources.values()].some((source) => !source.closing);
   }
@@ -44,14 +55,14 @@ export class VoiceSessions {
     );
   }
 
-  handleMessage(message: VoiceMessage): Promise<void> {
+  handleMessage(message: VoiceMessage, stillAllowed?: () => boolean): Promise<void> {
     const source = this.delivery.currentSource;
     if (!source) throw new Error("Voice request has no source");
     const existing = this.sources.get(source);
-    if (existing?.closing) return existing.owner.release().then(() => this.handleMessage(message));
+    if (existing?.closing) return existing.owner.release().then(() => this.handleMessage(message, stillAllowed));
     const active = existing ?? this.startSource(source);
     const pending = Promise.resolve().then(() => {
-      return active.closing ? undefined : this.dispatch(active.voice, message);
+      return active.closing ? undefined : this.dispatch(active.voice, message, stillAllowed);
     });
     active.pending.add(pending);
     const finished = () => {
@@ -82,6 +93,7 @@ export class VoiceSessions {
       closing: false,
       voice: new VoiceSession({
         ...this.options,
+        source,
         host: { ...this.options.host, emit: (message) => owner.emit(message) },
         onIdle: () => this.releaseIdle(active),
       }),
@@ -100,7 +112,7 @@ export class VoiceSessions {
       );
   }
 
-  private async dispatch(voice: VoiceSession, message: VoiceMessage): Promise<void> {
+  private async dispatch(voice: VoiceSession, message: VoiceMessage, stillAllowed?: () => boolean): Promise<void> {
     switch (message.type) {
       case "voice_audio_chunk":
         return voice.handleAudioChunk(message);
@@ -108,6 +120,12 @@ export class VoiceSessions {
         return voice.handleAbort();
       case "audio_played":
         return voice.handleAudioPlayed(message.id);
+      case "voice.native.catalog.request":
+        return voice.handleNativeVoiceCatalog(message);
+      case "voice.native.start.request":
+        return voice.handleNativeVoiceOffer(message, stillAllowed);
+      case "voice.native.activity.request":
+        return voice.handleNativeVoiceActivity(message);
       case "set_voice_mode":
         return voice.handleSetVoiceMode(message.enabled, message.agentId, message.requestId);
       case "dictation_stream_start":
@@ -132,7 +150,11 @@ function isVoiceOutput(message: SessionOutboundMessage): boolean {
     case "audio_output":
     case "transcription_result":
     case "voice_input_state":
+    case "voice_session_ended":
     case "set_voice_mode_response":
+    case "voice.native.catalog.response":
+    case "voice.native.start.response":
+    case "voice.native.activity.response":
     case "dictation_stream_ack":
     case "dictation_stream_partial":
     case "dictation_stream_final":

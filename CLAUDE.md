@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Paseo is a mobile app for monitoring and controlling your local AI coding agents from anywhere. Your dev environment, in your pocket. Connects directly to your actual development environment — your code stays on your machine.
+Neko Agent is a desktop and mobile app for monitoring and controlling your local AI coding agents from anywhere. Your dev environment, in your pocket. Connects directly to your actual development environment — your code stays on your machine.
 
 **Supported agents:** Claude Code, Codex, GitHub Copilot, OpenCode, Pi, Antigravity, and Muse Code.
 
@@ -205,3 +205,73 @@ The app runs on iOS, Android, web (browser), and web (Electron desktop). Code is
 ## Debugging
 
 Find the complete daemon logs and traces in the $PASEO_HOME/daemon.log
+
+## Self-improvement execution boundary
+
+When this checkout has a `.lab-config.json` with role `development-lab`, it is
+the **development lab**, not the running Paseo application. If the config is
+missing, first establish the independent lab; do not assume any checkout is safe.
+Use `node scripts/isolated-lab.mjs check` before work and the wrapper's `build`,
+`desktop`, `server`, or `app` commands instead of bare root dev scripts.
+The wrapper rejects links into the live checkout, overrides inherited Paseo
+endpoints, and uses separate state and ports. Never point it at live state.
+
+Do not modify, rebuild, stop, or replace the running application, its dependency
+folders, data, or launcher as a side effect of a development task. Do not copy
+live sessions or authentication into test state. Work only in this checkout;
+report tested changes for separate deployment. Unrelated existing work in the
+original checkout must remain untouched. This is workflow isolation, not an
+OS security sandbox; arbitrary shell access is not confined by these rules.
+
+## Desktop tests must not take over the user's screen
+
+Run automated Electron checks with a separate profile and no visible or
+focusable windows. For the browser identity regression use
+`PASEO_DESKTOP_BROWSER_IDENTITY_ONLY=1` with the browser-tabs E2E command;
+the harness enforces hidden mode and checks the OS-level window state.
+Foreground Electron test scripts on Mac and Windows stop before launch by
+default. Set `PASEO_DESKTOP_ALLOW_VISIBLE_TESTS=1` only after the user agrees
+to a window opening. Leave their normal development windows alone.
+
+## Dependency preparation in every worktree
+
+Do not run `npm ci`/`npm install` or copy an existing `node_modules` merely to
+prepare another worktree. Electron and native dependencies must use verified
+independent copy-on-write reuse (physical blocks are shared until changed; logical
+`du` sizes can still look duplicated), never shared symlinks/hardlinks or full-copy
+fallback. First establish `.lab-config.json` with the actual protected runtime
+roots, then start from current main containing the helper, or invoke a current trusted
+checkout's script with `--root` (also works for older labs):
+
+```sh
+node /path/to/current/scripts/isolated-lab.mjs prepare-dependencies --root /path/to/lab --releases /path/to/releases --dependency-release VERIFIED_ID --dependency-digest VERIFIED_SHA256
+```
+
+This requires matching tracked install inputs, available donor Git history,
+empty dependency destinations and an 8 GiB reserve. It never runs an installer.
+On mismatch, insufficient space, unsupported CoW or partial previous preparation,
+stop and report; do not fall back to installation/copying or delete existing files.
+A necessary dependency change or first installation needs a separately reviewed
+plan. This is a workflow requirement, not an OS-level ban on arbitrary commands.
+
+In a daemon-managed Paseo task, call `ensure_task_dependencies` before any
+dependency-backed build, test or type check. The host joins current setup and
+can retry it once without asking. On `ready`, run
+`node scripts/verify-task-dependencies.mjs` from the task root. On `preparing`,
+continue source-only work; on `blocked`, report the failed stage and exact
+error once rather than asking someone else to reopen or retry the same task. Do not read another checkout's packages or declarations as a
+fallback. Check actual task/config IDs before claiming a mismatch; if a local
+declaration is missing after verified preparation, build the workspace package
+that generates it before diagnosing a code defect. State what you observed,
+which checks did not run, and which explanations are still hypotheses.
+
+## Sunny avatar preview in Paseo tasks
+
+Start or reuse the named `sunny-avatar-preview` workspace service for the
+exact task workspace via `list_workspace_scripts` / `start_workspace_script`
+(or that workspace's Scripts panel). Use the returned service URL in the
+browser panel. Do not launch a second preview in a Codex native background
+shell: Paseo's supervised service terminal can stay running during an installed
+app update, while a Codex-owned shell cannot be safely carried over. Outside a
+registered task, a prepared isolated lab may still use
+`node scripts/sunny-avatar-preview.mjs` with its existing lab port.

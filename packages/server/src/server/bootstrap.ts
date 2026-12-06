@@ -1,5 +1,13 @@
+import { recoverTaskCompletion } from "./workspace-task-finalization.js";
+import { prepareTaskCompletionCancellations } from "./private-files.js";
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
+import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { createAgentMcpCallerBinding } from "./agent/mcp-caller-binding.js";
+import { UsageConnectionHistory, hasLegacyClaudeConnection } from "./plugins/usage-sources/connection-history.js";
+import { homedir } from "node:os";
+import { assertNoPendingHomeMigration } from "./migration-startup-barrier.js";
+import { UpdateAdmissionFence } from "./update-quiescence.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
 import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js";
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
@@ -22,7 +30,7 @@ import { describeHookWorkspace } from "./plugins/lifecycle/index.js";
 import express from "express";
 import { createServer as createHTTPServer, type IncomingMessage, type ServerResponse } from "http";
 import { constants, existsSync, unlinkSync } from "fs";
-import { mkdir, open, rm, stat } from "fs/promises";
+import { mkdir, open, stat } from "fs/promises";
 import { randomUUID } from "node:crypto";
 import {
   getCachedHostMachineKind,
@@ -155,7 +163,7 @@ import {
   type ResolvedDaemonSettings,
   type CliConfigOverrides,
 } from "./config.js";
-import { isPaseoToolPolicyEnabled, resolvePaseoToolPolicy } from "./agent/paseo-tool-policy.js";
+import { isPaseoToolEnabled, isPaseoToolPolicyEnabled, resolvePaseoToolPolicy } from "./agent/paseo-tool-policy.js";
 import { BrowserToolsBroker } from "./browser-tools/broker.js";
 import { DaemonConfigBrowserToolsPolicy } from "./browser-tools/policy.js";
 import { WorkspaceGitServiceImpl } from "./workspace-git-service.js";
@@ -381,6 +389,12 @@ export interface PaseoDaemonConfig {
     maxProcessesPerSecond: number;
     maxProcessConcurrency: number;
   };
+  projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
+  projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
+  leadAccountPools?: MutableDaemonConfig["leadAccountPools"];
+  leadPersona?: string;
+  maintenanceLeadRoute?: MutableDaemonConfig["maintenanceLeadRoute"];
+  automaticProjectDependencyDonors?: MutableDaemonConfig["automaticProjectDependencyDonors"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
   appendSystemPrompt?: string;
@@ -461,6 +475,8 @@ export interface PaseoDaemon {
 }
 
 export interface PaseoDaemonDependencies {
+  /** Isolated daemon fixture admission; never read from wire or config. */
+  isolatedOwnerStorageProjectIds?: readonly string[];
   builtinPlugins?: BuiltinPluginLoader;
   lazyTerminalWorker?: boolean;
   speechService?: SpeechService;
@@ -578,6 +594,12 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
     browserTools: { enabled: tools.groups.browser },
     providers,
     metadataGeneration: createInitialMetadataGenerationConfig(config),
+    projectDependencyRecipe: config.projectDependencyRecipe,
+    projectDependencyRecipes: config.projectDependencyRecipes,
+    leadAccountPools: config.leadAccountPools,
+    leadPersona: config.leadPersona,
+    maintenanceLeadRoute: config.maintenanceLeadRoute,
+    automaticProjectDependencyDonors: config.automaticProjectDependencyDonors,
     autoArchiveAfterMerge: config.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: config.enableTerminalAgentHooks ?? false,
     idleRuntimeCleanup: config.idleRuntimeCleanup !== false,
@@ -600,6 +622,102 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
   return initialConfig;
 }
 
+async function configureTaskFinalization(
+  paseoHome: string,
+  agentManager: AgentManager,
+  workspaceRegistry: FileBackedWorkspaceRegistry,
+  agentStorage: AgentStorage,
+  terminalManager: TerminalManager,
+  workspaceSetupRuntime: WorkspaceSetupRuntime,
+  logger: Logger,
+) {
+  terminalManager.setWorkspaceAdmission?.((id) => agentManager.taskFinalizationGate.admit(id));
+  workspaceSetupRuntime.beforeStart = (id) =>
+    agentManager.taskFinalizationGate.workspaceActivity(id);
+  let cancellations: Awaited<ReturnType<typeof prepareTaskCompletionCancellations>> | undefined;
+  try {
+    cancellations = await prepareTaskCompletionCancellations(
+      path.join(paseoHome, "task-completion-cancellations"),
+    );
+  } catch (error) {
+    logger.warn(
+      { err: error },
+      "Durable task completion is unavailable; declarations will be refused",
+    );
+  }
+  agentManager.taskFinalizationGate.assertCompletionSupport = () => {
+    if (!cancellations)
+      throw new Error("Durable task completion is unsupported or unavailable on this host");
+  };
+  agentManager.taskFinalizationGate.completionCanceled = async (id) => {
+    if (!cancellations) throw new Error("Durable cancellation storage unavailable");
+    return cancellations.has(id);
+  };
+  agentManager.taskFinalizationGate.onInvalidated = (workspaceId) => {
+    const id = agentManager.taskFinalizationGate.completionId(workspaceId);
+    if (id) {
+      if (!cancellations)
+        throw new Error("Durable task cancellation unavailable; work was not admitted");
+      cancellations.cancel(id);
+    }
+    void workspaceRegistry
+      .update(workspaceId, (record) => {
+        if (record.taskCompletionReview?.state === "review-needed") {
+          record = {
+            ...record,
+            taskCompletionReview: {
+              ...record.taskCompletionReview,
+              state: "suppressed",
+              reason: "New task activity; retain for continuing work until a fresh review capture",
+            },
+          };
+        }
+        const completion = record.taskCompletion;
+        if (completion && completion.state !== "retired" && completion.state !== "invalidated") {
+          record = {
+            ...record,
+            taskCompletion: {
+              ...completion,
+              state: "invalidated",
+              reason: "New task activity invalidated completion declaration",
+            },
+          };
+        }
+        const task = record.taskFinalization;
+        if (!task || task.phase === "retired" || task.phase === "invalidated") return record;
+        return {
+          ...record,
+          taskFinalization: {
+            ...task,
+            phase: "invalidated",
+            reason: "New task activity invalidated completion approval",
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      })
+      .catch((error) =>
+        logger.error({ err: error, workspaceId }, "Task finalization invalidation failed"),
+      );
+  };
+  for (const record of await workspaceRegistry.listAll()) {
+    await recoverTaskCompletion(
+      record,
+      workspaceRegistry,
+      agentManager.taskFinalizationGate,
+      cancellations,
+    );
+    if (record.taskFinalization || record.taskCompletion || record.taskCompletionReview) {
+      const agents = await agentStorage.listByWorkspaces([record.workspaceId], {
+        includeArchived: true,
+      });
+      agentManager.taskFinalizationGate.watch(
+        record.workspaceId,
+        agents.map((agent) => agent.id),
+      );
+    }
+  }
+}
+
 export async function createPaseoDaemon(
   config: PaseoDaemonConfig,
   rootLogger: Logger,
@@ -608,18 +726,14 @@ export async function createPaseoDaemon(
   // Start hardware detection at the beginning of bootstrap so it overlaps with disk/registry init
   // and does not hold up the listener when probes are slow.
   const hostMachineKindReady = primeHostMachineKind();
+  await assertNoPendingHomeMigration(config.paseoHome);
   configureGitProcessPolicy(config.git ?? resolveGitProcessPolicy({ env: process.env }));
   const logger = rootLogger.child({ module: "bootstrap" });
   for (const warning of config.deprecatedConfigWarnings ?? []) {
     logger.warn(warning);
   }
-  const obsoleteTimelineDirectory = path.join(config.paseoHome, "agent-timelines");
-  await rm(obsoleteTimelineDirectory, { recursive: true, force: true }).catch((error) => {
-    logger.warn(
-      { err: error, path: obsoleteTimelineDirectory },
-      "Failed to remove obsolete agent timeline data",
-    );
-  });
+  // The canonical database owns new writes; leave the prior release's history on disk
+  // until the dedicated migration and rollback verification has cleared it.
   await mkdir(config.paseoHome, { recursive: true });
   const database = openDaemonDatabase({
     path: path.join(config.paseoHome, "paseo.db"),
@@ -711,8 +825,23 @@ async function assemblePaseoDaemon({
   const tunnelManager = new TunnelManager({ logger });
   const pluginRuntime: PluginService = new PluginService(logger, daemonConfigStore, daemonVersion, {
     tunnelManager,
+    usageConnections: new UsageConnectionHistory(
+      path.join(config.paseoHome, "usage-connections.json"),
+      async (sourceId) => {
+        // A custom Claude config directory has a different metadata scope. Do not
+        // infer its connection from the default user's historical metadata.
+        return sourceId === "claude" && !process.env.CLAUDE_CONFIG_DIR
+          ? hasLegacyClaudeConnection(path.join(homedir(), ".claude.json"))
+          : false;
+      },
+    ),
     usageAgents: {
       hasAgent: (id) => agentManager.getAgent(id) !== null,
+      hasStoredAgent: (id) => agentManager.hasStoredUsageAgent(id),
+      dormantAccounts: (id) => agentManager.dormantUsageAccounts(id),
+      configuredDormantUsage: (id) => agentManager.configuredDormantUsage(id),
+      rememberAccounts: (id, key, accounts) =>
+        agentManager.rememberUsageAccounts(id, key, accounts),
       usageSession: (id) => agentManager.usageSession(id),
       providerEnvironments: () => providerSnapshotManager.listProviderEnvironments(),
       resolveLaunch: (provider) => providerSnapshotManager.resolveUsageLaunch(provider),
@@ -724,6 +853,26 @@ async function assemblePaseoDaemon({
       defaultUrl: config.pluginRegistryUrl,
     }),
     builtinPlugins: resolveBuiltinPluginLoader(dependencies),
+    builtinInspectGmailTool: (id) => {
+      const agent = agentManager.getAgent(id);
+      if (!agent?.session) return "not-open";
+      const mcp = daemonConfigStore.get().mcp;
+      if (mcp.enabled === false || mcp.injectIntoAgents === false ||
+          !isPaseoToolEnabled(agentManager.getPaseoToolPolicy(id), "gmail_check_inbox"))
+        return "blocked";
+      return agentManager.getPluginTools(id).some((tool) =>
+        tool.pluginId === "external-connections" && tool.name === "gmail_check_inbox")
+        ? "attached" : "missing";
+    },
+    builtinIsGmailLead: async (id) => {
+      const agent = await agentStorage.get(id);
+      return Boolean(agent && !agent.owner && isIndependentLead(agent));
+    },
+    builtinWakeForGmail: async (input) => (await wsServer?.wakeForGmail(input)) ?? "retry",
+    builtinIsAgentActive: async (id) => {
+      const agent = await agentStorage.get(id);
+      return Boolean(agent && !agent.internal && !agent.archivedAt);
+    },
     settingsDirectory: path.join(config.paseoHome, "plugin-settings"),
   });
 
@@ -753,6 +902,7 @@ async function assemblePaseoDaemon({
   // no plaintext available). Mirrors the /api/files/download capability-token
   // pattern.
   const agentMcpAuthToken = randomUUID();
+  const agentMcpCallerBinding = createAgentMcpCallerBinding();
 
   const listenTarget = parseListenString(splitListen(config.listen)[0]);
 
@@ -1060,13 +1210,30 @@ async function assemblePaseoDaemon({
     wsServer?.resolveVoiceCallerContext(agentId)?.enableVoiceTools === true;
   const initialAgentManagerState = providerSnapshotManager.getAgentManagerProviderState();
   const agentManager = new AgentManager({
+    paseoHome: config.paseoHome,
+    updateAdmission: new UpdateAdmissionFence(),
+    mcpCallerTokenFor: agentMcpCallerBinding.tokenFor,
     pluginLifecycle: pluginRuntime,
     pluginSessions: pluginRuntime,
     clients: initialAgentManagerState.clients,
     providerDefinitions: initialAgentManagerState.providerDefinitions,
     registry: agentStorage,
     timeline,
+    workspaceIsActive: async (workspaceId) => {
+      const workspace = await workspaceRegistry.get(workspaceId);
+      return Boolean(workspace && !workspace.archivedAt);
+    },
+    leadAccountRouting: {
+      resolvePolicy: async (workspaceId, provider) => {
+        const workspace = await workspaceRegistry?.get(workspaceId);
+        if (!workspace?.projectId || workspace.archivedAt) return null;
+        return daemonConfigStore.get().leadAccountPools?.[workspace.projectId]?.[provider] ?? null;
+      },
+      probe: (profile, { sourceId, ...scope }) =>
+        pluginRuntime.probeNativeAccountQuota(profile, { kind: "session", ...scope }, sourceId),
+    },
     appendSystemPrompt: config.appendSystemPrompt,
+    leadPersona: config.leadPersona,
     onWorkspaceStateMayHaveChanged: ({ cwd }) => {
       workspaceGitService.onWorkspaceStateMayHaveChanged(cwd);
     },
@@ -1102,6 +1269,7 @@ async function assemblePaseoDaemon({
     agentStorage,
   );
   await agentStorage.initialize();
+  await configureTaskFinalization(config.paseoHome, agentManager, workspaceRegistry, agentStorage, terminalManager, workspaceSetupRuntime, logger);
   const restartRecovery = createRestartRecovery({
     storage: agentStorage,
     settings: () => ({
@@ -1652,10 +1820,32 @@ async function assemblePaseoDaemon({
   );
 
   const createAgentToolHostDependencies = (
-    runtime: PaseoToolRuntimeContext,
+    runtime: PaseoToolRuntimeContext & { agentCallerBound?: boolean },
   ): PaseoToolHostDependencies => ({
+    agentCallerBound: runtime.agentCallerBound === true,
+    workspaceProvisioning,
+    declareTaskCompletion: async (workspaceId, headSha, callerAgentId, review) => {
+      if (!wsServer) throw new Error("Task completion service unavailable");
+      return wsServer.declareTaskCompletion(workspaceId, headSha, callerAgentId, review);
+    },
+    listLeadUsageReports: (agentId) =>
+      daemonConfigStore.get().usage?.enabled === false
+        ? Promise.resolve([])
+        : pluginRuntime.listUsageReports({ agentId }),
+    ensureTaskDependencies: (agentId, signal) => {
+      if (!wsServer) throw new Error("Task dependency setup is unavailable");
+      return wsServer.ensureTaskDependencies(agentId, signal);
+    },
     changeRequestWatches,
     finishSubscriptions: () => finishSubscriptions,
+    projectRetrospectives: () => {
+      if (!wsServer) throw new Error("Daemon is not accepting project retrospective operations");
+      return wsServer.projectRetrospectives;
+    },
+    projectLeadReports: () => {
+      if (!wsServer) throw new Error("Daemon is not accepting Lead reports");
+      return wsServer.projectLeadReports;
+    },
     agentMessages: () => {
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
       return wsServer.agentMessages;
@@ -1758,7 +1948,7 @@ async function assemblePaseoDaemon({
     // `sessionIdGenerator: undefined` transport.
     const createAgentMcpSession = async (
       callerAgentId?: string,
-      options?: { voiceOnly?: boolean },
+      options?: { voiceOnly?: boolean; agentCallerBound?: boolean },
     ) => {
       if (callerAgentId && !options?.voiceOnly) {
         await agentManager.refreshPluginTools(callerAgentId);
@@ -1770,6 +1960,7 @@ async function assemblePaseoDaemon({
             ? agentManager.getPaseoToolPolicy(callerAgentId)
             : undefined,
           voiceOnly: options?.voiceOnly,
+          agentCallerBound: options?.agentCallerBound,
         }),
       );
 
@@ -1804,11 +1995,14 @@ async function assemblePaseoDaemon({
       // authenticates here using the injected capability token (or a valid
       // daemon password). Without this, a password-protected daemon would be
       // wide open on its agent control plane.
+      const authorizationHeader = req.header("authorization");
+      const agentCallerBound = agentMcpCallerBinding.verifies(callerAgentIdRaw, authorizationHeader);
       if (
+        !agentCallerBound &&
         !(await isAgentMcpRequestAuthorized({
           password: config.auth?.password,
           capabilityToken: agentMcpAuthToken,
-          authorizationHeader: req.header("authorization"),
+          authorizationHeader,
         }))
       ) {
         res.status(401).json({ error: "Unauthorized" });
@@ -1845,7 +2039,7 @@ async function assemblePaseoDaemon({
         const generalPaseoToolsEnabled =
           mcpEnabled && agentManager.isPaseoToolsEnabled() && isPaseoToolPolicyEnabled(policy);
         const voiceOnly = voiceActive && !generalPaseoToolsEnabled;
-        const { handler } = await createAgentMcpSession(callerAgentId, { voiceOnly });
+        const { handler } = await createAgentMcpSession(callerAgentId, { voiceOnly, agentCallerBound });
         try {
           // express.json() already consumed the stream, so hand the parsed body over.
           await toNodeHandler(handler)(
@@ -1954,6 +2148,9 @@ async function assemblePaseoDaemon({
             daemonConfigStore.onFieldChange("browserTools.enabled", () => {
               syncAgentToolsState();
             });
+            daemonConfigStore.onFieldChange("leadPersona", (value) => {
+              agentManager.setLeadPersona(typeof value === "string" ? value : undefined);
+            });
             daemonConfigStore.onFieldChange("appendSystemPrompt", (value) => {
               agentManager.setAppendSystemPrompt(typeof value === "string" ? value : "");
             });
@@ -2002,6 +2199,7 @@ async function assemblePaseoDaemon({
                 daemonStatusRpc: dependencies.serverFeatureOverrides?.daemonStatusRpc,
                 relayConfig: dependencies.serverFeatureOverrides?.relayConfig,
                 startPaused: true,
+                isolatedOwnerStorageProjectIds: dependencies.isolatedOwnerStorageProjectIds,
               },
               workspaceAutoName,
               workspaceRuntimeStore,
@@ -2081,6 +2279,10 @@ async function assemblePaseoDaemon({
             await changeRequestWatches.start();
             await listeners.apply(config.listen);
             wsServer.beginAcceptingConnections();
+            // Run the legacy migration after startup, without blocking daemon readiness on old resumes.
+            void wsServer.recoverContextMessages(restartRecovery.waitForResume).catch((err) =>
+              logger.warn({ err }, "Could not migrate legacy queued agent messages"),
+            );
             const relaySecurityLogger = logger.child({ module: "relay-security" });
             relayRuntime = createRelayRuntime({
               config: {

@@ -5409,6 +5409,45 @@ describe("HostRuntimeStore", () => {
     store.syncHosts([]);
   });
 
+  it("auto-registers a probed desktop SSH host and reports a missing local daemon", async () => {
+    const store = createPairingStore({
+      serverIdForHost: (host) => (host.connections[0]?.type === "remoteSsh" ? "srv_ssh" : ""),
+    });
+    await store.boot();
+    const addHost = vi.fn().mockResolvedValue({ enabled: true, status: "connecting" });
+    const getClient = store.getClient.bind(store);
+    vi.spyOn(store, "getClient").mockImplementation((serverId) => serverId === "srv_origin"
+      ? {
+          isConnected: true,
+          getLastServerInfoMessage: () => ({ features: { connectedHostIdentityPin: true } }),
+          addHost,
+        } as unknown as DaemonClient
+      : getClient(serverId));
+    await store.probeAndUpsertRemoteSshConnection({ host: "deploy@example.com" });
+    expect(addHost).not.toHaveBeenCalled();
+
+    await expect(store.probeAndUpsertRemoteSshConnection({
+      host: "deploy@example.com",
+      delegation: { localServerId: null, sshUri: "ssh://deploy@example.com" },
+    })).resolves.toMatchObject({ serverId: "srv_ssh", delegationFailed: true });
+    expect(addHost).not.toHaveBeenCalled();
+
+    const delegation = { localServerId: "srv_origin", sshUri: "ssh://deploy@example.com?daemonPort=7676" };
+    const input = { host: "deploy@example.com", daemonPort: 7676, password: " x & + ", delegation };
+    await expect(store.probeAndUpsertRemoteSshConnection(input)).resolves.not.toHaveProperty("delegationFailed");
+    expect(addHost).toHaveBeenCalledOnce();
+    const registered = addHost.mock.calls[0][0];
+    expect(registered.expectedServerId).toBe("srv_ssh");
+    expect(new URL(registered.connection).searchParams.get("password")).toBe(input.password);
+
+    addHost.mockRejectedValueOnce(new Error("cannot save"));
+    await expect(store.probeAndUpsertRemoteSshConnection(input)).resolves.toMatchObject({
+      serverId: "srv_ssh", delegationFailed: true,
+    });
+    expect(store.getHosts().some((host) => host.serverId === "srv_ssh")).toBe(true);
+    store.syncHosts([]);
+  });
+
   it("rejects Remote SSH probes without the daemon password, the way the daemon does", async () => {
     const store = createPairingStore({
       password: "s3cret",

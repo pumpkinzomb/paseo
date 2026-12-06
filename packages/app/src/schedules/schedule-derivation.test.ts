@@ -69,23 +69,27 @@ describe("resolveSchedule state", () => {
     ).toBe("expired");
   });
 
-  it("marks an agent target gone when the client has no such agent", () => {
-    const schedule = makeSchedule({ target: { type: "agent", agentId: AGENT_ID } });
-    expect(resolve(schedule).state).toBe("targetGone");
-    expect(resolve(schedule).bucket).toBe("ended");
+  it("keeps an active or paused Heartbeat manageable when only the other host lists the target", () => {
+    const target = { type: "agent" as const, agentId: AGENT_ID };
+    for (const status of ["active", "paused"] as const) {
+      const schedule = makeSchedule({ status, target });
+      const result = resolve(schedule, {
+        agents: [[`host-2:${AGENT_ID}`, { title: "Moved project", provider: "claude" }]],
+      });
+      expect(result.state).toBe(status);
+      expect(result.bucket).toBe("runnable");
+      expect(result.target.label).toBe("Agent not listed on this host");
+    }
   });
 
-  it("does not claim gone before the agent directory has loaded", () => {
-    const schedule = makeSchedule({ target: { type: "agent", agentId: AGENT_ID } });
-    expect(resolve(schedule, { agentDataLoaded: false }).state).toBe("active");
-  });
-
-  it("prefers target-gone over the raw paused/completed status for a live agent target", () => {
-    const paused = makeSchedule({
-      status: "paused",
+  it("only marks a missing target when the daemon has already completed that schedule", () => {
+    const schedule = makeSchedule({
+      status: "completed",
       target: { type: "agent", agentId: AGENT_ID },
     });
-    expect(resolve(paused).state).toBe("targetGone");
+    expect(resolve(schedule).state).toBe("targetGone");
+    expect(resolve(schedule).bucket).toBe("ended");
+    expect(resolve(schedule, { agentDataLoaded: false }).state).toBe("finished");
   });
 
   it("never claims a new-agent cwd is gone", () => {
@@ -112,8 +116,13 @@ describe("resolveSchedule target line", () => {
   });
 
   it("labels a gone agent target as unavailable with no glyph", () => {
-    const schedule = makeSchedule({ target: { type: "agent", agentId: AGENT_ID } });
-    expect(resolve(schedule).target).toEqual({ label: "Agent unavailable", provider: null });
+    const schedule = makeSchedule({
+      target: { type: "agent", agentId: AGENT_ID },
+    });
+    expect(resolve(schedule).target).toEqual({
+      label: "Agent not listed on this host",
+      provider: null,
+    });
   });
 
   it("names a new-agent cwd by matched project, else the shortened path", () => {

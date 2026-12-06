@@ -141,15 +141,37 @@ export async function pickAndPersistImages(input: {
   );
 }
 
+async function waitForCancelableFileStage<T>(
+  signal: AbortSignal | undefined,
+  action: () => Promise<T>,
+): Promise<T> {
+  if (!signal) return await action();
+  const abortReason = () => signal.reason ?? new Error("File upload canceled.");
+  if (signal.aborted) throw abortReason();
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(abortReason());
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    const result = await Promise.race([action(), aborted]);
+    if (signal.aborted) throw abortReason();
+    return result;
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
 export async function uploadFileAttachments(input: {
   client: Pick<ComposerSendClient, "uploadFile">;
   files: SelectedFile[];
+  signal?: AbortSignal;
 }): Promise<Extract<ComposerAttachment, { kind: "file" }>[]> {
   const result: Extract<ComposerAttachment, { kind: "file" }>[] = [];
   const prepared: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }> = [];
 
   for (const file of input.files) {
-    const bytes = await file.readBytes();
+    const bytes = await waitForCancelableFileStage(input.signal, () => file.readBytes());
     if (bytes.byteLength > FILE_UPLOAD_MAX_BYTES) {
       throw new Error(
         i18n.t("composer.errors.fileTooLarge", { size: "50MB", fileName: file.fileName }),
@@ -163,7 +185,9 @@ export async function uploadFileAttachments(input: {
   }
 
   for (const file of prepared) {
-    const response = await input.client.uploadFile(file);
+    const response = await waitForCancelableFileStage(input.signal, () =>
+      input.client.uploadFile(file),
+    );
     if (response.error || !response.file) {
       throw new Error(response.error ?? "Upload failed.");
     }
@@ -310,7 +334,12 @@ export async function dispatchComposerAgentMessage(
       input.submission.reject(input.agentId, clientMessageId);
       return;
     }
-    input.submission.accept(input.agentId, clientMessageId);
+    if (
+      typeof result === "object" && result !== null &&
+      "destinationAgentId" in result && typeof result.destinationAgentId === "string" &&
+      result.destinationAgentId !== input.agentId
+    ) input.submission.reject(input.agentId, clientMessageId);
+    else input.submission.accept(input.agentId, clientMessageId);
   } catch (error) {
     input.submission.reject(input.agentId, clientMessageId);
     if (error instanceof AgentProviderSwitchError && error.agent) {

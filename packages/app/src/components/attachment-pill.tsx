@@ -37,7 +37,7 @@ export function AttachmentPill({
   const alwaysShow = isNative || isCompact;
   const showRemove = alwaysShow || isBodyHovered || isCloseHovered;
   const closeButtonStyle = useMemo(
-    () => [styles.closeButton, !showRemove && styles.closeButtonHidden],
+    () => [styles.closeButton, styles.closeButtonLeft, !showRemove && styles.closeButtonHidden],
     [showRemove],
   );
   const handleBodyHoverIn = useCallback(() => setIsBodyHovered(true), []);
@@ -77,17 +77,38 @@ export function AttachmentPill({
 interface AttachmentFrameProps {
   onPress?: () => void;
   accessibilityLabel?: string;
+  cancel?: { onPress: () => void; accessibilityLabel: string };
   testID?: string;
   children: ReactNode;
 }
 
-/** Bare attachment frame for read-only surfaces (sent messages) — no remove button. */
+/** A bare attachment frame; a pending file can opt into a visible cancel button. */
 export function AttachmentFrame({
   onPress,
   accessibilityLabel,
+  cancel,
   testID,
   children,
 }: AttachmentFrameProps) {
+  if (cancel) {
+    return (
+      <View style={styles.wrapper}>
+        <View testID={testID} style={styles.frame}>
+          {children}
+        </View>
+        <Pressable
+          testID="cancel-pending-file-upload"
+          onPress={cancel.onPress}
+          accessibilityRole="button"
+          accessibilityLabel={cancel.accessibilityLabel}
+          hitSlop={8}
+          style={[styles.closeButton, styles.closeButtonRight]}
+        >
+          <ThemedX size={12} uniProps={iconForegroundMutedMapping} />
+        </Pressable>
+      </View>
+    );
+  }
   if (!onPress) {
     return (
       <View testID={testID} style={styles.frame}>
@@ -198,7 +219,6 @@ const styles = StyleSheet.create((theme) => ({
   closeButton: {
     position: "absolute",
     top: -8,
-    left: -8,
     width: 24,
     height: 24,
     borderRadius: 12,
@@ -209,6 +229,8 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
     zIndex: 1,
   },
+  closeButtonLeft: { left: -8 },
+  closeButtonRight: { right: -8 },
   closeButtonHidden: {
     opacity: 0,
     pointerEvents: "none",

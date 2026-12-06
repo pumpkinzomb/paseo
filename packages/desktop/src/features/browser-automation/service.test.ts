@@ -10,7 +10,7 @@ import type {
 } from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import { BrowserSnapshotEngine } from "./snapshot-engine.js";
 import type { BrowserRegistry, TabContents, TabImage } from "./service.js";
-import { executeAutomationCommand } from "./service.js";
+import { captureBrowserPreview, executeAutomationCommand } from "./service.js";
 import type { IsolatedKeyboardInputEvent } from "./trusted-input.js";
 
 const BROWSER_A = "11111111-1111-4111-8111-111111111111";
@@ -1949,6 +1949,25 @@ describe("executeAutomationCommand", () => {
     await expect(first).resolves.toMatchObject({ requestId: "req-screenshot", ok: true });
     await expect(second).resolves.toMatchObject({ requestId: "req-screenshot-2", ok: true });
     expect(browser.tab.actions).toEqual(["invalidate", "capture", "invalidate", "capture"]);
+  });
+
+  test("UI preview skips a busy capture and shares frame cleanup when idle", async () => {
+    const registry = new FakeRegistry();
+    const foreground = new FakeTab(1, "https://a.test", "A");
+    const preview = new FakeTab(2, "https://b.test", "B");
+    foreground.deferCaptures = true;
+    registry.register(BROWSER_A, WORKSPACE_A, foreground);
+    const screenshot = executeAutomationCommand(
+      automationRequest({ command: "screenshot", args: { browserId: BROWSER_A } }),
+      registry,
+    );
+    await foreground.waitForCaptureStart(1);
+    await expect(captureBrowserPreview(preview)).resolves.toBeNull();
+    expect(preview.actions).toEqual([]);
+    foreground.finishNextCapture();
+    await screenshot;
+    await expect(captureBrowserPreview(preview)).resolves.not.toBeNull();
+    expect(preview.actions).toEqual(["invalidate", "capture"]);
   });
 
   test("overlapping screenshots across browser tabs serialize through the shared capture queue", async () => {

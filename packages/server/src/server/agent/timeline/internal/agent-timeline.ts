@@ -18,6 +18,7 @@ import type {
   TimelineChild,
   TimelineEntry,
   TimelineHead,
+  TimelineLeadReaction,
   TimelinePrompt,
   TimelineProviderSwitchIntent,
   TimelineRewindIntent,
@@ -170,6 +171,11 @@ export type TimelineReconcileResult =
   | { kind: "provider_switch_open" };
 
 export interface TimelineIngestOptions {
+  /** Gate a revocable out-of-band write in the timeline's own serialized lane. */
+  guarded?: {
+    head: Pick<TimelineHead, "epoch" | "retirementCount" | "activeSegmentStartSeq">;
+    admit: () => boolean;
+  };
   /**
    * Runs right after the commit, before any later operation on the agent's timeline starts, so
    * publications leave in commit order. Not called when the commit fails or is a duplicate.
@@ -365,6 +371,16 @@ export class AgentTimeline {
         }
       }
       if (await this.backendFor(scope).isRetired(scope, entry)) return { kind: "dropped" };
+      if (options?.guarded) {
+        const expected = options.guarded.head;
+        const head = await this.backendFor(scope).head(scope);
+        if (!head || head.rewind || head.providerSwitch ||
+            head.epoch !== expected.epoch || head.retirementCount !== expected.retirementCount ||
+            head.activeSegmentStartSeq !== expected.activeSegmentStartSeq ||
+            !options.guarded.admit()) {
+          return { kind: "dropped" };
+        }
+      }
       const [commit] = await this.commit(scope, [entry]);
       const failure = publishCommitted(options?.publish, commit);
       return failure
@@ -403,6 +419,19 @@ export class AgentTimeline {
         options,
       ),
     );
+  }
+
+  setLeadMessageReaction(
+    scope: TimelineScope,
+    input: {seq: number; reaction: TimelineLeadReaction; epoch: string; admits: () => boolean},
+  ): Promise<TimelineHead | null> {
+    return this.run(scope, async () => {
+      const backend = this.backendFor(scope);
+      const head = await backend.head(scope);
+      if (!head || head.rewind || head.providerSwitch || head.epoch !== input.epoch || !input.admits())
+        return null;
+      return backend.setLeadMessageReaction(scope, input.seq, input.reaction);
+    });
   }
 
   /** Records a completed turn's metrics on its footer row. Null when the turn has none. */

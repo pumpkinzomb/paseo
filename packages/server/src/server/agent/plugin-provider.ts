@@ -866,7 +866,11 @@ class ProviderRuntimeSession {
       });
       return (await pending.promise).result;
     } catch (error) {
-      if (this.terminal || this.runtime.isClosed) throw new StaleProviderSessionError(this.id);
+      if (this.terminal || this.runtime.isClosed) {
+        // At this point the provider may already have received the prompt. A stale
+        // error is retryable and is reserved for the pre-submit check above.
+        throw new Error("agent_request_outcome_unknown", { cause: error });
+      }
       throw error;
     } finally {
       this.prompts.delete(prompt.clientMessageId);

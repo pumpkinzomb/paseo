@@ -128,7 +128,7 @@ export type StartupRouteDecision =
 
 export type WorkspaceSelectionStatus = "unknown" | "exists" | "missing";
 
-function shouldRestoreWorkspaceSelection(input: {
+export function shouldRestoreWorkspaceSelection(input: {
   workspaceSelection: ActiveWorkspaceSelection | null;
   workspaceSelectionStatus: WorkspaceSelectionStatus;
 }): input is {

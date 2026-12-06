@@ -1,6 +1,6 @@
 ---
 title: Browser tools
-description: The browser_* MCP tools agents use to drive Paseo browser tabs.
+description: The browser_* MCP tools agents use to drive Neko Agent browser tabs.
 nav: Tools reference
 order: 37
 category: Browser
@@ -8,7 +8,7 @@ category: Browser
 
 # Browser tools
 
-The `browser_*` tools are injected into agents alongside the other [Paseo MCP tools](/docs/mcp) when [browser automation](/docs/browser) is enabled.
+The `browser_*` tools are injected into agents alongside the other [Neko Agent MCP tools](/docs/mcp) when [browser automation](/docs/browser) is enabled.
 
 Shared concepts:
 
@@ -20,15 +20,23 @@ Arguments marked `?` are optional.
 
 ## Tabs
 
+Authenticated agents default to their own browser. Its tabs share the agent's login in the
+current desktop run, but not with Personal Browser, another agent, or another workspace.
+Use `profile: "shared"` in `browser_new_tab` or `browser_list_tabs` to keep using the
+existing workspace tabs and their login. Later commands follow the returned `browserId`;
+a private tab never falls back to the shared browser. Opening a chat preview reveals the
+same running tab rather than creating a personal copy. Private tabs and login state
+are not restored after quitting the desktop app.
+
 | Tool                 | Arguments                  | Purpose                                                                    |
 | -------------------- | -------------------------- | -------------------------------------------------------------------------- |
 | `browser_list_hosts` | —                          | List connected browser hosts by name and ID, including hosts with no tabs. |
-| `browser_list_tabs`  | —                          | List workspace tabs and their browser hosts.                               |
-| `browser_new_tab`    | `url?, browserHostId?`     | Open a background tab and return its `browserId` and browser host.         |
+| `browser_list_tabs`  | `profile?`                          | List workspace tabs and their browser hosts.                               |
+| `browser_new_tab`    | `url?, browserHostId?, profile?`     | Open a background tab and return its `browserId` and browser host.         |
 | `browser_close_tab`  | `browserId`                | Close a tab and clean up its webview.                                      |
 | `browser_resize`     | `browserId, width, height` | Resize the tab's viewport — check a layout at phone or tablet dimensions.  |
 
-With one host that can open tabs, omit `browserHostId`. With several, pass an ID from `browser_list_hosts`. In Paseo Desktop, search for **Copy browser host name** in the Command Center. The result shows the same name the agent sees. Select it to copy the name. If the selected host is unavailable, list hosts again.
+With one host that can open tabs, omit `browserHostId`. With several, pass an ID from `browser_list_hosts`. In Neko Agent Desktop, search for **Copy browser host name** in the Command Center. The result shows the same name the agent sees. Select it to copy the name. If the selected host is unavailable, list hosts again.
 
 ## Reading the page
 

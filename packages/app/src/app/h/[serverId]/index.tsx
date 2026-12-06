@@ -1,7 +1,10 @@
 import { Redirect } from "expo-router";
+import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-boundary";
+import { OpenProjectScreen } from "@/screens/open-project-screen";
+import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { useHostRouteServerId } from "@/navigation/host-route-context";
 import {
-  resolveHostIndexRoute,
+  shouldRestoreWorkspaceSelection,
   resolveWorkspaceSelectionStatus,
 } from "@/navigation/host-runtime-bootstrap";
 import { StartupSplashScreen } from "@/screens/startup-splash-screen";
@@ -24,20 +27,24 @@ export default function HostIndexRoute() {
     return <StartupSplashScreen />;
   }
 
-  // The loading screen stays up until the target route paints; a redirect alone renders nothing.
+  const workspaceSelectionStatus = resolveWorkspaceSelectionStatus({
+    hasHydratedWorkspaces,
+    workspaceExists: workspaceSelectionExists,
+  });
+  if (
+    workspaceSelection?.serverId === serverId &&
+    shouldRestoreWorkspaceSelection({ workspaceSelection, workspaceSelectionStatus })
+  ) {
+    return (
+      <>
+        <StartupSplashScreen />
+        <Redirect href={buildHostWorkspaceRoute(serverId, workspaceSelection.workspaceId)} />
+      </>
+    );
+  }
   return (
-    <>
-      <StartupSplashScreen />
-      <Redirect
-        href={resolveHostIndexRoute({
-          serverId,
-          workspaceSelection,
-          workspaceSelectionStatus: resolveWorkspaceSelectionStatus({
-            hasHydratedWorkspaces,
-            workspaceExists: workspaceSelectionExists,
-          }),
-        })}
-      />
-    </>
+    <HostRouteBootstrapBoundary>
+      <OpenProjectScreen preferredHostId={serverId} />
+    </HostRouteBootstrapBoundary>
   );
 }

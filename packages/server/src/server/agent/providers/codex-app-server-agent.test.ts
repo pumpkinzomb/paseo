@@ -1,3 +1,5 @@
+import { createProviderImageStore } from "./provider-image-output.js";
+import { codexLeadRuntimePaths } from "./codex/lead-runtime.js";
 import { describe, expect, test, vi } from "vitest";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -163,7 +165,7 @@ function createConfig(overrides: Partial<AgentSessionConfig> = {}): AgentSession
 
 function createSession(
   configOverrides: Partial<AgentSessionConfig> = {},
-  options: { goalsEnabled?: boolean; autoReviewEnabled?: boolean } = {},
+  options: { goalsEnabled?: boolean; autoReviewEnabled?: boolean; images?: AgentLaunchContext["images"] } = {},
 ): CodexTestSession {
   const session = new CodexAppServerAgentSession(
     createConfig(configOverrides),
@@ -172,7 +174,7 @@ function createSession(
     () => {
       throw new Error("Test session cannot spawn Codex app-server");
     },
-    {},
+    { images: options.images },
     false,
     options.goalsEnabled === true,
     options.autoReviewEnabled === true,
@@ -242,6 +244,159 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+describe("Codex provider retry notices", () => {
+  test("surfaces only the active native turn's retry and never starts another turn", async () => {
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const provider = asInternals(session);
+    const event = {
+      threadId: "test-thread", turnId: "native-A", willRetry: true,
+      error: {
+        message: "connection detail withheld",
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+      },
+    };
+    await provider.handleNotification("turn/started", { threadId: event.threadId, turn: { id: event.turnId } });
+    await provider.handleNotification("error", { ...event, threadId: "foreign" });
+    await provider.handleNotification("error", { ...event, turnId: "stale" });
+    await provider.handleNotification("error", { ...event, willRetry: false });
+    expect(events.filter((entry) => entry.type === "timeline")).toEqual([]);
+    await provider.handleNotification("error", event);
+    await provider.handleNotification("error", event);
+    const notices = events.filter((entry) => entry.type === "timeline");
+    expect(notices.length).toBeGreaterThan(0);
+    const retryCallIds = new Set();
+    for (const notice of notices) {
+      expect(notice).toMatchObject({
+        type: "timeline",
+        item: {
+          type: "tool_call",
+          name: "codex_retry",
+          detail: {
+            label: expect.stringContaining("(429)"),
+            text: "Neko Agent has not resent your message.",
+          },
+        },
+      });
+      if (notice.type === "timeline" && notice.item.type === "tool_call") {
+        retryCallIds.add(notice.item.callId);
+      }
+    }
+    expect(retryCallIds.size).toBe(1);
+    expect(JSON.stringify(notices)).not.toContain("connection detail withheld");
+    expect(events.some((entry) => entry.type === "permission_requested")).toBe(false);
+  });
+});
+
+describe("Codex automatic review outcomes", () => {
+  const method = "item/autoApprovalReview/completed";
+  const denial = {
+    threadId: "test-thread",
+    turnId: "native-A",
+    reviewId: "review-1",
+    review: { status: "denied", rationale: "\u001b[31mDirect\r\n user approval\u202e required." },
+  };
+
+  test("shows a scoped denial and timeout without creating a permission request", async () => {
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const provider = asInternals(session);
+    await provider.handleNotification("turn/started", {
+      threadId: denial.threadId,
+      turn: { id: denial.turnId },
+    });
+
+    await provider.handleNotification(method, denial);
+    await provider.handleNotification(method, denial);
+    await provider.handleNotification(method, {
+      ...denial,
+      reviewId: "review-2",
+      review: { status: "timedOut", rationale: null },
+    });
+
+    expect(events.filter((event) => event.type === "timeline")).toEqual([
+      {
+        type: "timeline",
+        provider: "codex",
+        turnId: "test-turn",
+        item: {
+          type: "notification",
+          level: "warning",
+          message: "Codex automatic review denied the action. Direct user approval required.",
+        },
+      },
+      {
+        type: "timeline",
+        provider: "codex",
+        turnId: "test-turn",
+        item: {
+          type: "notification",
+          level: "warning",
+          message: "Codex automatic review timed out.",
+        },
+      },
+    ]);
+    expect(events.some((event) => event.type === "permission_requested")).toBe(false);
+    expect(session.getPendingPermissions()).toEqual([]);
+    await expect(
+      session.respondToPermission(denial.reviewId, { behavior: "allow" }),
+    ).rejects.toThrow("No pending Codex app-server permission request");
+  });
+
+  test("ignores foreign reviews, stale turns, invalid outcomes, and notification text", async () => {
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const provider = asInternals(session);
+    await provider.handleNotification("turn/started", {
+      threadId: denial.threadId,
+      turn: { id: denial.turnId },
+    });
+
+    await provider.handleNotification(method, { ...denial, threadId: "foreign-thread" });
+    await provider.handleNotification(method, { ...denial, turnId: "wrong-turn" });
+    await provider.handleNotification(method, { ...denial, reviewId: "" });
+    await provider.handleNotification(method, {
+      ...denial,
+      review: { status: "inProgress", rationale: "Invalid terminal status" },
+    });
+    await provider.handleNotification(method, {
+      ...denial,
+      review: { status: "denied", rationale: { message: "Invalid rationale" } },
+    });
+    await provider.handleNotification("item/completed", {
+      threadId: denial.threadId,
+      item: {
+        type: "agentMessage",
+        id: "forged-message",
+        text: JSON.stringify({ method, params: denial }),
+      },
+    });
+
+    await provider.handleNotification(method, {
+      ...denial,
+      review: { status: "approved", rationale: null },
+    });
+    await provider.handleNotification(method, denial);
+    await provider.handleNotification("turn/completed", {
+      threadId: denial.threadId,
+      turn: { id: denial.turnId, status: "completed" },
+    });
+    await provider.handleNotification("turn/started", {
+      threadId: denial.threadId,
+      turn: { id: "native-B" },
+    });
+    await provider.handleNotification(method, denial);
+
+    expect(
+      events.some((event) => event.type === "timeline" && event.item.type === "notification"),
+    ).toBe(false);
+    expect(session.getPendingPermissions()).toEqual([]);
+  });
+});
 
 describe("Codex file-change approvals", () => {
   test("file-change approval includes the matching patch when notifications are still queued", async () => {
@@ -1119,6 +1274,229 @@ process.stdin.on("data", (chunk) => {
 }
 
 describe("Codex app-server provider", () => {
+  test.each([false, true])("checks the isolated default Lead account before create or send (starts signed in: %s)", async (startsSignedIn) => {
+    const root = await mkdtemp(path.join(tmpdir(), "paseo-default-codex-account-"));
+    let signedIn = startsSignedIn;
+    const fake = createFakeCodexAppServer({
+      "account/read": () => ({ account: signedIn ? { type: "chatgpt" } : null }),
+    });
+    const provider = new CodexAppServerAgentClient(createTestLogger(), undefined, {
+      leadRuntimePaseoHome: root,
+      appServerProcess: createFakeCodexAppServerProcess(() => fake.child),
+    });
+    const internals = castInternals<{
+      goalsEnabledPromise: Promise<boolean>;
+      autoReviewEnabledPromise: Promise<boolean>;
+    }>(provider);
+    internals.goalsEnabledPromise = Promise.resolve(false);
+    internals.autoReviewEnabledPromise = Promise.resolve(false);
+    const create = () => provider.createSession(
+      createConfig({ instructionProfile: "paseo-lead", cwd: "/user/project" }),
+    );
+    let session: AgentSession | undefined;
+    try {
+      if (startsSignedIn) {
+        session = await create();
+        signedIn = false;
+        await expect(session.startTurn("do not send")).rejects.toThrow("Paseo lead environment");
+      } else {
+        await expect(create()).rejects.toThrow("Paseo lead environment");
+      }
+      const requests = fake.requests();
+      expect(requests.filter(({ method }) => method === "account/read")).toHaveLength(
+        startsSignedIn ? 2 : 1,
+      );
+      expect(requests.some(({ method }) => method === "thread/start" || method === "turn/start"))
+        .toBe(false);
+    } finally {
+      await session?.close();
+      fake.assertNoErrors();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("named Lead uses the same authenticated profile after alias changes and rejects a different login", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "paseo-named-codex-"));
+    const paths = await codexLeadRuntimePaths(root, "work");
+    const servers = ["work@example.test", "work@example.test", "other@example.test"].map((email) =>
+      createFakeCodexAppServer({
+        "account/read": () => ({ account: { type: "chatgpt", email } }),
+      }),
+    );
+    const spawns: Array<{ args: string[]; options: { baseEnv?: unknown; cwd?: unknown } }> = [];
+    const provider = new CodexAppServerAgentClient(
+      createTestLogger(),
+      {
+        env: {
+          PASEO_ACCOUNT_PROFILE: "work",
+          PASEO_CODEX_ACCOUNT_WORKSPACE_ID: "b864bc8e-ea71-418c-946b-66b0dd14ffc0",
+        },
+      },
+      {
+        // The registry supplies this for an ordinary labeled alias as well as custom endpoints.
+        customProvider: { id: "codex-work", extends: "codex", label: "Codex Work" },
+        leadRuntimePaseoHome: root,
+        appServerProcess: {
+          resolvePrefix: async () => ({ command: "codex", args: [] }),
+          spawn: (input) => {
+            spawns.push(input);
+            return servers[spawns.length - 1]!.child;
+          },
+        },
+      },
+    );
+    const internals = castInternals<{
+      goalsEnabledPromise: Promise<boolean>;
+      autoReviewEnabledPromise: Promise<boolean>;
+    }>(provider);
+    internals.goalsEnabledPromise = Promise.resolve(false);
+    internals.autoReviewEnabledPromise = Promise.resolve(false);
+    const config = createConfig({ instructionProfile: "paseo-lead", cwd: "/user/project" });
+    let session: AgentSession | undefined;
+    try {
+      const routingClient = new CodexAppServerAgentClient(createTestLogger(), undefined, {
+        leadRuntimePaseoHome: root,
+      });
+      expect(await routingClient.accountProfileUsageScope({ config, profile: "work" })).toMatchObject({
+        provider: "codex",
+        sourceId: "codex",
+        env: { CODEX_HOME: paths.codexHome },
+      });
+      expect(await provider.accountProfileUsageScope({ config, profile: "other" })).toBeNull();
+      expect(spawns).toHaveLength(0);
+      session = await provider.createSession(config);
+      await session.startTurn("hello");
+      await servers[0]!.waitForTurnStart();
+      const saved = waitForNextEvent(session, "thread_started");
+      servers[0]!.startsTurn({ threadId: "thread-1" });
+      await saved;
+      const handle = session.describePersistence()!;
+      expect(handle.metadata).toMatchObject({
+        paseoLeadRuntime: {
+          ...paths,
+          accountProfile: "work",
+          workspaceId: "b864bc8e-ea71-418c-946b-66b0dd14ffc0",
+          accountFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+        },
+      });
+      expect(JSON.stringify(handle.metadata)).not.toContain("@example.test");
+      expect(session.usageSession?.()?.env.CODEX_HOME).toBe(paths.codexHome);
+      expect(provider.configuredUsageScope({ metadata: handle.metadata })).toBeNull();
+      await session.close();
+      const remappedAlias = { env: { PASEO_ACCOUNT_PROFILE: "personal" } };
+      session = await provider.resumeSession(handle, config, remappedAlias);
+      await session.close();
+      await expect(provider.resumeSession(handle, config, remappedAlias)).rejects.toThrow(
+        "original login",
+      );
+      expect(servers[2]!.requests().map(({ method }) => method)).not.toContain("thread/resume");
+      expect(spawns).toHaveLength(3);
+      for (const spawn of spawns) {
+        expect(spawn.args).toEqual([
+          "app-server",
+          "-c",
+          'cli_auth_credentials_store="file"',
+          "-c",
+          'model_provider="openai"',
+          "-c",
+          'forced_login_method="chatgpt"',
+          "-c",
+          'forced_chatgpt_workspace_id="b864bc8e-ea71-418c-946b-66b0dd14ffc0"',
+        ]);
+        expect(spawn.options).toMatchObject({
+          cwd: paths.cwd,
+          baseEnv: { CODEX_HOME: paths.codexHome },
+        });
+      }
+    } finally {
+      await session?.close();
+      for (const server of servers) server.assertNoErrors();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("new lead uses fixed process/thread scope and marked resume keeps it", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "paseo-lead-adapter-"));
+    const paths = await codexLeadRuntimePaths(root);
+    const spawns: Array<{ options: { baseEnv?: unknown; cwd?: unknown } }> = [];
+    const servers = [createFakeCodexAppServer(), createFakeCodexAppServer()];
+    const provider = new CodexAppServerAgentClient(
+      createTestLogger(),
+      {
+        env: { HOME: "/native-home", CODEX_HOME: "/native-codex", XDG_CONFIG_HOME: "/native-xdg" },
+      },
+      {
+        leadRuntimePaseoHome: root,
+        appServerProcess: {
+          resolvePrefix: async () => ({ command: "codex", args: [] }),
+          spawn: (input) => {
+            spawns.push(input);
+            return servers[spawns.length - 1].child;
+          },
+        },
+      },
+    );
+    const internals = castInternals<{
+      goalsEnabledPromise: Promise<boolean>;
+      autoReviewEnabledPromise: Promise<boolean>;
+    }>(provider);
+    internals.goalsEnabledPromise = Promise.resolve(false);
+    internals.autoReviewEnabledPromise = Promise.resolve(false);
+    let session: AgentSession | undefined;
+    try {
+      session = await provider.createSession(
+        createConfig({
+          instructionProfile: "paseo-lead",
+          cwd: "/user/project",
+          systemPrompt: "Sunny",
+        }),
+      );
+      await session.startTurn("hello");
+      await servers[0].waitForTurnStart();
+      const saved = waitForNextEvent(session, "thread_started");
+      servers[0].startsTurn({ threadId: "thread-1" });
+      await saved;
+      const handle = session.describePersistence()!;
+      expect(handle.metadata).toMatchObject({
+        paseoLeadRuntime: { version: 1, ...paths, projectCwd: "/user/project" },
+        paseoLeadRuntimeStatus: "isolated",
+      });
+      expect(
+        servers[0].requests().find((request) => request.method === "thread/start")?.params,
+      ).toMatchObject({
+        cwd: paths.cwd,
+        baseInstructions: expect.stringContaining('"projectDirectory":"/user/project"'),
+      });
+      expect(session.usageSession?.()?.env).toMatchObject({
+        HOME: paths.home,
+        CODEX_HOME: paths.codexHome,
+      });
+      await session.close();
+      session = await provider.resumeSession(handle, {
+        instructionProfile: "paseo-lead",
+        cwd: "/user/project",
+      });
+      await expect(session.getRuntimeInfo()).resolves.toMatchObject({
+        extra: { paseoLeadRuntimeStatus: "isolated" },
+      });
+      for (const spawn of spawns) {
+        expect(spawn.options).toMatchObject({
+          cwd: paths.cwd,
+          baseEnv: {
+            HOME: paths.home,
+            CODEX_HOME: paths.codexHome,
+            XDG_CONFIG_HOME: path.join(paths.home, ".config"),
+          },
+        });
+      }
+      expect(spawns).toHaveLength(2);
+    } finally {
+      await session?.close();
+      for (const server of servers) server.assertNoErrors();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test.each([
     ["0.114.0", "auto"],
     ["0.128.0", "auto-review"],
@@ -1777,6 +2155,39 @@ describe("Codex app-server provider", () => {
     }
   });
 
+  test.each([
+    { name: "internal helper", internal: true, persistSession: undefined, ephemeral: true },
+    { name: "internal helper with persistence requested", internal: true, persistSession: true, ephemeral: true },
+    { name: "explicit transient session", internal: false, persistSession: false, ephemeral: true },
+    { name: "ordinary managed session", internal: false, persistSession: undefined, ephemeral: undefined },
+  ])("uses the expected history lifetime for $name", async ({ internal, persistSession, ephemeral }) => {
+    const appServer = createFakeCodexAppServer();
+    const session = await createProviderWithFakeAppServer(appServer).createSession(
+      createConfig({ internal }),
+      undefined,
+      persistSession === undefined ? undefined : { persistSession },
+    );
+    try {
+      await session.startTurn("exercise native history lifetime");
+      await appServer.waitForTurnStart();
+
+      const start = appServer.requests().find(({ method }) => method === "thread/start");
+      expect(start).toBeDefined();
+      expect((start!.params as { ephemeral?: boolean }).ephemeral).toBe(ephemeral);
+      const started = waitForNextEvent(session, "turn_started");
+      appServer.startsTurn({ threadId: "thread-1" });
+      await started;
+      if (ephemeral) {
+        expect(session.describePersistence()).toBeNull();
+      } else {
+        expect(session.describePersistence()).toMatchObject({ sessionId: "thread-1" });
+      }
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+    }
+  });
+
   test("reports a new thread only after Codex announces its first turn", async () => {
     const appServer = createFakeCodexAppServer();
     const session = await createProviderWithFakeAppServer(appServer).createSession(createConfig());
@@ -2128,6 +2539,67 @@ describe("Codex app-server provider", () => {
     });
     appServer.assertNoErrors();
     await session.close();
+  });
+
+  test("requires explicit approval for requested permissions and grants only the displayed turn scope", async () => {
+    const appServer = createFakeCodexAppServer({
+      initialize: () => ({}),
+      "collaborationMode/list": () => ({ data: [] }),
+      "skills/list": () => ({ data: [] }),
+    });
+    const session = new CodexAppServerAgentSession(
+      createConfig({ cwd: "/workspace/project" }),
+      null,
+      createTestLogger(),
+      async () => appServer.child,
+    );
+    const params = {
+      threadId: "thread-1",
+      turnId: "turn-1",
+      cwd: "/workspace/project",
+      reason: "Write the requested report",
+    };
+    const fileSystem = { read: null, write: ["/tmp/report.md"] };
+    try {
+      await session.connect();
+      for (const behavior of ["allow", "deny"] as const) {
+        const pending = waitForNextPermission(session);
+        appServer.requestAdditionalPermissions({
+          ...params,
+          itemId: behavior,
+          permissions: { network: null, fileSystem },
+        });
+        const event = await pending;
+        expect(event.request).toMatchObject({
+          name: "CodexAdditionalPermissions",
+          description: params.reason,
+          title: "Grant Codex permissions for this turn?",
+          detail: { type: "plain_text", text: expect.stringContaining("Write: /tmp/report.md") },
+        });
+        await session.respondToPermission(event.request.id, { behavior });
+        await expect(appServer.waitForApprovalDecision(behavior)).resolves.toEqual({
+          scope: "turn",
+          permissions: behavior === "allow" ? { fileSystem } : {},
+        });
+      }
+      appServer.requestAdditionalPermissions({
+        ...params,
+        itemId: "unsupported",
+        permissions: {
+          fileSystem: {
+            entries: [{ path: { type: "glob_pattern", pattern: "**" }, access: "write" }],
+          },
+        },
+      });
+      await expect(appServer.waitForApprovalDecision("unsupported")).resolves.toEqual({
+        scope: "turn",
+        permissions: {},
+      });
+      expect(await session.getPendingPermissions()).toEqual([]);
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+    }
   });
 
   test("answers each concurrent command approval callback that shares one item", async () => {
@@ -6957,6 +7429,10 @@ describe("Codex app-server provider", () => {
           event.type === "timeline" ? `${event.item.type}:${event.item.status}` : event.type,
         ),
       ).toEqual(["compaction:loading", "compaction:completed", terminalType]);
+      expect(events[1]).toMatchObject({
+        type: "timeline",
+        item: { type: "compaction", status: "completed", completionEvidence: "turn-ended" },
+      });
       appServer.assertNoErrors();
     } finally {
       await session.close();
@@ -7253,6 +7729,89 @@ describe("Codex app-server provider", () => {
       await session.close();
     }
   });
+
+  test.each([true, false])("detached lead resumes only the same Codex thread and cwd (%s)", async (verified) => {
+    const workspace = "/local/conversation/workspace";
+    const session = createSession({
+      cwd: workspace,
+      detachedLeadProjectCwd: "/disconnected/project",
+    });
+    session.currentThreadId = "original-thread";
+    const request = vi.fn(async (method: string) => method === "thread/loaded/list"
+      ? { data: [] }
+      : { thread: { id: "original-thread" }, cwd: verified ? workspace : "/different" });
+    session.client = { request };
+    const result = asInternals(session).ensureThreadLoaded();
+    if (verified) await expect(result).resolves.toBeUndefined();
+    else await expect(result).rejects.toThrow("did not verify the original thread");
+    expect(request).toHaveBeenCalledWith("thread/resume", expect.objectContaining({
+      threadId: "original-thread",
+      excludeTurns: true,
+      cwd: workspace,
+      developerInstructions: expect.stringContaining("current working directory"),
+    }));
+    expect(session.currentThreadId).toBe("original-thread");
+    expect(request.mock.calls.some(([method]) => method === "thread/start")).toBe(false);
+  });
+
+  test("uses the normal Codex tool and approval configuration after a folder disconnect", async () => {
+    const cwd = "/local/conversation/workspace";
+    const session = createSession({
+      cwd,
+      detachedLeadProjectCwd: "/disconnected/project",
+      mcpServers: { paseo: { type: "http", url: "http://127.0.0.1:3210/mcp" } },
+      providerOptions: { approval_policy: "on-request", sandbox_mode: "workspace-write" },
+    });
+    session.currentThreadId = "original-thread";
+    const request = vi.fn(async (method: string) => method === "thread/loaded/list"
+      ? { data: [] }
+      : { cwd, thread: { id: "original-thread" } });
+    session.client = { request };
+    await asInternals(session).ensureThreadLoaded();
+    expect(request).toHaveBeenCalledWith("thread/resume", expect.objectContaining({
+      config: expect.objectContaining({
+        approval_policy: "on-request",
+        sandbox_mode: "workspace-write",
+        mcp_servers: { paseo: expect.objectContaining({ url: "http://127.0.0.1:3210/mcp" }) },
+      }),
+    }));
+  });
+
+  test.each(["matching", "wrong cwd", "wrong thread", "missing cwd"])(
+    "checks a previously resumed detached lead before reusing its loaded thread (%s)",
+    async (state) => {
+      const cwd = "/local/conversation/workspace";
+      const threadId = "original-thread";
+      const session = createSession({ cwd, detachedLeadProjectCwd: "/disconnected/project" });
+      session.currentThreadId = threadId;
+      let loaded = false;
+      const request = vi.fn(async (method: string) => {
+        switch (method) {
+          case "thread/loaded/list": return { data: loaded ? [threadId] : [] };
+          case "thread/resume": loaded = true; return { cwd, thread: { id: threadId } };
+          case "thread/read": return { thread: {
+            id: state === "wrong thread" ? "other-thread" : threadId,
+            cwd: state === "wrong cwd" ? "/disconnected/project" : state === "missing cwd" ? undefined : cwd,
+          } };
+          default: throw new Error("Unexpected Codex request: " + method);
+        }
+      });
+      session.client = { request };
+      await expect(asInternals(session).ensureThreadLoaded()).resolves.toBeUndefined();
+      const reuse = asInternals(session).ensureThreadLoaded();
+      if (state === "matching") await expect(reuse).resolves.toBeUndefined();
+      else await expect(reuse).rejects.toThrow("refusing to change it in place");
+      expect(request.mock.calls).toEqual([
+        ["thread/loaded/list", {}],
+        ["thread/resume", expect.objectContaining({
+          threadId, excludeTurns: true, cwd,
+          developerInstructions: expect.stringContaining("current working directory"),
+        })],
+        ["thread/loaded/list", {}],
+        ["thread/read", { threadId, includeTurns: false }],
+      ]);
+    },
+  );
 
   test("does not replace a persisted Codex thread when app-server resume fails", async () => {
     const session = createSession({ thinkingOptionId: "medium" });
@@ -7866,6 +8425,34 @@ describe("Codex app-server provider", () => {
       ]);
     },
   );
+
+  test("stores a live Codex generated image under the daemon-owned room", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "neko-codex-room-"));
+    try {
+      const images = createProviderImageStore({ cwd: home, workspaceId: "test-room" });
+      const session = createSession({}, { images });
+      const events: AgentStreamEvent[] = [];
+      session.subscribe((event) => events.push(event));
+      await asInternals(session).handleNotification("item/completed", {
+        item: {
+          id: "image-room-storage",
+          type: "imageGeneration",
+          status: "completed",
+          result: "data:image/png;base64," + ONE_BY_ONE_PNG_BASE64,
+        },
+      });
+      const event = events[0];
+      if (event?.type !== "timeline" || event.item.type !== "assistant_message") {
+        throw new Error("Expected generated image in timeline");
+      }
+      const file = markdownImageSource(event.item.text);
+      expect(file).toContain(".paseo-task-artifacts");
+      expect(await images.resolvePath(file)).toBe(file);
+      expect(readFileSync(file)).toEqual(Buffer.from(ONE_BY_ONE_PNG_BASE64, "base64"));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 
   test("materializes imageGeneration base64 results before rendering markdown", async () => {
     const session = createSession();

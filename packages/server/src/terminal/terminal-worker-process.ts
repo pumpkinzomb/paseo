@@ -264,7 +264,11 @@ function runWorker(argv: string[]): void {
 
   function terminalMetadata(session: LocalTerminalSession) {
     const defaultColors = session.getDefaultColors?.();
+    const program = record?.terminals.find((candidate) => candidate.id === session.id);
     return {
+      ...(program?.startedAt && typeof record?.protocolVersion === "number" && record.protocolVersion >= 7
+        ? { programIdentity: { pid: program.pid, startedAt: program.startedAt } }
+        : {}),
       ...session.getSize(),
       createdAt: session.createdAt,
       hasOutput: session.hasOutput(),

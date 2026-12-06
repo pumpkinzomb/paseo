@@ -1,6 +1,7 @@
 import type { AgentMetric } from "@getpaseo/protocol/agent-types";
-import React, { memo, useCallback, useMemo, type ReactNode } from "react";
-import { View } from "react-native";
+import React, { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Text, View } from "react-native";
+import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { SPACING, type Theme } from "@/styles/theme";
 import type { TurnTiming } from "@/timeline/turn-time";
@@ -20,6 +21,7 @@ import type { TurnFooterHost } from "./layout";
 import { AssistantForkMenu } from "@/components/assistant-fork-menu";
 import { SyncedLoader } from "@/components/synced-loader";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { FIRST_RESPONSE_WAIT_THRESHOLD_MS, type FirstResponseStatus } from "./first-response-wait";
 
 const ThemedSyncedLoader = withUnistyles(SyncedLoader);
 const workingIndicatorColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
@@ -49,6 +51,7 @@ export type InFlightTurnForkHandler = (target: AssistantForkTarget) => Promise<v
 export const TurnFooter = memo(function TurnFooter({
   isRunning,
   inFlightTurnStartedAt,
+  firstResponseStatus = null,
   host,
   strategy,
   supportsTimelineCursor,
@@ -57,6 +60,7 @@ export const TurnFooter = memo(function TurnFooter({
 }: {
   isRunning: boolean;
   inFlightTurnStartedAt: Date | null;
+  firstResponseStatus?: FirstResponseStatus;
   host: TurnFooterHost | null;
   strategy: TurnContentStrategy;
   supportsTimelineCursor: boolean;
@@ -68,6 +72,7 @@ export const TurnFooter = memo(function TurnFooter({
       <TurnFooterRow>
         <RunningTurnFooter
           inFlightTurnStartedAt={inFlightTurnStartedAt}
+          firstResponseStatus={firstResponseStatus}
           onForkInFlightTurn={onForkInFlightTurn}
         />
       </TurnFooterRow>
@@ -123,12 +128,24 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
 
 const WorkingIndicator = memo(function WorkingIndicator({
   inFlightTurnStartedAt = null,
+  firstResponseStatus,
   onForkInFlightTurn,
 }: {
   inFlightTurnStartedAt?: Date | null;
+  firstResponseStatus: FirstResponseStatus;
   onForkInFlightTurn?: InFlightTurnForkHandler;
 }) {
   const active = useRetainedPanelActive();
+  const { t } = useTranslation();
+  const startMs = inFlightTurnStartedAt?.getTime();
+  const [notedStartMs, setNotedStartMs] = useState<number>();
+  useEffect(() => {
+    if (!active || !firstResponseStatus || startMs === undefined || !Number.isFinite(startMs))
+      return;
+    const delay = Math.max(0, startMs + FIRST_RESPONSE_WAIT_THRESHOLD_MS - Date.now());
+    const timer = setTimeout(() => setNotedStartMs(startMs), delay);
+    return () => clearTimeout(timer);
+  }, [active, firstResponseStatus, startMs]);
   return (
     <View style={stylesheet.turnFooterContent}>
       <View style={stylesheet.workingLoader}>
@@ -144,21 +161,29 @@ const WorkingIndicator = memo(function WorkingIndicator({
           testID="turn-working-elapsed"
         />
       ) : null}
+      {active && firstResponseStatus && startMs !== undefined && notedStartMs === startMs ? (
+        <Text numberOfLines={1} style={stylesheet.workingElapsed} testID="turn-first-response-wait">
+          {t(firstResponseStatus === "checking" ? "agentStream.firstResponseChecking" : "agentStream.firstResponseWait")}
+        </Text>
+      ) : null}
     </View>
   );
 });
 
 function RunningTurnFooter({
   inFlightTurnStartedAt,
+  firstResponseStatus,
   onForkInFlightTurn,
 }: {
   inFlightTurnStartedAt: Date | null;
+  firstResponseStatus: FirstResponseStatus;
   onForkInFlightTurn?: InFlightTurnForkHandler;
 }) {
   return (
     <View style={stylesheet.turnFooterSlot} testID="turn-working-indicator">
       <WorkingIndicator
         inFlightTurnStartedAt={inFlightTurnStartedAt}
+        firstResponseStatus={firstResponseStatus}
         onForkInFlightTurn={onForkInFlightTurn}
       />
     </View>

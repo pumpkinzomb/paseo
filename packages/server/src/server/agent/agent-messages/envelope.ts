@@ -1,3 +1,12 @@
+import { stripAvatarContext } from "../avatar-context.js";
+import { stripOwnerMemory } from "../owner-memory.js";
+import { stripLeadObjective } from "../lead-objective.js";
+import {
+  AVATAR_GESTURE_PREFIX,
+  parseAvatarGesturePrompt,
+  avatarGestureAuditText,
+  avatarActionFields,
+} from "../avatar-gesture-prompt.js";
 import { renderPromptAttachmentAsText } from "../prompt-attachments.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -24,6 +33,7 @@ const agentNotificationSourceSchema = z.object({
   serverId: z.string().min(1).optional(),
   title: z.string().min(1).optional(),
   event: z.enum(["finished", "errored", "permission-required", "closed"]),
+  permissionRequestId: z.string().min(1).optional(),
 });
 /** Senders a delivery names. A schedule fire is marked by the schedule module alone. */
 export const agentPromptSourceSchema = z.discriminatedUnion("kind", [
@@ -112,7 +122,11 @@ function markerAttributes(message: AgentMessage): Array<[string, string]> {
     if (source.serverId) attributes.push(["source-server-id", source.serverId]);
     if (source.title) attributes.push(["source-agent-title", source.title]);
   }
-  if (source?.kind === "agent-notification") attributes.push(["event", source.event]);
+  if (source?.kind === "agent-notification") {
+    attributes.push(["event", source.event]);
+    if (source.event === "permission-required" && source.permissionRequestId)
+      attributes.push(["permission-request-id", source.permissionRequestId]);
+  }
   if (source?.kind === "change-request-update") attributes.push(["source-url", source.url]);
   attributes.push(["length", String(message.text.length)]);
   return attributes;
@@ -150,6 +164,9 @@ function toMessage(attributes: Map<string, string>, text: string): AgentMessage 
     agentId: attributes.get("source-agent-id"),
     serverId: attributes.get("source-server-id"),
     event: attributes.get("event"),
+    ...(attributes.get("event") === "permission-required"
+      ? { permissionRequestId: attributes.get("permission-request-id") }
+      : {}),
     title: attributes.get("source-agent-title"),
     url: attributes.get("source-url"),
   });
@@ -245,7 +262,13 @@ export function prepareAgentMessage(
             .join("\n");
     // Mark reserved syntax only when it arrived through the human send path. This provenance
     // must survive provider history, not only the accepted local row.
-    if (!RESERVED_SYNTAX.test(submittedText)) return { prompt, messageId: id };
+    if (
+      !RESERVED_SYNTAX.test(submittedText) &&
+      stripInjectedContext(submittedText) === submittedText &&
+      !submittedText.startsWith(AVATAR_GESTURE_PREFIX)
+    ) {
+      return { prompt, messageId: id };
+    }
   }
   return envelopeMessage(prompt, source ?? null, id);
 }
@@ -273,12 +296,33 @@ export function envelopeMessage(
   };
 }
 
+function stripInjectedContext(text: string): string {
+  return stripOwnerMemory(stripAvatarContext(stripLeadObjective(text)));
+}
+
 /** The same projection owns provider echoes, acceptance, import, and replay. */
-export function projectAgentMessages(item: AgentTimelineItem): AgentTimelineItem[] {
+export function projectAgentMessages(
+  item: AgentTimelineItem,
+  options?: { providerInput?: true },
+): AgentTimelineItem[] {
   if (item.type !== "user_message") return [item];
-  const messages = parseAgentMessages(item.text);
-  if (!messages) return [item];
-  return messages.map((message) => projectAgentMessage(item, message));
+  // A provider may report its native message ID, not author a Neko reaction.
+  const { leadReaction, ...withoutReaction } = item;
+  const userMessage = {
+    ...(options?.providerInput ? withoutReaction : item),
+    text: stripInjectedContext(item.text),
+  };
+  const messages = parseAgentMessages(userMessage.text);
+  if (messages) return messages.map((message) => projectAgentMessage(userMessage, message, options));
+  const action = parseAvatarGesturePrompt(userMessage.text);
+  if (!action) return [userMessage];
+  return [{
+    ...userMessage,
+    source: "avatar_gesture",
+    ...avatarActionFields(action),
+    clientMessageId: action.eventId,
+    text: avatarGestureAuditText(action),
+  }];
 }
 
 const AGENT_MESSAGE_CALL = "paseo-agent-message:";
@@ -301,6 +345,7 @@ export function projectedMessageIds(item: AgentTimelineItem): string[] {
 function projectAgentMessage(
   item: Extract<AgentTimelineItem, { type: "user_message" }>,
   message: AgentMessage,
+  options?: { providerInput?: true },
 ): AgentTimelineItem {
   const { source } = message;
   if (!source) {
@@ -332,6 +377,9 @@ function projectAgentMessage(
         name: NOTIFICATION_TOOL_NAMES[source.event],
         status: "completed",
         error: null,
+        ...(source.event === "permission-required" && source.permissionRequestId
+          ? { metadata: { permissionRequestId: source.permissionRequestId } }
+          : {}),
         detail: {
           type: "plain_text",
           label: source.title ?? source.agentId,
@@ -357,6 +405,9 @@ function projectAgentMessage(
         name: "agent_message",
         status: "completed",
         error: null,
+        ...(options?.providerInput && item.messageId
+          ? { metadata: { providerInputConfirmed: true } }
+          : {}),
         detail: { type: "plain_text", text: message.text, icon: "bot" },
       };
   }

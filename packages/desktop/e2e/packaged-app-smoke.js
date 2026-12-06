@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { chromium } = require("playwright");
-const { extractFile } = require("@electron/asar");
+const { extractFile, createPackage } = require("@electron/asar");
 const { WebSocket } = require("ws");
 const assert = require("node:assert/strict");
 
@@ -69,7 +69,7 @@ function assertExecutable(filePath, label) {
 
 function getExecutablePath(appPath) {
   if (process.platform === "darwin") {
-    return path.join(appPath, "Contents", "MacOS", EXECUTABLE_NAME);
+    return getMacMainExecutablePath(appPath);
   }
 
   if (process.platform === "win32") {
@@ -92,7 +92,17 @@ function getCliShimPath(appPath) {
 }
 
 function getMacMainExecutablePath(appPath) {
-  return path.join(appPath, "Contents", "MacOS", EXECUTABLE_NAME);
+  // A staged signed bundle may be renamed (e.g. candidate.app) without
+  // renaming its executable or its helper family.
+  const plist = path.join(appPath, "Contents", "Info.plist");
+  const query = spawnSync("/usr/libexec/PlistBuddy", ["-c", "Print CFBundleExecutable", plist], {
+    encoding: "utf8",
+  });
+  const executable = query.stdout?.trim();
+  if (query.status !== 0 || !executable || path.basename(executable) !== executable) {
+    throw new Error("Packaged app has no valid CFBundleExecutable");
+  }
+  return path.join(appPath, "Contents", "MacOS", executable);
 }
 
 function getLaunchCommand(executablePath, args) {
@@ -1018,6 +1028,297 @@ function assertLinuxDesktopIdentity(appPath) {
   }
 }
 
+async function smokeMaintenanceExclusiveRename({ helperBinary }) {
+  const crypto = require("node:crypto");
+  const sha = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
+  const cases = [];
+  function fixture() {
+    const home = createTempDir("paseo-exclusive-rename-");
+    fs.chmodSync(home, 0o700);
+    const root = path.join(home, ".paseo-installed"),
+      catalog = path.join(root, "maintenance-transactions-v1"),
+      token = "d".repeat(32),
+      control = path.join(catalog, token),
+      transaction = path.join(root, "daemon-update-v1"),
+      nonce = "a".repeat(64),
+      stage = path.join(control, `.acquire-${nonce}`);
+    for (const directory of [root, catalog, control, transaction, stage])
+      fs.mkdirSync(directory, { mode: 0o700 });
+    for (const name of ["owner", "provision", "handoff"])
+      fs.mkdirSync(path.join(stage, name), { mode: 0o700 });
+    const identity = (file) => {
+      const stat = fs.lstatSync(file);
+      return { dev: stat.dev, ino: stat.ino };
+    };
+    const plan = JSON.stringify({
+        fixture: "immutable reviewed native rename intent",
+        approval: { capability: { token } },
+      }),
+      digest = sha(plan);
+    const owner = JSON.stringify({ marker: { planDigest: digest, candidateToken: token } });
+    fs.writeFileSync(path.join(control, "approved-plan.json"), plan, { mode: 0o600 });
+    fs.writeFileSync(path.join(stage, "owner/owner.json"), owner, { mode: 0o600 });
+    const intent = {
+      schemaVersion: 1,
+      digest,
+      nonce,
+      stage: identity(stage),
+      locks: Object.fromEntries(
+        ["owner", "provision", "handoff"].map((name) => [name, identity(path.join(stage, name))]),
+      ),
+      ownerHash: sha(owner),
+    };
+    const raw = JSON.stringify(intent);
+    fs.writeFileSync(path.join(control, "acquisition-intent.json"), raw, { mode: 0o600 });
+    const binary = path.join(
+      root,
+      "candidates",
+      token,
+      "candidate.app/Contents/Helpers/paseo-maintenance-rename",
+    );
+    fs.mkdirSync(path.dirname(binary), { recursive: true, mode: 0o700 });
+    fs.copyFileSync(helperBinary, binary);
+    fs.chmodSync(binary, 0o755);
+    const destinations = {
+      owner: path.join(control, "owner.lock"),
+      provision: path.join(root, "provision.lock"),
+      handoff: path.join(transaction, "handoff.lock"),
+    };
+    const run = (operation, extra = []) =>
+      spawnSync(binary, [sha(raw), operation, ...extra], {
+        env: { PATH: "/usr/bin:/bin", HOME: home },
+        encoding: "utf8",
+        timeout: 10000,
+      });
+    return {
+      home,
+      root,
+      control,
+      transaction,
+      stage,
+      intent,
+      binary,
+      run,
+      identity,
+      destinations,
+      raw,
+    };
+  }
+  const positive = fixture();
+  for (const name of ["owner", "provision", "handoff"]) {
+    const result = positive.run(name);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(positive.identity(positive.destinations[name]), positive.intent.locks[name]);
+  }
+  cases.push("three exact fixed operations");
+  const existing = fixture();
+  fs.mkdirSync(existing.destinations.owner, { mode: 0o700 });
+  const foreign = existing.identity(existing.destinations.owner);
+  assert.notEqual(existing.run("owner").status, 0);
+  assert.deepEqual(existing.identity(existing.destinations.owner), foreign);
+  assert.deepEqual(
+    existing.identity(path.join(existing.stage, "owner")),
+    existing.intent.locks.owner,
+  );
+  cases.push("atomic EEXIST preserves empty foreign directory");
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const race = fixture();
+    const child = spawn(race.binary, [sha(race.raw), "owner"], {
+      env: { PATH: "/usr/bin:/bin", HOME: race.home },
+      stdio: "ignore",
+    });
+    const closed = new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    let competing;
+    try {
+      fs.mkdirSync(race.destinations.owner, { mode: 0o700 });
+      competing = race.identity(race.destinations.owner);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    const code = await closed;
+    if (competing) {
+      assert.notEqual(code, 0);
+      assert.deepEqual(race.identity(race.destinations.owner), competing);
+    } else {
+      assert.equal(code, 0);
+      assert.deepEqual(race.identity(race.destinations.owner), race.intent.locks.owner);
+    }
+  }
+  cases.push("raced empty destination remains exclusive");
+  const device = fixture();
+  device.intent.stage.dev += 1;
+  const deviceRaw = JSON.stringify(device.intent);
+  fs.writeFileSync(path.join(device.control, "acquisition-intent.json"), deviceRaw, {
+    mode: 0o600,
+  });
+  const deviceResult = spawnSync(device.binary, [sha(deviceRaw), "owner"], {
+    env: { PATH: "/usr/bin:/bin", HOME: device.home },
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  assert.notEqual(deviceResult.status, 0);
+  assert.equal(fs.existsSync(device.destinations.owner), false);
+  cases.push("device identity mismatch refused before rename");
+
+  for (const operation of ["unknown", "../owner", "/tmp/arbitrary"]) {
+    const f = fixture();
+    assert.notEqual(f.run(operation).status, 0);
+    assert.equal(fs.existsSync(f.destinations.owner), false);
+  }
+  cases.push("unknown operations and path arguments refused");
+  const args = fixture();
+  assert.notEqual(args.run("owner", ["/tmp/arbitrary"]).status, 0);
+  assert.equal(fs.existsSync(args.destinations.owner), false);
+  const source = fixture();
+  fs.renameSync(path.join(source.stage, "handoff"), path.join(source.stage, "preserved-old"));
+  fs.mkdirSync(path.join(source.stage, "handoff"), { mode: 0o700 });
+  assert.notEqual(source.run("handoff").status, 0);
+  assert.equal(fs.existsSync(source.destinations.handoff), false);
+  cases.push("substituted source inode refused");
+  const alias = fixture(),
+    original = alias.stage + "-preserved";
+  fs.renameSync(alias.stage, original);
+  fs.symlinkSync(original, alias.stage);
+  assert.notEqual(alias.run("owner").status, 0);
+  cases.push("symlink stage refused");
+  const hardlink = fixture();
+  fs.linkSync(
+    path.join(hardlink.control, "approved-plan.json"),
+    path.join(hardlink.control, "foreign-link"),
+  );
+  assert.notEqual(hardlink.run("owner").status, 0);
+  cases.push("hardlinked review record refused");
+  return {
+    nativeExclusiveRename: true,
+    cases,
+    scope:
+      "real macOS syscall on fixture directories; not signed external-owner or GUI ownership proof",
+  };
+}
+
+async function smokePhysicalAsarHash({ appPath, utilityPath }) {
+  const resources =
+    process.platform === "darwin"
+      ? path.join(appPath, "Contents", "Resources")
+      : path.join(appPath, "resources");
+  const archive = path.join(resources, "app.asar");
+  const executable =
+    process.platform === "darwin"
+      ? path.join(
+          appPath,
+          "Contents",
+          "Frameworks",
+          `${path.basename(getMacMainExecutablePath(appPath))} Helper.app`,
+          "Contents",
+          "MacOS",
+          `${path.basename(getMacMainExecutablePath(appPath))} Helper`,
+        )
+      : getExecutablePath(appPath);
+  const home = createTempDir("paseo-physical-asar-");
+  const probe = path.join(home, "probe.cjs");
+  for (const revision of ["a", "b"]) {
+    const directory = path.join(home, revision);
+    fs.mkdirSync(directory);
+    fs.writeFileSync(
+      path.join(directory, "package.json"),
+      JSON.stringify({
+        version: "0.15.10",
+        paseoDistribution: { sourceRevision: revision.repeat(40), updatePolicy: "local-only" },
+      }),
+    );
+    await createPackage(directory, path.join(home, `${revision}.asar`));
+  }
+
+  const hash = require("node:crypto").createHash("sha256");
+  for await (const bytes of fs.createReadStream(archive)) hash.update(bytes);
+  const expected = hash.digest("hex");
+  fs.writeFileSync(
+    probe,
+    `
+const assert = require('node:assert/strict');
+const physical = require('original-fs');
+const [archive, utility, expected] = process.argv.slice(2);
+(async () => {
+  const before = await physical.promises.lstat(archive);
+  assert.equal(before.isFile(), true);
+  const { hashPhysicalBundleFile, readPhysicalAsarPackage } = require(utility);
+  await assert.rejects(
+    hashPhysicalBundleFile(archive, { ...before, ino: before.ino + 1 }),
+    /Signed bundle changed during hashing/,
+  );
+  const result = await hashPhysicalBundleFile(archive, before);
+  assert.equal(result.content, expected);
+  const pkg = JSON.parse(await require('node:fs').promises.readFile(archive + '/package.json', 'utf8'));
+  assert.equal(pkg.name, '@getpaseo/desktop');
+  const path = require('node:path'), crypto = require('node:crypto'), home = path.dirname(__filename);
+  const rawHash = file => crypto.createHash('sha256').update(physical.readFileSync(file)).digest('hex');
+  const changed = path.join(home, 'a.asar'), replacement = path.join(home, 'b.asar');
+  const cached = JSON.parse(require('node:fs').readFileSync(changed + '/package.json', 'utf8'));
+  const beforeBytes = physical.readFileSync(changed), nextBytes = physical.readFileSync(replacement);
+  physical.renameSync(replacement, changed);
+  assert.equal(JSON.parse(require('node:fs').readFileSync(changed + '/package.json', 'utf8')).paseoDistribution.sourceRevision, cached.paseoDistribution.sourceRevision);
+  assert.equal((await readPhysicalAsarPackage(changed, rawHash(changed))).paseoDistribution.sourceRevision, 'b'.repeat(40));
+  await assert.rejects(readPhysicalAsarPackage(changed, '0'.repeat(64)), /Physical ASAR changed/);
+  const malformed = [Buffer.alloc(8), beforeBytes.subarray(0, 12), Buffer.from(beforeBytes), Buffer.from(beforeBytes)];
+  malformed[2].writeUInt32LE(0xffffffff, 4);
+  malformed[3].writeUInt32LE(0xffffffff, 12);
+  for (const [index, bytes] of malformed.entries()) {
+    const file = path.join(home, 'malformed-' + index + '.asar'); physical.writeFileSync(file, bytes);
+    await assert.rejects(readPhysicalAsarPackage(file, rawHash(file)));
+  }
+  const encode = entry => {
+    const json = Buffer.from(JSON.stringify({files:{'package.json':entry}})), payload = Math.ceil((json.length+4)/4)*4, header = Buffer.alloc(payload+4), prefix = Buffer.alloc(8);
+    header.writeUInt32LE(payload,0);header.writeUInt32LE(json.length,4);json.copy(header,8);prefix.writeUInt32LE(4,0);prefix.writeUInt32LE(header.length,4);
+    return Buffer.concat([prefix,header,Buffer.from('{}')]);
+  };
+  for (const [index, entry] of [
+    {size:2,offset:'9007199254740992'}, {size:1048577,offset:'0'}, {size:2,offset:'9'},
+    {size:2,offset:'0',unpacked:true}, {size:2,offset:'0',link:'other'}, {size:2,offset:'0',compressed:true},
+  ].entries()) { const file=path.join(home,'entry-'+index+'.asar');physical.writeFileSync(file,encode(entry));await assert.rejects(readPhysicalAsarPackage(file,rawHash(file))); }
+  const race = path.join(home,'race.asar'), incoming=path.join(home,'incoming.asar');physical.writeFileSync(race,beforeBytes);physical.writeFileSync(incoming,nextBytes);
+  const originalOpen=physical.promises.open;
+  physical.promises.open=async (...args)=>{const handle=await originalOpen(...args);if(args[0]===race){const read=handle.read.bind(handle);let once=false;handle.read=async(...readArgs)=>{const result=await read(...readArgs);if(!once){once=true;physical.renameSync(incoming,race);}return result;};}return handle;};
+  delete require.cache[require.resolve(utility)];const raceReader=require(utility).readPhysicalAsarPackage;physical.promises.open=originalOpen;
+  await assert.rejects(raceReader(race,crypto.createHash('sha256').update(beforeBytes).digest('hex')),/Physical ASAR changed/);
+  console.log(JSON.stringify({ physicalAsarHash: result.content, virtualMetadata: true, cachedReplacementBypassed: true, malformedRejected: 10, identityRaceRejected: true }));
+})().catch(error => { console.error(error); process.exitCode = 1; });
+`,
+    { mode: 0o600 },
+  );
+  const environment = Object.fromEntries(
+    ["PATH", "SystemRoot", "WINDIR", "LANG"]
+      .filter((key) => process.env[key])
+      .map((key) => [key, process.env[key]]),
+  );
+  const result = spawnSync(
+    executable,
+    [
+      probe,
+      archive,
+      utilityPath ?? path.join(archive, "dist", "local-update", "signed-installed-bundle.js"),
+      expected,
+    ],
+    {
+      env: {
+        ...environment,
+        ELECTRON_RUN_AS_NODE: "1",
+        HOME: home,
+        USERPROFILE: home,
+        TMPDIR: home,
+        TMP: home,
+        TEMP: home,
+      },
+      encoding: "utf8",
+      timeout: 30000,
+    },
+  );
+  assert.equal(result.status, 0, `Physical ASAR preflight failed: ${result.stderr}`);
+  return JSON.parse(result.stdout.trim());
+}
+
 async function smokePackagedDesktopApp({
   appPath,
   executablePath = getExecutablePath(appPath),
@@ -1026,6 +1327,12 @@ async function smokePackagedDesktopApp({
 }) {
   assertExecutable(executablePath, "Packaged app executable");
   assertLinuxDesktopIdentity(appPath);
+  await smokePhysicalAsarHash({ appPath });
+  if (process.platform === "darwin") {
+    await smokeMaintenanceExclusiveRename({
+      helperBinary: path.join(appPath, "Contents/Helpers/paseo-maintenance-rename"),
+    });
+  }
   await smokeColdCliDaemonStart({ appPath });
 
   const userData = createTempDir("paseo-smoke-user-data-");
@@ -1140,6 +1447,8 @@ async function smokePackagedDesktopApp({
 }
 
 module.exports = {
+  smokePhysicalAsarHash,
+  smokeMaintenanceExclusiveRename,
   smokePackagedDesktopApp,
 };
 
@@ -1147,7 +1456,7 @@ if (require.main === module) {
   const appIndex = process.argv.indexOf("--app");
   const appPath = appIndex >= 0 ? process.argv[appIndex + 1] : null;
   if (!appPath) {
-    process.stderr.write("Usage: node smoke-packaged-desktop-app.js --app <Paseo.app>\n");
+    process.stderr.write("Usage: node smoke-packaged-desktop-app.js --app <path-to-app>\n");
     process.exit(2);
   }
 

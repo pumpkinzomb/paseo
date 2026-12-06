@@ -31,6 +31,7 @@ import type {
   TimelineChild,
   TimelineEntry,
   TimelineHead,
+  TimelineLeadReaction,
   TimelineProviderSwitchIntent,
   TimelineRewindIntent,
   TimelineScope,
@@ -433,6 +434,28 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
       };
       saveRow(sql, id, row);
       return row;
+    });
+  }
+
+  setLeadMessageReaction(scope: TimelineScope, seq: number, reaction: TimelineLeadReaction): TimelineHead | null {
+    return this.database.write((sql) => {
+      const current = requireScope(sql, scope);
+      const head = describe(current);
+      if (head.rewind || head.providerSwitch || seq <= head.activeSegmentStartSeq) return null;
+      const record = sql.get<RowRecord>(
+        "SELECT seq_start, item_type, row FROM timeline_rows " +
+          "WHERE scope_id = ? AND seq_start = ? AND retired_by IS NULL",
+        current.id,
+        seq,
+      );
+      if (!record) return null;
+      const row = parseRow(record);
+      if (row.item.type !== "user_message" || row.rejected) return null;
+      if (row.item.leadReaction === reaction) return head;
+      saveRow(sql, current.id, {...row, item: {...row.item, leadReaction: reaction}});
+      const epoch = randomUUID();
+      sql.run("UPDATE timeline_scopes SET epoch = ? WHERE id = ?", epoch, current.id);
+      return { ...head, epoch };
     });
   }
 

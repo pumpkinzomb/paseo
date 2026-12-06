@@ -1,3 +1,5 @@
+import { isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
+import { agentBrowserPartition, type AgentBrowserScope } from "./agent-profile.js";
 import { webContents as allWebContents, type WebContents } from "electron";
 import { parseBrowserPartition } from "../browser-partition.js";
 import {
@@ -33,6 +35,7 @@ interface AttachedBrowserRegistration {
   browserId: string;
   workspaceId: string;
   webContentsId: number;
+  agentScope?: AgentBrowserScope;
 }
 
 interface RegisterAttachedBrowserInput extends AttachedBrowserRegistration {
@@ -43,14 +46,18 @@ interface RegisterAttachedBrowserInput extends AttachedBrowserRegistration {
   findWebContents(webContentsId: number): RegisteredBrowserWebContents | null;
 }
 
-export function isPaseoBrowserWebviewAttach(input: {
-  src?: string;
-  partition?: string;
-  isAllowedHostPartition?: (partition: string) => boolean;
-}): boolean {
+export function isPaseoBrowserWebviewAttach(
+  input: {
+    src?: string;
+    partition?: string;
+    isAllowedHostPartition?: (partition: string) => boolean;
+  },
+  allowAgentPartition?: (partition: string | undefined) => boolean,
+): boolean {
   if (!isAllowedBrowserWebviewUrl(input.src)) {
     return false;
   }
+  if (allowAgentPartition?.(input.partition)) return true;
   const parsed = parseBrowserPartition(input.partition);
   if (!parsed || !input.partition) {
     return false;
@@ -77,22 +84,26 @@ export function preparePaseoBrowserWebContents(contents: RegisteredBrowserWebCon
 }
 
 export function registerAttachedPaseoBrowser(input: RegisterAttachedBrowserInput): boolean {
+  if (isAgentBrowserId(input.browserId) !== Boolean(input.agentScope)) return false;
   const guest = input.findWebContents(input.webContentsId);
   if (!guest || guest.isDestroyed() || guest.hostWebContents !== input.sender) {
     return false;
   }
-  const parsed = parseBrowserPartition(input.partition);
-  if (!parsed || guest.session !== input.sessionFromPartition(input.partition)) {
-    return false;
+  if (input.agentScope) {
+    if (input.agentScope.workspaceId !== input.workspaceId ||
+        input.partition !== agentBrowserPartition(input.agentScope)) return false;
+  } else {
+    const parsed = parseBrowserPartition(input.partition);
+    if (!parsed) return false;
+    if (parsed.route === "host" && !input.isAllowedHostSession?.(guest.session)) return false;
   }
-  if (parsed.route === "host" && !(input.isAllowedHostSession?.(guest.session) ?? false)) {
-    return false;
-  }
+  if (guest.session !== input.sessionFromPartition(input.partition)) return false;
 
   browserRegistry.registerWebContents({
     webContentsId: input.webContentsId,
     browserId: input.browserId,
     hostWebContentsId: input.sender.id,
+    agentScope: input.agentScope,
   });
   browserRegistry.registerWorkspace({
     browserId: input.browserId,

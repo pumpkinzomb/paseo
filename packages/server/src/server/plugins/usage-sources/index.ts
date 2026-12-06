@@ -1,3 +1,7 @@
+import type { UsageConnectionStore } from "./connection-history.js";
+import { isDeepStrictEqual } from "node:util";
+import { classifyAccountQuota, type AccountRouteProfile } from "../../agent/account-profile-router.js";
+import { isSameUsageLaunch, parseUsageAccountLocator, usageLaunchIdentity, type UsageLaunchIdentity, type UsageAccountLocator } from "../../agent/stored-usage-account.js";
 import { createHash } from "node:crypto";
 import type { AgentUsageSession, ProviderUsageEnvironment } from "../../agent/agent-sdk-types.js";
 import {
@@ -25,6 +29,8 @@ export interface UsageSource {
   providers?: readonly string[];
   /** "manual" fetches only on an explicit refresh; absent means "automatic". */
   refresh?: "automatic" | "manual";
+  isEnabled?(): boolean;
+  verifiesDormantAccount?: boolean;
   discover(scope: UsageScope): Promise<unknown>;
   fetch(input: unknown): Promise<unknown>;
 }
@@ -37,12 +43,17 @@ interface Login {
 
 interface KnownReport {
   source: UsageSource;
-  logins: [Login, ...Login[]];
+  logins: Login[];
+  discoveryError?: string;
   label?: string;
 }
 
 export interface AgentUsageLookup {
   hasAgent(id: string): boolean;
+  hasStoredAgent?(id: string): Promise<boolean>;
+  dormantAccounts?(id: string): Promise<UsageAccountLocator[]>;
+  configuredDormantUsage?(id: string): Promise<AgentUsageSession | null>;
+  rememberAccounts?(id: string, launch: UsageLaunchIdentity, accounts: UsageAccountLocator[]): Promise<void>;
   usageSession(id: string): AgentUsageSession | null;
   /** Enabled providers configured with usage-locator env vars for scoped host discovery. */
   providerEnvironments?(): ProviderUsageEnvironment[];
@@ -54,6 +65,8 @@ export interface AgentUsageLookup {
 }
 
 interface DiscoverOptions {
+  portableOnly?: boolean;
+  onlySource?: string;
   scope: UsageScope;
   /** When set, dispatch ONLY to usage sources whose declared `providers` includes this ID. */
   matchProvider?: string;
@@ -101,6 +114,8 @@ export interface ListUsageReportsOptions {
  */
 export class UsageSourceRegistry {
   private readonly sources = new Map<string, UsageSource>();
+  private readonly primedLaunches = new Map<string, string>();
+  private priming = 0;
   private readonly known = new Map<string, KnownReport>();
   private defaults = new Map<string, KnownReport>();
   private defaultsByScope = new Map<string, Map<string, KnownReport>>();
@@ -126,6 +141,7 @@ export class UsageSourceRegistry {
     private readonly logger: Pick<Logger, "warn"> = { warn: console.warn },
     private readonly agents: AgentUsageLookup = { hasAgent: () => false, usageSession: () => null },
     private readonly deadlineMs = 20_000,
+    private readonly connections?: UsageConnectionStore,
   ) {}
 
   register(source: UsageSource): void {
@@ -145,6 +161,7 @@ export class UsageSourceRegistry {
     deletePrefixed(this.pending, prefix);
     deletePrefixed(this.failures, prefix);
     this.observedAgents.clear();
+    this.primedLaunches.clear();
   }
 
   /** Called with each report the registry updates on its own, outside any list request. */
@@ -229,6 +246,11 @@ export class UsageSourceRegistry {
     let ids: string[];
     let reports = this.known;
     if (options.agentId !== undefined) {
+      const dormant = await this.listDormantAgentReports(options.agentId);
+      if (dormant !== null) {
+        for (const entry of dormant) options.onReport?.(entry);
+        return dormant;
+      }
       if (!this.agents.hasAgent(options.agentId))
         throw new Error(`Unknown agent: ${options.agentId}`);
       reports = await this.discoverAgent(options.agentId);
@@ -253,7 +275,7 @@ export class UsageSourceRegistry {
     return Promise.all(
       uniqueIds.flatMap((id) => {
         const known = reports.get(id);
-        if (!known) return [];
+        if (!known || known.source.isEnabled?.() === false) return [];
         // Resolve each report's provider hint alongside its fetch so a slow provider probe
         // never blocks unrelated reports from fetching or streaming.
         return [
@@ -264,12 +286,172 @@ export class UsageSourceRegistry {
             const presented = presentReport({ entry, known });
             const stamped =
               defaultEnabled === false ? { ...presented, defaultEnabled: false } : presented;
+            if (this.sources.get(known.source.id) !== known.source || known.source.isEnabled?.() === false)
+              return null;
             options.onReport?.(stamped);
             return stamped;
           }),
         ];
       }),
-    );
+    ).then((entries) => entries.filter((entry) => entry !== null));
+  }
+
+  async probeNativeAccountQuota(
+    profileId: string,
+    scope: Extract<UsageScope, { kind: "session" }>,
+    sourceId = scope.provider,
+  ): Promise<AccountRouteProfile | null> {
+    const reports = await this.discover({ scope, matchProvider: scope.provider, portableOnly: true, onlySource: sourceId });
+    if (reports.size !== 1) return null;
+    const [id, known] = reports.entries().next().value!;
+    const source = known.source;
+    if (known.logins.length !== 1 || !parseUsageAccountLocator(source.id, id, known.logins[0]!.input)) return null;
+    const fresh = await this.fetchDirect(id, known);
+    if (this.sources.get(source.id) !== source || source.isEnabled?.() === false) return null;
+    return {
+      id: profileId,
+      identity: createHash("sha256").update(id).digest("hex"),
+      ...classifyAccountQuota(fresh.report, Date.parse(fresh.fetchedAt), this.now()),
+    };
+  }
+
+  private async fetchDirect(id: string, known: KnownReport): Promise<UsageReportEntry> {
+    const fetchedAt = new Date(this.now()).toISOString();
+    const report = known.logins.length === 1
+      ? await this.fetchBeforeDeadline(known.source, known.logins[0]!.input)
+      : { status: "error" as const, error: "No verified usage account" };
+    return {
+      id, sourceId: known.source.id, sourceLabel: known.source.label, icon: known.source.icon,
+      account: { label: known.label }, fetchedAt, report,
+      ...(report.status === "available" ? { successfulAt: new Date(this.now()).toISOString() } : {}),
+    };
+  }
+
+  private async listDormantAgentReports(agentId: string): Promise<UsageReportEntry[] | null> {
+    if (this.agents.usageSession(agentId)) return null;
+    if (!this.agents.hasAgent(agentId)) {
+      const existsOnDisk = await this.agents.hasStoredAgent?.(agentId);
+      if (!existsOnDisk && !this.agents.hasAgent(agentId))
+        throw new Error(`Unknown agent: ${agentId}`);
+    }
+    const accounts = (await this.agents.dormantAccounts?.(agentId)) ?? [];
+    // A session that started during the read is now authoritative.
+    if (this.agents.usageSession(agentId)) return null;
+    if (!accounts.length) return this.listConfiguredDormantReports(agentId);
+    const requests = accounts.flatMap((account) => {
+      const source = this.sources.get(account.sourceId);
+      if (!source?.verifiesDormantAccount || source.isEnabled?.() === false) return [];
+      const id = `${account.sourceId}:${account.accountKey}`;
+      // The source must recheck identity on the same credential it uses to fetch.
+      return [
+        this.fetchDirect(
+          id,
+          {
+            source,
+            logins: [{ input: account.input, harness: source.label }],
+          },
+        ).then((entry) => {
+          const { lastSuccessful: _old, ...fresh } = entry;
+          return this.sources.get(account.sourceId) === source && source.isEnabled?.() !== false
+            ? fresh
+            : null;
+        }),
+      ];
+    });
+    const entries = await Promise.all(requests);
+    if (
+      this.agents.usageSession(agentId) ||
+      JSON.stringify((await this.agents.dormantAccounts?.(agentId)) ?? []) !==
+        JSON.stringify(accounts)
+    )
+      return [];
+    return entries.filter((entry) => entry !== null);
+  }
+
+  private async listConfiguredDormantReports(agentId: string): Promise<UsageReportEntry[] | null> {
+    const configured = this.agents.configuredDormantUsage;
+    if (!configured) return [];
+    const scope = await configured(agentId);
+    if (this.agents.usageSession(agentId)) return null;
+    if (!scope) return [];
+    const reports = await this.discover({
+      scope: { kind: "session", provider: scope.provider, model: scope.model, env: scope.env, launch: scope.launch },
+      matchProvider: scope.provider,
+      portableOnly: true,
+    });
+    const stillConfigured = async () =>
+      isDeepStrictEqual(await configured(agentId), scope) && !this.agents.usageSession(agentId);
+    if (!(await stillConfigured())) return [];
+    const entries = await Promise.all([...reports].flatMap(([id, known]) => {
+      if (
+        this.sources.get(known.source.id) !== known.source ||
+        known.source.isEnabled?.() === false ||
+        known.logins.length !== 1 ||
+        !parseUsageAccountLocator(known.source.id, id, known.logins[0]!.input)
+      ) return [];
+      return [this.fetchDirect(id, known).then(({ lastSuccessful: _old, ...fresh }) =>
+        this.sources.get(known.source.id) === known.source && known.source.isEnabled?.() !== false
+          ? fresh
+          : null,
+      )];
+    }));
+    return (await stillConfigured()) ? entries.filter((entry) => entry !== null) : [];
+  }
+
+  async primeAgentAccounts(agentId: string) {
+    const session = this.agents.usageSession(agentId);
+    if (
+      !session ||
+      this.priming >= 2 ||
+      this.primedLaunches.get(agentId) === usageLaunchIdentity(session) ||
+      ![...this.sources.values()].some(
+        (source) => source.verifiesDormantAccount && source.isEnabled?.() !== false,
+      )
+    )
+      return;
+    if (this.primedLaunches.size >= 128)
+      this.primedLaunches.delete(this.primedLaunches.keys().next().value!);
+    this.primedLaunches.set(agentId, usageLaunchIdentity(session));
+    this.priming++;
+    try {
+      const reports = await this.discover({
+        scope: { kind: "session", provider: session.provider, model: session.model, env: session.env, launch: session.launch },
+        matchProvider: session.provider,
+        portableOnly: true,
+      });
+      if (isSameUsageLaunch(this.agents.usageSession(agentId), session))
+        await this.rememberVerifiedAccounts(agentId, session, reports);
+    } finally {
+      this.priming--;
+    }
+  }
+
+  private async rememberVerifiedAccounts(
+    agentId: string,
+    session: AgentUsageSession,
+    reports: ReadonlyMap<string, KnownReport>,
+  ) {
+    const locators = [...reports]
+      .flatMap(([id, report]) => {
+        if (!report.source.verifiesDormantAccount || report.logins.length !== 1) return [];
+        const locator = parseUsageAccountLocator(report.source.id, id, report.logins[0]!.input);
+        return locator ? [locator] : [];
+      })
+      .slice(0, 16);
+    if (!locators.length) return;
+    try {
+      await this.agents.rememberAccounts?.(
+        agentId,
+        {
+          sessionKey: session.sessionKey,
+          provider: session.provider,
+          model: session.model,
+        },
+        locators,
+      );
+    } catch {
+      this.logger.warn({ agentId }, "Unable to remember the agent's scoped usage accounts");
+    }
   }
 
   private configuredProviderScopes(): DiscoverOptions[] {
@@ -395,6 +577,8 @@ export class UsageSourceRegistry {
       return new Map();
     }
 
+    await this.rememberVerifiedAccounts(agentId, session, reports);
+    if (!isSameUsageLaunch(this.agents.usageSession(agentId), session)) return new Map();
     this.byAgent.set(agentId, reports);
     return reports;
   }
@@ -428,14 +612,26 @@ export class UsageSourceRegistry {
     scope,
     matchProvider,
     harness,
+    portableOnly,
+    onlySource,
     previous = new Map(),
   }: DiscoverOptions): Promise<Map<string, KnownReport>> {
+    if (portableOnly) {
+      if (scope.kind !== "session") return new Map();
+      const env = selectProviderUsageEnv({ provider: scope.provider, env: scope.env, launch: scope.launch });
+      if (!env) return new Map();
+      scope = { kind: "session", provider: scope.provider, model: scope.model, env };
+    }
     const targets = matchProvider
       ? [...this.sources.values()].filter((source) => source.providers?.includes(matchProvider))
       : [...this.sources.values()];
     const discovered = await Promise.all(
       targets.map(async (source) => {
         const reports = new Map<string, KnownReport>();
+        if ((onlySource !== undefined && source.id !== onlySource) ||
+            source.isEnabled?.() === false || (portableOnly && !source.verifiesDormantAccount))
+          return reports;
+        let discovered = false;
         try {
           const accounts = z
             .array(
@@ -448,6 +644,7 @@ export class UsageSourceRegistry {
               }),
             )
             .parse(await source.discover(scope));
+          discovered = accounts.length > 0;
           for (const account of accounts) {
             const id = `${source.id}:${account.key}`;
             const known = reports.get(id);
@@ -463,11 +660,20 @@ export class UsageSourceRegistry {
             } else reports.set(id, { source, logins: [login], label: account.label });
           }
         } catch (error) {
-          this.logger.warn({ sourceId: source.id, err: error }, "Usage source discovery failed");
+          this.logger.warn(portableOnly ? { sourceId: source.id } : { sourceId: source.id, err: error }, "Usage source discovery failed");
           // A failed store read does not confirm removal. Agent session discovery has no previous
           // mapping because a resumed agent may use a different launch environment.
           for (const [id, report] of previous) {
             if (report.source === source) reports.set(id, report);
+          }
+        }
+        if (scope.kind === "global" && this.connections && onlySource === undefined) {
+          try {
+            if (discovered) await this.connections.remember(source.id);
+            if (reports.size === 0 && await this.connections.has(source.id))
+              reports.set(source.id + ":$source", { source, logins: [], discoveryError: "No usage accounts discovered for this source." });
+          } catch {
+            this.logger.warn({ sourceId: source.id }, "Usage connection history unavailable");
           }
         }
         return reports;
@@ -514,6 +720,8 @@ export class UsageSourceRegistry {
 
   private fetchId(id: string, known: KnownReport, forceRefresh = false): Promise<UsageReportEntry> {
     const cacheKey = resultKey(id, known);
+    if (known.discoveryError)
+      return Promise.resolve({ ...this.notFetched(id, known), report: { status: "error", error: known.discoveryError } });
     const cached = this.cache.get(cacheKey);
     if (!forceRefresh && cached && this.now() < cached.staleAt)
       return Promise.resolve(cached.entry);
@@ -543,6 +751,24 @@ export class UsageSourceRegistry {
         this.sources.get(known.source.id) === known.source &&
         this.activeCacheKeys().has(cacheKey)
       ) {
+        if (known.source.id === "claude" && entry.report.status === "unavailable") {
+          const problem = entry.report.problem;
+          const prior = cached?.entry.report;
+          const previousProblem = prior?.status === "unavailable" ? prior.problem : null;
+          if (problem.kind === "expired" &&
+              (previousProblem?.kind !== "expired" || previousProblem.expiresAt !== problem.expiresAt)) {
+            this.logger.warn(
+              { sourceId: "claude", kind: "expired" },
+              "Claude usage credential expired",
+            );
+          } else if (problem.kind === "rejected" &&
+              (previousProblem?.kind !== "rejected" || previousProblem.status !== problem.status)) {
+            this.logger.warn(
+              { sourceId: "claude", kind: "rejected", httpStatus: problem.status },
+              "Claude usage credential rejected",
+            );
+          }
+        }
         if (entry.report.status === "available") {
           this.successful.set(cacheKey, {
             fetchedAt: completedAt,

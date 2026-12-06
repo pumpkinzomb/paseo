@@ -166,12 +166,50 @@ function getCloseButtonTestId(tab: WorkspaceTabDescriptor): string {
   if (tab.target.kind === "new_tab") {
     return `workspace-new-tab-close-${tab.tabId}`;
   }
+  if (tab.target.kind === "avatar") {
+    return `workspace-avatar-close-${tab.tabId}`;
+  }
   return `workspace-file-close-${encodeFilePathForPathSegment(tab.target.path)}`;
+}
+
+interface LeadSessionFallbackMenuInput {
+  agentId: string;
+  menuTestIDBase: string;
+  labels: WorkspaceTabMenuLabels;
+  onCopyResumeCommand: BuildWorkspaceTabMenuEntriesInput["onCopyResumeCommand"];
+  onCopyAgentId: BuildWorkspaceTabMenuEntriesInput["onCopyAgentId"];
+  onReloadAgent: BuildWorkspaceTabMenuEntriesInput["onReloadAgent"];
+  onDeleteAgent?: (agentId: string) => Promise<void> | void;
+}
+
+type WorkspaceMenuInput = Omit<BuildWorkspaceTabMenuEntriesInput, "tab"> &
+  ({ tab: WorkspaceTabDescriptor } | { tab: null; agentId: string; onDeleteAgent?: LeadSessionFallbackMenuInput["onDeleteAgent"] });
+
+/** Sidebar Lead without an open tab. Tab-only actions have no target. */
+export function buildLeadSessionFallbackMenu(input: LeadSessionFallbackMenuInput): WorkspaceTabMenuEntry[] {
+  const noop = () => {};
+  return buildWorkspaceMenuEntries({
+    ...input,
+    surface: "desktop",
+    tab: null,
+    index: 0,
+    tabCount: 0,
+    onCopyTerminalId: noop,
+    onRenameTab: noop,
+    onCloseTab: noop,
+    onCloseTabsBefore: noop,
+    onCloseTabsAfter: noop,
+    onCloseOtherTabs: noop,
+  });
 }
 
 export function buildWorkspaceTabMenuEntries(
   input: BuildWorkspaceTabMenuEntriesInput,
 ): WorkspaceTabMenuEntry[] {
+  return buildWorkspaceMenuEntries(input);
+}
+
+function buildWorkspaceMenuEntries(input: WorkspaceMenuInput): WorkspaceTabMenuEntry[] {
   const {
     surface,
     tab,
@@ -193,9 +231,9 @@ export function buildWorkspaceTabMenuEntries(
   const isLastTab = index === tabCount - 1;
   const isOnlyTab = tabCount <= 1;
   const entries: WorkspaceTabMenuEntry[] = [];
+  const agentId = input.tab === null ? input.agentId : input.tab.target.kind === "agent" ? input.tab.target.agentId : null;
 
-  if (tab.target.kind === "agent") {
-    const { agentId } = tab.target;
+  if (agentId) {
     entries.push({
       kind: "item",
       key: "copy-resume-command",
@@ -219,7 +257,7 @@ export function buildWorkspaceTabMenuEntries(
     });
   }
 
-  if (tab.target.kind === "terminal") {
+  if (tab?.target.kind === "terminal") {
     const { terminalId } = tab.target;
     entries.push({
       kind: "item",
@@ -234,21 +272,22 @@ export function buildWorkspaceTabMenuEntries(
     });
   }
 
-  if (tab.target.kind === "file") {
+  if (tab?.target.kind === "file") {
     entries.push({ kind: "file-actions", key: "file-actions" });
     entries.push({ kind: "file-panel-open-with", key: "file-panel-open-with" });
     entries.push({ kind: "separator", key: "file-separator" });
   }
 
-  if (tab.target.kind === "agent" || tab.target.kind === "terminal") {
+  if (agentId || tab?.target.kind === "terminal") {
     entries.push({
       kind: "item",
       key: "rename",
       label: labels.rename,
       icon: "pencil",
+      disabled: !tab,
       testID: `${menuTestIDBase}-rename`,
       onSelect: () => {
-        onRenameTab(tab);
+        if (tab) onRenameTab(tab);
       },
     });
     entries.push({
@@ -262,10 +301,10 @@ export function buildWorkspaceTabMenuEntries(
     key: "close-before",
     label: buildCloseBeforeLabel(surface, labels),
     icon: "arrow-left-to-line",
-    disabled: isFirstTab,
+    disabled: !tab || isFirstTab,
     testID: `${menuTestIDBase}-${buildCloseBeforeTestIDSuffix(surface)}`,
     onSelect: () => {
-      void onCloseTabsBefore(tab.tabId);
+      if (tab) void onCloseTabsBefore(tab.tabId);
     },
   });
   entries.push({
@@ -273,10 +312,10 @@ export function buildWorkspaceTabMenuEntries(
     key: "close-after",
     label: buildCloseAfterLabel(surface, labels),
     icon: "arrow-right-to-line",
-    disabled: isLastTab,
+    disabled: !tab || isLastTab,
     testID: `${menuTestIDBase}-${buildCloseAfterTestIDSuffix(surface)}`,
     onSelect: () => {
-      void onCloseTabsAfter(tab.tabId);
+      if (tab) void onCloseTabsAfter(tab.tabId);
     },
   });
   entries.push({
@@ -284,14 +323,13 @@ export function buildWorkspaceTabMenuEntries(
     key: "close-others",
     label: labels.closeOthers,
     icon: "copy-x",
-    disabled: isOnlyTab,
+    disabled: !tab || isOnlyTab,
     testID: `${menuTestIDBase}-close-others`,
     onSelect: () => {
-      void onCloseOtherTabs(tab.tabId);
+      if (tab) void onCloseOtherTabs(tab.tabId);
     },
   });
-  if (tab.target.kind === "agent") {
-    const { agentId } = tab.target;
+  if (agentId) {
     entries.push({
       kind: "item",
       key: "reload-agent",
@@ -304,14 +342,26 @@ export function buildWorkspaceTabMenuEntries(
       },
     });
   }
+  if (tab === null && input.tab === null && input.onDeleteAgent && agentId) {
+    const remove = input.onDeleteAgent;
+    entries.push({
+      kind: "item",
+      key: "delete-agent",
+      label: i18n.t("sessionRecordDeletion.title"),
+      destructive: true,
+      testID: menuTestIDBase + "-delete-agent",
+      onSelect: () => { void remove(agentId); },
+    });
+  }
   entries.push({
     kind: "item",
     key: "close",
     label: labels.close,
     icon: "x",
+    disabled: !tab,
     testID: `${menuTestIDBase}-close`,
     onSelect: () => {
-      void onCloseTab(tab.tabId);
+      if (tab) void onCloseTab(tab.tabId);
     },
   });
 

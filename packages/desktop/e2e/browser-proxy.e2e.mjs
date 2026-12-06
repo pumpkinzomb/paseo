@@ -2,6 +2,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { assertDesktopTestWindowPolicy } from "./support/window-policy.mjs";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import net from "node:net";
@@ -1012,6 +1013,7 @@ async function verifyRoutedHostBrowsing({ page, targetServer, targetUrl }) {
 }
 
 async function main() {
+  assertDesktopTestWindowPolicy();
   const artifactDir =
     process.env.PASEO_DESKTOP_BROWSER_PROXY_E2E_ARTIFACT_DIR ??
     fs.mkdtempSync(path.join(os.tmpdir(), "paseo-browser-proxy-e2e-artifacts-"));

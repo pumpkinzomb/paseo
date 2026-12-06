@@ -15,6 +15,7 @@ export interface AgentUpdateResult {
   name: string | null;
   labels: string;
   thinkingOptionId: string | null;
+  model: string | null;
   noticeType: AgentProviderNotice["type"] | null;
   notice: string | null;
 }
@@ -27,6 +28,7 @@ export const updateSchema: OutputSchema<AgentUpdateResult> = {
     { header: "NAME", field: "name" },
     { header: "LABELS", field: "labels" },
     { header: "THINKING", field: "thinkingOptionId" },
+    { header: "MODEL", field: "model" },
     { header: "NOTICE", field: "notice" },
   ],
 };
@@ -35,6 +37,7 @@ export interface AgentUpdateOptions extends CommandOptions {
   name?: string;
   label?: string[];
   thinking?: string;
+  model?: string;
   host?: string;
 }
 
@@ -52,6 +55,7 @@ interface AgentUpdateServerInfo {
 export interface AgentUpdateClient {
   getLastServerInfoMessage(): AgentUpdateServerInfo | null;
   updateAgent(agentId: string, updates: AgentMetadataChanges): Promise<void>;
+  setAgentModel(agentId: string, modelId: string): Promise<void>;
   setAgentThinkingOption(
     agentId: string,
     thinkingOptionId: string,
@@ -60,14 +64,15 @@ export interface AgentUpdateClient {
 
 export type AgentChanges =
   | { type: "metadata"; updates: AgentMetadataChanges }
-  | { type: "thinking"; thinkingOptionId: string };
+  | { type: "thinking"; thinkingOptionId: string }
+  | { type: "model"; modelId: string };
 
 export interface AppliedAgentChanges {
   notice: AgentProviderNotice | null;
 }
 
 export function toAgentUpdateResult(
-  agent: Pick<AgentSnapshotPayload, "id" | "title" | "labels" | "effectiveThinkingOptionId">,
+  agent: Pick<AgentSnapshotPayload, "id" | "title" | "labels" | "effectiveThinkingOptionId" | "model">,
   appliedChanges: AppliedAgentChanges,
 ): AgentUpdateResult {
   return {
@@ -75,6 +80,7 @@ export function toAgentUpdateResult(
     name: agent.title,
     labels: formatLabels(agent.labels),
     thinkingOptionId: agent.effectiveThinkingOptionId ?? null,
+    model: agent.model,
     noticeType: appliedChanges.notice?.type ?? null,
     notice: appliedChanges.notice?.message ?? null,
   };
@@ -95,6 +101,10 @@ export async function applyAgentChanges(
     }
     const notice = await client.setAgentThinkingOption(agentId, changes.thinkingOptionId);
     return { notice };
+  }
+  if (changes.type === "model") {
+    await client.setAgentModel(agentId, changes.modelId);
+    return { notice: null };
   }
   await client.updateAgent(agentId, changes.updates);
   return { notice: null };
@@ -149,7 +159,7 @@ function formatLabels(labels: Record<string, string>): string {
   return entries.map(([key, value]) => `${key}=${value}`).join(",");
 }
 
-function parseAgentChanges(options: AgentUpdateOptions): AgentChanges {
+export function parseAgentChanges(options: AgentUpdateOptions): AgentChanges {
   const name = options.name?.trim();
   if (options.name !== undefined && !name) {
     throw {
@@ -171,6 +181,16 @@ function parseAgentChanges(options: AgentUpdateOptions): AgentChanges {
   }
 
   const hasMetadataUpdates = Boolean(name) || Object.keys(labels).length > 0;
+  if (options.model !== undefined) {
+    const modelId = options.model.trim();
+    if (!modelId || hasMetadataUpdates || thinkingOptionId) {
+      throw {
+        code: "INVALID_OPTIONS",
+        message: "Use --model <id> alone to switch the model of this agent.",
+      } satisfies CommandError;
+    }
+    return { type: "model", modelId };
+  }
   if (hasMetadataUpdates && thinkingOptionId) {
     throw {
       code: "INVALID_OPTIONS",
@@ -182,7 +202,7 @@ function parseAgentChanges(options: AgentUpdateOptions): AgentChanges {
     throw {
       code: "NO_CHANGES_PROVIDED",
       message: "Nothing to update",
-      details: "Provide at least one of: --name <name>, --label <key=value>, --thinking <id>",
+      details: "Provide at least one of: --name <name>, --label <key=value>, --thinking <id>, --model <id>",
     } satisfies CommandError;
   }
 
@@ -213,7 +233,7 @@ export async function runUpdateCommand(
     throw error;
   }
 
-  const changes = parseAgentChanges(options);
+  let changes = parseAgentChanges(options);
 
   const client = await connectToDaemon({ target: options.daemonTarget });
 
@@ -229,6 +249,17 @@ export async function runUpdateCommand(
     }
     const agentId = fetchResult.agent.id;
 
+    if (changes.type === "model") {
+      const requested = changes.modelId;
+      const { models = [], error } = await client.listProviderModels(fetchResult.agent.provider, {
+        cwd: fetchResult.agent.cwd,
+      });
+      if (error) throw new Error(error);
+      const model = models.find((entry) => entry.isSelectable !== false && entry.id === requested)
+        ?? models.find((entry) => entry.isSelectable !== false && entry.aliases?.includes(requested));
+      if (!model) throw new Error(`Model '${requested}' is not selectable on this host.`);
+      changes = { type: "model", modelId: model.id };
+    }
     const appliedChanges = await applyAgentChanges(client, agentId, changes);
 
     const updatedResult = await client.fetchAgent({ agentId });
@@ -236,6 +267,13 @@ export async function runUpdateCommand(
       throw new Error(`Agent not found after update: ${agentId}`);
     }
 
+    if (changes.type === "model" &&
+        (updatedResult.agent.model !== changes.modelId ||
+          updatedResult.agent.provider !== fetchResult.agent.provider ||
+          (fetchResult.agent.persistence &&
+            updatedResult.agent.persistence?.sessionId !== fetchResult.agent.persistence.sessionId))) {
+      throw new Error("Could not verify the model in the original session. Check its current model before retrying.");
+    }
     await client.close();
 
     return {

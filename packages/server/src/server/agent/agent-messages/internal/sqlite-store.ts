@@ -3,6 +3,8 @@ import type { DaemonDatabase, SchemaModule, WriteSql } from "../../../database/i
 import type { AgentPromptSource } from "../envelope.js";
 import {
   MAX_AGENT_QUEUE_DEPTH,
+  sameRecoveredQueueBinding,
+  type RecoveredQueueBinding,
   type AgentMessageQueueStore,
   type EnqueueStoreInput,
   type EnqueueStoreResult,
@@ -57,7 +59,12 @@ CREATE TABLE agent_message_queue_items (
 /** The agent message queue store's schema in the daemon database. */
 export const agentMessageQueueSchema: SchemaModule = {
   name: "agent_message_queues",
-  migrations: [{ up: (sql) => sql.exec(SCHEMA_V1) }],
+  migrations: [
+    { up: (sql) => sql.exec(SCHEMA_V1) },
+    { up: (sql) => sql.exec("ALTER TABLE agent_message_queue_items ADD COLUMN recovered_binding_json TEXT") },
+    // Older readers could replay a guarded message without authorization.
+    { breaking: true, up: (sql) => sql.exec("ALTER TABLE agent_message_queue_items ADD COLUMN requires_dispatch_guard INTEGER NOT NULL DEFAULT 0 CHECK(requires_dispatch_guard IN (0,1))") },
+  ],
 };
 
 interface QueueItemRow {
@@ -77,12 +84,14 @@ interface QueueItemRow {
   state: QueuedMessageState;
   dispatch_attempted_at: string | null;
   fingerprint_json: string | null;
+  recovered_binding_json: string | null;
+  requires_dispatch_guard: number;
 }
 
 const ITEM_COLUMNS =
   "recipient_id, id_json, seq, enqueued_at, text_json, attachments_json, source_json, " +
   "session_mode_json, provider_switch_json, unarchive, clear_pending_permissions, urgency, held, " +
-  "state, dispatch_attempted_at, fingerprint_json";
+  "state, dispatch_attempted_at, fingerprint_json, recovered_binding_json, requires_dispatch_guard";
 
 function encodeText(value: string): string {
   return JSON.stringify(value);
@@ -113,8 +122,17 @@ function deserializeRow(row: QueueItemRow): PersistedQueuedMessage {
   if (row.provider_switch_json !== null) {
     record.providerSwitch = JSON.parse(row.provider_switch_json) as QueuedProviderSwitch;
   }
+  if (row.requires_dispatch_guard === 1) record.requiresDispatchGuard = true;
   if (row.dispatch_attempted_at !== null) {
     record.dispatchAttemptedAt = row.dispatch_attempted_at;
+  }
+  if (row.recovered_binding_json !== null) {
+    const binding = JSON.parse(row.recovered_binding_json) as Partial<RecoveredQueueBinding> | null;
+    if (!binding || typeof binding.provider !== "string" || !binding.provider ||
+        typeof binding.sessionId !== "string" || !binding.sessionId) {
+      throw new Error("Invalid recovered agent queue binding");
+    }
+    record.recoveredBinding = { provider: binding.provider, sessionId: binding.sessionId };
   }
   if (row.fingerprint_json !== null) {
     record.fingerprint = decodeText(row.fingerprint_json);
@@ -201,6 +219,8 @@ function buildInsertedRecord(input: {
   if (message.providerSwitch !== undefined) {
     record.providerSwitch = structuredClone(message.providerSwitch);
   }
+  if (message.recoveredBinding) record.recoveredBinding = { ...message.recoveredBinding };
+  if (message.requiresDispatchGuard) record.requiresDispatchGuard = true;
   if (message.fingerprint !== undefined) {
     record.fingerprint = message.fingerprint;
   }
@@ -211,7 +231,7 @@ function insertQueueRow(input: { sql: WriteSql; record: PersistedQueuedMessage }
   const { sql, record } = input;
   sql.run(
     `INSERT INTO agent_message_queue_items (${ITEM_COLUMNS}) ` +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     record.recipientId,
     encodeText(record.id),
     record.seq,
@@ -228,6 +248,8 @@ function insertQueueRow(input: { sql: WriteSql; record: PersistedQueuedMessage }
     record.state,
     null,
     record.fingerprint === undefined ? null : encodeText(record.fingerprint),
+    record.recoveredBinding ? JSON.stringify(record.recoveredBinding) : null,
+    record.requiresDispatchGuard ? 1 : 0,
   );
 }
 
@@ -243,7 +265,9 @@ function enqueueInTransaction(input: {
   );
   if (existingRow) {
     const existing = deserializeRow(existingRow);
-    if (existing.fingerprint !== message.fingerprint) {
+    if (existing.fingerprint !== message.fingerprint ||
+        existing.requiresDispatchGuard !== message.requiresDispatchGuard ||
+        !sameRecoveredQueueBinding(existing.recoveredBinding, message.recoveredBinding)) {
       return { status: "conflict" };
     }
     return { status: "duplicate", record: existing };

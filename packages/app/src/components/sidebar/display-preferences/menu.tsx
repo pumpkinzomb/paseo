@@ -38,6 +38,7 @@ import {
 import { HostMenuItem } from "@/components/hosts/host-menu-item";
 import { isWeb } from "@/constants/platform";
 import { useHosts } from "@/runtime/host-runtime";
+import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { useSidebarModel } from "@/components/sidebar/sidebar-model";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { useProjectIcons } from "@/projects/icons";
@@ -48,6 +49,7 @@ import type { Theme } from "@/styles/theme";
 import {
   hasActiveSidebarLabelFilter,
   SIDEBAR_UNLABELLED_LABEL_KEY,
+  useSidebarViewStore,
   type SidebarGroupMode,
 } from "@/stores/sidebar-view-store";
 import { workspaceLabelKey, type WorkspaceLabelColor } from "@getpaseo/protocol/workspace-labels";
@@ -184,7 +186,8 @@ export function SidebarDisplayPreferencesMenu(): ReactElement {
     [],
   );
 
-  const showHostFilter = hosts.length > 1;
+  // Desktop's default is local even when the only registered entry is remote.
+  const showHostFilter = hosts.length > 1 || (shouldUseDesktopDaemon() && hosts.length > 0);
   // One project is the whole sidebar, so filtering to it is a no-op with a menu row attached.
   const showProjectFilter = allProjects.length > 1;
   // Nothing to filter by means no row at all. The active-filter half is not redundant: the merged
@@ -802,23 +805,28 @@ function HostFilterPage({
   hosts: ReturnType<typeof useHosts>;
 }): ReactElement {
   const { t } = useTranslation();
+  const desktop = shouldUseDesktopDaemon();
+  const selectHostFilter = useSidebarViewStore((state) => state.selectHostFilter);
+  const selectedHost = desktop && preferences.hostFilters.length === 1
+    ? hosts.find((host) => preferences.hostFilters[0] === host.serverId)
+    : undefined;
   return (
     <>
       <MenuItem
-        selected={preferences.hostFilters.length === 0}
+        selected={desktop ? !selectedHost : preferences.hostFilters.length === 0}
         closeOnSelect={false}
         onSelect={preferences.clearHostFilters}
         testID="sidebar-host-filter-all"
       >
-        {t("sidebar.display.hostFilter.all")}
+        {desktop ? t("settings.about.thisDevice") : t("sidebar.display.hostFilter.all")}
       </MenuItem>
       {hosts.map((host) => (
         <HostMenuItem
           key={host.serverId}
           serverId={host.serverId}
           label={host.label?.trim() || host.serverId}
-          selected={preferences.hostFilters.includes(host.serverId)}
-          onSelect={preferences.toggleHostFilter}
+          selected={desktop ? selectedHost?.serverId === host.serverId : preferences.hostFilters.includes(host.serverId)}
+          onSelect={desktop ? selectHostFilter : preferences.toggleHostFilter}
           closeOnSelect={false}
           testID={`sidebar-host-filter-${host.serverId}`}
           statusTestID={`sidebar-host-filter-status-${host.serverId}`}

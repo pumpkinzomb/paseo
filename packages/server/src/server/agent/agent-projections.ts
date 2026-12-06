@@ -1,3 +1,4 @@
+import { captureStoredSessionContext, readStoredSessionContext } from "./stored-session-context.js";
 import { isSameOrDescendantPath } from "../path-utils.js";
 import type {
   AgentListItemPayload,
@@ -100,9 +101,16 @@ export function toStoredAgentRecord(
     lastModeId: agent.currentModeId ?? config?.modeId ?? null,
     config: config ?? null,
     launchEnv: agent.launchEnv ? { ...agent.launchEnv } : undefined,
+    accountPoolBinding: agent.accountPoolBinding,
     runtimeInfo,
     controls: normalizeControls(agent.controls),
     persistence,
+    lastSessionContext: captureStoredSessionContext(
+      agent.lastUsage,
+      persistence?.provider === agent.provider && persistence.sessionId
+        ? { provider: agent.provider, sessionId: persistence.sessionId, model: config?.model ?? null }
+        : null,
+    ),
     ...projectSessionMetrics(agent.sessionMetrics),
     lastError: agent.lastError ?? undefined,
     requiresAttention: agent.attention.requiresAttention,
@@ -146,6 +154,7 @@ export function toAgentPayload(
     updatedAt: agent.updatedAt.toISOString(),
     lastUserMessageAt: agent.lastUserMessageAt ? agent.lastUserMessageAt.toISOString() : null,
     status: agent.lifecycle,
+    ...(agent.avatarExpression !== undefined ? { avatarExpression: agent.avatarExpression } : {}),
     activeTurn: agent.activeTurnId
       ? {
           turnId: agent.activeTurnId,
@@ -331,6 +340,12 @@ export function buildStoredAgentPayload(
     labels: normalizeLabels(record.labels),
     metadata: record.metadata,
     ...(typeof record.lastError === "string" ? { lastError: record.lastError } : {}),
+    lastUsage: readStoredSessionContext(
+      record.lastSessionContext,
+      record.persistence?.provider === record.provider && record.persistence.sessionId
+        ? { provider: record.provider, sessionId: record.persistence.sessionId, model: record.config?.model ?? null }
+        : null,
+    ),
     ...projectSessionMetrics(record.sessionMetrics),
     ...(providerAvailable ? {} : { providerUnavailable: true }),
   };

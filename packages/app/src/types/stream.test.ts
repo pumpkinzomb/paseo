@@ -157,7 +157,91 @@ describe("plugin timeline rows", () => {
   });
 });
 
+it("keeps an avatar reaction separate from the active coding reply across live and history", () => {
+  const timestamp = new Date(100);
+  const coding: StreamItem = { kind: "assistant_message", id: "code", text: "Working", timestamp };
+  const head = [coding];
+  const event = (text: string) => ({
+    type: "timeline", provider: "codex",
+    item: { type: "assistant_message", messageId: "cheek", source: "avatar_reaction", text },
+  } as const);
+  const first = applyStreamEvent({ tail: [], head, event: event("Hey"), timestamp,
+    timelineCursor: { epoch: "e", seq: 3, anchorSeq: 3 } });
+  const live = applyStreamEvent({ tail: first.tail, head, event: event("!"), timestamp,
+    timelineCursor: { epoch: "e", seq: 4, anchorSeq: 4 } });
+  const stale = applyStreamEvent({ tail: live.tail, head, source: "canonical", event: event("Hey"), timestamp,
+    timelineCursor: { epoch: "e", seq: 3, anchorSeq: 3 } });
+  expect(stale.head).toBe(head);
+  expect(stale.tail).toBe(live.tail);
+  expect(stale.tail).toMatchObject([{
+    text: "Hey!", source: "avatar_reaction", timelineCursor: { epoch: "e", seq: 4, anchorSeq: 3 },
+  }]);
+  expect(hydrateStreamState([{event: event("Hey!"), timestamp}], {source:"canonical"})).
+    toMatchObject([{text:"Hey!",source:"avatar_reaction"}]);
+});
+
 describe("user message identity", () => {
+  it("preserves an image-only message and canonical metadata across reconnect", () => {
+    const timestamp = new Date("2026-08-15T10:00:00Z");
+    const image = { id: "image-1", fileName: "screenshot.png", mimeType: "image/png", size: 128, path: "images/screenshot.png" };
+    const draft = createUserMessage({
+      clientMessageId: "screen-client",
+      text: "",
+      timestamp,
+      images: [{ ...image, storageType: "daemon-upload" }],
+    });
+    const firstCursor = { epoch: "test-epoch", seq: 3, anchorSeq: 3 };
+    const first = applyStreamEvent({
+      tail: [draft], head: [], timestamp, timelineCursor: firstCursor,
+      event: {
+        type: "timeline", provider: "codex", turnId: "screen-turn",
+        item: { type: "user_message", text: "", images: [image], clientMessageId: "screen-client", messageId: "screen-message" },
+      },
+    });
+    const replay = applyStreamEvent({
+      tail: first.tail, head: [], timestamp,
+      timelineCursor: { epoch: "test-epoch", seq: 9, anchorSeq: 9 },
+      event: {
+        type: "timeline", provider: "codex", turnId: "screen-turn",
+        item: { type: "user_message", text: "", messageId: "screen-message", clientMessageId: "screen-client", leadReaction: "👍" },
+      },
+    });
+    expect(first.acknowledgedClientMessageIds).toEqual(["screen-client"]);
+    expect(replay.tail).toHaveLength(1);
+    expect(replay.tail[0]).toMatchObject({
+      messageId: "screen-message",
+      turnId: "screen-turn",
+      leadReaction: "👍",
+      images: [{ ...image, storageType: "daemon-upload" }],
+      timelineCursor: { epoch: "test-epoch", seq: 9, anchorSeq: 3 },
+    });
+  });
+
+  it("keeps a Lead reaction on the correct optimistic row even when two texts are identical", () => {
+    const timestamp = new Date("2026-08-15T10:00:00Z");
+    const first = createUserMessage({ messageId: "other", text: "same", timestamp });
+    const own = createUserMessage({ clientMessageId: "submitted", text: "same", timestamp });
+    const result = applyStreamEvent({
+      tail: [first, own],
+      head: [],
+      event: {
+        type: "timeline",
+        provider: "codex",
+        item: {
+          type: "user_message",
+          text: "same",
+          clientMessageId: "submitted",
+          messageId: "provider-native",
+          leadReaction: "👍",
+        },
+      },
+      timestamp,
+    });
+    expect(result.tail).toHaveLength(2);
+    expect(result.tail[0]).not.toHaveProperty("leadReaction");
+    expect(result.tail[1]).toMatchObject({ messageId: "provider-native", leadReaction: "👍" });
+  });
+
   it("replaces provisional optimistic turn membership with canonical membership", () => {
     const optimistic = createUserMessage({
       clientMessageId: "hello-client",
@@ -1583,6 +1667,80 @@ describe("stream reducer canonical tool calls", () => {
           expect.objectContaining({ text: "Inspect provider" }),
           expect.objectContaining({ text: "Ship fix" }),
         ]),
+      }),
+    ]);
+  });
+
+  it("matches Paseo compaction start and terminal events by ID, independently of native markers", () => {
+    const operationId = "7c1f631d-233f-4c80-8394-1d121cba817c";
+    const state = hydrateStreamState([
+      { event: compactionTimeline("loading", "auto"), timestamp: new Date(1000) },
+      {
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: { type: "compaction", status: "loading", operationId },
+        },
+        timestamp: new Date(2000),
+      },
+      {
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: { type: "compaction", status: "completed", operationId, outcome: "failed" },
+        },
+        timestamp: new Date(3000),
+      },
+    ]);
+    expect(state.filter((item) => item.kind === "compaction")).toEqual([
+      expect.objectContaining({ status: "loading", trigger: "auto" }),
+      expect.objectContaining({ status: "completed", operationId, outcome: "failed" }),
+    ]);
+  });
+
+  it("only completes the matching legacy turn when earlier starts were abandoned", () => {
+    const event = (turnId: string, status: "loading" | "completed") =>
+      ({ ...compactionTimeline(status), turnId } as AgentStreamEventPayload);
+    const state = hydrateStreamState([
+      { event: event("first", "loading"), timestamp: new Date(1000) },
+      { event: event("second", "loading"), timestamp: new Date(2000) },
+      { event: event("second", "completed"), timestamp: new Date(3000) },
+    ]);
+    expect(state).toEqual([
+      expect.objectContaining({
+        kind: "compaction",
+        turnId: "first",
+        status: "loading",
+      }),
+      expect.objectContaining({
+        kind: "compaction",
+        turnId: "second",
+        status: "completed",
+      }),
+    ]);
+  });
+
+  it("keeps one marker for the same operation across a turn change and replay", () => {
+    const operationId = "7c1f631d-233f-4c80-8394-1d121cba817c";
+    const event = (turnId: string, status: "loading" | "completed") =>
+      ({
+        type: "timeline",
+        provider: "claude",
+        turnId,
+        item: { type: "compaction", status, operationId },
+      } as const);
+    const state = hydrateStreamState([
+      { event: event("first", "loading"), timestamp: new Date(1000) },
+      { event: event("next", "loading"), timestamp: new Date(2000) },
+      { event: event("next", "completed"), timestamp: new Date(3000) },
+      { event: event("next", "loading"), timestamp: new Date(4000) },
+    ]);
+    expect(state).toEqual([
+      expect.objectContaining({
+        kind: "compaction",
+        turnId: "first",
+        status: "completed",
+        operationId,
       }),
     ]);
   });

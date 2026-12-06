@@ -53,6 +53,7 @@ export class NetworkTunnelService {
     params: {
       principalId: string;
       logger: pino.Logger;
+      loopbackOnly?: boolean;
     },
   ): TunnelSession {
     const session = new TunnelSession({
@@ -67,6 +68,7 @@ export class NetworkTunnelService {
       idleTimeoutMs: this.options.idleTimeoutMs,
       idleCheckIntervalMs: this.options.idleCheckIntervalMs,
       resolveHost: this.options.resolveHost,
+      loopbackOnly: params.loopbackOnly,
       onClose: () => {
         this.activeSessions.delete(session);
       },

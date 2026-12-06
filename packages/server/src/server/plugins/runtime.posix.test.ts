@@ -2456,3 +2456,117 @@ describe("open-hook launch wrap across plugins", () => {
     ).rejects.toThrow(/Plugin zerosub agent.open.before failed: .*cannot change a wrap/u);
   });
 });
+
+it.skipIf(process.platform !== "darwin")("renders actual Excel bytes via the trusted plugin runtime", async () => {
+  const runtime = createTestRuntime({}, pino({ level: "silent" }), "0.16.66");
+  const directory = fileURLToPath(
+    new URL("../../../../../plugins/document-preview", import.meta.url),
+  );
+  await runtime.startBuiltinPlugin({ id: "document-preview", directory });
+  try {
+    const bytes = await readFile(path.join(directory, "test", "workbook.xlsx"));
+    const pending = runtime.invoke("document-preview", "workbook.render", new Uint8Array(bytes));
+    expect(runtime.getUpdateBlockers()).toContain("plugin work active: document-preview");
+    await expect(pending).resolves.toMatchObject({
+      content: {
+        kind: "workbook",
+        sheets: expect.arrayContaining([expect.objectContaining({ html: expect.stringContaining("<table") })]),
+      },
+    });
+    expect(runtime.getUpdateBlockers()).toEqual([]);
+  } finally {
+    await runtime.stopAll();
+  }
+});
+
+it("internal worker counts actual handlers even if parent pending tracking is lost", async () => {
+  const directory = await createPlugin(
+    "quiescence-fixture",
+    `
+    import {defineRpc} from "@getpaseo/plugin";
+    import {z} from "zod";
+    export default function contribute(server) { server.handle(defineRpc({name:"wait",input:z.object({}),output:z.object({done:z.boolean()})}), async()=>{await new Promise(r=>setTimeout(r,150));return {done:true};}); return () => {}; }
+  `,
+  );
+  const runtime = createTestRuntime({}, pino({ level: "silent" }), "0.15.4");
+  await writeFile(
+    path.join(directory, "paseo-plugin.json"),
+    JSON.stringify({ id: "quiescence-fixture", requirements: { paseo: ">=0.15.4" } }),
+  );
+  await runtime.startBuiltinPlugin({ id: "quiescence-fixture", directory });
+  const loaded = (
+    runtime as unknown as { plugins: Map<string, { child: { getUpdateBlockers(): string[] } }> }
+  ).plugins.get("quiescence-fixture")!;
+  try {
+    const result = runtime.invoke("quiescence-fixture", "wait", {});
+    await expect.poll(() => loaded.child.getUpdateBlockers()).toContain("builtin handlers active");
+    await result;
+    expect(loaded.child.getUpdateBlockers()).toEqual([]);
+  } finally {
+    await runtime.stopAll();
+  }
+});
+
+it("external connection registered shape remains pinned", async () => {
+  const settingsDirectory = await mkdtemp(path.join(tmpdir(), "paseo-probe-settings-"));
+  temporaryDirectories.push(settingsDirectory);
+  const runtime = createTestRuntime({ settingsDirectory }, pino({ level: "silent" }), "0.15.4");
+  await runtime.startBuiltinPlugin({
+    id: "external-connections",
+    directory: fileURLToPath(
+      new URL("../../../../../plugins/external-connections", import.meta.url),
+    ),
+  });
+  const plugin = (
+    runtime as unknown as {
+      plugins: Map<
+        string,
+        {
+          methods: Set<string>;
+          hooks: string[];
+          providers: unknown[];
+          usageSources: unknown[];
+          subscriptionMethods: Set<string>;
+        }
+      >;
+    }
+  ).plugins.get("external-connections")!;
+  try {
+    expect({
+      methods: [...plugin.methods].sort(),
+      hooks: plugin.hooks,
+      providers: plugin.providers.length,
+      usage: plugin.usageSources.length,
+      subscriptions: plugin.subscriptionMethods.size,
+    }).toEqual({
+      methods: [
+        "google.begin",
+        "google.cancel",
+        "google.configure",
+        "google.features.set",
+        "google.forget",
+        "google.gmail.access",
+        "google.gmail.change",
+        "google.gmail.diagnose",
+        "google.status",
+        "settings.connections.read",
+        "settings.connections.reset",
+        "settings.connections.write",
+      ],
+      hooks: ["agent.open.before", "agent.close.after"],
+      providers: 0,
+      usage: 0,
+      subscriptions: 0,
+    });
+    await expect(runtime.invoke("external-connections", "google.gmail.access", {})).resolves.toEqual({
+      state: "inactive", grants: [],
+    });
+    await expect(runtime.invoke("external-connections", "google.gmail.diagnose", {
+      agentId: "00000000-0000-4000-8000-000000000001", verify: true,
+    })).resolves.toEqual({
+      stage: "setup-required", route: "none", verification: "not-run",
+    });
+  } finally {
+    await runtime.stopAll();
+  }
+});

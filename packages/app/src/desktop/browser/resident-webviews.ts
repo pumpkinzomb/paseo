@@ -1,6 +1,12 @@
 import {
+  clearBrowserAutomationPointer,
+  hideBrowserAutomationPointer,
+  presentBrowserAutomationPointer,
+} from "./automation/pointer";
+import {
   getDesktopHost,
   type DesktopAttachedBrowserRegistration,
+  type DesktopAgentBrowserScope,
   type DesktopBrowserBridge,
 } from "@/desktop/host";
 import { useBrowserStore, type BrowserViewport } from "@/desktop/browser/store";
@@ -15,6 +21,8 @@ const RESIDENT_VIEWPORT_HEIGHT = 800;
 
 const residentWebviewsByBrowserId = new Map<string, HTMLElement>();
 const residentSurfacesByBrowserId = new Map<string, HTMLElement>();
+const stableGuests = new WeakSet<HTMLElement>();
+const stablePlacement = new WeakMap<HTMLElement, { dispose(): void }>();
 const residentWebviewSizesByBrowserId = new Map<string, { width: number; height: number }>();
 
 interface BrowserWebviewElement extends HTMLElement {
@@ -26,6 +34,7 @@ interface BrowserWebviewIdentity {
   partition: string;
   browserId: string;
   workspaceId: string;
+  agentScope?: DesktopAgentBrowserScope;
 }
 
 export interface BrowserWebviewProfileHost {
@@ -82,6 +91,7 @@ function registerBrowserWhenAttached(
           browserId: identity.browserId,
           workspaceId: identity.workspaceId,
           webContentsId,
+          ...(identity.agentScope ? { agentScope: identity.agentScope } : {}),
         });
         if (isCurrent()) {
           webview.dataset.registeredPartition = identity.partition;
@@ -146,6 +156,8 @@ function applyParkedBrowserSurfaceStyle(surface: HTMLElement): void {
   surface.style.display = "block";
   surface.style.visibility = "visible";
   surface.style.transform = "";
+  surface.style.clipPath = "";
+  delete surface.dataset.paseoPresentedGuest;
 }
 
 function getBrowserSurface(browserId: string, ownerDocument: Document): HTMLElement {
@@ -262,12 +274,66 @@ export function applyInactiveBrowserWebviewViewport(
   applyResidentWebviewStyle(webview, trimNonEmpty(browserId));
 }
 
+/** Electron disconnects the guest on DOM reparent, even when its element is reused. */
+function positionStableGuest(webview: HTMLElement, anchor: HTMLElement, clip: HTMLElement): void {
+  const surface = webview.parentElement;
+  const view = anchor.ownerDocument.defaultView;
+  if (!surface || !view) return;
+  const sync = () => {
+    const bounds = anchor.getBoundingClientRect();
+    const frame = clip.getBoundingClientRect();
+    const left = Math.max(0, frame.left, bounds.left);
+    const top = Math.max(0, frame.top, bounds.top);
+    const right = Math.min(view.innerWidth, frame.right, bounds.right);
+    const bottom = Math.min(view.innerHeight, frame.bottom, bounds.bottom);
+    if (!anchor.isConnected || right <= left || bottom <= top) {
+      hideBrowserAutomationPointer(webview);
+      applyParkedBrowserSurfaceStyle(surface);
+      return;
+    }
+    surface.removeAttribute("aria-hidden");
+    surface.removeAttribute("inert");
+    surface.removeAttribute("tabindex");
+    surface.dataset.paseoPresentedGuest = "true";
+    Object.assign(surface.style, {
+      left: `${bounds.left}px`,
+      top: `${bounds.top}px`,
+      width: `${bounds.width}px`,
+      height: `${bounds.height}px`,
+      pointerEvents: "auto",
+      clipPath: `inset(${top - bounds.top}px ${bounds.right - right}px ${bounds.bottom - bottom}px ${left - bounds.left}px)`,
+    });
+    presentBrowserAutomationPointer(webview);
+  };
+  // Use one observer/listener set per presentation, including scrolling ancestors.
+  stablePlacement.get(webview)?.dispose();
+  const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(sync);
+  resize?.observe(anchor);
+  resize?.observe(clip);
+  view.addEventListener("resize", sync);
+  view.addEventListener("scroll", sync, true);
+  stablePlacement.set(webview, {
+    dispose() {
+      resize?.disconnect();
+      view.removeEventListener("resize", sync);
+      view.removeEventListener("scroll", sync, true);
+    },
+  });
+  sync();
+}
+
+function disposeStableGuestPlacement(webview: HTMLElement): void {
+  stablePlacement.get(webview)?.dispose();
+  stablePlacement.delete(webview);
+}
+
 export function presentBrowserWebview(
   browserId: string,
   webview: HTMLElement,
   anchor: HTMLElement,
   clip: HTMLElement,
   viewport: BrowserViewport,
+  isPresented = true,
 ): void {
   const normalizedBrowserId = trimNonEmpty(browserId);
   if (!normalizedBrowserId) {
@@ -277,9 +343,24 @@ export function presentBrowserWebview(
   if (!ownerDocument) {
     return;
   }
+  if (!isPresented) {
+    releaseResidentBrowserWebview(browserId, webview);
+    return;
+  }
   const surface = getBrowserSurface(normalizedBrowserId, ownerDocument);
   if (webview.parentElement !== surface) {
     surface.appendChild(webview);
+  }
+  residentWebviewsByBrowserId.set(normalizedBrowserId, webview);
+  if (stableGuests.has(webview)) {
+    clearResidentWebviewParkingStyle(webview);
+    webview.style.position = "absolute";
+    webview.style.left = "0";
+    webview.style.top = "0";
+    webview.style.width = viewport.mode === "responsive" ? "100%" : `${viewport.width}px`;
+    webview.style.height = viewport.mode === "responsive" ? "100%" : `${viewport.height}px`;
+    positionStableGuest(webview, anchor, clip);
+    return;
   }
   const anchorBounds = anchor.getBoundingClientRect();
   const clipBounds = clip.getBoundingClientRect();
@@ -321,6 +402,8 @@ export function presentBrowserWebview(
   webview.style.position = "absolute";
   webview.style.left = `${Math.round(anchorBounds.left - surfaceLeft)}px`;
   webview.style.top = `${Math.round(anchorBounds.top - surfaceTop)}px`;
+  if (hasVisibleArea) presentBrowserAutomationPointer(webview);
+  else hideBrowserAutomationPointer(webview);
 }
 
 export function prepareBrowserWebview(
@@ -331,13 +414,15 @@ export function prepareBrowserWebview(
     initialUrl?: string | null;
     partition?: string;
     profileHost?: BrowserWebviewProfileHost;
+    agentScope?: DesktopAgentBrowserScope;
   },
 ): void {
   const browser = getBrowserBridge(input.profileHost);
   const targetPartition = input.partition ?? browser.profilePartition ?? "persist:paseo-browser";
   webview.setAttribute(BROWSER_ID_ATTRIBUTE, input.browserId);
   webview.setAttribute("partition", targetPartition);
-  webview.setAttribute("allowpopups", "true");
+  webview.setAttribute("webpreferences", "transparent=no");
+  if (!input.agentScope) webview.setAttribute("allowpopups", "true");
   webview.setAttribute("spellcheck", "false");
   webview.setAttribute("autosize", "on");
   if (input.initialUrl) {
@@ -349,6 +434,7 @@ export function prepareBrowserWebview(
       partition: targetPartition,
       browserId: input.browserId,
       workspaceId: input.workspaceId,
+      ...(input.agentScope ? { agentScope: input.agentScope } : {}),
     },
     browser,
   );
@@ -364,6 +450,10 @@ export function ensureResidentBrowserWebview(input: {
   url: string;
   partition?: string;
   profileHost?: BrowserWebviewProfileHost;
+  agentScope?: DesktopAgentBrowserScope;
+  keepGuestMounted?: boolean;
+  /** Return true to defer the first src assignment to the caller. */
+  beforeAttach?(guest: HTMLElement): boolean;
 }): HTMLElement | null {
   const browserId = trimNonEmpty(input.browserId);
   if (!browserId) {
@@ -375,12 +465,12 @@ export function ensureResidentBrowserWebview(input: {
   }
 
   const browser = getBrowserBridge(input.profileHost);
+  if (input.agentScope && !(input.partition ?? browser.profilePartition)) return null;
   const desiredPartition = input.partition ?? browser.profilePartition ?? "persist:paseo-browser";
 
   const resident = residentWebviewsByBrowserId.get(browserId) ?? null;
   if (resident?.isConnected) {
     if (getResidentBrowserWebviewPartition(resident) === desiredPartition) {
-      releaseResidentBrowserWebview(browserId, resident);
       return resident;
     }
     removeResidentBrowserWebview(browserId);
@@ -398,12 +488,15 @@ export function ensureResidentBrowserWebview(input: {
   }
 
   const webview = ownerDocument.createElement("webview") as BrowserWebviewElement;
+  if (input.keepGuestMounted) stableGuests.add(webview);
+  const held = input.beforeAttach?.(webview);
   prepareBrowserWebview(webview, {
     browserId,
     workspaceId: input.workspaceId,
-    initialUrl: input.url,
+    initialUrl: held ? null : input.url,
     partition: desiredPartition,
-    profileHost: browser,
+    profileHost: input.profileHost ?? browser,
+    agentScope: input.agentScope,
   });
   releaseResidentBrowserWebview(browserId, webview);
   return webview;
@@ -437,6 +530,8 @@ export function takeResidentBrowserWebview(browserId: string): HTMLElement | nul
 }
 
 export function releaseResidentBrowserWebview(browserId: string, webview: HTMLElement): void {
+  disposeStableGuestPlacement(webview);
+  hideBrowserAutomationPointer(webview);
   const normalizedBrowserId = trimNonEmpty(browserId);
   if (!normalizedBrowserId) {
     webview.remove();
@@ -490,12 +585,18 @@ export function removeResidentBrowserWebview(browserId: string): void {
   residentWebviewsByBrowserId.delete(normalizedBrowserId);
   residentSurfacesByBrowserId.delete(normalizedBrowserId);
   residentWebviewSizesByBrowserId.delete(normalizedBrowserId);
+  if (resident) {
+    disposeStableGuestPlacement(resident);
+    clearBrowserAutomationPointer(resident);
+  }
   resident?.remove();
   surface?.remove();
 }
 
 export function clearResidentBrowserWebviewsForTests(): void {
   for (const webview of residentWebviewsByBrowserId.values()) {
+    disposeStableGuestPlacement(webview);
+    clearBrowserAutomationPointer(webview);
     webview.remove();
   }
   residentWebviewsByBrowserId.clear();

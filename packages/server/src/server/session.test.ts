@@ -355,6 +355,7 @@ interface SessionForTestOptions {
   pushNotifications?: SessionOptions["pushNotifications"];
   messages?: unknown[];
   targetedMessages?: Array<{ source: object; message: SessionOutboundMessage }>;
+  isOwnerTaskSourceCurrent?: SessionOptions["isOwnerTaskSourceCurrent"];
   binaryMessages?: Uint8Array[];
   clientCapabilities?: SessionOptions["clientCapabilities"];
   pluginRuntime?: SessionOptions["pluginRuntime"];
@@ -403,6 +404,7 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     agentMessages: options.agentMessages ?? createAgentMessageDeliveryStub(),
     agentQueue: options.agentQueue,
     creationService: createTestCreationService(),
+    isOwnerTaskSourceCurrent: options.isOwnerTaskSourceCurrent,
     clientId: options.clientId ?? "test-client",
     onMessage: (message) => messages.push(message),
     ...(options.targetedMessages
@@ -964,6 +966,96 @@ describe("workspace label editing", () => {
 });
 
 describe("session authorization permissions", () => {
+  test("only the authenticated owner source can link independent project leads", async () => {
+    const owner = {};
+    const otherSource = {};
+    const targetedMessages: Array<{ source: object; message: SessionOutboundMessage }> = [];
+    const changeProjectLeadLink = vi.fn(async (_id: string, _change: unknown, authorized: () => boolean) => {
+      expect(authorized()).toBe(true);
+    });
+    const session = createSessionForTest({
+      targetedMessages,
+      isOwnerTaskSourceCurrent: (source) => source === owner,
+      agentManager: { changeProjectLeadLink },
+    });
+    const projectLeadLink = { projectLeadId: "company", linked: true };
+    const msg = { type: "update_agent_request" as const, agentId: "coordinator", projectLeadLink };
+    await session.handleMessage({ ...msg, requestId: "remote" }, otherSource);
+    expect(changeProjectLeadLink).not.toHaveBeenCalled();
+    expect(targetedMessages).toContainEqual({
+      source: otherSource,
+      message: {
+        type: "update_agent_response",
+        payload: {
+          requestId: "remote", agentId: "coordinator", accepted: false,
+          error: "Authenticated owner permission required to manage project leads",
+        },
+      },
+    });
+    await session.handleMessage({ ...msg, requestId: "owner" }, owner);
+    expect(changeProjectLeadLink).toHaveBeenCalledExactlyOnceWith("coordinator", projectLeadLink, expect.any(Function));
+    expect(targetedMessages).toContainEqual({
+      source: owner,
+      message: {
+        type: "update_agent_response",
+        payload: { requestId: "owner", agentId: "coordinator", accepted: true, error: null },
+      },
+    });
+  });
+
+  test("legacy answer reroll settings always refuse storage and never echo the key", async () => {
+    const owner = {};
+    const remote = {};
+    const targetedMessages: Array<{ source: object; message: SessionOutboundMessage }> = [];
+    const session = createSessionForTest({
+      targetedMessages,
+      isOwnerTaskSourceCurrent: (source) => source === owner,
+    });
+    const operation = {
+      kind: "set" as const,
+      enabled: true,
+      model: "fixture-model",
+      apiKey: "not-returned",
+    };
+    await session.handleMessage(
+      { type: "answer-reroll.settings.request", requestId: "foreign", operation },
+      remote,
+    );
+    expect(targetedMessages).toContainEqual({
+      source: remote,
+      message: {
+        type: "answer-reroll.settings.response",
+        payload: {
+          requestId: "foreign",
+          settings: null,
+          error: "Reroll now uses the conversation's provider. A separate key is not supported.",
+        },
+      },
+    });
+    await session.handleMessage(
+      { type: "answer-reroll.settings.request", requestId: "owner", operation },
+      owner,
+    );
+    await session.handleMessage(
+      { type: "answer-reroll.settings.request", requestId: "read", operation: { kind: "get" } },
+      owner,
+    );
+    for (const requestId of ["owner", "read"]) {
+      expect(targetedMessages).toContainEqual({
+        source: owner,
+        message: {
+          type: "answer-reroll.settings.response",
+          payload: {
+            requestId,
+            settings: null,
+            error: "Reroll now uses the conversation's provider. A separate key is not supported.",
+          },
+        },
+      });
+    }
+    expect(JSON.stringify(targetedMessages)).not.toContain(operation.apiKey);
+  });
+
   test("routes named-agent validation through the session source", async () => {
     const messages: SessionOutboundMessage[] = [];
     const providers = createProviderSnapshotManagerStub();

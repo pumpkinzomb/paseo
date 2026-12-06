@@ -40,6 +40,6 @@ export function isTurnTrigger(item: StreamItem): boolean {
   return isTimelineTurnTrigger(
     item.kind === "tool_call" && item.payload.source === "agent"
       ? { type: item.kind, ...item.payload.data }
-      : { type: item.kind },
+      : { type: item.kind, ...(item.kind === "user_message" ? { source: item.source } : {}) },
   );
 }

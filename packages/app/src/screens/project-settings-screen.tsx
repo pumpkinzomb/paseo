@@ -1,3 +1,8 @@
+import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
+import {
+  mayManageProjectStorage,
+  ProjectStorageManager,
+} from "@/components/sidebar/project-storage-manager";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -223,6 +228,17 @@ function ProjectSettingsBody({
   );
 
   const data = readQuery.data;
+  const storageSupported = useHostFeature(selectedHost.serverId, "projectStorageManagementRpc");
+  const volumeRegistrationSupported = useHostFeature(
+    selectedHost.serverId,
+    "projectStorageVolumeRegistration",
+  );
+  const localStorageHost = useIsLocalDaemon(selectedHost.serverId);
+  const showStorage =
+    localStorageHost &&
+    storageSupported &&
+    !isHostGone &&
+    mayManageProjectStorage(client.getLastServerInfoMessage()?.permissions);
   const supportsCustomIcon = useHostFeature(selectedHost.serverId, "projectCustomIcon");
   const customIconRevision = selectedHost.customIconRevision ?? null;
   const projectIconTargets = useMemo(() => {
@@ -306,6 +322,21 @@ function ProjectSettingsBody({
         snapshot={editSnapshot}
       />
 
+      {showStorage ? (
+        <ProjectStorageManager
+          key={`${selectedHost.serverId}:${selectedHost.projectId}`}
+          serverId={selectedHost.serverId}
+          projectId={selectedHost.projectId}
+          client={client}
+          volumeRegistrationSupported={volumeRegistrationSupported}
+        />
+      ) : null}
+      <ProjectAccountRolloverSettings
+        client={client}
+        serverId={selectedHost.serverId}
+        projectId={selectedHost.projectId}
+        disabled={isHostGone}
+      />
       {renderContent({
         readQuery,
         loadedConfig,
@@ -320,6 +351,75 @@ function ProjectSettingsBody({
         onBackToProjects,
       })}
     </View>
+  );
+}
+
+function ProjectAccountRolloverSettings({
+  client,
+  serverId,
+  projectId,
+  disabled,
+}: {
+  client: DaemonClient;
+  serverId: string;
+  projectId: string;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const key = ["project-lead-account-pools", serverId] as const;
+  const query = useQuery({
+    queryKey: key,
+    queryFn: () => client.getDaemonConfig(),
+    enabled: !disabled,
+    retry: false,
+  });
+  const mutate = useMutation({
+    mutationFn: async ({ provider, enabled }: { provider: string; enabled: boolean }) => {
+      const latest = await client.getDaemonConfig();
+      const pool = latest.config.leadAccountPools?.[projectId]?.[provider];
+      if (!pool || pool.order.length < 2) throw new Error("Account pool changed");
+      await client.patchDaemonConfig({
+        leadAccountPools: { [projectId]: { [provider]: { ...pool, enabled } } },
+      });
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+  });
+  const pools = Object.entries(query.data?.config.leadAccountPools?.[projectId] ?? {});
+  if (!pools.some(([, pool]) => pool && pool.order.length >= 2)) return null;
+  return (
+    <SettingsGroup
+      title={t("settings.project.accountRollover.title")}
+      info={t("settings.project.accountRollover.info")}
+      testID="project-account-rollover"
+    >
+      <View style={settingsStyles.card}>
+        {pools.map(([provider, pool]) =>
+          pool && pool.order.length >= 2 ? (
+            <View key={provider} style={settingsStyles.row}>
+              <View style={{ flex: 1 }}>
+                <Text style={settingsStyles.rowTitle}>{provider}</Text>
+                <Text style={settingsStyles.rowHint}>{pool.order.join(" → ")}</Text>
+              </View>
+              <Switch
+                testID={`account-rollover-${provider}`}
+                accessibilityLabel={`${t("settings.project.accountRollover.title")}: ${provider}`}
+                value={pool.enabled !== false}
+                disabled={disabled || mutate.isPending}
+                onValueChange={(enabled) => mutate.mutate({ provider, enabled })}
+              />
+            </View>
+          ) : null,
+        )}
+      </View>
+      {mutate.isError ? (
+        <Alert
+          size="sm"
+          variant="warning"
+          title={t("settings.project.accountRollover.saveError")}
+        />
+      ) : null}
+    </SettingsGroup>
   );
 }
 

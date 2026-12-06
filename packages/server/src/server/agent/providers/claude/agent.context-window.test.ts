@@ -10,10 +10,12 @@ function contextQuery({
   runtimeModel,
   reportedLimit,
   modelWindowsByTurn,
+  requestInputsByTurn,
 }: {
   runtimeModel: string;
   reportedLimit: number;
   modelWindowsByTurn?: Array<Record<string, number>>;
+  requestInputsByTurn?: number[];
 }): ClaudeQueryFactory {
   return ({ prompt }) => {
     let model = runtimeModel;
@@ -22,6 +24,7 @@ function contextQuery({
       if (typeof prompt === "string") throw new Error("Expected streaming input");
       for await (const _message of prompt) {
         const modelWindows = modelWindowsByTurn?.[turn] ?? { [model]: reportedLimit };
+        const inputTokens = requestInputsByTurn?.[turn] ?? 249_950;
         turn += 1;
         const usageEntries = Object.entries(modelWindows).map(([id, contextWindow]) => [
           id,
@@ -38,7 +41,7 @@ function contextQuery({
         yield {
           type: "stream_event",
           session_id: "context-session",
-          event: { type: "message_start", message: { usage: { input_tokens: 249_950 } } },
+          event: { type: "message_start", message: { usage: { input_tokens: inputTokens } } },
         };
         yield {
           type: "stream_event",
@@ -56,7 +59,7 @@ function contextQuery({
           result: "done",
           stop_reason: null,
           total_cost_usd: 0,
-          usage: { input_tokens: 249_950, output_tokens: 50, cache_read_input_tokens: 0 },
+          usage: { input_tokens: inputTokens, output_tokens: 50, cache_read_input_tokens: 0 },
           modelUsage,
           permission_denials: [],
           uuid: "context-result",
@@ -212,6 +215,58 @@ test.each([
         usage: expect.objectContaining({ contextWindowMaxTokens: expected }),
       }),
     );
+  } finally {
+    await session.close();
+  }
+});
+
+test("reconciles stale Opus 5.5 limits only after a request proves a larger window", async () => {
+  const model = "claude-opus-5-5";
+  const client = new ClaudeAgentClient({
+    logger: createTestLogger(),
+    resolveBinary: async () => process.execPath,
+    queryFactory: contextQuery({
+      runtimeModel: model,
+      reportedLimit: 200_000,
+      requestInputsByTurn: [150_000, 356_950, 20_000, 30_000],
+      modelWindowsByTurn: [
+        { [model]: 200_000 },
+        { [model]: 200_000 },
+        { [model]: 200_000 },
+        { "claude-haiku-4-5": 200_000 },
+      ],
+    }),
+  });
+  const session = await client.createSession({
+    provider: "claude",
+    cwd: process.cwd(),
+    model: "claude-haiku-4-5",
+  });
+  try {
+    await session.setModel(model);
+    const read = async () => {
+      const events = await collectSessionTurnEvents(session, "OK");
+      expect(events.at(-1)).toMatchObject({ type: "turn_completed" });
+      return events
+        .filter((event) => event.type === "usage_updated" || event.type === "turn_completed")
+        .map((event) => [
+          event.usage?.contextWindowUsedTokens,
+          event.usage?.contextWindowMaxTokens,
+        ]);
+    };
+
+    expect((await read()).at(-1)).toEqual([150_050, 200_000]);
+    expect((await read()).slice(-2)).toEqual([
+      [357_000, 1_000_000],
+      [357_000, 1_000_000],
+    ]);
+    expect(await read()).toEqual([
+      [20_000, 1_000_000],
+      [20_050, 1_000_000],
+      [20_050, 1_000_000],
+    ]);
+    await session.setModel("claude-haiku-4-5");
+    expect((await read()).at(-1)).toEqual([30_050, 200_000]);
   } finally {
     await session.close();
   }

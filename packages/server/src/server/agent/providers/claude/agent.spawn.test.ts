@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { ChildProcess } from "node:child_process";
 import {
   query as sdkQuery,
@@ -17,6 +18,7 @@ import { createTestLogger } from "../../../../test-utils/test-logger.js";
 import * as spawnUtils from "../../../../utils/spawn.js";
 import { ClaudeAgentClient } from "./agent.js";
 import type { ClaudeQueryInput } from "./query.js";
+import { claudeProjectDirSync } from "./project-dir.js";
 
 function createQueryMock(events: unknown[]): Query {
   let index = 0;
@@ -66,6 +68,57 @@ const SPAWN_OPTIONS: ClaudeSpawnOptions = {
 describe("Claude spawn override", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  test("detached continuation retains the Claude session and its normal native and MCP tools", async () => {
+    const id = "d9a3d479-1b24-49b3-b921-eeb9aa881c15";
+    const queryFactory = vi.fn(({ options }: ClaudeQueryInput) => {
+      expect(options).toMatchObject({
+        resume: id,
+        cwd: process.cwd(),
+        allowedTools: ["Bash"],
+        mcpServers: { paseo: { type: "http", url: "http://127.0.0.1:3210/mcp" } },
+        permissionMode: "default",
+        enableFileCheckpointing: true,
+      });
+      expect(options.tools).not.toEqual([]);
+      expect(options.systemPrompt).not.toContain("without tools");
+      return createQueryMock([
+        { type: "system", subtype: "init", session_id: id, permissionMode: "default", model: "opus" },
+        { type: "assistant", message: { content: "still here" } },
+        { type: "result", subtype: "success", total_cost_usd: 0 },
+      ]);
+    });
+    const client = new ClaudeAgentClient({
+      logger: createTestLogger(),
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+    });
+    const originalCwd = "/Volumes/disconnected-fixture/source";
+    const configDir = mkdtempSync(path.join(os.tmpdir(), "paseo-claude-detached-fixture-"));
+    vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
+    try {
+      const projectDir = claudeProjectDirSync(originalCwd, { configDir });
+      mkdirSync(projectDir, { recursive: true });
+      writeFileSync(path.join(projectDir, `${id}.jsonl`), "");
+      const session = await client.resumeSession({ provider: "claude", sessionId: id }, {
+        cwd: process.cwd(),
+        detachedLeadProjectCwd: originalCwd,
+        providerOptions: { allowedTools: ["Bash"] },
+        mcpServers: { paseo: { type: "http", url: "http://127.0.0.1:3210/mcp" } },
+      });
+      try {
+        await session.run("continue chatting");
+        expect(queryFactory).toHaveBeenCalledOnce();
+        expect(session.describePersistence()?.sessionId).toBe(id);
+        expect(session.describePersistence()?.metadata?.cwd).toBe(originalCwd);
+      } finally {
+        await session.close();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(configDir, { recursive: true, force: true });
+    }
   });
 
   test("bypasses the shell when spawning Claude Code", async () => {

@@ -43,6 +43,7 @@ import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import { useProjects } from "@/hooks/use-projects";
 import { useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { getPublicDiscoveryInputError, publicDiscoveryTemplate } from "@/schedules/public-discovery-template";
 import { buildScheduleProjectTargets } from "@/schedules/schedule-project-targets";
 import { useScheduleFormModel } from "@/schedules/use-schedule-form-model";
 import { useScheduleFormProviderSnapshot } from "@/schedules/use-schedule-form-provider-snapshot";
@@ -274,7 +275,9 @@ function OpenScheduleFormSheet({
   const isSubmitting = isCreating || isUpdating;
   const cadenceError =
     state.cadence.type === "cron" ? validateCron(state.cadence.expression) : null;
-  const canSubmit = state.canSubmit && cadenceError === null && !isSubmitting;
+  const canSubmit =
+    state.canSubmit && cadenceError === null && !isSubmitting &&
+    (state.targetKind === "agent" || getPublicDiscoveryInputError(state.prompt) === null);
   const agentTargetLabel = useMemo(() => {
     if (!schedule || schedule.target.type !== "agent") {
       return null;
@@ -473,6 +476,7 @@ function ScheduleFormFields({
   cadenceError,
   mutationServerId,
 }: ScheduleFormFieldsProps): ReactElement {
+  const [promptRevision, setPromptRevision] = useState(0);
   if (state.targetKind === "agent") {
     return (
       <>
@@ -503,8 +507,22 @@ function ScheduleFormFields({
         />
       </Field>
 
-      <Field label="Prompt">
+      <Field label="Prompt" error={getPublicDiscoveryInputError(state.prompt)}>
+        {!state.prompt.trim() ? (
+          <Button
+            variant="outline"
+            onPress={() => {
+              model.setPrompt(publicDiscoveryTemplate);
+              setPromptRevision((revision) => revision + 1);
+            }}
+            testID="schedule-public-discovery-template"
+          >
+            Use public research template
+          </Button>
+        ) : null}
         <FormTextInput
+          key={promptRevision}
+
           size={controlSize}
           testID="schedule-prompt-input"
           accessibilityLabel="Prompt"

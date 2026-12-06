@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "vitest";
@@ -95,6 +95,7 @@ async function setup(
   source = pluginSource,
   policy?: { enabled?: boolean; disabledTools?: string[] },
   providerOptions?: TestAgentClientOptions,
+  preparePlugin?: (directory: string) => Promise<void>,
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "paseo-agent-tools-"));
   const recorder = recordingProvider(native, providerOptions);
@@ -112,6 +113,7 @@ async function setup(
   async function install(id: string, code: string) {
     const pluginDirectory = path.join(directory, id);
     await mkdir(pluginDirectory);
+    await preparePlugin?.(pluginDirectory);
     await writeFile(
       path.join(pluginDirectory, "paseo-plugin.json"),
       JSON.stringify({ id, requirements: { paseo: ">=0.14.0-beta.1" } }),
@@ -1867,6 +1869,364 @@ test("session-open MCP configs are validated before a provider launches", async 
   try {
     await expect(h.create()).rejects.toThrow(/Plugin tools-test.*agent.open.before/s);
     expect(h.launches).toHaveLength(0);
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
+test("connected document tool publishes and refreshes a no-login workspace preview", async () => {
+  const h = await setup();
+  try {
+    await h.client.installDirectoryPlugin(
+      fileURLToPath(new URL("../../../../../plugins/document-preview", import.meta.url)),
+    );
+    const agent = await h.create({}, true);
+    const mcp = await h.mcp(agent.id);
+    expect((await mcp.listTools()).tools.map((tool) => tool.name)).toContain(
+      "show_connected_document",
+    );
+    const input = {
+      sourceUrl: "https://docs.google.com/document/d/fixture-document/edit",
+      language: "ko",
+      title: "연결 문서 테스트",
+      text: "연결 도구에서 읽은 테스트 본문",
+    };
+    const first = await mcp.callTool({ name: "show_connected_document", arguments: input });
+    expect(first.isError).not.toBe(true);
+    expect(first).toMatchObject({
+      structuredContent: {
+        title: input.title,
+        sourceUrl: input.sourceUrl,
+        kind: "connected-document-snapshot",
+      },
+    });
+    const output = await mcp.callTool({ name: "prepare_task_artifacts", arguments: {} });
+    expect(output.isError).not.toBe(true);
+    const owned = (output.structuredContent as { directory: string }).directory;
+    const directory = path.dirname(String((first.structuredContent as { path: string }).path));
+    expect(directory).toBe(path.join(owned, ".paseo-document-previews"));
+    expect(owned).toContain(path.join(h.directory, ".paseo-task-artifacts"));
+    const entries = await readdir(directory);
+    expect(entries).toHaveLength(1);
+    const entry = entries[0];
+    if (!entry) throw new Error("Expected a preview file");
+    const file = path.join(directory, entry);
+    expect(await readFile(file, "utf8")).toContain(input.text);
+    const updated = { ...input, text: "수정 후 다시 읽은 본문" };
+    const second = await mcp.callTool({ name: "show_connected_document", arguments: updated });
+    expect(second.isError).not.toBe(true);
+    expect(second).toMatchObject({ structuredContent: { path: await realpath(file) } });
+    expect(await readdir(directory)).toEqual(entries);
+    expect(await readFile(file, "utf8")).toContain(updated.text);
+    const rejected = await mcp.callTool({
+      name: "show_connected_document",
+      arguments: {
+        ...input,
+        sourceUrl: "https://untrusted.example/document/d/fixture-document",
+      },
+    });
+    expect(rejected.isError).toBe(true);
+    expect(await readFile(file, "utf8")).toContain(updated.text);
+    // Another workspace at the same cwd must not overwrite the first preview.
+    const otherAgent = await h.create({}, true);
+    const otherMcp = await h.mcp(otherAgent.id);
+    const other = await otherMcp.callTool({
+      name: "show_connected_document",
+      arguments: { ...input, text: "Other workspace" },
+    });
+    expect(other.isError).not.toBe(true);
+    const otherPath = (other.structuredContent as { path: string }).path;
+    expect(otherPath).not.toBe(file);
+    expect(await readFile(file, "utf8")).toContain(updated.text);
+    if (!agent.workspaceId) throw Error("Missing test workspace");
+    const removed = await h.client.deleteWorkspaceSessions(agent.workspaceId, [agent.id]);
+    expect(removed.error).toBeNull();
+    await expect(readFile(file, "utf8")).rejects.toThrow();
+    expect(await readFile(otherPath, "utf8")).toContain("Other workspace");
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
+test("rendered file tool publishes original Office bytes through the installed MCP plugin", async () => {
+  const h = await setup();
+  try {
+    const plugin = fileURLToPath(
+      new URL("../../../../../plugins/document-preview", import.meta.url),
+    );
+    await h.client.installDirectoryPlugin(plugin);
+    const agent = await h.create({}, true);
+    const mcp = await h.mcp(agent.id);
+    expect((await mcp.listTools()).tools.map((tool) => tool.name)).toContain("show_rendered_file");
+    if (process.platform !== "darwin") return;
+    await writeFile(
+      path.join(h.directory, "fixture.xlsx"),
+      await readFile(path.join(plugin, "test/workbook.xlsx")),
+    );
+    const live = await mcp.callTool({
+      name: "show_rendered_file",
+      arguments: {
+        title: "Live synthetic workbook",
+        format: "xlsx",
+        previewMode: "live",
+        source: { kind: "workspace-file", path: "fixture.xlsx" },
+      },
+    });
+    expect(live.isError).not.toBe(true);
+    const original = await realpath(path.join(h.directory, "fixture.xlsx"));
+    expect(live.structuredContent).toMatchObject({
+      kind: "live-workbook-preview",
+      path: original,
+      citation: expect.stringContaining(JSON.stringify(original)),
+    });
+    expect(await readdir(h.directory)).not.toContain(".paseo-task-artifacts");
+    const file = await h.client.readFile(h.directory, "fixture.xlsx");
+    const livePreview = await h.client.invokePluginRpc(
+      "document-preview",
+      "workbook.render",
+      file.bytes,
+    );
+    expect(livePreview).toMatchObject({
+      content: {
+        kind: "workbook",
+        sheets: [expect.objectContaining({ name: "Summary" }), expect.objectContaining({ name: "Detail" })],
+      },
+    });
+    const result = await mcp.callTool({
+      name: "show_rendered_file",
+      arguments: {
+        title: "Synthetic workbook",
+        format: "xlsx",
+        source: { kind: "workspace-file", path: "fixture.xlsx" },
+      },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result).toMatchObject({
+      structuredContent: {
+        kind: "rendered-file-preview",
+        format: "xlsx",
+        sheetCount: 2,
+        renderer: "macos-quicklook",
+      },
+    });
+    const previewDirectory = path.dirname(
+      String((result.structuredContent as { path: string }).path),
+    );
+    const files = await readdir(previewDirectory);
+    const manifest = files.find((file) => file.endsWith(".paseoview"));
+    if (!manifest) throw new Error("Expected rendered manifest");
+    const artifact = JSON.parse(await readFile(path.join(previewDirectory, manifest), "utf8"));
+    expect(artifact.content.sheets.map((sheet: { name: string }) => sheet.name)).toEqual([
+      "Summary",
+      "Detail",
+    ]);
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
+test("Office Studio tools and app RPCs edit the same observed workspace document", async () => {
+  const h = await setup();
+  try {
+    const plugin = fileURLToPath(new URL("../../../../../plugins/document-preview", import.meta.url));
+    await h.client.installDirectoryPlugin(plugin);
+    const agent = await h.create({}, true);
+    if (!agent.workspaceId) throw Error("Missing test workspace");
+    const mcp = await h.mcp(agent.id);
+    for (const [kind, edit, extension] of [
+      ["workbook", { type: "cells", sheet: 0, cells: { A1: 10, A2: 6, B1: { formula: "=SUM(A1:A2)" } } }, "xlsx"],
+      ["document", { type: "paragraph", index: 0, text: "Agent paragraph" }, "docx"],
+      ["presentation", { type: "slide", index: 0, title: "Agent slide", body: "Body" }, "pptx"],
+    ] as const) {
+      const created = await mcp.callTool({
+        name: "create_office_studio", arguments: { title: "Paseo studio", kind },
+      });
+      expect(created.isError, JSON.stringify(created)).not.toBe(true);
+      const source = created.structuredContent as { path: string; revision: number; citation: string };
+      expect(source.citation).toContain(".paseostudio");
+      const first = await h.client.readFile(h.directory, source.path);
+      expect(first.kind).toBe("text");
+      const observation = vi.fn();
+      const watcher = await h.client.subscribeFile({ cwd: h.directory, path: source.path }, observation);
+      try {
+        const changed = await mcp.callTool({
+          name: "edit_office_studio", arguments: { path: source.path, revision: source.revision, edit },
+        });
+        expect(changed.isError, JSON.stringify(changed)).not.toBe(true);
+        await vi.waitFor(() => expect(observation).toHaveBeenCalled(), { timeout: 5000 });
+        const read = await mcp.callTool({ name: "read_office_studio", arguments: { path: source.path } });
+        expect(read.structuredContent).toMatchObject({ revision: 1, kind, entries: expect.any(Array) });
+        if (kind === "workbook") {
+          expect(read.structuredContent).toMatchObject({ entries: expect.arrayContaining([
+            { address: "B1", value: { formula: "=SUM(A1:A2)" }, calculated: 16 },
+          ]) });
+        }
+        const userEdit = kind === "workbook" ? { type: "cells", sheet: 0, cells: { A1: 4 } } : edit;
+        const user = await h.client.invokePluginRpc("document-preview", "studio.apply", {
+          workspaceId: agent.workspaceId, path: source.path, revision: 1, edit: userEdit,
+        });
+        expect(user).toMatchObject({ revision: 2, lastEdit: { actor: "user" } });
+        if (kind === "workbook") {
+          const reread = await mcp.callTool({ name: "read_office_studio", arguments: { path: source.path } });
+          expect(reread.structuredContent).toMatchObject({ revision: 2, entries: expect.arrayContaining([
+            { address: "B1", value: { formula: "=SUM(A1:A2)" }, calculated: 10 },
+          ]) });
+        }
+        await expect(h.client.invokePluginRpc("document-preview", "studio.apply", {
+          workspaceId: agent.workspaceId, path: source.path, revision: 1, edit,
+        })).rejects.toThrow(/revision|changed|conflict/i);
+        const output = await h.client.invokePluginRpc("document-preview", "studio.export", {
+          workspaceId: agent.workspaceId, path: source.path, revision: 2,
+        }) as { path: string };
+        expect(output.path.endsWith("." + extension)).toBe(true);
+        const exported = await h.client.readFile(h.directory, output.path);
+        expect(Buffer.from(exported.bytes).subarray(0, 4).toString("hex")).toBe("504b0304");
+      } finally {
+        await watcher.unsubscribe();
+      }
+    }
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
+test("rendered preview MCP retains a separate editable original", async () => {
+  const h = await setup();
+  try {
+    const plugin = fileURLToPath(
+      new URL("../../../../../plugins/document-preview", import.meta.url),
+    );
+    await h.client.installDirectoryPlugin(plugin);
+    const agent = await h.create({}, true);
+    const mcp = await h.mcp(agent.id);
+    const original = await readFile(path.join(plugin, "test/document.docx"));
+    await writeFile(path.join(h.directory, "editable.docx"), original);
+    await writeFile(path.join(h.directory, "preview.pdf"), "%PDF-1.4\nsynthetic preview fixture");
+    const result = await mcp.callTool({
+      name: "show_rendered_file",
+      arguments: {
+        title: "Editable original",
+        sourceUrl: "https://docs.google.com/document/d/fixture/edit",
+        format: "pdf",
+        source: { kind: "workspace-file", path: "preview.pdf" },
+        original: { format: "docx", source: { kind: "workspace-file", path: "editable.docx" } },
+      },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result).toMatchObject({ structuredContent: { format: "pdf", downloadFormat: "docx" } });
+    const directory = path.dirname(String((result.structuredContent as { path: string }).path));
+    const manifest = (await readdir(directory)).find((name) => name.endsWith(".paseoview"));
+    if (!manifest) throw Error("Missing artifact");
+    const artifact = JSON.parse(await readFile(path.join(directory, manifest), "utf8"));
+    expect(artifact.content.kind).toBe("pdf");
+    expect(artifact.download.format).toBe("docx");
+    expect(await readFile(path.join(directory, artifact.download.asset))).toEqual(original);
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
+test("development daemon calls the actual Gmail inbox MCP tool for current titles and recovery", async () => {
+  const root = new URL("../../../../../plugins/external-connections/", import.meta.url);
+  const h = await setup(false, `
+import { createGmailInbox } from "./server/gmail-inbox.mjs";
+import { gmailInboxTool } from "./server/gmail.ts";
+const entries = new Map();
+let recoveredAttempts = 0;
+let olderAttempts = 0;
+let currentInboxChecked = false;
+const inbox = createGmailInbox({
+  store: {
+    read: async key => entries.get(key) ?? null,
+    write: async (key, value) => entries.set(key, value),
+    delete: async key => entries.delete(key),
+  },
+  getAccessToken: async () => "synthetic-test-token",
+  request: async (url, options) => {
+    if (url.hostname !== "gmail.googleapis.com" || options.method !== "GET") throw Error("unexpected request");
+    const id = url.pathname.split("/").at(-1);
+    if (id === "profile") return Response.json({ historyId: "100" });
+    if (id === "history") {
+      if (!currentInboxChecked) throw Error("did not exercise the current-inbox path");
+      return Response.json({ historyId: "101", history: [{
+        messagesAdded: ["matching-new", "missing-new"].map(id => ({ message: { id } })),
+      }] });
+    }
+    if (id === "messages") {
+      if (url.searchParams.get("labelIds") !== "INBOX") throw Error("not inbox");
+      if (url.searchParams.get("maxResults") === "10") {
+        const token = url.searchParams.get("pageToken");
+        if (!token) return Response.json({ messages: [{ id: "already-seen" }], nextPageToken: "next-fixture-page" });
+        if (token !== "next-fixture-page") throw Error("incorrect continuation token");
+        return Response.json({ messages: [{ id: "older-visible" }] });
+      }
+      return Response.json({ messages: [{ id: "matching-new" }, { id: "unrelated" }] });
+    }
+    if (id === "missing-new" || (id === "matching-new" && recoveredAttempts++ === 0) ||
+      (id === "older-visible" && olderAttempts++ === 0))
+      return new Response(null, { status: 404 });
+    if (id === "already-seen") currentInboxChecked = true;
+    if (!["matching-new", "already-seen", "older-visible"].includes(id)) throw Error("out-of-scope mail read");
+    if (url.searchParams.get("format") !== "metadata" || url.searchParams.get("fields") !== "payload(headers)")
+      throw Error("body access forbidden");
+    return Response.json({ payload: { headers: [{ name: "Subject", value: id + " title" }] } });
+  },
+});
+export default function contribute(server) {
+  server.addHook("agent.open.before", async ({ request }) => {
+    if (request.labels.x !== "y") return;
+    await inbox.change(request.agentId, true);
+    const tool = gmailInboxTool({
+      checkGmail: ({ agentId, signal, kind, previewEvent, source, pageToken }) =>
+        inbox.check(agentId, signal, kind, previewEvent, source, pageToken),
+    }, id => inbox.allowed(id));
+    return { ...request, tools: [...request.tools, tool] };
+  });
+  return () => {};
+}
+`, undefined, undefined, async (directory) => {
+    await Promise.all(["server", "shared"].map((child) =>
+      cp(new URL(child, root), path.join(directory, child), { recursive: true })
+    ));
+    await Promise.all(["gmail-inbox.mjs", "gmail-wake.mjs", "rest.mjs"].map((file) =>
+      copyFile(new URL("google/" + file, root), path.join(directory, "server", file))
+    ));
+  });
+  try {
+    await h.create({ x: "y" });
+    const mcp = await h.mcp();
+    expect((await mcp.listTools()).tools.some((tool) => tool.name === "gmail_check_inbox")).toBe(true);
+    const current = await mcp.callTool({
+      name: "gmail_check_inbox", arguments: {},
+    });
+    expect(current.isError).not.toBe(true);
+    expect(current.structuredContent).toMatchObject({
+      source: "current-inbox",
+      nextPageToken: "next-fixture-page",
+      counts: { attempted: 1, returned: 1, withSubject: 1, recovered: 0 },
+      sample: [{ id: "already-seen", subject: "already-seen title" }],
+    });
+    const older = await mcp.callTool({
+      name: "gmail_check_inbox", arguments: { pageToken: "next-fixture-page" },
+    });
+    expect(older.isError, JSON.stringify(older.content)).not.toBe(true);
+    expect(older.structuredContent).toMatchObject({
+      source: "current-inbox", moreInInbox: false, counts: { recovered: 1, withSubject: 1 },
+      sample: [{ id: "older-visible", subject: "older-visible title" }],
+    });
+    expect(await mcp.callTool({
+      name: "gmail_check_inbox", arguments: { source: "new-arrivals", pageToken: "next-fixture-page" },
+    })).toMatchObject({ isError: true });
+    const arrivals = await mcp.callTool({ name: "gmail_check_inbox", arguments: { source: "new-arrivals" } });
+    expect(arrivals.isError).not.toBe(true);
+    expect(arrivals.structuredContent).toMatchObject({
+      source: "new-arrivals",
+      counts: { attempted: 2, returned: 1, withSubject: 1, notFound: 1, recovered: 1 },
+      sample: [{ id: "matching-new", subject: "matching-new title" }],
+    });
+    await h.create();
+    const unauthorized = await h.mcp();
+    expect((await unauthorized.listTools()).tools.some((tool) => tool.name === "gmail_check_inbox")).toBe(false);
   } finally {
     await h.close();
   }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { createAssistantImageAcquisitionCache } from "@/assistant-image/acquisition-cache";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
@@ -29,17 +29,28 @@ function buildLocalAttachmentId(serverId: string | undefined, uploadId: string):
  */
 export function useDaemonUploadedImage(input: {
   image: DaemonUploadedImageAttachment;
-  client?: Pick<DaemonClient, "readFile"> | null;
+  client?: (Pick<DaemonClient, "readFile"> &
+    Partial<Pick<DaemonClient, "getConnectionState" | "subscribeConnectionStatus">>) | null;
   serverId?: string;
 }): AttachmentMetadata | null {
   const { image, client, serverId } = input;
   const cacheKey = buildCacheKey(serverId, image);
+  const subscribe = useCallback(
+    (notify: () => void) => client?.subscribeConnectionStatus?.(notify) ?? (() => {}),
+    [client],
+  );
+  const getConnected = useCallback(
+    () => Boolean(client && (!client.getConnectionState ||
+      client.getConnectionState().status === "connected")),
+    [client],
+  );
+  const connected = useSyncExternalStore(subscribe, getConnected, getConnected);
   const [resolved, setResolved] = useState<{ key: string; metadata: AttachmentMetadata } | null>(
     null,
   );
 
   useEffect(() => {
-    if (!client) {
+    if (!client || !connected) {
       return;
     }
     const target = resolveFilePreviewReadTarget({ path: image.path });
@@ -66,10 +77,8 @@ export function useDaemonUploadedImage(input: {
         return undefined;
       })
       .catch((error) => {
-        console.warn("[attachments] Failed to load uploaded user message image", {
-          id: image.id,
-          path: image.path,
-          error,
+        if (!cancelled) console.warn("[attachments] Failed to load uploaded user message image", {
+          errorType: error instanceof Error ? error.name : "unknown",
         });
       });
 
@@ -77,7 +86,7 @@ export function useDaemonUploadedImage(input: {
       cancelled = true;
       retained.release();
     };
-  }, [cacheKey, client, image.fileName, image.id, image.mimeType, image.path, serverId]);
+  }, [cacheKey, client, connected, image.fileName, image.id, image.mimeType, image.path, serverId]);
 
   return resolved?.key === cacheKey ? resolved.metadata : null;
 }

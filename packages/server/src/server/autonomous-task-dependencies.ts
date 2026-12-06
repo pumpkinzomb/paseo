@@ -1,0 +1,312 @@
+import { randomUUID } from "node:crypto";
+import { lstat } from "node:fs/promises";
+import path from "node:path";
+import { type PersistedWorkspaceRecord, type WorkspaceRegistry } from "./workspace-registry.js";
+import {
+  TaskDependencySetupError,
+  taskDependencyIdentity,
+} from "./workspace-managed-dependencies.js";
+import type { WorkspaceSetupRuntime } from "./workspace-setup-runtime.js";
+
+type Result =
+  | { status: "ready" | "preparing"; code: null; error: null }
+  | { status: "blocked"; code: string; error: string };
+export type AutonomousTaskDependencyResult = Result;
+type Blocked = Extract<Result, { status: "blocked" }>;
+
+const ready: Result = { status: "ready", code: null, error: null };
+const preparing: Result = { status: "preparing", code: null, error: null };
+const blocked = (code: string, error: string): Blocked => ({ status: "blocked", code, error });
+const scopeFailure = () =>
+  blocked(
+    "task_scope_unavailable",
+    "Only the active agent's own trusted, registered task may prepare dependencies.",
+  );
+const finalizationFailure = () =>
+  blocked(
+    "task_finalizing",
+    "Task completion or finalization is in progress. Setup did not invalidate it.",
+  );
+const finalizing = (workspace: PersistedWorkspaceRecord) =>
+  Boolean(
+    (workspace.taskFinalization && workspace.taskFinalization.phase !== "invalidated") ||
+    (workspace.taskCompletion && workspace.taskCompletion.state !== "invalidated"),
+  );
+const writerFailure = () =>
+  blocked(
+    "writer_unconfirmed",
+    "The previous preparation writer has not confirmed closure. Preserve this task and check setup before any retry.",
+  );
+
+export function persistedAutonomousDependencyFailure(
+  workspace: Pick<
+    PersistedWorkspaceRecord,
+    "autonomousDependencyRecovery" | "managedDependencyPreparation"
+  >,
+): Blocked | null {
+  const recovery = workspace.autonomousDependencyRecovery;
+  if (!recovery || workspace.managedDependencyPreparation?.state === "prepared") return null;
+  if (recovery.failure) return blocked(recovery.failure.code, recovery.failure.error);
+  return blocked(
+    "autonomous_retry_interrupted",
+    "Task dependency preparation: the automatic retry was interrupted or never confirmed. Its quota was not reset. Inspect setup before retrying the same task.",
+  );
+}
+
+interface EnsureOptions {
+  serverId: string;
+  scope: () => { workspaceId: string; cwd: string } | null;
+  registry: Pick<WorkspaceRegistry, "get" | "update">;
+  runtime: WorkspaceSetupRuntime;
+  prepare: (
+    workspaceId: string,
+    signal: AbortSignal,
+    validateScope: () => Promise<void>,
+  ) => Promise<boolean>;
+  admit: (workspaceId: string) => () => void;
+  verifyReady: (workspaceId: string) => Promise<void>;
+  report?: (
+    workspace: PersistedWorkspaceRecord,
+    status: "running" | "completed" | "failed",
+    error: string | null,
+  ) => void;
+  log?: (error: unknown) => void;
+  maxWaitMs?: number;
+  signal?: AbortSignal;
+  recipeAuthority?: (record: PersistedWorkspaceRecord) => string | undefined;
+}
+
+function setupFailure(error: unknown): Blocked {
+  if (error instanceof TaskDependencySetupError) return blocked(error.code, error.message);
+  const unavailable =
+    "Task dependency preparation unavailable: register a verified project donor recipe before setup";
+  if (error instanceof Error && error.message === unavailable)
+    return blocked("recipe_unavailable", unavailable);
+  return blocked(
+    "setup_unavailable",
+    "Task dependency preparation: the host could not confirm setup. The task was preserved; check the Setup panel or host logs for the underlying error.",
+  );
+}
+
+async function hasEntry(file: string) {
+  try {
+    await lstat(file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+type Scope = NonNullable<ReturnType<EnsureOptions["scope"]>>;
+type Match = (record: PersistedWorkspaceRecord | null) => record is PersistedWorkspaceRecord;
+
+function matcher(options: EnsureOptions, { workspaceId, cwd }: Scope): Match {
+  return (record): record is PersistedWorkspaceRecord => {
+    const scope = options.scope();
+    return Boolean(
+      record &&
+      scope?.workspaceId === workspaceId &&
+      scope.cwd === cwd &&
+      record.workspaceId === workspaceId &&
+      record.cwd === cwd &&
+      record.worktreeRoot === cwd &&
+      !record.archivedAt &&
+      !record.untrustedSource &&
+      record.isPaseoOwnedWorktree &&
+      record.workspacePurpose === "task" &&
+      record.creatorAgent?.serverId === options.serverId,
+    );
+  };
+}
+
+function writerUnconfirmed(record: PersistedWorkspaceRecord) {
+  return Boolean(
+    record.managedDependencyPreparation &&
+    record.managedDependencyPreparation.writerState !== "closed",
+  );
+}
+
+async function checkCandidate(record: PersistedWorkspaceRecord, options: EnsureOptions) {
+  try {
+    await taskDependencyIdentity(record, options.serverId);
+    if (await hasEntry(path.join(record.cwd, ".managed-dependency-setup.lock")))
+      return writerFailure();
+    if (
+      isObsoleteRecipeFailure(record, options.recipeAuthority?.(record)) &&
+      (await hasEntry(path.join(record.cwd, "node_modules")))
+    )
+      return blocked(
+        "prior_tree",
+        "Task dependency preparation: existing node_modules has no verified receipt. Its files were preserved; inspect this task before preparing dependencies.",
+      );
+    if (await hasEntry(path.join(record.cwd, ".managed-dependencies.json")))
+      return blocked(
+        "prior_tree",
+        "Task dependency preparation: an existing receipt has not been bound to a completed setup. Preserve this task and inspect its receipt; it was not overwritten.",
+      );
+  } catch (error) {
+    options.log?.(error);
+    return setupFailure(error);
+  }
+  return null;
+}
+
+async function verifyPrepared(
+  options: EnsureOptions,
+  workspaceId: string,
+  match: Match,
+): Promise<Result> {
+  try {
+    await options.verifyReady(workspaceId);
+    const record = await options.registry.get(workspaceId);
+    if (!match(record)) return scopeFailure();
+    return finalizing(record) ? finalizationFailure() : ready;
+  } catch (error) {
+    options.log?.(error);
+    return blocked(
+      "prepared_invalid",
+      "Task dependency preparation: the existing receipt or task-local paths no longer verify. Preserve the files and inspect setup; no replacement was attempted.",
+    );
+  }
+}
+
+function isObsoleteRecipeFailure(record: PersistedWorkspaceRecord, authority?: string) {
+  const recovery = record.autonomousDependencyRecovery;
+  return Boolean(
+    authority &&
+    recovery?.failure &&
+    ["project_mismatch", "recipe_unavailable"].includes(recovery.failure.code) &&
+    recovery.recipeAuthority !== authority &&
+    !record.managedDependencyPreparation &&
+    !record.externalOwnerTaskOrigin
+  );
+}
+
+async function runRetry(
+  options: EnsureOptions,
+  workspaceId: string,
+  match: Match,
+  signal: AbortSignal,
+) {
+  const attemptId = randomUUID();
+  let claimed = false;
+  const row = await options.registry.update(workspaceId, (latest) => {
+    const authority = match(latest) ? options.recipeAuthority?.(latest) : undefined;
+    if (
+      !match(latest) ||
+      finalizing(latest) ||
+      (latest.autonomousDependencyRecovery && !isObsoleteRecipeFailure(latest, authority)) ||
+      latest.managedDependencyPreparation?.state === "prepared" ||
+      writerUnconfirmed(latest)
+    )
+      return latest;
+    claimed = true;
+    return {
+      ...latest,
+      autonomousDependencyRecovery: {
+        attemptId,
+        startedAt: new Date().toISOString(),
+        ...(authority ? { recipeAuthority: authority } : {}),
+      },
+    };
+  });
+  if (!claimed || !row) return;
+  try {
+    const validateScope = async () => {
+      const latest = await options.registry.get(workspaceId);
+      if (
+        !match(latest) ||
+        finalizing(latest) ||
+        latest.autonomousDependencyRecovery?.attemptId !== attemptId
+      )
+        throw new TaskDependencySetupError(
+          "task_not_owned",
+          "The exact task scope changed during setup. Its files were preserved.",
+        );
+    };
+    await validateScope();
+    options.report?.(row, "running", null);
+    if (!(await options.prepare(workspaceId, signal, validateScope)))
+      throw Error("Task scope changed");
+    await options.verifyReady(workspaceId);
+    await validateScope();
+    options.report?.(row, "completed", null);
+  } catch (error) {
+    options.log?.(error);
+    const failure = setupFailure(error);
+    const latest = await options.registry.update(workspaceId, (record) => {
+      const recovery = record.autonomousDependencyRecovery;
+      if (!match(record) || recovery?.attemptId !== attemptId) return record;
+      return {
+        ...record,
+        autonomousDependencyRecovery: {
+          ...recovery,
+          failure: { code: failure.code, error: failure.error },
+        },
+      };
+    });
+    if (match(latest)) options.report?.(row, "failed", failure.error);
+  }
+}
+
+function startRetry(options: EnsureOptions, workspaceId: string, match: Match) {
+  try {
+    options.runtime.start(
+      workspaceId,
+      (signal) => runRetry(options, workspaceId, match, signal),
+      () => options.admit(workspaceId),
+    );
+  } catch (error) {
+    if (options.runtime.isRunning(workspaceId)) return null;
+    options.log?.(error);
+    return blocked(
+      "setup_admission_blocked",
+      "Task dependency preparation: the host or task cannot admit setup right now. No completion was canceled or setup files changed.",
+    );
+  }
+  return null;
+}
+
+function currentBlocker(record: PersistedWorkspaceRecord) {
+  if (finalizing(record)) return finalizationFailure();
+  if (record.managedDependencyPreparation?.writerState === "unknown") return writerFailure();
+  return null;
+}
+
+export async function ensureAutonomousTaskDependencies(options: EnsureOptions): Promise<Result> {
+  const initial = options.scope();
+  if (!initial) return scopeFailure();
+  const { workspaceId } = initial;
+  const until = Date.now() + (options.maxWaitMs ?? 12_000);
+  const match = matcher(options, initial);
+  const wait = () => options.runtime.wait(workspaceId, until - Date.now(), options.signal);
+  const deadlineReached = () => options.signal?.aborted || Date.now() >= until;
+  // Wait once for ordinary creation and once (with the same total budget) for our retry.
+  for (let index = 0; index < 3; index++) {
+    const record = await options.registry.get(workspaceId);
+    if (!match(record)) return scopeFailure();
+    const blocker = currentBlocker(record);
+    if (blocker) return blocker;
+    if (options.runtime.isRunning(workspaceId)) {
+      if (!(await wait())) return preparing;
+      continue;
+    }
+    if (record.managedDependencyPreparation?.state === "prepared")
+      return verifyPrepared(options, workspaceId, match);
+    if (writerUnconfirmed(record)) return writerFailure();
+    const persisted = persistedAutonomousDependencyFailure(record);
+    if (persisted && !isObsoleteRecipeFailure(record, options.recipeAuthority?.(record)))
+      return persisted;
+    if (deadlineReached()) return preparing;
+
+    // Scope and exact worktree registration must be checked before claiming work.
+    const failure = await checkCandidate(record, options);
+    if (failure) return failure;
+    if (deadlineReached()) return preparing;
+    const admissionFailure = startRetry(options, workspaceId, match);
+    if (admissionFailure) return admissionFailure;
+    if (!(await wait())) return preparing;
+  }
+  return preparing;
+}

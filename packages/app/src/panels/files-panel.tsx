@@ -1,3 +1,6 @@
+import { WorkspaceFolderRecovery } from "@/file-explorer/workspace-folder-recovery";
+import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
 import { Text, View } from "react-native";
 import { Files } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -22,6 +25,10 @@ function FilesPanel() {
   const { t } = useTranslation();
   const { serverId, workspaceId, target, openPreferredTarget, openTargetToSide } = usePaneContext();
   const workspaceRoot = useWorkspaceDirectory(serverId, workspaceId);
+  const client = useHostRuntimeClient(serverId);
+  const supportsFolderReassignment = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.workspaceFolderReassign === true,
+  );
   const { addFile, canAddToChat } = useAddFileToChat({ serverId, workspaceId });
   invariant(target.kind === "files", "FilesPanel requires files target");
   const onOpenFile = useCallback(
@@ -44,6 +51,17 @@ function FilesPanel() {
       serverId={serverId}
       workspaceId={workspaceId}
       workspaceRoot={workspaceRoot}
+      workspaceFolderRecovery={
+        client && supportsFolderReassignment ? (
+          <WorkspaceFolderRecovery
+            key={JSON.stringify([serverId, workspaceId, workspaceRoot])}
+            client={client}
+            serverId={serverId}
+            workspaceId={workspaceId}
+            workspaceRoot={workspaceRoot}
+          />
+        ) : undefined
+      }
       onOpenFile={onOpenFile}
       onOpenFileToSide={openTargetToSide ? onOpenFileToSide : undefined}
       onAddToChat={canAddToChat ? addFile : undefined}

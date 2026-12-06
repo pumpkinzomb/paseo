@@ -1,3 +1,8 @@
+import { showBrowserAutomationPointer } from "./automation/pointer";
+import { mountBrowserAutomationHandler } from "./automation/handler";
+import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
+import { useSessionStore, type Agent } from "@/stores/session-store";
+import { useBrowserStore } from "@/desktop/browser/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyInactiveBrowserWebviewViewport,
@@ -107,6 +112,250 @@ describe("resident browser webviews", () => {
     clearResidentBrowserWebviewsForTests();
   });
 
+  it("shows an input-transparent automation pointer on the same presented guest only", () => {
+    const clip = document.createElement("div");
+    clip.dataset.testid = "browser-webview-clip-preview";
+    const host = document.createElement("div");
+    clip.appendChild(host);
+    document.body.appendChild(clip);
+    try {
+      const webview = ensureTestBrowser({
+        browserId: "preview",
+        workspaceId: "workspace-preview",
+        url: "https://example.test",
+      })!;
+      showBrowserAutomationPointer(webview, 20, 30);
+      expect(document.querySelector("[data-automation-pointer]")).toBeNull();
+      presentBrowserWebview("preview", webview, host, clip, {
+        mode: "responsive",
+      });
+      const other = document.createElement("webview");
+      showBrowserAutomationPointer(other, 50, 60);
+      expect(host.querySelector<HTMLElement>("[data-automation-pointer]")?.style.left).toBe("12px");
+      showBrowserAutomationPointer(webview, 20, 30, true);
+      const pointer = host.querySelector<HTMLElement>("[data-automation-pointer]");
+      expect(pointer?.style.pointerEvents).toBe("none");
+      expect(pointer?.style.left).toBe("12px");
+      expect(pointer?.style.top).toBe("22px");
+      expect(host.querySelector("webview")).toBe(webview);
+    } finally {
+      clip.remove();
+    }
+  });
+
+  it("keeps the agent pointer between actions and clears it on takeover or turn end", async () => {
+    const serverId = "test-pointer-server";
+    const workspaceId = "test-pointer-workspace";
+    const agentId = "test-pointer-agent";
+    type Request = Extract<SessionOutboundMessage, { type: "browser.automation.execute.request" }>;
+    let receive!: (request: Request) => void;
+    const listeners = new Map<string, (event: unknown) => void>();
+    let browserId = "";
+    const response = vi.fn();
+    const clip = document.createElement("div");
+    clip.dataset.testid = "browser-webview-clip-test";
+    Object.assign(clip.style, { width: "320px", height: "160px" });
+    const host = document.createElement("div");
+    Object.assign(host.style, { width: "100%", height: "100%" });
+    clip.appendChild(host);
+    document.body.appendChild(clip);
+    useSessionStore.getState().initializeSession(serverId, null as never);
+    const setTurn = (turn: Agent["turn"]) => {
+      useSessionStore.getState().setAgents(
+        serverId,
+        new Map([
+          [
+            agentId,
+            {
+              serverId,
+              id: agentId,
+              provider: "codex",
+              workspaceId,
+              status: turn.phase === "open" ? "running" : "idle",
+              pendingPermissions: [],
+              turn,
+              createdAt: new Date(0),
+              updatedAt: new Date(0),
+              lastUserMessageAt: null,
+              lastActivityAt: new Date(0),
+              capabilities: {
+                supportsStreaming: true,
+                supportsSessionPersistence: true,
+                supportsDynamicModes: false,
+                supportsMcpServers: true,
+                supportsReasoningStream: false,
+                supportsToolInvocations: true,
+              },
+              currentModeId: null,
+              availableModes: [],
+              persistence: null,
+              title: null,
+              cwd: "/test",
+              model: null,
+              parentAgentId: null,
+              labels: {},
+            } satisfies Agent,
+          ],
+        ]),
+      );
+    };
+    const openTurn = {
+      phase: "open",
+      turnId: "turn-1",
+      startedAt: new Date(100),
+      cancellationRequestId: null,
+    } as const;
+    setTurn(openTurn);
+    const unsubscribe = mountBrowserAutomationHandler({
+      client: {
+        on: (_type, handler) => {
+          receive = handler;
+          return () => {};
+        },
+        sendBrowserAutomationExecuteResponse: response,
+      },
+      serverId,
+      getHost: () => ({
+        events: {
+          on: async (event, handler) => {
+            listeners.set(event, handler);
+            return () => listeners.delete(event);
+          },
+        },
+        browser: {
+          prepareAgentProfile: async () => "paseo-agent-browser-" + "c".repeat(64),
+          registerAttachedBrowser: profileHost.registerAttachedBrowser,
+          executeAutomationCommand: async (req) => ({
+            requestId: req.requestId,
+            ok: true,
+            result: {
+              command: "list_tabs",
+              tabs: [
+                {
+                  browserId,
+                  workspaceId,
+                  url: "https://example.test",
+                  title: "",
+                  isActive: false,
+                  isLoading: false,
+                },
+              ],
+            },
+          }),
+        },
+      }),
+      ensureResidentBrowserWebview: (input) => {
+        browserId = input.browserId;
+        const webview = ensureResidentBrowserWebview(input)!;
+        Object.assign(webview, { getWebContentsId: () => 901 });
+        return webview;
+      },
+    });
+    try {
+      receive({
+        type: "browser.automation.execute.request",
+        requestId: "pointer-test",
+        agentBrowserIsolation: true,
+        workspaceId,
+        agentId,
+        command: { command: "new_tab", args: { url: "https://example.test" } },
+      });
+      await vi.waitFor(() =>
+        expect(response).toHaveBeenCalledWith(
+          expect.objectContaining({
+            payload: expect.objectContaining({ ok: true }),
+          }),
+        ),
+      );
+      const pointer = () =>
+        getResidentBrowserWebview(browserId)?.parentElement?.querySelector<HTMLElement>(
+          "[data-automation-pointer]",
+        ) ?? null;
+      const emitPoint = () =>
+        listeners.get("browser-automation-pointer")!({
+          browserId,
+          agentId,
+          workspaceId,
+          x: 20,
+          y: 30,
+        });
+      emitPoint();
+      expect(pointer()).toBeNull();
+      const parkedGuest = getResidentBrowserWebview(browserId)!;
+      const parkedParent = parkedGuest.parentElement;
+      presentBrowserWebview(browserId, parkedGuest, host, clip, { mode: "responsive" });
+      expect(getResidentBrowserWebview(browserId)).toBe(parkedGuest);
+      expect(parkedGuest.parentElement).toBe(parkedParent);
+      expect(parkedGuest.getAttribute("partition")).toMatch(/^paseo-agent-browser-/);
+      expect(parkedGuest.hasAttribute("allowpopups")).toBe(false);
+      expect(pointer()?.style.left).toBe("12px");
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(pointer()?.style.left).toBe("12px");
+      listeners.get("browser-manual-input")!(902);
+      expect(pointer()).not.toBeNull();
+      listeners.get("browser-manual-input")!(901);
+      expect(pointer()).toBeNull();
+      emitPoint();
+      expect(pointer()).not.toBeNull();
+      setTurn({ phase: "idle", cancellationRequestId: null });
+      expect(pointer()).toBeNull();
+      emitPoint();
+      expect(pointer()).toBeNull();
+      setTurn({ ...openTurn, turnId: "turn-2" });
+      emitPoint();
+      expect(pointer()).not.toBeNull();
+      releaseResidentBrowserWebview(browserId, getResidentBrowserWebview(browserId)!);
+      expect(pointer()).toBeNull();
+    } finally {
+      unsubscribe();
+      if (browserId) useBrowserStore.getState().removeBrowser(browserId);
+      useSessionStore.getState().clearSession(serverId);
+      clip.remove();
+    }
+  });
+
+  it("positions an agent guest without reparenting it", () => {
+    const clip = document.createElement("div");
+    const anchor = document.createElement("div");
+    Object.assign(clip.style, {
+      position: "fixed",
+      top: "25px",
+      left: "40px",
+      width: "320px",
+      height: "160px",
+    });
+    Object.assign(anchor.style, { width: "100%", height: "100%" });
+    clip.appendChild(anchor);
+    document.body.appendChild(clip);
+    try {
+      const browserId = "stable-background";
+      const guest = ensureResidentBrowserWebview({
+        browserId,
+        workspaceId: "ws",
+        url: "https://example.test",
+        profileHost,
+        keepGuestMounted: true,
+      })!;
+      const permanentParent = guest.parentElement!;
+      presentBrowserWebview(browserId, guest, anchor, clip, { mode: "responsive" });
+      expect(guest.parentElement).toBe(permanentParent);
+      expect(permanentParent.dataset.paseoPresentedGuest).toBe("true");
+      expect(permanentParent.style.left).toBe("40px");
+      expect(permanentParent.style.height).toBe("160px");
+      showBrowserAutomationPointer(guest, 60, 40);
+      expect(permanentParent.querySelector("[data-automation-pointer]")).not.toBeNull();
+      presentBrowserWebview(browserId, guest, anchor, clip, { mode: "responsive" }, false);
+      expect(guest.parentElement).toBe(permanentParent);
+      expect(permanentParent.style.width).toBe("1px");
+      expect(permanentParent.querySelector("[data-automation-pointer]")).toBeNull();
+      presentBrowserWebview(browserId, guest, anchor, clip, { mode: "responsive" });
+      expect(guest.parentElement).toBe(permanentParent);
+      expect(permanentParent.querySelector("[data-automation-pointer]")).not.toBeNull();
+    } finally {
+      clip.remove();
+    }
+  });
+
   it("parks a browser webview in the permanent paintable 1x1 host", () => {
     const visibleHost = document.createElement("div");
     const webview = document.createElement("webview");
@@ -203,7 +452,11 @@ describe("resident browser webviews", () => {
     expect(webview.style.width).toBe("2560px");
     expect(webview.style.height).toBe("1440px");
 
-    resizeResidentBrowserWebview({ browserId: "browser-oversized", width: 2560, height: 1440 });
+    resizeResidentBrowserWebview({
+      browserId: "browser-oversized",
+      width: 2560,
+      height: 1440,
+    });
 
     expect(webview.style.left).toBe("-900px");
     expect(webview.style.top).toBe("-450px");
@@ -286,6 +539,31 @@ describe("resident browser webviews", () => {
         webContentsId: 202,
       },
     ]);
+  });
+
+  it("registers an agent guest with its prepared partition before a page becomes ready", async () => {
+    const agentScope = { agentId: "agent-a", serverId: "server-a", workspaceId: "workspace-a" };
+    const partition = "paseo-agent-browser-test";
+    const guest = ensureResidentBrowserWebview({
+      browserId: "agent-browser-a",
+      workspaceId: agentScope.workspaceId,
+      url: "https://example.test",
+      profileHost: { ...profileHost, profilePartition: partition },
+      agentScope,
+      keepGuestMounted: true,
+    })!;
+    expect(guest.getAttribute("partition")).toBe(partition);
+    expect(guest.hasAttribute("allowpopups")).toBe(false);
+    Object.assign(guest, { getWebContentsId: () => 177 });
+    guest.dispatchEvent(new Event("did-attach"));
+    await vi.waitFor(() => expect(guest.dataset.registeredPartition).toBe(partition));
+    expect(attachedBrowsers).toContainEqual({
+      browserId: "agent-browser-a",
+      workspaceId: agentScope.workspaceId,
+      webContentsId: 177,
+      agentScope,
+      partition,
+    });
   });
 
   it("normalizes an existing resident host back to permanent parking", () => {
@@ -408,7 +686,11 @@ describe("resident browser webviews", () => {
     const webview = document.createElement("webview");
     visibleHost.appendChild(webview);
     document.body.appendChild(visibleHost);
-    rememberBrowserWebviewSize({ browserId: "browser-sized", width: 640, height: 480 });
+    rememberBrowserWebviewSize({
+      browserId: "browser-sized",
+      width: 640,
+      height: 480,
+    });
 
     releaseResidentBrowserWebview("browser-sized", webview);
 
@@ -418,9 +700,15 @@ describe("resident browser webviews", () => {
 
   it("keeps an inactive in-place browser at its last resolved viewport dimensions", () => {
     const webview = document.createElement("webview");
-    rememberBrowserWebviewSize({ browserId: "browser-inactive", width: 640, height: 480 });
+    rememberBrowserWebviewSize({
+      browserId: "browser-inactive",
+      width: 640,
+      height: 480,
+    });
 
-    applyInactiveBrowserWebviewViewport("browser-inactive", webview, { mode: "responsive" });
+    applyInactiveBrowserWebviewViewport("browser-inactive", webview, {
+      mode: "responsive",
+    });
 
     expect(webview.style.flex).toBe("0 0 auto");
     expect(webview.style.width).toBe("640px");

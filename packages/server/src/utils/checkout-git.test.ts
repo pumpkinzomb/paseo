@@ -2542,6 +2542,112 @@ const x = 1;
     );
   });
 
+  it("merges the pinned source even if the worker commits during target checkout", async () => {
+    const worker = join(repoDir, "../worker");
+    execFileSync("git", ["worktree", "add", "-b", "worker", worker, "main"], { cwd: repoDir });
+    execFileSync(
+      "git",
+      ["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "reviewed"],
+      {
+        cwd: worker,
+      },
+    );
+    const reviewed = execFileSync("git", ["rev-parse", "HEAD"], { cwd: worker }).toString().trim();
+    writeFileSync(
+      join(repoDir, ".git", "hooks", "post-checkout"),
+      "#!/bin/sh\ngit -C ../worker -c commit.gpgsign=false commit --allow-empty -m unreviewed\n",
+      { mode: 0o755 },
+    );
+
+    await mergeToBase(worker, { baseRef: "main" });
+
+    const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir }).toString().trim();
+    const workerHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: worker })
+      .toString()
+      .trim();
+    expect(base).toBe(reviewed);
+    expect(workerHead).not.toBe(reviewed);
+  });
+
+  it("serializes distinct worktrees merging into one target without losing a commit", async () => {
+    const workers = ["worker-a", "worker-b"].map((branch) => {
+      const cwd = join(repoDir, "..", branch);
+      execFileSync("git", ["worktree", "add", "-b", branch, cwd, "main"], { cwd: repoDir });
+      writeFileSync(join(cwd, branch), branch);
+      execFileSync("git", ["add", branch], { cwd });
+      execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-m", branch], { cwd });
+      return {
+        cwd,
+        commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd }).toString().trim(),
+      };
+    });
+    execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd: repoDir });
+    writeFileSync(join(repoDir, ".git", "hooks", "post-checkout"), "#!/bin/sh\nsleep 0.15\n", {
+      mode: 0o755,
+    });
+
+    await expect(
+      Promise.all(workers.map(({ cwd }) => mergeToBase(cwd, { baseRef: "main" }))),
+    ).resolves.toEqual([repoDir, repoDir]);
+    for (const { commit } of workers) {
+      expect(
+        spawnSync("git", ["merge-base", "--is-ancestor", commit, "main"], { cwd: repoDir }).status,
+      ).toBe(0);
+    }
+  });
+
+  it("refuses squash integration into a dirty target without consuming staged changes", async () => {
+    const worker = join(repoDir, "../worker");
+    execFileSync("git", ["worktree", "add", "-b", "worker", worker, "main"], { cwd: repoDir });
+    writeFileSync(join(worker, "worker.txt"), "worker\n");
+    execFileSync("git", ["add", "worker.txt"], { cwd: worker });
+    execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-m", "candidate"], {
+      cwd: worker,
+    });
+    writeFileSync(join(repoDir, "staged.txt"), "unrelated\n");
+    execFileSync("git", ["add", "staged.txt"], { cwd: repoDir });
+    const before = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir }).toString();
+
+    await expect(mergeToBase(worker, { baseRef: "main", mode: "squash" })).rejects.toThrow(
+      "Merge target checkout has uncommitted changes.",
+    );
+
+    expect(execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir }).toString()).toBe(before);
+    expect(
+      execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: repoDir }).toString(),
+    ).toBe("staged.txt\n");
+    expect(readTextFile(join(repoDir, "staged.txt"))).toBe("unrelated\n");
+    expect(existsSync(join(repoDir, "worker.txt"))).toBe(false);
+  });
+
+  it("serializes unchecked targets that need to reuse the same source checkout", async () => {
+    for (const branch of ["target-a", "target-b"]) {
+      execFileSync("git", ["branch", branch], { cwd: repoDir });
+    }
+    execFileSync("git", ["checkout", "-b", "worker"], { cwd: repoDir });
+    execFileSync(
+      "git",
+      ["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "candidate"],
+      {
+        cwd: repoDir,
+      },
+    );
+    const candidate = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir }).toString();
+    writeFileSync(join(repoDir, ".git", "hooks", "post-checkout"), "#!/bin/sh\nsleep 0.15\n", {
+      mode: 0o755,
+    });
+
+    await expect(
+      Promise.all(["target-a", "target-b"].map((baseRef) => mergeToBase(repoDir, { baseRef }))),
+    ).resolves.toEqual([repoDir, repoDir]);
+    for (const branch of ["target-a", "target-b"]) {
+      expect(execFileSync("git", ["rev-parse", branch], { cwd: repoDir }).toString()).toBe(
+        candidate,
+      );
+    }
+    expect(await getCurrentBranch(repoDir)).toBe("worker");
+  });
+
   it("merges the current branch into base from a worktree checkout", async () => {
     const worktree = await createLegacyWorktreeForTest({
       branchName: "main",

@@ -3,6 +3,7 @@ import { View, type ViewProps } from "react-native";
 import { Maximize2, Minimize2 } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { ScrollView } from "@/components/ui/scroll-view";
 import { ComposerFullscreenBody, ComposerFullscreenFooter } from "@/composer/dock";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { isWeb } from "@/constants/platform";
@@ -110,7 +111,13 @@ export function ComposerInputPresentation({
           style={fullscreen ? styles.fullscreenInputWrapper : inputWrapperStyle}
           pointerEvents={inputPointerEvents}
         >
-          {fullscreen ? null : attachmentSlot}
+          {fullscreen && attachmentSlot ? (
+            <ScrollView style={styles.fullscreenAttachments} keyboardShouldPersistTaps="handled">
+              {attachmentSlot}
+            </ScrollView>
+          ) : (
+            attachmentSlot
+          )}
           <View style={fullscreen ? styles.fullscreenTextSurface : styles.inlineTextSurface}>
             {surface}
             {showFullscreenButton && !fullscreen ? (
@@ -170,6 +177,12 @@ const styles = StyleSheet.create((theme) => ({
   },
   fullscreenInputWrapper: { flex: 1, minHeight: 0 },
   fullscreenTextSurface: { flex: 1, minHeight: 0 },
+  fullscreenAttachments: {
+    flexGrow: 0,
+    flexShrink: 0,
+    maxHeight: 104,
+    marginBottom: theme.spacing[2],
+  },
   exitRow: { alignItems: "flex-end", flexShrink: 0 },
   // The send error rides the keyboard with Send; below the body it would sit behind it.
   footer: { flexShrink: 0, gap: theme.spacing[3] },

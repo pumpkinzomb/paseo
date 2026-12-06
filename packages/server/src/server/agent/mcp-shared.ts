@@ -67,7 +67,7 @@ export interface ResolvedProviderModel {
 
 export function resolveRequiredProviderModel(
   providerValue: string,
-): Required<ResolvedProviderModel> {
+): { provider: AgentProvider; model: string } {
   const providerInput = providerValue.trim();
   const slashIndex = providerInput.indexOf("/");
   if (slashIndex <= 0 || slashIndex === providerInput.length - 1) {

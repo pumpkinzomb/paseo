@@ -128,6 +128,7 @@ import {
   type ExistingWorktree,
 } from "./new-workspace/existing-worktrees";
 import { useNewWorkspaceForm } from "./new-workspace/form";
+import { useNewWorkspaceStorage } from "./new-workspace/use-storage";
 import { ImportSessionButton } from "./new-workspace/import-session-button";
 import { useImportSession } from "@/hooks/use-import-session";
 import {
@@ -347,6 +348,7 @@ async function createMultiplicityWorkspace(input: {
   project: HostProjectListItem;
   sourceDirectory: string;
   checkoutRequest: PickerCheckoutRequest | undefined;
+  storageChoice?: "internal";
   /** Names the new branch of a worktree cut from a branch. */
   branchName: string | null;
   /** Stored on the created workspace. */
@@ -379,6 +381,7 @@ async function createMultiplicityWorkspace(input: {
           projectId,
           worktreeSlug: input.worktreeSlug,
           ...input.checkoutRequest,
+          ...(input.storageChoice ? { storageChoice: input.storageChoice } : {}),
           ...(input.branchName && startsNewBranch(input.checkoutRequest)
             ? { branchName: input.branchName }
             : {}),
@@ -1173,6 +1176,17 @@ export function NewWorkspaceScreen({
     projectDirectory: selectedSourceDirectory,
   });
 
+  const { storageField, getStorageOverride } = useNewWorkspaceStorage({
+    selectedProject,
+    serverId: selectedServerId,
+    draftId: creationIdentity.draftId,
+    client,
+    isConnected,
+    effectiveIsolation,
+    forkDraftSetup,
+    disabled: isPending,
+  });
+
   const {
     branchDetails,
     prItems,
@@ -1366,6 +1380,7 @@ export function NewWorkspaceScreen({
         project: selectedProject,
         sourceDirectory: workingDirectory,
         checkoutRequest,
+        ...getStorageOverride(createsWorktree),
         branchName: setup.getSnapshot().branch,
         metadata: setup.getSnapshot().metadata,
         withInitialAgent: input.withInitialAgent,
@@ -1384,6 +1399,7 @@ export function NewWorkspaceScreen({
       creationIdentity,
       creationResult,
       effectiveIsolation,
+      getStorageOverride,
       launchTarget,
       mergeWorkspaces,
       queryClient,
@@ -1583,6 +1599,7 @@ export function NewWorkspaceScreen({
   }, []);
 
   const formStack = useNewWorkspaceForm({
+    storageChoice: storageField,
     isCompact,
     isPending,
     restoreFocusRef: terminalTakesPrompt ? composerFocusRef : undefined,

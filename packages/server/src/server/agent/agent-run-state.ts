@@ -360,6 +360,9 @@ export class ForegroundPromptStart {
     private readonly agentId: string,
     readonly admit?: () => boolean,
     readonly switchReservationToken?: string,
+    readonly beforeProviderHandoff?: () => Promise<void>,
+    readonly markProviderHandoff?: () => void,
+    readonly clearProviderHandoff?: () => void,
   ) {
     this.started = new Promise<void>((resolve, reject) => {
       this.resolveStarted = resolve;

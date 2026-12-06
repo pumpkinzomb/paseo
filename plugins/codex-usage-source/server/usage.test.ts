@@ -956,3 +956,18 @@ test("suppresses local Codex credentials for env-token overrides and wrapper com
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("refuses rotated native account before fetching", async () => {
+  await writeAuth("fixture-original", "account-before");
+  const rows = await discover({ kind: "session", provider: "codex", env: { CODEX_HOME: fixtureHome } });
+  expect(rows).toHaveLength(1);
+  const prior = inputSchema.parse(rows[0]!.input);
+  expect(prior.expectedAccountKey).toBe("account-before");
+  await writeAuth("fixture-rotated", "account-after");
+  let requested = false;
+  await expect(fetchUsage(prior, async () => {
+    requested = true;
+    throw new Error("must not fetch");
+  })).rejects.toThrow("Codex login changed");
+  expect(requested).toBe(false);
+});

@@ -2,6 +2,8 @@ import type { TerminalExitInfo, ServerMessage, ClientMessage } from "./terminal.
 import type { TerminalReplayEvent, TerminalReplayOptions } from "./terminal-replay.js";
 import type { TerminalDefaultColors } from "@getpaseo/protocol/messages";
 export interface WorkerTerminalState {
+  /** Optional extension; older workers need not send native process identity. */
+  programIdentity?: { pid: number; startedAt: string };
   createdAt?: string;
   rows: number;
   cols: number;

@@ -46,6 +46,7 @@ interface DaemonOptions {
   /** The provider takes the prompt and the daemon dies before hearing back. */
   neverAnswers?: boolean;
   refuseStart?: () => boolean;
+  loseAcknowledgementFor?: string;
   history?: Record<string, AgentTimelineItem[]>;
   status?: Record<string, "active" | "archived" | "deleted">;
 }
@@ -115,6 +116,10 @@ function openDaemon(paseoHome: string, options: DaemonOptions = {}) {
         behavior: request.activeTurnBehavior,
         prompt: request.prompt,
       });
+      if (options.loseAcknowledgementFor && request.messageIds.includes(options.loseAcknowledgementFor)) {
+        request.markProviderHandoff();
+        throw Object.assign(new Error("Provider did not acknowledge the start"), { name: "AbortError" });
+      }
       if (options.neverAnswers) await new Promise<never>(() => {});
       running = true;
       return "turn_started";
@@ -210,7 +215,7 @@ test("a retried admission is the same message, and a reused id for another reque
   await second.delivery.close();
 });
 
-test("a dispatch the crash interrupted is removed if the history shows it, and sent again if not", async () => {
+test("a dispatch interrupted by a crash requires an exact ID, otherwise it is not replayed", async () => {
   const home = await createHome();
   const crashed = openDaemon(home, { neverAnswers: true });
   await queue(crashed.delivery, "seen", { recipientId: "received", activeTurnBehavior: "steer" });
@@ -222,20 +227,23 @@ test("a dispatch the crash interrupted is removed if the history shows it, and s
   const received = crashed.sent.find((dispatch) => dispatch.ids[0] === "seen")!;
   const restarted = openDaemon(home, {
     history: {
-      received: projectAgentMessages({ type: "user_message", text: String(received.prompt) }),
+      received: projectAgentMessages({ type: "user_message", clientMessageId: "seen", text: String(received.prompt) }),
     },
   });
   await restarted.delivery.start();
   await restarted.settle();
   await restarted.tick();
 
-  expect(restarted.ids()).toEqual([["unseen"]]);
+  expect(restarted.ids()).toEqual([]);
   expect(await restarted.saved("received")).toEqual([]);
-  expect(await restarted.saved("lost")).toEqual([]);
+  expect(await restarted.saved("lost")).toMatchObject([{ id: "unseen", state: "dispatching" }]);
+  await expect(queue(restarted.delivery, "unseen", { recipientId: "lost" })).rejects.toThrow(
+    "agent_request_outcome_unknown",
+  );
   await restarted.delivery.close();
 });
 
-test("a person's lone prompt counts as received when the history ends with its exact text", async () => {
+test("text alone cannot prove that an interrupted human prompt was delivered", async () => {
   const home = await createHome();
   const crashed = openDaemon(home, { neverAnswers: true });
   await queue(crashed.delivery, "decision", { source: undefined, text: "Approve D4" });
@@ -249,8 +257,32 @@ test("a person's lone prompt counts as received when the history ends with its e
   await restarted.tick();
 
   expect(restarted.ids()).toEqual([]);
-  expect(await restarted.saved("parent")).toEqual([]);
+  expect(await restarted.saved("parent")).toMatchObject([{ id: "decision", state: "dispatching" }]);
   await restarted.delivery.close();
+});
+
+test("a live handoff without an acknowledgement is never replayed across a provider switch", async () => {
+  const home = await createHome();
+  const first = openDaemon(home, { loseAcknowledgementFor: "lost-ack" });
+  const input = await queue(first.delivery, "lost-ack", { activeTurnBehavior: "steer" });
+  const outcome = expect(input.dispatched).rejects.toThrow("agent_request_outcome_unknown");
+  await first.tick();
+  await outcome;
+  await queue(first.delivery, "switch", { providerSwitch: { provider: "target" } });
+  await queue(first.delivery, "after");
+  await first.tick();
+  await first.endTurn();
+  await first.settle();
+  expect(first.ids()).toEqual([["lost-ack"], ["switch"], ["after"]]);
+  expect(await first.saved("parent")).toMatchObject([{ id: "lost-ack", state: "dispatching" }]);
+  await first.delivery.close();
+
+  const second = openDaemon(home);
+  await second.delivery.start();
+  await second.tick();
+  expect(second.ids()).toEqual([]);
+  await expect(queue(second.delivery, "lost-ack")).rejects.toThrow("agent_request_outcome_unknown");
+  await second.delivery.close();
 });
 
 test("a queued message survives a restart and waits for the recipient's restart resume", async () => {
@@ -500,5 +532,26 @@ test("splitting an urgent release persists the urgency downgrade so a restart wa
 
   await second.endTurn();
   expect(second.sent.map(({ ids }) => ids)).toEqual([["direct-1"]]);
+  await second.delivery.close();
+});
+
+
+test("a restarted daemon never sends a message whose process-local authorization was lost", async () => {
+  const home = await createHome();
+  const first = openDaemon(home, { running: true });
+  await first.delivery.enqueue({
+    recipientId: "parent", messageId: "guarded", text: "Test notification", source: peer,
+    validateBeforeDispatch: async () => {},
+  });
+  expect(await first.store.listByRecipient("parent")).toMatchObject([
+    { id: "guarded", requiresDispatchGuard: true },
+  ]);
+  await first.delivery.close();
+  const second = openDaemon(home);
+  await second.delivery.start();
+  await second.settle();
+  await second.tick();
+  expect(second.ids()).toEqual([]);
+  expect(second.errors.some(error => String(error).includes("fresh authorization"))).toBe(true);
   await second.delivery.close();
 });

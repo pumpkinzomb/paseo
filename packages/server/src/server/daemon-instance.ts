@@ -1,5 +1,36 @@
+export { retireHistoricalLegacyZipOnly } from "./installed-historical-legacy-archive.js";
+export {
+  hasEnrolledLegacyPredecessor,
+  retireArchivedLegacyPredecessor,
+  retireLegacyDirectPredecessor,
+} from "./installed-legacy-predecessor.js";
+export {
+  assertInstalledVersionArchiveLease,
+  InstalledVersionArchiveBusy,
+  withInstalledVersionArchiveLease,
+} from "./installed-version-archive-lease.js";
+
+export { resolveInstalledVersionArchive } from "./installed-version-archive-reader.js";
+export { retireForwardOnlyVersionArchives } from "./installed-version-retirement-native.js";
+
+export {
+  assertInstalledMaintenanceDestination,
+  finalizeCompletedInstalledUpdate,
+  resolveStartupReleasedOfflineCompletion,
+  InstalledUpdateFinalizationBusy,
+  readFinalizedInstalledHandoff,
+  readInstalledMaintenancePredecessor,
+  readReleasedDirectMaintenanceArchiveAuthority,
+  readClosedDirectApprovalForSupersession,
+  listInstalledRetentionCandidates,
+  inspectFinalizedHistoricalLegacyZips,
+  withInstalledVersionRetirementFence,
+  recoverInterruptedArchiveRetirement,
+  recordInstalledRetentionEligibility,
+} from "./installed-update-finalization.js";
+import { assertNoPendingHomeMigration } from "./migration-startup-barrier.js";
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -18,6 +49,48 @@ import { daemonLaunchEnvironment } from "./config-environment.js";
 import { readPersistedConfig } from "./persisted-config.js";
 import { reapTerminalWorkers } from "../terminal/terminal-worker-reaper.js";
 import treeKill from "tree-kill";
+import {
+  listTerminalWorkerRecords,
+  terminalWorkerDirectory,
+} from "../terminal/terminal-worker-record.js";
+
+/** Read-only fail-closed gate for the explicitly offline installed maintenance path. */
+export async function assertNoInstalledMaintenanceTerminals(home: string) {
+  const directory = terminalWorkerDirectory(home);
+  const owner = process.getuid!();
+  const state = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (!state) return;
+  if (
+    !state.isDirectory() ||
+    state.isSymbolicLink() ||
+    state.uid !== owner ||
+    (state.mode & 0o077) !== 0 ||
+    (await realpath(directory)) !== directory
+  )
+    throw new Error("Untrusted terminal-worker directory during maintenance");
+  for (const name of await readdir(directory)) {
+    if (!name.endsWith(".json")) continue;
+    const record = await lstat(path.join(directory, name));
+    if (
+      !/^(?:[0-9]+|closing-[A-Za-z0-9-]+)\.json$/.test(name) ||
+      !record.isFile() ||
+      record.isSymbolicLink() ||
+      record.uid !== owner ||
+      record.nlink !== 1 ||
+      (record.mode & 0o777) !== 0o600
+    )
+      throw new Error("Untrusted terminal-worker record during maintenance");
+  }
+  for (const entry of await listTerminalWorkerRecords(home)) {
+    if ("error" in entry || entry.record.closing || entry.record.terminals.length > 0)
+      throw new Error("Installed maintenance requires no live or unresolved terminal programs");
+  }
+}
+
+
 const killTree = (pid: number, signal: string): Promise<void> =>
   new Promise((resolve, reject) =>
     treeKill(pid, signal, (error) => {
@@ -41,6 +114,13 @@ export {
   waitForDaemonReady,
   type DaemonInstance,
 } from "./daemon-files.js";
+// Shared with trusted installed maintenance only; no renderer or RPC registration.
+export { acquirePidLock, getPidLockInfo, releasePidLock, startPidLockHeartbeat } from "./pid-lock.js";
+export {
+  INSTALLED_MAINTENANCE_TRUST,
+  verifyInstalledMaintenanceContinuation,
+  type InstalledMaintenanceMarker,
+} from "./installed-maintenance-continuation.js";
 export { daemonLaunchEnvironment } from "./config-environment.js";
 export {
   TerminalCleanupNotConfirmedError,
@@ -221,6 +301,8 @@ export async function startDaemonInstance(input: {
   onAcquired?: (instance: PidLockInfo) => void;
   onReady?: (instance: PidLockInfo & { listen: string }) => void;
 }): Promise<{ instance: PidLockInfo; spawned: boolean; exitCode?: number }> {
+  input.signal?.throwIfAborted();
+  await assertNoPendingHomeMigration(input.home);
   input.signal?.throwIfAborted();
   const existing = await readDaemonInstance(input.home);
   if (existing) return { instance: existing, spawned: false };

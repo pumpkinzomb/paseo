@@ -27,7 +27,7 @@ export interface AggregatedSchedule extends ScheduleSummary {
 }
 
 export interface ScheduleHostWarning extends ScheduleHostInput {
-  reason: "connecting" | "request-failed";
+  reason: "connecting" | "unreachable" | "request-failed";
 }
 
 export interface FetchAggregatedSchedulesConnectingResult {
@@ -59,9 +59,8 @@ export interface FetchAggregatedSchedulesInput {
  * Connectivity is checked here at execution time, so explicit query refreshes
  * pick up the currently connected host set.
  *
- * Offline hosts are skipped. Hosts that are still connecting or fail to load
- * schedules contribute warnings. If every request fails, the screen shows
- * a full error instead.
+ * Offline, connecting and failed hosts contribute warnings, never empty
+ * schedule results. If every request fails, show a full error instead.
  */
 export async function fetchAggregatedSchedules(
   input: FetchAggregatedSchedulesInput,
@@ -89,9 +88,10 @@ export async function fetchAggregatedSchedules(
       const isOnline = snapshot?.connectionStatus === "online";
       const client = input.runtime.getClient(host.serverId);
       if (!client || !isOnline) {
-        if (isScheduleHostConnectionSettling(snapshot)) {
-          hostWarnings.push({ ...host, reason: "connecting" });
-        }
+        hostWarnings.push({
+          ...host,
+          reason: isScheduleHostConnectionSettling(snapshot) ? "connecting" : "unreachable",
+        });
         return;
       }
       connectedAttempts += 1;

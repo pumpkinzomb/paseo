@@ -14,7 +14,7 @@ export const BrowserAutomationErrorCodeSchema = z.enum([
 ]);
 
 const BROWSER_AUTOMATION_BROWSER_ID_PATTERN =
-  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|\d{13,}-[0-9a-f]+)$/i;
+  /^(?:agent-browser-)?(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|\d{13,}-[0-9a-f]+)$/i;
 const BROWSER_AUTOMATION_BROWSER_ID_MESSAGE =
   "browserId must be a real id returned by browser_new_tab or browser_list_tabs";
 const BROWSER_AUTOMATION_WAIT_CONDITION_MESSAGE =
@@ -46,6 +46,10 @@ export const BROWSER_AUTOMATION_COMMAND_NAMES = [
 ] as const;
 
 export const BrowserAutomationCommandNameSchema = z.enum(BROWSER_AUTOMATION_COMMAND_NAMES);
+
+export const AGENT_BROWSER_ID_PREFIX = "agent-browser-";
+export const isAgentBrowserId = (value: string): boolean =>
+  value.toLowerCase().startsWith(AGENT_BROWSER_ID_PREFIX);
 
 export const BrowserAutomationBrowserIdSchema = z
   .string({ error: () => BROWSER_AUTOMATION_BROWSER_ID_MESSAGE })
@@ -493,12 +497,15 @@ export const BrowserAutomationDialogEventSchema = z.object({
   timestamp: z.number(),
 });
 
+export const ISOLATED_AGENT_BROWSER_HOST_KIND = "desktop agent browser v1";
+
 export const BrowserAutomationExecuteRequestSchema = z
   .object({
     type: z.literal("browser.automation.execute.request"),
     subscriptionId: z.string().optional(),
     requestId: z.string().min(1),
     agentId: z.string().min(1).optional(),
+    agentBrowserIsolation: z.literal(true).optional(),
     cwd: z.string().min(1).optional(),
     workspaceId: z.string().min(1).optional(),
     command: BrowserAutomationCommandSchema,

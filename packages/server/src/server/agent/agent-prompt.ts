@@ -28,6 +28,11 @@ export type AgentRunController = Pick<
   | "streamAgent"
 > & {
   reloadAgentSession(agentId: string): Promise<unknown>;
+  admitPromptBeforeLeadCompaction?<T>(agentId: string, start: () => Promise<T>): Promise<T>;
+  enqueueDuringLeadCompaction?<T>(
+    agentId: string,
+    dispatch: () => Promise<{ response: T; settled: Promise<void> }>,
+  ): Promise<T> | undefined;
 };
 
 export class AgentTurnBusyError extends Error {}
@@ -43,7 +48,17 @@ export interface StartAgentRunOptions {
   /** Skip plugin-reload lifecycle checks when caller already holds the agent lifecycle lock. */
   skipPluginReload?: boolean;
   admit?: () => boolean;
-  /** Called after selecting the run, before consuming its events. */
+  /** Revalidate the wake before handing off to the provider, including on stale retries. */
+  beforeRun?: () => void | Promise<void>;
+  /** Put a durable receipt immediately before the provider/command can receive the input. */
+  beforeProviderHandoff?: () => Promise<void>;
+  markProviderHandoff?: () => void;
+  clearProviderHandoff?: () => void;
+  onContextQueued?: () => void | Promise<void>;
+  beforeContextDispatch?: () => Promise<void>;
+  onSettled?: () => void;
+  waitForProviderStart?: true | AbortSignal;
+  /** Normally called at dispatch; an exact start wait defers this callback. */
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
   replaceRunning?: boolean;
   activeTurnBehavior?: ActiveTurnBehavior;
@@ -174,6 +189,41 @@ export async function startAgentRun(
   logger: Logger,
   options?: StartAgentRunOptions,
 ): Promise<PromptDispatchResult> {
+  let admission: Promise<void> | undefined;
+  const queued = agentManager.enqueueDuringLeadCompaction?.(agentId, async () => {
+    await admission;
+    await options?.beforeContextDispatch?.();
+    let settle!: () => void;
+    const settled = new Promise<void>((resolve) => { settle = resolve; });
+    const response = await dispatchAgentRun(agentManager, agentId, prompt, logger, {
+      ...options,
+      idleOnly: true,
+      replaceRunning: false,
+      activeTurnBehavior: undefined,
+      onSettled: () => {
+        settle();
+        options?.onSettled?.();
+      },
+    });
+    if (response.disposition !== "turn_started") settle();
+    return { response, settled };
+  });
+  if (queued) {
+    admission = Promise.resolve().then(() => options?.onContextQueued?.());
+    void admission.catch(() => undefined);
+    return queued;
+  }
+  const dispatch = () => dispatchAgentRun(agentManager, agentId, prompt, logger, options);
+  return agentManager.admitPromptBeforeLeadCompaction?.(agentId, dispatch) ?? dispatch();
+}
+
+async function dispatchAgentRun(
+  agentManager: AgentRunController,
+  agentId: string,
+  prompt: AgentPromptInput,
+  logger: Logger,
+  options: StartAgentRunOptions | undefined,
+): Promise<PromptDispatchResult> {
   const snapshot = agentManager.getAgent(agentId);
   logger.trace(
     {
@@ -190,12 +240,23 @@ export async function startAgentRun(
   // Out-of-band commands (e.g. /goal pause) must run WITHOUT canceling an
   // in-flight turn — replaceAgentRun would interrupt the running turn. The
   // intercept lives at this layer so it covers every prompt entrypoint.
+  await options?.beforeRun?.();
   const admit = options?.admit;
-  const admitCommand = admit
-    ? () => {
-        if (!admit()) throw new Error("Queued agent message was withdrawn");
+  const assertAdmitted = () => {
+    if (admit?.() === false) throw new Error("Queued agent message was withdrawn");
+  };
+  const beforeHandoff = options?.beforeProviderHandoff;
+  const admitAndMarkCommand = () => {
+    assertAdmitted();
+    options?.markProviderHandoff?.();
+  };
+  const admitCommand = beforeHandoff
+    ? async () => {
+        assertAdmitted();
+        await beforeHandoff();
+        admitAndMarkCommand();
       }
-    : undefined;
+    : admit || options?.markProviderHandoff ? admitAndMarkCommand : undefined;
   if (
     await agentManager.tryRunOutOfBand(
       agentId,
@@ -207,7 +268,10 @@ export async function startAgentRun(
     options?.onDispatch?.("out_of_band");
     return { disposition: "out_of_band" };
   }
-  const promptStart = new ForegroundPromptStart(agentId, admit, options?.switchReservationToken);
+  const promptStart = new ForegroundPromptStart(
+    agentId, admit, options?.switchReservationToken, options?.beforeProviderHandoff,
+    options?.markProviderHandoff, options?.clearProviderHandoff,
+  );
   try {
     return await startAgentRunWithPluginRecovery(
       agentManager,
@@ -232,6 +296,7 @@ async function startAgentRunInner(
   promptStart: ForegroundPromptStart,
 ): Promise<PromptDispatchResult> {
   const snapshot = agentManager.getAgent(agentId);
+  await options?.beforeRun?.();
   const steered = options?.idleOnly
     ? null
     : await steerOrReplaceActiveRun(agentManager, agentId, prompt, options, promptStart);
@@ -259,7 +324,7 @@ async function startAgentRunInner(
     },
     "agent.session.start_stream.iterator_returned",
   );
-  options?.onDispatch?.("turn_started");
+  if (!options?.waitForProviderStart) options?.onDispatch?.("turn_started");
   void (async () => {
     try {
       try {
@@ -271,6 +336,7 @@ async function startAgentRunInner(
           "Provider session went stale; reopening from persistence",
         );
         await agentManager.reloadAgentSession(agentId);
+        await options?.beforeRun?.();
         const retry = await startOrReplaceRun(agentManager, agentId, prompt, options, promptStart);
         await drainAgentRunIterator(retry.iterator);
       }
@@ -295,8 +361,22 @@ async function startAgentRunInner(
       logger.error({ err: error, agentId }, "Agent stream failed");
     } finally {
       promptStart.end();
+      try {
+        options?.onSettled?.();
+      } catch (error) {
+        logger.error({ err: error, agentId }, "Agent settled callback failed");
+      }
     }
   })();
+  if (options?.waitForProviderStart) {
+    await waitForAgentRunStartWithTimeout(
+      agentManager,
+      agentId,
+      promptStart.started,
+      options.waitForProviderStart === true ? undefined : options.waitForProviderStart,
+    );
+    options.onDispatch?.("turn_started");
+  }
   return { disposition: "turn_started", started: promptStart.started };
 }
 
@@ -322,7 +402,13 @@ export interface SendPromptToAgentParams {
   admit?: StartAgentRunOptions["admit"];
   /** Awaited after the agent is loaded and its mode is set, before the prompt is handed to a run. */
   beforeDispatch?: () => Promise<void>;
+  beforeProviderHandoff?: StartAgentRunOptions["beforeProviderHandoff"];
+  markProviderHandoff?: StartAgentRunOptions["markProviderHandoff"];
+  clearProviderHandoff?: StartAgentRunOptions["clearProviderHandoff"];
   onDispatch?: StartAgentRunOptions["onDispatch"];
+  waitForProviderStart?: StartAgentRunOptions["waitForProviderStart"];
+  onContextQueued?: StartAgentRunOptions["onContextQueued"];
+  beforeContextDispatch?: StartAgentRunOptions["beforeContextDispatch"];
   agentManager: AgentManager;
   agentStorage: AgentStorage;
   agentId: string;
@@ -351,6 +437,9 @@ export interface SendPromptToAgentParams {
 
 /** A prompt that does not wait its turn. */
 export interface SendDirectPromptParams extends SendPromptToAgentParams {
+  directOnly?: boolean;
+  /** Only direct human input; apply after queue admission, never to the persisted payload. */
+  personalize?: (prompt: AgentPromptInput) => Promise<AgentPromptInput>;
   agentMessages: Pick<AgentMessageDelivery, "sendDirect">;
   /** Raw message text when the caller has it, used if queueing behind a boundary. */
   text?: string;
@@ -447,7 +536,10 @@ async function resolvePromptSource(
   manager: Pick<AgentManager, "getAgent">,
   storage: AgentStorage,
 ): Promise<AgentPromptSource | undefined> {
-  if (!source || source.kind === "change-request-update" || source.title) return source;
+  // A supplied server identity is not a license to use a coincident local agent title.
+  if (!source || source.kind === "change-request-update" || source.serverId || source.title) {
+    return source;
+  }
   const title = (
     manager.getAgent(source.agentId)?.config.title ?? (await storage.get(source.agentId))?.title
   )?.trim();
@@ -480,6 +572,8 @@ export async function sendPromptToAgent(
     resolveAttachments,
     fingerprint,
     resumesTurn,
+    directOnly,
+    personalize,
     ...send
   } = params;
   return agentMessages.sendDirect(
@@ -498,12 +592,16 @@ export async function sendPromptToAgent(
       fingerprint,
       unarchive: params.unarchive,
       onDispatch: params.onDispatch,
+      directOnly,
       resumesTurn,
     },
-    (joined) =>
+    async (joined) =>
       sendPreparedPromptToAgent({
         ...send,
-        prompt: joined.prompt,
+        prompt:
+          !source && personalize && !(typeof params.prompt === "string" && params.prompt.startsWith("/"))
+            ? await personalize(joined.prompt)
+            : joined.prompt,
         uploadedImages: joined.uploadedImages,
         sessionMode: joined.sessionMode,
         unarchive: joined.unarchive,
@@ -561,7 +659,13 @@ export async function sendPreparedPromptToAgent(
     replaceRunning: params.replaceRunning ?? !params.idleOnly,
     idleOnly: params.idleOnly,
     admit: params.admit,
+    beforeProviderHandoff: params.beforeProviderHandoff,
+    markProviderHandoff: params.markProviderHandoff,
+    clearProviderHandoff: params.clearProviderHandoff,
     onDispatch: params.onDispatch,
+    waitForProviderStart: params.waitForProviderStart,
+    onContextQueued: params.onContextQueued,
+    beforeContextDispatch: params.beforeContextDispatch,
     activeTurnBehavior: params.activeTurnBehavior,
     clearPendingPermissions: params.clearPendingPermissions,
     runOptions: params.runOptions,

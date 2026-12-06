@@ -1,6 +1,7 @@
+import { traceAttachmentOperation } from "@/attachments/operation-diagnostics";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { fileUriToPath } from "@/attachments/utils";
-import { invokeDesktopCommand } from "@/desktop/electron/invoke";
+import { invokeDesktopAttachmentCommand } from "./desktop-file-commands";
 import { Buffer } from "buffer";
 
 export interface DesktopFileReader {
@@ -18,9 +19,11 @@ export interface DesktopPreviewUrlResolver {
 }
 
 export async function readDesktopFileBase64(pathOrUri: string): Promise<string> {
-  return await invokeDesktopCommand<string>("read_file_base64", {
-    path: fileUriToPath(pathOrUri),
-  });
+  return await traceAttachmentOperation("read-managed-file", () =>
+    invokeDesktopAttachmentCommand<string>("read_file_base64", {
+      path: fileUriToPath(pathOrUri),
+    }),
+  );
 }
 
 export function createDesktopFileReader(): DesktopFileReader {

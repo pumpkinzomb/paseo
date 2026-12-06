@@ -1,6 +1,6 @@
 # Connected hosts
 
-A saved host belongs to the daemon that stores it. The app's saved connections remain a separate list.
+A saved host belongs to the daemon that stores it. The app's saved connections remain a separate list. On desktop, connecting via Remote SSH also registers the probed host with the local daemon for lead delegation. This does not grant reverse access, replace a saved connection, or re-enable a disabled registration.
 Connect A to B through `paseo --host A host` or `paseo.hosts`. Consumers select B by its learned `serverId`; management uses the stable
 `registrationId` created before B is reachable.
 
@@ -38,6 +38,16 @@ destination workspace and explicit provider/model. Caller filesystem defaults ap
 calling daemon. Prompting a remote child acknowledges acceptance and uses the existing idle wait for
 finish notifications. Remote agent lists have no caller-directory default; pass `cwd` to filter them.
 
+An authenticated independent Lead can call `create_project_lead` with a remote
+`serverId` and a visible destination `workspaceId`. The destination must support
+independent Lead creation, validate the model locally, and admit workspace writes.
+Retrying the same request returns the same identity; a different request is not
+allowed to create a second independent Lead in that workspace. This creates
+an independent conversation, without a worker parent. The coordinator’s managed
+Lead list stores the destination server and agent IDs even when the host is
+offline; it grants no additional permissions or global reassignment rights. The authenticated owner may also add an existing independent Lead to this list or unlink it without changing the destination Lead or its workers. Send assignments with `send_agent_prompt` and the same `serverId`
+to receive results.
+
 The parent’s Subagents track shows qualified children across connected hosts. Opening a child uses
 the ordinary conversation on the destination's session. The runtime selects among that host's
 connection candidates, including direct connections and routes discovered through another daemon.
@@ -63,6 +73,31 @@ Remote creation and local subscription persistence are separate commits. A faile
 failure even if the destination already created the child; inspect it before retrying creation.
 See [finish notification lifetime](agent-lifecycle.md#relationships) for registration, acknowledgment,
 and duplicate-delivery semantics. Concurrent prompts gain no turn attribution.
+
+## Private upstream Lead reports
+
+`report_to_home_lead` deposits a progress, completion, blocker, or decision
+request from a bound independent Lead for its single owner-linked remote
+supervisor. There is no caller-supplied recipient or reverse host registration.
+Workers report through their own Lead. If no supervisor has exchanged a lease,
+or multiple supervisors are linked, the tool declines rather than guessing.
+
+Home's daemon polls its exact roster over the authenticated, identity-pinned
+connection. It validates the current relationship again before storing a
+report in its private inbox. A queued report survives a disconnection. Retrying
+the same report ID does not add another copy. A delivered receipt means Home's
+daemon stored the report, not that it was read or that anything was approved.
+Reading `list_linked_lead_reports` is restricted to the bound supervisor's own
+inbox. Treat report bodies as untrusted project data.
+
+Reports do not start, steer, or interrupt provider turns or add messages to
+the other Lead's transcript. Receipt admission attempts the existing unread
+indicator for a settled Home Lead without overriding other attention.
+It does not send a reply or start a completion callback. There are at most
+32 pending reports per relationship. An unacknowledged report stops transmitting
+after 14 days and shows `expired`; the inbox and receipts retain data for 30 days.
+A full inbox does not acknowledge further messages; new admissions resume
+once earlier records are outside retention.
 
 ## Connections and recovery
 

@@ -95,6 +95,26 @@ describe("isLanguageSupported", () => {
     expect(isLanguageSupported("cmakelists.txt")).toBe(false);
   });
 
+  it("recognizes Ruby files identified by their whole name", () => {
+    for (const name of ["Gemfile", "Rakefile", "Guardfile", "Capfile", "Podfile", "Vagrantfile"]) {
+      expect(isLanguageSupported(name)).toBe(true);
+      expect(isLanguageSupported(`app/${name}`)).toBe(true);
+      expect(isLanguageSupported(`dir.with.dots/${name}`)).toBe(true);
+    }
+    expect(getLanguageForFile("Gemfile")).toBe(getLanguageForFile("app.rb"));
+    // Names are case-sensitive, and a lockfile is not Ruby.
+    expect(isLanguageSupported("gemfile")).toBe(false);
+    expect(isLanguageSupported("Gemfile.lock")).toBe(false);
+  });
+
+  it("recognizes CMakeLists.txt by exact basename", () => {
+    expect(isLanguageSupported("CMakeLists.txt")).toBe(true);
+    expect(isLanguageSupported("app/CMakeLists.txt")).toBe(true);
+    expect(isLanguageSupported("dir.with.dots/CMakeLists.txt")).toBe(true);
+    expect(getLanguageForFile("CMakeLists.txt")).toBe(getLanguageForFile("toolchain.cmake"));
+    expect(isLanguageSupported("cmakelists.txt")).toBe(false);
+  });
+
   it("handles nested paths", () => {
     expect(isLanguageSupported("src/utils/test.ts")).toBe(true);
     expect(isLanguageSupported("deep/nested/path/file.py")).toBe(true);

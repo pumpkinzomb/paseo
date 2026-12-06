@@ -8,6 +8,29 @@ import {
   parseBrowserPartition,
 } from "./browser-partition.js";
 
+// Electron builds on Chromium. Keep its native platform, engine and reduced
+// Chromium version, but omit the Electron/app product tokens from page requests.
+// Don't invent a version or modify Chromium's client hints.
+export function chromiumBrowserUserAgent(userAgent: string): string {
+  const match =
+    /^(Mozilla\/5\.0 \([^\r\n]*?\) AppleWebKit\/[\d.]+ \(KHTML, like Gecko\)) [^\r\n]*?\b(Chrome\/[\d.]+)\b[^\r\n]*? (Safari\/[\d.]+)$/u.exec(
+      userAgent,
+    );
+  if (!match || !/\bElectron\/[\d.]+\b/u.test(userAgent)) return userAgent;
+  const [, enginePrefix, chromium, safari] = match;
+  return `${enginePrefix.trimEnd()} ${chromium} ${safari}`;
+}
+
+export function prepareChromiumBrowserProfile(profile: {
+  getUserAgent(): string;
+  setUserAgent(value: string): void;
+}): string {
+  const nativeUserAgent = profile.getUserAgent();
+  const userAgent = chromiumBrowserUserAgent(nativeUserAgent);
+  if (userAgent !== nativeUserAgent) profile.setUserAgent(userAgent);
+  return userAgent;
+}
+
 export const BROWSER_PROFILE_COLORS = [
   "violet",
   "sky",

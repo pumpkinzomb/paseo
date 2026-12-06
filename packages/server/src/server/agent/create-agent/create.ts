@@ -102,6 +102,7 @@ export interface CreateAgentFromMcpInput {
     agentId: string;
     createdWorktree: CreatePaseoWorktreeWorkflowResult | null;
   }) => void;
+  beforeInitialPrompt?: () => Promise<void>;
   onWorktreeCreated?: (createdWorktree: CreatePaseoWorktreeWorkflowResult) => void;
   callerAgentId?: string;
   callerContext?: {
@@ -211,12 +212,13 @@ export async function createAgentCommand(
       : undefined;
 
   if (resolved.prompt !== undefined) {
-    const sendResult = await sendInitialPrompt(dependencies, resolved, snapshot).catch(
-      async (error) => {
-        await notification?.reject();
-        throw error;
-      },
-    );
+    const sendResult = await (async () => {
+      if (input.kind === "mcp") await input.beforeInitialPrompt?.();
+      return sendInitialPrompt(dependencies, resolved, snapshot);
+    })().catch(async (error) => {
+      await notification?.reject();
+      throw error;
+    });
     notification?.accept();
     initialPromptStarted = sendResult.started;
     liveSnapshot = sendResult.liveSnapshot;

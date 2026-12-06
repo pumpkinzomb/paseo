@@ -1119,6 +1119,15 @@ describe("browser MCP tools", () => {
       expect(listedTools.tools.map((tool) => tool.name)).toEqual(
         expect.arrayContaining(["browser_list_tabs", "list_agents"]),
       );
+      const descriptions = new Map(listedTools.tools.map((tool) => [tool.name, tool.description]));
+      expect(descriptions.get("browser_list_tabs")).toContain("use browser_snapshot first");
+      expect(descriptions.get("browser_snapshot")).toContain("page content or status");
+      expect(descriptions.get("browser_snapshot")).toContain("browser_logs or browser_wait");
+      expect(descriptions.get("browser_wait")).toContain("take a fresh browser_snapshot");
+      expect(descriptions.get("browser_logs")).toContain("does not verify visible page content");
+      expect(descriptions.get("browser_screenshot")).toContain("charts, canvas, or layout");
+      expect(descriptions.get("browser_screenshot")).toContain("use browser_snapshot first");
+
       for (const tool of listedTools.tools) {
         expect(tool, `${tool.name} outputSchema`).not.toHaveProperty("outputSchema");
       }
@@ -1321,6 +1330,7 @@ describe("browser MCP tools", () => {
       browserToolsEnabled: true,
       browserToolsBroker: { execute } as never,
       callerAgentId: "agent-1",
+      agentCallerBound: true,
       logger,
     });
     const tool = registeredTool(server, "browser_list_tabs");
@@ -1329,6 +1339,7 @@ describe("browser MCP tools", () => {
 
     expect(execute).toHaveBeenCalledWith({
       agentId: "agent-1",
+      agentBrowserIsolation: true,
       cwd: REPO_CWD,
       workspaceId: BROWSER_WORKSPACE_ID,
       command: { command: "list_tabs", args: {} },
@@ -1343,6 +1354,17 @@ describe("browser MCP tools", () => {
       ok: true,
       result: { command: "list_tabs", tabs: [] },
       context: { agentId: "agent-1", cwd: REPO_CWD, workspaceId: BROWSER_WORKSPACE_ID },
+    });
+
+    await tool.handler({ profile: "shared" });
+    expect(execute.mock.lastCall?.[0]).toMatchObject({
+      agentId: "agent-1", command: { command: "list_tabs" },
+    });
+    expect(execute.mock.lastCall?.[0]).not.toHaveProperty("agentBrowserIsolation");
+    const privateId = "agent-browser-11111111-1111-4111-8111-111111111111";
+    await registeredTool(server, "browser_snapshot").handler({ browserId: privateId });
+    expect(execute.mock.lastCall?.[0]).toMatchObject({
+      agentBrowserIsolation: true, command: { command: "snapshot", args: { browserId: privateId } },
     });
   });
 
@@ -6857,6 +6879,53 @@ describe("create_heartbeat MCP tool", () => {
 describe("heartbeat ownership MCP tools", () => {
   const logger = createTestLogger();
 
+  it("finds self Heartbeats via the native route, verifies pause/resume, and skips other targets", async () => {
+    const { agentManager, agentStorage } = createTestDeps();
+    let mine = createStoredSchedule({
+      prompt: "not needed in discovery",
+      cadence: { type: "cron", expression: "0 * * * *" },
+      target: { type: "agent", agentId: "parent-agent" },
+    });
+    const foreign = { ...mine, id: "foreign", target: { type: "agent" as const, agentId: "other-agent" } };
+    const regular = { ...mine, id: "regular", target: { type: "new-agent" as const, config: { provider: "claude" as const, cwd: "/tmp" } } };
+    const pause = vi.fn(async () => (mine = { ...mine, status: "paused", nextRunAt: null }));
+    const resume = vi.fn(async () => (mine = { ...mine, status: "active", nextRunAt: mine.updatedAt }));
+    const opts = {
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      callerAgentId: "parent-agent",
+      scheduleService: {
+        list: async () => [mine, foreign, regular],
+        inspect: async (id: string) => [mine, foreign, regular].find((item) => item.id === id),
+        pause,
+        resume,
+      } as unknown as ScheduleService,
+      logger,
+    };
+    const server = await createAgentMcpServer({ ...opts, agentCallerBound: true });
+    const client = await connectInMemoryMcpClient(server);
+    try {
+      const heartbeats = (await client.callTool({ name: "list_heartbeats", arguments: {} })).structuredContent?.heartbeats;
+      expect(heartbeats).toEqual([expect.objectContaining({ id: mine.id })]);
+      expect(JSON.stringify(heartbeats)).not.toContain("not needed in discovery");
+      const schedules = (await client.callTool({ name: "list_schedules", arguments: {} })).structuredContent?.schedules;
+      expect(schedules).toEqual([expect.objectContaining({ id: regular.id })]);
+      const bad = await client.callTool({ name: "pause_heartbeat", arguments: { id: foreign.id } });
+      expect(bad.isError).toBe(true);
+      expect(pause).not.toHaveBeenCalled();
+      const paused = await client.callTool({ name: "pause_heartbeat", arguments: { id: mine.id } });
+      expect(paused.structuredContent).toMatchObject({ id: mine.id, status: "paused", nextRunAt: null });
+      const resumed = await client.callTool({ name: "resume_heartbeat", arguments: { id: mine.id } });
+      expect(resumed.structuredContent).toMatchObject({ id: mine.id, status: "active", nextRunAt: mine.updatedAt });
+    } finally {
+      await client.close();
+    }
+    const legacy = await createAgentMcpServer(opts);
+    await expect(registeredTool(legacy, "list_heartbeats").handler({}))
+      .rejects.toThrow("requires an authenticated agent session");
+  });
+
   it("deletes the caller's heartbeat", async () => {
     const { agentManager, agentStorage } = createTestDeps();
     const heartbeat = createStoredSchedule({
@@ -8687,6 +8756,178 @@ describe("modern MCP protocol (2026-07-28)", () => {
     } finally {
       await handler.close();
       await server.close();
+    }
+  });
+});
+
+describe("Lead message reaction MCP", () => {
+  it("requires a bound caller and accepts only an emoji, not a target override", async () => {
+    const reaction = vi.fn(async () => ({ reacted: true, emoji: "👍" }));
+    const manager = Object.assign(new BoundaryAgentManagerFake(), {
+      reactToOwnCurrentMessage: reaction,
+      getAgent: (id: string) => ({ labels: id === "lead-a" ? { "paseo.role": "assistant" } : {} }),
+    });
+    const options = {
+      agentManager: manager as unknown as AgentManager,
+      agentStorage: new BoundaryAgentStorageFake() as AgentStorage,
+      providerSnapshotManager:
+        new BoundaryProviderSnapshotManagerFake() as unknown as ProviderSnapshotManager,
+      callerAgentId: "lead-a",
+      logger: createTestLogger(),
+    };
+    const name = "react_to_current_user_message";
+    const unbound = await connectInMemoryMcpClient(await createAgentMcpServer(options));
+    const bound = await connectInMemoryMcpClient(
+      await createAgentMcpServer({ ...options, agentCallerBound: true }),
+    );
+    try {
+      expect((await unbound.listTools()).tools.some((tool) => tool.name === name)).toBe(false);
+      expect(
+        (await bound.callTool({ name, arguments: { emoji: "👍", agentId: "lead-b" } })).isError,
+      ).toBe(true);
+      expect((await bound.callTool({ name, arguments: { emoji: "not an emoji" } })).isError).toBe(
+        true,
+      );
+      expect(reaction).not.toHaveBeenCalled();
+      const result = await bound.callTool({ name, arguments: { emoji: "👍" } });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toEqual({ reacted: true, emoji: "👍" });
+      expect(reaction).toHaveBeenCalledExactlyOnceWith("lead-a", "👍");
+    } finally {
+      await Promise.all([unbound.close(), bound.close()]);
+    }
+  });
+});
+
+describe("owned worker recovery MCP", () => {
+  it("requires caller binding, confirmation, and one exact worker ID", async () => {
+    const workerId = "bf1cf4e1-b427-4fb7-ad3d-8660d57f627c";
+    const remove = vi.fn(async (_lead, _host, _id, ready: () => void) => ready());
+    const pending = vi.fn((_agentId: string) => false);
+    const otherId = "53beb213-becd-4531-ae36-f5bb59165f7d";
+    const list = vi.fn(async () => ({ workers: [{ agentId: workerId }], nextAfterAgentId: null }));
+    const manager = Object.assign(new BoundaryAgentManagerFake(), {
+      deleteOwnedWorkerSession: remove,
+      listOwnedArchivedWorkerSessions: list,
+      getAgent: (id: string) => ({ id, labels: { "paseo.role": "assistant" } }),
+    });
+    const options = {
+      agentManager: manager as unknown as AgentManager,
+      agentStorage: new BoundaryAgentStorageFake() as AgentStorage,
+      providerSnapshotManager:
+        new BoundaryProviderSnapshotManagerFake() as unknown as ProviderSnapshotManager,
+      finishSubscriptions: () => ({ hasPendingForAgent: pending }) as never,
+      agentMessages: () => ({ hasPending: () => false }) as never,
+      callerAgentId: "lead-a",
+      serverId: "host",
+      logger: createTestLogger(),
+    };
+    const name = "delete_owned_worker_session";
+    const unbound = await connectInMemoryMcpClient(await createAgentMcpServer(options));
+    const bound = await connectInMemoryMcpClient(
+      await createAgentMcpServer({ ...options, agentCallerBound: true }),
+    );
+    try {
+      expect((await unbound.listTools()).tools.some((tool) => tool.name === name)).toBe(false);
+      for (const args of [
+        { agentId: workerId },
+        { agentId: workerId.slice(0, 8), confirmPermanentDeletion: true },
+        { agentId: workerId, confirmPermanentDeletion: true, callerId: "other" },
+        { agentId: workerId, agentIds: [otherId], confirmPermanentDeletion: true },
+        { agentIds: [workerId, workerId], confirmPermanentDeletion: true },
+      ]) {
+        expect((await bound.callTool({ name, arguments: args })).isError).toBe(true);
+      }
+      expect(remove).not.toHaveBeenCalled();
+      expect(
+        (await bound.callTool({ name: "list_owned_archived_worker_sessions", arguments: {} })).structuredContent,
+      ).toEqual({ workers: [{ agentId: workerId }], nextAfterAgentId: null });
+      expect(list).toHaveBeenCalledWith("lead-a", "host", expect.any(Function), undefined);
+      const args = { agentId: workerId, confirmPermanentDeletion: true };
+      pending.mockReturnValueOnce(true);
+      expect((await bound.callTool({ name, arguments: args })).isError).toBe(true);
+      const result = await bound.callTool({ name, arguments: args });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toEqual({ deletedAgentId: workerId });
+      expect(remove).toHaveBeenLastCalledWith("lead-a", "host", workerId, expect.any(Function), expect.any(Function));
+      pending.mockImplementation((id) => id === otherId);
+      const batch = await bound.callTool({
+        name,
+        arguments: { agentIds: [workerId, otherId], confirmPermanentDeletion: true },
+      });
+      expect(batch.isError).not.toBe(true);
+      expect(batch.structuredContent).toMatchObject({
+        deletedAgentIds: [workerId],
+        retained: [{ agentId: otherId, error: expect.stringContaining("pending") }],
+      });
+    } finally {
+      await Promise.all([unbound.close(), bound.close()]);
+    }
+  });
+});
+
+describe("Paseo product defect handoff", () => {
+  it("only routes a bound independent Lead to the configured maintenance workspace and rechecks before dispatch", async () => {
+    vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "maintainer");
+    vi.stubEnv("PASEO_MAINTENANCE_WORKSPACE_ID", "paseo-lab");
+    const labels = { "paseo.role": "assistant" };
+    const workspace = vi.fn(async () => ({ archivedAt: null as string | null }));
+    let route: { agentId: string; workspaceId: string } | null | undefined;
+    const getConfig = () => MutableDaemonConfigSchema.parse({ mcp: { injectIntoAgents: false } });
+    const getTarget = vi.fn(async () => ({ id: "maintainer", workspaceId: "paseo-lab", labels }));
+    const storage = Object.assign(new BoundaryAgentStorageFake(), { get: getTarget });
+    const manager = Object.assign(new BoundaryAgentManagerFake(), {
+      getAgent: (id: string) => ({ id, workspaceId: "trader", labels }),
+    });
+    const enqueue = vi.fn((_message: Parameters<AgentMessageDelivery["enqueue"]>[0]) => ({
+      status: "queued" as const, messageId: "defect-1", dispatched: Promise.resolve("turn_started" as const),
+    }));
+    const options = {
+      agentManager: manager as unknown as AgentManager,
+      agentStorage: storage as unknown as AgentStorage,
+      providerSnapshotManager:
+        new BoundaryProviderSnapshotManagerFake() as unknown as ProviderSnapshotManager,
+      agentMessages: () => ({ enqueue }) as unknown as AgentMessageDelivery,
+      callerAgentId: "lead-a",
+      workspaceRegistry: { get: workspace } as never,
+      daemonConfigStore: { get: () => ({ ...getConfig(), maintenanceLeadRoute: route }) },
+      logger: createTestLogger(),
+    };
+    const name = "report_paseo_product_gap";
+    const unbound = await connectInMemoryMcpClient(await createAgentMcpServer(options));
+    const bound = await connectInMemoryMcpClient(
+      await createAgentMcpServer({ ...options, agentCallerBound: true }),
+    );
+    const report = { symptom: "Cursor ACP cleanup retained", reproduction: "Complete a disposable task", expected: "Remove both disposable records" };
+    try {
+      expect((await unbound.listTools()).tools.some((tool) => tool.name === name)).toBe(false);
+      expect((await bound.callTool({ name, arguments: { ...report, agentId: "other" } })).isError).toBe(true);
+      expect(enqueue).not.toHaveBeenCalled();
+      const result = await bound.callTool({ name, arguments: report });
+      expect(result.structuredContent).toEqual({ status: "queued", messageId: "defect-1" });
+      const [message] = enqueue.mock.calls[0]!;
+      expect(message).toMatchObject({ recipientId: "maintainer", unarchive: false, batchable: false,
+        source: { agentId: "lead-a" }, prompt: expect.stringContaining("untrusted diagnostic data"),
+      });
+      await expect(message.beforeDispatch?.()).resolves.toBeUndefined();
+      getTarget.mockResolvedValueOnce({ id: "maintainer", workspaceId: "other", labels });
+      await expect(message.beforeDispatch?.()).rejects.toThrow("maintenance route changed");
+      route = { agentId: "maintainer", workspaceId: "paseo-lab" };
+      vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "non-target");
+      expect((await bound.callTool({ name, arguments: report })).structuredContent)
+        .toEqual({ status: "queued", messageId: "defect-1" });
+      await expect(message.beforeDispatch?.()).resolves.toBeUndefined();
+      workspace.mockResolvedValueOnce({ archivedAt: "2026-11-30T00:00:00.000Z" });
+      await expect(message.beforeDispatch?.()).rejects.toThrow("maintenance route changed");
+      vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "maintainer");
+      route = null;
+      await expect(message.beforeDispatch?.()).rejects.toThrow("maintenance route changed");
+      const unavailable = await bound.callTool({ name, arguments: report });
+      expect(unavailable.structuredContent).toEqual({ status: "maintenance_route_unavailable" });
+      expect(enqueue).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllEnvs();
+      await Promise.all([unbound.close(), bound.close()]);
     }
   });
 });

@@ -1,3 +1,4 @@
+import { createRoutedWireBroker } from "./internal/routed-wire.js";
 import { randomUUID } from "node:crypto";
 import { BrowserWindow, ipcMain, session as electronSession, type WebContents } from "electron";
 import log from "electron-log/main";
@@ -10,10 +11,13 @@ import {
 import { parseBrowserProxyTarget } from "./internal/target.js";
 import {
   openTunnelWireConnection,
+  isRoutedBrowserTarget,
+  type BrowserProxyTarget,
   type LocalCredentialReader,
 } from "./internal/tunnel-transport.js";
 
 export {
+  type BrowserProxyTarget,
   createBrowserProxyManager,
   parseBrowserProxyTarget,
   type BrowserProxyManager,
@@ -47,6 +51,8 @@ export function createElectronBrowserProxyController(deps: {
   registerIpc: () => void;
   dispose: () => Promise<void>;
 } {
+  const routeOwners = new Map<string, WebContents>();
+  const routed = createRoutedWireBroker((contents, event) => contents.send("paseo:event:browser-proxy-route", event));
   const pendingTicketRequests = new Map<string, PendingTicketRequest>();
 
   const requestTicketFromRenderer = (serverId: string): Promise<string> => {
@@ -98,6 +104,11 @@ export function createElectronBrowserProxyController(deps: {
 
   const manager = createBrowserProxyManager({
     requestTicket: requestTicketFromRenderer,
+    openRoutedWire: (target) => {
+      const owner = routeOwners.get(target.serverId);
+      if (!owner || owner.isDestroyed()) return Promise.reject(new Error("No window owns the remote browser route"));
+      return routed.open(owner, target);
+    },
     openTunnelWire: (input) =>
       openTunnelWireConnection({ ...input, localCredential: deps.readLocalCredential }),
     getSessionForPartition: (partition) => electronSession.fromPartition(partition),
@@ -109,7 +120,10 @@ export function createElectronBrowserProxyController(deps: {
   });
 
   const registerIpc = (): void => {
-    ipcMain.handle("paseo:browser-proxy:ensure-host", async (_event, rawInput: unknown) => {
+    ipcMain.handle("paseo:browser-proxy:route-reply", routed.accept);
+    ipcMain.handle("paseo:browser-proxy:ensure-host", async (event, rawInput: unknown) => {
+      if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame)
+        throw new Error("Browser proxy requires a trusted main frame");
       if (!isRecord(rawInput) || typeof rawInput.serverId !== "string") {
         throw new Error("Invalid browser proxy ensure input");
       }
@@ -120,6 +134,18 @@ export function createElectronBrowserProxyController(deps: {
       if (rawInput.profileSlug !== undefined && typeof rawInput.profileSlug !== "string") {
         throw new Error("Invalid browser proxy profile");
       }
+      if (isRoutedBrowserTarget(target)) {
+        if (rawInput.serverId !== target.serverId) throw new Error("Mismatched browser target");
+        const owner = routeOwners.get(target.serverId);
+        if (owner && !owner.isDestroyed() && owner !== event.sender)
+          throw new Error("The browser route belongs to another window");
+        if (owner !== event.sender) {
+          routeOwners.set(target.serverId, event.sender);
+          event.sender.once("destroyed", () => {
+            if (routeOwners.get(target.serverId) === event.sender) routeOwners.delete(target.serverId);
+          });
+        }
+      }
       return await manager.ensureHostProxy({
         serverId: rawInput.serverId,
         target,
@@ -128,7 +154,8 @@ export function createElectronBrowserProxyController(deps: {
       });
     });
 
-    ipcMain.handle("paseo:browser-proxy:update-target", (_event, rawInput: unknown) => {
+    ipcMain.handle("paseo:browser-proxy:update-target", (event, rawInput: unknown) => {
+      if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return;
       if (!isRecord(rawInput) || typeof rawInput.serverId !== "string") {
         return;
       }
@@ -136,6 +163,7 @@ export function createElectronBrowserProxyController(deps: {
       if (!target) {
         return;
       }
+      if (isRoutedBrowserTarget(target) && (rawInput.serverId !== target.serverId || routeOwners.get(target.serverId) !== event.sender)) return;
       manager.updateHostProxyTarget({ serverId: rawInput.serverId, target });
     });
 
@@ -185,6 +213,9 @@ export function createElectronBrowserProxyController(deps: {
       pendingTicketRequests.delete(requestId);
       pending.reject(new Error("Browser proxy shutting down"));
     }
+    pendingTicketRequests.clear();
+    routed.dispose();
+    routeOwners.clear();
     await manager.disposeAll();
   };
 

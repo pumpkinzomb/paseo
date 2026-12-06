@@ -1,3 +1,4 @@
+import { avatarTranslations } from "./avatar";
 import { en, type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -15,7 +16,6 @@ export const ar: TranslationResources = {
     loading: "جارٍ التحميل…",
     failed: "فشل",
     retry: "إعادة المحاولة",
-
     title: "بحث",
     placeholder: "بحث في اللوحة",
     close: "إغلاق البحث",
@@ -130,6 +130,7 @@ export const ar: TranslationResources = {
       fastModeSearchKeywords: "سريع سرعة زمن انتقال منخفض",
       settingOn: "تشغيل",
       settingOff: "إيقاف",
+      agents: "الوكلاء",
     },
   },
   composer: {
@@ -212,6 +213,8 @@ export const ar: TranslationResources = {
       removeBrowserElement: "إزالة مرفق عنصر المتصفح",
       openReview: "فتح مرفق المراجعة",
       removeReview: "إزالة مرفق المراجعة",
+      editQueuedMessage: "تحرير الرسالة في قائمة الانتظار",
+      sendQueuedMessageNow: "إرسال رسالة في قائمة الانتظار الآن",
     },
     errors: {
       removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
@@ -286,7 +289,6 @@ export const ar: TranslationResources = {
       rejectedPlan: "خطة مرفوضة",
       approvedPlan: "خطة معتمدة",
       canceledPlan: "خطة ملغاة",
-
       plan: "يخطط",
       required: "الإذن مطلوب",
       deny: "ينكر",
@@ -295,6 +297,8 @@ export const ar: TranslationResources = {
       question: "كيف تريد المتابعة؟",
       proposedPlan: "الخطة المقترحة",
     },
+    firstResponseWait: "بانتظار الرد الأول",
+    firstResponseChecking: "جارٍ التحقق",
   },
   agentPanel: {
     states: {
@@ -324,6 +328,10 @@ export const ar: TranslationResources = {
       callout: "تمت أرشفة هذا الوكيل",
       unarchive: "إلغاء الأرشفة",
       unarchiving: "جارٍ إلغاء الأرشفة...",
+    },
+    completedTask: {
+      title: "مهمة مكتملة · سجل للقراءة فقط",
+      callout: "انتهت هذه المهمة. افتح الوكيل الأصل للمتابعة.",
     },
   },
   sessions: {
@@ -412,7 +420,7 @@ export const ar: TranslationResources = {
       details: "تفاصيل",
     },
     dictation: {
-      insecureContext: "افتح Paseo عبر HTTPS أو localhost لاستخدام الميكروفون.",
+      insecureContext: "افتح Neko Agent عبر HTTPS أو localhost لاستخدام الميكروفون.",
       unsupported: "الإملاء غير متاح في هذا المتصفح.",
       noMicrophone: "صِل ميكروفونًا وحاول مرة أخرى.",
       permissionDenied: "اسمح بالوصول إلى الميكروفون وحاول مرة أخرى.",
@@ -479,6 +487,8 @@ export const ar: TranslationResources = {
       manual: "تم ضغط السياق يدويًا",
       withTokens: "تم ضغط السياق (رموز{{tokens}}K)",
       completed: "تم ضغط السياق",
+      failed: "تعذّر ضغط السياق",
+      canceled: "أُلغي ضغط السياق",
     },
   },
   importSession: {
@@ -549,7 +559,7 @@ export const ar: TranslationResources = {
       copied: "تم النسخ",
     },
     linkActions: {
-      openInPaseo: "فتح في Paseo",
+      openInPaseo: "فتح في Neko Agent",
       openInDefaultBrowser: "فتح في المتصفح الافتراضي",
       copyLink: "نسخ الرابط",
       linkCopiedLabel: "الرابط",
@@ -637,6 +647,7 @@ export const ar: TranslationResources = {
         filePlaceholder: "اسم الملف",
         folderPlaceholder: "اسم المجلد",
       },
+      folderRecovery: en.workspace.fileExplorer.folderRecovery,
     },
     setup: {
       updateHost: "حدّث المضيف لعرض تفاصيل إعداد مساحة العمل",
@@ -672,6 +683,7 @@ export const ar: TranslationResources = {
       log: {
         noOutput: "لا يوجد إخراج",
       },
+      failure: en.workspace.setup.failure,
     },
     browser: {
       unavailable: {
@@ -741,6 +753,13 @@ export const ar: TranslationResources = {
         offlineDescription: "انتظر إعادة اتصال المضيف أو تصفح محلياً.",
         errorTitle: "تعذر الاتصال بوكيل المتصفح",
         browseLocally: "التصفح محلياً",
+        routedTitle: "وكيل المتصفح غير متاح للمضيفين الموجَّهين",
+        routedDescription: "اتصل مباشرة بهذا المضيف أو تصفح محلياً.",
+      },
+      chatPreview: {
+        title: "معاينة المتصفح",
+        open: "فتح علامة تبويب المتصفح",
+        closed: "تم إغلاق علامة تبويب المتصفح",
       },
     },
     terminal: {
@@ -831,6 +850,7 @@ export const ar: TranslationResources = {
           "تمت إعادة تحميل الوكيل، لكن سجل المزوّد لا يطابق هذه المحادثة، لذا لم تتم مزامنته",
         failedToReloadAgent: "فشل في إعادة تحميل الوكيل",
         failedToCloseAgent: "فشل في إغلاق الوكيل",
+        filePathCopiedLabel: "File path",
       },
       confirmations: {
         unsavedTitle: "تغييرات غير محفوظة",
@@ -865,6 +885,14 @@ export const ar: TranslationResources = {
           agents: "سيؤدي هذا إلى أرشفة وكيل (وكلاء){{agents}}.",
         },
       },
+      explorerNewTab: {
+        open: "فتح",
+        more: "أدوات أخرى",
+        placeholder: "ابحث عن ملفات أو أدخِل عنوان URL",
+        openUrl: "فتح عنوان URL",
+        noFiles: "لا توجد ملفات مطابقة",
+        filesFailed: "تعذّر البحث في مساحة العمل هذه",
+      },
     },
     header: {
       actions: {
@@ -895,6 +923,7 @@ export const ar: TranslationResources = {
         run: "يجري",
         stop: "إيقاف",
         view: "عرض الوحدة الطرفية",
+        chooseUrl: "اختيار الرابط",
       },
       accessibility: {
         trigger: "البرامج النصية Workspace",
@@ -909,6 +938,7 @@ export const ar: TranslationResources = {
         stopTunnel: "إيقاف نفق {{scriptName}}",
         tunnel: "نفق {{scriptName}}",
         script: "البرنامج النصي{{scriptName}}",
+        chooseUrl: "اختيار رابط {{scriptName}}",
       },
       tunnel: {
         title: "نفق",
@@ -933,6 +963,11 @@ export const ar: TranslationResources = {
         stopFailed: "فشل إيقاف{{scriptName}}",
         running: "قيد التشغيل",
         runningCount: "{{count}} قيد التشغيل",
+      },
+      routes: {
+        public: "الوكيل العكسي",
+        paseo: "Memorable",
+        direct: "مباشر",
       },
     },
     tree: {
@@ -1036,7 +1071,7 @@ export const ar: TranslationResources = {
           updateCurrent: "التحديث غير متاح لأن هذا الفرع محدث بالفعل باستخدام{{baseRef}}",
           mergePrNoGithub: "دمج PR غير متاح الآن لأن GitHub غير متصل",
           archiveNotWorktree:
-            "الأرشيف غير متاح هنا لأنه لم يتم إنشاء مساحة العمل هذه كشجرة عمل Paseo",
+            "الأرشيف غير متاح هنا لأنه لم يتم إنشاء مساحة العمل هذه كشجرة عمل Neko Agent",
           mergePrNoForge: "دمج {{noun}} غير متاح الآن لأن {{brand}} غير متصل",
           mergePrMissing: "دمج PR غير متاح لأنه لا يوجد طلب سحب حتى الآن",
           mergePrDraft: "دمج PR غير متاح لأن طلب السحب لا يزال مسودة",
@@ -1263,7 +1298,10 @@ export const ar: TranslationResources = {
     creating: "جارٍ الإنشاء…",
     name: "اسم التسمية",
     updateHostUse: "حدّث هذا المضيف لاستخدام التسميات.",
-    errors: { update: "تعذّر تحديث التسمية", load: "تعذّر تحميل التسميات" },
+    errors: {
+      update: "تعذّر تحديث التسمية",
+      load: "تعذّر تحميل التسميات",
+    },
     colors: {
       violet: "بنفسجي",
       sky: "سماوي",
@@ -1407,12 +1445,14 @@ export const ar: TranslationResources = {
       discord: "Discord",
       github: "إنشاء مشكلة على GitHub",
       whatsNew: "ما الجديد",
-      appName: "Paseo",
+      appName: "Neko Agent",
     },
     sections: {
       sessions: "السجل",
       search: "بحث",
       schedules: "الجداول",
+      projects: "المشاريع",
+      workspaces: "مساحات العمل",
     },
     worktreeSetup: {
       title: "إعداد البرامج النصية لشجرة العمل",
@@ -1430,8 +1470,10 @@ export const ar: TranslationResources = {
         openFolderFailed: "Couldn't open folder",
         remove: "إزالة المشروع",
         removing: "جارٍ الإزالة...",
+        rename: "إعادة تسمية المشروع",
       },
       confirmations: {
+        ...en.sidebar.project.confirmations,
         removeTitle: "هل تريد إزالة المشروع؟",
         removeMessage:
           'هل تريد إزالة "{{projectName}}" من الشريط الجانبي؟\n\n لن يتم تغيير الملفات الموجودة على القرص.',
@@ -1442,10 +1484,16 @@ export const ar: TranslationResources = {
         hostDisconnected: "Host غير متصل",
         removeFailed: "فشل في إزالة بعض مساحات العمل",
         updateHostToRemove: "قم بتحديث Host لإزالة المشاريع.",
+        added: "تمت إضافة المشروع: {{projectName}}",
       },
       empty: {
         title: "لا توجد مشاريع حتى الآن",
         description: "أضف مشروعًا للبدء",
+      },
+      accountRollover: {
+        title: "التبديل التلقائي بين الحسابات",
+        info: "عند نفاد حصة الحساب الحالي، يستخدم وكيل المشروع الرئيسي الحساب المسجل التالي. ويستمر الطلب الجاري على الحساب الحالي.",
+        saveError: "تعذّر تغيير إعداد التبديل التلقائي.",
       },
     },
     workspace: {
@@ -1509,6 +1557,68 @@ export const ar: TranslationResources = {
         undoArchive: "تراجع",
         undoArchiveFailed: "تعذّر التراجع عن الأرشفة",
       },
+      subSessions: {
+        needsReview: "Review needed",
+        notStarted: "Not started",
+        finalizationPending: "Task cleanup pending",
+        finalizationBlocked: "Task cleanup blocked",
+        finalizationInvalidated: "Task completion canceled",
+        ownershipUnavailable:
+          "Some items need their lead or purpose confirmed. Refresh the host or review their assignment.",
+        purpose: {
+          planned: "Planned",
+          source: "Source",
+          task: "Task",
+          preparation: "Preparation",
+          unknown: "Workspace",
+        },
+        unassigned: "مساحات عمل الغرفة",
+        workspaceHistory: "سجل مساحات العمل ({{count}})",
+        delegatedCount: "المهام المفوضة: {{count}}",
+        group: "الجلسات الفرعية لـ {{name}}",
+        done: "مكتملة ({{count}})",
+        archivedAgent: "مؤرشف",
+      },
+    },
+    executions: en.sidebar.executions,
+    storage: {
+      active: en.sidebar.storage.active,
+      manage: "إدارة مواقع التخزين",
+      inactive: "يتم حفظ التفضيل فقط. لم يتم تفعيل التوزيع التلقائي أو نقل مساحات العمل الحالية.",
+      enableAutomaticDependencies: "تفعيل الإعداد التلقائي للتبعيات",
+      disableAutomaticDependencies: "إيقاف الإعداد التلقائي للتبعيات",
+      automaticDependenciesDescription:
+        "يُعدّ تبعيات npm ويعيد استخدامها للمهام الجديدة على وحدة التخزين الداخلية، دون استبدال الملفات الموجودة.",
+      preferInternal: "حفظ تفضيل التخزين الداخلي",
+      registeredLocations: "مواقع التخزين المسجّلة",
+      newLocation: "تسجيل موقع جديد",
+      registrationHint: "اختيار المجلدات لا يحفظها. اختر المجلدين ثم سجّل الموقع.",
+      noFolderSelected: "لم يتم اختيار مجلد",
+      chooseVolume: "اختيار محرك أقراص خارجي",
+      volumeRegistrationHint:
+        "اختر جذر محرك أقراص APFS خارجي. لا تُنشأ المجلدات إلا عند تسجيل الموقع.",
+      useCustomFolders: "اختيار مجلدات مخصصة",
+      useDefaultFolders: "استخدام المجلدات الافتراضية",
+      selectVolumeRoot: "اختر محرك الأقراص نفسه، لا مجلدًا عليه.",
+      chooseWorktrees: "اختيار مجلد أشجار العمل",
+      chooseReleases: "اختيار مجلد إصدارات التبعيات",
+      register: "تسجيل الموقع",
+      localPickerOnly: "لتسجيل موقع افتح المشروع في تطبيق سطح المكتب على المضيف.",
+      remove: "إلغاء التسجيل",
+      removeDescription: "هل تريد إلغاء تسجيل {{mount}}؟ لن تُحذف الملفات والمجلدات.",
+      noLocations: "لا توجد مواقع مسجلة.",
+      saved: "التفضيل المحفوظ",
+      prefer: "حفظ التفضيل",
+      worktreePath: "مجلد أشجار العمل: {{path}}",
+      releasePath: "مجلد إصدارات التبعيات: {{path}}",
+      state: {
+        connected: "متصل",
+        disconnected: "غير متصل",
+        unavailable: "التخزين غير متاح",
+        checking: "التحقق من تركيب محرك الأقراص",
+      },
+      unavailable: "التخزين غير متاح",
+      refresh: "إعادة التحقق",
     },
   },
   newWorkspace: {
@@ -1570,6 +1680,7 @@ export const ar: TranslationResources = {
       inProjectDirectory: "في مجلد المشروع",
       inWorktree: "في شجرة عمل",
       title: "ابدأ من",
+      searchPlaceholder: "بحث الفروع والعلاقات العامة",
     },
     worktreePicker: {
       title: "شجرة العمل",
@@ -1585,6 +1696,10 @@ export const ar: TranslationResources = {
       promptPlaceholder: "Prompt {{name}}",
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
+    storage: en.newWorkspace.storage,
+    environmentTitle: "New working environment",
+    environmentOptions: "Working environment · Advanced",
+    environmentOnly: "Create only an environment when the prompt is empty",
   },
   desktop: {
     windowControls: {
@@ -1594,7 +1709,7 @@ export const ar: TranslationResources = {
       close: "إغلاق النافذة",
     },
     quitting: {
-      title: "جارٍ إنهاء Paseo...",
+      title: "جارٍ إنهاء Neko Agent...",
       detail: "إيقاف البرنامج الخفي المحلي.",
     },
     daemon: {
@@ -1609,20 +1724,20 @@ export const ar: TranslationResources = {
       },
       management: {
         title: "إدارة البرنامج الخفي المدمج",
-        hint: "اسمح لـ Paseo ببدء تشغيل البرنامج الخفي المدمج وإيقافه",
+        hint: "اسمح لـ Neko Agent ببدء تشغيل البرنامج الخفي المدمج وإيقافه",
         pauseTitle: "وقفة المدمج في البرنامج الخفي",
         pauseMessage:
           "سيؤدي هذا إلى إيقاف البرنامج الخفي المدمج على الفور. سيتم إيقاف تشغيل الوكلاء والمحطات الطرفية المتصلة بالبرنامج الخفي المدمج.",
         pauseAndStop: "وقفة وتوقف",
         registrationFailed:
-          "Built-in daemon started, but Paseo could not save the localhost connection. Toggle daemon management off and on again, or add localhost manually.",
+          "Built-in daemon started, but Neko Agent could not save the localhost connection. Toggle daemon management off and on again, or add localhost manually.",
         pausedStopFailed:
-          "تم إيقاف إدارة البرنامج الخفي المضمنة مؤقتًا، لكن لم يتمكن Paseo من إيقاف البرنامج الخفي.",
+          "تم إيقاف إدارة البرنامج الخفي المضمنة مؤقتًا، لكن لم يتمكن Neko Agent من إيقاف البرنامج الخفي.",
         updateFailed: "غير قادر على تحديث إدارة البرنامج الخفي المضمنة.",
       },
       keepRunning: {
         title: "استمر في تشغيل البرنامج الخفي بعد الإقلاع عن التدخين",
-        hint: "يستمر تشغيل Daemon عند إنهاء Paseo",
+        hint: "يستمر تشغيل Daemon عند إنهاء Neko Agent",
       },
       logs: {
         title: "ملف السجل",
@@ -1705,7 +1820,7 @@ export const ar: TranslationResources = {
     },
     rosetta: {
       title: "قم بتنزيل نسخة Apple Silicon",
-      runningIntel: "أنت تقوم بتشغيل إصدار Intel من Paseo ضمن Rosetta على Apple Silicon.",
+      runningIntel: "أنت تقوم بتشغيل إصدار Intel من Neko Agent ضمن Rosetta على Apple Silicon.",
       highCpu:
         "يؤدي هذا إلى ارتفاع استخدام وحدة المعالجة المركزية. قم بتنزيل إصدار Apple Silicon لإصلاحه.",
       download: "تحميل",
@@ -1742,13 +1857,15 @@ export const ar: TranslationResources = {
         requestDenied: "تم رفض إذن الميكروفون من قبل المستخدم أو النظام.",
         noDevice: "لم يتم العثور على جهاز ميكروفون.",
         requestFailed: "فشل طلب إذن الميكروفون:{{message}}",
+        nativeBridgeUnavailable:
+          "Update and reopen the desktop app to request microphone permission.",
       },
       empty: {
         notifications: "لم يتم التحقق من حالة الإخطار بعد.",
         microphone: "لم يتم التحقق من حالة الميكروفون بعد.",
       },
       testNotification: {
-        title: "اختبار الإخطار Paseo",
+        title: "اختبار الإخطار Neko Agent",
         body: "إذا كان بإمكانك رؤية ذلك، فهذا يعني أن إشعارات سطح المكتب تعمل.",
         notDelivered: "لم يتم تسليم الإخطار. تحقق من إعدادات النظام > الإشعارات.",
         failed: "فشل في إرسال الإخطار.",
@@ -1757,14 +1874,14 @@ export const ar: TranslationResources = {
     integrations: {
       cli: {
         statusFailed: "غير قادر على التحقق من حالة تثبيت CLI.",
-        installFailed: "غير قادر على تثبيت PaseoCLI.",
-        uninstallFailed: "تعذر إلغاء تثبيت Paseo CLI.",
-        keptForeign: "تم الإبقاء على أمر paseo لم يثبته Paseo. احذفه بنفسك لإلغاء تثبيته.",
+        installFailed: "غير قادر على تثبيت Neko Agent CLI.",
+        uninstallFailed: "تعذر إلغاء تثبيت Neko Agent CLI.",
+        keptForeign: "تم الإبقاء على أمر paseo لم يثبته Neko Agent. احذفه بنفسك لإلغاء تثبيته.",
       },
     },
   },
   rootError: {
-    title: "واجه Paseo مشكلة.",
+    title: "واجه Neko Agent مشكلة.",
     body: "جرّب مرة أخرى لإعادة تحميل التطبيق. إذا استمر حدوث ذلك، فأرفق التفاصيل أدناه عند الإبلاغ عنه.",
     details: "التفاصيل",
   },
@@ -1776,6 +1893,12 @@ export const ar: TranslationResources = {
       loading: "جارٍ تحميل سجلات البرنامج الخفي...",
       unavailable: "لا توجد سجلات خفية متاحة.",
       loadFailed: "غير قادر على تحميل سجلات البرنامج الخفي:{{message}}",
+    },
+    workspaceRestore: {
+      title: "تعذّرت استعادة مساحة العمل",
+      description:
+        "المضيف المحفوظ غير متاح أو تعذّر تحميل قائمة مساحات العمل. لم يتغير اختيارك المحفوظ. أعد محاولة الاتصال، أو تحقق من إعدادات المضيف، أو اختر مشروعًا بنفسك.",
+      hostSettings: "إعدادات المضيف",
     },
   },
   openProject: {
@@ -1866,7 +1989,7 @@ export const ar: TranslationResources = {
   },
   onboarding: {
     setup: {
-      title: "Paseo",
+      title: "Neko Agent",
       stepCounter: "الخطوة {{current}} من {{total}}",
       skip: "تخطي الإعداد",
       continue: "متابعة",
@@ -1874,13 +1997,13 @@ export const ar: TranslationResources = {
       steps: {
         appearance: {
           label: "المظهر",
-          title: "مرحبًا بك في Paseo",
+          title: "مرحبًا بك في Neko Agent",
           description: "لنبدأ باختيار المظهر",
         },
         providers: {
           label: "المزوّدون",
           title: "مزوّدوك",
-          description: "يشغّل Paseo أدوات CLI للوكلاء المثبتة على هذا الكمبيوتر",
+          description: "يشغّل Neko Agent أدوات CLI للوكلاء المثبتة على هذا الكمبيوتر",
         },
         projects: {
           label: "المشاريع",
@@ -1900,20 +2023,32 @@ export const ar: TranslationResources = {
         },
         orchestration: {
           label: "التنسيق",
-          title: "اسمح للوكلاء باستخدام Paseo",
+          title: "اسمح للوكلاء باستخدام Neko Agent",
           description: "اسمح لوكلائك بإنشاء مساحات عمل والتحدث مع وكلاء آخرين",
         },
         phone: {
           label: "الجوال",
           title: "خذ وكلاءك معك",
           description:
-            "يتيح لك تطبيق الجوال الأصلي كامل الميزات التحكم في أي كمبيوتر يعمل عليه Paseo من هاتفك",
+            "يتيح لك تطبيق الجوال الأصلي كامل الميزات التحكم في أي كمبيوتر يعمل عليه Neko Agent من هاتفك",
           appStore: "App Store",
           googlePlay: "Google Play",
+          connectTitle: "اختر طريقة الاتصال",
+          connectDocs: "الوثائق",
+          openConnectDocs: "افتح وثائق الاتصال",
+          recommended: "موصى به",
+          relay: {
+            title: "التتابع",
+            hint: "مشفّر من طرف إلى طرف، امسح رمز QR",
+          },
+          tailscale: {
+            title: "Tailscale",
+            hint: "يتطلب بعض الإعداد",
+          },
         },
       },
     },
-    title: "مرحبا بكم في Paseo",
+    title: "مرحبا بكم في Neko Agent",
     subtitle: "قم بتوصيل جهاز الكمبيوتر الخاص بك للبدء",
     actions: {
       settings: "إعدادات",
@@ -1955,6 +2090,10 @@ export const ar: TranslationResources = {
     allModels: "كل النماذج ({{count}})",
     olderTag: "أقدم",
     allModelsTag: "كل النماذج",
+    standardProviders: "المزوّدون القياسيون",
+    executionProfiles: "ملفات تعريف تشغيل إضافية",
+    traderCodexLabel: "Codex · Sol لـ Trader",
+    traderClaudeLabel: "Claude لـ Trader",
   },
   providerCatalog: {
     title: "إضافة مزود",
@@ -1998,7 +2137,10 @@ export const ar: TranslationResources = {
     waysToConnect: "طرق الاتصال",
     docs: "الوثائق",
     docsAccessibility: "افتح وثائق الاتصال",
-    relay: { title: "التتابع", hint: "دون إعداد، مشفّر من طرف إلى طرف، امسح رمز QR" },
+    relay: {
+      title: "التتابع",
+      hint: "دون إعداد، مشفّر من طرف إلى طرف، امسح رمز QR",
+    },
     tailscale: {
       hint: "اتصال مباشر عبر شبكة tailnet الخاصة بك، أدخل عنوانًا",
       unavailable: "Tailscale لا يعمل على هذا المضيف",
@@ -2104,7 +2246,7 @@ export const ar: TranslationResources = {
       keyChanged: {
         title: "تغيّرت هوية المضيف",
         description:
-          "يستخدم هذا الرابط معرّف المضيف نفسه الخاص بـ «{{label}}»، لكن بمفتاح تشفير مختلف. يحدث هذا إذا أعدت ضبط Paseo على ذلك الجهاز، أو إذا كان شخص ما يحاول انتحال هوية مضيفك.",
+          "يستخدم هذا الرابط معرّف المضيف نفسه الخاص بـ «{{label}}»، لكن بمفتاح تشفير مختلف. يحدث هذا إذا أعدت ضبط Neko Agent على ذلك الجهاز، أو إذا كان شخص ما يحاول انتحال هوية مضيفك.",
         passwordNote:
           "يؤدي استبدال الهوية إلى مسح أي كلمة مرور محفوظة لهذا المضيف. تابع فقط إذا أعدت ضبط هذا المضيف بنفسك.",
         savedKeyLabel: "المفتاح المحفوظ",
@@ -2172,10 +2314,16 @@ export const ar: TranslationResources = {
           "غير قادر على الاتصال. تحقق من المضيف /port ومن إمكانية الوصول إلى البرنامج الخفي.",
         details: "التفاصيل:{{detail}}",
       },
+      helper: "أدخل عنوان خادم Neko Agent.",
+      advanced: {
+        label: "متقدم",
+        show: "عرض متقدم",
+        hide: "إخفاء المتقدمة",
+      },
     },
     remoteSsh: {
       title: "SSH عن بُعد",
-      helper: "الاتصال بخادم Paseo يعمل على المضيف البعيد.",
+      helper: "الاتصال بخادم Neko Agent يعمل على المضيف البعيد.",
       fields: {
         target: "مضيف SSH",
         password: "كلمة مرور الدايمون",
@@ -2194,6 +2342,8 @@ export const ar: TranslationResources = {
         targetRequired: "مضيف SSH مطلوب",
         invalidTarget: "أدخل مضيف ssh:// صالحًا",
         failedToConnect: "تعذر الاتصال عبر SSH. {{detail}}",
+        delegation:
+          "تم حفظ اتصال التطبيق، لكن تعذّر إعداد التفويض. تحقق من خادم Neko Agent المحلي وأعد المحاولة.",
       },
     },
     link: {
@@ -2236,7 +2386,7 @@ export const ar: TranslationResources = {
       enableDescription:
         "يتيح التتابع لهذا الجهاز الاتصال من أي مكان. حركة مرور الإقران مشفرة من طرف إلى طرف.",
       relayDocs: "كيفية عمل التتابع",
-      relayDocsAccessibility: "اقرأ كيفية عمل تتابع Paseo",
+      relayDocsAccessibility: "اقرأ كيفية عمل تتابع Neko Agent",
       enableRelay: "تمكين التتابع",
       enablingRelay: "جارٍ التمكين...",
       notNow: "ليس الآن",
@@ -2244,9 +2394,9 @@ export const ar: TranslationResources = {
         "بدون التتابع، اتصل مباشرة عبر TCP أو Tailscale أو شبكة VPN أخرى. لن يتم إنشاء رمز QR.",
       tailscaleDocs: "إعداد Tailscale",
       tailscaleDocsAccessibility: "اقرأ كيفية الاتصال عبر Tailscale",
-      updateRequired: "حدّث المضيف لتمكين التتابع من Paseo Desktop.",
+      updateRequired: "حدّث المضيف لتمكين التتابع من Neko Agent Desktop.",
       unavailable: "عرض الاقتران غير متاح.",
-      hint: "قم بمسح رمز QR هذا باستخدام Paseo على هاتفك، أو انسخ الرابط أدناه.",
+      hint: "قم بمسح رمز QR هذا باستخدام Neko Agent على هاتفك، أو انسخ الرابط أدناه.",
       securityWarning:
         "تعامل مع رابط الاقتران هذا ككلمة مرور. يمكن لأي شخص يملكه الوصول إلى هذا البرنامج الخفي.",
       qrUnavailable: "رمز QR غير متاح.",
@@ -2270,10 +2420,24 @@ export const ar: TranslationResources = {
       conversation: "ترجيع المحادثة",
       files: "ترجيع الملفات",
       both: "ترجيع المحادثة والملفات",
+      editAnswer: en.rewind.actions.editAnswer,
+      reroll: "إعادة توليد الرد",
+      omitAssistant: "حذف الرد",
+      editMessage: "تعديل الرسالة",
     },
     errors: {
       failed: "فشل في إرجاع الوكيل",
+      editDraft: "احفظ مسودتك الحالية أو امسحها أولًا.",
     },
+    omitAssistantBody:
+      "هل تريد حذف هذا الرد من علامة التبويب وسياقها المستقبلي؟ سيبقى سؤالك والملفات الحالية دون تغيير.",
+    rerollConsent:
+      "هل تريد إنشاء إجابة بديلة باستخدام موفّر هذه المحادثة ونموذجها؟ تبقى الإجابة الأصلية حتى تختار البديل. لن تُشغَّل أدوات أو مهام.",
+    keepOriginal: "الاحتفاظ بالأصلي",
+    useAnswer: "استخدام هذا الرد",
+    editAnswerBody: en.rewind.editAnswerBody,
+    saveAnswer: en.rewind.saveAnswer,
+    answerActions: en.rewind.answerActions,
   },
   diffViewer: {
     empty: "لا توجد تغييرات للعرض",
@@ -2281,7 +2445,7 @@ export const ar: TranslationResources = {
   serviceUrl: {
     title: "افتح الخدمة URL",
     message: "افتح{{url}}؟",
-    inPaseo: "في Paseo",
+    inPaseo: "في Neko Agent",
     externalBrowser: "متصفح خارجي",
     dontAskAgain: "لا تسأل مرة أخرى",
   },
@@ -2335,11 +2499,13 @@ export const ar: TranslationResources = {
         alwaysUseFilename: "استخدام دائمًا لـ {{filename}}",
         option: "{{title}} — {{owner}}",
         builtin: {
-          owner: "Paseo",
+          owner: "Neko Agent",
           markdown: "Markdown",
           html: "HTML",
           image: "صورة",
           source: "المصدر",
+          pdf: en.panels.file.filePanels.builtin.pdf,
+          renderedDocument: en.panels.file.filePanels.builtin.renderedDocument,
         },
       },
       directoryMissing: "لم يتم العثور على دليل Workspace.",
@@ -2432,8 +2598,8 @@ export const ar: TranslationResources = {
       other: "استخدم {{count}} أدوات أخرى",
     },
     paseoCalls: {
-      one: "استدعى Paseo {{count}} مرة",
-      other: "استدعى Paseo {{count}} مرات",
+      one: "استدعى Neko Agent {{count}} مرة",
+      other: "استدعى Neko Agent {{count}} مرات",
     },
     and: "و",
   },
@@ -2452,6 +2618,7 @@ export const ar: TranslationResources = {
     tokens: "رموز{{used}}/{{max}}",
     sessionCost: "تكلفة الجلسة{{cost}}",
     accessibility: "تم استخدام نافذة السياق{{percentage}}%",
+    lastMeasured: "آخر قياس",
   },
   review: {
     feedback: {
@@ -2482,7 +2649,6 @@ export const ar: TranslationResources = {
     checkUsageHint: "ينطبق على {{host}} على جميع الأجهزة",
     off: "التحقق من الاستخدام متوقف على {{host}}.",
     turnOn: "تشغيل",
-
     options: "الإعدادات",
     host: "المضيف",
     refreshFailed: "تعذّر تحديث الاستخدام",
@@ -2593,7 +2759,16 @@ export const ar: TranslationResources = {
       minutesAgo_many: "قبل {{value}} دقيقة",
       minutesAgo_other: "قبل {{value}} دقيقة",
       updated: "تم التحديث {{relativeTime}}",
+      runsOutNow: "ينفد الآن",
+      runsOutIn: "ينفد خلال {{duration}}",
     },
+    cachedReports: en.providerUsage.cachedReports,
+    reconnect: "إعادة الاتصال",
+    reconnectHint: en.providerUsage.reconnectHint,
+    reconnectManual: en.providerUsage.reconnectManual,
+    reconnectFailed: en.providerUsage.reconnectFailed,
+    loginRefreshAvailable:
+      "لم يحدّث Claude Code بيانات الوصول بعد. افتح Claude Code، ثم حدّث بيانات الاستخدام هنا.",
   },
   settings: {
     title: "إعدادات",
@@ -2639,7 +2814,7 @@ export const ar: TranslationResources = {
       backToHosts: "العودة إلى المضيفين",
       routesTitle: "كيف يتصل هذا الجهاز",
       routesInfo:
-        "المسارات المحفوظة التي يستخدمها هذا الجهاز للوصول إلى هذا المضيف. يختار Paseo أسرع مسار متاح.",
+        "المسارات المحفوظة التي يستخدمها هذا الجهاز للوصول إلى هذا المضيف. يختار Neko Agent أسرع مسار متاح.",
       addRoute: "إضافة مسار",
       activeRoute: "نشط",
     },
@@ -2710,7 +2885,7 @@ export const ar: TranslationResources = {
       send: "إرسال",
       sending: "جارٍ الإرسال...",
       sentTitle: "تم إرسال إشعار الاختبار",
-      sentDescription: "سلّم Paseo الإشعار إلى نظام التشغيل.",
+      sentDescription: "سلّم Neko Agent الإشعار إلى نظام التشغيل.",
       sendFailedTitle: "تعذر إرسال إشعار الاختبار",
     },
     hostSections: {
@@ -2733,14 +2908,14 @@ export const ar: TranslationResources = {
     metadataGeneration: {
       title: "إنشاء البيانات الوصفية",
       description:
-        "اختر النموذج والتعليمات التي يستخدمها Paseo لعناوين مساحات العمل وأسماء الفروع ورسائل الالتزام ومسودات طلبات السحب",
+        "اختر النموذج والتعليمات التي يستخدمها Neko Agent لعناوين مساحات العمل وأسماء الفروع ورسائل الالتزام ومسودات طلبات السحب",
       selection: "اختيار النموذج",
       automatic: "تلقائي",
       preferred: "يدوي",
-      automaticHint: "يختار Paseo نموذجًا سريعًا متاحًا",
-      preferredHint: "اختر النموذج الذي يستخدمه Paseo",
+      automaticHint: "يختار Neko Agent نموذجًا سريعًا متاحًا",
+      preferredHint: "اختر النموذج الذي يستخدمه Neko Agent",
       model: "النموذج",
-      modelHint: "يُستخدم هذا النموذج فقط. إذا فشل، لا يجرّب Paseo نموذجًا آخر",
+      modelHint: "يُستخدم هذا النموذج فقط. إذا فشل، لا يجرّب Neko Agent نموذجًا آخر",
       instructions: "التعليمات",
       instructionsHint: "تُطبَّق على جميع البيانات الوصفية المنشأة على هذا المضيف",
       instructionsPlaceholder:
@@ -2790,6 +2965,8 @@ export const ar: TranslationResources = {
         missingKey: "مفتاح API مفقود",
         baseUrl: "عنوان URL الأساسي",
         baseUrlHint: "للخوادم المتوافقة مع OpenAI. اتركه فارغًا لاستخدام OpenAI.",
+        showKey: "إظهار مفتاح API",
+        hideKey: "إخفاء مفتاح API",
       },
       models: {
         loading: "جارٍ تحميل النماذج...",
@@ -2822,10 +2999,10 @@ export const ar: TranslationResources = {
       pluginExecutionBypass: {
         label: "تشغيل الإضافات دون سؤال",
         description:
-          "يمكن لأي مضيف متصل تشغيل تعليمات الإضافات داخل Paseo والوصول إلى المضيفين الآخرين",
+          "يمكن لأي مضيف متصل تشغيل تعليمات الإضافات داخل Neko Agent والوصول إلى المضيفين الآخرين",
         confirmTitle: "تشغيل الإضافات دون سؤال؟",
         confirmMessage:
-          "يمكن لأي مضيف متصل تشغيل تعليمات الإضافات داخل Paseo والوصول إلى المضيفين المتصلين الآخرين. فعّل هذا الخيار فقط إذا كنت تثق بكل مضيف تتصل به.",
+          "يمكن لأي مضيف متصل تشغيل تعليمات الإضافات داخل Neko Agent والوصول إلى المضيفين المتصلين الآخرين. فعّل هذا الخيار فقط إذا كنت تثق بكل مضيف تتصل به.",
         confirmAction: "تفعيل",
       },
       browserData: {
@@ -2891,7 +3068,7 @@ export const ar: TranslationResources = {
       serviceUrls: {
         options: {
           ask: "بسأل",
-          inApp: "في Paseo",
+          inApp: "في Neko Agent",
           external: "متصفح خارجي",
         },
       },
@@ -2984,13 +3161,13 @@ export const ar: TranslationResources = {
         label: "تحديثات التطبيق",
         readyToInstall: "جاهز للتثبيت:{{version}}",
         downloadTitle: "تنزيل تحديث سطح المكتب",
-        downloadMessage: "سيؤدي هذا إلى تنزيل تحديث Paseo وتثبيته على هذا الكمبيوتر",
+        downloadMessage: "سيؤدي هذا إلى تنزيل تحديث Neko Agent وتثبيته على هذا الكمبيوتر",
         downloadConfirm: "تنزيل وتثبيت",
         download: "تنزيل",
         downloadTo: "تنزيل {{version}}",
         downloading: "جارٍ التنزيل...",
         installTitle: "تثبيت تحديث سطح المكتب",
-        installMessage: "يؤدي هذا إلى تحديث Paseo على هذا الكمبيوتر",
+        installMessage: "يؤدي هذا إلى تحديث Neko Agent على هذا الكمبيوتر",
         installConfirm: "تثبيت التحديث",
         update: "تحديث",
         updateTo: "التحديث إلى{{version}}",
@@ -3070,6 +3247,9 @@ export const ar: TranslationResources = {
         contentWidthWide: "عريض",
         contentWidthFull: "كامل",
         contentWidthCustom: "عرض مخصص · {{width}} بكسل",
+        contentWidthAccessibility: "عرض المحتوى بالبكسل",
+        reset: "إعادة تعيين",
+        resetAccessibility: "إعادة عرض المحتوى إلى الافتراضي",
       },
       syntax: {
         title: "بناء الجملة",
@@ -3164,7 +3344,7 @@ export const ar: TranslationResources = {
       commandLine: {
         title: "سطر الأوامر",
         description: "وكلاء التحكم والبرنامج النصي من المحطة الطرفية الخاصة بك",
-        accessibilityLabel: "تثبيت Paseo CLI",
+        accessibilityLabel: "تثبيت Neko Agent CLI",
       },
     },
     permissions: {
@@ -3260,17 +3440,19 @@ export const ar: TranslationResources = {
       },
       pairDevices: {
         rowTitle: "إقران جهاز",
+        title: "إقران الأجهزة",
+        rowHint: "امسح رمز QR ضوئيًا أو انسخ رابطًا لتوصيل هاتفك بهذا المضيف",
       },
       skills: {
         ...en.settings.host.skills,
         sectionTitle: "مهارات التنسيق",
         title: "مهارات التنسيق",
-        description: "علّم وكلاءك كيفية استخدام أدوات Paseo",
+        description: "علّم وكلاءك كيفية استخدام أدوات Neko Agent",
         updateAvailable: "التحديث متاح",
-        updateTitle: "تحديث مهارات Paseo ؟",
-        uninstallTitle: "إلغاء تثبيت مهارات Paseo ؟",
+        updateTitle: "تحديث مهارات Neko Agent ؟",
+        uninstallTitle: "إلغاء تثبيت مهارات Neko Agent ؟",
         uninstallMessage:
-          "يزيل جميع مهارات تنسيق Paseo من ~/.agents و~/.claude و~/.codex و~/.gemini/config.",
+          "يزيل جميع مهارات تنسيق Neko Agent من ~/.agents و~/.claude و~/.codex و~/.gemini/config.",
         choose: "اختيار المهارات",
         chooseAll: "كل المهارات",
         chooseAllHint: "أبقِ جميع المهارات المرفقة مثبتة، بما فيها ما يُضاف لاحقًا.",
@@ -3319,7 +3501,7 @@ export const ar: TranslationResources = {
           },
           browser: {
             title: "المتصفح",
-            hint: "التحكم في علامات تبويب متصفح Paseo بما في ذلك الجلسات المسجّل الدخول إليها. فعّل هذا الخيار فقط للوكلاء الموثوقين.",
+            hint: "التحكم في علامات تبويب متصفح Neko Agent بما في ذلك الجلسات المسجّل الدخول إليها. فعّل هذا الخيار فقط للوكلاء الموثوقين.",
           },
         },
       },
@@ -3328,7 +3510,7 @@ export const ar: TranslationResources = {
         unavailable: "اتصل بهذا المضيف لإدارة التنسيق",
         enableTools: {
           title: "تمكين الأدوات",
-          hint: "يسمح لـ Paseo والإضافات بتوفير الأدوات للوكلاء.",
+          hint: "يسمح لـ Neko Agent والإضافات بتوفير الأدوات للوكلاء.",
           accessibilityLabel: "تمكين الأدوات",
           updateFailed: "تعذر تحديث الأدوات.",
         },
@@ -3362,6 +3544,9 @@ export const ar: TranslationResources = {
       },
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",
+        archiveAfterMergeTitle: "أرشفة مساحات العمل بعد دمج طلب السحب",
+        archiveAfterMergeHint: "أرشفة مساحات عمل Neko Agent التي لا تحتوي على تغييرات غير محفوظة تلقائيًا عند دمج طلب السحب الخاص بها.",
+        archiveUpdateFailed: "تعذّر تحديث إعدادات مساحة العمل",
       },
       terminalProfiles: {
         unavailable: "Connect to this host to manage terminal profiles",
@@ -3476,10 +3661,10 @@ export const ar: TranslationResources = {
             "هذا المضيف غير متصل. انتظر حتى يصبح متصلاً بالإنترنت قبل إعادة التشغيل.",
           offlineTitle: "Host غير متصل",
           offlineMessage:
-            "هذا المضيف غير متصل.  يقوم Paseo بإعادة الاتصال تلقائيًا - انتظر حتى يتم الاتصال بالإنترنت مرة أخرى قبل إعادة التشغيل.",
+            "هذا المضيف غير متصل.  يقوم Neko Agent بإعادة الاتصال تلقائيًا - انتظر حتى يتم الاتصال بالإنترنت مرة أخرى قبل إعادة التشغيل.",
           requestFailedTitle: "خطأ",
           requestFailedMessage:
-            "فشل في إرسال طلب إعادة التشغيل.  يقوم Paseo بإعادة الاتصال تلقائيًا - حاول مرة أخرى بمجرد ظهور المضيف على أنه متصل بالإنترنت.",
+            "فشل في إرسال طلب إعادة التشغيل.  يقوم Neko Agent بإعادة الاتصال تلقائيًا - حاول مرة أخرى بمجرد ظهور المضيف على أنه متصل بالإنترنت.",
           closeTerminals: "إعادة التشغيل وإغلاق الطرفيات",
           closeTerminalsHint: "يعيد التشغيل ويغلق أيضًا كل الطرفيات المفتوحة على هذا المضيف.",
           closeTerminalsConfirmMessage:
@@ -3488,7 +3673,7 @@ export const ar: TranslationResources = {
         },
         update: {
           desktopManagedHint:
-            "يدير Paseo Desktop هذا البرنامج الخفي. حدّث Paseo Desktop على المضيف.",
+            "يدير Neko Agent Desktop هذا البرنامج الخفي. حدّث Neko Agent Desktop على المضيف.",
           title: "Update daemon",
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
@@ -3526,6 +3711,24 @@ export const ar: TranslationResources = {
           errorMessage: "غير قادر على إزالة المضيف",
           localErrorMessage: "Unable to remove localhost connection",
         },
+      },
+      metrics: {
+        title: "حالة المضيف",
+        cpu: "استخدام المعالج",
+        memory: "ضغط الذاكرة",
+        systemDisk: "المساحة المتاحة على قرص النظام",
+        mountedDisk: "المساحة المتاحة على {{name}}",
+        leads: "الوكلاء الرئيسيون قيد التشغيل",
+        normal: "عادي",
+        warning: "تحذير",
+        critical: "حرج",
+        unavailable: "غير متاح",
+        unsupported: "حدّث هذا المضيف لعرض المقاييس.",
+        loading: "جارٍ انتظار مقاييس المضيف…",
+        failed: "تعذّر جلب المقاييس.",
+        disconnected: "غير متصل",
+        sampledAt: "آخر قياس: {{time}}",
+        staleAt: "آخر قياس (غير مباشر): {{time}}",
       },
     },
     providers: {
@@ -3600,6 +3803,7 @@ export const ar: TranslationResources = {
         title: "النماذج",
         custom: "نماذج مخصصة",
         updated: "تم تحديث{{time}}",
+        discovered: "اكتشف",
       },
       installation: {
         title: "التثبيت",
@@ -3693,7 +3897,7 @@ export const ar: TranslationResources = {
         newScript: "نص جديد",
         editScript: "تحرير{{name}}",
         runAsService: "تشغيل كخدمة",
-        serviceHint: "يشرف Paseo على العملية ويعين منفذًا عبر $PASEO_PORT",
+        serviceHint: "يشرف Neko Agent على العملية ويعين منفذًا عبر $PASEO_PORT",
         actions: {
           add: "إضافة البرنامج النصي",
           edit: "يحرر",
@@ -3702,7 +3906,7 @@ export const ar: TranslationResources = {
       },
       metadata: {
         title: "توليد البيانات الوصفية",
-        info: "تعليمات خاصة بالمشروع يتم إدخالها في الذكاء الاصطناعي الذي يستخدمه Paseo لإنشاء بيانات التعريف - استخدمها لفرض اصطلاحات فريقك مثل تسمية الفرع أو نمط الالتزام أو تنسيق PR",
+        info: "تعليمات خاصة بالمشروع يتم إدخالها في الذكاء الاصطناعي الذي يستخدمه Neko Agent لإنشاء بيانات التعريف - استخدمها لفرض اصطلاحات فريقك مثل تسمية الفرع أو نمط الالتزام أو تنسيق PR",
         branchName: "اسماء الفروع",
         branchNamePlaceholder: "بادئة الفروع بـ fet/ أو Fix/, mb/ للفروع الشخصية",
         commitMessage: "ارتكاب الرسائل",
@@ -3725,5 +3929,50 @@ export const ar: TranslationResources = {
         cancel: "يلغي",
       },
     },
+  },
+  avatar: avatarTranslations["ar"],
+  developmentReview: en.developmentReview,
+  localAppUpdate: {
+    ...en.localAppUpdate,
+    prepared: "التحديث جاهز، لكنه غير متاح للتثبيت بعد",
+    version: "App version {{version}}",
+    developmentBuild: "Development build: {{label}}",
+    updateAndRestart: "Update and restart",
+    updating: "Requesting update",
+  },
+  pdfViewer: en.pdfViewer,
+  documentPreview: en.documentPreview,
+  fileCitation: en.fileCitation,
+  voiceCall: en.voiceCall,
+  supervisedUpdate: en.supervisedUpdate,
+  leadIdentity: en.leadIdentity,
+  workspaceSessionDeletion: en.workspaceSessionDeletion,
+  browserDock: en.browserDock,
+  connectedDevices: en.connectedDevices,
+  localSessions: en.localSessions,
+  sessionRecordDeletion: en.sessionRecordDeletion,
+  assistantLifecycle: en.assistantLifecycle,
+  defaultAssistant: {
+    ...en.defaultAssistant,
+    title: "الوكيل الرئيسي",
+  },
+  voiceSetup: en.voiceSetup,
+  projectLeads: {
+    pendingApprovals: "بانتظار الموافقة: {{count}}",
+    reviewRemoteApproval: "{{lead}} · مراجعة طلب الموافقة",
+    setMaintenance: "تعيين هذا القائد لصيانة Neko Agent",
+    clearMaintenance: "إيقاف توجيه صيانة Neko Agent",
+    maintenanceConfirmation:
+      "اختر قائدًا لديه مساحة تطوير Neko Agent معزولة. سيتلقى تقارير الأعطال المنقحة من القادة الآخرين.",
+    title: "قادة المشاريع",
+    supervisor: "المنسق",
+    unavailable: "قائد المشروع غير متاح",
+    remoteOffline: "{{lead}} · المضيف غير متصل",
+    remoteChecking: "{{lead}} · جارٍ التحقق من الربط",
+    unlinkMissing: "إزالة الربط القديم: {{lead}}",
+    unlink: "إلغاء ربط {{lead}}",
+    link: "ربط قائد مشروع حالي",
+    none: "لا يوجد قادة مؤهلون على هذا المضيف",
+    disconnected: "المضيف غير متصل",
   },
 };

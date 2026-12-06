@@ -832,7 +832,8 @@ export function BrowserPane({
     routingMode: browser?.routingMode,
     profileSlug,
   });
-  const activePartition = proxyState.kind === "ready" ? proxyState.partition : null;
+  const isAgentBrowser = Boolean(browser?.agentScopeKey);
+  const activePartition = !isAgentBrowser && proxyState.kind === "ready" ? proxyState.partition : null;
   const browserViewport = browser?.viewport ?? RESPONSIVE_BROWSER_VIEWPORT;
   const browserViewportRef = useRef(browserViewport);
   browserViewportRef.current = browserViewport;
@@ -965,7 +966,9 @@ export function BrowserPane({
 
     const host = webviewHostRef.current;
     const clip = webviewClipRef.current;
-    if (!activePartition) {
+
+    const agentScoped = isAgentBrowser;
+    if (!activePartition && !agentScoped) {
       host?.replaceChildren();
       removeResidentBrowserWebview(browserId);
       webviewRef.current = null;
@@ -983,12 +986,15 @@ export function BrowserPane({
       currentUrl,
       browserErrorLabelsRef.current,
     );
-    const webview = acquirePartitionedWebview({
-      browserId,
-      workspaceId,
-      partition: activePartition,
-      initialUrl: initialUnsafeNavigationMessage ? "about:blank" : currentUrl,
-    });
+    const resident = agentScoped ? takeResidentBrowserWebview(browserId) : null;
+    if (agentScoped && !resident) return;
+    const webview = (resident ??
+      acquirePartitionedWebview({
+        browserId,
+        workspaceId,
+        partition: activePartition!,
+        initialUrl: initialUnsafeNavigationMessage ? "about:blank" : currentUrl,
+      })) as ElectronWebview;
     webviewRef.current = webview;
     const onRegistered = () => {
       if (webview.dataset.registeredPartition && queuedNavigationUrlRef.current) {
@@ -999,12 +1005,16 @@ export function BrowserPane({
     };
     onRegistered();
     webview.addEventListener("paseo-profile-registered", onRegistered);
-    releaseResidentBrowserWebview(browserId, webview);
-    if (isPresentedRef.current) {
-      presentBrowserWebview(browserId, webview, host, clip, browserViewportRef.current);
-    } else {
-      applyInactiveBrowserWebviewViewport(browserId, webview, browserViewportRef.current);
-    }
+
+    if (!agentScoped) releaseResidentBrowserWebview(browserId, webview);
+    presentBrowserWebview(
+      browserId,
+      webview,
+      host,
+      clip,
+      browserViewportRef.current,
+      isPresentedRef.current,
+    );
     const sizeObserver =
       typeof ResizeObserver === "undefined"
         ? null
@@ -1170,7 +1180,7 @@ export function BrowserPane({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activePartition, browserId, onFocusPane, workspaceId]);
+  }, [activePartition, browserId, isAgentBrowser, onFocusPane, workspaceId]);
 
   useEffect(() => {
     const webview = webviewRef.current;
@@ -1184,7 +1194,7 @@ export function BrowserPane({
     const host = webviewHostRef.current;
     const clip = webviewClipRef.current;
     if (host && clip) {
-      presentBrowserWebview(browserId, webview, host, clip, browserViewport);
+      presentBrowserWebview(browserId, webview, host, clip, browserViewport, isPresented);
     }
     if (browserViewport.mode === "fixed") {
       rememberBrowserWebviewSize({
@@ -1782,7 +1792,7 @@ export function BrowserPane({
             <RotateCw size={16} color={theme.colors.foregroundMuted} />
           </ToolbarButton>
         </View>
-        {proxyState.isRemoteHost ? (
+        {proxyState.isRemoteHost && !isAgentBrowser ? (
           <BrowserRoutingButton
             serverId={serverId}
             state={proxyState}
@@ -1805,13 +1815,15 @@ export function BrowserPane({
             initialValue={draftUrl}
           />
         </View>
-        <ProfileSelector
-          selectedSlug={profileSlug}
-          catalog={catalog.data ?? []}
-          triggerStyle={profileTriggerStyle}
-          onSelect={selectProfile}
-          refresh={refreshProfiles}
-        />
+        {!isAgentBrowser ? (
+          <ProfileSelector
+            selectedSlug={profileSlug}
+            catalog={catalog.data ?? []}
+            triggerStyle={profileTriggerStyle}
+            onSelect={selectProfile}
+            refresh={refreshProfiles}
+          />
+        ) : null}
         <View style={styles.chromeRight}>
           <DeviceSizeMenu
             selectedId={selectedDeviceSizeId}
@@ -1861,12 +1873,12 @@ export function BrowserPane({
           </ToolbarButton>
         </View>
       </View>
-      {catalog.error || browser?.lastError ? (
+      {(!isAgentBrowser && catalog.error) || browser?.lastError ? (
         <View style={styles.errorRow}>
           <Text numberOfLines={1} style={errorTextStyle}>
             {browser?.lastError ?? t("workspace.browser.profiles.loadFailed")}
           </Text>
-          {!browser?.lastError && catalog.error ? (
+          {!isAgentBrowser && !browser?.lastError && catalog.error ? (
             <Button variant="ghost" size="sm" onPress={refreshProfiles}>
               {t("common.actions.retry")}
             </Button>
@@ -1878,7 +1890,7 @@ export function BrowserPane({
         style={webviewWrapStyle}
         testID={`browser-webview-clip-${browserId}`}
       >
-        {proxyState.kind === "ready" ? (
+        {proxyState.kind === "ready" || isAgentBrowser ? (
           <>
             {createElement("div", {
               ref: setWebviewHostNode,

@@ -1,3 +1,4 @@
+import { traceAttachmentOperation } from "@/attachments/operation-diagnostics";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
 
 interface ClipboardImage {
@@ -23,6 +24,19 @@ export async function readClipboardImage(
 
   return {
     source: { kind: "data_url", dataUrl: image.data },
+    mimeType: "image/png",
+    fileName: "clipboard.png",
+  };
+}
+
+/** Read only after an explicit selection of the desktop paste command. */
+export async function readDesktopClipboardImage(
+  readImage: () => Promise<string | null>,
+): Promise<PickedImageAttachmentInput | null> {
+  const base64 = await traceAttachmentOperation("read-native-clipboard-image", readImage);
+  if (!base64) return null;
+  return {
+    source: { kind: "data_url", dataUrl: `data:image/png;base64,${base64}` },
     mimeType: "image/png",
     fileName: "clipboard.png",
   };

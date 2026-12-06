@@ -442,6 +442,22 @@ describe("pickAndPersistImages", () => {
 });
 
 describe("dispatchComposerAgentMessage", () => {
+  it("removes the old optimistic row when the host continues in a different segment", async () => {
+    const client = createFakeSendClient();
+    client.sendAgentMessage = async () => ({ destinationAgentId: "successor" });
+    const stream = createFakeStream();
+    await dispatchComposerAgentMessage({
+      client,
+      agentId: "original",
+      text: "continue",
+      attachments: [],
+      encodeImages: async () => [],
+      submission: stream,
+    });
+    expect(readSubmission(stream, "original").tail).toEqual([]);
+    expect(readSubmission(stream, "original").head).toEqual([]);
+  });
+
   it("forwards the configured active-turn intent without provider capability checks", async () => {
     const client = createFakeSendClient();
     const stream = createFakeStream();
@@ -1265,6 +1281,73 @@ describe("findForgeItemByOption / isAttachmentSelectedForForgeItem", () => {
 });
 
 describe("file upload preparation", () => {
+  it("cancels a pending local read and never uploads bytes that resolve later", async () => {
+    const controller = new AbortController();
+    let finishRead!: (bytes: Uint8Array) => void;
+    const readBytes = () =>
+      new Promise<Uint8Array>((resolve) => {
+        finishRead = resolve;
+      });
+    const uploadFile = vi.fn();
+    const pending = uploadFileAttachments({
+      files: [{ fileName: "pending.png", mimeType: "image/png", readBytes }],
+      client: { sendAgentMessage: async () => {}, uploadFile },
+      signal: controller.signal,
+    });
+    const canceled = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    controller.abort();
+    await canceled;
+    finishRead(new Uint8Array([1]));
+    await Promise.resolve();
+    expect(uploadFile).not.toHaveBeenCalled();
+  });
+
+  it("drops a late daemon acknowledgement after cancel and can attach a later file", async () => {
+    const controller = new AbortController();
+    const response = {
+      requestId: "fixture",
+      error: null,
+      file: {
+        type: "uploaded_file" as const,
+        id: "fixture",
+        fileName: "test.png",
+        mimeType: "image/png",
+        size: 1,
+        path: "/uploads/fixture.png",
+      },
+    };
+    let acknowledge!: (value: typeof response) => void;
+    const uploadFile = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            acknowledge = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(response);
+    const args = {
+      files: [
+        {
+          fileName: "test.png",
+          mimeType: "image/png",
+          readBytes: async () => new Uint8Array([1]),
+        },
+      ],
+      client: { sendAgentMessage: async () => {}, uploadFile },
+    };
+    const pending = uploadFileAttachments({ ...args, signal: controller.signal });
+    await vi.waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(1));
+    const canceled = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    controller.abort();
+    await canceled;
+    acknowledge(response);
+    await expect(uploadFileAttachments(args)).resolves.toEqual([
+      { kind: "file", attachment: response.file },
+    ]);
+    expect(uploadFile).toHaveBeenCalledTimes(2);
+  });
+
   it("waits for file bytes and daemon acknowledgement before returning the attachment", async () => {
     let resolveRead!: (bytes: Uint8Array) => void;
     const read = new Promise<Uint8Array>((resolve) => {
@@ -1296,8 +1379,7 @@ describe("file upload preparation", () => {
     });
     expect(sent).toEqual([]);
     resolveRead(new Uint8Array([1, 2]));
-    await Promise.resolve();
-    expect(sent).toEqual(["sample.bin"]);
+    await vi.waitFor(() => expect(sent).toEqual(["sample.bin"]));
     expect(completed).toBe(false);
     const file = {
       type: "uploaded_file" as const,

@@ -69,10 +69,10 @@ export class V2Timeline {
     messages: SessionMessageInfo[],
     publish: (event: AgentStreamEvent) => void,
     published?: (message: SessionMessageInfo) => void,
-    options?: { startIndex?: number },
+    options?: { startIndex?: number; skipMessage?: (message: SessionMessageInfo) => boolean },
   ): Promise<void> {
     const result = this.pendingMessages.then(() =>
-      this.publishMessages(messages, publish, published, options?.startIndex ?? 0),
+      this.publishMessages(messages, publish, published, options?.startIndex ?? 0, options?.skipMessage),
     );
     this.pendingMessages = result.catch(() => {});
     return result;
@@ -83,6 +83,7 @@ export class V2Timeline {
     publish: (event: AgentStreamEvent) => void,
     published?: (message: SessionMessageInfo) => void,
     rawStartIndex = 0,
+    skipMessage?: (message: SessionMessageInfo) => boolean,
   ): Promise<void> {
     const startIndex = Math.max(0, Math.min(rawStartIndex, messages.length));
     const state: TimelineState = { structured: false, accepted: false, userId: undefined };
@@ -97,6 +98,7 @@ export class V2Timeline {
     }
     for (let i = startIndex; i < messages.length; i++) {
       const message = messages[i];
+      if (skipMessage?.(message)) continue;
       const timestamp = new Date(message.time.created).toISOString();
       const push = (item: AgentTimelineItem) =>
         publish({ type: "timeline", provider: "opencode", item, timestamp });

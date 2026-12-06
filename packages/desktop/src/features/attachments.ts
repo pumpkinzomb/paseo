@@ -3,6 +3,11 @@ import path from "node:path";
 import { resolvePaseoHome } from "@getpaseo/server/daemon-control";
 
 const ATTACHMENTS_DIRNAME = "desktop-attachments";
+// A different window can ask for GC from a snapshot taken before a screenshot
+// or dialog-selected file has reached its draft. Keep recent writes out of
+// automatic GC while renderers are publishing/recovering those references.
+// Explicit user removal still deletes the managed file immediately.
+const RECENT_ATTACHMENT_GRACE_MS = 10 * 60 * 1000;
 const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 const EXTENSION_PATTERN = /^\.[A-Za-z0-9]{1,16}$/;
 
@@ -174,11 +179,25 @@ export async function garbageCollectManagedAttachmentFiles(input: {
     : new Set<string>();
 
   const entries = await readdir(dirPath, { withFileTypes: true });
-  const toDelete = entries.filter(
+  const cutoff = Date.now() - RECENT_ATTACHMENT_GRACE_MS;
+  const candidates = entries.filter(
     (entry) => entry.isFile() && !referencedIds.has(path.parse(entry.name).name),
   );
-
-  await Promise.all(toDelete.map((entry) => rm(path.join(dirPath, entry.name), { force: true })));
-
-  return toDelete.length;
+  const deletions = await Promise.all(
+    candidates.map(async (entry) => {
+      const candidate = path.join(dirPath, entry.name);
+      try {
+        // Birth time catches images copied from older files even if their
+        // source modification time was preserved.
+        const info = await stat(candidate);
+        if (Math.max(info.mtimeMs, info.ctimeMs, info.birthtimeMs) > cutoff) return 0;
+        await rm(candidate, { force: true });
+        return 1;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+        throw error;
+      }
+    }),
+  );
+  return deletions.reduce<number>((sum, deleted) => sum + deleted, 0);
 }

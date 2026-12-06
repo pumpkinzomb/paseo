@@ -131,6 +131,16 @@ const manifests = {
     resourceKey: (target) => target.draftId,
     public: null,
   },
+  avatar: {
+    kind: "avatar",
+    supportedHosts: ["main", "explorer"],
+    showCloseButton: true,
+    singleton: false,
+    oneTabPerInstance: false,
+    compactSheet: null,
+    resourceKey: (target) => (target.agentId ? `agent:${target.agentId}` : "choose"),
+    public: null,
+  },
   agent: {
     kind: "agent",
     supportedHosts: ["main", "explorer"],

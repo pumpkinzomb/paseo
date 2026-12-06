@@ -1,3 +1,7 @@
+import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
+import type { AvatarGestureAudit, AvatarActionAudit } from "@getpaseo/protocol/avatar-gesture";
+import type { NativeVoiceConnection, NativeVoiceEvent } from "./native-voice.js";
+import type { AvatarReactionRequest, AvatarReactionResult } from "./avatar-reaction.js";
 import type {
   AgentMetric,
   AgentOptionControl,
@@ -427,14 +431,32 @@ export interface PluginTimelineItem {
 }
 
 export type AgentTimelineItem =
-  | { type: "user_message"; text: string; messageId?: string; clientMessageId?: string }
-  | { type: "assistant_message"; text: string; messageId?: string }
+  | {
+      type: "user_message";
+      avatarGesture?: AvatarGestureAudit;
+      avatarAction?: AvatarActionAudit;
+      voiceCallId?: string;
+      source?: string;
+      confirmedPlainUserText?: true;
+      leadReaction?: LeadMessageReaction;
+      text: string;
+      messageId?: string;
+      clientMessageId?: string;
+    }
+  | {
+      type: "assistant_message";
+      voiceCallId?: string;
+      source?: string;
+      text: string;
+      messageId?: string;
+    }
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem
   | { type: "todo"; items: AgentTaskItem[] }
   | { type: "error"; message: string }
   | {
       type: "notification";
+      voiceCallId?: string;
       level: "info" | "warning" | "error";
       message: string;
     }
@@ -743,6 +765,10 @@ export interface AgentSessionConfig {
   daemonAppendSystemPrompt?: string;
   /** Plugin instructions for this launch; never persisted. */
   pluginAppendSystemPrompt?: string[];
+  /** Runtime-only host instruction profile; never persisted or accepted from the wire. */
+  instructionProfile?: "paseo-lead";
+  /** Host-only: the historical working path when a native conversation resumes in a safe local directory. */
+  detachedLeadProjectCwd?: string;
   modeId?: string;
   model?: string;
   thinkingOptionId?: string;
@@ -757,7 +783,14 @@ export interface AgentSessionConfig {
   internal?: boolean;
 }
 
+export interface AgentImageStore {
+  materialize(image: { data: string; mimeType: string | null }): Promise<{ path: string }>;
+  resolvePath(source: string): Promise<string | null>;
+}
+
 export interface AgentLaunchContext {
+  /** Runtime-only storage capability for a daemon-owned conversation workspace. */
+  images?: AgentImageStore;
   /** Launch-only instructions contributed by plugins. */
   appendSystemPrompt?: string[];
   /** Launch-only plugin MCP servers and their owners; never persisted. */
@@ -835,9 +868,61 @@ export interface ProviderUsageEnvironment {
   launch?: Pick<import("@getpaseo/plugin/server/provider").ProviderLaunch, "command" | "args">;
 }
 
+export interface LatestPlainAssistantTarget {
+  assistantMessageId: string;
+  userProviderMessageId: string;
+  userMessageId: string;
+  userText: string;
+}
+
+export interface LatestPostToolAssistantTarget extends LatestPlainAssistantTarget {
+  additionalUserInputs?: readonly { providerMessageId: string; text: string }[];
+}
+
+export interface LatestAssistantAlternativeInput extends LatestPostToolAssistantTarget {
+  signal: AbortSignal;
+  postTool?: true;
+}
+
+export interface LatestAssistantAlternative {
+  text: string;
+  model: string;
+  sourceContextFingerprint?: string;
+  /** Native providers that cannot insert selected text may offer a verified complete fork. */
+  nativeCandidate?: {
+    /** Re-prove exact provider authority, source head and owned branch before swapping the handle. */
+    adopt(): Promise<void>;
+    /** Idempotent; must never remove the original, an adopted branch, or any uncertain branch. */
+    discard(): Promise<void>;
+  };
+}
+
+export interface ProjectRetrospectiveRequest {
+  evidence: readonly { id: string; kind: string; text: string }[];
+  memory: readonly string[];
+  signal: AbortSignal;
+}
+
+export interface ProjectRetrospectiveProposal {
+  lesson: string;
+  evidenceIds: string[];
+}
+
 export interface AgentSession {
   /** Persist the session's current handle immediately after an interactive resume. */
   readonly persistenceUpdatedOnResume?: boolean;
+  /** No-tool proposal lane; never starts or steers the provider conversation. */
+  proposeProjectRetrospective?(
+    request: ProjectRetrospectiveRequest,
+  ): Promise<ProjectRetrospectiveProposal | null>;
+  /** Purpose-owned response lane; never starts or steers this session's work turn. */
+  reactToAvatar?(request: AvatarReactionRequest): Promise<AvatarReactionResult>;
+  listNativeVoices?(): Promise<string[]>;
+  startNativeVoice?(
+    offerSdp: string,
+    emit: (event: NativeVoiceEvent) => void,
+    voice?: string,
+  ): Promise<NativeVoiceConnection>;
   usageSession?(): AgentUsageSession | null;
   readonly provider: AgentProvider;
   readonly id: string | null;
@@ -876,12 +961,36 @@ export interface AgentSession {
    * still uncertain.
    */
   interrupt(): Promise<void>;
+  interruptForInstalledUpdate?(assertCurrent: () => void): Promise<void>;
   /** Stop one currently owned background item and wait for provider confirmation. */
   stopBackgroundWork?(id: string): Promise<void>;
   /** True only when releasing this runtime loses no background work or pending replies.
    * An optional additional veto: missing methods use daemon baseline eligibility;
    * implemented checks that reject or return false keep the runtime resident. */
   canStopRuntime?(): Promise<boolean>;
+  runManagedCompaction?(): Promise<void>;
+  canRunAutomaticCompaction?(): Promise<boolean>;
+  /** Optional exact native evidence; no support is inferred from an ordinary interrupt. */
+  drainBackgroundForInstalledUpdate?(
+    expected: AgentPersistenceHandle,
+    assertCurrent: () => void,
+  ): Promise<"ready" | "blocked">;
+  /** Wait only for already-dispatched provider cleanup after the verified update interrupt. */
+  waitForInstalledUpdateInterrupt?(): Promise<void>;
+  /** Verified installed-update caller only. Discards just the identified
+   * application-local proposal; not a permission response or provider request. */
+  discardLeadPlanForInstalledUpdate?(requestId: string): boolean;
+  peekLeadPlanForInstalledUpdate?(): string | null;
+  /** Read-only proof these exact pending replies are recoverable from the incumbent snapshot. */
+  getInstalledUpdateRestartablePermissionIds?(
+    persisted: AgentPersistenceHandle | null,
+  ): readonly string[];
+  /** Typed native evidence for installed update feedback; no command text. */
+  probeRuntimeStop?(
+    persisted?: AgentPersistenceHandle | null,
+  ): Promise<
+    "ready" | "codex_background_command" | "runtime_settling" | "approval_pending" | "unknown"
+  >;
   /**
    * True while work this session started will start another turn by itself, such as a
    * background task that reports back when it ends. Recurring triggers do not count.
@@ -915,6 +1024,26 @@ export interface AgentSession {
    * rejection leaves the outcome unknown, and Paseo judges it later from the prompts `streamHistory`
    * replays once the session is resumed.
    */
+  editLatestPostToolAnswer?(
+    input: LatestPostToolAssistantTarget & {
+      replacement?: string;
+      assertAuthorized?: () => void;
+      commitBinding?: (handle: AgentPersistenceHandle) => Promise<void>;
+      expectedContextFingerprint?: string;
+    },
+  ): Promise<void>;
+  omitLatestAssistantResponse?(
+    input: LatestPlainAssistantTarget & { replacement?: string },
+  ): Promise<void>;
+  /**
+   * Provider-native, read-only alternative for an exact finished plain turn.
+   * Uses this session's configured provider and account without a second credential.
+   * Never runs a work turn, dispatches tools, or mutates the original conversation.
+   * Report unsupported if those guarantees or target provenance cannot be established.
+   */
+  sampleLatestAssistantAlternative?(
+    input: LatestAssistantAlternativeInput,
+  ): Promise<LatestAssistantAlternative>;
   revertConversation?(input: { messageId: string }): Promise<ConversationRewindResult | void>;
   revertFiles?(input: { messageId: string }): Promise<void>;
   /** `revertConversation` plus file changes, with the same outcome contract. */
@@ -1008,6 +1137,10 @@ export type AgentClientAvailability =
   | { status: "error"; message: string };
 
 export interface AgentClient {
+  readOriginalLeadHistory?(
+    handle: AgentPersistenceHandle,
+    options: { allowSourceRoot: boolean },
+  ): Promise<import("./providers/codex/original-thread-history.js").OriginalCodexHistory>;
   resolveUsageLaunch?(): Promise<
     import("@getpaseo/plugin/server/provider").ProviderLaunch | undefined
   >;
@@ -1019,6 +1152,27 @@ export interface AgentClient {
   supportsLaunchWrap?: boolean;
   /** Throw unless the live provider runtime can apply a wrap. Plugin providers connect to learn it. */
   requireLaunchWrap?(): Promise<void>;
+  /** Optional read-only recovery of an exact native context measurement. Must never start a session. */
+  readPersistedSessionContext?(options: {
+    sessionId: string;
+    cwd: string;
+    model: string;
+    env?: Record<string, string>;
+  }): Promise<AgentUsage | undefined>;
+  /** A named account explicitly fixed by this provider or its launch environment. */
+  hasExplicitAccountProfile?(env?: Record<string, string>): boolean;
+  /** Native capability to inspect an isolated profile for routing, without sending a turn. */
+  accountProfileUsageScope?(input: {
+    profile: string;
+    config: AgentSessionConfig;
+    env?: Record<string, string>;
+  }): Promise<(Omit<AgentUsageSession, "sessionKey"> & { sourceId: string }) | null>;
+  /** A configured subscription route that can be inspected without starting a session. */
+  configuredUsageScope?(options: {
+    model?: string;
+    env?: Record<string, string>;
+    metadata?: Record<string, unknown>;
+  }): Omit<AgentUsageSession, "sessionKey"> | null;
   /**
    * Create the agent with `config.providerOptions` (defaults already merged in). Emit nothing
    * about options while creating. If the agent ended up different from the options, say so in the
@@ -1103,6 +1257,20 @@ export interface AgentClient {
    * Called when Paseo archives an agent so the provider's own UI reflects the same state.
    */
   archiveNativeSession?(handle: AgentPersistenceHandle): Promise<void>;
+  /** Provider-specific exact descendants from persisted history, without resuming the conversation. */
+  inspectNativeTaskDeletion?(
+    handle: AgentPersistenceHandle,
+    context: { cwd: string; env?: Record<string, string> },
+  ): Promise<string[]>;
+  /** Permanent provider deletion. Errors must propagate; never substitute archive. */
+  deleteNativeSession?(
+    handle: AgentPersistenceHandle,
+    context?: {
+      env?: Record<string, string>;
+      cwd?: string;
+      task?: { cwd: string; validateDescendants(ids: string[]): Promise<void> };
+    },
+  ): Promise<void>;
   /**
    * Unarchive a durable native session in the provider.
    * Called before Paseo clears its archived flag so provider resume can succeed.

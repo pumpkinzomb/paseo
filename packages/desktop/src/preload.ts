@@ -1,7 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { BrowserKeyboardPolicy } from "./features/browser-keyboard/index.js";
-import type { HostTransportSpec } from "@getpaseo/protocol/host-target";
-import type { BrowserProxyStatusSnapshot } from "./features/browser-proxy/index.js";
+import type {
+  BrowserProxyStatusSnapshot,
+  BrowserProxyTarget,
+} from "./features/browser-proxy/index.js";
 import type { DesktopWindowChromeMode } from "./window/chrome.js";
 
 // This preload runs in Electron's sandbox and is tsc-compiled (not bundled), so it MUST
@@ -34,15 +36,46 @@ interface AttachedBrowserRegistration {
   browserId: string;
   workspaceId: string;
   webContentsId: number;
+  agentScope?: {
+    serverId: string;
+    workspaceId: string;
+    agentId: string;
+    networkMode?: "remote-loopback" | "remote-public";
+  };
 }
 
 contextBridge.exposeInMainWorld("paseoDesktop", {
+  localUpdate: {
+    status: () => ipcRenderer.invoke("local-update:status"),
+    cancel: () => ipcRenderer.invoke("local-update:cancel"),
+    request: (token: string) => {
+      if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+        return Promise.reject(new Error("Invalid local update token"));
+      }
+      return ipcRenderer.invoke("local-update:request", token);
+    },
+  },
+  usageAuth: {
+    start: (sourceId: string) => ipcRenderer.invoke("paseo:usage:authenticate", sourceId),
+  },
   platform: process.platform,
+  clipboard: {
+    readImageForPaste: () =>
+      ipcRenderer.invoke("paseo:clipboard:readImageForPaste") as Promise<string | null>,
+  },
+  microphone: {
+    getStatus: () => ipcRenderer.invoke("paseo:microphone:status") as Promise<string>,
+    requestAccess: () => ipcRenderer.invoke("paseo:microphone:request") as Promise<string>,
+  },
   windowChromeMode: readWindowChromeMode(),
   browserHostLabel: readArgValue("--paseo-browser-host-label="),
   browserHostInstanceId: readArgValue("--paseo-browser-host-instance-id="),
   invoke: (command: string, args?: Record<string, unknown>) =>
     ipcRenderer.invoke("paseo:invoke", command, args),
+  attachments: {
+    invoke: (command: string, args: Record<string, unknown>) =>
+      ipcRenderer.invoke("paseo:attachments:invoke", command, args),
+  },
   getPendingOpenProject: () =>
     ipcRenderer.invoke("paseo:get-pending-open-project") as Promise<string | null>,
   agentNavigation: {
@@ -133,6 +166,8 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
     createProfile: (input: unknown) => ipcRenderer.invoke("paseo:browser:create-profile", input),
     renameProfile: (input: unknown) => ipcRenderer.invoke("paseo:browser:rename-profile", input),
     removeProfile: (input: unknown) => ipcRenderer.invoke("paseo:browser:remove-profile", input),
+    prepareAgentProfile: (input: NonNullable<AttachedBrowserRegistration["agentScope"]>) =>
+      ipcRenderer.invoke("paseo:browser:prepare-agent-profile", input),
     registerAttachedBrowser: (input: AttachedBrowserRegistration) =>
       ipcRenderer.invoke("paseo:browser:register-attached", input),
     unregisterWorkspaceBrowser: (browserId: string) =>
@@ -149,7 +184,7 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
     }) => ipcRenderer.invoke("paseo:browser:clear-profile", input),
     ensureHostProxy: (input: {
       serverId: string;
-      target: HostTransportSpec;
+      target: BrowserProxyTarget;
       profileSlug?: string;
       forceReconnect?: boolean;
     }) =>
@@ -157,7 +192,7 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
         "paseo:browser-proxy:ensure-host",
         input,
       ) as Promise<BrowserProxyStatusSnapshot>,
-    updateHostProxyTarget: (input: { serverId: string; target: HostTransportSpec }) =>
+    updateHostProxyTarget: (input: { serverId: string; target: BrowserProxyTarget }) =>
       ipcRenderer.invoke("paseo:browser-proxy:update-target", input),
     getHostProxyStatus: (serverId: string) =>
       ipcRenderer.invoke(
@@ -166,10 +201,14 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
       ) as Promise<BrowserProxyStatusSnapshot | null>,
     releaseHostProxy: (serverId: string) =>
       ipcRenderer.invoke("paseo:browser-proxy:release-host", serverId),
+    replyToRoutedProxy: (input: unknown) =>
+      ipcRenderer.invoke("paseo:browser-proxy:route-reply", input),
     deliverProxyTicket: (input: { requestId: string; ticket?: string; error?: string }) =>
       ipcRenderer.invoke("paseo:browser-proxy:deliver-ticket", input),
-    executeAutomationCommand: (request: Record<string, unknown>) =>
-      ipcRenderer.invoke("paseo:browser:execute-automation-command", request),
+    executeAutomationCommand: (request: Record<string, unknown>, serverId?: string) =>
+      ipcRenderer.invoke("paseo:browser:execute-automation-command", request, serverId),
+    captureChatPreview: (browserId: string, workspaceId: string) =>
+      ipcRenderer.invoke("paseo:browser:capture-chat-preview", browserId, workspaceId),
     acknowledgeFocusGuard: (input: { token: string; composing: boolean }) =>
       ipcRenderer.send("paseo:browser:focus-guard-ready", input),
     captureElement: (

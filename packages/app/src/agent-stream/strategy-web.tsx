@@ -58,7 +58,7 @@ const HISTORY_START_SETTLE_FRAMES = 2;
 const HISTORY_START_SLOT_HEIGHT_PX = 32;
 const CONTENT_PADDING_TOP_PX = 16;
 const CONTENT_PADDING_BOTTOM_PX = 16;
-const UPWARD_INPUT_EVIDENCE_TIMEOUT_MS = 100;
+const SCROLL_INPUT_EVIDENCE_TIMEOUT_MS = 100;
 const VIRTUALIZER_SCROLL_MARGIN_PX = HISTORY_START_SLOT_HEIGHT_PX + CONTENT_PADDING_TOP_PX;
 const MAX_SYNC_LAYOUT_PASSES = 16;
 
@@ -256,30 +256,29 @@ function isEditableEventTarget(target: EventTarget | null): boolean {
   return editableRoot.getAttribute("contenteditable")?.toLowerCase() !== "false";
 }
 
-function isUpwardViewportScrollKey(event: KeyboardEvent): boolean {
-  if (isEditableEventTarget(event.target)) {
-    return false;
-  }
-  return (
-    event.key === "ArrowUp" ||
-    event.key === "PageUp" ||
-    event.key === "Home" ||
-    (event.key === " " && event.shiftKey)
-  );
+function getViewportScrollKeyDirection(event: KeyboardEvent): "up" | "down" | null {
+  if (isEditableEventTarget(event.target)) return null;
+  if (event.key === " ") return event.shiftKey ? "up" : "down";
+  if (["ArrowUp", "PageUp", "Home"].includes(event.key)) return "up";
+  if (["ArrowDown", "PageDown", "End"].includes(event.key)) return "down";
+  return null;
 }
 
-function canNestedScrollerConsumeUpwardInput(
+function canNestedScrollerConsumeInput(
   target: EventTarget | null,
   scrollContainer: HTMLElement,
+  direction: "up" | "down",
 ): boolean {
   let element = target instanceof Element ? target : null;
   while (element && element !== scrollContainer) {
     if (element instanceof HTMLElement) {
       const overflowY = window.getComputedStyle(element).overflowY;
       const canScroll = overflowY === "auto" || overflowY === "scroll";
-      if (canScroll && element.scrollHeight > element.clientHeight && element.scrollTop > 0) {
-        return true;
-      }
+      const remaining =
+        direction === "up"
+          ? element.scrollTop
+          : element.scrollHeight - element.clientHeight - element.scrollTop;
+      if (canScroll && element.scrollHeight > element.clientHeight && remaining > 0.5) return true;
     }
     element = element.parentElement;
   }
@@ -484,12 +483,13 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
         kind: "autoscroll";
         pointerId: number;
         lastClientY: number;
-        hasUpwardEvidence: boolean;
+        direction: "up" | "down" | null;
         evidenceExpiryFrame: number | null;
       }
     | null
   >(null);
-  const upwardInputEvidenceUntilRef = useRef(0);
+  const inputEvidenceRef = useRef<{ direction: "up" | "down"; expiresAt: number } | null>(null);
+  const anchoredActivationRef = useRef<string | null>(null);
   const lastTouchClientYRef = useRef<number | null>(null);
   const pendingAutoScrollFrameRef = useRef<number | null>(null);
   const pendingAutoScrollTimeoutRef = useRef<number | null>(null);
@@ -808,22 +808,15 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     mouseScrollGestureRef.current = null;
   }, []);
 
-  const clearUpwardInputEvidence = useCallback(() => {
-    upwardInputEvidenceUntilRef.current = 0;
+  const clearInputEvidence = useCallback(() => {
+    inputEvidenceRef.current = null;
   }, []);
 
-  const markUpwardInputEvidence = useCallback(() => {
-    upwardInputEvidenceUntilRef.current =
-      window.performance.now() + UPWARD_INPUT_EVIDENCE_TIMEOUT_MS;
-  }, []);
-
-  const hasUpwardInputEvidence = useCallback(() => {
-    const mouseGesture = mouseScrollGestureRef.current;
-    return (
-      mouseGesture?.kind === "scrollbar" ||
-      (mouseGesture?.kind === "autoscroll" && mouseGesture.hasUpwardEvidence) ||
-      window.performance.now() < upwardInputEvidenceUntilRef.current
-    );
+  const markInputEvidence = useCallback((direction: "up" | "down") => {
+    inputEvidenceRef.current = {
+      direction,
+      expiresAt: window.performance.now() + SCROLL_INPUT_EVIDENCE_TIMEOUT_MS,
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -836,13 +829,13 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     syncLayoutPassesRef.current = 0;
     historyStartSettleSchedulerRef.current?.cancel();
     clearMouseScrollGesture();
-    clearUpwardInputEvidence();
+    clearInputEvidence();
     lastTouchClientYRef.current = null;
   }, [
     cancelDeferredLayoutPass,
     cancelPendingStickToBottom,
     clearMouseScrollGesture,
-    clearUpwardInputEvidence,
+    clearInputEvidence,
     isActive,
   ]);
 
@@ -1149,9 +1142,26 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     const scrolledUp = currentScrollTop < lastKnownScrollTopRef.current - USER_SCROLL_DELTA_EPSILON;
     const scrolledDown =
       currentScrollTop > lastKnownScrollTopRef.current + USER_SCROLL_DELTA_EPSILON;
-    const userScrolledUp = scrolledUp && hasUpwardInputEvidence();
+    const mouseGesture = mouseScrollGestureRef.current;
+    const inputEvidence = inputEvidenceRef.current;
+    const inputDirection =
+      inputEvidence && window.performance.now() < inputEvidence.expiresAt
+        ? inputEvidence.direction
+        : null;
+    const hasInput = (direction: "up" | "down") =>
+      mouseGesture?.kind === "scrollbar" ||
+      (mouseGesture?.kind === "autoscroll" && mouseGesture.direction === direction) ||
+      inputDirection === direction;
+    const userScrolledUp = scrolledUp && hasInput("up");
 
-    if (!followOutputRef.current && isAtBottom && scrolledDown && !isJumpSettling()) {
+    // Resize/epoch replay can move scrollTop without the reader choosing the tail.
+    if (
+      !followOutputRef.current &&
+      isAtBottom &&
+      scrolledDown &&
+      hasInput("down") &&
+      !isJumpSettling()
+    ) {
       setFollowOutput(true);
     } else if (followOutputRef.current && userScrolledUp) {
       stopFollowingOutputFromUserIntent();
@@ -1170,7 +1180,6 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     evaluateHistoryStart();
   }, [
     evaluateHistoryStart,
-    hasUpwardInputEvidence,
     isJumpSettling,
     readingAnchor,
     rearmHistoryStartFromUserIntent,
@@ -1196,6 +1205,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     if (!isActiveRef.current || !isActivationReady) {
       return;
     }
+    if (anchoredActivationRef.current === activationKey) return;
+    anchoredActivationRef.current = activationKey;
     if (hasRouteBottomAnchorRequest && !followOutputRef.current) {
       return;
     }
@@ -1384,29 +1395,34 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       return;
     }
 
-    const markUpwardViewportInput = () => {
-      markUpwardInputEvidence();
-      if (scrollContainer.scrollTop <= USER_SCROLL_DELTA_EPSILON) {
+    const markViewportInput = (direction: "up" | "down") => {
+      markInputEvidence(direction);
+      if (
+        direction === "down" &&
+        !followOutputRef.current &&
+        !isJumpSettling() &&
+        isScrollContainerMeasurable(scrollContainer) &&
+        isScrollContainerAtBottom(scrollContainer)
+      ) {
+        // An explicit input at a clamped bottom does not emit a scroll event.
+        setFollowOutput(true);
+      }
+      if (direction === "up" && scrollContainer.scrollTop <= USER_SCROLL_DELTA_EPSILON) {
         rearmHistoryStartFromUserIntent();
       }
     };
     const handleWheel = (event: WheelEvent) => {
-      if (
-        !event.ctrlKey &&
-        event.deltaY < 0 &&
-        !canNestedScrollerConsumeUpwardInput(event.target, scrollContainer)
-      ) {
-        markUpwardViewportInput();
+      if (event.ctrlKey || event.deltaY === 0) return;
+      const direction = event.deltaY < 0 ? "up" : "down";
+      if (!canNestedScrollerConsumeInput(event.target, scrollContainer, direction)) {
+        markViewportInput(direction);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isUpwardViewportScrollKey(event)) {
-        return;
+      const direction = getViewportScrollKeyDirection(event);
+      if (direction && !canNestedScrollerConsumeInput(event.target, scrollContainer, direction)) {
+        markViewportInput(direction);
       }
-      if (canNestedScrollerConsumeUpwardInput(event.target, scrollContainer)) {
-        return;
-      }
-      markUpwardViewportInput();
     };
     const handlePointerDown = (event: PointerEvent) => {
       clearMouseScrollGesture();
@@ -1428,7 +1444,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
         kind: "autoscroll",
         pointerId: event.pointerId,
         lastClientY: event.clientY,
-        hasUpwardEvidence: false,
+        direction: null,
         evidenceExpiryFrame: null,
       };
     };
@@ -1437,8 +1453,9 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       if (!gesture || gesture.kind !== "autoscroll" || gesture.pointerId !== event.pointerId) {
         return;
       }
-      if (event.clientY < gesture.lastClientY - USER_SCROLL_DELTA_EPSILON) {
-        gesture.hasUpwardEvidence = true;
+      const delta = event.clientY - gesture.lastClientY;
+      if (Math.abs(delta) > USER_SCROLL_DELTA_EPSILON) {
+        gesture.direction = delta < 0 ? "up" : "down";
         if (gesture.evidenceExpiryFrame !== null) {
           window.cancelAnimationFrame(gesture.evidenceExpiryFrame);
         }
@@ -1474,12 +1491,11 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
         return;
       }
       const previousTouchY = lastTouchClientYRef.current;
-      if (
-        previousTouchY !== null &&
-        touch.clientY > previousTouchY + 1 &&
-        !canNestedScrollerConsumeUpwardInput(event.target, scrollContainer)
-      ) {
-        markUpwardViewportInput();
+      if (previousTouchY !== null && Math.abs(touch.clientY - previousTouchY) > 1) {
+        const direction = touch.clientY > previousTouchY ? "up" : "down";
+        if (!canNestedScrollerConsumeInput(event.target, scrollContainer, direction)) {
+          markViewportInput(direction);
+        }
       }
       lastTouchClientYRef.current = touch.clientY;
     };
@@ -1515,14 +1531,15 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       scrollContainer.removeEventListener("touchmove", handleTouchMove);
       scrollContainer.removeEventListener("touchend", handleTouchEnd);
       scrollContainer.removeEventListener("touchcancel", handleTouchEnd);
-      clearUpwardInputEvidence();
+      clearInputEvidence();
     };
   }, [
     clearMouseScrollGesture,
-    clearUpwardInputEvidence,
+    clearInputEvidence,
     handleDomScroll,
     isActive,
-    markUpwardInputEvidence,
+    isJumpSettling,
+    markInputEvidence,
     rearmHistoryStartFromUserIntent,
   ]);
 

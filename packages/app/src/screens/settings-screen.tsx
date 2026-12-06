@@ -1,3 +1,4 @@
+import { ConnectedAppVersionStatus } from "@/components/app-version-status";
 import { useSettingsContentPresented } from "@/navigation/settings-presentation";
 import { registerRouteLeaveGuard } from "@/navigation/route-leave-guard";
 import { AppearanceText as Text } from "@/appearance/text";
@@ -796,6 +797,9 @@ function DesktopAppUpdateRow() {
 
   return (
     <>
+      <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
+        <ConnectedAppVersionStatus />
+      </View>
       <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
         <View style={settingsStyles.rowContent}>
           <Text style={settingsStyles.rowTitle}>{t("settings.about.releaseChannel.label")}</Text>

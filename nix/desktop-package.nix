@@ -193,7 +193,7 @@ buildNpmPackage {
       fi
 
       # Hicolor icon for desktop environments
-      install -Dm644 packages/desktop/assets/icon.png \
+      install -Dm644 packages/desktop/assets/neko-agent/icon.png \
         $out/share/icons/hicolor/512x512/apps/paseo-desktop.png
 
       # Electron derives Wayland's toplevel app_id from the package name in the
@@ -217,14 +217,14 @@ buildNpmPackage {
     ''}
 
     ${lib.optionalString stdenv.hostPlatform.isDarwin ''
-      app="$(find packages/desktop/release -maxdepth 3 -type d -name Paseo.app -print -quit)"
+      app="$(find packages/desktop/release -maxdepth 3 -type d -name 'Neko Agent.app' -print -quit)"
       if [ -z "$app" ]; then
-        echo "electron-builder did not produce Paseo.app" >&2
+        echo "electron-builder did not produce Neko Agent.app" >&2
         exit 1
       fi
       mkdir -p "$out/Applications"
-      cp -R "$app" "$out/Applications/Paseo.app"
-      ln -s ../Applications/Paseo.app/Contents/MacOS/Paseo "$out/bin/paseo-desktop"
+      cp -R "$app" "$out/Applications/Neko Agent.app"
+      ln -s '../Applications/Neko Agent.app/Contents/MacOS/Neko Agent' "$out/bin/paseo-desktop"
     ''}
 
     runHook postInstall
@@ -233,7 +233,7 @@ buildNpmPackage {
   desktopItems = lib.optionals stdenv.hostPlatform.isLinux [
     (makeDesktopItem {
       name = "paseo-desktop";
-      desktopName = "Paseo";
+      desktopName = "Neko Agent";
       genericName = "AI Coding Agents";
       comment = "Self-hosted daemon for AI coding agents";
       exec = "paseo-desktop";
@@ -243,12 +243,11 @@ buildNpmPackage {
     })
     # Hidden alias entry. Which of the two names Electron ends up publishing as
     # the Wayland app_id depends on the Electron version: 41 uses the app-root
-    # package.json `name` ("paseo-desktop"), 38 uses the runtime app name that
-    # main.ts sets ("Paseo"). Ship a NoDisplay entry for the second spelling so
-    # the icon resolves either way without a duplicate launcher item.
+    # package.json `name` ("paseo-desktop"). Older packages also use the
+    # internal Paseo desktop name. Keep that alias invisible in the launcher.
     (makeDesktopItem {
       name = "Paseo";
-      desktopName = "Paseo";
+      desktopName = "Neko Agent";
       genericName = "AI Coding Agents";
       comment = "Self-hosted daemon for AI coding agents";
       exec = "paseo-desktop";
@@ -260,7 +259,7 @@ buildNpmPackage {
   ];
 
   meta = {
-    description = "Paseo desktop app (Electron wrapper)";
+    description = "Neko Agent desktop app";
     homepage = "https://github.com/getpaseo/paseo";
     license = lib.licenses.asl20;
     mainProgram = "paseo-desktop";

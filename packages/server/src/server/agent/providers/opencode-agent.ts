@@ -15,7 +15,8 @@ import {
   type TextPartInput as OpenCodeTextPartInput,
 } from "@opencode-ai/sdk/v2/client";
 import fs from "node:fs/promises";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { createOpenCodeMessageId } from "./opencode/message-id.js";
 import { isDeepStrictEqual } from "node:util";
 import { createPathEquivalenceMatcher } from "../../../utils/path.js";
 import pLimit from "p-limit";
@@ -154,24 +155,6 @@ const EMPTY_OPENCODE_EVENT_SOURCE: OpenCodeEventSource = {
   ready: async () => undefined,
   subscribe: () => () => undefined,
 };
-const OPENCODE_ID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-let lastOpenCodeMessageTimestamp = -1;
-let openCodeMessageCounter = 0;
-
-function createOpenCodeMessageId(
-  now = Date.now(),
-  random = (length: number) =>
-    Array.from(randomBytes(length), (value) => OPENCODE_ID_ALPHABET[value % 62]).join(""),
-): string {
-  if (now !== lastOpenCodeMessageTimestamp) openCodeMessageCounter = 0;
-  lastOpenCodeMessageTimestamp = now;
-  openCodeMessageCounter += 1;
-  const ascending = (BigInt(now) * 0x1000n + BigInt(openCodeMessageCounter))
-    .toString(16)
-    .padStart(12, "0")
-    .slice(-12);
-  return `msg_${ascending}${random(14)}`;
-}
 const OPENCODE_AUTO_ACCEPT_FEATURE_ID = "auto_accept";
 const OPENCODE_PERSISTED_SESSION_LIMIT = 200;
 const OPENCODE_PENDING_ABORT_START_TIMEOUT_MS = 10_000;
@@ -3432,6 +3415,8 @@ class OpenCodeAgentSession implements AgentSession {
   >();
   private activeDispatchMessageId: string | null = null;
   private emittedStructuredMessageIds = new Set<string>();
+  private managedCompactionRunning = false;
+  private unconfirmedCompaction = false;
   private compactionSummaryMessageIds = new Set<string>();
   private emittedCompactionPartIds = new Set<string>();
   private suppressAssistantMessagesUntilIdle = { active: false };
@@ -3873,11 +3858,11 @@ class OpenCodeAgentSession implements AgentSession {
     }
   }
 
-  private async readProviderRunnerStatus(): Promise<OpenCodeRunnerStatus> {
-    const response = await this.client.session.status(
-      { directory: this.config.cwd },
-      { signal: this.recoveryAbortController.signal },
-    );
+  private async readProviderRunnerStatus(
+    client = this.client,
+    signal = this.recoveryAbortController.signal,
+  ): Promise<OpenCodeRunnerStatus> {
+    const response = await client.session.status({ directory: this.config.cwd }, { signal });
     if (response.error) {
       throw new Error(
         `Failed to confirm OpenCode session status: ${toDiagnosticErrorMessage(response.error)}`,
@@ -3897,6 +3882,158 @@ class OpenCodeAgentSession implements AgentSession {
       throw new Error(`OpenCode returned an unknown session status '${statusType ?? "missing"}'`);
     }
     return statusType;
+  }
+
+  async canRunAutomaticCompaction(): Promise<boolean> {
+    if (this.closed || this.managedCompactionRunning || this.turnState.status !== "idle")
+      return false;
+    const signal = AbortSignal.any([
+      this.recoveryAbortController.signal,
+      AbortSignal.timeout(5_000),
+    ]);
+    const scope = { sessionID: this.sessionId, directory: this.config.cwd };
+    try {
+      await this.reconnectIfServerExited();
+      const client = this.client;
+      if (/^(1|true)$/i.test(this.server.environment.OPENCODE_DISABLE_AUTOCOMPACT ?? ""))
+        return false;
+      const config = await client.config.get({ directory: scope.directory }, { signal });
+      // Missing settings may be provider-default behavior; do not override an
+      // unknown effective policy from a separate managed ceiling.
+      if (config.error || config.data?.compaction?.auto !== true) return false;
+      const history = await client.session.messages(scope, { signal });
+      if (history.error || !history.data) return false;
+      const latest = history.data.findLast(
+        (message) =>
+          Boolean(findOpenCodeCompactionPart(message)) ||
+          (message.info.role === "assistant" && !isOpenCodeCompactionSummaryMessage(message.info)),
+      );
+      return Boolean(
+        latest?.info.role === "assistant" &&
+        !findOpenCodeCompactionPart(latest) &&
+        this.client === client &&
+        !this.serverExited &&
+        (await this.readProviderRunnerStatus(client, signal)) === "idle",
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  async runManagedCompaction(): Promise<void> {
+    if (this.closed || this.managedCompactionRunning || this.turnState.status !== "idle") {
+      throw new Error("OpenCode session is not idle");
+    }
+    this.managedCompactionRunning = true;
+    const signal = AbortSignal.any([
+      this.recoveryAbortController.signal,
+      AbortSignal.timeout(90_000),
+    ]);
+    const scope = { sessionID: this.sessionId, directory: this.config.cwd };
+    try {
+      await this.reconnectIfServerExited();
+      const client = this.client;
+      const readHistory = async () => {
+        if (this.client !== client || this.serverExited) {
+          throw new Error("OpenCode connection changed before compaction could be verified");
+        }
+        const response = await client.session.messages(scope, { signal });
+        if (response.error || !response.data) {
+          throw new Error(
+            `Failed to read OpenCode compaction history: ${toDiagnosticErrorMessage(response.error)}`,
+          );
+        }
+        return response.data;
+      };
+      const native = await client.session.get(scope, { signal });
+      if (native.error || native.data?.id !== this.sessionId) {
+        throw new Error("OpenCode could not verify the native session for compaction");
+      }
+      const before = await readHistory();
+      const previous = new Set(before.map(({ info }) => info.id));
+      // Preserve the currently selected model, or the native thread's last model
+      // when Paseo is following provider defaults.
+      const lastUser = before.findLast(
+        ({ info, parts }) =>
+          info.role === "user" && info.model && !parts.some((part) => part.type === "compaction"),
+      )?.info;
+      const model =
+        this.parseModel(this.config.model) ??
+        (lastUser?.role === "user" ? lastUser.model : undefined);
+      if (!model) throw new Error("OpenCode session has no selected model for compaction");
+      if (
+        this.turnState.status !== "idle" ||
+        (await this.readProviderRunnerStatus(client, signal)) !== "idle"
+      ) {
+        throw new Error("OpenCode session is not idle");
+      }
+      signal.throwIfAborted();
+      if (this.client !== client || this.serverExited) {
+        throw new Error("OpenCode connection changed before compaction could be dispatched");
+      }
+      this.unconfirmedCompaction = true;
+      const response = await client.session.summarize({ ...scope, ...model }, { signal });
+      if (response.error || response.data !== true) {
+        throw new Error(
+          `OpenCode did not accept compaction: ${toDiagnosticErrorMessage(response.error)}`,
+        );
+      }
+
+      await this.waitForManagedCompaction({ client, previous, readHistory, signal });
+    } finally {
+      this.managedCompactionRunning = false;
+    }
+  }
+
+  private async waitForManagedCompaction(input: {
+    client: OpencodeClient;
+    previous: ReadonlySet<string>;
+    readHistory(): Promise<OpenCodeSessionMessage[]>;
+    signal: AbortSignal;
+  }): Promise<void> {
+    const { client, previous, readHistory, signal } = input;
+    // An HTTP acknowledgement, a bare idle notification, or an old summary
+    // is not proof. Wait for a new native compaction and its own completed summary.
+    for (;;) {
+      signal.throwIfAborted();
+      const history = await readHistory();
+      const compact = history.find(
+        ({ info, parts }) =>
+          !previous.has(info.id) &&
+          info.role === "user" &&
+          parts.some((part) => part.type === "compaction" && !part.auto),
+      );
+      const summary = compact
+        ? history.find(({ info }) => info.role === "assistant" && info.parentID === compact.info.id)
+        : undefined;
+      if (summary?.info.role === "assistant" && summary.info.error) {
+        throw new Error(toDiagnosticErrorMessage(summary.info.error));
+      }
+      if (
+        summary?.info.role === "assistant" &&
+        summary.info.time?.completed !== undefined &&
+        isOpenCodeCompactionSummaryMessage(summary.info) &&
+        summary.parts.some((part) => part.type === "text" && part.text.trim().length > 0) &&
+        (await this.readProviderRunnerStatus(client, signal)) === "idle"
+      ) {
+        this.unconfirmedCompaction = false;
+        return;
+      }
+      await waitForOpenCodeStopProbe(500, signal);
+    }
+  }
+
+  private async assertCompactionAllowsTurn(): Promise<void> {
+    if (this.managedCompactionRunning) throw new Error("OpenCode compaction is active");
+    if (!this.unconfirmedCompaction) return;
+    const signal = AbortSignal.any([
+      this.recoveryAbortController.signal,
+      AbortSignal.timeout(5_000),
+    ]);
+    if ((await this.readProviderRunnerStatus(this.client, signal)) !== "idle") {
+      throw new Error("OpenCode compaction has not finished");
+    }
+    this.unconfirmedCompaction = false;
   }
 
   async startTurn(
@@ -3921,6 +4058,7 @@ class OpenCodeAgentSession implements AgentSession {
     if (this.turnState.status !== "idle") {
       throw new Error("OpenCode is still stopping the previous turn");
     }
+    await this.assertCompactionAllowsTurn();
 
     this.runningToolCalls.clear();
     this.subAgentsByCallId.clear();
@@ -4649,7 +4787,7 @@ class OpenCodeAgentSession implements AgentSession {
         foregroundEvents.push(translatedEvent);
       }
     }
-    if (!turnId && this.shouldStartAutonomousTurn(event)) {
+    if (!turnId && !this.managedCompactionRunning && this.shouldStartAutonomousTurn(event)) {
       turnId = this.startAutonomousTurn();
     }
     if (!turnId) {
@@ -5224,6 +5362,7 @@ class OpenCodeAgentSession implements AgentSession {
     if (!parsed) {
       return null;
     }
+    if (parsed.commandName === "compact" || parsed.commandName === "summarize") return parsed;
     try {
       const commands = await this.listCommands();
       return commands.some((command) => command.name === parsed.commandName) ? parsed : null;

@@ -1,4 +1,5 @@
 import { AppearanceText } from "@/appearance/text";
+import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { MessagePreview, MessageSender } from "@/components/user-message";
 import { useStableEvent } from "@/hooks/use-stable-event";
@@ -120,6 +121,8 @@ interface UserMessageProps {
   isFirstInGroup?: boolean;
   isLastInGroup?: boolean;
   isPending?: boolean;
+  leadReaction?: LeadMessageReaction;
+  canEditLatest?: boolean;
   disableOuterSpacing?: boolean;
 }
 
@@ -270,6 +273,7 @@ function shouldStopDetailWheelPropagation(detailRoot: HTMLElement, event: WheelE
 }
 
 const userMessageStylesheet = StyleSheet.create((theme) => ({
+  reaction: { alignSelf: "flex-end", fontSize: 15, paddingTop: 2 },
   container: {
     flexDirection: "row",
     justifyContent: "flex-end",
@@ -291,7 +295,8 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
   },
   bubble: {
     backgroundColor: theme.colors.surface3,
-    borderRadius: theme.borderRadius["2xl"],
+    borderRadius: 20,
+    // Keep the compact top-right corner that forms the outgoing bubble tail.
     borderTopRightRadius: theme.borderRadius.sm,
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[4],
@@ -461,6 +466,8 @@ export const UserMessage = memo(function UserMessage({
   isFirstInGroup = true,
   isLastInGroup = true,
   isPending = false,
+  leadReaction,
+  canEditLatest = false,
   disableOuterSpacing,
 }: UserMessageProps) {
   const isCompact = useIsCompactFormFactor();
@@ -536,7 +543,7 @@ export const UserMessage = memo(function UserMessage({
         onPointerLeave={handlePointerLeave}
       >
         {sender ? <MessageSender sender={sender} serverId={serverId} /> : null}
-        <View style={userMessageStylesheet.bubble}>
+        <View style={userMessageStylesheet.bubble} testID="user-message-bubble">
           <MessagePreview itemId={itemId}>
             {hasImages ? (
               <View style={imagePreviewContainerStyle}>
@@ -580,6 +587,11 @@ export const UserMessage = memo(function UserMessage({
               </AppearanceText>
             ) : null}
           </MessagePreview>
+          {leadReaction ? (
+            <Text testID="lead-message-reaction" style={userMessageStylesheet.reaction}>
+              {leadReaction}
+            </Text>
+          ) : null}
         </View>
         {hasText ? (
           <View

@@ -46,7 +46,11 @@ export class VirtualHostSocket extends EventEmitter {
       }
       this.helloPending = false;
     }
-    this.emit("message", typeof data === "string" ? data : Buffer.from(data));
+    this.emit(
+      "message",
+      typeof data === "string" ? data : Buffer.from(data),
+      typeof data !== "string",
+    );
   }
   async send(data: string | Uint8Array | ArrayBuffer): Promise<void> {
     if (this.readyState !== 1) throw new Error("Host channel closed");

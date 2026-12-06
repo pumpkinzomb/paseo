@@ -1,3 +1,4 @@
+import { avatarTranslations } from "./avatar";
 import { en, type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -15,7 +16,6 @@ export const zhCN: TranslationResources = {
     loading: "加载中…",
     failed: "失败",
     retry: "重试",
-
     title: "查找",
     placeholder: "在窗格中查找",
     close: "关闭查找",
@@ -130,6 +130,7 @@ export const zhCN: TranslationResources = {
       fastModeSearchKeywords: "快速 速度 低延迟",
       settingOn: "开",
       settingOff: "关",
+      agents: "Agents",
     },
   },
   composer: {
@@ -212,6 +213,8 @@ export const zhCN: TranslationResources = {
       removeBrowserElement: "移除浏览器元素附件",
       openReview: "打开 review 附件",
       removeReview: "移除 review 附件",
+      editQueuedMessage: "编辑排队消息",
+      sendQueuedMessageNow: "立即发送排队消息",
     },
     errors: {
       removePluginCommandAttachments: "请先移除附件，再运行 /{{command}}。",
@@ -286,7 +289,6 @@ export const zhCN: TranslationResources = {
       rejectedPlan: "已拒绝的计划",
       approvedPlan: "已批准的计划",
       canceledPlan: "已取消的计划",
-
       plan: "Plan",
       required: "需要权限",
       deny: "拒绝",
@@ -295,6 +297,8 @@ export const zhCN: TranslationResources = {
       question: "你想如何继续？",
       proposedPlan: "建议计划",
     },
+    firstResponseWait: "正在等待首次响应",
+    firstResponseChecking: "正在检查",
   },
   agentPanel: {
     states: {
@@ -324,6 +328,10 @@ export const zhCN: TranslationResources = {
       callout: "此 Agent 已归档",
       unarchive: "取消归档",
       unarchiving: "正在取消归档...",
+    },
+    completedTask: {
+      title: "任务已完成 · 只读历史记录",
+      callout: "此任务已结束。如需继续请求，请打开上级代理。",
     },
   },
   sessions: {
@@ -412,7 +420,7 @@ export const zhCN: TranslationResources = {
       details: "详情",
     },
     dictation: {
-      insecureContext: "请通过 HTTPS 或 localhost 打开 Paseo，以使用麦克风。",
+      insecureContext: "请通过 HTTPS 或 localhost 打开 Neko Agent，以使用麦克风。",
       unsupported: "此浏览器无法使用听写。",
       noMicrophone: "请连接麦克风，然后重试。",
       permissionDenied: "请允许访问麦克风，然后重试。",
@@ -479,6 +487,8 @@ export const zhCN: TranslationResources = {
       manual: "上下文已手动压缩",
       withTokens: "上下文已压缩（{{tokens}}K tokens）",
       completed: "上下文已压缩",
+      failed: "上下文压缩失败",
+      canceled: "已取消上下文压缩",
     },
   },
   importSession: {
@@ -549,7 +559,7 @@ export const zhCN: TranslationResources = {
       copied: "已复制",
     },
     linkActions: {
-      openInPaseo: "在 Paseo 中打开",
+      openInPaseo: "在 Neko Agent 中打开",
       openInDefaultBrowser: "在默认浏览器中打开",
       copyLink: "复制链接",
       linkCopiedLabel: "链接",
@@ -637,6 +647,7 @@ export const zhCN: TranslationResources = {
         filePlaceholder: "文件名",
         folderPlaceholder: "文件夹名称",
       },
+      folderRecovery: en.workspace.fileExplorer.folderRecovery,
     },
     setup: {
       updateHost: "更新主机以查看工作区设置详情",
@@ -672,6 +683,7 @@ export const zhCN: TranslationResources = {
       log: {
         noOutput: "没有输出",
       },
+      failure: en.workspace.setup.failure,
     },
     browser: {
       unavailable: {
@@ -741,6 +753,13 @@ export const zhCN: TranslationResources = {
         offlineDescription: "请等待主机重新连接，或改为本地浏览。",
         errorTitle: "无法连接浏览器代理",
         browseLocally: "本地浏览",
+        routedTitle: "路由主机不支持浏览器代理",
+        routedDescription: "请直接连接到此主机，或改为本地浏览。",
+      },
+      chatPreview: {
+        title: "浏览器预览",
+        open: "打开浏览器标签页",
+        closed: "浏览器标签页已关闭",
       },
     },
     terminal: {
@@ -831,6 +850,7 @@ export const zhCN: TranslationResources = {
           "已重新加载 Agent，但提供方的历史记录与此对话不一致，因此未同步",
         failedToReloadAgent: "重新加载 Agent 失败",
         failedToCloseAgent: "关闭 Agent 失败",
+        filePathCopiedLabel: "File path",
       },
       confirmations: {
         unsavedTitle: "未保存的更改",
@@ -860,6 +880,14 @@ export const zhCN: TranslationResources = {
           tabs: "这会关闭 {{tabs}} 个标签。",
           agents: "这会归档 {{agents}} 个 Agent。",
         },
+      },
+      explorerNewTab: {
+        open: "打开",
+        more: "更多工具",
+        placeholder: "搜索文件或输入网址",
+        openUrl: "打开网址",
+        noFiles: "没有匹配的文件",
+        filesFailed: "无法在此工作区中搜索",
       },
     },
     header: {
@@ -891,6 +919,7 @@ export const zhCN: TranslationResources = {
         run: "运行",
         stop: "停止",
         view: "查看终端",
+        chooseUrl: "选择 URL",
       },
       accessibility: {
         trigger: "Workspace scripts",
@@ -905,6 +934,7 @@ export const zhCN: TranslationResources = {
         stopTunnel: "停止 {{scriptName}} 的隧道",
         tunnel: "{{scriptName}} 的隧道",
         script: "{{scriptName}} script",
+        chooseUrl: "选择 {{scriptName}} 的 URL",
       },
       tunnel: {
         title: "隧道",
@@ -929,6 +959,11 @@ export const zhCN: TranslationResources = {
         stopFailed: "停止 {{scriptName}} 失败",
         running: "运行中",
         runningCount: "{{count}} 个运行中",
+      },
+      routes: {
+        public: "反向代理",
+        paseo: "Memorable",
+        direct: "直接地址",
       },
     },
     tree: {
@@ -1028,7 +1063,7 @@ export const zhCN: TranslationResources = {
           updateDirty: "有本地变更时无法更新，请先 commit 或 stash",
           updateCurrent: "无法更新，因为此分支已与 {{baseRef}} 保持最新",
           mergePrNoGithub: "当前无法 merge PR，因为 GitHub 未连接",
-          archiveNotWorktree: "此处无法归档，因为此 workspace 不是作为 Paseo worktree 创建的",
+          archiveNotWorktree: "此处无法归档，因为此 workspace 不是作为 Neko Agent worktree 创建的",
           mergePrNoForge: "当前无法 merge {{noun}}，因为 {{brand}} 未连接",
           mergePrMissing: "无法 merge PR，因为还没有 pull request",
           mergePrDraft: "无法 merge PR，因为 pull request 仍是 draft",
@@ -1255,7 +1290,10 @@ export const zhCN: TranslationResources = {
     creating: "创建中…",
     name: "标签名称",
     updateHostUse: "请更新此主机以使用标签。",
-    errors: { update: "无法更新标签", load: "无法加载标签" },
+    errors: {
+      update: "无法更新标签",
+      load: "无法加载标签",
+    },
     colors: {
       violet: "紫色",
       sky: "天蓝色",
@@ -1399,12 +1437,14 @@ export const zhCN: TranslationResources = {
       discord: "Discord",
       github: "创建 GitHub Issue",
       whatsNew: "新功能",
-      appName: "Paseo",
+      appName: "Neko Agent",
     },
     sections: {
       sessions: "历史",
       search: "搜索",
       schedules: "计划",
+      projects: "项目",
+      workspaces: "工作区",
     },
     worktreeSetup: {
       title: "设置 worktree scripts",
@@ -1421,8 +1461,10 @@ export const zhCN: TranslationResources = {
         openFolderFailed: "Couldn't open folder",
         remove: "移除 project",
         removing: "正在移除...",
+        rename: "重命名 project",
       },
       confirmations: {
+        ...en.sidebar.project.confirmations,
         removeTitle: "移除 project？",
         removeMessage: "从侧边栏移除「{{projectName}}」？\n\n磁盘上的文件不会被更改。",
         removeConfirm: "移除",
@@ -1432,10 +1474,16 @@ export const zhCN: TranslationResources = {
         hostDisconnected: "Host 未连接",
         removeFailed: "部分 workspace 移除失败",
         updateHostToRemove: "更新 host 以移除 projects。",
+        added: "已添加项目：{{projectName}}",
       },
       empty: {
         title: "还没有 projects",
         description: "添加 project 以开始",
+      },
+      accountRollover: {
+        title: "自动切换账号",
+        info: "当前账号的额度用尽后，此项目的主代理会使用下一个已注册的账号。进行中的请求继续使用原账号。",
+        saveError: "无法更改自动切换设置。",
       },
     },
     workspace: {
@@ -1498,6 +1546,67 @@ export const zhCN: TranslationResources = {
         undoArchive: "撤销",
         undoArchiveFailed: "无法撤销归档",
       },
+      subSessions: {
+        needsReview: "Review needed",
+        notStarted: "Not started",
+        finalizationPending: "Task cleanup pending",
+        finalizationBlocked: "Task cleanup blocked",
+        finalizationInvalidated: "Task completion canceled",
+        ownershipUnavailable:
+          "Some items need their lead or purpose confirmed. Refresh the host or review their assignment.",
+        purpose: {
+          planned: "Planned",
+          source: "Source",
+          task: "Task",
+          preparation: "Preparation",
+          unknown: "Workspace",
+        },
+        unassigned: "房间工作区",
+        workspaceHistory: "工作区历史 ({{count}})",
+        delegatedCount: "委派任务：{{count}}",
+        group: "{{name}} 的子会话",
+        done: "已完成 ({{count}})",
+        archivedAgent: "已归档",
+      },
+    },
+    executions: en.sidebar.executions,
+    storage: {
+      active: en.sidebar.storage.active,
+      manage: "管理存储连接",
+      inactive: "仅保存首选设置。尚未启用自动放置和迁移现有工作区。",
+      enableAutomaticDependencies: "启用依赖自动准备",
+      disableAutomaticDependencies: "关闭依赖自动准备",
+      automaticDependenciesDescription:
+        "为内置存储上的新任务准备并复用 npm 依赖，不会替换现有文件。",
+      preferInternal: "保存内置存储优先设置",
+      registeredLocations: "已登记的存储位置",
+      newLocation: "登记新位置",
+      registrationHint: "仅选择文件夹不会保存。选择两个文件夹后，再登记位置。",
+      noFolderSelected: "未选择文件夹",
+      chooseVolume: "选择外置磁盘",
+      volumeRegistrationHint: "选择外置 APFS 磁盘的根目录。只有登记位置后，才会创建以下文件夹。",
+      useCustomFolders: "选择自定义文件夹",
+      useDefaultFolders: "使用默认文件夹",
+      selectVolumeRoot: "请选择磁盘本身，而不是磁盘上的文件夹。",
+      chooseWorktrees: "选择工作树文件夹",
+      chooseReleases: "选择依赖源发布文件夹",
+      register: "注册存储位置",
+      localPickerOnly: "请在项目主机的桌面应用中打开该项目以注册位置。",
+      remove: "取消注册",
+      removeDescription: "取消注册 {{mount}}？不会删除任何文件或文件夹。",
+      noLocations: "尚无已注册位置。",
+      saved: "已保存的首选位置",
+      prefer: "保存首选位置",
+      worktreePath: "工作树文件夹：{{path}}",
+      releasePath: "依赖源发布文件夹：{{path}}",
+      state: {
+        connected: "已连接",
+        disconnected: "未连接",
+        unavailable: "存储空间不可用",
+        checking: "正在检查挂载",
+      },
+      unavailable: "存储空间不可用",
+      refresh: "重新检查",
     },
   },
   newWorkspace: {
@@ -1559,6 +1668,7 @@ export const zhCN: TranslationResources = {
       inProjectDirectory: "在项目目录中",
       inWorktree: "在 worktree 中",
       title: "起始位置",
+      searchPlaceholder: "搜索分支和 PR",
     },
     worktreePicker: {
       title: "Worktree",
@@ -1574,6 +1684,10 @@ export const zhCN: TranslationResources = {
       promptPlaceholder: "Prompt {{name}}",
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
+    storage: en.newWorkspace.storage,
+    environmentTitle: "New working environment",
+    environmentOptions: "Working environment · Advanced",
+    environmentOnly: "Create only an environment when the prompt is empty",
   },
   desktop: {
     windowControls: {
@@ -1583,7 +1697,7 @@ export const zhCN: TranslationResources = {
       close: "关闭窗口",
     },
     quitting: {
-      title: "正在退出 Paseo...",
+      title: "正在退出 Neko Agent...",
       detail: "正在停止本地 daemon。",
     },
     daemon: {
@@ -1598,19 +1712,19 @@ export const zhCN: TranslationResources = {
       },
       management: {
         title: "管理内置 daemon",
-        hint: "让 Paseo 启动和停止内置 daemon",
+        hint: "让 Neko Agent 启动和停止内置 daemon",
         pauseTitle: "暂停内置 daemon",
         pauseMessage:
           "这会立即停止内置 daemon。连接到内置 daemon 的运行中 agents 和 terminals 会被停止。",
         pauseAndStop: "暂停并停止",
         registrationFailed:
-          "内置 daemon 已启动，但 Paseo 无法保存 localhost 连接。请关闭后重新开启 daemon 管理，或手动添加 localhost。",
-        pausedStopFailed: "内置 daemon 管理已暂停，但 Paseo 无法停止 daemon。",
+          "内置 daemon 已启动，但 Neko Agent 无法保存 localhost 连接。请关闭后重新开启 daemon 管理，或手动添加 localhost。",
+        pausedStopFailed: "内置 daemon 管理已暂停，但 Neko Agent 无法停止 daemon。",
         updateFailed: "无法更新内置 daemon 管理设置。",
       },
       keepRunning: {
         title: "退出后保持 daemon 运行",
-        hint: "退出 Paseo 后 daemon 会继续运行",
+        hint: "退出 Neko Agent 后 daemon 会继续运行",
       },
       logs: {
         title: "日志文件",
@@ -1692,7 +1806,7 @@ export const zhCN: TranslationResources = {
     },
     rosetta: {
       title: "下载 Apple Silicon 构建",
-      runningIntel: "你正在 Apple Silicon 上通过 Rosetta 运行 Paseo 的 Intel 构建。",
+      runningIntel: "你正在 Apple Silicon 上通过 Rosetta 运行 Neko Agent 的 Intel 构建。",
       highCpu: "这会导致较高 CPU 使用率。下载 Apple Silicon 构建即可修复。",
       download: "下载",
     },
@@ -1726,13 +1840,15 @@ export const zhCN: TranslationResources = {
         requestDenied: "用户或系统拒绝了麦克风权限。",
         noDevice: "未找到麦克风设备。",
         requestFailed: "请求麦克风权限失败：{{message}}",
+        nativeBridgeUnavailable:
+          "Update and reopen the desktop app to request microphone permission.",
       },
       empty: {
         notifications: "尚未检查通知状态。",
         microphone: "尚未检查麦克风状态。",
       },
       testNotification: {
-        title: "Paseo 通知测试",
+        title: "Neko Agent 通知测试",
         body: "如果你能看到这条通知，说明桌面通知可用。",
         notDelivered: "通知未送达。请检查 System Settings > Notifications。",
         failed: "发送通知失败。",
@@ -1741,14 +1857,14 @@ export const zhCN: TranslationResources = {
     integrations: {
       cli: {
         statusFailed: "无法检查 CLI 安装状态。",
-        installFailed: "无法安装 Paseo CLI。",
-        uninstallFailed: "无法卸载 Paseo CLI。",
-        keptForeign: "已保留一个不是由 Paseo 安装的 paseo 命令。如需卸载，请手动删除。",
+        installFailed: "无法安装 Neko Agent CLI。",
+        uninstallFailed: "无法卸载 Neko Agent CLI。",
+        keptForeign: "已保留一个不是由 Neko Agent 安装的 paseo 命令。如需卸载，请手动删除。",
       },
     },
   },
   rootError: {
-    title: "Paseo 遇到了问题。",
+    title: "Neko Agent 遇到了问题。",
     body: "请重试以重新加载应用。如果问题持续发生，请在报告时附上下面的详细信息。",
     details: "详情",
   },
@@ -1759,6 +1875,12 @@ export const zhCN: TranslationResources = {
       loading: "正在加载 daemon 日志...",
       unavailable: "没有可用的 daemon 日志。",
       loadFailed: "无法加载 daemon 日志：{{message}}",
+    },
+    workspaceRestore: {
+      title: "无法恢复工作区",
+      description:
+        "已保存的主机不可用，或无法加载其工作区列表。已保存的工作区选择未更改。请重试连接、检查主机设置，或自行选择项目。",
+      hostSettings: "主机设置",
     },
   },
   openProject: {
@@ -1849,7 +1971,7 @@ export const zhCN: TranslationResources = {
   },
   onboarding: {
     setup: {
-      title: "Paseo",
+      title: "Neko Agent",
       stepCounter: "第 {{current}} 步，共 {{total}} 步",
       skip: "跳过设置",
       continue: "继续",
@@ -1857,13 +1979,13 @@ export const zhCN: TranslationResources = {
       steps: {
         appearance: {
           label: "外观",
-          title: "欢迎使用 Paseo",
+          title: "欢迎使用 Neko Agent",
           description: "先选择一个外观",
         },
         providers: {
           label: "提供方",
           title: "你的提供方",
-          description: "Paseo 使用这台电脑上已安装的代理 CLI",
+          description: "Neko Agent 使用这台电脑上已安装的代理 CLI",
         },
         projects: {
           label: "项目",
@@ -1883,19 +2005,31 @@ export const zhCN: TranslationResources = {
         },
         orchestration: {
           label: "编排",
-          title: "让代理使用 Paseo",
+          title: "让代理使用 Neko Agent",
           description: "让你的代理创建工作区并与其他代理对话",
         },
         phone: {
           label: "移动端",
           title: "随身带上你的代理",
-          description: "功能完整的原生移动应用让你可以在手机上控制任意一台 Paseo 电脑",
+          description: "功能完整的原生移动应用让你可以在手机上控制任意一台 Neko Agent 电脑",
           appStore: "App Store",
           googlePlay: "Google Play",
+          connectTitle: "选择连接方式",
+          connectDocs: "文档",
+          openConnectDocs: "打开连接文档",
+          recommended: "推荐",
+          relay: {
+            title: "中继",
+            hint: "端到端加密，扫描二维码",
+          },
+          tailscale: {
+            title: "Tailscale",
+            hint: "需要一些设置",
+          },
         },
       },
     },
-    title: "欢迎使用 Paseo",
+    title: "欢迎使用 Neko Agent",
     subtitle: "连接你的电脑即可开始",
     actions: {
       settings: "设置",
@@ -1937,6 +2071,10 @@ export const zhCN: TranslationResources = {
     allModels: "所有模型 ({{count}})",
     olderTag: "旧版",
     allModelsTag: "所有模型",
+    standardProviders: "标准提供方",
+    executionProfiles: "其他运行配置",
+    traderCodexLabel: "Trader 专用 Codex · Sol",
+    traderClaudeLabel: "Trader 专用 Claude",
   },
   providerCatalog: {
     title: "添加 provider",
@@ -1980,7 +2118,10 @@ export const zhCN: TranslationResources = {
     waysToConnect: "连接方式",
     docs: "文档",
     docsAccessibility: "打开连接文档",
-    relay: { title: "中继", hint: "无需配置，端到端加密，扫描二维码" },
+    relay: {
+      title: "中继",
+      hint: "无需配置，端到端加密，扫描二维码",
+    },
     tailscale: {
       hint: "通过你的 tailnet 直连，输入地址即可",
       unavailable: "此主机未运行 Tailscale",
@@ -2085,7 +2226,7 @@ export const zhCN: TranslationResources = {
       keyChanged: {
         title: "主机身份已更改",
         description:
-          "此链接使用与“{{label}}”相同的主机 ID，但加密密钥不同。如果你在那台机器上重置了 Paseo，或有人试图冒充你的主机，就会出现这种情况。",
+          "此链接使用与“{{label}}”相同的主机 ID，但加密密钥不同。如果你在那台机器上重置了 Neko Agent，或有人试图冒充你的主机，就会出现这种情况。",
         passwordNote: "替换身份会清除此主机已保存的密码。仅当你亲自重置了此主机时才继续。",
         savedKeyLabel: "已保存的密钥",
         newKeyLabel: "新密钥",
@@ -2150,10 +2291,16 @@ export const zhCN: TranslationResources = {
         unableToConnect: "无法连接。请检查 host/port，并确认 daemon 可达。",
         details: "详情：{{detail}}",
       },
+      helper: "输入 Neko Agent server 的地址。",
+      advanced: {
+        label: "高级",
+        show: "显示高级选项",
+        hide: "隐藏高级选项",
+      },
     },
     remoteSsh: {
       title: "远程 SSH",
-      helper: "连接到远程主机上运行的 Paseo 守护进程。",
+      helper: "连接到远程主机上运行的 Neko Agent 守护进程。",
       fields: {
         target: "SSH 主机",
         password: "守护进程密码",
@@ -2172,6 +2319,7 @@ export const zhCN: TranslationResources = {
         targetRequired: "SSH 主机为必填项",
         invalidTarget: "请输入有效的 ssh:// 主机",
         failedToConnect: "无法通过 SSH 连接。{{detail}}",
+        delegation: "已保存应用连接，但未能设置任务委派。请检查本地 Neko Agent 服务后重试。",
       },
     },
     link: {
@@ -2213,7 +2361,7 @@ export const zhCN: TranslationResources = {
       enableTitle: "启用中继？",
       enableDescription: "中继让此设备可以从任何地方连接。配对流量采用端到端加密。",
       relayDocs: "中继如何工作",
-      relayDocsAccessibility: "阅读 Paseo 中继的工作原理",
+      relayDocsAccessibility: "阅读 Neko Agent 中继的工作原理",
       enableRelay: "启用中继",
       enablingRelay: "正在启用...",
       notNow: "暂不",
@@ -2221,9 +2369,9 @@ export const zhCN: TranslationResources = {
         "不使用中继时，请通过 TCP、Tailscale 或其他 VPN 直接连接。不会生成二维码。",
       tailscaleDocs: "设置 Tailscale",
       tailscaleDocsAccessibility: "了解如何通过 Tailscale 连接",
-      updateRequired: "请更新主机，以便从 Paseo Desktop 启用中继。",
+      updateRequired: "请更新主机，以便从 Neko Agent Desktop 启用中继。",
       unavailable: "配对 offer 不可用。",
-      hint: "用手机上的 Paseo 扫描此二维码，或复制下方链接。",
+      hint: "用手机上的 Neko Agent 扫描此二维码，或复制下方链接。",
       securityWarning: "请像保管密码一样保管此配对链接。任何获得此链接的人都可以访问此守护进程。",
       qrUnavailable: "二维码不可用。",
       qrAccessibility: "配对二维码",
@@ -2246,10 +2394,23 @@ export const zhCN: TranslationResources = {
       conversation: "回退对话",
       files: "回退文件",
       both: "回退对话和文件",
+      editAnswer: en.rewind.actions.editAnswer,
+      reroll: "重新生成回答",
+      omitAssistant: "删除回答",
+      editMessage: "编辑消息",
     },
     errors: {
       failed: "回退 agent 失败",
+      editDraft: "请先保存或清空当前草稿。",
     },
+    omitAssistantBody: "从此标签页和后续上下文中删除此回答？你的问题和现有文件不会更改。",
+    rerollConsent:
+      "使用此对话的服务提供方和模型生成另一个回答？在你选择新回答前，原回答会保留。不会运行工具或任务。",
+    keepOriginal: "保留原回答",
+    useAnswer: "使用此回答",
+    editAnswerBody: en.rewind.editAnswerBody,
+    saveAnswer: en.rewind.saveAnswer,
+    answerActions: en.rewind.answerActions,
   },
   diffViewer: {
     empty: "没有可显示的变更",
@@ -2257,7 +2418,7 @@ export const zhCN: TranslationResources = {
   serviceUrl: {
     title: "打开服务 URL",
     message: "打开 {{url}}？",
-    inPaseo: "在 Paseo 中",
+    inPaseo: "在 Neko Agent 中",
     externalBrowser: "外部浏览器",
     dontAskAgain: "不再询问",
   },
@@ -2311,11 +2472,13 @@ export const zhCN: TranslationResources = {
         alwaysUseFilename: "始终用于 {{filename}}",
         option: "{{title}} — {{owner}}",
         builtin: {
-          owner: "Paseo",
+          owner: "Neko Agent",
           markdown: "Markdown",
           html: "HTML",
           image: "图片",
           source: "源代码",
+          pdf: en.panels.file.filePanels.builtin.pdf,
+          renderedDocument: en.panels.file.filePanels.builtin.renderedDocument,
         },
       },
       directoryMissing: "未找到 workspace 目录。",
@@ -2408,8 +2571,8 @@ export const zhCN: TranslationResources = {
       other: "使用了 {{count}} 个其他工具",
     },
     paseoCalls: {
-      one: "调用了 Paseo {{count}} 次",
-      other: "调用了 Paseo {{count}} 次",
+      one: "调用了 Neko Agent {{count}} 次",
+      other: "调用了 Neko Agent {{count}} 次",
     },
     and: "并",
   },
@@ -2428,6 +2591,7 @@ export const zhCN: TranslationResources = {
     tokens: "{{used}} / {{max}} tokens",
     sessionCost: "会话费用 {{cost}}",
     accessibility: "上下文窗口已使用 {{percentage}}%",
+    lastMeasured: "上次测量值",
   },
   review: {
     feedback: {
@@ -2458,7 +2622,6 @@ export const zhCN: TranslationResources = {
     checkUsageHint: "在所有设备上应用于 {{host}}",
     off: "{{host}} 的用量检查已关闭。",
     turnOn: "开启",
-
     options: "设置",
     host: "主机",
     refreshFailed: "无法刷新用量",
@@ -2533,7 +2696,15 @@ export const zhCN: TranslationResources = {
       hoursAgo: "{{value}}小时前",
       minutesAgo: "{{value}}分钟前",
       updated: "更新于 {{relativeTime}}",
+      runsOutNow: "即将用尽",
+      runsOutIn: "将在 {{duration}}后用尽",
     },
+    cachedReports: en.providerUsage.cachedReports,
+    reconnect: "重新连接",
+    reconnectHint: en.providerUsage.reconnectHint,
+    reconnectManual: en.providerUsage.reconnectManual,
+    reconnectFailed: en.providerUsage.reconnectFailed,
+    loginRefreshAvailable: "Claude Code 尚未刷新访问权限。请打开 Claude Code，然后在此刷新用量。",
   },
   settings: {
     title: "设置",
@@ -2578,7 +2749,7 @@ export const zhCN: TranslationResources = {
       info: "此设备连接的主机。这里的名称、图标、徽章和连接路径仅影响此设备。",
       backToHosts: "返回主机",
       routesTitle: "此设备的连接方式",
-      routesInfo: "此设备连接到该主机的已保存路径。Paseo 会自动选择最快的可用路径。",
+      routesInfo: "此设备连接到该主机的已保存路径。Neko Agent 会自动选择最快的可用路径。",
       addRoute: "添加路径",
       activeRoute: "当前使用",
     },
@@ -2649,7 +2820,7 @@ export const zhCN: TranslationResources = {
       send: "发送",
       sending: "正在发送...",
       sentTitle: "测试通知已发送",
-      sentDescription: "Paseo 已将通知交给操作系统。",
+      sentDescription: "Neko Agent 已将通知交给操作系统。",
       sendFailedTitle: "无法发送测试通知",
     },
     hostSections: {
@@ -2671,14 +2842,14 @@ export const zhCN: TranslationResources = {
     plugins: pluginSettings["zh-CN"],
     metadataGeneration: {
       title: "元数据生成",
-      description: "选择 Paseo 用于工作区标题、分支名称、提交消息和拉取请求草稿的模型和指令",
+      description: "选择 Neko Agent 用于工作区标题、分支名称、提交消息和拉取请求草稿的模型和指令",
       selection: "模型选择",
       automatic: "自动",
       preferred: "手动",
-      automaticHint: "Paseo 会选择一个可用的快速模型",
-      preferredHint: "选择 Paseo 使用的模型",
+      automaticHint: "Neko Agent 会选择一个可用的快速模型",
+      preferredHint: "选择 Neko Agent 使用的模型",
       model: "模型",
-      modelHint: "只使用此模型。如果失败，Paseo 不会尝试其他模型",
+      modelHint: "只使用此模型。如果失败，Neko Agent 不会尝试其他模型",
       instructions: "指令",
       instructionsHint: "应用于此主机上生成的所有元数据",
       instructionsPlaceholder:
@@ -2728,6 +2899,8 @@ export const zhCN: TranslationResources = {
         missingKey: "缺少 API 密钥",
         baseUrl: "基础 URL",
         baseUrlHint: "用于兼容 OpenAI 的服务器。留空则使用 OpenAI。",
+        showKey: "显示 API 密钥",
+        hideKey: "隐藏 API 密钥",
       },
       models: {
         loading: "正在加载模型...",
@@ -2759,10 +2932,10 @@ export const zhCN: TranslationResources = {
       },
       pluginExecutionBypass: {
         label: "无需询问直接运行插件",
-        description: "任何已连接的主机都可以在 Paseo 内运行插件代码，并访问您的其他主机",
+        description: "任何已连接的主机都可以在 Neko Agent 内运行插件代码，并访问您的其他主机",
         confirmTitle: "无需询问直接运行插件？",
         confirmMessage:
-          "任何已连接的主机都可以在 Paseo 内运行插件代码，并访问您连接的其他主机。仅在信任您连接的每个主机时开启此选项。",
+          "任何已连接的主机都可以在 Neko Agent 内运行插件代码，并访问您连接的其他主机。仅在信任您连接的每个主机时开启此选项。",
         confirmAction: "开启",
       },
       browserData: {
@@ -2823,7 +2996,7 @@ export const zhCN: TranslationResources = {
       serviceUrls: {
         options: {
           ask: "询问",
-          inApp: "在 Paseo 中",
+          inApp: "在 Neko Agent 中",
           external: "外部浏览器",
         },
       },
@@ -2916,13 +3089,13 @@ export const zhCN: TranslationResources = {
         label: "应用更新",
         readyToInstall: "可安装：{{version}}",
         downloadTitle: "下载桌面版更新",
-        downloadMessage: "这会在此电脑上下载并安装 Paseo 更新",
+        downloadMessage: "这会在此电脑上下载并安装 Neko Agent 更新",
         downloadConfirm: "下载并安装",
         download: "下载",
         downloadTo: "下载 {{version}}",
         downloading: "正在下载...",
         installTitle: "安装桌面版更新",
-        installMessage: "这会更新此电脑上的 Paseo",
+        installMessage: "这会更新此电脑上的 Neko Agent",
         installConfirm: "安装更新",
         update: "更新",
         updateTo: "更新到 {{version}}",
@@ -3000,6 +3173,9 @@ export const zhCN: TranslationResources = {
         contentWidthWide: "宽版",
         contentWidthFull: "全宽",
         contentWidthCustom: "自定义宽度 · {{width}} px",
+        contentWidthAccessibility: "内容宽度（像素）",
+        reset: "重置",
+        resetAccessibility: "将内容宽度重置为默认值",
       },
       syntax: {
         title: "语法",
@@ -3093,7 +3269,7 @@ export const zhCN: TranslationResources = {
       commandLine: {
         title: "命令行",
         description: "从终端控制 Agent 并运行脚本",
-        accessibilityLabel: "安装 Paseo CLI",
+        accessibilityLabel: "安装 Neko Agent CLI",
       },
     },
     permissions: {
@@ -3189,17 +3365,19 @@ export const zhCN: TranslationResources = {
       },
       pairDevices: {
         rowTitle: "配对设备",
+        title: "配对设备",
+        rowHint: "扫描二维码或复制链接，将手机连接到这个 Host",
       },
       skills: {
         ...en.settings.host.skills,
         sectionTitle: "编排 skills",
         title: "编排 skills",
-        description: "教你的代理如何使用 Paseo 工具",
+        description: "教你的代理如何使用 Neko Agent 工具",
         updateAvailable: "有更新可用",
-        updateTitle: "更新 Paseo skills？",
-        uninstallTitle: "卸载 Paseo skills？",
+        updateTitle: "更新 Neko Agent skills？",
+        uninstallTitle: "卸载 Neko Agent skills？",
         uninstallMessage:
-          "会从 ~/.agents、~/.claude、~/.codex、~/.gemini/config 移除所有 Paseo 编排 skills。",
+          "会从 ~/.agents、~/.claude、~/.codex、~/.gemini/config 移除所有 Neko Agent 编排 skills。",
         choose: "选择 skills",
         chooseAll: "全部 skills",
         chooseAllHint: "保持安装所有内置 skills，包括以后新增的。",
@@ -3248,7 +3426,7 @@ export const zhCN: TranslationResources = {
           },
           browser: {
             title: "浏览器",
-            hint: "控制 Paseo 浏览器标签页，包括已登录状态。仅对受信任的智能体启用。",
+            hint: "控制 Neko Agent 浏览器标签页，包括已登录状态。仅对受信任的智能体启用。",
           },
         },
       },
@@ -3257,7 +3435,7 @@ export const zhCN: TranslationResources = {
         unavailable: "连接到这个 Host 以管理编排",
         enableTools: {
           title: "启用工具",
-          hint: "允许 Paseo 和插件为智能体提供工具。",
+          hint: "允许 Neko Agent 和插件为智能体提供工具。",
           accessibilityLabel: "启用工具",
           updateFailed: "无法更新工具设置。",
         },
@@ -3291,6 +3469,9 @@ export const zhCN: TranslationResources = {
       },
       workspaces: {
         unavailable: "连接到这个 Host 以管理 Workspace",
+        archiveAfterMergeTitle: "合并拉取请求后归档工作区",
+        archiveAfterMergeHint: "拉取请求合并后，自动归档没有未提交更改的 Neko Agent 工作区。",
+        archiveUpdateFailed: "无法更新工作区设置",
       },
       terminalProfiles: {
         unavailable: "Connect to this host to manage terminal profiles",
@@ -3401,9 +3582,9 @@ export const zhCN: TranslationResources = {
           unavailableTitle: "Host 不可用",
           unavailableMessage: "这个 Host 尚未连接。请等待它上线后再重启。",
           offlineTitle: "Host 离线",
-          offlineMessage: "这个 Host 已离线。Paseo 会自动重连，请等它恢复在线后再重启。",
+          offlineMessage: "这个 Host 已离线。Neko Agent 会自动重连，请等它恢复在线后再重启。",
           requestFailedTitle: "错误",
-          requestFailedMessage: "发送重启请求失败。Paseo 会自动重连，请在 Host 显示在线后重试。",
+          requestFailedMessage: "发送重启请求失败。Neko Agent 会自动重连，请在 Host 显示在线后重试。",
           closeTerminals: "重启并关闭终端",
           closeTerminalsHint: "重启的同时关闭此主机上的所有终端。",
           closeTerminalsConfirmMessage:
@@ -3411,7 +3592,7 @@ export const zhCN: TranslationResources = {
           dialogFailedMessage: "无法打开重启确认对话框。",
         },
         update: {
-          desktopManagedHint: "此 Daemon 由 Paseo Desktop 管理。请在 Host 上更新 Paseo Desktop。",
+          desktopManagedHint: "此 Daemon 由 Neko Agent Desktop 管理。请在 Host 上更新 Neko Agent Desktop。",
           title: "Update daemon",
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
@@ -3449,6 +3630,24 @@ export const zhCN: TranslationResources = {
           errorMessage: "无法移除 Host",
           localErrorMessage: "无法移除 localhost 连接",
         },
+      },
+      metrics: {
+        title: "主机状态",
+        cpu: "CPU 使用率",
+        memory: "内存压力",
+        systemDisk: "系统盘剩余空间",
+        mountedDisk: "{{name}} 剩余空间",
+        leads: "运行中的主代理",
+        normal: "正常",
+        warning: "警告",
+        critical: "严重",
+        unavailable: "不可用",
+        unsupported: "请更新此主机以查看指标。",
+        loading: "正在获取主机指标…",
+        failed: "无法获取指标。",
+        disconnected: "未连接",
+        sampledAt: "上次采样：{{time}}",
+        staleAt: "上次采样（非实时）：{{time}}",
       },
     },
     providers: {
@@ -3523,6 +3722,7 @@ export const zhCN: TranslationResources = {
         title: "Models",
         custom: "自定义 Models",
         updated: "已更新 {{time}}",
+        discovered: "已发现",
       },
       installation: {
         title: "安装",
@@ -3615,7 +3815,7 @@ export const zhCN: TranslationResources = {
         newScript: "新建 script",
         editScript: "编辑 {{name}}",
         runAsService: "作为服务运行",
-        serviceHint: "Paseo 会监管该进程，并通过 $PASEO_PORT 分配端口",
+        serviceHint: "Neko Agent 会监管该进程，并通过 $PASEO_PORT 分配端口",
         actions: {
           add: "添加 script",
           edit: "编辑",
@@ -3624,7 +3824,7 @@ export const zhCN: TranslationResources = {
       },
       metadata: {
         title: "元数据生成",
-        info: "注入到 Paseo 用来生成元数据的 AI prompts 中的 Project 专属指令，可用于强制执行团队约定，例如分支命名、提交风格或 PR 格式",
+        info: "注入到 Neko Agent 用来生成元数据的 AI prompts 中的 Project 专属指令，可用于强制执行团队约定，例如分支命名、提交风格或 PR 格式",
         branchName: "分支名称",
         branchNamePlaceholder: "分支以 feat/ 或 fix/ 开头，个人分支使用 mb/",
         commitMessage: "提交消息",
@@ -3647,5 +3847,50 @@ export const zhCN: TranslationResources = {
         cancel: "取消",
       },
     },
+  },
+  avatar: avatarTranslations["zh-CN"],
+  developmentReview: en.developmentReview,
+  localAppUpdate: {
+    ...en.localAppUpdate,
+    prepared: "更新已准备，暂不可安装",
+    version: "App version {{version}}",
+    developmentBuild: "Development build: {{label}}",
+    updateAndRestart: "Update and restart",
+    updating: "Requesting update",
+  },
+  pdfViewer: en.pdfViewer,
+  documentPreview: en.documentPreview,
+  fileCitation: en.fileCitation,
+  voiceCall: en.voiceCall,
+  supervisedUpdate: en.supervisedUpdate,
+  leadIdentity: en.leadIdentity,
+  workspaceSessionDeletion: en.workspaceSessionDeletion,
+  browserDock: en.browserDock,
+  connectedDevices: en.connectedDevices,
+  localSessions: en.localSessions,
+  sessionRecordDeletion: en.sessionRecordDeletion,
+  assistantLifecycle: en.assistantLifecycle,
+  defaultAssistant: {
+    ...en.defaultAssistant,
+    title: "主导智能体",
+  },
+  voiceSetup: en.voiceSetup,
+  projectLeads: {
+    pendingApprovals: "待审批：{{count}} 项",
+    reviewRemoteApproval: "{{lead}} · 查看审批请求",
+    setMaintenance: "将此负责人设为 Neko Agent 维护负责人",
+    clearMaintenance: "关闭 Neko Agent 维护转发",
+    maintenanceConfirmation:
+      "仅选择具有独立 Neko Agent 开发工作区的负责人。其他负责人提交的脱敏故障报告将转发给此负责人。",
+    title: "项目负责人",
+    supervisor: "总负责人",
+    unavailable: "项目负责人不可用",
+    remoteOffline: "{{lead}} · 主机离线",
+    remoteChecking: "{{lead}} · 正在检查关联",
+    unlinkMissing: "移除失效关联：{{lead}}",
+    unlink: "解除与 {{lead}} 的关联",
+    link: "关联现有项目负责人",
+    none: "此主机上没有可关联的负责人",
+    disconnected: "主机已断开连接",
   },
 };

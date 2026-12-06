@@ -11,6 +11,7 @@ import { existsSync, promises as fs } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
   hashAccountKey,
@@ -715,29 +716,30 @@ export async function fetchUsage(
     return ClaudeUsageResponseSchema.parse(await res.json());
   }
 
-  const credentials = await resolveClaudeCredentials(input, credentialLookup);
+  let credentials = await resolveClaudeCredentials(input, credentialLookup);
   if (!credentials) throw new Error("Claude login store no longer exists");
-  const refreshedBy =
-    input.route.store === "claude" || input.route.store === "keychain"
-      ? "claude"
-      : input.route.store;
-  if (
-    credentials.expires !== undefined &&
-    credentials.expires <= (credentialLookup.now ?? Date.now)()
-  )
+  const native = input.route.store === "claude" || input.route.store === "keychain";
+  const refreshedBy = native ? "claude" : input.route.store;
+  const now = credentialLookup.now ?? Date.now;
+  const expired = (record: ClaudeCredentialRecord) =>
+    record.expires !== undefined && record.expires <= now();
+  if (native && input.accountKey && expired(credentials) && credentials.oauth.refreshToken?.trim()) {
+    // Wait once for Claude's own credential write; never start a login or rotate a token here.
+    await delay(350);
+    credentials = (await resolveClaudeCredentials(input, credentialLookup)) ?? credentials;
+  }
+  if (credentials.expires !== undefined && expired(credentials))
     return unavailable({
       kind: "expired",
       expiresAt: new Date(credentials.expires).toISOString(),
       refreshedBy,
     });
-  const { oauth } = credentials;
-  const now = credentialLookup.now ?? Date.now;
   const login = loginKey(input);
   let verification: LoginVerification;
   let resp: ClaudeUsageResponse | number;
   try {
     verification = await verifyLoginAccount({
-      token: oauth.accessToken,
+      token: credentials.oauth.accessToken,
       login,
       accountKey: input.accountKey,
       fetchApi,
@@ -745,7 +747,24 @@ export async function fetchUsage(
     });
     if (!verification.ok)
       return unavailable({ kind: "rejected", status: verification.status, refreshedBy });
-    resp = await callClaudeApi(oauth.accessToken, login, now());
+    resp = await callClaudeApi(credentials.oauth.accessToken, login, now());
+    if (resp === 401 && native && input.accountKey) {
+      const latest = await resolveClaudeCredentials(input, credentialLookup);
+      if (latest && !expired(latest) && latest.oauth.accessToken !== credentials.oauth.accessToken) {
+        const next = await verifyLoginAccount({
+          token: latest.oauth.accessToken,
+          login,
+          accountKey: input.accountKey,
+          fetchApi,
+          now,
+        });
+        if (next.ok) {
+          verification = next;
+          credentials = latest;
+          resp = await callClaudeApi(latest.oauth.accessToken, login, now());
+        }
+      }
+    }
   } catch (error) {
     if (!(error instanceof RateLimitedError)) throw error;
     return {
@@ -756,7 +775,7 @@ export async function fetchUsage(
   }
 
   if (typeof resp === "number") return unavailable({ kind: "rejected", status: resp, refreshedBy });
-  const planLabel = resolvePlanLabel(verification.profile, oauth);
+  const planLabel = resolvePlanLabel(verification.profile, credentials.oauth);
 
   const windows = usageWindows(resp);
   const balances = extraUsageBalances(resp.extra_usage);

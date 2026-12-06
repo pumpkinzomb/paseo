@@ -3629,17 +3629,17 @@ async function listRemotesForRepository(cwd: string, repo: string): Promise<stri
     return [];
   }
   const wanted = repo.toLowerCase();
-  const remoteNames: string[] = [];
+  const remoteNames = new Set<string>();
   for (const line of stdout.split("\n")) {
     const [key, url] = line.trim().split(/\s+/u);
     if (!key || !url) continue;
     const location = parseGitRemoteLocation(url);
     const remoteRepo = location ? parseGitHubRemoteIdentity(location.path)?.repo : undefined;
     if (remoteRepo?.toLowerCase() === wanted) {
-      remoteNames.push(key.slice("remote.".length, -".url".length));
+      remoteNames.add(key.slice("remote.".length, -".url".length));
     }
   }
-  return remoteNames;
+  return [...remoteNames];
 }
 
 interface GitHubRepoViewOptions {

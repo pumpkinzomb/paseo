@@ -75,6 +75,7 @@ export function createWebSocketTransportFactory(factory: WebSocketFactory): Daem
             drain();
           });
         }
+        return undefined;
       },
       close: (code?: number, reason?: string) => {
         // Node's `ws` may emit an `error` when a connecting socket is closed before the

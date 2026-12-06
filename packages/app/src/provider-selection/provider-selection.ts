@@ -39,6 +39,7 @@ export type ProviderModelSelection =
 export interface ProviderSelectorProvider {
   id: string;
   label: string;
+  source?: ProviderSnapshotEntry["source"];
   modelSelection: ProviderModelSelection;
   /** User-picked model IDs, in display order. Absent means the user picked none. */
   shownModels?: readonly string[];
@@ -159,6 +160,7 @@ export function buildSelectorProvider(
     label,
     modelSelection: buildEntryModelSelection(entry, label, isConnected),
     ...(entry.shownModels ? { shownModels: entry.shownModels } : {}),
+    ...(entry.source ? { source: entry.source } : {}),
   };
 }
 
@@ -247,6 +249,15 @@ export function buildProviderQualifiedDescription(row: ProviderSelectionModelRow
   return row.description ? `${row.providerLabel} · ${row.description}` : row.providerLabel;
 }
 
+/** Clarify only the legacy Trader names. Preserve arbitrary user-defined labels. */
+export function getModelBrowserProviderLabelKey(providerId: string, label: string) {
+  if (providerId === "trader-company-codex" && label === "운용사 Codex Sol")
+    return "modelSelector.traderCodexLabel";
+  if (providerId === "trader-company-claude" && label === "운용사 Claude")
+    return "modelSelector.traderClaudeLabel";
+  return null;
+}
+
 export function matchesModelSearch(
   row: ProviderSelectionModelRow,
   normalizedQuery: string,
@@ -255,7 +266,10 @@ export function matchesModelSearch(
 }
 
 function getModelRowSearchFields(row: ProviderSelectionModelRow): string[] {
-  return [row.modelLabel, row.modelId, row.providerLabel, row.description ?? ""];
+  const fields = [row.modelLabel, row.modelId, row.providerLabel, row.description ?? ""];
+  const displayLabelKey = getModelBrowserProviderLabelKey(row.provider, row.providerLabel);
+  if (displayLabelKey) fields.push(i18n.t(displayLabelKey));
+  return fields;
 }
 
 export function scoreModelRow(row: ProviderSelectionModelRow, normalizedQuery: string) {

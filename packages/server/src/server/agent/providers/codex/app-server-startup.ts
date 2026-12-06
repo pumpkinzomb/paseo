@@ -16,6 +16,8 @@ interface InitializableAppServerClient {
 
 interface StartupOptions<TClient extends InitializableAppServerClient> {
   stateDirKey: string;
+  /** A side-effect-free check inside admission, before a process can be started. */
+  beforeSpawn?: () => Promise<void>;
   spawn: () => ChildProcessWithoutNullStreams | Promise<ChildProcessWithoutNullStreams>;
   createClient: (child: ChildProcessWithoutNullStreams) => TClient;
   initializeParams: unknown;
@@ -139,6 +141,10 @@ export class CodexAppServerStartupCoordinator {
     let client: TClient | undefined;
     try {
       attemptAbort.signal.throwIfAborted();
+      if (options.beforeSpawn) {
+        await waitForSignal(options.beforeSpawn(), attemptAbort.signal);
+        attemptAbort.signal.throwIfAborted();
+      }
       // Production hands in a synchronous spawn closure. Resolve the binary
       // before entering the lane, then create the child while holding it.
       const spawnPromise = Promise.resolve(options.spawn());

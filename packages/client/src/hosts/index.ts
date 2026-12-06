@@ -240,3 +240,5 @@ export function createHostActions(
     },
   };
 }
+
+export { openRoutedNetworkTunnel, type RoutedNetworkTunnel } from "./routed-network-tunnel.js";

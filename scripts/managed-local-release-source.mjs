@@ -1,0 +1,165 @@
+// Exact isolated worktree preparation; normal git hooks remain enabled.
+import fs from "node:fs/promises";
+import path from "node:path";
+import { execFileSync, spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { verifyLocalSigningLab, verifyManagedSigningAttempt } from "./local-signing-attempts.mjs";
+import { syncLocalReleaseVersion } from "./sync-local-release-version.mjs";
+
+const require = createRequire(import.meta.url);
+const allowedMetadataPath = /^(?:(?:packages\/[a-z0-9-]+|plugins)\/)?package(?:-lock)?\.json$/;
+const revision = /^[a-f0-9]{40}$/;
+
+function defaultGit(root, ...args) {
+  return execFileSync("/usr/bin/git", ["--no-optional-locks", "-C", root, ...args], {
+    encoding: "utf8",
+    timeout: 180000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+export function readCommittedLocalRelease(
+  root,
+  buildVersion,
+  predecessorRevision,
+  git = defaultGit,
+) {
+  if (!revision.test(predecessorRevision))
+    throw Error("Expected an exact installed predecessor revision");
+  assertCleanRoot(root, git);
+  const packageMetadata = JSON.parse(git(root, "show", "HEAD:packages/desktop/package.json"));
+  const nextRevision = git(root, "rev-parse", "HEAD").trim();
+  // Building a candidate does not authorize publication or installation.
+  // Publication separately verifies the exact signed installed predecessor.
+  // A historical Git object is not needed to compile this committed source.
+  const sourceTree = git(root, "rev-parse", "HEAD^{tree}").trim();
+  return {
+    nextRevision,
+    sourceTree,
+    nextVersion: packageMetadata.version,
+    buildVersion,
+    predecessorRevision,
+  };
+}
+
+function assertCleanRoot(root, git) {
+  if (
+    git(root, "rev-parse", "--show-toplevel").trim() !== root ||
+    git(root, "status", "--porcelain")
+  )
+    throw Error("Managed release requires a clean isolated committed source");
+}
+
+function pathsFromGit(text) {
+  return text.split("\0").filter(Boolean).sort();
+}
+
+export async function checkpointLocalReleaseVersion(
+  { root, releaseVersion },
+  { git = defaultGit, lab = verifyLocalSigningLab, sync = syncLocalReleaseVersion } = {},
+) {
+  const plan = await lab(root); // before any source write
+  assertCleanRoot(root, git);
+  const before = git(root, "rev-parse", "HEAD").trim();
+  const changed = await sync({ repoRoot: root, expectedVersion: releaseVersion });
+  const actual = pathsFromGit(git(root, "diff", "--name-only", "-z"));
+  if (
+    git(root, "rev-parse", "HEAD").trim() !== before ||
+    git(root, "diff", "--cached", "--name-only", "-z") ||
+    git(root, "ls-files", "-z", "--others", "--exclude-standard") ||
+    !Array.isArray(changed.changedPaths) ||
+    actual.some((file) => !allowedMetadataPath.test(file)) ||
+    JSON.stringify(actual) !== JSON.stringify([...changed.changedPaths].sort())
+  )
+    throw Error("Version synchronization touched unexpected worktree state; no build was started");
+  if (actual.length) {
+    // --only isolates this commit even though the clean-lab and index were
+    // checked. Do not bypass hooks or clean up a user/concurrent edit on error.
+    git(
+      root,
+      "commit",
+      "--only",
+      "-m",
+      `Prepare Paseo ${releaseVersion} local release`,
+      "--",
+      ...actual,
+    );
+    const actualCommit = pathsFromGit(
+      git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "HEAD"),
+    );
+    if (
+      git(root, "rev-parse", "HEAD^").trim() !== before ||
+      JSON.stringify(actualCommit) !== JSON.stringify(actual)
+    )
+      throw Error("Version commit did not contain only the checked metadata changes");
+  }
+  assertCleanRoot(root, git);
+  return { plan, synced: actual, revision: git(root, "rev-parse", "HEAD").trim() };
+}
+
+async function command(program, args, { cwd, env, logFile }) {
+  const file = await fs.open(logFile, "wx", 0o600);
+  try {
+    const child = spawn(program, args, { cwd, env, stdio: ["ignore", file.fd, file.fd] });
+    const status = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    await file.sync();
+    if (status !== 0)
+      throw Error(`Local production build failed; retain ${path.basename(logFile)}`);
+  } finally {
+    await file.close();
+  }
+}
+
+// A prepared dependency tree is required. These are fixed production build
+// launches, no npm install, new dependency acquisition or runtime start.
+export async function buildManagedProductionInputs({ root, plan, approvalToken, ownedAttempt }) {
+  if (!/^[a-f0-9]{32}$/.test(approvalToken) || plan.root !== root)
+    throw Error("Production build requires the exact isolated lab plan");
+  const lab = await verifyManagedSigningAttempt(root, ownedAttempt);
+  if (lab.state !== plan.state || ownedAttempt.binding?.approvalToken !== approvalToken)
+    throw Error("Exact isolated release attempt changed");
+  const logDir = path.join(ownedAttempt.attempt, "production");
+  await fs.mkdir(logDir, { mode: 0o700 });
+  const expo = require.resolve("expo/bin/cli");
+  const relative = path.relative(root, await fs.realpath(expo));
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative))
+    throw Error("Expo CLI does not belong to the isolated dependency tree");
+  const temp = path.join(ownedAttempt.attempt, "tmp");
+  await fs.mkdir(temp, { mode: 0o700 });
+  const env = {
+    TMPDIR: temp,
+    TMP: temp,
+    TEMP: temp,
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    LANG: process.env.LANG,
+    CI: "1",
+    EXPO_NO_DOTENV: "1",
+    EXPO_NO_TELEMETRY: "1",
+    npm_config_offline: "true",
+    npm_config_audit: "false",
+    npm_config_fund: "false",
+  };
+  const steps = [
+    [process.execPath, [path.join(root, "scripts/isolated-lab.mjs"), "build"], root, {}, "daemon"],
+    ["npm", ["run", "build:app-deps"], root, {}, "app-deps"],
+    [
+      process.execPath,
+      [expo, "export", "--platform", "web"],
+      path.join(root, "packages/app"),
+      { PASEO_WEB_PLATFORM: "electron" },
+      "renderer",
+    ],
+    ["npm", ["run", "build:main", "--workspace=@getpaseo/desktop"], root, {}, "desktop-main"],
+  ];
+  for (const [program, args, cwd, extraEnv, stage] of steps)
+    await command(program, args, {
+      cwd,
+      env: { ...env, ...extraEnv },
+      logFile: path.join(logDir, `${stage}.log`),
+    });
+  return { logDir };
+}

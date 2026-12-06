@@ -13,9 +13,9 @@ import {
   writeSocks5Reply,
 } from "./socks5.js";
 import { TunnelMuxClient } from "./tunnel-mux.js";
-import type { HostTransportSpec } from "@getpaseo/protocol/host-target";
 import { targetsEqual } from "./target.js";
-import { openTunnelWireConnection, type TunnelWireConnection } from "./tunnel-transport.js";
+import { isRoutedBrowserTarget, openTunnelWireConnection, type BrowserProxyTarget, type TunnelWireConnection } from "./tunnel-transport.js";
+import type { RoutedBrowserTarget } from "./routed-wire.js";
 
 export type BrowserProxyStatus = "idle" | "connecting" | "ready" | "reconnecting" | "error";
 
@@ -40,10 +40,11 @@ export interface BrowserProxySessionLike {
 
 export interface BrowserProxyManagerDeps {
   requestTicket: (serverId: string) => Promise<string>;
+  openRoutedWire?: (target: RoutedBrowserTarget) => Promise<TunnelWireConnection>;
   getSessionForPartition: (partition: string) => BrowserProxySessionLike;
   verifySocketOwner?: SocketOwnerVerifier;
   openTunnelWire?: (input: {
-    target: HostTransportSpec;
+    target: BrowserProxyTarget;
     ticket: string;
   }) => Promise<TunnelWireConnection>;
   onStatusChange?: (status: BrowserProxyStatusSnapshot) => void;
@@ -55,7 +56,7 @@ export interface BrowserProxyManagerDeps {
 
 export interface EnsureHostProxyInput {
   serverId: string;
-  target: HostTransportSpec;
+  target: BrowserProxyTarget;
   /** The browser profile whose session to bind to the host proxy. Defaults to `default`. */
   profileSlug?: string;
   forceReconnect?: boolean;
@@ -63,7 +64,8 @@ export interface EnsureHostProxyInput {
 
 export interface BrowserProxyManager {
   ensureHostProxy(input: EnsureHostProxyInput): Promise<BrowserProxyStatusSnapshot>;
-  updateHostProxyTarget(input: { serverId: string; target: HostTransportSpec }): void;
+  configureAgentProfile(serverId: string, partition: string): Promise<void>;
+  updateHostProxyTarget(input: { serverId: string; target: BrowserProxyTarget }): void;
   getHostProxyStatus(serverId: string): BrowserProxyStatusSnapshot | null;
   isAllowedHostPartition(partition: string): boolean;
   isProxiedSession(session: object): boolean;
@@ -78,7 +80,7 @@ export interface BrowserProxyManager {
  */
 interface HostProxyEntry {
   readonly serverId: string;
-  target: HostTransportSpec;
+  target: BrowserProxyTarget;
   status: BrowserProxyStatus;
   error: string | null;
   socksServer: Server | null;
@@ -86,6 +88,7 @@ interface HostProxyEntry {
   /** Profile slug -> partition whose session is bound and verified. */
   boundPartitions: Map<string, string>;
   bindPromises: Map<string, Promise<void>>;
+  agentProfileBinds: Map<string, Promise<void>>;
   mux: TunnelMuxClient | null;
   connectPromise: Promise<TunnelMuxClient> | null;
   routePromise: Promise<number> | null;
@@ -217,8 +220,9 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
   async function configureSession(
     partition: string,
     socksPort: number,
+    registerPersistent = true,
   ): Promise<BrowserProxySessionLike> {
-    knownPartitions.add(partition);
+    if (registerPersistent) knownPartitions.add(partition);
     const hostSession = deps.getSessionForPartition(partition);
     await hostSession.setProxy({
       mode: "fixed_servers",
@@ -281,14 +285,20 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
     setEntryStatus(entry, nextStatus, null);
 
     const connectTask = (async () => {
-      const ticket = await deps.requestTicket(entry.serverId);
-      if (entry.disposed) {
-        throw new Error("Host browser proxy was disposed");
+      const target = entry.target;
+      let wire: TunnelWireConnection;
+      if (isRoutedBrowserTarget(target)) {
+        if (!deps.openRoutedWire) throw new Error("Remote browser route bridge unavailable");
+        wire = await deps.openRoutedWire(target);
+      } else {
+        const ticket = await deps.requestTicket(entry.serverId);
+        if (entry.disposed || !targetsEqual(entry.target, target)) throw new Error("Host browser route changed");
+        wire = await openTunnelWire({ target, ticket });
       }
-      const wire = await openTunnelWire({
-        target: entry.target,
-        ticket,
-      });
+      if (!targetsEqual(entry.target, target)) {
+        wire.close();
+        throw new Error("Host browser route changed");
+      }
       if (entry.disposed) {
         wire.close();
         throw new Error("Host browser proxy was disposed");
@@ -406,7 +416,7 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
     }
   }
 
-  function getOrCreateEntry(serverId: string, target: HostTransportSpec): HostProxyEntry {
+  function getOrCreateEntry(serverId: string, target: BrowserProxyTarget): HostProxyEntry {
     const existing = entriesByServerId.get(serverId);
     if (existing && !existing.disposed) {
       if (!targetsEqual(existing.target, target)) {
@@ -428,6 +438,7 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
       socksPort: null,
       boundPartitions: new Map(),
       bindPromises: new Map(),
+      agentProfileBinds: new Map(),
       mux: null,
       connectPromise: null,
       routePromise: null,
@@ -467,7 +478,32 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
     return snapshotOf(entry);
   }
 
-  function updateHostProxyTarget(input: { serverId: string; target: HostTransportSpec }): void {
+  async function configureAgentProfile(serverId: string, partition: string): Promise<void> {
+    if (!/^paseo-agent-browser-[a-f0-9]{64}$/.test(partition))
+      throw new Error("Invalid isolated browser partition");
+    const entry = entriesByServerId.get(serverId);
+    const socksPort = entry?.socksPort;
+    if (!entry || entry.disposed || entry.status !== "ready" || !socksPort)
+      throw new Error("Remote browser route is not ready");
+    const previous = entry.agentProfileBinds.get(partition);
+    if (previous) return previous;
+    if (entry.agentProfileBinds.size >= 128) throw new Error("Host agent browser profile limit reached");
+    const bind = (async () => {
+      const profile = await configureSession(partition, socksPort, false);
+      if (entry.disposed || entry.status !== "ready" || entry.socksPort !== socksPort)
+        throw new Error("Remote browser route disconnected");
+      proxiedSessions.add(profile);
+    })();
+    entry.agentProfileBinds.set(partition, bind);
+    try {
+      await bind;
+    } catch (error) {
+      if (entry.agentProfileBinds.get(partition) === bind) entry.agentProfileBinds.delete(partition);
+      throw error;
+    }
+  }
+
+  function updateHostProxyTarget(input: { serverId: string; target: BrowserProxyTarget }): void {
     const entry = entriesByServerId.get(input.serverId.trim());
     if (!entry || entry.disposed) return;
     if (!targetsEqual(entry.target, input.target)) {
@@ -500,6 +536,7 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
   async function disposeEntry(entry: HostProxyEntry): Promise<void> {
     if (entry.disposed) return;
     entry.disposed = true;
+    entry.agentProfileBinds.clear();
     entriesByServerId.delete(entry.serverId);
     for (const partition of entry.boundPartitions.values()) {
       allowedPartitions.delete(partition);
@@ -536,6 +573,7 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
 
   return {
     ensureHostProxy,
+    configureAgentProfile,
     updateHostProxyTarget,
     getHostProxyStatus,
     isAllowedHostPartition,

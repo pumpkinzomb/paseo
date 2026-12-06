@@ -1,3 +1,7 @@
+import { PASEO_OPERATION_RECOVERY } from "./operation-recovery.js";
+import { wrapSpokenInput } from "../voice-config.js";
+import { access, readFile, symlink } from "node:fs/promises";
+import { prepareTaskArtifactDirectory } from "@getpaseo/plugin/server";
 import type { AttachedAgentTool, PluginSessionsRuntime } from "../plugins/agent-tools.js";
 import { createIdleRuntimeCleanup } from "./idle-runtime-cleanup/index.js";
 import {
@@ -5,7 +9,8 @@ import {
   formatAgentMessage,
   formatSystemNotificationPrompt,
 } from "./agent-messages/index.js";
-import { expect, test, vi, onTestFinished } from "vitest";
+import { describe, expect, test, vi, onTestFinished } from "vitest";
+import { createUpdateQuiescence, UpdateAdmissionFence } from "../update-quiescence.js";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,6 +57,7 @@ import type {
   AgentCreateSessionOptions,
   AgentDraftControls,
   AgentOptionControl,
+  AgentPermissionRequest,
   AgentLaunchContext,
   AgentMetric,
   AgentPromptInput,
@@ -394,7 +400,7 @@ class EnvProbeAgentClient extends TestAgentClient {
 }
 
 class TestAgentSession implements AgentSession {
-  readonly provider = "codex" as const;
+  readonly provider: AgentProvider;
   readonly capabilities = TEST_CAPABILITIES;
   readonly id = randomUUID();
   private runtimeModel: string | null = null;
@@ -402,7 +408,9 @@ class TestAgentSession implements AgentSession {
   private turnIdCounter = 0;
   private interrupted = false;
 
-  constructor(private readonly config: AgentSessionConfig) {}
+  constructor(private readonly config: AgentSessionConfig, provider: AgentProvider = config.provider) {
+    this.provider = provider;
+  }
 
   async run(): Promise<AgentRunResult> {
     return {
@@ -653,7 +661,7 @@ test("OpenCode persistence excludes launch-only instructions from storage and cl
     workspaceId: undefined,
   });
   try {
-    expect(harness.instructions.get("paseo")).toBe("Daemon instruction\n\nPlugin instruction");
+    expect(harness.instructions.get("paseo")).toBe(["Daemon instruction", PASEO_OPERATION_RECOVERY, "Plugin instruction"].join("\n\n"));
     await manager.flush();
     const record = await storage.get(agent.id);
     expect(record?.persistence?.metadata).not.toHaveProperty("pluginAppendSystemPrompt");
@@ -676,6 +684,7 @@ test("stops an OpenCode execution already active when its conversation is reopen
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-opencode-resume-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   const harness = new V2Harness();
+  harness.api.session.instructions.entry.put = async () => {};
   harness.info.location.directory = workdir;
   harness.startExecution();
   const client = new OpenCodeV2AgentClient({ logger, runtime: harness.runtime });
@@ -702,6 +711,7 @@ test("stops an OpenCode execution already active when its conversation is reopen
 test("a completed OpenCode model switch does not depend on another session read", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-opencode-model-"));
   const harness = new V2Harness();
+  harness.api.session.instructions.entry.put = async () => {};
   harness.info.location.directory = workdir;
   harness.info.model = { providerID: "provider", id: "source" };
   let observationUnavailable = false;
@@ -2315,18 +2325,25 @@ class McpCapableTestAgentClient extends TestAgentClient {
 
 class ControlledInterruptSession extends TestAgentSession {
   interruptCalled = false;
+  private readonly providerStarted = deferred<void>();
+  waitForProviderStart = () => this.providerStarted.promise;
 
   constructor(
     config: AgentSessionConfig,
     readonly turnId: string,
     private readonly interruptBehavior: (session: ControlledInterruptSession) => Promise<void>,
   ) {
-    super(config);
+    super(config, config.provider);
   }
 
   override async startTurn(): Promise<{ turnId: string }> {
     setTimeout(() => {
-      this.pushEvent({ type: "turn_started", provider: this.provider, turnId: this.turnId });
+      this.pushEvent({
+        type: "turn_started",
+        provider: this.provider,
+        turnId: this.turnId,
+      });
+      this.providerStarted.resolve();
     }, 0);
     return { turnId: this.turnId };
   }
@@ -2342,18 +2359,21 @@ interface ControlledInterruptFixture {
   manager: AgentManager;
   session: ControlledInterruptSession;
   startForegroundRun(): Promise<void>;
-  cleanup(): Promise<void>;
+  cleanup(sealed?: boolean): Promise<void>;
 }
 
 async function createControlledInterruptFixture(options: {
+  updateAdmission?: UpdateAdmissionFence;
+  provider?: "codex" | "claude";
   name: string;
   agentId: string;
   turnId: string;
   interrupt: (session: ControlledInterruptSession) => Promise<void>;
 }): Promise<ControlledInterruptFixture> {
+  const provider = options.provider ?? "codex";
   const workdir = mkdtempSync(join(tmpdir(), `agent-manager-${options.name}-`));
   const session = new ControlledInterruptSession(
-    { provider: "codex", cwd: workdir },
+    { provider, cwd: workdir },
     options.turnId,
     options.interrupt,
   );
@@ -2361,15 +2381,16 @@ async function createControlledInterruptFixture(options: {
     override async createSession(): Promise<AgentSession> {
       return session;
     }
-  })();
+  })(provider);
   const manager = new AgentManager({
-    clients: { codex: client },
+    updateAdmission: options.updateAdmission,
+    clients: { [provider]: client },
     registry: new AgentStorage(join(workdir, "agents"), logger),
     logger,
     rescueTimeouts: { interruptSessionMs: 10 },
     idFactory: () => options.agentId,
   });
-  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+  const agent = await manager.createAgent({ provider, cwd: workdir }, undefined, {
     workspaceId: undefined,
   });
 
@@ -2385,9 +2406,12 @@ async function createControlledInterruptFixture(options: {
         }
       })();
       await manager.waitForAgentRunStart(agent.id);
+      await session.waitForProviderStart();
+      await manager.flush();
     },
-    async cleanup() {
-      await manager.closeAgent(agent.id);
+    async cleanup(sealed = false) {
+      if (sealed) await session.close();
+      else await manager.closeAgent(agent.id);
       rmSync(workdir, { recursive: true, force: true });
     },
   };
@@ -3302,7 +3326,9 @@ test("createAgent injects daemon append system prompt at runtime only", async ()
   const record = await storage.get(snapshot.id);
 
   expect(client.createdConfigs[0]?.systemPrompt).toBe("Agent instructions.");
-  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toBe("Daemon instructions.");
+  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("Daemon instructions.");
+  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("same-host Paseo CLI or SDK");
+  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("verify before repeating");
   expect(snapshot.config).not.toHaveProperty("daemonAppendSystemPrompt");
   expect(record?.config?.systemPrompt).toBe("Agent instructions.");
   expect(record?.config).not.toHaveProperty("daemonAppendSystemPrompt");
@@ -3336,7 +3362,8 @@ test("daemon append system prompt is injected into Pi configs", async () => {
     { workspaceId: undefined },
   );
 
-  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toBe("Daemon instructions.");
+  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("Daemon instructions.");
+  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("Neko Agent operation recovery");
 });
 
 test("setAgentMode persists the selected mode across session reload", async () => {
@@ -4115,6 +4142,7 @@ test("createAgent passes daemon launch env through the provider launch context",
     provider: "codex",
     cwd: workdir,
     model: "gpt-5.4",
+    daemonAppendSystemPrompt: expect.stringContaining("Neko Agent operation recovery"),
   });
   expect(client.lastLaunchContext).toEqual({
     agentId: snapshot.id,
@@ -16038,7 +16066,7 @@ function runtimeCleanup(manager: AgentManager) {
   };
 }
 
-function idleCleanupHarness() {
+function idleCleanupHarness({ unstarted = false } = {}) {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-idle-protection-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
   const commands: AgentPromptInput[] = [];
@@ -16083,6 +16111,10 @@ function idleCleanupHarness() {
     }
     override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
       const session: AgentSession = await super.createSession(config);
+      if (unstarted) {
+        Object.defineProperty(session, "id", { value: null });
+        session.describePersistence = () => null;
+      }
       return recordPrompts(session);
     }
   })();
@@ -17437,7 +17469,7 @@ test("plugin instructions are recomputed for each launch without changing saved 
   );
   expect(client.createdConfigs[0]).toMatchObject({
     systemPrompt: "Saved",
-    daemonAppendSystemPrompt: "Daemon",
+    daemonAppendSystemPrompt: ["Daemon", PASEO_OPERATION_RECOVERY].join("\n\n"),
     pluginAppendSystemPrompt: ["Plugin one", "Plugin two"],
   });
   expect(snapshot.config.systemPrompt).toBe("Saved");
@@ -17476,7 +17508,7 @@ test("plugin instructions are recomputed for each launch without changing saved 
     snapshot.id,
   );
   expect(client.resumeOverrides.at(-1)?.systemPrompt).toBe("Saved");
-  expect(client.resumeOverrides.at(-1)?.daemonAppendSystemPrompt).toBe("Daemon");
+  expect(client.resumeOverrides.at(-1)?.daemonAppendSystemPrompt).toBe(["Daemon", PASEO_OPERATION_RECOVERY].join("\n\n"));
   expect((await storage.get(snapshot.id))?.config?.systemPrompt).toBe("Saved");
 });
 
@@ -18672,3 +18704,2188 @@ test("initialTimeline preserves outer providerMessageId across split bundled use
     rmSync(workdir, { recursive: true, force: true });
   }
 });
+
+async function conversationLifecycleFixture(
+  workspaceIsActive?: (workspaceId: string) => Promise<boolean>,
+) {
+  const dir = mkdtempSync(join(tmpdir(), "assistant-lifecycle-"));
+  const storage = new AgentStorage(join(dir, "agents"), logger);
+  const client = new NativeArchiveRecordingClient();
+  const manager = new AgentManager({
+    clients: { codex: client },
+    registry: storage,
+    workspaceIsActive,
+    logger,
+  });
+  const create = async (workspaceId?: string) => {
+    const agent = await manager.createAgent({ provider: "codex", cwd: dir }, undefined, {
+      workspaceId,
+    });
+    await manager.setLabels(agent.id, { "paseo.role": "assistant" });
+    await manager.flush();
+    return agent;
+  };
+  onTestFinished(async () => {
+    for (const agent of manager.listAgents()) await manager.closeAgent(agent.id).catch(() => {});
+    await manager.flush();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return { manager, storage, create, client };
+}
+
+test("cascade delete removes loaded roots and attached archived grandchildren, not detached sessions", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create("root");
+  const child = await f.create("owned-cross-workspace");
+  const grandchild = await f.create("owned-cross-workspace");
+  const detached = await f.create("root");
+  await f.manager.setLabels(child.id, {
+    "paseo.role": "worker",
+    [PARENT_AGENT_ID_LABEL]: parent.id,
+  });
+  await f.manager.setLabels(grandchild.id, {
+    "paseo.role": "worker",
+    [PARENT_AGENT_ID_LABEL]: child.id,
+  });
+  await f.manager.setLabels(detached.id, {
+    "paseo.role": "worker",
+    [PARENT_AGENT_ID_LABEL]: parent.id,
+  });
+  await f.manager.detachAgent(detached.id);
+  await f.manager.mutateAssistantConversationRecords([grandchild.id], "archive", false);
+  expect((await f.storage.get(grandchild.id))?.archivedAt).toEqual(expect.any(String));
+  expect(f.manager.getAgent(parent.id)).not.toBeNull();
+  expect(f.manager.getAgent(child.id)).not.toBeNull();
+  const plan = await f.manager.inspectCascadeDelete([parent.id]);
+  expect(plan.nodes.map(({ id, active }) => [id, active])).toEqual([
+    [grandchild.id, false],
+    [child.id, false],
+    [parent.id, false],
+  ]);
+  const ids = await f.manager.executeCascadeDelete([parent.id], plan);
+  expect(ids).toEqual([grandchild.id, child.id, parent.id]);
+  for (const id of ids) {
+    expect(await f.storage.get(id)).toBeNull();
+    expect(f.manager.getAgent(id)).toBeNull();
+  }
+  expect(await f.storage.get(detached.id)).not.toBeNull();
+  expect(f.manager.getAgent(detached.id)).not.toBeNull();
+  expect(f.client.archivedHandles).toEqual([]);
+  expect(f.client.unarchivedHandles).toEqual([]);
+});
+
+test("cascade delete interrupts exact active child then the selected active parent", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create();
+  const child = await f.create();
+  await f.manager.setLabels(child.id, {
+    "paseo.role": "worker",
+    [PARENT_AGENT_ID_LABEL]: parent.id,
+  });
+  const stops: string[] = [];
+  for (const agent of [parent, child]) {
+    const session = agent.session as TestAgentSession;
+    const turnId = `turn-${agent.id}`;
+    const running = waitForAgentLifecycle(f.manager, agent.id, "running");
+    session.pushEvent({ type: "turn_started", provider: "codex", turnId });
+    await running;
+    session.interrupt = async () => {
+      stops.push(agent.id);
+      session.pushEvent({
+        type: "turn_canceled",
+        provider: "codex",
+        turnId,
+        reason: "interrupted",
+      });
+    };
+  }
+  const plan = await f.manager.inspectCascadeDelete([parent.id]);
+  expect(plan.nodes.filter((node) => node.active).map((node) => node.id)).toEqual([
+    child.id,
+    parent.id,
+  ]);
+  expect(await f.manager.executeCascadeDelete([parent.id], plan)).toEqual([child.id, parent.id]);
+  expect(stops).toEqual([child.id, parent.id]);
+  expect(await f.storage.get(child.id)).toBeNull();
+  expect(await f.storage.get(parent.id)).toBeNull();
+});
+
+test("cascade delete rejects a newly running or detached child without removing records", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create();
+  const child = await f.create();
+  await f.manager.setLabels(child.id, {
+    "paseo.role": "worker",
+    [PARENT_AGENT_ID_LABEL]: parent.id,
+  });
+  const idlePlan = await f.manager.inspectCascadeDelete([parent.id]);
+  const running = waitForAgentLifecycle(f.manager, child.id, "running");
+  (child.session as TestAgentSession).pushEvent({
+    type: "turn_started",
+    provider: "codex",
+    turnId: "work-after-review",
+  });
+  await running;
+  await expect(f.manager.executeCascadeDelete([parent.id], idlePlan)).rejects.toThrow(
+    "activity changed",
+  );
+  const runningPlan = await f.manager.inspectCascadeDelete([parent.id]);
+  await f.manager.detachAgent(child.id);
+  await expect(f.manager.executeCascadeDelete([parent.id], runningPlan)).rejects.toThrow(
+    "activity changed",
+  );
+  expect(await f.storage.get(child.id)).not.toBeNull();
+  expect(await f.storage.get(parent.id)).not.toBeNull();
+});
+
+test("cascade delete fences new work and attachment during close; a failed close deletes nothing", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create();
+  const child = await f.create();
+  const other = await f.create();
+  await f.manager.setLabels(child.id, {
+    "paseo.role": "worker",
+    [PARENT_AGENT_ID_LABEL]: parent.id,
+  });
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const session = child.session as TestAgentSession;
+  session.close = async () => {
+    entered.resolve();
+    await release.promise;
+    throw new Error("owned provider writer remains");
+  };
+  const plan = await f.manager.inspectCascadeDelete([parent.id]);
+  const deleting = f.manager.executeCascadeDelete([parent.id], plan);
+  const rejected = deleting.catch((err) => err);
+  await entered.promise;
+  try {
+    expect(() => f.manager.streamAgent(parent.id, "new work")).toThrow("being deleted");
+    await expect(
+      f.manager.setLabels(other.id, { [PARENT_AGENT_ID_LABEL]: parent.id }),
+    ).rejects.toThrow("being deleted");
+    await expect(
+      f.manager.createAgent({ provider: "codex", cwd: parent.cwd }, undefined, {
+        labels: { [PARENT_AGENT_ID_LABEL]: child.id },
+      }),
+    ).rejects.toThrow("being deleted");
+  } finally {
+    release.resolve();
+  }
+  expect(await rejected).toEqual(expect.objectContaining({ message: expect.stringContaining("owned provider writer remains") }));
+  session.close = async () => {};
+  for (const agent of [parent, child, other]) expect(await f.storage.get(agent.id)).not.toBeNull();
+});
+
+test("cascade delete keeps a child record when timeline removal fails so retry can finish", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create();
+  const child = await f.create();
+  await f.manager.setLabels(child.id, {
+    "paseo.role": "worker",
+    [PARENT_AGENT_ID_LABEL]: parent.id,
+  });
+  const plan = await f.manager.inspectCascadeDelete([parent.id]);
+  const cleanup = vi
+    .spyOn(f.manager, "deleteAgentState")
+    .mockRejectedValueOnce(new Error("synthetic durable timeline IO"));
+  try {
+    await expect(f.manager.executeCascadeDelete([parent.id], plan)).rejects.toThrow("timeline IO");
+  } finally {
+    cleanup.mockRestore();
+  }
+  expect(await f.storage.get(child.id)).not.toBeNull();
+  expect(await f.storage.get(parent.id)).not.toBeNull();
+  const retry = await f.manager.inspectCascadeDelete([parent.id]);
+  expect(await f.manager.executeCascadeDelete([parent.id], retry)).toEqual([child.id, parent.id]);
+  expect(await f.storage.get(child.id)).toBeNull();
+  expect(await f.storage.get(parent.id)).toBeNull();
+});
+
+test("cascade delete removes live and retired owned internal children without archiving", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create();
+  const createInternal = () =>
+    f.manager.createAgent({ provider: "codex", cwd: parent.cwd, internal: true }, undefined, {
+      labels: { [PARENT_AGENT_ID_LABEL]: parent.id },
+    });
+  const live = await createInternal();
+  const retired = await createInternal();
+  await f.manager.archiveAgent(retired.id);
+  expect(f.manager.getRetiredInternalAgent(retired.id)).not.toBeNull();
+  const plan = await f.manager.inspectCascadeDelete([parent.id]);
+  expect(plan.nodes.map((node) => node.id)).toEqual(
+    expect.arrayContaining([live.id, retired.id, parent.id]),
+  );
+  const removed = await f.manager.executeCascadeDelete([parent.id], plan);
+  expect(removed.at(-1)).toBe(parent.id);
+  expect(f.manager.getAgent(live.id)).toBeNull();
+  expect(f.manager.getRetiredInternalAgent(live.id)).toBeNull();
+  expect(f.manager.getRetiredInternalAgent(retired.id)).toBeNull();
+});
+
+test("assistant lifecycle locally archives/restores/deletes all segments without native archive", async () => {
+  const f = await conversationLifecycleFixture();
+  const a = await f.create();
+  const b = await f.create();
+  const ids = [a.id, b.id];
+  await f.manager.mutateAssistantConversationRecords(ids, "archive");
+  for (const id of ids) expect((await f.storage.get(id))?.archivedAt).toEqual(expect.any(String));
+  await f.manager.mutateAssistantConversationRecords(ids, "restore");
+  for (const id of ids) expect((await f.storage.get(id))?.archivedAt).toBeNull();
+  await f.manager.mutateAssistantConversationRecords(ids, "delete");
+  for (const id of ids) expect(await f.storage.get(id)).toBeNull();
+  await f.manager.mutateAssistantConversationRecords(ids, "delete");
+  expect(f.client.archivedHandles).toEqual([]);
+  expect(f.client.unarchivedHandles).toEqual([]);
+});
+
+test("assistant lifecycle refuses running/permission work and leaves every segment intact", async () => {
+  const f = await conversationLifecycleFixture();
+  const a = await f.create();
+  const b = await f.create();
+  const running = waitForAgentLifecycle(f.manager, b.id, "running");
+  (b.session as TestAgentSession).pushEvent({
+    type: "turn_started",
+    provider: "codex",
+    turnId: "test-running",
+  });
+  await running;
+  await expect(
+    f.manager.mutateAssistantConversationRecords([a.id, b.id], "delete"),
+  ).rejects.toThrow("running work");
+  expect(f.manager.getAgent(a.id)).not.toBeNull();
+  expect(f.manager.getAgent(b.id)).not.toBeNull();
+  expect((await f.storage.get(a.id))?.archivedAt).toBeUndefined();
+  (b.session as TestAgentSession).pushEvent({
+    type: "turn_completed",
+    provider: "codex",
+    turnId: "test-running",
+  });
+  await f.manager.flush();
+});
+
+test("assistant lifecycle refuses active children and non-assistant records", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create();
+  const child = await f.create();
+  await f.manager.setLabels(child.id, { [PARENT_AGENT_ID_LABEL]: parent.id });
+  await expect(
+    f.manager.mutateAssistantConversationRecords([parent.id], "archive"),
+  ).rejects.toThrow("subagents");
+  await f.manager.setLabels(child.id, { "paseo.role": "worker" });
+  await expect(f.manager.mutateAssistantConversationRecords([child.id], "delete")).rejects.toThrow(
+    "Only assistant",
+  );
+});
+
+test("assistant lifecycle blocks new prompts during close and propagates close failure before deletion", async () => {
+  const f = await conversationLifecycleFixture();
+  const a = await f.create();
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const session = a.session as TestAgentSession;
+  session.close = async () => {
+    entered.resolve();
+    await release.promise;
+    throw new Error("writer still owned");
+  };
+  const deletion = f.manager.mutateAssistantConversationRecords([a.id], "delete");
+  const rejected = deletion.catch((err) => err);
+  await entered.promise;
+  try {
+    expect(() => f.manager.streamAgent(a.id, "must not run")).toThrow("being archived or deleted");
+  } finally {
+    release.resolve();
+  }
+  expect(await rejected).toEqual(expect.objectContaining({ message: expect.stringContaining("writer still owned") }));
+  expect(await f.storage.get(a.id)).not.toBeNull();
+  session.close = async () => {};
+});
+
+test("assistant lifecycle respects provider background-work veto", async () => {
+  const f = await conversationLifecycleFixture();
+  const a = await f.create();
+  a.session!.canStopRuntime = async () => false;
+  await expect(f.manager.mutateAssistantConversationRecords([a.id], "archive")).rejects.toThrow(
+    "background work",
+  );
+  expect(f.manager.getAgent(a.id)).not.toBeNull();
+  expect((await f.storage.get(a.id))?.archivedAt).toBeUndefined();
+});
+
+test("individual session deletion removes only the selected Paseo record and keeps native history", async () => {
+  const f = await conversationLifecycleFixture();
+  const selected = await f.create();
+  const other = await f.create();
+  await f.manager.setLabels(selected.id, { "paseo.role": "worker" });
+  await f.manager.mutateAssistantConversationRecords([selected.id], "delete", false);
+  expect(await f.storage.get(selected.id)).toBeNull();
+  expect(await f.storage.get(other.id)).not.toBeNull();
+  expect(f.client.archivedHandles).toEqual([]);
+  expect(f.client.unarchivedHandles).toEqual([]);
+});
+
+test("individual session deletion refuses a segment belonging to an assistant conversation", async () => {
+  const f = await conversationLifecycleFixture();
+  const selected = await f.create();
+  await expect(
+    f.manager.mutateAssistantConversationRecords([selected.id], "delete", false),
+  ).rejects.toThrow("linked segments");
+  expect(await f.storage.get(selected.id)).not.toBeNull();
+});
+
+test("individual session deletion rejects malformed identifiers before touching storage", async () => {
+  const f = await conversationLifecycleFixture();
+  const selected = await f.create();
+  await expect(
+    f.manager.mutateAssistantConversationRecords(["../other"], "delete", false),
+  ).rejects.toThrow("UUID");
+  expect(await f.storage.get(selected.id)).not.toBeNull();
+});
+
+test("self-development policy blocks protected creation and guides allowed agents", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paseo-manager-policy-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const lab = join(root, "lab");
+  const live = join(root, "live");
+  mkdirSync(lab);
+  mkdirSync(live);
+  const client = new TestAgentClient();
+  const old = process.env.PASEO_SELF_DEVELOPMENT_POLICY;
+  process.env.PASEO_SELF_DEVELOPMENT_POLICY = JSON.stringify({
+    labRoot: lab,
+    protectedRoots: [live],
+  });
+  let manager: AgentManager;
+  try {
+    manager = new AgentManager({
+      clients: { codex: client },
+      registry: new AgentStorage(join(root, "agents"), logger),
+      logger,
+    });
+  } finally {
+    if (old === undefined) delete process.env.PASEO_SELF_DEVELOPMENT_POLICY;
+    else process.env.PASEO_SELF_DEVELOPMENT_POLICY = old;
+  }
+  await expect(
+    manager.createAgent({ provider: "codex", cwd: live }, undefined, { workspaceId: undefined }),
+  ).rejects.toThrow("protected Paseo");
+  expect(client.createdConfigs).toHaveLength(0);
+  await manager.createAgent({ provider: "codex", cwd: lab }, undefined, { workspaceId: undefined });
+  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain(lab);
+  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("not an OS sandbox");
+  expect(client.createdConfigs[0]?.cwd).toBe(lab);
+});
+
+test("group deletion includes mixed manager/worker children, preserving another workspace", async () => {
+  const f = await conversationLifecycleFixture();
+  const a = await f.create("group");
+  const child = await f.create("group");
+  const other = await f.create("other");
+  await f.manager.setLabels(child.id, { "paseo.role": "worker", [PARENT_AGENT_ID_LABEL]: a.id });
+  await f.manager.mutateAssistantConversationRecords([a.id, child.id], "delete", null, "group");
+  expect(await f.storage.get(a.id)).toBeNull();
+  expect(await f.storage.get(child.id)).toBeNull();
+  expect(await f.storage.get(other.id)).not.toBeNull();
+  expect(f.client.archivedHandles).toEqual([]);
+});
+test("group deletion rejects a stale workspace inventory before closing any member", async () => {
+  const f = await conversationLifecycleFixture();
+  const a = await f.create("group");
+  const b = await f.create("group");
+  await expect(
+    f.manager.mutateAssistantConversationRecords([a.id], "delete", null, "group"),
+  ).rejects.toThrow("changed");
+  expect(f.manager.getAgent(a.id)?.session).not.toBeNull();
+  expect(await f.storage.get(a.id)).not.toBeNull();
+  expect(await f.storage.get(b.id)).not.toBeNull();
+});
+test("group deletion does not cascade into a child in another workspace", async () => {
+  const f = await conversationLifecycleFixture();
+  const a = await f.create("group");
+  const child = await f.create("other");
+  await f.manager.setLabels(child.id, { [PARENT_AGENT_ID_LABEL]: a.id });
+  await expect(
+    f.manager.mutateAssistantConversationRecords([a.id], "delete", null, "group"),
+  ).rejects.toThrow("subagents");
+  expect(await f.storage.get(a.id)).not.toBeNull();
+  expect(await f.storage.get(child.id)).not.toBeNull();
+});
+
+test("group deletion gates create and restore into its workspace without blocking another workspace", async () => {
+  const f = await conversationLifecycleFixture();
+  const archived = await f.create("other");
+  await f.manager.mutateAssistantConversationRecords([archived.id], "archive");
+  await f.manager.withWorkspaceSessionDeletion("group", async () => {
+    await expect(f.create("group")).rejects.toThrow("workspace is being updated");
+    await expect(
+      f.manager.unarchiveSnapshot(archived.id, { workspaceId: "group" }),
+    ).rejects.toThrow("workspace is being updated");
+    expect((await f.create("other")).workspaceId).toBe("other");
+  });
+  expect((await f.storage.get(archived.id))?.workspaceId).toBe("other");
+  expect((await f.create("group")).workspaceId).toBe("group");
+});
+test("group deletion rechecks provider background work immediately before closing", async () => {
+  const f = await conversationLifecycleFixture();
+  const a = await f.create("group");
+  let checks = 0;
+  a.session!.canStopRuntime = async () => ++checks === 1;
+  await expect(
+    f.manager.mutateAssistantConversationRecords([a.id], "delete", null, "group"),
+  ).rejects.toThrow("background work");
+  expect(await f.storage.get(a.id)).not.toBeNull();
+  expect(f.manager.getAgent(a.id)?.session).not.toBeNull();
+});
+
+test("group deletion leaves an already registering session alone", async () => {
+  const f = await conversationLifecycleFixture();
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const original = f.client.createSession.bind(f.client);
+  vi.spyOn(f.client, "createSession").mockImplementationOnce(async (...args) => {
+    entered.resolve();
+    await release.promise;
+    return original(...args);
+  });
+  const creating = f.create("group");
+  await entered.promise;
+  await expect(f.manager.withWorkspaceSessionDeletion("group", async () => {})).rejects.toThrow(
+    "still registering",
+  );
+  release.resolve();
+  const agent = await creating;
+  expect(await f.storage.get(agent.id)).not.toBeNull();
+});
+
+test("group deletion rejects late creation after the deletion gate has already been released", async () => {
+  let active = true;
+  const f = await conversationLifecycleFixture(async () => active);
+  await f.manager.withWorkspaceSessionDeletion("group", async () => {
+    active = false;
+  });
+  await expect(f.create("group")).rejects.toThrow("removed or archived");
+  expect(f.manager.listAgents()).toEqual([]);
+  active = true;
+  expect((await f.create("group")).workspaceId).toBe("group");
+});
+
+test("explicit descendant deletion validates the full multi-workspace inventory", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create("parent-workspace");
+  const child = await f.create("child-workspace");
+  const sibling = await f.create("sibling-workspace");
+  await f.manager.setLabels(child.id, { [PARENT_AGENT_ID_LABEL]: parent.id });
+  await f.manager.mutateAssistantConversationRecords([parent.id, child.id], "delete", null, [
+    "parent-workspace",
+    "child-workspace",
+  ]);
+  expect(await f.storage.get(parent.id)).toBeNull();
+  expect(await f.storage.get(child.id)).toBeNull();
+  expect(await f.storage.get(sibling.id)).not.toBeNull();
+  expect(f.client.archivedHandles).toEqual([]);
+});
+
+test("lead profile follows role on create and refresh without changing native workers", async () => {
+  const client = new TestAgentClient();
+  const manager = new AgentManager({ clients: { codex: client }, logger });
+  try {
+    const lead = await manager.createAgent({ provider: "codex", cwd: tmpdir() }, undefined, {
+      labels: { "paseo.role": "assistant" },
+    });
+    expect(client.createdConfigs.at(-1)?.instructionProfile).toBe("paseo-lead");
+    expect(lead.config.instructionProfile).toBeUndefined();
+    await manager.reloadAgentSession(lead.id);
+    expect(client.resumeOverrides.at(-1)?.instructionProfile).toBe("paseo-lead");
+    await manager.createAgent({ provider: "codex", cwd: tmpdir() }, undefined, {});
+    expect(client.createdConfigs.at(-1)?.instructionProfile).toBeUndefined();
+  } finally {
+    for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+  }
+});
+
+test("explicit native deletion completes provider removal before Paseo removal", async () => {
+  const f = await conversationLifecycleFixture();
+  const agent = await f.create();
+  const remove = vi.fn(async () => {
+    expect(await f.storage.get(agent.id)).not.toBeNull();
+  });
+  Object.assign(f.client, { deleteNativeSession: remove });
+  await f.manager.mutateAssistantConversationRecords([agent.id], "delete", true, undefined, true);
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(await f.storage.get(agent.id)).toBeNull();
+});
+test("finalized worker cleanup removes the provider original before removing the Paseo record", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("lead");
+  const worker = await f.create("task");
+  await f.manager.setLabels(worker.id, {
+    "paseo.role": null,
+    "paseo.parent-agent-id": lead.id,
+  });
+  await f.manager.flush();
+  await f.manager.archiveAgent(worker.id);
+  const remove = vi.fn(
+    async (
+      _handle: AgentPersistenceHandle,
+      context?: {
+        task?: { validateDescendants(ids: string[]): Promise<void> };
+      },
+    ) => {
+      await context?.task?.validateDescendants([]);
+    },
+  );
+  Object.assign(f.client, {
+    inspectNativeTaskDeletion: vi.fn(async () => []),
+    deleteNativeSession: remove,
+  });
+  await expect(f.manager.deleteFinalizedTaskNativeSessions("task", [worker.id])).rejects.toThrow(
+    "finalization lock",
+  );
+  await f.manager.withWorkspaceSessionDeletion("task", async () => {
+    await expect(f.manager.deleteFinalizedTaskNativeSessions("task", [lead.id])).rejects.toThrow(
+      "sessions in this group changed",
+    );
+    const targets = await f.manager.deleteFinalizedTaskNativeSessions("task", [worker.id]);
+    expect(targets).toEqual([worker.id]);
+    expect(await f.manager.deleteFinalizedTaskNativeSessions("task", [worker.id])).toEqual(targets);
+    expect((await f.storage.get(worker.id))?.metadata?.nativeSessionDeletion).toMatchObject({
+      state: "deleted",
+    });
+    await f.manager.purgeFinalizedTaskWorkerRecords("task", targets);
+    await f.manager.purgeFinalizedTaskWorkerRecords("task", targets);
+  });
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(await f.storage.get(worker.id)).toBeNull();
+  expect(await f.storage.get(lead.id)).not.toBeNull();
+});
+
+test("permanent recovery is confined to the owning Lead and exact archived leaf worker", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("lead");
+  const otherLead = await f.create("other-lead");
+  const worker = await f.create("task");
+  const child = await f.create("other-task");
+  await f.manager.setLabels(worker.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": lead.id,
+    "paseo.parent-server-id": "host",
+  });
+  await f.manager.setLabels(child.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": worker.id,
+    "paseo.parent-server-id": "host",
+  });
+  const remove = vi.fn(async (_handle, context) => {
+    expect(await f.storage.get(worker.id)).not.toBeNull();
+    await context.task.validateDescendants([]);
+  });
+  Object.assign(f.client, {
+    inspectNativeTaskDeletion: vi.fn(async () => []),
+    deleteNativeSession: remove,
+  });
+  const ready = () => {};
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready))
+    .rejects.toThrow("ownership");
+  await f.manager.archiveAgent(child.id);
+  await f.manager.archiveAgent(worker.id);
+  await expect(f.manager.deleteOwnedWorkerSession(otherLead.id, "host", worker.id, ready))
+    .rejects.toThrow("ownership");
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "foreign", worker.id, ready))
+    .rejects.toThrow("ownership");
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready))
+    .rejects.toThrow("linked sessions");
+  await f.manager.detachAgent(child.id);
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {
+    throw new Error("delivery pending");
+  })).rejects.toThrow("delivery pending");
+  expect(remove).not.toHaveBeenCalled();
+  await f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready);
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(await f.storage.get(worker.id)).toBeNull();
+  expect(await f.storage.get(lead.id)).not.toBeNull();
+  expect(await f.storage.get(child.id)).not.toBeNull();
+});
+
+test("worker cleanup preserves all same-room Lead segments even when they have native handles", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("room");
+  const successor = await f.create("room");
+  const worker = await f.create("room");
+  await f.manager.setLabels(worker.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": lead.id,
+    "paseo.parent-server-id": "host",
+  });
+  for (const agent of [worker, lead, successor]) await f.manager.archiveAgent(agent.id);
+  const remove = vi.fn(async () => {});
+  Object.assign(f.client, {
+    inspectNativeTaskDeletion: vi.fn(async () => []),
+    deleteNativeSession: remove,
+  });
+  await f.manager.withWorkspaceSessionDeletion("room", async () => {
+    const ids = [lead.id, successor.id, worker.id];
+    const cleanup = await f.manager.deleteFinalizedTaskNativeSessions("room", ids);
+    expect(cleanup).toEqual([worker.id]);
+    await f.manager.purgeFinalizedTaskWorkerRecords("room", cleanup);
+  });
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(await f.storage.get(worker.id)).toBeNull();
+  expect(await f.storage.get(lead.id)).not.toBeNull();
+  expect(await f.storage.get(successor.id)).not.toBeNull();
+});
+
+test("an owning Lead can recover nested archive records leaf-first", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("lead");
+  const parent = await f.create("parent-task");
+  const child = await f.create("child-task");
+  await f.manager.setLabels(parent.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": lead.id,
+    "paseo.parent-server-id": "host",
+  });
+  await f.manager.setLabels(child.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": parent.id,
+    "paseo.parent-server-id": "host",
+  });
+  await f.manager.archiveAgent(child.id);
+  await f.manager.archiveAgent(parent.id);
+  const remove = vi.fn(async () => {});
+  Object.assign(f.client, {
+    inspectNativeTaskDeletion: vi.fn(async () => []),
+    deleteNativeSession: remove,
+  });
+  const sameProject = async () => true;
+  const { workers } = await f.manager.listOwnedArchivedWorkerSessions(lead.id, "host", sameProject);
+  expect(workers.find((item) => item.agentId === parent.id)?.blocker).toContain("descendants");
+  expect(workers.find((item) => item.agentId === child.id)).toMatchObject({ depth: 2, blocker: null });
+  await f.manager.deleteOwnedWorkerSession(lead.id, "host", child.id, () => {}, sameProject);
+  await f.manager.deleteOwnedWorkerSession(lead.id, "host", parent.id, () => {}, sameProject);
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(await f.storage.get(lead.id)).not.toBeNull();
+});
+
+test("legacy archive recovery requires the exact local parent and same registered project", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("lead-room");
+  const legacy = await f.create("same-project-task");
+  const crossProject = await f.create("different-project-task");
+  const foreign = await f.create("same-project-task");
+  for (const worker of [legacy, crossProject, foreign]) {
+    await f.manager.setLabels(worker.id, {
+      "paseo.role": "worker",
+      "paseo.parent-agent-id": lead.id,
+      "paseo.parent-server-id": worker.id === foreign.id ? "other-host" : null,
+    });
+    await f.manager.archiveAgent(worker.id);
+  }
+  const remove = vi.fn(async () => {});
+  Object.assign(f.client, {
+    inspectNativeTaskDeletion: vi.fn(async () => []),
+    deleteNativeSession: remove,
+  });
+  const sameProject = async (leadId: string, workerId: string) =>
+    leadId === "lead-room" && workerId === "same-project-task";
+  const { workers } = await f.manager.listOwnedArchivedWorkerSessions(lead.id, "host", sameProject);
+  expect(workers.find((item) => item.agentId === legacy.id)?.blocker).toBeNull();
+  for (const worker of [crossProject, foreign]) {
+    expect(workers.find((item) => item.agentId === worker.id)?.blocker).toMatch(/ownership/);
+    await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}, sameProject))
+      .rejects.toThrow("ownership");
+  }
+  expect(remove).not.toHaveBeenCalled();
+  await f.manager.deleteOwnedWorkerSession(lead.id, "host", legacy.id, () => {}, sameProject);
+  expect(await f.storage.get(legacy.id)).toBeNull();
+  expect(await f.storage.get(crossProject.id)).not.toBeNull();
+  expect(await f.storage.get(foreign.id)).not.toBeNull();
+});
+
+test("no native capability leaves the archived worker record intact", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("lead");
+  const worker = await f.create("task");
+  await f.manager.setLabels(worker.id, {
+    "paseo.role": "worker",
+    "paseo.parent-agent-id": lead.id,
+    "paseo.parent-server-id": "host",
+  });
+  await f.manager.archiveAgent(worker.id);
+  await f.manager.withWorkspaceSessionDeletion("task", async () => {
+    expect(await f.manager.deleteFinalizedTaskNativeSessions("task", [worker.id])).toEqual([]);
+    await expect(f.manager.purgeFinalizedTaskWorkerRecords("task", [worker.id]))
+      .rejects.toThrow("verified native deletion is missing");
+  });
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}))
+    .rejects.toThrow("Paseo has not implemented native worker deletion");
+  expect((await f.manager.listOwnedArchivedWorkerSessions(lead.id, "host", async () => false)).workers)
+    .toEqual([expect.objectContaining({ blocker: expect.stringContaining("Paseo has not implemented") })]);
+  const stored = (await f.storage.get(worker.id))!;
+  await f.storage.upsert({ ...stored, persistence: null });
+  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}))
+    .rejects.toThrow("Original provider session ID is missing");
+  expect(await f.storage.get(worker.id)).not.toBeNull();
+});
+
+test("finished task native cleanup refuses to remove a descendant referenced by an independent archived session", async () => {
+  const f = await conversationLifecycleFixture();
+  const lead = await f.create("lead");
+  const worker = await f.create("task");
+  const independent = await f.create("other");
+  await f.manager.setLabels(worker.id, {
+    "paseo.role": null,
+    "paseo.parent-agent-id": lead.id,
+  });
+  await f.manager.flush();
+  await f.manager.archiveAgent(worker.id);
+  await f.manager.archiveAgent(independent.id);
+  const alias = await f.storage.get(independent.id);
+  const nativeId = randomUUID();
+  await f.storage.upsert({
+    ...alias!,
+    persistence: { ...alias!.persistence!, sessionId: nativeId },
+  });
+  const remove = vi.fn();
+  Object.assign(f.client, {
+    inspectNativeTaskDeletion: vi.fn(async () => [nativeId]),
+    deleteNativeSession: remove,
+  });
+  await f.manager.withWorkspaceSessionDeletion("task", async () => {
+    await expect(f.manager.deleteFinalizedTaskNativeSessions("task", [worker.id])).rejects.toThrow(
+      "another Paseo conversation",
+    );
+  });
+  expect(remove).not.toHaveBeenCalled();
+  expect((await f.storage.get(worker.id))?.metadata?.nativeSessionDeletion).toBeUndefined();
+  expect((await f.storage.get(independent.id))?.persistence?.sessionId).toBe(nativeId);
+});
+
+test("failed native deletion retains records and cannot blindly repeat the provider operation", async () => {
+  const f = await conversationLifecycleFixture();
+  const agent = await f.create();
+  const remove = vi.fn(async () => {
+    throw Error("native acknowledgement lost");
+  });
+  Object.assign(f.client, { deleteNativeSession: remove });
+  await expect(
+    f.manager.mutateAssistantConversationRecords([agent.id], "delete", true, undefined, true),
+  ).rejects.toThrow("retained");
+  expect(await f.storage.get(agent.id)).not.toBeNull();
+  await expect(
+    f.manager.mutateAssistantConversationRecords([agent.id], "delete", true, undefined, true),
+  ).rejects.toThrow("uncertain");
+  expect(remove).toHaveBeenCalledTimes(1);
+});
+
+test("confirmed group deletion cleans only owned output, preserving shared workspace files and other groups", async () => {
+  const f = await conversationLifecycleFixture();
+  const a = await f.create("output-a"),
+    b = await f.create("output-b");
+  const cwd = (await f.storage.get(a.id))!.cwd;
+  const first = await prepareTaskArtifactDirectory({ cwd, workspaceId: "output-a" });
+  const second = await prepareTaskArtifactDirectory({ cwd, workspaceId: "output-b" });
+  writeFileSync(join(first, "patch.diff"), "generated");
+  writeFileSync(join(second, "report.md"), "other");
+  writeFileSync(join(cwd, "source.ts"), "protected");
+  await f.manager.mutateAssistantConversationRecords([a.id], "archive", null, "output-a");
+  await access(join(first, "patch.diff"));
+  await f.manager.mutateAssistantConversationRecords([a.id], "delete", null, "output-a");
+  await expect(access(first)).rejects.toThrow();
+  expect(await readFile(join(second, "report.md"), "utf8")).toBe("other");
+  expect(await readFile(join(cwd, "source.ts"), "utf8")).toBe("protected");
+  expect(await f.storage.get(b.id)).not.toBeNull();
+});
+test("individual agent deletion never deletes the group's generated output", async () => {
+  const f = await conversationLifecycleFixture();
+  const a = await f.create("outputs");
+  const cwd = (await f.storage.get(a.id))!.cwd;
+  const directory = await prepareTaskArtifactDirectory({ cwd, workspaceId: "outputs" });
+  writeFileSync(join(directory, "report.md"), "keep");
+  await f.manager.mutateAssistantConversationRecords([a.id], "delete");
+  expect(await readFile(join(directory, "report.md"), "utf8")).toBe("keep");
+});
+test("unsafe output prevents group record deletion instead of touching protected targets", async () => {
+  const f = await conversationLifecycleFixture();
+  const a = await f.create("outputs");
+  const cwd = (await f.storage.get(a.id))!.cwd;
+  const directory = await prepareTaskArtifactDirectory({ cwd, workspaceId: "outputs" });
+  writeFileSync(join(cwd, "auth.json"), "keep");
+  await symlink(join(cwd, "auth.json"), join(directory, "unsafe"));
+  await expect(
+    f.manager.mutateAssistantConversationRecords([a.id], "delete", null, "outputs"),
+  ).rejects.toThrow("linked");
+  expect(await f.storage.get(a.id)).not.toBeNull();
+  expect(await readFile(join(cwd, "auth.json"), "utf8")).toBe("keep");
+});
+
+test("room image ownership uses the daemon home and validated workspace, never provider env or cwd", async () => {
+  const root = mkdtempSync(join(tmpdir(), "manager-room-images-"));
+  const backend = join(root, "backend");
+  const checkout = join(root, "checkout");
+  mkdirSync(backend);
+  mkdirSync(checkout);
+  class ImageClient extends TestAgentClient {
+    context?: AgentLaunchContext;
+    override async createSession(config: AgentSessionConfig, context?: AgentLaunchContext) {
+      this.context = context;
+      return super.createSession(config);
+    }
+  }
+  const client = new ImageClient();
+  const manager = new AgentManager({
+    paseoHome: backend,
+    clients: { codex: client },
+    workspaceIsActive: async (id) => id === "owned-room",
+    logger: createTestLogger(),
+  });
+  const id = randomUUID();
+  try {
+    await manager.createAgent({ provider: "codex", cwd: checkout }, id, {
+      workspaceId: "owned-room",
+      env: { PASEO_HOME: join(root, "untrusted-env"), TMPDIR: checkout },
+    });
+    expect(client.context?.images).toBeDefined();
+    const image = await client.context!.images!.materialize({
+      data: Buffer.from("89504e470d0a1a0a616263", "hex").toString("base64"),
+      mimeType: "image/png",
+    });
+    expect(image.path).toContain(join(backend, ".paseo-task-artifacts"));
+    expect(image.path).not.toContain(checkout);
+    await expect(
+      manager.createAgent({ provider: "codex", cwd: checkout }, randomUUID(), {
+        workspaceId: "foreign-room",
+      }),
+    ).rejects.toThrow();
+  } finally {
+    await manager.closeAgent(id);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("avatar presence context reaches actual normal and spoken turns without changing submitted text", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-avatar-presence-"));
+  const seen: AgentPromptInput[] = [];
+  const session = new (class extends TestAgentSession {
+    override async startTurn(prompt?: AgentPromptInput) {
+      if (prompt) seen.push(prompt);
+      return super.startTurn();
+    }
+  })({ provider: "codex", cwd: workdir });
+  const client = new (class extends TestAgentClient {
+    override async createSession() {
+      return session;
+    }
+  })();
+  const manager = new AgentManager({ clients: { codex: client }, logger });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const source = {},
+    signal = new AbortController();
+  try {
+    await manager.updateAvatarPresence(
+      source,
+      signal.signal,
+      {
+        agentId: agent.id,
+        leadAgentId: agent.id,
+        workspaceId: "workspace",
+        leaseId: randomUUID(),
+        sequence: 1,
+        active: true,
+      },
+      async () => true,
+    );
+    await drainAsyncGenerator(manager.streamAgent(agent.id, "hello"));
+    expect(String(seen[0])).toContain('visible="true"');
+    expect(String(seen[0])).toContain("set_avatar_expression");
+    await drainAsyncGenerator(manager.streamAgent(agent.id, wrapSpokenInput("spoken hello")));
+    expect(String(seen[1])).toContain('visible="true"');
+    expect(String(seen[1])).toContain("spoken hello");
+    await drainAsyncGenerator(manager.streamAgent(agent.id, "/help"));
+    expect(seen[2]).toBe("/help");
+    signal.abort();
+    await drainAsyncGenerator(manager.streamAgent(agent.id, "after hide"));
+    expect(String(seen[3])).toContain('visible="false"');
+    await expect(manager.setAvatarExpression(agent.id, { expression: "smile" })).rejects.toThrow(
+      /not currently visible/,
+    );
+  } finally {
+    signal.abort();
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("avatar presence revalidates live model cues and steer context while cancelling hidden poses", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-avatar-live-cue-"));
+  const session = new SteeringTestSession({ provider: "codex", cwd: workdir });
+  const steer = vi.spyOn(session, "steerActiveTurn");
+  const client = new (class extends TestAgentClient {
+    override async createSession() {
+      return session;
+    }
+  })();
+  const manager = new AgentManager({ clients: { codex: client }, logger });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const signal = new AbortController();
+  try {
+    await manager.updateAvatarPresence(
+      {},
+      signal.signal,
+      {
+        agentId: agent.id,
+        leadAgentId: agent.id,
+        workspaceId: "workspace",
+        leaseId: randomUUID(),
+        sequence: 1,
+        active: true,
+      },
+      async () => true,
+    );
+    const drained = drainAsyncGenerator(manager.streamAgent(agent.id, "respond warmly"));
+    await manager.waitForAgentRunStart(agent.id);
+    const cue = await manager.setAvatarExpression(agent.id, {
+      expression: "soft-smile",
+      duration: 1,
+    });
+    expect(cue.turnId).toBe(manager.getAgent(agent.id)?.activeTurnId);
+    expect(manager.getAgent(agent.id)?.avatarExpression?.expression).toBe("soft-smile");
+    await manager.steerOrReplaceActiveTurn(agent.id, "keep explaining");
+    expect(String(steer.mock.calls.at(-1)?.[0])).toContain('visible="true"');
+    const displayed = (await manager.fetchTimeline(agent.id, { direction: "tail", limit: 20 }))
+      .rows.flatMap((row) => (row.item.type === "user_message" ? [row.item.text] : []))
+      .join("\n");
+    expect(displayed).toContain("keep explaining");
+    expect(displayed).not.toContain("paseo-avatar-context");
+    signal.abort();
+    expect(manager.getAgent(agent.id)?.avatarExpression).toBeNull();
+    await expect(manager.setAvatarExpression(agent.id, { expression: "smile" })).rejects.toThrow(
+      /not currently visible/,
+    );
+    await manager.closeAgent(agent.id);
+    await drained;
+  } finally {
+    signal.abort();
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("native avatar binds exact opt-in socket and call without a fake turn, hide cancels late results", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-native-avatar-"));
+  const session = new SteeringTestSession({ provider: "codex", cwd: workdir });
+  const client = new (class extends TestAgentClient {
+    override async createSession() {
+      return session;
+    }
+  })();
+  const manager = new AgentManager({ clients: { codex: client }, logger });
+  let drained: Promise<unknown> | undefined;
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const source = {},
+    foreign = {},
+    signal = new AbortController();
+  const lease = {
+    agentId: agent.id,
+    leadAgentId: agent.id,
+    workspaceId: "workspace",
+    leaseId: randomUUID(),
+    sequence: 1,
+    active: true,
+    nativeExpressions: true,
+  };
+  let resolve!: (cue: { expression: "smile" }) => void;
+  const classify = vi.fn(
+    (_text: string, _signal: AbortSignal) =>
+      new Promise<{ expression: "smile" }>((done) => {
+        resolve = done;
+      }),
+  );
+  const callId = randomUUID();
+  const wrong = manager.openNativeAvatar(foreign, agent.id, randomUUID(), classify);
+  const stream = manager.openNativeAvatar(source, agent.id, callId, classify);
+  try {
+    await manager.updateAvatarPresence(source, signal.signal, lease, async () => true);
+    vi.useFakeTimers();
+    wrong.delta("assistant", "foreign socket must not authorize spending");
+    await vi.advanceTimersByTimeAsync(450);
+    expect(classify).not.toHaveBeenCalled();
+    stream.delta("assistant", "오빠, 다시 만나서 정말 반가워요!");
+    await vi.advanceTimersByTimeAsync(450);
+    expect(classify).toHaveBeenCalledTimes(1);
+    resolve({ expression: "smile" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(manager.getAgent(agent.id)?.avatarExpression?.nativeCallId).toBe(callId);
+    expect(manager.getAgent(agent.id)?.activeTurnId).toBeNull();
+    stream.done("assistant");
+    stream.delta("assistant", "새로운 응답이 시작됐어요. 반가워요!");
+    await vi.advanceTimersByTimeAsync(450);
+    expect(classify).toHaveBeenCalledTimes(2);
+    await manager.updateAvatarPresence(
+      source,
+      signal.signal,
+      { ...lease, sequence: 2, active: false },
+      async () => true,
+    );
+    expect(manager.getAgent(agent.id)?.avatarExpression).toBeNull();
+    resolve({ expression: "smile" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(manager.getAgent(agent.id)?.avatarExpression).toBeNull();
+    vi.useRealTimers();
+    await manager.updateAvatarPresence(
+      source,
+      signal.signal,
+      { ...lease, sequence: 3 },
+      async () => true,
+    );
+    drained = drainAsyncGenerator(manager.streamAgent(agent.id, "respond deliberately"));
+    await manager.waitForAgentRunStart(agent.id);
+    vi.useFakeTimers();
+    stream.delta("assistant", "분석을 시작한 뒤 수동 표정이 우선해야 해요.");
+    await vi.advanceTimersByTimeAsync(450);
+    expect(classify).toHaveBeenCalledTimes(3);
+    const manual = await manager.setAvatarExpression(agent.id, { expression: "sad", duration: 2 });
+    resolve({ expression: "smile" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(manager.getAgent(agent.id)?.avatarExpression).toBe(manual);
+    stream.dispose();
+    expect(manager.getAgent(agent.id)?.avatarExpression).toBe(manual);
+  } finally {
+    stream.dispose();
+    wrong.dispose();
+    signal.abort();
+    vi.useRealTimers();
+    await manager.closeAgent(agent.id);
+    await drained;
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+
+const automaticCompactionCases = [
+  [1_000_000, 499_999, true, "turn_completed", 0],
+  [1_000_000, 500_000, true, "turn_completed", 1],
+  [500_000, 500_000, true, "turn_completed", 0],
+  [1_000_000, 530_000, false, "turn_completed", 0],
+  [1_000_000, 530_000, true, "turn_canceled", 0],
+] as const;
+
+test.each(
+  (["pi", "opencode"] as const).flatMap((provider) =>
+    automaticCompactionCases.map((entry) => [provider, ...entry] as const),
+  ),
+)(
+  "500k automatic compaction keeps %s native context: %s %s %s %s",
+  async (provider, max, used, enabled, terminal, expected) => {
+    const cwd = mkdtempSync(join(tmpdir(), "agent-compaction-ceiling-"));
+    const compact = vi.fn(async () => {});
+    const session = new (class extends SteeringTestSession {
+      runManagedCompaction = compact;
+      canRunAutomaticCompaction = async () => enabled;
+    })({ provider, cwd });
+    const client = new (class extends TestAgentClient {
+      override async createSession() {
+        return session;
+      }
+    })(provider);
+    const manager = new AgentManager({
+      clients: { [provider]: client },
+      registry: new AgentStorage(join(cwd, "agents"), logger),
+      logger,
+    });
+    try {
+      const agent = await manager.createAgent({ provider, cwd }, undefined, {});
+      const run = drainAsyncGenerator(manager.streamAgent(agent.id, "Continue"));
+      await manager.waitForAgentRunStart(agent.id);
+      session.pushEvent({
+        type: "usage_updated",
+        provider,
+        turnId: "active-turn-1",
+        usage: { contextWindowMaxTokens: max, contextWindowUsedTokens: used },
+      });
+      await vi.waitFor(() =>
+        expect(manager.getAgent(agent.id)?.lastUsage?.contextWindowMaxTokens).toBe(max),
+      );
+      expect(compact).not.toHaveBeenCalled();
+      session.pushEvent({ type: terminal, provider, turnId: "active-turn-1" });
+      await run;
+      if (expected) await vi.waitFor(() => expect(compact).toHaveBeenCalledTimes(expected));
+      else {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(compact).not.toHaveBeenCalled();
+      }
+      if (!expected)
+        expect(manager.getAgent(agent.id)?.lastUsage?.contextWindowMaxTokens).toBe(max);
+    } finally {
+      await manager.flush();
+      rmSync(cwd, { force: true, recursive: true });
+    }
+  },
+);
+
+test.each([
+  ["pi", "turn_completed"],
+  ["pi", "turn_canceled"],
+  ["opencode", "turn_completed"],
+  ["opencode", "turn_canceled"],
+] as const)(
+  "lead checkpoint is durable and %s native compaction observes %s",
+  async (provider, terminal) => {
+    const workdir = mkdtempSync(join(tmpdir(), "lead-context-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    const compact = vi.fn(async () => {});
+    const session = new (class extends SteeringTestSession {
+      runManagedCompaction = compact;
+    })({ provider, cwd: workdir });
+    const client = new (class extends TestAgentClient {
+      override async createSession() {
+        return session;
+      }
+    })(provider);
+    const manager = new AgentManager({
+      clients: { [provider]: client },
+      registry: storage,
+      logger,
+    });
+    try {
+      const lead = await manager.createAgent({ provider, cwd: workdir }, undefined, {
+        labels: { "paseo.role": "assistant" },
+      });
+      const nativeSessionId = session.id;
+      expect((await manager.readOwnLeadContext(lead.id)).canRequestCompaction).toBe(true);
+      const run = drainAsyncGenerator(manager.streamAgent(lead.id, "Finish the important work"));
+      await manager.waitForAgentRunStart(lead.id);
+      const note = { progress: "Checked the regression.", nextStep: "Run the focused test." };
+      expect(await manager.saveOwnLeadContext(lead.id, note, true)).toMatchObject({
+        compaction: "queued_after_turn",
+      });
+      expect(compact).not.toHaveBeenCalled();
+      expect((await manager.readOwnLeadContext(lead.id)).checkpoint).toMatchObject(note);
+      session.pushEvent({
+        type: terminal,
+        provider,
+        turnId: "active-turn-1",
+      });
+      await run;
+      if (terminal === "turn_completed")
+        await vi.waitFor(() => expect(compact).toHaveBeenCalledTimes(1));
+      else {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(compact).not.toHaveBeenCalled();
+      }
+      expect(manager.getAgent(lead.id)?.session.id).toBe(nativeSessionId);
+      expect(session.startPrompts).toEqual(["Finish the important work"]);
+      expect(session.startCount).toBe(1);
+      expect(session.interruptCount).toBe(0);
+      await manager.flush();
+      const reopened = new AgentStorage(join(workdir, "agents"), logger);
+      expect((await reopened.get(lead.id))?.leadContextCheckpoint).toMatchObject(note);
+      await reopened.clearLeadContextCheckpoint(lead.id);
+      expect(
+        (await new AgentStorage(join(workdir, "agents"), logger).get(lead.id))
+          ?.leadContextCheckpoint,
+      ).toBeUndefined();
+    } finally {
+      await manager.flush();
+      rmSync(workdir, { force: true, recursive: true });
+    }
+  },
+);
+
+test.each(["success", "failure"] as const)(
+  "lead compaction queues live prompt entry points after %s",
+  async (outcome) => {
+    const workdir = mkdtempSync(join(tmpdir(), "lead-context-input-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    const compactStarted = deferred<void>();
+    const releaseCompact = deferred<void>();
+    const session = new (class extends SteeringTestSession {
+      async runManagedCompaction() {
+        compactStarted.resolve();
+        await releaseCompact.promise;
+        if (outcome === "failure") throw new Error("compaction failed");
+      }
+    })({ provider: "pi", cwd: workdir });
+    const client = new (class extends TestAgentClient {
+      override async createSession() {
+        return session;
+      }
+    })("pi");
+    const manager = new AgentManager({ clients: { pi: client }, registry: storage, logger });
+    try {
+      const lead = await manager.createAgent({ provider: "pi", cwd: workdir }, undefined, {
+        labels: { "paseo.role": "assistant" },
+      });
+      const original = drainAsyncGenerator(manager.streamAgent(lead.id, "Original"));
+      await manager.waitForAgentRunStart(lead.id);
+      await manager.saveOwnLeadContext(
+        lead.id,
+        { progress: "First task", nextStep: "Check" },
+        true,
+      );
+      const done = (turn: number) =>
+        session.pushEvent({
+          type: "turn_completed",
+          provider: "pi",
+          turnId: `active-turn-${turn}`,
+        });
+      done(1);
+      await original;
+      await compactStarted.promise;
+      const onContextQueued = vi.fn();
+      const first = startAgentRun(manager, lead.id, "First input", logger, {
+        replaceRunning: true,
+        onContextQueued,
+      });
+      const second = startAgentRun(manager, lead.id, "Second input", logger, {
+        replaceRunning: true,
+        onContextQueued,
+      });
+      await vi.waitFor(() => expect(onContextQueued).toHaveBeenCalledTimes(2));
+      expect(session.startPrompts).toEqual(["Original"]);
+      releaseCompact.resolve();
+      await dispatchStarted(await first);
+      expect(session.startPrompts).toEqual(["Original", "First input"]);
+      done(2);
+      await dispatchStarted(await second);
+      expect(session.startPrompts).toEqual(["Original", "First input", "Second input"]);
+      expect(session.interruptCount).toBe(0);
+      done(3);
+      await manager.waitForAgentEvent(lead.id);
+      const markers = (await manager.getTimeline(lead.id)).filter((item) => item.type === "compaction");
+      expect(markers).toHaveLength(2);
+      expect(markers[0]).toMatchObject({ status: "loading", operationId: expect.any(String) });
+      expect(markers[1]).toMatchObject({
+        status: "completed",
+        operationId: markers[0]?.operationId,
+        outcome: outcome === "failure" ? "failed" : "succeeded",
+      });
+    } finally {
+      releaseCompact.resolve();
+      await manager.flush();
+      rmSync(workdir, { force: true, recursive: true });
+    }
+  },
+);
+
+
+test.each(["claude", "codex"] as const)(
+  "%s launches a new Lead once on an eligible account after verified primary exhaustion",
+  async (provider) => {
+    const workdir = mkdtempSync(join(tmpdir(), "paseo-lead-pool-"));
+    const scopes: string[] = [];
+    const launchProfiles: Array<string | undefined> = [];
+    const client = new (class extends TestAgentClient {
+      async accountProfileUsageScope(input: { profile: string }) {
+        scopes.push(input.profile);
+        return { provider, sourceId: provider, env: { TEST_PROFILE: input.profile } };
+      }
+      override async createSession(config: AgentSessionConfig, context?: AgentLaunchContext) {
+        launchProfiles.push(context?.env?.PASEO_ACCOUNT_PROFILE);
+        return new TestAgentSession(config);
+      }
+    })(provider);
+    let enabled = true;
+    let primaryUnknown = false;
+    const manager = new AgentManager({
+      clients: { [provider]: client },
+      leadAccountRouting: {
+        resolvePolicy: async (workspaceId, requestedProvider) =>
+          workspaceId === "approved" && provider === requestedProvider
+            ? { order: ["personal", "business"], enabled }
+            : null,
+        probe: async (profile, scope) => {
+          expect(scope.env.TEST_PROFILE).toBe(profile);
+          return {
+            id: profile,
+            identity: profile,
+            availability: profile === "business" ? "ready" : primaryUnknown ? "unknown" : "exhausted",
+          };
+        },
+      },
+      logger,
+    });
+    const lead = { workspaceId: "approved", labels: { "paseo.role": "assistant" } };
+    const config = { provider, cwd: workdir };
+    try {
+      await manager.createAgent(config, undefined, lead);
+      expect(scopes).toEqual(["personal", "business"]);
+      expect(launchProfiles).toEqual(["business"]);
+      primaryUnknown = true;
+      await expect(manager.createAgent(config, undefined, lead)).rejects.toThrow("Could not verify quota");
+      expect(launchProfiles).toEqual(["business"]);
+      scopes.length = 0;
+      await manager.createAgent(config, undefined, { ...lead, env: { PASEO_ACCOUNT_PROFILE: "personal" } });
+      await manager.createAgent(config, undefined, { ...lead, workspaceId: "other-project" });
+      await manager.createAgent(config, undefined, { workspaceId: "approved" });
+      enabled = false;
+      await manager.createAgent(config, undefined, lead);
+      expect(scopes).toEqual([]);
+      expect(launchProfiles).toEqual(["business", "personal", undefined, undefined, undefined]);
+    } finally {
+      for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(["claude", "codex"] as const)(
+  "%s only proposes rollover of its persisted automatic binding when the same login is exhausted",
+  async (provider) => {
+    const workdir = mkdtempSync(join(tmpdir(), "paseo-live-lead-account-"));
+    const registry = new AgentStorage(join(workdir, "agents"), logger);
+    const originalIdentity = "a".repeat(64);
+    const alternateIdentity = "b".repeat(64);
+    const client = new (class extends TestAgentClient {
+      async accountProfileUsageScope({ profile }: { profile: string }) {
+        return { provider, sourceId: provider, env: { TEST_PROFILE: profile } };
+      }
+      override async createSession(config: AgentSessionConfig) {
+        return new TestAgentSession(config, provider);
+      }
+    })(provider);
+    let mode: "ready" | "exhausted" | "changed-identity" = "ready";
+    let enabled = true;
+    const manager = new AgentManager({
+      clients: { [provider]: client },
+      registry,
+      leadAccountRouting: {
+        resolvePolicy: async (workspaceId, providerId) =>
+          workspaceId === "approved" && providerId === provider
+            ? { order: ["personal", "business"], enabled }
+            : null,
+        probe: async (profile, scope) => {
+          expect(profile).toBe(scope.env.TEST_PROFILE);
+          return {
+            id: profile,
+            identity: profile === "business" || mode === "changed-identity"
+              ? alternateIdentity
+              : originalIdentity,
+            availability: profile === "business" || mode === "ready" ? "ready" : "exhausted",
+          };
+        },
+      },
+      logger,
+    });
+    try {
+      const config = { provider, cwd: workdir };
+      const lead = { workspaceId: "approved", labels: { "paseo.role": "assistant" } };
+      const original = await manager.createAgent(config, undefined, lead);
+      expect((await registry.get(original.id))?.accountPoolBinding).toEqual({
+        id: "personal", identity: originalIdentity,
+      });
+      expect(await manager.inspectLeadAccountRollover(original.id)).toBeNull();
+      const manuallyPinned = await manager.createAgent(config, undefined, {
+        ...lead, env: { PASEO_ACCOUNT_PROFILE: "personal" },
+      });
+      mode = "exhausted";
+      expect(await manager.inspectLeadAccountRollover(manuallyPinned.id)).toBeNull();
+      expect(await manager.inspectLeadAccountRollover(original.id)).toMatchObject({
+        source: { id: "personal", identity: originalIdentity },
+        destination: { id: "business", identity: alternateIdentity },
+        workspaceId: "approved", provider,
+      });
+      expect(manager.listAgents()).toHaveLength(2); // Planning does not open or send to a successor.
+      mode = "changed-identity";
+      expect(await manager.inspectLeadAccountRollover(original.id)).toBeNull();
+      mode = "exhausted";
+      enabled = false;
+      expect(await manager.inspectLeadAccountRollover(original.id)).toBeNull();
+    } finally {
+      for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+      await manager.flush();
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  },
+);
+
+test("Lead message reaction persists on the exact current user row and survives history replay", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "lead-reaction-"));
+  const registryPath = join(workdir, "agents");
+  const storage = new AgentStorage(registryPath, logger);
+  const database = openTestTimelineDatabase();
+  const session = new (class extends SteeringTestSession {
+    history: AgentStreamEvent[] = [];
+
+    override async *streamHistory() {
+      yield* this.history;
+    }
+  })({ provider: "codex", cwd: workdir });
+  const client = new (class extends TestAgentClient {
+    override async createSession() {
+      if (session.startCount === 0) return session;
+      return new TestAgentSession({ provider: "codex", cwd: workdir });
+    }
+    override async resumeSession(handle: AgentPersistenceHandle) {
+      expect(handle.sessionId).toBe(session.id);
+      return session;
+    }
+  })("codex");
+  const startDaemon = (registry: AgentStorage) =>
+    new AgentManager({ clients: { codex: client }, registry, timeline: createStoredAgentTimeline(database), logger });
+  const manager = startDaemon(storage);
+  try {
+    const lead = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      labels: { "paseo.role": "assistant" },
+    });
+    const text = "계속 진행해";
+    const runTurn = async (index: number) => {
+      const clientMessageId = `submitted-${index}`;
+      const turnId = `active-turn-${index}`;
+      const item = { type: "user_message" as const, text, messageId: `provider-${index}` };
+      session.history.push({ type: "timeline", provider: "codex", item });
+      const run = drainAsyncGenerator(manager.streamAgent(lead.id, text, { clientMessageId }));
+      await manager.waitForAgentRunStart(lead.id);
+      session.pushEvent({
+        type: "timeline",
+        provider: "codex",
+        turnId,
+        item: { ...item, clientMessageId },
+      });
+      await vi.waitFor(async () =>
+        expect(
+          (await manager.getTimelineRows(lead.id)).find(
+            (row) => row.providerMessageId === item.messageId,
+          ),
+        ).toBeDefined(),
+      );
+      return { run, turnId };
+    };
+    const first = await runTurn(1);
+    session.pushEvent({ type: "turn_completed", provider: "codex", turnId: first.turnId });
+    await first.run;
+    await expect(manager.reactToOwnCurrentMessage(lead.id, "👍")).rejects.toThrow(
+      "active user turn",
+    );
+
+    const second = await runTurn(2);
+    const worker = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      labels: { "paseo.role": "assistant", [PARENT_AGENT_ID_LABEL]: lead.id },
+    });
+    await expect(manager.reactToOwnCurrentMessage(worker.id, "👍")).rejects.toThrow(
+      "lead conversation",
+    );
+    const oldEpoch = (await manager.fetchTimeline(lead.id, { limit: 0 })).epoch;
+    await expect(manager.reactToOwnCurrentMessage(lead.id, "👍")).resolves.toEqual({
+      reacted: true,
+      emoji: "👍",
+    });
+    // Refresh gets a new epoch even though the reaction edits metadata, not row count.
+    const newEpoch = (await manager.fetchTimeline(lead.id, { limit: 0 })).epoch;
+    expect(newEpoch).not.toBe(oldEpoch);
+    // Same emoji repeated by the client is idempotent.
+    await expect(manager.reactToOwnCurrentMessage(lead.id, "👍")).resolves.toMatchObject({
+      reacted: true,
+    });
+    expect((await manager.fetchTimeline(lead.id, { limit: 0 })).epoch).toBe(newEpoch);
+    expect((await manager.getTimelineRows(lead.id)).map((row) => row.item)).toEqual([
+      expect.objectContaining({ type: "user_message", text, clientMessageId: "submitted-1" }),
+      expect.objectContaining({
+        type: "user_message",
+        text,
+        clientMessageId: "submitted-2",
+        leadReaction: "👍",
+      }),
+    ]);
+    expect((await manager.getTimelineRows(lead.id))[0]?.item).not.toHaveProperty("leadReaction");
+    session.pushEvent({ type: "turn_completed", provider: "codex", turnId: second.turnId });
+    await second.run;
+    await manager.flush();
+
+    expect(
+      (await new AgentStorage(registryPath, logger).get(lead.id))?.leadMessageReactions,
+    ).toEqual([{ messageId: "provider-2", provider: "codex", sessionId: session.id, emoji: "👍" }]);
+    // Reopen against the same canonical store, then reconcile native history.
+    // Provider history does not own client reactions or the local request IDs.
+    await manager.closeAgent(lead.id);
+    await manager.flush();
+    const restartedStorage = new AgentStorage(registryPath, logger);
+    const restarted = startDaemon(restartedStorage);
+    try {
+      await ensureAgentLoaded(lead.id, { agentManager: restarted, agentStorage: restartedStorage, logger });
+      const beforeReplay = await restarted.getTimelineRows(lead.id);
+      expect(beforeReplay.map((row) => row.item)).toEqual([
+        expect.objectContaining({ type: "user_message", text, clientMessageId: "submitted-1" }),
+        expect.objectContaining({ type: "user_message", text, clientMessageId: "submitted-2", leadReaction: "👍" }),
+      ]);
+      expect(beforeReplay[0]?.item).not.toHaveProperty("leadReaction");
+      await restarted.reconcileProviderHistory(lead.id);
+      expect(await restarted.getTimelineRows(lead.id)).toEqual(beforeReplay);
+    } finally {
+      await restarted.closeAgent(lead.id);
+      await restarted.flush();
+    }
+  } finally {
+    await manager.flush();
+    rmSync(workdir, { force: true, recursive: true });
+  }
+});
+
+test("registered blank child is eligible for update without deleting its registration", async () => {
+  const h = idleCleanupHarness({ unstarted: true });
+  const lead = await h.create();
+  const child = await h.create({ "paseo.parent-agent-id": lead.id });
+  const getCandidate = () =>
+    h.manager.getRuntimeCleanupCandidates().find((row) => row.agentId === child.id);
+  const candidate = getCandidate();
+  expect(candidate?.sessionId).toBeNull();
+  expect(await candidate?.isUnstartedForInstalledUpdate?.()).toBe(true);
+  const session = h.sessions[1] as TestAgentSession;
+  session.pushEvent({
+    type: "timeline",
+    provider: "codex",
+    item: { type: "user_message", text: "Previous work without a native handle" },
+  });
+  await vi.waitFor(async () => expect(await getCandidate()?.isUnstartedForInstalledUpdate?.()).toBe(false));
+  expect((await h.storage.get(child.id))?.labels?.["paseo.parent-agent-id"]).toBe(lead.id);
+});
+
+test("resident update candidate identifies the current foreground without treating idle as busy", async () => {
+  const h = idleCleanupHarness();
+  const agent = await h.create();
+  const session = h.sessions[0] as TestAgentSession;
+  const turnId = "known-foreground";
+  session.startTurn = async () => {
+    setTimeout(() => session.pushEvent({ type: "turn_started", provider: "codex", turnId }), 0);
+    return { turnId };
+  };
+
+  const before = h.manager
+    .getRuntimeCleanupCandidates()
+    .find((candidate) => candidate.agentId === agent.id);
+  expect(before?.sessionId).toBe(session.id);
+  expect(before?.isBusyForeground?.()).toBe(false);
+  const running = h.manager.runAgent(agent.id, "fixture foreground");
+  try {
+    await vi.waitFor(() => {
+      const candidate = h.manager
+        .getRuntimeCleanupCandidates()
+        .find((row) => row.agentId === agent.id);
+      expect(candidate?.isBusyForeground?.()).toBe(true);
+      expect(candidate?.isEligible()).toBe(false);
+    });
+    const live = h.manager.getAgent(agent.id)!;
+    live.pendingPermissions.set("update-approval", {
+      id: "update-approval",
+      provider: "codex",
+      name: "fixture approval",
+      kind: "tool",
+    });
+    const awaiting = h.manager
+      .getRuntimeCleanupCandidates()
+      .find((row) => row.agentId === agent.id);
+    expect(awaiting?.isAwaitingApproval?.()).toBe(true);
+    expect(awaiting?.isBusyForeground?.()).toBe(false);
+    expect(awaiting?.isEligible()).toBe(false);
+    live.pendingPermissions.clear();
+    expect(awaiting?.isAwaitingApproval?.()).toBe(false);
+  } finally {
+    session.pushEvent({ type: "turn_completed", provider: "codex", turnId });
+    await running;
+  }
+  const after = h.manager.getRuntimeCleanupCandidates().find((row) => row.agentId === agent.id);
+  expect(after?.isBusyForeground?.()).toBe(false);
+});
+
+test.each(["stable", "retry", "unexpected-work", "unknown-task", "unconfirmed-stop"] as const)(
+  "installed update settles only owned Claude shells before commit (%s)",
+  async (scenario) => {
+    const fence = new UpdateAdmissionFence();
+    const f = await createControlledInterruptFixture({
+      provider: "claude",
+      updateAdmission: fence,
+      name: "installed-claude-background",
+      agentId: "00000000-0000-4000-8000-000000000936",
+      turnId: "claude-background-test",
+      interrupt: async () => {
+        throw new Error("Must not interrupt an idle turn");
+      },
+    });
+    const work = { id: "dev-shell", kind: "shell", description: "Dev server", canStop: true };
+    const publishInventory = (items: (typeof work)[]) =>
+      f.session.pushEvent({ type: "background_work", provider: "claude", items });
+    let canStop = false;
+    let failFirst = scenario === "retry";
+    const stopTask = vi.fn(async (_taskId: string) => {
+      if (failFirst) {
+        failFirst = false;
+        throw new Error("Provider declined this stop");
+      }
+      f.session.pushEvent({
+        type: "timeline",
+        provider: "claude",
+        item: {
+          type: "tool_call",
+          callId: "owner-task-completion",
+          name: "task_notification",
+          status: "completed",
+          detail: { type: "plain_text", label: "Task stopped", icon: "wrench" },
+          metadata: { source: "claude_task_notification", taskId: work.id, status: "stopped" },
+          error: null,
+        },
+      });
+      if (scenario !== "unconfirmed-stop") {
+        publishInventory(scenario === "unexpected-work" ? [{ ...work, id: "new-shell" }] : []);
+        canStop = scenario !== "unexpected-work";
+      }
+    });
+    Object.assign(f.session, { stopBackgroundWork: stopTask, canStopRuntime: async () => canStop });
+    publishInventory([scenario === "unknown-task" ? { ...work, kind: "other" } : work]);
+    await f.manager.flush();
+    const stopDaemon = vi.fn(async () => {});
+    const control = createUpdateQuiescence({
+      identity: () => "installed-claude-background",
+      fence,
+      runtimes: () => f.manager.getRuntimeCleanupCandidates(),
+      missingIngressCoverage: () => [],
+      blockers: () => [],
+      prepareDaemon: (verify) =>
+        f.manager.drainAgentBackgroundForInstalledUpdate(f.agentId, verify),
+      stop: stopDaemon,
+    });
+    const prepare = () =>
+      control.prepare({
+        mode: "daemon",
+        daemonIdentity: "installed-claude-background",
+        candidateDigest: "a".repeat(64),
+      });
+    let committed = false;
+    try {
+      expect(f.manager.hasBackgroundDrainForInstalledUpdate(f.agentId)).toBe(true);
+      if (scenario === "retry") {
+        await expect(prepare()).rejects.toThrow("could not be safely stopped");
+        expect(stopDaemon).not.toHaveBeenCalled();
+        expect(stopTask).toHaveBeenCalledTimes(1);
+      }
+      if (scenario === "unknown-task" || scenario === "unconfirmed-stop") {
+        await expect(prepare()).rejects.toThrow("could not be safely stopped");
+        expect(stopDaemon).not.toHaveBeenCalled();
+        expect(stopTask.mock.calls).toEqual(scenario === "unknown-task" ? [] : [["dev-shell"]]);
+        expect(f.manager.getAgentBackgroundWorkSummary(f.agentId)).toEqual({ count: 1 });
+        return;
+      }
+      if (scenario === "unexpected-work") {
+        await expect(prepare()).rejects.toThrow("Stale or mismatched update lease");
+        expect(stopDaemon).not.toHaveBeenCalled();
+        expect(stopTask.mock.calls).toEqual([["dev-shell"]]);
+        return;
+      }
+      const ticket = await prepare();
+      expect(stopTask.mock.calls).toEqual(
+        scenario === "retry" ? [["dev-shell"], ["dev-shell"]] : [["dev-shell"]],
+      );
+      expect(f.manager.getAgentBackgroundWorkSummary(f.agentId)).toEqual({ count: 0 });
+      expect(f.manager.getAgent(f.agentId)?.lifecycle).toBe("idle");
+      await control.commit(ticket);
+      committed = true;
+      expect(stopDaemon).toHaveBeenCalledTimes(1);
+    } finally {
+      control.dispose();
+      if (!committed) fence.open();
+      await f.cleanup(committed);
+    }
+  },
+);
+
+test("installed update cancellation stops an existing real run while all new work remains fenced", async () => {
+  const fence = new UpdateAdmissionFence();
+  const f = await createControlledInterruptFixture({
+    updateAdmission: fence,
+    name: "verified-update-cancel",
+    agentId: "00000000-0000-4000-8000-000000000933",
+    turnId: "verified-update-turn",
+    interrupt: async (session) => {
+      session.pushEvent({
+        type: "turn_completed",
+        provider: session.provider,
+        turnId: "verified-update-turn",
+      });
+    },
+  });
+  try {
+    await f.startForegroundRun();
+    fence.close();
+    await expect(f.manager.cancelAgentRun(f.agentId)).rejects.toThrow("update_in_progress");
+    expect(f.session.interruptCalled).toBe(false);
+    await expect(f.manager.cancelAgentRunForInstalledUpdate(f.agentId, () => {})).resolves.toEqual({
+      status: "settled",
+    });
+    expect(f.manager.getAgent(f.agentId)?.lifecycle).toBe("idle");
+    expect(fence.pending).toBe(0);
+    expect(fence.enter()).toBeNull();
+    expect(() => f.manager.streamAgent(f.agentId, "must not start")).toThrow("update_in_progress");
+  } finally {
+    fence.open();
+    await f.cleanup();
+  }
+});
+test.each(["turn_canceled", "turn_completed"] as const)(
+  "installed update prepare survives its own %s and delayed reconciliation on the exact owned run",
+  async (terminal) => {
+    const fence = new UpdateAdmissionFence();
+    const turnId = "verified-update-drain-turn";
+    const work = { id: "live-shell", kind: "shell", description: null, command: "serve" };
+    const f = await createControlledInterruptFixture({
+      updateAdmission: fence,
+      name: "verified-update-own-events",
+      agentId: "00000000-0000-4000-8000-000000000934",
+      turnId,
+      interrupt: async (session) => {
+        session.pushEvent({
+          type: "timeline",
+          provider: "codex",
+          turnId,
+          item: { type: "assistant_message", text: "stopping transcript" },
+        });
+        session.pushEvent({
+          type: "timeline",
+          provider: "codex",
+          turnId,
+          item: { type: "reasoning", text: "finishing own run" },
+        });
+        session.pushEvent(
+          terminal === "turn_completed"
+            ? { type: terminal, provider: "codex", turnId }
+            : { type: terminal, provider: "codex", turnId, reason: "interrupted" },
+        );
+      },
+    });
+    const providerSettling = deferred<void>();
+    const settleAllowed = deferred<void>();
+    Object.assign(f.session, {
+      canStopRuntime: async () => true,
+      waitForInstalledUpdateInterrupt: async () => {
+        providerSettling.resolve();
+        await settleAllowed.promise;
+      },
+    });
+    const stop = vi.fn(async () => {});
+    const control = createUpdateQuiescence({
+      identity: () => "installed-fixture",
+      fence,
+      runtimes: () => f.manager.getRuntimeCleanupCandidates(),
+      missingIngressCoverage: () => [],
+      blockers: () => [],
+      stop,
+      prepareDaemon: async (assertCurrent) => {
+        await f.manager.cancelAgentRunForInstalledUpdate(f.agentId, assertCurrent);
+        assertCurrent();
+      },
+    });
+    try {
+      await f.startForegroundRun();
+      f.session.pushEvent({ type: "background_work", provider: "codex", items: [work] });
+      await vi.waitFor(() =>
+        expect(f.manager.getAgentBackgroundWorkSummary(f.agentId)?.count).toBe(1),
+      );
+      const baseline = fence.epoch;
+      const preparation = control.prepare({
+        mode: "daemon",
+        daemonIdentity: "installed-fixture",
+        candidateDigest: "a".repeat(64),
+      });
+      await providerSettling.promise;
+      // A real provider may finish its interruption inventory read after the terminal.
+      f.session.pushEvent({ type: "background_work", provider: "codex", items: [] });
+      expect(fence.epoch).toBe(baseline);
+      expect(fence.enter()).toBeNull();
+      settleAllowed.resolve();
+      const ticket = await preparation;
+      expect(control.inspect(ticket).phase).toBe("ready");
+      expect(await f.manager.getTimeline(f.agentId)).toContainEqual({
+        type: "assistant_message",
+        text: "stopping transcript",
+      });
+      expect(f.manager.getAgentBackgroundWorkSummary(f.agentId)?.count).toBe(0);
+
+      // The same session and turn have no exemption after exact preparation ended.
+      f.session.pushEvent({
+        type: "timeline",
+        provider: "codex",
+        turnId,
+        item: { type: "reasoning", text: "late post-prepare activity" },
+      });
+      await expect(control.commit(ticket)).rejects.toThrow("Stale or mismatched update lease");
+      expect(stop).not.toHaveBeenCalled();
+    } finally {
+      settleAllowed.resolve();
+      control.dispose();
+      await f.cleanup();
+    }
+  },
+);
+
+test.each([
+  "new turn",
+  "permission",
+  "tool",
+  "new background",
+  "untagged transcript",
+  "replacement source",
+  "other agent",
+  "external activity",
+] as const)(
+  "installed update preparation still rejects %s during exact run reconciliation",
+  async (kind) => {
+    const fence = new UpdateAdmissionFence();
+    const turnId = "exact-known-run";
+    let fixture!: ControlledInterruptFixture;
+    fixture = await createControlledInterruptFixture({
+      updateAdmission: fence,
+      name: "verified-update-external-activity",
+      agentId: "00000000-0000-4000-8000-000000000935",
+      turnId,
+      interrupt: async (session) => {
+        const transcript = {
+          type: "timeline",
+          provider: "codex",
+          turnId,
+          item: { type: "assistant_message", text: "teardown only" },
+        } as const;
+        switch (kind) {
+          case "new turn":
+            session.pushEvent({ type: "turn_started", provider: "codex", turnId: "foreign-turn" });
+            break;
+          case "permission":
+            session.pushEvent({
+              type: "permission_requested",
+              provider: "codex",
+              turnId,
+              request: { id: "new-permission", provider: "codex", name: "new tool", kind: "tool" },
+            });
+            break;
+          case "tool":
+            session.pushEvent({
+              type: "timeline",
+              provider: "codex",
+              turnId,
+              item: {
+                type: "tool_call",
+                callId: "new-tool",
+                name: "run",
+                status: "running",
+                error: null,
+                detail: { type: "shell", command: "new operation" },
+              },
+            });
+            break;
+          case "new background":
+            session.pushEvent({
+              type: "background_work",
+              provider: "codex",
+              items: [{ id: "new-background", kind: "shell", description: null }],
+            });
+            break;
+          case "untagged transcript":
+            session.pushEvent({ ...transcript, turnId: undefined });
+            break;
+          case "replacement source":
+          case "other agent": {
+            // Native delivery first authenticates the exact emitter, even if
+            // a stale callback uses the correct agent or turn string.
+            const enqueue = Reflect.get(fixture.manager, "enqueueSessionEvent") as (
+              agentId: string,
+              event: AgentStreamEvent,
+              source: AgentSession,
+            ) => void;
+            enqueue.call(
+              fixture.manager,
+              kind === "other agent" ? "different-agent" : fixture.agentId,
+              transcript,
+              kind === "other agent"
+                ? session
+                : new TestAgentSession({ provider: "codex", cwd: process.cwd() }),
+            );
+            break;
+          }
+          case "external activity":
+            fence.invalidate();
+            break;
+        }
+        session.pushEvent({
+          type: "turn_canceled",
+          provider: "codex",
+          turnId,
+          reason: "interrupted",
+        });
+      },
+    });
+    const stop = vi.fn(async () => {});
+    const control = createUpdateQuiescence({
+      identity: () => "installed-fixture",
+      fence,
+      runtimes: () => [],
+      missingIngressCoverage: () => [],
+      blockers: () => [],
+      stop,
+      prepareDaemon: (assertCurrent) =>
+        fixture.manager
+          .cancelAgentRunForInstalledUpdate(fixture.agentId, assertCurrent)
+          .then(() => assertCurrent()),
+    });
+    try {
+      await fixture.startForegroundRun();
+      await expect(
+        control.prepare({
+          mode: "daemon",
+          daemonIdentity: "installed-fixture",
+          candidateDigest: "a".repeat(64),
+        }),
+      ).rejects.toThrow("Stale or mismatched update lease");
+      expect(stop).not.toHaveBeenCalled();
+    } finally {
+      control.dispose();
+      await fixture.cleanup();
+    }
+  },
+);
+
+test("installed update cancellation rejects open or committed shutdown admission", async () => {
+  const fence = new UpdateAdmissionFence();
+  const manager = new AgentManager({ clients: {}, logger, updateAdmission: fence });
+  await expect(manager.cancelAgentRunForInstalledUpdate("missing", () => {})).rejects.toThrow(
+    "fence is not exclusively held",
+  );
+  const release = fence.enter()!;
+  fence.close();
+  await expect(manager.cancelAgentRunForInstalledUpdate("missing", () => {})).rejects.toThrow(
+    "fence is not exclusively held",
+  );
+  release();
+  fence.sealForShutdown();
+  await expect(manager.cancelAgentRunForInstalledUpdate("missing", () => {})).rejects.toThrow(
+    "fence is not exclusively held",
+  );
+  expect(fence.enter()).toBeNull();
+});
+
+test("installed update does not interrupt a foreground run with unresolved approval", async () => {
+  const fence = new UpdateAdmissionFence();
+  const turnId = "verified-update-approval";
+  const f = await createControlledInterruptFixture({
+    updateAdmission: fence,
+    name: "verified-update-approval",
+    agentId: "00000000-0000-4000-8000-000000000936",
+    turnId,
+    interrupt: async () => {},
+  });
+  try {
+    await f.startForegroundRun();
+    f.session.pushEvent({
+      type: "permission_requested",
+      provider: "codex",
+      turnId,
+      request: {
+        id: "pending-approval",
+        provider: "codex",
+        name: "CodexBash",
+        kind: "tool",
+        title: "Pending approval",
+      },
+    });
+    await f.manager.flush();
+    fence.close();
+    await expect(
+      f.manager.cancelAgentRunForInstalledUpdate(f.agentId, () => {}),
+    ).rejects.toMatchObject({
+      reason: "approval_pending",
+    });
+    expect(f.session.interruptCalled).toBe(false);
+    expect(f.manager.getAgent(f.agentId)?.pendingPermissions.size).toBe(1);
+    expect(fence.enter()).toBeNull();
+  } finally {
+    fence.open();
+    await f.cleanup();
+  }
+});
+
+test.each(["exact child plan", "not lead-owned", "native mixed", "late native"] as const)(
+  "installed update rechecks %s without answering or replaying approval",
+  async (scenario) => {
+    const fence = new UpdateAdmissionFence();
+    const turnId = "installed-owned-plan";
+    const plan: AgentPermissionRequest = {
+      id: "plan",
+      provider: "codex",
+      kind: "plan",
+      name: "CodexPlanApproval",
+      title: "Plan",
+    };
+    const native: AgentPermissionRequest = {
+      id: "native",
+      provider: "codex",
+      kind: "tool",
+      name: "CodexBash",
+      title: "Pending tool",
+    };
+    let pending = scenario === "native mixed" ? [plan, native] : [plan];
+    const f = await createControlledInterruptFixture({
+      updateAdmission: fence,
+      name: "installed-owned-plan",
+      agentId: "00000000-0000-4000-8000-000000000937",
+      turnId,
+      interrupt: async (session) => {
+        if (scenario === "late native") {
+          pending = [native];
+          session.pushEvent({
+            type: "permission_requested",
+            provider: "codex",
+            turnId,
+            request: native,
+          });
+        }
+        session.pushEvent({
+          type: "turn_canceled",
+          provider: "codex",
+          turnId,
+          reason: "interrupted",
+        });
+      },
+    });
+    const discard = vi.fn((id: string) => {
+      if (id !== plan.id) return false;
+      pending = pending.filter((item) => item !== plan);
+      return true;
+    });
+    const answer = vi.spyOn(f.session, "respondToPermission");
+    Object.assign(f.session, {
+      getPendingPermissions: () => pending,
+      discardLeadPlanForInstalledUpdate: discard,
+      peekLeadPlanForInstalledUpdate: () =>
+        pending.length === 1 && pending[0] === plan ? plan.id : null,
+    });
+    const stop = vi.fn(async () => {});
+    const control = createUpdateQuiescence({
+      identity: () => "installed-plan",
+      fence,
+      runtimes: () => [],
+      missingIngressCoverage: () => [],
+      blockers: () => [],
+      stop,
+      prepareDaemon: async (assertCurrent) => {
+        await f.manager.cancelAgentRunForInstalledUpdate(f.agentId, assertCurrent, {
+          allowSyntheticLeadPlan: scenario !== "not lead-owned",
+        });
+      },
+    });
+    try {
+      await f.startForegroundRun();
+      for (const request of pending)
+        f.session.pushEvent({ type: "permission_requested", provider: "codex", turnId, request });
+      await f.manager.flush();
+      const apply = control.prepare({
+        mode: "daemon",
+        daemonIdentity: "installed-plan",
+        candidateDigest: "a".repeat(64),
+      });
+      if (scenario === "exact child plan") {
+        const ticket = await apply;
+        await control.commitToShutdown(ticket, async () => {});
+        expect(stop).toHaveBeenCalledExactlyOnceWith({ keepTerminals: true });
+        expect(pending).toEqual([]);
+      } else {
+        if (scenario === "late native")
+          await expect(apply).rejects.toThrow("Stale or mismatched update lease");
+        else await expect(apply).rejects.toMatchObject({ reason: "approval_pending" });
+        expect(stop).not.toHaveBeenCalled();
+        expect(pending).not.toEqual([]);
+      }
+      expect(discard).toHaveBeenCalledTimes(
+        scenario === "exact child plan" || scenario === "late native" ? 1 : 0,
+      );
+      expect(answer).not.toHaveBeenCalled();
+    } finally {
+      control.dispose();
+      await f.cleanup(stop.mock.calls.length > 0);
+    }
+  },
+);
+
+test.each([true, false])(
+  "installed update interrupts an exact native tool request (readback: %s)",
+  async (reconciled) => {
+    const fence = new UpdateAdmissionFence();
+    const turnId = "installed-native-tool";
+    const request: AgentPermissionRequest = {
+      id: "native-tool",
+      provider: "codex",
+      kind: "tool",
+      name: "CodexBash",
+      title: "Pending tool",
+    };
+    let pending = [request];
+    const f = await createControlledInterruptFixture({
+      updateAdmission: fence,
+      name: "installed-native-tool",
+      agentId: "00000000-0000-4000-8000-000000000938",
+      turnId,
+      interrupt: async (session) => {
+        session.pushEvent({
+          type: "turn_canceled",
+          provider: "codex",
+          reason: "interrupted",
+          turnId,
+        });
+        if (reconciled) {
+          pending = [];
+          session.pushEvent({
+            type: "permission_resolved",
+            provider: "codex",
+            requestId: request.id,
+            resolution: { behavior: "deny", interrupt: true },
+          });
+        }
+      },
+    });
+    const answer = vi.spyOn(f.session, "respondToPermission");
+    Object.assign(f.session, {
+      getPendingPermissions: () => pending,
+      interruptForInstalledUpdate: async (assertCurrent: () => void) => {
+        assertCurrent();
+        await f.session.interrupt();
+      },
+    });
+    const stop = vi.fn(async () => {});
+    const control = createUpdateQuiescence({
+      identity: () => "installed-native-tool",
+      fence,
+      runtimes: () => [],
+      missingIngressCoverage: () => [],
+      blockers: () => [],
+      stop,
+      prepareDaemon: async (assertCurrent) => {
+        await f.manager.cancelAgentRunForInstalledUpdate(f.agentId, assertCurrent);
+      },
+    });
+    try {
+      await f.startForegroundRun();
+      f.session.pushEvent({ type: "permission_requested", provider: "codex", turnId, request });
+      await f.manager.flush();
+      const apply = control.prepare({
+        mode: "daemon",
+        daemonIdentity: "installed-native-tool",
+        candidateDigest: "a".repeat(64),
+      });
+      if (reconciled) {
+        await control.commitToShutdown(await apply, async () => {});
+        expect(stop).toHaveBeenCalledExactlyOnceWith({ keepTerminals: true });
+        expect(f.manager.getPendingPermissions(f.agentId)).toHaveLength(0);
+      } else {
+        await expect(apply).rejects.toMatchObject({ reason: "approval_pending" });
+        expect(stop).not.toHaveBeenCalled();
+      }
+      expect(f.session.interruptCalled).toBe(true);
+      expect(answer).not.toHaveBeenCalled();
+    } finally {
+      control.dispose();
+      await f.cleanup(stop.mock.calls.length > 0);
+    }
+  },
+);

@@ -60,8 +60,9 @@ function runTx<T>(
     const store = transaction.objectStore(STORE_NAME);
     const request = run(store);
 
-    request.addEventListener("success", () => {
-      resolve(request.result);
+    transaction.addEventListener("complete", () => resolve(request.result));
+    transaction.addEventListener("abort", () => {
+      reject(transaction.error ?? new Error("IndexedDB transaction was aborted."));
     });
 
     request.addEventListener("error", () => {
@@ -125,7 +126,9 @@ async function loadBlob(db: IDBDatabase, id: string): Promise<Blob> {
   return record.blob;
 }
 
-export function createIndexedDbAttachmentStore(): AttachmentStore {
+export function createIndexedDbAttachmentStore(
+  options: { recentAttachmentGraceMs?: number } = {},
+): AttachmentStore {
   return {
     storageType: "web-indexeddb",
 
@@ -214,18 +217,19 @@ export function createIndexedDbAttachmentStore(): AttachmentStore {
 
           cursorRequest.addEventListener("success", () => {
             const cursor = cursorRequest.result;
-            if (!cursor) {
-              resolve();
-              return;
-            }
-
+            if (!cursor) return;
             const key = String(cursor.key);
-            if (!referencedIds.has(key)) {
-              cursor.delete();
-            }
+            const record = cursor.value as StoredBlobRecord;
+            const graceMs = options.recentAttachmentGraceMs ?? 0;
+            const isRecent = graceMs > 0 && record.createdAt > Date.now() - graceMs;
+            if (!referencedIds.has(key) && !isRecent) cursor.delete();
             cursor.continue();
           });
 
+          tx.addEventListener("complete", () => resolve());
+          tx.addEventListener("abort", () => {
+            reject(tx.error ?? new Error("Attachment cleanup aborted."));
+          });
           tx.addEventListener("error", () => {
             reject(tx.error ?? new Error("Failed to garbage collect IndexedDB attachments."));
           });

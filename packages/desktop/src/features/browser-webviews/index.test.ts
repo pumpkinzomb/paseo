@@ -1,3 +1,4 @@
+import { agentBrowserPartition } from "./agent-profile.js";
 import { describe, expect, test } from "vitest";
 import { getBrowserPartition, PASEO_BROWSER_PROFILE_PARTITION } from "../browser-partition.js";
 import {
@@ -88,6 +89,34 @@ describe("browser webview attachment", () => {
         isAllowedHostPartition,
       }),
     ).toBe(false);
+  });
+
+  test("accepts a granted ephemeral partition only with the matching agent workspace and guest session", () => {
+    const agentScope = { agentId: "a", serverId: "host", workspaceId: "work" };
+    const partition = agentBrowserPartition(agentScope);
+    const request = { src: "about:blank", partition };
+    expect(isPaseoBrowserWebviewAttach(request)).toBe(false);
+    expect(isPaseoBrowserWebviewAttach(request, (candidate) => candidate === partition)).toBe(true);
+    expect(isPaseoBrowserWebviewAttach({ ...request, src: "file:///private" }, () => true)).toBe(false);
+
+    const profile = {};
+    const renderer = new FakeRenderer(44);
+    const guest = new FakeBrowserGuest(4401, renderer, profile);
+    const input = {
+      browserId: "agent-browser-123",
+      agentScope,
+      partition,
+      workspaceId: "work",
+      webContentsId: guest.id,
+      sender: renderer,
+      sessionFromPartition: () => profile,
+      findWebContents: () => guest,
+    };
+    expect(registerAttachedPaseoBrowser({ ...input, workspaceId: "other" })).toBe(false);
+    expect(registerAttachedPaseoBrowser({ ...input, partition: PASEO_BROWSER_PROFILE_PARTITION })).toBe(false);
+    expect(registerAttachedPaseoBrowser({ ...input, sessionFromPartition: () => ({}) })).toBe(false);
+    expect(registerAttachedPaseoBrowser(input)).toBe(true);
+    unregisterPaseoBrowser(input.browserId);
   });
 
   test("registers a guest attached to an allowed host proxy session", () => {

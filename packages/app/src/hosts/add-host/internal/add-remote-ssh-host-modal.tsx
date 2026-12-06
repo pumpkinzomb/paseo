@@ -12,6 +12,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Eye, EyeOff, Terminal } from "lucide-react-native";
 import { parseSshTransportUri } from "@getpaseo/protocol/ssh-transport";
 import type { HostProfile } from "@/types/host-connection";
+import { getDesktopDaemonStatus } from "@/desktop/daemon/desktop-daemon";
 import { useHostMutations, useHosts } from "@/runtime/host-runtime";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
@@ -148,9 +149,14 @@ export function AddRemoteSshHostModal({
     try {
       setIsSaving(true);
       setErrorMessage("");
+      // Resolve at submit time so a cold start cannot silently skip delegation.
+      const localServerId = await getDesktopDaemonStatus()
+        .then((status) => status.serverId.trim() || null)
+        .catch(() => null);
       result = await probeAndUpsertRemoteSshConnection({
         ...target,
         password: passwordRef.current === "" ? undefined : passwordRef.current,
+        delegation: { localServerId, sshUri: rawTarget },
       });
     } catch (error) {
       const message =
@@ -163,6 +169,10 @@ export function AddRemoteSshHostModal({
       setIsSaving(false);
     }
 
+    if (result.delegationFailed) {
+      setErrorMessage(t("pairing.remoteSsh.errors.delegation"));
+      return;
+    }
     clear();
     onSaved?.({
       ...result,

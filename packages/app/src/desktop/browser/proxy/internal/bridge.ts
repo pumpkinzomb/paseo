@@ -4,6 +4,7 @@ import {
   getDesktopHost,
   type DesktopBrowserProxyStatusSnapshot,
   type DesktopBrowserProxyTicketRequestEvent,
+  type RoutedBrowserProxyEvent,
 } from "@/desktop/host";
 import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -17,6 +18,8 @@ import {
   type ClassifyHostBrowserRoutingInput,
   type HostBrowserRouting,
 } from "./classify";
+
+import { handleRoutedBrowserWireEvent } from "./routed-wire";
 
 type SupportedTarget = Extract<HostBrowserRouting, { support: "supported" }>["target"];
 
@@ -112,6 +115,10 @@ export function installBrowserProxyRendererBridge(): void {
     if (isTicketRequestEvent(payload)) {
       void handleTicketRequest(payload);
     }
+  });
+
+  void desktop.events.on("browser-proxy-route", (payload) => {
+    void handleRoutedBrowserWireEvent(payload as RoutedBrowserProxyEvent);
   });
 
   void desktop.events.on("browser-proxy-status", (payload) => {
@@ -214,6 +221,10 @@ function readBrowserRoutingInput(serverId: string): ClassifyHostBrowserRoutingIn
 }
 
 export function readHostBrowserRouting(serverId: string): HostBrowserRouting {
+  const store = getHostRuntimeStore();
+  if (!store.getSnapshot(serverId) && !store.getHosts().some((host) => host.serverId === serverId)) {
+    return { kind: "remote", support: "host_offline" };
+  }
   return classifyHostBrowserRouting(readBrowserRoutingInput(serverId));
 }
 

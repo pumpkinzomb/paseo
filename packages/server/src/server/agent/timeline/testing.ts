@@ -166,6 +166,11 @@ export class DeferredTimelineBackend implements AgentTimelineBackend {
       this.inner.attachProviderMessageId(scope, clientMessageId, providerMessageId, options),
     );
   }
+  setLeadMessageReaction(
+    ...args: Parameters<AgentTimelineBackend["setLeadMessageReaction"]>
+  ): Promise<TimelineHead | null> {
+    return this.defer(() => this.inner.setLeadMessageReaction(...args));
+  }
   stampTurnMetrics(
     scope: TimelineScope,
     metrics: AgentMetric[],

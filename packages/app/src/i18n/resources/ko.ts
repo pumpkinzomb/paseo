@@ -1,3 +1,4 @@
+import { avatarTranslations } from "./avatar";
 import { en, type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -15,7 +16,6 @@ export const ko: TranslationResources = {
     loading: "불러오는 중…",
     failed: "실패",
     retry: "다시 시도",
-
     title: "찾기",
     placeholder: "패널에서 찾기",
     close: "찾기 닫기",
@@ -130,6 +130,7 @@ export const ko: TranslationResources = {
       fastModeSearchKeywords: "빠르게 속도 낮은 지연 시간",
       settingOn: "켜짐",
       settingOff: "꺼짐",
+      agents: "에이전트",
     },
   },
   composer: {
@@ -212,6 +213,8 @@ export const ko: TranslationResources = {
       removeBrowserElement: "브라우저 요소 첨부 제거",
       openReview: "리뷰 첨부 열기",
       removeReview: "리뷰 첨부 제거",
+      editQueuedMessage: "대기 중인 메시지 편집",
+      sendQueuedMessageNow: "대기 중인 메시지 지금 보내기",
     },
     errors: {
       removePluginCommandAttachments: "/{{command}} 명령을 실행하려면 첨부 파일을 제거하세요.",
@@ -286,7 +289,6 @@ export const ko: TranslationResources = {
       rejectedPlan: "거부된 계획",
       approvedPlan: "승인된 계획",
       canceledPlan: "취소된 계획",
-
       plan: "계획",
       required: "권한 필요",
       deny: "거부",
@@ -295,6 +297,8 @@ export const ko: TranslationResources = {
       question: "어떻게 진행할까요?",
       proposedPlan: "제안된 계획",
     },
+    firstResponseWait: "첫 응답을 기다리는 중",
+    firstResponseChecking: "확인 중",
   },
   agentPanel: {
     states: {
@@ -325,6 +329,10 @@ export const ko: TranslationResources = {
       callout: "이 에이전트는 보관되었습니다",
       unarchive: "보관 해제",
       unarchiving: "보관 해제 중...",
+    },
+    completedTask: {
+      title: "완료된 작업 · 읽기 전용 기록",
+      callout: "종료된 작업입니다. 이어서 요청하려면 상위 에이전트를 열어주세요.",
     },
   },
   sessions: {
@@ -413,7 +421,7 @@ export const ko: TranslationResources = {
       details: "세부 정보",
     },
     dictation: {
-      insecureContext: "마이크를 사용하려면 HTTPS 또는 localhost에서 Paseo를 여세요.",
+      insecureContext: "마이크를 사용하려면 HTTPS 또는 localhost에서 Neko Agent를 여세요.",
       unsupported: "이 브라우저에서는 받아쓰기를 사용할 수 없습니다.",
       noMicrophone: "마이크를 연결한 후 다시 시도하세요.",
       permissionDenied: "마이크 접근을 허용한 후 다시 시도하세요.",
@@ -480,6 +488,8 @@ export const ko: TranslationResources = {
       manual: "컨텍스트가 수동으로 압축되었습니다",
       withTokens: "컨텍스트가 압축되었습니다 ({{tokens}}K 토큰)",
       completed: "컨텍스트가 압축되었습니다",
+      failed: "컨텍스트 압축에 실패했어요",
+      canceled: "컨텍스트 압축을 취소했어요",
     },
   },
   importSession: {
@@ -550,7 +560,7 @@ export const ko: TranslationResources = {
       copied: "복사됨",
     },
     linkActions: {
-      openInPaseo: "Paseo에서 열기",
+      openInPaseo: "Neko Agent에서 열기",
       openInDefaultBrowser: "기본 브라우저에서 열기",
       copyLink: "링크 복사",
       linkCopiedLabel: "링크",
@@ -638,6 +648,12 @@ export const ko: TranslationResources = {
         filePlaceholder: "파일 이름",
         folderPlaceholder: "폴더 이름",
       },
+      folderRecovery: {
+        chooseAgain: "작업 폴더 다시 지정",
+        pathPlaceholder: "이 호스트의 폴더 경로 입력 또는 검색",
+        confirm: "이 폴더 사용",
+        saving: "작업 폴더 변경 중…",
+      },
     },
     setup: {
       updateHost: "작업 공간 설정 세부 정보를 보려면 호스트를 업데이트하세요",
@@ -672,6 +688,18 @@ export const ko: TranslationResources = {
       },
       log: {
         noOutput: "출력 없음",
+      },
+      failure: {
+        dependencies: "의존성 준비 실패",
+        beforeCommands: "설정 명령 실행 전 실패",
+        command: "설정 명령 실패",
+        setup: "설정 미완료",
+        retry: "설정 다시 시도",
+        notStarted: "설정이 시작되지 않았습니다. 다시 시도하기 전에 현재 상태를 확인하세요.",
+        noDiagnostic:
+          "호스트가 실패 원인을 보고하지 않았습니다. 설정 로그나 호스트 로그를 확인하세요.",
+        sourceOnly:
+          "소스 파일은 계속 수정할 수 있습니다. 빌드나 테스트 전에 설정을 다시 시도하세요.",
       },
     },
     browser: {
@@ -742,6 +770,13 @@ export const ko: TranslationResources = {
         offlineDescription: "호스트가 다시 연결될 때까지 기다리거나 로컬로 탐색하세요.",
         errorTitle: "브라우저 프록시에 연결할 수 없습니다",
         browseLocally: "로컬로 탐색",
+        routedTitle: "라우팅된 호스트에서는 브라우저 프록시를 사용할 수 없습니다",
+        routedDescription: "이 호스트에 직접 연결하거나 로컬로 탐색하세요.",
+      },
+      chatPreview: {
+        title: "브라우저 미리보기",
+        open: "브라우저 탭 열기",
+        closed: "브라우저 탭이 닫혔어요",
       },
     },
     terminal: {
@@ -833,6 +868,7 @@ export const ko: TranslationResources = {
           "에이전트를 다시 로드했지만 제공자 기록이 이 채팅과 일치하지 않아 동기화하지 않았습니다",
         failedToReloadAgent: "에이전트를 다시 로드하지 못했습니다",
         failedToCloseAgent: "에이전트를 닫지 못했습니다",
+        filePathCopiedLabel: "파일 경로",
       },
       confirmations: {
         close: "닫기",
@@ -865,6 +901,14 @@ export const ko: TranslationResources = {
           agents: "에이전트 {{agents}}개를 보관합니다.",
         },
       },
+      explorerNewTab: {
+        open: "열기",
+        more: "다른 도구",
+        placeholder: "파일을 검색하거나 URL을 입력하세요",
+        openUrl: "URL 열기",
+        noFiles: "일치하는 파일 없음",
+        filesFailed: "이 작업공간의 파일을 검색하지 못했어요",
+      },
     },
     header: {
       actions: {
@@ -895,6 +939,7 @@ export const ko: TranslationResources = {
         run: "실행",
         stop: "중지",
         view: "터미널 보기",
+        chooseUrl: "URL를 선택하세요",
       },
       accessibility: {
         trigger: "워크스페이스 스크립트",
@@ -909,6 +954,7 @@ export const ko: TranslationResources = {
         stopTunnel: "{{scriptName}} 터널 중지",
         tunnel: "{{scriptName}} 터널",
         script: "{{scriptName}} 스크립트",
+        chooseUrl: "{{scriptName}}의 URL 선택",
       },
       tunnel: {
         title: "터널",
@@ -933,6 +979,11 @@ export const ko: TranslationResources = {
         stopFailed: "{{scriptName}}를 중지하지 못했습니다.",
         running: "실행 중",
         runningCount: "{{count}}개 실행 중",
+      },
+      routes: {
+        public: "역방향 프록시",
+        paseo: "간편 주소",
+        direct: "직접",
       },
     },
     tree: {
@@ -1041,7 +1092,7 @@ export const ko: TranslationResources = {
             "이 브랜치가 이미 {{baseRef}}와 최신 상태이므로 업데이트를 사용할 수 없습니다",
           mergePrNoGithub: "GitHub가 연결되어 있지 않아 지금은 PR 병합을 사용할 수 없습니다",
           archiveNotWorktree:
-            "이 워크스페이스가 Paseo 워크트리로 생성되지 않아 여기서 보관을 사용할 수 없습니다",
+            "이 워크스페이스가 Neko Agent 워크트리로 생성되지 않아 여기서 보관을 사용할 수 없습니다",
           mergePrNoForge:
             "{{brand}}가 연결되어 있지 않기 때문에 지금은 {{noun}} 병합을 사용할 수 없습니다.",
           mergePrMissing: "아직 풀 리퀘스트가 없어 PR 병합을 사용할 수 없습니다",
@@ -1270,7 +1321,10 @@ export const ko: TranslationResources = {
     creating: "만드는 중…",
     name: "레이블 이름",
     updateHostUse: "레이블을 사용하려면 호스트를 업데이트하세요.",
-    errors: { update: "레이블을 업데이트할 수 없습니다", load: "레이블을 불러올 수 없습니다" },
+    errors: {
+      update: "레이블을 업데이트할 수 없습니다",
+      load: "레이블을 불러올 수 없습니다",
+    },
     colors: {
       violet: "보라",
       sky: "하늘",
@@ -1414,12 +1468,14 @@ export const ko: TranslationResources = {
       discord: "Discord",
       github: "GitHub 이슈 만들기",
       whatsNew: "새로운 소식",
-      appName: "Paseo",
+      appName: "Neko Agent",
     },
     sections: {
       sessions: "기록",
       search: "검색",
       schedules: "일정",
+      projects: "프로젝트",
+      workspaces: "워크스페이스",
     },
     worktreeSetup: {
       title: "워크트리 스크립트 설정",
@@ -1437,6 +1493,7 @@ export const ko: TranslationResources = {
         openFolderFailed: "폴더를 열 수 없습니다.",
         remove: "프로젝트 제거",
         removing: "제거하는 중...",
+        rename: "프로젝트 이름 변경",
       },
       confirmations: {
         removeTitle: "프로젝트를 제거할까요?",
@@ -1444,15 +1501,27 @@ export const ko: TranslationResources = {
           '"{{projectName}}"을(를) 사이드바에서 제거할까요?\n\n디스크의 파일은 변경되지 않습니다.',
         removeConfirm: "제거",
         cancel: "취소",
+        removeNativeMessage:
+          '"{{projectName}}" 프로젝트와 그룹 {{workspaceCount}}개, Neko Agent 기록 {{sessionCount}}개 및 연결된 공급자 원본 대화를 영구 삭제할까요? 확인하기 전에 다른 앱의 해당 세션을 종료해 주세요. 복구할 수 없으며 실행 중이거나 공유된 세션은 삭제를 막습니다. 소스 폴더·설치 앱·worktree·인증·설정·보호/공유 파일은 보존하며 소스 폴더 삭제는 수행하지 않습니다. 오프라인 캐시 제거만으로는 원격 원본을 지울 수 없습니다. 세션 전용 생성 결과물과 미리보기 사본도 삭제합니다.',
+        forgetOfflineTitle: "오프라인 프로젝트 캐시를 제거할까요?",
+        forgetOfflineMessage:
+          '이 기기에 남은 "{{projectName}}" 프로젝트와 그룹 캐시를 제거할까요? 이전 호스트는 연결되어 있지 않습니다. 원격 대화·Codex/Claude 원본·소스 파일은 삭제하지 않습니다. 해당 호스트가 다시 연결되고 프로젝트가 남아 있다면 다시 나타날 수 있습니다.',
+        forgetOfflineConfirm: "로컬 캐시 제거",
       },
       toasts: {
         hostDisconnected: "호스트가 연결되어 있지 않습니다",
         removeFailed: "일부 워크스페이스를 제거하지 못했습니다",
         updateHostToRemove: "프로젝트를 제거하려면 호스트를 업데이트하세요.",
+        added: "프로젝트를 추가했어요: {{projectName}}",
       },
       empty: {
         title: "아직 프로젝트가 없습니다",
         description: "시작하려면 프로젝트를 추가하세요",
+      },
+      accountRollover: {
+        title: "계정 자동 전환",
+        info: "현재 계정 한도가 소진되면 이 프로젝트의 리드가 다음 등록 계정을 사용해요. 이미 실행 중인 요청은 기존 계정에 남아요.",
+        saveError: "계정 자동 전환 설정을 저장하지 못했어요.",
       },
     },
     workspace: {
@@ -1516,6 +1585,83 @@ export const ko: TranslationResources = {
         undoArchive: "실행 취소",
         undoArchiveFailed: "보관을 취소하지 못했습니다",
       },
+      subSessions: {
+        needsReview: "확인 필요",
+        notStarted: "시작 전",
+        finalizationPending: "작업 정리 대기 중",
+        finalizationBlocked: "작업 정리 보류",
+        finalizationInvalidated: "작업 완료 승인 취소",
+        ownershipUnavailable:
+          "일부 항목의 상위 에이전트나 용도를 확인해야 합니다. 호스트를 새로 고치거나 연결 정보를 확인해 주세요.",
+        purpose: {
+          planned: "계획",
+          source: "소스",
+          task: "작업",
+          preparation: "준비",
+          unknown: "작업공간",
+        },
+        unassigned: "방 작업공간",
+        workspaceHistory: "작업공간 기록 ({{count}})",
+        delegatedCount: "위임된 작업: {{count}}",
+        group: "{{name}}의 하위 세션",
+        done: "완료 ({{count}})",
+        archivedAgent: "보관됨",
+      },
+    },
+    executions: {
+      unassigned: "기타 열린 터미널 · {{count}}",
+      title: "실행 중 · {{count}}",
+      unavailable: "실행 목록을 불러오지 못했습니다. 호스트 연결·업데이트를 확인하세요.",
+      stop: "정상 중지",
+      stopConfirm: "“{{name}}” 실행을 중지할까요? 프로젝트 파일과 대화 기록은 유지됩니다.",
+      stopped: "서비스를 중지했습니다.",
+      stopRequested: "중지 신호를 보냈습니다. 터미널에서 프로그램 종료 여부를 확인하세요.",
+      service: "서버",
+      script: "스크립트",
+      terminal: "열린 터미널",
+      actions: "실행 메뉴",
+      openTerminal: "터미널 보기",
+      openAddress: "주소 열기",
+    },
+    storage: {
+      active: "자동 저장 위치는 새 작업공간에만 적용돼요. 기존 작업공간은 이동하지 않아요.",
+      manage: "저장공간 연결 관리",
+      inactive: "우선 설정만 저장합니다. 자동 배치와 기존 작업공간 이동은 아직 적용되지 않습니다.",
+      enableAutomaticDependencies: "의존성 자동 준비 켜기",
+      disableAutomaticDependencies: "의존성 자동 준비 끄기",
+      automaticDependenciesDescription:
+        "내장 작업공간의 새 작업에서 npm 의존성 캐시를 준비하고 재사용합니다. 기존 파일은 교체하지 않습니다.",
+      preferInternal: "내장 우선 설정 저장",
+      registeredLocations: "등록된 저장공간",
+      newLocation: "새 저장공간 등록",
+      registrationHint:
+        "폴더를 선택하는 것만으로는 저장되지 않아요. 두 폴더를 고른 뒤 저장공간 연결 등록을 누르세요.",
+      noFolderSelected: "선택한 폴더 없음",
+      chooseVolume: "외장 드라이브 선택",
+      volumeRegistrationHint:
+        "외장 APFS 드라이브를 고르세요. 아래 폴더는 등록할 때만 만들어집니다.",
+      useCustomFolders: "폴더 직접 지정",
+      useDefaultFolders: "기본 폴더 사용",
+      selectVolumeRoot: "드라이브 안의 폴더가 아니라 드라이브 자체를 고르세요.",
+      chooseWorktrees: "작업공간 폴더 선택",
+      chooseReleases: "의존성 원본 릴리스 폴더 선택",
+      register: "저장공간 연결 등록",
+      localPickerOnly: "저장공간 등록은 이 프로젝트가 있는 컴퓨터의 데스크톱 앱에서만 가능합니다.",
+      remove: "연결 등록 해제",
+      removeDescription: "{{mount}} 연결 등록을 해제할까요? 파일과 폴더는 삭제되지 않습니다.",
+      noLocations: "등록된 저장공간이 없습니다.",
+      saved: "저장된 우선 설정",
+      prefer: "우선 설정 저장",
+      worktreePath: "작업공간 폴더: {{path}}",
+      releasePath: "의존성 원본 릴리스 폴더: {{path}}",
+      state: {
+        connected: "연결됨",
+        disconnected: "연결 끊김",
+        unavailable: "저장공간 확인 불가",
+        checking: "마운트 확인 중",
+      },
+      unavailable: "저장공간 확인 불가",
+      refresh: "다시 확인",
     },
   },
   newWorkspace: {
@@ -1577,6 +1723,7 @@ export const ko: TranslationResources = {
       inProjectDirectory: "프로젝트 디렉터리에 있음",
       inWorktree: "워크트리에 있음",
       title: "시작 위치",
+      searchPlaceholder: "브랜치와 PR 검색",
     },
     worktreePicker: {
       title: "워크트리",
@@ -1592,6 +1739,19 @@ export const ko: TranslationResources = {
       promptPlaceholder: "Prompt {{name}}",
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
+    storage: {
+      saved: "저장된 위치(아직 적용되지 않음): {{path}}",
+      preferred: "프로젝트 저장 위치: {{path}}",
+      disconnected:
+        "프로젝트 저장 위치에 연결할 수 없어요: {{path}}. 다시 연결하거나 내부 저장소를 선택하세요.",
+      internal: "이 작업공간은 내부 저장소 사용",
+      useInternal: "이번 작업만 내부 저장소 사용",
+      useDefault: "프로젝트 기본값 사용",
+      unavailable: "작업공간 저장 설정을 확인할 수 없어요. 호스트 연결을 다시 확인하세요.",
+    },
+    environmentTitle: "새 작업환경",
+    environmentOptions: "작업환경 · 고급 옵션",
+    environmentOnly: "빈 입력 시 리드 없이 작업환경만 생성",
   },
   desktop: {
     windowControls: {
@@ -1601,7 +1761,7 @@ export const ko: TranslationResources = {
       close: "창 닫기",
     },
     quitting: {
-      title: "Paseo 종료 중...",
+      title: "Neko Agent 종료 중...",
       detail: "로컬 데몬을 중지하는 중입니다.",
     },
     daemon: {
@@ -1616,19 +1776,19 @@ export const ko: TranslationResources = {
       },
       management: {
         title: "내장 데몬 관리",
-        hint: "Paseo가 내장 데몬을 시작하고 중지하도록 허용합니다",
+        hint: "Neko Agent가 내장 데몬을 시작하고 중지하도록 허용합니다",
         pauseTitle: "내장 데몬 일시 중지",
         pauseMessage:
           "내장 데몬이 즉시 중지됩니다. 내장 데몬에 연결된 실행 중인 에이전트와 터미널이 중지됩니다.",
         pauseAndStop: "일시 중지 후 중지",
         registrationFailed:
-          "내장 데몬이 시작되었지만 Paseo가 localhost 연결을 저장하지 못했습니다. 데몬 관리를 껐다가 다시 켜거나 localhost를 수동으로 추가하세요.",
-        pausedStopFailed: "내장 데몬 관리가 일시 중지되었지만 Paseo가 데몬을 중지하지 못했습니다.",
+          "내장 데몬이 시작되었지만 Neko Agent가 localhost 연결을 저장하지 못했습니다. 데몬 관리를 껐다가 다시 켜거나 localhost를 수동으로 추가하세요.",
+        pausedStopFailed: "내장 데몬 관리가 일시 중지되었지만 Neko Agent가 데몬을 중지하지 못했습니다.",
         updateFailed: "내장 데몬 관리를 업데이트할 수 없습니다.",
       },
       keepRunning: {
         title: "종료 후에도 데몬 계속 실행",
-        hint: "Paseo를 종료해도 데몬이 계속 실행됩니다",
+        hint: "Neko Agent를 종료해도 데몬이 계속 실행됩니다",
       },
       logs: {
         title: "로그 파일",
@@ -1715,7 +1875,7 @@ export const ko: TranslationResources = {
     },
     rosetta: {
       title: "Apple Silicon 빌드 다운로드",
-      runningIntel: "Apple Silicon에서 Rosetta로 Paseo의 Intel 빌드를 실행하고 있습니다.",
+      runningIntel: "Apple Silicon에서 Rosetta로 Neko Agent의 Intel 빌드를 실행하고 있습니다.",
       highCpu:
         "이로 인해 CPU 사용량이 높아집니다. 이를 해결하려면 Apple Silicon 빌드를 다운로드하세요.",
       download: "다운로드",
@@ -1752,13 +1912,15 @@ export const ko: TranslationResources = {
         requestDenied: "사용자 또는 시스템에 의해 마이크 권한이 거부되었습니다.",
         noDevice: "마이크 장치를 찾을 수 없습니다.",
         requestFailed: "마이크 권한을 요청하지 못했습니다: {{message}}",
+        nativeBridgeUnavailable:
+          "마이크 권한을 요청하려면 데스크톱 앱 전체를 업데이트하고 다시 열어주세요.",
       },
       empty: {
         notifications: "알림 상태를 아직 확인하지 않았습니다.",
         microphone: "마이크 상태를 아직 확인하지 않았습니다.",
       },
       testNotification: {
-        title: "Paseo 알림 테스트",
+        title: "Neko Agent 알림 테스트",
         body: "이 메시지가 보이면 데스크톱 알림이 작동하는 것입니다.",
         notDelivered: "알림이 전달되지 않았습니다. 시스템 설정 > 알림을 확인하세요.",
         failed: "알림을 보내지 못했습니다.",
@@ -1767,15 +1929,15 @@ export const ko: TranslationResources = {
     integrations: {
       cli: {
         statusFailed: "CLI 설치 상태를 확인할 수 없습니다.",
-        installFailed: "Paseo CLI를 설치할 수 없습니다.",
-        uninstallFailed: "Paseo CLI를 제거할 수 없습니다.",
+        installFailed: "Neko Agent CLI를 설치할 수 없습니다.",
+        uninstallFailed: "Neko Agent CLI를 제거할 수 없습니다.",
         keptForeign:
-          "Paseo가 설치하지 않은 paseo 명령은 그대로 두었습니다. 제거하려면 직접 삭제하세요.",
+          "Neko Agent가 설치하지 않은 paseo 명령은 그대로 두었습니다. 제거하려면 직접 삭제하세요.",
       },
     },
   },
   rootError: {
-    title: "Paseo에 문제가 발생했습니다.",
+    title: "Neko Agent에 문제가 발생했습니다.",
     body: "앱을 다시 로드해 보세요. 이런 일이 계속 발생하면 신고할 때 아래 세부정보를 포함하세요.",
     details: "세부",
   },
@@ -1787,6 +1949,12 @@ export const ko: TranslationResources = {
       loading: "데몬 로그 불러오는 중...",
       unavailable: "사용 가능한 데몬 로그가 없습니다.",
       loadFailed: "데몬 로그를 불러올 수 없습니다: {{message}}",
+    },
+    workspaceRestore: {
+      title: "작업 공간을 복원하지 못했어요",
+      description:
+        "저장된 호스트에 연결할 수 없거나 작업 공간 목록을 불러오지 못했어요. 저장된 작업 공간은 변경하지 않았어요. 다시 연결하거나 호스트 설정을 확인하거나 직접 프로젝트를 선택해 주세요.",
+      hostSettings: "호스트 설정",
     },
   },
   openProject: {
@@ -1878,7 +2046,7 @@ export const ko: TranslationResources = {
   },
   onboarding: {
     setup: {
-      title: "Paseo",
+      title: "Neko Agent",
       stepCounter: "{{total}}단계 중 {{current}}단계",
       skip: "설정 건너뛰기",
       continue: "계속",
@@ -1886,13 +2054,13 @@ export const ko: TranslationResources = {
       steps: {
         appearance: {
           label: "모양",
-          title: "Paseo에 오신 것을 환영합니다",
+          title: "Neko Agent에 오신 것을 환영합니다",
           description: "먼저 모양을 골라 보세요",
         },
         providers: {
           label: "제공자",
           title: "제공자",
-          description: "Paseo는 이 컴퓨터에 이미 설치된 에이전트 CLI를 사용합니다",
+          description: "Neko Agent는 이 컴퓨터에 이미 설치된 에이전트 CLI를 사용합니다",
         },
         projects: {
           label: "프로젝트",
@@ -1912,20 +2080,32 @@ export const ko: TranslationResources = {
         },
         orchestration: {
           label: "오케스트레이션",
-          title: "에이전트가 Paseo를 사용하도록 허용",
+          title: "에이전트가 Neko Agent를 사용하도록 허용",
           description: "에이전트가 워크스페이스를 만들고 다른 에이전트와 대화하게 하세요",
         },
         phone: {
           label: "모바일",
           title: "어디서나 에이전트와 함께",
           description:
-            "모든 기능을 갖춘 네이티브 모바일 앱으로 휴대폰에서 어떤 Paseo 컴퓨터든 제어할 수 있습니다",
+            "모든 기능을 갖춘 네이티브 모바일 앱으로 휴대폰에서 어떤 Neko Agent 컴퓨터든 제어할 수 있습니다",
           appStore: "App Store",
           googlePlay: "Google Play",
+          connectTitle: "연결 방법 선택",
+          connectDocs: "문서",
+          openConnectDocs: "연결 문서 열기",
+          recommended: "권장",
+          relay: {
+            title: "릴레이",
+            hint: "엔드투엔드 암호화, QR 코드를 스캔하세요",
+          },
+          tailscale: {
+            title: "Tailscale",
+            hint: "약간의 설정이 필요합니다",
+          },
         },
       },
     },
-    title: "Paseo에 오신 것을 환영합니다",
+    title: "Neko Agent에 오신 것을 환영합니다",
     subtitle: "시작하려면 컴퓨터를 연결하세요",
     actions: {
       settings: "설정",
@@ -1967,6 +2147,10 @@ export const ko: TranslationResources = {
     allModels: "모든 모델 ({{count}})",
     olderTag: "이전",
     allModelsTag: "모든 모델",
+    standardProviders: "기본 제공자",
+    executionProfiles: "추가 실행 프로필",
+    traderCodexLabel: "Trader용 Codex · Sol",
+    traderClaudeLabel: "Trader용 Claude",
   },
   providerCatalog: {
     title: "프로바이더 추가",
@@ -2010,7 +2194,10 @@ export const ko: TranslationResources = {
     waysToConnect: "연결 방법",
     docs: "문서",
     docsAccessibility: "연결 문서 열기",
-    relay: { title: "릴레이", hint: "설정 불필요, 엔드투엔드 암호화, QR 코드를 스캔하세요" },
+    relay: {
+      title: "릴레이",
+      hint: "설정 불필요, 엔드투엔드 암호화, QR 코드를 스캔하세요",
+    },
     tailscale: {
       hint: "tailnet으로 직접 연결, 주소 입력",
       unavailable: "이 호스트에서 Tailscale이 실행 중이 아닙니다",
@@ -2116,7 +2303,7 @@ export const ko: TranslationResources = {
       keyChanged: {
         title: "호스트 식별 정보가 변경되었습니다",
         description:
-          "이 링크는 “{{label}}”과(와) 같은 호스트 ID를 사용하지만 암호화 키가 다릅니다. 해당 머신에서 Paseo를 초기화했거나, 누군가 호스트를 사칭하려는 경우에 발생합니다.",
+          "이 링크는 “{{label}}”과(와) 같은 호스트 ID를 사용하지만 암호화 키가 다릅니다. 해당 머신에서 Neko Agent를 초기화했거나, 누군가 호스트를 사칭하려는 경우에 발생합니다.",
         passwordNote:
           "식별 정보를 교체하면 이 호스트에 저장된 비밀번호가 삭제됩니다. 직접 이 호스트를 초기화한 경우에만 계속하세요.",
         savedKeyLabel: "저장된 키",
@@ -2182,10 +2369,16 @@ export const ko: TranslationResources = {
         unableToConnect: "연결할 수 없습니다. 호스트/포트와 데몬에 접근 가능한지 확인하세요.",
         details: "세부 정보: {{detail}}",
       },
+      helper: "Neko Agent 서버의 주소를 입력하세요.",
+      advanced: {
+        label: "고급",
+        show: "고급 표시",
+        hide: "고급 숨기기",
+      },
     },
     remoteSsh: {
       title: "원격 SSH",
-      helper: "원격 호스트에서 실행 중인 Paseo 데몬에 연결합니다.",
+      helper: "원격 호스트에서 실행 중인 Neko Agent 데몬에 연결합니다.",
       fields: {
         target: "SSH 호스트",
         password: "데몬 비밀번호",
@@ -2204,6 +2397,8 @@ export const ko: TranslationResources = {
         targetRequired: "SSH 호스트가 필요합니다",
         invalidTarget: "유효한 ssh:// 호스트를 입력하세요",
         failedToConnect: "SSH로 연결할 수 없습니다. {{detail}}",
+        delegation:
+          "앱 연결은 저장했지만 리드 위임 연결은 설정하지 못했습니다. 이 맥의 Neko Agent 서버를 확인하고 다시 시도하세요.",
       },
     },
     link: {
@@ -2248,7 +2443,7 @@ export const ko: TranslationResources = {
       enableDescription:
         "릴레이를 사용하면 이 장치를 어디에서나 연결할 수 있습니다. 페어링 트래픽은 종단 간 암호화됩니다.",
       relayDocs: "릴레이 작동 방식",
-      relayDocsAccessibility: "Paseo 릴레이 작동 방식 읽기",
+      relayDocsAccessibility: "Neko Agent 릴레이 작동 방식 읽기",
       enableRelay: "릴레이 활성화",
       enablingRelay: "활성화 중...",
       notNow: "지금은 아님",
@@ -2256,9 +2451,9 @@ export const ko: TranslationResources = {
         "릴레이 없이 TCP, Tailscale 또는 다른 VPN을 통해 직접 연결하세요. QR 코드가 생성되지 않습니다.",
       tailscaleDocs: "Tailscale 설정",
       tailscaleDocsAccessibility: "Tailscale로 연결하는 방법 읽기",
-      updateRequired: "Paseo 데스크톱에서 릴레이를 활성화하려면 호스트를 업데이트하세요.",
+      updateRequired: "Neko Agent 데스크톱에서 릴레이를 활성화하려면 호스트를 업데이트하세요.",
       unavailable: "페어링 정보를 사용할 수 없습니다.",
-      hint: "휴대폰의 Paseo로 이 QR 코드를 스캔하거나 아래 링크를 복사하세요.",
+      hint: "휴대폰의 Neko Agent로 이 QR 코드를 스캔하거나 아래 링크를 복사하세요.",
       securityWarning:
         "이 페어링 링크는 비밀번호처럼 취급하세요. 링크를 가진 사람은 누구나 이 데몬에 접근할 수 있습니다.",
       qrUnavailable: "QR 코드를 사용할 수 없습니다.",
@@ -2282,9 +2477,39 @@ export const ko: TranslationResources = {
       conversation: "대화 되감기",
       files: "파일 되감기",
       both: "대화와 파일 되감기",
+      editAnswer: "답변 편집",
+      reroll: "답변 다시 생성",
+      omitAssistant: "답변 삭제",
+      editMessage: "메시지 수정",
     },
     errors: {
       failed: "에이전트를 되감지 못했습니다",
+      editDraft: "입력 중인 글을 저장하거나 비운 뒤 다시 시도해 주세요.",
+    },
+    omitAssistantBody:
+      "이 탭의 대화와 이후 맥락에서 이 답변을 삭제할까요? 내 질문과 기존 파일은 그대로 남아요.",
+    rerollConsent:
+      "이 대화에서 사용 중인 제공자와 모델로 새 답변을 만들어 볼까요? 새 답변을 직접 선택할 때까지 원본은 그대로예요. 도구나 작업은 실행하지 않아요.",
+    keepOriginal: "원본 유지",
+    useAnswer: "이 답변 사용",
+    editAnswerBody: "이 대화의 답변 텍스트만 바꿉니다. 모델이나 도구를 다시 실행하지 않아요.",
+    saveAnswer: "답변 저장",
+    answerActions: {
+      childResult: "이 답변 뒤에 하위 에이전트의 결과가 전달됐어요.",
+      childResultAdded: "이 답변 뒤에 하위 에이전트 결과가 추가됐어요.",
+      childPermission: "이 답변 뒤에 하위 에이전트의 권한 요청이 추가됐어요.",
+      newMessage: "이 답변 뒤에 새 메시지가 있어 바꿀 수 없어요.",
+      ownerCorrection: "내가 편집한 답변",
+      preserveActions: "마지막 답변 텍스트만 바뀝니다. 실행한 도구와 결과는 대화에 남아요.",
+      removeTextOnly: "마지막 답변 텍스트만 삭제할까요? 도구 실행 기록과 결과는 그대로 남아요.",
+      toolActivity:
+        "이 답변을 만들 때 도구를 실행했어요. 수정하거나 다시 생성하면 실제 작업과 답변이 달라질 수 있어요.",
+      notLast: "이 대화의 마지막 답변만 수정하거나 다시 생성할 수 있어요.",
+      unsupportedContext:
+        "원래 질문이 일반 텍스트였는지, 도구가 실행되지 않았는지 확인할 수 없어 이 답변은 바꿀 수 없어요.",
+      waiting: "현재 응답이 끝난 뒤에 답변을 편집하거나 다시 생성할 수 있어요.",
+      loading: "대화를 불러오는 중이에요. 잠시 후 답변 작업을 사용할 수 있어요.",
+      tooLong: "답변은 32,000자까지 쓸 수 있어요.",
     },
   },
   diffViewer: {
@@ -2293,7 +2518,7 @@ export const ko: TranslationResources = {
   serviceUrl: {
     title: "서비스 URL 열기",
     message: "{{url}}을(를) 열까요?",
-    inPaseo: "Paseo에서",
+    inPaseo: "Neko Agent에서",
     externalBrowser: "외부 브라우저",
     dontAskAgain: "다시 묻지 않기",
   },
@@ -2347,11 +2572,13 @@ export const ko: TranslationResources = {
         alwaysUseFilename: "{{filename}}에 항상 사용",
         option: "{{title}} — {{owner}}",
         builtin: {
-          owner: "Paseo",
+          owner: "Neko Agent",
           markdown: "Markdown",
           html: "HTML",
           image: "이미지",
           source: "소스",
+          pdf: "PDF",
+          renderedDocument: "문서·워크북 미리보기",
         },
       },
       directoryMissing: "워크스페이스 디렉터리를 찾을 수 없습니다.",
@@ -2444,8 +2671,8 @@ export const ko: TranslationResources = {
       other: "기타 도구 {{count}}개 사용함",
     },
     paseoCalls: {
-      one: "Paseo를 {{count}}회 호출함",
-      other: "Paseo를 {{count}}회 호출함",
+      one: "Neko Agent를 {{count}}회 호출함",
+      other: "Neko Agent를 {{count}}회 호출함",
     },
     and: "그리고",
   },
@@ -2464,6 +2691,7 @@ export const ko: TranslationResources = {
     tokens: "{{used}} / {{max}} 토큰",
     sessionCost: "세션 비용 {{cost}}",
     accessibility: "컨텍스트 윈도우 {{percentage}}% 사용됨",
+    lastMeasured: "마지막 측정값",
   },
   review: {
     feedback: {
@@ -2494,7 +2722,6 @@ export const ko: TranslationResources = {
     checkUsageHint: "모든 기기에서 {{host}}에 적용",
     off: "{{host}}의 사용량 확인이 꺼져 있습니다.",
     turnOn: "켜기",
-
     options: "설정",
     host: "호스트",
     refreshFailed: "사용량을 새로 고칠 수 없습니다",
@@ -2569,7 +2796,19 @@ export const ko: TranslationResources = {
       hoursAgo: "{{value}}시간 전",
       minutesAgo: "{{value}}분 전",
       updated: "{{relativeTime}}에 업데이트됨",
+      runsOutNow: "지금 한도에 도달",
+      runsOutIn: "{{duration}} 후 한도에 도달",
     },
+    cachedReports: "최근 조회에 실패하여 이전에 불러온 사용량을 표시하고 있어요.",
+    reconnect: "다시 연결",
+    reconnectHint:
+      "공급자의 기본 CLI 로그인을 시작합니다. 브라우저에서 완료하면 사용량 계정을 다시 찾습니다. 다른 도구의 인증은 변경하지 않습니다.",
+    reconnectManual:
+      "이 공급자/호스트의 로그인 시작은 아직 지원하지 않습니다. 해당 호스트에서 로그인한 뒤 새로고침하세요.",
+    reconnectFailed:
+      "로그인이 완료되지 않았습니다. 해당 공급자 CLI 설치를 확인하고 다시 눌러 브라우저 로그인을 마쳐 주세요.",
+    loginRefreshAvailable:
+      "Claude Code 접속이 아직 갱신되지 않았어요. Claude Code를 열고 여기서 사용량을 새로고침하세요.",
   },
   settings: {
     title: "설정",
@@ -2615,7 +2854,7 @@ export const ko: TranslationResources = {
       backToHosts: "호스트로 돌아가기",
       routesTitle: "이 기기의 연결 방식",
       routesInfo:
-        "이 기기가 이 호스트에 연결할 때 사용하는 저장된 경로입니다. Paseo가 가장 빠른 경로를 선택합니다.",
+        "이 기기가 이 호스트에 연결할 때 사용하는 저장된 경로입니다. Neko Agent가 가장 빠른 경로를 선택합니다.",
       addRoute: "경로 추가",
       activeRoute: "활성",
     },
@@ -2686,7 +2925,7 @@ export const ko: TranslationResources = {
       send: "보내기",
       sending: "보내는 중...",
       sentTitle: "테스트 알림을 보냈습니다",
-      sentDescription: "Paseo가 알림을 운영 체제에 전달했습니다.",
+      sentDescription: "Neko Agent가 알림을 운영 체제에 전달했습니다.",
       sendFailedTitle: "테스트 알림을 보낼 수 없음",
     },
     hostSections: {
@@ -2713,10 +2952,10 @@ export const ko: TranslationResources = {
       selection: "모델 선택",
       automatic: "자동",
       preferred: "수동",
-      automaticHint: "Paseo가 사용 가능한 빠른 모델을 선택합니다",
-      preferredHint: "Paseo에서 사용할 모델을 선택하세요",
+      automaticHint: "Neko Agent가 사용 가능한 빠른 모델을 선택합니다",
+      preferredHint: "Neko Agent에서 사용할 모델을 선택하세요",
       model: "모델",
-      modelHint: "이 모델만 사용합니다. 실패해도 Paseo는 다른 모델을 시도하지 않습니다",
+      modelHint: "이 모델만 사용합니다. 실패해도 Neko Agent는 다른 모델을 시도하지 않습니다",
       instructions: "지침",
       instructionsHint: "이 호스트에서 생성되는 모든 메타데이터에 적용됩니다",
       instructionsPlaceholder:
@@ -2766,6 +3005,8 @@ export const ko: TranslationResources = {
         missingKey: "API 키 없음",
         baseUrl: "기본 URL",
         baseUrlHint: "OpenAI 호환 서버용입니다. OpenAI를 사용하려면 비워 두세요.",
+        showKey: "API 키 표시",
+        hideKey: "API 키 숨기기",
       },
       models: {
         loading: "모델을 불러오는 중...",
@@ -2798,10 +3039,10 @@ export const ko: TranslationResources = {
       pluginExecutionBypass: {
         label: "확인 없이 플러그인 실행",
         description:
-          "연결된 모든 호스트가 Paseo 내에서 플러그인 코드를 실행하고 다른 호스트에 접근할 수 있습니다",
+          "연결된 모든 호스트가 Neko Agent 내에서 플러그인 코드를 실행하고 다른 호스트에 접근할 수 있습니다",
         confirmTitle: "확인 없이 플러그인을 실행할까요?",
         confirmMessage:
-          "연결된 모든 호스트가 Paseo 내에서 플러그인 코드를 실행하고 연결된 다른 호스트에 접근할 수 있습니다. 연결하는 모든 호스트를 신뢰하는 경우에만 켜세요.",
+          "연결된 모든 호스트가 Neko Agent 내에서 플러그인 코드를 실행하고 연결된 다른 호스트에 접근할 수 있습니다. 연결하는 모든 호스트를 신뢰하는 경우에만 켜세요.",
         confirmAction: "켜기",
       },
       browserData: {
@@ -2869,7 +3110,7 @@ export const ko: TranslationResources = {
       serviceUrls: {
         options: {
           ask: "물어보기",
-          inApp: "Paseo에서",
+          inApp: "Neko Agent에서",
           external: "외부 브라우저",
         },
       },
@@ -2962,13 +3203,13 @@ export const ko: TranslationResources = {
         label: "앱 업데이트",
         readyToInstall: "설치 준비됨: {{version}}",
         downloadTitle: "데스크톱 업데이트 다운로드",
-        downloadMessage: "이 컴퓨터에 Paseo 업데이트를 다운로드하고 설치합니다",
+        downloadMessage: "이 컴퓨터에 Neko Agent 업데이트를 다운로드하고 설치합니다",
         downloadConfirm: "다운로드 및 설치",
         download: "다운로드",
         downloadTo: "{{version}} 다운로드",
         downloading: "다운로드 중...",
         installTitle: "데스크톱 업데이트 설치",
-        installMessage: "이 컴퓨터의 Paseo를 업데이트합니다",
+        installMessage: "이 컴퓨터의 Neko Agent를 업데이트합니다",
         installConfirm: "업데이트 설치",
         update: "업데이트",
         updateTo: "{{version}}(으)로 업데이트",
@@ -3049,6 +3290,9 @@ export const ko: TranslationResources = {
         contentWidthWide: "넓게",
         contentWidthFull: "전체",
         contentWidthCustom: "사용자 지정 너비 · {{width}} px",
+        contentWidthAccessibility: "콘텐츠 너비(픽셀)",
+        reset: "재설정",
+        resetAccessibility: "콘텐츠 너비를 기본값으로 재설정",
       },
       syntax: {
         title: "구문",
@@ -3142,7 +3386,7 @@ export const ko: TranslationResources = {
       commandLine: {
         title: "명령줄",
         description: "터미널에서 에이전트를 제어하고 스크립팅합니다",
-        accessibilityLabel: "Paseo CLI 설치",
+        accessibilityLabel: "Neko Agent CLI 설치",
       },
     },
     permissions: {
@@ -3238,17 +3482,19 @@ export const ko: TranslationResources = {
       },
       pairDevices: {
         rowTitle: "기기 페어링",
+        title: "기기 페어링",
+        rowHint: "QR 코드를 스캔하거나 링크를 복사하여 휴대폰을 이 호스트에 연결하세요",
       },
       skills: {
         ...en.settings.host.skills,
         sectionTitle: "오케스트레이션 스킬",
         title: "오케스트레이션 스킬",
-        description: "에이전트에게 Paseo 도구 사용법을 알려 줍니다",
+        description: "에이전트에게 Neko Agent 도구 사용법을 알려 줍니다",
         updateAvailable: "업데이트 사용 가능",
-        updateTitle: "Paseo 스킬을 업데이트할까요?",
-        uninstallTitle: "Paseo 스킬을 제거할까요?",
+        updateTitle: "Neko Agent 스킬을 업데이트할까요?",
+        uninstallTitle: "Neko Agent 스킬을 제거할까요?",
         uninstallMessage:
-          "~/.agents, ~/.claude, ~/.codex, ~/.gemini/config에서 모든 Paseo 오케스트레이션 스킬을 제거합니다.",
+          "~/.agents, ~/.claude, ~/.codex, ~/.gemini/config에서 모든 Neko Agent 오케스트레이션 스킬을 제거합니다.",
         choose: "스킬 선택",
         chooseAll: "모든 스킬",
         chooseAllHint: "나중에 추가되는 항목을 포함하여 모든 번들 스킬을 설치된 상태로 유지합니다.",
@@ -3297,7 +3543,7 @@ export const ko: TranslationResources = {
           },
           browser: {
             title: "브라우저",
-            hint: "로그인된 상태를 포함해 Paseo 브라우저 탭을 제어합니다. 신뢰하는 에이전트에만 활성화하세요.",
+            hint: "로그인된 상태를 포함해 Neko Agent 브라우저 탭을 제어합니다. 신뢰하는 에이전트에만 활성화하세요.",
           },
         },
       },
@@ -3306,7 +3552,7 @@ export const ko: TranslationResources = {
         unavailable: "오케스트레이션을 관리하려면 이 호스트에 연결하세요",
         enableTools: {
           title: "도구 활성화",
-          hint: "Paseo와 플러그인이 에이전트에 도구를 제공할 수 있게 합니다.",
+          hint: "Neko Agent와 플러그인이 에이전트에 도구를 제공할 수 있게 합니다.",
           accessibilityLabel: "도구 활성화",
           updateFailed: "도구를 업데이트할 수 없습니다.",
         },
@@ -3340,6 +3586,9 @@ export const ko: TranslationResources = {
       },
       workspaces: {
         unavailable: "워크스페이스를 관리하려면 이 호스트에 연결하세요",
+        archiveAfterMergeTitle: "PR 병합 후 워크스페이스 보관",
+        archiveAfterMergeHint: "연결된 풀 리퀘스트가 병합되면 변경 사항이 없는 Neko Agent 워크스페이스를 자동으로 보관합니다.",
+        archiveUpdateFailed: "워크스페이스 설정을 업데이트하지 못했습니다",
       },
       terminalProfiles: {
         unavailable: "터미널 프로필을 관리하려면 이 호스트에 연결하세요",
@@ -3456,10 +3705,10 @@ export const ko: TranslationResources = {
             "이 호스트는 연결되어 있지 않습니다. 재시작하기 전에 온라인 상태가 될 때까지 기다리세요.",
           offlineTitle: "호스트 오프라인",
           offlineMessage:
-            "이 호스트는 오프라인입니다. Paseo가 자동으로 다시 연결하므로 다시 온라인이 될 때까지 기다린 후 재시작하세요.",
+            "이 호스트는 오프라인입니다. Neko Agent가 자동으로 다시 연결하므로 다시 온라인이 될 때까지 기다린 후 재시작하세요.",
           requestFailedTitle: "오류",
           requestFailedMessage:
-            "재시작 요청을 보내지 못했습니다. Paseo가 자동으로 다시 연결하므로 호스트가 온라인으로 표시되면 다시 시도하세요.",
+            "재시작 요청을 보내지 못했습니다. Neko Agent가 자동으로 다시 연결하므로 호스트가 온라인으로 표시되면 다시 시도하세요.",
           closeTerminals: "재시작하고 터미널 닫기",
           closeTerminalsHint: "재시작하면서 이 호스트의 모든 터미널도 닫습니다.",
           closeTerminalsConfirmMessage:
@@ -3468,7 +3717,7 @@ export const ko: TranslationResources = {
         },
         update: {
           desktopManagedHint:
-            "이 데몬은 Paseo Desktop에서 관리됩니다. 호스트에서 Paseo 데스크톱을 업데이트합니다.",
+            "이 데몬은 Neko Agent Desktop에서 관리됩니다. 호스트에서 Neko Agent 데스크톱을 업데이트합니다.",
           title: "데몬 업데이트",
           hint: "데몬을 최신 버전으로 업데이트하고 다시 시작하세요.",
           confirm: "업데이트",
@@ -3507,6 +3756,24 @@ export const ko: TranslationResources = {
           errorMessage: "호스트를 제거할 수 없습니다",
           localErrorMessage: "localhost 연결을 제거할 수 없습니다",
         },
+      },
+      metrics: {
+        title: "호스트 상태",
+        cpu: "CPU 사용률",
+        memory: "메모리 압력",
+        systemDisk: "시스템 디스크 여유",
+        mountedDisk: "{{name}} 여유",
+        leads: "실행 중인 Lead",
+        normal: "정상",
+        warning: "주의",
+        critical: "위험",
+        unavailable: "확인 불가",
+        unsupported: "지표를 보려면 이 호스트를 업데이트하세요.",
+        loading: "호스트 지표를 불러오는 중…",
+        failed: "지표를 가져오지 못했습니다.",
+        disconnected: "연결 끊김",
+        sampledAt: "최근 측정: {{time}}",
+        staleAt: "마지막 측정 (실시간 아님): {{time}}",
       },
     },
     providers: {
@@ -3582,6 +3849,7 @@ export const ko: TranslationResources = {
         title: "모델",
         custom: "사용자 지정 모델",
         updated: "{{time}} 업데이트됨",
+        discovered: "발견됨",
       },
       installation: {
         title: "설치",
@@ -3674,7 +3942,7 @@ export const ko: TranslationResources = {
         newScript: "새 스크립트",
         editScript: "{{name}} 편집",
         runAsService: "서비스로 실행",
-        serviceHint: "Paseo가 프로세스를 감독하고 $PASEO_PORT를 통해 포트를 할당합니다",
+        serviceHint: "Neko Agent가 프로세스를 감독하고 $PASEO_PORT를 통해 포트를 할당합니다",
         actions: {
           add: "스크립트 추가",
           edit: "편집",
@@ -3683,7 +3951,7 @@ export const ko: TranslationResources = {
       },
       metadata: {
         title: "메타데이터 생성",
-        info: "Paseo가 메타데이터를 생성하는 데 사용하는 AI 프롬프트에 주입되는 프로젝트별 지침 - 브랜치 이름, 커밋 스타일, PR 형식 같은 팀 규칙을 적용하는 데 사용하세요",
+        info: "Neko Agent가 메타데이터를 생성하는 데 사용하는 AI 프롬프트에 주입되는 프로젝트별 지침 - 브랜치 이름, 커밋 스타일, PR 형식 같은 팀 규칙을 적용하는 데 사용하세요",
         branchName: "브랜치 이름",
         branchNamePlaceholder:
           "브랜치에 feat/ 또는 fix/를 접두사로, 개인 브랜치에는 mb/를 붙이세요",
@@ -3707,5 +3975,465 @@ export const ko: TranslationResources = {
         cancel: "취소",
       },
     },
+  },
+  avatar: avatarTranslations["ko"],
+  developmentReview: {
+    lifecycle: {
+      working: "작업 진행 중",
+      archived: "보관됨 · 완료 확인 안 됨",
+      review: "완료 검토 필요",
+      pending: "완료 처리 대기",
+      blocked: "정리 차단",
+      invalidated: "새 작업으로 완료 취소",
+      retired: "완료 · 정리 확인됨",
+    },
+    archivedTaskHistory: "보관된 작업 기록 ({{count}})",
+    lifecycleRetry: "시도 {{count}}회 · 다음 재시도 {{at}}",
+    accounting: {
+      unavailable: "정리 용량 집계 없음",
+      "not-recorded": "의존성 정리 영수증 없음",
+      pending: "의존성 삭제 대기",
+      blocked: "의존성 정리 차단",
+      purged: "의존성 삭제 확인됨",
+    },
+    accountingBytes: "논리 용량 {{bytes}}바이트 정리",
+    accountingRoots: "의존성 폴더 {{roots}}개 정리",
+    history: "이전 기록",
+    conversation: "대화 출력",
+    readonly: "읽기 전용 검토",
+    refresh: "새로고침",
+    back: "상위 폴더",
+    unavailable: "선택한 작업을 사용할 수 없습니다. 파일 트리에서 다시 선택하세요.",
+    update: "개발 검토를 사용하려면 호스트를 업데이트하세요.",
+    legacy: "기존 작업은 API에서 검토된 base SHA로 캡처해야 합니다.",
+    live: "작업 폴더",
+    committed: "저장된 기록",
+    integrated: "통합됨",
+    empty: "미커밋 변경 사항이 없습니다",
+    emptyReview: "저장된 작업 기록에 변경 사항이 없습니다",
+    open: "파일 열기",
+  },
+  localAppUpdate: {
+    waitingForApproval:
+      "승인 대기 중인 에이전트가 있습니다. 해당 에이전트에서 작업을 중지하거나 승인 요청을 처리하면 업데이트를 계속합니다. 최대 2분 동안 다시 시도합니다.",
+    approvalStillPending:
+      "승인 대기 때문에 업데이트를 완료하지 못했습니다. 해당 에이전트에서 작업을 중지하거나 승인 요청을 처리한 뒤 다시 시도하세요. 대화 기록과 원본 세션은 삭제하지 않습니다.",
+    waitingForCodexCommand:
+      "이 업데이트는 Codex 백그라운드 명령을 유지할 수 없습니다. 최대 2분 동안 다시 시도합니다.",
+    codexCommandStillRunning:
+      "실행 중인 Codex 백그라운드 명령은 업데이트 후 유지할 수 없습니다. 완료를 기다리거나 ‘백그라운드 작업’에서 해당 명령만 중지한 뒤 다시 시도하세요.",
+    waitingForForeground:
+      "현재 에이전트 작업이 끝나기를 기다리는 중입니다. 최대 2분 동안 다시 시도합니다.",
+    foregroundStillRunning:
+      "현재 에이전트 작업이 아직 진행 중입니다. 작업이 끝난 뒤 업데이트를 다시 시도하세요.",
+    waitingForRuntime: "에이전트를 기다리는 중입니다. 최대 2분 동안 업데이트를 다시 시도합니다.",
+    runtimeStillBusy:
+      "에이전트가 아직 업데이트할 준비가 되지 않았습니다. 작업은 중단하지 않았습니다.",
+    prepared: "업데이트 준비됨 · 아직 설치할 수 없음",
+    update: "업데이트",
+    restartHint:
+      "리드와 하위 작업을 정상 중지하고 업데이트합니다. 복구가 설정된 리드는 재시작 후 이어갑니다.",
+    retryHint: "업데이트를 다시 시도하고 앱을 재시작합니다",
+    transportMismatch: "업데이트 연결이 다른 호스트나 인스턴스를 가리킵니다.",
+    blocked: "업데이트가 차단됐습니다. 호스트 상태를 확인해 주세요.",
+    failed: "업데이트 요청에 실패했습니다.",
+    recoveryRequired: "업데이트 상태 확인과 복구 점검이 필요합니다.",
+    version: "앱 버전 {{version}}",
+    developmentBuild: "개발 빌드: {{label}}",
+    updateAndRestart: "업데이트 후 재시작",
+    updating: "업데이트 중…",
+  },
+  pdfViewer: {
+    printPreparing: "PDF 전체 페이지 인쇄를 준비하는 중…",
+    printFailed: "인쇄를 준비하지 못했어. PDF를 다운로드해서 기본 뷰어에서 인쇄해줘.",
+    printTooLarge: "앱에서 인쇄하기에는 큰 PDF야. 다운로드해서 기본 뷰어에서 인쇄해줘.",
+    title: "PDF 미리보기",
+    loading: "PDF를 불러오는 중…",
+    failed: "이 PDF를 표시하지 못했어.",
+    toggle: "페이지 썸네일 접기·펼치기",
+    resize: "페이지 썸네일 너비 조절",
+    previous: "이전 페이지",
+    next: "다음 페이지",
+    page: "페이지",
+    zoomOut: "축소",
+    zoomIn: "확대",
+    fitWidth: "너비 맞춤",
+    openOriginal: "기본 뷰어로 열기",
+    password: "암호가 있는 PDF는 기본 뷰어로 열어줘.",
+  },
+  documentPreview: {
+    liveWorkbook: "엑셀 실시간 미리보기",
+    liveWorkbookNotice: "읽기 전용이야. 작업공간에서 엑셀 파일을 저장하면 갱신돼.",
+    workbookUpdating: "갱신 중…",
+    workbookFailed:
+      "엑셀 파일을 미리 볼 수 없어. 파일이 저장되었는지, 호스트에서 macOS Quick Look을 쓸 수 있는지 확인해줘.",
+    workbookTooLarge: "미리 보기에 너무 큰 엑셀 파일이야. 스프레드시트 앱에서 열어줘.",
+    originalUnavailable: "{{format}} 원본 다운로드 준비가 필요해",
+    download: "{{format}} 다운로드",
+    downloadFailed: "파일을 다운로드하지 못했어",
+    print: "PDF 인쇄",
+    rendererWarning:
+      "macOS 기본 엔진으로 렌더링했어. 글꼴·차트·고급 Office 기능은 원본 앱과 다를 수 있어.",
+    resourcesWarning: "일부 포함된 리소스를 표시하지 못했어.",
+    zoomOut: "축소",
+    zoomIn: "확대",
+    zoomReset: "배율 초기화",
+    document: "연결 문서",
+    snapshot: "파일 미리보기",
+    openOriginal: "원본 열기",
+    snapshotNotice:
+      "읽기 전용 파일 렌더링이야. 원본 수정 후 갱신이 필요하고, Word·Excel은 호스트 렌더러에 따라 일부 서식이 다를 수 있어.",
+    invalidSnapshot: "문서 미리보기를 읽을 수 없어. 도우미에게 갱신을 요청해줘.",
+    openFailed: "원본을 열지 못했어. 다시 시도해줘.",
+    saveBeforeMoving: "파일의 변경 내용을 저장하거나 취소한 뒤 파일 영역으로 이동해줘.",
+  },
+  fileCitation: {
+    openPreview: "오른쪽에서 미리보기",
+    openOriginal: "원본 열기",
+  },
+  voiceCall: {
+    nextVoiceSelection: "다음 통화: {{voice}}",
+    changeVoice: "목소리 변경",
+    nextCallVoiceHint:
+      "선택한 목소리는 다음 통화부터 적용돼요. 현재 통화는 지금 목소리로 계속됩니다.",
+    previousRecords: "이전 기록",
+    nativeRecovery:
+      "선택된 음성으로 Codex 통화를 시작할 수 없어요. 아래에서 지원하는 음성을 선택하고 다시 시도해 주세요.",
+    chooseSupportedVoice:
+      "저장된 {{voice}} 음성은 Codex V3에서 사용할 수 없어요. 목록의 음성이나 제공자 기본값을 선택해 주세요. 저장된 설정은 임의로 바꾸지 않았어요.",
+    savedVoiceUnavailable: "{{voice}} (저장된 선택 · 사용 불가)",
+    catalogFailed:
+      "Codex 음성 목록을 불러오지 못했어요. 호스트 연결을 확인하고 다시 시도해 주세요.",
+    catalogNeedsConversation: "Codex 대화를 먼저 열면 사용 가능한 음성 목록을 확인할 수 있어요.",
+    catalogLoading: "Codex V3 음성 목록을 불러오는 중…",
+    nativeReferenceHint:
+      "동일 이름의 공식 API 참고 음성입니다. Codex 통화 미리듣기가 아니며 실제 통화의 음색·말투는 다를 수 있어요. 마이크나 API 키를 사용하지 않습니다.",
+    referenceTone: "API 참고: {{tone}}",
+    playReference: "API 참고 음성 듣기",
+    sampleMissing:
+      "확인된 공개 샘플이 없는 목소리예요. API 참고가 표시된 다른 목소리를 선택해 주세요.",
+    selectVoiceForPreview:
+      "목소리를 선택하면 API 참고 음성을 들을 수 있어요. 제공자 기본값은 목소리 이름을 알려주지 않습니다.",
+    previewDuringCall: "참고 음성을 들으려면 현재 음성 통화를 먼저 종료해 주세요.",
+    toneUnverified: "청감 미확인",
+    connecting: "연결 중...",
+    ending: "통화 종료 중...",
+    speaking: "말하는 중",
+    listening: "듣는 중",
+    connected: "연결됨",
+    muted: "마이크 음소거",
+    end: "통화 종료",
+    callConnected: "통화 연결 · 대화 보기",
+    legacyTranscript: "기존 통화 기록",
+    callTranscriptHint:
+      "선택한 통화에서 실제로 주고받은 발화만 표시합니다. 자동 전사에는 오류가 있을 수 있습니다.",
+    legacyTranscriptHint:
+      "통화별 식별자가 없던 이전 형식의 발화 기록입니다. 통화 경계를 추정하지 않고 보관된 내용을 표시합니다.",
+    transcriptIncomplete: "통화 기록을 완전히 불러오지 못했습니다. 다시 시도해 주세요.",
+    transcript: "대화 기록",
+    transcriptHint:
+      "불러온 통화 기록의 실제 발화 자막입니다. 자동 전사에는 오류가 있을 수 있습니다.",
+    empty: "아직 발화 기록이 없습니다",
+    you: "나",
+    assistant: "어시스턴트",
+    nativeTitle: "Codex 실시간 통화",
+    nativeHint:
+      "이 대화의 Codex V3 지원 목록을 직접 조회합니다. 다음 통화에 적용되며, 통화 중에는 종료 후 다시 연결해 주세요.",
+    providerDefault: "Codex 설정 기본값 (음성 이름 미제공)",
+    previewUnavailable: "미리듣기 사용 불가",
+    nativePreviewHint:
+      "API TTS 샘플은 Codex 실시간 통화 음성과 다릅니다. 확인된 통화 미리듣기는 제공되지 않습니다.",
+    apiHint:
+      "API TTS 전용입니다. Codex 실시간 통화에는 적용되지 않습니다. 저장 후 음성 통화를 다시 연결하세요.",
+    apiPreview: "API 음성 참고 샘플",
+    apiPreviewHint:
+      "API 키나 생성 비용 없이 재생하는 OpenAI 공식 API 음성 샘플입니다. 모델에 따라 표현이 달라지며, Codex 통화 샘플이 아닙니다.",
+    previewFailed: "샘플을 불러오거나 재생하지 못했습니다. 다시 시도하세요.",
+    preview: "미리듣기",
+    stopPreview: "재생 중지",
+    cancelPreview: "불러오는 중... 취소",
+    toneHint: "주관적인 청감 설명이며 제공자가 지정한 성별이 아닙니다",
+    masculine: "남성적으로 들리는 음색",
+    feminine: "여성적으로 들리는 음색",
+    neutral: "중성적으로 들리는 음색",
+    routeNative: "Codex 실시간",
+    routeSpeech: "음성 서비스",
+  },
+  supervisedUpdate: {
+    cancel: "재시작 취소",
+    title: "업데이트 준비됨",
+    saving: "재시작 전에 작업 내용을 저장하고 있어요.",
+    canceling: "재시작을 취소하고 있어요.",
+    cancelFailed: "취소 여부를 확인하지 못했어요. 다시 눌러 주세요.",
+    interrupted: "재시작을 취소했어요. 마지막 입력을 다시 해 주세요.",
+    countdown: "{{count}}초 뒤 재시작해요. 저장된 작업은 다시 열려요.",
+    browser: "브라우저 사용이 끝나면 업데이트를 적용할게요.",
+    activity: "앱 사용을 마치면 업데이트를 적용할게요.",
+    savingWait: "작업이 저장되었는지 확인하고 있어요.",
+    blocked: "재시작할 수 있을 때 업데이트를 적용할게요.",
+  },
+  leadIdentity: {
+    proactive: {
+      title: "먼저 챙길 일",
+      badge: "챙길 일 1개",
+      scope: "켜면 개인 기억과 앞으로 리드에 직접 보낸 메시지의 마감, 최근 막힌 프로젝트 작업을 확인해 제안합니다. 지난 대화를 다시 훑거나, 대신 연락하거나 실행하지 않습니다.",
+      publicScope: "켜면 최근 관심사에서 투자·IR·창업 지원과 관련된 공개 기회를 찾아봅니다. K-Startup 공식 공고만 하루 한 번 확인하며, 대화·기억·메일 내용은 외부에 보내지 않습니다.",
+      enablePublic: "공개 기회도 찾아보기",
+      disablePublic: "공개 기회 찾기 끄기",
+      publicWhy: "지금 챙길 이유: 최근 관심사와 관련된 공식 공고가 {{date}}(한국 시간)에 마감돼요. 신청 자격은 원문을 확인하세요.",
+      publicSource: "근거: K-Startup 공식 공고",
+      openSource: "공식 공고 열기",
+      enable: "먼저 챙길 일 켜기",
+      disable: "먼저 챙길 일 끄기",
+      dismiss: "이 제안 숨기기",
+      deadline: "지금 챙길 이유: 언급한 마감일({{date}})이 가까워요.",
+      blocked: "지금 챙길 이유: 이 프로젝트 작업이 아직 막혀 있어요.",
+      memory: "근거: 개인 기억 · {{key}}",
+      conversation: "근거: 리드 대화에서 직접 언급한 일",
+      workspace: "근거: 이 호스트의 프로젝트 작업 상태",
+    },
+    memory: {
+      title: "개인 기억",
+      scope: "이 호스트의 개인 리드와 나눈 대화에서 반복된 선호를 압축이나 회고 때 확인한 뒤 기억해요. 프로젝트 기억과는 별개예요. 끄면 자동 저장과 참고가 모두 멈춰요.",
+      pause: "기억 사용 끄기",
+      resume: "기억 사용 켜기",
+      key: "기억 이름",
+      value: "기억할 선호",
+      new: "새 기억",
+      edit: "수정",
+      delete: "기억 삭제",
+      settingsSource: "설정에서 저장",
+      chatSource: "대화에서 직접 요청해 저장",
+    },
+    characterCount: "{{count}} / {{maximum}}자",
+    title: "리드 아이덴티티",
+    chooseHost: "아이덴티티를 편집할 기기를 선택해 주세요.",
+    noHosts: "기기를 연결하면 아이덴티티를 편집할 수 있어요.",
+    persona: "공통 아이덴티티",
+    optional: "기본 아이덴티티는 써니예요. 아래에서 원하는 이름과 말투로 바꿀 수 있어요.",
+    scope:
+      "이 기기의 Codex·Claude 리드 에이전트가 함께 사용해요. 하위 에이전트와 기존 공급자 설정은 바꾸지 않아요.",
+    application:
+      "저장하면 새로 만들거나 다시 연결하는 리드 세션에 적용돼요. 실행 중인 작업은 중단하지 않으며, 기존 모델 세션은 새 리드 구간으로 이어가야 할 수 있어요.",
+    saved: "저장했어요. 새 리드 세션이나 다시 연결할 때 적용되며 실행 중인 작업은 그대로예요.",
+    save: "저장",
+    saving: "저장 중…",
+    reset: "기본값으로 되돌리기",
+    resetConfirm: "저장된 아이덴티티를 지우고 기본 써니로 되돌릴까요?",
+    discardTitle: "수정 내용을 버릴까요?",
+    discard: "저장하지 않은 아이덴티티 수정 내용이 사라져요.",
+    discardAction: "버리기",
+    cancel: "취소",
+    offline:
+      "기기 연결이 끊겼어요. 다시 연결하면 불러오거나 저장할 수 있어요. 작성한 내용은 유지돼요.",
+    unsupported: "공통 아이덴티티를 편집하려면 이 기기의 앱을 업데이트해 주세요.",
+    loading: "아이덴티티 불러오는 중…",
+    failed: "불러오기 또는 저장에 실패했어요. 연결을 확인하고 다시 시도해 주세요.",
+    conflict: "다른 곳에서 아이덴티티가 변경됐어요. 창을 닫고 다시 열어 최신 내용을 확인해 주세요.",
+    invalid: "1~12,000자로 입력해 주세요.",
+    retry: "다시 시도",
+  },
+  workspaceSessionDeletion: {
+    historyMenu: "기록 제거",
+    historyTitle: "이 작업공간 기록을 제거할까요?",
+    cascadeConfirm:
+      "실행 중인 Neko Agent 세션 {{running}}개를 중지하고 세션 기록 {{count}}개를 삭제합니다. 공급자 원본 대화·프로젝트 파일·작업 결과물·미리보기는 그대로 남습니다. 삭제한 Neko Agent 기록은 복원할 수 없습니다.",
+    idleConfirm:
+      "이 묶음의 Neko Agent 세션 기록과 타임라인 {{count}}개를 영구 삭제합니다. 공급자 원본 대화·프로젝트 파일·작업 결과물·미리보기는 그대로 남습니다.",
+    emptyConfirm:
+      "이 작업공간에는 Neko Agent 세션이 없습니다. 목록에서 작업공간 기록만 제거할까요? 프로젝트 파일과 작업 결과물은 그대로 남습니다.",
+    completedMenu: "완료된 세션 삭제",
+    completedTitle: "완료된 하위 세션을 모두 삭제할까요?",
+    completedConfirm:
+      "완료된 하위 세션 묶음 {{groups}}개(Neko Agent 기록과 타임라인 {{count}}개)를 삭제할까요? 상위 및 다른 묶음, 공급자 원본 대화·프로젝트 파일·작업 결과물·미리보기는 그대로 남습니다. 삭제 범위가 바뀌거나 작업을 시작한 묶음이 있으면 작업을 중단합니다. 삭제한 Neko Agent 기록은 복원할 수 없습니다.",
+    completedBusy:
+      "선택한 묶음 중 실행 중인 작업이 있습니다. 작업을 중지하고 제거하려면 해당 묶음에서 삭제를 선택해 주세요.",
+    uncertain:
+      "삭제 결과를 확인하지 못했습니다. 다시 삭제하기 전에 화면을 새로고침하고 묶음 상태를 확인해 주세요.",
+    partial:
+      "일부 세션 기록은 삭제됐지만 묶음 정리가 끝나지 않았습니다. 화면을 새로 불러왔습니다. 남은 세션을 확인하기 전에는 삭제를 반복하지 마세요.",
+    menu: "삭제",
+    title: "이 세션 묶음을 삭제할까요?",
+    busy: "아직 진행 중인 작업이나 승인 대기, 다른 묶음의 하위 세션이 있습니다. 작업을 끝내거나 하위 세션을 분리한 뒤 삭제해 주세요. 아무것도 삭제하지 않았습니다.",
+    done: "Neko Agent 세션 묶음을 삭제했습니다.",
+    moved: "세션이 다른 워크스페이스로 이동했습니다. 해당 메뉴를 다시 열어주세요.",
+  },
+  localSessions: {
+    title: "로컬 세션",
+    description:
+      "워크스페이스와 관계없이 이 호스트에 저장된 코딩 에이전트 세션입니다. ChatGPT·Claude 일반 채팅은 포함되지 않아요.",
+    history: "연결된 기록",
+    connected: "연결됨",
+    confirmTitle: "기존 세션을 연결할까요?",
+    confirmBody:
+      "원래 앱이나 CLI에서 이 세션의 작업을 멈춘 뒤 연결해 주세요. 다른 앱의 제어 여부는 확실하게 감지할 수 없어요. 복사본이 아니라 원본 세션을 이어갑니다. 기록이 아주 길면 불러오는 데 시간이 걸릴 수 있어요.",
+    confirmIdle: "실행 중이 아니에요 · 연결",
+    updateHost: "독립 로컬 세션 목록을 사용하려면 호스트를 업데이트해 주세요.",
+  },
+  sessionRecordDeletion: {
+    title: "세션 삭제…",
+    actions: "세션 관리",
+    notFound: "이 세션은 더 이상 존재하지 않습니다.",
+    confirm:
+      "이 Neko Agent 세션 기록과 타임라인만 영구 삭제할까요? Neko Agent에서는 되돌릴 수 없습니다. 공급자 원본·프로젝트·첨부 파일과 다른 세션은 보존합니다. 진행 중인 작업은 먼저 완료해야 합니다.",
+    cascadeIdleTitle: "세션 기록을 삭제할까요?",
+    cascadeIdleConfirm:
+      "선택한 세션의 대화·작업 기록과 연결된 하위 세션 {{descendantCount}}개의 기록을 Neko Agent에서 영구 삭제합니다. 보관된 기록도 포함되며, 삭제 후에는 되돌릴 수 없습니다. 분리된 세션·공급자 원본·프로젝트 파일·첨부 파일은 보존합니다. 정말 삭제할까요?",
+    cascadeTitle: "실행 중인 하위 세션을 중지하고 삭제할까요?",
+    cascadeConfirm:
+      "실행 중인 하위 세션 {{activeCount}}개를 중지하고 진행 중인 작업을 취소합니다. 선택한 세션과 연결된 하위 세션 {{descendantCount}}개를 Neko Agent에서 삭제합니다. 대기 중이거나 보관된 하위 세션도 삭제되지만, 삭제한 기록은 되돌릴 수 없습니다. 분리된 세션·공급자 원본·프로젝트 파일·첨부 파일은 보존합니다. 중지하고 삭제할까요?",
+    cascadeAction: "중지하고 삭제",
+    cascadeUnverified:
+      "모든 세션이 삭제됐는지 확인하지 못했습니다. 다시 시도하기 전에 새로고침해서 남은 세션을 확인하세요.",
+    cascadeUnavailable: "호스트가 삭제 범위를 확인하지 못했습니다. 삭제 요청은 보내지 않았습니다.",
+    done: "Neko Agent 세션을 삭제했습니다.",
+  },
+  assistantLifecycle: {
+    completedRefreshFailed:
+      "작업은 완료됐지만 화면 갱신에 실패했습니다. 같은 작업을 다시 실행하지 말고 화면을 새로고침하세요.",
+    close: "화면 닫기",
+    archive: "대화 보관",
+    restore: "대화 복원",
+    delete: "영구 삭제",
+    scope:
+      "모든 공급자 구간을 포함한 상위 에이전트 대화 전체에 적용됩니다. 닫기는 화면만 닫습니다.",
+    busyArchive: "보관하거나 복원하려면 실행 중인 작업이 끝날 때까지 기다려 주세요.",
+    busy: "실행 중인 작업이 끝난 뒤 보관하거나 삭제하세요.",
+    archiveConfirm:
+      "이 대화의 모든 구간을 보관할까요? 세션 기록에서 복원할 수 있으며 기본 대화로 자동 재진입하지 않습니다.",
+    restoreConfirm: "보관된 이 대화의 모든 구간을 복원할까요?",
+    deleteConfirm:
+      "Neko Agent에서 이 대화와 모든 구간을 영구 삭제할까요? Neko Agent에서는 되돌릴 수 없습니다. 원본 공급자 기록·프로젝트·첨부 파일은 보존합니다. 하위 에이전트는 삭제하지 않으며 실행 중이거나 보관되지 않은 하위 작업을 먼저 정리해야 합니다.",
+  },
+  defaultAssistant: {
+    isolationNotice:
+      "이 리드는 아직 기존 Codex 설정을 사용합니다. 현재 대화는 보존하고 관리형 리드 구간으로 이어갈 수 있어요.",
+    isolationAction: "관리형 리드 설정으로 이어가기",
+    isolationChooseModel: "모델을 선택하면 독립 리드 환경으로 이어갈 수 있어요.",
+    isolationTitle: "관리형 리드 설정으로 전환",
+    isolationPreviewNotice:
+      "확인하면 새 독립 구간으로 자동 이동합니다. 원래 메시지는 같은 대화에 남고, 아래에서 검토한 맥락만 새 구간에 전달됩니다.",
+    isolationMoved: "새 관리형 리드 구간으로 이어졌습니다. 이전 대화는 보존되어 있어요.",
+    pricePaid: "유료 · 카탈로그 기준",
+    priceUnknown: "요금 미확인",
+    searchModels: "공급자 또는 모델 검색",
+    historyTitle: "이전 대화 구간 {{count}}개",
+    historyNotice:
+      "이전 사용자·에이전트 메시지를 읽기 전용으로 보여줍니다. 도구·첨부는 이 목록에 표시하지 않습니다. 새 메시지·승인·중지는 아래 현재 구간에만 적용됩니다.",
+    historyCalls: "통화 기록",
+    historySegment: "구간 {{index}} · {{provider}} · {{model}}",
+    historyLoading: "이전 메시지를 불러오고 있어요…",
+    historyOlder: "더 이전 메시지 보기",
+    historyUser: "나",
+    historyEmpty: "이 구간에 메시지가 없습니다.",
+    handoffOmittedYes: "있음",
+    handoffOmittedNo: "없음",
+    handoffIncomplete: "대화 기록을 완전하게 읽지 못했습니다. 닫고 미리보기를 다시 열어주세요.",
+    handoffSourceNotice:
+      "검토한 인계문만 이어받은 새 세션입니다. 전체 기록은 이전 대화에 남아 있어요.",
+    originalHistoryTitle: "되감기 전 대화 보기",
+    originalHistoryNotice:
+      "읽기 전용 미리보기입니다. 원래 대화를 재개하거나 현재 모델로 보내지 않습니다.",
+    originalHistoryUser: "나",
+    originalHistoryAssistant: "에이전트",
+    originalHistoryEmpty: "이 미리보기에 표시할 텍스트가 없습니다.",
+    originalHistoryLimited: "원래 대화의 일부만 표시합니다.",
+    originalHistoryUnavailable: "확인된 되감기 전 대화 기록이 없습니다.",
+    originalHistoryLoading: "원래 대화를 읽는 중…",
+    handoffOpenSource: "이전 대화 보기",
+    managerModelNotice:
+      "하위 작업자가 아닌 상위 에이전트에만 적용됩니다. 같은 공급자의 모델은 현재 구간에서 변경하되, 기존 Codex 설정을 쓰는 리드는 새 관리형 리드 구간으로 전환합니다. 다른 공급자는 전달할 맥락을 검토·편집한 뒤 별도 대화를 만듭니다.",
+    handoffModelMenu: "리드 모델 및 맥락 인계",
+    handoffPendingProviderSwitch: "현재 예약된 공급자 변경을 먼저 완료하거나 취소해 주세요.",
+    handoffTitle: "전달할 맥락 검토",
+    handoffNotice:
+      "전달 대상: {{provider}} / {{model}}. 공유될 내용을 직접 확인하세요. 승인하면 원본을 보존하고 새 공급자의 대화를 만듭니다. 지금 모델을 실행하지 않으며, 승인한 인계문은 새 세션에 보관되어 다음 메시지부터 참고 문맥으로 사용됩니다.",
+    handoffLoading: "최근 사용자·에이전트 메시지로 로컬 초안을 준비하고 있어요…",
+    handoffDisconnected: "호스트 연결이 끊겼습니다.",
+    handoffSourceMissing: "원본 대화를 확인할 수 없습니다. 닫고 미리보기를 다시 열어주세요.",
+    handoffTextLabel: "선택한 공급자에게 전달할 맥락",
+    handoffReviewNotice:
+      "저장된 인계문과 최근 메시지를 이번 전달 대상에 맞게 다시 검토해주세요. 저장된 인계문이 없는 과거 세션은 최근 메시지만 포함됩니다. 개인정보나 불필요한 내용을 직접 지워주세요. 도구·첨부·숨겨진 추론은 제외하며 비밀정보 자동 감지는 완전하지 않습니다. 원본이 변경되면 닫고 다시 열어주세요.",
+    handoffConfirm: "내용을 승인하고 새 대화 만들기",
+    handoffCounts:
+      "포함 {{included}}건 · 제외 {{omitted}}건 · 민감정보 의심 제외 {{sensitive}}건 · 기록 일부 생략: {{truncated}}",
+    handoffWaitIdle: "리드의 응답이 끝나고 대기 중인 승인이 해결된 뒤 모델을 변경해주세요.",
+    handoffWaitBackground:
+      "현재 제공자에서 모델을 바꾸려면 리드의 백그라운드 작업이 끝날 때까지 기다려주세요.",
+    managerModelTitle: "상위 에이전트 모델",
+    switchProvider: "상위 에이전트 공급자·모델 변경 (새 대화)",
+    chooseModel: "모델을 골라 새 대화",
+    providerDefault: "제공자 기본값",
+    modelSelectionNotice:
+      "선택한 모델로 새 상위 에이전트 대화를 시작해요. 기존 대화는 보존되며, 대화 맥락이 자동 전달되지는 않아요.",
+    modelShortlistNotice:
+      "사용 가능한 모델을 모두 표시합니다. OpenCode는 요금이 명시적으로 0인 모델만 제외하며, 요금이 없거나 불완전한 모델은 미확인 표시로 선택할 수 있습니다.",
+    loadingModels: "제공자 모델을 불러오는 중…",
+    noModels: "선택할 수 있는 모델이 없어요. 제공자 연결을 확인하거나 목록을 새로고침해 주세요.",
+    modelAuthNotice:
+      "목록 표시는 로그인·구독 권한·잔액을 보장하지 않아요. 메시지를 보내기 전에는 모델 대화를 실행하지 않아요.",
+    refreshModels: "목록 새로고침",
+    startWithModel: "새 대화 시작",
+    title: "상위 에이전트",
+    newConversation: "새 대화",
+    connecting: "상위 에이전트 호스트에 연결하는 중…",
+    opening: "마지막 대화를 이어 여는 중…",
+    updateHost:
+      "이 호스트를 상위 에이전트를 지원하는 개발본으로 업데이트해 주세요. 기존 프로젝트는 계속 열 수 있어요.",
+    providers: "에이전트 설정",
+    projects: "프로젝트 열기",
+  },
+  browserDock: {
+    agentBrowser: "에이전트 브라우저",
+    personalBrowser: "개인 브라우저",
+    title: "브라우저",
+    open: "브라우저 열기",
+    hide: "브라우저 숨기기",
+    newPage: "새 브라우저 탭",
+    closePage: "{{title}} 닫기",
+  },
+  connectedDevices: {
+    title: "연결된 기기",
+    description:
+      "호스트별 앱·도구 접속 목록입니다. 같은 기기의 여러 앱 세션은 따로 표시될 수 있어요.",
+    offline: "호스트 오프라인",
+    failed: "접속 목록을 불러오지 못했어요. 닫았다가 다시 열어주세요.",
+    loading: "불러오는 중…",
+    unsupported: "연결 기기를 확인하려면 호스트를 업데이트해주세요.",
+    empty: "현재 접속 없음",
+    thisClient: "이 앱",
+    noHosts: "등록된 호스트 없음",
+  },
+  voiceSetup: {
+    title: "음성 대화 준비",
+    description:
+      "여기서 음성 인식과 읽어주기를 설정한 뒤 켜고 시작할 수 있어요. 로컬 모델은 다운로드가 필요할 수 있고, 클라우드 음성은 설정된 서비스를 이용해요.",
+    languages:
+      "한국어를 쓰려면 한국어 지원 음성 모델을 선택해주세요. 기본 Parakeet v2는 영어 전용이에요.",
+    enableAndStart: "켜고 시작",
+    start: "음성 시작",
+    waiting: "준비되면 시작",
+    preparing:
+      "음성을 준비하고 있어요. 아래에서 모델을 조정할 수 있어요. 이 창을 닫으면 자동 시작을 취소해요.",
+    close: "닫기",
+    enableFailed: "음성을 켜지 못했어요. 호스트의 설정 재정의 여부를 확인해주세요.",
+  },
+  projectLeads: {
+    setMaintenance: "이 리드를 Neko Agent 개선 리드로 지정",
+    clearMaintenance: "Neko Agent 개선 리드 연결 해제",
+    maintenanceConfirmation:
+      "격리된 Neko Agent 개발 작업공간을 쓰는 리드에만 지정해. 다른 리드가 올린 민감 정보 없는 버그 신고가 이 리드에게 전달돼.",
+    title: "프로젝트 리드",
+    supervisor: "총괄 리드",
+    pendingApprovals: "승인 대기 {{count}}건",
+    reviewRemoteApproval: "{{lead}} · 승인 요청 보기",
+    unavailable: "열 수 없는 프로젝트 리드",
+    remoteOffline: "{{lead}} · 호스트 연결 끊김",
+    remoteChecking: "{{lead}} · 연결 확인 중",
+    unlinkMissing: "{{lead}} · 대상 없는 연결 해제",
+    unlink: "{{lead}} 연결 해제",
+    link: "기존 프로젝트 리드 연결",
+    none: "이 호스트에 연결할 수 있는 리드가 없어",
+    disconnected: "호스트 연결이 끊겼어",
   },
 };

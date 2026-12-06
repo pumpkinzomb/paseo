@@ -46,6 +46,18 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   title: string | null;
   pinnedAt?: string | null;
   labels?: string[];
+  // The workspace whose agent created this one. Sub-sessions nest under it in the sidebar.
+  parentWorkspaceId?: string | null;
+  creatorAgent?: WorkspaceDescriptor["creatorAgent"];
+  leadAssociation?: WorkspaceDescriptor["leadAssociation"];
+  workspacePurpose?: WorkspaceDescriptor["workspacePurpose"];
+  taskFinalization?: WorkspaceDescriptor["taskFinalization"];
+  taskCompletion?: WorkspaceDescriptor["taskCompletion"];
+  taskCompletionReview?: WorkspaceDescriptor["taskCompletionReview"];
+  taskCleanupAccounting?: WorkspaceDescriptor["taskCleanupAccounting"];
+  sessionCount?: number;
+  // Cleaned-up sub-sessions this workspace's agents created, kept for review under "Done".
+  archivedSubSessions?: WorkspaceDescriptor["archivedSubSessions"];
   // Checkout branch (null when not a git checkout or detached HEAD).
   currentBranch: string | null;
   archivingAt: string | null;
@@ -166,6 +178,16 @@ export function createSidebarWorkspaceEntry(input: {
     name: input.workspace.name,
     title: input.workspace.title ?? null,
     pinnedAt: input.workspace.pinnedAt,
+    parentWorkspaceId: input.workspace.parentWorkspaceId ?? null,
+    creatorAgent: input.workspace.creatorAgent,
+    leadAssociation: input.workspace.leadAssociation,
+    workspacePurpose: input.workspace.workspacePurpose,
+    taskFinalization: input.workspace.taskFinalization,
+    taskCompletion: input.workspace.taskCompletion,
+    taskCompletionReview: input.workspace.taskCompletionReview,
+    taskCleanupAccounting: input.workspace.taskCleanupAccounting,
+    sessionCount: input.workspace.sessionCount,
+    archivedSubSessions: input.workspace.archivedSubSessions,
     labels: input.workspace.labels ?? EMPTY_WORKSPACE_LABELS,
     currentBranch: normalizeCurrentBranch(input.workspace.gitRuntime?.currentBranch),
     statusBucket: effectiveStatus.status,
@@ -278,6 +300,19 @@ export function buildSidebarWorkspacePlacementModel(input: {
       projects.map((project) => [project.viewKey, project.projectName]),
     ),
   };
+}
+
+export function omitUnusedDefaultAssistantProjects(
+  projects: readonly HostProjectListItem[],
+  hiddenWorkspaceKeys: ReadonlySet<string>,
+): readonly HostProjectListItem[] {
+  if (hiddenWorkspaceKeys.size === 0) return projects;
+  return projects.flatMap((project) => {
+    const workspaceKeys = project.workspaceKeys.filter((key) => !hiddenWorkspaceKeys.has(key));
+    if (workspaceKeys.length === project.workspaceKeys.length) return [project];
+    if (workspaceKeys.length === 0) return [];
+    return [{ ...project, workspaceKeys }];
+  });
 }
 
 function createStructuralWorkspaceEntry(input: {
