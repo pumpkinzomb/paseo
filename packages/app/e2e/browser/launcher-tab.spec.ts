@@ -167,7 +167,9 @@ test.describe("Tab creation", () => {
     });
   });
 
-  test("the Explorer plus opens a landing and replaces it with the selected workspace file", async ({ page }) => {
+  test("the Explorer plus opens a landing and replaces it with the selected workspace file", async ({
+    page,
+  }) => {
     const fileName = "neko-explorer-launch-fixture.txt";
     await writeFile(join(workspace.repoPath, fileName), "launcher fixture");
     await gotoWorkspace(page, workspace.workspaceId);
@@ -180,7 +182,8 @@ test.describe("Tab creation", () => {
     const landing = explorer.getByTestId("workspace-explorer-new-tab-landing");
     await expect(landing).toBeVisible();
     // Browser is only registered on the actual desktop runtime.
-    await expect(landing.getByRole("button")).toHaveCount(3);
+    await expect(landing.getByRole("button")).toHaveCount(4);
+    await expect(landing.getByTestId("workspace-new-tab-changes")).toBeVisible();
     await expect(landing.getByTestId("workspace-new-tab-terminal")).toBeVisible();
     await expect(landing.getByTestId("workspace-new-tab-files")).toBeVisible();
     await expect(landing.getByTestId("workspace-new-tab-avatar")).toBeVisible();

@@ -205,7 +205,7 @@ const manifests = {
   changes_tree: {
     kind: "changes_tree",
     supportedHosts: ["explorer"],
-    showCloseButton: false,
+    showCloseButton: true,
     singleton: true,
     oneTabPerInstance: true,
     compactSheet: null,
@@ -220,7 +220,7 @@ const manifests = {
   files: {
     kind: "files",
     supportedHosts: ["explorer"],
-    showCloseButton: false,
+    showCloseButton: true,
     singleton: true,
     oneTabPerInstance: true,
     compactSheet: null,

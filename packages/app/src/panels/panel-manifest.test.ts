@@ -33,9 +33,9 @@ describe("panel manifest", () => {
     expect(panelSupportsHost("plugin", "sheet")).toBe(false);
   });
 
-  it("lets navigation tabs hide their close button without losing their close action", () => {
-    expect(getPanelManifest("files").showCloseButton).toBe(false);
-    expect(getPanelManifest("changes_tree").showCloseButton).toBe(false);
+  it("makes right-pane file and change lists individually closable", () => {
+    expect(getPanelManifest("files").showCloseButton).toBe(true);
+    expect(getPanelManifest("changes_tree").showCloseButton).toBe(true);
     expect(getPanelManifest("agent").showCloseButton).toBe(true);
     expect(getPanelManifest("terminal").showCloseButton).toBe(true);
     expect(getPanelManifest("file").showCloseButton).toBe(true);

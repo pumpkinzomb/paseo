@@ -195,6 +195,14 @@ describe("autoOpenWorkspacePullRequest", () => {
       target: { kind: "agent", agentId: "agent-1" },
       intent: "reveal",
     });
+    for (const kind of ["files", "changes_tree"] as const) {
+      store.openTab({
+        workspaceKey: WORKSPACE_KEY,
+        target: { kind },
+        intent: "background",
+        placement: { mode: "prefer", paneId: "explorer" },
+      });
+    }
     store.openTab({
       workspaceKey: WORKSPACE_KEY,
       target: { kind: "terminal", terminalId: "terminal-1" },
@@ -325,6 +333,14 @@ describe("automatic PR placement", () => {
       target: { kind: "agent", agentId: "agent-1" },
       intent: "reveal",
     });
+    for (const kind of ["files", "changes_tree"] as const) {
+      store.openTab({
+        workspaceKey: WORKSPACE_KEY,
+        target: { kind },
+        intent: "background",
+        placement: { mode: "prefer", paneId: "explorer" },
+      });
+    }
     store.closeTab(WORKSPACE_KEY, "changes_tree");
     autoOpenWorkspacePullRequest({ workspaceKey: WORKSPACE_KEY, destination: "explorer" });
     expect(

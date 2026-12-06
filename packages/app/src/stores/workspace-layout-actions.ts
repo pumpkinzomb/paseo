@@ -1345,28 +1345,20 @@ export function stripEphemeralTabsFromLayout(layout: WorkspaceLayout): Workspace
   });
 }
 
-function restoreEmptyPanesInNode(
-  node: SplitNodeInternal,
-  explorerSidebarPaneId: string | null,
-): SplitNodeInternal {
+function restoreEmptyPanesInNode(node: SplitNodeInternal): SplitNodeInternal {
   if (node.kind === "pane") {
     return node.pane.tabs.length > 0
       ? node
       : createPaneNode({
           id: node.pane.id,
-          tabs:
-            node.pane.id === explorerSidebarPaneId
-              ? createDefaultExplorerSidebarTabs()
-              : [createNewWorkspaceTab()],
+          tabs: [createNewWorkspaceTab()],
           hidden: node.pane.hidden,
         });
   }
   return createGroupNode({
     id: node.group.id,
     direction: node.group.direction,
-    children: node.group.children.map((child) =>
-      restoreEmptyPanesInNode(child, explorerSidebarPaneId),
-    ),
+    children: node.group.children.map((child) => restoreEmptyPanesInNode(child)),
     sizes: node.group.sizes,
   });
 }
@@ -1424,7 +1416,7 @@ export function restoreWorkspaceLayout(
   return {
     ...normalized,
     focusedPaneId,
-    root: restoreEmptyPanesInNode(root, explorerSidebarPaneId),
+    root: restoreEmptyPanesInNode(root),
   };
 }
 
@@ -1449,16 +1441,6 @@ export function createDefaultLayout(): WorkspaceLayout {
   };
 }
 
-function createDefaultExplorerSidebarTabs(): WorkspaceTab[] {
-  const createdAt = Date.now();
-  const targets = [{ kind: "files" }, { kind: "changes_tree" }] as const;
-  return targets.map((target) => ({
-    tabId: buildDeterministicWorkspaceTabId(target),
-    target,
-    createdAt,
-  }));
-}
-
 /** The desktop companion pane exists before it is first shown. */
 export function createWorkspaceLayoutWithExplorerSidebar(): WorkspaceLayout {
   return {
@@ -1469,7 +1451,7 @@ export function createWorkspaceLayoutWithExplorerSidebar(): WorkspaceLayout {
         createPaneNode({ id: DEFAULT_PANE_ID, tabs: [createNewWorkspaceTab()] }),
         createPaneNode({
           id: EXPLORER_SIDEBAR_PANE_ID,
-          tabs: createDefaultExplorerSidebarTabs(),
+          tabs: [createNewWorkspaceTab()],
           hidden: true,
         }),
       ],
@@ -1647,6 +1629,7 @@ export function openTabInLayoutFocused(input: OpenTabInLayoutInput): OpenTabInLa
         layout: nextLayout,
         tabId: existingTab.tabId,
         placement: input.placement,
+        explorerSidebarPaneId: input.explorerSidebarPaneId,
         paneFocusHistory: input.paneFocusHistory,
       }),
     };
@@ -1674,6 +1657,7 @@ export function revealTargetInLayout(input: CreateTabInLayoutInput): OpenTabInLa
         layout: updateExistingTabTarget(input.layout, existingTab, input.target),
         tabId: existingTab.tabId,
         placement: input.placement,
+        explorerSidebarPaneId: input.explorerSidebarPaneId,
         paneFocusHistory: input.paneFocusHistory,
       }),
     };
@@ -1692,6 +1676,7 @@ function revealExistingTab(input: {
   layout: WorkspaceLayout;
   tabId: string;
   placement: WorkspaceTabPlacement;
+  explorerSidebarPaneId: string | null;
   paneFocusHistory?: PaneTabFocusHistory;
 }): WorkspaceLayout {
   if (input.placement.mode === "pane") {
@@ -1701,6 +1686,7 @@ function revealExistingTab(input: {
         layout: input.layout,
         tabId: input.tabId,
         toPaneId: input.placement.paneId,
+        explorerSidebarPaneId: input.explorerSidebarPaneId,
         paneFocusHistory: input.paneFocusHistory,
       });
       if (moved) {
@@ -1956,8 +1942,23 @@ export function replaceTabTargetInLayout(
   input: ReplaceTabTargetInLayoutInput,
 ): RetargetTabInLayoutResult | null {
   const layout = asInternalLayout(input.layout);
-  if (!findPaneContainingTab(layout.root, input.tabId)) return null;
-  const currentTab = collectAllTabs(layout.root).find((tab) => tab.tabId === input.tabId) ?? null;
+  const pane = findPaneContainingTab(layout.root, input.tabId);
+  if (!pane) return null;
+  const paneTabs = collectAllTabs(layout.root).filter((tab) => pane.tabIds.includes(tab.tabId));
+  const currentTab = paneTabs.find((tab) => tab.tabId === input.tabId) ?? null;
+  if (
+    currentTab?.target.kind === "new_tab" &&
+    (input.target.kind === "files" || input.target.kind === "changes_tree")
+  ) {
+    const existing = paneTabs.find((tab) => tab.target.kind === input.target.kind);
+    if (existing) {
+      const closed = closeTabInLayout({ layout: input.layout, tabId: input.tabId });
+      if (closed) {
+        const focused = focusTabInLayout({ layout: closed, tabId: existing.tabId }) ?? closed;
+        return { layout: focused, tabId: existing.tabId };
+      }
+    }
+  }
   if (currentTab && workspaceTabTargetsEqual(currentTab.target, input.target)) {
     if (input.state === undefined) {
       return { layout: input.layout, tabId: input.tabId };
