@@ -18,6 +18,13 @@ describe("panel manifest", () => {
     expect(panelSupportsHost("setup", "explorer")).toBe(false);
   });
 
+  it("allows desktop browser tabs in either workspace pane, but not the compact sheet", () => {
+    expect(panelSupportsHost("browser", "main")).toBe(true);
+    expect(panelSupportsHost("browser", "explorer")).toBe(true);
+    expect(panelSupportsHost("browser", "sheet")).toBe(false);
+    expect(panelCanLaunchInPane("browser", ["browser"])).toBe(true);
+  });
+
   it("supports the sheet exactly for kinds with a compact sheet rule", () => {
     expect(panelSupportsHost("file", "sheet")).toBe(true);
     expect(panelSupportsHost("agent", "sheet")).toBe(true);

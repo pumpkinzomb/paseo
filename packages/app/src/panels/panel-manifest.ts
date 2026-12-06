@@ -189,7 +189,7 @@ const manifests = {
   },
   browser: {
     kind: "browser",
-    supportedHosts: ["main"],
+    supportedHosts: ["main", "explorer"],
     showCloseButton: true,
     singleton: false,
     oneTabPerInstance: true,
