@@ -1576,6 +1576,8 @@ function WorkspaceRow({
   );
 }
 
+const EMPTY_SUB_SESSIONS: readonly SidebarWorkspacePlacement[] = [];
+
 function ProjectBlock({
   project,
   workspaceEntriesByKey,
@@ -1664,16 +1666,70 @@ function ProjectBlock({
 
   // Collapsed rows hide their workspace rows, so the project row carries the most urgent
   // status among them; expanded rows leave the signal to the child rows themselves.
-  const aggregateStatusBucket = useSidebarProjectStatusBucket({
-    workspaces: project.workspaces,
-    enabled: collapsed,
-  });
 
   const active = isProjectSelectedByRoute({
     selection: activeWorkspaceSelection,
     project,
     enabled: selectionEnabled,
   });
+
+  const subSessionChildren = useSidebarSubSessionChildren();
+  // Collapsed projects hide their nested sub-sessions too, so their status joins the aggregate.
+  const statusWorkspaces = useMemo(() => {
+    const nested = project.workspaces.flatMap(
+      (workspace) => subSessionChildren.get(workspace.workspaceKey) ?? [],
+    );
+    return nested.length > 0 ? [...project.workspaces, ...nested] : project.workspaces;
+  }, [project.workspaces, subSessionChildren]);
+  const aggregateStatusBucket = useSidebarProjectStatusBucket({
+    workspaces: statusWorkspaces,
+    enabled: collapsed,
+  });
+
+  const renderRow = useCallback(
+    (
+      placement: SidebarWorkspacePlacement,
+      nested = true,
+      input?: {
+        drag?: () => void;
+        isDragging?: boolean;
+        dragHandleProps?: DraggableListDragHandleProps;
+      },
+    ) => (
+      <MemoWorkspaceRowItem
+        key={placement.workspaceKey}
+        workspace={placement}
+        workspaceEntry={workspaceEntriesByKey.get(placement.workspaceKey) ?? null}
+        hostBadge={hostBadgeByServerId.get(placement.serverId) ?? null}
+        shortcutNumber={
+          nested ? null : (shortcutIndexByWorkspaceKey.get(placement.workspaceKey) ?? null)
+        }
+        showShortcutBadge={showShortcutBadges}
+        canCopyBranchName={placement.projectKind === "git"}
+        canPin={supportsPinningByServerId.get(placement.serverId) === true}
+        onToggleWorkspacePin={onToggleWorkspacePin}
+        isCreating={creatingWorkspaceIds.has(placement.workspaceId)}
+        selectionEnabled={selectionEnabled}
+        activeWorkspaceSelection={activeWorkspaceSelection}
+        onWorkspacePress={onWorkspacePress}
+        drag={nested ? undefined : input?.drag}
+        isDragging={nested ? false : input?.isDragging}
+        dragHandleProps={nested ? undefined : input?.dragHandleProps}
+      />
+    ),
+    [
+      workspaceEntriesByKey,
+      hostBadgeByServerId,
+      shortcutIndexByWorkspaceKey,
+      showShortcutBadges,
+      supportsPinningByServerId,
+      onToggleWorkspacePin,
+      creatingWorkspaceIds,
+      selectionEnabled,
+      activeWorkspaceSelection,
+      onWorkspacePress,
+    ],
+  );
 
   const renderWorkspaceRow = useCallback(
     (
@@ -1684,40 +1740,23 @@ function ProjectBlock({
         dragHandleProps?: DraggableListDragHandleProps;
       },
     ) => {
+      const parentEntry = workspaceEntriesByKey.get(item.workspaceKey);
+      const nestedSubSessions = subSessionChildren.get(item.workspaceKey);
+      const archivedSubSessions = parentEntry?.archivedSubSessions;
+      if (!nestedSubSessions && !archivedSubSessions?.length) return renderRow(item, false, input);
       return (
-        <MemoWorkspaceRowItem
+        <SidebarRoomWorkProvider
           key={item.workspaceKey}
-          workspace={item}
-          workspaceEntry={workspaceEntriesByKey.get(item.workspaceKey) ?? null}
-          hostBadge={hostBadgeByServerId.get(item.serverId) ?? null}
-          shortcutNumber={shortcutIndexByWorkspaceKey.get(item.workspaceKey) ?? null}
-          showShortcutBadge={showShortcutBadges}
-          canCopyBranchName={project.projectKind === "git"}
-          canPin={supportsPinningByServerId.get(item.serverId) === true}
-          onToggleWorkspacePin={onToggleWorkspacePin}
-          isCreating={creatingWorkspaceIds.has(item.workspaceId)}
-          selectionEnabled={selectionEnabled}
-          activeWorkspaceSelection={activeWorkspaceSelection}
-          onWorkspacePress={onWorkspacePress}
-          drag={input?.drag}
-          isDragging={input?.isDragging}
-          dragHandleProps={input?.dragHandleProps}
-        />
+          parentKey={item.workspaceKey}
+          subSessions={nestedSubSessions ?? EMPTY_SUB_SESSIONS}
+          workspaceEntriesByKey={workspaceEntriesByKey}
+          renderRow={renderRow}
+        >
+          {renderRow(item, false, input)}
+        </SidebarRoomWorkProvider>
       );
     },
-    [
-      project.projectKind,
-      onToggleWorkspacePin,
-      supportsPinningByServerId,
-      activeWorkspaceSelection,
-      creatingWorkspaceIds,
-      hostBadgeByServerId,
-      onWorkspacePress,
-      selectionEnabled,
-      shortcutIndexByWorkspaceKey,
-      showShortcutBadges,
-      workspaceEntriesByKey,
-    ],
+    [renderRow, subSessionChildren, workspaceEntriesByKey],
   );
 
   const renderWorkspace = useCallback(

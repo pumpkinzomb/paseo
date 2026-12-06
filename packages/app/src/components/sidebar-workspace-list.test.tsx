@@ -49,6 +49,8 @@ import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { defaultHostAppearance } from "@/hosts/appearance";
+import { SidebarModelProvider, useSidebarModel } from "@/components/sidebar/sidebar-model";
+import { useSidebarSubSessionChildren } from "@/components/sidebar/sidebar-sub-sessions-context";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
   default: {
@@ -354,6 +356,44 @@ describe("sidebar workspace render isolation", () => {
         projectOrder: [],
       });
     });
+  });
+
+  it("keeps cross-repository delegated work under its parent workspace", () => {
+    const rows: WorkspaceDescriptor[] = [
+      workspace({ id: "sunny", projectId: "project-a", projectDisplayName: "Sunny", name: "main" }),
+      {
+        ...workspace({
+          id: "child",
+          projectId: "external",
+          projectDisplayName: "External repo",
+          name: "main",
+        }),
+        parentWorkspaceId: "sunny",
+      },
+      workspace({
+        id: "standalone",
+        projectId: "project-b",
+        projectDisplayName: "Standalone",
+        name: "main",
+      }),
+    ];
+    act(() => seedRuntimeWorkspaces(SERVER_ID, new Map(rows.map((entry) => [entry.id, entry]))));
+    const { result } = renderHook(
+      () => ({ model: useSidebarModel(), nested: useSidebarSubSessionChildren() }),
+      { wrapper: ({ children }) => <SidebarModelProvider active>{children}</SidebarModelProvider> },
+    );
+    const { model, nested } = result.current;
+    expect(
+      model.allProjects.some((project) =>
+        project.workspaces.some((item) => item.workspaceId === "child"),
+      ),
+    ).toBe(true);
+    expect(
+      model.projects
+        .flatMap((project) => project.workspaces.map((item) => item.workspaceId))
+        .sort(),
+    ).toEqual(["standalone", "sunny"]);
+    expect(nested.get(SERVER_ID + ":sunny")?.map((item) => item.workspaceId)).toEqual(["child"]);
   });
 
   it("re-renders only the changed workspace row for a status update", async () => {
