@@ -383,6 +383,7 @@ test("carries only the app-authored approval request id into the destination tim
       metadata: { permissionRequestId: 'request-"17"' },
     },
   ]);
+  expect(AgentTimelineItemPayloadSchema.parse(projected[0])).toEqual(projected[0]);
   const pasted = prepareAgentMessage(wire, undefined, "human").prompt;
   expect(typeof pasted).toBe("string");
   expect(projectAgentMessages({ type: "user_message", text: String(pasted) })).toMatchObject([

@@ -400,7 +400,18 @@ function projectAgentMessage(
         status: "completed",
         error: null,
         ...(source.event === "permission-required" && source.permissionRequestId
-          ? { metadata: { permissionRequestId: source.permissionRequestId } }
+          ? {
+              agentMessage: {
+                event: source.event,
+                sender: {
+                  id: source.agentId,
+                  ...(source.serverId ? { serverId: source.serverId } : {}),
+                  ...(source.title ? { title: source.title } : {}),
+                },
+                text: message.text,
+              },
+              metadata: { permissionRequestId: source.permissionRequestId },
+            }
           : {}),
         detail: {
           type: "plain_text",
