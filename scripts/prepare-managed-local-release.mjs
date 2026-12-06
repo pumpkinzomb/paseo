@@ -559,13 +559,35 @@ export async function retainRejectedOriginalSmoke({ root, attemptId }) {
       text = await file.readFile("utf8");
     } finally { await file.close(); }
     const expected = "error: unknown option '--paseo-runtime-smoke=" + smokeDir + "'";
-    if (!text.split(/\r?\n/).includes(expected))
-      throw Error("Original startup failure was not proven");
+    let failureReason = "unhandled-runtime-smoke-option";
+    if (!text.split(/\r?\n/).includes(expected)) {
+      const startup = text.trim().split(/\r?\n/).flatMap((line) => {
+        try { return [JSON.parse(line)]; } catch { return []; }
+      }).filter((row) => row?.mode === "runtime-smoke");
+      if (
+        startup.length !== 1 || startup[0].ok !== true || typeof startup[0].root !== "string" ||
+        path.dirname(startup[0].root) !== smokeDir ||
+        !path.basename(startup[0].root).startsWith("paseo-runtime-smoke-")
+      ) throw Error("Original startup failure was not proven");
+      const workerTest = path.join(root, "scripts/packaged-project-dependency-worker.test.mjs");
+      const workerLog = path.join(smokeDir, "packaged-dependency-worker.log");
+      if ((await fs.realpath(workerLog)) !== workerLog)
+        throw Error("Missing-harness log is not an owned physical path");
+      const worker = await fs.open(workerLog, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const stat = await worker.stat();
+        if (!stat.isFile() || stat.uid !== process.getuid() || stat.nlink !== 1 ||
+            (stat.mode & 0o777) !== 0o600 || stat.size > 8192 ||
+            (await worker.readFile("utf8")).trim() !== ("Could not find '" + workerTest + "'"))
+          throw Error("Exact missing verification harness failure was not proven");
+      } finally { await worker.close(); }
+      failureReason = "missing-packaged-dependency-test-harness";
+    }
     const bundle = await verifyLocalBundle(scope.original, request);
     const zip = await readReleaseArchiveProof(scope.zip);
     await verifyUnpublished();
     const record = path.join(scope.attempt, "retained-original-smoke-failure.json");
-    const data = JSON.stringify({ schema:1, reason:"unhandled-runtime-smoke-option",
+    const data = JSON.stringify({ schema:1, reason:failureReason,
       attemptId, request, zip, asarSha256:bundle.asarSha256, fixedRevision:release.nextRevision });
     let existing;
     try { existing = await readPrivateProof(record); }
