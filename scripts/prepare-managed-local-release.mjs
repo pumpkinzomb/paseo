@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { promoteInstalledVersionArchive } from "./installed-version-promotion.mjs";
 import { fileURLToPath } from "node:url";
 import {
+  attemptInUse,
   createManagedSigningAttempt,
   reclaimManagedPreSignAttempt,
   runManagedSigning,
@@ -499,6 +500,90 @@ async function sealCurrentProducer(control, active, receipt) {
   await control.setActive(null);
 }
 
+// A terminal original smoke failure is neither a signing failure nor a
+// verified release. Preserve the owned archive and retire only its active slot.
+export async function retainRejectedOriginalSmoke({ root, attemptId }) {
+  if (!attemptIdPattern.test(attemptId ?? ""))
+    throw Error("Expected exact failed original smoke attempt");
+  return withLocalReleaseProducer(async (control) => {
+    const active = await control.readActive();
+    const owned = active?.ownedAttempt;
+    const request = owned?.binding?.request;
+    if (
+      active?.schema !== 1 || active.phase !== "signing" ||
+      owned.root !== root || owned.id !== attemptId ||
+      !request || !isExactJob(active.job, exactProducerJob(request)) ||
+      (await control.readJob(active.job))
+    ) throw Error("No matching unsealed signing attempt");
+    const release = readCommittedLocalRelease(root, request.buildVersion, request.predecessorRevision);
+    if (release.nextRevision === request.nextRevision || release.nextVersion !== request.nextVersion)
+      throw Error("Expected a different committed fix for the same release");
+    const scope = attemptPaths(root, owned.id, owned.binding.approvalToken);
+    const rejectIfExists = async (file) => {
+      try { await fs.lstat(file); } catch (error) {
+        if (error.code === "ENOENT") return;
+        throw error;
+      }
+      throw Error("Failed attempt has verification or installed release references");
+    };
+    const verifyUnpublished = async () => {
+      await control.assertHeld();
+      await verifyManagedSigningAttempt(root, owned);
+      if (await attemptInUse(scope.attempt)) throw Error("Failed attempt is still in use");
+      await rejectIfExists(scope.receipt);
+      await rejectIfExists(scope.scratch);
+      const updater = path.join(await fs.realpath(os.userInfo().homedir), ".paseo-installed");
+      const t = owned.binding.approvalToken;
+      for (const relative of [`candidates/${t}`, `version-references-v1/${t}.json`,
+        `maintenance-transactions-v1/${t}`, `published-scratch-retirements-v1/${t}.json`]) {
+        await rejectIfExists(path.join(updater, relative));
+      }
+      for (const relative of ["approved-update.json","applied-handoff-v1.json","daemon-update-v1/approval.json"]) {
+        let row;
+        try { row = await readPrivateProof(path.join(updater, relative)); }
+        catch (e) { if (e.code === "ENOENT") continue; throw e; }
+        if ((row.capability?.token ?? row.token) === t) throw Error("Failed attempt is referenced");
+      }
+    };
+    await verifyUnpublished();
+    const smokeDir = path.join(scope.attempt, "original-smoke");
+    const smokeLog = path.join(smokeDir, "runtime-smoke.log");
+    if ((await fs.realpath(smokeLog)) !== smokeLog)
+      throw Error("Original smoke log is not an owned physical path");
+    const file = await fs.open(smokeLog, constants.O_RDONLY | constants.O_NOFOLLOW);
+    let text;
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.uid !== process.getuid() || stat.nlink !== 1 ||
+          (stat.mode & 0o777) !== 0o600 || stat.size > 8192) throw Error("Invalid smoke log");
+      text = await file.readFile("utf8");
+    } finally { await file.close(); }
+    const expected = "error: unknown option '--paseo-runtime-smoke=" + smokeDir + "'";
+    if (!text.split(/\r?\n/).includes(expected))
+      throw Error("Original startup failure was not proven");
+    const bundle = await verifyLocalBundle(scope.original, request);
+    const zip = await readReleaseArchiveProof(scope.zip);
+    await verifyUnpublished();
+    const record = path.join(scope.attempt, "retained-original-smoke-failure.json");
+    const data = JSON.stringify({ schema:1, reason:"unhandled-runtime-smoke-option",
+      attemptId, request, zip, asarSha256:bundle.asarSha256, fixedRevision:release.nextRevision });
+    let existing;
+    try { existing = await readPrivateProof(record); }
+    catch (e) { if (e.code !== "ENOENT") throw e; }
+    if (existing) {
+      assertSameJson(existing, JSON.parse(data), "Prior failure retention record differs");
+    } else {
+      const handle = await fs.open(record, "wx", 0o600);
+      try { await handle.writeFile(data); await handle.sync(); } finally { await handle.close(); }
+      const directory = await fs.open(scope.attempt, "r");
+      try { await directory.sync(); } finally { await directory.close(); }
+    }
+    await control.assertHeld();
+    await control.setActive(null);
+    return { id: attemptId, state: "unverified-failed-archive-retained" };
+  });
+}
+
 async function recoverPriorProducer(control, ports) {
   const prior = await control.readActive();
   if (!prior) return;
@@ -975,6 +1060,11 @@ export function assertOfferUsesManagedInputs(offer, inputs) {
 }
 
 async function main([action, first, second, third, ...extra]) {
+  if (action === "retain-failed-original-smoke" && first && !second) {
+    console.log(JSON.stringify(await retainRejectedOriginalSmoke({root:rootOfScript,attemptId:first})));
+    return;
+  }
+
   const commands = {
     "enroll-extract": enrollManagedVerificationExtract,
     "review-inputs": managedReviewInputs,
