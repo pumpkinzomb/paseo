@@ -565,6 +565,21 @@ export async function runManagedSigning(
   }
   if (normalExit(result) && result.status === 0)
     return { id, state: "build-complete", status: 0, output };
+  // The normal producer may retire this private attempt immediately after a
+  // terminal builder failure. Keep a bounded diagnostic in the supervisor log.
+  try {
+    const detail = await fs.open(path.join(attempt, "builder.log"), constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const { size } = await detail.stat();
+      const tail = Buffer.alloc(Math.min(size, 8192));
+      const { bytesRead } = await detail.read(tail, 0, tail.length, Math.max(0, size - tail.length));
+      if (bytesRead > 0) console.error(tail.subarray(0, bytesRead).toString("utf8"));
+    } finally {
+      await detail.close();
+    }
+  } catch {
+    // A diagnostic failure must not change failure ownership or cleanup behavior.
+  }
   const retained = { id, state: "failure-retained", status: result.status || 1 };
   if (!normalExit(result)) return retained;
   if (claimed.binding?.approvalToken && Number.isSafeInteger(result.status) && result.status > 0)
