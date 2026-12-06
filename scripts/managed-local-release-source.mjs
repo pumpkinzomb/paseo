@@ -148,7 +148,7 @@ export async function buildManagedProductionInputs({ root, plan, approvalToken, 
     ["npm", ["run", "build:app-deps"], root, {}, "app-deps"],
     [
       process.execPath,
-      [expo, "export", "--platform", "web"],
+      [expo, "export", "--platform", "web", "--max-workers", "1"],
       path.join(root, "packages/app"),
       { PASEO_WEB_PLATFORM: "electron" },
       "renderer",
