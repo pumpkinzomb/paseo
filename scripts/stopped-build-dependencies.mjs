@@ -17,8 +17,10 @@ export async function dependencyRootsIn(root, relative = "") {
 }
 export async function processesUsing(root, { excludePids = new Set() } = {}) {
   const [{ stdout: commands }, { stdout: files }] = await Promise.all([
-    exec("ps", ["-axo", "pid=,command="], { maxBuffer: 16 * 1024 ** 2 }),
+    exec("ps", ["-axo", "pid=,command="], { cwd: "/", maxBuffer: 16 * 1024 ** 2 }),
     exec("lsof", ["-a", "-u", String(process.getuid()), "-d", "cwd,txt", "-Fpn"], {
+      // The inventory subprocess must not count its own inherited worktree cwd.
+      cwd: "/",
       maxBuffer: 32 * 1024 ** 2,
     }),
   ]);
