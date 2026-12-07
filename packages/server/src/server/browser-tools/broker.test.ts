@@ -10,6 +10,7 @@ import {
   ISOLATED_AGENT_BROWSER_HOST_KIND,
 } from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import { BrowserToolsBroker, type BrowserHostClient } from "./broker.js";
+import { UpdateAdmissionFence } from "../update-quiescence.js";
 
 const BROWSER_ID = "11111111-1111-4111-8111-111111111111";
 const SECOND_BROWSER_ID = "22222222-2222-4222-8222-222222222222";
@@ -85,6 +86,28 @@ function snapshotCommand(): BrowserAutomationCommand {
 }
 
 describe("BrowserToolsBroker", () => {
+  test("does not dispatch browser requests during an update and releases admission after completion", async () => {
+    const updateAdmission = new UpdateAdmissionFence();
+    const broker = new BrowserToolsBroker({ updateAdmission });
+    const host = new FakeBrowserHostClient("fixture");
+    broker.registerClient(host);
+    updateAdmission.close();
+    const blocked = await broker.execute({ command: { command: "list_tabs", args: {} } });
+    expect(JSON.stringify(blocked)).toContain("update_in_progress");
+    expect(host.receivedRequests).toHaveLength(0);
+    updateAdmission.open();
+    const pending = broker.execute({ command: { command: "list_tabs", args: {} } });
+    expect(updateAdmission.pending).toBe(1);
+    expect(host.receivedRequests).toHaveLength(1);
+    host.resolveLatestWith(broker, {
+      requestId: "fixture",
+      ok: true,
+      result: { command: "list_tabs", tabs: [] },
+    } as BrowserAutomationExecuteResponse["payload"]);
+    await pending;
+    expect(updateAdmission.pending).toBe(0);
+  });
+
   afterEach(() => {
     vi.useRealTimers();
   });

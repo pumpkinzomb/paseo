@@ -821,7 +821,8 @@ async function assemblePaseoDaemon({
     logger.error({ err: error }, "Failed to maintain orchestration skills at startup");
   });
   const browserToolsPolicy = new DaemonConfigBrowserToolsPolicy(daemonConfigStore);
-  const browserToolsBroker = new BrowserToolsBroker({});
+  const updateAdmission = new UpdateAdmissionFence();
+  const browserToolsBroker = new BrowserToolsBroker({ updateAdmission });
   const tunnelManager = new TunnelManager({ logger });
   const pluginRuntime: PluginService = new PluginService(logger, daemonConfigStore, daemonVersion, {
     tunnelManager,
@@ -1211,7 +1212,7 @@ async function assemblePaseoDaemon({
   const initialAgentManagerState = providerSnapshotManager.getAgentManagerProviderState();
   const agentManager = new AgentManager({
     paseoHome: config.paseoHome,
-    updateAdmission: new UpdateAdmissionFence(),
+    updateAdmission,
     mcpCallerTokenFor: agentMcpCallerBinding.tokenFor,
     pluginLifecycle: pluginRuntime,
     pluginSessions: pluginRuntime,
