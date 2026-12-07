@@ -362,6 +362,7 @@ export async function assertContinuationPlan(bytes: string, marker: InstalledMai
       precommit: z
         .object({
           finalized: z.literal(true).optional(),
+          legacyFinalizedControl: z.literal(true).optional(),
           active: z.object({ dev: z.number(), ino: z.number() }).strict(),
           archived: z.object({ dev: z.number(), ino: z.number() }).strict(),
           finalization: sha,
@@ -383,6 +384,7 @@ export async function assertContinuationPlan(bytes: string, marker: InstalledMai
           capability: z
             .object({
               token: z.string(),
+              oldRevision: z.string().optional(),
               nextRevision: z.string(),
               nextVersion: z.string().optional(),
               original: z
@@ -397,6 +399,8 @@ export async function assertContinuationPlan(bytes: string, marker: InstalledMai
             .passthrough(),
         })
         .passthrough(),
+      installed: z.object({ revision: z.string(), asarSha256: z.string(), version: z.string() })
+        .passthrough().optional(),
       candidate: z
         .object({ revision: z.string(), asarSha256: z.string(), version: z.string().optional() })
         .passthrough(),
@@ -415,6 +419,19 @@ export async function assertContinuationPlan(bytes: string, marker: InstalledMai
     (await record(path.join(marker.home, "server-id"))).bytes.trim() !== marker.serverId
   )
     throw Error("Maintenance continuation plan identity mismatch");
+  if (
+    plan.precommit?.legacyFinalizedControl &&
+    (!plan.precommit.finalized ||
+      plan.precommit.previousApproval !== null ||
+      plan.stranded ||
+      c.oldRevision !== "212754dfedb49d7b933aa7c63618a04fad96360d" ||
+      c.original.version !== "0.19.1" ||
+      plan.installed?.revision !== c.oldRevision ||
+      plan.installed.version !== "0.19.1" ||
+      plan.installed.asarSha256 !== "6de6511857d283abaed563321a5b1e20cd59451455ef959b69700a262836bebb" ||
+      c.nextVersion !== "0.19.3" ||
+      plan.candidate.version !== c.nextVersion)
+  ) throw Error("Legacy finalized control continuation scope changed");
   // Finalized-predecessor plans carry the precommit-shaped archival evidence,
   // but the signed desktop owner uses the ordinary apply/recover invocation.
   if (plan.precommit?.finalized) {
