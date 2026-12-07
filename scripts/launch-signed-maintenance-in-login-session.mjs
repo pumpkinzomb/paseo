@@ -55,7 +55,18 @@ async function readPrivateText(file) {
   }
 }
 
-const inspectPlan = async (file) => JSON.parse(await readPrivateText(file));
+export function verifyReviewedMaintenanceBytes(bytes, digest) {
+  if (typeof bytes !== "string" || !shaPattern.test(digest) ||
+      createHash("sha256").update(bytes).digest("hex") !== digest)
+    throw Error("Reviewed maintenance plan bytes do not match the staged digest");
+  const plan = JSON.parse(bytes);
+  if (JSON.stringify(plan) !== bytes)
+    throw Error("Reviewed maintenance plan must use the canonical byte encoding");
+  return plan;
+}
+
+const inspectPlan = async (file, digest) =>
+  verifyReviewedMaintenanceBytes(await readPrivateText(file), digest);
 
 export function completedLoginSessionOutput(text, digest, revision) {
   // Ignore an in-flight last line; Electron publishes newline-terminated
@@ -80,16 +91,14 @@ export async function launchSignedMaintenanceInLoginSession(token, digest) {
   await Promise.all([privateDirectory(root), privateDirectory(staged), privateDirectory(control)]);
   if (await fs.realpath(app) !== app) throw Error("Signed maintenance candidate path changed");
   const planFile = path.join(control, "approved-plan.json");
-  const plan = await inspectPlan(planFile);
-  const planDigest = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+  const plan = await inspectPlan(planFile, digest);
   const revision = plan.candidate?.revision;
-  if (planDigest(plan) !== digest || plan.approval?.capability?.token !== token ||
+  if (plan.approval?.capability?.token !== token ||
       !revisionPattern.test(revision) || revision !== plan.approval.capability.nextRevision)
     throw Error("Reviewed maintenance plan does not match the staged candidate");
   await execute("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R", requirement, app],
     { timeout: 20000, maxBuffer: 65536 });
-  if (planDigest(await inspectPlan(planFile)) !== digest)
-    throw Error("Authorized plan changed during signature verification");
+  await inspectPlan(planFile, digest);
   // Sole launch per packet. Preserve diagnostics when LaunchServices returns
   // an uncertain outcome, including timeout. The signed controller itself
   // independently verifies the ASAR, plan, shutdown and all ownership fences.

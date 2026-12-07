@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   loginSessionLaunchArgs,
+  verifyReviewedMaintenanceBytes,
   completedLoginSessionOutput,
   verifyLoginSessionApplyResult,
 } from "./launch-signed-maintenance-in-login-session.mjs";
@@ -37,4 +39,13 @@ test("progress and a partial receipt do not complete the asynchronously launched
   assert.equal(completedLoginSessionOutput(progress + JSON.stringify(complete), digest, revision), null);
   assert.deepEqual(completedLoginSessionOutput(progress + JSON.stringify(complete) + "\n", digest, revision), complete);
   assert.throws(() => completedLoginSessionOutput(progress + '{"ok":false}\n', digest, revision), /do not retry/);
+});
+
+test("matches the native raw-byte digest and rejects a trailing newline", () => {
+  const plan = { approval: { capability: { token: "f".repeat(32) } }, title: "설치 검증" };
+  const bytes = JSON.stringify(plan);
+  const hash = data => createHash("sha256").update(data).digest("hex");
+  assert.deepEqual(verifyReviewedMaintenanceBytes(bytes, hash(bytes)), plan);
+  assert.throws(() => verifyReviewedMaintenanceBytes(bytes + "\n", hash(bytes)), /bytes do not match/);
+  assert.throws(() => verifyReviewedMaintenanceBytes(bytes + "\n", hash(bytes + "\n")), /canonical/);
 });
