@@ -164,6 +164,8 @@ import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { useHostBadges } from "@/hosts/use-host-badges";
 import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
+import { SidebarRoomWorkProvider } from "@/components/sidebar/sidebar-room-work-context";
+import { useSidebarSubSessionChildren } from "@/components/sidebar/sidebar-sub-sessions-context";
 import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import { bySizing } from "@/components/ui/control-geometry";
 

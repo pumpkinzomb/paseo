@@ -166,10 +166,7 @@ interface RetargetTabInLayoutInput {
   target: WorkspaceTabTarget;
 }
 
-interface ReplaceTabTargetInLayoutInput extends Omit<
-  RetargetTabInLayoutInput,
-  "explorerSidebarPaneId"
-> {
+interface ReplaceTabTargetInLayoutInput extends RetargetTabInLayoutInput {
   createTabId: () => string;
   state?: JsonValue;
 }
@@ -1952,7 +1949,11 @@ export function replaceTabTargetInLayout(
   ) {
     const existing = paneTabs.find((tab) => tab.target.kind === input.target.kind);
     if (existing) {
-      const closed = closeTabInLayout({ layout: input.layout, tabId: input.tabId });
+      const closed = closeTabInLayout({
+        layout: input.layout,
+        tabId: input.tabId,
+        explorerSidebarPaneId: input.explorerSidebarPaneId,
+      });
       if (closed) {
         const focused = focusTabInLayout({ layout: closed, tabId: existing.tabId }) ?? closed;
         return { layout: focused, tabId: existing.tabId };
