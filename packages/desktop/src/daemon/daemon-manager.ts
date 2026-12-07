@@ -1,4 +1,7 @@
-import { readDevUpdateDaemonHandoff, writeDevUpdateDaemonOwnership } from "../dev-update/daemon-handoff.js";
+import {
+  readDevUpdateDaemonHandoff,
+  writeDevUpdateDaemonOwnership,
+} from "../dev-update/daemon-handoff.js";
 import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { matchesOwnedQuitDaemon, type OwnedQuitTarget } from "./quit-owned-daemon.js";
@@ -103,20 +106,27 @@ export async function initializeRegisteredDaemonConnection(): Promise<void> {
   registeredDaemon = await ensureRegisteredDaemon(previous, {
     uid: process.getuid!(),
     readLive: () => readDaemonInstance(previous.home),
-    verify: async (expected) => { await validateRegisteredConnection(expected); },
-    registerColdStart: (expected, start) => registerInstalledColdStart(os.homedir(), expected, start),
+    verify: async (expected) => {
+      await validateRegisteredConnection(expected);
+    },
+    registerColdStart: (expected, start) =>
+      registerInstalledColdStart(os.homedir(), expected, start),
     authorizeColdStart: async () => {
       const bundle = path.join(os.homedir(), "Documents", "Paseo", "Paseo.app");
       if (app.getAppPath() !== path.join(bundle, "Contents", "Resources", "app.asar"))
         throw Error("Cold server start requires the installed Neko Agent app");
       const signed = await verifySignedInstalledBundle(bundle, INSTALLED_MAINTENANCE_TRUST.teamId);
       const { receipt } = await readInstalledMaintenancePredecessor(os.homedir());
-      if (signed.version !== previous.version || signed.revision !== receipt.revision ||
-          receipt.instance.uid !== process.getuid!() ||
-          !(["home", "serverId", "listen", "version"] as const).every(
-            (key) => receipt.instance[key] === previous[key],
-          ) ||
-          (await maintenanceRecord(path.join(previous.home, "server-id"))).bytes.trim() !== previous.serverId)
+      if (
+        signed.version !== previous.version ||
+        signed.revision !== receipt.revision ||
+        receipt.instance.uid !== process.getuid!() ||
+        !(["home", "serverId", "listen", "version"] as const).every(
+          (key) => receipt.instance[key] === previous[key],
+        ) ||
+        (await maintenanceRecord(path.join(previous.home, "server-id"))).bytes.trim() !==
+          previous.serverId
+      )
         throw Error("The signed app does not match the registered server and workspace");
       await assertRegisteredPortVacant(previous.listen);
     },
@@ -166,7 +176,9 @@ export async function initializeRegisteredDaemonConnection(): Promise<void> {
     }
   }
 }
-async function validateRegisteredConnection(expected = registeredDaemon): Promise<Record<string, unknown>> {
+async function validateRegisteredConnection(
+  expected = registeredDaemon,
+): Promise<Record<string, unknown>> {
   if (!expected) throw new Error("No registered daemon");
   const instance = await readDaemonInstance(expected.home);
   const status = (await runExternalCliJsonCommand([
@@ -256,9 +268,17 @@ export async function readDesktopManagedLocalCredential(listen: string): Promise
     const registration = registeredDaemon;
     if (!isRegisteredCredentialTarget(registration, listen)) return null;
     const status = await validateRegisteredConnection(registration);
-    assertRegisteredDaemonEvidence(registration, await readDaemonInstance(registration.home), status);
+    assertRegisteredDaemonEvidence(
+      registration,
+      await readDaemonInstance(registration.home),
+      status,
+    );
     const credential = readLocalCredentialForTarget(registration.home, registration.listen);
-    assertRegisteredDaemonEvidence(registration, await readDaemonInstance(registration.home), status);
+    assertRegisteredDaemonEvidence(
+      registration,
+      await readDaemonInstance(registration.home),
+      status,
+    );
     return credential;
   }
   const instance = await readDaemonInstance(getPaseoHome());
@@ -307,7 +327,10 @@ export async function stopOwnedDaemonWhenQuitting(): Promise<void> {
   const target = getOwnedQuitTarget();
   if (!target) return;
   const invocation = createNodeEntrypointInvocation({
-    entrypoint: { entryPath: path.join(__dirname, "quit-owned-daemon-entrypoint.js"), execArgv: [] },
+    entrypoint: {
+      entryPath: path.join(__dirname, "quit-owned-daemon-entrypoint.js"),
+      execArgv: [],
+    },
     argvMode: "node-script",
     args: [JSON.stringify(target)],
     baseEnv: process.env,
@@ -407,12 +430,18 @@ export async function resolveDesktopDaemonStatus(): Promise<DesktopDaemonStatus>
   try {
     // The app polls this while no local daemon runs. Answer that case in-process,
     // since launching the CLI once per poll keeps spawning processes while idle.
-    if (registeredDaemon) return statusFromDaemonProbe(await validateRegisteredConnection(), registeredDaemon.home);
+    if (registeredDaemon)
+      return statusFromDaemonProbe(await validateRegisteredConnection(), registeredDaemon.home);
     const instance = await readDaemonInstance(home);
     if (!checkedDevUpdateDaemonHandoff && instance && !ownedLaunch && !app.isPackaged) {
       checkedDevUpdateDaemonHandoff = true;
-      const handoff = { isPackaged: app.isPackaged, directory: process.env.PASEO_DEV_UPDATE_CONTROL_DIR,
-        generation: process.env.PASEO_DEV_UPDATE_GENERATION, home, instance };
+      const handoff = {
+        isPackaged: app.isPackaged,
+        directory: process.env.PASEO_DEV_UPDATE_CONTROL_DIR,
+        generation: process.env.PASEO_DEV_UPDATE_GENERATION,
+        home,
+        instance,
+      };
       const adopted = readDevUpdateDaemonHandoff(handoff);
       if (adopted) {
         writeDevUpdateDaemonOwnership(handoff);
@@ -807,9 +836,15 @@ export function registerDaemonManager(options?: {
       const senderId = _event.sender.id;
       const context = { senderWebContentsId: senderId };
       const ingress = attachmentIngressCommands.has(command);
-      const attachment = ingress || command === "delete_attachment_file" ||
+      const attachment =
+        ingress ||
+        command === "delete_attachment_file" ||
         command === "garbage_collect_attachment_files";
-      if (attachment && options?.isTrustedAttachmentFrame && !options.isTrustedAttachmentFrame(_event))
+      if (
+        attachment &&
+        options?.isTrustedAttachmentFrame &&
+        !options.isTrustedAttachmentFrame(_event)
+      )
         throw Error("Attachment commands require the Neko Agent application frame.");
       if (!ingress) return await handler(args, context);
 
@@ -820,12 +855,16 @@ export function registerDaemonManager(options?: {
       try {
         const value = await handler(args, context);
         log.info("[AttachmentPipeline] Desktop completed", {
-          command, senderId, elapsedMs: Date.now() - startedAt,
+          command,
+          senderId,
+          elapsedMs: Date.now() - startedAt,
         });
         return value;
       } catch (error) {
         log.warn("[AttachmentPipeline] Desktop failed", {
-          command, senderId, elapsedMs: Date.now() - startedAt,
+          command,
+          senderId,
+          elapsedMs: Date.now() - startedAt,
         });
         throw error;
       }

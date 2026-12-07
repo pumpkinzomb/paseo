@@ -455,7 +455,6 @@ describe("dispatchComposerAgentMessage", () => {
       agentId: "original",
       text: "continue",
       attachments: [],
-      encodeImages: async () => [],
       submission: stream,
     });
     expect(readSubmission(stream, "original").tail).toEqual([]);
@@ -1349,7 +1348,7 @@ describe("file upload preparation", () => {
     const uploadFile = vi.fn();
     const pending = uploadFileAttachments({
       files: [{ fileName: "pending.png", mimeType: "image/png", readBytes }],
-      client: { sendAgentMessage: async () => {}, uploadFile },
+      client: { uploadFile },
       signal: controller.signal,
     });
     const canceled = expect(pending).rejects.toMatchObject({ name: "AbortError" });

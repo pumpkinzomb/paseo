@@ -26,7 +26,9 @@ import {
 const RESIDENT_HOST_ID = "paseo-browser-resident-webviews";
 const attachedBrowsers: Array<{
   browserId: string;
+  serverId: string;
   workspaceId: string;
+  partition: string;
   webContentsId: number;
 }> = [];
 const profileHost: BrowserWebviewProfileHost = {
@@ -37,11 +39,13 @@ const profileHost: BrowserWebviewProfileHost = {
 
 function ensureTestBrowser(input: {
   browserId: string;
+  serverId?: string;
   workspaceId: string;
   url: string;
 }): HTMLElement | null {
   return ensureResidentBrowserWebview({
     partition: "persist:paseo-browser",
+    serverId: "server-a",
     ...input,
     profileHost,
   });
@@ -49,9 +53,14 @@ function ensureTestBrowser(input: {
 
 function prepareTestBrowser(
   webview: HTMLElement,
-  input: { browserId: string; workspaceId: string; initialUrl?: string | null },
+  input: { browserId: string; serverId?: string; workspaceId: string; initialUrl?: string | null },
 ): void {
-  prepareBrowserWebview(webview, { partition: "persist:paseo-browser", ...input, profileHost });
+  prepareBrowserWebview(webview, {
+    partition: "persist:paseo-browser",
+    serverId: "server-a",
+    ...input,
+    profileHost,
+  });
 }
 
 function residentHost(): HTMLElement {
@@ -116,6 +125,8 @@ describe("resident browser webviews", () => {
     const clip = document.createElement("div");
     clip.dataset.testid = "browser-webview-clip-preview";
     const host = document.createElement("div");
+    Object.assign(clip.style, { width: "320px", height: "180px" });
+    Object.assign(host.style, { width: "100%", height: "100%" });
     clip.appendChild(host);
     document.body.appendChild(clip);
     try {
@@ -129,15 +140,17 @@ describe("resident browser webviews", () => {
       presentBrowserWebview("preview", webview, host, clip, {
         mode: "responsive",
       });
+      const surface = webview.parentElement!;
+      expect(surface.dataset.paseoPresentedGuest).toBe("true");
       const other = document.createElement("webview");
       showBrowserAutomationPointer(other, 50, 60);
-      expect(host.querySelector<HTMLElement>("[data-automation-pointer]")?.style.left).toBe("12px");
+      expect(surface.querySelector<HTMLElement>("[data-automation-pointer]")?.style.left).toBe("12px");
       showBrowserAutomationPointer(webview, 20, 30, true);
-      const pointer = host.querySelector<HTMLElement>("[data-automation-pointer]");
+      const pointer = surface.querySelector<HTMLElement>("[data-automation-pointer]");
       expect(pointer?.style.pointerEvents).toBe("none");
       expect(pointer?.style.left).toBe("12px");
       expect(pointer?.style.top).toBe("22px");
-      expect(host.querySelector("webview")).toBe(webview);
+      expect(surface.querySelector("webview")).toBe(webview);
     } finally {
       clip.remove();
     }
@@ -331,6 +344,7 @@ describe("resident browser webviews", () => {
       const browserId = "stable-background";
       const guest = ensureResidentBrowserWebview({
         browserId,
+        serverId: "server-a",
         workspaceId: "ws",
         url: "https://example.test",
         profileHost,
@@ -483,7 +497,13 @@ describe("resident browser webviews", () => {
   });
 
   it("reuses a resident browser on the same partition and replaces it when the partition changes", () => {
-    const input = { browserId: "first", workspaceId: "workspace", url: "about:blank", profileHost };
+    const input = {
+      browserId: "first",
+      serverId: "server-a",
+      workspaceId: "workspace",
+      url: "about:blank",
+      profileHost,
+    };
     const first = ensureTestBrowser(input);
     expect(ensureResidentBrowserWebview({ ...input, partition: "persist:paseo-browser" })).toBe(
       first,
@@ -528,12 +548,14 @@ describe("resident browser webviews", () => {
     expect(attachedBrowsers).toEqual([
       {
         browserId: "browser-first",
+        serverId: "server-a",
         workspaceId: "workspace-a",
         partition: "persist:paseo-browser",
         webContentsId: 101,
       },
       {
         browserId: "browser-second",
+        serverId: "server-a",
         workspaceId: "workspace-b",
         partition: "persist:paseo-browser",
         webContentsId: 202,
@@ -546,6 +568,7 @@ describe("resident browser webviews", () => {
     const partition = "paseo-agent-browser-test";
     const guest = ensureResidentBrowserWebview({
       browserId: "agent-browser-a",
+      serverId: agentScope.serverId,
       workspaceId: agentScope.workspaceId,
       url: "https://example.test",
       profileHost: { ...profileHost, profilePartition: partition },
@@ -559,6 +582,7 @@ describe("resident browser webviews", () => {
     await vi.waitFor(() => expect(guest.dataset.registeredPartition).toBe(partition));
     expect(attachedBrowsers).toContainEqual({
       browserId: "agent-browser-a",
+      serverId: agentScope.serverId,
       workspaceId: agentScope.workspaceId,
       webContentsId: 177,
       agentScope,

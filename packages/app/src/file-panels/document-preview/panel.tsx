@@ -1,3 +1,4 @@
+import type { BuiltinFilePanelProps } from "../panels";
 import { isWeb } from "@/constants/platform";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -50,11 +51,11 @@ function PreviewError() {
     </View>
   );
 }
-export function DocumentPreviewPanel(props: PluginFilePanelProps) {
+export function DocumentPreviewPanel(props: BuiltinFilePanelProps) {
   if (props.file.size > DOCUMENT_PREVIEW_MAX_BYTES) return <PreviewError />;
   return <ReadDocumentPreview {...props} />;
 }
-function ReadDocumentPreview({ file, tab, host, workspaceId }: PluginFilePanelProps) {
+function ReadDocumentPreview({ file, tab, host, workspaceId }: BuiltinFilePanelProps) {
   const state = useFileText(file);
   const text = state.status === "ready" ? state.text : null;
   const artifact = useMemo(() => (text === null ? null : parseDocumentPreview(text)), [text]);

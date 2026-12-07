@@ -3,12 +3,15 @@ import { ScrollView, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/utils/open-external-url";
-import { BookOpen, Copy, RotateCw, TriangleAlert } from "lucide-react-native";
+import BookOpen from "lucide-react-native/icons/book-open";
+import Copy from "lucide-react-native/icons/copy";
+import RotateCw from "lucide-react-native/icons/rotate-cw";
+import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { PaseoLogo } from "@/components/icons/paseo-logo";
 import { Button } from "@/components/ui/button";
 import { getDesktopDaemonLogs, type DesktopDaemonLogs } from "@/desktop/daemon/desktop-daemon";
-import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
+import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
 import { isNative, isWeb } from "@/constants/platform";
 import { useNativeSplashHold } from "@/native-splash";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
@@ -217,16 +220,14 @@ export function StartupSplashScreen({ bootstrapState }: StartupSplashScreenProps
 
   if (!isError) {
     return (
-      <View testID="startup-splash" style={styles.container}>
-        <TitlebarDragRegion />
+      <TitlebarDragSurface testID="startup-splash" style={styles.container}>
         <PaseoLogo size={LOGO_SIZE} />
-      </View>
+      </TitlebarDragSurface>
     );
   }
 
   return (
-    <View style={styles.errorScreen}>
-      <TitlebarDragRegion />
+    <TitlebarDragSurface style={styles.errorScreen}>
       <ScrollView
         style={styles.errorScrollView}
         contentContainerStyle={styles.errorScrollContent}
@@ -274,6 +275,6 @@ export function StartupSplashScreen({ bootstrapState }: StartupSplashScreenProps
           </View>
         </View>
       </ScrollView>
-    </View>
+    </TitlebarDragSurface>
   );
 }

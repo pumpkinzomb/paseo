@@ -7,7 +7,7 @@ import {
   type ReactElement,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { SquarePen } from "lucide-react-native";
+import SquarePen from "lucide-react-native/icons/square-pen";
 import { View } from "react-native";
 import { withUnistyles } from "react-native-unistyles";
 import {
@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Shortcut } from "@/components/ui/shortcut";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import { LeadCreationSheet } from "@/default-assistant/lead-creation-sheet";
 import type { LeadCreationTarget } from "@/default-assistant/lead-creation";
 import { useHosts } from "@/runtime/host-runtime";
@@ -111,7 +111,7 @@ export function WorkspaceNewTabMenuContent({
   paneId?: string;
 }) {
   const { t } = useTranslation();
-  const leadShortcut = useShortcutKeys("new-lead");
+  const leadShortcut = useShortcutKeys("paseo/workspace.lead.new");
   const leadTrailing = useMemo(
     () => (leadShortcut ? <Shortcut chord={leadShortcut} /> : undefined),
     [leadShortcut],

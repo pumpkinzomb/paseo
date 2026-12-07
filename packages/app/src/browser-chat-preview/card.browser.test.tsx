@@ -36,6 +36,7 @@ it("shows a live preview only in the owning chat and opens the existing backgrou
   });
   const guest = ensureResidentBrowserWebview({
     browserId,
+    serverId: agentScope.serverId,
     workspaceId: agentScope.workspaceId,
     url: "about:blank",
     agentScope,

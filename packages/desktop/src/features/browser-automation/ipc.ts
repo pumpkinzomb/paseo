@@ -6,7 +6,12 @@ import type {
   BrowserAutomationConsoleLogEntry,
   BrowserAutomationDialogEvent,
 } from "@getpaseo/protocol/browser-automation/rpc-schemas";
-import type { TabContents, BrowserRegistry, TabImage } from "./service.js";
+import type {
+  AutomationExecutionContext,
+  BrowserRegistry,
+  TabContents,
+  TabImage,
+} from "./service.js";
 import type { IsolatedKeyboardInputEvent } from "./trusted-input.js";
 import { CdpSessionQueue } from "./cdp-session-queue.js";
 import {
@@ -17,7 +22,12 @@ import {
   promptShimInstallScript,
   promptShimRestoreScript,
 } from "./dialog-handling.js";
-import { BrowserTabClosedError, captureBrowserPreview, executeAutomationCommand, hasPaintedPixels } from "./service.js";
+import {
+  BrowserTabClosedError,
+  captureBrowserPreview,
+  executeAutomationCommand,
+  hasPaintedPixels,
+} from "./service.js";
 import {
   guardHostPointerFocus,
   type FocusGuardHostWebContents,
@@ -25,12 +35,12 @@ import {
 } from "./focus-guard.js";
 import { BrowserSnapshotEngine } from "./snapshot-engine.js";
 import {
-  listRegisteredPaseoBrowserIds,
   listRegisteredPaseoBrowserIdsForWorkspace,
   getPaseoBrowserWebContentsForHostWindow,
   getWorkspaceActivePaseoBrowserIdForHostWindow,
-  getPaseoBrowserWorkspaceId,
+  getPaseoBrowserScope,
   getPaseoBrowserWebviewRegistry,
+  type BrowserWorkspaceScope,
 } from "../browser-webviews/index.js";
 
 import {
@@ -152,13 +162,22 @@ export function consumeAutomatedBrowserMouseDown(
 
 export function adaptWebContents(
   contents: BrowserAutomationWebContents,
-  observerOrOptions?: PointerObserver | {
-    observePointer?: PointerObserver;
-    guardPointerFocus?: () => Promise<PointerFocusGuardResult>;
-  },
+  observerOrOptions?:
+    | PointerObserver
+    | {
+        observePointer?: PointerObserver;
+        guardPointerFocus?: () => Promise<PointerFocusGuardResult>;
+      },
 ): TabContents {
-  const options: { observePointer?: PointerObserver; guardPointerFocus?: () => Promise<PointerFocusGuardResult> } | undefined =
-    typeof observerOrOptions === "function" ? { observePointer: observerOrOptions } : observerOrOptions;
+  const options:
+    | {
+        observePointer?: PointerObserver;
+        guardPointerFocus?: () => Promise<PointerFocusGuardResult>;
+      }
+    | undefined =
+    typeof observerOrOptions === "function"
+      ? { observePointer: observerOrOptions }
+      : observerOrOptions;
   const observePointer = options?.observePointer;
   const contentsId = contents.id;
   observeConsoleMessages(contents, contentsId);
@@ -548,9 +567,8 @@ function createRegistry(
   const canAutomate = (browserId: string) =>
     getPaseoBrowserWebviewRegistry().canAutomate(hostWebContentsId, browserId, scope);
   return {
-    listRegisteredBrowserIds: () => listRegisteredPaseoBrowserIds().filter(canAutomate),
-    listRegisteredBrowserIdsForWorkspace: (workspaceId) =>
-      listRegisteredPaseoBrowserIdsForWorkspace(workspaceId).filter(canAutomate),
+    listRegisteredBrowserIdsForWorkspace: (requestedScope) =>
+      listRegisteredPaseoBrowserIdsForWorkspace(requestedScope).filter(canAutomate),
     getTabContents(browserId: string): TabContents | null {
       if (!canAutomate(browserId)) return null;
       const contents = getPaseoBrowserWebContentsForHostWindow(browserId, hostWebContentsId);
@@ -558,7 +576,12 @@ function createRegistry(
         return null;
       }
       return adaptWebContents(contents, {
-        ...(observePointer ? { observePointer: (point: Parameters<PointerObserver>[0]) => observePointer(browserId, point) } : {}),
+        ...(observePointer
+          ? {
+              observePointer: (point: Parameters<PointerObserver>[0]) =>
+                observePointer(browserId, point),
+            }
+          : {}),
         guardPointerFocus: () =>
           guardHostPointerFocus({
             hostContents,
@@ -566,29 +589,69 @@ function createRegistry(
           }),
       });
     },
-    getBrowserWorkspaceId: (browserId) =>
-      canAutomate(browserId) ? getPaseoBrowserWorkspaceId(browserId) : null,
-    getWorkspaceActiveBrowserId(workspaceId: string): string | null {
-      const id = getWorkspaceActivePaseoBrowserIdForHostWindow(workspaceId, hostWebContentsId);
+    getBrowserScope: (browserId) =>
+      canAutomate(browserId) ? getPaseoBrowserScope(browserId) : null,
+    getWorkspaceActiveBrowserId(requestedScope: BrowserWorkspaceScope): string | null {
+      const id = getWorkspaceActivePaseoBrowserIdForHostWindow(requestedScope, hostWebContentsId);
       return id && canAutomate(id) ? id : null;
     },
   };
 }
 
-export function registerBrowserAutomationIpc(options?: { ipc?: IpcHandlerRegistry }): void {
+function parseAutomationExecutionContext(rawContext: unknown): AutomationExecutionContext | null {
+  if (typeof rawContext !== "object" || rawContext === null || Array.isArray(rawContext)) {
+    return null;
+  }
+  const record = rawContext as Record<string, unknown>;
+  if (typeof record.serverId !== "string" || record.serverId.trim().length === 0) {
+    return null;
+  }
+  if (
+    record.uploadRoot !== null &&
+    (typeof record.uploadRoot !== "string" || record.uploadRoot.trim().length === 0)
+  ) {
+    return null;
+  }
+  return {
+    serverId: record.serverId.trim(),
+    uploadRoot: typeof record.uploadRoot === "string" ? record.uploadRoot.trim() : null,
+  };
+}
+
+function parseBrowserWorkspaceScope(rawScope: unknown): BrowserWorkspaceScope | null {
+  if (typeof rawScope !== "object" || rawScope === null || Array.isArray(rawScope)) return null;
+  const { serverId, workspaceId } = rawScope as Record<string, unknown>;
+  if (
+    typeof serverId !== "string" ||
+    !serverId.trim() ||
+    typeof workspaceId !== "string" ||
+    !workspaceId.trim()
+  )
+    return null;
+  return { serverId: serverId.trim(), workspaceId: workspaceId.trim() };
+}
+
+export function registerBrowserAutomationIpc(options?: {
+  ipc?: IpcHandlerRegistry;
+  isTrustedFrame?: (event: Electron.IpcMainInvokeEvent) => boolean;
+}): void {
   const ipc = options?.ipc ?? ipcMain;
 
   ipc.handle(
     "paseo:browser:capture-chat-preview",
-    async (event, browserId: unknown, workspaceId: unknown) => {
+    async (event, browserId: unknown, rawScope: unknown) => {
+      if (options?.isTrustedFrame && !options.isTrustedFrame(event as Electron.IpcMainInvokeEvent))
+        return null;
+      const scope = parseBrowserWorkspaceScope(rawScope);
+      const registered = typeof browserId === "string" ? getPaseoBrowserScope(browserId) : null;
       const hostId = (event as { sender?: FocusGuardHostWebContents }).sender?.id;
       if (
         typeof hostId !== "number" ||
         typeof browserId !== "string" ||
-        typeof workspaceId !== "string" ||
         !browserId ||
-        !workspaceId ||
-        getPaseoBrowserWorkspaceId(browserId) !== workspaceId
+        !scope ||
+        registered?.serverId !== scope.serverId ||
+        registered.workspaceId !== scope.workspaceId
       ) {
         return null;
       }
@@ -597,7 +660,15 @@ export function registerBrowserAutomationIpc(options?: { ipc?: IpcHandlerRegistr
       const url = guest.getURL();
       if (!/^https?:\/\//i.test(url)) return null;
       const frame = await captureBrowserPreview(adaptWebContents(guest));
-      if (!frame || guest.isDestroyed() || guest.getURL() !== url) return null;
+      if (
+        !frame ||
+        guest.isDestroyed() ||
+        guest.getURL() !== url ||
+        getPaseoBrowserWebContentsForHostWindow(browserId, hostId) !== guest ||
+        getPaseoBrowserScope(browserId)?.serverId !== scope.serverId ||
+        getPaseoBrowserScope(browserId)?.workspaceId !== scope.workspaceId
+      )
+        return null;
       const size = frame.getSize();
       if (!size.width || !size.height) return null;
       const scale = Math.min(1, 480 / size.width, 320 / size.height);
@@ -612,16 +683,32 @@ export function registerBrowserAutomationIpc(options?: { ipc?: IpcHandlerRegistr
 
   ipc.handle(
     "paseo:browser:execute-automation-command",
-    async (event, rawRequest: unknown, serverId: unknown) => {
+    async (event, rawRequest: unknown, rawContext: unknown) => {
       const hostContents = (event as { sender?: FocusGuardHostWebContents }).sender;
       const hostWebContentsId = hostContents?.id;
-      if (!hostContents || typeof hostWebContentsId !== "number") {
+      if (
+        !hostContents ||
+        typeof hostWebContentsId !== "number" ||
+        (options?.isTrustedFrame && !options.isTrustedFrame(event as Electron.IpcMainInvokeEvent))
+      ) {
         return {
           requestId: readRequestId(rawRequest),
           ok: false as const,
           error: {
             code: "browser_unsupported" as const,
             message: "Browser automation requires a host window.",
+          },
+        };
+      }
+      const parsedContext = parseAutomationExecutionContext(rawContext);
+      if (!parsedContext) {
+        return {
+          requestId: readRequestId(rawRequest),
+          ok: false as const,
+          error: {
+            code: "browser_unsupported" as const,
+            message: "Invalid automation execution context.",
+            retryable: false,
           },
         };
       }
@@ -640,7 +727,7 @@ export function registerBrowserAutomationIpc(options?: { ipc?: IpcHandlerRegistr
       const { agentId, workspaceId, command, agentBrowserIsolation } = parsed.data;
       const scope =
         agentId && agentBrowserIsolation
-          ? readAgentBrowserScope({ serverId, workspaceId, agentId })
+          ? readAgentBrowserScope({ serverId: parsedContext.serverId, workspaceId, agentId })
           : null;
       if (agentBrowserIsolation && !scope)
         return {
@@ -669,9 +756,12 @@ export function registerBrowserAutomationIpc(options?: { ipc?: IpcHandlerRegistr
         // Commands may execute arbitrary JS; never infer read-only from a snapshot label.
         const finish = beginBrowserAutomation();
         try {
-          return await executeAutomationCommand(parsed.data, registry, {
-            snapshotEngine: hostSnapshotEngines.get(hostContents),
-          });
+          return await executeAutomationCommand(
+            parsed.data,
+            registry,
+            scope ? { ...parsedContext, uploadRoot: null } : parsedContext,
+            { snapshotEngine: hostSnapshotEngines.get(hostContents) },
+          );
         } finally {
           finish();
         }

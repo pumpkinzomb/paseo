@@ -1,3 +1,4 @@
+import type { BuiltinFilePanelProps } from "../panels";
 import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -19,7 +20,7 @@ type WorkbookState = {
   error?: "workbookTooLarge" | "workbookFailed";
 };
 
-export function LiveWorkbookFilePanel({ file, host }: PluginFilePanelProps) {
+export function LiveWorkbookFilePanel({ file, host }: BuiltinFilePanelProps) {
   const { t } = useTranslation();
   const client = useSessionStore((state) => state.sessions[host.id]?.client ?? null);
   const active = useRetainedPanelActive();

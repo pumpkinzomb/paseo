@@ -23,7 +23,7 @@ test("shows separate host metrics and marks the last sample after the selected h
     await page.reload();
     await openSettings(page);
     await selectSettingsHost(page, primary);
-    await openHostSection(page, primary, "host");
+    await openHostSection(page, primary, "daemon");
     const panel = page.getByTestId("host-metrics-section");
     await expect(panel.getByTestId("host-metrics-live")).toBeVisible();
     await expect(panel).toContainText("CPU usage");
@@ -32,7 +32,7 @@ test("shows separate host metrics and marks the last sample after the selected h
     await expect(panel).toContainText("Running Leads");
 
     await selectSettingsHost(page, secondary.serverId);
-    await openHostSection(page, secondary.serverId, "host");
+    await openHostSection(page, secondary.serverId, "daemon");
     await expect(panel.getByTestId("host-metrics-live")).toBeVisible();
 
     await secondary.close();
@@ -41,7 +41,7 @@ test("shows separate host metrics and marks the last sample after the selected h
     await expect(panel).toContainText("System disk free");
 
     await selectSettingsHost(page, primary);
-    await openHostSection(page, primary, "host");
+    await openHostSection(page, primary, "daemon");
     await expect(panel.getByTestId("host-metrics-live")).toBeVisible();
   } finally {
     await secondary.close();
@@ -78,7 +78,7 @@ test("an online daemon without the metrics capability stays connected and prompt
   });
   await page.goto("/");
   await openSettings(page);
-  await openHostSection(page, getServerId(), "host");
+  await openHostSection(page, getServerId(), "daemon");
   const panel = page.getByTestId("host-metrics-section");
   await expect(panel).toContainText("Update this host to view metrics.");
   await expect(panel).not.toContainText("Not connected");

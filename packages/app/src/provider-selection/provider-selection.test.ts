@@ -96,7 +96,7 @@ describe("combined model selector data", () => {
         source: "custom",
         models: [codexModel],
       }),
-    ]);
+    ], { selectedProvider: null });
     expect(p.source).toBe("custom");
     if (p.modelSelection.kind !== "models") throw Error("expected models");
     const [row] = p.modelSelection.rows;

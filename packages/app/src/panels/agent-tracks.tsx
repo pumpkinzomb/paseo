@@ -2,7 +2,7 @@ import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { ProjectLeadsTrack } from "@/project-leads/track";
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
-import { memo, useCallback, useMemo, type ReactElement } from "react";
+import { memo, useCallback, useMemo, useRef, type ReactElement } from "react";
 import { BackgroundWorkTrack, createHostBackgroundWorkModel } from "@/background-work";
 import { WorkspaceDiffStatPill } from "@/composer/diff-stat-pill";
 import { AgentTaskList } from "@/composer/task-list";
@@ -10,7 +10,7 @@ import { ComposerTrackBar } from "@/composer/tracks";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
 import { useSettings } from "@/hooks/use-settings";
-import { PluginComposerPills } from "@/plugins";
+import { PluginComposerPillItems, PluginComposerPills } from "@/plugins";
 import { useSessionStore } from "@/stores/session-store";
 import {
   useArchiveFinishedSubagents,
@@ -138,6 +138,7 @@ export const AgentTracks = memo(function AgentTracks({
   const isCompact = useIsCompactFormFactor();
   const openInSidePane = useSettings((settings) => settings.openInSidePane);
   const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
+  const trackViewportRef = useRef<View | null>(null);
   const handleOpenChanges = useCallback(() => {
     if (!workspaceKey) {
       return;
@@ -150,12 +151,18 @@ export const AgentTracks = memo(function AgentTracks({
   }, [isCompact, openInSidePane, workspaceKey]);
 
   return (
-    <ComposerTrackBar>
+    <ComposerTrackBar trackViewportRef={trackViewportRef}>
       <BackgroundWorkTrack model={backgroundModel} count={backgroundWorkCount} />
       {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
       <ProjectLeadsTrack serverId={serverId} agentId={agentId} />
       <AgentTaskList tasks={tasks} />
       <AgentSubagentsTrack serverId={serverId} workspaceId={workspaceId} agentId={agentId} />
+      <PluginComposerPillItems
+        serverId={serverId}
+        workspaceId={workspaceId}
+        agentId={agentId}
+        fallbackAnchorRef={trackViewportRef}
+      />
       <PluginComposerPills
         serverId={serverId}
         workspaceId={workspaceId}

@@ -12,7 +12,7 @@ function reply(id: string): StreamItem {
   return { kind: "assistant_message", id, text: id, timestamp: at };
 }
 
-function pluginReply(sourceId: string, part = "0"): StreamItem {
+function pluginReply(sourceId: string, part = "0"): Extract<StreamItem, { kind: "plugin" }> {
   return {
     kind: "plugin",
     id: `math/${sourceId}/${part}`,

@@ -33,6 +33,7 @@ interface BrowserWebviewElement extends HTMLElement {
 interface BrowserWebviewIdentity {
   partition: string;
   browserId: string;
+  serverId: string;
   workspaceId: string;
   agentScope?: DesktopAgentBrowserScope;
 }
@@ -89,6 +90,7 @@ function registerBrowserWhenAttached(
         await browser.registerAttachedBrowser({
           partition: identity.partition,
           browserId: identity.browserId,
+          serverId: identity.serverId,
           workspaceId: identity.workspaceId,
           webContentsId,
           ...(identity.agentScope ? { agentScope: identity.agentScope } : {}),
@@ -402,14 +404,20 @@ export function presentBrowserWebview(
   webview.style.position = "absolute";
   webview.style.left = `${Math.round(anchorBounds.left - surfaceLeft)}px`;
   webview.style.top = `${Math.round(anchorBounds.top - surfaceTop)}px`;
-  if (hasVisibleArea) presentBrowserAutomationPointer(webview);
-  else hideBrowserAutomationPointer(webview);
+  if (hasVisibleArea) {
+    surface.dataset.paseoPresentedGuest = "true";
+    presentBrowserAutomationPointer(webview);
+  } else {
+    delete surface.dataset.paseoPresentedGuest;
+    hideBrowserAutomationPointer(webview);
+  }
 }
 
 export function prepareBrowserWebview(
   webview: HTMLElement,
   input: {
     browserId: string;
+    serverId: string;
     workspaceId: string;
     initialUrl?: string | null;
     partition?: string;
@@ -433,6 +441,7 @@ export function prepareBrowserWebview(
     {
       partition: targetPartition,
       browserId: input.browserId,
+      serverId: input.serverId,
       workspaceId: input.workspaceId,
       ...(input.agentScope ? { agentScope: input.agentScope } : {}),
     },
@@ -446,6 +455,7 @@ export function getResidentBrowserWebviewPartition(webview: HTMLElement): string
 
 export function ensureResidentBrowserWebview(input: {
   browserId: string;
+  serverId: string;
   workspaceId: string;
   url: string;
   partition?: string;
@@ -492,6 +502,7 @@ export function ensureResidentBrowserWebview(input: {
   const held = input.beforeAttach?.(webview);
   prepareBrowserWebview(webview, {
     browserId,
+    serverId: input.serverId,
     workspaceId: input.workspaceId,
     initialUrl: held ? null : input.url,
     partition: desiredPartition,

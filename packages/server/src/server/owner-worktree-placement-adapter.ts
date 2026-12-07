@@ -38,7 +38,7 @@ interface OwnerWorktreeAdapter {
   >;
   deps: Pick<
     CreatePaseoWorktreeDeps,
-    "workspaceGitService" | "github" | "lifecycle" | "resolveDefaultBranch"
+    "workspaceGitService" | "github" | "lifecycle"
   >;
   provisioning: Pick<
     WorkspaceProvisioningService,

@@ -222,7 +222,7 @@ function installActivitySync() {
     setConnected: noOp,
     recoverGap: noOp,
     dispose: noOp,
-    applyTimelineResponse: noOp,
+    applyTimelineResponse: () => "applied",
     applyStreamEvent: noOp,
     flushStreamAgent: noOp,
   });
@@ -307,6 +307,7 @@ beforeEach(async () => {
         voice: { voice: { enabled: true, reason: "" }, dictation: { enabled: true, reason: "" } },
       },
     }),
+    loadThinkingCue: async () => (await import("@/voice/thinking-cue")).loadThinkingCue(),
     activateKeepAwake: async () => {},
     deactivateKeepAwake: async () => {},
   });

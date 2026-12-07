@@ -1,11 +1,11 @@
 import { useCallback, useState } from "react";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
+import { useActionHandler } from "@/actions";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useWorkspace } from "@/stores/session-store-hooks";
 import { LeadCreationSheet } from "./lead-creation-sheet";
 import type { LeadCreationTarget } from "./lead-creation";
 
-const ACTIONS = ["workspace.lead.new"] as const;
+const LEAD_ACTION = "paseo/workspace.lead.new";
 
 interface WorkspaceLeadShortcutProps {
   active: boolean;
@@ -34,26 +34,18 @@ function FocusedWorkspaceLeadShortcut({
   const workspace = useWorkspace(serverId, workspaceId);
   const [target, setTarget] = useState<LeadCreationTarget | null>(null);
   const close = useCallback(() => setTarget(null), []);
-  useKeyboardActionHandler({
-    handlerId: `workspace-lead:${serverId}:${workspaceId}`,
-    actions: ACTIONS,
-    enabled: Boolean(workspace) && !target,
-    priority: 10,
-    handle: () => {
-      if (!workspace) return false;
-      const host = getHostRuntimeStore()
-        .getHosts()
-        .find((entry) => entry.serverId === serverId);
-      setTarget({
-        serverId,
-        hostLabel: host?.label ?? serverId,
-        workspaceId,
-        workspaceLabel: workspace.title ?? workspace.name,
-        cwd: workspace.workspaceDirectory,
-      });
-      return true;
-    },
-  });
+  const open = useCallback(() => {
+    if (!workspace) return { handled: false } as const;
+    const host = getHostRuntimeStore().getHosts().find((entry) => entry.serverId === serverId);
+    setTarget({
+      serverId,
+      hostLabel: host?.label ?? serverId,
+      workspaceId,
+      workspaceLabel: workspace.title ?? workspace.name,
+      cwd: workspace.workspaceDirectory,
+    });
+  }, [serverId, workspace, workspaceId]);
+  useActionHandler(LEAD_ACTION, open, { enabled: Boolean(workspace) && !target });
   return target?.serverId === serverId && target.workspaceId === workspaceId ? (
     <LeadCreationSheet target={target} onClose={close} />
   ) : null;

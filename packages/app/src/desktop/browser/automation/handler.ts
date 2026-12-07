@@ -12,6 +12,7 @@ import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/pr
 import {
   getDesktopHost,
   type DesktopAgentBrowserScope,
+  type DesktopAutomationExecutionContext,
   type DesktopHostBridge,
 } from "@/desktop/host";
 import {
@@ -200,7 +201,9 @@ export function getDesktopBrowserHostRegistration(): BrowserHostRegistration | n
   if (typeof desktop?.browser?.executeAutomationCommand !== "function") return null;
 
   return {
-    hostKind: desktop.browser.prepareAgentProfile ? ISOLATED_AGENT_BROWSER_HOST_KIND : "desktop app",
+    hostKind: desktop.browser.prepareAgentProfile
+      ? ISOLATED_AGENT_BROWSER_HOST_KIND
+      : "desktop app",
     label: desktop.browserHostLabel,
     instanceId: desktop.browserHostInstanceId,
     supportedCommands: [...BROWSER_AUTOMATION_COMMAND_NAMES],
@@ -343,7 +346,7 @@ async function handleBrowserAutomationRequest(params: {
   if (request.command.command === "resize") {
     client.sendBrowserAutomationExecuteResponse({
       type: "browser.automation.execute.response",
-      payload: resizeBrowserTabForRequest({ request, serverId: scope ? undefined : serverId }),
+      payload: resizeBrowserTabForRequest({ request, serverId, scope }),
     });
     return;
   }
@@ -395,27 +398,78 @@ async function handleBrowserAutomationRequest(params: {
     return;
   }
 
+  const payload = await forwardAutomationRequest({
+    request,
+    serverId,
+    executeAutomationCommand,
+    readHostBrowserRouting,
+  });
+  client.sendBrowserAutomationExecuteResponse({
+    type: "browser.automation.execute.response",
+    payload,
+  });
+  if (payload.ok) {
+    queueMicrotask(() =>
+      observeAgentBrowserResult(request, serverId, payload.result, browserHost?.captureChatPreview),
+    );
+  }
+}
+
+function resolveWorkspaceUploadRoot(input: {
+  serverId: string;
+  workspaceId: string;
+  readHostBrowserRouting: typeof readHostBrowserRoutingDefault;
+}): string | null {
+  if (input.readHostBrowserRouting(input.serverId).kind !== "local") {
+    return null;
+  }
+  const directory = useSessionStore
+    .getState()
+    .sessions[input.serverId]?.workspaces.get(input.workspaceId)
+    ?.workspaceDirectory?.trim();
+  return directory || null;
+}
+
+async function forwardAutomationRequest(params: {
+  request: BrowserAutomationExecuteRequest;
+  serverId?: string;
+  executeAutomationCommand: NonNullable<DesktopHostBridge["browser"]>["executeAutomationCommand"];
+  readHostBrowserRouting: typeof readHostBrowserRoutingDefault;
+}): Promise<BrowserAutomationResponsePayload> {
+  const { request, serverId, executeAutomationCommand, readHostBrowserRouting } = params;
+  const normalizedServerId = serverId?.trim();
+  const normalizedWorkspaceId = request.workspaceId?.trim();
+  if (!normalizedServerId || !normalizedWorkspaceId) {
+    return browserAutomationFailure({
+      requestId: request.requestId,
+      code: "browser_denied",
+      message: "Browser automation requires a server and workspace context.",
+    });
+  }
+  if (!executeAutomationCommand) {
+    return browserAutomationFailure({
+      requestId: request.requestId,
+      code: "browser_unsupported",
+      message: "Browser automation is not available in this app runtime.",
+    });
+  }
+
+  const uploadRoot = request.agentBrowserIsolation
+    ? null
+    : resolveWorkspaceUploadRoot({
+        serverId: normalizedServerId,
+        workspaceId: normalizedWorkspaceId,
+        readHostBrowserRouting,
+      });
+
   try {
-    const payload = await executeAutomationCommand(request, serverId);
-    client.sendBrowserAutomationExecuteResponse({
-      type: "browser.automation.execute.response",
-      payload: normalizeBridgePayload(request.requestId, payload),
+    const payload = await executeAutomationCommand(request, {
+      serverId: normalizedServerId,
+      uploadRoot,
     });
-    if (payload.ok) {
-      queueMicrotask(() =>
-        observeAgentBrowserResult(
-          request,
-          serverId,
-          payload.result,
-          browserHost?.captureChatPreview,
-        ),
-      );
-    }
+    return normalizeBridgePayload(request.requestId, payload);
   } catch (error) {
-    client.sendBrowserAutomationExecuteResponse({
-      type: "browser.automation.execute.response",
-      payload: normalizeThrownBridgeError(request.requestId, error),
-    });
+    return normalizeThrownBridgeError(request.requestId, error);
   }
 }
 
@@ -505,6 +559,7 @@ async function openBrowserTabForRequest(params: {
   try {
     const guest = ensureResidentBrowserWebview({
       browserId,
+      serverId,
       workspaceId,
       url,
       keepGuestMounted: true,
@@ -519,8 +574,10 @@ async function openBrowserTabForRequest(params: {
       (await waitForBrowserRegistration({
         request,
         browserId,
+        serverId,
         workspaceId,
-        executeAutomationCommand: (value) => browserHost.executeAutomationCommand!(value, serverId),
+        executeAutomationCommand: (value, context) =>
+          browserHost.executeAutomationCommand!(value, context),
         timeoutMs: registrationWaitTimeoutMs,
         pollIntervalMs: registrationPollIntervalMs,
       }));
@@ -547,23 +604,33 @@ async function openBrowserTabForRequest(params: {
 function resizeBrowserTabForRequest(params: {
   request: BrowserAutomationExecuteRequest;
   serverId?: string;
+  scope?: DesktopAgentBrowserScope;
 }): BrowserAutomationResponsePayload {
-  const { request, serverId } = params;
+  const { request, serverId, scope } = params;
   const command = request.command as Extract<
     BrowserAutomationExecuteRequest["command"],
     { command: "resize" }
   >;
   const browserId = command.args.browserId;
-  if (!getBrowserRecord(browserId)) {
+  const normalizedServerId = serverId?.trim();
+  const normalizedWorkspaceId = request.workspaceId?.trim();
+  if (!normalizedServerId || !normalizedWorkspaceId) {
     return browserAutomationFailure({
       requestId: request.requestId,
-      code: "browser_tab_not_found",
-      message: `No browser tab found for ID: ${browserId}`,
+      code: "browser_denied",
+      message: "Cannot resize a browser tab without a workspace context.",
     });
   }
 
-  const workspaceId = request.workspaceId;
-  if (serverId && workspaceId && !findWorkspaceBrowserTab({ serverId, workspaceId, browserId })) {
+  if (
+    scope
+      ? !canAccessBrowserRecord(browserId, scope)
+      : !findWorkspaceBrowserTab({
+          serverId: normalizedServerId,
+          workspaceId: normalizedWorkspaceId,
+          browserId,
+        }) || !getBrowserRecord(browserId)
+  ) {
     return browserAutomationFailure({
       requestId: request.requestId,
       code: "browser_tab_not_found",
@@ -751,22 +818,27 @@ async function openSharedBrowserTabForRequest(params: {
     try {
       const guest = ensureResidentBrowserWebview({
         browserId,
+        serverId,
         workspaceId,
         url: normalizedUrl,
         ...(targetPartition ? { partition: targetPartition } : {}),
       });
-      registered = Boolean(guest) && await waitForBrowserRegistration({
-        request,
-        browserId,
-        workspaceId,
-        executeAutomationCommand: (value) => browserHost.executeAutomationCommand!(value, serverId),
-        ...(registrationWaitTimeoutMs !== undefined
-          ? { timeoutMs: registrationWaitTimeoutMs }
-          : {}),
-        ...(registrationPollIntervalMs !== undefined
-          ? { pollIntervalMs: registrationPollIntervalMs }
-          : {}),
-      });
+      registered =
+        Boolean(guest) &&
+        (await waitForBrowserRegistration({
+          request,
+          browserId,
+          serverId,
+          workspaceId,
+          executeAutomationCommand: (value, context) =>
+            browserHost.executeAutomationCommand!(value, context),
+          ...(registrationWaitTimeoutMs !== undefined
+            ? { timeoutMs: registrationWaitTimeoutMs }
+            : {}),
+          ...(registrationPollIntervalMs !== undefined
+            ? { pollIntervalMs: registrationPollIntervalMs }
+            : {}),
+        }));
     } finally {
       if (!registered) await discardBrowserTab(workspaceKey, tabId, browserId, browserHost);
     }
@@ -790,24 +862,32 @@ async function openSharedBrowserTabForRequest(params: {
 async function waitForBrowserRegistration(params: {
   request: BrowserAutomationExecuteRequest;
   browserId: string;
+  serverId: string;
   workspaceId: string;
   executeAutomationCommand: (
     request: BrowserAutomationExecuteRequest,
+    context: DesktopAutomationExecutionContext,
   ) => Promise<BrowserAutomationResponsePayload>;
   timeoutMs?: number;
   pollIntervalMs?: number;
 }): Promise<boolean> {
   const deadline = Date.now() + (params.timeoutMs ?? 5_000);
   while (Date.now() < deadline) {
-    const payload = await params.executeAutomationCommand({
-      type: "browser.automation.execute.request",
-      requestId: `${params.request.requestId}:list_tabs`,
-      agentId: params.request.agentId,
-      ...(params.request.agentBrowserIsolation ? { agentBrowserIsolation: true } : {}),
-      cwd: params.request.cwd,
-      workspaceId: params.workspaceId,
-      command: { command: "list_tabs", args: {} },
-    });
+    const payload = await params.executeAutomationCommand(
+      {
+        type: "browser.automation.execute.request",
+        requestId: `${params.request.requestId}:list_tabs`,
+        agentId: params.request.agentId,
+        ...(params.request.agentBrowserIsolation ? { agentBrowserIsolation: true } : {}),
+        cwd: params.request.cwd,
+        workspaceId: params.workspaceId,
+        command: { command: "list_tabs", args: {} },
+      },
+      {
+        serverId: params.serverId,
+        uploadRoot: null,
+      },
+    );
     if (payload.ok && payload.result.command === "list_tabs") {
       if (payload.result.tabs.some((tab) => tab.browserId === params.browserId)) {
         return true;
@@ -898,6 +978,7 @@ type BrowserPreviewCapture = NonNullable<
 >;
 type BrowserResult = Extract<BrowserAutomationResponsePayload, { ok: true }>["result"];
 type AgentTab = {
+  serverId: string;
   agentId: string;
   workspaceKey: string;
   timer?: ReturnType<typeof setTimeout>;
@@ -943,10 +1024,15 @@ function trackAgentBrowserTab(
     workspaceId: request.workspaceId,
   });
   if (!workspaceKey) return;
-  const tab = { workspaceKey, agentId: request.agentId };
+  const tab = { serverId, workspaceKey, agentId: request.agentId };
   agentBrowserTabs.set(browserId, tab);
   latestPreviewTab.set(scopeKey(workspaceKey, request.agentId), browserId);
-  publishChatBrowserPreview({ ...tab, browserId, screenshotDataUrl: null });
+  publishChatBrowserPreview({
+    workspaceKey,
+    agentId: request.agentId,
+    browserId,
+    screenshotDataUrl: null,
+  });
   scheduleAgentBrowserCapture(tab, request, browserId, capture);
 }
 
@@ -1008,7 +1094,10 @@ function scheduleAgentBrowserCapture(
       const frameEpoch = tab.frameEpoch;
       void (async () => {
         try {
-          const screenshotDataUrl = await capture(browserId, workspaceId);
+          const screenshotDataUrl = await capture(browserId, {
+            serverId: tab.serverId,
+            workspaceId,
+          });
           if (!screenshotDataUrl || !current() || tab.frameEpoch !== frameEpoch) return;
           publishChatBrowserPreview({
             workspaceKey: tab.workspaceKey,

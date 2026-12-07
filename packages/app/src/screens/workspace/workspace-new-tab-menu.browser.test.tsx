@@ -5,12 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { LeadCreationTarget } from "@/default-assistant/lead-creation";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { WorkspaceNewTabMenuContent } from "./workspace-new-tab-menu";
 
 const launch = vi.hoisted(() => vi.fn());
-vi.mock("@/hooks/use-shortcut-keys", () => ({
-  useShortcutKeys: (id: string | null) => (id === "new-lead" ? [["mod", "shift", "L"]] : null),
-}));
 vi.mock("@/workspace-tabs/launcher", () => ({
   useWorkspaceTabLaunchCatalog: () => [
     {
@@ -40,6 +38,7 @@ afterEach(cleanup);
 
 it("opens the exact workspace Lead picker from above Agent and keeps it open as the menu closes", async () => {
   render(
+    <CoreRegistriesProvider>
     <DropdownMenu>
       <DropdownMenuTrigger testID="open-menu">
         <Text>Open menu</Text>
@@ -51,7 +50,8 @@ it("opens the exact workspace Lead picker from above Agent and keeps it open as 
         host="main"
         panePanelKinds={[]}
       />
-    </DropdownMenu>,
+    </DropdownMenu>
+    </CoreRegistriesProvider>,
   );
   await page.getByTestId("open-menu").click();
   const lead = await screen.findByTestId("workspace-new-tab-menu-lead");

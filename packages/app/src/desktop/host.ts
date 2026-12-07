@@ -3,6 +3,7 @@ import { getElectronHost } from "@/desktop/electron/host";
 import type { BrowserKeyboardPolicy } from "@/keyboard";
 import type { IdentityColorName } from "@/styles/identity-colors";
 import type { HostTransportSpec } from "@getpaseo/protocol/host-target";
+import type { PaseoInternalLinkTarget } from "@getpaseo/protocol/internal-link";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 
 type BrowserAutomationExecuteRequest = Extract<
@@ -64,6 +65,8 @@ export interface DesktopNotificationBridge {
 
 export interface DesktopOpenerBridge {
   openUrl?: (url: string) => Promise<void>;
+  listAllowedProtocols?: () => Promise<string[]>;
+  resetAllowedProtocols?: () => Promise<void>;
 }
 
 export interface DesktopEditorTargetDescriptor {
@@ -130,7 +133,7 @@ export interface DesktopEventsBridge {
 }
 
 export interface DesktopAgentNavigationBridge {
-  ready?: () => Promise<{ serverId: string; agentId: string } | null>;
+  ready?: () => Promise<PaseoInternalLinkTarget | { serverId: string; agentId: string } | null>;
 }
 
 export type DesktopBrowserShortcutEvent =
@@ -152,6 +155,7 @@ export interface DesktopAgentBrowserScope {
 export interface DesktopAttachedBrowserRegistration {
   partition: string;
   browserId: string;
+  serverId: string;
   workspaceId: string;
   webContentsId: number;
   agentScope?: DesktopAgentBrowserScope;
@@ -202,6 +206,11 @@ export type DesktopBrowserProxyTarget =
 export interface DesktopBrowserProxyTicketRequestEvent {
   requestId: string;
   serverId: string;
+}
+
+export interface DesktopAutomationExecutionContext {
+  serverId: string;
+  uploadRoot: string | null;
 }
 
 export type BrowserProfileColor = IdentityColorName;
@@ -262,6 +271,7 @@ export interface DesktopBrowserBridge {
   registerAttachedBrowser?: (input: DesktopAttachedBrowserRegistration) => Promise<void>;
   unregisterWorkspaceBrowser?: (browserId: string) => Promise<void>;
   setWorkspaceActiveBrowser?: (input: {
+    serverId: string;
     workspaceId: string;
     browserId: string | null;
   }) => Promise<void>;
@@ -278,7 +288,10 @@ export interface DesktopBrowserBridge {
     profileSlug?: string;
     forceReconnect?: boolean;
   }) => Promise<DesktopBrowserProxyStatusSnapshot>;
-  updateHostProxyTarget?: (input: { serverId: string; target: HostTransportSpec | RoutedBrowserProxyTarget }) => Promise<void>;
+  updateHostProxyTarget?: (input: {
+    serverId: string;
+    target: HostTransportSpec | RoutedBrowserProxyTarget;
+  }) => Promise<void>;
   getHostProxyStatus?: (serverId: string) => Promise<DesktopBrowserProxyStatusSnapshot | null>;
   releaseHostProxy?: (serverId: string) => Promise<void>;
   replyToRoutedProxy?: (reply: RoutedBrowserProxyReply) => Promise<void>;
@@ -289,11 +302,14 @@ export interface DesktopBrowserBridge {
   }) => Promise<void>;
   executeAutomationCommand?: (
     request: BrowserAutomationExecuteRequest,
-    serverId?: string,
+    context: DesktopAutomationExecutionContext,
   ) => Promise<BrowserAutomationExecuteResponse["payload"]>;
   acknowledgeFocusGuard?: (input: { token: string; composing: boolean }) => void;
   /** Best-effort viewport thumbnail for a locally tracked agent-owned browser. */
-  captureChatPreview?: (browserId: string, workspaceId: string) => Promise<string | null>;
+  captureChatPreview?: (
+    browserId: string,
+    scope: { serverId: string; workspaceId: string },
+  ) => Promise<string | null>;
   /** Capture a PNG screenshot of the guest viewport cropped to `rect`. */
   captureElement?: (
     browserId: string,
@@ -338,6 +354,8 @@ export interface DesktopHostBridge {
   usageAuth?: { start(sourceId: string): Promise<void> };
   platform?: string;
   clipboard?: { readImageForPaste(): Promise<string | null> };
+  deviceName?: string;
+  osVersion?: string;
   windowChromeMode?: string;
   browserHostLabel?: string;
   browserHostInstanceId?: string;

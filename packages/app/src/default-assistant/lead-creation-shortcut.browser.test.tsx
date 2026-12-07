@@ -1,10 +1,8 @@
 import React, { useCallback } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import {
-  KeyboardActionDispatcherProvider,
-  useKeyboardActionDispatcher,
-} from "@/keyboard/keyboard-action-dispatcher-context";
+import { useActionRegistry } from "@/actions";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { WorkspaceLeadShortcut } from "./lead-creation-shortcut";
 import type { LeadCreationTarget } from "./lead-creation";
 
@@ -29,9 +27,9 @@ vi.mock("./lead-creation-sheet", () => ({
 }));
 
 function DispatchShortcutButton() {
-  const dispatcher = useKeyboardActionDispatcher();
+  const dispatcher = useActionRegistry();
   const handleClick = useCallback(() => {
-    dispatcher.dispatch({ id: "workspace.lead.new", scope: "sidebar" });
+    dispatcher.dispatch("paseo/workspace.lead.new");
   }, [dispatcher]);
   return (
     <button type="button" onClick={handleClick}>
@@ -45,11 +43,11 @@ afterEach(cleanup);
 
 it("opens only the focused workspace even if another host and workspace remain mounted", () => {
   render(
-    <KeyboardActionDispatcherProvider>
+    <CoreRegistriesProvider>
       <WorkspaceLeadShortcut active serverId="active-host" workspaceId="active-project" />
       <WorkspaceLeadShortcut active={false} serverId="other-host" workspaceId="other-project" />
       <DispatchShortcutButton />
-    </KeyboardActionDispatcherProvider>,
+    </CoreRegistriesProvider>,
   );
   expect(screen.queryByTestId("lead-sheet")).toBeNull();
   fireEvent.click(screen.getByText("Use shortcut"));

@@ -17,15 +17,18 @@ import {
   type PressableStateCallbackType,
 } from "react-native";
 import { useTranslation } from "react-i18next";
-import { File, Globe, Pencil, Plus, Search } from "lucide-react-native";
+import File from "lucide-react-native/icons/file";
+import Globe from "lucide-react-native/icons/globe";
+import Search from "lucide-react-native/icons/search";
+import Pencil from "lucide-react-native/icons/pencil";
+import Plus from "lucide-react-native/icons/plus";
 import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
 import { useWorkspaceFileSearch } from "@/command-center/workspace-file-search";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
 import { Shortcut } from "@/components/ui/shortcut";
 import { isWeb } from "@/constants/platform";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
-import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
+import { useShortcutKeys } from "@/keyboard";
+import { useActionHandler, useActionScope } from "@/actions";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import {
   resolveExplorerLaunchInput,
@@ -73,6 +76,34 @@ const ThemedLauncherIcon = withUnistyles(LauncherIcon);
 function LauncherShortcut({ actionId }: { actionId: string }): ReactElement | null {
   const keys = useShortcutKeys(actionId);
   return keys ? <Shortcut chord={keys} /> : null;
+}
+
+const NEW_TAB_PANEL_ACTIONS = [
+  "paseo/workspace.tab.target.agent",
+  "paseo/workspace.terminal.new",
+  "paseo/workspace.tab.target.browser",
+  "paseo/workspace.tab.target.changes",
+  "paseo/workspace.tab.target.files",
+] as const;
+
+function launcherForAction(
+  actionId: string,
+  itemsById: ReadonlyMap<string, WorkspaceTabLaunchItem>,
+): WorkspaceTabLaunchItem | undefined {
+  switch (actionId) {
+    case "paseo/workspace.tab.target.agent":
+      return itemsById.get("agent");
+    case "paseo/workspace.terminal.new":
+      return itemsById.get("terminal");
+    case "paseo/workspace.tab.target.browser":
+      return itemsById.get("browser");
+    case "paseo/workspace.tab.target.changes":
+      return itemsById.get("changes") ?? itemsById.get("diff");
+    case "paseo/workspace.tab.target.files":
+      return itemsById.get("files");
+    default:
+      return undefined;
+  }
 }
 
 function rowStyle({
@@ -136,7 +167,9 @@ function LauncherRow({ item, tile = false }: { item: WorkspaceTabLaunchItem; til
       <Text numberOfLines={tile ? 2 : 1} style={tile ? styles.tileLabel : styles.rowLabel}>
         {item.label}
       </Text>
-      {!tile && item.shortcutActionId ? <LauncherShortcut actionId={item.shortcutActionId} /> : null}
+      {!tile && item.shortcutActionId ? (
+        <LauncherShortcut actionId={item.shortcutActionId} />
+      ) : null}
     </Pressable>
   );
 }
@@ -367,51 +400,18 @@ const NewTabPanel = memo(function NewTabPanel(): ReactElement {
     };
   }, [focusPane, host, isInteractive]);
 
-  const handleKeyboardAction = useCallback(
-    (action: KeyboardActionDefinition): boolean => {
-      if (action.id === "workspace.agent.new" || action.id === "workspace.tab.target.agent") {
-        itemsById.get("agent")?.launch({ kind: "replace", tabId });
-        return true;
-      }
-      if (action.id === "workspace.terminal.new") {
-        itemsById.get("terminal")?.launch({ kind: "replace", tabId });
-        return true;
-      }
-      if (action.id === "workspace.browser.new" || action.id === "workspace.tab.target.browser") {
-        itemsById.get("browser")?.launch({ kind: "replace", tabId });
-        return true;
-      }
-      if (action.id === "workspace.tab.target.changes") {
-        const changesItem = itemsById.get("changes") ?? itemsById.get("diff");
-        if (!changesItem) return false;
-        changesItem.launch({ kind: "replace", tabId });
-        return true;
-      }
-      if (action.id === "workspace.tab.target.files") {
-        const filesItem = itemsById.get("files");
-        if (!filesItem) return false;
-        filesItem.launch({ kind: "replace", tabId });
-        return true;
-      }
-      return false;
+  // The panel stands in for the tab it will replace, so its launchers take the
+  // new-tab keys ahead of the workspace while it holds the pane's focus.
+  const actionScope = useActionScope("paseo/new-tab", { active: handlesWorkspaceShortcuts });
+  useActionHandler(
+    NEW_TAB_PANEL_ACTIONS,
+    ({ actionId }) => {
+      const item = launcherForAction(actionId, itemsById);
+      if (!item) return { handled: false };
+      item.launch({ kind: "replace", tabId });
     },
-    [itemsById, tabId],
+    { scope: actionScope },
   );
-  useKeyboardActionHandler({
-    handlerId: `new-tab:${tabId}`,
-    actions: [
-      "workspace.agent.new",
-      "workspace.terminal.new",
-      "workspace.browser.new",
-      "workspace.tab.target.agent",
-      "workspace.tab.target.browser",
-      "workspace.tab.target.changes",
-      "workspace.tab.target.files",
-    ],
-    enabled: handlesWorkspaceShortcuts,
-    priority: 250,
-    handle: handleKeyboardAction,
-  });
 
   return (
     <View ref={containerRef} style={styles.container} testID="workspace-new-tab-panel">
@@ -463,7 +463,7 @@ const styles = StyleSheet.create((theme) => ({
   rail: {
     width: "100%",
     maxWidth: LAUNCHER_MAX_WIDTH,
-    gap: theme.spacing[12],
+    gap: theme.spacing[8],
   },
   group: {
     gap: theme.spacing[1],
@@ -530,14 +530,11 @@ const styles = StyleSheet.create((theme) => ({
   rowFocused: { borderColor: theme.colors.borderAccent },
   rowPressed: { opacity: 0.85 },
   rowLabel: { flex: 1, color: theme.colors.foreground },
-  // The section header shares the launcher rows' outer rails. The pencil's own
-  // padding is subtracted so its glyph — not its hover box — lands on the right rail.
   groupHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 2,
-    marginBottom: theme.spacing[1],
   },
   groupLabel: {
     color: theme.colors.foregroundExtraMuted,
@@ -555,8 +552,6 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.md,
     alignItems: "center",
     justifyContent: "center",
-    outlineWidth: 0,
-    outlineColor: "transparent",
   },
   // Opacity sits on the whole glyph, not per path — the pencil's two strokes
   // overlap and would render unevenly if each faded on its own.

@@ -1,8 +1,9 @@
+import type { BuiltinFilePanelProps } from "../panels";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { useFileText, type PluginFilePanelProps } from "@getpaseo/plugin/client";
+import { useFileText } from "@getpaseo/plugin/client";
 import { callPluginRpc } from "@getpaseo/plugin/client/host";
 import {
   createStudioFormulaEvaluator,
@@ -48,7 +49,7 @@ function readStudio(text: string): StudioDocument | null {
   }
 }
 
-export function StudioFilePanel(props: PluginFilePanelProps) {
+export function StudioFilePanel(props: BuiltinFilePanelProps) {
   return (
     <ReadStudioPanel
       key={JSON.stringify([props.host.id, props.workspaceId, props.file.path])}
@@ -57,7 +58,7 @@ export function StudioFilePanel(props: PluginFilePanelProps) {
   );
 }
 
-function ReadStudioPanel({ file, host, workspaceId, tab }: PluginFilePanelProps) {
+function ReadStudioPanel({ file, host, workspaceId, tab }: BuiltinFilePanelProps) {
   const { i18n } = useTranslation();
   const { openTab } = usePaneContext();
   const workspaceRoot = useWorkspaceDirectory(host.id, workspaceId) ?? "";
@@ -232,7 +233,7 @@ export function StudioEditor({
   exportFile: (revision: number) => Promise<string>;
   openFile?: (path: string) => void;
   downloadFile?: (path: string) => void;
-  tab?: PluginFilePanelProps["tab"];
+  tab?: BuiltinFilePanelProps["tab"];
 }) {
   const { i18n } = useTranslation();
   const copy = labels(i18n.resolvedLanguage?.startsWith("ko") ?? false);

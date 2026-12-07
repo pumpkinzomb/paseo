@@ -1,7 +1,7 @@
 import { isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import { agentBrowserPartition, type AgentBrowserScope } from "./agent-profile.js";
 import { webContents as allWebContents, type WebContents } from "electron";
-import { parseBrowserPartition } from "../browser-partition.js";
+import { getBrowserPartition, parseBrowserPartition } from "../browser-partition.js";
 import {
   BROWSER_NEW_TAB_REQUEST_EVENT,
   buildBrowserPopupWebPreferences,
@@ -9,7 +9,7 @@ import {
   isAllowedBrowserWebviewUrl,
   PendingBrowserWindowOpenRequests,
 } from "./window-open.js";
-import { PaseoBrowserWebviewRegistry } from "./registry.js";
+import { PaseoBrowserWebviewRegistry, type BrowserWorkspaceScope } from "./registry.js";
 
 export {
   BROWSER_NEW_TAB_REQUEST_EVENT,
@@ -17,6 +17,7 @@ export {
   decideBrowserWindowOpenRequest,
   PendingBrowserWindowOpenRequests,
 };
+export type { BrowserWorkspaceScope };
 
 const browserRegistry = new PaseoBrowserWebviewRegistry();
 
@@ -31,9 +32,8 @@ interface RegisteredBrowserWebContents extends BrowserWebContentsIdentity {
   once(event: "destroyed", listener: () => void): void;
 }
 
-interface AttachedBrowserRegistration {
+interface AttachedBrowserRegistration extends BrowserWorkspaceScope {
   browserId: string;
-  workspaceId: string;
   webContentsId: number;
   agentScope?: AgentBrowserScope;
 }
@@ -84,30 +84,56 @@ export function preparePaseoBrowserWebContents(contents: RegisteredBrowserWebCon
 }
 
 export function registerAttachedPaseoBrowser(input: RegisterAttachedBrowserInput): boolean {
-  if (isAgentBrowserId(input.browserId) !== Boolean(input.agentScope)) return false;
+  const serverId = input.serverId.trim();
+  const workspaceId = input.workspaceId.trim();
+  const browserId = input.browserId.trim();
+  if (!serverId || !workspaceId || !browserId) {
+    return false;
+  }
+  if (isAgentBrowserId(browserId) !== Boolean(input.agentScope)) return false;
+  const registeredScope = browserRegistry.getScope(browserId);
+  if (
+    registeredScope &&
+    (registeredScope.serverId !== serverId || registeredScope.workspaceId !== workspaceId)
+  )
+    return false;
   const guest = input.findWebContents(input.webContentsId);
   if (!guest || guest.isDestroyed() || guest.hostWebContents !== input.sender) {
     return false;
   }
   if (input.agentScope) {
-    if (input.agentScope.workspaceId !== input.workspaceId ||
-        input.partition !== agentBrowserPartition(input.agentScope)) return false;
+    if (
+      input.agentScope.serverId !== serverId ||
+      input.agentScope.workspaceId !== workspaceId ||
+      input.partition !== agentBrowserPartition(input.agentScope)
+    ) {
+      return false;
+    }
   } else {
     const parsed = parseBrowserPartition(input.partition);
     if (!parsed) return false;
-    if (parsed.route === "host" && !input.isAllowedHostSession?.(guest.session)) return false;
+    if (parsed.route === "host") {
+      const expectedPartition = getBrowserPartition({ kind: "host", serverId }, parsed.profileSlug);
+      if (
+        input.partition !== expectedPartition ||
+        !(input.isAllowedHostSession?.(guest.session) ?? false)
+      ) {
+        return false;
+      }
+    }
   }
   if (guest.session !== input.sessionFromPartition(input.partition)) return false;
 
   browserRegistry.registerWebContents({
     webContentsId: input.webContentsId,
-    browserId: input.browserId,
+    browserId,
     hostWebContentsId: input.sender.id,
     agentScope: input.agentScope,
   });
   browserRegistry.registerWorkspace({
-    browserId: input.browserId,
-    workspaceId: input.workspaceId,
+    browserId,
+    serverId,
+    workspaceId,
   });
   return true;
 }
@@ -133,31 +159,32 @@ export function unregisterPaseoBrowserHost(hostWebContentsId: number): void {
   browserRegistry.unregisterHostWebContents(hostWebContentsId);
 }
 
-export function getPaseoBrowserWorkspaceId(browserId: string): string | null {
-  return browserRegistry.getWorkspaceId(browserId);
+export function getPaseoBrowserScope(browserId: string): BrowserWorkspaceScope | null {
+  return browserRegistry.getScope(browserId);
 }
 
-export function listRegisteredPaseoBrowserIdsForWorkspace(workspaceId: string): string[] {
-  return browserRegistry.listBrowserIdsForWorkspace(workspaceId);
+export function listRegisteredPaseoBrowserIdsForWorkspace(scope: BrowserWorkspaceScope): string[] {
+  return browserRegistry.listBrowserIdsForWorkspace(scope);
 }
 
 export function setWorkspaceActivePaseoBrowserId(input: {
   hostWebContentsId: number;
+  serverId: string;
   workspaceId: string;
   browserId: string | null;
 }): void {
   browserRegistry.setWorkspaceActiveBrowser(input);
 }
 
-export function getWorkspaceActivePaseoBrowserId(workspaceId: string): string | null {
-  return browserRegistry.getMostRecentActiveBrowserIdForWorkspace(workspaceId);
+export function getWorkspaceActivePaseoBrowserId(scope: BrowserWorkspaceScope): string | null {
+  return browserRegistry.getMostRecentActiveBrowserIdForWorkspace(scope);
 }
 
 export function getWorkspaceActivePaseoBrowserIdForHostWindow(
-  workspaceId: string,
+  scope: BrowserWorkspaceScope,
   hostWebContentsId: number,
 ): string | null {
-  return browserRegistry.getActiveBrowserIdForWorkspaceInHostWindow(hostWebContentsId, workspaceId);
+  return browserRegistry.getActiveBrowserIdForWorkspaceInHostWindow(hostWebContentsId, scope);
 }
 
 export function getPaseoBrowserWebContentsForHostWindow(

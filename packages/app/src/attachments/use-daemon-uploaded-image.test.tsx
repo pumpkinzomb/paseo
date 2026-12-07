@@ -100,6 +100,7 @@ describe("useDaemonUploadedImage", () => {
     const path = "/home/test/.paseo/uploads/reconnect/photo.png";
     const readFile = vi.fn(async (): Promise<FileReadResult> => ({
       path,
+      kind: "image",
       mime: "image/png",
       size: 4,
       modifiedAt: "2026-11-28T00:00:00.000Z",

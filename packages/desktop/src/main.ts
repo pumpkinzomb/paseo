@@ -25,7 +25,7 @@ import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import os, { hostname } from "node:os";
 import { pathToFileURL } from "node:url";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import {
   app,
@@ -58,14 +58,14 @@ import {
   setupWindowResizeEvents,
   setupWindowStatePersistence,
   setupDefaultContextMenu,
-  setupDragDropPrevention,
   buildStandardContextMenuItems,
 } from "./window/window-manager.js";
 import { setupDarwinCompositorWatchdog } from "./window/compositor-watchdog/index.js";
 import { reloadWhenRendererExits } from "./window/renderer-recovery.js";
 import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { resolveDesktopWindowChromeMode, windowChromeModeArgument } from "./window/chrome.js";
-import { registerDialogHandlers } from "./features/dialogs.js";
+import { registerDialogHandlers, showExternalProtocolPrompt } from "./features/dialogs.js";
+import { createExternalProtocolPolicy } from "./features/external-protocol-policy.js";
 import {
   registerNotificationHandlers,
   ensureNotificationCenterRegistration,
@@ -108,6 +108,7 @@ import {
   readLegacyPaseoBrowserIds,
 } from "./features/browser-profile.js";
 import {
+  extractOrigin,
   installAppSessionPermissions,
   installBrowserWebviewSessionPermissions,
   resolveAppTrustedOrigin,
@@ -150,11 +151,11 @@ import {
 import { BrowserKeyboard } from "./features/browser-keyboard/index.js";
 import { installAppUpdateOnQuit, startAppUpdatePacing } from "./features/auto-updater.js";
 import {
-  buildAgentDeepLinkRoute,
-  parseAgentDeepLink,
-  type AgentDeepLinkTarget,
-} from "@getpaseo/protocol/agent-deep-link";
-import { AgentNavigationInbox, parseAgentDeepLinkFromArgv } from "./agent-navigation.js";
+  buildInternalLinkRoute,
+  parseInternalLink,
+  type PaseoInternalLinkTarget,
+} from "@getpaseo/protocol/internal-link";
+import { InternalNavigationInbox, parseInternalLinkFromArgv } from "./agent-navigation.js";
 
 const DEV_SERVER_URL = process.env.EXPO_DEV_URL ?? "http://localhost:8081";
 const APP_SCHEME = "paseo";
@@ -168,7 +169,7 @@ const DESKTOP_WINDOW_CHROME_MODE = resolveDesktopWindowChromeMode({
 });
 const UPDATE_QUIT_DEADLINE_MS = 5_000;
 const pendingBrowserWindowOpenRequests = new PendingBrowserWindowOpenRequests();
-const agentNavigationInbox = new AgentNavigationInbox();
+const internalNavigationInbox = new InternalNavigationInbox<PaseoInternalLinkTarget>();
 
 // A second-instance launch can arrive before the packaged protocol handler,
 // IPC handlers, and first window exist. Wait for full bootstrap, not just
@@ -211,6 +212,7 @@ const agentBrowserSessions = new WeakSet<object>();
 interface AttachedBrowserInput {
   partition: string;
   browserId: string;
+  serverId: string;
   workspaceId: string;
   webContentsId: number;
   agentScope?: AgentBrowserScope;
@@ -226,6 +228,9 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   if (typeof record.browserId !== "string" || record.browserId.trim().length === 0) {
     return null;
   }
+  if (typeof record.serverId !== "string" || record.serverId.trim().length === 0) {
+    return null;
+  }
   if (typeof record.workspaceId !== "string" || record.workspaceId.trim().length === 0) {
     return null;
   }
@@ -239,13 +244,18 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   const agentScope =
     record.agentScope === undefined ? undefined : readAgentBrowserScope(record.agentScope);
   if (agentScope === null) return null;
-  if (agentScope
-    ? agentScope.workspaceId !== record.workspaceId || partition !== agentBrowserPartition(agentScope)
-    : parseBrowserPartition(partition) === null)
+  if (
+    agentScope
+      ? agentScope.serverId !== record.serverId.trim() ||
+        agentScope.workspaceId !== record.workspaceId.trim() ||
+        partition !== agentBrowserPartition(agentScope)
+      : parseBrowserPartition(partition) === null
+  )
     return null;
   return {
     partition,
     browserId: record.browserId.trim(),
+    serverId: record.serverId.trim(),
     workspaceId: record.workspaceId.trim(),
     webContentsId: record.webContentsId,
     ...(agentScope ? { agentScope } : {}),
@@ -254,16 +264,23 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
 
 function readActiveBrowserInput(
   input: unknown,
-): { workspaceId: string; browserId: string | null } | null {
+): { serverId: string; workspaceId: string; browserId: string | null } | null {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return null;
   }
   const record = input as Record<string, unknown>;
+  if (typeof record.serverId !== "string" || record.serverId.trim().length === 0) {
+    return null;
+  }
   if (typeof record.workspaceId !== "string" || record.workspaceId.trim().length === 0) {
     return null;
   }
   const browserId = typeof record.browserId === "string" ? record.browserId.trim() : null;
-  return { workspaceId: record.workspaceId.trim(), browserId: browserId || null };
+  return {
+    serverId: record.serverId.trim(),
+    workspaceId: record.workspaceId.trim(),
+    browserId: browserId || null,
+  };
 }
 
 const browserKeyboard = new BrowserKeyboard(getPaseoBrowserWebviewRegistry());
@@ -278,7 +295,14 @@ function showBrowserWebviewContextMenu(
   params: Electron.ContextMenuParams,
 ): void {
   const menu = Menu.buildFromTemplate([
-    ...buildStandardContextMenuItems(contents, params),
+    ...buildStandardContextMenuItems(contents, params, {
+      httpOnlyLinks: true,
+      onOpenLink: (url) => {
+        void externalUrlOpener.open(url, { parentWindow: win }).catch((error) => {
+          log.warn("[browser-webview] failed to open context menu link", error);
+        });
+      },
+    }),
     ...(app.isPackaged
       ? []
       : [
@@ -437,17 +461,39 @@ if (process.platform === "linux") {
   });
 }
 
+const APP_TRUSTED_ORIGIN = resolveAppTrustedOrigin({
+  isPackaged: app.isPackaged,
+  appScheme: APP_SCHEME,
+  devServerUrl: DEV_SERVER_URL,
+});
+const externalProtocolPolicy = createExternalProtocolPolicy({
+  userDataPath: app.getPath("userData"),
+  prompt: showExternalProtocolPrompt,
+  onStorageError: (error) => {
+    log.warn("[external-protocol] failed to read or persist allowed protocols", error);
+  },
+});
+const externalUrlOpener = createExternalUrlOpener({
+  openExternal: shell.openExternal,
+  openInternal: (target, options) =>
+    desktopWindowOwner.openOrFocusNavigation(target, {
+      preferredWindow: options?.parentWindow ? ownedDesktopWindow(options.parentWindow) : null,
+    }),
+  policy: externalProtocolPolicy,
+  trustedOrigin: APP_TRUSTED_ORIGIN,
+});
+
 let pendingOpenProjectPath = parseOpenProjectPathFromArgv({
   argv: process.argv,
   isDefaultApp: process.defaultApp,
 });
-let pendingAgentNavigation = parseAgentDeepLinkFromArgv(process.argv);
+let pendingInternalNavigation = parseInternalLinkFromArgv(process.argv);
 
 // Each window pulls its own pending open-project path on mount, keyed by
 // webContents id, so deep-linked windows (second-instance launches, the
 // in-app "Open in new window" action) land on the right project without
 // racing a global.
-let desktopWindowOwner: DesktopWindowOwner<AgentDeepLinkTarget>;
+let desktopWindowOwner: DesktopWindowOwner<PaseoInternalLinkTarget>;
 
 if (PASEO_DEBUG) {
   log.info("[open-project] argv:", process.argv);
@@ -468,7 +514,7 @@ ipcMain.handle("paseo:get-pending-open-project", (event) => {
 });
 
 ipcMain.handle("paseo:agent-navigation:ready", (event) => {
-  return agentNavigationInbox.windowReady(event.sender.id);
+  return internalNavigationInbox.windowReady(event.sender.id);
 });
 
 const profileCatalog = createBrowserProfileCatalog(app.getPath("userData"));
@@ -504,6 +550,7 @@ ipcMain.handle("paseo:browser:remove-profile", async (_event, input: unknown) =>
     await listBrowserPartitionDirectories(userData),
     { slug, hostPartitions: browserProxy.manager.listKnownPartitions() },
   );
+  browserProxy.manager.releaseProfile(slug);
   const openGuests = listPaseoBrowserProfileGuests({
     profileSessions,
     webContents: webContents.getAllWebContents(),
@@ -548,8 +595,7 @@ ipcMain.handle("paseo:browser:remove-profile", async (_event, input: unknown) =>
 
 ipcMain.handle("paseo:browser:prepare-agent-profile", async (event, value: unknown) => {
   const scope = readAgentBrowserScope(value);
-  if (!scope || !event.senderFrame || event.senderFrame !== event.sender.mainFrame)
-    throw new Error("Invalid agent browser profile request");
+  if (!scope || !isTrustedAppFrame(event)) throw new Error("Invalid agent browser profile request");
   const partition = agentBrowserPartition(scope);
   if (scope.networkMode === "remote-loopback") {
     await browserProxy.manager.configureAgentProfile(scope.serverId, partition);
@@ -585,7 +631,7 @@ ipcMain.handle("paseo:browser:prepare-agent-profile", async (event, value: unkno
 
 ipcMain.handle("paseo:browser:register-attached", (event, rawInput: unknown) => {
   const input = readAttachedBrowserInput(rawInput);
-  if (!input) {
+  if (!input || !isTrustedAppFrame(event)) {
     throw new Error("Invalid attached browser registration");
   }
   const partition = input.agentScope && agentBrowserPartition(input.agentScope);
@@ -655,7 +701,7 @@ ipcMain.handle("paseo:browser:unregister-workspace-browser", async (event, brows
 
 ipcMain.handle("paseo:browser:set-workspace-active-browser", (event, rawInput: unknown) => {
   const input = readActiveBrowserInput(rawInput);
-  if (input) {
+  if (input && isTrustedAppFrame(event)) {
     setWorkspaceActivePaseoBrowserId({ ...input, hostWebContentsId: event.sender.id });
   }
 });
@@ -827,9 +873,7 @@ function getWindowIconCandidates(): string[] {
       path.resolve(__dirname, "../assets/neko-agent/icon.png"),
     ];
   }
-  return [
-    path.resolve(__dirname, "../assets/neko-agent/icon.png"),
-  ];
+  return [path.resolve(__dirname, "../assets/neko-agent/icon.png")];
 }
 
 function getWindowIconPath(): string | null {
@@ -892,20 +936,50 @@ function getWorkAreasPrimaryFirst(): Electron.Rectangle[] {
   return [primary, ...others].map((display) => display.workArea);
 }
 
+function resolveDesktopOsVersion(): string | undefined {
+  if (process.platform === "linux") {
+    try {
+      const content = readFileSync("/etc/os-release", "utf8");
+      const match = content.match(/^PRETTY_NAME=(?:"([^"\n]+)"|'([^'\n]+)'|([^\n]+))$/m);
+      const prettyName = (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
+      if (prettyName) {
+        return prettyName.slice(0, 48);
+      }
+    } catch {
+      // Fall through to Electron's process.getSystemVersion() when /etc/os-release is unavailable.
+    }
+  }
+  const systemVersion =
+    typeof process.getSystemVersion === "function" ? process.getSystemVersion().trim() : "";
+  return systemVersion ? systemVersion.slice(0, 48) : undefined;
+}
+
 const browserHostComputerName =
   hostname()
     .replace(/\.local$/i, "")
     .trim()
     .slice(0, 120) || "Desktop";
+const desktopOsVersion = resolveDesktopOsVersion();
 const browserHostSessionCode = randomBytes(3).toString("hex").toUpperCase();
 let browserHostWindowNumber = 0;
 // Register only BrowserWindows created with the app's restricted preload.
 // This registry is not a grant to browser guests or navigated external origins.
 const localUpdateWindowIds = new Set<number>();
 
-async function createWindow(
-  ...args: Parameters<typeof createWindowImpl>
-): Promise<BrowserWindow> {
+function isTrustedAppFrame(event: Electron.IpcMainInvokeEvent): boolean {
+  const sender = event.sender;
+  if (!localUpdateWindowIds.has(sender.id) || sender.isDestroyed()) return false;
+  if (isTrustedLocalUpdateSender(event, sender)) return true;
+  // Development loads the explicitly configured dev server instead of paseo://app.
+  if (app.isPackaged || !event.senderFrame || sender.mainFrame !== event.senderFrame) return false;
+  try {
+    return new URL(event.senderFrame.url).origin === new URL(DEV_SERVER_URL).origin;
+  } catch {
+    return false;
+  }
+}
+
+async function createWindow(...args: Parameters<typeof createWindowImpl>): Promise<BrowserWindow> {
   const finish = devUpdateHandoff.beginWindowCreation();
   try {
     return await createWindowImpl(...args);
@@ -954,6 +1028,8 @@ async function createWindowImpl(
       preload: getPreloadPath(),
       additionalArguments: [
         windowChromeModeArgument(DESKTOP_WINDOW_CHROME_MODE),
+        `--paseo-device-name=${browserHostComputerName}`,
+        ...(desktopOsVersion ? [`--paseo-os-version=${desktopOsVersion}`] : []),
         `--paseo-browser-host-label=${browserHostLabel}`,
         `--paseo-browser-host-instance-id=${randomUUID()}`,
       ],
@@ -974,17 +1050,24 @@ async function createWindowImpl(
   localUpdateWindowIds.add(webContentsId);
   desktopAttachments.registerWindow(webContentsId);
   options.onCreated?.(webContentsId);
-  mainWindow.webContents.on("did-start-navigation", (_event, _url, isSameDocument, isMainFrame) => {
-    if (isMainFrame && !isSameDocument) {
-      agentNavigationInbox.windowLoading(webContentsId);
+  mainWindow.webContents.on("did-start-navigation", (_event, url, isSameDocument, isMainFrame) => {
+    if (
+      isMainFrame &&
+      !isSameDocument &&
+      APP_TRUSTED_ORIGIN !== null &&
+      extractOrigin(url) === APP_TRUSTED_ORIGIN
+    ) {
+      internalNavigationInbox.windowLoading(webContentsId);
       desktopAttachments.windowLoading(webContentsId);
     }
+  });
+  mainWindow.webContents.once("destroyed", () => {
+    desktopAttachments.unregisterWindow(webContentsId);
   });
   mainWindow.on("closed", () => {
     localUpdateWindowIds.delete(webContentsId);
     options.onClosed?.(webContentsId);
-    agentNavigationInbox.removeWindow(webContentsId);
-    desktopAttachments.unregisterWindow(webContentsId);
+    internalNavigationInbox.removeWindow(webContentsId);
     unregisterPaseoBrowserHost(webContentsId);
     browserKeyboard.detachHost(webContentsId);
   });
@@ -1003,8 +1086,45 @@ async function createWindowImpl(
   if (windowStateStore) {
     setupWindowStatePersistence(mainWindow, windowStateStore);
   }
-  setupDefaultContextMenu(mainWindow);
-  setupDragDropPrevention(mainWindow);
+  setupDefaultContextMenu(mainWindow, {
+    onOpenLink: (url) => {
+      void externalUrlOpener.open(url, { parentWindow: mainWindow }).catch((error) => {
+        log.warn("[window] failed to open context menu link", error);
+      });
+    },
+  });
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    externalUrlOpener.handleWillNavigate(
+      event,
+      url,
+      (error) => {
+        log.warn("[window] failed to open navigation link", error);
+      },
+      { parentWindow: mainWindow },
+    );
+  });
+  mainWindow.webContents.on("will-frame-navigate", (event) => {
+    if (event.isMainFrame) {
+      return;
+    }
+    try {
+      const frameProtocol = new URL(event.url).protocol.toLowerCase();
+      if (frameProtocol === `${APP_SCHEME}:` || frameProtocol === "file:") {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
+  mainWindow.webContents.setWindowOpenHandler((details) =>
+    externalUrlOpener.handleWindowOpen(
+      details,
+      (error) => {
+        log.warn("[window] failed to open external link", error);
+      },
+      { parentWindow: mainWindow },
+    ),
+  );
   const browserHostId = mainWindow.webContents.id;
   mainWindow.webContents.once("destroyed", () => agentBrowserGrants.drop(browserHostId));
   mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
@@ -1100,20 +1220,26 @@ async function createWindowImpl(
   return mainWindow;
 }
 
-function ownedDesktopWindow(win: BrowserWindow): OwnedDesktopWindow<AgentDeepLinkTarget> {
+function ownedDesktopWindow(win: BrowserWindow): OwnedDesktopWindow<PaseoInternalLinkTarget> {
   return {
     webContentsId: win.webContents.id,
     isDestroyed: () => win.isDestroyed(),
     isVisible: () => win.isVisible(),
     isMinimized: () => win.isMinimized(),
-    restore: () => { if (!backgroundDevTest) win.restore(); },
-    show: () => { if (!backgroundDevTest) win.show(); },
-    focus: () => { if (!backgroundDevTest) win.focus(); },
-    sendAgent: (target) => win.webContents.send("paseo:event:open-agent", target),
+    restore: () => {
+      if (!backgroundDevTest) win.restore();
+    },
+    show: () => {
+      if (!backgroundDevTest) win.show();
+    },
+    focus: () => {
+      if (!backgroundDevTest) win.focus();
+    },
+    sendNavigation: (target) => win.webContents.send("paseo:event:open-agent", target),
   };
 }
 
-desktopWindowOwner = createDesktopWindowOwner<AgentDeepLinkTarget>({
+desktopWindowOwner = createDesktopWindowOwner<PaseoInternalLinkTarget>({
   async create(input) {
     const win = await createWindow({
       initialRoute: input.initialRoute,
@@ -1132,44 +1258,44 @@ desktopWindowOwner = createDesktopWindowOwner<AgentDeepLinkTarget>({
     if (!win || !localUpdateWindowIds.has(win.webContents.id)) return null;
     return ownedDesktopWindow(win);
   },
-  agentRoute: buildAgentDeepLinkRoute,
-  deliverAgent: (webContentsId, target) =>
-    agentNavigationInbox.deliverOrQueue(webContentsId, target),
+  navigationRoute: buildInternalLinkRoute,
+  deliverNavigation: (webContentsId, target) =>
+    internalNavigationInbox.deliverOrQueue(webContentsId, target),
 });
 
 // ---------------------------------------------------------------------------
 // App lifecycle
 // ---------------------------------------------------------------------------
 
-function receiveAgentDeepLink(input: string): void {
-  const target = parseAgentDeepLink(input);
+function receiveInternalDeepLink(input: string): void {
+  const target = parseInternalLink(input);
   if (!target) {
     return;
   }
 
   if (bootstrapIsComplete) {
     void desktopWindowOwner
-      .openOrFocusAgent(target)
-      .catch((error) => log.error("[window] failed to route agent link", error));
+      .openOrFocusNavigation(target)
+      .catch((error) => log.error("[window] failed to route internal link", error));
     return;
   }
 
-  pendingAgentNavigation = target;
+  pendingInternalNavigation = target;
   void bootstrapComplete.then(() => {
-    if (pendingAgentNavigation !== target) {
+    if (pendingInternalNavigation !== target) {
       return undefined;
     }
-    pendingAgentNavigation = null;
+    pendingInternalNavigation = null;
     void desktopWindowOwner
-      .openOrFocusAgent(target)
-      .catch((error) => log.error("[window] failed to route queued agent link", error));
+      .openOrFocusNavigation(target)
+      .catch((error) => log.error("[window] failed to route queued internal link", error));
     return undefined;
   });
 }
 
 app.on("open-url", (event, url) => {
   event.preventDefault();
-  receiveAgentDeepLink(url);
+  receiveInternalDeepLink(url);
 });
 
 function setupSingleInstanceLock(): boolean {
@@ -1190,11 +1316,13 @@ function setupSingleInstanceLock(): boolean {
       quitLifecycle.queueRelaunchAfterQuit();
       return;
     }
-    const agentTarget = parseAgentDeepLinkFromArgv(commandLine);
-    if (agentTarget) {
+    const internalTarget = parseInternalLinkFromArgv(commandLine);
+    if (internalTarget) {
       void bootstrapComplete
-        .then(() => desktopWindowOwner.openOrFocusAgent(agentTarget))
-        .catch((error) => log.error("[window] failed to route second-instance agent link", error));
+        .then(() => desktopWindowOwner.openOrFocusNavigation(internalTarget))
+        .catch((error) =>
+          log.error("[window] failed to route second-instance internal link", error),
+        );
       return;
     }
 
@@ -1258,11 +1386,9 @@ async function bootstrap(): Promise<void> {
 
   await app.whenReady();
   installAppSessionPermissions(session.defaultSession, {
-    trustedOrigin: resolveAppTrustedOrigin({
-      isPackaged: app.isPackaged,
-      appScheme: APP_SCHEME,
-      devServerUrl: DEV_SERVER_URL,
-    }),
+    trustedOrigin: APP_TRUSTED_ORIGIN,
+    externalProtocolPolicy,
+    resolveParentWindow: (contents) => BrowserWindow.fromWebContents(contents),
   });
   try {
     const profiles = await profileCatalog.list();
@@ -1277,7 +1403,10 @@ async function bootstrap(): Promise<void> {
 
   const appDistDir = getAppDistDir();
   protocol.handle(APP_SCHEME, (request) => {
-    const { pathname, search, hash } = new URL(request.url);
+    const { hostname: requestHost, pathname, search, hash } = new URL(request.url);
+    if (requestHost.toLowerCase() !== "app") {
+      return new Response("Not found", { status: 404 });
+    }
     const decodedPath = decodeURIComponent(pathname);
 
     // Chromium can occasionally request the exported entrypoint directly.
@@ -1311,20 +1440,11 @@ async function bootstrap(): Promise<void> {
     },
   });
   ensureNotificationCenterRegistration();
-  const isTrustedAttachmentFrame = (event: Electron.IpcMainInvokeEvent) => {
-    const sender = event.sender;
-    if (!localUpdateWindowIds.has(sender.id) || sender.isDestroyed()) return false;
-    if (isTrustedLocalUpdateSender(event, sender)) return true;
-    // Development loads the explicitly configured dev server instead of paseo://app.
-    if (app.isPackaged || !event.senderFrame || sender.mainFrame !== event.senderFrame) return false;
-    try {
-      return new URL(event.senderFrame.url).origin === new URL(DEV_SERVER_URL).origin;
-    } catch {
-      return false;
-    }
-  };
-  registerDaemonManager({ attachments: desktopAttachments, isTrustedAttachmentFrame });
-  registerAttachmentIpc(isTrustedAttachmentFrame, desktopAttachments);
+  registerDaemonManager({
+    attachments: desktopAttachments,
+    isTrustedAttachmentFrame: isTrustedAppFrame,
+  });
+  registerAttachmentIpc(isTrustedAppFrame, desktopAttachments);
   // No local approval manifest means no update capability or button.
   // Exact signed/approved updates alone use the scoped handoff coordinator;
   // ordinary registered daemon controls remain connection-only.
@@ -1349,12 +1469,21 @@ async function bootstrap(): Promise<void> {
   registerDialogHandlers();
   registerNotificationHandlers();
   registerMicrophonePermissionHandlers();
-  const openExternalUrl = createExternalUrlOpener({ open: shell.openExternal });
-  ipcMain.handle("paseo:opener:openUrl", (_event, value: unknown) => openExternalUrl(value));
+  ipcMain.handle("paseo:opener:openUrl", async (event, value: unknown) => {
+    await externalUrlOpener.open(value, {
+      parentWindow: BrowserWindow.fromWebContents(event.sender),
+    });
+  });
+  ipcMain.handle("paseo:opener:listAllowedProtocols", () =>
+    externalProtocolPolicy.listAllowedProtocols(),
+  );
+  ipcMain.handle("paseo:opener:resetAllowedProtocols", () =>
+    externalProtocolPolicy.resetAllowedProtocols(),
+  );
   const authenticateUsage = createUsageAuthenticator();
   ipcMain.handle("paseo:usage:authenticate", (event, sourceId: unknown) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
-    if (!owner || !isTrustedAttachmentFrame(event)) {
+    if (!owner || !isTrustedAppFrame(event)) {
       throw new Error("Authentication must start from the Neko Agent window.");
     }
     return authenticateUsage(sourceId);
@@ -1363,14 +1492,14 @@ async function bootstrap(): Promise<void> {
     const sender = event.sender;
     const canRead = () =>
       process.platform === "darwin" &&
-      isTrustedAttachmentFrame(event) &&
+      isTrustedAppFrame(event) &&
       BrowserWindow.fromWebContents(sender)?.isFocused() === true &&
       sender.isFocused();
 
     return readScreenshotForPaste({ canRead, readClipboard: () => clipboard.read() });
   });
   registerEditorTargetHandlers();
-  registerBrowserAutomationIpc();
+  registerBrowserAutomationIpc({ isTrustedFrame: isTrustedAppFrame });
   browserProxy.registerIpc();
 
   // In-app "Open in new window": opens a window that lands on the given project
@@ -1386,10 +1515,12 @@ async function bootstrap(): Promise<void> {
   });
 
   // The first window of the session restores and persists saved geometry.
-  const initialAgentNavigation = pendingAgentNavigation;
-  pendingAgentNavigation = null;
+  const initialInternalNavigation = pendingInternalNavigation;
+  pendingInternalNavigation = null;
   await desktopWindowOwner.openPrimary({
-    initialRoute: initialAgentNavigation ? buildAgentDeepLinkRoute(initialAgentNavigation) : null,
+    initialRoute: initialInternalNavigation
+      ? buildInternalLinkRoute(initialInternalNavigation)
+      : null,
     pendingProjectPath: pendingOpenProjectPath,
   });
   pendingOpenProjectPath = null;
@@ -1401,10 +1532,10 @@ async function bootstrap(): Promise<void> {
   if (initialRendererLoaded) devUpdateHandoff.markStarted();
   resolveBootstrapComplete();
 
-  if (pendingAgentNavigation) {
-    const target = pendingAgentNavigation;
-    pendingAgentNavigation = null;
-    await desktopWindowOwner.openOrFocusAgent(target);
+  if (pendingInternalNavigation) {
+    const target = pendingInternalNavigation;
+    pendingInternalNavigation = null;
+    await desktopWindowOwner.openOrFocusNavigation(target);
   }
 
   app.on("activate", () => {
@@ -1420,7 +1551,7 @@ async function bootstrap(): Promise<void> {
 }
 
 void runDesktopStartup({
-  hasPendingGuiLaunchRequest: Boolean(pendingOpenProjectPath || pendingAgentNavigation),
+  hasPendingGuiLaunchRequest: Boolean(pendingOpenProjectPath || pendingInternalNavigation),
   runCliPassthroughIfRequested,
   inheritLoginShellEnv: () =>
     inheritSupervisedLoginShellEnv({
@@ -1454,9 +1585,11 @@ const quitLifecycle = createQuitLifecycle({
     }
   },
   onFinalQuit: () => {
-    app.once("quit", () => armMacFinalQuitWatchdog({
-      onError: (error) => log.warn("[desktop] Could not watch native quit completion", error),
-    }));
+    app.once("quit", () =>
+      armMacFinalQuitWatchdog({
+        onError: (error) => log.warn("[desktop] Could not watch native quit completion", error),
+      }),
+    );
   },
   onTransportCloseError: (error) => {
     log.warn("[desktop] failed to clean up app resources or relaunch on quit", error);

@@ -343,17 +343,24 @@ export function createDesktopAttachmentManager({
         }
         const files = entries.filter((entry) => entry.isFile());
         const cutoff = Date.now() - recentGraceMs;
-        const agedFiles = recentGraceMs > 0
-          ? (await Promise.all(files.map(async (entry) => {
-              try {
-                const info = await stat(path.join(dirPath, entry.name));
-                return Math.max(info.mtimeMs, info.ctimeMs, info.birthtimeMs) <= cutoff ? entry : null;
-              } catch (error) {
-                if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-                throw error;
-              }
-            }))).filter((entry) => entry !== null)
-          : files;
+        const agedFiles =
+          recentGraceMs > 0
+            ? (
+                await Promise.all(
+                  files.map(async (entry) => {
+                    try {
+                      const info = await stat(path.join(dirPath, entry.name));
+                      return Math.max(info.mtimeMs, info.ctimeMs, info.birthtimeMs) <= cutoff
+                        ? entry
+                        : null;
+                    } catch (error) {
+                      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+                      throw error;
+                    }
+                  }),
+                )
+              ).filter((entry) => entry !== null)
+            : files;
         // The age checks yielded; re-read all protection state before scheduling deletion.
         if (hasUnreportedWindow()) return;
         const protectedIds = collectProtectedIds();

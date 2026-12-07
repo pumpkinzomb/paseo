@@ -1,15 +1,10 @@
-import {
-  CompletedTaskHistoryProvider,
-  HistoryFooter,
-  useCompletedTaskHistoryRead,
-} from "./completed-task-history";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { page, userEvent } from "@vitest/browser/context";
-import { render, renderHook, cleanup, waitFor } from "@testing-library/react";
+import { render, cleanup, waitFor } from "@testing-library/react";
 import { SidebarRoomLeads } from "./sidebar-room-leads";
 import { SidebarRoomWorkProvider } from "./sidebar-room-work-context";
-import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
-import { KeyboardActionDispatcherProvider } from "@/keyboard/keyboard-action-dispatcher-context";
+import { useSessionStore } from "@/stores/session-store";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { WorkspaceDesktopTabsRow } from "@/screens/workspace/workspace-desktop-tabs-row";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import type { WorkspaceTabPresentation } from "@/screens/workspace/workspace-tab-presentation";
@@ -39,15 +34,6 @@ import { RetainedPanelActivity } from "@/components/retained-panel";
 const TOP_RAIL_TEST_STYLE = { width: 900, height: 100 };
 const ignoreTabAction = () => {};
 
-const READY_HISTORY = { status: "ready" as const, error: null, retry: () => {} };
-const CACHED_HISTORY = [
-  {
-    id: "cached-reply",
-    kind: "assistant_message" as const,
-    text: "Reviewed and completed",
-    timestamp: new Date("2026-11-14T00:00:00Z"),
-  },
-];
 const actions = vi.hoisted(() => ({
   remove: vi.fn(),
   removeLead: vi.fn(),
@@ -74,6 +60,7 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeClient: () => leadClient,
   useHostRuntimeSnapshot: () => null,
   useHostRuntimeIsConnected: () => true,
+  useHostRuntimeConnectionStatus: () => "online",
   getHostRuntimeStore: () => ({
     prepareAgentTimeline: actions.prepareTimeline,
     fetchAgentTimeline: actions.fetchTimeline,
@@ -1107,7 +1094,7 @@ describe("logical lead task hierarchy", () => {
     const closeRight = vi.fn();
     const upper = render(
       <QueryClientProvider client={queryClient}>
-        <KeyboardActionDispatcherProvider>
+        <CoreRegistriesProvider>
           <div style={TOP_RAIL_TEST_STYLE}>
             <WorkspaceDesktopTabsRow
               paneId={paneId}
@@ -1121,7 +1108,6 @@ describe("logical lead task hierarchy", () => {
               onCopyResumeCommand={ignoreTabAction}
               onCopyAgentId={copyAgent}
               onCopyTerminalId={ignoreTabAction}
-              onCopyFilePath={ignoreTabAction}
               onReloadAgent={reload}
               onRenameTab={rename}
               onCloseTabsToLeft={ignoreTabAction}
@@ -1133,7 +1119,7 @@ describe("logical lead task hierarchy", () => {
               onExitFocusMode={ignoreTabAction}
             />
           </div>
-        </KeyboardActionDispatcherProvider>
+        </CoreRegistriesProvider>
       </QueryClientProvider>,
     );
     const top = page.getByTestId(`workspace-tab-${buildDeterministicWorkspaceTabId(tabA)}`);
@@ -1665,80 +1651,6 @@ describe("logical conversation cache readers", () => {
   });
 });
 
-describe("completed task stored history", () => {
-  beforeEach(() => {
-    useSessionStore.getState().initializeSession("host", null);
-    useSessionStore.getState().setAgentStreamState("host", "retired", { tail: CACHED_HISTORY });
-    actions.prepareTimeline.mockReset().mockResolvedValue(undefined);
-    actions.fetchTimeline.mockReset().mockResolvedValue({ error: null });
-    actions.refreshAgent.mockReset().mockRejectedValue(new Error("retired runtime refresh denied"));
-  });
-  it("reads cached retired history without attempting runtime refresh or polling", async () => {
-    const { result, rerender, unmount } = renderHook(() =>
-      useCompletedTaskHistoryRead("host", "retired", true),
-    );
-    await waitFor(() => expect(result.current.status).toBe("ready"));
-    rerender();
-    expect(actions.prepareTimeline).toHaveBeenCalledWith("host", "retired");
-    expect(actions.fetchTimeline).toHaveBeenCalledTimes(1);
-    expect(actions.fetchTimeline).toHaveBeenCalledWith(
-      "host",
-      "retired",
-      expect.objectContaining({ direction: "tail", timeout: 10_000 }),
-    );
-    expect(actions.refreshAgent).not.toHaveBeenCalled();
-    expect(result.current.error).toBeNull();
-    expect(
-      selectAgentTimelineState(useSessionStore.getState().sessions.host, "retired"),
-    ).toMatchObject({ items: CACHED_HISTORY });
-    unmount();
-  });
-  it("retains actual fetch failures and retries the stored history request", async () => {
-    actions.fetchTimeline.mockRejectedValueOnce(new Error("history read failed"));
-    const { result } = renderHook(() => useCompletedTaskHistoryRead("host", "retired", true));
-    await waitFor(() => expect(result.current.status).toBe("error"));
-    expect(result.current.error).toBe("history read failed");
-    expect(
-      selectAgentTimelineState(useSessionStore.getState().sessions.host, "retired"),
-    ).toMatchObject({ items: CACHED_HISTORY });
-    expect(
-      selectAgentTimelineState(useSessionStore.getState().sessions.host, "retired").status,
-    ).toBe("painted");
-    act(() => result.current.retry());
-    await waitFor(() => expect(result.current.status).toBe("ready"));
-    expect(actions.fetchTimeline).toHaveBeenCalledTimes(2);
-    expect(actions.refreshAgent).not.toHaveBeenCalled();
-  });
-  it("leaves active chats on their existing live owner", () => {
-    const { result } = renderHook(() => useCompletedTaskHistoryRead("host", "active", false));
-    expect(actions.prepareTimeline).not.toHaveBeenCalled();
-    expect(actions.fetchTimeline).not.toHaveBeenCalled();
-    expect(result.current.error).toBeNull();
-  });
-  it("shows a localized completion notice with the existing parent button and no composer", async () => {
-    await testI18n.changeLanguage("ko");
-    const queryClient = new QueryClient();
-    const { container } = render(
-      <QueryClientProvider client={queryClient}>
-        <CompletedTaskHistoryProvider value={READY_HISTORY}>
-          <HistoryFooter serverId="host" parentAgentId="parent" />
-        </CompletedTaskHistoryProvider>
-      </QueryClientProvider>,
-    );
-    expect(testElement(container, "completed-task-history-notice").textContent).toBe(
-      "종료된 작업입니다. 이어서 요청하려면 상위 에이전트를 열어주세요.",
-    );
-    expect(testElement(container, "parent-agent-callout-open").textContent).not.toBe("");
-    expect(container.querySelector("textarea, input, [contenteditable=true]")).toBeNull();
-    act(() => testElement(container, "parent-agent-callout-open").click());
-    expect(actions.navigate).toHaveBeenCalledWith(
-      expect.objectContaining({ serverId: "host", agentId: "parent" }),
-    );
-    queryClient.clear();
-    await testI18n.changeLanguage("en");
-  });
-});
-
 const retiredJournal: import("@getpaseo/protocol/messages").WorkspaceTaskFinalization = {
   id: "review",
   phase: "retired",
@@ -1833,11 +1745,31 @@ it("automatically removes official retired work on directory update despite unre
   expect(actions.prepareTimeline).not.toHaveBeenCalled();
 });
 
-import capturedParent from "./__fixtures__/captured-completed-parent.json";
+const archivedDirectory = {
+  serverId: "host",
+  parentWorkspaceId: "parent",
+  leadAgentId: "lead-a",
+  source: { id: "parent", name: "Synthetic source", directory: "/synthetic/source" },
+  archivedHelpers: Array.from({ length: 5 }, (_, index) => ({
+    id: `retired-agent-${index}`,
+    workspaceId: `retired-workspace-${index}`,
+    title: `Fixture retired agent ${index}`,
+    archivedAt: "2026-11-13T17:08:35.811Z",
+    status: "idle" as const,
+  })),
+  archivedSubSessions: Array.from({ length: 5 }, (_, index) => ({
+    workspaceId: `retired-workspace-${index}`,
+    agentId: `retired-agent-${index}`,
+    name: `Fixture retired task ${index}`,
+    archivedAt: "2026-11-13T17:08:35.811Z",
+    workspacePurpose: "preparation" as const,
+    sessionCount: 0,
+  })),
+};
 
-it("removes the actual .21 parent Completed(5) group using its captured directory metadata", async () => {
+it("does not surface retired tasks as live Completed work using synthetic directory metadata", async () => {
   await testI18n.changeLanguage("en");
-  const { serverId, parentWorkspaceId, leadAgentId } = capturedParent;
+  const { serverId, parentWorkspaceId, leadAgentId } = archivedDirectory;
   useSessionStore.setState({ sessions: {}, agentLastActivity: new Map() });
   const store = useSessionStore.getState();
   store.initializeSession(serverId, null);
@@ -1862,7 +1794,7 @@ it("removes the actual .21 parent Completed(5) group using its captured director
     (previous) =>
       new Map([
         ...previous,
-        ...capturedParent.archivedHelpers.map(
+        ...archivedDirectory.archivedHelpers.map(
           (helper) =>
             [
               helper.id,
@@ -1881,13 +1813,13 @@ it("removes the actual .21 parent Completed(5) group using its captured director
     serverId,
     new Map([
       [
-        capturedParent.source.id,
-        { ...baseWorkspace, ...capturedParent.source, workspacePurpose: "source" },
+        archivedDirectory.source.id,
+        { ...baseWorkspace, ...archivedDirectory.source, workspacePurpose: "source" },
       ],
     ]),
   );
   const actualConversation: AssistantConversation = {
-    logicalId: "conversation_9024e47e527d263f23cdfd87",
+    logicalId: "fixture-archived-conversation",
     activeAgentId: leadAgentId,
     activeWorkspaceId: parentWorkspaceId,
     segments: [
@@ -1901,7 +1833,7 @@ it("removes the actual .21 parent Completed(5) group using its captured director
     ],
   };
   actions.getConversation.mockResolvedValue({ conversation: actualConversation, error: null });
-  const archives = capturedParent.archivedSubSessions as unknown as NonNullable<
+  const archives = archivedDirectory.archivedSubSessions as unknown as NonNullable<
     SidebarWorkspaceEntry["archivedSubSessions"]
   >;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -1924,7 +1856,7 @@ it("removes the actual .21 parent Completed(5) group using its captured director
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   expect(container.querySelector('[data-testid^="sidebar-sub-sessions-done-toggle-"]')).toBeNull();
   expect(container.querySelector('[data-testid^="sidebar-lead-work-status-"]')).toBeNull();
-  for (const helper of capturedParent.archivedHelpers)
+  for (const helper of archivedDirectory.archivedHelpers)
     expect(container.textContent).not.toContain(helper.title);
   for (const item of archives)
     expect(

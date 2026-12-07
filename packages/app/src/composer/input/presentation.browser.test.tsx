@@ -19,7 +19,6 @@ it("shows attachments added to fullscreen without replacing the editor", () => {
         <ComposerInputPresentation
           fullscreen={fullscreen}
           controlSizing="pointer"
-          sendIconSize={16}
           surface={<textarea defaultValue="Draft" />}
           toolbar={null}
           send={null}

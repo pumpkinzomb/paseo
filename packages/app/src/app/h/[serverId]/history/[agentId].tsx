@@ -39,7 +39,7 @@ export default function StoredSessionHistoryRoute() {
   );
 }
 
-function StoredSessionHistory({
+export function StoredSessionHistory({
   serverId,
   agentId,
   workspaceId,
