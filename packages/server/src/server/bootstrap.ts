@@ -1701,6 +1701,7 @@ async function assemblePaseoDaemon({
     );
   };
   const scheduleService = new ScheduleService({
+    updateAdmission: agentManager.updateAdmission,
     paseoHome: config.paseoHome,
     logger,
     agentManager,

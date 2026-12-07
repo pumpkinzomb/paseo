@@ -13,6 +13,7 @@ import { resolveCreateAgentTitles } from "../agent/create-agent-title.js";
 import { type BoundCreateAgentCommand, formatProviderModel } from "../agent/create-agent/create.js";
 import type { PersistedWorkspaceRecord } from "../workspace-registry.js";
 import type { CreatePaseoWorktreeWorkflowResult } from "../worktree-session.js";
+import { UpdateBlocked, type UpdateAdmissionFence } from "../update-quiescence.js";
 import { InvalidScheduleIdError, ScheduleStore } from "./store.js";
 
 export { InvalidScheduleIdError };
@@ -271,6 +272,7 @@ interface ScheduleWorkspaceCreateInput {
 }
 
 export interface ScheduleServiceOptions {
+  updateAdmission?: UpdateAdmissionFence;
   paseoHome: string;
   logger: Logger;
   agentManager: ScheduleAgentManager;
@@ -289,6 +291,7 @@ export interface ScheduleServiceOptions {
 
 export class ScheduleService {
   private readonly store: ScheduleStore;
+  private readonly updateAdmission?: UpdateAdmissionFence;
   private readonly logger: Logger;
   private readonly agentManager: ScheduleAgentManager;
   private readonly agentStorage: AgentStorage;
@@ -311,6 +314,7 @@ export class ScheduleService {
   private tickTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: ScheduleServiceOptions) {
+    this.updateAdmission = options.updateAdmission;
     this.logger = options.logger.child({ module: "schedule-service" });
     this.agentManager = options.agentManager;
     this.store = new ScheduleStore(
@@ -633,36 +637,52 @@ export class ScheduleService {
     return completed;
   }
 
+  getUpdateBlockers(): string[] {
+    return this.runningScheduleIds.size ? ["schedules-running"] : [];
+  }
+
   async runOnce(id: string): Promise<StoredSchedule> {
-    const schedule = await this.inspect(id);
-    if (schedule.status === "completed") {
-      throw new ScheduleStateConflictError(`Schedule ${id} is already completed`);
+    const release = this.updateAdmission?.enter();
+    if (this.updateAdmission && !release) throw new UpdateBlocked("update_in_progress");
+    try {
+      const schedule = await this.inspect(id);
+      if (schedule.status === "completed") {
+        throw new ScheduleStateConflictError(`Schedule ${id} is already completed`);
+      }
+      if (this.runningScheduleIds.has(id)) {
+        throw new ScheduleStateConflictError(`Schedule ${id} is already running`);
+      }
+      await this.runSchedule(schedule, this.now(), { manual: true });
+      return this.inspect(id);
+    } finally {
+      release?.();
     }
-    if (this.runningScheduleIds.has(id)) {
-      throw new ScheduleStateConflictError(`Schedule ${id} is already running`);
-    }
-    await this.runSchedule(schedule, this.now(), { manual: true });
-    return this.inspect(id);
   }
 
   async tick(): Promise<void> {
-    const now = this.now();
-    const schedules = await this.store.list();
-    for (const schedule of schedules) {
-      if (schedule.status !== "active" || !schedule.nextRunAt) {
-        continue;
+    const release = this.updateAdmission?.enter();
+    if (this.updateAdmission && !release) return;
+    try {
+      const now = this.now();
+      const schedules = await this.store.list();
+      for (const schedule of schedules) {
+        if (schedule.status !== "active" || !schedule.nextRunAt) {
+          continue;
+        }
+        if (this.runningScheduleIds.has(schedule.id)) {
+          continue;
+        }
+        if (shouldCompleteSchedule(schedule, now)) {
+          await this.completeScheduleIfDue(schedule.id, now);
+          continue;
+        }
+        if (new Date(schedule.nextRunAt).getTime() > now.getTime()) {
+          continue;
+        }
+        await this.runSchedule(schedule, now);
       }
-      if (this.runningScheduleIds.has(schedule.id)) {
-        continue;
-      }
-      if (shouldCompleteSchedule(schedule, now)) {
-        await this.completeScheduleIfDue(schedule.id, now);
-        continue;
-      }
-      if (new Date(schedule.nextRunAt).getTime() > now.getTime()) {
-        continue;
-      }
-      await this.runSchedule(schedule, now);
+    } finally {
+      release?.();
     }
   }
 

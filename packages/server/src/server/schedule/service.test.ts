@@ -39,6 +39,7 @@ import {
   type ScheduleServiceOptions,
 } from "./service.js";
 import { ScheduleStore } from "./store.js";
+import { UpdateAdmissionFence } from "../update-quiescence.js";
 import { ForegroundPromptStart } from "../agent/agent-run-state.js";
 import type {
   CreateScheduleInput,
@@ -346,6 +347,38 @@ describe("ScheduleService", () => {
     // ENOTEMPTY races when AgentManager flushes a snapshot mid-cleanup.
     await agentStorage.flush();
     await rm(tempDir, { recursive: true, force: true });
+  });
+
+
+  test("does not consume a due schedule while update admission is closed", async () => {
+    const updateAdmission = new UpdateAdmissionFence();
+    const runner = vi.fn(async () => ({ agentId: null, output: "done" }));
+    const service = createScheduleService({
+      paseoHome: tempDir,
+      logger: createTestLogger(),
+      agentManager: new AgentManager({ logger: createTestLogger() }),
+      agentStorage,
+      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+      now: () => now,
+      runner,
+      updateAdmission,
+    });
+    const created = await service.create({
+      prompt: "Fixture reminder",
+      cadence: { type: "every", everyMs: 60_000 },
+      target: { type: "new-agent", config: { provider: "claude", cwd: tempDir } },
+    });
+    now = new Date(now.getTime() + 60_000);
+    updateAdmission.close();
+    await service.tick();
+    await expect(service.runOnce(created.id)).rejects.toThrow("update_in_progress");
+    expect(runner).not.toHaveBeenCalled();
+    expect((await service.inspect(created.id)).nextRunAt).toEqual(created.nextRunAt);
+    expect(updateAdmission.pending).toBe(0);
+    updateAdmission.open();
+    await service.tick();
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(updateAdmission.pending).toBe(0);
   });
 
   test("ticks due schedules and records run history on disk", async () => {
