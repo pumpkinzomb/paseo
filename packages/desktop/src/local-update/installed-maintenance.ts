@@ -239,7 +239,7 @@ function assertCompletedMaintenanceBinding(
   // start a new server process; finalized live maintenance still requires an
   // exact registered original and live worker challenge, not the old PID.
   const registeredRestart = plan.precommit?.finalized === true &&
-    !plan.originalOffline && !plan.stranded &&
+    !plan.originalOffline && (!plan.stranded || isAtomicInterrupted0193Scope(plan.stranded)) &&
     (["uid", "home", "serverId", "listen", "version"] as const).every(
       (key) => receipt.instance[key] === c.original[key],
     );
@@ -288,6 +288,8 @@ function assertMaintenanceEndpoint(listen: string) {
   )
     throw Error("Maintenance endpoint invalid");
 }
+import { isAtomicInterrupted0193Scope } from "./atomic-interrupted-recovery-scope.js";
+
 const legacyMissingControl = {
   revision: "212754dfedb49d7b933aa7c63618a04fad96360d",
   version: "0.19.1",
@@ -297,7 +299,7 @@ const legacyMissingControl = {
 function assertLegacyFinalizedControl(plan: InstalledMaintenancePlan) {
   if (!plan.precommit?.legacyFinalizedControl) return;
   if (
-    !plan.precommit.finalized || plan.originalOffline || plan.stranded ||
+    !plan.precommit.finalized || plan.originalOffline || (plan.stranded && !isAtomicInterrupted0193Scope(plan.stranded)) ||
     plan.approval.capability.oldRevision !== legacyMissingControl.revision ||
     plan.installed.revision !== legacyMissingControl.revision ||
     plan.installed.version !== legacyMissingControl.version ||
@@ -310,7 +312,10 @@ function assertLegacyFinalizedControl(plan: InstalledMaintenancePlan) {
 function assertStrandedPlanBinding(plan: InstalledMaintenancePlan) {
   if (!plan.stranded) return;
   const versionsMatch = plan.precommit?.finalized
-    ? isFinalized32StrandedScope(plan.stranded) &&
+    ? isAtomicInterrupted0193Scope(plan.stranded)
+      ? plan.precommit?.legacyFinalizedControl === true && plan.installed.revision === legacyMissingControl.revision &&
+        plan.installed.version === "0.19.1" && plan.candidate.version === "0.19.3"
+      : isFinalized32StrandedScope(plan.stranded) &&
       plan.installed.version === finalized32StrandedRecovery.predecessorVersion &&
       plan.candidate.version === finalized32StrandedRecovery.correctedVersion
     : plan.installed.version === "0.16.12" && plan.candidate.version === "0.16.15";
@@ -527,7 +532,7 @@ async function inspectPrecommit(
     throw Error("Active installed offer is not strictly precommit");
   const staged = await readOptionalRecord(path.join(p.transaction, "approval.json"));
   const offer = approval.parse(JSON.parse(previousOffer.bytes));
-  if (legacyFinalizedControl && (!finalized || newScope || staged ||
+  if (legacyFinalizedControl && (!finalized || (newScope && !isAtomicInterrupted0193Scope(newScope)) || staged ||
       currentOriginal.version !== legacyMissingControl.version ||
       offer.capability.nextRevision !== legacyMissingControl.revision))
     throw Error("Legacy finalized control requires the exact completed offer and empty transaction");
@@ -850,7 +855,7 @@ export async function inspectInstalledMaintenance(
   const previousOffer = await maintenanceRecord(path.join(p.root, "approved-update.json"));
   const current = await maintenanceRecord(path.join(p.root, "daemon.json"));
   const before = await ports.assertOriginal(next.capability.original);
-  if (ports.legacyFinalizedControl && (before.offline || !archived || !finalized || precommit || stranded))
+  if (ports.legacyFinalizedControl && (before.offline || !archived || !finalized || precommit || (stranded && !isAtomicInterrupted0193Scope(stranded.scope))))
     throw Error("Legacy finalized control requires a live reviewed predecessor");
   if (before.offline && (!finalized || precommit || stranded))
     throw Error("Offline upgrade requires an empty transaction and a finalized predecessor");

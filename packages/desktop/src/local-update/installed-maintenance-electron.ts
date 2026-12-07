@@ -79,6 +79,7 @@ import {
   type MaintenanceChromiumProcess,
 } from "./maintenance-process-inventory.js";
 import { finalized32StrandedRecovery } from "./stranded-recovery-scope.js";
+import { isAtomicInterrupted0193Scope } from "./atomic-interrupted-recovery-scope.js";
 import { inspectRecordedOfflineWorker } from "./precommit-mailbox.js";
 const exec = promisify(execFile);
 class WaitingForNormalShutdown extends Error {}
@@ -884,7 +885,7 @@ export async function runInstalledMaintenanceElectron(
 const strandedReviewSchema = z
   .object({
     schemaVersion: z.literal(1),
-    purpose: z.enum(["review-stranded-corrected-0.16.15", "review-stranded-corrected-0.16.33"]),
+    purpose: z.enum(["review-stranded-corrected-0.16.15", "review-stranded-corrected-0.16.33", "review-stranded-corrected-0.19.3"]),
     rewind: installedOfflineRollbackPlanSchema,
     corrected: approvedMaintenanceCandidateSchema,
   })
@@ -896,7 +897,8 @@ function makeStrandedReview(rewind: StrandedReview["rewind"], input: unknown): S
   const c = corrected.capability;
   const old = rewind.interrupted.approval.capability;
   const finalized = rewind.interrupted.precommit?.finalized === true;
-  const correctedVersion = finalized ? finalized32StrandedRecovery.correctedVersion : "0.16.15";
+  const atomic = isAtomicInterrupted0193Scope({ interruptedToken: rewind.token, interruptedDigest: rewind.interruptedDigest });
+  const correctedVersion = atomic ? "0.19.3" : finalized ? finalized32StrandedRecovery.correctedVersion : "0.16.15";
   if (
     corrected.teamId !== rewind.interrupted.approval.teamId ||
     c.token === old.token ||
@@ -913,7 +915,7 @@ function makeStrandedReview(rewind: StrandedReview["rewind"], input: unknown): S
     );
   return strandedReviewSchema.parse({
     schemaVersion: 1,
-    purpose: finalized ? "review-stranded-corrected-0.16.33" : "review-stranded-corrected-0.16.15",
+    purpose: atomic ? "review-stranded-corrected-0.19.3" : finalized ? "review-stranded-corrected-0.16.33" : "review-stranded-corrected-0.16.15",
     rewind,
     corrected,
   });
@@ -982,6 +984,7 @@ async function publishStrandedSuccessorPlan(
       review.corrected,
       {
         verifyBundle: verifySignedInstalledBundle,
+        legacyFinalizedControl: isAtomicInterrupted0193Scope(scope) ? true : undefined,
         assertOriginal: async (original) => {
           await verifyReservation();
           if (!equal(original, review.rewind.interrupted.approval.capability.original))

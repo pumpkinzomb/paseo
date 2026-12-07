@@ -245,6 +245,14 @@ const finalizedStrandedScope = Object.freeze({
   originalVersion: "0.16.32",
   correctedVersion: "0.16.33",
 });
+const atomic0193Stranded = Object.freeze({
+  interruptedToken: "2566a6eb30f6bbd96700039a76c2fb57",
+  interruptedDigest: "89ab6fc3e9cdff50e0840ced65c3cfeaffcd22bcfece5940c5fb16956de1f6dd",
+  originalVersion: "0.19.1", correctedVersion: "0.19.3",
+});
+function isAtomic0193Stranded(scope: z.infer<typeof strandedContinuation>) {
+  return scope.interruptedToken === atomic0193Stranded.interruptedToken && scope.interruptedDigest === atomic0193Stranded.interruptedDigest;
+}
 function assertFinalizedStrandedScope(
   scope: z.infer<typeof strandedContinuation>,
   candidateToken: string,
@@ -252,13 +260,14 @@ function assertFinalizedStrandedScope(
   nextVersion: string | undefined,
   verifiedVersion: string | undefined,
 ) {
+  const expected = isAtomic0193Stranded(scope) ? atomic0193Stranded : finalizedStrandedScope;
   if (
     scope.interruptedToken === candidateToken ||
-    scope.interruptedToken !== finalizedStrandedScope.interruptedToken ||
-    scope.interruptedDigest !== finalizedStrandedScope.interruptedDigest ||
-    originalVersion !== finalizedStrandedScope.originalVersion ||
-    nextVersion !== finalizedStrandedScope.correctedVersion ||
-    verifiedVersion !== finalizedStrandedScope.correctedVersion
+    scope.interruptedToken !== expected.interruptedToken ||
+    scope.interruptedDigest !== expected.interruptedDigest ||
+    originalVersion !== expected.originalVersion ||
+    nextVersion !== expected.correctedVersion ||
+    verifiedVersion !== expected.correctedVersion
   )
     throw Error("Finalized predecessor stranded continuation scope changed");
 }
@@ -423,7 +432,7 @@ export async function assertContinuationPlan(bytes: string, marker: InstalledMai
     plan.precommit?.legacyFinalizedControl &&
     (!plan.precommit.finalized ||
       plan.precommit.previousApproval !== null ||
-      plan.stranded ||
+      (plan.stranded && !isAtomic0193Stranded(plan.stranded)) ||
       c.oldRevision !== "212754dfedb49d7b933aa7c63618a04fad96360d" ||
       c.original.version !== "0.19.1" ||
       plan.installed?.revision !== c.oldRevision ||
@@ -439,6 +448,8 @@ export async function assertContinuationPlan(bytes: string, marker: InstalledMai
       throw Error("Finalized predecessor cannot claim staged approval");
     const scope = plan.stranded;
     if (!scope) return "completed" as const;
+    if (isAtomic0193Stranded(scope) && !plan.precommit.legacyFinalizedControl)
+      throw Error("Atomic stranded continuation requires the exact legacy finalized control proof");
     assertFinalizedStrandedScope(
       scope,
       c.token,

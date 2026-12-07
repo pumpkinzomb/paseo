@@ -35,6 +35,18 @@ it("validates the exact signed legacy finalized-control continuation, not a fore
   try {
     await writeFile(join(home, "server-id"), serverId, { mode: 0o600 });
     await expect(check(plan)).resolves.toBe("completed");
+    const scope = {
+      interruptedToken: "2566a6eb30f6bbd96700039a76c2fb57",
+      interruptedDigest: "89ab6fc3e9cdff50e0840ced65c3cfeaffcd22bcfece5940c5fb16956de1f6dd",
+      reviewedRecovery: "f".repeat(64),
+    };
+    await expect(check({ ...plan, stranded: scope })).resolves.toEqual({ stranded: scope });
+    await expect(check({ ...plan, stranded: { ...scope, interruptedDigest: "0".repeat(64) } }))
+      .rejects.toThrow("Legacy finalized control continuation scope changed");
+    await expect(check({ ...plan, stranded: scope,
+      precommit: { ...plan.precommit, legacyFinalizedControl: undefined } }))
+      .rejects.toThrow("Atomic stranded continuation requires the exact legacy finalized control proof");
+
     await expect(check({ ...plan, precommit: { ...plan.precommit, finalized: undefined } }))
       .rejects.toThrow("Legacy finalized control continuation scope changed");
     await expect(check({ ...plan, installed: { ...plan.installed, asarSha256: "e".repeat(64) } }))

@@ -23,6 +23,13 @@ import {
   isFinalized32StrandedScope,
 } from "./stranded-recovery-scope.js";
 
+import { atomicInterrupted0193, isAtomicInterrupted0193Scope } from "./atomic-interrupted-recovery-scope.js";
+import { reviewAtomicInterrupted0193 } from "./atomic-interrupted-recovery.js";
+
+function isAtomic0193(plan: InstalledMaintenancePlan, digest: string) {
+  return isAtomicInterrupted0193Scope({ interruptedToken: plan.approval.capability.token, interruptedDigest: digest });
+}
+
 const hex = z.string().regex(/^[0-9a-f]{64}$/);
 const tokenSchema = z.string().regex(/^[0-9a-f]{32}$/);
 const inode = z.object({ dev: z.number(), ino: z.number() }).strict();
@@ -157,7 +164,13 @@ function officialPredecessor(plan: InstalledMaintenancePlan, interruptedDigest: 
   const finalized = plan.precommit?.finalized === true;
   const c = plan.approval.capability;
   const pinned = isFinalized32StrandedScope({ interruptedToken: c.token, interruptedDigest });
-  const versionsMatch = finalized
+  const atomic = isAtomic0193(plan, interruptedDigest);
+  const versionsMatch = atomic
+    ? finalized && plan.precommit?.legacyFinalizedControl === true &&
+      plan.precommit.previousApproval === null && plan.appReplacement === "atomic-exchange-v1" &&
+      plan.installed.revision === atomicInterrupted0193.predecessorRevision &&
+      plan.candidate.revision === atomicInterrupted0193.failedRevision
+    : finalized
     ? pinned &&
       plan.installed.version === finalized32StrandedRecovery.predecessorVersion &&
       plan.candidate.version === finalized32StrandedRecovery.interruptedVersion &&
@@ -165,7 +178,7 @@ function officialPredecessor(plan: InstalledMaintenancePlan, interruptedDigest: 
     : plan.installed.version === "0.16.12" && plan.candidate.version === "0.16.15";
   if (
     !plan.precommit ||
-    plan.appReplacement ||
+    (plan.appReplacement && !atomic) ||
     plan.stranded ||
     !versionsMatch ||
     plan.approval.capability.original.version !== plan.installed.version ||
@@ -350,11 +363,14 @@ async function verifyFinalized(
   ports: InstalledOfflineRollbackPorts,
 ) {
   const prior = await (ports.readArchivedApplied ?? readFinalizedInstalledHandoff)(userHome);
+  const original = plan.approval.capability.original;
+  const restartedOriginal = isAtomic0193(plan, maintenancePlanDigest(plan)) &&
+    (["uid", "home", "serverId", "listen", "version"] as const).every(key => prior.receipt.instance[key] === original[key]);
   if (
     !prior.finalization ||
     prior.receipt.token !== plan.previous.token ||
     prior.receipt.revision !== plan.installed.revision ||
-    !equal(prior.receipt.instance, plan.approval.capability.original) ||
+    (!equal(prior.receipt.instance, original) && !restartedOriginal) ||
     !equal(await directory(prior.directory), plan.precommit!.archived) ||
     hash(JSON.stringify(prior.finalization)) !== plan.precommit!.finalization ||
     Object.entries(plan.previous.files).some(
@@ -368,10 +384,11 @@ async function verifyFinalized(
 async function verifyPublishedPrefix(paths: Paths, plan: InstalledMaintenancePlan, digest: string) {
   const parent = path.join(paths.p.control, "journal");
   await maintenancePrivateDirectory(parent);
+  const atomic = isAtomic0193(plan, digest);
   const names = (await readdir(parent)).sort();
   if (names.length !== 7) throw Error("Rollback requires exactly the 00–06 published phases");
   for (const [i, name] of names.entries()) {
-    const phase = maintenancePhases[i];
+    const phase = atomic && i === 4 ? "exchange-prepared" : maintenancePhases[i];
     if (
       name !== `${String(i).padStart(2, "0")}-${phase}.json` ||
       !equal(JSON.parse((await maintenanceRecord(path.join(parent, name))).bytes), {
@@ -393,10 +410,10 @@ async function verifyPublishedPrefix(paths: Paths, plan: InstalledMaintenancePla
     .strict()
     .parse(JSON.parse(phase.bytes));
   const priorGenerations =
-    plan.precommit?.finalized === true ? [finalized32StrandedRecovery.priorGeneration] : [];
+    plan.precommit?.finalized === true && !atomic ? [finalized32StrandedRecovery.priorGeneration] : [];
   if (
     plan.precommit?.finalized === true &&
-    starting.generation !== finalized32StrandedRecovery.currentGeneration
+    starting.generation !== (atomic ? atomicInterrupted0193.generation : finalized32StrandedRecovery.currentGeneration)
   )
     throw Error("Reviewed finalized interruption generation changed");
   const { generationIntent, priorGenerationIntents, generationDirectories } =
@@ -471,11 +488,12 @@ async function verifyArchivedRollbackGenerations(
 ) {
   const current = z.string().uuid().parse(JSON.parse(plan.phase.bytes).generation);
   const finalized = plan.interrupted.precommit?.finalized === true;
-  const prior = finalized ? [finalized32StrandedRecovery.priorGeneration] : [];
+  const atomic = isAtomic0193(plan.interrupted, plan.interruptedDigest);
+  const prior = finalized && !atomic ? [finalized32StrandedRecovery.priorGeneration] : [];
   if (
-    (finalized && current !== finalized32StrandedRecovery.currentGeneration) ||
+    (finalized && current !== (atomic ? atomicInterrupted0193.generation : finalized32StrandedRecovery.currentGeneration)) ||
     !equal(Object.keys(plan.priorGenerationIntents ?? {}), prior) ||
-    Boolean(plan.generationDirectories) !== finalized
+    Boolean(plan.generationDirectories) !== (finalized && !atomic)
   )
     throw Error("Reviewed startup generation snapshots changed");
   const observed = await readUnacquiredRollbackGenerations(
@@ -488,7 +506,7 @@ async function verifyArchivedRollbackGenerations(
   if (
     !equal(observed.generationIntent, plan.generationIntent) ||
     !equal(observed.priorGenerationIntents, plan.priorGenerationIntents ?? {}) ||
-    (finalized && !equal(observed.generationDirectories, plan.generationDirectories))
+    (finalized && !atomic && !equal(observed.generationDirectories, plan.generationDirectories))
   )
     throw Error("Archived rollback generation evidence changed");
 }
@@ -548,6 +566,8 @@ export async function inspectInstalledOfflineRollback(
     throw Error("Interrupted reviewed plan changed");
   const interrupted = installedMaintenancePlanSchema.parse(JSON.parse(plan.bytes));
   officialPredecessor(interrupted, interruptedDigest);
+  const atomic = isAtomic0193(interrupted, interruptedDigest);
+  if (atomic) await reviewAtomicInterrupted0193(userHome, token, interruptedDigest);
   const c = interrupted.approval.capability;
   if (c.token !== token || maintenancePlanDigest(interrupted) !== interruptedDigest)
     throw Error("Interrupted plan identity changed");
@@ -563,7 +583,7 @@ export async function inspectInstalledOfflineRollback(
   };
   const executors = ownedInterruption(paths, interrupted, interruptedDigest, before);
   const takeover =
-    interrupted.precommit?.finalized === true
+    interrupted.precommit?.finalized === true && !atomic
       ? await readInterruptedOwnerTakeover(p.control, interruptedDigest, before)
       : undefined;
   for (const pid of executors) await ports.assertOffline(interrupted, pid);
@@ -668,7 +688,7 @@ export async function assertRewoundOfflineRollback(
 }
 
 async function verifyArchivedTakeover(control: string, plan: InstalledOfflineRollbackPlan) {
-  if (Boolean(plan.takeover) !== (plan.interrupted.precommit?.finalized === true))
+  if (Boolean(plan.takeover) !== (plan.interrupted.precommit?.finalized === true && !isAtomic0193(plan.interrupted, plan.interruptedDigest)))
     throw Error("Interrupted executor takeover review changed");
   if (
     plan.takeover &&
