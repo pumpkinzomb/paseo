@@ -98,7 +98,15 @@ export function registerPaseoProductGapTool(deps: Dependencies): void {
         return current?.agentId === route.agentId && current.workspaceId === route.workspaceId;
       };
       if (!route || !(await validDestination()))
-        return { content: [], structuredContent: { status: "maintenance_route_unavailable" } };
+        return {
+          content: [
+            {
+              type: "text",
+              text: "No active maintenance Lead is configured on this host. Nothing was sent. Surface the redacted finding in your current task instead of retrying this route.",
+            },
+          ],
+          structuredContent: { status: "maintenance_route_unavailable" },
+        };
       const { agentId } = route;
       if (agentId === callerAgentId)
         return {

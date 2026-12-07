@@ -9,6 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { manifestDigest, scanRelease } from "./dev-update-store.mjs";
+import { prepareProjectDependencies } from "./project-dependency-preparation.mjs";
 
 const app = process.env.PASEO_TEST_SIGNED_APP;
 const mode = process.env.PASEO_TEST_PROJECT_WORKER ?? "packaged";
@@ -17,6 +18,30 @@ const testOptions = { skip: !eligible, timeout: 120000 };
 const serverDist = "node_modules/@getpaseo/server/dist";
 const workerRelative = "scripts/managed-dependencies/project-dependency-preparation.mjs";
 const prefix = "paseo-packaged-worker-";
+
+test("default task placement does not exempt other host protection paths", async (t) => {
+  const home = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), prefix));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const contextDirectory = path.join(home, "dependency-preparations");
+  await fs.mkdir(contextDirectory, { mode: 0o700 });
+  for (const [index, [parts, protectWorkspaceParent]] of [
+    [["projects", "test", "task"], false],
+    [["worktrees", "test", "task"], true],
+  ].entries()) {
+    const root = path.join(home, ...parts);
+    await fs.mkdir(root, { recursive: true, mode: 0o700 });
+    const stat = await fs.lstat(root);
+    const preparationId = `fixture-${index}`;
+    const file = path.join(contextDirectory, preparationId + ".json");
+    await fs.writeFile(file, JSON.stringify({
+      preparation: { preparationId, root, rootDev: stat.dev, rootIno: stat.ino },
+      recipe: { donor: { id: "fixture" } },
+      protectedRoots: protectWorkspaceParent ? [home, path.dirname(root)] : [home],
+    }), { mode: 0o600 });
+    await assert.rejects(prepareProjectDependencies(file), /Task overlaps protected host data/);
+    assert.deepEqual(await fs.readdir(root), []);
+  }
+});
 
 function signedAppPaths() {
   assert.ok(

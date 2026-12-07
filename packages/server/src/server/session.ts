@@ -11049,7 +11049,7 @@ export class Session {
       serverId: this.serverId ?? "",
       registry: this.workspaceRegistry,
       runtime: this.workspaceSetupRuntime,
-      recipeAuthority: (record) => this.taskRecipeAuthority(record.projectId),
+      recipeAuthority: (record) => this.taskRecipeAuthority(record, true),
       signal,
       scope: () => {
         const caller = this.agentManager.getAgent(callerAgentId);
@@ -11059,7 +11059,7 @@ export class Session {
       admit: (workspaceId) =>
         this.agentManager.taskFinalizationGate.admitAutonomousSetup(workspaceId),
       prepare: (workspaceId, setupSignal, validateScope) =>
-        this.prepareTaskDependencies(workspaceId, setupSignal, validateScope),
+        this.prepareTaskDependencies(workspaceId, setupSignal, validateScope, true),
       verifyReady: (workspaceId) =>
         assertManagedTaskRuntimeReady(this.workspaceRegistry, this.serverId, workspaceId),
       report: (workspace, status, error) => {
@@ -11088,16 +11088,43 @@ export class Session {
     });
   }
 
-  private taskRecipeAuthority(projectId: string) {
+  private taskMayUseAutomaticDonor(
+    record: PersistedWorkspaceRecord,
+    configured: boolean | undefined,
+    hasManualDonor: boolean,
+    requestedByWorker: boolean,
+  ) {
+    return Boolean(
+      this.serverId &&
+        process.platform === "darwin" &&
+        process.arch === "arm64" &&
+        !record.externalTaskPlacement &&
+        !record.externalOwnerTaskOrigin &&
+        (configured === true ||
+          // A bound worker explicitly asked to set up its own task. When no recipe
+          // is configured, try the existing offline, lockfile-only npm path.
+          (configured === undefined &&
+            requestedByWorker &&
+            !hasManualDonor &&
+            !process.env.PASEO_WORKTREE_DEPENDENCY_CONTEXT)),
+    );
+  }
+
+  private taskRecipeAuthority(record: PersistedWorkspaceRecord, requestedByWorker: boolean) {
     const config = this.daemonConfigStore.get();
     const manual =
       projectDependencyRecipeAuthority(
-        selectProjectDependencyRecipe(config, projectId, this.serverId),
+        selectProjectDependencyRecipe(config, record.projectId, this.serverId),
         true,
       ) ?? undefined;
-    return config.automaticProjectDependencyDonors?.[projectId] === true
+    return this.taskMayUseAutomaticDonor(
+      record,
+      config.automaticProjectDependencyDonors?.[record.projectId],
+      manual !== undefined,
+      requestedByWorker,
+    )
       ? createHash("sha256")
-          .update(JSON.stringify(["automatic-npm-v1", projectId, manual]))
+          .update(JSON.stringify(["automatic-npm-v1", record.projectId, manual]))
           .digest("hex")
       : manual;
   }
@@ -11106,6 +11133,7 @@ export class Session {
     workspaceId: string,
     signal: AbortSignal,
     validateScope?: () => Promise<void>,
+    requestedByWorker = false,
   ): Promise<boolean> {
     await validateScope?.();
     const record = await this.workspaceRegistry.get(workspaceId);
@@ -11113,15 +11141,15 @@ export class Session {
     const selectRecipe = (projectId: string | undefined) =>
       selectProjectDependencyRecipe(this.daemonConfigStore.get(), projectId, this.serverId);
     const manual = selectRecipe(record.projectId);
-    const policy = this.taskRecipeAuthority(record.projectId);
+    const policy = this.taskRecipeAuthority(record, requestedByWorker);
     const prior = record.managedDependencyPreparation;
     const automatically =
-      this.serverId &&
-      process.platform === "darwin" &&
-      process.arch === "arm64" &&
-      this.daemonConfigStore.get().automaticProjectDependencyDonors?.[record.projectId] === true &&
-      !record.externalTaskPlacement &&
-      !record.externalOwnerTaskOrigin &&
+      this.taskMayUseAutomaticDonor(
+        record,
+        this.daemonConfigStore.get().automaticProjectDependencyDonors?.[record.projectId],
+        manual !== null && manual !== undefined,
+        requestedByWorker,
+      ) &&
       (!prior ||
         (prior.projectId &&
           prior.recipeFingerprint !== projectDependencyRecipeAuthority(manual, true)));
@@ -11172,7 +11200,7 @@ export class Session {
       },
       ...configured,
       current: () =>
-        this.taskRecipeAuthority(record.projectId) === policy &&
+        this.taskRecipeAuthority(record, requestedByWorker) === policy &&
         (automatically ||
           projectDependencyRecipeAuthority(selectRecipe(record.projectId), projectScoped) ===
             authority),
@@ -11181,7 +11209,7 @@ export class Session {
         const latestRecord = await this.workspaceRegistry.get(workspaceId);
         if (
           latestRecord?.projectId !== record.projectId ||
-          this.taskRecipeAuthority(record.projectId) !== policy
+          this.taskRecipeAuthority(latestRecord, requestedByWorker) !== policy
         )
           throw new TaskDependencySetupError(
             "recipe_changed",

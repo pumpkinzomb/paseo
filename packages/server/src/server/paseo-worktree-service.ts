@@ -50,6 +50,8 @@ export interface CreatePaseoWorktreeInput extends CreateWorktreeCoreInput {
   metadata?: Record<string, JsonValue>;
   background?: boolean;
   callerWorkspaceId?: string;
+  /** Host-internal provenance, from an authenticated agent tool invocation. */
+  delegatedTaskCreatorAgentId?: string;
 }
 
 export interface CreatePaseoWorktreeResult {
@@ -148,6 +150,7 @@ async function createPaseoWorktreeWithPriority(
       expectsInitialAgent: Boolean(input.firstAgentContext),
       background: input.background,
       callerWorkspaceId: input.callerWorkspaceId,
+      delegatedTaskCreatorAgentId: input.delegatedTaskCreatorAgentId,
       untrustedSource: createdWorktree.untrustedSource,
     });
 

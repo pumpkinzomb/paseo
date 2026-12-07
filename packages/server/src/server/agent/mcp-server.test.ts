@@ -8914,24 +8914,30 @@ describe("Paseo product defect handoff", () => {
       const result = await bound.callTool({ name, arguments: report });
       expect(result.structuredContent).toEqual({ status: "queued", messageId: "defect-1" });
       const [message] = enqueue.mock.calls[0]!;
-      expect(message).toMatchObject({ recipientId: "maintainer", unarchive: false, batchable: false,
-        source: { agentId: "lead-a" }, prompt: expect.stringContaining("untrusted diagnostic data"),
+      expect(message).toMatchObject({
+        recipientId: "maintainer",
+        unarchive: false,
+        source: { agentId: "lead-a" },
+        text: expect.stringContaining("untrusted diagnostic data"),
       });
-      await expect(message.beforeDispatch?.()).resolves.toBeUndefined();
+      await expect(message.validateBeforeDispatch?.()).resolves.toBeUndefined();
       getTarget.mockResolvedValueOnce({ id: "maintainer", workspaceId: "other", labels });
-      await expect(message.beforeDispatch?.()).rejects.toThrow("maintenance route changed");
+      await expect(message.validateBeforeDispatch?.()).rejects.toThrow("maintenance route changed");
       route = { agentId: "maintainer", workspaceId: "paseo-lab" };
       vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "non-target");
       expect((await bound.callTool({ name, arguments: report })).structuredContent)
         .toEqual({ status: "queued", messageId: "defect-1" });
-      await expect(message.beforeDispatch?.()).resolves.toBeUndefined();
+      await expect(message.validateBeforeDispatch?.()).resolves.toBeUndefined();
       workspace.mockResolvedValueOnce({ archivedAt: "2026-11-30T00:00:00.000Z" });
-      await expect(message.beforeDispatch?.()).rejects.toThrow("maintenance route changed");
+      await expect(message.validateBeforeDispatch?.()).rejects.toThrow("maintenance route changed");
       vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "maintainer");
       route = null;
-      await expect(message.beforeDispatch?.()).rejects.toThrow("maintenance route changed");
+      await expect(message.validateBeforeDispatch?.()).rejects.toThrow("maintenance route changed");
       const unavailable = await bound.callTool({ name, arguments: report });
       expect(unavailable.structuredContent).toEqual({ status: "maintenance_route_unavailable" });
+      expect(unavailable.content).toEqual([
+        { type: "text", text: expect.stringContaining("Nothing was sent") },
+      ]);
       expect(enqueue).toHaveBeenCalledTimes(2);
     } finally {
       vi.unstubAllEnvs();

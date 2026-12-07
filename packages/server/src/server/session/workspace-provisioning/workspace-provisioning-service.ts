@@ -77,6 +77,7 @@ export interface CreateWorktreeWorkspaceInput {
   untrustedSource?: UntrustedWorkspaceSource;
   background?: boolean;
   callerWorkspaceId?: string;
+  delegatedTaskCreatorAgentId?: string;
 }
 
 export interface NativeWorktreeCandidate {
@@ -356,6 +357,20 @@ export function createWorkspaceProvisioningService(deps: {
     const cwd = resolve(input.cwd);
     const worktreeRoot = resolve(input.worktreeRoot);
     const timestamp = new Date().toISOString();
+    const placement = await resolveCreationMetadata(input);
+    const parent = placement.parentWorkspaceId && input.delegatedTaskCreatorAgentId
+      ? await workspaceRegistry.get(placement.parentWorkspaceId)
+      : null;
+    const creatorAgent =
+      deps.serverId &&
+      input.delegatedTaskCreatorAgentId &&
+      input.workspacePurpose === "task" &&
+      !input.untrustedSource &&
+      parent &&
+      !parent.archivedAt &&
+      !parent.untrustedSource
+        ? { serverId: deps.serverId, agentId: input.delegatedTaskCreatorAgentId }
+        : undefined;
     const workspace = createPersistedWorkspaceRecord({
       workspaceId: input.workspaceId ?? generateWorkspaceId(),
       projectId: project.projectId,
@@ -374,7 +389,8 @@ export function createWorkspaceProvisioningService(deps: {
       createdAt: timestamp,
       updatedAt: timestamp,
       ...(input.untrustedSource ? { untrustedSource: input.untrustedSource } : {}),
-      ...(await resolveCreationMetadata(input)),
+      ...placement,
+      ...(creatorAgent ? { creatorAgent } : {}),
     });
     return { workspace, sourceCwd };
   }

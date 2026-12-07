@@ -554,12 +554,14 @@ lint/format inputs, and generated declarations can differ after a clean build.
 Caches are not code or rollback copies; they can be removed when a development
 workspace is retired. They are removed with `.lab` before release promotion.
 
-#### Optional automatic npm donor preparation
+#### Automatic npm donor preparation
 
-A host manager can enable one project in Project storage management or patch
-`daemon.automaticProjectDependencyDonors` with `{ "<project-id>": true }`. Other
-projects keep their own settings. The default is off. A trusted registered task
-on the internal workspace volume can create one donor for its committed
+When a worker calls `ensure_task_dependencies` for its own registered task and
+the project has no configured donor, the host can try offline npm preparation.
+An explicit `false` for the project disables this fallback. To explicitly opt
+the project into automatic npm donors, use Project storage management or patch
+`daemon.automaticProjectDependencyDonors` with `{ "<project-id>": true }`.
+A trusted registered task on the internal workspace volume can create one donor for its committed
 dependency inputs and reuse it across tasks. Changes to dependency inputs use a
 new cache entry; it cannot overwrite older donors or adopt existing
 `node_modules`. This first automatic path uses the host's Homebrew npm, the

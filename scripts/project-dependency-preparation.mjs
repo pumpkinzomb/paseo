@@ -130,7 +130,7 @@ export async function physicalPreparationProtection(
   return fs.realpath(value);
 }
 
-async function validateTarget(context) {
+async function validateTarget(contextFile, context) {
   const { preparation: prep, recipe } = context;
   const root = prep.root;
   const stat = await fs.lstat(root);
@@ -142,10 +142,20 @@ async function validateTarget(context) {
     !recipe?.donor
   )
     throw Error("Preparation root or recipe changed");
+  const contextDirectory = path.dirname(contextFile);
+  const home = path.dirname(contextDirectory);
+  // The daemon's canonical default placement is home/worktrees/<project>/<task>.
+  // The issued inode must match above. Do not exempt custom paths, symlinks,
+  // the dependency donor, or any other protected directory inside daemon home.
+  const defaultDaemonWorktree =
+    path.basename(contextDirectory) === "dependency-preparations" &&
+    path.basename(contextFile) === prep.preparationId + ".json" &&
+    path.dirname(path.dirname(root)) === path.join(home, "worktrees");
   for (const value of context.protectedRoots) {
     const protectedRoot = await physicalPreparationProtection(value).catch(() => {
       throw Error("Dependency protection path unavailable");
     });
+    if (defaultDaemonWorktree && value === home && protectedRoot === home) continue;
     // A protected packaged runtime is never the exempt source checkout.
     if (protectedRoot === prep.sourceRoot && protectedRoot !== process.resourcesPath) continue;
     if (
@@ -263,7 +273,7 @@ async function kernelFenceContext(contextFile, context, issued, syncParents = fa
     ino: preparation.rootIno,
   };
   const beforeAdopting = async () => {
-    await validateTarget(context);
+    await validateTarget(contextFile, context);
     const observed = await readPrivateFile(contextFile, contextMaxBytes);
     if (
       !observed.bytes.equals(issued) ||
@@ -311,7 +321,7 @@ async function kernelFenceContext(contextFile, context, issued, syncParents = fa
 export async function probeProjectDependencyFence(contextFile) {
   const issued = (await readPrivateFile(contextFile, contextMaxBytes)).bytes;
   const context = JSON.parse(issued.toString("utf8"));
-  await validateTarget(context);
+  await validateTarget(contextFile, context);
   await enterProjectDependencyKernelFence({
     ...(await kernelFenceContext(contextFile, context, issued)),
     probe: true,
@@ -370,7 +380,7 @@ export async function verifyFailedProjectDependencyScratch(contextFile, expected
     prep.receipt
   )
     throw Error("Failed dependency preparation context changed");
-  await validateTarget(context);
+  await validateTarget(contextFile, context);
   const root = prep.root;
   const registry = path.join(path.dirname(contextFile), "owned-scratch-v1");
   for (const file of [
@@ -392,14 +402,14 @@ export async function verifyFailedProjectDependencyScratch(contextFile, expected
     binding: writer,
     authority: path.join(path.dirname(contextFile), "writer-kernel-v1"),
     beforeAdopting: async () => {
-      await validateTarget(context);
+      await validateTarget(contextFile, context);
       await assertEmptyDependencies(root);
     },
   });
   if (!kernel) throw Error("Exclusive failed dependency inspection unavailable");
   async function current() {
     await kernel.assert();
-    await validateTarget(context);
+    await validateTarget(contextFile, context);
     if (!(await readPrivateFile(contextFile, contextMaxBytes)).bytes.equals(issued))
       throw Error("Exact preparation context changed");
     return true;
@@ -437,7 +447,7 @@ export async function prepareProjectDependencies(
   const context = JSON.parse(issued.toString("utf8"));
   const { preparation: prep, recipe } = context;
   const root = prep.root;
-  await validateTarget(context);
+  await validateTarget(contextFile, context);
   onPhase("prior-tree");
   const anchor = path.join(root, ".lab", "project-dependency-preparation.json");
   const receiptFile = path.join(root, ".managed-dependencies.json");
@@ -453,7 +463,7 @@ export async function prepareProjectDependencies(
   const legacy = kernel ? null : await fs.open(lockPath, "wx", 0o600);
   const lockIdentity = legacy ? await legacy.stat() : undefined;
   async function assertIssued() {
-    await validateTarget(context);
+    await validateTarget(contextFile, context);
     if (!(await readPrivateFile(contextFile, contextMaxBytes)).bytes.equals(issued))
       throw Error("Exact preparation context changed");
     if (kernel) await kernel.assert();

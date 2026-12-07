@@ -1718,7 +1718,7 @@ function createToolCatalog(
       {
         title: "Ensure dependencies for this task",
         description:
-          "Prepare or verify only your own trusted registered Paseo task. Joins in-flight setup, then makes at most one automatic native retry with the existing sealed project donor when safe. If preparing, do source-only work or check once after progress; if blocked, preserve the files, report the specific reason once, and do not retry in a loop or ask another agent to reopen the same task.",
+          "Prepare or verify your own registered task checkout, not a task supervised from another session. Joins in-flight setup, then makes at most one native retry using the verified project donor or the supported offline npm fallback. If preparing, do source-only work or check once after progress; if blocked, preserve the files, report the specific reason once, and do not retry in a loop or ask another agent to reopen the same task.",
         inputSchema: z.object({}).strict(),
         outputSchema: {
           status: z.enum(["ready", "preparing", "blocked"]),
@@ -2267,6 +2267,11 @@ function createToolCatalog(
                 title: parsedArgs.title,
                 firstAgentContext: { prompt: parsedArgs.initialPrompt },
                 ...workspaceBackgroundIntent(parsedArgs.background),
+                // The legacy caller selector can request worktree creation but
+                // cannot mint provenance used by the native task tools.
+                ...(options.agentCallerBound && caller?.workspaceId
+                  ? { delegatedTaskCreatorAgentId: caller.id }
+                  : {}),
               },
             );
             if (!result.ok) throw result.cause;

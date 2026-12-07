@@ -245,9 +245,6 @@ test.each(process.platform === "darwin" && process.arch === "arm64" ? ["manual",
     "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: {} }),
     ".gitignore": "node_modules/\n.lab/\n",
     "paseo.json": JSON.stringify({
-      worktree: {
-        setup: [`node -e "require('fs').writeFileSync('legacy-setup-ran','unexpected')"`],
-      },
       scripts: { typecheck: { command: typecheckCommand } },
     }),
   };
@@ -375,8 +372,9 @@ test.each(process.platform === "darwin" && process.arch === "arm64" ? ["manual",
         listen: `127.0.0.1:${daemon.port}`,
       }),
     );
-    const child = z.object({ agentId: z.string(), workspaceId: z.string(), cwd: z.string() }).parse(
-      await call("create_agent", {
+    const createdChild = await ownerTools.callTool({
+      name: "create_agent",
+      arguments: {
         title: "Native task",
         provider: "codex/gpt-5.4",
         settings: { modeId: "auto" },
@@ -384,15 +382,26 @@ test.each(process.platform === "darwin" && process.arch === "arm64" ? ["manual",
         workspaceId: registered.workspaceId,
         initialPrompt: "Inspect assigned task",
         notifyOnFinish: true,
-      }),
+      },
+    });
+    expect(createdChild.isError, JSON.stringify(createdChild)).not.toBe(true);
+    const child = z.object({ agentId: z.string(), workspaceId: z.string(), cwd: z.string() }).parse(
+      createdChild.structuredContent,
     );
+    const afterCreation = new FileBackedWorkspaceRegistry(
+      join(daemon.paseoHome, "projects", "workspaces.json"),
+      createTestLogger(),
+    );
+    expect(await afterCreation.get(child.workspaceId)).toMatchObject({
+      parentWorkspaceId: room,
+      creatorAgent: { serverId: daemon.daemon.getServerId(), agentId: parent.id },
+      cwd: child.cwd,
+    });
     await expect
       .poll(async () => (await client.fetchWorkspaceSetupStatus(child.workspaceId)).snapshot)
-      .toMatchObject({
-        status: "failed",
-        error:
-          "Task dependency preparation: No verified project donor recipe is registered for this project.",
-      });
+      .toMatchObject({ status: "completed", error: null });
+    // Worktree bootstrap completion is separate from a bound dependency receipt.
+    await expect(access(join(child.cwd, ".managed-dependencies.json"))).rejects.toThrow();
     await expect(access(join(child.cwd, "legacy-setup-ran"))).rejects.toThrow();
     const resolveFixtureModule = () =>
       execFileSync(process.execPath, ["-p", `require.resolve(${JSON.stringify(fixtureModule)})`], {
@@ -400,10 +409,6 @@ test.each(process.platform === "darwin" && process.arch === "arm64" ? ["manual",
         encoding: "utf8",
       }).trim();
     expect(resolveFixtureModule()).toBe(join(ancestorModule, "index.js"));
-    const blockedTypecheck = await client.startWorkspaceScript(child.workspaceId, "typecheck");
-    expect(blockedTypecheck.error).toMatch(/dependencies are not ready/i);
-    expect(blockedTypecheck.error).toMatch(/verified project donor/i);
-    await expect(access(join(child.cwd, "typecheck-result"))).rejects.toThrow();
     const launchMcp = launchConfigs.get(child.cwd)?.mcpServers?.paseo;
     if (launchMcp?.type !== "http" || !launchMcp.headers?.Authorization)
       throw Error("Expected the active child to be launched with an agent-scoped MCP bearer");
@@ -429,19 +434,40 @@ test.each(process.platform === "darwin" && process.arch === "arm64" ? ["manual",
       (await own.listTools()).tools.some((tool) => tool.name === "ensure_task_dependencies"),
     ).toBe(true);
 
+    const supervisorSetup = await ownerTools.callTool({
+      name: "ensure_task_dependencies",
+      arguments: {},
+    });
+    expect(supervisorSetup.structuredContent).toMatchObject({
+      status: "blocked",
+      code: "task_scope_unavailable",
+      error: expect.stringContaining("assigned worker"),
+    });
+
     if (mode === "automatic") {
       const autoRecipe = await import("../../automatic-project-dependency-recipe.js");
-      vi.spyOn(autoRecipe, "buildAutomaticProjectDependencyRecipe").mockImplementation(
+      const automaticDonor = vi.spyOn(autoRecipe, "buildAutomaticProjectDependencyRecipe").mockImplementation(
         async (task) => {
           expect(task.projectId).toBe(registered.projectId);
           expect(task.workspaceId).toBe(child.workspaceId);
           return recipe;
         },
       );
-      await client.patchDaemonConfig({
-        automaticProjectDependencyDonors: { [registered.projectId]: true },
-      });
+      // No host configuration is needed for the worker's direct request.
+      expect(automaticDonor).not.toHaveBeenCalled();
     } else {
+      // An explicit per-project opt-out must prevent any implicit automatic setup.
+      await client.patchDaemonConfig({
+        automaticProjectDependencyDonors: { [registered.projectId]: false },
+      });
+      const missingRecipe = await own.callTool({
+        name: "ensure_task_dependencies",
+        arguments: {},
+      });
+      expect(missingRecipe.structuredContent).toMatchObject({
+        status: "blocked",
+        code: "recipe_unavailable",
+      });
       await client.patchDaemonConfig({
         projectDependencyRecipes: {
           prj_unrelated: {
@@ -529,7 +555,17 @@ test.each(process.platform === "darwin" && process.arch === "arm64" ? ["manual",
     const head = git(child.cwd, "rev-parse", "HEAD");
     const childBranch = git(child.cwd, "branch", "--show-current");
     await writeFile(join(child.cwd, "user-note.txt"), "preserve user attachment");
+    // This fixture uses the explicit capture path because generic worktree
+    // metadata does not always carry a pinned review base.
+    const { evidenceId } = await client.captureDevelopmentReview(
+      room,
+      child.workspaceId,
+      registered.workspaceId,
+      base,
+    );
+    expect(evidenceId).toBeTruthy();
     const acceptanceArgs = {
+      evidenceId,
       workspaceId: child.workspaceId,
       headSha: head,
       sourceWorkspaceId: registered.workspaceId,

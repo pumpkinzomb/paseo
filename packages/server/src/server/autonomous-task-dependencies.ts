@@ -20,7 +20,7 @@ const blocked = (code: string, error: string): Blocked => ({ status: "blocked", 
 const scopeFailure = () =>
   blocked(
     "task_scope_unavailable",
-    "Only the active agent's own trusted, registered task may prepare dependencies.",
+    "This session is not bound to its own active registered task checkout. Call this from the assigned worker in that checkout, not from the supervising Lead's source or chat workspace.",
   );
 const finalizationFailure = () =>
   blocked(
