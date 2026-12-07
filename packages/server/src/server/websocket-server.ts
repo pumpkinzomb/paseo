@@ -1434,6 +1434,9 @@ export class VoiceAssistantWebSocketServer {
     this.connectedClientsNotifier.notify();
   }
 
+  /** Fail closed until bootstrap installs the host's completion-delivery inventory. */
+  hasPendingTaskDelivery: (agentId: string) => boolean = () => true;
+
   private readonly completionRechecks = new Set<string>();
   private unsubscribeCompletionEvents?: () => void;
   private completionSession?: Session;
@@ -2203,6 +2206,7 @@ export class VoiceAssistantWebSocketServer {
       hubRelationships: options.hubRelationships,
       scriptRuntimeStore: this.scriptRuntimeStore ?? undefined,
       workspaceSetupObservation: this.workspaceSetupObservation,
+      hasPendingTaskDelivery: (id) => this.hasPendingTaskDelivery(id),
       workspaceSetupRuntime: this.workspaceSetupRuntime,
       workspaceArchiveOperations: this.workspaceArchiveOperations,
       onBranchChanged: this.onBranchChanged ?? undefined,

@@ -2281,6 +2281,7 @@ async function assemblePaseoDaemon({
             });
             restartRecovery.resumePending();
             await finishSubscriptions.start();
+            wsServer.hasPendingTaskDelivery = (id) => finishSubscriptions.hasPendingForAgent(id);
             await changeRequestWatches.start();
             await listeners.apply(config.listen);
             wsServer.beginAcceptingConnections();

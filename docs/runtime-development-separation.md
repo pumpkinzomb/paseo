@@ -471,7 +471,9 @@ user setup scripts, grant consent, affect a pending completion or overwrite an
 existing unverified dependency tree. Ready means the server receipt, frozen
 inputs and task-local paths still verify; it does not periodically hash all
 package contents. If setup is pending or blocked, continue source-only work
-and do not substitute libraries from the source checkout.
+and do not substitute libraries from the source checkout. Keep the generated
+`/.managed-dependencies.json` receipt ignored by Git so clean worktree removal
+does not mistake it for unpublished work.
 
 The packaged worker uses physical filesystem checks, even though the daemon is
 loaded from Electron's virtual ASAR directory. The worker protects the real

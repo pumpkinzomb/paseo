@@ -243,7 +243,7 @@ test.each(process.platform === "darwin" && process.arch === "arm64" ? ["manual",
     "fixture-typecheck.cjs": typecheckFixture,
     "package.json": JSON.stringify({ name: "native-fixture", version: "1.0.0", workspaces: [] }),
     "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: {} }),
-    ".gitignore": "node_modules/\n.lab/\n",
+    ".gitignore": "node_modules/\n.lab/\n/.managed-dependencies.json\n",
     "paseo.json": JSON.stringify({
       scripts: { typecheck: { command: typecheckCommand } },
     }),
@@ -619,7 +619,10 @@ test.each(process.platform === "darwin" && process.arch === "arm64" ? ["manual",
     applied = head;
     await expect
       .poll(
-        async () => (await client.getWorkspaceTaskFinalization(child.workspaceId)).task?.phase,
+        async () => {
+          const { task, completion } = await client.getWorkspaceTaskFinalization(child.workspaceId);
+          return task?.phase ?? `completion: ${completion?.state} (${completion?.reason})`;
+        },
         { timeout: 30000 },
       )
       .toBe("retired");

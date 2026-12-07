@@ -71,6 +71,7 @@ CLAUDE.local.md
 **/.tanstack/
 
 # Local agent/tooling artifacts (do not commit)
+/.managed-dependencies.json
 PLAN.md
 .valknut/
 valknut-report.html/

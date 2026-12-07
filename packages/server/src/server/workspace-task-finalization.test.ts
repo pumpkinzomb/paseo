@@ -593,6 +593,51 @@ it("preserves ignored user data rather than classifying every clean worktree as 
   expect(f.state.archives).toBe(0);
 });
 
+it("preserves ignored user work beside disposable output across finalizer restart", async () => {
+  const f = await fixture();
+  await writeFile(
+    path.join(f.source, ".git/info/exclude"),
+    ".lab-config.json\npackages/cli/dist/\nprivate-notes.txt\n",
+  );
+  const generated = path.join(f.task, "packages/cli/dist/index.js");
+  const note = path.join(f.task, "private-notes.txt");
+  await mkdir(path.dirname(generated), { recursive: true });
+  await writeFile(generated, "generated");
+  await writeFile(note, "preserve my work");
+  const intent = await f.service.declareComplete("task", f.head);
+  await f.service.reconcileCompletions();
+
+  const registry = new FileBackedWorkspaceRegistry(f.registryPath, f.logger);
+  const restarted = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    registry,
+    archive: async (id) => {
+      await f.deps.archive(id);
+      await registry.archive(id, new Date().toISOString());
+    },
+  });
+  await restarted.reconcileCompletions(Date.now() + 60_000);
+  expect((await registry.get("task"))?.taskCompletion).toMatchObject({
+    state: "blocked",
+    task: { id: intent.task.id },
+    reason: expect.stringContaining("Unclassified ignored task data"),
+  });
+  expect(f.state.archives).toBe(0);
+  expect(await readFile(note, "utf8")).toBe("preserve my work");
+  expect(await readFile(generated, "utf8")).toBe("generated");
+
+  const retained = path.join(f.root, "retained-note.txt");
+  await rename(note, retained);
+  await restarted.reconcileCompletions(Date.now() + 600_000);
+  expect((await registry.get("task"))?.taskCompletion).toMatchObject({
+    state: "retired",
+    task: { id: intent.task.id },
+  });
+  expect(f.state.archives).toBe(1);
+  await expect(access(generated)).rejects.toThrow();
+  expect(await readFile(retained, "utf8")).toBe("preserve my work");
+});
+
 it("legacy labels alone grant no retirement; reviewed host intent supports unanimous provider-segment and internal-parent evidence", async () => {
   const f = await fixture(),
     principal = {};
