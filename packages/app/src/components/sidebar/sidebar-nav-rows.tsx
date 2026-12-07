@@ -1,22 +1,10 @@
 import { router, usePathname } from "expo-router";
-import { CalendarClock, History, Plus, Search, SquarePen } from "lucide-react-native";
-import {
-  memo,
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentType,
-  type ReactNode,
-} from "react";
+import { CalendarClock, History, Plus, Search } from "lucide-react-native";
+import { memo, useCallback, useMemo, useRef, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
-import { LeadCreationSheet } from "@/default-assistant/lead-creation-sheet";
-import type { LeadCreationTarget } from "@/default-assistant/lead-creation";
-import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
-import { useHosts } from "@/runtime/host-runtime";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import { canCreateWorktreeForProjectKind } from "@/projects/host-projects";
@@ -142,44 +130,6 @@ const SidebarNewWorkspaceRow = memo(function SidebarNewWorkspaceRow({
   );
 });
 
-const SidebarNewLeadRow = memo(function SidebarNewLeadRow({
-  onBeforeNavigate,
-}: SidebarNavRowProps) {
-  const { t } = useTranslation();
-  const active = useActiveWorkspaceSelection();
-  const localServerId = useLocalDaemonServerId();
-  const hosts = useHosts();
-  const serverId = active?.serverId ?? localServerId ?? hosts[0]?.serverId ?? null;
-  const workspace = useWorkspace(active?.serverId ?? null, active?.workspaceId ?? null);
-  const [target, setTarget] = useState<LeadCreationTarget | null>(null);
-  const close = useCallback(() => setTarget(null), []);
-  const open = useCallback(() => {
-    if (!serverId) return;
-    setTarget({
-      serverId,
-      hostLabel: hosts.find((host) => host.serverId === serverId)?.label ?? serverId,
-      workspaceId: active?.workspaceId,
-      workspaceLabel: workspace?.title ?? workspace?.name ?? workspace?.projectDisplayName,
-      cwd: workspace?.workspaceDirectory,
-    });
-  }, [active?.workspaceId, hosts, serverId, workspace]);
-  if (!serverId) return null;
-  return (
-    <>
-      <SidebarHeaderRow
-        icon={SquarePen}
-        label={t(builtinSidebarNavLabelKey("new-lead"))}
-        onPress={open}
-        testID="sidebar-new-lead"
-        variant="compact"
-      />
-      {target ? (
-        <LeadCreationSheet target={target} onClose={close} onCreated={onBeforeNavigate} />
-      ) : null}
-    </>
-  );
-});
-
 function SidebarHistoryRow({ onBeforeNavigate }: SidebarNavRowProps) {
   const { t } = useTranslation();
   const pathname = usePathname();
@@ -242,7 +192,6 @@ function SidebarSchedulesRow({ onBeforeNavigate }: SidebarNavRowProps) {
 
 const BUILTIN_ROWS: Record<BuiltinSidebarNavId, ComponentType<SidebarNavRowProps>> = {
   "new-workspace": SidebarNewWorkspaceRow,
-  "new-lead": SidebarNewLeadRow,
   history: SidebarHistoryRow,
   search: SidebarSearchRow,
   schedules: SidebarSchedulesRow,

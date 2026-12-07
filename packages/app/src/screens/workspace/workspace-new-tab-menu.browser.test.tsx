@@ -1,5 +1,5 @@
 import React from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { Text } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -8,6 +8,9 @@ import type { LeadCreationTarget } from "@/default-assistant/lead-creation";
 import { WorkspaceNewTabMenuContent } from "./workspace-new-tab-menu";
 
 const launch = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/use-shortcut-keys", () => ({
+  useShortcutKeys: (id: string | null) => (id === "new-lead" ? [["mod", "shift", "L"]] : null),
+}));
 vi.mock("@/workspace-tabs/launcher", () => ({
   useWorkspaceTabLaunchCatalog: () => [
     {
@@ -54,6 +57,7 @@ it("opens the exact workspace Lead picker from above Agent and keeps it open as 
   const lead = await screen.findByTestId("workspace-new-tab-menu-lead");
   const agent = screen.getByTestId("workspace-new-tab-menu-agent");
   expect(lead.nextElementSibling).toBe(agent);
+  expect(within(lead).getByText(/L$/)).toBeTruthy();
   expect(screen.queryByTestId("lead-confirmation")).toBeNull();
 
   await page.getByTestId("workspace-new-tab-menu-lead").click();

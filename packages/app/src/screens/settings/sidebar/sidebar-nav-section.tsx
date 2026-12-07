@@ -12,7 +12,6 @@ import {
   History,
   Plus,
   Search,
-  SquarePen,
   type LucideIcon,
 } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -43,7 +42,6 @@ const moveDownIcon = <ThemedArrowDown size={ICON_SIZE.sm} uniProps={mutedColorMa
 
 const BUILTIN_ICONS: Record<BuiltinSidebarItemId, LucideIcon> = {
   "new-workspace": Plus,
-  "new-lead": SquarePen,
 
   history: History,
   search: Search,

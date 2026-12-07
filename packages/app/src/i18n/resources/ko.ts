@@ -4373,6 +4373,7 @@ export const ko: TranslationResources = {
     modelAuthNotice:
       "목록 표시는 로그인·구독 권한·잔액을 보장하지 않아요. 메시지를 보내기 전에는 모델 대화를 실행하지 않아요.",
     refreshModels: "목록 새로고침",
+    projectWorkspaceRequired: "이 프로젝트에 워크스페이스를 먼저 만들어야 해요",
     createLead: "새 리드 에이전트",
     startWithModel: "새 대화 시작",
     title: "상위 에이전트",

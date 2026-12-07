@@ -1,6 +1,5 @@
 import { useWorkspaceRowPress } from "../../modules/paseo-press-feedback";
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   View,
   Text,
@@ -138,6 +137,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Shortcut } from "@/components/ui/shortcut";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { LeadCreationSheet } from "@/default-assistant/lead-creation-sheet";
+import type { LeadCreationTarget } from "@/default-assistant/lead-creation";
+import { resolveSidebarProjectLeadTarget } from "@/default-assistant/project-lead-target";
 import { useWorkspaceReadState } from "@/hooks/use-workspace-read-state";
 import type { PrHint } from "@/git/use-pr-status-query";
 import {
@@ -175,7 +177,6 @@ const projectViewKeyExtractor = (project: SidebarProjectEntry) => project.viewKe
 
 const WORKSPACE_STATUS_DOT_WIDTH = 14;
 const ThemedExternalLink = withUnistyles(ExternalLink);
-const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const ThemedPlus = withUnistyles(Plus);
 const ThemedMoreVertical = withUnistyles(MoreVertical);
 const ThemedTrash2 = withUnistyles(Trash2);
@@ -263,9 +264,8 @@ interface ProjectHeaderRowProps {
   selected?: boolean;
   chevron: "expand" | "collapse" | null;
   onPress: () => void;
-  worktreeTarget: SidebarProjectHostTarget | null;
+  onOpenLead?: () => void;
   isProjectActive?: boolean;
-  onWorkspacePress?: () => void;
   onWorktreeCreated?: (workspaceId: string) => void;
   shortcutNumber?: number | null;
   showShortcutBadge?: boolean;
@@ -419,41 +419,34 @@ const prBadgeStyles = StyleSheet.create((theme) => ({
 
 function ProjectRowTrailingActions({
   projectViewKey,
-  displayName,
-  worktreeTarget,
   settingsTarget,
   projectPath,
   isHovered,
   isMobileBreakpoint,
   isProjectActive,
-  onBeginWorkspaceSetup,
+  onOpenLead,
   onRemoveProject,
   removeProjectStatus,
 }: {
   projectViewKey: string;
-  displayName: string;
-  worktreeTarget: SidebarProjectHostTarget | null;
+  onOpenLead?: () => void;
   settingsTarget: { serverId: string; projectId: string } | null;
   projectPath: string;
   isHovered: boolean;
   isMobileBreakpoint: boolean;
   isProjectActive: boolean;
-  onBeginWorkspaceSetup: () => void;
   onRemoveProject?: () => void;
   removeProjectStatus: "idle" | "pending" | "success";
 }) {
   const actionsVisible = isHovered || platformIsNative || isMobileBreakpoint;
   return (
     <View style={styles.projectTrailingActions}>
-      {worktreeTarget ? (
-        <NewWorktreeButton
-          displayName={displayName}
-          onPress={onBeginWorkspaceSetup}
-          visible={actionsVisible}
-          showShortcutHint={isProjectActive}
-          testID={`sidebar-project-new-worktree-${projectViewKey}`}
-        />
-      ) : null}
+      <NewProjectLeadButton
+        onPress={onOpenLead}
+        visible={actionsVisible}
+        showShortcutHint={isProjectActive}
+        testID={`sidebar-project-new-lead-${projectViewKey}`}
+      />
       {onRemoveProject ? (
         <View
           style={!actionsVisible && styles.projectKebabButtonHidden}
@@ -739,41 +732,37 @@ function WorkspaceRowRightGroup({
   );
 }
 
-function NewWorktreeButton({
-  displayName,
+function NewProjectLeadButton({
   onPress,
   visible,
-  loading = false,
   testID,
-  showShortcutHint = false,
+  showShortcutHint,
 }: {
-  displayName: string;
-  onPress: () => void;
+  onPress?: () => void;
   visible: boolean;
-  loading?: boolean;
   testID: string;
-  showShortcutHint?: boolean;
+  showShortcutHint: boolean;
 }) {
   const { t } = useTranslation();
-  const newWorktreeKeys = useShortcutKeys("new-worktree");
-
+  const shortcut = useShortcutKeys("new-lead");
+  const label = t("defaultAssistant.createLead");
+  const accessibilityState = useMemo(() => ({ disabled: !onPress }), [onPress]);
+  const tooltip = onPress ? label : t("defaultAssistant.projectWorkspaceRequired");
   const pressableStyle = useCallback(
     ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.projectIconActionButton,
       !visible && styles.projectIconActionButtonHidden,
-      (Boolean(hovered) || pressed) && !loading && styles.projectIconActionButtonHovered,
+      Boolean(onPress && (hovered || pressed)) && styles.projectIconActionButtonHovered,
     ],
-    [visible, loading],
+    [visible, onPress],
   );
-
   const handlePress = useCallback(
     (event: GestureResponderEvent) => {
       event.stopPropagation();
-      onPress();
+      onPress?.();
     },
     [onPress],
   );
-
   return (
     <View style={styles.projectTrailingControlSlot} pointerEvents={visible ? "auto" : "none"}>
       <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
@@ -781,34 +770,19 @@ function NewWorktreeButton({
           <Pressable
             style={pressableStyle}
             onPress={handlePress}
-            disabled={loading}
-            accessibilityRole={platformIsWeb ? undefined : "button"}
-            accessibilityLabel={t("sidebar.workspace.actions.createWorkspaceFor", {
-              projectName: displayName,
-            })}
+            accessibilityState={accessibilityState}
+            accessibilityRole="button"
+            accessibilityLabel={label}
             testID={testID}
           >
-            {({ hovered, pressed }) =>
-              loading ? (
-                <ThemedLoadingSpinner size={14} uniProps={foregroundMutedColorMapping} />
-              ) : (
-                <ThemedPlus
-                  size={15}
-                  uniProps={
-                    hovered || pressed ? foregroundColorMapping : foregroundMutedColorMapping
-                  }
-                />
-              )
-            }
+            <ThemedPlus size={15} uniProps={foregroundMutedColorMapping} />
           </Pressable>
         </TooltipTrigger>
         <TooltipContent side="bottom" align="center" offset={8}>
           <View style={styles.projectActionTooltipRow}>
-            <Text style={styles.projectActionTooltipText}>
-              {t("sidebar.workspace.actions.newWorkspace")}
-            </Text>
-            {showShortcutHint && newWorktreeKeys ? (
-              <Shortcut chord={newWorktreeKeys} style={styles.projectActionTooltipShortcut} />
+            <Text style={styles.projectActionTooltipText}>{tooltip}</Text>
+            {onPress && showShortcutHint && shortcut ? (
+              <Shortcut chord={shortcut} style={styles.projectActionTooltipShortcut} />
             ) : null}
           </View>
         </TooltipContent>
@@ -892,9 +866,8 @@ function ProjectHeaderRow({
   selected = false,
   chevron,
   onPress,
-  worktreeTarget,
+  onOpenLead,
   isProjectActive = false,
-  onWorkspacePress,
   onWorktreeCreated: _onWorktreeCreated,
   shortcutNumber = null,
   showShortcutBadge = false,
@@ -913,20 +886,6 @@ function ProjectHeaderRow({
   const localDaemonServerId = useLocalDaemonServerId();
   const projectPath = resolveSidebarProjectLocalPath(project, localDaemonServerId);
   const settingsTarget = project.hosts[0] ?? null;
-  const handleBeginWorkspaceSetup = useCallback(() => {
-    if (!worktreeTarget) {
-      return;
-    }
-    onWorkspacePress?.();
-    router.navigate(
-      buildNewWorkspaceRoute({
-        serverId: worktreeTarget.serverId,
-        sourceDirectory: worktreeTarget.iconWorkingDir,
-        displayName,
-        projectId: worktreeTarget.projectId,
-      }) as Href,
-    );
-  }, [displayName, onWorkspacePress, worktreeTarget]);
   const interaction = useLongPressDragInteraction({
     drag,
     menuController,
@@ -987,14 +946,12 @@ function ProjectHeaderRow({
       </View>
       <ProjectRowTrailingActions
         projectViewKey={project.viewKey}
-        displayName={displayName}
-        worktreeTarget={worktreeTarget}
         settingsTarget={settingsTarget}
         projectPath={projectPath}
         isHovered={isHovered}
         isMobileBreakpoint={isMobileBreakpoint}
         isProjectActive={isProjectActive}
-        onBeginWorkspaceSetup={handleBeginWorkspaceSetup}
+        onOpenLead={onOpenLead}
         onRemoveProject={onRemoveProject}
         removeProjectStatus={removeProjectStatus}
       />
@@ -1675,6 +1632,23 @@ function ProjectBlock({
     enabled: selectionEnabled,
   });
 
+  const leadWorkspace = resolveSidebarProjectLeadTarget(project, activeWorkspaceSelection);
+  const [leadTarget, setLeadTarget] = useState<LeadCreationTarget | null>(null);
+  const closeLead = useCallback(() => setLeadTarget(null), []);
+  const openLead = useCallback(() => {
+    if (!leadWorkspace) return;
+    setLeadTarget({
+      serverId: leadWorkspace.serverId,
+      hostLabel:
+        getHostRuntimeStore()
+          .getHosts()
+          .find((host) => host.serverId === leadWorkspace.serverId)?.label ??
+        leadWorkspace.serverId,
+      workspaceId: leadWorkspace.workspaceId,
+      workspaceLabel: leadWorkspace.name,
+      cwd: leadWorkspace.workspaceDirectory,
+    });
+  }, [leadWorkspace]);
   const subSessionChildren = useSidebarSubSessionChildren();
   // Collapsed projects hide their nested sub-sessions too, so their status joins the aggregate.
   const statusWorkspaces = useMemo(() => {
@@ -1916,11 +1890,8 @@ function ProjectBlock({
         selected={false}
         chevron={rowModel.chevron}
         onPress={handleToggleCollapsed}
-        worktreeTarget={
-          rowModel.trailingAction.kind === "new_workspace" ? rowModel.trailingAction.target : null
-        }
+        onOpenLead={leadWorkspace ? openLead : undefined}
         isProjectActive={active}
-        onWorkspacePress={onWorkspacePress}
         onWorktreeCreated={onWorktreeCreated}
         drag={drag}
         isDragging={isDragging}
@@ -1932,6 +1903,9 @@ function ProjectBlock({
       />
 
       {projectChildren}
+      {leadTarget ? (
+        <LeadCreationSheet target={leadTarget} onClose={closeLead} onCreated={onWorkspacePress} />
+      ) : null}
     </View>
   );
 }

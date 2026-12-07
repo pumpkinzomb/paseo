@@ -163,6 +163,7 @@ export const SHORTCUT_HELP_ROW_ORDER: Record<ShortcutSectionId, readonly string[
   ],
   workspaces: [
     "new-agent",
+    "new-lead",
     "new-workspace",
     "workspace-jump-index",
     "workspace-prev",
@@ -210,6 +211,7 @@ export const SHORTCUT_HELP_ROW_ORDER: Record<ShortcutSectionId, readonly string[
 const SHORTCUT_HELP_LABEL_KEYS: Record<string, string> = {
   "new-agent": "settings.shortcuts.help.openProject",
   "new-workspace": "settings.shortcuts.help.newWorkspace",
+  "new-lead": "defaultAssistant.createLead",
   "switch-project": "settings.shortcuts.help.switchProject",
   "archive-workspace": "settings.shortcuts.help.archiveWorkspace",
   "workspace-tab-new": "settings.shortcuts.help.newTab",
@@ -288,6 +290,22 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
       section: "workspaces",
       label: "Open project",
     },
+  },
+
+  // --- New project Lead ---
+  {
+    id: "lead-new-cmd-shift-l-mac",
+    action: "workspace.lead.new",
+    combo: "Cmd+Shift+L",
+    when: { mac: true, commandCenter: false, terminal: false },
+    help: { id: "new-lead", section: "workspaces", label: "New lead agent" },
+  },
+  {
+    id: "lead-new-ctrl-shift-l-non-mac",
+    action: "workspace.lead.new",
+    combo: "Ctrl+Shift+L",
+    when: { mac: false, commandCenter: false, terminal: false },
+    help: { id: "new-lead", section: "workspaces", label: "New lead agent" },
   },
 
   // --- New workspace ---

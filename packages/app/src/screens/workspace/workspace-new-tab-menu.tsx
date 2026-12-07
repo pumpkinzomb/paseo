@@ -111,6 +111,11 @@ export function WorkspaceNewTabMenuContent({
   paneId?: string;
 }) {
   const { t } = useTranslation();
+  const leadShortcut = useShortcutKeys("new-lead");
+  const leadTrailing = useMemo(
+    () => (leadShortcut ? <Shortcut chord={leadShortcut} /> : undefined),
+    [leadShortcut],
+  );
   const workspace = useWorkspace(serverId, workspaceId);
   const hosts = useHosts();
   const hostLabel = hosts.find((entry) => entry.serverId === serverId)?.label ?? serverId;
@@ -152,6 +157,7 @@ export function WorkspaceNewTabMenuContent({
                   <DropdownMenuItem
                     testID="workspace-new-tab-menu-lead"
                     leading={NEW_LEAD_ICON}
+                    trailing={leadTrailing}
                     onSelect={openLeadCreation}
                   >
                     {t("defaultAssistant.createLead")}

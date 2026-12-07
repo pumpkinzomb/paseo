@@ -50,6 +50,7 @@ export type KeyboardActionId =
   | "command-center.files"
   | "shortcuts.dialog.toggle"
   | "workspace.terminal.new"
+  | "workspace.lead.new"
   | "workspace.new"
   | "workspace.project.pick"
   | "worktree.new"

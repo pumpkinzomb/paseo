@@ -1,3 +1,4 @@
+import { WorkspaceLeadShortcut } from "@/default-assistant/lead-creation-shortcut";
 import {
   AdaptiveWorkspaceChrome,
   type WorkspaceCompactHeaderTabs,
@@ -3464,6 +3465,11 @@ function WorkspaceScreenContent({
   const renderedWorkspaceScreen = (
     <RenderProfile id="WorkspaceScreenContent">
       <View style={containerStyle}>
+        <WorkspaceLeadShortcut
+          active={isRouteFocused}
+          serverId={normalizedServerId}
+          workspaceId={normalizedWorkspaceId}
+        />
         <WorkspaceDocumentTitleEffectSlot
           tab={activeTabDescriptor}
           serverId={normalizedServerId}
