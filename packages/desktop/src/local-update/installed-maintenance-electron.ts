@@ -1,7 +1,7 @@
 import { installedDaemonEnv } from "./installed-daemon-env.js";
 import { app } from "electron";
 import { promises as physicalFs } from "original-fs";
-import { lstat, mkdtemp, realpath, rename, rmdir } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, realpath, rename, rmdir } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { execFile } from "node:child_process";
@@ -47,6 +47,7 @@ import {
   inspectInstalledMaintenance,
   installedMaintenancePlanSchema,
   maintenancePaths,
+  maintenanceBundleSchema,
   maintenancePlanDigest,
   maintenanceReceiptSchema,
   maintenancePrivateDirectory,
@@ -888,26 +889,33 @@ const strandedReviewSchema = z
     purpose: z.enum(["review-stranded-corrected-0.16.15", "review-stranded-corrected-0.16.33", "review-stranded-corrected-0.19.3"]),
     rewind: installedOfflineRollbackPlanSchema,
     corrected: approvedMaintenanceCandidateSchema,
+    continuedBundle: maintenanceBundleSchema.optional(),
   })
   .strict();
 type StrandedReview = z.infer<typeof strandedReviewSchema>;
 
-function makeStrandedReview(rewind: StrandedReview["rewind"], input: unknown): StrandedReview {
+function reviewBundle(review: StrandedReview) {
+  return review.continuedBundle ?? review.rewind.recoveryBundle;
+}
+function makeStrandedReview(rewind: StrandedReview["rewind"], input: unknown, continuedBundle?: StrandedReview["continuedBundle"]): StrandedReview {
   const corrected = approvedMaintenanceCandidateSchema.parse(input);
   const c = corrected.capability;
   const old = rewind.interrupted.approval.capability;
   const finalized = rewind.interrupted.precommit?.finalized === true;
   const atomic = isAtomicInterrupted0193Scope({ interruptedToken: rewind.token, interruptedDigest: rewind.interruptedDigest });
   const correctedVersion = atomic ? "0.19.3" : finalized ? finalized32StrandedRecovery.correctedVersion : "0.16.15";
+  const target = continuedBundle ?? rewind.recoveryBundle;
+  if (continuedBundle && (!atomic || continuedBundle.revision === rewind.recoveryBundle.revision))
+    throw Error("Resumed installation requires a distinct exact atomic correction");
   if (
     corrected.teamId !== rewind.interrupted.approval.teamId ||
     c.token === old.token ||
     c.token === rewind.interrupted.previous.token ||
     c.oldRevision !== rewind.interrupted.installed.revision ||
-    c.nextRevision !== rewind.recoveryBundle.revision ||
+    c.nextRevision !== target.revision ||
     c.nextRevision === rewind.interrupted.candidate.revision ||
     c.nextVersion !== correctedVersion ||
-    rewind.recoveryBundle.version !== c.nextVersion ||
+    target.version !== c.nextVersion ||
     !equal(c.original, old.original)
   )
     throw Error(
@@ -918,6 +926,7 @@ function makeStrandedReview(rewind: StrandedReview["rewind"], input: unknown): S
     purpose: atomic ? "review-stranded-corrected-0.19.3" : finalized ? "review-stranded-corrected-0.16.33" : "review-stranded-corrected-0.16.15",
     rewind,
     corrected,
+    ...(continuedBundle && { continuedBundle }),
   });
 }
 function strandedReviewDigest(review: StrandedReview) {
@@ -1005,7 +1014,7 @@ async function publishStrandedSuccessorPlan(
   if (
     !equal(successor.stranded, scope) ||
     !equal(successor.approval, review.corrected) ||
-    !equal(successor.candidate, review.rewind.recoveryBundle) ||
+    !equal(successor.candidate, reviewBundle(review)) ||
     !equal(successor.installed, review.rewind.interrupted.installed)
   )
     throw Error("Prepared successor differs from the user-reviewed corrected package");
@@ -1035,6 +1044,34 @@ async function reviewStrandedMaintenance(
   ownBundle: string,
   mode: Extract<InstalledStrandedMode, { operation: "review-stranded" }>,
 ) {
+  const scope = { interruptedToken: mode.interruptedToken, interruptedDigest: mode.interruptedDigest };
+  const rewindPath = offlineRollbackPaths(home, mode.interruptedToken);
+  if (isAtomicInterrupted0193Scope(scope) &&
+      !(await absent(path.join(rewindPath.control, "journal", "07-rewound-held.json")))) {
+    const record = await maintenanceRecord(path.join(rewindPath.control, "approved-plan.json"));
+    const previous = strandedReviewSchema.parse(JSON.parse(record.bytes));
+    const rewind = previous.rewind;
+    if (previous.continuedBundle || rewind.token !== mode.interruptedToken ||
+        rewind.interruptedDigest !== mode.interruptedDigest ||
+        !(await absent(path.join(rewindPath.control, "successor-plan.json"))) ||
+        !(await absent(path.join(rewindPath.control, "activation-switch-intent.json"))))
+      throw Error("Atomic recovery has already begun successor ownership");
+    const evidence = { verifyBundle: verifySignedInstalledBundle, assertOffline: assertStrandedOriginalAbsent };
+    await assertRewoundOfflineRollback(home, rewind, offlineRollbackDigest(rewind), evidence);
+    const original = rewind.interrupted.approval.capability.original;
+    if (!equal(await maintenanceRecord(path.join(original.home, ".home-activation-lease-v1")), rewind.activation) ||
+        !equal(await maintenanceRecord(path.join(rewindPath.p.root, "daemon.json")), rewind.interrupted.registration) ||
+        (await readdir(rewindPath.p.transaction)).length ||
+        (await maintenanceRecord(path.join(rewindPath.p.root, "approved-update.json"))).bytes !== rewind.interrupted.previousOffer.bytes)
+      throw Error("Atomic rewind predecessor evidence changed");
+    const archivedOwner = JSON.parse(rewind.owner.bytes);
+    for (const pid of new Set<number>([archivedOwner.executor.pid, archivedOwner.marker.owner.pid]))
+      await assertStrandedOriginalAbsent(rewind.interrupted, pid);
+    const corrected = await inputJson();
+    const review = makeStrandedReview(rewind, corrected, await verifySignedInstalledBundle(ownBundle, rewind.interrupted.approval.teamId));
+    process.stdout.write(`${JSON.stringify({ operation: mode.operation, review, digest: strandedReviewDigest(review) })}\n`);
+    return;
+  }
   const rewind = await inspectInstalledOfflineRollback(
     home,
     mode.interruptedToken,
@@ -1060,9 +1097,10 @@ async function readAuthorizedStrandedReview(
   const rewindPath = offlineRollbackPaths(home, scope.interruptedToken);
   await maintenancePrivateDirectory(rewindPath.catalog);
   await maintenancePrivateDirectory(rewindPath.control);
-  const raw = await maintenanceRecord(path.join(rewindPath.control, "approved-plan.json"));
+  const resumed = path.join(rewindPath.control, "approved-resumed-review.json");
+  const raw = await maintenanceRecord((await absent(resumed)) ? path.join(rewindPath.control, "approved-plan.json") : resumed);
   const approvedReview = strandedReviewSchema.parse(JSON.parse(raw.bytes));
-  const review = makeStrandedReview(approvedReview.rewind, approvedReview.corrected);
+  const review = makeStrandedReview(approvedReview.rewind, approvedReview.corrected, approvedReview.continuedBundle);
   if (
     scope.reviewedRecovery !== strandedReviewDigest(review) ||
     raw.bytes !== JSON.stringify(review) ||
@@ -1075,7 +1113,7 @@ async function readAuthorizedStrandedReview(
     ownBundle !== nextPath.candidate ||
     !equal(
       await verifySignedInstalledBundle(ownBundle, review.corrected.teamId),
-      review.rewind.recoveryBundle,
+      reviewBundle(review),
     )
   )
     throw Error("The executor is not the reviewed corrected candidate");
@@ -1163,7 +1201,7 @@ export async function runStrandedMaintenanceElectron(mode: InstalledStrandedMode
         },
       });
       await verifyReservation();
-      await runInstalledOfflineRollback(
+      if (!review.continuedBundle) await runInstalledOfflineRollback(
         home,
         review.rewind,
         offlineRollbackDigest(review.rewind),
@@ -1188,7 +1226,7 @@ export async function runStrandedMaintenanceElectron(mode: InstalledStrandedMode
     if (
       !equal(successor.stranded, scope) ||
       !equal(successor.approval, review.corrected) ||
-      !equal(successor.candidate, review.rewind.recoveryBundle) ||
+      !equal(successor.candidate, reviewBundle(review)) ||
       !equal(successor.installed, prior.installed) ||
       !equal(successor.registration, prior.registration)
     )

@@ -827,6 +827,7 @@ async function assertReleasedPrecommitAudit(
   const precommit = z
     .object({
       finalized: z.literal(true).optional(),
+      legacyFinalizedControl: z.literal(true).optional(),
       previousApproval: snapshotSchema.nullable(),
     })
     .passthrough()
@@ -865,6 +866,7 @@ async function assertReleasedPrecommitAudit(
       offer: previousOffer,
       stagedApproval: precommit.previousApproval,
       archivedAppliedToken: previous.token,
+      ...(precommit.legacyFinalizedControl ? { legacyFinalizedControl: true } : {}),
       ...(stranded ? { stranded } : {}),
     })
   )

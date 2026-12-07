@@ -493,12 +493,14 @@ async function assertFirstStrandedAudit(
       offer: snapshotSchema,
       stagedApproval: snapshotSchema.nullable(),
       archivedAppliedToken: z.literal(previousAppliedToken),
+      legacyFinalizedControl: z.literal(true).optional(),
     })
     .strict()
     .parse(JSON.parse((await maintenanceRecord(file)).bytes));
   // The offline rewind legally creates new inodes for these two files;
   // the original raw bytes remain the authority and are not overwritten.
   if (
+    (old.legacyFinalizedControl === true) !== isAtomicInterrupted0193Scope(scope) ||
     old.offer.bytes !== offerSnapshot.bytes ||
     old.stagedApproval?.bytes !== staged?.bytes ||
     (finalized && (old.stagedApproval !== null || staged !== null))
