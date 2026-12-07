@@ -81,6 +81,7 @@ import {
 } from "./maintenance-process-inventory.js";
 import { finalized32StrandedRecovery } from "./stranded-recovery-scope.js";
 import { isAtomicInterrupted0193Scope } from "./atomic-interrupted-recovery-scope.js";
+import { readReviewedStrandedFile, assertReviewedStrandedFile } from "./stranded-review-file.js";
 import { inspectRecordedOfflineWorker } from "./precommit-mailbox.js";
 const exec = promisify(execFile);
 class WaitingForNormalShutdown extends Error {}
@@ -1097,8 +1098,9 @@ async function readAuthorizedStrandedReview(
   const rewindPath = offlineRollbackPaths(home, scope.interruptedToken);
   await maintenancePrivateDirectory(rewindPath.catalog);
   await maintenancePrivateDirectory(rewindPath.control);
-  const resumed = path.join(rewindPath.control, "approved-resumed-review.json");
-  const raw = await maintenanceRecord((await absent(resumed)) ? path.join(rewindPath.control, "approved-plan.json") : resumed);
+  const { file: authorizedReviewPath, snapshot: raw } = await readReviewedStrandedFile(
+    rewindPath.control, isAtomicInterrupted0193Scope(scope),
+  );
   const approvedReview = strandedReviewSchema.parse(JSON.parse(raw.bytes));
   const review = makeStrandedReview(approvedReview.rewind, approvedReview.corrected, approvedReview.continuedBundle);
   if (
@@ -1117,7 +1119,7 @@ async function readAuthorizedStrandedReview(
     )
   )
     throw Error("The executor is not the reviewed corrected candidate");
-  return { scope, rewindPath, raw, review, nextPath };
+  return { scope, rewindPath, raw, review, nextPath, authorizedReviewPath };
 }
 async function shouldRewindStrandedState(
   markerPath: string,
@@ -1149,7 +1151,7 @@ export async function runStrandedMaintenanceElectron(mode: InstalledStrandedMode
   await verifySignedInstalledBundle(ownBundle, INSTALLED_MAINTENANCE_TRUST.teamId);
   await witnessMaintenanceChromium(ownBundle);
   if (mode.operation === "review-stranded") return reviewStrandedMaintenance(home, ownBundle, mode);
-  const { scope, rewindPath, raw, review, nextPath } = await readAuthorizedStrandedReview(
+  const { scope, raw, review, nextPath, authorizedReviewPath } = await readAuthorizedStrandedReview(
     home,
     ownBundle,
     mode,
@@ -1239,11 +1241,7 @@ export async function runStrandedMaintenanceElectron(mode: InstalledStrandedMode
       scope,
       previousActivation: review.rewind.activation,
       assertPrepared: async () => {
-        if (
-          (await maintenanceRecord(path.join(rewindPath.control, "approved-plan.json"))).bytes !==
-          raw.bytes
-        )
-          throw Error("Stranded recovery review disappeared");
+        await assertReviewedStrandedFile(authorizedReviewPath, raw);
         await assertRewoundOfflineRollback(
           home,
           review.rewind,
