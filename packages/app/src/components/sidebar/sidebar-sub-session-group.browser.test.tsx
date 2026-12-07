@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { page, userEvent } from "@vitest/browser/context";
-import { render, cleanup, waitFor } from "@testing-library/react";
+import { render as renderWithDefaults, cleanup, waitFor } from "@testing-library/react";
 import { SidebarRoomLeads } from "./sidebar-room-leads";
 import { SidebarRoomWorkProvider } from "./sidebar-room-work-context";
 import { useSessionStore } from "@/stores/session-store";
-import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { CoreRegistriesProvider, createRegistriesRoot } from "@/core-actions/testing";
 import { WorkspaceDesktopTabsRow } from "@/screens/workspace/workspace-desktop-tabs-row";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import type { WorkspaceTabPresentation } from "@/screens/workspace/workspace-tab-presentation";
@@ -15,7 +15,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { agent as baseAgent, workspace as baseWorkspace } from "@/plugins/client-state/fixtures";
 import type { WorkspaceTaskFinalization, AssistantConversation } from "@getpaseo/protocol/messages";
 import React, { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n as testI18n } from "@/i18n/i18next";
 import type {
@@ -28,8 +28,13 @@ import {
   ASSISTANT_CONVERSATION_QUERY_ROOT,
   cacheAssistantConversation,
   useAssistantConversation,
+  useCachedAssistantConversation,
 } from "@/default-assistant/conversation";
 import { RetainedPanelActivity } from "@/components/retained-panel";
+
+function render(node: React.ReactNode, options?: Parameters<typeof renderWithDefaults>[1]) {
+  return renderWithDefaults(node, { wrapper: CoreRegistriesProvider, ...options });
+}
 
 const TOP_RAIL_TEST_STYLE = { width: 900, height: 100 };
 const ignoreTabAction = () => {};
@@ -239,7 +244,7 @@ async function mountGroup(
   await testI18n.changeLanguage(language);
   const container = document.createElement("div");
   document.body.appendChild(container);
-  const root = createRoot(container);
+  const root = createRegistriesRoot(container);
   mounted.push({ root, container });
   act(() =>
     root.render(
@@ -1136,7 +1141,6 @@ describe("logical lead task hierarchy", () => {
       "오른쪽 탭 닫기",
       "다른 탭 닫기",
       "에이전트 다시 로드",
-      testI18n.t("sessionRecordDeletion.title"),
       "닫기",
     ]);
     expect(expected[3].disabled).toBe(true);
@@ -1155,17 +1159,21 @@ describe("logical lead task hierarchy", () => {
     await sidebar.click({ button: "right" });
     await page.getByTestId(`${leadMenu}-reload-agent`).click();
     expect(reload).toHaveBeenCalledExactlyOnceWith("lead-a");
-    await sidebar.click({ button: "right" });
-    await page.getByTestId("sidebar-lead-delete-session-host:lead-a").click();
-    expect(actions.removeLead).toHaveBeenCalledExactlyOnceWith("host", "lead-a", "parent");
-    expect(actions.remove).not.toHaveBeenCalled();
+    expect(actions.removeLead).not.toHaveBeenCalled();
     expect(actions.navigate).not.toHaveBeenCalled();
     upper.unmount();
     await sidebar.click({ button: "right" });
     const fallback = await readContextMenuRows(leadMenu);
-    expect(fallback.map((item) => item.label)).toEqual(expected.map((item) => item.label));
+    expect(fallback.map((item) => item.label)).toEqual([
+      ...expected.slice(0, -1).map((item) => item.label),
+      testI18n.t("sessionRecordDeletion.title"),
+      expected.at(-1)?.label,
+    ]);
     for (const index of [2, 3, 4, 5, 8]) expect(fallback[index].disabled).toBe(true);
     expect(fallback[0].disabled).toBe(false);
+    await page.getByTestId("sidebar-lead-delete-session-host:lead-a").click();
+    expect(actions.removeLead).toHaveBeenCalledExactlyOnceWith("host", "lead-a", "parent");
+    expect(actions.remove).not.toHaveBeenCalled();
   });
   it("also collapses archived tasks with unassigned recovery ownership", async () => {
     const { container, archive, redraw } = await mountLeads(320, false, true);
@@ -1314,7 +1322,8 @@ describe("logical lead task hierarchy", () => {
     });
     const a = testElement(container, "sidebar-sub-sessions-host:parent:lead:logical-a");
     const b = testElement(container, "sidebar-sub-sessions-host:parent:lead:logical-b");
-    expect(a.querySelector('[data-testid="sidebar-lead-work-host:shared-child"]')).toBeNull();
+    expect(testElement(a, "sidebar-lead-work-host:shared-child")).toBeTruthy();
+    expect(b.querySelector('[data-testid="sidebar-lead-work-host:shared-child"]')).toBeNull();
     expect(testElement(b, "row-room-source")).toBeTruthy();
     expect(a.querySelector('[data-testid="row-room-source"]')).toBeNull();
     expect(testElement(container, "sidebar-lead-work-status-lead-b:running")).toBeTruthy();
@@ -1475,7 +1484,9 @@ describe("logical lead task hierarchy", () => {
 });
 
 function DescriptorProbe({ serverId, agentId }: { serverId: string; agentId: string }) {
-  const descriptor = useAgentDescriptor({ kind: "agent", agentId }, { serverId });
+  const conversation = useCachedAssistantConversation(serverId, agentId);
+  const anchorId = conversation?.segments[0]?.agentId ?? agentId;
+  const descriptor = useAgentDescriptor({ kind: "agent", agentId: anchorId }, { serverId, conversation });
   return (
     <output data-testid="descriptor-probe">{`${descriptor.label}|${descriptor.statusBucket}`}</output>
   );
@@ -1635,7 +1646,7 @@ describe("logical conversation cache readers", () => {
         exact: true,
       }),
     );
-    expect(view.getByTestId("descriptor-probe").textContent).toBe("host lead-b|null");
+    expect(view.getByTestId("descriptor-probe").textContent).toBe("host lead-b|done");
     await act(async () =>
       cacheAssistantConversation(
         replacement,
@@ -1859,10 +1870,11 @@ it("does not surface retired tasks as live Completed work using synthetic direct
   for (const helper of archivedDirectory.archivedHelpers)
     expect(container.textContent).not.toContain(helper.title);
   for (const item of archives)
-    expect(
-      container.querySelector(
-        `[data-testid="sidebar-archived-sub-session-${serverId}:${item.workspaceId}"]`,
-      ),
-    ).toBeNull();
+    expect(testElement(container, `sidebar-archived-sub-session-${serverId}:${item.workspaceId}`)).toBeTruthy();
+  act(() => testElement(container, `sidebar-archived-sub-session-${serverId}:${archives[0].workspaceId}`).click());
+  expect(actions.navigate).toHaveBeenCalledWith({
+    pathname: "/h/[serverId]/history/[agentId]",
+    params: expect.objectContaining({ serverId, agentId: archives[0].agentId, parentWorkspaceId }),
+  });
   queryClient.clear();
 });

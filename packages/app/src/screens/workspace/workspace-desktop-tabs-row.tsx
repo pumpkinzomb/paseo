@@ -1,3 +1,4 @@
+import { usePublishDesktopAgentTabMenu } from "./workspace-agent-tab-menu-registry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import React, {
   Fragment,
@@ -1380,6 +1381,7 @@ function ResolvedWorkspaceDesktopTabsRow({
           key={`${item.tab.key}:${item.tab.kind}`}
           serverId={normalizedServerId}
           workspaceId={normalizedWorkspaceId}
+          menuPaneId={host === "main" ? paneId : undefined}
           item={item}
           isFocused={isFocused}
           isDragging={isActive}
@@ -1409,6 +1411,7 @@ function ResolvedWorkspaceDesktopTabsRow({
     },
     [
       activeDragTabId,
+      host,
       isFocused,
       layout.closeButtonPolicy,
       layout.items,
@@ -1424,6 +1427,7 @@ function ResolvedWorkspaceDesktopTabsRow({
       onNavigateTab,
       onReloadAgent,
       onRenameTab,
+      paneId,
       rail,
       setHoveredCloseTabKey,
       tabMenuLabels,
@@ -1540,6 +1544,7 @@ function ResolvedWorkspaceDesktopTabsRow({
 function ResolvedDesktopTabChip({
   serverId,
   workspaceId,
+  menuPaneId,
   item,
   isFocused,
   isDragging,
@@ -1567,6 +1572,7 @@ function ResolvedDesktopTabChip({
 }: {
   serverId: string;
   workspaceId: string;
+  menuPaneId?: string;
   item: ResolvedWorkspaceDesktopTabRowItem;
   isFocused: boolean;
   isDragging: boolean;
@@ -1627,6 +1633,15 @@ function ResolvedDesktopTabChip({
       tabCount,
     ],
   );
+
+  usePublishDesktopAgentTabMenu({
+    serverId,
+    workspaceId,
+    paneId: menuPaneId,
+    agentId: item.tab.target.kind === "agent" ? item.tab.target.agentId : undefined,
+    tabId: item.tab.tabId,
+    entries: resolvedTab.menuEntries,
+  });
 
   const rawTooltipLabel =
     presentation.titleState === "loading" ? t("common.states.loading") : presentation.tooltip;
