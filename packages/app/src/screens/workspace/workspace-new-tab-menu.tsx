@@ -1,4 +1,13 @@
-import { useCallback, useMemo, type ComponentType, type ReactElement } from "react";
+import {
+  Fragment,
+  useCallback,
+  useMemo,
+  useState,
+  type ComponentType,
+  type ReactElement,
+} from "react";
+import { useTranslation } from "react-i18next";
+import { SquarePen } from "lucide-react-native";
 import { View } from "react-native";
 import { withUnistyles } from "react-native-unistyles";
 import {
@@ -10,6 +19,10 @@ import {
 import { Shortcut } from "@/components/ui/shortcut";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { LeadCreationSheet } from "@/default-assistant/lead-creation-sheet";
+import type { LeadCreationTarget } from "@/default-assistant/lead-creation";
+import { useHosts } from "@/runtime/host-runtime";
+import { useWorkspace } from "@/stores/session-store-hooks";
 import type { Theme } from "@/styles/theme";
 import {
   useWorkspaceTabLaunchCatalog,
@@ -33,6 +46,7 @@ function LaunchItemIconGlyph({
 }
 
 const ThemedLaunchItemIconGlyph = withUnistyles(LaunchItemIconGlyph);
+const NEW_LEAD_ICON = <ThemedLaunchItemIconGlyph Icon={SquarePen} uniProps={mutedColorMapping} />;
 
 function LaunchItemIcon({ item }: { item: WorkspaceTabLaunchItem }): ReactElement | null {
   if (item.Icon) {
@@ -83,17 +97,34 @@ function LaunchItemShortcut({ actionId }: { actionId: string }) {
 
 export function WorkspaceNewTabMenuContent({
   serverId,
+  workspaceId,
   purpose,
   host,
   panePanelKinds,
   paneId,
 }: {
   serverId: string;
+  workspaceId: string;
   purpose: WorkspaceTabLaunchPurpose;
   host: PaneHost;
   panePanelKinds: readonly WorkspaceTabTarget["kind"][];
   paneId?: string;
 }) {
+  const { t } = useTranslation();
+  const workspace = useWorkspace(serverId, workspaceId);
+  const hosts = useHosts();
+  const hostLabel = hosts.find((entry) => entry.serverId === serverId)?.label ?? serverId;
+  const [target, setTarget] = useState<LeadCreationTarget | null>(null);
+  const openLeadCreation = useCallback(() => {
+    setTarget({
+      serverId,
+      hostLabel,
+      workspaceId,
+      workspaceLabel: workspace?.title ?? workspace?.name ?? workspace?.projectDisplayName,
+      cwd: workspace?.workspaceDirectory,
+    });
+  }, [hostLabel, serverId, workspace, workspaceId]);
+  const closeLeadCreation = useCallback(() => setTarget(null), []);
   const groups = useWorkspaceTabLaunchCatalog({
     serverId,
     purpose,
@@ -103,33 +134,49 @@ export function WorkspaceNewTabMenuContent({
   });
 
   return (
-    <DropdownMenuContent
-      side="bottom"
-      align="start"
-      offset={4}
-      minWidth={200}
-      testID="workspace-new-tab-menu"
-    >
-      {groups.map((group, index) => (
-        <View key={group.id}>
-          {index > 0 ? <DropdownMenuSeparator /> : null}
-          {group.label ? <DropdownMenuLabel>{group.label}</DropdownMenuLabel> : null}
-          {group.items.map((item) => (
-            <WorkspaceNewTabMenuItem key={item.id} item={item} paneId={paneId} />
-          ))}
-          {group.accessory ? (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                testID={`workspace-new-tab-menu-${group.accessory.id}`}
-                onSelect={group.accessory.run}
-              >
-                {group.accessory.label}
-              </DropdownMenuItem>
-            </>
-          ) : null}
-        </View>
-      ))}
-    </DropdownMenuContent>
+    <>
+      <DropdownMenuContent
+        side="bottom"
+        align="start"
+        offset={4}
+        minWidth={200}
+        testID="workspace-new-tab-menu"
+      >
+        {groups.map((group, index) => (
+          <View key={group.id}>
+            {index > 0 ? <DropdownMenuSeparator /> : null}
+            {group.label ? <DropdownMenuLabel>{group.label}</DropdownMenuLabel> : null}
+            {group.items.map((item) => (
+              <Fragment key={item.id}>
+                {host !== "explorer" && item.id === "agent" ? (
+                  <DropdownMenuItem
+                    testID="workspace-new-tab-menu-lead"
+                    leading={NEW_LEAD_ICON}
+                    onSelect={openLeadCreation}
+                  >
+                    {t("defaultAssistant.createLead")}
+                  </DropdownMenuItem>
+                ) : null}
+                <WorkspaceNewTabMenuItem item={item} paneId={paneId} />
+              </Fragment>
+            ))}
+            {group.accessory ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  testID={`workspace-new-tab-menu-${group.accessory.id}`}
+                  onSelect={group.accessory.run}
+                >
+                  {group.accessory.label}
+                </DropdownMenuItem>
+              </>
+            ) : null}
+          </View>
+        ))}
+      </DropdownMenuContent>
+      {target?.serverId === serverId && target.workspaceId === workspaceId ? (
+        <LeadCreationSheet target={target} onClose={closeLeadCreation} />
+      ) : null}
+    </>
   );
 }

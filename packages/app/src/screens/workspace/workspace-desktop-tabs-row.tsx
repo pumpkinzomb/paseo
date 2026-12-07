@@ -231,6 +231,7 @@ interface WorkspaceNewTabButtonProps {
   host: PaneHost;
   launchPurpose: WorkspaceTabLaunchPurpose;
   serverId: string;
+  workspaceId: string;
   paneId?: string;
   shortcutKeys: ShortcutKey[][] | null;
   placement: "inline" | "toolbar";
@@ -242,6 +243,7 @@ function WorkspaceNewTabButton({
   host,
   launchPurpose,
   serverId,
+  workspaceId,
   paneId,
   shortcutKeys,
   placement,
@@ -275,6 +277,7 @@ function WorkspaceNewTabButton({
       </ToolbarButton>
       <WorkspaceNewTabMenuContent
         serverId={serverId}
+        workspaceId={workspaceId}
         purpose={launchPurpose}
         host={host}
         panePanelKinds={panePanelKinds}
@@ -295,6 +298,7 @@ function WorkspacePaneToolbarActions({
   showMaximizeAction,
   paneMaximized,
   serverId,
+  workspaceId,
   paneId,
   newTabShortcutKeys,
   createNewTab,
@@ -310,6 +314,7 @@ function WorkspacePaneToolbarActions({
   showMaximizeAction: boolean;
   paneMaximized: boolean;
   serverId: string;
+  workspaceId: string;
   paneId?: string;
   newTabShortcutKeys: ShortcutKey[][] | null;
   createNewTab: () => void;
@@ -349,6 +354,7 @@ function WorkspacePaneToolbarActions({
           launchPurpose={launchPurpose}
           placement="toolbar"
           serverId={serverId}
+          workspaceId={workspaceId}
           paneId={paneId}
           shortcutKeys={newTabShortcutKeys}
           createNewTab={createNewTab}
@@ -1496,6 +1502,7 @@ function ResolvedWorkspaceDesktopTabsRow({
               launchPurpose={launchPurpose}
               placement="inline"
               serverId={normalizedServerId}
+              workspaceId={normalizedWorkspaceId}
               paneId={paneId}
               shortcutKeys={newTabKeys}
               createNewTab={createNewTab}
@@ -1519,6 +1526,7 @@ function ResolvedWorkspaceDesktopTabsRow({
         showMaximizeAction={showPaneMaximizeAction}
         paneMaximized={paneMaximized}
         serverId={normalizedServerId}
+        workspaceId={normalizedWorkspaceId}
         paneId={paneId}
         newTabShortcutKeys={newTabKeys}
         createNewTab={createNewTab}
