@@ -8,6 +8,8 @@ import { UsageConnectionHistory, hasLegacyClaudeConnection } from "./plugins/usa
 import { homedir } from "node:os";
 import { assertNoPendingHomeMigration } from "./migration-startup-barrier.js";
 import { UpdateAdmissionFence } from "./update-quiescence.js";
+import { startInstalledUpdateRuntime } from "./installed-update-runtime.js";
+import { getPidLockInfo } from "./pid-lock.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
 import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js";
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
@@ -913,6 +915,7 @@ async function assemblePaseoDaemon({
     app.set("trust proxy", value ?? ["loopback"]);
   });
   let boundListenTarget: ListenTarget | null = null;
+  let installedUpdateRuntime: ReturnType<typeof startInstalledUpdateRuntime> | undefined;
   let loopbackAgentEndpoint: LoopbackAgentEndpoint | null = null;
   let workspaceRegistry: FileBackedWorkspaceRegistry | null = null;
   const terminalManager = withTerminalCreateHook(
@@ -2340,7 +2343,48 @@ async function assemblePaseoDaemon({
       // model loading doesn't block the server from accepting connections.
       speechService.start();
       scriptHealthMonitor.start();
+      const lifecycle = config.onLifecycleIntent;
+      const actualListen = boundListenTarget as ListenTarget | null;
+      if (process.env.PASEO_INSTALLED_UPDATE_CONTROL === "1" && lifecycle &&
+          actualListen?.type === "tcp" && ["127.0.0.1", "::1"].includes(actualListen.host)) {
+        const owned = await getPidLockInfo(config.paseoHome);
+        const listen = formatListenTarget(actualListen);
+        if (owned && listen) {
+          installedUpdateRuntime = startInstalledUpdateRuntime({
+            userHome: homedir(),
+            expected: {
+              uid: owned.uid, pid: owned.pid, startedAt: owned.startedAt, home: config.paseoHome,
+              serverId, listen, version: daemonVersion,
+            },
+            workerPid: process.pid, hostname: owned.hostname, bootId: owned.bootId ?? null,
+            ownsInstance: async () => {
+              const current = await getPidLockInfo(config.paseoHome);
+              return Boolean(current && current.pid === owned.pid && current.uid === owned.uid &&
+                current.startedAt === owned.startedAt && current.hostname === owned.hostname &&
+                (current.bootId ?? null) === (owned.bootId ?? null));
+            },
+            quiescence: {
+              fence: updateAdmission,
+              runtimes: () => agentManager.getRuntimeCleanupCandidates(),
+              // Native maintenance can observe the exact registered owner again. Do not
+              // admit in-app live replacement until remaining upstream ingress is audited.
+              missingIngressCoverage: () => ["live update ingress audit pending"],
+              blockers: () => [
+                ...scheduleService.getUpdateBlockers(),
+                ...pluginRuntime.getUpdateBlockers(),
+                ...(browserToolsBroker.getPendingRequestCount() ? ["browser requests pending"] : []),
+              ],
+              stop: async () => {
+                lifecycle({ type: "shutdown", clientId: "installed-update", requestId: randomUUID(),
+                  reason: "verified installed update", keepTerminals: true });
+              },
+            },
+            onError: (error) => logger.warn({ err: error }, "Installed update control publication deferred"),
+          });
+        } else logger.warn("Installed update control requires the live supervisor identity");
+      }
     } catch (error) {
+      await installedUpdateRuntime?.close().catch(() => undefined);
       localCredential = null;
       await deleteLocalCredential(config.paseoHome);
       unsubscribePluginProviders();
@@ -2363,7 +2407,9 @@ async function assemblePaseoDaemon({
   };
 
   const stop = async (options?: { keepTerminals?: boolean }) => {
+    updateAdmission.sealForShutdown();
     try {
+      await installedUpdateRuntime?.close();
       const keepTerminals = options?.keepTerminals === true;
       let terminalShutdownError: unknown = null;
       localCredential = null;
