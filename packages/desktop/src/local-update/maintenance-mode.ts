@@ -1,5 +1,5 @@
 export type StandardInstalledMaintenanceMode =
-  | { operation: "inspect"; precommit?: true }
+  | { operation: "inspect"; precommit?: true; legacyFinalizedControl?: true }
   | { operation: "apply" | "recover"; digest: string; precommit?: true };
 export type InstalledStrandedMode =
   | { operation: "review-stranded"; interruptedToken: string; interruptedDigest: string }
@@ -45,6 +45,8 @@ export function installedMaintenanceMode(
   const execution = parseStrandedMaintenanceArgument(flags[0]);
   if (execution) return { operation: "execute-stranded", execution };
   if (operation === "inspect") return { operation };
+  if (operation === "inspect-legacy-finalized-control")
+    return { operation: "inspect", legacyFinalizedControl: true };
   if (operation === "inspect-precommit") return { operation: "inspect", precommit: true };
   const precommit = /^(apply|recover)-precommit:([a-f0-9]{64})$/.exec(operation);
   if (precommit)

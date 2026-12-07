@@ -8,7 +8,10 @@ import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rmdir } from "n
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
-import { inspectQuietInstalledMailbox as inspectPrecommitMailbox } from "./precommit-mailbox.js";
+import {
+  inspectQuietInstalledMailbox as inspectPrecommitMailbox,
+  inspectRetiredEmptyInstalledMailbox,
+} from "./precommit-mailbox.js";
 import { z } from "zod";
 
 import {
@@ -73,6 +76,7 @@ const snapshotSchema = inodeSchema.extend({ bytes: z.string().max(8192) }).stric
 const abandonedPrecommitSchema = z
   .object({
     finalized: z.literal(true).optional(),
+    legacyFinalizedControl: z.literal(true).optional(),
     active: inodeSchema,
     archived: inodeSchema,
     finalization: sha256Digest,
@@ -284,6 +288,25 @@ function assertMaintenanceEndpoint(listen: string) {
   )
     throw Error("Maintenance endpoint invalid");
 }
+const legacyMissingControl = {
+  revision: "212754dfedb49d7b933aa7c63618a04fad96360d",
+  version: "0.19.1",
+  asarSha256: "6de6511857d283abaed563321a5b1e20cd59451455ef959b69700a262836bebb",
+} as const;
+
+function assertLegacyFinalizedControl(plan: InstalledMaintenancePlan) {
+  if (!plan.precommit?.legacyFinalizedControl) return;
+  if (
+    !plan.precommit.finalized || plan.originalOffline || plan.stranded ||
+    plan.approval.capability.oldRevision !== legacyMissingControl.revision ||
+    plan.installed.revision !== legacyMissingControl.revision ||
+    plan.installed.version !== legacyMissingControl.version ||
+    plan.installed.asarSha256 !== legacyMissingControl.asarSha256 ||
+    plan.candidate.version !== "0.19.3" ||
+    plan.precommit.previousApproval !== null
+  ) throw Error("Legacy finalized control repair is not bound to the reviewed signed predecessor");
+}
+
 function assertStrandedPlanBinding(plan: InstalledMaintenancePlan) {
   if (!plan.stranded) return;
   const versionsMatch = plan.precommit?.finalized
@@ -338,6 +361,7 @@ function validatePlan(input: InstalledMaintenancePlan) {
   if (plan.originalOffline && (!plan.precommit?.finalized || plan.stranded))
     throw Error("Offline upgrade requires a finalized predecessor");
   assertStrandedPlanBinding(plan);
+  assertLegacyFinalizedControl(plan);
   if (!equal(Object.keys(plan.previous.files).sort(), [...priorNames].sort()))
     throw Error("Unknown previous handoff records");
   const hold = capability.parse(JSON.parse(plan.previous.files["hold.json"]));
@@ -495,6 +519,7 @@ async function inspectPrecommit(
   newScope?: StrandedMaintenanceScope,
   successorToken?: string,
   finalized = false,
+  legacyFinalizedControl = false,
 ): Promise<PrecommitEvidence> {
   const active = await directoryInode(p.transaction);
   const names = await readdir(p.transaction);
@@ -502,6 +527,10 @@ async function inspectPrecommit(
     throw Error("Active installed offer is not strictly precommit");
   const staged = await readOptionalRecord(path.join(p.transaction, "approval.json"));
   const offer = approval.parse(JSON.parse(previousOffer.bytes));
+  if (legacyFinalizedControl && (!finalized || newScope || staged ||
+      currentOriginal.version !== legacyMissingControl.version ||
+      offer.capability.nextRevision !== legacyMissingControl.revision))
+    throw Error("Legacy finalized control requires the exact completed offer and empty transaction");
   if (finalized && (names.length || !equal(offer.capability, prior.hold)))
     throw Error("Finalized predecessor requires an empty transaction and its exact applied offer");
   if (staged && !equal(JSON.parse(staged.bytes), pendingApproval(offer)))
@@ -523,15 +552,16 @@ async function inspectPrecommit(
     throw Error("Installed precommit authority changed");
   return {
     ...(finalized ? { finalized: true as const } : {}),
+    ...(legacyFinalizedControl ? { legacyFinalizedControl: true as const } : {}),
     active,
     archived: await directoryInode(prior.directory),
     finalization: finalizationDigest(prior),
     previousApproval: staged,
-    control: await inspectQuietInstalledMailbox(
-      p.root,
-      finalized ? currentOriginal : offer.capability.original,
-      workerPid,
-    ),
+    control: legacyFinalizedControl
+      ? await inspectRetiredEmptyInstalledMailbox(p.root, offer.capability.original, currentOriginal, workerPid, {
+          directory: maintenancePrivateDirectory, record: maintenanceRecord,
+        })
+      : await inspectQuietInstalledMailbox(p.root, finalized ? currentOriginal : offer.capability.original, workerPid),
   };
 }
 
@@ -578,6 +608,7 @@ function precommitAuditEntry(plan: InstalledMaintenancePlan, p: MaintenancePaths
       stagedApproval: plan.precommit!.previousApproval,
       archivedAppliedToken: plan.previous.token,
       ...(plan.stranded ? { stranded: plan.stranded } : {}),
+      ...(plan.precommit?.legacyFinalizedControl ? { legacyFinalizedControl: true } : {}),
     }),
   };
 }
@@ -614,6 +645,7 @@ async function assertUnclaimedPrecommit(
         plan.stranded,
         plan.approval.capability.token,
         plan.precommit.finalized === true,
+        plan.precommit.legacyFinalizedControl === true,
       ),
       plan.precommit,
     ) ||
@@ -702,11 +734,12 @@ async function promoteReviewedPrecommit(
       !equal(await maintenanceRecord(path.join(p.root, "daemon.json")), plan.registration)
     )
       throw Error("Installed precommit transaction or offer changed");
-    const currentControl = await inspectQuietInstalledMailbox(
-      p.root,
-      c.original,
-      plan.originalWorkerPid,
-    );
+    const currentControl = evidence.legacyFinalizedControl
+      ? await inspectRetiredEmptyInstalledMailbox(
+          p.root, prior.hold.original, c.original, plan.originalWorkerPid,
+          { directory: maintenancePrivateDirectory, record: maintenanceRecord },
+        )
+      : await inspectQuietInstalledMailbox(p.root, c.original, plan.originalWorkerPid);
     if (!equal(currentControl, evidence.control))
       throw Error("Installed control generation changed after review");
   }
@@ -794,6 +827,7 @@ export async function inspectInstalledMaintenance(
   input: unknown,
   ports: Pick<InstalledMaintenancePorts, "verifyBundle" | "readArchivedApplied"> & {
     useAtomicAppExchange?: true;
+    legacyFinalizedControl?: true;
     assertOriginal(original: z.infer<typeof identity>): Promise<{ workerPid: number; offline?: true }>;
   },
   precommit = false,
@@ -816,6 +850,8 @@ export async function inspectInstalledMaintenance(
   const previousOffer = await maintenanceRecord(path.join(p.root, "approved-update.json"));
   const current = await maintenanceRecord(path.join(p.root, "daemon.json"));
   const before = await ports.assertOriginal(next.capability.original);
+  if (ports.legacyFinalizedControl && (before.offline || !archived || !finalized || precommit || stranded))
+    throw Error("Legacy finalized control requires a live reviewed predecessor");
   if (before.offline && (!finalized || precommit || stranded))
     throw Error("Offline upgrade requires an empty transaction and a finalized predecessor");
   const abandoned = archived
@@ -828,6 +864,7 @@ export async function inspectInstalledMaintenance(
         stranded?.scope,
         next.capability.token,
         finalized,
+        ports.legacyFinalizedControl === true,
       )
     : undefined;
   const plan = validatePlan({
@@ -871,6 +908,7 @@ export async function inspectInstalledMaintenance(
         stranded?.scope,
         next.capability.token,
         finalized,
+        ports.legacyFinalizedControl === true,
       ),
       abandoned,
     )

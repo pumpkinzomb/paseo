@@ -532,7 +532,9 @@ export async function runInstalledMaintenanceElectron(
         // fixed private candidate path, never this caller-selected source location.
         verifyBundle: (bundle, team) =>
           verifySignedInstalledBundle(bundle === installed ? installed : candidateOrigin, team),
-        assertOriginal: mode.precommit ? assertOriginal : (original) => inspectOfflineOrLiveOriginal(root, original),
+        assertOriginal: mode.precommit || mode.legacyFinalizedControl
+          ? assertOriginal : (original) => inspectOfflineOrLiveOriginal(root, original),
+        legacyFinalizedControl: mode.legacyFinalizedControl,
         useAtomicAppExchange: true,
       },
       mode.precommit === true,
@@ -734,7 +736,8 @@ export async function runInstalledMaintenanceElectron(
       const self = await maintenanceProcessOwner(process.pid);
       if (!self || self.executable !== process.execPath)
         throw Error("Maintenance owner disappeared");
-      if (plan.originalOffline) await assertStrandedListenerAbsent(original.listen);
+      if (plan.originalOffline || plan.precommit?.legacyFinalizedControl)
+        await assertStrandedListenerAbsent(original.listen);
     },
     verifyBundle: verifySignedInstalledBundle,
     swapInstalledApps: async (intentHash) => {

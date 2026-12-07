@@ -43,6 +43,30 @@ export async function inspectRecordedOfflineWorker(
     throw Error("Installed control changed during offline inspection");
   return workerPid;
 }
+/** A prior fully released handoff can leave an empty retired mailbox only for
+ * the exact legacy build verified by the caller. This is never a live mailbox. */
+export async function inspectRetiredEmptyInstalledMailbox(
+  root: string, retired: ExpectedInstance, current: ExpectedInstance, currentWorkerPid: number,
+  files: PrivateFiles,
+) {
+  const rootDir = path.join(root, "update-control");
+  await files.directory(rootDir);
+  const descriptor = await files.record(path.join(rootDir, "descriptor.json"));
+  const old = descriptorSchema.parse(JSON.parse(descriptor.bytes));
+  if (old.instance.pid === current.pid || old.workerPid === currentWorkerPid ||
+      old.instance.uid !== current.uid || old.serverId !== current.serverId ||
+      old.instance.startedAt === current.startedAt)
+    throw Error("Retired mailbox is not distinct from the reviewed live owner");
+  const checked = await inspectQuietInstalledMailbox(root, retired, old.workerPid, files);
+  if (!isDeepStrictEqual(checked, descriptor)) throw Error("Retired mailbox changed");
+  const generation = path.join(rootDir, old.generation);
+  for (const folder of ["requests", "responses"])
+    if ((await readdir(path.join(generation, folder))).length)
+      throw Error("Legacy finalized recovery requires an empty retired mailbox");
+  if (!isDeepStrictEqual(await files.record(path.join(rootDir, "descriptor.json")), descriptor))
+    throw Error("Retired mailbox changed during review");
+  return descriptor;
+}
 function assertExpiredTicket(value: unknown, daemonIdentity: string) {
   const ticket = z
     .object({
