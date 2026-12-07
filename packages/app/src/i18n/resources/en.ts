@@ -4522,6 +4522,7 @@ export const en = {
     modelAuthNotice:
       "A listed model does not guarantee sign-in, subscription access or credits. No conversation turn is started until you send a message.",
     refreshModels: "Refresh models",
+    createLead: "New lead agent",
     startWithModel: "Start new conversation",
     title: "Lead agent",
     newConversation: "New conversation",

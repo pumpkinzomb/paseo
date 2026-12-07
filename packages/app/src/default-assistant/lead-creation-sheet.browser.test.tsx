@@ -1,0 +1,111 @@
+import React, { type ReactNode } from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LeadCreationSheet } from "./lead-creation-sheet";
+
+const mocks = vi.hoisted(() => ({
+  ensure: vi.fn(),
+  navigate: vi.fn(),
+  onClose: vi.fn(),
+}));
+
+vi.mock("@/runtime/host-runtime", () => ({
+  useHostRuntimeClient: () => ({ ensureDefaultAssistant: mocks.ensure }),
+  useHostRuntimeIsConnected: () => true,
+}));
+vi.mock("@/runtime/host-features", () => ({ useHostFeature: () => true }));
+vi.mock("@/hooks/use-providers-snapshot", () => ({
+  useProvidersSnapshot: () => ({
+    entries: [
+      {
+        provider: "codex",
+        enabled: true,
+        status: "ready",
+        models: [{ id: "sol", label: "Sol", thinkingOptions: [{ id: "high", label: "High" }] }],
+      },
+      {
+        provider: "cursor",
+        enabled: true,
+        status: "ready",
+        models: [{ id: "sol", label: "Sol", thinkingOptions: [{ id: "medium", label: "Medium" }] }],
+      },
+    ],
+  }),
+}));
+vi.mock("@/utils/navigate-to-agent", () => ({ navigateToAgent: mocks.navigate }));
+vi.mock("./conversation", () => ({ cacheAssistantConversation: vi.fn() }));
+vi.mock("./conversation-navigation", () => ({ navigateAssistantConversation: vi.fn() }));
+vi.mock("@/components/adaptive-modal-sheet", () => ({
+  AdaptiveModalSheet: ({ children }: { children: ReactNode }) => <section>{children}</section>,
+}));
+vi.mock("@/components/ui/text-input", () => ({ EditingTextInput: () => <input /> }));
+vi.mock("@/components/ui/button", () => ({
+  Button: ({
+    children,
+    testID,
+    disabled,
+    onPress,
+  }: {
+    children: ReactNode;
+    testID?: string;
+    disabled?: boolean;
+    onPress?: () => void;
+  }) => (
+    <button type="button" data-testid={testID} disabled={disabled} onClick={onPress}>
+      {children}
+    </button>
+  ),
+}));
+vi.mock("expo-crypto", () => ({ randomUUID: () => "lead-request" }));
+
+beforeEach(() => {
+  vi.stubGlobal("React", React);
+  mocks.ensure
+    .mockReset()
+    .mockResolvedValue({ agent: { id: "lead" }, workspace: { id: "project" } });
+  mocks.navigate.mockReset();
+  mocks.onClose.mockReset();
+});
+afterEach(cleanup);
+
+const TARGET = {
+  serverId: "mini",
+  hostLabel: "Mac mini",
+  workspaceId: "project",
+  workspaceLabel: "Project",
+};
+
+describe("lead creation sheet", () => {
+  it("creates only after confirmation and resets effort when the provider changes", async () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <LeadCreationSheet target={TARGET} onClose={mocks.onClose} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("Mac mini · Project")).toBeTruthy();
+    expect(mocks.ensure).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("lead-creation-model-codex-sol"));
+    fireEvent.click(screen.getByTestId("lead-creation-effort-high"));
+    fireEvent.click(screen.getByTestId("lead-creation-model-cursor-sol"));
+    expect(screen.queryByTestId("lead-creation-effort-high")).toBeNull();
+    expect(mocks.ensure).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("lead-creation-confirm"));
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledOnce());
+    expect(mocks.ensure).toHaveBeenCalledExactlyOnceWith({
+      newSession: true,
+      requestId: "lead-request",
+      provider: "cursor",
+      model: "sol",
+      workspaceId: "project",
+    });
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({
+      serverId: "mini",
+      agentId: "lead",
+      workspaceId: "project",
+      pin: true,
+    });
+  });
+});
