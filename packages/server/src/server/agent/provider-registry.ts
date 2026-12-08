@@ -516,6 +516,7 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     peekLeadPlanForInstalledUpdate: inner.peekLeadPlanForInstalledUpdate?.bind(inner),
     getInstalledUpdateRestartablePermissionIds: inner.getInstalledUpdateRestartablePermissionIds?.bind(inner),
     probeRuntimeStop: inner.probeRuntimeStop?.bind(inner),
+    forceInterrupt: inner.forceInterrupt?.bind(inner),
     stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
     close: () => inner.close(),
     canStopRuntime: inner.canStopRuntime?.bind(inner),
