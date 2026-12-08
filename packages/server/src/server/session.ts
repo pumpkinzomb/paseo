@@ -6991,6 +6991,7 @@ export class Session {
       const result = await selection.ensure({
         fingerprint: JSON.stringify({
           workspaceId: request.workspaceId,
+          projectId: request.projectId,
           cwd: request.cwd,
           modeId: request.modeId,
           providerOptions: request.providerOptions,
@@ -7020,6 +7021,8 @@ export class Session {
             workspace: await this.describeWorkspaceRecord(record),
           };
         },
+        // Provision the exact lead target within one idempotent creation transaction.
+        // oxlint-disable-next-line complexity
         create: async (key, previousAgentId) => {
           const previous = previousAgentId ? await this.getAgentPayloadById(previousAgentId) : null;
           const validateHandoffSource = async () => {
@@ -7045,17 +7048,34 @@ export class Session {
           const sourceWorkspace = sourceWorkspaceRecord
             ? await this.describeWorkspaceRecord(sourceWorkspaceRecord)
             : null;
-          const homeCheckout = await this.workspaceGitService.getCheckout(this.paseoHome);
+          const independentProject = request.projectId
+            ? await this.projectRegistry.get(request.projectId)
+            : null;
+          if (request.projectId && (!independentProject || independentProject.archivedAt)) {
+            throw new Error("The selected project is unavailable.");
+          }
+          const homeCheckout = independentProject
+            ? null
+            : await this.workspaceGitService.getCheckout(this.paseoHome);
           const cwd =
             sourceWorkspaceRecord?.cwd ??
+            independentProject?.rootPath ??
             assistantWorkspaceDirectory({
               paseoHome: this.paseoHome,
               requestKey: key,
-              gitRoot: homeCheckout.isGit ? homeCheckout.worktreeRoot : null,
+              gitRoot: homeCheckout?.isGit ? homeCheckout.worktreeRoot : null,
             });
-          await mkdir(cwd, { recursive: true });
+          if (independentProject) {
+            if (!(await this.filesystem.isDirectory(cwd).catch(() => false))) {
+              throw new Error(
+                "The project's working folder is missing. Restore it before creating a lead.",
+              );
+            }
+          } else {
+            await mkdir(cwd, { recursive: true });
+          }
           const scratchCheckout = await this.workspaceGitService.getCheckout(cwd);
-          if (!sourceWorkspaceRecord && scratchCheckout.isGit) {
+          if (!sourceWorkspaceRecord && !independentProject && scratchCheckout.isGit) {
             throw new Error(
               "The assistant scratch directory is inside a Git repository. Move PASEO_HOME outside nested repositories before creating an assistant.",
             );
@@ -7072,6 +7092,7 @@ export class Session {
             request: {
               kind: "default-assistant",
               workspaceId: request.workspaceId,
+              projectId: request.projectId,
               cwd: request.cwd,
               modeId: request.modeId,
               providerOptions: request.providerOptions,
@@ -7087,8 +7108,10 @@ export class Session {
             exists: this.creationResourceExists,
             provision: async (workspaceId) => {
               if (sourceWorkspace) return { workspace: sourceWorkspace };
-              const project = await this.workspaceProvisioning.findOrCreateProjectForDirectory(cwd);
-              if (!project.customName) {
+              const project =
+                independentProject ??
+                (await this.workspaceProvisioning.findOrCreateProjectForDirectory(cwd));
+              if (!independentProject && !project.customName) {
                 await this.projectRegistry.upsert({
                   ...project,
                   customName: DEFAULT_ASSISTANT_DISPLAY_NAME,

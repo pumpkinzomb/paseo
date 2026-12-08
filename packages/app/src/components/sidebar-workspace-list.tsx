@@ -1648,11 +1648,11 @@ function ProjectBlock({
           .getHosts()
           .find((host) => host.serverId === leadWorkspace.serverId)?.label ??
         leadWorkspace.serverId,
-      workspaceId: leadWorkspace.workspaceId,
-      workspaceLabel: leadWorkspace.name,
-      cwd: leadWorkspace.workspaceDirectory,
+      projectId: leadWorkspace.projectId,
+      workspaceLabel: project.projectName,
+      cwd: leadWorkspace.iconWorkingDir,
     });
-  }, [leadWorkspace]);
+  }, [leadWorkspace, project.projectName]);
   const subSessionChildren = useSidebarSubSessionChildren();
   // Collapsed projects hide their nested sub-sessions too, so their status joins the aggregate.
   const statusWorkspaces = useMemo(() => {

@@ -29,6 +29,17 @@ describe("Lead creation", () => {
     });
   });
 
+  it("does not send the current room when the user creates a new Lead from the project header", () => {
+    const result = buildLeadCreationRequest({
+      target: { serverId: "mini", hostLabel: "Mac mini", projectId: "project" },
+      provider: "codex",
+      model,
+      requestId: "standalone-request",
+    });
+    expect(result).toMatchObject({ projectId: "project", newSession: true });
+    expect(result).not.toHaveProperty("workspaceId");
+  });
+
   it("does not silently transfer a Codex effort to a Cursor model with the same ID", () => {
     const args = {
       target: { serverId: "mini", hostLabel: "Mac mini" },

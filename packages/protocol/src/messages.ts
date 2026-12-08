@@ -2140,66 +2140,138 @@ export const AgentSkillsImportLegacySelectionRequestSchema = z.object({
   selection: AgentSkillSelectionSchema,
 });
 
-export const ProactiveSuggestionSchema = z.object({
-  id: z.string().regex(/^[0-9a-f]{32}$/),
-  title: z.string().min(1).max(160),
-  reason: z.enum(["deadline", "blocked", "public-opportunity"]),
-  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  source: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("memory"), key: z.string().max(60) }).strict(),
-    z.object({ kind: z.literal("conversation"), agentId: z.string().max(200), messageId: z.string().max(200).optional() }).strict(),
-    z.object({ kind: z.literal("workspace"), workspaceId: z.string().max(200), projectId: z.string().max(200) }).strict(),
-    z.object({
-      kind: z.literal("official-kstartup"),
-      url: z.string().regex(/^https:\/\/www\.k-startup\.go\.kr\/web\/contents\/bizpbanc-ongoing\.do\?schM=view&pbancSn=\d{4,10}&pbancEndYn=N$/),
-      topic: z.enum(["ir", "funding", "grants"]),
-    }).strict(),
-  ]),
-}).strict();
-export type ProactiveSuggestion = z.infer<typeof ProactiveSuggestionSchema>;
-const proactiveSnapshot = z.object({
-  enabled: z.boolean(),
-  publicEnabled: z.boolean(),
-  revision: z.number().int().nonnegative(),
-  current: ProactiveSuggestionSchema.nullable(),
-}).strict();
-export const OwnerMemorySnapshotSchema = z.object({
-  revision: z.number().int().nonnegative(),
-  enabled: z.boolean(),
-  entries: z.array(z.object({
-    key: z.string().min(1).max(60),
-    text: z.string().min(1).max(600),
-    updatedAt: z.iso.datetime(),
+export const ProactiveSuggestionSchema = z
+  .object({
+    id: z.string().regex(/^[0-9a-f]{32}$/),
+    title: z.string().min(1).max(160),
+    reason: z.enum(["deadline", "blocked", "public-opportunity"]),
+    dueDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
     source: z.discriminatedUnion("kind", [
-      z.object({kind: z.literal("settings")}).strict(),
-      z.object({kind: z.literal("conversation"), agentId: z.string().max(200), messageId: z.string().max(200).optional()}).strict(),
+      z.object({ kind: z.literal("memory"), key: z.string().max(60) }).strict(),
+      z
+        .object({
+          kind: z.literal("conversation"),
+          agentId: z.string().max(200),
+          messageId: z.string().max(200).optional(),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal("workspace"),
+          workspaceId: z.string().max(200),
+          projectId: z.string().max(200),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal("official-kstartup"),
+          url: z
+            .string()
+            .regex(
+              /^https:\/\/www\.k-startup\.go\.kr\/web\/contents\/bizpbanc-ongoing\.do\?schM=view&pbancSn=\d{4,10}&pbancEndYn=N$/,
+            ),
+          topic: z.enum(["ir", "funding", "grants"]),
+        })
+        .strict(),
     ]),
-  }).strict()).max(64),
-  proactive: proactiveSnapshot.optional(),
-}).strict();
+  })
+  .strict();
+export type ProactiveSuggestion = z.infer<typeof ProactiveSuggestionSchema>;
+const proactiveSnapshot = z
+  .object({
+    enabled: z.boolean(),
+    publicEnabled: z.boolean(),
+    revision: z.number().int().nonnegative(),
+    current: ProactiveSuggestionSchema.nullable(),
+  })
+  .strict();
+export const OwnerMemorySnapshotSchema = z
+  .object({
+    revision: z.number().int().nonnegative(),
+    enabled: z.boolean(),
+    entries: z
+      .array(
+        z
+          .object({
+            key: z.string().min(1).max(60),
+            text: z.string().min(1).max(600),
+            updatedAt: z.iso.datetime(),
+            source: z.discriminatedUnion("kind", [
+              z.object({ kind: z.literal("settings") }).strict(),
+              z
+                .object({
+                  kind: z.literal("conversation"),
+                  agentId: z.string().max(200),
+                  messageId: z.string().max(200).optional(),
+                })
+                .strict(),
+            ]),
+          })
+          .strict(),
+      )
+      .max(64),
+    proactive: proactiveSnapshot.optional(),
+  })
+  .strict();
 export type OwnerMemorySnapshot = z.infer<typeof OwnerMemorySnapshotSchema>;
 const memoryName = z.string().trim().min(1).max(60);
 const memoryRevision = z.number().int().nonnegative().optional();
 export const OwnerMemoryOperationSchema = z.discriminatedUnion("kind", [
-  z.object({kind: z.literal("read")}).strict(),
-  z.object({kind: z.literal("proactive-read")}).strict(),
-  z.object({kind: z.literal("proactive-toggle"), enabled: z.boolean(), revision: z.number().int().nonnegative()}).strict(),
-  z.object({kind: z.literal("proactive-public"), enabled: z.boolean(), revision: z.number().int().nonnegative()}).strict(),
-  z.object({kind: z.literal("proactive-dismiss"), id: z.string().regex(/^[0-9a-f]{32}$/), revision: z.number().int().nonnegative()}).strict(),
-  z.object({kind: z.literal("save"), key: memoryName, text: z.string().trim().min(1).max(600), revision: memoryRevision}).strict(),
-  z.object({kind: z.literal("remove"), key: memoryName, revision: memoryRevision}).strict(),
-  z.object({kind: z.literal("toggle"), enabled: z.boolean(), revision: memoryRevision}).strict(),
+  z.object({ kind: z.literal("read") }).strict(),
+  z.object({ kind: z.literal("proactive-read") }).strict(),
+  z
+    .object({
+      kind: z.literal("proactive-toggle"),
+      enabled: z.boolean(),
+      revision: z.number().int().nonnegative(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("proactive-public"),
+      enabled: z.boolean(),
+      revision: z.number().int().nonnegative(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("proactive-dismiss"),
+      id: z.string().regex(/^[0-9a-f]{32}$/),
+      revision: z.number().int().nonnegative(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("save"),
+      key: memoryName,
+      text: z.string().trim().min(1).max(600),
+      revision: memoryRevision,
+    })
+    .strict(),
+  z.object({ kind: z.literal("remove"), key: memoryName, revision: memoryRevision }).strict(),
+  z.object({ kind: z.literal("toggle"), enabled: z.boolean(), revision: memoryRevision }).strict(),
 ]);
 export type OwnerMemoryOperation = z.infer<typeof OwnerMemoryOperationSchema>;
-export const OwnerMemoryRequestMessageSchema = z.object({
-  type: z.literal("owner.memory.manage.request"),
-  requestId: z.string(),
-  operation: OwnerMemoryOperationSchema,
-}).strict();
-export const OwnerMemoryResponseMessageSchema = z.object({
-  type: z.literal("owner.memory.manage.response"),
-  payload: z.object({requestId: z.string(), memory: OwnerMemorySnapshotSchema.nullable(), error: z.string().nullable()}),
-}).strict();
+export const OwnerMemoryRequestMessageSchema = z
+  .object({
+    type: z.literal("owner.memory.manage.request"),
+    requestId: z.string(),
+    operation: OwnerMemoryOperationSchema,
+  })
+  .strict();
+export const OwnerMemoryResponseMessageSchema = z
+  .object({
+    type: z.literal("owner.memory.manage.response"),
+    payload: z.object({
+      requestId: z.string(),
+      memory: OwnerMemorySnapshotSchema.nullable(),
+      error: z.string().nullable(),
+    }),
+  })
+  .strict();
 
 export const GetDaemonConfigRequestMessageSchema = z.object({
   type: z.literal("get_daemon_config_request"),
@@ -4004,6 +4076,7 @@ export const AssistantEnsureRequestSchema = z.object({
     .string()
     .regex(/^wks_[a-f0-9]{16}$/)
     .optional(),
+  projectId: z.string().trim().min(1).max(128).optional(),
   type: z.literal("assistant.ensure.request"),
   requestId: z.string(),
   newSession: z.boolean().optional(),
@@ -5485,6 +5558,7 @@ export const ServerInfoStatusPayloadSchema = z
         defaultAssistant: z.boolean().optional(),
         defaultAssistantModelSelection: z.boolean().optional(),
         defaultAssistantWorkspaceCreation: z.boolean().optional(),
+        defaultAssistantProjectLeadCreation: z.boolean().optional(),
         defaultAssistantContextHandoff: z.boolean().optional(),
         agentLatestAssistantOmit: z.boolean().optional(),
         agentAssistantOmitBound: z.boolean().optional(),

@@ -108,6 +108,53 @@ test("new global and project leads use the provider's review mode without changi
   }
 }, 30_000);
 
+test("sidebar project Lead creates a distinct room; in-room Lead reuses the existing room", async () => {
+  const daemon = await createTestPaseoDaemon();
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    const original = await client.ensureDefaultAssistant({
+      newSession: true,
+      requestId: "room-original",
+    });
+    if (!original.agent || !original.workspace)
+      throw new Error(original.error ?? "Expected original room");
+    const { projectId, id, workspaceDirectory } = original.workspace;
+    const standalone = await client.ensureDefaultAssistant({
+      newSession: true,
+      requestId: "room-sidebar",
+      projectId,
+      provider: "codex",
+      model: "gpt-5.4",
+    });
+    expect(standalone.error).toBeNull();
+    expect(standalone.workspace?.id).not.toBe(id);
+    expect(standalone.workspace?.projectId).toBe(projectId);
+    expect(standalone.workspace?.workspaceDirectory).toBe(workspaceDirectory);
+    expect(standalone.workspace?.parentWorkspaceId).toBeFalsy();
+    const inRoom = await client.ensureDefaultAssistant({
+      newSession: true,
+      requestId: "room-inline",
+      workspaceId: id,
+      provider: "codex",
+      model: "gpt-5.4",
+    });
+    expect(inRoom.error).toBeNull();
+    expect(inRoom.workspace?.id).toBe(id);
+    expect(inRoom.agent?.id).not.toBe(original.agent.id);
+    const invalid = await client.ensureDefaultAssistant({
+      newSession: true,
+      requestId: "room-ambiguous",
+      workspaceId: id,
+      projectId,
+    });
+    expect(invalid.error).toContain("cannot reuse");
+  } finally {
+    await client.close();
+    await daemon.close();
+  }
+}, 30_000);
+
 test("only direct lead objective commands persist, govern later turns, and survive reopening", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "paseo-lead-objective-")));
   onTestFinished(() => rm(root, { recursive: true, force: true }));

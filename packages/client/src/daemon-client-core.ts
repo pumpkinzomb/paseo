@@ -1,4 +1,8 @@
-import type { ProjectStorageManageRequestSchema, ProjectStorageManageResponseSchema, ExternalWorkspaceParkResponseSchema } from "@getpaseo/protocol/messages";
+import type {
+  ProjectStorageManageRequestSchema,
+  ProjectStorageManageResponseSchema,
+  ExternalWorkspaceParkResponseSchema,
+} from "@getpaseo/protocol/messages";
 import type { AvatarPresenceInput } from "@getpaseo/protocol/avatar-expression";
 import type { AvatarGestureInput, AvatarActionInput } from "@getpaseo/protocol/avatar-gesture";
 import type { NativeVoiceActivityState } from "@getpaseo/protocol/messages";
@@ -3926,7 +3930,10 @@ export class DaemonClientCore {
         "Legacy git/worktreeName agent placement was removed. Use createWorkspace({ source, agent, idempotencyKey }) or create a workspace first and pass workspaceId.",
       );
     }
-    if (options.independentProjectLead && this.lastServerInfoMessage?.features?.independentProjectLeadCreation !== true)
+    if (
+      options.independentProjectLead &&
+      this.lastServerInfoMessage?.features?.independentProjectLeadCreation !== true
+    )
       throw new Error("Update the host to create independent project leads.");
     if (options.background !== undefined) this.requireBackgroundCreation(options);
     if (options.metadata !== undefined) this.requireEntityMetadata();
@@ -4093,10 +4100,12 @@ export class DaemonClientCore {
     },
   ): Promise<void> {
     const features = this.lastServerInfoMessage?.features;
-    if (updates.projectLeadLink && (
-      features?.projectLeadLinks !== true ||
-      (updates.projectLeadLink.serverId && features?.remoteProjectLeadLink !== true)
-    )) throw new Error("This host does not support the requested project lead link.");
+    if (
+      updates.projectLeadLink &&
+      (features?.projectLeadLinks !== true ||
+        (updates.projectLeadLink.serverId && features?.remoteProjectLeadLink !== true))
+    )
+      throw new Error("This host does not support the requested project lead link.");
     const requestId = this.createRequestId();
     const message = this.codec.parseInbound({
       type: "update_agent_request",
@@ -4437,7 +4446,9 @@ export class DaemonClientCore {
     // Reading history predates this capability and must keep working on older hosts.
     const supportsWholeTurns = this.lastServerInfoMessage?.features?.wholeTurnTimeline === true;
     if (options.storedOnly && this.lastServerInfoMessage?.features?.storedOnlyTimeline !== true) {
-      throw new Error("This host does not support reading stored history without resuming the agent.");
+      throw new Error(
+        "This host does not support reading stored history without resuming the agent.",
+      );
     }
     const resolvedRequestId = this.createRequestId(options.requestId);
     const message = this.codec.parseInbound({
@@ -9389,7 +9400,10 @@ export class DaemonClientCore {
   }
 
   async syncLinkedLeadReports(
-    input: Omit<Extract<SessionInboundMessage, { type: "projectLead.reports.sync.request" }>, "type" | "requestId">,
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "projectLead.reports.sync.request" }>,
+      "type" | "requestId"
+    >,
   ) {
     if (this.lastServerInfoMessage?.features?.projectLeadReports !== true)
       throw Object.assign(new Error("Update the linked daemon to exchange Lead reports."), {
@@ -9401,7 +9415,8 @@ export class DaemonClientCore {
         type: "projectLead.reports.sync.request",
         ...supportedInput,
         ...(workerReports && this.lastServerInfoMessage?.features?.projectLeadWorkerReports
-          ? {workerReports:true as const} : {}),
+          ? { workerReports: true as const }
+          : {}),
       },
       responseType: "projectLead.reports.sync.response",
       timeout: 5000,
@@ -9683,6 +9698,7 @@ export class DaemonClientCore {
     input: {
       newSession?: boolean;
       workspaceId?: string;
+      projectId?: string;
       cwd?: string;
       modeId?: string;
       providerOptions?: AgentSessionConfig["providerOptions"];
@@ -9698,23 +9714,24 @@ export class DaemonClientCore {
       };
     } = {},
   ) {
-    if (!this.lastServerInfoMessage?.features?.defaultAssistant) {
+    const features = this.lastServerInfoMessage?.features;
+    if (!features?.defaultAssistant) {
       throw new Error("Update this host to use the default assistant.");
     }
-    if (input.handoff && !this.lastServerInfoMessage?.features?.defaultAssistantContextHandoff) {
+    if (input.handoff && !features?.defaultAssistantContextHandoff) {
       throw new Error("Update this host to transfer assistant context.");
     }
-    if (
-      input.workspaceId &&
-      !this.lastServerInfoMessage?.features?.defaultAssistantWorkspaceCreation
-    ) {
+    if (input.workspaceId && !features?.defaultAssistantWorkspaceCreation) {
       throw new Error("Update this host to create an assistant in a project workspace.");
+    }
+    if (input.projectId && !features?.defaultAssistantProjectLeadCreation) {
+      throw new Error("Update this host to create a separate project lead room.");
     }
     const hasSelection =
       input.provider !== undefined ||
       input.model !== undefined ||
       input.thinkingOptionId !== undefined;
-    if (hasSelection && !this.lastServerInfoMessage?.features?.defaultAssistantModelSelection) {
+    if (hasSelection && !features?.defaultAssistantModelSelection) {
       throw new Error("Update this host to select the default assistant model.");
     }
     return this.sendCorrelatedSessionRequest({
@@ -9723,6 +9740,7 @@ export class DaemonClientCore {
         type: "assistant.ensure.request",
         newSession: input.newSession,
         workspaceId: input.workspaceId,
+        projectId: input.projectId,
         cwd: input.cwd,
         modeId: input.modeId,
         providerOptions: input.providerOptions,
@@ -9776,7 +9794,7 @@ export class DaemonClientCore {
     operation: import("@getpaseo/protocol/messages").OwnerMemoryOperation,
   ): Promise<import("@getpaseo/protocol/messages").OwnerMemorySnapshot> {
     const reply = await this.sendCorrelatedSessionRequest({
-      message: {type: "owner.memory.manage.request", operation},
+      message: { type: "owner.memory.manage.request", operation },
       responseType: "owner.memory.manage.response",
     });
     if (!reply.memory) throw new Error(reply.error ?? "Personal memory is unavailable.");

@@ -5,6 +5,7 @@ export interface LeadCreationTarget {
   serverId: string;
   hostLabel: string;
   workspaceId?: string;
+  projectId?: string;
   workspaceLabel?: string;
   cwd?: string;
 }
@@ -24,10 +25,14 @@ export function buildLeadCreationRequest(input: {
   ) {
     throw new Error("The selected reasoning level is no longer available for this model.");
   }
+  if (target.workspaceId && target.projectId) {
+    throw new Error("A separate project lead cannot reuse a workspace.");
+  }
   return {
     newSession: true,
     requestId,
     ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+    ...(target.projectId ? { projectId: target.projectId } : {}),
     provider,
     model: model.id,
     ...(thinkingOptionId ? { thinkingOptionId } : {}),

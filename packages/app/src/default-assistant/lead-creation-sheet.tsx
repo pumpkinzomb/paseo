@@ -191,7 +191,13 @@ function useLeadCreationAvailable(target: LeadCreationTarget): boolean {
   const supportsAssistant = useHostFeature(target.serverId, "defaultAssistant");
   const supportsSelection = useHostFeature(target.serverId, "defaultAssistantModelSelection");
   const supportsWorkspace = useHostFeature(target.serverId, "defaultAssistantWorkspaceCreation");
-  return supportsAssistant && supportsSelection && (!target.workspaceId || supportsWorkspace);
+  const supportsProject = useHostFeature(target.serverId, "defaultAssistantProjectLeadCreation");
+  return (
+    supportsAssistant &&
+    supportsSelection &&
+    (!target.workspaceId || supportsWorkspace) &&
+    (!target.projectId || supportsProject)
+  );
 }
 
 function effortAvailable(

@@ -993,19 +993,25 @@ export class VoiceAssistantWebSocketServer {
         const sameLiveSession = () => {
           if (!recovered) return true;
           const agent = agentManager.getAgent(batch.recipientId);
-          return this.connectionLifecycle === "accepting" &&
+          return (
+            this.connectionLifecycle === "accepting" &&
             agent?.provider === recovered.provider &&
             agent.persistence?.sessionId === recovered.sessionId &&
             !agent.owner &&
             !agent.internal &&
             agent.labels["paseo.role"] === "assistant" &&
-            !agent.labels["paseo.parent-agent-id"];
+            !agent.labels["paseo.parent-agent-id"]
+          );
         };
         if (recovered) {
-          if (!await this.canRecoverContext(batch.recipientId, recovered)) {
+          if (!(await this.canRecoverContext(batch.recipientId, recovered))) {
             throw new RecoveredMessageScopeError();
           }
-          await ensureAgentLoaded(batch.recipientId, {agentManager, agentStorage, logger: this.logger});
+          await ensureAgentLoaded(batch.recipientId, {
+            agentManager,
+            agentStorage,
+            logger: this.logger,
+          });
           if (!sameLiveSession()) throw new RecoveredMessageScopeError();
           if (agentManager.hasPendingPermissions(batch.recipientId)) {
             throw new AgentTurnBusyError("Recovered message is waiting for the session");
@@ -1134,9 +1140,11 @@ export class VoiceAssistantWebSocketServer {
       projects: this.projectRegistry,
       manager: agentManager,
       logger: this.logger,
-      reviewPersonalMemory: () => this.ownerMemory.consolidateCandidates(
-        "retrospective", () => this.connectionLifecycle === "accepting",
-      ),
+      reviewPersonalMemory: () =>
+        this.ownerMemory.consolidateCandidates(
+          "retrospective",
+          () => this.connectionLifecycle === "accepting",
+        ),
     });
     if (this.connectionLifecycle === "accepting") {
       this.startMemoryCompactionReview();
@@ -1611,14 +1619,16 @@ export class VoiceAssistantWebSocketServer {
   ): Promise<boolean> {
     if (this.contextRecoveryStop.signal.aborted) return false;
     const record = await this.agentStorage.get(agentId);
-    return Boolean(record &&
+    return Boolean(
+      record &&
       !record.archivedAt &&
       !record.internal &&
       !record.owner &&
       record.labels["paseo.role"] === "assistant" &&
       !record.labels["paseo.parent-agent-id"] &&
       record.provider === expected.provider &&
-      record.persistence?.sessionId === expected.sessionId);
+      record.persistence?.sessionId === expected.sessionId,
+    );
   }
 
   async recoverContextMessages(
@@ -1628,16 +1638,18 @@ export class VoiceAssistantWebSocketServer {
     const signal = this.contextRecoveryStop.signal;
     await this.messageReceipts.migrateLegacyQueued({
       mayAdmit: async ({ request, provider, sessionId }) => {
-        if (!await this.canRecoverContext(request.agentId, { provider, sessionId })) return false;
+        if (!(await this.canRecoverContext(request.agentId, { provider, sessionId }))) return false;
         await waitForResume(request.agentId, signal);
         return this.canRecoverContext(request.agentId, { provider, sessionId });
       },
       admit: async ({ request, provider, sessionId }, fingerprint) => {
         const binding = { provider, sessionId };
-        const images = await Promise.all((request.images ?? []).map((image) =>
-          writeUploadedImage({ paseoHome: this.paseoHome, ...image }),
-        ));
-        if (!await this.canRecoverContext(request.agentId, binding)) {
+        const images = await Promise.all(
+          (request.images ?? []).map((image) =>
+            writeUploadedImage({ paseoHome: this.paseoHome, ...image }),
+          ),
+        );
+        if (!(await this.canRecoverContext(request.agentId, binding))) {
           throw new RecoveredMessageScopeError();
         }
         const receipt = await this.agentMessages.enqueue({
@@ -1661,17 +1673,27 @@ export class VoiceAssistantWebSocketServer {
 
   private startMemoryCompactionReview(): void {
     if (this.unsubscribeMemoryCompaction) return;
-    this.unsubscribeMemoryCompaction = this.agentManager.subscribe((change) => {
-      if (change.type !== "agent_stream" || change.event.type !== "timeline" ||
-          change.event.item.type !== "compaction" || change.event.item.status !== "completed" ||
+    this.unsubscribeMemoryCompaction = this.agentManager.subscribe(
+      (change) => {
+        if (
+          change.type !== "agent_stream" ||
+          change.event.type !== "timeline" ||
+          change.event.item.type !== "compaction" ||
+          change.event.item.status !== "completed" ||
           change.event.item.completionEvidence === "turn-ended" ||
-          (change.event.item.outcome !== undefined && change.event.item.outcome !== "succeeded")) return;
-      const active = () => this.connectionLifecycle === "accepting" &&
-        isPersonalMemoryLead(this.paseoHome, this.agentManager.getAgent(change.agentId));
-      if (active()) void this.ownerMemory.consolidateCandidates(
-        "compaction", active, change.agentId,
-      ).catch(() => this.logger.warn("Could not review personal memory after compaction"));
-    }, { replayState: false });
+          (change.event.item.outcome !== undefined && change.event.item.outcome !== "succeeded")
+        )
+          return;
+        const active = () =>
+          this.connectionLifecycle === "accepting" &&
+          isPersonalMemoryLead(this.paseoHome, this.agentManager.getAgent(change.agentId));
+        if (active())
+          void this.ownerMemory
+            .consolidateCandidates("compaction", active, change.agentId)
+            .catch(() => this.logger.warn("Could not review personal memory after compaction"));
+      },
+      { replayState: false },
+    );
   }
 
   public prepareForShutdown(): void {
@@ -2475,6 +2497,8 @@ export class VoiceAssistantWebSocketServer {
     return pending;
   }
 
+  // The handshake validates transport state and advertises the matching feature set.
+  // oxlint-disable-next-line complexity
   private async handleHello(params: {
     ws: WebSocketLike;
     message: WSHelloMessage;
@@ -2820,6 +2844,7 @@ export class VoiceAssistantWebSocketServer {
         defaultAssistant: true,
         defaultAssistantModelSelection: true,
         defaultAssistantWorkspaceCreation: true,
+        defaultAssistantProjectLeadCreation: true,
         defaultAssistantContextHandoff: true,
         leadIdentitySettings: true,
         ownerMemory: true,
@@ -3654,8 +3679,9 @@ export class VoiceAssistantWebSocketServer {
     const admittedCeiling = pending.admission?.permissions ?? null;
     if (
       !redeemed.permissions.includes("workspace.write") ||
-      (pending.admission && (pending.admission.principalId !== redeemed.principalId ||
-        !admittedCeiling?.includes("workspace.write")))
+      (pending.admission &&
+        (pending.admission.principalId !== redeemed.principalId ||
+          !admittedCeiling?.includes("workspace.write")))
     ) {
       pending.connectionLogger.warn(
         { principalId: redeemed.principalId },
@@ -3840,28 +3866,37 @@ export class VoiceAssistantWebSocketServer {
       const { session } = activeConnection;
       const conduit = session.getHostSourceId();
       const parts = conduit.split(":");
-      const stillAuthorized = () => this.connectionLifecycle === "accepting" &&
-        ws instanceof VirtualHostSocket && ws.readyState === 1 &&
-        this.sessions.get(ws) === activeConnection && session.isRouted() &&
-        session.getHostSourceId() === conduit && session.allowsInbound(request) &&
-        parts.length === 4 && parts[0] === "route" && parts[3] === "mcp";
+      const stillAuthorized = () =>
+        this.connectionLifecycle === "accepting" &&
+        ws instanceof VirtualHostSocket &&
+        ws.readyState === 1 &&
+        this.sessions.get(ws) === activeConnection &&
+        session.isRouted() &&
+        session.getHostSourceId() === conduit &&
+        session.allowsInbound(request) &&
+        parts.length === 4 &&
+        parts[0] === "route" &&
+        parts[3] === "mcp";
       await session.delivery.request(ws, request, async () => {
-        const failure = () => void session.delivery.reply({
-          type: "rpc_error",
-          payload: {
-            requestId: request.requestId,
-            requestType: request.type,
-            code: "permission_denied",
-            error: "Lead report exchange requires an admitted daemon link and exact subordinate.",
-          },
-        });
+        const failure = () =>
+          void session.delivery.reply({
+            type: "rpc_error",
+            payload: {
+              requestId: request.requestId,
+              requestType: request.type,
+              code: "permission_denied",
+              error: "Lead report exchange requires an admitted daemon link and exact subordinate.",
+            },
+          });
         if (!stillAuthorized()) return failure();
         const release = this.agentManager.updateAdmission?.enter();
         if (this.agentManager.updateAdmission && !release) {
           return void session.delivery.reply({
             type: "rpc_error",
             payload: {
-              requestId: request.requestId, requestType: request.type, code: "update_in_progress",
+              requestId: request.requestId,
+              requestType: request.type,
+              code: "update_in_progress",
               error: "A safe update is in progress. The report exchange will retry.",
             },
           });
@@ -3869,7 +3904,11 @@ export class VoiceAssistantWebSocketServer {
         try {
           const serverId = decodeURIComponent(parts[2]!);
           if (!serverId || serverId === this.serverId) return failure();
-          const reports = await this.projectLeadReports.synchronize({ serverId, conduit }, request, stillAuthorized);
+          const reports = await this.projectLeadReports.synchronize(
+            { serverId, conduit },
+            request,
+            stillAuthorized,
+          );
           if (!stillAuthorized()) return failure();
           return void session.delivery.reply({
             type: "projectLead.reports.sync.response",

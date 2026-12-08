@@ -21,10 +21,14 @@ const SelectionSchema = z.object({
   accountReceiptOwners: z.record(z.string(), z.string()).optional(),
 });
 
-export function validateAssistantCreationRequest(
-  request: z.infer<typeof AssistantEnsureRequestSchema>,
-): void {
-  if (request.workspaceId && request.newSession !== true)
+type AssistantCreationRequest = z.infer<typeof AssistantEnsureRequestSchema>;
+
+function validateAssistantCreationTarget(request: AssistantCreationRequest): void {
+  if (request.projectId && (request.workspaceId || request.handoff || request.cwd))
+    throw new Error(
+      "A separate project lead cannot reuse another workspace, handoff, or working directory.",
+    );
+  if ((request.workspaceId || request.projectId) && request.newSession !== true)
     throw new Error("Selecting a workspace requires a new assistant conversation.");
   if (request.workspaceId && request.handoff)
     throw new Error("A handoff must keep its source workspace; do not supply workspaceId.");
@@ -33,8 +37,15 @@ export function validateAssistantCreationRequest(
     request.modeId !== undefined ||
     request.providerOptions !== undefined ||
     request.metadata !== undefined;
-  if (hasWorkspaceOptions && (!request.workspaceId || request.newSession !== true))
+  if (
+    hasWorkspaceOptions &&
+    ((!request.workspaceId && !request.projectId) || request.newSession !== true)
+  )
     throw new Error("Project assistant options require a new conversation and workspaceId.");
+}
+
+export function validateAssistantCreationRequest(request: AssistantCreationRequest): void {
+  validateAssistantCreationTarget(request);
   const explicitSelection =
     request.provider !== undefined ||
     request.model !== undefined ||
@@ -135,6 +146,8 @@ export class DefaultAssistantSelection {
     find: (agentId: string) => Promise<T | null>;
     create: (key: string, source: T) => Promise<T | null>;
   }): Promise<string> {
+    // Keep receipt lookup and ownership transfer serialized under the same queue.
+    // oxlint-disable-next-line complexity
     return this.enqueue(async () => {
       const state = await this.read();
       const owner = state.accountReceiptOwners?.[input.agentId] ?? input.agentId;
