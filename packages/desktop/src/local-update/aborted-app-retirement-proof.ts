@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   approvedMaintenanceCandidateSchema,
   installedMaintenancePlanSchema,
+  maintenanceBundleSchema,
   maintenancePaths,
   maintenancePlanDigest,
   maintenancePrivateDirectory,
@@ -19,15 +20,58 @@ import {
   offlineRollbackPaths,
 } from "./installed-offline-rollback.js";
 
+import { isAtomicInterrupted0193Scope } from "./atomic-interrupted-recovery-scope.js";
+import { readReviewedStrandedFile } from "./stranded-review-file.js";
+
 const reviewSchema = z
   .object({
     schemaVersion: z.literal(1),
-    purpose: z.enum(["review-stranded-corrected-0.16.15", "review-stranded-corrected-0.16.33"]),
+    purpose: z.enum([
+      "review-stranded-corrected-0.16.15",
+      "review-stranded-corrected-0.16.33",
+      "review-stranded-corrected-0.19.3",
+    ]),
     rewind: installedOfflineRollbackPlanSchema,
     corrected: approvedMaintenanceCandidateSchema,
+    continuedBundle: maintenanceBundleSchema.optional(),
   })
   .strict();
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+
+function assertArchivedReviewBinding(input: {
+  scope: NonNullable<InstalledMaintenancePlan["stranded"]>;
+  atomic: boolean;
+  reviewFile: string;
+  reviewBytes: string;
+  review: z.infer<typeof reviewSchema>;
+  released: InstalledMaintenancePlan;
+  successor: InstalledMaintenancePlan;
+}) {
+  const { scope, atomic, reviewFile, reviewBytes, review, released, successor } = input;
+  const { interruptedToken, interruptedDigest, reviewedRecovery } = scope;
+  let expectedPurpose: typeof review.purpose = "review-stranded-corrected-0.16.15";
+  if (atomic) expectedPurpose = "review-stranded-corrected-0.19.3";
+  else if (review.rewind.interrupted.precommit?.finalized === true) {
+    expectedPurpose = "review-stranded-corrected-0.16.33";
+  }
+  const resumed = path.basename(reviewFile) === "approved-resumed-review.json";
+  if (
+    review.purpose !== expectedPurpose ||
+    resumed !== (review.continuedBundle !== undefined) ||
+    (review.continuedBundle !== undefined &&
+      (!atomic || review.continuedBundle.revision === review.rewind.recoveryBundle.revision)) ||
+    (atomic && reviewBytes !== JSON.stringify(review)) ||
+    review.rewind.token !== interruptedToken ||
+    review.rewind.interruptedDigest !== interruptedDigest ||
+    maintenancePlanDigest(review.rewind.interrupted) !== interruptedDigest ||
+    hash(JSON.stringify(review)) !== reviewedRecovery ||
+    !equal(released, successor) ||
+    !equal(review.corrected, released.approval) ||
+    !equal(released.candidate, review.continuedBundle ?? review.rewind.recoveryBundle) ||
+    !equal(released.installed, review.rewind.interrupted.installed)
+  )
+    throw Error("Released successor does not bind the interrupted rollback transcript");
+}
 
 /** Called only for a later, released, exact applied successor in the current
  * finalized lineage. This is not an alternative active rewind verifier. */
@@ -37,25 +81,27 @@ export async function proveTerminalAbortedApp(
 ) {
   const scope = released.stranded;
   if (!scope) return null;
-  const { interruptedToken, interruptedDigest, reviewedRecovery } = scope;
+  const { interruptedToken, reviewedRecovery } = scope;
   const paths = offlineRollbackPaths(userHome, interruptedToken);
   await maintenancePrivateDirectory(paths.catalog);
   await maintenancePrivateDirectory(paths.control);
-  const reviewRecord = await maintenanceRecord(path.join(paths.control, "approved-plan.json"));
+  const atomic = isAtomicInterrupted0193Scope(scope);
+  const { file: reviewFile, snapshot: reviewRecord } = await readReviewedStrandedFile(
+    paths.control,
+    atomic,
+  );
   const review = reviewSchema.parse(JSON.parse(reviewRecord.bytes));
   const successorRecord = await maintenanceRecord(path.join(paths.control, "successor-plan.json"));
   const successor = installedMaintenancePlanSchema.parse(JSON.parse(successorRecord.bytes));
-  if (
-    review.rewind.token !== interruptedToken ||
-    review.rewind.interruptedDigest !== interruptedDigest ||
-    maintenancePlanDigest(review.rewind.interrupted) !== interruptedDigest ||
-    hash(JSON.stringify(review)) !== reviewedRecovery ||
-    !equal(released, successor) ||
-    !equal(review.corrected, released.approval) ||
-    !equal(released.candidate, review.rewind.recoveryBundle) ||
-    !equal(released.installed, review.rewind.interrupted.installed)
-  )
-    throw Error("Released successor does not bind the interrupted rollback transcript");
+  assertArchivedReviewBinding({
+    scope,
+    atomic,
+    reviewFile,
+    reviewBytes: reviewRecord.bytes,
+    review,
+    released,
+    successor,
+  });
   await assertArchivedOfflineRollbackTranscript(
     userHome,
     review.rewind,

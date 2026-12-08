@@ -662,6 +662,29 @@ export const en = {
         pathPlaceholder: "Enter or search for a folder on this host",
         confirm: "Use this folder",
         saving: "Changing working folder…",
+        relocation: {
+          chooseHost: "Choose the host that has the working folder",
+          noHosts: "No connected hosts are available.",
+          git: "Find the same Git checkout",
+          plain: "Open a separate non-Git folder",
+          checkOldPath: "Check the previous path on this host",
+          browse: "Browse folders",
+          root: "Disks and system folders",
+          home: "Home folder",
+          checkFolder: "Check this folder",
+          changeHost: "Choose another host",
+          gitVerified: "Git repository and branch checked.",
+          plainVerified: "Verified non-Git folder.",
+          keepHistory:
+            "The original workspace and its conversations stay where they are. This opens or creates a workspace on the selected host.",
+          openTarget: "Open workspace here",
+          wrongGit: "This folder could not be verified as the original Git checkout.",
+          notPlain: "This folder is in a Git checkout. Choose a folder outside it.",
+          ambiguous:
+            "Multiple workspaces use this folder. Choose the existing workspace in the sidebar.",
+          unavailable:
+            "The folder, host, or original workspace changed or is unavailable. Select the folder again.",
+        },
       },
     },
     setup: {

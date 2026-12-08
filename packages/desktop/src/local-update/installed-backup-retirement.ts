@@ -407,11 +407,12 @@ async function proveReleasedRepairCandidate(userHome: string, target: Successor)
   };
 }
 
-async function pinVersionedRepairArchive(
-  authority: RepairCandidateAuthority,
-  candidate: Successor,
-  sha512: string,
-) {
+// The historical repair app is proved independently by the released exchange
+// journal, its exact inode, and its own signature. Preserve and pin only the
+// currently installed release's exact recovery ZIP. Both registered formats
+// are authenticated by the official reader.
+async function pinCurrentRepairArchive(authority: RepairCandidateAuthority) {
+  const candidate = authority.current;
   const archive = await resolveInstalledVersionArchive({
     updaterRoot: authority.root,
     deploymentIdentity: authority.deploymentIdentity,
@@ -420,26 +421,36 @@ async function pinVersionedRepairArchive(
       version: candidate.nextVersion,
       revision: candidate.nextRevision,
       sha256: candidate.candidateDigest,
-      sha512,
+      sha512: authority.currentZipSha512,
     },
   });
-  if (archive.storage !== "versioned")
-    throw Error("A repair candidate requires the exact retained versioned ZIP");
   const zip = path.join(archive.directory, "candidate.zip");
-  const owner = path.join(archive.directory, "owner-v1.json");
+  const paths =
+    archive.storage === "versioned" ? [zip, path.join(archive.directory, "owner-v1.json")] : [zip];
   const observed = async () =>
     Promise.all(
-      [zip, owner].map(async (file) => {
+      paths.map(async (file) => {
         const s = await physical.lstat(file, { bigint: true });
         return [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs, s.mode, s.nlink];
       }),
     );
   const pins = await observed();
+  const slot = inode(await requireDirectory(archive.directory));
   if (!equal(inode({ dev: pins[0]![0]!, ino: pins[0]![1]! }), archive.archiveIdentity))
-    throw Error("Exact canonical repair ZIP changed");
+    throw Error("Exact current repair ZIP changed");
   return async () => {
-    await archive.assertReferenceUnchanged();
-    if (!equal(await observed(), pins)) throw Error("Canonical repair ZIP or owner changed");
+    if (archive.storage === "versioned") {
+      await archive.assertReferenceUnchanged();
+    } else if (
+      await stat(path.join(authority.root, "version-references-v1", candidate.token + ".json"))
+    ) {
+      throw Error("Current repair ZIP reference appeared");
+    }
+    if (
+      !equal(inode(await requireDirectory(archive.directory)), slot) ||
+      !equal(await observed(), pins)
+    )
+      throw Error("Current repair ZIP or owner changed");
   };
 }
 
@@ -501,9 +512,10 @@ export async function retireReleasedDirectRepairCandidate(
   authority: RepairCandidateAuthority,
   ports: RetirementPorts,
 ): Promise<"absent" | "unverified" | "in-use" | "retired"> {
+  const sameVersion = target.nextVersion === authority.current.nextVersion;
   if (
     target.token === authority.current.token ||
-    !olderVersion(target.nextVersion, authority.current.nextVersion)
+    (!sameVersion && !olderVersion(target.nextVersion, authority.current.nextVersion))
   )
     return "unverified";
   const p = maintenancePaths(userHome, target.token);
@@ -541,20 +553,21 @@ export async function retireReleasedDirectRepairCandidate(
     return "absent";
   }
 
-  const assertInstalled = await pinVersionedRepairArchive(
-    authority,
-    authority.current,
-    authority.currentZipSha512,
-  );
-  const assertHistorical = await pinVersionedRepairArchive(
-    authority,
-    target,
-    proof.plan.approval.zipSha512,
-  );
+  const assertInstalled = await pinCurrentRepairArchive(authority);
+  const assertOlderBuild = async (file: string) => {
+    const readBuild = ports.readBuild ?? readNativeBundleBuild;
+    if (!olderBuild(await readBuild(file), await readBuild(p.installed)))
+      throw Error("Repair candidate does not have an older signed build");
+  };
   const checkProof = async () => {
     await assertAuthority();
     await assertInstalled();
-    await assertHistorical();
+    if (sameVersion) {
+      // Re-check a resumed quarantine too: an exact later rollback must not
+      // allow an older current build to retire a now-newer repair copy.
+      if (await stat(p.candidate)) await assertOlderBuild(p.candidate);
+      else if (await stat(bundle)) await assertOlderBuild(bundle);
+    }
     if (
       (await stat(p.staged)) ||
       (await stat(p.backup)) ||
@@ -581,6 +594,7 @@ export async function retireReleasedDirectRepairCandidate(
         teamId: proof.plan.approval.teamId,
         purpose: "retire-released-direct-repair-candidate",
         expectedInode: proof.repair,
+        ...(sameVersion && { verify: assertOlderBuild }),
       },
     },
     claimPath,
