@@ -903,6 +903,11 @@ export const ptBR: TranslationResources = {
         open: "Abrir",
         more: "Mais ferramentas",
         placeholder: "Pesquise arquivos ou digite uma URL",
+        previewHostError: {
+          invalid: "Insira @host:porta ou @host seguido de uma URL HTTP(S).",
+          unknown: "Nenhum host registrado corresponde a esse nome ou ID.",
+          ambiguous: "Mais de um host corresponde. Use o ID exclusivo do host.",
+        },
         openUrl: "Abrir URL",
         noFiles: "Nenhum arquivo correspondente",
         filesFailed: "Não foi possível pesquisar neste espaço de trabalho",

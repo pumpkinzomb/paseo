@@ -21,6 +21,7 @@ export interface BrowserRecord {
   lastError: string | null;
   viewport: BrowserViewport;
   routingMode?: BrowserRoutingMode;
+  routingServerId?: string;
   createdAt: number;
   /** Agent browser records are live-only, never restored into the personal partition. */
   agentScopeKey?: string;
@@ -72,6 +73,7 @@ const BrowserRecordSchema = z.strictObject({
   lastError: z.string().nullable(),
   viewport: BrowserViewportSchema.optional().default(RESPONSIVE_BROWSER_VIEWPORT),
   routingMode: BrowserRoutingModeSchema.optional(),
+  routingServerId: z.string().min(1).optional(),
   createdAt: z.number(),
 });
 
@@ -146,6 +148,7 @@ export function createBrowserRecord(input: {
   browserId: string;
   initialUrl: string | null | undefined;
   routingMode?: BrowserRoutingMode;
+  routingServerId?: string;
   profileSlug?: string;
   now: number;
   agentScopeKey?: string;
@@ -163,6 +166,7 @@ export function createBrowserRecord(input: {
     faviconUrl: null,
     lastError: null,
     viewport: RESPONSIVE_BROWSER_VIEWPORT,
+    ...(input.routingServerId ? { routingServerId: input.routingServerId } : {}),
     ...(input.routingMode ? { routingMode: input.routingMode } : {}),
     createdAt: input.now,
     ...(input.agentScopeKey ? { agentScopeKey: input.agentScopeKey } : {}),

@@ -914,7 +914,12 @@ export const ko: TranslationResources = {
       explorerNewTab: {
         open: "열기",
         more: "다른 도구",
-        placeholder: "파일을 검색하거나 URL을 입력하세요",
+        placeholder: "파일 검색, URL 또는 @호스트:포트",
+        previewHostError: {
+          invalid: "@호스트:포트 또는 @호스트 뒤에 HTTP(S) 주소를 입력하세요.",
+          unknown: "이 이름이나 ID와 일치하는 등록 호스트가 없어요.",
+          ambiguous: "같은 이름의 호스트가 여러 개예요. 호스트 ID를 입력하세요.",
+        },
         openUrl: "URL 열기",
         noFiles: "일치하는 파일 없음",
         filesFailed: "이 작업공간의 파일을 검색하지 못했어요",

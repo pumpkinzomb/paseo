@@ -899,6 +899,11 @@ export const ar: TranslationResources = {
         open: "فتح",
         more: "أدوات أخرى",
         placeholder: "ابحث عن ملفات أو أدخِل عنوان URL",
+        previewHostError: {
+          invalid: "أدخل ‎@host:port‎ أو اسم المضيف متبوعًا بعنوان HTTP(S).",
+          unknown: "لا يوجد مضيف مسجّل بهذا الاسم أو المعرّف.",
+          ambiguous: "هناك أكثر من مضيف مطابق. استخدم معرّف المضيف الفريد.",
+        },
         openUrl: "فتح عنوان URL",
         noFiles: "لا توجد ملفات مطابقة",
         filesFailed: "تعذّر البحث في مساحة العمل هذه",

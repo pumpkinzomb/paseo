@@ -17,7 +17,10 @@ vi.mock("expo-router", () => ({
   useRouter: () => ({ push: vi.fn() }),
   useLocalSearchParams: () => ({}),
   usePathname: () => "/",
+}));
 
+vi.mock("@/desktop/browser/preview-hosts", () => ({
+  browserPreviewHosts: () => [{ serverId: "mini-fixture", label: "macmini" }],
 }));
 
 vi.mock("@/avatar/assets", () => ({ sunnyAssets: {} }));
@@ -68,6 +71,28 @@ const LAUNCHER_VALUE = {
   terminalDisabled: false,
   launch: noop,
 };
+
+const EXPLORER_PANE_VALUE = { ...PANE_VALUE, host: "explorer" as const };
+
+function renderExplorer(root: Root, launcher: typeof LAUNCHER_VALUE) {
+  act(() => {
+    root.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nextProvider i18n={i18n}>
+          <CoreRegistriesProvider>
+            <PaneFocusProvider value={PANE_FOCUS_VALUE}>
+              <PaneProvider value={EXPLORER_PANE_VALUE}>
+                <NewTabLauncherProvider value={launcher}>
+                  <NewTabPanel />
+                </NewTabLauncherProvider>
+              </PaneProvider>
+            </PaneFocusProvider>
+          </CoreRegistriesProvider>
+        </I18nextProvider>
+      </QueryClientProvider>,
+    );
+  });
+}
 
 describe("NewTabPanel spacing and plugin panel grouping", () => {
   let root: Root;
@@ -147,6 +172,50 @@ describe("NewTabPanel spacing and plugin panel grouping", () => {
       { kind: "target", target: { kind: "files" } },
       { kind: "target", target: { kind: "changes_tree" } },
     ]);
+  });
+
+  it("opens a selected remote host in the current Explorer slot and doesn't launch unknown hosts", () => {
+    const launch = vi.fn();
+    renderExplorer(root, { ...LAUNCHER_VALUE, launch });
+    const input = host.querySelector<HTMLInputElement>(
+      '[data-testid="workspace-explorer-new-tab-input"]',
+    )!;
+    const type = (value: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          input,
+          value,
+        );
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    type("@unregistered:3170");
+    expect(host.querySelector('[data-testid="workspace-explorer-new-tab-url-result"]')).toBeNull();
+    expect(launch).not.toHaveBeenCalled();
+    type("@macmini:3170");
+    act(() =>
+      host
+        .querySelector<HTMLElement>('[data-testid="workspace-explorer-new-tab-url-result"]')!
+        .click(),
+    );
+    expect(launch).toHaveBeenCalledWith(
+      {
+        kind: "browser",
+        initialUrl: "http://localhost:3170/",
+        routingMode: "host",
+        routingServerId: "mini-fixture",
+      },
+      { kind: "replace", tabId: TAB_ID },
+    );
+    type("http://121.21.33.44:3000");
+    act(() =>
+      host
+        .querySelector<HTMLElement>('[data-testid="workspace-explorer-new-tab-url-result"]')!
+        .click(),
+    );
+    expect(launch).toHaveBeenLastCalledWith(
+      { kind: "browser", initialUrl: "http://121.21.33.44:3000/", routingMode: "local" },
+      { kind: "replace", tabId: TAB_ID },
+    );
   });
 
   it("places plugin workspace panels right after built-in tabs and keeps rail and header gaps uniform", () => {

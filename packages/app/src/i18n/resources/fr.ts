@@ -906,6 +906,11 @@ export const fr: TranslationResources = {
         open: "Ouvrir",
         more: "Autres outils",
         placeholder: "Recherchez des fichiers ou saisissez une URL",
+        previewHostError: {
+          invalid: "Saisissez @hôte:port ou @hôte suivi d’une URL HTTP(S).",
+          unknown: "Aucun hôte enregistré ne correspond à ce nom ou identifiant.",
+          ambiguous: "Plusieurs hôtes correspondent. Utilisez l’identifiant unique de l’hôte.",
+        },
         openUrl: "Ouvrir l’URL",
         noFiles: "Aucun fichier correspondant",
         filesFailed: "Impossible d’effectuer une recherche dans cet espace de travail",

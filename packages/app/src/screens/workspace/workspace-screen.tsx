@@ -1851,7 +1851,11 @@ function WorkspaceScreenContent({
         return;
       }
       if (!getIsElectron()) return;
-      const { browserId } = createWorkspaceBrowser({ initialUrl: selection.initialUrl });
+      const { browserId } = createWorkspaceBrowser({
+        initialUrl: selection.initialUrl,
+        routingServerId: selection.routingServerId,
+        routingMode: selection.routingMode,
+      });
       openTarget({ kind: "browser", browserId });
     },
     [createTerminal, createWorkspaceTab, persistenceKey, replaceWorkspaceTabTarget],
@@ -1868,6 +1872,7 @@ function WorkspaceScreenContent({
       const { browserId } = createWorkspaceBrowser({
         initialUrl: url,
         profileSlug: sourceRecord?.profileSlug,
+        routingServerId: sourceRecord?.routingServerId,
         ...(sourceRecord?.routingMode ? { routingMode: sourceRecord.routingMode } : {}),
       });
       openWorkspaceTabFocused(

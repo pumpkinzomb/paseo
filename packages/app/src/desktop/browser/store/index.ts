@@ -37,6 +37,7 @@ interface BrowserStoreState extends BrowserIndexState {
   createBrowser: (input?: {
     initialUrl?: string;
     routingMode?: BrowserRoutingMode;
+    routingServerId?: string;
     profileSlug?: string;
     agentScopeKey?: string;
     agentNetworkMode?: BrowserRecord["agentNetworkMode"];
@@ -70,6 +71,7 @@ export const useBrowserStore = create<BrowserStoreState>()(
           browserId,
           initialUrl: input?.initialUrl,
           routingMode: input?.routingMode,
+          routingServerId: input?.routingServerId,
           profileSlug: input?.profileSlug,
           now: Date.now(),
           agentScopeKey: input?.agentScopeKey,
@@ -121,6 +123,7 @@ export function getBrowserRecord(browserId: string): BrowserRecord | null {
 export function createWorkspaceBrowser(input?: {
   initialUrl?: string;
   routingMode?: BrowserRoutingMode;
+  routingServerId?: string;
   profileSlug?: string;
   agentScopeKey?: string;
   agentNetworkMode?: BrowserRecord["agentNetworkMode"];

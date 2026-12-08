@@ -1,3 +1,6 @@
+import { resolveExplicitHostAddress } from "@/desktop/browser/explicit-host-address";
+import { browserPreviewHosts } from "@/desktop/browser/preview-hosts";
+import { openUrlInWorkspaceBrowser } from "@/desktop/browser/open-url-in-workspace";
 import { DEFAULT_BROWSER_PROFILE_SLUG, useBrowserProfileCatalog } from "../profiles";
 import { ProfileSelector } from "./profile-selector.electron";
 import {
@@ -64,7 +67,7 @@ import { WORKSPACE_SECONDARY_HEADER_HEIGHT } from "@/constants/layout";
 import { defaultHostAppearance, resolveHostIcon } from "@/hosts/appearance";
 import { HostIconGlyph } from "@/hosts/host-icon-glyph";
 import { getOverlayRoot } from "@/lib/overlay-root";
-import { useHosts } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { STATUS_INDICATOR_FILLED_DOT_SIZE } from "@/utils/status-indicator-geometry";
 import {
@@ -505,11 +508,13 @@ function BrowserRoutingButton({
   state,
   style,
   onToggle,
+  onCopyHostAddress,
 }: {
   serverId: string;
   state: BrowserProxyPaneState;
   style: (state: { hovered?: boolean; pressed?: boolean }) => StyleProp<ViewStyle>;
   onToggle: () => void;
+  onCopyHostAddress?: () => void;
 }) {
   const { t } = useTranslation();
   const hosts = useHosts();
@@ -530,13 +535,14 @@ function BrowserRoutingButton({
   );
   const hostColor = host?.appearance.color ?? "none";
 
-  const isHostRouted = state.effectiveRoutingMode === "host";
+  const isHostRouted = Boolean(onCopyHostAddress) || state.effectiveRoutingMode === "host";
   const tooltipText = isHostRouted
     ? t("workspace.browser.routing.tooltipHost", { hostName: state.hostLabel })
     : t("workspace.browser.routing.tooltipLocal", { hostName: state.hostLabel });
-  const accessibilityLabel = isHostRouted
+  const switchLabel = isHostRouted
     ? t("workspace.browser.routing.switchToLocal", { hostName: state.hostLabel })
     : t("workspace.browser.routing.switchToHost", { hostName: state.hostLabel });
+  const accessibilityLabel = onCopyHostAddress ? t("workspace.linkActions.copyLink") : switchLabel;
   const accessibilityState = useMemo(() => ({ selected: isHostRouted }), [isHostRouted]);
 
   let dotStyle = styles.routingDotPending;
@@ -556,7 +562,7 @@ function BrowserRoutingButton({
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel}
           accessibilityState={accessibilityState}
-          onPress={onToggle}
+          onPress={onCopyHostAddress ?? onToggle}
           style={style}
           testID="browser-routing-pill"
         >
@@ -591,7 +597,7 @@ function BrowserProxyStatusPanel({
   onBrowseLocally,
 }: {
   state: Exclude<BrowserProxyPaneState, { kind: "ready" }>;
-  onBrowseLocally: () => void;
+  onBrowseLocally?: () => void;
 }) {
   const { t } = useTranslation();
 
@@ -606,9 +612,15 @@ function BrowserProxyStatusPanel({
             <ThemedLoadingSpinner size={16} uniProps={deviceMutedIconMapping} />
             <Text style={styles.proxyConnectingText}>{label}</Text>
           </View>
-          <Button variant="outline" onPress={onBrowseLocally} testID="browser-proxy-browse-locally">
-            {t("workspace.browser.proxy.browseLocally")}
-          </Button>
+          {onBrowseLocally ? (
+            <Button
+              variant="outline"
+              onPress={onBrowseLocally}
+              testID="browser-proxy-browse-locally"
+            >
+              {t("workspace.browser.proxy.browseLocally")}
+            </Button>
+          ) : null}
         </View>
       </View>
     );
@@ -623,13 +635,15 @@ function BrowserProxyStatusPanel({
             title={t("workspace.browser.proxy.updateTitle", { hostName: state.hostLabel })}
             description={t("workspace.browser.proxy.updateDescription")}
           >
-            <Button
-              variant="outline"
-              onPress={onBrowseLocally}
-              testID="browser-proxy-browse-locally"
-            >
-              {t("workspace.browser.proxy.browseLocally")}
-            </Button>
+            {onBrowseLocally ? (
+              <Button
+                variant="outline"
+                onPress={onBrowseLocally}
+                testID="browser-proxy-browse-locally"
+              >
+                {t("workspace.browser.proxy.browseLocally")}
+              </Button>
+            ) : null}
           </Alert>
         </View>
       </View>
@@ -645,13 +659,15 @@ function BrowserProxyStatusPanel({
             title={t("workspace.browser.proxy.offlineTitle", { hostName: state.hostLabel })}
             description={t("workspace.browser.proxy.offlineDescription")}
           >
-            <Button
-              variant="outline"
-              onPress={onBrowseLocally}
-              testID="browser-proxy-browse-locally"
-            >
-              {t("workspace.browser.proxy.browseLocally")}
-            </Button>
+            {onBrowseLocally ? (
+              <Button
+                variant="outline"
+                onPress={onBrowseLocally}
+                testID="browser-proxy-browse-locally"
+              >
+                {t("workspace.browser.proxy.browseLocally")}
+              </Button>
+            ) : null}
           </Alert>
         </View>
       </View>
@@ -669,9 +685,15 @@ function BrowserProxyStatusPanel({
           <Button variant="secondary" onPress={state.retry} testID="browser-proxy-retry">
             {t("common.actions.retry")}
           </Button>
-          <Button variant="outline" onPress={onBrowseLocally} testID="browser-proxy-browse-locally">
-            {t("workspace.browser.proxy.browseLocally")}
-          </Button>
+          {onBrowseLocally ? (
+            <Button
+              variant="outline"
+              onPress={onBrowseLocally}
+              testID="browser-proxy-browse-locally"
+            >
+              {t("workspace.browser.proxy.browseLocally")}
+            </Button>
+          ) : null}
         </Alert>
       </View>
     </View>
@@ -828,13 +850,16 @@ export function BrowserPane({
   const updateBrowser = useBrowserStore((state) => state.updateBrowser);
   const setBrowserViewport = useBrowserStore((state) => state.setBrowserViewport);
   const setBrowserRoutingMode = useBrowserStore((state) => state.setBrowserRoutingMode);
+  const routingServerId = browser?.routingServerId ?? serverId;
+  const explicitHost = Boolean(browser?.routingServerId);
   const proxyState = useHostBrowserProxy({
-    serverId,
-    routingMode: browser?.routingMode,
+    serverId: routingServerId,
+    routingMode: explicitHost ? "host" : browser?.routingMode,
     profileSlug,
   });
   const isAgentBrowser = Boolean(browser?.agentScopeKey);
-  const activePartition = !isAgentBrowser && proxyState.kind === "ready" ? proxyState.partition : null;
+  const activePartition =
+    !isAgentBrowser && proxyState.kind === "ready" ? proxyState.partition : null;
   const browserViewport = browser?.viewport ?? RESPONSIVE_BROWSER_VIEWPORT;
   const browserViewportRef = useRef(browserViewport);
   browserViewportRef.current = browserViewport;
@@ -1214,6 +1239,28 @@ export function BrowserPane({
       if (!nextUrl.trim()) {
         return;
       }
+      // Never rebind a live Electron guest to a different network partition.
+      // An explicit address opens a new tab in this same display workspace.
+      if (!browserRef.current?.agentScopeKey && nextUrl.trimStart().startsWith("@")) {
+        const address = resolveExplicitHostAddress(
+          nextUrl,
+          browserPreviewHosts(getHostRuntimeStore().getHosts()),
+        );
+        if (address.kind === "host") {
+          openUrlInWorkspaceBrowser({
+            serverId,
+            workspaceId,
+            url: address.url,
+            routingServerId: address.serverId,
+          });
+          setDraftUrl(browserRef.current?.url ?? initialUrlRef.current);
+        } else if (address.kind !== "ordinary") {
+          updateBrowserRef.current(browserIdRef.current, {
+            lastError: t(`workspace.tabs.explorerNewTab.previewHostError.${address.kind}`),
+          });
+        }
+        return;
+      }
       const normalizedUrl = normalizeWorkspaceBrowserUrl(nextUrl);
       const unsafeNavigationMessage = getUnsafeNavigationMessage(normalizedUrl, browserErrorLabels);
       const previousUrl = browserRef.current?.url ?? initialUrlRef.current;
@@ -1262,7 +1309,7 @@ export function BrowserPane({
         webview.setAttribute("src", normalizedUrl);
       }
     },
-    [browserErrorLabels],
+    [browserErrorLabels, serverId, t, workspaceId],
   );
   navigateRef.current = navigate;
 
@@ -1741,6 +1788,15 @@ export function BrowserPane({
     setBrowserRoutingMode(browserId, nextMode);
   }, [browserId, proxyState.effectiveRoutingMode, proxyState.isRemoteHost, setBrowserRoutingMode]);
 
+  const handleCopyHostAddress = useCallback(() => {
+    const record = browserRef.current;
+    if (!record?.routingServerId || !/^https?:\/\//i.test(record.url)) return;
+    void Clipboard.setStringAsync(`@${record.routingServerId} ${record.url}`).then(
+      () => toastRef.current.copied(t("workspace.linkActions.linkCopiedLabel")),
+      () => toastRef.current.error(t("workspace.tabs.toasts.copyFailed")),
+    );
+  }, [t]);
+
   const handleBrowseLocally = useCallback(() => {
     setBrowserRoutingMode(browserId, "local");
   }, [browserId, setBrowserRoutingMode]);
@@ -1794,12 +1850,13 @@ export function BrowserPane({
             <RotateCw size={16} color={theme.colors.foregroundMuted} />
           </ToolbarButton>
         </View>
-        {proxyState.isRemoteHost && !isAgentBrowser ? (
+        {(proxyState.isRemoteHost || explicitHost) && !isAgentBrowser ? (
           <BrowserRoutingButton
-            serverId={serverId}
+            serverId={routingServerId}
             state={proxyState}
             style={baseIconButtonStyle}
             onToggle={handleToggleRoutingMode}
+            onCopyHostAddress={explicitHost ? handleCopyHostAddress : undefined}
           />
         ) : null}
         <View style={styles.urlBarWrap}>
@@ -1907,7 +1964,10 @@ export function BrowserPane({
             ) : null}
           </>
         ) : (
-          <BrowserProxyStatusPanel state={proxyState} onBrowseLocally={handleBrowseLocally} />
+          <BrowserProxyStatusPanel
+            state={proxyState}
+            onBrowseLocally={explicitHost ? undefined : handleBrowseLocally}
+          />
         )}
       </View>
     </View>

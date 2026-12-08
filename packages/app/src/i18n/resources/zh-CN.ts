@@ -895,6 +895,11 @@ export const zhCN: TranslationResources = {
         open: "打开",
         more: "更多工具",
         placeholder: "搜索文件或输入网址",
+        previewHostError: {
+          invalid: "请输入 @主机名:端口，或在 @主机名 后输入 HTTP(S) 网址。",
+          unknown: "没有已注册的主机与该名称或 ID 匹配。",
+          ambiguous: "有多个匹配的主机，请使用唯一的主机 ID。",
+        },
         openUrl: "打开网址",
         noFiles: "没有匹配的文件",
         filesFailed: "无法在此工作区中搜索",

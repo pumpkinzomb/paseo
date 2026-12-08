@@ -911,7 +911,12 @@ export const en = {
       explorerNewTab: {
         open: "Open",
         more: "More tools",
-        placeholder: "Search files or enter a URL",
+        placeholder: "Search files, enter a URL or @host:port",
+        previewHostError: {
+          invalid: "Enter @host:port or @host followed by an HTTP(S) URL.",
+          unknown: "No connected host matches that name or ID.",
+          ambiguous: "More than one host matches. Use its unique host ID.",
+        },
         openUrl: "Open URL",
         noFiles: "No matching files",
         filesFailed: "Couldn’t search this workspace",

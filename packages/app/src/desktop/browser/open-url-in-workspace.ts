@@ -8,15 +8,20 @@ export function openUrlInWorkspaceBrowser({
   serverId,
   workspaceId,
   url,
+  routingServerId,
 }: {
   serverId: string;
   workspaceId: string;
   url: string;
+  routingServerId?: string;
 }): void {
   if (!getIsElectron()) return;
   const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
   if (!workspaceKey) return;
-  const { browserId } = createWorkspaceBrowser({ initialUrl: url });
+  const { browserId } = createWorkspaceBrowser({
+    initialUrl: url,
+    ...(routingServerId ? { routingServerId, routingMode: "host" } : {}),
+  });
   useWorkspaceLayoutStore.getState().openTab({
     workspaceKey,
     target: { kind: "browser", browserId },

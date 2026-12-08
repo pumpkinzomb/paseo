@@ -907,6 +907,11 @@ export const ru: TranslationResources = {
         open: "Открыть",
         more: "Другие инструменты",
         placeholder: "Найдите файлы или введите URL",
+        previewHostError: {
+          invalid: "Введите @хост:порт или @хост и URL HTTP(S).",
+          unknown: "Нет зарегистрированного хоста с таким именем или ID.",
+          ambiguous: "Найдено несколько хостов. Используйте уникальный ID хоста.",
+        },
         openUrl: "Открыть URL",
         noFiles: "Подходящих файлов нет",
         filesFailed: "Не удалось выполнить поиск в этом рабочем пространстве",

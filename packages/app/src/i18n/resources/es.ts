@@ -906,6 +906,11 @@ export const es: TranslationResources = {
         open: "Abrir",
         more: "Más herramientas",
         placeholder: "Busca archivos o introduce una URL",
+        previewHostError: {
+          invalid: "Introduce @host:puerto o @host seguido de una URL HTTP(S).",
+          unknown: "No hay ningún host registrado con ese nombre o ID.",
+          ambiguous: "Hay más de un host con ese nombre. Usa el ID único del host.",
+        },
         openUrl: "Abrir URL",
         noFiles: "No hay archivos que coincidan",
         filesFailed: "No se pudo buscar en este espacio de trabajo",

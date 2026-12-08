@@ -6,7 +6,12 @@ export type NewTabSelection =
   | { kind: "target"; target: WorkspaceTab["target"] }
   | { kind: "agent" }
   | { kind: "terminal"; profile?: TerminalProfile }
-  | { kind: "browser"; initialUrl?: string };
+  | {
+      kind: "browser";
+      initialUrl?: string;
+      routingServerId?: string;
+      routingMode?: "host" | "local";
+    };
 
 export function createNewWorkspaceTab(): WorkspaceTab {
   return {

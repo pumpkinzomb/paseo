@@ -903,6 +903,11 @@ export const ja: TranslationResources = {
         open: "開く",
         more: "その他のツール",
         placeholder: "ファイルを検索するかURLを入力",
+        previewHostError: {
+          invalid: "@ホスト:ポート、または @ホスト の後に HTTP(S) URL を入力してください。",
+          unknown: "その名前または ID に一致する登録済みホストがありません。",
+          ambiguous: "複数のホストが一致しました。一意のホスト ID を使用してください。",
+        },
         openUrl: "URLを開く",
         noFiles: "一致するファイルはありません",
         filesFailed: "このワークスペースを検索できませんでした",

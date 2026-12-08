@@ -1,3 +1,7 @@
+import { resolveExplicitHostAddress } from "@/desktop/browser/explicit-host-address";
+import { browserPreviewHosts } from "@/desktop/browser/preview-hosts";
+import { useHosts } from "@/runtime/host-runtime";
+import { isLoopbackBrowserUrl } from "@/desktop/browser/proxy/internal/classify";
 import {
   memo,
   useCallback,
@@ -174,6 +178,32 @@ function LauncherRow({ item, tile = false }: { item: WorkspaceTabLaunchItem; til
   );
 }
 
+function useExplorerPreviewAddress(query: string, browserAvailable: boolean) {
+  const hosts = useHosts();
+  return useMemo(() => {
+    const host = browserAvailable
+      ? resolveExplicitHostAddress(query, browserPreviewHosts(hosts))
+      : { kind: "ordinary" as const };
+    if (host.kind === "host") {
+      return {
+        input: { url: host.url, searchQuery: "" },
+        urlLabel: query.trim(),
+        routing: { routingServerId: host.serverId, routingMode: "host" as const },
+      };
+    }
+    if (host.kind !== "ordinary")
+      return { input: { url: null, searchQuery: "" }, error: host.kind };
+    const input = resolveExplorerLaunchInput(query, browserAvailable);
+    const direct =
+      input.url && /^https?:\/\//i.test(query.trim()) && !isLoopbackBrowserUrl(input.url);
+    return {
+      input,
+      urlLabel: input.url,
+      routing: direct ? { routingMode: "local" as const } : undefined,
+    };
+  }, [query, browserAvailable, hosts]);
+}
+
 function ExplorerNewTabLanding({ groups }: { groups: readonly WorkspaceTabLaunchGroup[] }) {
   const { serverId, workspaceId, tabId, retargetCurrentTab } = usePaneContext();
   const { focusPane, isInteractive } = usePaneFocus();
@@ -185,7 +215,8 @@ function ExplorerNewTabLanding({ groups }: { groups: readonly WorkspaceTabLaunch
   const browserAvailable = groups.some((group) =>
     group.items.some((item) => item.id === "browser" && !item.disabled),
   );
-  const input = resolveExplorerLaunchInput(query, browserAvailable);
+  const preview = useExplorerPreviewAddress(query, browserAvailable);
+  const { input } = preview;
   const { entries, loading, error } = useWorkspaceFileSearch({
     enabled: isInteractive && Boolean(input.searchQuery),
     query: input.searchQuery,
@@ -205,7 +236,10 @@ function ExplorerNewTabLanding({ groups }: { groups: readonly WorkspaceTabLaunch
   };
   const launchBrowser = (url: string) => {
     focusPane();
-    launcher.launch({ kind: "browser", initialUrl: url }, { kind: "replace", tabId });
+    launcher.launch(
+      { kind: "browser", initialUrl: url, ...preview.routing },
+      { kind: "replace", tabId },
+    );
   };
   const submit = () => {
     // A bare address can also be a file name. Allow the scoped lookup to finish
@@ -221,6 +255,11 @@ function ExplorerNewTabLanding({ groups }: { groups: readonly WorkspaceTabLaunch
   );
   const twoColumns = width >= EXPLORER_TILE_WRAP_WIDTH;
   const showingResults = Boolean(query.trim());
+  let resultsMessage = t("workspace.tabs.explorerNewTab.noFiles");
+  if (loading) resultsMessage = t("shell.commandCenter.searchingFiles");
+  if (error) resultsMessage = t("workspace.tabs.explorerNewTab.filesFailed");
+  if (preview.error)
+    resultsMessage = t(`workspace.tabs.explorerNewTab.previewHostError.${preview.error}`);
 
   return (
     <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
@@ -284,18 +323,14 @@ function ExplorerNewTabLanding({ groups }: { groups: readonly WorkspaceTabLaunch
                     {t("workspace.tabs.explorerNewTab.openUrl")}
                   </Text>
                   <Text numberOfLines={1} style={styles.resultDescription}>
-                    {input.url}
+                    {preview.urlLabel}
                   </Text>
                 </View>
               </Pressable>
             ) : null}
             {loading || error || (!readyEntries.length && !input.url) ? (
               <Text accessibilityLiveRegion="polite" style={styles.resultDescription}>
-                {loading
-                  ? t("shell.commandCenter.searchingFiles")
-                  : error
-                    ? t("workspace.tabs.explorerNewTab.filesFailed")
-                    : t("workspace.tabs.explorerNewTab.noFiles")}
+                {resultsMessage}
               </Text>
             ) : null}
           </View>

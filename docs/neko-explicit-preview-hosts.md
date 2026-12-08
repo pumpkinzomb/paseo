@@ -1,0 +1,14 @@
+# Neko Agent: explicit preview hosts
+
+In desktop Explorer's new-tab box or in the internal browser address bar:
+
+- `@macmini:3170` opens the registered host's `http://localhost:3170/`.
+- `@host:121.21.33.44:3000` also works when that address belongs to a registered direct or SSH host entry. It does not pair a new host.
+- `@macmini http://192.168.1.20:3000/` opens an HTTP(S) address from the registered host's network.
+- An ordinary non-loopback HTTP(S) address entered in Explorer opens directly. An unqualified loopback address retains the workspace's existing routing behavior.
+
+The new browser tab belongs to the workspace where the user opened it, while the proxy uses the selected host's stable ID. The host icon copies the stable `@host-id URL` address. Paste it in another desktop that already knows and can reach that host. An offline or missing host does not silently use the current device's network instead. No SSH allowlist changes, public forwarding, or changes to the existing tunnel destination policy are needed.
+
+This is the desktop user-opened path. It does not transfer isolated agent tabs, their cookies, or their history between workspaces. Mobile/web do not yet provide a live viewer for this route.
+
+Release smoke check: from a MacBook workspace, enter a Mac mini preview address in Explorer while a fixture is listening only on the Mini loopback interface. Verify the page title/body and a websocket event (if applicable), the current conversation stays selected, and the tab is in its side pane. Restart the candidate and verify the saved tab keeps the same host. Disconnect the Mini and check the page does not open on the Book's loopback; reconnect and retry. Check the direct URL, the workspace's original unqualified loopback behavior, and Files/Changes shortcuts.
