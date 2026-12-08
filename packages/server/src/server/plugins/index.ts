@@ -889,6 +889,7 @@ export class PluginService {
             ["codex", "claude", "cursor"].includes(source.id) &&
             source.verifiesDormantAccount === true,
           isEnabled: () => this.configStore.get().providers?.[source.id]?.enabled !== false,
+          cacheTtlMs: source.cacheTtlMs,
           provider: ownsProviderLaunch ? source.provider : undefined,
           providers: source.providers ?? (source.provider ? [source.provider] : undefined),
           discover: async (scope) => {
@@ -904,6 +905,7 @@ export class PluginService {
                     provider: scope.provider,
                     model: scope.model,
                     env: scope.env,
+                    ...(scope.offline ? { offline: true } : {}),
                   }
                 : scope;
             const result = await this.runtime.discoverUsage(
