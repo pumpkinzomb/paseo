@@ -4612,12 +4612,13 @@ export class CodexAppServerAgentSession implements AgentSession {
   private async readThreadHistory(
     client: CodexAppServerClientLike | null,
   ): Promise<CodexThreadHistory> {
-    if (!client || !this.currentThreadId) {
+    const threadId = this.savedCurrentThreadId();
+    if (!client || !threadId) {
       return { timeline: [], providerSubagentEvents: [] };
     }
     const { timeline, subAgentRoutes } = await loadCodexThreadHistoryTimeline({
       client,
-      threadId: this.currentThreadId,
+      threadId,
       cwd: this.config.cwd ?? null,
       images: this.deps.images,
     });
