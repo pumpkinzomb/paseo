@@ -14,3 +14,7 @@ When the user asks the assistant to show another Lead’s work, the current Lead
 The preview does not transfer isolated agent tabs, their cookies, or their history between workspaces. Mobile/web do not yet provide a live viewer for this route.
 
 Release smoke check: from a MacBook workspace, enter a Mac mini preview address in Explorer while a fixture is listening only on the Mini loopback interface. Verify the page title/body and a websocket event (if applicable), the current conversation stays selected, and the tab is in its side pane. Restart the candidate and verify the saved tab keeps the same host. Disconnect the Mini and check the page does not open on the Book's loopback; reconnect and retry. Check the direct URL, the workspace's original unqualified loopback behavior, and Files/Changes shortcuts.
+
+## Neko 0.20.2 integration
+
+The private MacBook candidate incorporates the upstream 0.20.2 tag and the 0.20.1 MCP dependency alignment. Neko keeps its existing worker handoff, linked-Lead, and caller policy; upstream's broader cross-provider permission change is not enabled in this candidate. This does not change who may access a remote session or stop/start another agent. Preview routing has no source-project or source-session requirement.
