@@ -46,7 +46,8 @@ export function resolveExplicitHostAddress(
     return { kind: "ordinary" };
   }
   const qualified = /^@(.+?)\s+(https?:\/\/\S+)$/iu.exec(value);
-  const shorthand = /^@(?:host:)?(\[[\da-f:.]+\]|[^:\s/?#]+):(\d{1,5})([/?#].*)?$/iu.exec(value);
+  const shorthand =
+    /^@(?:host:)?(\[[\da-f:.]+\]|[^:\s/?#]+(?: +[^:\s/?#]+)*):(\d{1,5})([/?#].*)?$/iu.exec(value);
   const selector = qualified?.[1] ?? shorthand?.[1];
   if (!selector) return { kind: "invalid" };
   if (shorthand && (Number(shorthand[2]) < 1 || Number(shorthand[2]) > 65535)) {

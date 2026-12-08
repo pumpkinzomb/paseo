@@ -74,3 +74,13 @@ describe("explicit preview host addresses", () => {
     expect(restored.browsersById.old).not.toHaveProperty("routingServerId");
   });
 });
+
+it("accepts a registered display name containing spaces in port shorthand", () => {
+  const displayHosts = [{ serverId: "srv_mini", label: "Mac mini" }];
+  expect(resolve("@Mac mini:3170", displayHosts)).toEqual({
+    kind: "host",
+    serverId: "srv_mini",
+    url: "http://localhost:3170/",
+  });
+  expect(resolve("@Other mini:3170", displayHosts)).toEqual({ kind: "unknown" });
+});

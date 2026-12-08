@@ -108,6 +108,31 @@ test("explicit preview is dispatched from this Lead workspace without copying an
   expect(harness.broker.calls).toHaveLength(1);
 });
 
+test("legacy new-tab url opens an explicit preview in the conversation workspace", async () => {
+  const harness = new BrowserToolHarness();
+  harness.broker.setResponse(newTabPayload());
+  for (const url of ["@mini:3170", "@Mac mini:3170", "@Mac mini http://localhost:3170/"]) {
+    await harness.execute("browser_new_tab", { url });
+    expect(harness.broker.calls.at(-1)).toMatchObject({
+      agentId: "agent-1",
+      workspaceId: "wks_workspace_a",
+      command: { command: "new_tab", args: { previewAddress: url } },
+    });
+    expect(harness.broker.calls.at(-1)?.agentBrowserIsolation).toBeUndefined();
+  }
+  const conflicting = await harness.execute("browser_new_tab", {
+    url: "@mini:3170",
+    previewAddress: "@mini:3170",
+  });
+  const isolated = await harness.execute("browser_new_tab", {
+    url: "@mini:3170",
+    profile: "agent",
+  });
+  expect(conflicting.structuredContent).toMatchObject({ ok: false });
+  expect(isolated.structuredContent).toMatchObject({ ok: false });
+  expect(harness.broker.calls).toHaveLength(3);
+});
+
 function schemaFor(inputSchema: PaseoToolConfig["inputSchema"]): z.ZodType {
   if (!inputSchema) {
     return z.object({}).passthrough();

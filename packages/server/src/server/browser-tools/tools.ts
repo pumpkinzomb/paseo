@@ -40,20 +40,26 @@ const WORKSPACE_CONTEXT_MESSAGE =
 const URL_WHITESPACE_PATTERN = /\s/;
 const NON_HTTP_EXPLICIT_SCHEME_PATTERN = /^(?!https?:\/\/)[a-z][a-z0-9+.-]*:\/\//i;
 
-const BrowserHttpUrlInputSchema = z
-  .string()
-  .trim()
-  .transform((value, context) => {
-    const normalized = normalizeHttpUrlInput(value);
-    if (!normalized) {
-      context.addIssue({
-        code: "custom",
-        message: HTTP_URL_ONLY_MESSAGE,
-      });
-      return z.NEVER;
-    }
-    return normalized;
-  });
+function browserHttpUrlInput({ allowPreview = false } = {}) {
+  return z
+    .string()
+    .trim()
+    .transform((value, context) => {
+      // Older provider sessions may still submit a preview through the url field.
+      if (allowPreview && value.startsWith("@") && value.length <= 2048) return value;
+      const normalized = normalizeHttpUrlInput(value);
+      if (!normalized) {
+        context.addIssue({
+          code: "custom",
+          message: HTTP_URL_ONLY_MESSAGE,
+        });
+        return z.NEVER;
+      }
+      return normalized;
+    });
+}
+const BrowserHttpUrlInputSchema = browserHttpUrlInput();
+const BrowserNewTabUrlInputSchema = browserHttpUrlInput({ allowPreview: true });
 const BrowserRefInputSchema = z.string().regex(/^@e\d+$/);
 const BrowserClickButtonInputSchema = z.enum(["left", "right", "middle"]);
 const BrowserClickModifierInputSchema = z.enum(["Alt", "Control", "Meta", "Shift"]);
@@ -120,8 +126,8 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
         "Open a background browser tab in the isolated agent browser, or pass profile: shared for the workspace browser. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
       inputSchema: {
         profile: BrowserProfileInput,
-        url: BrowserHttpUrlInputSchema.optional().describe(
-          "An HTTP or HTTPS URL. A URL without a scheme uses HTTP.",
+        url: BrowserNewTabUrlInputSchema.optional().describe(
+          "An HTTP(S) URL, or @host:port to show a linked host beside this conversation. Prefer previewAddress when available.",
         ),
         previewAddress: z
           .string()
@@ -141,7 +147,9 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       },
     },
     async ({ url, browserHostId, profile, previewAddress }) => {
-      if (previewAddress && (url || profile === "agent")) {
+      const legacyPreview = url?.startsWith("@") ? url : undefined;
+      const preview = previewAddress ?? legacyPreview;
+      if ((previewAddress && url) || (preview && profile === "agent")) {
         return {
           content: [
             {
@@ -152,12 +160,13 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
           structuredContent: { ok: false },
         };
       }
+      const args = url ? { url } : {};
       return executeWorkspaceBrowserTool(options, {
         ...(browserHostId ? { browserHostId } : {}),
-        profile: previewAddress ? "shared" : profile,
+        profile: preview ? "shared" : profile,
         command: {
           command: "new_tab",
-          args: previewAddress ? { previewAddress } : url ? { url } : {},
+          args: preview ? { previewAddress: preview } : args,
         },
       });
     },
@@ -657,9 +666,7 @@ async function executeWorkspaceBrowserTool(
   }
   const targetUsesAgentProfile = input.browserId
     ? isAgentBrowserId(input.browserId)
-    : input.profile !== undefined
-      ? input.profile === "agent"
-      : options.preferAgentBrowser === true;
+    : (input.profile ?? (options.preferAgentBrowser ? "agent" : "shared")) === "agent";
   const payload = await options.broker.execute({
     ...(context.agentId && targetUsesAgentProfile ? { agentBrowserIsolation: true } : {}),
     agentId: context.agentId,
