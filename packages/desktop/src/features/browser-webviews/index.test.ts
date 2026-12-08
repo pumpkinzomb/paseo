@@ -176,6 +176,43 @@ describe("browser webview attachment", () => {
     expect(getPaseoBrowserIdForWebContents(guest)).toBeNull();
   });
 
+  test("registers an explicit Mini route under the requesting MacBook workspace", () => {
+    const partition = hostPartitionFor("registered-mini");
+    const miniSession = {};
+    const sender = new FakeRenderer(913);
+    const guest = new FakeBrowserGuest(914, sender, miniSession);
+    const input = {
+      browserId: "browser-mini-preview",
+      serverId: "registered-macbook",
+      workspaceId: "workspace-on-book",
+      webContentsId: guest.id,
+      sender,
+      partition,
+      sessionFromPartition: (candidate: string) => (candidate === partition ? miniSession : {}),
+      isAllowedHostSession: (session: object) => session === miniSession,
+      findWebContents: () => guest,
+    };
+    expect(registerAttachedPaseoBrowser(input)).toBe(false);
+    expect(registerAttachedPaseoBrowser({ ...input, routingServerId: "another-host" })).toBe(false);
+    const explicit = { ...input, routingServerId: "registered-mini" };
+    expect(registerAttachedPaseoBrowser({ ...explicit, isAllowedHostSession: () => false })).toBe(
+      false,
+    );
+    expect(
+      registerAttachedPaseoBrowser({
+        ...explicit,
+        partition: PASEO_BROWSER_PROFILE_PARTITION,
+        sessionFromPartition: () => miniSession,
+      }),
+    ).toBe(false);
+    expect(registerAttachedPaseoBrowser(explicit)).toBe(true);
+    expect(getPaseoBrowserScope(input.browserId)).toEqual({
+      serverId: "registered-macbook",
+      workspaceId: "workspace-on-book",
+    });
+    unregisterPaseoBrowser(input.browserId);
+  });
+
   test("admits a host-proxied named profile only once its session is bound to the host proxy", () => {
     const boundWork = hostPartitionFor("remote-host-a", "work");
     const unboundWork = hostPartitionFor("remote-host-b", "work");

@@ -83,7 +83,6 @@ import {
   useBrowserStore,
 } from "@/desktop/browser/store";
 import {
-  applyInactiveBrowserWebviewViewport,
   getResidentBrowserWebviewPartition,
   prepareBrowserWebview,
   presentBrowserWebview,
@@ -799,6 +798,7 @@ function acquirePartitionedWebview(input: {
   workspaceId: string;
   partition: string;
   initialUrl: string;
+  routingServerId?: string;
 }): ElectronWebview {
   const existingResident = takeResidentBrowserWebview(input.browserId) as ElectronWebview | null;
   if (
@@ -817,6 +817,7 @@ function acquirePartitionedWebview(input: {
     workspaceId: input.workspaceId,
     initialUrl: input.initialUrl,
     partition: input.partition,
+    ...(input.routingServerId ? { routingServerId: input.routingServerId } : {}),
   });
   return webview;
 }
@@ -860,6 +861,10 @@ export function BrowserPane({
   const isAgentBrowser = Boolean(browser?.agentScopeKey);
   const activePartition =
     !isAgentBrowser && proxyState.kind === "ready" ? proxyState.partition : null;
+  const activeRoutingServerId =
+    activePartition && proxyState.effectiveRoutingMode === "host" && explicitHost
+      ? routingServerId
+      : undefined;
   const browserViewport = browser?.viewport ?? RESPONSIVE_BROWSER_VIEWPORT;
   const browserViewportRef = useRef(browserViewport);
   browserViewportRef.current = browserViewport;
@@ -985,6 +990,8 @@ export function BrowserPane({
     }
   }, []);
 
+  // This effect owns attachment, presentation and matching webview teardown.
+  // eslint-disable-next-line complexity
   useEffect(() => {
     if (!isElectronRuntime()) {
       return;
@@ -1020,6 +1027,7 @@ export function BrowserPane({
         serverId,
         workspaceId,
         partition: activePartition!,
+        ...(activeRoutingServerId ? { routingServerId: activeRoutingServerId } : {}),
         initialUrl: initialUnsafeNavigationMessage ? "about:blank" : currentUrl,
       })) as ElectronWebview;
     webviewRef.current = webview;
@@ -1207,7 +1215,7 @@ export function BrowserPane({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activePartition, browserId, isAgentBrowser, onFocusPane, workspaceId]);
+  }, [activePartition, activeRoutingServerId, browserId, isAgentBrowser, onFocusPane, workspaceId]);
 
   useEffect(() => {
     const webview = webviewRef.current;

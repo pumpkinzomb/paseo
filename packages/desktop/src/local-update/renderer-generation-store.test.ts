@@ -1,0 +1,57 @@
+import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { createRendererGenerationStore } from "./renderer-generation-store.js";
+
+const roots: string[] = [];
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+const baseRuntime = "a".repeat(64);
+const first = { baseRuntime, renderer: "b".repeat(64) };
+const second = { baseRuntime, renderer: "c".repeat(64) };
+async function fixture() {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "neko-renderer-state-"));
+  roots.push(root);
+  const verifyRenderer = vi.fn(async (item: typeof first) => path.join(root, item.renderer));
+  const open = () => createRendererGenerationStore(root, { verifyRenderer });
+  return { root, open, verifyRenderer };
+}
+
+it("keeps the previous UI until the new generation is verified and marked ready", async () => {
+  const f = await fixture();
+  const stage = await f.open();
+  expect(await stage.stage(first, baseRuntime)).toBe(true);
+  const boot = await (await f.open()).selectForBoot(baseRuntime);
+  expect(boot.directory).toBe(path.join(f.root, first.renderer));
+  expect(await boot.markReady()).toBe(true);
+  expect(await boot.markReady()).toBe(false);
+  expect(await stage.stage(second, baseRuntime)).toBe(true);
+  expect((await (await f.open()).selectForBoot(baseRuntime)).directory).toBe(
+    path.join(f.root, second.renderer),
+  );
+  // An interrupted boot rolls back once and old callbacks cannot approve it.
+  expect((await (await f.open()).selectForBoot(baseRuntime)).directory).toBe(
+    path.join(f.root, first.renderer),
+  );
+});
+
+it("rejects different runtimes and revalidates a candidate before serving a path", async () => {
+  const f = await fixture();
+  const stage = await f.open();
+  expect(await stage.stage(first, "d".repeat(64))).toBe(false);
+  expect(f.verifyRenderer).not.toHaveBeenCalled();
+  expect(await stage.stage(first, baseRuntime)).toBe(true);
+  f.verifyRenderer.mockRejectedValueOnce(new Error("Not signed anymore"));
+  expect((await (await f.open()).selectForBoot(baseRuntime)).directory).toBeNull();
+  expect((await (await f.open()).selectForBoot(baseRuntime)).directory).toBeNull();
+  expect(f.verifyRenderer).toHaveBeenCalledTimes(2);
+});
+
+it("does not read a symlink as the active generation pointer", async () => {
+  const f = await fixture();
+  await symlink("/dev/null", path.join(f.root, "renderer-generation-v1.json"));
+  await expect((await f.open()).selectForBoot(baseRuntime)).rejects.toThrow();
+  expect(f.verifyRenderer).not.toHaveBeenCalled();
+});

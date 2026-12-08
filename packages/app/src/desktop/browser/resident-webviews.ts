@@ -35,6 +35,7 @@ interface BrowserWebviewIdentity {
   browserId: string;
   serverId: string;
   workspaceId: string;
+  routingServerId?: string;
   agentScope?: DesktopAgentBrowserScope;
 }
 
@@ -92,6 +93,7 @@ function registerBrowserWhenAttached(
           browserId: identity.browserId,
           serverId: identity.serverId,
           workspaceId: identity.workspaceId,
+          ...(identity.routingServerId ? { routingServerId: identity.routingServerId } : {}),
           webContentsId,
           ...(identity.agentScope ? { agentScope: identity.agentScope } : {}),
         });
@@ -422,6 +424,7 @@ export function prepareBrowserWebview(
     initialUrl?: string | null;
     partition?: string;
     profileHost?: BrowserWebviewProfileHost;
+    routingServerId?: string;
     agentScope?: DesktopAgentBrowserScope;
   },
 ): void {
@@ -443,6 +446,7 @@ export function prepareBrowserWebview(
       browserId: input.browserId,
       serverId: input.serverId,
       workspaceId: input.workspaceId,
+      ...(input.routingServerId ? { routingServerId: input.routingServerId } : {}),
       ...(input.agentScope ? { agentScope: input.agentScope } : {}),
     },
     browser,
@@ -453,6 +457,8 @@ export function getResidentBrowserWebviewPartition(webview: HTMLElement): string
   return trimNonEmpty(webview.getAttribute("partition"));
 }
 
+// Keep the resident lookup, replacement, and ownership transfer together.
+// eslint-disable-next-line complexity
 export function ensureResidentBrowserWebview(input: {
   browserId: string;
   serverId: string;
@@ -460,6 +466,7 @@ export function ensureResidentBrowserWebview(input: {
   url: string;
   partition?: string;
   profileHost?: BrowserWebviewProfileHost;
+  routingServerId?: string;
   agentScope?: DesktopAgentBrowserScope;
   keepGuestMounted?: boolean;
   /** Return true to defer the first src assignment to the caller. */
@@ -504,6 +511,7 @@ export function ensureResidentBrowserWebview(input: {
     browserId,
     serverId: input.serverId,
     workspaceId: input.workspaceId,
+    ...(input.routingServerId ? { routingServerId: input.routingServerId } : {}),
     initialUrl: held ? null : input.url,
     partition: desiredPartition,
     profileHost: input.profileHost ?? browser,

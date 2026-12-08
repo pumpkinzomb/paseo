@@ -34,6 +34,7 @@ interface RegisteredBrowserWebContents extends BrowserWebContentsIdentity {
 
 interface AttachedBrowserRegistration extends BrowserWorkspaceScope {
   browserId: string;
+  routingServerId?: string;
   webContentsId: number;
   agentScope?: AgentBrowserScope;
 }
@@ -83,6 +84,33 @@ export function preparePaseoBrowserWebContents(contents: RegisteredBrowserWebCon
   });
 }
 
+function matchesAttachedBrowserPartition(
+  input: RegisterAttachedBrowserInput,
+  session: object,
+  scope: BrowserWorkspaceScope,
+): boolean {
+  if (input.agentScope) {
+    return (
+      input.routingServerId === undefined &&
+      input.agentScope.serverId === scope.serverId &&
+      input.agentScope.workspaceId === scope.workspaceId &&
+      input.partition === agentBrowserPartition(input.agentScope)
+    );
+  }
+  const parsed = parseBrowserPartition(input.partition);
+  if (!parsed) return false;
+  if (parsed.route === "local") return input.routingServerId === undefined;
+  // Ownership stays with the requesting workspace, not with the network route.
+  // An explicit route only admits the actual prepared proxy session for that host.
+  const routingServerId = input.routingServerId?.trim() ?? scope.serverId;
+  return (
+    Boolean(routingServerId) &&
+    input.partition ===
+      getBrowserPartition({ kind: "host", serverId: routingServerId }, parsed.profileSlug) &&
+    (input.isAllowedHostSession?.(session) ?? false)
+  );
+}
+
 export function registerAttachedPaseoBrowser(input: RegisterAttachedBrowserInput): boolean {
   const serverId = input.serverId.trim();
   const workspaceId = input.workspaceId.trim();
@@ -101,26 +129,8 @@ export function registerAttachedPaseoBrowser(input: RegisterAttachedBrowserInput
   if (!guest || guest.isDestroyed() || guest.hostWebContents !== input.sender) {
     return false;
   }
-  if (input.agentScope) {
-    if (
-      input.agentScope.serverId !== serverId ||
-      input.agentScope.workspaceId !== workspaceId ||
-      input.partition !== agentBrowserPartition(input.agentScope)
-    ) {
-      return false;
-    }
-  } else {
-    const parsed = parseBrowserPartition(input.partition);
-    if (!parsed) return false;
-    if (parsed.route === "host") {
-      const expectedPartition = getBrowserPartition({ kind: "host", serverId }, parsed.profileSlug);
-      if (
-        input.partition !== expectedPartition ||
-        !(input.isAllowedHostSession?.(guest.session) ?? false)
-      ) {
-        return false;
-      }
-    }
+  if (!matchesAttachedBrowserPartition(input, guest.session, { serverId, workspaceId })) {
+    return false;
   }
   if (guest.session !== input.sessionFromPartition(input.partition)) return false;
 

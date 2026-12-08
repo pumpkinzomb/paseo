@@ -838,6 +838,9 @@ function OpenProjectListener() {
     let disposed = false;
     let unlisten: (() => void) | null = null;
     void getDesktopHost()
+      ?.localUpdate?.markRendererReady?.()
+      .catch(() => undefined);
+    void getDesktopHost()
       ?.getPendingOpenProject?.()
       ?.then((pending) => {
         if (!disposed && pending) {

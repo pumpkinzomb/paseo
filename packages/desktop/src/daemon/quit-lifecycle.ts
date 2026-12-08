@@ -23,6 +23,8 @@ interface QuitLifecycle {
   handleBeforeQuitForUpdate(): void;
   isQuitting(): boolean;
   queueRelaunchAfterQuit(): void;
+  /** Main-process only, after a verified renderer generation is staged. */
+  requestRendererUpdateRelaunch(quit: () => void): boolean;
 }
 
 interface DeferredUpdateQuit {
@@ -133,6 +135,7 @@ export function createQuitLifecycle({
   let quittingForUpdate = false;
   const updateQuit = createDeferredUpdateQuit();
   let relaunchRequested = false;
+  let rendererUpdateRequested = false;
   let transportClose: Promise<boolean> | undefined;
 
   function finishQuit(): void {
@@ -148,6 +151,17 @@ export function createQuitLifecycle({
       } finally {
         app.exit(0);
       }
+    }
+  }
+
+  async function finishTransportClose(quitDeadline: AbortSignal): Promise<void> {
+    if (
+      !(await Promise.race([
+        transportClose ?? Promise.resolve(true),
+        waitForDeadline(AbortSignal.any([quitDeadline, createTransportCloseDeadlineSignal()])),
+      ]))
+    ) {
+      onTransportCloseError(new Error("Timed out closing desktop transports on quit."));
     }
   }
 
@@ -170,6 +184,10 @@ export function createQuitLifecycle({
     if (isDevUpdateCommitted()) return;
     if (quittingForUpdate) return;
     if (quitting) {
+      if (rendererUpdateRequested) {
+        event.preventDefault();
+        return;
+      }
       // MacUpdater's no-relaunch path calls app.quit() without emitting
       // before-quit-for-update. A second quit is equivalent handoff evidence.
       updateQuit.resolve();
@@ -187,6 +205,11 @@ export function createQuitLifecycle({
       }
     });
     const quitDeadline = createQuitDeadlineSignal();
+    if (rendererUpdateRequested) {
+      relaunchRequested = true;
+      void finishTransportClose(quitDeadline).finally(finishQuit);
+      return;
+    }
     const stopDeadline = AbortSignal.any([quitDeadline, createDaemonStopDeadlineSignal()]);
     // Submit the owned daemon stop immediately. Renderer/browser cleanup can hang;
     // the detached stop helper must have a chance to start before Electron exits.
@@ -208,14 +231,7 @@ export function createQuitLifecycle({
     ]);
 
     void (async () => {
-      if (
-        !(await Promise.race([
-          transportClose,
-          waitForDeadline(AbortSignal.any([quitDeadline, createTransportCloseDeadlineSignal()])),
-        ]))
-      ) {
-        onTransportCloseError(new Error("Timed out closing desktop transports on quit."));
-      }
+      await finishTransportClose(quitDeadline);
       const stopOutcome = await daemonStop;
       if (stopOutcome !== "finished") {
         if (stopOutcome === "timed-out") {
@@ -252,6 +268,18 @@ export function createQuitLifecycle({
 
   return {
     handleBeforeQuit,
+    requestRendererUpdateRelaunch(quit) {
+      if (quitting || quittingForUpdate || rendererUpdateRequested || isDevUpdateCommitted())
+        return false;
+      rendererUpdateRequested = true;
+      try {
+        quit();
+      } catch (error) {
+        if (!quitting) rendererUpdateRequested = false;
+        throw error;
+      }
+      return true;
+    },
     queueRelaunchAfterQuit() {
       if (quitting && !quittingForUpdate && !isDevUpdateCommitted()) relaunchRequested = true;
     },

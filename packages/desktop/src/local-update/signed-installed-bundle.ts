@@ -13,6 +13,10 @@ import {
 } from "./local-update-preparation.js";
 
 import { physicalAsarMetadataBytes } from "./physical-asar-metadata.js";
+import {
+  createRendererUpdateEvidence,
+  type RendererUpdateEvidence,
+} from "./renderer-update-compatibility.js";
 
 const exec = promisify(execFile);
 // Bundle trust checks operate on physical files; metadata reads below stay ASAR-aware.
@@ -100,7 +104,13 @@ export async function verifySignedInstalledBundle(
 export async function inspectSignedInstalledBundle(
   bundle: string,
   teamId: string,
-): Promise<{ bundle: MaintenanceBundle; preparation: LocalUpdatePreparation | null }> {
+  { allowRendererArtifact = false }: { allowRendererArtifact?: boolean } = {},
+): Promise<{
+  bundle: MaintenanceBundle;
+  preparation: LocalUpdatePreparation | null;
+  rendererUpdateEvidence: RendererUpdateEvidence;
+  rendererArtifactBase: string | null;
+}> {
   if (process.platform !== "darwin" || teamId !== INSTALLED_MAINTENANCE_TRUST.teamId)
     throw Error("Signed macOS bundle required");
   const root = await lstat(bundle);
@@ -119,8 +129,11 @@ export async function inspectSignedInstalledBundle(
     maxBuffer: 16384,
   });
   const tree = createHash("sha256");
+  const rendererEvidence = createRendererUpdateEvidence();
   let mainVerified = false,
     asarSha256: string | undefined;
+  const rendererManifestPath = "Contents/Resources/neko-renderer-artifact-v1.json";
+  let rendererArtifactBase: string | null = null;
   async function inspectFile(file: string, relative: string, before: Stats) {
     if (
       !before.isFile() ||
@@ -131,7 +144,24 @@ export async function inspectSignedInstalledBundle(
       throw Error("Untrusted signed bundle payload");
     const { content, header } = await hashPhysicalBundleFile(file, before);
     tree.update(JSON.stringify(["file", content]));
+    rendererEvidence.record({
+      path: relative,
+      mode: before.mode & 0o777,
+      kind: "file",
+      digest: content,
+    });
     if (relative === "Contents/Resources/app.asar") asarSha256 = content;
+    if (relative === rendererManifestPath) {
+      if (!allowRendererArtifact) throw Error("Renderer artifact cannot replace installed app");
+      if (before.size > 512) throw Error("Renderer artifact descriptor is too large");
+      const descriptor = await physicalFs.readFile(file);
+      if (createHash("sha256").update(descriptor).digest("hex") !== content)
+        throw Error("Signed renderer descriptor changed");
+      rendererArtifactBase = z
+        .object({ schemaVersion: z.literal(1), baseRuntime: z.string().regex(/^[a-f0-9]{64}$/) })
+        .strict()
+        .parse(JSON.parse(descriptor.toString("utf8"))).baseRuntime;
+    }
     if (machO.has(header.toString("hex"))) {
       await exec("/usr/bin/codesign", ["--verify", "--strict", "-R", signedCodeRequirement, file], {
         timeout: 20000,
@@ -167,8 +197,15 @@ export async function inspectSignedInstalledBundle(
         if (!resolved.startsWith(`${bundle}${path.sep}`))
           throw Error("Signed bundle symlink escapes");
         tree.update(JSON.stringify(["link", target]));
+        rendererEvidence.record({
+          path: relative,
+          mode: before.mode & 0o777,
+          kind: "link",
+          target,
+        });
       } else if (before.isDirectory()) {
         tree.update("directory");
+        rendererEvidence.record({ path: relative, mode: before.mode & 0o777, kind: "directory" });
         await walk(file);
       } else {
         await inspectFile(file, relative, before);
@@ -203,6 +240,8 @@ export async function inspectSignedInstalledBundle(
   const revision = pkg.paseoDistribution.sourceRevision;
   return {
     bundle: { revision, version: pkg.version, digest: tree.digest("hex"), asarSha256 },
+    rendererUpdateEvidence: rendererEvidence.finish(),
+    rendererArtifactBase,
     preparation: readLocalUpdatePredecessor(pkg.paseoDistribution.preparation, revision),
   };
 }

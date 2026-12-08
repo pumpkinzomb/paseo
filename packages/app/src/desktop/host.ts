@@ -157,11 +157,16 @@ export interface DesktopAttachedBrowserRegistration {
   browserId: string;
   serverId: string;
   workspaceId: string;
+  routingServerId?: string;
   webContentsId: number;
   agentScope?: DesktopAgentBrowserScope;
 }
 
-export type RoutedBrowserProxyTarget = { type: "routed"; serverId: string; originServerId: string };
+export interface RoutedBrowserProxyTarget {
+  type: "routed";
+  serverId: string;
+  originServerId: string;
+}
 export type RoutedBrowserProxyEvent =
   | { kind: "open"; routeId: string; target: RoutedBrowserProxyTarget }
   | { kind: "send"; routeId: string; frameId: string; bytes: Uint8Array }
@@ -345,6 +350,7 @@ export interface DesktopLocalUpdateStatus {
   candidate?: { version: string; token: string };
 }
 export interface DesktopLocalUpdateBridge {
+  markRendererReady?(): Promise<void>;
   status(): Promise<DesktopLocalUpdateStatus>;
   request(token: string): Promise<void | { status: "canceled" | "superseded" }>;
   cancel?(): Promise<boolean>;

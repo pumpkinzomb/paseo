@@ -136,7 +136,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
           .max(2048)
           .optional()
           .describe(
-            "Open this preview next to the current conversation, e.g. @macmini:3170 or @registered-host-id http://localhost:3170/. The @ selector is the registered network host, not the desktop that displays the tab. Only use when the user asks to open the preview, not merely because a Lead reported a URL.",
+            "Open this preview next to the current conversation, e.g. @registered-host-id:3170 or @Mac mini http://localhost:3170/. Use the registered host label or ID, not an SSH alias. The @ selector is the registered network host, not the desktop that displays the tab. Only use when the user asks to open the preview, not merely because a Lead reported a URL.",
           ),
         browserHostId: z
           .string()

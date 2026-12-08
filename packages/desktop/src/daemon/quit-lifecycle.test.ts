@@ -174,6 +174,39 @@ describe("quit-lifecycle", () => {
     expect(events).not.toContain("second-prevent-default");
   });
 
+  it("relaunches for an admitted renderer update without stopping daemon or invoking full updater", async () => {
+    const events: string[] = [];
+    const cleanup = deferred<void>();
+    const lifecycle = createQuitLifecycle({
+      app: { exit: (code) => events.push(`exit:${code}`) },
+      closeTransportSessions: () => {
+        events.push("close-ui-transports");
+        return cleanup.promise;
+      },
+      stopDesktopManagedDaemonIfNeeded: async () => {
+        events.push("unexpected-daemon-stop");
+        return true;
+      },
+      installAppUpdateOnQuit: async () => {
+        events.push("unexpected-full-update");
+        return false;
+      },
+      createUpdateDeadlineSignal: () => new AbortController().signal,
+      relaunchApp: () => events.push("relaunch-ui"),
+      onFinalQuit: () => events.push("quit-ui"),
+      onStopError: () => {},
+      onUpdateError: () => {},
+    });
+    const quit = () => lifecycle.handleBeforeQuit({ preventDefault: () => events.push("veto") });
+    expect(lifecycle.requestRendererUpdateRelaunch(quit)).toBe(true);
+    expect(lifecycle.requestRendererUpdateRelaunch(quit)).toBe(false);
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["close-ui-transports", "veto"]);
+    cleanup.resolve(undefined);
+    await waitForQuitLifecycle();
+    expect(events).toEqual(["close-ui-transports", "veto", "relaunch-ui", "quit-ui", "exit:0"]);
+  });
+
   it("cleans up once and relaunches once if the app is explicitly reopened during quit", async () => {
     const close = deferred<void>();
     const deadline = new AbortController();
@@ -298,7 +331,9 @@ describe("quit-lifecycle", () => {
     const lifecycle = createQuitLifecycle({
       app: { exit: () => events.push("exit") },
       closeTransportSessions: () => {},
-      stopDesktopManagedDaemonIfNeeded: async () => { throw new Error("stop not confirmed"); },
+      stopDesktopManagedDaemonIfNeeded: async () => {
+        throw new Error("stop not confirmed");
+      },
       installAppUpdateOnQuit: async () => {
         events.push("unexpected-update");
         return false;

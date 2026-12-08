@@ -1,6 +1,7 @@
 import { COMPATIBLE_DESKTOP_PROFILE, PRODUCT_DISPLAY_NAME } from "./product-brand.js";
 import { recoverInterruptedArchiveRetirement } from "@getpaseo/server/daemon-control";
 import { createLiveInstalledUpdateCoordinator } from "./local-update/installed-update-coordinator.js";
+import { openInstalledRendererUpdates } from "./local-update/installed-renderer-update.js";
 import { registerLocalUpdateIpc } from "./local-update/ipc.js";
 import { isTrustedLocalUpdateSender } from "./local-update/trusted-sender.js";
 import { createUsageAuthenticator } from "./features/usage-auth.js";
@@ -214,10 +215,13 @@ interface AttachedBrowserInput {
   browserId: string;
   serverId: string;
   workspaceId: string;
+  routingServerId?: string;
   webContentsId: number;
   agentScope?: AgentBrowserScope;
 }
 
+// Keep workspace, route and guest validation at the same IPC boundary.
+// eslint-disable-next-line complexity
 function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return null;
@@ -244,6 +248,15 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   const agentScope =
     record.agentScope === undefined ? undefined : readAgentBrowserScope(record.agentScope);
   if (agentScope === null) return null;
+  const routingServerId = record.routingServerId;
+  if (
+    routingServerId !== undefined &&
+    (agentScope ||
+      typeof routingServerId !== "string" ||
+      routingServerId.trim().length === 0 ||
+      routingServerId.length > 256)
+  )
+    return null;
   if (
     agentScope
       ? agentScope.serverId !== record.serverId.trim() ||
@@ -258,6 +271,7 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
     serverId: record.serverId.trim(),
     workspaceId: record.workspaceId.trim(),
     webContentsId: record.webContentsId,
+    ...(typeof routingServerId === "string" ? { routingServerId: routingServerId.trim() } : {}),
     ...(agentScope ? { agentScope } : {}),
   };
 }
@@ -616,7 +630,7 @@ ipcMain.handle("paseo:browser:prepare-agent-profile", async (event, value: unkno
             host.endsWith(".localhost") ||
             host === "[::1]" ||
             host.startsWith("[::ffff:7f") ||
-            /^127\./.test(host);
+            host.startsWith("127.");
         } catch {}
         callback({ cancel });
       });
@@ -988,6 +1002,8 @@ async function createWindow(...args: Parameters<typeof createWindowImpl>): Promi
   }
 }
 
+// Window construction also owns the lifetime of its webview registrations.
+// eslint-disable-next-line complexity
 async function createWindowImpl(
   options: {
     initialRoute?: string | null;
@@ -1175,7 +1191,7 @@ async function createWindowImpl(
     observeBrowserForUpdate(contents);
     // Electron also publishes CDP mouse-down here. Consume the exact in-flight
     // automation echo before forwarding a human takeover signal.
-    contents.on("before-mouse-event", (_event, mouse) => {
+    contents.on("before-mouse-event", (_mouseEvent, mouse) => {
       if (
         mouse.type === "mouseDown" &&
         !consumeAutomatedBrowserMouseDown(contents.id, mouse) &&
@@ -1401,7 +1417,31 @@ async function bootstrap(): Promise<void> {
   }
   void startAppUpdatePacing();
 
-  const appDistDir = getAppDistDir();
+  const rendererUpdate = await openInstalledRendererUpdates({
+    requestUiRelaunch: () => quitLifecycle.requestRendererUpdateRelaunch(() => app.quit()),
+  }).catch((error: unknown) => {
+    log.warn("[renderer-update] using bundled UI", error);
+    return null;
+  });
+  const appDistDir = rendererUpdate?.selected.directory ?? getAppDistDir();
+  if (rendererUpdate?.selected.isTrial) {
+    const retryWithPrevious = setTimeout(() => {
+      quitLifecycle.requestRendererUpdateRelaunch(() => app.quit());
+    }, 30_000);
+    retryWithPrevious.unref();
+    ipcMain.handle("local-update:renderer-ready", async (event) => {
+      if (
+        !isTrustedLocalUpdateSender(event, event.sender) ||
+        !localUpdateWindowIds.has(event.sender.id)
+      )
+        return;
+      if (await rendererUpdate.selected.markReady()) {
+        clearTimeout(retryWithPrevious);
+        ipcMain.removeHandler("local-update:renderer-ready");
+      }
+    });
+    app.once("will-quit", () => clearTimeout(retryWithPrevious));
+  }
   protocol.handle(APP_SCHEME, (request) => {
     const { hostname: requestHost, pathname, search, hash } = new URL(request.url);
     if (requestHost.toLowerCase() !== "app") {
@@ -1448,6 +1488,12 @@ async function bootstrap(): Promise<void> {
   // No local approval manifest means no update capability or button.
   // Exact signed/approved updates alone use the scoped handoff coordinator;
   // ordinary registered daemon controls remain connection-only.
+  const fullUpdateDriver = installedUpdate?.driver ?? {
+    readStatus: async () => ({ currentVersion: app.getVersion(), phase: "idle" as const }),
+    requestUpdate: async () => {
+      throw new Error("Coordinated installed daemon update capability is not provisioned");
+    },
+  };
   const disposeLocalUpdate = registerLocalUpdateIpc({
     ipcMain,
     isTrustedSender: (event) => {
@@ -1456,13 +1502,8 @@ async function bootstrap(): Promise<void> {
         sender && localUpdateWindowIds.has(sender.id) && isTrustedLocalUpdateSender(event, sender),
       );
     },
-    productionReady: installedUpdate !== null,
-    driver: installedUpdate?.driver ?? {
-      readStatus: async () => ({ currentVersion: app.getVersion(), phase: "idle" }),
-      requestUpdate: async () => {
-        throw new Error("Coordinated installed daemon update capability is not provisioned");
-      },
-    },
+    productionReady: installedUpdate !== null || rendererUpdate !== null,
+    driver: rendererUpdate?.wrapDriver(fullUpdateDriver) ?? fullUpdateDriver,
   });
   app.once("will-quit", disposeLocalUpdate);
   registerWindowManager({ mode: DESKTOP_WINDOW_CHROME_MODE });

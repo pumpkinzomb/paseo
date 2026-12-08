@@ -144,7 +144,9 @@ describe("resident browser webviews", () => {
       expect(surface.dataset.paseoPresentedGuest).toBe("true");
       const other = document.createElement("webview");
       showBrowserAutomationPointer(other, 50, 60);
-      expect(surface.querySelector<HTMLElement>("[data-automation-pointer]")?.style.left).toBe("12px");
+      expect(surface.querySelector<HTMLElement>("[data-automation-pointer]")?.style.left).toBe(
+        "12px",
+      );
       showBrowserAutomationPointer(webview, 20, 30, true);
       const pointer = surface.querySelector<HTMLElement>("[data-automation-pointer]");
       expect(pointer?.style.pointerEvents).toBe("none");
@@ -561,6 +563,26 @@ describe("resident browser webviews", () => {
         webContentsId: 202,
       },
     ]);
+  });
+
+  it("forwards the prepared preview route without changing the workspace scope", async () => {
+    const input = {
+      browserId: "preview-on-book",
+      serverId: "macbook",
+      routingServerId: "mini",
+      workspaceId: "workspace-on-book",
+      partition: "persist:paseo-browser-host-0123456789abcdef",
+    };
+    const guest = ensureResidentBrowserWebview({
+      ...input,
+      url: "http://localhost:3170/",
+      profileHost,
+    })!;
+    Object.assign(guest, { getWebContentsId: () => 3170 });
+    guest.dispatchEvent(new Event("did-attach"));
+    await vi.waitFor(() =>
+      expect(attachedBrowsers).toContainEqual({ ...input, webContentsId: 3170 }),
+    );
   });
 
   it("registers an agent guest with its prepared partition before a page becomes ready", async () => {

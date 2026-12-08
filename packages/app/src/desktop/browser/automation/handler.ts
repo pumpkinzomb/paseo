@@ -130,6 +130,7 @@ export function mountBrowserAutomationHandler(
       .then((cleanup) => {
         if (disposed) cleanup?.();
         else if (cleanup) cleanups.push(cleanup);
+        return;
       })
       .catch(() => {});
   };
@@ -246,6 +247,8 @@ export function mountBrowserAutomationDaemonClientHandler(
   };
 }
 
+// Preserve the single response and scope check across each command branch.
+// eslint-disable-next-line complexity
 async function handleBrowserAutomationRequest(params: {
   client: BrowserAutomationHandlerOptions["client"];
   getHost: () => DesktopHostBridge | null;
@@ -328,19 +331,17 @@ async function handleBrowserAutomationRequest(params: {
       if (scope && readHostBrowserRouting(scope.serverId).kind === "remote") {
         const url = request.command.args.url;
         const loopback = isLoopbackBrowserUrl(normalizeBrowserUrl(url));
-        if (loopback) {
-          const prepared = await prepareHostBrowserPartition(scope.serverId);
-          if (!prepared.ok || !prepared.isRemoteHost) {
-            client.sendBrowserAutomationExecuteResponse({
-              type: "browser.automation.execute.response",
-              payload: browserAutomationFailure({
-                requestId: request.requestId,
-                code: "browser_unsupported",
-                message: prepared.ok ? "The remote browser route changed." : prepared.message,
-              }),
-            });
-            return;
-          }
+        const prepared = loopback ? await prepareHostBrowserPartition(scope.serverId) : null;
+        if (prepared && (!prepared.ok || !prepared.isRemoteHost)) {
+          client.sendBrowserAutomationExecuteResponse({
+            type: "browser.automation.execute.response",
+            payload: browserAutomationFailure({
+              requestId: request.requestId,
+              code: "browser_unsupported",
+              message: prepared.ok ? "The remote browser route changed." : prepared.message,
+            }),
+          });
+          return;
         }
         agentScope = { ...scope, networkMode: loopback ? "remote-loopback" : "remote-public" };
       }
@@ -348,8 +349,12 @@ async function handleBrowserAutomationRequest(params: {
         ? await openBrowserTabForRequest({ ...tabParams, scope: agentScope })
         : await openSharedBrowserTabForRequest({ ...tabParams, serverId, readPreviewHosts });
       if (payload.ok && payload.result.command === "new_tab") {
-        const browserId = payload.result.browserId;
-        trackAgentBrowserTab(request, serverId, browserId, browserHost?.captureChatPreview);
+        trackAgentBrowserTab(
+          request,
+          serverId,
+          payload.result.browserId,
+          browserHost?.captureChatPreview,
+        );
       }
       client.sendBrowserAutomationExecuteResponse({
         type: "browser.automation.execute.response",
@@ -764,6 +769,8 @@ function findWorkspaceBrowserTab(input: {
   return tab ? { workspaceKey, tabId: tab.tabId } : null;
 }
 
+// Keep tab allocation, registration and cleanup in one transaction.
+// eslint-disable-next-line complexity
 async function openSharedBrowserTabForRequest(params: {
   request: BrowserAutomationExecuteRequest;
   serverId?: string;
@@ -816,12 +823,13 @@ async function openSharedBrowserTabForRequest(params: {
     return browserAutomationFailure({
       requestId: request.requestId,
       code: "browser_denied",
-      message:
-        preview.kind === "unknown"
-          ? "No registered Neko host matches that preview address."
-          : preview.kind === "ambiguous"
-            ? "Multiple registered Neko hosts match. Use the exact serverId from the linked Lead."
-            : "Use @host:port or @host followed by an HTTP(S) URL.",
+      message: {
+        unknown: "No registered Neko host matches that preview address.",
+        ambiguous:
+          "Multiple registered Neko hosts match. Use the exact serverId from the linked Lead.",
+        ordinary: "Use @host:port or @host followed by an HTTP(S) URL.",
+        invalid: "Use @host:port or @host followed by an HTTP(S) URL.",
+      }[preview.kind],
     });
   }
   const routingServerId = preview?.serverId ?? serverId;
@@ -863,6 +871,7 @@ async function openSharedBrowserTabForRequest(params: {
         workspaceId,
         url: normalizedUrl,
         ...(targetPartition ? { partition: targetPartition } : {}),
+        routingServerId: targetPartition ? preview?.serverId : undefined,
       });
       registered =
         Boolean(guest) &&
@@ -1022,7 +1031,7 @@ type BrowserPreviewCapture = NonNullable<
   NonNullable<DesktopHostBridge["browser"]>["captureChatPreview"]
 >;
 type BrowserResult = Extract<BrowserAutomationResponsePayload, { ok: true }>["result"];
-type AgentTab = {
+interface AgentTab {
   serverId: string;
   agentId: string;
   workspaceKey: string;
@@ -1031,7 +1040,7 @@ type AgentTab = {
   refreshQueued?: boolean;
   frameEpoch?: number;
   lastCapture?: number;
-};
+}
 const agentBrowserTabs = new Map<string, AgentTab>();
 const latestPreviewTab = new Map<string, string>();
 const panelPreviewActions = new Set([

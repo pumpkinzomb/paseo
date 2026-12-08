@@ -37,6 +37,7 @@ interface AttachedBrowserRegistration {
   browserId: string;
   serverId: string;
   workspaceId: string;
+  routingServerId?: string;
   webContentsId: number;
   agentScope?: {
     serverId: string;
@@ -49,6 +50,7 @@ interface AttachedBrowserRegistration {
 contextBridge.exposeInMainWorld("paseoDesktop", {
   localUpdate: {
     status: () => ipcRenderer.invoke("local-update:status"),
+    markRendererReady: () => ipcRenderer.invoke("local-update:renderer-ready"),
     cancel: () => ipcRenderer.invoke("local-update:cancel"),
     request: (token: string) => {
       if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {

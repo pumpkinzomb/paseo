@@ -416,6 +416,7 @@ describe("mountBrowserAutomationHandler", () => {
       serverId: displayServerId,
       workspaceId,
       partition: "persist:paseo-browser-host-test-mini",
+      routingServerId: "mini",
       url: "http://localhost:3170/",
     });
     expect(useBrowserStore.getState().browsersById[tab.browserId]).toMatchObject({
