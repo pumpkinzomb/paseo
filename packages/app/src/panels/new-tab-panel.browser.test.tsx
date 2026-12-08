@@ -15,7 +15,12 @@ import { newTabPanelRegistration } from "./new-tab-panel";
 
 vi.mock("expo-router", () => ({
   useRouter: () => ({ push: vi.fn() }),
+  useLocalSearchParams: () => ({}),
+  usePathname: () => "/",
+
 }));
+
+vi.mock("@/avatar/assets", () => ({ sunnyAssets: {} }));
 
 ensurePanelsRegistered();
 
@@ -109,6 +114,39 @@ describe("NewTabPanel spacing and plugin panel grouping", () => {
     pluginRegistry.removeHost(SERVER_ID);
     pluginExecutionApprovals.clearHost(SERVER_ID);
     vi.unstubAllGlobals();
+  });
+
+  it("keeps Files and Changes selectable in Explorer before Git status loads", () => {
+    const launch = vi.fn();
+    act(() => {
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <I18nextProvider i18n={i18n}>
+            <CoreRegistriesProvider>
+              <PaneFocusProvider value={PANE_FOCUS_VALUE}>
+                <PaneProvider value={{ ...PANE_VALUE, host: "explorer" }}>
+                  <NewTabLauncherProvider value={{ ...LAUNCHER_VALUE, showChanges: false, launch }}>
+                    <NewTabPanel />
+                  </NewTabLauncherProvider>
+                </PaneProvider>
+              </PaneFocusProvider>
+            </CoreRegistriesProvider>
+          </I18nextProvider>
+        </QueryClientProvider>,
+      );
+    });
+    const items = Array.from(
+      host.querySelectorAll<HTMLElement>('[data-new-tab-launcher-row="true"]'),
+    );
+    expect(items.map((node) => node.dataset.testid)).toEqual(
+      ["terminal", "files", "changes", "browser", "avatar"].map((id) => "workspace-new-tab-" + id),
+    );
+    act(() => items[1]?.click());
+    act(() => items[2]?.click());
+    expect(launch.mock.calls.map(([selection]) => selection)).toEqual([
+      { kind: "target", target: { kind: "files" } },
+      { kind: "target", target: { kind: "changes_tree" } },
+    ]);
   });
 
   it("places plugin workspace panels right after built-in tabs and keeps rail and header gaps uniform", () => {

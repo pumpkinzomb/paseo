@@ -160,7 +160,7 @@ export function useWorkspaceTabLaunchCatalog(input: {
         Icon: changesPresentation.icon,
         disabled: false,
         panelKind: "changes_tree",
-        hidden: !launcher.showChanges,
+        hidden: host !== "explorer" && !launcher.showChanges,
         launch: launchSelection(BUILT_IN_SELECTIONS.changes),
       },
       diff: {

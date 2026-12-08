@@ -2,8 +2,10 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { pickDirectory } from "@/desktop/pick-directory";
+import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 
 export function WorkspaceFolderRecovery({
   client,
@@ -17,122 +19,142 @@ export function WorkspaceFolderRecovery({
   workspaceRoot: string;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [path, setPath] = useState("");
-  const [query, setQuery] = useState("");
+  const isLocal = useIsLocalDaemon(serverId);
+  const [history, setHistory] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const pathValue = path.trim();
+  const mounted = useRef(false);
   useEffect(() => {
-    const timer = setTimeout(() => setQuery(pathValue), 250);
-    return () => clearTimeout(timer);
-  }, [pathValue]);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const folder = history.at(-1);
   const suggestions = useQuery({
-    queryKey: ["recover-workspace-folder", serverId, workspaceId, query],
-    enabled: open && query.length > 0 && !saving,
+    queryKey: ["recover-workspace-folder", serverId, workspaceId, folder],
+    enabled: folder !== undefined,
     retry: false,
     queryFn: async () => {
       const result = await client.getDirectorySuggestions({
-        query,
+        query: folder === "~" ? "~" : folder + (folder?.endsWith("/") ? "" : "/"),
         includeDirectories: true,
         includeFiles: false,
-        limit: 4,
+        limit: 100,
       });
-      return result.entries?.filter((entry) => entry.kind === "directory") ?? [];
+      if (result.error) throw new Error(result.error);
+      return (
+        result.entries?.filter((entry) => entry.kind === "directory" && entry.path !== folder) ?? []
+      );
     },
   });
 
-  async function save() {
-    if (!pathValue || inFlight.current) return;
+  async function choose(nextFolder: () => Promise<string | null>) {
+    if (inFlight.current) return;
     inFlight.current = true;
-    setSaving(true);
+    setBusy(true);
     setError(null);
     try {
-      await client.reassignWorkspaceFolder(workspaceId, workspaceRoot, pathValue);
-      setOpen(false);
+      const chosen = await nextFolder();
+      if (!chosen || !mounted.current) return;
+      await client.reassignWorkspaceFolder(workspaceId, workspaceRoot, chosen);
+      if (mounted.current) setHistory([]);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (mounted.current) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       inFlight.current = false;
-      setSaving(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
-  if (!open) {
-    return (
-      <Pressable accessibilityRole="button" style={styles.button} onPress={() => setOpen(true)}>
-        <Text style={styles.label}>{t("workspace.fileExplorer.folderRecovery.chooseAgain")}</Text>
-      </Pressable>
-    );
-  }
-
+  const label = t("workspace.fileExplorer.folderRecovery.chooseAgain");
   return (
     <View style={styles.form}>
-      <TextInput
-        accessibilityLabel={t("workspace.fileExplorer.folderRecovery.pathPlaceholder")}
-        placeholder={t("workspace.fileExplorer.folderRecovery.pathPlaceholder")}
-        style={styles.input}
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={!saving}
-        value={path}
-        onChangeText={setPath}
-      />
-      {query === pathValue
-        ? suggestions.data
-            ?.filter((entry) => entry.path !== pathValue)
-            .map((entry) => (
-              <Pressable
-                accessibilityRole="button"
-                key={entry.path}
-                onPress={() => setPath(entry.path)}
-              >
-                <Text style={styles.label}>{entry.path}</Text>
-              </Pressable>
-            ))
-        : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      <View style={styles.actions}>
+      {!folder ? (
         <Pressable
           accessibilityRole="button"
-          disabled={saving}
+          disabled={busy}
           style={styles.button}
           onPress={() => {
-            setOpen(false);
-            setError(null);
+            if (isLocal) {
+              void choose(() => pickDirectory(undefined, { createDirectory: false }));
+            } else {
+              setError(null);
+              setHistory(["~"]);
+            }
           }}
         >
-          <Text style={styles.label}>{t("common.actions.cancel")}</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          disabled={saving || !pathValue}
-          style={styles.button}
-          onPress={() => void save()}
-        >
           <Text style={styles.label}>
-            {saving
-              ? t("workspace.fileExplorer.folderRecovery.saving")
-              : t("workspace.fileExplorer.folderRecovery.confirm")}
+            {busy ? t("workspace.fileExplorer.folderRecovery.saving") : label}
           </Text>
         </Pressable>
-      </View>
+      ) : (
+        <>
+          <Text style={styles.label}>{folder}</Text>
+          {suggestions.isPending ? (
+            <Text style={styles.label}>{t("workspace.tabs.loading")}</Text>
+          ) : suggestions.error ? (
+            <Text style={styles.error}>{suggestions.error.message}</Text>
+          ) : (
+            <ScrollView style={styles.list} nestedScrollEnabled>
+              {suggestions.data?.map((entry) => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={entry.path}
+                  disabled={busy}
+                  style={styles.button}
+                  key={entry.path}
+                  onPress={() => {
+                    setError(null);
+                    setHistory((previous) => [...previous, entry.path]);
+                  }}
+                >
+                  <Text style={styles.label}>{entry.path}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          )}
+          <View style={styles.actions}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              style={styles.button}
+              onPress={() => {
+                setError(null);
+                setHistory((previous) => previous.slice(0, -1));
+              }}
+            >
+              <Text style={styles.label}>
+                {t(history.length > 1 ? "common.actions.back" : "common.actions.cancel")}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || folder === "~"}
+              style={styles.button}
+              onPress={() => void choose(async () => folder)}
+            >
+              <Text style={styles.label}>
+                {busy
+                  ? t("workspace.fileExplorer.folderRecovery.saving")
+                  : t("workspace.fileExplorer.folderRecovery.confirm")}
+              </Text>
+            </Pressable>
+          </View>
+        </>
+      )}
+      {error ? <Text style={styles.error}>{error}</Text> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
   form: { alignSelf: "stretch", gap: theme.spacing[2] },
-  input: {
-    borderColor: theme.colors.border,
-    borderWidth: theme.borderWidth[1],
-    borderRadius: theme.borderRadius.md,
-    color: theme.colors.foreground,
-    padding: theme.spacing[2],
-  },
+  list: { maxHeight: 220 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[2] },
   button: {
+    alignSelf: "flex-start",
     borderColor: theme.colors.border,
     borderWidth: theme.borderWidth[1],
     borderRadius: theme.borderRadius.full,
