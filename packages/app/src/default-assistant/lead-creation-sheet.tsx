@@ -8,7 +8,7 @@ import type { AgentModelDefinition } from "@getpaseo/protocol/agent-types";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { EditingTextInput } from "@/components/ui/text-input";
+import { SearchField } from "@/components/ui/search-field";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostFeature } from "@/runtime/host-features";
@@ -134,14 +134,16 @@ export function LeadCreationSheet({
         </Text>
       ) : null}
       {available ? (
-        <EditingTextInput
-          initialValue=""
-          onChangeText={setSearch}
-          accessibilityLabel={t("defaultAssistant.searchModels")}
-          placeholder={t("defaultAssistant.searchModels")}
-          style={styles.search}
-          testID="lead-creation-model-search"
-        />
+        <View style={styles.search}>
+          <SearchField
+            value={search}
+            onChangeText={setSearch}
+            placeholder={t("defaultAssistant.searchModels")}
+            clearAccessibilityLabel={t("common.actions.clear")}
+            fullWidth
+            testID="lead-creation-model-search"
+          />
+        </View>
       ) : null}
       {shown.map((group) => (
         <View key={group.provider} style={styles.group}>
@@ -153,6 +155,8 @@ export function LeadCreationSheet({
               model={entry}
               selected={selection}
               disabled={isPending}
+              canStart={canCreate && !isPending}
+              onStart={submit}
               onSelect={selectModel}
             />
           ))}
@@ -230,32 +234,47 @@ function LeadModelChoice({
   model,
   selected,
   disabled,
+  canStart,
+  onStart,
   onSelect,
 }: {
   provider: string;
   model: AgentModelDefinition;
   selected: AssistantModelSelection | null;
   disabled: boolean;
+  canStart: boolean;
+  onStart: () => void;
   onSelect: (selection: AssistantModelSelection) => void;
 }) {
+  const { t } = useTranslation();
   const active = selected?.provider === provider && selected.model === model.id;
   const accessibilityState = useMemo(() => ({ selected: active, disabled }), [active, disabled]);
-  const style = useMemo(() => [styles.choice, active && styles.selected], [active]);
+  const style = useMemo(() => [styles.modelRow, active && styles.selected], [active]);
   const select = useCallback(
     () => onSelect({ provider, model: model.id }),
     [provider, model.id, onSelect],
   );
   return (
-    <PressHighlight
-      accessibilityRole="button"
-      accessibilityState={accessibilityState}
-      disabled={disabled}
-      testID={`lead-creation-model-${provider}-${model.id}`}
-      onPress={select}
-      style={style}
-    >
-      <Text style={styles.label}>{model.label}</Text>
-    </PressHighlight>
+    <View style={style}>
+      <PressHighlight
+        accessibilityRole="button"
+        accessibilityLabel={model.label}
+        accessibilityState={accessibilityState}
+        disabled={disabled}
+        testID={`lead-creation-model-${provider}-${model.id}`}
+        onPress={select}
+        style={styles.choice}
+      >
+        <Text style={styles.label} numberOfLines={1}>
+          {model.label}
+        </Text>
+      </PressHighlight>
+      {active ? (
+        <Button size="sm" onPress={onStart} disabled={!canStart} testID="lead-creation-start-now">
+          {t("defaultAssistant.startLeadNow")}
+        </Button>
+      ) : null}
+    </View>
   );
 }
 
@@ -327,17 +346,19 @@ const styles = StyleSheet.create((theme) => ({
   label: { color: theme.colors.foreground, fontSize: theme.fontSize.sm },
   hint: { color: theme.colors.foregroundMuted, marginBottom: theme.spacing[3] },
   error: { color: theme.colors.destructive, marginBottom: theme.spacing[3] },
-  search: {
-    color: theme.colors.foreground,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.md,
-    padding: theme.spacing[3],
-    marginBottom: theme.spacing[3],
-  },
+  search: { marginBottom: theme.spacing[3] },
   group: { marginBottom: theme.spacing[4], gap: theme.spacing[2] },
-  choice: { borderRadius: theme.borderRadius.md, padding: theme.spacing[2] },
-  selected: { backgroundColor: theme.colors.surface1 },
+  modelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: theme.borderRadius.md,
+  },
+  choice: { flex: 1, minWidth: 0, borderRadius: theme.borderRadius.md, padding: theme.spacing[2] },
+  selected: {
+    backgroundColor: theme.colors.surface1,
+    paddingRight: theme.spacing[2],
+    gap: theme.spacing[2],
+  },
   options: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[2] },
   actions: {
     flexDirection: "row",

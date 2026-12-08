@@ -1800,7 +1800,8 @@ export const ko: TranslationResources = {
         pauseAndStop: "일시 중지 후 중지",
         registrationFailed:
           "내장 데몬이 시작되었지만 Neko Agent가 localhost 연결을 저장하지 못했습니다. 데몬 관리를 껐다가 다시 켜거나 localhost를 수동으로 추가하세요.",
-        pausedStopFailed: "내장 데몬 관리가 일시 중지되었지만 Neko Agent가 데몬을 중지하지 못했습니다.",
+        pausedStopFailed:
+          "내장 데몬 관리가 일시 중지되었지만 Neko Agent가 데몬을 중지하지 못했습니다.",
         updateFailed: "내장 데몬 관리를 업데이트할 수 없습니다.",
       },
       keepRunning: {
@@ -3735,7 +3736,8 @@ export const ko: TranslationResources = {
       workspaces: {
         unavailable: "워크스페이스를 관리하려면 이 호스트에 연결하세요",
         archiveAfterMergeTitle: "PR 병합 후 워크스페이스 보관",
-        archiveAfterMergeHint: "연결된 풀 리퀘스트가 병합되면 변경 사항이 없는 Neko Agent 워크스페이스를 자동으로 보관합니다.",
+        archiveAfterMergeHint:
+          "연결된 풀 리퀘스트가 병합되면 변경 사항이 없는 Neko Agent 워크스페이스를 자동으로 보관합니다.",
         archiveUpdateFailed: "워크스페이스 설정을 업데이트하지 못했습니다",
       },
       terminalProfiles: {
@@ -4324,11 +4326,14 @@ export const ko: TranslationResources = {
     proactive: {
       title: "먼저 챙길 일",
       badge: "챙길 일 1개",
-      scope: "켜면 개인 기억과 앞으로 리드에 직접 보낸 메시지의 마감, 최근 막힌 프로젝트 작업을 확인해 제안합니다. 지난 대화를 다시 훑거나, 대신 연락하거나 실행하지 않습니다.",
-      publicScope: "켜면 최근 관심사에서 투자·IR·창업 지원과 관련된 공개 기회를 찾아봅니다. K-Startup 공식 공고만 하루 한 번 확인하며, 대화·기억·메일 내용은 외부에 보내지 않습니다.",
+      scope:
+        "켜면 개인 기억과 앞으로 리드에 직접 보낸 메시지의 마감, 최근 막힌 프로젝트 작업을 확인해 제안합니다. 지난 대화를 다시 훑거나, 대신 연락하거나 실행하지 않습니다.",
+      publicScope:
+        "켜면 최근 관심사에서 투자·IR·창업 지원과 관련된 공개 기회를 찾아봅니다. K-Startup 공식 공고만 하루 한 번 확인하며, 대화·기억·메일 내용은 외부에 보내지 않습니다.",
       enablePublic: "공개 기회도 찾아보기",
       disablePublic: "공개 기회 찾기 끄기",
-      publicWhy: "지금 챙길 이유: 최근 관심사와 관련된 공식 공고가 {{date}}(한국 시간)에 마감돼요. 신청 자격은 원문을 확인하세요.",
+      publicWhy:
+        "지금 챙길 이유: 최근 관심사와 관련된 공식 공고가 {{date}}(한국 시간)에 마감돼요. 신청 자격은 원문을 확인하세요.",
       publicSource: "근거: K-Startup 공식 공고",
       openSource: "공식 공고 열기",
       enable: "먼저 챙길 일 켜기",
@@ -4342,7 +4347,8 @@ export const ko: TranslationResources = {
     },
     memory: {
       title: "개인 기억",
-      scope: "이 호스트의 개인 리드와 나눈 대화에서 반복된 선호를 압축이나 회고 때 확인한 뒤 기억해요. 프로젝트 기억과는 별개예요. 끄면 자동 저장과 참고가 모두 멈춰요.",
+      scope:
+        "이 호스트의 개인 리드와 나눈 대화에서 반복된 선호를 압축이나 회고 때 확인한 뒤 기억해요. 프로젝트 기억과는 별개예요. 끄면 자동 저장과 참고가 모두 멈춰요.",
       pause: "기억 사용 끄기",
       resume: "기억 사용 켜기",
       key: "기억 이름",
@@ -4523,6 +4529,7 @@ export const ko: TranslationResources = {
     refreshModels: "목록 새로고침",
     projectWorkspaceRequired: "이 프로젝트에 워크스페이스를 먼저 만들어야 해요",
     createLead: "새 리드 에이전트",
+    startLeadNow: "바로 시작",
     startWithModel: "새 대화 시작",
     title: "상위 에이전트",
     newConversation: "새 대화",

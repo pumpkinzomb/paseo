@@ -75,7 +75,7 @@ export function WorkspaceFolderRecovery({
   );
   const openPicker = useCallback(() => {
     if (isLocal) {
-      void choose(() => pickDirectory(undefined, { createDirectory: false }));
+      void choose(() => pickDirectory(undefined, { createDirectory: true }));
       return;
     }
     setError(null);

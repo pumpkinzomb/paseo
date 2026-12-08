@@ -59,6 +59,55 @@ test("default assistant RPC creates without prompting, restores, and deduplicate
   }
 }, 30_000);
 
+test("new global and project leads use the provider's review mode without changing saved leads", async () => {
+  const daemon = await createTestPaseoDaemon({
+    agentClients: {
+      codex: createTestAgentClient("codex", {
+        additionalModes: {
+          codex: [{ id: "auto-review", label: "Auto-review" }],
+        },
+      }),
+    },
+  });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    const first = await client.ensureDefaultAssistant({
+      newSession: true,
+      requestId: "lead-auto-review-global",
+      provider: "codex",
+      model: "gpt-5.4",
+    });
+    expect(first.error).toBeNull();
+    expect(first.agent?.currentModeId).toBe("auto-review");
+    if (!first.workspace || !first.agent) throw new Error("Expected global lead and workspace");
+    const explicit = await client.ensureDefaultAssistant({
+      newSession: true,
+      requestId: "lead-explicit-default",
+      workspaceId: first.workspace.id,
+      provider: "codex",
+      model: "gpt-5.4",
+      modeId: "default",
+    });
+    expect(explicit.error).toBeNull();
+    expect(explicit.agent?.currentModeId).toBe("default");
+    const project = await client.ensureDefaultAssistant({
+      newSession: true,
+      requestId: "lead-auto-review-project",
+      workspaceId: first.workspace.id,
+      provider: "codex",
+      model: "gpt-5.4",
+    });
+    expect(project.error).toBeNull();
+    expect(project.agent?.currentModeId).toBe("auto-review");
+    if (!explicit.agent) throw new Error("Expected explicit mode lead");
+    expect((await client.fetchAgent(explicit.agent.id))?.agent.currentModeId).toBe("default");
+  } finally {
+    await client.close();
+    await daemon.close();
+  }
+}, 30_000);
+
 test("only direct lead objective commands persist, govern later turns, and survive reopening", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "paseo-lead-objective-")));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
@@ -471,7 +520,9 @@ test("host identity settings reach future Codex and Claude leads without alterin
     expect(originalPrompt).toContain(baseline);
     expect(originalPrompt).not.toMatch(/zombcat|오빠/);
     await client.patchDaemonConfig({ leadPersona: "Edited host persona marker: Call me 오빠." });
-    expect((await client.getDaemonConfig()).config.leadPersona).toBe("Edited host persona marker: Call me 오빠.");
+    expect((await client.getDaemonConfig()).config.leadPersona).toBe(
+      "Edited host persona marker: Call me 오빠.",
+    );
     expect(configs).toHaveLength(1);
     expect(configs[0]?.systemPrompt).toBe(originalPrompt);
     await client.ensureDefaultAssistant({ newSession: true, provider: "codex" });
@@ -507,9 +558,9 @@ test.each(["codex", "claude"] as const)(
     providerFixture.createSession = async (config, context, options) => {
       const session = await createSession(config, context, options);
       const start = session.startTurn.bind(session);
-      session.startTurn = async (text, options) => {
+      session.startTurn = async (text, turnOptions) => {
         prompts.push({ profile: context?.env?.PASEO_ACCOUNT_PROFILE, text });
-        return start(text, options);
+        return start(text, turnOptions);
       };
       return session;
     };

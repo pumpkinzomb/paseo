@@ -39,7 +39,7 @@ vi.mock("./conversation-navigation", () => ({ navigateAssistantConversation: vi.
 vi.mock("@/components/adaptive-modal-sheet", () => ({
   AdaptiveModalSheet: ({ children }: { children: ReactNode }) => <section>{children}</section>,
 }));
-vi.mock("@/components/ui/text-input", () => ({ EditingTextInput: () => <input /> }));
+vi.mock("@/components/ui/search-field", () => ({ SearchField: () => <input /> }));
 vi.mock("@/components/ui/button", () => ({
   Button: ({
     children,
@@ -106,6 +106,35 @@ describe("lead creation sheet", () => {
       agentId: "lead",
       workspaceId: "project",
       pin: true,
+    });
+  });
+  it("starts from the selected row using the current reasoning and guards against duplicate submits", async () => {
+    mocks.ensure.mockImplementationOnce(() => new Promise(() => {}));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <LeadCreationSheet target={TARGET} onClose={mocks.onClose} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("lead-creation-start-now")).toBeNull();
+    fireEvent.click(screen.getByTestId("lead-creation-model-cursor-sol"));
+    const cursorAction = screen.getByTestId("lead-creation-start-now");
+    fireEvent.click(screen.getByTestId("lead-creation-model-codex-sol"));
+    const codexAction = screen.getByTestId("lead-creation-start-now");
+    expect(codexAction).not.toBe(cursorAction);
+    fireEvent.click(screen.getByTestId("lead-creation-effort-high"));
+    expect(mocks.ensure).not.toHaveBeenCalled();
+    expect(screen.getByTestId("lead-creation-confirm")).toBeTruthy();
+
+    fireEvent.click(codexAction);
+    fireEvent.click(screen.getByTestId("lead-creation-confirm"));
+    await waitFor(() => expect(mocks.ensure).toHaveBeenCalledOnce());
+    expect(mocks.ensure).toHaveBeenCalledWith({
+      newSession: true,
+      requestId: "lead-request",
+      provider: "codex",
+      model: "sol",
+      thinkingOptionId: "high",
+      workspaceId: "project",
     });
   });
 });

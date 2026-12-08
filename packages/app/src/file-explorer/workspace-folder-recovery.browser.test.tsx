@@ -12,11 +12,16 @@ import { WorkspaceFolderRecovery } from "./workspace-folder-recovery";
 vi.mock("@/desktop/pick-directory", () => ({ pickDirectory: vi.fn() }));
 vi.mock("@/hooks/use-is-local-daemon", () => ({ useIsLocalDaemon: vi.fn() }));
 
+const reassign = vi.fn();
+const suggestions = vi.fn();
+const client = {
+  reassignWorkspaceFolder: reassign,
+  getDirectorySuggestions: suggestions,
+} as unknown as DaemonClient;
+
 describe("workspace working folder picker", () => {
   let root: Root;
   let host: HTMLDivElement;
-  const reassign = vi.fn();
-  const suggestions = vi.fn();
 
   function render(serverId: string, local: boolean) {
     vi.mocked(useIsLocalDaemon).mockImplementation((id) => local && id === serverId);
@@ -25,12 +30,7 @@ describe("workspace working folder picker", () => {
         <QueryClientProvider client={new QueryClient()}>
           <I18nextProvider i18n={i18n}>
             <WorkspaceFolderRecovery
-              client={
-                {
-                  reassignWorkspaceFolder: reassign,
-                  getDirectorySuggestions: suggestions,
-                } as unknown as DaemonClient
-              }
+              client={client}
               serverId={serverId}
               workspaceId="existing-workspace"
               workspaceRoot="/old"
@@ -71,7 +71,7 @@ describe("workspace working folder picker", () => {
     await act(async () => button("Choose working folder again").click());
     expect(reassign).not.toHaveBeenCalled();
     await act(async () => button("Choose working folder again").click());
-    expect(pickDirectory).toHaveBeenCalledWith(undefined, { createDirectory: false });
+    expect(pickDirectory).toHaveBeenCalledWith(undefined, { createDirectory: true });
     expect(reassign).toHaveBeenCalledExactlyOnceWith("existing-workspace", "/old", "/new folder");
     expect(suggestions).not.toHaveBeenCalled();
   });

@@ -3880,7 +3880,8 @@ export const en = {
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",
         archiveAfterMergeTitle: "Archive workspaces after merging a PR",
-        archiveAfterMergeHint: "Automatically archive clean Neko Agent workspaces after their pull request is merged.",
+        archiveAfterMergeHint:
+          "Automatically archive clean Neko Agent workspaces after their pull request is merged.",
         archiveUpdateFailed: "Could not update workspace settings",
       },
       terminalProfiles: {
@@ -4466,11 +4467,14 @@ export const en = {
     proactive: {
       title: "Proactive suggestions",
       badge: "One follow-up to consider",
-      scope: "If you turn this on, Neko can suggest an upcoming commitment from your personal memory or future direct Lead messages, or a recent blocked project task. It does not scan past chats, send anything, or take action for you.",
-      publicScope: "Optionally check the official K-Startup portal once a day for funding, IR or startup support relevant to your recent interests. Your messages, memories and mail are not sent to the portal.",
+      scope:
+        "If you turn this on, Neko can suggest an upcoming commitment from your personal memory or future direct Lead messages, or a recent blocked project task. It does not scan past chats, send anything, or take action for you.",
+      publicScope:
+        "Optionally check the official K-Startup portal once a day for funding, IR or startup support relevant to your recent interests. Your messages, memories and mail are not sent to the portal.",
       enablePublic: "Check public opportunities",
       disablePublic: "Stop checking public opportunities",
-      publicWhy: "Why now: this official opportunity matches a recent interest and closes on {{date}} (Korea time). Check eligibility in the announcement.",
+      publicWhy:
+        "Why now: this official opportunity matches a recent interest and closes on {{date}} (Korea time). Check eligibility in the announcement.",
       publicSource: "Source: official K-Startup announcement",
       openSource: "Open official announcement",
       enable: "Turn on proactive suggestions",
@@ -4484,7 +4488,8 @@ export const en = {
     },
     memory: {
       title: "Personal memory",
-      scope: "Reviews repeated preferences from your personal Lead chats on this host during context compaction or review, separate from project memory. Turning it off pauses automatic saving and recall.",
+      scope:
+        "Reviews repeated preferences from your personal Lead chats on this host during context compaction or review, separate from project memory. Turning it off pauses automatic saving and recall.",
       pause: "Turn off personal memory",
       resume: "Turn on personal memory",
       key: "Memory name",
@@ -4669,6 +4674,7 @@ export const en = {
     refreshModels: "Refresh models",
     projectWorkspaceRequired: "Create a workspace in this project first",
     createLead: "New lead agent",
+    startLeadNow: "Start now",
     startWithModel: "Start new conversation",
     title: "Lead agent",
     newConversation: "New conversation",
