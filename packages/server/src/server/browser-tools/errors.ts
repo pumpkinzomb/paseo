@@ -7,6 +7,7 @@ export interface BrowserHostTarget {
   readonly browserHostId: string;
   readonly label: string;
   readonly canOpenTabs: boolean;
+  readonly canOpenPreviews?: true;
 }
 
 type BrowserHostResponse = BrowserAutomationExecuteResponse["payload"];

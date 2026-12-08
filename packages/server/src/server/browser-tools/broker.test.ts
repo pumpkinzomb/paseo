@@ -19,6 +19,7 @@ class FakeBrowserHostClient implements BrowserHostClient {
   public readonly receivedRequests: BrowserAutomationExecuteRequest[] = [];
   public readonly hostKind: string;
   public readonly label?: string;
+  public readonly canOpenPreviews?: boolean;
   public readonly instanceId?: string;
   public readonly supportedCommands: readonly BrowserAutomationCommandName[];
 
@@ -28,11 +29,13 @@ class FakeBrowserHostClient implements BrowserHostClient {
       hostKind?: string;
       supportedCommands?: readonly BrowserAutomationCommandName[];
       label?: string;
+      canOpenPreviews?: boolean;
       instanceId?: string;
     } = {},
   ) {
     this.hostKind = options.hostKind ?? "desktop app";
     this.label = options.label;
+    this.canOpenPreviews = options.canOpenPreviews;
     this.instanceId = options.instanceId;
     this.supportedCommands = options.supportedCommands ?? [...BROWSER_AUTOMATION_COMMAND_NAMES];
   }
@@ -289,6 +292,42 @@ describe("BrowserToolsBroker", () => {
         stats: { nodeCount: 1, refCount: 0, textLength: 10 },
       },
     });
+  });
+
+  test("routes conversation previews only to a capable desktop, preserving the requester workspace", async () => {
+    const broker = createBroker();
+    const old = new FakeBrowserHostClient("old");
+    const current = new FakeBrowserHostClient("current", { canOpenPreviews: true });
+    broker.registerClient(old);
+    const request = {
+      workspaceId: "requester-ws",
+      command: {
+        command: "new_tab" as const,
+        args: { previewAddress: "@mini:3170" },
+      },
+    };
+    await expect(broker.execute(request)).resolves.toMatchObject({
+      ok: false,
+      error: { code: "browser_unsupported" },
+    });
+    expect(old.receivedRequests).toHaveLength(0);
+    broker.registerClient(current);
+    const pending = broker.execute(request);
+    expect(current.receivedRequests).toEqual([expect.objectContaining(request)]);
+    expect(old.receivedRequests).toHaveLength(0);
+    expect(
+      current.resolveLatestWith(broker, {
+        requestId: "req-1",
+        ok: true,
+        result: {
+          command: "new_tab",
+          browserId: BROWSER_ID,
+          workspaceId: "requester-ws",
+          url: "http://localhost:3170/",
+        },
+      }),
+    ).toBe(true);
+    await expect(pending).resolves.toMatchObject({ ok: true });
   });
 
   test("new tabs require a choice with multiple hosts and tab commands stay with the chosen host", async () => {

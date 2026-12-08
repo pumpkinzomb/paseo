@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { BrowserAutomationBrowserIdSchema, isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
+import {
+  BrowserAutomationBrowserIdSchema,
+  isAgentBrowserId,
+} from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import type { BrowserToolsBroker, BrowserToolsExecuteInput } from "./broker.js";
 import type { BrowserHostTarget, BrowserToolsResponsePayload } from "./errors.js";
 import type { BuiltInToolName } from "../agent/tools/tool-metadata.js";
@@ -114,12 +117,21 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Create browser tab",
       description:
-        "Open a background browser tab in the isolated agent browser, or pass profile: shared for the workspace browser. Choose a browserHostId when multiple browser hosts can open tabs. Use the returned browserId for tab commands.",
+        "Open a background browser tab in the isolated agent browser, or pass profile: shared for the workspace browser. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
       inputSchema: {
         profile: BrowserProfileInput,
         url: BrowserHttpUrlInputSchema.optional().describe(
           "An HTTP or HTTPS URL. A URL without a scheme uses HTTP.",
         ),
+        previewAddress: z
+          .string()
+          .trim()
+          .startsWith("@")
+          .max(2048)
+          .optional()
+          .describe(
+            "Open this preview next to the current conversation, e.g. @macmini:3170 or @registered-host-id http://localhost:3170/. The @ selector is the registered network host, not the desktop that displays the tab. Only use when the user asks to open the preview, not merely because a Lead reported a URL.",
+          ),
         browserHostId: z
           .string()
           .min(1)
@@ -128,15 +140,27 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
           .describe("Destination ID from browser_list_hosts."),
       },
     },
-    async ({ url, browserHostId, profile }) =>
-      executeWorkspaceBrowserTool(options, {
+    async ({ url, browserHostId, profile, previewAddress }) => {
+      if (previewAddress && (url || profile === "agent")) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: "previewAddress opens beside this conversation. Do not combine it with url or the isolated agent profile.",
+            },
+          ],
+          structuredContent: { ok: false },
+        };
+      }
+      return executeWorkspaceBrowserTool(options, {
         ...(browserHostId ? { browserHostId } : {}),
-        profile,
+        profile: previewAddress ? "shared" : profile,
         command: {
           command: "new_tab",
-          args: url ? { url } : {},
+          args: previewAddress ? { previewAddress } : url ? { url } : {},
         },
-      }),
+      });
+    },
   );
 
   options.registerTool(
@@ -996,5 +1020,6 @@ function summarizeBrowserError(
 
 function formatBrowserHost(host: BrowserHostTarget): string {
   const capability = host.canOpenTabs ? "" : " (cannot open tabs)";
-  return `- ${host.label} (${host.browserHostId})${capability}`;
+  const preview = host.canOpenPreviews ? " (conversation previews supported)" : "";
+  return `- ${host.label} (${host.browserHostId})${capability}${preview}`;
 }

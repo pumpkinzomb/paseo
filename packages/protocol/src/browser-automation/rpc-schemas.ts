@@ -83,8 +83,12 @@ export const BrowserAutomationNewTabCommandSchema = z.object({
   args: z
     .object({
       url: BrowserAutomationHttpUrlSchema.optional(),
+      previewAddress: z.string().trim().startsWith("@").max(2048).optional(),
     })
     .strict()
+    .refine(({ url, previewAddress }) => !(url && previewAddress), {
+      message: "Use url or previewAddress, not both.",
+    })
     .default({}),
 });
 

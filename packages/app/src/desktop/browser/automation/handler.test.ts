@@ -145,6 +145,7 @@ class BrowserAutomationHandlerHarness {
     input: {
       serverId?: string;
       host?: DesktopHostBridge | null;
+      readPreviewHosts?: BrowserAutomationHandlerOptions["readPreviewHosts"];
       readHostBrowserRouting?: BrowserAutomationHandlerOptions["readHostBrowserRouting"] | null;
       prepareHostBrowserPartition?: BrowserAutomationHandlerOptions["prepareHostBrowserPartition"];
       registrationWaitTimeoutMs?: number;
@@ -160,6 +161,7 @@ class BrowserAutomationHandlerHarness {
       ...(input.serverId ? { serverId: input.serverId } : {}),
       getHost: () => (input.host === undefined ? { browser: this.browser } : input.host),
       ensureResidentBrowserWebview: this.resident.ensure,
+      readPreviewHosts: input.readPreviewHosts,
       ...(readHostBrowserRouting ? { readHostBrowserRouting } : {}),
       ...(input.prepareHostBrowserPartition
         ? { prepareHostBrowserPartition: input.prepareHostBrowserPartition }
@@ -374,6 +376,92 @@ describe("mountBrowserAutomationHandler", () => {
       },
     ]);
   });
+
+  test("a linked Lead preview uses its host partition and stays beside the requesting chat", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    const displayServerId = "macbook";
+    const workspaceId = "wks_workspace_a";
+    const workspaceKey = buildWorkspaceTabPersistenceKey({
+      serverId: displayServerId,
+      workspaceId,
+    })!;
+    const chatTab = useWorkspaceLayoutStore.getState().openTab({
+      workspaceKey,
+      target: { kind: "draft", draftId: "human-draft" },
+      intent: "reveal",
+    });
+    const prepareHost = vi.fn(async () => ({
+      ok: true as const,
+      isRemoteHost: true,
+      partition: "persist:paseo-browser-host-test-mini",
+    }));
+    browser.mount({
+      serverId: displayServerId,
+      readPreviewHosts: () => [{ serverId: "mini", label: "Mac Mini" }],
+      readHostBrowserRouting: (id) =>
+        id === "mini"
+          ? { kind: "remote", support: "supported", target: "tcp://10.0.0.5:6767" }
+          : { kind: "local" },
+      prepareHostBrowserPartition: prepareHost,
+    });
+    browser.receive({
+      ...browserNewTabRequest(),
+      command: { command: "new_tab", args: { previewAddress: "@mini http://localhost:3170/" } },
+    });
+    await vi.waitFor(() => expect(browser.client.sentResponses).toHaveLength(1));
+    const tab = newTabResultFrom(browser.client.payloadAt(0), "http://localhost:3170/");
+    expect(prepareHost).toHaveBeenCalledExactlyOnceWith("mini");
+    expect(browser.resident.ensuredWebviews[0]).toMatchObject({
+      browserId: tab.browserId,
+      serverId: displayServerId,
+      workspaceId,
+      partition: "persist:paseo-browser-host-test-mini",
+      url: "http://localhost:3170/",
+    });
+    expect(useBrowserStore.getState().browsersById[tab.browserId]).toMatchObject({
+      routingServerId: "mini",
+      routingMode: "host",
+    });
+    const state = useWorkspaceLayoutStore.getState();
+    const layout = state.layoutByWorkspace[workspaceKey]!;
+    expect(findPaneById(layout.root, "main")?.focusedTabId).toBe(chatTab);
+    const explorer = findPaneById(
+      layout.root,
+      state.explorerSidebarPaneIdByWorkspace[workspaceKey]!,
+    );
+    expect(explorer?.hidden).not.toBe(true);
+    const [opened] = workspaceBrowserTabs(workspaceKey, tab.browserId);
+    expect(opened?.tabId).toBeDefined();
+    expect(explorer?.focusedTabId).toBe(opened?.tabId);
+    browser.unmount();
+  });
+
+  test.each(["unknown", "offline"])(
+    "preview %s never opens through the requesting host instead",
+    async (state) => {
+      const browser = new BrowserAutomationHandlerHarness();
+      browser.mount({
+        serverId: "macbook",
+        readPreviewHosts: () =>
+          state === "unknown" ? [] : [{ serverId: "mini", label: "Mac Mini" }],
+        readHostBrowserRouting: () => ({ kind: "remote", support: "host_offline" }),
+        prepareHostBrowserPartition: async () => ({
+          ok: false,
+          reason: "host_offline",
+          message: "Mini is offline.",
+        }),
+      });
+      browser.receive({
+        ...browserNewTabRequest(),
+        command: { command: "new_tab", args: { previewAddress: "@mini:3170" } },
+      });
+      await vi.waitFor(() => expect(browser.client.sentResponses).toHaveLength(1));
+      expect(browser.client.payloadAt(0)).toMatchObject({ ok: false });
+      expect(browser.resident.ensuredWebviews).toEqual([]);
+      expect(useBrowserStore.getState().browsersById).toEqual({});
+      browser.unmount();
+    },
+  );
 
   test("no-URL agent tab opens blank in the default profile", async () => {
     const browser = new BrowserAutomationHandlerHarness();

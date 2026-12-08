@@ -19,6 +19,7 @@ export interface BrowserHostClient {
   id: string;
   hostKind: string;
   label?: string;
+  canOpenPreviews?: boolean;
   instanceId?: string;
   supportedCommands: readonly BrowserAutomationCommandName[];
   sendBrowserAutomationRequest(request: BrowserAutomationExecuteRequest): void | Promise<void>;
@@ -94,6 +95,9 @@ export class BrowserToolsBroker {
         browserHostId,
         label,
         canOpenTabs: supportedCommands.has("new_tab"),
+        ...(client.canOpenPreviews && supportedCommands.has("new_tab")
+          ? { canOpenPreviews: true as const }
+          : {}),
       }),
       registeredAt,
       supportedCommands,
@@ -151,7 +155,9 @@ export class BrowserToolsBroker {
     }
   }
 
-  private async executeAdmitted(input: BrowserToolsExecuteInput): Promise<BrowserToolsResponsePayload> {
+  private async executeAdmitted(
+    input: BrowserToolsExecuteInput,
+  ): Promise<BrowserToolsResponsePayload> {
     const requestId = input.requestId ?? this.createRequestId();
 
     const request = BrowserAutomationExecuteRequestSchema.safeParse({
@@ -198,9 +204,19 @@ export class BrowserToolsBroker {
     const isolated = request.data.agentBrowserIsolation;
     let host =
       command.command === "new_tab"
-        ? this.selectHostForNewTab(requestId, input.browserHostId, isolated)
+        ? this.selectHostForNewTab(
+            requestId,
+            input.browserHostId,
+            isolated,
+            Boolean(command.args.previewAddress),
+          )
         : this.selectHostForTab(command.args.browserId, requestId, isolated);
-    if (!host.ok && isolated && targetBrowserId && this.browserHostByBrowserId.has(targetBrowserId)) {
+    if (
+      !host.ok &&
+      isolated &&
+      targetBrowserId &&
+      this.browserHostByBrowserId.has(targetBrowserId)
+    ) {
       const recovered = await this.rediscoverStrandedHost(request.data, targetBrowserId, deadline);
       if (recovered) host = { ok: true, value: recovered };
     }
@@ -399,8 +415,21 @@ export class BrowserToolsBroker {
     requestId: string,
     browserHostId: string | undefined,
     isolated?: true,
+    preview = false,
   ): HostSelection {
-    const hosts = this.eligibleHosts(isolated);
+    const all = this.eligibleHosts(isolated);
+    const hosts = preview ? all.filter(({ target }) => target.canOpenPreviews) : all;
+    if (preview && !hosts.length && all.length) {
+      return {
+        ok: false,
+        payload: browserToolsFailure({
+          requestId,
+          code: "browser_unsupported",
+          message:
+            "No connected desktop supports conversation previews yet. Update the desktop that should display the preview.",
+        }),
+      };
+    }
     if (browserHostId !== undefined) {
       const host = hosts.find(({ target }) => target.browserHostId === browserHostId);
       if (host) return { ok: true, value: host };
@@ -409,19 +438,30 @@ export class BrowserToolsBroker {
         payload: browserToolsFailure({
           requestId,
           code: "browser_no_host",
-          message: "The selected browser host is not connected or does not support this profile. Call browser_list_hosts to choose another host.",
+          message:
+            "The selected browser host is not connected or does not support this profile. Call browser_list_hosts to choose another host.",
         }),
       };
     }
-    if (!hosts.length) return { ok: false, payload: this.noBrowserHostFailure(requestId, isolated) };
+    if (!hosts.length)
+      return { ok: false, payload: this.noBrowserHostFailure(requestId, isolated) };
     const eligible = hosts.filter(({ target }) => target.canOpenTabs);
     if (eligible.length === 1) return { ok: true, value: eligible[0]! };
     return {
       ok: false,
       payload: browserToolsFailure(
         eligible.length === 0
-          ? { requestId, code: "browser_unsupported", message: "None of the connected browser hosts support opening tabs." }
-          : { requestId, code: "browser_host_ambiguous", message: "Choose a browser host and retry with its browserHostId.", browserHosts: eligible.map(({ target }) => target) },
+          ? {
+              requestId,
+              code: "browser_unsupported",
+              message: "None of the connected browser hosts support opening tabs.",
+            }
+          : {
+              requestId,
+              code: "browser_host_ambiguous",
+              message: "Choose a browser host and retry with its browserHostId.",
+              browserHosts: eligible.map(({ target }) => target),
+            },
       ),
     };
   }
@@ -435,7 +475,8 @@ export class BrowserToolsBroker {
         ? { ok: true, value: host }
         : { ok: false, payload: this.strandedBrowserTabFailure({ requestId, browserId }) };
     }
-    if (!eligible.length) return { ok: false, payload: this.noBrowserHostFailure(requestId, isolated) };
+    if (!eligible.length)
+      return { ok: false, payload: this.noBrowserHostFailure(requestId, isolated) };
     if (eligible.length === 1) return { ok: true, value: eligible[0]! };
     return {
       ok: false,

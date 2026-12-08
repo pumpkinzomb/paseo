@@ -22,6 +22,7 @@ import type { ScheduleService } from "./schedule/service.js";
 import { createStub } from "./test-utils/class-mocks.js";
 import { DaemonClient } from "./test-utils/daemon-client.js";
 import { createProviderSnapshotManagerStub } from "./test-utils/session-stubs.js";
+import { UpdateAdmissionFence } from "./update-quiescence.js";
 import { VoiceAssistantWebSocketServer } from "./websocket-server.js";
 import type { WorkspaceAutoName } from "./workspace-auto-name.js";
 
@@ -105,6 +106,48 @@ describe("WebSocketServer browser tools wiring", () => {
       requestId: request.requestId,
       ok: true,
       result: { command: "list_tabs", tabs: [] },
+    });
+  });
+
+  it("preserves the preview address and display workspace over the real WebSocket path", async () => {
+    const harness = await startBrowserToolsDaemonHarness();
+    await harness.connectBrowserHostClient();
+    const supported = browserHostCapabilities();
+    const client = await harness.connectBrowserHostClient({
+      capabilities: {
+        ...supported,
+        [CLIENT_CAPS.browserHost]: {
+          supportedCommands: [...BROWSER_AUTOMATION_COMMAND_NAMES],
+          hostKind: "desktop app",
+          canOpenPreviews: true,
+        },
+      },
+    });
+    const result = harness.broker.execute({
+      workspaceId: "requesting-workspace",
+      command: { command: "new_tab", args: { previewAddress: "@mini:3170" } },
+    });
+    const request = await client.nextBrowserRequest();
+    expect(request).toMatchObject({
+      workspaceId: "requesting-workspace",
+      command: { command: "new_tab", args: { previewAddress: "@mini:3170" } },
+    });
+    client.respondToBrowserRequest({
+      type: "browser.automation.execute.response",
+      payload: {
+        requestId: request.requestId,
+        ok: true,
+        result: {
+          command: "new_tab",
+          browserId: BROWSER_ID,
+          workspaceId: "requesting-workspace",
+          url: "http://localhost:3170/",
+        },
+      },
+    });
+    await expect(result).resolves.toMatchObject({
+      ok: true,
+      result: { workspaceId: "requesting-workspace" },
     });
   });
 
@@ -230,7 +273,11 @@ async function startBrowserToolsDaemonHarness(): Promise<BrowserToolsDaemonHarne
       await client.connect();
       const capability = (options.capabilities ?? browserHostCapabilities())[
         CLIENT_CAPS.browserHost
-      ] as { hostKind: "desktop app"; supportedCommands: BrowserAutomationCommandName[] };
+      ] as {
+        hostKind: "desktop app";
+        supportedCommands: BrowserAutomationCommandName[];
+        canOpenPreviews?: boolean;
+      };
       const observation = client.registerBrowserHost(capability);
       await observation.ready;
 
@@ -281,6 +328,7 @@ function createVoiceAssistantWebSocketServer(params: {
 }): VoiceAssistantWebSocketServer {
   const { httpServer, broker } = params;
   const agentManager = {
+    updateAdmission: new UpdateAdmissionFence(),
     setAgentAttentionCallback() {},
     subscribe: () => () => {},
     onStop: () => () => {},

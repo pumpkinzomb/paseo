@@ -90,6 +90,24 @@ class BrowserToolHarness {
   }
 }
 
+test("explicit preview is dispatched from this Lead workspace without copying an isolated tab", async () => {
+  const harness = new BrowserToolHarness();
+  harness.broker.setResponse(newTabPayload());
+  const input = { previewAddress: "@mini http://localhost:3170/" };
+  await harness.execute("browser_new_tab", input);
+  expect(harness.broker.calls).toEqual([
+    {
+      agentId: "agent-1",
+      cwd: "/repo",
+      workspaceId: "wks_workspace_a",
+      command: { command: "new_tab", args: input },
+    },
+  ]);
+  const denied = await harness.execute("browser_new_tab", { ...input, profile: "agent" });
+  expect(denied.structuredContent).toMatchObject({ ok: false });
+  expect(harness.broker.calls).toHaveLength(1);
+});
+
 function schemaFor(inputSchema: PaseoToolConfig["inputSchema"]): z.ZodType {
   if (!inputSchema) {
     return z.object({}).passthrough();

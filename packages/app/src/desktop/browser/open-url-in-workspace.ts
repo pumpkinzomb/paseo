@@ -22,9 +22,12 @@ export function openUrlInWorkspaceBrowser({
     initialUrl: url,
     ...(routingServerId ? { routingServerId, routingMode: "host" } : {}),
   });
-  useWorkspaceLayoutStore.getState().openTab({
+  const layout = useWorkspaceLayoutStore.getState();
+  const paneId = routingServerId ? layout.showExplorerSidebar(workspaceKey) : null;
+  layout.openTab({
     workspaceKey,
     target: { kind: "browser", browserId },
     intent: "reveal",
+    ...(paneId ? { placement: { mode: "pane", paneId } } : {}),
   });
 }

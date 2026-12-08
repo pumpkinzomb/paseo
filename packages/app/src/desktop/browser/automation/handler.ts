@@ -36,6 +36,10 @@ import {
   waitForBrowserHydration,
 } from "@/desktop/browser/store";
 import { normalizeBrowserUrl } from "@/desktop/browser/store/state";
+import { resolveExplicitHostAddress } from "@/desktop/browser/explicit-host-address";
+import { browserPreviewHosts } from "@/desktop/browser/preview-hosts";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import type { PreviewHost } from "@/desktop/browser/explicit-host-address";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { removeWorkspaceBrowserPage } from "../workspace-store";
 
@@ -64,6 +68,7 @@ export interface BrowserAutomationHandlerOptions {
   client: BrowserAutomationClient;
   serverId?: string;
   getHost?: () => DesktopHostBridge | null;
+  readPreviewHosts?: () => readonly PreviewHost[];
   ensureResidentBrowserWebview?: typeof ensureResidentBrowserWebviewDefault;
   readHostBrowserRouting?: typeof readHostBrowserRoutingDefault;
   prepareHostBrowserPartition?: typeof prepareHostBrowserPartitionDefault;
@@ -81,6 +86,8 @@ export function mountBrowserAutomationHandler(
     void handleBrowserAutomationRequest({
       client: options.client,
       getHost,
+      readPreviewHosts:
+        options.readPreviewHosts ?? (() => browserPreviewHosts(getHostRuntimeStore().getHosts())),
       request,
       serverId: options.serverId,
       ensureResidentBrowserWebview:
@@ -207,6 +214,7 @@ export function getDesktopBrowserHostRegistration(): BrowserHostRegistration | n
     label: desktop.browserHostLabel,
     instanceId: desktop.browserHostInstanceId,
     supportedCommands: [...BROWSER_AUTOMATION_COMMAND_NAMES],
+    canOpenPreviews: true,
   };
 }
 
@@ -241,6 +249,7 @@ export function mountBrowserAutomationDaemonClientHandler(
 async function handleBrowserAutomationRequest(params: {
   client: BrowserAutomationHandlerOptions["client"];
   getHost: () => DesktopHostBridge | null;
+  readPreviewHosts: () => readonly PreviewHost[];
   request: BrowserAutomationExecuteRequest;
   serverId?: string;
   ensureResidentBrowserWebview: typeof ensureResidentBrowserWebviewDefault;
@@ -252,6 +261,7 @@ async function handleBrowserAutomationRequest(params: {
   const {
     client,
     getHost,
+    readPreviewHosts,
     request,
     serverId,
     ensureResidentBrowserWebview,
@@ -294,6 +304,17 @@ async function handleBrowserAutomationRequest(params: {
 
   if (request.command.command === "new_tab") {
     try {
+      if (request.command.args.previewAddress && request.agentBrowserIsolation) {
+        client.sendBrowserAutomationExecuteResponse({
+          type: "browser.automation.execute.response",
+          payload: browserAutomationFailure({
+            requestId: request.requestId,
+            code: "browser_denied",
+            message: "A conversation preview cannot change the network of an isolated agent tab.",
+          }),
+        });
+        return;
+      }
       const tabParams = {
         request,
         browserHost,
@@ -325,7 +346,7 @@ async function handleBrowserAutomationRequest(params: {
       }
       const payload = agentScope
         ? await openBrowserTabForRequest({ ...tabParams, scope: agentScope })
-        : await openSharedBrowserTabForRequest({ ...tabParams, serverId });
+        : await openSharedBrowserTabForRequest({ ...tabParams, serverId, readPreviewHosts });
       if (payload.ok && payload.result.command === "new_tab") {
         const browserId = payload.result.browserId;
         trackAgentBrowserTab(request, serverId, browserId, browserHost?.captureChatPreview);
@@ -746,6 +767,7 @@ function findWorkspaceBrowserTab(input: {
 async function openSharedBrowserTabForRequest(params: {
   request: BrowserAutomationExecuteRequest;
   serverId?: string;
+  readPreviewHosts: () => readonly PreviewHost[];
   browserHost: DesktopHostBridge["browser"] | undefined;
   ensureResidentBrowserWebview: typeof ensureResidentBrowserWebviewDefault;
   readHostBrowserRouting: typeof readHostBrowserRoutingDefault;
@@ -756,6 +778,7 @@ async function openSharedBrowserTabForRequest(params: {
   const {
     request,
     serverId,
+    readPreviewHosts,
     browserHost,
     ensureResidentBrowserWebview,
     readHostBrowserRouting,
@@ -785,11 +808,28 @@ async function openSharedBrowserTabForRequest(params: {
     });
   }
 
-  const hostRouting = readHostBrowserRouting(serverId);
+  const previewAddress = command.args.previewAddress;
+  const preview = previewAddress
+    ? resolveExplicitHostAddress(previewAddress, readPreviewHosts())
+    : null;
+  if (preview && preview.kind !== "host") {
+    return browserAutomationFailure({
+      requestId: request.requestId,
+      code: "browser_denied",
+      message:
+        preview.kind === "unknown"
+          ? "No registered Neko host matches that preview address."
+          : preview.kind === "ambiguous"
+            ? "Multiple registered Neko hosts match. Use the exact serverId from the linked Lead."
+            : "Use @host:port or @host followed by an HTTP(S) URL.",
+    });
+  }
+  const routingServerId = preview?.serverId ?? serverId;
+  const hostRouting = readHostBrowserRouting(routingServerId);
   let targetPartition: string | undefined;
   let routingMode: "host" | "local" | undefined;
   if (hostRouting.kind === "remote") {
-    const prepared = await prepareHostBrowserPartition(serverId);
+    const prepared = await prepareHostBrowserPartition(routingServerId);
     if (!prepared.ok) {
       return browserAutomationFailure({
         requestId: request.requestId,
@@ -802,16 +842,17 @@ async function openSharedBrowserTabForRequest(params: {
   }
 
   await waitForBrowserHydration();
-  const url = command.args.url ?? "about:blank";
+  const url = preview?.url ?? command.args.url ?? "about:blank";
   const { browserId, url: normalizedUrl } = createWorkspaceBrowser({
     initialUrl: url,
     routingMode,
+    routingServerId: preview?.serverId,
   });
-  const tabId = useWorkspaceLayoutStore.getState().openTab({
-    workspaceKey,
-    target: { kind: "browser", browserId },
-    intent: "background",
-  });
+  const layout = useWorkspaceLayoutStore.getState();
+  const explorerPaneId = preview ? layout.ensureExplorerSidebar(workspaceKey) : null;
+  const target = { kind: "browser" as const, browserId };
+  const placement = explorerPaneId ? { mode: "pane" as const, paneId: explorerPaneId } : undefined;
+  const tabId = layout.openTab({ workspaceKey, target, intent: "background", placement });
 
   if (browserHost?.executeAutomationCommand) {
     let registered = false;
@@ -852,6 +893,10 @@ async function openSharedBrowserTabForRequest(params: {
     }
   }
 
+  if (preview) {
+    layout.showExplorerSidebar(workspaceKey);
+    layout.openTab({ workspaceKey, target, intent: "reveal", placement });
+  }
   return {
     requestId: request.requestId,
     ok: true,

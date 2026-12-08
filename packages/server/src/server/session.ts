@@ -1965,6 +1965,7 @@ export class Session {
             label: host.data.label,
             instanceId: host.data.instanceId,
             supportedCommands: host.data.supportedCommands,
+            canOpenPreviews: host.data.canOpenPreviews,
           };
           void this.delivery
             .request(source, request, () => this.registerBrowserHost(request, false))
@@ -3347,6 +3348,7 @@ export class Session {
         label: request.label,
         instanceId: request.instanceId,
         supportedCommands: request.supportedCommands,
+        canOpenPreviews: request.canOpenPreviews,
         sendBrowserAutomationRequest: (message) => owner.emit(message),
       });
       if (respond)
