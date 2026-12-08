@@ -675,6 +675,8 @@ export const ko: TranslationResources = {
           checkFolder: "이 폴더 확인",
           changeHost: "다른 호스트 선택",
           gitVerified: "Git 저장소와 브랜치를 확인했어요.",
+          localGitChecked:
+            "이 호스트의 이전 경로에서 Git 브랜치 {{branch}}를 확인했어요. 기존 작업공간에 저장된 원격 저장소 정보가 없으니, 직접 옮긴 폴더가 맞을 때만 열어주세요.",
           plainVerified: "Git에 속하지 않은 폴더를 확인했어요.",
           keepHistory:
             "기존 작업방과 대화는 그대로 남아요. 선택한 호스트의 작업방을 열거나 새로 만들어요.",

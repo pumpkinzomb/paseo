@@ -72,6 +72,7 @@ export function WorkspaceRelocationRecovery({
       serverId,
       workspaceId,
       projectKey: workspace.project?.projectKey ?? "",
+      directory: workspace.workspaceDirectory,
       branch:
         workspace.gitRuntime?.currentBranch ?? workspace.project?.checkout.currentBranch ?? null,
     };
@@ -309,17 +310,23 @@ function RecoveryPreview({
   onConfirm: () => void;
 }) {
   const { t } = useTranslation();
+  let verificationKey:
+    | "workspace.fileExplorer.folderRecovery.relocation.plainVerified"
+    | "workspace.fileExplorer.folderRecovery.relocation.gitVerified"
+    | "workspace.fileExplorer.folderRecovery.relocation.localGitChecked" =
+    "workspace.fileExplorer.folderRecovery.relocation.plainVerified";
+  if (review.plan.localGitFallback) {
+    verificationKey = "workspace.fileExplorer.folderRecovery.relocation.localGitChecked";
+  } else if (review.plan.action === "reconnect-git") {
+    verificationKey = "workspace.fileExplorer.folderRecovery.relocation.gitVerified";
+  }
   return (
     <>
       <Text style={styles.label}>
         {target.label}: {review.plan.directory}
       </Text>
       <Text style={styles.label}>
-        {t(
-          review.plan.action === "reconnect-git"
-            ? "workspace.fileExplorer.folderRecovery.relocation.gitVerified"
-            : "workspace.fileExplorer.folderRecovery.relocation.plainVerified",
-        )}
+        {t(verificationKey, { branch: review.plan.localGitFallback?.branch })}
       </Text>
       <Text style={styles.label}>
         {t("workspace.fileExplorer.folderRecovery.relocation.keepHistory")}

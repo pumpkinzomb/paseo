@@ -65,6 +65,7 @@ async function applyReviewedRecovery(input: {
       current.serverId !== source.serverId ||
       current.workspaceId !== source.workspaceId ||
       current.projectKey !== source.projectKey ||
+      current.directory !== source.directory ||
       current.branch !== source.branch
     ) {
       throw new Error("workspace-recovery-source-changed");

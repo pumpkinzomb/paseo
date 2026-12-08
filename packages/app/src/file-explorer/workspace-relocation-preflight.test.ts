@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   planWorkspaceRecovery,
   type WorkspaceRecoveryDestination,
+  type WorkspaceRecoverySource,
 } from "./workspace-relocation-preflight";
 
 const directory = "/Volumes/work disk/trader project";
@@ -60,6 +61,34 @@ describe("moved workspace preflight", () => {
     ).toMatchObject({ reason: "different-checkout" });
     expect(reconnect({ ...destination, directory: `${directory}/another-folder` })).toMatchObject({
       reason: "different-checkout",
+    });
+  });
+
+  it("accepts a local-only Git folder on another host only at the exact previous path and known branch", () => {
+    const local = { ...source, projectKey: `host:book:${directory}`, directory };
+    const moved = { ...destination, checkout: { ...checkout, remoteUrl: null } };
+    const preview = (
+      next: WorkspaceRecoveryDestination = moved,
+      prior: WorkspaceRecoverySource = local,
+    ) => planWorkspaceRecovery({ source: prior, destination: next, action: "reconnect-git" });
+
+    expect(preview()).toMatchObject({
+      ok: true,
+      plan: {
+        localGitFallback: { branch: "main", repoRoot: directory },
+        retainSourceHistory: true,
+        transfersProviderSession: false,
+      },
+    });
+    expect(preview({ ...moved, serverId: "book" })).toMatchObject({ ok: false });
+    expect(preview({ ...moved, directory: `${directory}/nested` })).toMatchObject({ ok: false });
+    expect(preview({ ...moved, checkout: { ...moved.checkout, branch: "other" } })).toMatchObject({
+      ok: false,
+    });
+    expect(preview(moved, { ...local, branch: null })).toMatchObject({ ok: false });
+    expect(preview({ ...moved, checkout })).toMatchObject({ ok: true });
+    expect(preview(moved, { ...local, projectKey: source.projectKey })).toMatchObject({
+      ok: false,
     });
   });
 

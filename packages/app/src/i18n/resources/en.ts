@@ -674,6 +674,8 @@ export const en = {
           checkFolder: "Check this folder",
           changeHost: "Choose another host",
           gitVerified: "Git repository and branch checked.",
+          localGitChecked:
+            "This host has Git at the exact previous path on branch {{branch}}. The original workspace has no saved Git remote to compare. Open it only if this is your moved folder.",
           plainVerified: "Verified non-Git folder.",
           keepHistory:
             "The original workspace and its conversations stay where they are. This opens or creates a workspace on the selected host.",

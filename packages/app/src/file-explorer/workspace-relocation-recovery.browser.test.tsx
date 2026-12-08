@@ -163,13 +163,14 @@ describe("right-panel recovery for a Git working folder", () => {
     vi.unstubAllGlobals();
   });
 
-  it("mounts recovery on the missing Git Files panel and opens the existing Mini room without reassigning the MacBook workspace", async () => {
+  it("mounts recovery on the missing local-only Git Files panel and opens the existing Mini room without reassigning the MacBook workspace", async () => {
     mocks.hosts.mockReturnValue([...hosts, { serverId: "offline", label: "Offline test host" }]);
     mocks.useWorkspaceDirectory.mockReturnValue(directory);
     mocks.useWorkspace.mockReturnValue({
       workspaceDirectory: directory,
       projectKind: "git",
-      project: { projectKey: source.projectKey, checkout: { currentBranch: "main" } },
+      workspaceKind: "local_checkout",
+      project: { projectKey: `host:book:${directory}`, checkout: { currentBranch: "main" } },
     });
     mocks.getSnapshot.mockImplementation((id: string) =>
       id === "mini"
@@ -203,6 +204,9 @@ describe("right-panel recovery for a Git working folder", () => {
     expect(button("Offline test host")).toBeUndefined();
     await click("Mac mini");
     await click("Check the previous path on this host");
+    expect(host.textContent).toContain("exact previous path on branch main");
+    expect(host.textContent).toContain("original workspace has no saved Git remote");
+    expect(host.textContent).not.toContain("Git repository and branch checked.");
     expect(host.textContent).toContain("conversations stay where they are");
     expect(mocks.navigateToWorkspace).not.toHaveBeenCalled();
     await click("Open workspace here");
