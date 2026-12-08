@@ -1224,7 +1224,9 @@ export function FileExplorerPane({
       <FileExplorerPaneContent
         error={displayedError}
         workspaceFolderRecovery={
-          canFetch && !selectedEntryPath && isMissingWorkspaceFolder(displayedError, normalizedWorkspaceRoot)
+          canFetch &&
+          !selectedEntryPath &&
+          isMissingWorkspaceFolder(displayedError, normalizedWorkspaceRoot)
             ? workspaceFolderRecovery
             : undefined
         }
@@ -1387,17 +1389,22 @@ function FileExplorerPaneContent(props: FileExplorerPaneContentProps) {
     return (
       <View style={styles.centerState}>
         <Text style={styles.errorText}>{error}</Text>
-        <View style={styles.errorActions}>
-          {showBackFromError ? (
-            <Pressable style={styles.retryButton} onPress={handleBackFromError}>
-              <Text style={styles.retryButtonText}>{t("workspace.fileExplorer.actions.back")}</Text>
+        {workspaceFolderRecovery ?? (
+          <View style={styles.errorActions}>
+            {showBackFromError ? (
+              <Pressable style={styles.retryButton} onPress={handleBackFromError}>
+                <Text style={styles.retryButtonText}>
+                  {t("workspace.fileExplorer.actions.back")}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable style={styles.retryButton} onPress={handleRetry}>
+              <Text style={styles.retryButtonText}>
+                {t("workspace.fileExplorer.actions.retry")}
+              </Text>
             </Pressable>
-          ) : null}
-          <Pressable style={styles.retryButton} onPress={handleRetry}>
-            <Text style={styles.retryButtonText}>{t("workspace.fileExplorer.actions.retry")}</Text>
-          </Pressable>
-        </View>
-        {workspaceFolderRecovery}
+          </View>
+        )}
       </View>
     );
   }

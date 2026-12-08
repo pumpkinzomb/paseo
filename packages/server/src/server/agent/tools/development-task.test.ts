@@ -116,6 +116,24 @@ test("child guidance requires review before integration and preserves original t
   expect(prompt.endsWith("Fix the voice UI")).toBe(true);
 });
 
+test("dependency guidance takes the project-native route only when the task needs it", () => {
+  const prompt = developmentTaskPrompt(
+    { cwd: "/task", workspaceId: "child", branchName: "task-1" },
+    "Inspect a source file without running a build",
+  );
+  expect(prompt).toContain("Skip setup for work that does not need a dependency-backed command");
+  expect(prompt).toContain("lockfile-preserving install once");
+  expect(prompt).toContain("let Cargo handle its dependencies");
+  expect(prompt).toContain("do not fetch or build ahead of time");
+  expect(prompt).toContain("supported standalone npm fallback");
+  expect(prompt).toContain(
+    "does not require a managed receipt, use the documented project-native path",
+  );
+  expect(prompt).toContain("Do not run a second installer over an in-flight managed setup");
+  expect(prompt).toContain("Never copy node_modules or use another checkout's dependencies");
+  expect(prompt).not.toContain("Before dependency-backed work, call");
+});
+
 test("lead handoff requires an explicit declaration and verified retirement before reporting completion", () => {
   const guidance = developmentTaskResultGuidance({
     cwd: "/task",

@@ -3,6 +3,7 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { type PersistedWorkspaceRecord, type WorkspaceRegistry } from "./workspace-registry.js";
 import {
+  isRegisteredInternalTaskDependencyScope,
   TaskDependencySetupError,
   taskDependencyIdentity,
 } from "./workspace-managed-dependencies.js";
@@ -111,11 +112,7 @@ function matcher(options: EnsureOptions, { workspaceId, cwd }: Scope): Match {
       record.workspaceId === workspaceId &&
       record.cwd === cwd &&
       record.worktreeRoot === cwd &&
-      !record.archivedAt &&
-      !record.untrustedSource &&
-      record.isPaseoOwnedWorktree &&
-      record.workspacePurpose === "task" &&
-      record.creatorAgent?.serverId === options.serverId,
+      isRegisteredInternalTaskDependencyScope(record, options.serverId),
     );
   };
 }
@@ -179,7 +176,7 @@ function isObsoleteRecipeFailure(record: PersistedWorkspaceRecord, authority?: s
     ["project_mismatch", "recipe_unavailable"].includes(recovery.failure.code) &&
     recovery.recipeAuthority !== authority &&
     !record.managedDependencyPreparation &&
-    !record.externalOwnerTaskOrigin
+    !record.externalOwnerTaskOrigin,
   );
 }
 

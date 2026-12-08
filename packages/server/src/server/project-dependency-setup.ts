@@ -22,6 +22,7 @@ import type {
 } from "./workspace-registry.js";
 import {
   issueTaskDependencyPreparation,
+  isRegisteredInternalTaskDependencyScope,
   taskDependencyIdentity,
   TaskDependencySetupError,
   finishTaskDependencyPreparation,
@@ -660,11 +661,7 @@ export function canFinishIssuedNativeTaskSetup(options: {
     !status &&
     !running &&
     serverId &&
-    !workspace.archivedAt &&
-    !workspace.untrustedSource &&
-    workspace.isPaseoOwnedWorktree &&
-    workspace.workspacePurpose === "task" &&
-    workspace.creatorAgent?.serverId === serverId &&
+    isRegisteredInternalTaskDependencyScope(workspace, serverId) &&
     !workspace.taskCompletion &&
     !workspace.taskFinalization &&
     preparation?.state === "issued" &&
@@ -684,14 +681,7 @@ export function canRetryNativeTaskSetup(options: {
   running: boolean;
 }) {
   const { workspace, serverId, status, running } = options;
-  if (
-    !serverId ||
-    !workspace.creatorAgent ||
-    workspace.workspacePurpose !== "task" ||
-    !workspace.isPaseoOwnedWorktree ||
-    workspace.creatorAgent.serverId !== serverId
-  )
-    return false;
+  if (!serverId || !isRegisteredInternalTaskDependencyScope(workspace, serverId)) return false;
   if (!status || !["failed", "blocked"].includes(status)) return false;
   const preparation = workspace.managedDependencyPreparation;
   if (running || (preparation && preparation.writerState !== "closed"))

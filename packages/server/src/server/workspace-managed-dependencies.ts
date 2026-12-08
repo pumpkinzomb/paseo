@@ -64,6 +64,26 @@ export class TaskDependencySetupError extends Error {
   }
 }
 
+/** Dependency setup uses the registered local Git checkout, not a historical
+ * creator as an authorization token. Do not use this for task ownership or cleanup. */
+export function isRegisteredInternalTaskDependencyScope(
+  record: PersistedWorkspaceRecord,
+  serverId: string,
+): boolean {
+  return Boolean(
+    serverId &&
+    !record.externalOwnerTaskOrigin &&
+    !record.archivedAt &&
+    !record.untrustedSource &&
+    record.isPaseoOwnedWorktree &&
+    record.workspacePurpose === "task" &&
+    record.kind === "worktree" &&
+    record.parentWorkspaceId &&
+    record.parentWorkspaceId !== record.workspaceId &&
+    (!record.creatorAgent || record.creatorAgent.serverId === serverId),
+  );
+}
+
 function assertOwnedTask(record: PersistedWorkspaceRecord, serverId: string) {
   if (record.archivedAt)
     throw new TaskDependencySetupError(
@@ -98,16 +118,12 @@ function assertOwnedTask(record: PersistedWorkspaceRecord, serverId: string) {
     }
     return;
   }
-  if (record.creatorAgent?.serverId !== serverId)
+  if (record.creatorAgent && record.creatorAgent.serverId !== serverId)
     throw new TaskDependencySetupError(
       "task_host_mismatch",
-      "This task was not created by the current host. Retry from its owning host.",
+      "This task is registered to a different host. Retry from its owning host.",
     );
-  if (
-    !record.isPaseoOwnedWorktree ||
-    record.workspacePurpose !== "task" ||
-    !record.parentWorkspaceId
-  )
+  if (!isRegisteredInternalTaskDependencyScope(record, serverId))
     throw new TaskDependencySetupError(
       "task_not_owned",
       "Dependency preparation requires a Paseo-owned task workspace; select a task, not the project source.",

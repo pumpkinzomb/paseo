@@ -17,7 +17,10 @@ import {
   taskDependencyReceiptFingerprint,
 } from "./workspace-managed-dependencies.js";
 import { inspectManagedReceiptWithHelper } from "./managed-dependency-maintenance.js";
-import { createAgentMessageDelivery, createMemoryAgentMessageQueueStore } from "./agent/agent-messages/index.js";
+import {
+  createAgentMessageDelivery,
+  createMemoryAgentMessageQueueStore,
+} from "./agent/agent-messages/index.js";
 import { MessageReceipts } from "./message-receipts/index.js";
 import { hasTaskTempConsumer } from "./task-process-consumers.js";
 import {
@@ -319,36 +322,48 @@ it("cleans provider sessions only after the exact reviewed task is removed", asy
   const purge = vi.fn(async (workspaceId: string, ids: readonly string[]) => {
     expect(ids).toEqual(["worker"]);
     expect((await f.registry.get(workspaceId))?.taskFinalization).toMatchObject({
-      phase: "retired", pendingWorkerRecordDeletion: ["worker"],
+      phase: "retired",
+      pendingWorkerRecordDeletion: ["worker"],
     });
   });
   const service = new WorkspaceTaskFinalizer({
-    ...f.deps, cleanNativeWorkerSessions: clean, purgeWorkerRecords: purge,
+    ...f.deps,
+    cleanNativeWorkerSessions: clean,
+    purgeWorkerRecords: purge,
   });
   const preview = await service.inspect(principal, "task");
   expect(clean).not.toHaveBeenCalled();
   expect((await service.apply(principal, preview.previewToken!, () => true)).phase).toBe("retired");
   expect(clean).toHaveBeenCalledTimes(1);
   expect(purge).toHaveBeenCalledTimes(1);
-  expect((await f.registry.get("task"))?.taskFinalization?.pendingWorkerRecordDeletion).toBeUndefined();
+  expect(
+    (await f.registry.get("task"))?.taskFinalization?.pendingWorkerRecordDeletion,
+  ).toBeUndefined();
 });
 
 it("retries local cleanup from its retirement journal without replaying native deletion", async () => {
   const f = await fixture();
   const principal = {};
   const native = vi.fn(async () => ["worker"]);
-  const purge = vi.fn(async (_id: string, _ids: readonly string[]) => {})
+  const purge = vi
+    .fn(async (_id: string, _ids: readonly string[]) => {})
     .mockRejectedValueOnce(new Error("local write failed"));
   const service = new WorkspaceTaskFinalizer({
-    ...f.deps, cleanNativeWorkerSessions: native, purgeWorkerRecords: purge,
+    ...f.deps,
+    cleanNativeWorkerSessions: native,
+    purgeWorkerRecords: purge,
   });
   const preview = await service.inspect(principal, "task");
   const retired = await service.apply(principal, preview.previewToken!, () => true);
-  expect(retired).toMatchObject({ phase: "retired",
-    pendingWorkerRecordDeletion: ["worker"], workerRecordDeletionError: "local write failed",
+  expect(retired).toMatchObject({
+    phase: "retired",
+    pendingWorkerRecordDeletion: ["worker"],
+    workerRecordDeletionError: "local write failed",
   });
   const restarted = new WorkspaceTaskFinalizer({
-    ...f.deps, cleanNativeWorkerSessions: native, purgeWorkerRecords: purge,
+    ...f.deps,
+    cleanNativeWorkerSessions: native,
+    purgeWorkerRecords: purge,
     registry: new FileBackedWorkspaceRegistry(f.registryPath, f.logger),
   });
   await restarted.reconcileCompletions();
@@ -1668,7 +1683,9 @@ it.each(["capture", "completion", "owner", "suppression"])(
       store: createMemoryAgentMessageQueueStore(),
       schedule: (_ms, notify) => {
         scheduled.add(notify);
-        return () => { scheduled.delete(notify); };
+        return () => {
+          scheduled.delete(notify);
+        };
       },
       dispatch,
       onError: () => {},
@@ -1722,7 +1739,8 @@ it.each(["capture", "completion", "owner", "suppression"])(
     };
     await mutations[change]();
     try {
-      for (const notify of [...scheduled]) notify();
+      const pendingNotifications = [...scheduled];
+      for (const notify of pendingNotifications) notify();
       await running;
       expect(checked).toHaveBeenCalledOnce();
       expect(dispatch).not.toHaveBeenCalled();
@@ -2379,6 +2397,7 @@ it("lets the owner finish only an exact idle issued project preparation", async 
   const allows = (workspace = record, running = false, status?: string) =>
     canFinishIssuedNativeTaskSetup({ workspace, serverId: "host", status, running });
   expect(allows()).toBe(true);
+  expect(allows({ ...record, creatorAgent: undefined })).toBe(true);
   expect(allows(record, true)).toBe(false);
   expect(allows(record, false, "running")).toBe(false);
   expect(allows({ ...record, archivedAt: new Date().toISOString() })).toBe(false);
@@ -2393,7 +2412,7 @@ it("lets the owner finish only an exact idle issued project preparation", async 
   ).toBe(false);
 });
 
-it("explicit native setup retry rejects running writers, foreign roots and creator-less records", async () => {
+it("explicit native setup retry preserves active writer and foreign host guards for legacy tasks", async () => {
   const f = await fixture(false);
   const { issueTaskDependencyPreparation } = await import("./workspace-managed-dependencies.js");
   const preparation = await issueTaskDependencyPreparation(f.registry, "host", "task");
@@ -2413,7 +2432,7 @@ it("explicit native setup retry rejects running writers, foreign roots and creat
   expect(() =>
     retry({ ...record, managedDependencyPreparation: { ...preparation, root: f.source } }),
   ).toThrow("identity changed");
-  expect(retry({ ...record, creatorAgent: undefined })).toBe(false);
+  expect(retry({ ...record, creatorAgent: undefined })).toBe(true);
   expect(retry({ ...record, creatorAgent: { serverId: "foreign", agentId: "lead" } })).toBe(false);
   expect(
     canRetryNativeTaskSetup({

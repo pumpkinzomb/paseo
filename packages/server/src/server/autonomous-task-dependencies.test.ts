@@ -101,6 +101,35 @@ async function fixture() {
   return { file, registry, gate, runtime, cwd, workspaceId, options, prep };
 }
 
+it("recovers a registered legacy task without inventing creator identity", async () => {
+  const f = await fixture();
+  await f.registry.update(f.workspaceId, (row) => ({ ...row, creatorAgent: undefined }));
+  const legacy = (await f.registry.get(f.workspaceId))!;
+  expect((await taskDependencyIdentity(legacy, "host")).root).toBe(f.cwd);
+  expect(await ensureAutonomousTaskDependencies(f.options)).toMatchObject({ status: "ready" });
+  expect((await f.registry.get(f.workspaceId))?.creatorAgent).toBeUndefined();
+});
+
+it("still rejects a different host and a legacy record whose Git checkout no longer matches", async () => {
+  const f = await fixture();
+  await f.registry.update(f.workspaceId, (row) => ({
+    ...row,
+    creatorAgent: { serverId: "other-host", agentId: "other-lead" },
+  }));
+  expect(await ensureAutonomousTaskDependencies(f.options)).toMatchObject({
+    code: "task_scope_unavailable",
+  });
+  await f.registry.update(f.workspaceId, (row) => ({
+    ...row,
+    creatorAgent: undefined,
+    branch: "not-the-registered-checkout",
+  }));
+  expect(await ensureAutonomousTaskDependencies(f.options)).toMatchObject({
+    code: "worktree_branch_changed",
+  });
+  expect(f.options.prepare).not.toHaveBeenCalled();
+});
+
 it("joins normal setup and serializes one automatic retry across concurrent requests", async () => {
   const f = await fixture();
   const first = Promise.withResolvers<void>();
@@ -289,12 +318,22 @@ it("rechecks a stale project mismatch exactly once with a new recipe", async () 
       failure: { code: "project_mismatch", error: "old host routing" },
     },
   }));
-  expect(await ensureAutonomousTaskDependencies(f.options)).toMatchObject({ code: "project_mismatch" });
+  expect(await ensureAutonomousTaskDependencies(f.options)).toMatchObject({
+    code: "project_mismatch",
+  });
   const options = { ...f.options, recipeAuthority: () => authority };
-  expect((await Promise.all([ensureAutonomousTaskDependencies(options), ensureAutonomousTaskDependencies(options)])).map(x => x.status))
-    .toEqual(["ready", "ready"]);
+  expect(
+    (
+      await Promise.all([
+        ensureAutonomousTaskDependencies(options),
+        ensureAutonomousTaskDependencies(options),
+      ])
+    ).map((x) => x.status),
+  ).toEqual(["ready", "ready"]);
   expect(f.options.prepare).toHaveBeenCalledTimes(1);
-  expect((await f.registry.get(f.workspaceId))?.autonomousDependencyRecovery?.recipeAuthority).toBe(authority);
+  expect((await f.registry.get(f.workspaceId))?.autonomousDependencyRecovery?.recipeAuthority).toBe(
+    authority,
+  );
 });
 
 it("reports the actual prior tree instead of replaying project mismatch, without writing", async () => {
@@ -306,10 +345,16 @@ it("reports the actual prior tree instead of replaying project mismatch, without
     startedAt: new Date().toISOString(),
     failure: { code: "project_mismatch", error: "old host routing" },
   };
-  await f.registry.update(f.workspaceId, (row) => ({ ...row, autonomousDependencyRecovery: previous }));
-  expect(await ensureAutonomousTaskDependencies({
-    ...f.options, recipeAuthority: () => "b".repeat(64),
-  })).toMatchObject({ code: "prior_tree" });
+  await f.registry.update(f.workspaceId, (row) => ({
+    ...row,
+    autonomousDependencyRecovery: previous,
+  }));
+  expect(
+    await ensureAutonomousTaskDependencies({
+      ...f.options,
+      recipeAuthority: () => "b".repeat(64),
+    }),
+  ).toMatchObject({ code: "prior_tree" });
   expect(await readFile(path.join(f.cwd, "node_modules"), "utf8")).toBe("preserve");
   expect((await f.registry.get(f.workspaceId))?.autonomousDependencyRecovery).toEqual(previous);
   expect(f.options.prepare).not.toHaveBeenCalled();
