@@ -784,7 +784,7 @@ export async function fetchUsage(
   let resp: ClaudeUsageResponse | number;
   try {
     verification = await verifyLoginAccount({
-      token: credentials.oauth.accessToken,
+      oauth: credentials.oauth,
       login,
       accountKey: input.accountKey,
       fetchApi,
@@ -798,11 +798,12 @@ export async function fetchUsage(
       const latest = await resolveClaudeCredentials(input, credentialLookup);
       if (latest && !expired(latest) && latest.oauth.accessToken !== credentials.oauth.accessToken) {
         const next = await verifyLoginAccount({
-          token: latest.oauth.accessToken,
+          oauth: latest.oauth,
           login,
           accountKey: input.accountKey,
           fetchApi,
           now,
+          random: credentialLookup.random,
         });
         if (next.ok) {
           verification = next;

@@ -654,7 +654,10 @@ test("session discovery isolates CODEX_HOME and excludes foreign routes", async 
     };
     const accounts = await discover(scope, { home: "/unused-default-home", env: {} });
     expect(accounts).toHaveLength(1);
-    expect(accounts[0]?.input).toEqual(authInput(home));
+    expect(accounts[0]?.input).toEqual({
+      ...authInput(home),
+      expectedAccountKey: "session-account",
+    });
     expect(
       await discover({ ...scope, env: { ...scope.env, OPENAI_BASE_URL: "https://other.test" } }),
     ).toEqual([]);

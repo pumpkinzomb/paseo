@@ -3,9 +3,18 @@ import { mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchUsage, discover } from "./usage.js";
+import { fetchUsage, discover as discoverUsage } from "./usage.js";
 import { inputSchema, type UsageInput } from "../shared/input.js";
 import { hashAccountKey, type UsageReport } from "@getpaseo/plugin/server/usage";
+
+// Fixture discovery must never fall through to the logged-in macOS Keychain.
+function discover(
+  scope: Parameters<typeof discoverUsage>[0],
+  lookup: Parameters<typeof discoverUsage>[1],
+  api: typeof fetch,
+) {
+  return discoverUsage(scope, { readKeychainCredentials: async () => null, ...lookup }, api);
+}
 
 function credentialInput(directory: string): UsageInput {
   return { route: { store: "claude", path: join(directory, ".credentials.json") } };
@@ -1495,7 +1504,15 @@ it("re-reads a refreshed login at the original locator", async () => {
   const [account] = await discover({ kind: "global" }, lookup, async () => {
     throw new Error("expired token must not fetch");
   });
-  expect(await fetchUsage(account!.input as UsageInput, fetch, lookup)).toEqual({
+  expect(
+    await fetchUsage(
+      account!.input as UsageInput,
+      async () => {
+        throw new Error("expired token must not fetch");
+      },
+      lookup,
+    ),
+  ).toEqual({
     status: "unavailable",
     problem: { kind: "expired", expiresAt: "1970-01-01T00:00:00.000Z", refreshedBy: "claude" },
   });
