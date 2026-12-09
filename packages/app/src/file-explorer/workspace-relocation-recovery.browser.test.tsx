@@ -4,14 +4,16 @@ import React, { act, useCallback } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pickDirectory } from "@/desktop/pick-directory";
 import { i18n } from "@/i18n/i18next";
 import { filesPanelRegistration } from "@/panels/files-panel";
 import { useFilesFolderConnections } from "./files-folder-connections";
 import { WorkspaceRelocationRecoveryView } from "./workspace-relocation-recovery";
 
 vi.mock("expo-crypto", () => ({ randomUUID: () => "relocation-request" }));
-vi.mock("@/hooks/use-is-local-daemon", () => ({ useIsLocalDaemon: () => false }));
+vi.mock("@/hooks/use-is-local-daemon", () => ({ useIsLocalDaemon: () => mocks.isLocal() }));
 const mocks = vi.hoisted(() => ({
+  isLocal: vi.fn(),
   origin: { reassignWorkspaceFolder: vi.fn() },
   useWorkspace: vi.fn(),
   useWorkspaceDirectory: vi.fn(),
@@ -47,7 +49,7 @@ vi.mock("@/components/file-explorer-pane", () => ({
   }) => {
     const open = useCallback(() => onOpenFile("README.md"), [onOpenFile]);
     return serverId === "book" ? (
-      <section>ENOENT: working folder missing{workspaceFolderRecovery}</section>
+      <section>{workspaceFolderRecovery ?? "ENOENT: working folder missing"}</section>
     ) : (
       <section>
         Files from {serverId}:{workspaceRoot}
@@ -185,6 +187,7 @@ describe("right-panel recovery for a Git working folder", () => {
     vi.resetAllMocks();
     vi.stubGlobal("React", React);
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    mocks.isLocal.mockReturnValue(false);
     await i18n.changeLanguage("en");
     await useFilesFolderConnections.persist.rehydrate();
     useFilesFolderConnections.setState({ connections: {} });
@@ -245,19 +248,13 @@ describe("right-panel recovery for a Git working folder", () => {
         ),
       );
     mountFiles();
-    expect(host.textContent).toContain("ENOENT");
+    expect(host.textContent).not.toContain("ENOENT");
     await click("Choose working folder again");
     expect(button("Offline test host")).toBeUndefined();
     await click("Mac mini");
     await click("Check the previous path on this host");
-    expect(host.textContent).toContain("exact previous path on branch main");
-    expect(host.textContent).toContain("original workspace has no saved Git remote");
-    expect(host.textContent).not.toContain("Git repository and branch checked.");
-    expect(host.textContent).toContain(
-      "current conversation and its execution host stay unchanged",
-    );
+    expect(getCheckoutStatus).not.toHaveBeenCalled();
     expect(mocks.navigateToWorkspace).not.toHaveBeenCalled();
-    await click("Connect Files tab");
     expect(host.textContent).toContain(`Files from mini:${directory}`);
     await click("README.md");
     expect(host.textContent).toContain(`Preview from mini:${directory}/README.md`);
@@ -274,16 +271,52 @@ describe("right-panel recovery for a Git working folder", () => {
     act(() => root.render(null));
     mocks.paneRoom.mockReturnValue("another-room");
     mountFiles();
-    expect(host.textContent).toContain("ENOENT");
+    expect(host.textContent).not.toContain("ENOENT");
     mocks.paneRoom.mockReturnValue("source-room");
     mountFiles();
     expect(host.textContent).toContain(`Files from mini:${directory}`);
     await click("Original folder");
-    expect(host.textContent).toContain("ENOENT");
+    expect(host.textContent).not.toContain("ENOENT");
     expect(mocks.navigateToWorkspace).not.toHaveBeenCalled();
     expect(fetchWorkspaces).not.toHaveBeenCalled();
     expect(mocks.origin.reassignWorkspaceFolder).not.toHaveBeenCalled();
     expect(createWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("connects a remote folder at selection without checking Git or starting work", async () => {
+    render();
+    await chooseMini();
+    await click(plain);
+    await click("Use this folder");
+    expect(onConnectFiles).toHaveBeenCalledExactlyOnceWith({
+      serverId: "mini",
+      directory: plain,
+      label: "Mac mini",
+    });
+    expect(getCheckoutStatus).not.toHaveBeenCalled();
+    expect(listDirectory).not.toHaveBeenCalled();
+    expect(createWorkspace).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("Verified non-Git folder.");
+  });
+
+  it("uses the native picker directly and ignores a cancelled selection", async () => {
+    mocks.isLocal.mockReturnValue(true);
+    vi.mocked(pickDirectory).mockResolvedValueOnce(null).mockResolvedValueOnce(plain);
+    render();
+    await chooseMini();
+    await click("Browse folders");
+    expect(onConnectFiles).not.toHaveBeenCalled();
+    await click("Browse folders");
+    expect(pickDirectory).toHaveBeenLastCalledWith(undefined, { createDirectory: true });
+    expect(onConnectFiles).toHaveBeenCalledExactlyOnceWith({
+      serverId: "mini",
+      directory: plain,
+      label: "Mac mini",
+    });
+    expect(getCheckoutStatus).not.toHaveBeenCalled();
+    expect(createWorkspace).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("checks the old path on the explicitly selected Mac mini and reuses an existing room only after confirmation", async () => {
@@ -293,11 +326,8 @@ describe("right-panel recovery for a Git working folder", () => {
     });
     const getClient = render();
     await chooseMini();
+    await click("Start separate work");
     await click("Check the previous path on this host");
-    expect(host.textContent).toContain("Git repository and branch checked.");
-    expect(host.textContent).toContain(
-      "current conversation and its execution host stay unchanged",
-    );
     expect(getCheckoutStatus).toHaveBeenCalledExactlyOnceWith(directory);
     expect(fetchWorkspaces).not.toHaveBeenCalled();
     expect(onOpen).not.toHaveBeenCalled();
@@ -312,6 +342,7 @@ describe("right-panel recovery for a Git working folder", () => {
     getCheckoutStatus.mockResolvedValue({ ...checkout, currentBranch: "other" });
     render();
     await chooseMini();
+    await click("Start separate work");
     await click("Check the previous path on this host");
     expect(host.textContent).toContain("could not be verified as the original Git checkout");
     expect(button("Start separate work")).toBeUndefined();
@@ -324,10 +355,11 @@ describe("right-panel recovery for a Git working folder", () => {
     createWorkspace.mockResolvedValue({ error: null, workspace: { id: "new-mini-room" } });
     render();
     await chooseMini();
+    await click("Start separate work");
     await click("Open a separate non-Git folder");
     await click(plain);
     await click("Check this folder");
-    expect(host.textContent).toContain("Verified non-Git folder.");
+    expect(host.textContent).not.toContain("Verified non-Git folder.");
     expect(createWorkspace).not.toHaveBeenCalled();
     await click("Start separate work");
     expect(listDirectory).toHaveBeenCalledWith(plain, ".");

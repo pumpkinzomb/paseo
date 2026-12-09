@@ -34,7 +34,7 @@ interface TargetHost {
   label: string;
 }
 type TargetResult = Awaited<ReturnType<typeof openWorkspaceRecoveryTarget>>;
-type Action = WorkspaceRecoveryPlan["action"];
+type Action = WorkspaceRecoveryPlan["action"] | "connect-files";
 
 function getConnectedClient(id: string) {
   const snapshot = getHostRuntimeStore().getSnapshot(id);
@@ -158,6 +158,14 @@ export function WorkspaceRelocationRecoveryView({
   const reviewFolder = useCallback(
     (directory: string, action: Action) => {
       if (!target) return;
+      if (action === "connect-files") {
+        if (!getClient(target.serverId)) {
+          setError("workspace-recovery-target-unavailable");
+          return;
+        }
+        onConnectFiles({ serverId: target.serverId, directory, label: target.label });
+        return;
+      }
       void run(async () => {
         const source = readSource();
         if (!source) throw new Error("workspace-recovery-source-changed");
@@ -193,7 +201,7 @@ export function WorkspaceRelocationRecoveryView({
         else setError(preview.reason);
       });
     },
-    [getClient, onOpen, readSource, run, target],
+    [getClient, onConnectFiles, onOpen, readSource, run, target],
   );
   const show = useCallback(() => setShowHosts(true), []);
   const hide = useCallback(() => setShowHosts(false), []);
@@ -213,13 +221,6 @@ export function WorkspaceRelocationRecoveryView({
     setReview(null);
     setError(null);
   }, []);
-  const connectFiles = useCallback(() => {
-    if (review && target)
-      void run(async () => {
-        const folder = await review.confirmFiles();
-        if (mounted.current) onConnectFiles({ ...folder, label: target.label });
-      });
-  }, [onConnectFiles, review, run, target]);
   const openWorkspace = useCallback(() => {
     if (review)
       void run(async () => {
@@ -268,7 +269,6 @@ export function WorkspaceRelocationRecoveryView({
           disabled={disabled}
           busy={busy}
           onBack={cancelReview}
-          onConnectFiles={connectFiles}
           onOpenWorkspace={openWorkspace}
         />
       ) : (
@@ -314,7 +314,6 @@ function RecoveryPreview({
   disabled,
   busy,
   onBack,
-  onConnectFiles,
   onOpenWorkspace,
 }: {
   target: TargetHost;
@@ -322,34 +321,21 @@ function RecoveryPreview({
   disabled: boolean;
   busy: boolean;
   onBack: () => void;
-  onConnectFiles: () => void;
   onOpenWorkspace: () => void;
 }) {
   const { t } = useTranslation();
-  let verificationKey:
-    | "workspace.fileExplorer.folderRecovery.relocation.plainVerified"
-    | "workspace.fileExplorer.folderRecovery.relocation.gitVerified"
-    | "workspace.fileExplorer.folderRecovery.relocation.localGitChecked" =
-    "workspace.fileExplorer.folderRecovery.relocation.plainVerified";
-  if (review.plan.localGitFallback) {
-    verificationKey = "workspace.fileExplorer.folderRecovery.relocation.localGitChecked";
-  } else if (review.plan.action === "reconnect-git") {
-    verificationKey = "workspace.fileExplorer.folderRecovery.relocation.gitVerified";
-  }
   return (
     <>
       <Text style={styles.label}>
         {target.label}: {review.plan.directory}
       </Text>
-      <Text style={styles.label}>
-        {t(verificationKey, { branch: review.plan.localGitFallback?.branch })}
-      </Text>
-      <Text style={styles.label}>
-        {t("workspace.fileExplorer.folderRecovery.relocation.keepHistory")}
-      </Text>
-      <Button variant="outline" size="sm" disabled={disabled} onPress={onConnectFiles}>
-        {t("workspace.fileExplorer.folderRecovery.relocation.connectFiles")}
-      </Button>
+      {review.plan.localGitFallback && (
+        <Text style={styles.label}>
+          {t("workspace.fileExplorer.folderRecovery.relocation.localGitChecked", {
+            branch: review.plan.localGitFallback.branch,
+          })}
+        </Text>
+      )}
       <Button variant="ghost" size="sm" disabled={disabled} onPress={onOpenWorkspace}>
         {t("workspace.fileExplorer.folderRecovery.relocation.openTarget")}
       </Button>
@@ -374,12 +360,13 @@ function RecoveryTargetSelector({
   onPick: (folder: string, action: Action) => void;
 }) {
   const { t } = useTranslation();
-  const [action, setAction] = useState<Action>("reconnect-git");
+  const [action, setAction] = useState<Action>("connect-files");
   const [picking, setPicking] = useState(false);
   const [pickerFailed, setPickerFailed] = useState(false);
   const useNativePicker = useIsLocalDaemon(target.serverId);
   const pick = useCallback((folder: string) => onPick(folder, action), [action, onPick]);
   const pickOld = useCallback(() => pick(oldFolder), [oldFolder, pick]);
+  const chooseFiles = useCallback(() => setAction("connect-files"), []);
   const chooseGit = useCallback(() => setAction("reconnect-git"), []);
   const choosePlain = useCallback(() => setAction("open-separate-directory"), []);
   const browse = useCallback(async () => {
@@ -388,7 +375,7 @@ function RecoveryTargetSelector({
     setPickerFailed(false);
     try {
       const folder = await pickDirectory(undefined, {
-        createDirectory: action === "open-separate-directory",
+        createDirectory: action !== "reconnect-git",
       });
       if (folder) pick(folder);
     } catch {
@@ -401,25 +388,36 @@ function RecoveryTargetSelector({
   return (
     <>
       <Text style={styles.label}>{target.label}</Text>
-      <View style={styles.actions}>
-        <Button
-          variant={action === "reconnect-git" ? "outline" : "ghost"}
-          size="sm"
-          disabled={locked}
-          onPress={chooseGit}
-        >
-          {t("workspace.fileExplorer.folderRecovery.relocation.git")}
+      {action === "connect-files" ? (
+        <Button variant="ghost" size="sm" disabled={locked} onPress={chooseGit}>
+          {t("workspace.fileExplorer.folderRecovery.relocation.openTarget")}
         </Button>
-        <Button
-          variant={action === "open-separate-directory" ? "outline" : "ghost"}
-          size="sm"
-          disabled={locked}
-          onPress={choosePlain}
-        >
-          {t("workspace.fileExplorer.folderRecovery.relocation.plain")}
-        </Button>
-      </View>
-      {action === "reconnect-git" && (
+      ) : (
+        <>
+          <Button variant="ghost" size="sm" disabled={locked} onPress={chooseFiles}>
+            {t("workspace.fileExplorer.folderRecovery.relocation.connectFiles")}
+          </Button>
+          <View style={styles.actions}>
+            <Button
+              variant={action === "reconnect-git" ? "outline" : "ghost"}
+              size="sm"
+              disabled={locked}
+              onPress={chooseGit}
+            >
+              {t("workspace.fileExplorer.folderRecovery.relocation.git")}
+            </Button>
+            <Button
+              variant={action === "open-separate-directory" ? "outline" : "ghost"}
+              size="sm"
+              disabled={locked}
+              onPress={choosePlain}
+            >
+              {t("workspace.fileExplorer.folderRecovery.relocation.plain")}
+            </Button>
+          </View>
+        </>
+      )}
+      {action !== "open-separate-directory" && (
         <Button variant="outline" size="sm" disabled={locked} onPress={pickOld}>
           {t("workspace.fileExplorer.folderRecovery.relocation.checkOldPath")}
         </Button>
@@ -434,6 +432,7 @@ function RecoveryTargetSelector({
           disabled={locked}
           getClient={getClient}
           onPick={pick}
+          connectFiles={action === "connect-files"}
         />
       )}
       {pickerFailed && (
@@ -450,11 +449,13 @@ function RemoteFolderBrowser({
   disabled,
   getClient,
   onPick,
+  connectFiles,
 }: {
   serverId: string;
   disabled: boolean;
   getClient: (id: string) => DaemonClient | null;
   onPick: (folder: string) => void;
+  connectFiles: boolean;
 }) {
   const { t } = useTranslation();
   const [folders, setFolders] = useState<string[]>(["~"]);
@@ -530,7 +531,11 @@ function RemoteFolderBrowser({
           disabled={disabled || folder === "~" || folder === "/"}
           onPress={confirm}
         >
-          {t("workspace.fileExplorer.folderRecovery.relocation.checkFolder")}
+          {t(
+            connectFiles
+              ? "workspace.fileExplorer.folderRecovery.confirm"
+              : "workspace.fileExplorer.folderRecovery.relocation.checkFolder",
+          )}
         </Button>
       </View>
     </>

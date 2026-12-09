@@ -1388,7 +1388,7 @@ function FileExplorerPaneContent(props: FileExplorerPaneContentProps) {
   if (error) {
     return (
       <View style={styles.centerState}>
-        <Text style={styles.errorText}>{error}</Text>
+        {!workspaceFolderRecovery && <Text style={styles.errorText}>{error}</Text>}
         {workspaceFolderRecovery ?? (
           <View style={styles.errorActions}>
             {showBackFromError ? (
