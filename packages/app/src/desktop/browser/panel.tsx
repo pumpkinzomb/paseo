@@ -4,6 +4,7 @@ import Globe from "lucide-react-native/icons/globe";
 import invariant from "tiny-invariant";
 import { BrowserPane } from "@/desktop/browser/pane";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
+import { RetainedPanelActivity } from "@/components/retained-panel";
 import { definePanel, type PanelDescriptor, type PanelIconProps } from "@/panels/panel-registry";
 import { browserTabLabel } from "@/panels/tab-labels";
 import { useBrowserStore } from "@/desktop/browser/store";
@@ -43,18 +44,22 @@ function useBrowserPanelDescriptor(target: {
 
 function BrowserPanel() {
   const { serverId, workspaceId, target } = usePaneContext();
-  const { focusPane, isInteractive } = usePaneFocus();
+  const { focusPane, isInteractive, isWorkspaceFocused } = usePaneFocus();
   const cwd = useWorkspaceDirectory(serverId, workspaceId);
   invariant(target.kind === "browser", "BrowserPanel requires browser target");
   return (
-    <BrowserPane
-      browserId={target.browserId}
-      serverId={serverId}
-      workspaceId={workspaceId}
-      cwd={cwd}
-      isInteractive={isInteractive}
-      onFocusPane={focusPane}
-    />
+    // A retained room can still have its browser selected in its own tabs.
+    // Its workspace must also be on screen; pane keyboard focus is separate.
+    <RetainedPanelActivity active={isWorkspaceFocused}>
+      <BrowserPane
+        browserId={target.browserId}
+        serverId={serverId}
+        workspaceId={workspaceId}
+        cwd={cwd}
+        isInteractive={isInteractive}
+        onFocusPane={focusPane}
+      />
+    </RetainedPanelActivity>
   );
 }
 
