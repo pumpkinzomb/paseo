@@ -17,6 +17,7 @@ import {
   removeResidentBrowserWebview,
   resizeResidentBrowserWebview,
   takeResidentBrowserWebview,
+  withResidentBrowserPageActivity,
 } from "./resident-webviews";
 import {
   setCommandCenterFocusRestoreElement,
@@ -84,7 +85,7 @@ function expectPermanentHostParking(host: HTMLElement): void {
   expect(host.style.zIndex).toBe("0");
 }
 
-function expectParkedSurface(surface: HTMLElement): void {
+function expectParkedSurface(surface: HTMLElement, visibility = "visible"): void {
   expect(surface.getAttribute("aria-hidden")).toBe("true");
   expect(surface.hasAttribute("inert")).toBe(true);
   expect(surface.getAttribute("tabindex")).toBe("-1");
@@ -97,7 +98,7 @@ function expectParkedSurface(surface: HTMLElement): void {
   expect(surface.style.opacity).toBe("1");
   expect(surface.style.pointerEvents).toBe("none");
   expect(surface.style.display).toBe("block");
-  expect(surface.style.visibility).toBe("visible");
+  expect(surface.style.visibility).toBe(visibility);
   expect(surface.style.transform).toBe("");
 }
 
@@ -143,16 +144,20 @@ describe("resident browser webviews", () => {
       const second = setup("project-second");
       expect(first.setAudioMuted).toHaveBeenLastCalledWith(true);
       expect(second.setAudioMuted).toHaveBeenLastCalledWith(true);
+      expect((first.surface as HTMLElement).style.visibility).toBe("hidden");
+      expect((second.surface as HTMLElement).style.visibility).toBe("hidden");
 
       presentBrowserWebview("project-first", first.guest, anchor, anchor, { mode: "responsive" });
       expect(first.setAudioMuted).toHaveBeenLastCalledWith(false);
       expect(second.setAudioMuted).toHaveBeenLastCalledWith(true);
+      expect((second.surface as HTMLElement).style.visibility).toBe("hidden");
 
       // Switching to a room with no open browser parks the previous guest.
       releaseResidentBrowserWebview("project-first", first.guest);
       expect(first.setAudioMuted).toHaveBeenLastCalledWith(true);
       expect(first.guest.parentElement).toBe(first.surface);
       expect(first.guest.isConnected).toBe(true);
+      expect((first.surface as HTMLElement).style.visibility).toBe("hidden");
 
       presentBrowserWebview("project-second", second.guest, anchor, anchor, { mode: "responsive" });
       expect(second.setAudioMuted).toHaveBeenLastCalledWith(false);
@@ -195,10 +200,50 @@ describe("resident browser webviews", () => {
       ready = true;
       guest.dispatchEvent(new Event("dom-ready"));
       expect(setAudioMuted).toHaveBeenLastCalledWith(true);
+      releaseResidentBrowserWebview("private-agent", guest);
+      expect((guest.parentElement as HTMLElement).style.visibility).toBe("visible");
       expect(setAudioMuted.mock.calls.every(([muted]) => muted)).toBe(true);
     } finally {
       anchor.remove();
     }
+  });
+
+  it("keeps scoped background work paintable until the last action finishes", async () => {
+    const scope = { browserId: "scoped", workspaceId: "room", serverId: "host" };
+    const guest = ensureResidentBrowserWebview({
+      ...scope,
+      url: "https://example.test",
+      profileHost,
+    })!;
+    const surface = guest.parentElement as HTMLElement;
+    const setAudioMuted = vi.fn();
+    Object.assign(guest, { setAudioMuted });
+    guest.dispatchEvent(new Event("dom-ready"));
+    const visibility = () => surface.style.visibility;
+    expect(visibility()).toBe("hidden");
+    await withResidentBrowserPageActivity({ ...scope, workspaceId: "other" }, async () => {
+      expect(visibility()).toBe("hidden");
+    });
+    let finish!: () => void;
+    const pending = withResidentBrowserPageActivity(
+      scope,
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    expect(visibility()).toBe("visible");
+    await expect(
+      withResidentBrowserPageActivity(scope, async () => {
+        throw new Error("action failure");
+      }),
+    ).rejects.toThrow("action failure");
+    releaseResidentBrowserWebview(scope.browserId, guest);
+    expect(visibility()).toBe("visible");
+    expect(setAudioMuted).toHaveBeenLastCalledWith(true);
+    finish();
+    await pending;
+    expect(visibility()).toBe("hidden");
   });
 
   it("shows an input-transparent automation pointer on the same presented guest only", () => {
@@ -507,7 +552,7 @@ describe("resident browser webviews", () => {
 
     releaseResidentBrowserWebview("browser-stable-parent", webview);
     expect(webview.parentElement).toBe(permanentParent);
-    expectParkedSurface(permanentParent);
+    expectParkedSurface(permanentParent, "hidden");
 
     presentBrowserWebview("browser-stable-parent", webview, anchor, clip, {
       mode: "responsive",
@@ -746,7 +791,7 @@ describe("resident browser webviews", () => {
     const surface = staleHost.firstElementChild as HTMLElement;
     expect(Array.from(surface.children)).toEqual([staleWebview]);
     expectPermanentHostParking(staleHost);
-    expectParkedSurface(surface);
+    expectParkedSurface(surface, "hidden");
     expectResidentWebviewParking(staleWebview);
   });
 

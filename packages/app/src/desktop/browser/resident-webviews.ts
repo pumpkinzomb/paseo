@@ -31,10 +31,17 @@ interface BrowserWebviewElement extends HTMLElement {
   setAudioMuted?(muted: boolean): void;
 }
 
-const guestAudio = new WeakMap<HTMLElement, { presented: boolean; agentScoped: boolean }>();
+interface GuestActivity {
+  presented: boolean;
+  agentScoped: boolean;
+  serverId: string;
+  workspaceId: string;
+  backgroundWork: number;
+}
+const guestActivities = new WeakMap<HTMLElement, GuestActivity>();
 
 function syncGuestAudio(webview: HTMLElement): void {
-  const state = guestAudio.get(webview);
+  const state = guestActivities.get(webview);
   if (!state) return;
   try {
     (webview as BrowserWebviewElement).setAudioMuted?.(state.agentScoped || !state.presented);
@@ -44,9 +51,18 @@ function syncGuestAudio(webview: HTMLElement): void {
   }
 }
 
-function trackGuestAudio(webview: HTMLElement, agentScoped: boolean): void {
-  if (guestAudio.has(webview)) return;
-  guestAudio.set(webview, { presented: false, agentScoped });
+function trackGuestActivity(
+  webview: HTMLElement,
+  scope: { serverId: string; workspaceId: string; agentScope?: DesktopAgentBrowserScope },
+): void {
+  if (guestActivities.has(webview)) return;
+  guestActivities.set(webview, {
+    presented: false,
+    agentScoped: Boolean(scope.agentScope),
+    serverId: scope.serverId,
+    workspaceId: scope.workspaceId,
+    backgroundWork: 0,
+  });
   const sync = () => syncGuestAudio(webview);
   webview.addEventListener("did-attach", sync);
   webview.addEventListener("dom-ready", sync);
@@ -55,7 +71,7 @@ function trackGuestAudio(webview: HTMLElement, agentScoped: boolean): void {
 }
 
 function setGuestPresented(webview: HTMLElement, presented: boolean): void {
-  const state = guestAudio.get(webview);
+  const state = guestActivities.get(webview);
   if (state && state.presented !== presented) {
     state.presented = presented;
     syncGuestAudio(webview);
@@ -177,7 +193,16 @@ function applyResidentHostParkingStyle(host: HTMLElement): void {
   host.style.transform = "";
 }
 
-function applyParkedBrowserSurfaceStyle(surface: HTMLElement): void {
+function syncParkedGuestVisibility(surface: HTMLElement, webview?: HTMLElement): void {
+  const activity = webview && guestActivities.get(webview);
+  // A clipped 1px guest still schedules animation and script work as if visible.
+  // Hide the whole guest surface without detaching it; Chromium may then
+  // throttle background work. Dedicated agent guests keep a paintable surface.
+  surface.style.visibility =
+    activity && !activity.agentScoped && activity.backgroundWork === 0 ? "hidden" : "visible";
+}
+
+function applyParkedBrowserSurfaceStyle(surface: HTMLElement, webview?: HTMLElement): void {
   surface.setAttribute("aria-hidden", "true");
   surface.setAttribute("inert", "");
   surface.setAttribute("tabindex", "-1");
@@ -190,7 +215,7 @@ function applyParkedBrowserSurfaceStyle(surface: HTMLElement): void {
   surface.style.opacity = "1";
   surface.style.pointerEvents = "none";
   surface.style.display = "block";
-  surface.style.visibility = "visible";
+  syncParkedGuestVisibility(surface, webview);
   surface.style.transform = "";
   surface.style.clipPath = "";
   delete surface.dataset.paseoPresentedGuest;
@@ -324,7 +349,7 @@ function positionStableGuest(webview: HTMLElement, anchor: HTMLElement, clip: HT
     const bottom = Math.min(view.innerHeight, frame.bottom, bounds.bottom);
     if (!anchor.isConnected || right <= left || bottom <= top) {
       hideBrowserAutomationPointer(webview);
-      applyParkedBrowserSurfaceStyle(surface);
+      applyParkedBrowserSurfaceStyle(surface, webview);
       return;
     }
     surface.removeAttribute("aria-hidden");
@@ -337,6 +362,7 @@ function positionStableGuest(webview: HTMLElement, anchor: HTMLElement, clip: HT
       width: `${bounds.width}px`,
       height: `${bounds.height}px`,
       pointerEvents: "auto",
+      visibility: "visible",
       clipPath: `inset(${top - bounds.top}px ${bounds.right - right}px ${bounds.bottom - bottom}px ${left - bounds.left}px)`,
     });
     presentBrowserAutomationPointer(webview);
@@ -463,7 +489,7 @@ export function prepareBrowserWebview(
 ): void {
   const browser = getBrowserBridge(input.profileHost);
   const targetPartition = input.partition ?? browser.profilePartition ?? "persist:paseo-browser";
-  trackGuestAudio(webview, Boolean(input.agentScope));
+  trackGuestActivity(webview, input);
   webview.setAttribute(BROWSER_ID_ATTRIBUTE, input.browserId);
   webview.setAttribute("partition", targetPartition);
   webview.setAttribute("webpreferences", "transparent=no");
@@ -599,9 +625,44 @@ export function releaseResidentBrowserWebview(browserId: string, webview: HTMLEl
   residentWebviewsByBrowserId.set(normalizedBrowserId, webview);
   applyResidentWebviewStyle(webview, normalizedBrowserId);
   const surface = getBrowserSurface(normalizedBrowserId, ownerDocument);
-  applyParkedBrowserSurfaceStyle(surface);
+  applyParkedBrowserSurfaceStyle(surface, webview);
   if (webview.parentElement !== surface) {
     surface.appendChild(webview);
+  }
+}
+
+/** Allow an already authorized action to paint the exact parked guest without unmuting it. */
+export async function withResidentBrowserPageActivity<T>(
+  input: { browserId: string; serverId: string; workspaceId: string },
+  action: () => Promise<T>,
+): Promise<T> {
+  const webview = getResidentBrowserWebview(input.browserId);
+  const activity = webview && guestActivities.get(webview);
+  if (
+    !webview ||
+    !activity ||
+    activity.agentScoped ||
+    activity.serverId !== input.serverId ||
+    activity.workspaceId !== input.workspaceId
+  ) {
+    return action();
+  }
+  const sync = () => {
+    const surface = residentSurfacesByBrowserId.get(input.browserId);
+    if (
+      surface &&
+      webview.parentElement === surface &&
+      surface.getAttribute("aria-hidden") === "true"
+    )
+      syncParkedGuestVisibility(surface, webview);
+  };
+  activity.backgroundWork++;
+  sync();
+  try {
+    return await action();
+  } finally {
+    activity.backgroundWork--;
+    sync();
   }
 }
 

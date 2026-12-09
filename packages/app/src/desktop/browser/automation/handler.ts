@@ -20,6 +20,7 @@ import {
   removeResidentBrowserWebview,
   resizeResidentBrowserWebview,
   getResidentBrowserWebview,
+  withResidentBrowserPageActivity,
 } from "@/desktop/browser/resident-webviews";
 import { isLoopbackBrowserUrl } from "@/desktop/browser/proxy/internal/classify";
 import {
@@ -489,10 +490,16 @@ async function forwardAutomationRequest(params: {
       });
 
   try {
-    const payload = await executeAutomationCommand(request, {
-      serverId: normalizedServerId,
-      uploadRoot,
-    });
+    const run = () =>
+      executeAutomationCommand(request, { serverId: normalizedServerId, uploadRoot });
+    const browserId =
+      "browserId" in request.command.args ? request.command.args.browserId : undefined;
+    const payload = browserId
+      ? await withResidentBrowserPageActivity(
+          { browserId, serverId: normalizedServerId, workspaceId: normalizedWorkspaceId },
+          run,
+        )
+      : await run();
     return normalizeBridgePayload(request.requestId, payload);
   } catch (error) {
     return normalizeThrownBridgeError(request.requestId, error);
@@ -1148,10 +1155,11 @@ function scheduleAgentBrowserCapture(
       const frameEpoch = tab.frameEpoch;
       void (async () => {
         try {
-          const screenshotDataUrl = await capture(browserId, {
-            serverId: tab.serverId,
-            workspaceId,
-          });
+          const scope = { serverId: tab.serverId, workspaceId };
+          const screenshotDataUrl = await withResidentBrowserPageActivity(
+            { ...scope, browserId },
+            () => capture(browserId, scope),
+          );
           if (!screenshotDataUrl || !current() || tab.frameEpoch !== frameEpoch) return;
           publishChatBrowserPreview({
             workspaceKey: tab.workspaceKey,
