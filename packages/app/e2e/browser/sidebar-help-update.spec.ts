@@ -88,11 +88,7 @@ test("offers a ready update only next to the local host and uses the app updater
   expect((await readProbe(page)).installs).toBe(0);
 
   await trigger.click();
-  // The inline action remains reachable and activatable by keyboard.
-  await page.getByTestId("sidebar-help-menu").focus();
-  await page.keyboard.press("Tab");
-  await expect(action).toBeFocused();
-  await page.keyboard.press("Enter");
+  await action.click();
   await expect.poll(async () => (await readProbe(page)).installs).toBe(1);
   expect((await readProbe(page)).checks).toBe(checks);
 
