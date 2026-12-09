@@ -5,6 +5,7 @@ import path from "node:path";
 import { INSTALLED_MAINTENANCE_TRUST } from "@getpaseo/server/daemon-control";
 import { maintenancePrivateDirectory, maintenanceRecord } from "./installed-maintenance.js";
 import type { LocalUpdateDriver } from "./ipc.js";
+import { startRendererRequestSocket } from "./renderer-request-socket.js";
 import { createRendererGenerationStore } from "./renderer-generation-store.js";
 import { inspectSignedInstalledBundle } from "./signed-installed-bundle.js";
 import {
@@ -74,70 +75,107 @@ export async function openInstalledRendererUpdates({
   const store = await createRendererGenerationStore(root, { verifyRenderer });
   const runtime = async () => (await getBase()).rendererUpdateEvidence.runtimeDigest;
   const selected = await store.selectForBoot(await runtime());
+  let readyForRequests = !selected.isTrial;
   let starting = false;
+  let operationInFlight = false;
+  async function exclusiveApply<T>(run: () => Promise<T>): Promise<T> {
+    if (operationInFlight) throw new Error("Another update request is in progress");
+    operationInFlight = true;
+    try {
+      return await run();
+    } finally {
+      operationInFlight = false;
+    }
+  }
   const offerFile = path.join(root, "offer.json");
   async function offer() {
     if (!(await exists(offerFile))) return null;
     return rendererArtifactApprovalSchema.parse(await readRecord(offerFile));
   }
 
+  const inspectOffer = async () => {
+    const allowed = await offer().catch(() => null);
+    if (!allowed || allowed.baseRuntime !== (await runtime())) return null;
+    if (
+      selected.directory ===
+      path.join(artifactRoot, allowed.renderer, "Paseo.app", "Contents", "Resources", "app-dist")
+    )
+      return null;
+    const pinned = rendererArtifactApprovalSchema.parse(await readApproval(allowed.renderer));
+    return JSON.stringify(pinned) === JSON.stringify(allowed) ? allowed : null;
+  };
+
+  function fullUpdateOwnsLane(status: Awaited<ReturnType<LocalUpdateDriver["readStatus"]>>) {
+    return Boolean(status.candidate || status.failure || (status.phase && status.phase !== "idle"));
+  }
+
+  async function applyRendererOnly(token: string) {
+    const allowed = await inspectOffer();
+    if (starting || !allowed || allowed.renderer !== token) {
+      throw new Error("Unapproved renderer update");
+    }
+    starting = true;
+    try {
+      const { baseRuntime, renderer } = allowed;
+      if (!(await store.stage({ baseRuntime, renderer }, await runtime()))) {
+        throw new Error("Renderer update is already selected or staged");
+      }
+      try {
+        if (JSON.stringify(await inspectOffer()) !== JSON.stringify(allowed)) {
+          throw new Error("Renderer update offer changed during verification");
+        }
+        if (!requestUiRelaunch()) throw new Error("The UI has already begun another restart");
+      } catch (error) {
+        await store.discardUnclaimed({ baseRuntime, renderer });
+        throw error;
+      }
+    } finally {
+      starting = false;
+    }
+  }
+
   return {
-    selected,
+    selected: {
+      ...selected,
+      async markReady() {
+        const promoted = await selected.markReady();
+        if (promoted) readyForRequests = true;
+        return promoted;
+      },
+    },
+    async startRequestSocket(full: LocalUpdateDriver) {
+      // Other packaged copies must not listen. A trial boot listens too, but
+      // cannot admit another request before the current trial is promoted.
+      if (installedBundle !== path.join(homedir(), "Documents", "Paseo", "Paseo.app")) return;
+      return startRendererRequestSocket(root, (token) =>
+        exclusiveApply(async () => {
+          if (!readyForRequests || fullUpdateOwnsLane(await full.readStatus())) {
+            throw new Error("Renderer-only update lane unavailable");
+          }
+          await applyRendererOnly(token);
+        }),
+      );
+    },
     wrapDriver(full: LocalUpdateDriver): LocalUpdateDriver {
-      const inspectOffer = async () => {
-        const allowed = await offer().catch(() => null);
-        if (!allowed || allowed.baseRuntime !== (await runtime())) return null;
-        if (
-          selected.directory ===
-          path.join(
-            artifactRoot,
-            allowed.renderer,
-            "Paseo.app",
-            "Contents",
-            "Resources",
-            "app-dist",
-          )
-        )
-          return null;
-        const pinned = rendererArtifactApprovalSchema.parse(await readApproval(allowed.renderer));
-        return JSON.stringify(pinned) === JSON.stringify(allowed) ? allowed : null;
-      };
       return {
         cancelQueuedUpdate: full.cancelQueuedUpdate,
         async readStatus() {
           const status = await full.readStatus();
           if (starting) return { ...status, phase: "applying", candidate: undefined };
-          if (status.candidate || status.failure || (status.phase && status.phase !== "idle"))
-            return status;
+          if (fullUpdateOwnsLane(status)) return status;
           const candidate = await inspectOffer().catch(() => null);
           return candidate
             ? { ...status, candidate: { version: app.getVersion(), token: candidate.renderer } }
             : status;
         },
         async requestUpdate(token) {
-          const status = await full.readStatus();
-          if (status.candidate || status.failure || (status.phase && status.phase !== "idle")) {
-            return full.requestUpdate(token);
-          }
-          const allowed = await inspectOffer();
-          if (starting || !allowed || allowed.renderer !== token) {
-            throw new Error("Unapproved renderer update");
-          }
-          starting = true;
-          try {
-            const { baseRuntime, renderer } = allowed;
-            if (!(await store.stage({ baseRuntime, renderer }, await runtime()))) {
-              throw new Error("Renderer update is already selected or staged");
-            }
-            try {
-              if (!requestUiRelaunch()) throw new Error("The UI has already begun another restart");
-            } catch (error) {
-              await store.discardUnclaimed({ baseRuntime, renderer });
-              throw error;
-            }
-          } finally {
-            starting = false;
-          }
+          // UI requests and local socket requests share one gate. Never let the
+          // full and UI-only paths cross one another while verifying a candidate.
+          return exclusiveApply(async () => {
+            const status = await full.readStatus();
+            if (fullUpdateOwnsLane(status)) return full.requestUpdate(token);
+            return applyRendererOnly(token);
+          });
         },
       };
     },

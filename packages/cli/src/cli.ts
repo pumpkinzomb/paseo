@@ -22,6 +22,12 @@ const ROOT_STOP_FLAGS = new Set(["-v", "--version", "-h", "--help"]);
 
 const COMMAND_MANIFEST: readonly CommandManifestEntry[] = [
   {
+    name: "update-ui",
+    args: ["<digest>"],
+    description: "Apply an exact signed UI update locally without restarting the daemon",
+    load: async () => (await import("./commands/update-ui.js")).createUpdateUiCommand(),
+  },
+  {
     name: "host",
     args: [],
     description: "Manage hosts connected to the selected daemon",

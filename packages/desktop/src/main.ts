@@ -1379,6 +1379,19 @@ async function runCliPassthroughIfRequested(): Promise<boolean> {
   return true;
 }
 
+async function bindLocalRendererUpdateSocket(
+  rendererUpdate: Awaited<ReturnType<typeof openInstalledRendererUpdates>>,
+  fullUpdateDriver: Parameters<NonNullable<typeof rendererUpdate>["startRequestSocket"]>[0],
+): Promise<void> {
+  if (!rendererUpdate || DISABLE_SINGLE_INSTANCE_LOCK) return;
+  try {
+    const dispose = await rendererUpdate.startRequestSocket(fullUpdateDriver);
+    if (dispose) app.once("will-quit", dispose);
+  } catch (error) {
+    log.warn("[renderer-update] local request socket unavailable", error);
+  }
+}
+
 async function bootstrap(): Promise<void> {
   if (!setupSingleInstanceLock()) {
     return;
@@ -1506,6 +1519,7 @@ async function bootstrap(): Promise<void> {
     driver: rendererUpdate?.wrapDriver(fullUpdateDriver) ?? fullUpdateDriver,
   });
   app.once("will-quit", disposeLocalUpdate);
+  void bindLocalRendererUpdateSocket(rendererUpdate, fullUpdateDriver);
   registerWindowManager({ mode: DESKTOP_WINDOW_CHROME_MODE });
   registerDialogHandlers();
   registerNotificationHandlers();

@@ -16,6 +16,23 @@ Scope: signed, local macOS builds. Never stop a remote host to update this UI.
 - **Failed renderer launch:** go back to the previous renderer generation, not a daemon
   rollback or replacement. Never switch the right-pane browser to a different profile.
 
+## Local command
+
+After installing a native build that includes the local UI updater, an assistant or operator
+can start an already approved renderer offer without opening Settings:
+
+```sh
+paseo update-ui <exact-renderer-digest>
+```
+
+Use the digest of the intended signed UI-only offer. The local macOS app has to be running;
+this command does not target a remote daemon or download a release. It uses a Unix socket in
+the private local update directory. The app still verifies the exact offer, signature, and
+runtime compatibility before reopening only its UI. The command reports success only once
+the exact renderer is no longer a trial. It cannot request a native or daemon update.
+
+The installation and verification notes below describe the earlier implementation checkpoint.
+
 ## Implementation checkpoint
 
 The physical signed-bundle inspection now emits renderer/runtime fingerprints. It
