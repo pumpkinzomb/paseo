@@ -88,6 +88,7 @@ import {
   presentBrowserWebview,
   rememberBrowserWebviewSize,
   releaseResidentBrowserWebview,
+  showPaneOwnedBrowserWebview,
   removeResidentBrowserWebview,
   takeResidentBrowserWebview,
 } from "../resident-webviews";
@@ -1041,15 +1042,8 @@ export function BrowserPane({
     onRegistered();
     webview.addEventListener("paseo-profile-registered", onRegistered);
 
-    if (!agentScoped) releaseResidentBrowserWebview(browserId, webview);
-    presentBrowserWebview(
-      browserId,
-      webview,
-      host,
-      clip,
-      browserViewportRef.current,
-      isPresentedRef.current,
-    );
+    const placeGuest = agentScoped ? presentBrowserWebview : showPaneOwnedBrowserWebview;
+    placeGuest(browserId, webview, host, clip, browserViewportRef.current, isPresentedRef.current);
     const sizeObserver =
       typeof ResizeObserver === "undefined"
         ? null
@@ -1057,13 +1051,15 @@ export function BrowserPane({
             if (!isPresentedRef.current) {
               return;
             }
-            presentBrowserWebview(
-              browserIdRef.current,
-              webview,
-              host,
-              clip,
-              browserViewportRef.current,
-            );
+            if (agentScoped) {
+              presentBrowserWebview(
+                browserIdRef.current,
+                webview,
+                host,
+                clip,
+                browserViewportRef.current,
+              );
+            }
             rememberResolvedBrowserWebviewSize(browserIdRef.current, webview);
           });
 
@@ -1201,13 +1197,11 @@ export function BrowserPane({
       webview.removeEventListener("dom-ready", handleDomReady);
       webview.removeEventListener("focus", handleWebviewFocus);
       webview.removeEventListener("mousedown", handleWebviewFocus);
-      const browserStillExists = Boolean(
-        useBrowserStore.getState().browsersById[browserIdRef.current],
-      );
-      if (browserStillExists && webview.isConnected) {
-        releaseResidentBrowserWebview(browserIdRef.current, webview);
-      } else if (!browserStillExists) {
-        removeResidentBrowserWebview(browserIdRef.current);
+      const browserStillExists = Boolean(useBrowserStore.getState().browsersById[browserId]);
+      if (agentScoped && browserStillExists && webview.isConnected) {
+        releaseResidentBrowserWebview(browserId, webview);
+      } else if (!agentScoped || !browserStillExists) {
+        removeResidentBrowserWebview(browserId, webview);
       }
       selectorControllerRef.current?.stopForWebview(webview);
       if (webviewRef.current === webview) {
@@ -1222,15 +1216,13 @@ export function BrowserPane({
     if (!webview) {
       return;
     }
-    if (!isPresented) {
-      releaseResidentBrowserWebview(browserId, webview);
-      return;
-    }
     const host = webviewHostRef.current;
     const clip = webviewClipRef.current;
     if (host && clip) {
-      presentBrowserWebview(browserId, webview, host, clip, browserViewport, isPresented);
+      const placeGuest = isAgentBrowser ? presentBrowserWebview : showPaneOwnedBrowserWebview;
+      placeGuest(browserId, webview, host, clip, browserViewport, isPresented);
     }
+    if (!isPresented) return;
     if (browserViewport.mode === "fixed") {
       rememberBrowserWebviewSize({
         browserId,
@@ -1240,7 +1232,7 @@ export function BrowserPane({
     } else {
       rememberResolvedBrowserWebviewSize(browserId, webview);
     }
-  }, [browserId, browserViewport, isPresented]);
+  }, [browserId, browserViewport, isAgentBrowser, isPresented]);
 
   const navigate = useCallback(
     (nextUrl: string) => {

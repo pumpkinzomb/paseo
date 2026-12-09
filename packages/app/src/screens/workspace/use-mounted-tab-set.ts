@@ -5,6 +5,7 @@ interface UseMountedTabSetInput {
   allTabIds: string[];
   cap: number;
   retainedTabIds?: Set<string>;
+  retainOnceMountedTabIds?: Set<string>;
 }
 
 interface UseMountedTabSetResult {
@@ -17,6 +18,7 @@ interface DeriveMountedTabLruInput {
   cap: number;
   previousLru: string[];
   retainedTabIds: Set<string>;
+  retainOnceMountedTabIds?: Set<string>;
 }
 
 function createInitialMountedTabLru(input: UseMountedTabSetInput): string[] {
@@ -27,7 +29,14 @@ function createInitialMountedTabLru(input: UseMountedTabSetInput): string[] {
 }
 
 function deriveMountedTabLru(input: DeriveMountedTabLruInput): string[] {
-  const { activeTabId, availableTabIds, cap, previousLru, retainedTabIds } = input;
+  const {
+    activeTabId,
+    availableTabIds,
+    cap,
+    previousLru,
+    retainedTabIds,
+    retainOnceMountedTabIds,
+  } = input;
   const maxSize = Math.max(1, cap);
 
   const next: string[] = [];
@@ -40,8 +49,18 @@ function deriveMountedTabLru(input: DeriveMountedTabLruInput): string[] {
   }
 
   for (const tabId of previousLru) {
+    if (
+      retainOnceMountedTabIds?.has(tabId) &&
+      availableTabIds.has(tabId) &&
+      !next.includes(tabId)
+    ) {
+      next.push(tabId);
+    }
+  }
+
+  for (const tabId of previousLru) {
     if (next.length >= maxSize) break;
-    if (tabId !== activeTabId && availableTabIds.has(tabId)) {
+    if (availableTabIds.has(tabId) && !next.includes(tabId)) {
       next.push(tabId);
     }
   }
@@ -64,8 +83,9 @@ export function useMountedTabSet(input: UseMountedTabSetInput): UseMountedTabSet
         cap,
         previousLru: committedLruRef.current,
         retainedTabIds: input.retainedTabIds ?? new Set(),
+        retainOnceMountedTabIds: input.retainOnceMountedTabIds,
       }),
-    [activeTabId, availableTabIds, cap, input.retainedTabIds],
+    [activeTabId, availableTabIds, cap, input.retainedTabIds, input.retainOnceMountedTabIds],
   );
   const mountedTabIds = useMemo(() => new Set<string>(mountedTabLru), [mountedTabLru]);
 

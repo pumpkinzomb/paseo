@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { isElectronRuntime } from "@/desktop/host";
 import { RetainedPanel } from "@/components/retained-panel";
 import { useModifiedPanelTabIds } from "@/panels/panel-instance-attributes";
 import {
@@ -107,10 +108,20 @@ export function WorkspacePanelHost({
     tabIds,
   });
   const stableTabs = useStableTabs(tabs);
+  // Keep already opened Electron guest nodes in their owning panes while
+  // switching tabs. Do not eagerly load unopened browser tabs.
+  const retainOnceMountedTabIds = useMemo(
+    () =>
+      isElectronRuntime()
+        ? new Set(tabs.filter((tab) => tab.kind === "browser").map((tab) => tab.tabId))
+        : undefined,
+    [tabs],
+  );
   const { mountedTabIds } = useMountedTabSet({
     activeTabId,
     allTabIds: tabIds,
     retainedTabIds,
+    retainOnceMountedTabIds,
     cap: 3,
   });
   const mountedIds = useMemo(

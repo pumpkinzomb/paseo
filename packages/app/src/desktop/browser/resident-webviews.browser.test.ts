@@ -15,6 +15,7 @@ import {
   rememberBrowserWebviewSize,
   releaseResidentBrowserWebview,
   removeResidentBrowserWebview,
+  showPaneOwnedBrowserWebview,
   resizeResidentBrowserWebview,
   takeResidentBrowserWebview,
   withResidentBrowserPageActivity,
@@ -559,6 +560,60 @@ describe("resident browser webviews", () => {
       mode: "responsive",
     });
     expect(webview.parentElement).toBe(permanentParent);
+  });
+
+  it("uses the actual pane parent for visible user guests without reparenting on tab switch", () => {
+    const clip = document.createElement("div");
+    const anchor = document.createElement("div");
+    Object.assign(clip.style, {
+      position: "fixed",
+      left: "40px",
+      top: "80px",
+      width: "180px",
+      height: "140px",
+    });
+    Object.assign(anchor.style, {
+      position: "relative",
+      left: "-30px",
+      width: "240px",
+      height: "100%",
+    });
+    clip.appendChild(anchor);
+    document.body.appendChild(clip);
+    try {
+      const guest = document.createElement("webview");
+      const mute = vi.fn();
+      Object.assign(guest, { setAudioMuted: mute });
+      prepareTestBrowser(guest, { browserId: "pane-owned", workspaceId: "room" });
+      const paint = (visible: boolean) =>
+        showPaneOwnedBrowserWebview(
+          "pane-owned",
+          guest,
+          anchor,
+          clip,
+          { mode: "fixed", width: 240, height: 140 },
+          visible,
+        );
+      paint(true);
+      expect(guest.parentElement).toBe(anchor);
+      expect(clip.contains(guest)).toBe(true);
+      expect(clip.style.contain).toBe("paint");
+      expect(clip.style.overflow).toBe("hidden");
+      expect(document.getElementById(RESIDENT_HOST_ID)).toBeNull();
+      expect(mute).toHaveBeenLastCalledWith(false);
+      paint(false);
+      expect(guest.parentElement).toBe(anchor);
+      expect(guest.style.visibility).toBe("hidden");
+      expect(mute).toHaveBeenLastCalledWith(true);
+      clip.style.left = "120px";
+      paint(true);
+      expect(guest.parentElement).toBe(anchor);
+      expect(guest.style.visibility).toBe("visible");
+      expect(document.elementFromPoint(100, 100)).not.toBe(guest);
+      expect(document.elementFromPoint(135, 100)).toBe(guest);
+    } finally {
+      clip.remove();
+    }
   });
 
   it("keeps the retained guest physically clipped and follows a same-size pane shift", async () => {

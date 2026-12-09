@@ -529,6 +529,46 @@ export function presentBrowserWebview(
   }
 }
 
+/** A visible user guest is a physical descendant of its pane, not a viewport overlay. */
+export function showPaneOwnedBrowserWebview(
+  browserId: string,
+  webview: HTMLElement,
+  anchor: HTMLElement,
+  clip: HTMLElement,
+  viewport: BrowserViewport,
+  isPresented: boolean,
+): void {
+  const normalized = trimNonEmpty(browserId);
+  if (!normalized) return;
+  disposeStableGuestPlacement(webview);
+  clip.style.overflow = "hidden";
+  clip.style.contain = "paint";
+  clip.style.isolation = "isolate";
+  if (webview.parentElement !== anchor) anchor.appendChild(webview);
+  residentWebviewsByBrowserId.set(normalized, webview);
+  const parked = residentSurfacesByBrowserId.get(normalized);
+  if (parked && parked !== anchor && parked.childElementCount === 0) {
+    parked.remove();
+    residentSurfacesByBrowserId.delete(normalized);
+  }
+
+  clearResidentWebviewParkingStyle(webview);
+  Object.assign(webview.style, {
+    display: "flex",
+    border: "0",
+    background: "transparent",
+    flex: "0 0 auto",
+    minHeight: "0",
+    width: viewport.mode === "responsive" ? "100%" : `${viewport.width}px`,
+    height: viewport.mode === "responsive" ? "100%" : `${viewport.height}px`,
+    visibility: isPresented ? "visible" : "hidden",
+    pointerEvents: isPresented ? "auto" : "none",
+  });
+  setGuestPresented(webview, isPresented);
+  if (isPresented) presentBrowserAutomationPointer(webview);
+  else hideBrowserAutomationPointer(webview);
+}
+
 export function prepareBrowserWebview(
   webview: HTMLElement,
   input: {
@@ -744,13 +784,14 @@ export function resizeResidentBrowserWebview(input: {
   return dimensions;
 }
 
-export function removeResidentBrowserWebview(browserId: string): void {
+export function removeResidentBrowserWebview(browserId: string, expected?: HTMLElement): void {
   const normalizedBrowserId = trimNonEmpty(browserId);
   if (!normalizedBrowserId) {
     return;
   }
 
   const resident = residentWebviewsByBrowserId.get(normalizedBrowserId) ?? null;
+  if (expected && resident !== expected) return;
   const surface = residentSurfacesByBrowserId.get(normalizedBrowserId) ?? null;
   residentWebviewsByBrowserId.delete(normalizedBrowserId);
   residentSurfacesByBrowserId.delete(normalizedBrowserId);

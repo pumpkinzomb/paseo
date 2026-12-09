@@ -68,4 +68,21 @@ describe("useMountedTabSet", () => {
 
     expect(mountedIds(result)).toEqual(["fourth", "modified"]);
   });
+
+  it("retains opened browser panels without mounting browsers never selected", () => {
+    const { result, rerender } = renderHook(
+      ({ activeTabId }) =>
+        useMountedTabSet({
+          activeTabId,
+          allTabIds: ["browser", "unopened", "chat", "files"],
+          retainOnceMountedTabIds: new Set(["browser", "unopened"]),
+          cap: 1,
+        }),
+      { initialProps: { activeTabId: "chat" } },
+    );
+    expect(mountedIds(result)).toEqual(["chat"]);
+    rerender({ activeTabId: "browser" });
+    rerender({ activeTabId: "files" });
+    expect(mountedIds(result)).toEqual(["files", "browser"]);
+  });
 });
