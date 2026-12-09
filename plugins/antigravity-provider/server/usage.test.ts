@@ -209,3 +209,66 @@ it("reports API key sign-in as having no subscription quota", async () => {
     },
   });
 });
+
+it.each(["1.5.22", "1.6.0", "2.0.0"])(
+  "uses the official quota-only subcommand on agy %s",
+  async (version) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "paseo-antigravity-usage-"));
+    directories.push(directory);
+    const cli = path.join(directory, "cli.cjs");
+    await writeFile(
+      cli,
+      `
+    if (process.env.FIXTURE_PROFILE !== 'isolated') process.exit(3);
+    const args = JSON.stringify(process.argv.slice(2));
+    if (args === '["--version"]') {
+      console.log('agy ' + ${JSON.stringify(version)});
+    } else if (args === '["usage","--json"]') {
+      console.log(JSON.stringify({status:'SUCCESS', num_turns:0, command:{name:'usage',data:{groups:[
+        {name:'Gemini Models',buckets:[
+          {id:'gemini-weekly',name:'Weekly',window:'weekly',remaining_fraction:0,reset_time:'2026-12-29T00:00:00Z'},
+          {id:'gemini-5h',name:'Five Hour',window:'5h',remaining_fraction:1,reset_time:'invalid-date'}
+        ]}
+      ]}}}));
+    } else {
+      process.exit(2);
+    }
+    `,
+    );
+    const source = new Usage().registration();
+    const [account] = await source.discover({
+      kind: "global",
+      launch: {
+        command: process.execPath,
+        args: [cli, "acp"],
+        env: { HOME: directory, FIXTURE_PROFILE: "isolated" },
+      },
+    });
+    expect(await source.fetch(account!.input)).toMatchObject({
+      status: "available",
+      windows: [
+        { id: "gemini-weekly", usedPct: 100, resetsAt: "2026-12-29T00:00:00Z" },
+        { id: "gemini-5h", usedPct: 0, resetsAt: null },
+      ],
+    });
+  },
+);
+
+it("does not interpret a model turn as a successful quota response", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "paseo-antigravity-usage-"));
+  directories.push(directory);
+  const cli = path.join(directory, "cli.cjs");
+  await writeFile(
+    cli,
+    `
+    if (process.argv[2] === '--version') console.log('agy 1.5.22');
+    else console.log(JSON.stringify({status:'SUCCESS', num_turns:1, command:{name:'usage',data:{groups:[]}}}));
+  `,
+  );
+  const source = new Usage().registration();
+  const [account] = await source.discover({
+    kind: "global",
+    launch: { command: process.execPath, args: [cli, "acp"], env: { HOME: directory } },
+  });
+  await expect(source.fetch(account!.input)).rejects.toThrow("quota-only response");
+});

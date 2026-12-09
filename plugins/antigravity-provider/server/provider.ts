@@ -173,7 +173,7 @@ async function agyVersionCacheKey(
 }
 
 /** The release `agy --version` reports, or its first line when it names no release. */
-async function readAgyVersion(
+export async function readAgyVersion(
   launch: Pick<ProviderInstallationLaunch, "command" | "args" | "env">,
   signal?: AbortSignal,
 ): Promise<string | undefined> {

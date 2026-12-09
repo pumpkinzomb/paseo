@@ -11,9 +11,12 @@ import {
   type UsageSourceRegistration,
 } from "@getpaseo/plugin/server/usage";
 
+import { readAgyVersion } from "./provider.js";
+
 const input = z.object({ launch: z.string() }).strict();
 const response = z.object({
   status: z.string(),
+  num_turns: z.number().int().nonnegative().optional(),
   error: z.string().optional(),
   response: z.string().optional(),
   command: z
@@ -74,8 +77,8 @@ function windowDurationSeconds(window: string): number | undefined {
 
 // agy reports the Unix epoch as the reset time of a window nobody has used yet.
 function resetTime(value: string | null | undefined): string | null {
-  if (!value || Date.parse(value) <= 0) return null;
-  return value;
+  const epochMs = value ? Date.parse(value) : NaN;
+  return Number.isFinite(epochMs) && epochMs > 0 ? value! : null;
 }
 
 // agy has no subscription quota to report when it signs in with an API key.
@@ -95,6 +98,16 @@ function formatShortLabel(groupLabel: string, window: string): string {
   return groupLabel ? `${groupLabel} ${period}` : period;
 }
 
+/** Direct usage is public from 1.5.22. Keep the existing manual path for older CLI installs. */
+function hasUsageSubcommand(version: string | undefined): boolean {
+  const match = version?.match(/^(\d+)\.(\d+)\.(\d+)(?:\+[\w.-]+)?$/u);
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  return major > 1 || (major === 1 && (minor > 5 || (minor === 5 && patch >= 22)));
+}
+
 export class Usage {
   private readonly launches = new Map<string, ProviderLaunch>();
 
@@ -105,8 +118,8 @@ export class Usage {
       icon: "icon.svg",
       input,
       provider: "antigravity",
-      // Each `agy -p /usage` refreshes the quota on Google's backend, and Google publishes no safe
-      // polling interval. Google's CLI maintainers ask callers to run it only when the user asks.
+      // A quota read refreshes Google's backend. The launch directory hash below is a display
+      // locator, not an authenticated Google account ID; this source cannot authorize rollover.
       refresh: "manual",
       discover: async (scope) => {
         if (scope.kind === "session" && scope.provider !== "antigravity") return [];
@@ -125,9 +138,13 @@ export class Usage {
         if (acpIndex < 0) throw new Error("Antigravity launch does not contain the acp subcommand");
         let result;
         try {
+          const version = await readAgyVersion(launch).catch(() => undefined);
+          const usageArgs = hasUsageSubcommand(version)
+            ? ["usage", "--json"]
+            : ["-p", "/usage", "--output-format", "json"];
           result = await execCommand(
             launch.command,
-            [...launch.args.slice(0, acpIndex), "-p", "/usage", "--output-format", "json"],
+            [...launch.args.slice(0, acpIndex), ...usageArgs],
             {
               env: launch.env,
               timeout: 18_000,
@@ -151,7 +168,8 @@ export class Usage {
           }
           throw new Error(message);
         }
-        if (!data.command) throw new Error("agy did not return usage data");
+        if (!data.command || (data.num_turns ?? 0) > 0)
+          throw new Error("agy did not return a quota-only response");
         const groups = data.command.data.groups;
         const includeGroup = groups.length > 1;
         const windows = groups.flatMap((group) => {

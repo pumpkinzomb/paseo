@@ -41,7 +41,9 @@ Personal Google sign-in (`oauth-personal`) uses the quota of your Antigravity pl
 
 ## Usage
 
-Paseo shows the quota of your Antigravity plan in **Usage**. To read it, Paseo runs `agy -p "/usage" --output-format json`. This command starts no model turn and uses no model quota, but each run refreshes your quota on Google's backend.
+Paseo shows the quota of your Antigravity plan in **Usage**. On Antigravity CLI 1.5.22 or later it runs `agy usage --json`. Older versions use `agy -p "/usage" --output-format json`. Both ask the CLI for quota without starting a model turn. Each refresh still contacts Google.
+
+These reports are display-only for Antigravity. A directory can distinguish views, but does not prove the identity of the Google login on that launch. Neko Agent does not automatically switch Google accounts based on this report.
 
 Paseo runs the command only when you select **Refresh** on the Antigravity card or **Refresh all**. It never runs the command when the daemon starts, when you open Usage, or on a schedule. Until your first refresh after the daemon starts, the card says that usage is not checked yet. After a refresh, the card keeps the result until you refresh again.
 
