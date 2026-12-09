@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactElement } from "react";
 import { View } from "react-native";
 import Activity from "lucide-react-native/icons/activity";
 import CircleHelp from "lucide-react-native/icons/circle-question-mark";
@@ -7,6 +7,7 @@ import Keyboard from "lucide-react-native/icons/keyboard";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { DiscordIcon } from "@/components/icons/discord-icon";
+import { Button } from "@/components/ui/button";
 import { GitHubIcon } from "@/components/icons/github-icon";
 import {
   DropdownMenu,
@@ -15,6 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  useDropdownMenuClose,
 } from "@/components/ui/dropdown-menu";
 import { SidebarFooterMenuTrigger } from "./sidebar-footer-menu-trigger";
 import { useAppDiagnosticStore } from "@/diagnostics/store";
@@ -25,10 +27,16 @@ import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import type { HostProfile } from "@/types/host-connection";
 import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
+import {
+  useConfirmDesktopAppUpdate,
+  useDesktopAppUpdater,
+} from "@/desktop/updates/use-desktop-app-updater";
+import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { resolveAppVersion } from "@/utils/app-version";
 import { openChangelog } from "@/changelog";
 import { openExternalUrl } from "@/utils/open-external-url";
 
+const updateMenuItemDataSet = { menuItem: "true" };
 const DISCORD_URL = "https://discord.gg/jz8T2uahpH";
 const GITHUB_ISSUE_URL = "https://github.com/getpaseo/paseo/issues/new";
 const ThemedActivity = withUnistyles(Activity);
@@ -55,7 +63,34 @@ const changelogLeadingIcon = (
   <ThemedGift size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
 );
 
-function HostVersionHint({ host }: { host: HostProfile }) {
+function LocalUpdateButton({ onSelect }: { onSelect: () => void }) {
+  const { t } = useTranslation();
+  const close = useDropdownMenuClose();
+  const onPress = useCallback(() => {
+    close();
+    onSelect();
+  }, [close, onSelect]);
+
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      testID="sidebar-help-local-update"
+      dataSet={updateMenuItemDataSet}
+      onPress={onPress}
+    >
+      {t("settings.about.updates.update")}
+    </Button>
+  );
+}
+
+function HostVersionHint({
+  host,
+  updateAction,
+}: {
+  host: HostProfile;
+  updateAction?: ReactElement;
+}) {
   const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(host.serverId);
   const daemonVersion = useSessionStore(
@@ -69,6 +104,7 @@ function HostVersionHint({ host }: { host: HostProfile }) {
     <DropdownMenuHint
       style={styles.versionHint}
       trailing={version}
+      trailingAction={updateAction}
       testID={`sidebar-help-host-version-${host.serverId}`}
     >
       {host.label}
@@ -104,6 +140,24 @@ export function SidebarHelpMenuItems() {
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
   const version = formatVersionWithPrefix(resolveAppVersion());
   const hosts = useHosts();
+  const localServerId = useLocalDaemonServerId();
+  // Observe the background updater's status without starting checks when the menu opens.
+  const { isDesktopApp, status, availableUpdate, isInstalling, installUpdate } =
+    useDesktopAppUpdater({ observeOnly: true });
+  const isUpdateReady = availableUpdate?.readyToInstall === true;
+  const canUpdate =
+    isDesktopApp &&
+    status === "available" &&
+    !isInstalling &&
+    availableUpdate?.hasUpdate === true &&
+    isUpdateReady;
+  const handleInstallUpdate = useConfirmDesktopAppUpdate({
+    isDesktopApp,
+    isUpdateReady,
+    installUpdate,
+  });
+
+  const updateAction = canUpdate ? <LocalUpdateButton onSelect={handleInstallUpdate} /> : undefined;
 
   const openKeyboardShortcuts = useCallback(() => {
     setShortcutsDialogOpen(true);
@@ -169,7 +223,11 @@ export function SidebarHelpMenuItems() {
           {t("sidebar.help.appName")}
         </DropdownMenuHint>
         {hosts.map((host) => (
-          <HostVersionHint key={host.serverId} host={host} />
+          <HostVersionHint
+            key={host.serverId}
+            host={host}
+            updateAction={host.serverId === localServerId ? updateAction : undefined}
+          />
         ))}
       </View>
     </>

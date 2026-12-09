@@ -136,23 +136,34 @@ export function MenuSeparator({
 export function MenuHint({
   children,
   trailing,
+  trailingAction,
   style,
   testID,
 }: PropsWithChildren<{
   trailing?: ReactNode;
+  trailingAction?: ReactElement;
   style?: ViewStyle | ViewStyle[];
   testID?: string;
 }>): ReactElement {
   const hintContainerStyle = useMemo(() => [styles.hintContainer, style], [style]);
+  const trailingText =
+    trailing === undefined ? null : (
+      <Text style={styles.hintText} numberOfLines={1}>
+        {trailing}
+      </Text>
+    );
   return (
     <View style={hintContainerStyle} testID={testID}>
       <Text style={styles.hintText} numberOfLines={1}>
         {children}
       </Text>
-      {trailing === undefined ? null : (
-        <Text style={styles.hintText} numberOfLines={1}>
-          {trailing}
-        </Text>
+      {trailingAction ? (
+        <View style={styles.hintTrailing}>
+          {trailingText}
+          {trailingAction}
+        </View>
+      ) : (
+        trailingText
       )}
     </View>
   );
@@ -525,6 +536,12 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: theme.spacing[2],
+  },
+  hintTrailing: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 0,
     gap: theme.spacing[2],
   },
   hintText: {

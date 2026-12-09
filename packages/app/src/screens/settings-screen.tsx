@@ -6,7 +6,7 @@ import { useHardwareKeyboardPresent } from "@/keyboard";
 import { useAddHost } from "@/hosts/add-host";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, ReactNode } from "react";
-import { Alert, Pressable, ScrollView, View, type PressableStateCallbackType } from "react-native";
+import { Pressable, ScrollView, View, type PressableStateCallbackType } from "react-native";
 import { useNavigation, useRouter } from "expo-router";
 import { useFocusEffect, usePreventRemove } from "expo-router/react-navigation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -62,7 +62,6 @@ import {
 } from "@/types/host-connection";
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
 import { WindowChromeRegion, WindowChromeSafeArea } from "@/utils/desktop-window";
-import { confirmDialog } from "@/utils/confirm-dialog";
 import { BackHeader } from "@/components/headers/back-header";
 import { PageLayout } from "@/components/page-layout";
 import { KeyboardShortcutsSection } from "@/screens/settings/keyboard-shortcuts-section";
@@ -82,7 +81,10 @@ import { getExternalProtocolApprovalsHandle } from "@/external-protocol";
 import { IntegrationsSection } from "@/desktop/components/integrations-section";
 import { isElectronRuntime } from "@/desktop/host";
 import { useDesktopSettings, type DesktopUpdateMode } from "@/desktop/settings/desktop-settings";
-import { useDesktopAppUpdater } from "@/desktop/updates/use-desktop-app-updater";
+import {
+  useConfirmDesktopAppUpdate,
+  useDesktopAppUpdater,
+} from "@/desktop/updates/use-desktop-app-updater";
 import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
 import { resolveAppVersion } from "@/utils/app-version";
 import { openChangelog } from "@/changelog";
@@ -657,23 +659,6 @@ function getUpdateModeDescription(t: TFunction, mode: DesktopUpdateMode): string
   return t("settings.about.autoUpdate.descriptions.automatic");
 }
 
-function getUpdateConfirmDialogCopy(t: TFunction, isUpdateReady: boolean) {
-  if (isUpdateReady) {
-    return {
-      title: t("settings.about.updates.installTitle"),
-      message: t("settings.about.updates.installMessage"),
-      confirmLabel: t("settings.about.updates.installConfirm"),
-      cancelLabel: t("common.actions.cancel"),
-    };
-  }
-  return {
-    title: t("settings.about.updates.downloadTitle"),
-    message: t("settings.about.updates.downloadMessage"),
-    confirmLabel: t("settings.about.updates.downloadConfirm"),
-    cancelLabel: t("common.actions.cancel"),
-  };
-}
-
 function DesktopUpdateProgressBar({ percent }: { percent: number }) {
   const accessibilityValue = useMemo(() => ({ min: 0, max: 100, now: percent }), [percent]);
   const fillStyle = useMemo(
@@ -770,27 +755,11 @@ function DesktopAppUpdateRow() {
       ? Math.max(0, Math.min(100, Math.round(downloadProgress.percent)))
       : null;
 
-  const handleInstallUpdate = useCallback(() => {
-    if (!isDesktopApp) {
-      return;
-    }
-
-    void confirmDialog(getUpdateConfirmDialogCopy(t, isUpdateReady))
-      .then((confirmed) => {
-        if (!confirmed) {
-          return;
-        }
-        void installUpdate();
-        return;
-      })
-      .catch((error) => {
-        console.error("[Settings] Failed to open app update confirmation", error);
-        Alert.alert(
-          t("settings.about.updates.alertTitle"),
-          t("settings.about.updates.alertMessage"),
-        );
-      });
-  }, [installUpdate, isDesktopApp, isUpdateReady, t]);
+  const handleInstallUpdate = useConfirmDesktopAppUpdate({
+    isDesktopApp,
+    isUpdateReady,
+    installUpdate,
+  });
 
   if (!isDesktopApp) {
     return null;

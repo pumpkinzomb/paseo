@@ -1,3 +1,7 @@
+import type { TFunction } from "i18next";
+import { Alert } from "react-native";
+import { useTranslation } from "react-i18next";
+import { confirmDialog } from "@/utils/confirm-dialog";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import {
   checkDesktopAppUpdate,
@@ -100,7 +104,9 @@ export interface UseDesktopAppUpdaterReturn {
   installUpdate: () => Promise<DesktopAppUpdateInstallResult | null>;
 }
 
-export function useDesktopAppUpdater(): UseDesktopAppUpdaterReturn {
+export function useDesktopAppUpdater({
+  observeOnly = false,
+}: { observeOnly?: boolean } = {}): UseDesktopAppUpdaterReturn {
   const isDesktopApp = shouldShowDesktopUpdateSection();
   const { settings: desktopSettings, isLoading: isLoadingSettings } = useDesktopSettings();
   const releaseChannel = desktopSettings.releaseChannel;
@@ -109,8 +115,8 @@ export function useDesktopAppUpdater(): UseDesktopAppUpdaterReturn {
   const updater = getSharedDesktopAppUpdater();
 
   useEffect(() => {
-    activeInstallErrorReporter = reportError;
-  }, [reportError]);
+    if (!observeOnly) activeInstallErrorReporter = reportError;
+  }, [observeOnly, reportError]);
 
   const snapshot = useSyncExternalStore(
     updater.subscribe,
@@ -140,21 +146,21 @@ export function useDesktopAppUpdater(): UseDesktopAppUpdaterReturn {
   }, [isDesktopApp, releaseChannel, updater]);
 
   useEffect(() => {
-    if (!isDesktopApp) {
+    if (observeOnly || !isDesktopApp) {
       return undefined;
     }
     return retainDownloadProgressSubscription(updater);
-  }, [isDesktopApp, updater]);
+  }, [isDesktopApp, observeOnly, updater]);
 
   useEffect(() => {
-    if (!isDesktopApp || isLoadingSettings || updateMode === "off") {
+    if (observeOnly || !isDesktopApp || isLoadingSettings || updateMode === "off") {
       return;
     }
     void checkForUpdates({ intent: "automatic", silent: true });
-  }, [checkForUpdates, isDesktopApp, isLoadingSettings, updateMode]);
+  }, [checkForUpdates, isDesktopApp, isLoadingSettings, observeOnly, updateMode]);
 
   useEffect(() => {
-    if (!isDesktopApp || snapshot.status !== "pending" || updateMode === "off") {
+    if (observeOnly || !isDesktopApp || snapshot.status !== "pending" || updateMode === "off") {
       return undefined;
     }
 
@@ -165,7 +171,7 @@ export function useDesktopAppUpdater(): UseDesktopAppUpdaterReturn {
     return () => {
       clearInterval(intervalId);
     };
-  }, [checkForUpdates, isDesktopApp, snapshot.status, updateMode]);
+  }, [checkForUpdates, isDesktopApp, observeOnly, snapshot.status, updateMode]);
 
   return {
     isDesktopApp,
@@ -190,4 +196,49 @@ export function useDesktopAppUpdater(): UseDesktopAppUpdaterReturn {
     checkForUpdates,
     installUpdate,
   };
+}
+
+function getUpdateConfirmDialogCopy(t: TFunction, isUpdateReady: boolean) {
+  if (isUpdateReady) {
+    return {
+      title: t("settings.about.updates.installTitle"),
+      message: t("settings.about.updates.installMessage"),
+      confirmLabel: t("settings.about.updates.installConfirm"),
+      cancelLabel: t("common.actions.cancel"),
+    };
+  }
+  return {
+    title: t("settings.about.updates.downloadTitle"),
+    message: t("settings.about.updates.downloadMessage"),
+    confirmLabel: t("settings.about.updates.downloadConfirm"),
+    cancelLabel: t("common.actions.cancel"),
+  };
+}
+
+export function useConfirmDesktopAppUpdate({
+  isDesktopApp,
+  isUpdateReady,
+  installUpdate,
+}: {
+  isDesktopApp: boolean;
+  isUpdateReady: boolean;
+  installUpdate: UseDesktopAppUpdaterReturn["installUpdate"];
+}): () => void {
+  const { t } = useTranslation();
+  return useCallback(() => {
+    if (!isDesktopApp) return;
+
+    void confirmDialog(getUpdateConfirmDialogCopy(t, isUpdateReady))
+      .then((confirmed) => {
+        if (confirmed) void installUpdate();
+        return;
+      })
+      .catch((error) => {
+        console.error("[DesktopUpdater] Failed to open app update confirmation", error);
+        Alert.alert(
+          t("settings.about.updates.alertTitle"),
+          t("settings.about.updates.alertMessage"),
+        );
+      });
+  }, [installUpdate, isDesktopApp, isUpdateReady, t]);
 }
