@@ -13300,6 +13300,7 @@ export class Session {
           requestId: msg.requestId,
           agentId: destinationAgentId,
           accepted: true,
+          ...(destinationAgentId !== agentId ? { destinationAgentId } : {}),
           ...(queuedReceipt
             ? {
                 deliveryStatus: "queued" as const,

@@ -9851,6 +9851,35 @@ test("sending a message waits for slow run startup and sends once", async () => 
   expect(requests.map(parseSentFrame)).toEqual([request]);
 });
 
+test("returns the destination when account rollover sends the message to a successor", async () => {
+  const transport = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "account_rollover_destination",
+    transportFactory: () => transport.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  transport.triggerOpen();
+  await connecting;
+  const send = client.sendAgentMessage("original", "continue", { messageId: "rollover" });
+  const request = parseSentFrame(transport.sent[0]);
+  transport.triggerMessage(
+    wrapSessionMessage({
+      type: "send_agent_message_response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "successor",
+        destinationAgentId: "successor",
+        accepted: true,
+        error: null,
+      },
+    }),
+  );
+  await expect(send).resolves.toEqual({ destinationAgentId: "successor" });
+});
+
 test("sending a message preserves the daemon's run-start error", async () => {
   useHeartbeatClock();
   const transport = createMockTransport();

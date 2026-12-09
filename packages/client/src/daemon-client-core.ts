@@ -710,6 +710,8 @@ export interface DaemonClientTrace {
 
 /** A queued agent message carries the applied behavior and what happens next. */
 export interface AgentMessageReceipt {
+  /** An automatic account continuation accepted the message on this agent. */
+  destinationAgentId?: string;
   deliveryStatus?: "queued";
   activeTurnBehavior?: AgentActiveTurnBehavior;
   guidance?: string;
@@ -4878,6 +4880,7 @@ export class DaemonClientCore {
       throw new Error(payload.error ?? "sendAgentMessage rejected");
     }
     return {
+      ...(payload.destinationAgentId ? { destinationAgentId: payload.destinationAgentId } : {}),
       ...(payload.deliveryStatus ? { deliveryStatus: payload.deliveryStatus } : {}),
       ...(payload.activeTurnBehavior ? { activeTurnBehavior: payload.activeTurnBehavior } : {}),
       ...(payload.guidance ? { guidance: payload.guidance } : {}),

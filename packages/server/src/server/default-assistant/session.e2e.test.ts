@@ -593,7 +593,6 @@ test("host identity settings reach future Codex and Claude leads without alterin
 test.each(["codex", "claude"] as const)(
   "%s idle lead rollover receives a new WebSocket message once in its logical successor",
   async (provider) => {
-    const { createPaseoDaemon } = await import("../bootstrap.js");
     const providerFixture = createTestAgentClient(provider);
     const prompts: Array<{ profile?: string; text: AgentPromptInput }> = [];
     providerFixture.accountProfileUsageScope = async ({ profile }) => ({
@@ -612,26 +611,21 @@ test.each(["codex", "claude"] as const)(
       return session;
     };
     let exhausted = false;
-    const fixture = await createTestPaseoDaemon({
-      agentClients: { [provider]: providerFixture },
-      daemonFactory: async (config, logger, dependencies) => {
-        const daemon = await createPaseoDaemon(config, logger, dependencies);
-        // Exercise the real manager/selection/receipt/WS path without accessing any real account.
-        Object.assign(daemon.agentManager, {
-          leadAccountRouting: {
-            resolvePolicy: async (_workspace: string, requested: string) =>
-              requested === provider ? { order: ["primary", "secondary"] } : null,
-            probe: async (profile: string, scope: { env: Record<string, string> }) => {
-              expect(scope.env.TEST_ACCOUNT).toBe(profile);
-              return {
-                id: profile,
-                identity: (profile === "primary" ? "a" : "b").repeat(64),
-                availability: profile === "primary" && exhausted ? "exhausted" : "ready",
-              };
-            },
-          },
-        });
-        return daemon;
+    const fixture = await createTestPaseoDaemon({ agentClients: { [provider]: providerFixture } });
+    // Inject fake quota before any agent exists. The test daemon helper no longer
+    // accepts a custom factory; its actual selection, receipt and WS path stay real.
+    Object.assign(fixture.daemon.agentManager, {
+      leadAccountRouting: {
+        resolvePolicy: async (_workspace: string, requested: string) =>
+          requested === provider ? { order: ["primary", "secondary"] } : null,
+        probe: async (profile: string, scope: { env: Record<string, string> }) => {
+          expect(scope.env.TEST_ACCOUNT).toBe(profile);
+          return {
+            id: profile,
+            identity: (profile === "primary" ? "a" : "b").repeat(64),
+            availability: profile === "primary" && exhausted ? "exhausted" : "ready",
+          };
+        },
       },
     });
     const client = new DaemonClient({ url: `ws://127.0.0.1:${fixture.port}/ws` });
