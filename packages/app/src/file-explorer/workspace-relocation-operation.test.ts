@@ -5,6 +5,7 @@ import type { WorkspaceRecoveryDestination } from "./workspace-relocation-prefli
 const source = {
   serverId: "book",
   workspaceId: "old",
+  directory: "/Volumes/ssd/repo",
   projectKey: "remote:github.com/org/repo",
   branch: "main",
 };
@@ -37,7 +38,7 @@ it("does not act until confirmation and opens the selected host exactly once", a
   });
   expect(runtime.openTarget).not.toHaveBeenCalled();
   if (!result.ok) throw new Error("Expected valid preview");
-  const outcomes = await Promise.all([result.confirm(), result.confirm()]);
+  const outcomes = await Promise.all([result.openWorkspace(), result.openWorkspace()]);
   expect(outcomes.map((x) => x.workspaceId)).toEqual([
     "existing-mini-workspace",
     "existing-mini-workspace",
@@ -65,7 +66,7 @@ it("does not start work if the drive disappears after a valid preview", async ()
   });
   if (!result.ok) throw new Error("Expected valid preview");
   runtime.inspect.mockResolvedValueOnce(null);
-  await expect(result.confirm()).rejects.toThrow("workspace-recovery-destination-changed");
+  await expect(result.openWorkspace()).rejects.toThrow("workspace-recovery-destination-changed");
   expect(runtime.openTarget).not.toHaveBeenCalled();
 });
 
@@ -82,7 +83,7 @@ it("does not open a destination if the source changes while rechecking the other
     runtime.readSource.mockReturnValue({ ...source, workspaceId: "another-room" });
     return destination;
   });
-  await expect(result.confirm()).rejects.toThrow("workspace-recovery-source-changed");
+  await expect(result.openWorkspace()).rejects.toThrow("workspace-recovery-source-changed");
   expect(runtime.openTarget).not.toHaveBeenCalled();
 });
 
@@ -99,7 +100,35 @@ it("uses the reviewed source and target even if the caller mutates the input obj
   if (!result.ok) throw new Error("Expected valid preview");
   requestedTarget.serverId = "wrong-host";
   requestedSource.projectKey = "wrong-project";
-  await result.confirm();
+  await result.openWorkspace();
   expect(runtime.inspect).toHaveBeenLastCalledWith(target.serverId, target.directory);
   expect(runtime.openTarget).toHaveBeenCalledTimes(1);
+});
+
+it("returns a Files-only binding without creating or selecting a room", async () => {
+  const runtime = fixture();
+  const result = await previewWorkspaceRecovery({
+    source,
+    target,
+    action: "reconnect-git",
+    runtime,
+  });
+  if (!result.ok) throw new Error("Expected valid preview");
+  await expect(result.confirmFiles()).resolves.toEqual(target);
+  expect(runtime.inspect).toHaveBeenCalledTimes(2);
+  expect(runtime.openTarget).not.toHaveBeenCalled();
+});
+
+it("does not bind Files if the target is lost after the preview", async () => {
+  const runtime = fixture();
+  const result = await previewWorkspaceRecovery({
+    source,
+    target,
+    action: "reconnect-git",
+    runtime,
+  });
+  if (!result.ok) throw new Error("Expected valid preview");
+  runtime.inspect.mockResolvedValueOnce(null);
+  await expect(result.confirmFiles()).rejects.toThrow("workspace-recovery-destination-changed");
+  expect(runtime.openTarget).not.toHaveBeenCalled();
 });

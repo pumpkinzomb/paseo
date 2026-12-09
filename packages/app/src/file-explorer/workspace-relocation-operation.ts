@@ -36,22 +36,35 @@ export async function previewWorkspaceRecovery(input: {
   let inFlight: Promise<{ workspaceId: string }> | null = null;
   return {
     ...reviewed,
-    confirm() {
-      inFlight ??= applyReviewedRecovery({
+    async confirmFiles() {
+      const { serverId, directory } = await revalidateReviewedRecovery({
         runtime,
         source,
         plan: reviewed.plan,
         inspectAgain: toPreview,
-      }).catch((error: unknown) => {
-        inFlight = null;
-        throw error;
       });
+      // Bind only the panel's reads to an already-connected host and directory.
+      // Do not create, select or mutate any workspace to browse its files.
+      return { serverId, directory };
+    },
+    openWorkspace() {
+      inFlight ??= revalidateReviewedRecovery({
+        runtime,
+        source,
+        plan: reviewed.plan,
+        inspectAgain: toPreview,
+      })
+        .then((plan) => runtime.openTarget(plan))
+        .catch((error: unknown) => {
+          inFlight = null;
+          throw error;
+        });
       return inFlight;
     },
   };
 }
 
-async function applyReviewedRecovery(input: {
+async function revalidateReviewedRecovery(input: {
   runtime: WorkspaceRecoveryRuntime;
   source: WorkspaceRecoverySource;
   plan: WorkspaceRecoveryPlan;
@@ -77,7 +90,5 @@ async function applyReviewedRecovery(input: {
   if (!next.ok || JSON.stringify(next.plan) !== JSON.stringify(plan)) {
     throw new Error("workspace-recovery-destination-changed");
   }
-  // Only open or reuse a destination workspace. No writes to the origin, no
-  // provider resume, and no Git operations are involved in committing the plan.
-  return runtime.openTarget(plan);
+  return next.plan;
 }

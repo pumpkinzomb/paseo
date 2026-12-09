@@ -14,7 +14,7 @@ const LOADING_STYLE = { flex: 1, minHeight: 0 } as const;
 
 // The pane pulls in CodeMirror, so it loads the first time a file tab renders instead of
 // shipping in the entry bundle.
-const FilePane = createLazyPanel(
+export const LazyFilePane = createLazyPanel(
   async () => (await import("@/file-pane/pane")).FilePane,
   <View style={LOADING_STYLE}>
     <FilePanelLoading />
@@ -54,7 +54,7 @@ function FilePanel() {
     );
   }
   return (
-    <FilePane
+    <LazyFilePane
       serverId={serverId}
       workspaceId={workspaceId}
       workspaceRoot={workspaceDirectory}

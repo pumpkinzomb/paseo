@@ -1,11 +1,12 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import React, { act } from "react";
+import React, { act, useCallback } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import { filesPanelRegistration } from "@/panels/files-panel";
+import { useFilesFolderConnections } from "./files-folder-connections";
 import { WorkspaceRelocationRecoveryView } from "./workspace-relocation-recovery";
 
 vi.mock("expo-crypto", () => ({ randomUUID: () => "relocation-request" }));
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   getSnapshot: vi.fn(),
   navigateToWorkspace: vi.fn(),
   hosts: vi.fn(),
+  paneRoom: vi.fn(),
 }));
 vi.mock("@/runtime/host-runtime", () => ({
   getHostRuntimeStore: () => ({ getSnapshot: mocks.getSnapshot }),
@@ -32,14 +34,49 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHosts: mocks.hosts,
 }));
 vi.mock("@/components/file-explorer-pane", () => ({
-  FileExplorerPane: ({ workspaceFolderRecovery }: { workspaceFolderRecovery: React.ReactNode }) => (
-    <section>ENOENT: working folder missing{workspaceFolderRecovery}</section>
+  FileExplorerPane: ({
+    serverId,
+    workspaceRoot,
+    workspaceFolderRecovery,
+    onOpenFile,
+  }: {
+    serverId: string;
+    workspaceRoot: string;
+    workspaceFolderRecovery: React.ReactNode;
+    onOpenFile: (path: string) => void;
+  }) => {
+    const open = useCallback(() => onOpenFile("README.md"), [onOpenFile]);
+    return serverId === "book" ? (
+      <section>ENOENT: working folder missing{workspaceFolderRecovery}</section>
+    ) : (
+      <section>
+        Files from {serverId}:{workspaceRoot}
+        <button type="button" role="button" onClick={open}>
+          README.md
+        </button>
+      </section>
+    );
+  },
+}));
+vi.mock("@/panels/file-panel", () => ({
+  LazyFilePane: ({
+    serverId,
+    workspaceRoot,
+    location,
+  }: {
+    serverId: string;
+    workspaceRoot: string;
+    location: { path: string };
+  }) => (
+    <section>
+      Preview from {serverId}:{workspaceRoot}/{location.path}
+    </section>
   ),
 }));
 vi.mock("@/panels/pane-context", () => ({
   usePaneContext: () => ({
     serverId: "book",
-    workspaceId: "source-room",
+    workspaceId: mocks.paneRoom(),
     target: { kind: "files" },
     openPreferredTarget: vi.fn(),
   }),
@@ -69,6 +106,7 @@ const plain = "/home/mini/independent";
 const source = {
   serverId: "book",
   workspaceId: "source-room",
+  directory,
   projectKey: "remote:github.com/neko/trader",
   branch: "main",
 };
@@ -95,6 +133,7 @@ describe("right-panel recovery for a Git working folder", () => {
   const fetchWorkspaces = vi.fn();
   const getDirectorySuggestions = vi.fn();
   const onOpen = vi.fn();
+  const onConnectFiles = vi.fn();
 
   function render() {
     const mini = {
@@ -114,6 +153,7 @@ describe("right-panel recovery for a Git working folder", () => {
               hosts={hosts}
               getClient={getClient}
               readSource={readSource}
+              onConnectFiles={onConnectFiles}
               onOpen={onOpen}
             />
           </I18nextProvider>
@@ -146,6 +186,9 @@ describe("right-panel recovery for a Git working folder", () => {
     vi.stubGlobal("React", React);
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     await i18n.changeLanguage("en");
+    await useFilesFolderConnections.persist.rehydrate();
+    useFilesFolderConnections.setState({ connections: {} });
+    mocks.paneRoom.mockReturnValue("source-room");
     getDirectorySuggestions.mockImplementation(async ({ query }: { query: string }) => ({
       entries: query === "~" ? [{ kind: "directory", path: plain }] : [],
       error: null,
@@ -163,7 +206,7 @@ describe("right-panel recovery for a Git working folder", () => {
     vi.unstubAllGlobals();
   });
 
-  it("mounts recovery on the missing local-only Git Files panel and opens the existing Mini room without reassigning the MacBook workspace", async () => {
+  it("keeps the MacBook room and browses and previews the same verified Git path on Mini", async () => {
     mocks.hosts.mockReturnValue([...hosts, { serverId: "offline", label: "Offline test host" }]);
     mocks.useWorkspaceDirectory.mockReturnValue(directory);
     mocks.useWorkspace.mockReturnValue({
@@ -190,15 +233,18 @@ describe("right-panel recovery for a Git working folder", () => {
       pageInfo: { hasMore: false },
     });
     const FilesPanel = filesPanelRegistration.component;
-    act(() =>
-      root.render(
-        <QueryClientProvider client={new QueryClient()}>
-          <I18nextProvider i18n={i18n}>
-            <FilesPanel />
-          </I18nextProvider>
-        </QueryClientProvider>,
-      ),
-    );
+    const queryClient = new QueryClient();
+    const mountFiles = () =>
+      act(() =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <I18nextProvider i18n={i18n}>
+              <FilesPanel />
+            </I18nextProvider>
+          </QueryClientProvider>,
+        ),
+      );
+    mountFiles();
     expect(host.textContent).toContain("ENOENT");
     await click("Choose working folder again");
     expect(button("Offline test host")).toBeUndefined();
@@ -207,13 +253,35 @@ describe("right-panel recovery for a Git working folder", () => {
     expect(host.textContent).toContain("exact previous path on branch main");
     expect(host.textContent).toContain("original workspace has no saved Git remote");
     expect(host.textContent).not.toContain("Git repository and branch checked.");
-    expect(host.textContent).toContain("conversations stay where they are");
+    expect(host.textContent).toContain(
+      "current conversation and its execution host stay unchanged",
+    );
     expect(mocks.navigateToWorkspace).not.toHaveBeenCalled();
-    await click("Open workspace here");
-    expect(mocks.navigateToWorkspace).toHaveBeenCalledExactlyOnceWith({
-      serverId: "mini",
-      workspaceId: "mini-room",
+    await click("Connect Files tab");
+    expect(host.textContent).toContain(`Files from mini:${directory}`);
+    await click("README.md");
+    expect(host.textContent).toContain(`Preview from mini:${directory}/README.md`);
+    await click("Back");
+    expect(host.textContent).toContain(`Files from mini:${directory}`);
+    await vi.waitFor(async () => {
+      const saved = await useFilesFolderConnections.persist
+        .getOptions()
+        .storage?.getItem("neko-files-folder-connections");
+      expect(Object.values(saved?.state.connections ?? {})).toEqual([
+        { serverId: "mini", directory, label: "Mac mini" },
+      ]);
     });
+    act(() => root.render(null));
+    mocks.paneRoom.mockReturnValue("another-room");
+    mountFiles();
+    expect(host.textContent).toContain("ENOENT");
+    mocks.paneRoom.mockReturnValue("source-room");
+    mountFiles();
+    expect(host.textContent).toContain(`Files from mini:${directory}`);
+    await click("Original folder");
+    expect(host.textContent).toContain("ENOENT");
+    expect(mocks.navigateToWorkspace).not.toHaveBeenCalled();
+    expect(fetchWorkspaces).not.toHaveBeenCalled();
     expect(mocks.origin.reassignWorkspaceFolder).not.toHaveBeenCalled();
     expect(createWorkspace).not.toHaveBeenCalled();
   });
@@ -227,11 +295,13 @@ describe("right-panel recovery for a Git working folder", () => {
     await chooseMini();
     await click("Check the previous path on this host");
     expect(host.textContent).toContain("Git repository and branch checked.");
-    expect(host.textContent).toContain("conversations stay where they are");
+    expect(host.textContent).toContain(
+      "current conversation and its execution host stay unchanged",
+    );
     expect(getCheckoutStatus).toHaveBeenCalledExactlyOnceWith(directory);
     expect(fetchWorkspaces).not.toHaveBeenCalled();
     expect(onOpen).not.toHaveBeenCalled();
-    await click("Open workspace here");
+    await click("Start separate work");
     expect(getCheckoutStatus).toHaveBeenCalledTimes(2);
     expect(getClient.mock.calls.every(([id]) => id === "mini")).toBe(true);
     expect(onOpen).toHaveBeenCalledExactlyOnceWith("mini", { workspaceId: "mini-room" });
@@ -244,7 +314,7 @@ describe("right-panel recovery for a Git working folder", () => {
     await chooseMini();
     await click("Check the previous path on this host");
     expect(host.textContent).toContain("could not be verified as the original Git checkout");
-    expect(button("Open workspace here")).toBeUndefined();
+    expect(button("Start separate work")).toBeUndefined();
     expect(createWorkspace).not.toHaveBeenCalled();
   });
 
@@ -259,7 +329,7 @@ describe("right-panel recovery for a Git working folder", () => {
     await click("Check this folder");
     expect(host.textContent).toContain("Verified non-Git folder.");
     expect(createWorkspace).not.toHaveBeenCalled();
-    await click("Open workspace here");
+    await click("Start separate work");
     expect(listDirectory).toHaveBeenCalledWith(plain, ".");
     expect(createWorkspace).toHaveBeenCalledExactlyOnceWith({
       source: { kind: "directory", path: plain },

@@ -678,8 +678,10 @@ export const en = {
             "This host has Git at the exact previous path on branch {{branch}}. The original workspace has no saved Git remote to compare. Open it only if this is your moved folder.",
           plainVerified: "Verified non-Git folder.",
           keepHistory:
-            "The original workspace and its conversations stay where they are. This opens or creates a workspace on the selected host.",
-          openTarget: "Open workspace here",
+            "Connect only the Files tab to this folder. Your current conversation and its execution host stay unchanged.",
+          connectFiles: "Connect Files tab",
+          resetFiles: "Original folder",
+          openTarget: "Start separate work",
           wrongGit: "This folder could not be verified as the original Git checkout.",
           notPlain: "This folder is in a Git checkout. Choose a folder outside it.",
           ambiguous:

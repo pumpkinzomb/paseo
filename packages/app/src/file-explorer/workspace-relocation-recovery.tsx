@@ -22,6 +22,7 @@ import {
   openWorkspaceRecoveryTarget,
 } from "./workspace-relocation-host";
 import { previewWorkspaceRecovery } from "./workspace-relocation-operation";
+import type { FilesFolderConnection } from "./files-folder-connections";
 import type {
   WorkspaceRecoveryPlan,
   WorkspaceRecoverySource,
@@ -53,10 +54,12 @@ export function WorkspaceRelocationRecovery({
   serverId,
   workspaceId,
   workspaceRoot,
+  onConnectFiles,
 }: {
   serverId: string;
   workspaceId: string;
   workspaceRoot: string;
+  onConnectFiles: (folder: FilesFolderConnection) => void;
 }) {
   const hosts = useHosts();
   const ids = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
@@ -83,6 +86,7 @@ export function WorkspaceRelocationRecovery({
       hosts={connected}
       readSource={readSource}
       getClient={getConnectedClient}
+      onConnectFiles={onConnectFiles}
       onOpen={showRecoveredWorkspace}
     />
   );
@@ -108,12 +112,14 @@ export function WorkspaceRelocationRecoveryView({
   hosts,
   readSource,
   getClient,
+  onConnectFiles,
   onOpen,
 }: {
   oldFolder: string;
   hosts: readonly TargetHost[];
   readSource: () => WorkspaceRecoverySource | null;
   getClient: (id: string) => DaemonClient | null;
+  onConnectFiles: (folder: FilesFolderConnection) => void;
   onOpen: (id: string, result: TargetResult) => void;
 }) {
   const { t } = useTranslation();
@@ -207,10 +213,17 @@ export function WorkspaceRelocationRecoveryView({
     setReview(null);
     setError(null);
   }, []);
-  const confirmReview = useCallback(() => {
+  const connectFiles = useCallback(() => {
+    if (review && target)
+      void run(async () => {
+        const folder = await review.confirmFiles();
+        if (mounted.current) onConnectFiles({ ...folder, label: target.label });
+      });
+  }, [onConnectFiles, review, run, target]);
+  const openWorkspace = useCallback(() => {
     if (review)
       void run(async () => {
-        await review.confirm();
+        await review.openWorkspace();
       });
   }, [review, run]);
 
@@ -255,7 +268,8 @@ export function WorkspaceRelocationRecoveryView({
           disabled={disabled}
           busy={busy}
           onBack={cancelReview}
-          onConfirm={confirmReview}
+          onConnectFiles={connectFiles}
+          onOpenWorkspace={openWorkspace}
         />
       ) : (
         <RecoveryTargetSelector
@@ -300,14 +314,16 @@ function RecoveryPreview({
   disabled,
   busy,
   onBack,
-  onConfirm,
+  onConnectFiles,
+  onOpenWorkspace,
 }: {
   target: TargetHost;
   review: VerifiedTarget;
   disabled: boolean;
   busy: boolean;
   onBack: () => void;
-  onConfirm: () => void;
+  onConnectFiles: () => void;
+  onOpenWorkspace: () => void;
 }) {
   const { t } = useTranslation();
   let verificationKey:
@@ -331,7 +347,10 @@ function RecoveryPreview({
       <Text style={styles.label}>
         {t("workspace.fileExplorer.folderRecovery.relocation.keepHistory")}
       </Text>
-      <Button variant="outline" size="sm" disabled={disabled} onPress={onConfirm}>
+      <Button variant="outline" size="sm" disabled={disabled} onPress={onConnectFiles}>
+        {t("workspace.fileExplorer.folderRecovery.relocation.connectFiles")}
+      </Button>
+      <Button variant="ghost" size="sm" disabled={disabled} onPress={onOpenWorkspace}>
         {t("workspace.fileExplorer.folderRecovery.relocation.openTarget")}
       </Button>
       <Button variant="ghost" size="sm" disabled={busy} onPress={onBack}>

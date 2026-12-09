@@ -679,8 +679,10 @@ export const ko: TranslationResources = {
             "이 호스트의 이전 경로에서 Git 브랜치 {{branch}}를 확인했어요. 기존 작업공간에 저장된 원격 저장소 정보가 없으니, 직접 옮긴 폴더가 맞을 때만 열어주세요.",
           plainVerified: "Git에 속하지 않은 폴더를 확인했어요.",
           keepHistory:
-            "기존 작업방과 대화는 그대로 남아요. 선택한 호스트의 작업방을 열거나 새로 만들어요.",
-          openTarget: "여기서 작업방 열기",
+            "오른쪽 파일 탭만 이 폴더에 연결해요. 현재 대화와 에이전트 실행 호스트는 그대로예요.",
+          connectFiles: "파일 탭 연결",
+          resetFiles: "원래 폴더",
+          openTarget: "별도 작업 시작",
           wrongGit: "기존과 같은 Git 체크아웃인지 확인할 수 없어요.",
           notPlain: "Git에 속한 폴더예요. Git 체크아웃 밖의 폴더를 골라 주세요.",
           ambiguous: "이 폴더를 쓰는 작업방이 여러 개예요. 사이드바에서 기존 작업방을 골라 주세요.",
