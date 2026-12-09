@@ -28,6 +28,38 @@ const residentWebviewSizesByBrowserId = new Map<string, { width: number; height:
 interface BrowserWebviewElement extends HTMLElement {
   src: string;
   getWebContentsId(): number;
+  setAudioMuted?(muted: boolean): void;
+}
+
+const guestAudio = new WeakMap<HTMLElement, { presented: boolean; agentScoped: boolean }>();
+
+function syncGuestAudio(webview: HTMLElement): void {
+  const state = guestAudio.get(webview);
+  if (!state) return;
+  try {
+    (webview as BrowserWebviewElement).setAudioMuted?.(state.agentScoped || !state.presented);
+  } catch {
+    // Electron's guest ID can be unavailable during attachment or replacement.
+    // The attachment, ready and registration listeners retry with the latest state.
+  }
+}
+
+function trackGuestAudio(webview: HTMLElement, agentScoped: boolean): void {
+  if (guestAudio.has(webview)) return;
+  guestAudio.set(webview, { presented: false, agentScoped });
+  const sync = () => syncGuestAudio(webview);
+  webview.addEventListener("did-attach", sync);
+  webview.addEventListener("dom-ready", sync);
+  webview.addEventListener("paseo-profile-registered", sync);
+  sync();
+}
+
+function setGuestPresented(webview: HTMLElement, presented: boolean): void {
+  const state = guestAudio.get(webview);
+  if (state && state.presented !== presented) {
+    state.presented = presented;
+    syncGuestAudio(webview);
+  }
 }
 
 interface BrowserWebviewIdentity {
@@ -356,6 +388,7 @@ export function presentBrowserWebview(
     surface.appendChild(webview);
   }
   residentWebviewsByBrowserId.set(normalizedBrowserId, webview);
+  setGuestPresented(webview, true);
   if (stableGuests.has(webview)) {
     clearResidentWebviewParkingStyle(webview);
     webview.style.position = "absolute";
@@ -430,6 +463,7 @@ export function prepareBrowserWebview(
 ): void {
   const browser = getBrowserBridge(input.profileHost);
   const targetPartition = input.partition ?? browser.profilePartition ?? "persist:paseo-browser";
+  trackGuestAudio(webview, Boolean(input.agentScope));
   webview.setAttribute(BROWSER_ID_ATTRIBUTE, input.browserId);
   webview.setAttribute("partition", targetPartition);
   webview.setAttribute("webpreferences", "transparent=no");
@@ -549,6 +583,7 @@ export function takeResidentBrowserWebview(browserId: string): HTMLElement | nul
 }
 
 export function releaseResidentBrowserWebview(browserId: string, webview: HTMLElement): void {
+  setGuestPresented(webview, false);
   disposeStableGuestPlacement(webview);
   hideBrowserAutomationPointer(webview);
   const normalizedBrowserId = trimNonEmpty(browserId);

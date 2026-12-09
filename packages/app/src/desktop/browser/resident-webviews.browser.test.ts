@@ -121,6 +121,86 @@ describe("resident browser webviews", () => {
     clearResidentBrowserWebviewsForTests();
   });
 
+  it("mutes parked projects and restores sound only for the presented browser without remount", () => {
+    const anchor = document.createElement("div");
+    document.body.append(anchor);
+    try {
+      const setup = (id: string) => {
+        const guest = ensureResidentBrowserWebview({
+          browserId: id,
+          serverId: "server-a",
+          workspaceId: id,
+          url: "https://example.test",
+          keepGuestMounted: true,
+          profileHost,
+        })!;
+        const setAudioMuted = vi.fn();
+        Object.assign(guest, { setAudioMuted });
+        guest.dispatchEvent(new Event("dom-ready"));
+        return { guest, setAudioMuted, surface: guest.parentElement };
+      };
+      const first = setup("project-first");
+      const second = setup("project-second");
+      expect(first.setAudioMuted).toHaveBeenLastCalledWith(true);
+      expect(second.setAudioMuted).toHaveBeenLastCalledWith(true);
+
+      presentBrowserWebview("project-first", first.guest, anchor, anchor, { mode: "responsive" });
+      expect(first.setAudioMuted).toHaveBeenLastCalledWith(false);
+      expect(second.setAudioMuted).toHaveBeenLastCalledWith(true);
+
+      // Switching to a room with no open browser parks the previous guest.
+      releaseResidentBrowserWebview("project-first", first.guest);
+      expect(first.setAudioMuted).toHaveBeenLastCalledWith(true);
+      expect(first.guest.parentElement).toBe(first.surface);
+      expect(first.guest.isConnected).toBe(true);
+
+      presentBrowserWebview("project-second", second.guest, anchor, anchor, { mode: "responsive" });
+      expect(second.setAudioMuted).toHaveBeenLastCalledWith(false);
+      expect(first.setAudioMuted).toHaveBeenLastCalledWith(true);
+      presentBrowserWebview(
+        "project-second",
+        second.guest,
+        anchor,
+        anchor,
+        { mode: "responsive" },
+        false,
+      );
+      expect(second.setAudioMuted).toHaveBeenLastCalledWith(true);
+      presentBrowserWebview("project-first", first.guest, anchor, anchor, { mode: "responsive" });
+      expect(first.setAudioMuted).toHaveBeenLastCalledWith(false);
+      expect(first.guest.parentElement).toBe(first.surface);
+    } finally {
+      anchor.remove();
+    }
+  });
+
+  it("replays the latest audio policy after attachment and never unmutes private agent guests", () => {
+    const anchor = document.createElement("div");
+    document.body.append(anchor);
+    try {
+      const guest = document.createElement("webview");
+      let ready = false;
+      const setAudioMuted = vi.fn((_muted: boolean) => {
+        if (!ready) throw new Error("guest ID unavailable");
+      });
+      Object.assign(guest, { setAudioMuted });
+      prepareBrowserWebview(guest, {
+        browserId: "private-agent",
+        serverId: "server-a",
+        workspaceId: "private-project",
+        profileHost,
+        agentScope: { serverId: "server-a", workspaceId: "private-project", agentId: "agent-a" },
+      });
+      presentBrowserWebview("private-agent", guest, anchor, anchor, { mode: "responsive" });
+      ready = true;
+      guest.dispatchEvent(new Event("dom-ready"));
+      expect(setAudioMuted).toHaveBeenLastCalledWith(true);
+      expect(setAudioMuted.mock.calls.every(([muted]) => muted)).toBe(true);
+    } finally {
+      anchor.remove();
+    }
+  });
+
   it("shows an input-transparent automation pointer on the same presented guest only", () => {
     const clip = document.createElement("div");
     clip.dataset.testid = "browser-webview-clip-preview";
