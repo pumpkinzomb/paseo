@@ -124,6 +124,7 @@ describe("resident browser webviews", () => {
 
   it("mutes parked projects and restores sound only for the presented browser without remount", () => {
     const anchor = document.createElement("div");
+    Object.assign(anchor.style, { width: "220px", height: "140px" });
     document.body.append(anchor);
     try {
       const setup = (id: string) => {
@@ -558,6 +559,56 @@ describe("resident browser webviews", () => {
       mode: "responsive",
     });
     expect(webview.parentElement).toBe(permanentParent);
+  });
+
+  it("keeps the retained guest physically clipped and follows a same-size pane shift", async () => {
+    const clip = document.createElement("div");
+    const anchor = document.createElement("div");
+    Object.assign(clip.style, {
+      position: "fixed",
+      left: "40px",
+      top: "80px",
+      width: "180px",
+      height: "180px",
+      overflow: "hidden",
+    });
+    Object.assign(anchor.style, {
+      position: "relative",
+      left: "-40px",
+      width: "260px",
+      height: "100%",
+    });
+    clip.appendChild(anchor);
+    document.body.appendChild(clip);
+    try {
+      const id = "retained-clip-shift";
+      const guest = ensureResidentBrowserWebview({
+        browserId: id,
+        serverId: "server",
+        workspaceId: "room",
+        url: "https://example.test",
+        keepGuestMounted: true,
+        profileHost,
+      })!;
+      presentBrowserWebview(id, guest, anchor, clip, {
+        mode: "fixed",
+        width: 260,
+        height: 180,
+      });
+      const surface = guest.parentElement!;
+      expect(surface.style.clipPath).toBe("");
+      expect(surface.style.overflow).toBe("hidden");
+      expect(surface.style.left).toBe("40px");
+      expect(surface.style.width).toBe("180px");
+      expect(guest.style.left).toBe("-40px");
+      expect(guest.style.width).toBe("260px");
+      clip.style.left = "120px";
+      await expect.poll(() => surface.style.left).toBe("120px");
+      expect(guest.parentElement).toBe(surface);
+      expect(guest.style.left).toBe("-40px");
+    } finally {
+      clip.remove();
+    }
   });
 
   it("clips an oversized fixed viewport to its pane without resizing the webview", () => {

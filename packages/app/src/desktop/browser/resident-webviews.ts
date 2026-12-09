@@ -336,49 +336,110 @@ export function applyInactiveBrowserWebviewViewport(
 }
 
 /** Electron disconnects the guest on DOM reparent, even when its element is reused. */
-function positionStableGuest(webview: HTMLElement, anchor: HTMLElement, clip: HTMLElement): void {
+function positionStableGuest(
+  webview: HTMLElement,
+  anchor: HTMLElement,
+  clip: HTMLElement,
+  viewport: BrowserViewport,
+): void {
   const surface = webview.parentElement;
   const view = anchor.ownerDocument.defaultView;
   if (!surface || !view) return;
+
+  let frameObserver: IntersectionObserver | undefined;
+  let frameBoundsKey = "";
+  let paint: number | null = null;
+  let disposed = false;
+
+  // ResizeObserver does not see a pane moving without a size change (for
+  // example, a workspace split sliding as the sidebar opens).
+  const trackFramePosition = (frame: DOMRect) => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const edges = [
+      Math.max(0, Math.floor(frame.top)),
+      Math.max(0, Math.floor(view.innerWidth - frame.right)),
+      Math.max(0, Math.floor(view.innerHeight - frame.bottom)),
+      Math.max(0, Math.floor(frame.left)),
+    ];
+    const key = edges.join(":");
+    if (key === frameBoundsKey) return;
+    frameBoundsKey = key;
+    frameObserver?.disconnect();
+    frameObserver = new IntersectionObserver(requestSync, {
+      rootMargin: edges.map((edge) => `${-edge}px`).join(" "),
+      threshold: 1,
+    });
+    frameObserver.observe(clip);
+  };
+
   const sync = () => {
+    paint = null;
+    if (disposed) return;
     const bounds = anchor.getBoundingClientRect();
     const frame = clip.getBoundingClientRect();
-    const left = Math.max(0, frame.left, bounds.left);
-    const top = Math.max(0, frame.top, bounds.top);
-    const right = Math.min(view.innerWidth, frame.right, bounds.right);
-    const bottom = Math.min(view.innerHeight, frame.bottom, bounds.bottom);
-    if (!anchor.isConnected || right <= left || bottom <= top) {
+    const left = Math.ceil(Math.max(0, frame.left, bounds.left));
+    const top = Math.ceil(Math.max(0, frame.top, bounds.top));
+    const right = Math.floor(Math.min(view.innerWidth, frame.right, bounds.right));
+    const bottom = Math.floor(Math.min(view.innerHeight, frame.bottom, bounds.bottom));
+    if (!anchor.isConnected || !clip.isConnected || right <= left || bottom <= top) {
+      setGuestPresented(webview, false);
       hideBrowserAutomationPointer(webview);
       applyParkedBrowserSurfaceStyle(surface, webview);
       return;
     }
+    trackFramePosition(frame);
+
+    // Clip with the actual native webview container bounds, not a CSS mask
+    // over an oversized surface. Keep the guest mounted at its full viewport.
+    Object.assign(surface.style, {
+      left: `${left}px`,
+      top: `${top}px`,
+      width: `${right - left}px`,
+      height: `${bottom - top}px`,
+      overflow: "hidden",
+      pointerEvents: "auto",
+      clipPath: "",
+    });
+    applyBrowserWebviewDimensions(webview, viewport.mode === "responsive" ? bounds : viewport);
+    webview.style.left = `${Math.round(bounds.left - left)}px`;
+    webview.style.top = `${Math.round(bounds.top - top)}px`;
+
     surface.removeAttribute("aria-hidden");
     surface.removeAttribute("inert");
     surface.removeAttribute("tabindex");
     surface.dataset.paseoPresentedGuest = "true";
-    Object.assign(surface.style, {
-      left: `${bounds.left}px`,
-      top: `${bounds.top}px`,
-      width: `${bounds.width}px`,
-      height: `${bounds.height}px`,
-      pointerEvents: "auto",
-      visibility: "visible",
-      clipPath: `inset(${top - bounds.top}px ${bounds.right - right}px ${bounds.bottom - bottom}px ${left - bounds.left}px)`,
-    });
+    surface.style.visibility = "visible";
+    setGuestPresented(webview, true);
     presentBrowserAutomationPointer(webview);
   };
-  // Use one observer/listener set per presentation, including scrolling ancestors.
+
+  function requestSync() {
+    if (!disposed && paint === null) paint = view!.requestAnimationFrame(sync);
+  }
+
   stablePlacement.get(webview)?.dispose();
-  const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(sync);
+  const resize =
+    typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(requestSync);
   resize?.observe(anchor);
   resize?.observe(clip);
-  view.addEventListener("resize", sync);
-  view.addEventListener("scroll", sync, true);
+  // Watch only the pane's own layout attributes, not streaming content or
+  // the resident surface's writes. The actual rect is read on the next paint.
+  const layout =
+    typeof MutationObserver === "undefined" ? undefined : new MutationObserver(requestSync);
+  for (let node: HTMLElement | null = anchor; node; node = node.parentElement) {
+    layout?.observe(node, { attributes: true, attributeFilter: ["class", "style", "hidden"] });
+  }
+  view.addEventListener("resize", requestSync);
+  view.addEventListener("scroll", requestSync, true);
   stablePlacement.set(webview, {
     dispose() {
+      disposed = true;
+      if (paint !== null) view.cancelAnimationFrame(paint);
+      frameObserver?.disconnect();
       resize?.disconnect();
-      view.removeEventListener("resize", sync);
-      view.removeEventListener("scroll", sync, true);
+      layout?.disconnect();
+      view.removeEventListener("resize", requestSync);
+      view.removeEventListener("scroll", requestSync, true);
     },
   });
   sync();
@@ -414,17 +475,11 @@ export function presentBrowserWebview(
     surface.appendChild(webview);
   }
   residentWebviewsByBrowserId.set(normalizedBrowserId, webview);
-  setGuestPresented(webview, true);
   if (stableGuests.has(webview)) {
-    clearResidentWebviewParkingStyle(webview);
-    webview.style.position = "absolute";
-    webview.style.left = "0";
-    webview.style.top = "0";
-    webview.style.width = viewport.mode === "responsive" ? "100%" : `${viewport.width}px`;
-    webview.style.height = viewport.mode === "responsive" ? "100%" : `${viewport.height}px`;
-    positionStableGuest(webview, anchor, clip);
+    positionStableGuest(webview, anchor, clip, viewport);
     return;
   }
+  setGuestPresented(webview, true);
   const anchorBounds = anchor.getBoundingClientRect();
   const clipBounds = clip.getBoundingClientRect();
   const left = Math.max(anchorBounds.left, clipBounds.left);
