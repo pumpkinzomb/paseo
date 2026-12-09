@@ -565,6 +565,7 @@ describe("resident browser webviews", () => {
   it("uses the actual pane parent for visible user guests without reparenting on tab switch", () => {
     const clip = document.createElement("div");
     const anchor = document.createElement("div");
+    clip.dataset.testid = "browser-webview-clip-pane-owned";
     Object.assign(clip.style, {
       position: "fixed",
       left: "40px",
@@ -601,7 +602,12 @@ describe("resident browser webviews", () => {
       expect(clip.style.overflow).toBe("hidden");
       expect(document.getElementById(RESIDENT_HOST_ID)).toBeNull();
       expect(mute).toHaveBeenLastCalledWith(false);
+      expect(anchor.style.position).toBe("relative");
+      showBrowserAutomationPointer(guest, 60, 30);
+      expect(anchor.querySelector("[data-automation-pointer]")).not.toBeNull();
       paint(false);
+      showBrowserAutomationPointer(guest, 65, 35);
+      expect(anchor.querySelector("[data-automation-pointer]")).toBeNull();
       expect(guest.parentElement).toBe(anchor);
       expect(guest.style.visibility).toBe("hidden");
       expect(mute).toHaveBeenLastCalledWith(true);

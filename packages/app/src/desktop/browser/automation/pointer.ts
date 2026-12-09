@@ -1,4 +1,8 @@
-type Point = { x: number; y: number; pressed: boolean };
+interface Point {
+  x: number;
+  y: number;
+  pressed: boolean;
+}
 const points = new WeakMap<HTMLElement, Point>();
 const indicators = new WeakMap<HTMLElement, HTMLElement>();
 
@@ -30,7 +34,8 @@ export function presentBrowserAutomationPointer(webview: HTMLElement): void {
   if (!point || !anchor) return;
   if (
     anchor.dataset.paseoPresentedGuest !== "true" &&
-    !anchor.closest('[data-testid^="browser-webview-clip-"]')
+    (anchor.dataset.paseoPaneOwnsGuest === "true" ||
+      !anchor.closest('[data-testid^="browser-webview-clip-"]'))
   )
     return;
   const { x, y, pressed } = point;

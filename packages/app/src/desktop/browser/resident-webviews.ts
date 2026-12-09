@@ -544,6 +544,10 @@ export function showPaneOwnedBrowserWebview(
   clip.style.overflow = "hidden";
   clip.style.contain = "paint";
   clip.style.isolation = "isolate";
+  anchor.style.position = "relative";
+  anchor.dataset.paseoPaneOwnsGuest = "true";
+  if (isPresented) anchor.dataset.paseoPresentedGuest = "true";
+  else delete anchor.dataset.paseoPresentedGuest;
   if (webview.parentElement !== anchor) anchor.appendChild(webview);
   residentWebviewsByBrowserId.set(normalized, webview);
   const parked = residentSurfacesByBrowserId.get(normalized);
