@@ -9,6 +9,8 @@ import type { PluginWorktreeManagerRuntime } from "./plugins/runtime.js";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 
+import { selectNewProjectPlacement } from "./project-worktree-volume.js";
+import { resolveTaskWorktreeVolume, type TaskWorktreeVolumePorts } from "./task-worktree-volume.js";
 import type { WorkspaceGitService } from "./workspace-git-service.js";
 import { getRealpathAwareRelativePath } from "../utils/path.js";
 import type { PersistedWorkspaceRecord } from "./workspace-registry.js";
@@ -83,6 +85,8 @@ export interface CreatePaseoWorktreeDeps extends CreateWorktreeCoreDeps {
     WorkspaceProvisioningService,
     "createWorkspaceForWorktree" | "findRegisteredProjectForWorktree"
   >;
+  taskWorktreeVolumePorts?: TaskWorktreeVolumePorts;
+  probePreferredVolume?: typeof selectNewProjectPlacement;
   /** Native private rollout port; unset until archive/restore and recovery are verified. */
   ownerPlacement?: (
     input: CreatePaseoWorktreeInput & { ownerStorageAdmission: OwnerTaskStorageAdmission },
@@ -102,9 +106,9 @@ async function createPaseoWorktreeWithPriority(
 ): Promise<CreatePaseoWorktreeResult> {
   const external = await placeNativeOwnerWorktree(input, deps.ownerPlacement);
   if (external) return external;
-  await assertInternalWorktreePlacementAllowed(input, deps);
+  const placement = await resolveStandardWorktreePlacement(input, deps);
   const workspaceCwdPlan = await planWorkspaceCwdForWorktree(input.cwd, deps.workspaceGitService);
-  const createdWorktree = await createWorktreeCore(input, deps);
+  const createdWorktree = await createWorktreeCore(placement, deps);
   try {
     if (createdWorktree.created) {
       await deps.lifecycle?.wait("worktree.create.after", {
@@ -170,7 +174,7 @@ async function createPaseoWorktreeWithPriority(
         worktreePath: createdWorktree.worktree.worktreePath,
         teardownCwds: [],
         paseoHome: input.paseoHome,
-        worktreesBaseRoot: input.worktreesRoot,
+        worktreesBaseRoot: placement.worktreesRoot,
         worktreeManagers: deps.worktreeManagers,
         worktreeManagerPluginId: createdWorktree.worktree.worktreeManagerPluginId ?? null,
         removeReason: "rollback",
@@ -181,34 +185,70 @@ async function createPaseoWorktreeWithPriority(
   }
 }
 
-/** A route without an external allocator must not silently ignore the project's choice. */
-async function assertInternalWorktreePlacementAllowed(
+/** Ordinary delegated worktrees are real Git checkouts, not donor-backed
+ * native owner tasks. They can still use the same registered volume. */
+async function resolveStandardWorktreePlacement(
   input: CreatePaseoWorktreeInput,
   deps: CreatePaseoWorktreeDeps,
-): Promise<void> {
-  if (input.storageChoice === "internal") return;
-  const project = await deps.workspaceProvisioning.findRegisteredProjectForWorktree({
-    sourceCwd: resolve(input.cwd),
-    projectId: input.projectId,
-    repoRoot: input.projectId ? "" : await resolveWorktreeRepoRoot(input, deps.workspaceGitService),
-  });
+): Promise<CreateWorktreeCoreInput> {
+  const repoRoot = await resolveWorktreeRepoRoot(input, deps.workspaceGitService);
+  const project =
+    input.storageChoice === "internal"
+      ? null
+      : await deps.workspaceProvisioning.findRegisteredProjectForWorktree({
+          sourceCwd: resolve(input.cwd),
+          projectId: input.projectId,
+          repoRoot,
+        });
   const storage = project?.projectStorageLocations;
-  if (!storage?.preferredLocationId) return;
-  const selected = storage.locations.find(
-    (location) => location.id === storage.preferredLocationId,
+  const selected = storage?.preferredLocationId
+    ? storage.locations.find((location) => location.id === storage.preferredLocationId)
+    : undefined;
+  if (storage?.preferredLocationId && !selected)
+    throw Error(
+      "The project's preferred SSD is not registered. Choose a storage location before retrying.",
+    );
+  const profile = selected?.placement;
+  const checked = profile
+    ? await (deps.probePreferredVolume ?? selectNewProjectPlacement)(profile).catch((cause) => {
+        throw new Error(
+          `The project's preferred SSD at ${profile.mount} could not be verified. Reconnect it or choose another storage location. No internal worktree was created.`,
+          { cause },
+        );
+      })
+    : null;
+  if (profile && checked?.kind !== "external")
+    throw Error(
+      `The project's preferred SSD at ${profile.mount} is not mounted. Reconnect it or choose another storage location. No internal worktree was created.`,
+    );
+
+  const selectedRoot = await resolveTaskWorktreeVolume(
+    {
+      ...input,
+      repoRoot,
+      preferredRoot: profile?.worktreesRoot,
+    },
+    deps.taskWorktreeVolumePorts,
   );
-  const location = selected?.placement.mount;
-  const detail =
-    input.action === "checkout" || input.checkoutSource || input.githubPrNumber !== undefined
-      ? "this checkout operation does not support the project's external allocator"
-      : deps.ownerPlacement && input.ownerStorageAdmission
-        ? "the preferred external volume is not mounted or its active preference changed"
-        : "this request has no authorized external allocator (agent, scheduled or unsupported client route)";
-  throw Error(
-    `Cannot create a worktree on the preferred SSD${location ? ` (${location})` : ""}: ${detail}. ` +
-      "No internal worktree was created. Use an authenticated owner New Task with the SSD mounted, " +
-      "or explicitly select internal storage.",
-  );
+  if (!selectedRoot) {
+    if (profile) throw Error("The project's preferred SSD has an invalid worktree root.");
+    return input;
+  }
+  const pinned = checked?.kind === "external" ? checked : null;
+  return {
+    ...input,
+    worktreesRoot: selectedRoot.root,
+    taskWorktreeVolume: {
+      async assertDirectory(directory) {
+        await pinned?.assertCurrent();
+        await selectedRoot.volume.assertDirectory(directory);
+      },
+      async prepareParent(directory) {
+        await pinned?.assertCurrent();
+        await selectedRoot.volume.prepareParent(directory);
+      },
+    },
+  };
 }
 
 async function placeNativeOwnerWorktree(

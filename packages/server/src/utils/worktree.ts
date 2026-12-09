@@ -4,6 +4,7 @@ import { copyFile, mkdir, readdir, rm, stat } from "fs/promises";
 import { join, basename, dirname, isAbsolute, resolve, sep } from "path";
 import net from "node:net";
 import { createHash } from "node:crypto";
+import type { TaskWorktreeVolume } from "../server/task-worktree-volume.js";
 import stripAnsi from "strip-ansi";
 import pLimit from "p-limit";
 import { execCommand } from "@getpaseo/plugin/server";
@@ -319,6 +320,7 @@ export interface CreateWorktreeOptions {
   paseoHome?: string;
   worktreesRoot?: string;
   worktreePath?: string;
+  taskWorktreeVolume?: TaskWorktreeVolume;
 }
 
 export class BranchAlreadyCheckedOutError extends Error {
@@ -1944,6 +1946,7 @@ async function createWorktreeAtRepositoryRoot({
   paseoHome,
   worktreesRoot,
   worktreePath: explicitWorktreePath,
+  taskWorktreeVolume,
 }: CreateWorktreeOptions): Promise<
   Omit<CreatedWorktree, "branchName"> & { branchName: string | null }
 > {
@@ -1968,13 +1971,35 @@ async function createWorktreeAtRepositoryRoot({
     let worktreePath =
       explicitWorktreePath ??
       (await resolveDefaultWorktreePath({ cwd, paseoHome, worktreesRoot, worktreeSlug }));
-    await mkdir(dirname(worktreePath), { recursive: true });
-
-    // Primitive owner for `git worktree add`; callers route through createWorktreeCore.
-    await runGitCommand(["worktree", "add", worktreePath, ...sourcePlan.addArguments], {
-      cwd,
-      timeout: 120_000,
-    });
+    if (taskWorktreeVolume) {
+      const parent = dirname(worktreePath);
+      const commonDir = await getGitCommonDir(cwd);
+      await taskWorktreeVolume.prepareParent(parent);
+      await taskWorktreeVolume.assertDirectory(parent);
+      // A relative child with an external cwd never asks Git to create
+      // the mount point or its complete ancestor path.
+      await runGitCommand(
+        [
+          `--git-dir=${commonDir}`,
+          `--work-tree=${cwd}`,
+          "worktree",
+          "add",
+          ...sourcePlan.addArguments.slice(0, -1),
+          "--",
+          basename(worktreePath),
+          sourcePlan.addArguments.at(-1)!,
+        ],
+        { cwd: parent, timeout: 120_000 },
+      );
+      await taskWorktreeVolume.assertDirectory(worktreePath);
+    } else {
+      await mkdir(dirname(worktreePath), { recursive: true });
+      // Primitive owner for git worktree add; callers route through createWorktreeCore.
+      await runGitCommand(["worktree", "add", worktreePath, ...sourcePlan.addArguments], {
+        cwd,
+        timeout: 120_000,
+      });
+    }
     worktreePath = await normalizePathForOwnership(worktreePath);
 
     if (sourcePlan.branchName) {

@@ -39,6 +39,7 @@ import { runWithRepositoryRoot } from "../utils/git-repository-discovery.js";
 import { runGitCommand, runWithGitCommandPriority } from "../utils/run-git-command.js";
 import { setPaseoWorktreeUntrustedSource } from "../utils/worktree-metadata.js";
 
+import type { TaskWorktreeVolume } from "./task-worktree-volume.js";
 import type { UntrustedWorkspaceSource } from "./workspace-automation-gate.js";
 
 export interface CreateWorktreeCoreInput {
@@ -57,6 +58,7 @@ export interface CreateWorktreeCoreInput {
   firstAgentContext?: FirstAgentContext;
   paseoHome?: string;
   worktreesRoot?: string;
+  taskWorktreeVolume?: TaskWorktreeVolume;
 }
 
 export interface CreateWorktreeCoreDeps {
@@ -156,18 +158,22 @@ async function createWorktreeAtRepositoryRoot(
     ? await deps.lifecycle.before("worktree.create.before", request)
     : request;
   const originalUntrustedSource = worktreeUntrustedSource(intent);
+  if (input.taskWorktreeVolume && transformed.path !== defaultPath)
+    throw Error("A worktree hook changed the configured SSD location; no worktree was created.");
   normalizedSlug = validateWorktreeSlug(transformed.slug);
   intent = creationIntentFromRequest(transformed, intent);
   const untrustedSource = originalUntrustedSource ?? worktreeUntrustedSource(intent);
 
-  const { worktree: managedWorktree, preparedBranchOff } = await tryCreateWithWorktreeManager({
-    repoRoot,
-    transformed,
-    intent,
-    untrusted: Boolean(untrustedSource),
-    input,
-    deps,
-  });
+  const { worktree: managedWorktree, preparedBranchOff } = input.taskWorktreeVolume
+    ? { worktree: undefined, preparedBranchOff: undefined }
+    : await tryCreateWithWorktreeManager({
+        repoRoot,
+        transformed,
+        intent,
+        untrusted: Boolean(untrustedSource),
+        input,
+        deps,
+      });
   const createdWorktree =
     managedWorktree ??
     (await createWorktree({
@@ -178,6 +184,7 @@ async function createWorktreeAtRepositoryRoot(
       preparedBranchOff,
       paseoHome: input.paseoHome,
       worktreesRoot: input.worktreesRoot,
+      taskWorktreeVolume: input.taskWorktreeVolume,
     }));
   if (untrustedSource) {
     await setPaseoWorktreeUntrustedSource(createdWorktree.worktreePath, untrustedSource);

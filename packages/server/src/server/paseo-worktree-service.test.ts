@@ -1,5 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { lstat, mkdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -21,7 +31,12 @@ import {
   type CreatePaseoWorktreeDeps,
 } from "./paseo-worktree-service.js";
 import { readPaseoWorktreeMetadata } from "../utils/worktree-metadata.js";
-import { createWorktree, getPaseoWorktreesRoot } from "../utils/worktree.js";
+import {
+  createWorktree,
+  deletePaseoWorktree,
+  getPaseoWorktreesRoot,
+  listPaseoWorktrees,
+} from "../utils/worktree.js";
 import { isPlatform } from "../test-utils/platform.js";
 import { areEquivalentPaths, createRealpathAwarePathMatcher } from "../utils/path.js";
 import { deriveProjectKey } from "./project-key.js";
@@ -86,6 +101,189 @@ test("creates a worktree and registers it in the source workspace project withou
     updatedAt: expect.any(String),
   });
   expect(events).toEqual([`workspace:${result.workspace.workspaceId}`]);
+});
+
+function mountFixture(tempDir: string, mounted = true) {
+  const root = realpathSync(tempDir);
+  const mountsRoot = path.join(root, "Volumes");
+  const mount = path.join(mountsRoot, "Task SSD");
+  mkdirSync(mountsRoot);
+  if (mounted) mkdirSync(mount);
+  const createDirectory = vi.fn((directory: string) => mkdir(directory));
+  const ports = {
+    mountsRoot,
+    canonical: realpath,
+    mkdir: createDirectory,
+    async stat(file: string) {
+      const observed = await lstat(file);
+      return {
+        isDirectory: () => observed.isDirectory(),
+        ino: observed.ino,
+        dev: file === mount || file.startsWith(mount + path.sep) ? 2 : 1,
+      };
+    },
+  };
+  return { mount, ports, createDirectory };
+}
+
+test("delegated worktrees honor the project's preferred SSD without requiring an owner donor", async () => {
+  const { repoDir, tempDir } = createGitRepo();
+  cleanupPaths.push(tempDir);
+  const { mount, ports } = mountFixture(tempDir);
+  const deps = createDeps();
+  const project = createPersistedProjectRecordForTest({
+    projectId: "prj-ssd",
+    rootPath: repoDir,
+    displayName: "SSD project",
+  });
+  const worktreesRoot = path.join(mount, "tasks");
+  const profile = {
+    mount,
+    worktreesRoot,
+    releases: path.join(mount, "releases"),
+    volumeUuid: "b09150ba-9c30-4576-9afa-1af3fa8eac12",
+  };
+  deps.projects.set(project.projectId, {
+    ...project,
+    projectStorageLocations: {
+      revision: 1,
+      preferredLocationId: "ssd",
+      locations: [{ id: "ssd", placement: profile }],
+    },
+  });
+  const home = path.join(tempDir, ".paseo");
+  const result = await createPaseoWorktree(
+    {
+      cwd: repoDir,
+      projectId: project.projectId,
+      delegatedTaskCreatorAgentId: "lead-fixture",
+      worktreeSlug: "ssd-worker",
+      paseoHome: home,
+    },
+    {
+      ...deps,
+      taskWorktreeVolumePorts: ports,
+      probePreferredVolume: async () => ({
+        kind: "external",
+        profile,
+        assertCurrent: async () => {},
+      }),
+    },
+  );
+  expect(result.worktree.worktreePath.startsWith(worktreesRoot + path.sep)).toBe(true);
+  expect(result.workspace.cwd).toBe(result.worktree.worktreePath);
+  expect(readFileSync(path.join(result.workspace.cwd, "README.md"), "utf8")).toBe("hello\n");
+  expect(existsSync(path.join(home, "worktrees"))).toBe(false);
+  // Listing/removal still recognizes the registered checkout even though the
+  // daemon's default worktree root is not the project's preferred SSD.
+  expect(await listPaseoWorktrees({ cwd: repoDir, paseoHome: home })).toEqual([
+    expect.objectContaining({ path: result.worktree.worktreePath }),
+  ]);
+  await deletePaseoWorktree({
+    cwd: repoDir,
+    paseoHome: home,
+    worktreePath: result.worktree.worktreePath,
+    force: true,
+  });
+  expect(existsSync(result.worktree.worktreePath)).toBe(false);
+});
+
+test("an unavailable configured SSD does not create a shadow mount or an internal worktree", async () => {
+  const { repoDir, tempDir } = createGitRepo();
+  cleanupPaths.push(tempDir);
+  const { mount, ports, createDirectory } = mountFixture(tempDir, false);
+  const home = path.join(tempDir, ".paseo");
+  await expect(
+    createPaseoWorktree(
+      {
+        cwd: repoDir,
+        worktreeSlug: "ssd-worker",
+        paseoHome: home,
+        worktreesRoot: path.join(mount, "tasks"),
+      },
+      {
+        ...createDeps(),
+        taskWorktreeVolumePorts: ports,
+      },
+    ),
+  ).rejects.toThrow(/Worktree SSD is unavailable/);
+  expect(createDirectory).not.toHaveBeenCalled();
+  expect(existsSync(mount)).toBe(false);
+  expect(existsSync(path.join(home, "worktrees"))).toBe(false);
+});
+
+test("a directory on the system disk cannot impersonate the configured volume", async () => {
+  const { repoDir, tempDir } = createGitRepo();
+  cleanupPaths.push(tempDir);
+  const { mount, ports, createDirectory } = mountFixture(tempDir);
+  const root = path.join(mount, "tasks");
+  const spoof = { ...ports, stat: lstat };
+  await expect(
+    createPaseoWorktree(
+      {
+        cwd: repoDir,
+        worktreeSlug: "ssd-worker",
+        paseoHome: path.join(tempDir, ".paseo"),
+        worktreesRoot: root,
+      },
+      { ...createDeps(), taskWorktreeVolumePorts: spoof },
+    ),
+  ).rejects.toThrow(/Worktree SSD is unavailable/);
+  expect(createDirectory).not.toHaveBeenCalled();
+  expect(existsSync(root)).toBe(false);
+});
+
+test("rechecks the volume after lifecycle hooks and never makes a shadow directory after eject", async () => {
+  const { repoDir, tempDir } = createGitRepo();
+  cleanupPaths.push(tempDir);
+  const { mount, ports, createDirectory } = mountFixture(tempDir);
+  const home = path.join(tempDir, ".paseo");
+  const deps = createDeps();
+  const lifecycle = {
+    before: async (_event: string, request: unknown) => {
+      renameSync(mount, mount + "-disconnected-fixture");
+      return request;
+    },
+    wait: async () => {},
+  } as unknown as CreatePaseoWorktreeDeps["lifecycle"];
+  await expect(
+    createPaseoWorktree(
+      {
+        cwd: repoDir,
+        worktreeSlug: "ssd-worker",
+        paseoHome: home,
+        worktreesRoot: path.join(mount, "tasks"),
+      },
+      { ...deps, taskWorktreeVolumePorts: ports, lifecycle },
+    ),
+  ).rejects.toThrow(/Worktree SSD is unavailable/);
+  expect(createDirectory).not.toHaveBeenCalled();
+  expect(existsSync(mount)).toBe(false);
+  expect(existsSync(path.join(home, "worktrees"))).toBe(false);
+});
+
+test("inherits the working Git checkout's SSD when no storage override is configured", async () => {
+  const { repoDir, tempDir } = createGitRepo();
+  cleanupPaths.push(tempDir);
+  const { mount, ports } = mountFixture(tempDir);
+  const checkout = path.join(mount, "repository");
+  renameSync(repoDir, checkout);
+  const home = path.join(tempDir, ".paseo");
+  const result = await createPaseoWorktree(
+    {
+      cwd: checkout,
+      worktreeSlug: "ssd-worker",
+      paseoHome: home,
+    },
+    {
+      ...createDeps(),
+      taskWorktreeVolumePorts: ports,
+    },
+  );
+  expect(
+    result.worktree.worktreePath.startsWith(path.join(mount, ".paseo-worktrees") + path.sep),
+  ).toBe(true);
+  expect(existsSync(path.join(home, "worktrees"))).toBe(false);
 });
 
 test("refreshes a source project that became Git while creating a worktree", async () => {
