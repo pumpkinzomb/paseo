@@ -2825,6 +2825,20 @@ describe("Codex app-server provider", () => {
     const fileSystem = { read: null, write: ["/tmp/report.md"] };
     try {
       await session.connect();
+      appServer.requestAdditionalPermissions({
+        ...params,
+        itemId: "no-active-turn",
+        permissions: { network: null, fileSystem },
+      });
+      await expect(appServer.waitForApprovalDecision("no-active-turn")).resolves.toEqual({
+        scope: "turn",
+        permissions: {},
+      });
+      await session.startTurn("Write a report");
+      await appServer.waitForTurnStart();
+      const turnStarted = waitForNextEvent(session, "thread_started");
+      appServer.startsTurn({ threadId: params.threadId, turnId: params.turnId });
+      await turnStarted;
       for (const behavior of ["allow", "deny"] as const) {
         const pending = waitForNextPermission(session);
         appServer.requestAdditionalPermissions({
@@ -8324,6 +8338,7 @@ describe("Codex app-server provider", () => {
       ? { data: [] }
       : { thread: { id: "original-thread" }, cwd: verified ? workspace : "/different" });
     session.client = { request };
+    Object.assign(asInternals(session), { supportsInstructionSnapshots: true });
     const result = asInternals(session).ensureThreadLoaded();
     if (verified) await expect(result).resolves.toBeUndefined();
     else await expect(result).rejects.toThrow("did not verify the original thread");
@@ -8350,12 +8365,13 @@ describe("Codex app-server provider", () => {
       ? { data: [] }
       : { cwd, thread: { id: "original-thread" } });
     session.client = { request };
+    Object.assign(asInternals(session), { supportsInstructionSnapshots: true });
     await asInternals(session).ensureThreadLoaded();
     expect(request).toHaveBeenCalledWith("thread/resume", expect.objectContaining({
       config: expect.objectContaining({
         approval_policy: "on-request",
         sandbox_mode: "workspace-write",
-        mcp_servers: { paseo: expect.objectContaining({ url: "http://127.0.0.1:3210/mcp" }) },
+        "mcp_servers.paseo": expect.objectContaining({ url: "http://127.0.0.1:3210/mcp" }),
       }),
     }));
   });
@@ -8372,6 +8388,7 @@ describe("Codex app-server provider", () => {
         switch (method) {
           case "thread/loaded/list": return { data: loaded ? [threadId] : [] };
           case "thread/resume": loaded = true; return { cwd, thread: { id: threadId } };
+          case "thread/inject_items": return {};
           case "thread/read": return { thread: {
             id: state === "wrong thread" ? "other-thread" : threadId,
             cwd: state === "wrong cwd" ? "/disconnected/project" : state === "missing cwd" ? undefined : cwd,
@@ -8380,6 +8397,7 @@ describe("Codex app-server provider", () => {
         }
       });
       session.client = { request };
+      Object.assign(asInternals(session), { supportsInstructionSnapshots: true });
       await expect(asInternals(session).ensureThreadLoaded()).resolves.toBeUndefined();
       const reuse = asInternals(session).ensureThreadLoaded();
       if (state === "matching") await expect(reuse).resolves.toBeUndefined();
@@ -8390,6 +8408,7 @@ describe("Codex app-server provider", () => {
           threadId, excludeTurns: true, cwd,
           developerInstructions: expect.stringContaining("current working directory"),
         })],
+        ["thread/inject_items", expect.objectContaining({ threadId })],
         ["thread/loaded/list", {}],
         ["thread/read", { threadId, includeTurns: false }],
       ]);

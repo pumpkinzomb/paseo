@@ -5409,9 +5409,17 @@ export class CodexAppServerAgentSession implements AgentSession {
       model: this.config.model ?? null,
       thinkingOptionId: normalizeCodexThinkingOptionId(this.config.thinkingOptionId) ?? null,
       modeId: this.currentMode ?? null,
-      extra: this.resolvedCollaborationMode
-        ? { collaborationMode: this.resolvedCollaborationMode.name }
-        : undefined,
+      extra:
+        this.resolvedCollaborationMode || this.deps.leadRuntimeStatus
+          ? {
+              ...(this.resolvedCollaborationMode
+                ? { collaborationMode: this.resolvedCollaborationMode.name }
+                : {}),
+              ...(this.deps.leadRuntimeStatus
+                ? { paseoLeadRuntimeStatus: this.deps.leadRuntimeStatus }
+                : {}),
+            }
+          : undefined,
     };
     this.cachedRuntimeInfo = info;
     return { ...info };
@@ -6503,6 +6511,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     const params: Record<string, unknown> = {
       model,
       cwd: this.config.cwd ?? null,
+      ...this.leadBaseInstructions(),
       ...(approvalPolicy && this.providerOptions.approval_policy === undefined
         ? { approvalPolicy }
         : {}),

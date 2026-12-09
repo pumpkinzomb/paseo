@@ -3377,7 +3377,7 @@ test("createAgent injects daemon append system prompt at runtime only", async ()
 
   expect(client.createdConfigs[0]?.systemPrompt).toBe("Agent instructions.");
   expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("Daemon instructions.");
-  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("same-host Paseo CLI or SDK");
+  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("same-host CLI (`paseo`) or SDK");
   expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("verify before repeating");
   expect(snapshot.config).not.toHaveProperty("daemonAppendSystemPrompt");
   expect(record?.config?.systemPrompt).toBe("Agent instructions.");
