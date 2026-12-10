@@ -433,7 +433,8 @@ export const ja: TranslationResources = {
       details: "詳細",
     },
     dictation: {
-      insecureContext: "マイクを使用するには、HTTPS または localhost で Neko Agent を開いてください。",
+      insecureContext:
+        "マイクを使用するには、HTTPS または localhost で Neko Agent を開いてください。",
       unsupported: "このブラウザーでは音声入力を利用できません。",
       noMicrophone: "マイクを接続して、もう一度お試しください。",
       permissionDenied: "マイクへのアクセスを許可して、もう一度お試しください。",
@@ -2043,7 +2044,8 @@ export const ja: TranslationResources = {
         providers: {
           label: "プロバイダー",
           title: "プロバイダー",
-          description: "Neko Agent はこのコンピューターにインストール済みのエージェント CLI を使います",
+          description:
+            "Neko Agent はこのコンピューターにインストール済みのエージェント CLI を使います",
         },
         projects: {
           label: "プロジェクト",
@@ -3689,7 +3691,8 @@ export const ja: TranslationResources = {
       workspaces: {
         unavailable: "ワークスペースを管理するにはこのホストに接続してください",
         archiveAfterMergeTitle: "PR のマージ後にワークスペースをアーカイブ",
-        archiveAfterMergeHint: "プルリクエストがマージされると、未コミットの変更がない Neko Agent のワークスペースを自動でアーカイブします。",
+        archiveAfterMergeHint:
+          "プルリクエストがマージされると、未コミットの変更がない Neko Agent のワークスペースを自動でアーカイブします。",
         archiveUpdateFailed: "ワークスペースの設定を更新できませんでした",
       },
       terminalProfiles: {
@@ -3888,6 +3891,10 @@ export const ja: TranslationResources = {
         updatingTo: "{{version}} に更新中...",
       },
       detail: {
+        museConnect: en.settings.providers.detail.museConnect,
+        museLoginTitle: en.settings.providers.detail.museLoginTitle,
+        museNoWorkspace: en.settings.providers.detail.museNoWorkspace,
+        museLoginFailed: en.settings.providers.detail.museLoginFailed,
         backToProviders: "プロバイダーに戻る",
         notOnHost: "このホストにはこのプロバイダーがありません",
         enabled: "有効",

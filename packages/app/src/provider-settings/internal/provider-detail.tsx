@@ -24,6 +24,8 @@ import {
   type DetailPresence,
 } from "./detail-sections";
 import { DiagnosticSheet } from "./diagnostic-sheet";
+import { isMuseConnectAvailable } from "./muse-connect";
+import { MuseConnectButton } from "./muse-connect-button";
 import { useProviderConfigActions, type ProviderEntry } from "./provider-config";
 import { ProviderModels } from "./provider-models";
 import { ProviderNotice } from "./provider-notice";
@@ -120,7 +122,13 @@ export function ProviderDetail({
 
   return (
     <View testID="provider-detail">
-      {sections.error !== null ? <ProviderErrorAlert label={label} error={sections.error} /> : null}
+      {sections.error !== null ? (
+        <ProviderErrorAlert label={label} error={sections.error}>
+          {isMuseConnectAvailable(provider, sections.error) ? (
+            <MuseConnectButton key={serverId} serverId={serverId} onRefresh={handleRefresh} />
+          ) : null}
+        </ProviderErrorAlert>
+      ) : null}
       <EnabledCard serverId={serverId} entry={entry} />
       <ProviderInstallationSection
         state={shownInstallation}
@@ -158,7 +166,15 @@ function AbsentProvider({ presence }: { presence: Exclude<DetailPresence, { kind
   return <ProviderNotice message={message} testID={`provider-detail-${presence.kind}`} />;
 }
 
-function ProviderErrorAlert({ label, error }: { label: string; error: string }) {
+function ProviderErrorAlert({
+  label,
+  error,
+  children,
+}: {
+  label: string;
+  error: string;
+  children?: React.ReactNode;
+}) {
   const { t } = useTranslation();
   return (
     <View style={settingsStyles.section}>
@@ -167,7 +183,9 @@ function ProviderErrorAlert({ label, error }: { label: string; error: string }) 
         title={t("settings.providers.detail.unavailableTitle", { name: label })}
         description={error || t("settings.providers.diagnostic.unknownError")}
         testID="provider-error"
-      />
+      >
+        {children}
+      </Alert>
     </View>
   );
 }

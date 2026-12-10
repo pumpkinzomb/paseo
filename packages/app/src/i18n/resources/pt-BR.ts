@@ -1868,7 +1868,8 @@ export const ptBR: TranslationResources = {
     },
     rosetta: {
       title: "Baixar a build para Apple Silicon",
-      runningIntel: "Você está executando a build Intel do Neko Agent pelo Rosetta no Apple Silicon.",
+      runningIntel:
+        "Você está executando a build Intel do Neko Agent pelo Rosetta no Apple Silicon.",
       highCpu: "Isso causa alto uso de CPU. Baixe a build para Apple Silicon para corrigir.",
       download: "Baixar",
     },
@@ -3702,7 +3703,8 @@ export const ptBR: TranslationResources = {
       workspaces: {
         unavailable: "Conecte-se a este host para gerenciar workspaces",
         archiveAfterMergeTitle: "Arquivar espaços de trabalho após mesclar um PR",
-        archiveAfterMergeHint: "Arquiva automaticamente os espaços de trabalho do Neko Agent sem alterações pendentes quando a solicitação de pull é mesclada.",
+        archiveAfterMergeHint:
+          "Arquiva automaticamente os espaços de trabalho do Neko Agent sem alterações pendentes quando a solicitação de pull é mesclada.",
         archiveUpdateFailed: "Não foi possível atualizar as configurações do espaço de trabalho",
       },
       terminalProfiles: {
@@ -3900,6 +3902,10 @@ export const ptBR: TranslationResources = {
         updatingTo: "Atualizando para {{version}}...",
       },
       detail: {
+        museConnect: en.settings.providers.detail.museConnect,
+        museLoginTitle: en.settings.providers.detail.museLoginTitle,
+        museNoWorkspace: en.settings.providers.detail.museNoWorkspace,
+        museLoginFailed: en.settings.providers.detail.museLoginFailed,
         backToProviders: "Voltar para provedores",
         notOnHost: "Este provedor não está neste host",
         enabled: "Ativado",

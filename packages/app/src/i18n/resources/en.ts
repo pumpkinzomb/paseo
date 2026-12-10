@@ -4106,6 +4106,11 @@ export const en = {
       detail: {
         backToProviders: "Back to providers",
         notOnHost: "This provider isn't on this host",
+        museConnect: "Connect",
+        museLoginTitle: "Sign in to Muse Code",
+        museNoWorkspace:
+          "No active workspace on this host. Run muse login in that host’s terminal.",
+        museLoginFailed: "Could not open Muse Code login.",
         enabled: "Enabled",
         unavailableTitle: "{{name}} isn't available",
         troubleshooting: "Troubleshooting",

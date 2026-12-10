@@ -3689,7 +3689,8 @@ export const ar: TranslationResources = {
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",
         archiveAfterMergeTitle: "أرشفة مساحات العمل بعد دمج طلب السحب",
-        archiveAfterMergeHint: "أرشفة مساحات عمل Neko Agent التي لا تحتوي على تغييرات غير محفوظة تلقائيًا عند دمج طلب السحب الخاص بها.",
+        archiveAfterMergeHint:
+          "أرشفة مساحات عمل Neko Agent التي لا تحتوي على تغييرات غير محفوظة تلقائيًا عند دمج طلب السحب الخاص بها.",
         archiveUpdateFailed: "تعذّر تحديث إعدادات مساحة العمل",
       },
       terminalProfiles: {
@@ -3883,6 +3884,10 @@ export const ar: TranslationResources = {
         updatingTo: "جارٍ التحديث إلى {{version}}...",
       },
       detail: {
+        museConnect: en.settings.providers.detail.museConnect,
+        museLoginTitle: en.settings.providers.detail.museLoginTitle,
+        museNoWorkspace: en.settings.providers.detail.museNoWorkspace,
+        museLoginFailed: en.settings.providers.detail.museLoginFailed,
         backToProviders: "العودة إلى المزودين",
         notOnHost: "هذا المزود غير موجود على هذا المضيف",
         enabled: "مفعّل",

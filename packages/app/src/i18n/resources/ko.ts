@@ -3962,6 +3962,11 @@ export const ko: TranslationResources = {
       detail: {
         backToProviders: "프로바이더로 돌아가기",
         notOnHost: "이 호스트에 없는 프로바이더입니다",
+        museConnect: "연결",
+        museLoginTitle: "Muse Code 로그인",
+        museNoWorkspace:
+          "이 호스트에 열린 작업공간이 없어요. 해당 호스트의 터미널에서 muse login을 실행해 주세요.",
+        museLoginFailed: "Muse Code 로그인을 열지 못했어요.",
         enabled: "사용",
         unavailableTitle: "{{name}}을(를) 사용할 수 없습니다",
         troubleshooting: "문제 해결",

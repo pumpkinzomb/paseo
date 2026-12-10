@@ -3329,7 +3329,8 @@ export const es: TranslationResources = {
         label: "Actualizaciones de aplicaciones",
         readyToInstall: "Listo para instalar:{{version}}",
         downloadTitle: "Descargar actualización de escritorio",
-        downloadMessage: "Esto descarga e instala la actualización de Neko Agent en esta computadora.",
+        downloadMessage:
+          "Esto descarga e instala la actualización de Neko Agent en esta computadora.",
         downloadConfirm: "Descargar e instalar",
         download: "Descargar",
         downloadTo: "Descargar {{version}}",
@@ -3721,7 +3722,8 @@ export const es: TranslationResources = {
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",
         archiveAfterMergeTitle: "Archivar espacios de trabajo al fusionar una PR",
-        archiveAfterMergeHint: "Archiva automáticamente los espacios de trabajo de Neko Agent sin cambios pendientes al fusionar su solicitud de cambios.",
+        archiveAfterMergeHint:
+          "Archiva automáticamente los espacios de trabajo de Neko Agent sin cambios pendientes al fusionar su solicitud de cambios.",
         archiveUpdateFailed: "No se pudo actualizar la configuración del espacio de trabajo",
       },
       terminalProfiles: {
@@ -3919,6 +3921,10 @@ export const es: TranslationResources = {
         updatingTo: "Actualizando a {{version}}...",
       },
       detail: {
+        museConnect: en.settings.providers.detail.museConnect,
+        museLoginTitle: en.settings.providers.detail.museLoginTitle,
+        museNoWorkspace: en.settings.providers.detail.museNoWorkspace,
+        museLoginFailed: en.settings.providers.detail.museLoginFailed,
         backToProviders: "Volver a proveedores",
         notOnHost: "Este proveedor no está en este host",
         enabled: "Activado",

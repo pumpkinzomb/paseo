@@ -3725,7 +3725,8 @@ export const zhCN: TranslationResources = {
           offlineTitle: "Host 离线",
           offlineMessage: "这个 Host 已离线。Neko Agent 会自动重连，请等它恢复在线后再重启。",
           requestFailedTitle: "错误",
-          requestFailedMessage: "发送重启请求失败。Neko Agent 会自动重连，请在 Host 显示在线后重试。",
+          requestFailedMessage:
+            "发送重启请求失败。Neko Agent 会自动重连，请在 Host 显示在线后重试。",
           closeTerminals: "重启并关闭终端",
           closeTerminalsHint: "重启的同时关闭此主机上的所有终端。",
           closeTerminalsConfirmMessage:
@@ -3733,7 +3734,8 @@ export const zhCN: TranslationResources = {
           dialogFailedMessage: "无法打开重启确认对话框。",
         },
         update: {
-          desktopManagedHint: "此 Daemon 由 Neko Agent Desktop 管理。请在 Host 上更新 Neko Agent Desktop。",
+          desktopManagedHint:
+            "此 Daemon 由 Neko Agent Desktop 管理。请在 Host 上更新 Neko Agent Desktop。",
           title: "Update daemon",
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
@@ -3799,6 +3801,10 @@ export const zhCN: TranslationResources = {
         updatingTo: "正在更新到 {{version}}...",
       },
       detail: {
+        museConnect: en.settings.providers.detail.museConnect,
+        museLoginTitle: en.settings.providers.detail.museLoginTitle,
+        museNoWorkspace: en.settings.providers.detail.museNoWorkspace,
+        museLoginFailed: en.settings.providers.detail.museLoginFailed,
         backToProviders: "返回 Provider 列表",
         notOnHost: "此 Host 上没有这个 Provider",
         enabled: "已启用",

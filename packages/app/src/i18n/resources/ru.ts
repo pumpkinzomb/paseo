@@ -432,7 +432,8 @@ export const ru: TranslationResources = {
       details: "Подробности",
     },
     dictation: {
-      insecureContext: "Чтобы использовать микрофон, откройте Neko Agent по HTTPS или на localhost.",
+      insecureContext:
+        "Чтобы использовать микрофон, откройте Neko Agent по HTTPS или на localhost.",
       unsupported: "Диктовка недоступна в этом браузере.",
       noMicrophone: "Подключите микрофон и попробуйте снова.",
       permissionDenied: "Разрешите доступ к микрофону и попробуйте снова.",
@@ -3715,7 +3716,8 @@ export const ru: TranslationResources = {
       workspaces: {
         unavailable: "Подключитесь к этому хосту, чтобы управлять рабочими пространствами",
         archiveAfterMergeTitle: "Архивировать рабочие области после слияния PR",
-        archiveAfterMergeHint: "Автоматически архивирует рабочие области Neko Agent без незакоммиченных изменений после слияния их запроса на внесение изменений.",
+        archiveAfterMergeHint:
+          "Автоматически архивирует рабочие области Neko Agent без незакоммиченных изменений после слияния их запроса на внесение изменений.",
         archiveUpdateFailed: "Не удалось обновить настройки рабочей области",
       },
       terminalProfiles: {
@@ -3913,6 +3915,10 @@ export const ru: TranslationResources = {
         updatingTo: "Обновление до {{version}}...",
       },
       detail: {
+        museConnect: en.settings.providers.detail.museConnect,
+        museLoginTitle: en.settings.providers.detail.museLoginTitle,
+        museNoWorkspace: en.settings.providers.detail.museNoWorkspace,
+        museLoginFailed: en.settings.providers.detail.museLoginFailed,
         backToProviders: "Назад к провайдерам",
         notOnHost: "Этого провайдера нет на этом хосте",
         enabled: "Включён",
@@ -4074,7 +4080,8 @@ export const ru: TranslationResources = {
         newScript: "Новый скрипт",
         editScript: "Изменить {{name}}",
         runAsService: "Запускать как сервис",
-        serviceHint: "Neko Agent управляет процессом и назначает порт через переменную $PASEO_PORT.",
+        serviceHint:
+          "Neko Agent управляет процессом и назначает порт через переменную $PASEO_PORT.",
         actions: {
           add: "Добавить скрипт",
           edit: "Редактировать",

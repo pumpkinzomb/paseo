@@ -113,6 +113,7 @@ import { shouldRouteWorkspaceUrlToProxiedBrowser } from "@/desktop/browser/proxy
 import { openExternalUrl } from "@/utils/open-external-url";
 
 interface TerminalPaneProps {
+  onTerminalExit?: () => void;
   serverId: string;
   cwd: string;
   terminalId: string;
@@ -268,6 +269,7 @@ function KeyboardToggleButton({
 }
 
 export function TerminalPane({
+  onTerminalExit,
   serverId,
   cwd,
   terminalId,
@@ -635,7 +637,10 @@ export function TerminalPane({
   );
 
   const handleStreamExit = useStableEvent((exitedTerminalId: string) => {
-    if (terminalIdRef.current === exitedTerminalId) emulatorRef.current?.clear();
+    if (terminalIdRef.current === exitedTerminalId) {
+      if (onTerminalExit) onTerminalExit();
+      else emulatorRef.current?.clear();
+    }
     setModifiers({ ...EMPTY_MODIFIERS });
   });
 
