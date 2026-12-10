@@ -8449,6 +8449,33 @@ describe("Codex app-server provider", () => {
     }
   });
 
+  test("keeps only the standalone permissions feature warning out of the chat across connections", async () => {
+    const notice =
+      "Under-development features enabled: request_permissions_tool. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in /tmp/config.toml.";
+    const combinedNotice =
+      "Under-development features enabled: request_permissions_tool, other_flag. Under-development features are incomplete and may behave unpredictably.";
+    const actualWarning = "Permission requests may be denied by policy.";
+    for (let connection = 0; connection < 2; connection += 1) {
+      const { appServer, session, events, terminalEvent } = await startStatusNoticeTurnTest();
+      try {
+        appServer.warns({ threadId: "thread-1", message: notice });
+        appServer.warns({ threadId: null, message: notice });
+        appServer.warns({ threadId: "thread-1", message: combinedNotice });
+        appServer.warns({ threadId: "thread-1", message: actualWarning });
+        appServer.completeTurn();
+        await terminalEvent;
+        expect(events.map(describeStatusNotice)).toEqual([
+          `warning: ${combinedNotice}`,
+          `warning: ${actualWarning}`,
+          "turn_completed",
+        ]);
+        appServer.assertNoErrors();
+      } finally {
+        await session.close();
+      }
+    }
+  });
+
   test.each([true, false])(
     "detached lead resumes only the same Codex thread and cwd (%s)",
     async (verified) => {

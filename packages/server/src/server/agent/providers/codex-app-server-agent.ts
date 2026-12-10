@@ -7947,6 +7947,14 @@ export class CodexAppServerAgentSession implements AgentSession {
       return;
     }
     this.shownWarningMessages.add(parsed.message);
+    // This feature is deliberately enabled for on-demand permission requests.
+    // Keep its exact, standalone startup notice out of the conversation.
+    if (
+      /^Under-development features enabled: request_permissions_tool\.(?:\s|$)/.test(parsed.message)
+    ) {
+      this.logger.info("Codex request_permissions_tool is enabled as an under-development feature");
+      return;
+    }
     this.emitEvent({
       type: "timeline",
       provider: CODEX_PROVIDER,
