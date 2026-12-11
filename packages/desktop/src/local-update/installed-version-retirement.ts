@@ -73,9 +73,13 @@ export async function retireOlderInstalledBuildsByVersion(
   let after: string | null = null;
   let approvalDigest: string | null = null;
   for (;;) {
-    const batch = await retryRetirementPage(() =>
-      withInstalledVersionRetirementFence(
-        input,
+    const batch = await retryRetirementPage(() => {
+      // Reuse only this held page's signed-bundle verification. Every lease
+      // assertion still reads the live daemon and validates receipts/fences.
+      let signedBundle: Promise<void> | undefined;
+      const verifyBundleOnce = () => (signedBundle ??= input.verifyCurrent());
+      return withInstalledVersionRetirementFence(
+        { ...input, verifyCurrent: verifyBundleOnce },
         async (auth) => {
           if (approvalDigest !== null && approvalDigest !== auth.approvalDigest) return null;
           approvalDigest = auth.approvalDigest;
@@ -105,7 +109,12 @@ export async function retireOlderInstalledBuildsByVersion(
                 installedBuild:
                   installed?.version === auth.current.nextVersion ? installed.build : null,
                 currentToken: auth.current.token,
-                assertIdle: () => assertInstalledVersionArchiveLease(lease, scope),
+                assertIdle: async () => {
+                  // Refresh before any bounded batch is allowed to remove files.
+                  signedBundle = undefined;
+                  await assertInstalledVersionArchiveLease(lease, scope);
+                },
+                assertStillIdle: () => assertInstalledVersionArchiveLease(lease, scope),
                 inUse: archiveInUse,
                 onRetained,
                 page: { after, limit: 6 },
@@ -113,8 +122,8 @@ export async function retireOlderInstalledBuildsByVersion(
           );
         },
         { after: null, limit: 1, strictOlder: true, registeredRestart: true },
-      ),
-    );
+      );
+    });
     if (!batch) return after ? total : null;
     total.archives += batch.archives;
     total.candidates += batch.candidates;

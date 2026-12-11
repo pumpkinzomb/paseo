@@ -57,6 +57,7 @@ it.skipIf(process.platform !== "darwin")(
         return { app, receipt };
       }
       const one = await put(old, "20261211.9.0", true);
+      const two = await put("a1".repeat(16), "20261211.10.0", true);
       const rest = await Promise.all([
         put(current, "20261211.9.0", true),
         put(pending, "20261211.9.0", false),
@@ -68,15 +69,38 @@ it.skipIf(process.platform !== "darwin")(
       ]);
       await writeFile(rest[6]!.receipt, "{}");
       await mkdir(path.join(root, "offline-rollbacks-v1", rollback), { recursive: true });
-      const result = await sweepOlderInstalledBuilds({
+      const assertStillIdle = vi.fn(async () => {});
+      const input = {
         root,
         currentToken: current,
         installedVersion: "0.20.3",
         installedBuild: "20261211.13.0",
         assertIdle,
-        inUse: async (target) => target === rest[4]!.app,
+        assertStillIdle,
+        inUse: async (target: string) => target === rest[4]!.app,
+      };
+      await expect(sweepOlderInstalledBuilds(input)).resolves.toMatchObject({
+        candidates: 2,
+        failed: 0,
       });
-      expect(result).toMatchObject({ candidates: 1, failed: 0 });
+      expect(assertIdle).toHaveBeenCalledTimes(1);
+      expect(assertStillIdle).toHaveBeenCalledTimes(2);
+      await expect(access(two.app)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(sweepOlderInstalledBuilds(input)).resolves.toMatchObject({
+        candidates: 0,
+        failed: 0,
+      });
+      const third = await put("a2".repeat(16), "20261211.11.0", true);
+      const fourth = await put("a3".repeat(16), "20261211.12.0", true);
+      const abort = vi
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(Error("Update ownership changed"));
+      await expect(sweepOlderInstalledBuilds({ ...input, assertStillIdle: abort })).rejects.toThrow(
+        "Update ownership changed",
+      );
+      await expect(access(third.app)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(access(fourth.app)).resolves.toBeUndefined();
       await expect(access(one.app)).rejects.toMatchObject({ code: "ENOENT" });
       await expect(access(one.receipt)).resolves.toBeUndefined();
       for (const entry of rest) await expect(access(entry.app)).resolves.toBeUndefined();

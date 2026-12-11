@@ -296,6 +296,7 @@ interface SweepInput {
   installedBuild?: string | null;
   currentToken: string;
   assertIdle(): Promise<void>;
+  assertStillIdle?(): Promise<void>;
   inUse(target: string): Promise<boolean>;
   readVersion?: typeof readInstalledArtifactVersion;
   onRetained?(kind: string, error: unknown): void;
@@ -309,6 +310,7 @@ export async function sweepOlderInstalledBuilds({
   installedBuild,
   currentToken,
   assertIdle,
+  assertStillIdle,
   inUse,
   readVersion = readInstalledArtifactVersion,
   onRetained,
@@ -359,6 +361,39 @@ export async function sweepOlderInstalledBuilds({
     return proveOlderCandidate(candidateScope, parent, target, version, installedBuild);
   }
 
+  // One fresh signed-bundle check per bounded batch; the caller still validates its
+  // lock, exact live daemon and update state before each destructive operation.
+  const pending: Array<{
+    kind: "archives" | "candidates" | "extracts";
+    parent: string;
+    target: string;
+    remove(): Promise<void>;
+  }> = [];
+  function retain(kind: "archives" | "candidates" | "extracts", error: unknown) {
+    result.failed++;
+    onRetained?.(kind, error);
+  }
+  async function flush() {
+    if (!pending.length) return;
+    const batch = pending.splice(0);
+    await assertIdle();
+    for (const item of batch) {
+      try {
+        if (await inUse(item.target)) continue;
+      } catch (error) {
+        retain(item.kind, error);
+        continue;
+      }
+      // A changed shared state cancels the rest of this batch.
+      await assertStillIdle!();
+      try {
+        await item.remove();
+      } catch (error) {
+        retain(item.kind, error);
+      }
+    }
+  }
+
   async function visit(
     kind: "archives" | "candidates" | "extracts",
     parent: string,
@@ -377,21 +412,28 @@ export async function sweepOlderInstalledBuilds({
       const version = normalVersion ?? remnant?.version;
       if (!version || (expectedVersion !== undefined && version !== expectedVersion)) return;
       const proof = await classifyCandidate(kind, parent, target, version);
-      if (!proof || (await inUse(target))) return;
-      await assertIdle();
-      if (!(await proof.unchanged())) return;
-      if (
-        !same(before, await directory(parent)) ||
-        !same(payload, await stat(target)) ||
-        (remnant && !(await remnant.unchanged()))
-      )
-        return;
-      // Remove only the payload, never approvals, receipts, or arbitrary slot contents.
-      await rm(target, { recursive: !zip });
-      result[kind]++;
+      if (!proof) return;
+      const remove = async () => {
+        if (!(await proof.unchanged())) return;
+        if (
+          !same(before, await directory(parent)) ||
+          !same(payload, await stat(target)) ||
+          (remnant && !(await remnant.unchanged()))
+        )
+          return;
+        // Remove only the payload, never approvals, receipts, or arbitrary slot contents.
+        await rm(target, { recursive: !zip });
+        result[kind]++;
+      };
+      if (assertStillIdle) {
+        pending.push({ kind, parent, target, remove });
+      } else if (!(await inUse(target))) {
+        // Legacy callers still obtain a fresh full check for each candidate.
+        await assertIdle();
+        await remove();
+      }
     } catch (error) {
-      result.failed++;
-      onRetained?.(kind, error);
+      retain(kind, error);
     }
   }
 
@@ -409,7 +451,12 @@ export async function sweepOlderInstalledBuilds({
     }
     visited++;
     last = key;
+    // A removal changes its parent's ctime. Finish an earlier sibling before
+    // capturing another present payload in the same directory.
+    if (pending.some((item) => item.parent === parent) && (await stat(path.join(parent, file))))
+      await flush();
     await visit(kind, parent, file, expectedVersion);
+    if (pending.length === 4) await flush();
     return true;
   }
 
@@ -455,8 +502,7 @@ export async function sweepOlderInstalledBuilds({
     return true;
   }
 
-  if (!(await visitArchives()) || !(await visitCandidates())) return result;
-  await visitExtracts();
-
+  if ((await visitArchives()) && (await visitCandidates())) await visitExtracts();
+  await flush();
   return result;
 }
