@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
@@ -122,6 +123,89 @@ it.skipIf(process.platform !== "darwin")(
       for (const [i, entry] of rest.entries()) {
         if (i !== 4) await expect(access(entry.app)).resolves.toBeUndefined();
       }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "retires a same-version legacy ZIP only with both released digests and no rollback",
+  async () => {
+    const root = await mkdtemp(path.join(await realpath(os.tmpdir()), "neko-retire-zip-"));
+    const current = "f".repeat(32);
+    const body = "app archive";
+    const digest = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+    try {
+      const app = path.join(root, "Paseo.app", "Contents");
+      await mkdir(path.join(app, "Resources"), { recursive: true, mode: 0o700 });
+      await writeFile(
+        path.join(app, "Info.plist"),
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sh.paseo.local</string>
+        <key>CFBundleShortVersionString</key><string>0.20.3</string>
+        <key>CFBundleVersion</key><string>20261211.9.0</string></dict></plist>`,
+      );
+      await writeFile(path.join(app, "Resources", "app.asar"), body);
+      async function put(ch: string, expectedAsar = digest(body), expectedZip?: string) {
+        const token = ch.repeat(32);
+        const slot = path.join(root, "candidates", token);
+        const control = path.join(root, "maintenance-transactions-v1", token);
+        const journal = path.join(control, "journal");
+        await mkdir(slot, { recursive: true, mode: 0o700 });
+        await mkdir(journal, { recursive: true, mode: 0o700 });
+        const zip = path.join(slot, "candidate.zip");
+        execFileSync("/usr/bin/zip", ["-q", "-r", zip, "Paseo.app"], { cwd: root });
+        const revision = "9".repeat(40);
+        const plan = JSON.stringify({
+          candidate: { revision, version: "0.20.3", asarSha256: expectedAsar },
+          approval: {
+            candidateDigest: expectedZip ?? digest(await readFile(zip)),
+            capability: { token, nextRevision: revision },
+          },
+        });
+        await writeFile(path.join(control, "approved-plan.json"), plan, { mode: 0o600 });
+        const receipt = path.join(journal, "11-released.json");
+        await writeFile(
+          receipt,
+          JSON.stringify({ schemaVersion: 1, phase: "released", digest: digest(plan) }),
+          { mode: 0o600 },
+        );
+        return { token, zip, receipt };
+      }
+      const old = await put("a");
+      const other = [
+        await put("b", digest("different ASAR")),
+        await put("c", undefined, digest("different ZIP")),
+        await put("d"),
+        await put("e"),
+        await put("f"),
+        await put("1"),
+      ];
+      await mkdir(path.join(root, "offline-rollbacks-v1", other[2]!.token), { recursive: true });
+      await rm(other[3]!.receipt);
+      const inUse = vi.fn(async (target: string) => target === other[5]!.zip);
+      const onBusy = vi.fn();
+      await expect(
+        sweepOlderInstalledBuilds({
+          root,
+          currentToken: current,
+          installedVersion: "0.20.3",
+          installedBuild: "20261211.15.0",
+          assertIdle: async () => {},
+          assertStillIdle: async () => {},
+          inUse,
+          onBusy,
+        }),
+      ).resolves.toMatchObject({ candidates: 1, failed: 0 });
+      await expect(access(old.zip)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(access(old.receipt)).resolves.toBeUndefined();
+      for (const item of other) await expect(access(item.zip)).resolves.toBeUndefined();
+      expect(onBusy).toHaveBeenCalledWith({
+        kind: "candidates",
+        slot: other[5]!.token,
+        file: "candidate.zip",
+      });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

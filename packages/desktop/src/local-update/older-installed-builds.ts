@@ -1,6 +1,6 @@
 // Only fixed artifact paths inside the private installed updater. Install
 // history is not an inventory: failed and superseded builds were never in it.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import * as nodeFs from "node:fs/promises";
@@ -184,7 +184,10 @@ async function eligiblePayload(
 
 function boundReleasedPlan(
   plan: {
-    approval?: { capability?: { token?: string; nextRevision?: string } };
+    approval?: {
+      candidateDigest?: string;
+      capability?: { token?: string; nextRevision?: string };
+    };
     candidate?: { revision?: string; version?: string; asarSha256?: string };
   },
   receipt: { schemaVersion?: number; phase?: string; digest?: string },
@@ -248,7 +251,27 @@ async function completedCandidate(
   const receipt = JSON.parse(released.bytes.toString("utf8"));
   if (!boundReleasedPlan(plan, receipt, approved.bytes, token, version)) return null;
   if (await stat(path.join(root, "offline-rollbacks-v1", token))) return null;
-  return { entries: [approved, released], token, digest: plan.candidate.asarSha256 as string };
+  return {
+    entries: [approved, released],
+    token,
+    digest: plan.candidate.asarSha256 as string,
+    zipDigest: plan.approval.candidateDigest as unknown,
+  };
+}
+
+async function digestZipAsar(target: string) {
+  const child = spawn("/usr/bin/unzip", ["-p", target, "Paseo.app/Contents/Resources/app.asar"], {
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 30_000,
+    killSignal: "SIGKILL",
+  });
+  const finished = new Promise<boolean>((resolve) => {
+    child.once("error", () => resolve(false));
+    child.once("close", (code) => resolve(code === 0));
+  });
+  const hash = createHash("sha256");
+  for await (const bytes of child.stdout) hash.update(bytes);
+  return (await finished) ? hash.digest("hex") : null;
 }
 
 async function proveOlderCandidate(
@@ -262,7 +285,13 @@ async function proveOlderCandidate(
   if (info?.version !== version || !isEarlierManagedBuild(info.build, installed)) return null;
   const completed = await completedCandidate(scope, parent, version);
   if (!completed) return null;
-  const archive = path.join(target, "Contents", "Resources", "app.asar");
+  const zip = target.endsWith("/candidate.zip");
+  if (
+    zip &&
+    (typeof completed.zipDigest !== "string" || !/^[a-f0-9]{64}$/.test(completed.zipDigest))
+  )
+    return null;
+  const archive = zip ? target : path.join(target, "Contents", "Resources", "app.asar");
   if ((await realpath(archive)) !== archive) return null;
   const handle = await open(archive, constants.O_RDONLY | constants.O_NOFOLLOW);
   let identity: BigIntStats;
@@ -272,7 +301,9 @@ async function proveOlderCandidate(
       return null;
     const hash = createHash("sha256");
     for await (const bytes of handle.createReadStream({ autoClose: false })) hash.update(bytes);
-    if (hash.digest("hex") !== completed.digest) return null;
+    if (hash.digest("hex") !== (zip ? completed.zipDigest : completed.digest)) return null;
+    if (zip && (await digestZipAsar(archive)) !== completed.digest) return null;
+    if (!same(identity, await stat(archive))) return null;
   } finally {
     await handle.close();
   }
@@ -362,13 +393,7 @@ export async function sweepOlderInstalledBuilds({
     version: string,
   ) {
     if (strictlyOlder(version, installedVersion)) return { unchanged: async () => true };
-    if (
-      kind !== "candidates" ||
-      !target.endsWith("/candidate.app") ||
-      version !== installedVersion ||
-      !installedBuild
-    )
-      return null;
+    if (kind !== "candidates" || version !== installedVersion || !installedBuild) return null;
     return proveOlderCandidate(candidateScope, parent, target, version, installedBuild);
   }
 
