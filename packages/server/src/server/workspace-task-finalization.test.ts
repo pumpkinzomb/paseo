@@ -1985,6 +1985,38 @@ it("a tracked receipt cannot masquerade as absent legacy bookkeeping", async () 
   expect(f.state.archives).toBe(0);
 });
 
+it("retires a registered task that needed no dependency preparation and has no legacy lab manifest", async () => {
+  const f = await fixture(false);
+  expect((await f.registry.get("task"))!.managedDependencyPreparation).toBeUndefined();
+  await expect(access(path.join(f.task, ".lab-config.json"))).rejects.toThrow();
+  const principal = {};
+  const preview = await f.service.inspect(principal, "task");
+  expect(preview.blockers).toEqual([]);
+  await f.service.apply(principal, preview.previewToken!, () => true);
+  expect(await f.service.status("task")).toMatchObject({ phase: "retired" });
+  expect(f.state.archives).toBe(1);
+  await expect(access(f.task)).rejects.toThrow();
+  expect(await readFile(path.join(f.source, "source.txt"), "utf8")).toBe("retained source\n");
+});
+
+it("still retains a registered manifestless task with running work or unpublished data", async () => {
+  const f = await fixture(false);
+  f.state.busy = true;
+  expect((await f.service.inspect({}, "task")).blockers.join(" ")).toContain("running work");
+  f.state.busy = false;
+  await writeFile(path.join(f.task, "unpublished.txt"), "keep this");
+  expect((await f.service.inspect({}, "task")).blockers.join(" ")).toContain("unpublished files");
+  expect(f.state.archives).toBe(0);
+  expect(await readFile(path.join(f.task, "unpublished.txt"), "utf8")).toBe("keep this");
+});
+
+it("does not invent creator proof for a legacy task without a manifest", async () => {
+  const f = await fixture(false);
+  await f.registry.update("task", (r) => ({ ...r, creatorAgent: undefined, leadAssociation: f.lead }));
+  expect((await f.service.inspect({}, "task")).blockers.join(" ")).toContain("no registered creator proof");
+  expect(f.state.archives).toBe(0);
+});
+
 it("server registered project prep archives through the normal finalizer without a legacy helper or host labRoot", async () => {
   const f = await preparedReceiptFixture(true);
   const proof = (await f.registry.get("task"))!.managedDependencyPreparation!;
@@ -2077,8 +2109,9 @@ it.each(["issued", "writer", "missing-writer", "root", "source", "branch", "rece
   },
 );
 
-it("task purpose without preparation cannot substitute for legacy lab authority", async () => {
+it("task purpose without creator proof cannot substitute for legacy lab authority", async () => {
   const f = await fixture(false);
+  await f.registry.update("task", (r) => ({ ...r, creatorAgent: undefined, leadAssociation: f.lead }));
   const preview = await f.service.inspect({}, "task");
   expect(preview.previewToken).toBeUndefined();
   expect(preview.blockers.length).toBeGreaterThan(0);

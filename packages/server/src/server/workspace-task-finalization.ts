@@ -619,9 +619,17 @@ async function labIdentity(
       "Dependency preparation writer closure is unconfirmed; task cleanup remains blocked",
     );
   const stat = await ownedTaskDirectory(record);
-  if (record.managedDependencyPreparation)
+  if (record.managedDependencyPreparation) {
     await assertNativeTaskIdentity(record, stat, validateReceipt);
-  else await assertLegacyLabIdentity(record);
+  } else if (!(await absent(path.join(record.worktreeRoot, ".lab-config.json")))) {
+    // If legacy evidence is present, do not ignore malformed or substituted evidence.
+    await assertLegacyLabIdentity(record);
+  } else if (record.workspacePurpose !== "task" || !record.creatorAgent) {
+    throw new Error("Task has no registered creator proof or legacy lab manifest");
+  }
+  // A host-registered task can complete without a dependency run or generated
+  // legacy lab config. Finalization still rechecks Lead ownership, Git identity,
+  // the reviewed change, idle state, and retained data before writing anything.
   return stat;
 }
 
