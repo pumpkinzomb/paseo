@@ -16,7 +16,7 @@ import type { HostDirectory } from "@getpaseo/protocol/hosts";
 import { OWNER_PERMISSIONS } from "../../authorization/index.js";
 import type { ConnectedHosts } from "../../connected-hosts/index.js";
 import { resolveRequiredProviderModel } from "../mcp-shared.js";
-import { selectAgentListItems } from "../agent-projections.js";
+import { selectAgentToolPage } from "../agent-list-tool-page.js";
 import { summarizeAgentActivity } from "../activity-curator.js";
 import {
   inheritAgentBackground,
@@ -31,7 +31,11 @@ import {
   type PaseoToolResult,
 } from "../tools/types.js";
 import type { AgentCallerPolicy } from "../agent-caller-policy.js";
-import { allowsProjectWorker, requestsProjectWorkerMode, PROJECT_WORKER_MODE } from "../project-worker-delegation.js";
+import {
+  allowsProjectWorker,
+  requestsProjectWorkerMode,
+  PROJECT_WORKER_MODE,
+} from "../project-worker-delegation.js";
 
 export class HostOperationRejectedError extends Error {
   readonly code: unknown;
@@ -227,7 +231,8 @@ export function createHostResolver(input: {
   callerPolicy: Pick<
     AgentCallerPolicy,
     "assertMutableLabels" | "assertLineage" | "assertWithinCeiling"
-  > & Partial<Pick<AgentCallerPolicy, "resolveWorkerMode">>;
+  > &
+    Partial<Pick<AgentCallerPolicy, "resolveWorkerMode">>;
   lockedCwd?: string;
 }) {
   async function resolveRemoteWorkerAdmission(
@@ -243,8 +248,10 @@ export function createHostResolver(input: {
       inheritFromSameProvider: true,
       isRemote: true,
     };
-    if (requestsProjectWorkerMode(request) &&
-      (await input.hasAuthenticatedProjectLead?.()) === true) {
+    if (
+      requestsProjectWorkerMode(request) &&
+      (await input.hasAuthenticatedProjectLead?.()) === true
+    ) {
       const authority = await client.getDaemonConfig().catch(() => undefined);
       if (allowsProjectWorker(authority?.config.projectWorkerDelegation, projectId)) {
         return { workerMode: PROJECT_WORKER_MODE, delegationProjectId: projectId };
@@ -257,7 +264,6 @@ export function createHostResolver(input: {
     await input.callerPolicy.assertWithinCeiling({ ...request, modeId: workerMode });
     return { workerMode };
   }
-
 
   return {
     directory: () => input.hosts().directory(),
@@ -273,48 +279,78 @@ export function createHostResolver(input: {
         action({
           async archiveAgent(args) {
             if (!input.callerAgentId || !(await input.hasAuthenticatedProjectLead?.())) {
-              throw new PaseoToolInputError("Remote archiving requires the authenticated managing Lead.");
+              throw new PaseoToolInputError(
+                "Remote archiving requires the authenticated managing Lead.",
+              );
             }
             const agentId = z.string().uuid().parse(args.agentId);
-            await client.archiveAgent(agentId, { leadId: input.callerAgentId, serverId: input.serverId });
-            return result({ success: true });
-          },
-          async reviewPermission(args) {
-            if (!input.callerAgentId || !(await input.hasAuthenticatedProjectLead?.())) {
-              throw new PaseoToolInputError("This approval belongs to another host; only the authenticated managing Lead can review it.");
-            }
-            const response = args.response as AgentPermissionResponse;
-            if (Object.keys(response).some((key) => key !== "behavior")) {
-              throw new PaseoToolInputError("Remote Lead review accepts only allow or deny; it cannot edit the request.");
-            }
-            const agentId = args.agentId as string;
-            await client.respondToPermissionAndWait(agentId, args.requestId as string, response, 5000, {
+            await client.archiveAgent(agentId, {
               leadId: input.callerAgentId,
               serverId: input.serverId,
             });
             return result({ success: true });
           },
+          async reviewPermission(args) {
+            if (!input.callerAgentId || !(await input.hasAuthenticatedProjectLead?.())) {
+              throw new PaseoToolInputError(
+                "This approval belongs to another host; only the authenticated managing Lead can review it.",
+              );
+            }
+            const response = args.response as AgentPermissionResponse;
+            if (Object.keys(response).some((key) => key !== "behavior")) {
+              throw new PaseoToolInputError(
+                "Remote Lead review accepts only allow or deny; it cannot edit the request.",
+              );
+            }
+            const agentId = args.agentId as string;
+            await client.respondToPermissionAndWait(
+              agentId,
+              args.requestId as string,
+              response,
+              5000,
+              {
+                leadId: input.callerAgentId,
+                serverId: input.serverId,
+              },
+            );
+            return result({ success: true });
+          },
           async createProjectLead(args) {
-            const parsed = z.object({
-              workspaceId: z.string().min(1),
-              title: z.string().min(1).max(60),
-              provider: z.string().min(1),
-              thinkingOptionId: z.string().optional(),
-              modeId: z.string().trim().min(1).optional(),
-            }).strict().parse(args);
+            const parsed = z
+              .object({
+                workspaceId: z.string().min(1),
+                title: z.string().min(1).max(60),
+                provider: z.string().min(1),
+                thinkingOptionId: z.string().optional(),
+                modeId: z.string().trim().min(1).optional(),
+              })
+              .strict()
+              .parse(args);
             const { provider, model } = resolveRequiredProviderModel(parsed.provider);
             const workspace = await client.findWorkspace(parsed.workspaceId);
             if (!workspace) throw new Error(`Workspace ${parsed.workspaceId} not found`);
-            const fingerprint = createHash("sha256").update(JSON.stringify([
-              input.serverId, input.callerAgentId, parsed.workspaceId, provider, model,
-              parsed.title, parsed.thinkingOptionId,
-              ...(parsed.modeId === undefined ? [] : [parsed.modeId]),
-            ])).digest("hex");
+            const fingerprint = createHash("sha256")
+              .update(
+                JSON.stringify([
+                  input.serverId,
+                  input.callerAgentId,
+                  parsed.workspaceId,
+                  provider,
+                  model,
+                  parsed.title,
+                  parsed.thinkingOptionId,
+                  ...(parsed.modeId === undefined ? [] : [parsed.modeId]),
+                ]),
+              )
+              .digest("hex");
             const snapshot = await client.createAgent({
               independentProjectLead: true,
               idempotencyKey: `project-lead:${fingerprint}`,
               config: {
-                provider, model, cwd: workspace.workspaceDirectory, title: parsed.title,
+                provider,
+                model,
+                cwd: workspace.workspaceDirectory,
+                title: parsed.title,
                 thinkingOptionId: parsed.thinkingOptionId,
                 ...(parsed.modeId === undefined ? {} : { modeId: parsed.modeId }),
               },
@@ -322,7 +358,8 @@ export function createHostResolver(input: {
               labels: { "paseo.role": "assistant" },
             });
             return result({
-              agentId: snapshot.id, workspaceId: parsed.workspaceId,
+              agentId: snapshot.id,
+              workspaceId: parsed.workspaceId,
               title: snapshot.title ?? parsed.title,
               modeId: snapshot.currentModeId,
             });
@@ -334,10 +371,18 @@ export function createHostResolver(input: {
             const workspace = await client.findWorkspace(parsed.workspaceId);
             if (!workspace) throw new Error(`Workspace ${parsed.workspaceId} not found`);
             const { workerMode, delegationProjectId } = await resolveRemoteWorkerAdmission(
-              client, workspace.projectId, provider, parsed.settings,
+              client,
+              workspace.projectId,
+              provider,
+              parsed.settings,
             );
-            if (context.requireOwnerProjectWorker && (!delegationProjectId || workerMode !== PROJECT_WORKER_MODE)) {
-              throw new PaseoToolInputError("The owner has not enabled bounded worker delegation for this destination project.");
+            if (
+              context.requireOwnerProjectWorker &&
+              (!delegationProjectId || workerMode !== PROJECT_WORKER_MODE)
+            ) {
+              throw new PaseoToolInputError(
+                "The owner has not enabled bounded worker delegation for this destination project.",
+              );
             }
             const caller = input.caller();
             // Same-provider children inherit the caller's mode, as they would on the same host.
@@ -389,12 +434,18 @@ export function createHostResolver(input: {
             if (!agent)
               throw new HostOperationRejectedError(new Error(`Agent ${requestedId} not found`));
             const requestedMode = args.sessionMode as string | undefined;
-            const sessionMode = input.callerAgentId && requestedMode === agent.currentModeId
-              ? undefined
-              : requestedMode;
+            const sessionMode =
+              input.callerAgentId && requestedMode === agent.currentModeId
+                ? undefined
+                : requestedMode;
             if (input.callerAgentId && sessionMode !== undefined) {
-              if (agent.currentModeId === PROJECT_WORKER_MODE || sessionMode === PROJECT_WORKER_MODE) {
-                throw new PaseoToolInputError("The project worker mode can only be changed by the owner.");
+              if (
+                agent.currentModeId === PROJECT_WORKER_MODE ||
+                sessionMode === PROJECT_WORKER_MODE
+              ) {
+                throw new PaseoToolInputError(
+                  "The project worker mode can only be changed by the owner.",
+                );
               }
               await input.callerPolicy.assertLineage(
                 {
@@ -460,32 +511,63 @@ export function createHostResolver(input: {
             });
           },
           async updateAgent(args) {
-            const parsed = z.object({
-              agentId: z.string().min(1),
-              workspaceId: z.string().min(1),
-              settings: z.object({ model: z.string().trim().min(1) }).strict(),
-            }).strict().parse(args);
+            const parsed = z
+              .object({
+                agentId: z.string().min(1),
+                workspaceId: z.string().min(1),
+                settings: z.object({ model: z.string().trim().min(1) }).strict(),
+              })
+              .strict()
+              .parse(args);
             const before = (await client.fetchAgent(parsed.agentId))?.agent;
-            if (!before || !isIndependentLead(before) || before.workspaceId !== parsed.workspaceId) {
-              throw new Error("The linked lead could not be verified on its destination workspace.");
+            if (
+              !before ||
+              !isIndependentLead(before) ||
+              before.workspaceId !== parsed.workspaceId
+            ) {
+              throw new Error(
+                "The linked lead could not be verified on its destination workspace.",
+              );
             }
-            const { models = [], error } = await client.listProviderModels(before.provider, { cwd: before.cwd });
+            const { models = [], error } = await client.listProviderModels(before.provider, {
+              cwd: before.cwd,
+            });
             if (error) throw new Error(error);
-            const model = models.find((entry) => entry.isSelectable !== false && entry.id === parsed.settings.model)
-              ?? models.find((entry) => entry.isSelectable !== false && entry.aliases?.includes(parsed.settings.model));
+            const model =
+              models.find(
+                (entry) => entry.isSelectable !== false && entry.id === parsed.settings.model,
+              ) ??
+              models.find(
+                (entry) =>
+                  entry.isSelectable !== false && entry.aliases?.includes(parsed.settings.model),
+              );
             if (!model) {
-              throw new Error(`Model '${parsed.settings.model}' is not selectable for '${before.provider}' on this host.`);
+              throw new Error(
+                `Model '${parsed.settings.model}' is not selectable for '${before.provider}' on this host.`,
+              );
             }
             // The existing destination RPC applies the change to the same provider session.
             // It neither sends a prompt nor starts a replacement agent.
             if (before.model !== model.id) await client.setAgentModel(before.id, model.id);
             const after = (await client.fetchAgent(before.id))?.agent;
-            if (!after || after.provider !== before.provider || after.workspaceId !== before.workspaceId ||
-                (before.persistence && after.persistence?.sessionId !== before.persistence.sessionId) ||
-                after.model !== model.id) {
-              throw new Error("Model change could not be verified in the same session. Check its current model before retrying.");
+            if (
+              !after ||
+              after.provider !== before.provider ||
+              after.workspaceId !== before.workspaceId ||
+              (before.persistence &&
+                after.persistence?.sessionId !== before.persistence.sessionId) ||
+              after.model !== model.id
+            ) {
+              throw new Error(
+                "Model change could not be verified in the same session. Check its current model before retrying.",
+              );
             }
-            return result({ success: true, agentId: after.id, provider: after.provider, model: after.model });
+            return result({
+              success: true,
+              agentId: after.id,
+              provider: after.provider,
+              model: after.model,
+            });
           },
           async getStatus(args) {
             const agent = (await client.fetchAgent(args.agentId as string))?.agent;
@@ -515,8 +597,8 @@ export function createHostResolver(input: {
               includeBackground: args.includeBackground === true,
               filter: { includeArchived: args.includeArchived === true },
             });
-            return result({
-              agents: selectAgentListItems(
+            return result(
+              selectAgentToolPage(
                 entries.map((entry) => entry.agent),
                 {
                   cwd: (args.cwd as string | undefined)?.trim()
@@ -525,9 +607,10 @@ export function createHostResolver(input: {
                   statuses: args.statuses as AgentSnapshotPayload["status"][] | undefined,
                   sinceHours: args.sinceHours as number | undefined,
                   limit: args.limit as number | undefined,
+                  offset: args.offset as number | undefined,
                 },
               ),
-            });
+            );
           },
           async listWorkspaces(args) {
             const { entries } = await client.fetchWorkspaces({

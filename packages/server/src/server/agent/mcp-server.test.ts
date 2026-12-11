@@ -8443,12 +8443,14 @@ describe("agent snapshot MCP serialization", () => {
     ]);
   });
 
-  it("bounds includeArchived by default time window and limit", async () => {
+  it("paginates a large agent inventory without spilling to a provider cache", async () => {
     const { agentManager, agentStorage, spies } = createTestDeps();
     const now = Date.now();
-    const recentArchivedRecords = Array.from({ length: 55 }, (_, index) =>
+    const recentArchivedRecords = Array.from({ length: 121 }, (_, index) =>
       createStoredRecord({
-        id: `recent-archived-${index.toString().padStart(2, "0")}`,
+        id: `recent-archived-${index.toString().padStart(3, "0")}`,
+        title: "작업공간 정리 대상 ".repeat(16),
+        labels: { role: "worker", note: "x".repeat(280) },
         archivedAt: new Date(now - index * 60 * 1000).toISOString(),
       }),
     );
@@ -8467,17 +8469,55 @@ describe("agent snapshot MCP serialization", () => {
       providerSnapshotManager: createClaudeOnlyManager(),
     });
     const tool = registeredTool(server, "list_agents");
-    const response = await tool.handler({ includeArchived: true });
-    const agentIds = agentsOf(response).map((agent) => agent.id);
-
-    expect(agentIds).toHaveLength(50);
-    expect(agentIds).toEqual(
+    const filter = { includeArchived: true, limit: 200 };
+    const received: string[] = [];
+    let offset = 0;
+    for (let page = 0; page < 121; page++) {
+      const response = await tool.handler({ ...filter, offset });
+      const result = z
+        .object({ nextOffset: z.number().optional() })
+        .parse(response.structuredContent);
+      expect(Buffer.byteLength(JSON.stringify(response.structuredContent))).toBeLessThanOrEqual(
+        6144,
+      );
+      const ids = agentsOf(response).map((agent) => agent.id);
+      expect(ids.length).toBeGreaterThan(0);
+      received.push(...ids);
+      if (result.nextOffset === undefined) break;
+      expect(result.nextOffset).toBe(offset + ids.length);
+      offset = result.nextOffset;
+    }
+    expect(received).toEqual(
       Array.from(
-        { length: 50 },
-        (_, index) => `recent-archived-${index.toString().padStart(2, "0")}`,
+        { length: 121 },
+        (_, index) => `recent-archived-${index.toString().padStart(3, "0")}`,
       ),
     );
-    expect(agentIds).not.toContain("old-archived");
+    expect(received).not.toContain("old-archived");
+  });
+
+  it("keeps the exact agent ID and working directory if one row is oversized", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    spies.agentManager.listAgents.mockReturnValue([
+      createManagedAgent({
+        id: "oversized-inline-row",
+        cwd: TARGET_CWD,
+        labels: { longLabel: "의도한 한글 데이터".repeat(900) },
+      }),
+    ]);
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      logger,
+      providerSnapshotManager: createClaudeOnlyManager(),
+    });
+    const response = await registeredTool(server, "list_agents").handler({ cwd: TARGET_CWD });
+    expect(response.structuredContent).toMatchObject({
+      detailsOmitted: true,
+      agents: [{ id: "oversized-inline-row", cwd: TARGET_CWD, labels: {} }],
+    });
+    expect(Buffer.byteLength(JSON.stringify(response.structuredContent))).toBeLessThanOrEqual(6144);
+    expect(response.structuredContent).not.toHaveProperty("nextOffset");
   });
 
   it("returns compact list items for stored archived agents", async () => {

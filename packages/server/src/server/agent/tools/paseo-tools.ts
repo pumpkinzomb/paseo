@@ -1,3 +1,4 @@
+import { selectAgentToolPage } from "../agent-list-tool-page.js";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import { changeRequestStatusSchema } from "../../../services/change-request-source.js";
 import { ProjectLeadDirectionSchema } from "../project-lead-requests.js";
@@ -68,11 +69,7 @@ import {
   AgentSnapshotPayloadSchema,
   WorkspaceScriptPayloadSchema,
 } from "../../messages.js";
-import {
-  buildStoredAgentPayload,
-  selectAgentListItems,
-  toAgentPayload,
-} from "../agent-projections.js";
+import { buildStoredAgentPayload, toAgentPayload } from "../agent-projections.js";
 import { summarizeAgentActivity } from "../activity-curator.js";
 import type { AgentStorage, StoredAgentRecord } from "../agent-storage.js";
 import { AgentNotFoundError, loadAgentHistory } from "../agent-loading.js";
@@ -3837,7 +3834,8 @@ function createToolCatalog(
     "list_agents",
     {
       title: "List agents",
-      description: "List recent agents as compact metadata.",
+      description:
+        "List recent agents in a byte-bounded page. Prefer a narrow cwd and status filter. If nextOffset is present, repeat the exact same host and filters with offset set to nextOffset. Use get_agent_status for an exact agent's details. Never read provider cache files to recover a list.",
       inputSchema: {
         includeBackground: z.boolean().optional().default(false),
         includeArchived: z.boolean().optional().default(false),
@@ -3851,9 +3849,12 @@ function createToolCatalog(
           .default(48),
         statuses: z.array(AgentStatusEnum).optional(),
         limit: z.number().int().positive().max(200).optional().default(50),
+        offset: z.number().int().min(0).max(100000).optional().default(0),
       },
       outputSchema: {
         agents: z.array(AgentListItemPayloadSchema),
+        nextOffset: z.number().int().optional(),
+        detailsOmitted: z.literal(true).optional(),
       },
     },
     async ({
@@ -3863,6 +3864,7 @@ function createToolCatalog(
       sinceHours = 48,
       statuses,
       limit = 50,
+      offset = 0,
     }) => {
       const callerCwd = callerAgentId ? resolveCallerAgent()?.cwd : undefined;
       const requestedCwd = cwd?.trim() ? expandUserPath(cwd) : callerCwd;
@@ -3880,14 +3882,14 @@ function createToolCatalog(
             new Set(providerSnapshotManager.listRegisteredProviderIds()),
           ),
       });
-      const agents = selectAgentListItems(
+      const page = selectAgentToolPage(
         await directory.list({ includeBackground, includeArchived }),
-        { cwd: requestedCwd, statuses, sinceHours, limit },
+        { cwd: requestedCwd, statuses, sinceHours, limit, offset },
       );
 
       return {
         content: [],
-        structuredContent: ensureValidJson({ agents }),
+        structuredContent: ensureValidJson(page),
       };
     },
   );
