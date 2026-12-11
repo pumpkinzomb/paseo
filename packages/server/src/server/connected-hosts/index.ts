@@ -439,6 +439,41 @@ export class ConnectedHosts {
     retry.unref();
     return retry;
   }
+  async trustedOwnerSshRoute(serverId: string, ownerCurrent: () => boolean) {
+    await this.ready;
+    const row = this.rows.find((entry) => entry.serverId === serverId);
+    const live = row ? this.live.get(row.registrationId) : undefined;
+    if (!row || !live)
+      throw new HostError("host_offline", "The connected owner host is not online");
+    const connection = row.connection;
+    const assertCurrent = () => {
+      if (
+        !ownerCurrent() ||
+        this.closed ||
+        !row.enabled ||
+        row.status !== "online" ||
+        row.connection !== connection ||
+        row.serverId !== serverId ||
+        this.live.get(row.registrationId) !== live ||
+        !live.accepted ||
+        !live.client.isConnected
+      )
+        throw new HostError("host_offline", "The authenticated owner host connection changed");
+    };
+    assertCurrent();
+    const target = parseHostTarget(connection);
+    if (target.kind !== "ssh")
+      throw new HostError(
+        "owner_ssh_required",
+        "Use a verified SSH owner link for chat delegation.",
+      );
+    if (target.ssh.daemonPort !== 6767)
+      throw new HostError(
+        "owner_instance_mismatch",
+        "The owner handoff requires the default destination daemon.",
+      );
+    return { target: target.ssh, assertCurrent };
+  }
   async openRoute(input: {
     serverId: string;
     scopeId: string;

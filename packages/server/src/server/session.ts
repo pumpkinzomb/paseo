@@ -109,6 +109,8 @@ import {
   TunnelSession,
   type TunnelManager,
 } from "./tunnels/index.js";
+import { parseOwnerChatDelegationIntent } from "./owner-chat-delegation/intent.js";
+import { grantConnectedOwnerChat } from "./owner-chat-delegation/connected.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
 import {
   createWorkspaceBaseBranchService,
@@ -13552,6 +13554,12 @@ export class Session {
       let destinationAgentId = agentId;
       const requestSignal = this.delivery.requestSignal;
       requestSignal.throwIfAborted();
+      const chatDelegation =
+        !msg.sourceAgentId &&
+        !msg.sourceAgentServerId &&
+        !msg.images?.length &&
+        !msg.attachments?.length &&
+        parseOwnerChatDelegationIntent(msg.text);
       const memoryCommand =
         !msg.sourceAgentId &&
         !msg.sourceAgentServerId &&
@@ -13568,6 +13576,7 @@ export class Session {
         !msg.attachments?.length &&
         !msg.sessionMode &&
         !memoryCommand &&
+        !chatDelegation &&
         msg.activeTurnBehavior !== "steer" &&
         msg.activeTurnBehavior !== "queue" &&
         !msg.text.trimStart().startsWith("/") &&
@@ -13662,6 +13671,50 @@ export class Session {
           handoffJournaled = true;
           assertSendPermission();
         };
+        if (chatDelegation) {
+          const owner = () =>
+            Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) &&
+            !this.isCleanedUp &&
+            this.authorization.allowsPermission("access.manage") &&
+            this.authorization.allowsPermission("daemon.manage") &&
+            this.authorization.allowsPermission("workspace.manage");
+          const control = this.delegatedOperationControl;
+          const hosts = this.connectedLeadHosts;
+          const lead =
+            this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId));
+          if (
+            !owner() ||
+            !control ||
+            !hosts ||
+            !this.serverId ||
+            !msg.messageId ||
+            !lead ||
+            lead.internal ||
+            lead.owner ||
+            !isIndependentLead(lead)
+          )
+            throw Error("소유자 계정으로 연결된 리드의 채팅에서 위임해 줘.");
+          await guardedBeforeDispatch();
+          const result = await grantConnectedOwnerChat({
+            hosts,
+            control,
+            origin: { serverId: this.serverId, agentId, trustedOwnerCurrent: owner },
+            message: { text: msg.text, messageId: msg.messageId, containsFiles: false },
+            signal: requestSignal,
+          });
+          if (!result) throw Error("채팅에서 위임할 대상을 확인하지 못했어.");
+          await this.agentManager.appendTimelineItem(agentId, {
+            type: "user_message",
+            text: msg.text,
+            clientMessageId: msg.messageId,
+            confirmedPlainUserText: true,
+          });
+          await this.agentManager.appendTimelineItem(agentId, {
+            type: "assistant_message",
+            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
+          });
+          return;
+        }
         if (memoryCommand) {
           if (!(await this.canUsePersonalMemory(agentId, source)) || !this.ownerMemory)
             throw Error("Open your personal Lead on its native owner connection to save memory.");
@@ -13876,7 +13929,7 @@ export class Session {
           }
         }
       };
-      if (msg.sourceAgentId || requested === "queue") {
+      if (!chatDelegation && (msg.sourceAgentId || requested === "queue")) {
         // The queue owns the message until it is delivered, so a retry is answered at once.
         if (msg.messageId)
           await this.messageReceipts.accept({

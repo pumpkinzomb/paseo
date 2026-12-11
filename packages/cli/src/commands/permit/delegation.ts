@@ -28,6 +28,21 @@ function json(raw: string): unknown {
   }
 }
 
+function zDestinationEnvelope(input: unknown) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    !("destinationServerId" in input) ||
+    !("operation" in input) ||
+    typeof input.destinationServerId !== "string" ||
+    !/^[A-Za-z0-9_.:@-]{1,128}$/.test(input.destinationServerId)
+  )
+    throw Error("Invalid destination owner envelope");
+  const op = operation(input.operation);
+  if (op.kind !== "issue" && op.kind !== "revoke") throw Error("Unexpected destination operation");
+  return { destinationServerId: input.destinationServerId, operation: op };
+}
+
 async function ownerClient(home?: string) {
   return connectToDaemon({
     target: selectDaemonTarget({ home }, process.env, true),
@@ -205,6 +220,28 @@ export function createDelegationCommand(): Command {
         if (result.error || !result.result || !("removed" in result.result))
           throw Error("Destination did not confirm revocation");
         process.stdout.write(JSON.stringify({ grantId, removed: result.result.removed }) + "\n");
+      } finally {
+        await client.close();
+      }
+    });
+  command
+    .command("destination-stdin", { hidden: true })
+    .description("Internal destination owner endpoint for a trusted chat handoff")
+    .action(async () => {
+      const raw = zDestinationEnvelope(json(await readStdin()));
+      const client = await ownerClient();
+      try {
+        requireDaemon(client, raw.destinationServerId);
+        if (
+          raw.operation.kind === "issue" &&
+          raw.operation.scope.target.destinationServerId !== raw.destinationServerId
+        )
+          throw Error("Destination scope mismatch");
+        const result = await manage(client, raw.operation);
+        if (result.error || !result.result) throw Error("Destination declined the handoff");
+        process.stdout.write(JSON.stringify(result.result) + "\n");
+      } catch {
+        throw Error("Destination owner did not complete the chat handoff");
       } finally {
         await client.close();
       }
