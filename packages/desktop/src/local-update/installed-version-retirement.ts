@@ -18,6 +18,7 @@ import {
 import {
   readInstalledArtifactIdentity,
   sweepOlderInstalledBuilds,
+  type OlderBuildRetry,
 } from "./older-installed-builds.js";
 import { verifyOwnedExtractionRetired } from "./installed-extract-retirement.js";
 import {
@@ -72,8 +73,12 @@ export async function retireOlderInstalledBuildsByVersion(
   const total = { archives: 0, candidates: 0, extracts: 0, failed: 0 };
   let after: string | null = null;
   let approvalDigest: string | null = null;
-  for (;;) {
-    const batch = await retryRetirementPage(() => {
+  const busy = new Map<string, OlderBuildRetry>();
+  function onBusy(target: OlderBuildRetry) {
+    if (busy.size < 24) busy.set(JSON.stringify(target), target);
+  }
+  async function sweep(retryTargets?: readonly OlderBuildRetry[]) {
+    return retryRetirementPage(() => {
       // Reuse only this held page's signed-bundle verification. Every lease
       // assertion still reads the live daemon and validates receipts/fences.
       let signedBundle: Promise<void> | undefined;
@@ -117,23 +122,45 @@ export async function retireOlderInstalledBuildsByVersion(
                 assertStillIdle: () => assertInstalledVersionArchiveLease(lease, scope),
                 inUse: archiveInUse,
                 onRetained,
-                page: { after, limit: 6 },
+                onBusy,
+                retryTargets,
+                page: retryTargets ? undefined : { after, limit: 6 },
               }),
           );
         },
         { after: null, limit: 1, strictOlder: true, registeredRestart: true },
       );
     });
-    if (!batch) return after ? total : null;
+  }
+  function accumulate(batch: NonNullable<Awaited<ReturnType<typeof sweep>>>) {
     total.archives += batch.archives;
     total.candidates += batch.candidates;
     total.extracts += batch.extracts;
     total.failed += batch.failed;
-    if (!batch.next || (after && batch.next <= after)) return total;
+  }
+  for (;;) {
+    const batch = await sweep();
+    if (!batch) return after ? total : null;
+    accumulate(batch);
+    if (!batch.next || (after && batch.next <= after)) break;
     after = batch.next;
     // Keep locks out of the yield so this scan doesn't monopolize Apply/readers.
     await pause(250, undefined, { ref: false });
   }
+  // Bounded retries yield all three updater locks. Changed approval ends retry;
+  // if still busy, leave the artifact for the next normal maintenance pass.
+  for (const waitMs of [1000, 4000]) {
+    if (!busy.size) break;
+    await pause(waitMs, undefined, { ref: false });
+    const targets = [...busy.values()];
+    busy.clear();
+    for (let i = 0; i < targets.length; i += 4) {
+      const batch = await sweep(targets.slice(i, i + 4));
+      if (!batch) return total;
+      accumulate(batch);
+    }
+  }
+  return total;
 }
 
 type ExecutorResult = Awaited<ReturnType<typeof retireForwardOnlyVersionArchives>>;

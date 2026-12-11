@@ -70,6 +70,7 @@ it.skipIf(process.platform !== "darwin")(
       await writeFile(rest[6]!.receipt, "{}");
       await mkdir(path.join(root, "offline-rollbacks-v1", rollback), { recursive: true });
       const assertStillIdle = vi.fn(async () => {});
+      const deferred = vi.fn();
       const input = {
         root,
         currentToken: current,
@@ -77,6 +78,7 @@ it.skipIf(process.platform !== "darwin")(
         installedBuild: "20261211.13.0",
         assertIdle,
         assertStillIdle,
+        onBusy: deferred,
         inUse: async (target: string) => target === rest[4]!.app,
       };
       await expect(sweepOlderInstalledBuilds(input)).resolves.toMatchObject({
@@ -101,9 +103,25 @@ it.skipIf(process.platform !== "darwin")(
       );
       await expect(access(third.app)).rejects.toMatchObject({ code: "ENOENT" });
       await expect(access(fourth.app)).resolves.toBeUndefined();
+      expect(deferred).toHaveBeenCalledWith({
+        kind: "candidates",
+        slot: busy,
+        file: "candidate.app",
+      });
+      await expect(
+        sweepOlderInstalledBuilds({
+          ...input,
+          inUse: async () => false,
+          retryTargets: [deferred.mock.calls[0]![0]],
+        }),
+      ).resolves.toMatchObject({ candidates: 1, failed: 0 });
+      await expect(access(rest[4]!.app)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(access(fourth.app)).resolves.toBeUndefined();
       await expect(access(one.app)).rejects.toMatchObject({ code: "ENOENT" });
       await expect(access(one.receipt)).resolves.toBeUndefined();
-      for (const entry of rest) await expect(access(entry.app)).resolves.toBeUndefined();
+      for (const [i, entry] of rest.entries()) {
+        if (i !== 4) await expect(access(entry.app)).resolves.toBeUndefined();
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }

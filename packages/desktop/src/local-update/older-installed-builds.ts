@@ -290,6 +290,13 @@ async function proveOlderCandidate(
   };
 }
 
+type ArtifactKind = "archives" | "candidates" | "extracts";
+
+export type OlderBuildRetry =
+  | { kind: "archives"; version: string; slot: string; file: "candidate.zip" }
+  | { kind: "candidates"; slot: string; file: "candidate.app" | "candidate.zip" }
+  | { kind: "extracts"; slot: string; file: "Paseo.app" };
+
 interface SweepInput {
   root: string;
   installedVersion: string;
@@ -300,6 +307,8 @@ interface SweepInput {
   inUse(target: string): Promise<boolean>;
   readVersion?: typeof readInstalledArtifactVersion;
   onRetained?(kind: string, error: unknown): void;
+  onBusy?(target: OlderBuildRetry): void;
+  retryTargets?: readonly OlderBuildRetry[];
   page?: { after: string | null; limit: number };
 }
 
@@ -314,6 +323,8 @@ export async function sweepOlderInstalledBuilds({
   inUse,
   readVersion = readInstalledArtifactVersion,
   onRetained,
+  onBusy,
+  retryTargets,
   page,
 }: SweepInput) {
   const result = {
@@ -364,9 +375,10 @@ export async function sweepOlderInstalledBuilds({
   // One fresh signed-bundle check per bounded batch; the caller still validates its
   // lock, exact live daemon and update state before each destructive operation.
   const pending: Array<{
-    kind: "archives" | "candidates" | "extracts";
+    kind: ArtifactKind;
     parent: string;
     target: string;
+    retry: OlderBuildRetry;
     remove(): Promise<void>;
   }> = [];
   function retain(kind: "archives" | "candidates" | "extracts", error: unknown) {
@@ -379,7 +391,10 @@ export async function sweepOlderInstalledBuilds({
     await assertIdle();
     for (const item of batch) {
       try {
-        if (await inUse(item.target)) continue;
+        if (await inUse(item.target)) {
+          onBusy?.(item.retry);
+          continue;
+        }
       } catch (error) {
         retain(item.kind, error);
         continue;
@@ -398,6 +413,7 @@ export async function sweepOlderInstalledBuilds({
     kind: "archives" | "candidates" | "extracts",
     parent: string,
     file: string,
+    retry: OlderBuildRetry,
     expectedVersion?: string,
   ) {
     try {
@@ -426,8 +442,10 @@ export async function sweepOlderInstalledBuilds({
         result[kind]++;
       };
       if (assertStillIdle) {
-        pending.push({ kind, parent, target, remove });
-      } else if (!(await inUse(target))) {
+        pending.push({ kind, parent, target, retry, remove });
+      } else if (await inUse(target)) {
+        onBusy?.(retry);
+      } else {
         // Legacy callers still obtain a fresh full check for each candidate.
         await assertIdle();
         await remove();
@@ -437,13 +455,31 @@ export async function sweepOlderInstalledBuilds({
     }
   }
 
-  async function visitInPage(
-    kind: "archives" | "candidates" | "extracts",
-    parent: string,
-    file: string,
-    expectedVersion?: string,
-  ) {
-    const key = `${kind}/${path.relative(root, parent)}/${file}`;
+  async function artifactParent(retry: OlderBuildRetry) {
+    if (retry.kind === "archives") {
+      const parsed = slotPattern.exec(retry.slot);
+      return retry.file === "candidate.zip" &&
+        parsed &&
+        parsed[2] !== currentToken &&
+        strictlyOlder(retry.version, installedVersion)
+        ? path.join(root, "versions", retry.version, retry.slot)
+        : null;
+    }
+    if (!tokenPattern.test(retry.slot) || retry.slot === currentToken) return null;
+    if (retry.kind === "candidates")
+      return retry.file === "candidate.app" || retry.file === "candidate.zip"
+        ? path.join(root, "candidates", retry.slot)
+        : null;
+    if (retry.kind !== "extracts" || retry.file !== "Paseo.app") return null;
+    const slot = path.join(root, "retention-scratch-v1", retry.slot);
+    if (!(await directory(slot)) || (await stat(path.join(slot, "retire.lock")))) return null;
+    return path.join(slot, "extracted");
+  }
+
+  async function visitInPage(retry: OlderBuildRetry) {
+    const parent = await artifactParent(retry);
+    if (!parent) return true;
+    const key = `${retry.kind}/${path.relative(root, parent)}/${retry.file}`;
     if (page?.after && key <= page.after) return true;
     if (page && visited >= page.limit) {
       result.next = last;
@@ -453,9 +489,13 @@ export async function sweepOlderInstalledBuilds({
     last = key;
     // A removal changes its parent's ctime. Finish an earlier sibling before
     // capturing another present payload in the same directory.
-    if (pending.some((item) => item.parent === parent) && (await stat(path.join(parent, file))))
+    if (
+      pending.some((item) => item.parent === parent) &&
+      (await stat(path.join(parent, retry.file)))
+    )
       await flush();
-    await visit(kind, parent, file, expectedVersion);
+    const expectedVersion = retry.kind === "archives" ? retry.version : undefined;
+    await visit(retry.kind, parent, retry.file, retry, expectedVersion);
     if (pending.length === 4) await flush();
     return true;
   }
@@ -466,11 +506,7 @@ export async function sweepOlderInstalledBuilds({
       if (!strictlyOlder(version, installedVersion)) continue;
       const versionRoot = path.join(versions, version);
       for (const slot of await list(versionRoot)) {
-        const parsed = slotPattern.exec(slot);
-        if (!parsed || parsed[2] === currentToken) continue;
-        if (
-          !(await visitInPage("archives", path.join(versionRoot, slot), "candidate.zip", version))
-        )
+        if (!(await visitInPage({ kind: "archives", version, slot, file: "candidate.zip" })))
           return false;
       }
     }
@@ -480,11 +516,9 @@ export async function sweepOlderInstalledBuilds({
 
   async function visitCandidates() {
     const candidates = path.join(root, "candidates");
-    for (const token of await list(candidates)) {
-      if (!tokenPattern.test(token) || token === currentToken) continue;
-      const slot = path.join(candidates, token);
-      if (!(await visitInPage("candidates", slot, "candidate.app"))) return false;
-      if (!(await visitInPage("candidates", slot, "candidate.zip"))) return false;
+    for (const slot of await list(candidates)) {
+      if (!(await visitInPage({ kind: "candidates", slot, file: "candidate.app" }))) return false;
+      if (!(await visitInPage({ kind: "candidates", slot, file: "candidate.zip" }))) return false;
     }
 
     return true;
@@ -492,17 +526,20 @@ export async function sweepOlderInstalledBuilds({
 
   async function visitExtracts() {
     const scratch = path.join(root, "retention-scratch-v1");
-    for (const token of await list(scratch)) {
-      if (!tokenPattern.test(token) || token === currentToken) continue;
-      const slot = path.join(scratch, token);
-      if (!(await directory(slot)) || (await stat(path.join(slot, "retire.lock")))) continue;
-      if (!(await visitInPage("extracts", path.join(slot, "extracted"), "Paseo.app"))) return false;
+    for (const slot of await list(scratch)) {
+      if (!(await visitInPage({ kind: "extracts", slot, file: "Paseo.app" }))) return false;
     }
 
     return true;
   }
 
-  if ((await visitArchives()) && (await visitCandidates())) await visitExtracts();
+  if (retryTargets) {
+    // Retry is handed only exact selectors from the previous guarded sweep. No
+    // listing or rehashing unrelated artifacts; rebuild identity and release proof.
+    for (const retry of retryTargets) await visitInPage(retry);
+  } else if ((await visitArchives()) && (await visitCandidates())) {
+    await visitExtracts();
+  }
   await flush();
   return result;
 }

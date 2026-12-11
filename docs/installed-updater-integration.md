@@ -38,6 +38,24 @@ own the signed approval and verification; no renderer-selected path or shutdown
 request is accepted. If completion is uncertain inspect the journal, never retry
 Apply merely because launch or the response failed.
 
+### Finalize a managed release after the app is back
+
+For an owned managed signing attempt, reopen the installed app and verify the
+live daemon and prior session IDs first. Then run the post-Apply finalizer from
+the same producer checkout:
+
+```sh
+node scripts/finalize-managed-local-apply.mjs TOKEN REVIEWED_PLAN_SHA256 ATTEMPT_ID
+```
+
+Do not copy a second updater ZIP alongside the staged app in this flow. The
+finalizer waits for exact released maintenance and live-daemon authority,
+publishes one byte-verified canonical archive, and retires only independently
+proved producer scratch after publication readback. Compact proof records
+remain. It does not touch the installed app, live repair/rollback copies, or
+maintenance journals. It never opens the staged application. If retention
+is deferred, retry just this command with the same tuple, not Apply.
+
 Shutdown belongs to the user. Finish/save active work, normally Quit the app, then
 use the supported normal `paseo daemon stop --home <registered-home> --timeout 20
 --json` command when no work or terminals remain. Do not add `--force`. The helper
