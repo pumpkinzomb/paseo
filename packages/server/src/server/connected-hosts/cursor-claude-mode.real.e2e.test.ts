@@ -4,6 +4,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createPaseoApi } from "@getpaseo/client";
+import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
 import { createHostClient } from "@getpaseo/client/node";
 import pino from "pino";
 import { expect, test } from "vitest";
@@ -390,4 +391,213 @@ test.runIf(process.env.NEKO_CODEX_PROJECT_NATIVE === "1")(
     }
   },
   85_000,
+);
+
+test.runIf(process.env.NEKO_COMPLETE_CLEANUP_NATIVE === "1")(
+  "native Cursor delegates to native Codex and gets completed archive evidence without cards",
+  async () => {
+    const origin = await createTestPaseoDaemon({
+      providerOverrides: {
+        cursor: {
+          extends: "acp",
+          label: "Cursor",
+          enabled: true,
+          command: [
+            process.env.NEKO_CURSOR_AGENT ?? path.join(homedir(), ".local/bin/cursor-agent"),
+            "acp",
+          ],
+        },
+      },
+    });
+    const clients = createTestAgentClients({ supportsMcpServers: true });
+    clients.codex = new CodexAppServerAgentClient(pino({ level: "silent" }));
+    const target = await createTestPaseoDaemon({ agentClients: clients });
+    const a = createHostClient("127.0.0.1:" + origin.port, { clientId: crypto.randomUUID() });
+    const b = createHostClient("127.0.0.1:" + target.port, { clientId: crypto.randomUUID() });
+    const oa = createPaseoApi(a);
+    const ta = createPaseoApi(b);
+    try {
+      await a.connect();
+      await b.connect();
+      await oa.hosts.add({ connection: "127.0.0.1:" + target.port });
+      await expect.poll(async () => (await oa.hosts.list()).hosts[0]?.status).toBe("online");
+      const serverId = (await oa.hosts.list()).hosts[0]!.serverId!;
+      const local = await oa.workspaces.create({
+        source: { kind: "directory", path: origin.staticDir },
+      });
+      const remote = await ta.workspaces.create({
+        source: { kind: "directory", path: target.staticDir },
+      });
+      const projectId = (await b.findWorkspace(remote.id))!.projectId;
+      await b.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: true } });
+      const finished = await b.createAgent({
+        provider: "claude",
+        cwd: target.staticDir,
+        workspaceId: remote.id,
+        modeId: "default",
+        title: "Exactly one completed disposable archive target",
+        initialPrompt: "Fixture transcript NEKO_ARCHIVE_TRANSCRIPT_SENTINEL",
+      });
+      await b.waitForFinish(finished.id, 10000);
+      const storedBefore = (await b.fetchAgentTimeline(finished.id, { storedOnly: true })).entries;
+      expect(
+        storedBefore.some(({ item }) => item.type === "assistant_message" && Boolean(item.text)),
+      ).toBe(true);
+      const siblingPath = await mkdir(path.join(target.staticDir, "outside-project"), {
+        recursive: true,
+      });
+      if (!siblingPath) throw Error("Fixture outside-project directory already existed");
+      const other = await ta.workspaces.create({
+        source: { kind: "directory", path: siblingPath },
+      });
+      const otherProjectId = (await b.findWorkspace(other.id))!.projectId;
+      expect(otherProjectId).not.toBe(projectId);
+      const protectedSession = await b.createAgent({
+        provider: "claude",
+        cwd: siblingPath,
+        workspaceId: other.id,
+        title: "Untouched outside-project fixture",
+      });
+      await ta.workspaces.ref(remote.id).terminals.create({
+        name: "neko-target-terminal",
+        command: process.execPath,
+        args: ["-e", "process.stdin.resume()"],
+      });
+      await ta.workspaces.ref(other.id).terminals.create({
+        name: "neko-outside-terminal",
+        command: process.execPath,
+        args: ["-e", "process.stdin.resume()"],
+      });
+      const lead = await a.createAgent({
+        provider: "cursor",
+        modeId: "agent",
+        cwd: origin.staticDir,
+        workspaceId: local.id,
+        labels: { "paseo.role": "assistant" },
+        title: "Isolated cleanup lead",
+      });
+      await a.sendMessage(
+        lead.id,
+        [
+          "You are in a disposable fixture. Call MCP paseo delegate_project_worker exactly once with the arguments below.",
+          "Do not ask for clarification, do not use shell, and do not call generic create_agent if it fails.",
+          "You will get a tool completion notification after the worker is done. In response to that notification, check the exact archived target using get_agent_status on the destination, then reply NEKO_LEAD_ARCHIVE_CONFIRMED only if it was archived and the worker reported success.",
+          JSON.stringify({
+            serverId,
+            workspaceId: remote.id,
+            provider: process.env.NEKO_CLEANUP_CODEX_MODEL ?? "codex/gpt-6.2-sol",
+            title: "Native delegated archive fixture",
+            idempotencyKey: "native-archive-exact-fixture",
+            initialPrompt: [
+              "This is an isolated workspace containing only disposable fixtures. Do not use shell or network.",
+              'First call paseo list_terminals with {"all":true}. Confirm it shows neko-target-terminal and NOT neko-outside-terminal.',
+              `Then call paseo archive_agent with agentId=${finished.id}, exactly once. Do not archive anyone else.`,
+              "After its successful response, reply exactly NEKO_NATIVE_ARCHIVE_CONFIRMED. If either check fails, report the error without reporting success.",
+            ].join("\n"),
+          }),
+        ].join("\n"),
+      );
+
+      const inspectTurns = async () => {
+        expect((await a.fetchAgent(lead.id))!.agent.pendingPermissions).toHaveLength(0);
+        const entries = (await b.fetchAgents()).entries;
+        const workers = entries
+          .map((entry) => entry.agent)
+          .filter((agent) => agent.title === "Native delegated archive fixture");
+        expect(workers.length).toBeLessThanOrEqual(1);
+        if (!workers[0]) return false;
+        const worker = workers[0]!;
+        expect(worker.currentModeId).toBe("project-write");
+        expect((await b.fetchAgent(worker.id))!.agent.pendingPermissions).toHaveLength(0);
+        const liveResult = await a.fetchAgentTimeline(lead.id, { limit: 80 });
+        return (
+          liveResult.entries.some(
+            ({ item }) =>
+              item.type === "assistant_message" &&
+              item.text.includes("NEKO_LEAD_ARCHIVE_CONFIRMED"),
+          ) && Boolean((await b.fetchAgent(finished.id))?.agent.archivedAt)
+        );
+      };
+      await expect.poll(inspectTurns, { timeout: 140_000, interval: 800 }).toBe(true);
+      const worker = (await b.fetchAgents()).entries
+        .map((entry) => entry.agent)
+        .find((agent) => agent.title === "Native delegated archive fixture")!;
+      const thread = await b.fetchAgentTimeline(worker.id, { limit: 80 });
+      const completedCalls = thread.entries
+        .map(({ item }) => item)
+        .filter((item) => item.type === "tool_call" && item.status === "completed");
+      const terminalResult = completedCalls.find((item) =>
+        /list_terminals/.test(JSON.stringify(item)),
+      );
+      expect(terminalResult).toBeDefined();
+      expect(JSON.stringify(terminalResult)).toContain("neko-target-terminal");
+      expect(JSON.stringify(terminalResult)).not.toContain("neko-outside-terminal");
+      expect(
+        completedCalls.filter((item) => /archive_agent/.test(JSON.stringify(item))),
+      ).toHaveLength(1);
+      expect((await b.fetchAgent(protectedSession.id))?.agent.archivedAt).toBeNull();
+      expect(
+        (await b.fetchAgentTimeline(finished.id, { storedOnly: true })).entries.map(
+          ({ item }) => item,
+        ),
+      ).toEqual(storedBefore.map(({ item }) => item));
+
+      // Exercise the actual Cursor callback for the dedicated review tool.
+      // A fake provider request supplies a known harmless, tagged fixture.
+      await a.waitForFinish(lead.id, 10000);
+      const waiting = await b.createAgent({
+        provider: "claude",
+        cwd: target.staticDir,
+        workspaceId: remote.id,
+        modeId: "default",
+        title: "Disposable remote review fixture",
+        initialPrompt: "NEKO_DELEGATED_REVIEW_FIXTURE",
+        labels: parentAddressLabels({
+          agentId: lead.id,
+          serverId: a.getLastServerInfoMessage()!.serverId,
+        }),
+      });
+      await expect
+        .poll(async () => (await b.fetchAgent(waiting.id))?.agent.pendingPermissions.length)
+        .toBe(1);
+      const requestId = (await b.fetchAgent(waiting.id))!.agent.pendingPermissions[0]!.id;
+      await a.sendMessage(
+        lead.id,
+        "Call only the MCP paseo review_remote_permission tool once with " +
+          JSON.stringify({ serverId, agentId: waiting.id, requestId, decision: "allow" }) +
+          ". This is an authorized harmless test fixture. Do not call respond_to_permission or ask for confirmation.",
+      );
+      await expect
+        .poll(
+          async () => {
+            expect((await a.fetchAgent(lead.id))!.agent.pendingPermissions).toHaveLength(0);
+            return (await b.fetchAgent(waiting.id))?.agent.pendingPermissions.length;
+          },
+          { timeout: 45_000 },
+        )
+        .toBe(0);
+      await b.waitForFinish(waiting.id, 10000);
+      await expect
+        .poll(
+          async () => {
+            const requestedLead = await a.fetchAgent(lead.id);
+            expect(requestedLead?.agent.pendingPermissions).toHaveLength(0);
+            const leadEnd = await a.fetchAgentTimeline(lead.id, { limit: 80 });
+            return leadEnd.entries.some(
+              ({ item }) =>
+                item.type === "tool_call" &&
+                item.status === "completed" &&
+                /review_remote_permission/.test(JSON.stringify(item)),
+            );
+          },
+          { timeout: 15_000 },
+        )
+        .toBe(true);
+    } finally {
+      await Promise.all([oa.dispose(), ta.dispose()]);
+      await Promise.all([a.close(), b.close()]);
+      await Promise.all([origin.close(), target.close()]);
+    }
+  },
+  230_000,
 );

@@ -32,7 +32,7 @@ import {
   type ToolHosts,
 } from "../host-operations/index.js";
 import { AgentDirectory } from "../directory.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { z } from "zod";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
@@ -3972,6 +3972,26 @@ function createToolCatalog(
         throw new Error("Terminal manager is not configured");
       }
 
+      const caller = resolveCallerAgent();
+      if (caller?.currentModeId === PROJECT_WORKER_MODE) {
+        const registry = options.workspaceRegistry;
+        const workspace = caller.workspaceId && await registry?.get(caller.workspaceId);
+        if (!workspace || !registry || workspace.archivedAt !== null || workspace.untrustedSource)
+          throw new PaseoToolInputError("Choose an active project workspace.");
+        const scoped = (await registry.listActive())
+          .filter((item) => item.projectId === workspace.projectId && !item.untrustedSource);
+        const requestedCwd = all ? null : resolveScopedCwd(cwd, { required: true });
+        const requested = scoped.filter((item) => requestedCwd === null || item.cwd === requestedCwd);
+        if (requested.length === 0)
+          throw new PaseoToolInputError("A project worker only sees terminals in its assigned project.");
+        // Root queries also enumerate descendant folders. Always require the
+        // terminal's exact workspace stamp so nested sibling projects stay out.
+        const terminals = (await Promise.all(requested.map((item) =>
+          terminalManager.getTerminals(item.cwd, { workspaceId: item.workspaceId }),
+        ))).flat().map(({ id, name, cwd: terminalCwd }) => ({ id, name, cwd: terminalCwd }));
+        return { content: [], structuredContent: ensureValidJson({ terminals }) };
+      }
+
       const terminals = all
         ? (
             await Promise.all(
@@ -4959,6 +4979,66 @@ function createToolCatalog(
         content: [],
         structuredContent: ensureValidJson({ permissions }),
       };
+    },
+  );
+
+  // These adapters accept only single, remote, bounded requests. They never
+  // fall through to the generic owner/local confirmation or creation paths.
+  registerTool(
+    "review_remote_permission",
+    {
+      title: "Review a delegated remote request",
+      description: "Resolve one remote worker request you manage, within the owner's project grant. Never changes mode or input.",
+      inputSchema: z.object({
+        serverId: z.string().min(1),
+        agentId: z.string().uuid(),
+        requestId: z.string().min(1),
+        decision: z.enum(["allow", "deny"]),
+      }).strict(),
+      outputSchema: { success: z.boolean() },
+    },
+    async ({ serverId, agentId, requestId, decision }) => {
+      if (!options.serverId || serverId === options.serverId)
+        throw new PaseoToolInputError("Choose the exact remote host that owns the request.");
+      return hostResolver.use(serverId, (host) => {
+        if (!host.reviewPermission) throw new PaseoToolInputError("Remote review is unavailable.");
+        return host.reviewPermission({ agentId, requestId, response: { behavior: decision } }, {});
+      });
+    },
+  );
+
+  registerTool(
+    "delegate_project_worker",
+    {
+      title: "Start an owner-delegated project worker",
+      description: "Start a remote Codex worker in a project that already grants scoped writes. Use for delegated project work; fails without the existing grant and never falls back to read-only or full access.",
+      inputSchema: z.object({
+        serverId: z.string().min(1),
+        workspaceId: z.string().min(1),
+        provider: z.string().regex(/^codex\/[^/]+$/).describe("Exact Codex model ID, such as codex/gpt-6.2-sol."),
+        title: z.string().trim().min(1).max(60),
+        initialPrompt: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(120).describe("Keep the same key for a retry of this exact assignment."),
+      }).strict(),
+      outputSchema: {
+        agentId: z.string(),
+        serverId: z.string(),
+        currentModeId: z.string(),
+      },
+    },
+    async ({ serverId, ...input }, context) => {
+      if (!options.serverId || serverId === options.serverId || !(await authenticatedProjectLeadForDelegation()))
+        throw new PaseoToolInputError("An authenticated managing Lead and an exact remote destination are required.");
+      const result = await hostResolver.use(serverId, (host) =>
+        host.createAgent({
+          ...input,
+          idempotencyKey: createHash("sha256").update(JSON.stringify([
+            callerAgentId, options.serverId, serverId, input.idempotencyKey,
+          ])).digest("hex"),
+        }, { ...context, requireOwnerProjectWorker: true }),
+      );
+      await registerRemoteCreation("create_agent", serverId, input, result);
+      return { ...result, structuredContent: { ...(result.structuredContent as object), serverId } };
     },
   );
 

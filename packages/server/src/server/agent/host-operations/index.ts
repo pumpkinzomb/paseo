@@ -47,6 +47,7 @@ function isAmbiguousPromptFailure(error: unknown): boolean {
 }
 export interface HostOperationContext extends PaseoToolExecutionContext {
   beforeRemotePromptSend?: (resolvedAgentId: string) => Promise<void>;
+  requireOwnerProjectWorker?: boolean;
 }
 export type HostOperation = (
   input: Record<string, unknown>,
@@ -317,7 +318,7 @@ export function createHostResolver(input: {
               modeId: snapshot.currentModeId,
             });
           },
-          async createAgent(args) {
+          async createAgent(args, context) {
             const parsed = remoteCreate.parse(args);
             const { provider, model } = resolveRequiredProviderModel(parsed.provider);
             input.callerPolicy.assertMutableLabels(parsed.labels);
@@ -326,6 +327,9 @@ export function createHostResolver(input: {
             const { workerMode, delegationProjectId } = await resolveRemoteWorkerAdmission(
               client, workspace.projectId, provider, parsed.settings,
             );
+            if (context.requireOwnerProjectWorker && (!delegationProjectId || workerMode !== PROJECT_WORKER_MODE)) {
+              throw new PaseoToolInputError("The owner has not enabled bounded worker delegation for this destination project.");
+            }
             const caller = input.caller();
             // Same-provider children inherit the caller's mode, as they would on the same host.
             const modeId =

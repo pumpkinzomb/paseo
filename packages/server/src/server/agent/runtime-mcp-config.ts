@@ -42,14 +42,30 @@ export function isRuntimePaseoDiscoveryTool(
   );
 }
 
+const BOUNDED_REMOTE_TOOLS = ["delegate_project_worker", "review_remote_permission"] as const;
+const BOUNDED_PROJECT_WORKER_TOOLS = ["list_terminals", "archive_agent"] as const;
+
+/** Only for authenticated daemon-injected tools with server-side project/lineage checks. */
+export function isRuntimePaseoApprovalTool(
+  config: AgentSessionConfig,
+  server: string,
+  tool: string,
+  modeId = config.modeId ?? "",
+): boolean {
+  return (
+    server === PASEO_MCP_SERVER_NAME && runtimePaseoApprovalTools(config, modeId).includes(tool)
+  );
+}
+
 /** Native Codex prompts separately for MCP tools even in workspace-write mode. */
 export function runtimePaseoApprovalTools(config: AgentSessionConfig, modeId: string): string[] {
   const server = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
   if (!server || !authenticatedRuntimePaseoServers.has(server)) return [];
   const tools = [...ROUTINE_DISCOVERY_TOOLS].filter(isReadOnlyDiscovery);
+  tools.push(...BOUNDED_REMOTE_TOOLS);
   // The daemon rechecks the owner's live grant and inactive, same-project target
   // on every archive; never preapprove destructive or generic mutation tools.
-  if (modeId === "project-write") tools.push("archive_agent");
+  if (modeId === "project-write") tools.push(...BOUNDED_PROJECT_WORKER_TOOLS);
   if (!config.toolPolicy?.preapproved.length) return tools;
   return tools.filter((tool) =>
     config.toolPolicy?.preapproved.some(
@@ -71,7 +87,7 @@ export function markRuntimePaseoDelegablePermission(
   if (
     request.kind === "tool" &&
     server === PASEO_MCP_SERVER_NAME &&
-    runtimePaseoApprovalTools(config, config.modeId ?? "").includes(tool)
+    isRuntimePaseoDiscoveryTool(config, server, tool)
   ) {
     delegablePermissions.add(request);
   }

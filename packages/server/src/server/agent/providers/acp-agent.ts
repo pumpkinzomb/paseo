@@ -4,7 +4,7 @@ import {
   type ProviderStreamLimitError,
 } from "@getpaseo/protocol/provider-line-reader";
 import { ACPProviderOptionsSchema } from "./acp-options.js";
-import { isRuntimePaseoDiscoveryTool } from "../runtime-mcp-config.js";
+import { isRuntimePaseoApprovalTool } from "../runtime-mcp-config.js";
 import { applyProviderOptionsPatch } from "../option-controls.js";
 import { assertChangesAreLive } from "../provider-options.js";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -3279,7 +3279,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const registered = this.acpMcpServers().map(({ name }) => name);
     if (!registered.includes(server)) return;
     if (
-      !isRuntimePaseoDiscoveryTool(this.config, server, tool) &&
+      !isRuntimePaseoApprovalTool(this.config, server, tool) &&
       !hasExactMcpGrant(this.config.toolPolicy, registered, server, tool)
     )
       return;

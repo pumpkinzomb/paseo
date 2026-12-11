@@ -66,7 +66,7 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
   if (params.reason === "needs permission" && params.permissionRequest) {
     sections.push(
       params.remote
-        ? "This approval belongs to the destination host. The managing Lead should handle owner-delegated work with respond_to_permission using the exact serverId, agentId and requestId; use only allow or deny. Do not call the local `respond_to_permission` path. The destination validates project scope and the live request. If it refuses because the action exceeds that scope, explain exactly what requires an owner decision. The owner can approve or deny from this device. Do not retry the same rejected request or ask twice."
+        ? "This approval belongs to the destination host. The managing Lead should handle owner-delegated work with review_remote_permission using the exact serverId, agentId and requestId; use only allow or deny. Do not call the local `respond_to_permission` path. The destination validates project scope and the live request. If it refuses because the action exceeds that scope, explain exactly what requires an owner decision. The owner can approve or deny from this device. Do not retry the same rejected request or ask twice."
         : "Respond with `respond_to_permission` using the `agentId` and `requestId` below only if you have the user's approval for the specific action.",
       `<permission-request>\n${JSON.stringify(
         {

@@ -72,6 +72,8 @@ export const BUILTIN_TOOL_METADATA = {
   set_agent_mode: { group: "orchestration", scope: "both", permission: "workspace.write" },
   list_pending_permissions: { group: "orchestration", scope: "both", permission: "workspace.read" },
   respond_to_permission: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  review_remote_permission: { group: "orchestration", scope: "agent", permission: "workspace.write" },
+  delegate_project_worker: { group: "orchestration", scope: "agent", permission: "workspace.write" },
   list_providers: { group: "orchestration", scope: "both", permission: "daemon.read" },
   list_models: { group: "orchestration", scope: "both", permission: "daemon.read" },
   list_profiles: { group: "orchestration", scope: "both", permission: "daemon.read" },

@@ -2669,10 +2669,15 @@ test.each([
       return { agentId: child.id, requestId };
     }
     const safe = await request("NEKO_DELEGATED_REVIEW_FIXTURE");
-    const review = (mcp: Client, ref: typeof safe, behavior = "allow") =>
-      mcp.callTool({ name: "respond_to_permission", arguments: {
-        serverId: remoteServer, ...ref, response: { behavior },
-      } });
+    const review = (mcp: Client, ref: typeof safe, decision = "allow") =>
+      mcp.callTool({
+        name: "review_remote_permission",
+        arguments: { serverId: remoteServer, ...ref, decision },
+      });
+    expect((await manager.callTool({
+      name: "review_remote_permission",
+      arguments: { serverId: originServer, ...safe, decision: "allow" },
+    })).isError).toBe(true);
     expect((await review(manager, safe)).isError).toBe(true);
     await destination.client.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: true } });
     expect((await review(unbound, safe)).isError).toBe(true);
