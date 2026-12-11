@@ -1,6 +1,7 @@
 import {
   AutomaticProjectDependencyDonorsSchema,
   LeadAccountPoolsSchema,
+  ProjectWorkerDelegationSchema,
   MaintenanceLeadRouteSchema,
   ProjectDependencyRecipeSchema,
   ProjectDependencyRecipesSchema,
@@ -333,6 +334,7 @@ export const PersistedConfigSchema = z
         projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
         projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
         leadAccountPools: LeadAccountPoolsSchema.optional(),
+        projectWorkerDelegation: ProjectWorkerDelegationSchema.optional(),
         leadPersona: z.string().max(12000).optional(),
         maintenanceLeadRoute: MaintenanceLeadRouteSchema.nullable().optional(),
         automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),

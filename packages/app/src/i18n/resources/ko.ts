@@ -1558,6 +1558,13 @@ export const ko: TranslationResources = {
         title: "아직 프로젝트가 없습니다",
         description: "시작하려면 프로젝트를 추가하세요",
       },
+      workerDelegation: {
+        title: "작업자 위임 권한",
+        info: "연결된 호스트의 인증된 프로젝트 리드가 이 프로젝트에 Codex 작업자를 만들 수 있어요.",
+        toggle: "Codex 작업자의 프로젝트 수정 허용",
+        hint: "선택한 작업공간 안에서만 수정할 수 있어요. 네트워크나 범위 밖 작업은 별도 승인 대상이에요. 끄면 새 작업자에게 권한을 주지 않아요.",
+        saveError: "프로젝트 작업자 권한을 저장하지 못했어요.",
+      },
       accountRollover: {
         title: "계정 자동 전환",
         info: "현재 계정 한도가 소진되면 이 프로젝트의 리드가 다음 등록 계정을 사용해요. 이미 실행 중인 요청은 기존 계정에 남아요.",

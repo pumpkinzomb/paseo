@@ -326,6 +326,11 @@ export const AutomaticProjectDependencyDonorsSchema = z.record(
   z.boolean(),
 );
 
+export const ProjectWorkerDelegationSchema = z.record(
+  z.string().regex(/^prj_[a-zA-Z0-9_-]{1,156}$/),
+  z.boolean(),
+);
+
 export const LeadAccountPoolsSchema = z.record(
   z.string().regex(/^prj_[a-zA-Z0-9_-]{1,64}$/),
   z.record(
@@ -393,6 +398,7 @@ export const MutableDaemonConfigSchema = z
     projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
     projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
     leadAccountPools: LeadAccountPoolsSchema.optional(),
+    projectWorkerDelegation: ProjectWorkerDelegationSchema.optional(),
     leadPersona: z.string().max(12000).optional(),
     maintenanceLeadRoute: MaintenanceLeadRouteSchema.nullable().optional(),
     automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),
@@ -434,6 +440,7 @@ export const MutableDaemonConfigPatchSchema = z
     projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
     projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
     leadAccountPools: LeadAccountPoolsSchema.optional(),
+    projectWorkerDelegation: ProjectWorkerDelegationSchema.optional(),
     leadPersona: z.string().max(12000).optional(),
     maintenanceLeadRoute: MaintenanceLeadRouteSchema.nullable().optional(),
     automaticProjectDependencyDonors: AutomaticProjectDependencyDonorsSchema.optional(),
@@ -2476,6 +2483,10 @@ export const CreateAgentRequestMessageSchema = z.object({
 export const AgentCreateRequestSchema = CreateAgentRequestMessageSchema.extend({
   type: z.literal("agent.create.request"),
   independentProjectLead: z.literal(true).optional(),
+  delegationProjectId: z
+    .string()
+    .regex(/^prj_[a-zA-Z0-9_-]{1,156}$/)
+    .optional(),
   agentId: z.uuid().optional(),
   attachments: z.array(AgentAttachmentSchema).optional(),
   subscribe: z.boolean().optional(),
@@ -2487,6 +2498,7 @@ export const WorkspaceInitialAgentSchema = AgentCreateRequestSchema.omit({
   idempotencyKey: true,
   subscribe: true,
   independentProjectLead: true,
+  delegationProjectId: true,
   workspaceId: true,
   worktree: true,
   worktreeName: true,

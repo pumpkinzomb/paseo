@@ -1532,6 +1532,13 @@ export const fr: TranslationResources = {
         title: "Aucun projet pour l’instant",
         description: "Ajoutez un projet pour commencer",
       },
+      workerDelegation: {
+        title: "Délégation des tâches",
+        info: "Autorise les responsables de projet authentifiés sur des hôtes connectés à lancer des agents Codex avec un droit d’écriture dans ce projet.",
+        toggle: "Autoriser Codex à modifier le projet",
+        hint: "Limité à l’espace de travail sélectionné. L’accès au réseau ou à un périmètre plus large nécessite une approbation. La désactivation empêche les nouvelles autorisations.",
+        saveError: "Impossible d’enregistrer l’autorisation de l’agent du projet.",
+      },
       accountRollover: {
         title: "Basculement automatique de compte",
         info: "Si le quota du compte actuel est épuisé, l’agent principal du projet utilise le compte enregistré suivant. Les requêtes en cours restent sur le compte actuel.",

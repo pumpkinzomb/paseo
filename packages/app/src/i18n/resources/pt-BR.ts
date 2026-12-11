@@ -1529,6 +1529,13 @@ export const ptBR: TranslationResources = {
         title: "Nenhum projeto ainda",
         description: "Adicione um projeto para começar",
       },
+      workerDelegation: {
+        title: "Delegação de tarefas",
+        info: "Permite que líderes de projeto autenticados em computadores conectados iniciem agentes do Codex com permissão de escrita neste projeto.",
+        toggle: "Permitir que o Codex edite o projeto",
+        hint: "Apenas no espaço de trabalho selecionado. Rede e acesso mais amplo exigem aprovação. Ao desativar, novas permissões não serão concedidas.",
+        saveError: "Não foi possível salvar a permissão do agente do projeto.",
+      },
       accountRollover: {
         title: "Troca automática de conta",
         info: "Ao esgotar a cota da conta atual, o agente principal do projeto usa a próxima conta cadastrada. As solicitações em andamento continuam na conta atual.",

@@ -1495,6 +1495,13 @@ export const zhCN: TranslationResources = {
         title: "还没有 projects",
         description: "添加 project 以开始",
       },
+      workerDelegation: {
+        title: "工作委派",
+        info: "允许已认证的项目负责人从已连接的主机启动可写入此项目的 Codex 工作代理。",
+        toggle: "允许 Codex 编辑项目",
+        hint: "仅限所选工作区。访问网络或更大范围仍需审批。关闭后不再授予新的权限。",
+        saveError: "无法保存项目工作代理权限。",
+      },
       accountRollover: {
         title: "自动切换账号",
         info: "当前账号的额度用尽后，此项目的主代理会使用下一个已注册的账号。进行中的请求继续使用原账号。",

@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -27,13 +28,25 @@ test.runIf(process.env.NEKO_CURSOR_EXACT_MCP_REAL === "1")(
         },
       },
     });
+    let releaseFixture!: () => void;
+    const holdFixture = new Promise<void>((done) => {
+      releaseFixture = done;
+    });
     const targetClients = createTestAgentClients({
-      additionalModes: { codex: [{ id: "read-only", label: "Read Only" }] },
+      beforeTurnComplete: async (prompt) => {
+        if (JSON.stringify(prompt).includes("ACTIVE_ARCHIVE_FIXTURE")) await holdFixture;
+      },
+      additionalModes: {
+        codex: [
+          { id: "read-only", label: "Read Only" },
+          { id: "project-write", label: "Project Workspace" },
+        ],
+      },
     });
     targetClients.codex!.isCreateConfigUnattended = new CodexAppServerAgentClient(
       pino({ level: "silent" }),
     ).isCreateConfigUnattended;
-    const target = await createTestPaseoDaemon({ agentClients: targetClients });
+    const target = await createTestPaseoDaemon({ agentClients: targetClients, mcpEnabled: true });
     const a = createHostClient("127.0.0.1:" + origin.port, {
       clientId: crypto.randomUUID(),
       reconnect: { enabled: false },
@@ -45,6 +58,8 @@ test.runIf(process.env.NEKO_CURSOR_EXACT_MCP_REAL === "1")(
     const originApi = createPaseoApi(a);
     const targetApi = createPaseoApi(b);
     const mcp = new Client({ name: "cursor-mode-test", version: "1" });
+    const bound = new Client({ name: "cursor-project-worker-test", version: "1" });
+    const worker = new Client({ name: "codex-project-worker-test", version: "1" });
     try {
       await a.connect();
       await b.connect();
@@ -65,6 +80,7 @@ test.runIf(process.env.NEKO_CURSOR_EXACT_MCP_REAL === "1")(
         workspaceId: localWorkspace.id,
         modeId: "agent",
         title: "Native cursor mode regression",
+        labels: { "paseo.role": "assistant" },
       });
       await mcp.connect(
         new StreamableHTTPClientTransport(
@@ -130,12 +146,177 @@ test.runIf(process.env.NEKO_CURSOR_EXACT_MCP_REAL === "1")(
       const redundant = await send("auto");
       expect(redundant.isError, JSON.stringify(redundant)).not.toBe(true);
       expect((await b.fetchAgent(peer.id))?.agent.currentModeId).toBe("auto");
+
+      // Test-only access to the capability issuer normally used during native
+      // launch. The unbound MCP connection above must never acquire this grant.
+      const connectBound = async (client: Client, daemon: typeof origin, agentId: string) => {
+        const issue = Reflect.get(daemon.daemon.agentManager, "mcpCallerTokenFor") as
+          | ((agentId: string) => string)
+          | undefined;
+        if (!issue) throw new Error("MCP caller token issuer unavailable");
+        await client.connect(
+          new StreamableHTTPClientTransport(
+            new URL("http://127.0.0.1:" + daemon.port + "/mcp/agents?callerAgentId=" + agentId),
+            { requestInit: { headers: { Authorization: "Bearer " + issue(agentId) } } },
+          ),
+        );
+      };
+      await connectBound(bound, origin, parent.id);
+      const descriptor = await b.findWorkspace(remoteWorkspace.id);
+      if (!descriptor?.projectId) throw new Error("Target test project missing");
+      const projectId = descriptor.projectId;
+      const createProjectWorker = (settings?: {
+        modeId: string;
+        features?: Record<string, unknown>;
+      }) =>
+        bound.callTool({
+          name: "create_agent",
+          arguments: {
+            serverId,
+            workspaceId: remoteWorkspace.id,
+            title: "Owner delegated test worker",
+            provider: codex,
+            initialPrompt: "Inspect only test fixtures.",
+            ...(settings ? { settings } : {}),
+          },
+        });
+      const beforeGrant = await createProjectWorker({ modeId: "project-write" });
+      expect(beforeGrant.isError, JSON.stringify(beforeGrant)).toBe(true);
+      await b.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: true } });
+      const unbound = await newWorker(codex, "project-write");
+      expect(unbound.isError, JSON.stringify(unbound)).toBe(true);
+      const fullAccessStillBlocked = await createProjectWorker({ modeId: "full-access" });
+      expect(fullAccessStillBlocked.isError).toBe(true);
+      const widenedNetworkStillBlocked = await createProjectWorker({
+        modeId: "project-write",
+        features: { sandbox_workspace_write: { network_access: true } },
+      });
+      expect(widenedNetworkStillBlocked.isError).toBe(true);
+      const created = await createProjectWorker({ modeId: "auto" });
+      expect(created.isError, JSON.stringify(created)).not.toBe(true);
+      const delegatedId = (created.structuredContent as { agentId: string }).agentId;
+      expect((await b.fetchAgent(delegatedId))?.agent.currentModeId).toBe("project-write");
+      await b.waitForFinish(delegatedId, 10000);
+      await connectBound(worker, target, delegatedId);
+      const reconfigureWorker = await worker.callTool({
+        name: "set_agent_mode",
+        arguments: { agentId: delegatedId, modeId: "auto" },
+      });
+      expect(reconfigureWorker.isError).toBe(true);
+      const redelegate = await worker.callTool({
+        name: "create_agent",
+        arguments: {
+          provider: codex,
+          title: "No onward grant",
+          initialPrompt: "No work",
+          settings: { modeId: "auto" },
+        },
+      });
+      expect(redelegate.isError).toBe(true);
+
+      const outsidePath = path.join(target.staticDir, "outside-project");
+      await mkdir(outsidePath);
+      const outside = await targetApi.workspaces.create({
+        source: { kind: "directory", path: outsidePath },
+      });
+      const outsideDescriptor = await b.findWorkspace(outside.id);
+      expect(outsideDescriptor?.projectId).not.toBe(projectId);
+      await expect(
+        b.createAgent({
+          provider: "codex",
+          model: "gpt-5.4",
+          cwd: outsidePath,
+          modeId: "project-write",
+          workspaceId: outside.id,
+          delegationProjectId: projectId,
+        }),
+      ).rejects.toThrow("Project worker permission changed");
+      const outsideAgent = await b.createAgent({
+        provider: "codex",
+        model: "gpt-5.4",
+        cwd: outsidePath,
+        modeId: "read-only",
+        workspaceId: outside.id,
+      });
+      const archiveOutside = await worker.callTool({
+        name: "archive_agent",
+        arguments: { agentId: outsideAgent.id },
+      });
+      expect(archiveOutside.isError).toBe(true);
+      const fixture = await b.createAgent({
+        provider: "codex",
+        model: "gpt-5.4",
+        cwd: target.staticDir,
+        workspaceId: remoteWorkspace.id,
+        modeId: "read-only",
+        title: "Finished archive fixture",
+        initialPrompt: "Fixture task is complete.",
+      });
+      await b.waitForFinish(fixture.id, 10000);
+      const childFixture = await b.createAgent({
+        provider: "codex",
+        model: "gpt-5.4",
+        cwd: target.staticDir,
+        workspaceId: remoteWorkspace.id,
+        modeId: "read-only",
+        title: "Active child fixture",
+        labels: { "paseo.parent-agent-id": fixture.id, "paseo.parent-server-id": serverId },
+        initialPrompt: "ACTIVE_ARCHIVE_FIXTURE",
+      });
+      await expect
+        .poll(async () => (await b.fetchAgent(childFixture.id))?.agent.status, { timeout: 10000 })
+        .toBe("running");
+      const deniedActive = await worker.callTool({
+        name: "archive_agent",
+        arguments: { agentId: childFixture.id },
+      });
+      expect(deniedActive.isError).toBe(true);
+      const archived = await worker.callTool({
+        name: "archive_agent",
+        arguments: { agentId: fixture.id },
+      });
+      expect(archived.structuredContent, JSON.stringify(archived)).toMatchObject({ success: true });
+      expect((await b.fetchAgent(childFixture.id))?.agent).toMatchObject({
+        status: "running",
+        archivedAt: null,
+      });
+      releaseFixture();
+      const verifiedByCursor = await bound.callTool({
+        name: "get_agent_status",
+        arguments: { serverId, agentId: fixture.id },
+      });
+      expect(verifiedByCursor.structuredContent).toMatchObject({
+        snapshot: { id: fixture.id, archivedAt: expect.any(String) },
+      });
+      const reportMarker = "Archived completed test session " + fixture.id;
+      const report = await bound.callTool({
+        name: "send_agent_prompt",
+        arguments: { serverId, agentId: delegatedId, prompt: reportMarker, notifyOnFinish: false },
+      });
+      expect(report.isError, JSON.stringify(report)).not.toBe(true);
+      await b.waitForFinish(delegatedId, 10000);
+      const observedByCursor = await bound.callTool({
+        name: "get_agent_activity",
+        arguments: { serverId, agentId: delegatedId },
+      });
+      expect(JSON.stringify(observedByCursor)).toContain(reportMarker);
+      const inventory = await bound.callTool({
+        name: "list_agents",
+        arguments: { serverId, includeArchived: true },
+      });
+      expect(JSON.stringify(inventory)).toContain(fixture.id);
+      expect((await b.fetchAgent(fixture.id))?.agent.archivedAt).toBeTruthy();
+      await b.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: false } });
+      expect((await createProjectWorker({ modeId: "project-write" })).isError).toBe(true);
     } finally {
-      await mcp.close().catch(() => undefined);
+      releaseFixture();
+      await Promise.all(
+        [mcp, bound, worker].map((client) => client.close().catch(() => undefined)),
+      );
       await Promise.all([originApi.dispose(), targetApi.dispose()]);
       await Promise.all([a.close(), b.close()]);
       await Promise.all([origin.close(), target.close()]);
     }
   },
-  60_000,
+  100_000,
 );

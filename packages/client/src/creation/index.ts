@@ -57,6 +57,7 @@ export class CreationClient {
     const { onEvent, ...request } = input;
     return this.start("agent", request, onEvent, () => {
       if (request.independentProjectLead) throw new Error("This host cannot create an independent project lead.");
+      if (request.delegationProjectId) throw new Error("Update the host to use owner-approved project workers.");
       return this.legacyAgent(request);
     });
   }

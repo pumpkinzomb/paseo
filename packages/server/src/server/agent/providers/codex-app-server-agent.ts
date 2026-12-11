@@ -341,6 +341,11 @@ const CODEX_APP_SERVER_CAPABILITIES: AgentCapabilityFlags = {
 
 const CODEX_MODES: AgentMode[] = [
   {
+    id: "project-write",
+    label: "Project Workspace",
+    description: "Edit the selected workspace. Network and broader access still require approval.",
+  },
+  {
     id: "read-only",
     label: "Read Only",
     description: "Inspect files without write access. Exceptions require user approval.",
@@ -431,6 +436,11 @@ interface CodexModePreset {
 }
 
 const MODE_PRESETS: Record<string, CodexModePreset> = {
+  "project-write": {
+    approvalPolicy: "on-request",
+    sandbox: "workspace-write",
+    approvalsReviewer: "user",
+  },
   "read-only": {
     approvalPolicy: "on-request",
     sandbox: "read-only",
@@ -5119,22 +5129,27 @@ export class CodexAppServerAgentSession implements AgentSession {
     preset: CodexModePreset,
   ): { approvalPolicy?: string; sandboxPolicyType?: string } {
     const approvalPolicy = this.hasWorkflowModeOverride ? preset.approvalPolicy : undefined;
-    const pinnedReadOnly = this.currentMode === "read-only";
-    const sandboxPolicyType = pinnedReadOnly
+    const pinnedMode = this.currentMode === "read-only" || this.currentMode === "project-write";
+    const sandboxPolicyType = pinnedMode
       ? preset.sandbox
       : (this.providerOptions.sandbox_mode ??
         (this.hasWorkflowModeOverride ? preset.sandbox : undefined));
-    if (approvalPolicy && (pinnedReadOnly || this.providerOptions.approval_policy === undefined)) {
+    if (approvalPolicy && (pinnedMode || this.providerOptions.approval_policy === undefined)) {
       params.approvalPolicy = approvalPolicy;
     }
     if (sandboxPolicyType) {
       const nativeType = toCodexSandboxPolicyType(sandboxPolicyType);
-      const workspaceWrite = {
-        ...this.resolvedWorkspaceWrite,
-        ...this.providerOptions.sandbox_workspace_write,
-      };
+      const workspaceWrite =
+        this.currentMode === "project-write"
+          ? {
+              network_access: false,
+              writable_roots: [],
+              exclude_slash_tmp: true,
+              exclude_tmpdir_env_var: true,
+            }
+          : { ...this.resolvedWorkspaceWrite, ...this.providerOptions.sandbox_workspace_write };
       params.sandboxPolicy =
-        !pinnedReadOnly && this.resolvedSandboxPolicy?.type === nativeType
+        !pinnedMode && this.resolvedSandboxPolicy?.type === nativeType
           ? this.resolvedSandboxPolicy
           : toSandboxPolicy(sandboxPolicyType, workspaceWrite);
     }
@@ -6827,16 +6842,16 @@ export class CodexAppServerAgentSession implements AgentSession {
     const approvalPolicy = this.hasWorkflowModeOverride ? preset.approvalPolicy : undefined;
     const sandbox = this.hasWorkflowModeOverride ? preset.sandbox : undefined;
     const innerConfig = this.buildCodexInnerConfig();
-    const pinnedReadOnly = this.currentMode === "read-only";
+    const pinnedMode = this.currentMode === "read-only" || this.currentMode === "project-write";
     const developerInstructions = this.threadDeveloperInstructions();
     const params: Record<string, unknown> = {
       model,
       cwd: this.config.cwd ?? null,
       ...this.leadBaseInstructions(),
-      ...(approvalPolicy && (pinnedReadOnly || this.providerOptions.approval_policy === undefined)
+      ...(approvalPolicy && (pinnedMode || this.providerOptions.approval_policy === undefined)
         ? { approvalPolicy }
         : {}),
-      ...(sandbox && (pinnedReadOnly || this.providerOptions.sandbox_mode === undefined)
+      ...(sandbox && (pinnedMode || this.providerOptions.sandbox_mode === undefined)
         ? { sandbox }
         : {}),
       ...(developerInstructions ? { developerInstructions } : {}),
@@ -6895,15 +6910,24 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (this.deps.customCodexConfig) {
       Object.assign(innerConfig, this.deps.customCodexConfig);
     }
-    if (this.currentMode === "read-only") {
-      // Keep the advertised baseline on native start, resume and turn, including
-      // when an inherited profile otherwise configures broader permissions.
-      innerConfig.sandbox_mode = "read-only";
+    if (this.currentMode === "read-only" || this.currentMode === "project-write") {
+      // Owner-delegated workspace mode never inherits network access or extra
+      // writable roots from another profile or a resumed conversation.
+      innerConfig.sandbox_mode =
+        this.currentMode === "project-write" ? "workspace-write" : "read-only";
       innerConfig.approval_policy = "on-request";
       innerConfig.approvals_reviewer = "user";
       delete innerConfig.sandbox_workspace_write;
       for (const key of Object.keys(innerConfig)) {
         if (key.startsWith("sandbox_workspace_write.")) delete innerConfig[key];
+      }
+      if (this.currentMode === "project-write") {
+        innerConfig.sandbox_workspace_write = {
+          network_access: false,
+          writable_roots: [],
+          exclude_slash_tmp: true,
+          exclude_tmpdir_env_var: true,
+        };
       }
     }
     this.applyPermissionToolDefault(innerConfig);
@@ -9176,6 +9200,7 @@ const lookupLatestCodexRelease: LatestReleaseLookup = async ({ executablePath, s
 };
 
 function isCodexCreateConfigUnattended(input: AgentCreateConfigUnattendedInput): boolean {
+  if (input.modeId === "project-write") return false; // Its effective on-request policy is pinned.
   return (
     isDefaultAgentCreateConfigUnattended(input) ||
     input.config.providerOptions?.approval_policy === "never" ||

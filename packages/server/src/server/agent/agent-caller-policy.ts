@@ -11,6 +11,7 @@ import {
   type AgentModePrivilege,
 } from "./create-agent-mode.js";
 import { applyProviderOptionsPatch } from "./option-controls.js";
+import { PROJECT_WORKER_MODE } from "./project-worker-delegation.js";
 import type { ProviderSnapshotManager } from "./provider-snapshot-manager.js";
 import { PaseoToolInputError } from "./tools/types.js";
 
@@ -236,7 +237,13 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
   }> {
     const agent = await lookupLocalAgent(callerAgentId!);
     if (!agent) throw new PaseoToolInputError(`Parent agent ${callerAgentId} not found`);
-    return { agent, privilege: classifyAgent(agent, { useDefaultModeFallback: true }) };
+    const privilege = classifyAgent(agent, { useDefaultModeFallback: true });
+    // The owner's grant lets this worker edit its own workspace. It does not
+    // raise the authority with which it can delegate to another worker.
+    if (agent.provider === "codex" && agent.modeId === PROJECT_WORKER_MODE) {
+      return { agent, privilege: { ...privilege, rank: 2, isUnattended: false } };
+    }
+    return { agent, privilege };
   }
 
   async function lineageOf(target: LineageTarget): Promise<AgentCallerLineage> {
@@ -377,11 +384,17 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
   ): Promise<void> {
     if (target.modeId === undefined && target.featurePatch === undefined) return;
     const { agent: caller, privilege: callerPrivilege } = await requireCaller();
-    if (callerPrivilege.isUnattended) return;
-
     const existing = target.agentId === caller.id ? caller : await lookupLocalAgent(target.agentId);
     if (!existing) throw new PaseoToolInputError(`Agent ${target.agentId} not found`);
+    if (
+      target.modeId !== undefined &&
+      target.modeId !== existing.modeId &&
+      (existing.modeId === PROJECT_WORKER_MODE || target.modeId === PROJECT_WORKER_MODE)
+    ) {
+      throw new PaseoToolInputError("The project worker mode can only be changed by the owner.");
+    }
 
+    if (callerPrivilege.isUnattended) return;
     const mergedFeatures = applyEffectiveOptionPatch(
       existing.provider,
       existing.providerOptions,

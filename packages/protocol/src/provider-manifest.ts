@@ -87,6 +87,14 @@ const CLAUDE_MODES: AgentProviderModeDefinition[] = [
 
 const CODEX_MODES: AgentProviderModeDefinition[] = [
   {
+    id: "project-write",
+    label: "Project Workspace",
+    description: "Edit the selected workspace. Network and broader access still require approval.",
+    icon: "Shield",
+    colorTier: "moderate",
+    permissionTier: "moderate",
+  },
+  {
     id: "read-only",
     label: "Read Only",
     description: "Inspect files without write access. Exceptions require user approval.",

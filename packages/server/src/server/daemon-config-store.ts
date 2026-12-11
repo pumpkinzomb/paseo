@@ -53,6 +53,7 @@ interface SupportedMutableConfigPatch {
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
   projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
   leadAccountPools?: MutableDaemonConfig["leadAccountPools"];
+  projectWorkerDelegation?: MutableDaemonConfig["projectWorkerDelegation"];
   leadPersona?: string;
   maintenanceLeadRoute?: MutableDaemonConfig["maintenanceLeadRoute"];
   automaticProjectDependencyDonors?: MutableDaemonConfig["automaticProjectDependencyDonors"];
@@ -329,6 +330,7 @@ const RELOADABLE_PATHS = [
   "daemon.projectDependencyRecipe",
   "daemon.projectDependencyRecipes",
   "daemon.leadAccountPools",
+  "daemon.projectWorkerDelegation",
   "daemon.leadPersona",
   "daemon.maintenanceLeadRoute",
   "daemon.automaticProjectDependencyDonors",
@@ -368,6 +370,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["daemon.projectDependencyRecipe", "projectDependencyRecipe"],
   ["daemon.projectDependencyRecipes", "projectDependencyRecipes"],
   ["daemon.leadAccountPools", "leadAccountPools"],
+  ["daemon.projectWorkerDelegation", "projectWorkerDelegation"],
   ["daemon.leadPersona", "leadPersona"],
   ["daemon.maintenanceLeadRoute", "maintenanceLeadRoute"],
   ["daemon.automaticProjectDependencyDonors", "automaticProjectDependencyDonors"],
@@ -561,6 +564,7 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
     projectDependencyRecipe: patch.projectDependencyRecipe,
     projectDependencyRecipes: patch.projectDependencyRecipes,
     leadAccountPools: patch.leadAccountPools,
+    projectWorkerDelegation: patch.projectWorkerDelegation,
     leadPersona: patch.leadPersona,
     maintenanceLeadRoute: patch.maintenanceLeadRoute,
     automaticProjectDependencyDonors: patch.automaticProjectDependencyDonors,
@@ -1246,6 +1250,9 @@ function mergeMutableDaemonPatch(
   if (patch.leadPersona !== undefined) next.leadPersona = patch.leadPersona;
   if (patch.maintenanceLeadRoute !== undefined) next.maintenanceLeadRoute = patch.maintenanceLeadRoute;
   if (patch.leadAccountPools !== undefined) next.leadAccountPools = mergeLeadAccountPools(next.leadAccountPools, patch.leadAccountPools);
+  if (patch.projectWorkerDelegation !== undefined) {
+    next.projectWorkerDelegation = { ...next.projectWorkerDelegation, ...patch.projectWorkerDelegation };
+  }
   if (patch.projectDependencyRecipes !== undefined) {
     next.projectDependencyRecipes = {
       ...next.projectDependencyRecipes,

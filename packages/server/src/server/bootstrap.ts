@@ -395,6 +395,7 @@ export interface PaseoDaemonConfig {
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
   projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
   leadAccountPools?: MutableDaemonConfig["leadAccountPools"];
+  projectWorkerDelegation?: MutableDaemonConfig["projectWorkerDelegation"];
   leadPersona?: string;
   maintenanceLeadRoute?: MutableDaemonConfig["maintenanceLeadRoute"];
   automaticProjectDependencyDonors?: MutableDaemonConfig["automaticProjectDependencyDonors"];
@@ -600,6 +601,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
     projectDependencyRecipe: config.projectDependencyRecipe,
     projectDependencyRecipes: config.projectDependencyRecipes,
     leadAccountPools: config.leadAccountPools,
+    projectWorkerDelegation: config.projectWorkerDelegation ?? {},
     leadPersona: config.leadPersona,
     maintenanceLeadRoute: config.maintenanceLeadRoute,
     automaticProjectDependencyDonors: config.automaticProjectDependencyDonors,

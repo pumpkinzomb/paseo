@@ -773,6 +773,8 @@ export interface AgentAttentionRequiredNotification {
 type AgentConfigOverrides = Partial<Omit<AgentSessionConfig, "provider" | "cwd">>;
 
 export interface CreateAgentRequestOptions extends AgentConfigOverrides {
+  /** Ask the destination to recheck its owner-approved worker policy at creation. */
+  delegationProjectId?: string;
   independentProjectLead?: true;
   agentId?: string;
   onEvent?: (snapshot: CreationSnapshot) => void;

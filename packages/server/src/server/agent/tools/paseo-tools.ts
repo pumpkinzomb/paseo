@@ -162,6 +162,11 @@ import {
 import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-config";
 import { isPaseoToolEnabled } from "../paseo-tool-policy.js";
 import { createAgentCallerPolicy } from "../agent-caller-policy.js";
+import {
+  allowsProjectWorker,
+  PROJECT_WORKER_MODE,
+  requestsProjectWorkerMode,
+} from "../project-worker-delegation.js";
 
 import type { ProjectRetrospectives } from "../project-retrospectives.js";
 
@@ -942,6 +947,7 @@ function createToolCatalog(
     callerAgentId,
     caller: () => resolveCallerAgent(),
     callerPolicy,
+    hasAuthenticatedProjectLead: () => authenticatedProjectLeadForDelegation(),
     lockedCwd: callerContext?.lockedCwd,
     hosts: () => {
       if (!options.hosts) throw new Error("Connected hosts are not configured");
@@ -2217,12 +2223,53 @@ function createToolCatalog(
     },
   );
 
+  async function authenticatedProjectLeadForDelegation(): Promise<boolean> {
+    if (!options.agentCallerBound || !callerAgentId || options.voiceOnly ||
+      callerContext?.lockedCwd || callerContext?.allowCustomCwd === false) return false;
+    const caller = agentManager.getAgent(callerAgentId);
+    if (!caller?.workspaceId || caller.owner || !isIndependentLead(caller)) return false;
+    const workspace = await options.workspaceRegistry?.get(caller.workspaceId);
+    if (!workspace || workspace.archivedAt !== null || workspace.untrustedSource) return false;
+    const project = await options.projectRegistry?.get(workspace.projectId);
+    return Boolean(project && project.archivedAt === null);
+  }
+
+  async function ownerProjectWorkerMode(
+    resolved: ResolvedCreateAgentToolArgs,
+    provider: string,
+    inheritedConfig: Partial<AgentSessionConfig> | undefined,
+  ): Promise<string | undefined> {
+    if (resolved.kind !== "agent-scoped" || resolved.detached || !resolved.workspaceId ||
+      !(await authenticatedProjectLeadForDelegation()) ||
+      !requestsProjectWorkerMode({
+        provider,
+        modeId: resolved.parsedArgs.settings?.modeId,
+        providerOptions: {
+          ...inheritedConfig?.providerOptions,
+          ...resolved.parsedArgs.settings?.features,
+        },
+      })) return undefined;
+    const workspace = await options.workspaceRegistry?.get(resolved.workspaceId);
+    if (!workspace || workspace.archivedAt !== null || workspace.untrustedSource ||
+      (resolved.cwd !== undefined && resolved.cwd !== workspace.cwd)) return undefined;
+    const project = await options.projectRegistry?.get(workspace.projectId);
+    if (!project || project.archivedAt !== null) return undefined;
+    return allowsProjectWorker(daemonConfigStore?.get().projectWorkerDelegation, project.projectId)
+      ? PROJECT_WORKER_MODE
+      : undefined;
+  }
+
   async function resolveCollaborativeWorkerMode(
     resolvedArgs: ResolvedCreateAgentToolArgs,
     provider: string,
     inheritedConfig: Partial<AgentSessionConfig> | undefined,
   ): Promise<string | undefined> {
     const { parsedArgs } = resolvedArgs;
+    const ownerMode = await ownerProjectWorkerMode(resolvedArgs, provider, inheritedConfig);
+    if (ownerMode) return ownerMode;
+    if (callerAgentId && parsedArgs.settings?.modeId === PROJECT_WORKER_MODE) {
+      throw new PaseoToolInputError("Enable project worker write access on the destination first.");
+    }
     const request = {
       provider,
       cwd: resolvedArgs.cwd,
@@ -2289,7 +2336,13 @@ function createToolCatalog(
         onCreated: ({ agentId }) => {
           createdAgentId = agentId;
         },
-        beforeInitialPrompt: verifyPreviousWorker,
+        beforeInitialPrompt: async () => {
+          await verifyPreviousWorker?.();
+          if (callerAgentId && workerMode === PROJECT_WORKER_MODE &&
+            !(await ownerProjectWorkerMode(resolvedArgs, choice.provider, inheritedConfig))) {
+            throw new PaseoToolInputError("Project worker permission is no longer active.");
+          }
+        },
         provider: parsedArgs.provider,
         title: parsedArgs.title,
         initialPrompt: isolated
@@ -3471,6 +3524,38 @@ function createToolCatalog(
     },
   );
 
+  async function requireInactiveProjectArchiveTarget(
+    callerId: string, targetId: string,
+  ): Promise<{ workspaceId: string }> {
+    const target = agentManager.getAgent(targetId);
+    const recipient = target ?? await agentStorage.get(targetId);
+    if (!recipient?.workspaceId || targetId === callerId || isIndependentLead(recipient) ||
+      target?.lifecycle === "running" || target?.lifecycle === "initializing" ||
+      target?.pendingPermissions.size) {
+      throw new PaseoToolInputError("Project workers may only archive inactive sessions in their project.");
+    }
+    return { workspaceId: recipient.workspaceId };
+  }
+
+  async function assertProjectWorkerArchiveScope(targetId: string): Promise<void> {
+    const caller = resolveCallerAgent();
+    if (!caller || caller.currentModeId !== PROJECT_WORKER_MODE) {
+      throw new PaseoToolInputError("Project worker permission is no longer active.");
+    }
+    const recipient = await requireInactiveProjectArchiveTarget(caller.id, targetId);
+    if (!caller.workspaceId) {
+      throw new PaseoToolInputError("Project workers require a registered workspace.");
+    }
+    const [source, destination] = await Promise.all([
+      options.workspaceRegistry?.get(caller.workspaceId),
+      options.workspaceRegistry?.get(recipient.workspaceId),
+    ]);
+    if (!source || !destination || source.projectId !== destination.projectId ||
+      !allowsProjectWorker(daemonConfigStore?.get().projectWorkerDelegation, source.projectId)) {
+      throw new PaseoToolInputError("Project workers may only archive sessions in their authorized project.");
+    }
+  }
+
   registerTool(
     "archive_agent",
     {
@@ -3486,14 +3571,13 @@ function createToolCatalog(
     },
     async ({ agentId: requestedAgentId }) => {
       const agentId = await resolveToolAgentId(requestedAgentId);
-      await archiveAgentCommand(
-        {
-          agentManager,
-          agentStorage,
-          logger: childLogger,
-        },
-        agentId,
-      );
+      if (resolveCallerAgent()?.currentModeId === PROJECT_WORKER_MODE) {
+        await agentManager.archiveIdleAgentForClient(agentId, () =>
+          assertProjectWorkerArchiveScope(agentId),
+        );
+      } else {
+        await archiveAgentCommand({ agentManager, agentStorage, logger: childLogger }, agentId);
+      }
       return {
         content: [],
         structuredContent: ensureValidJson({ success: true }),

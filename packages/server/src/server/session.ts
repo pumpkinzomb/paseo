@@ -16,6 +16,7 @@ import {
   type ProjectRetrospectives,
 } from "./agent/project-retrospectives.js";
 import { isRegisteredMaintenanceLead } from "./agent/tools/paseo-product-gap.js";
+import { allowsProjectWorker, PROJECT_WORKER_MODE } from "./agent/project-worker-delegation.js";
 import { verifyTaskFailedDependencyScratch } from "./workspace-managed-dependencies.js";
 import {
   createExternalOwnerIdleRetentionGuard,
@@ -4350,6 +4351,21 @@ export class Session {
     source?: object,
   ): Promise<void> {
     const route = msg.config.maintenanceLeadRoute;
+    const delegation = msg.config.projectWorkerDelegation;
+    const canSetDelegation = () =>
+      !this.isCleanedUp &&
+      this.authorization.allowsPermission("access.manage") &&
+      this.authorization.allowsPermission("daemon.manage") &&
+      this.authorization.allowsPermission("workspace.manage");
+    if (delegation !== undefined) {
+      if (!canSetDelegation())
+        throw Error("Owner permission required to configure project workers");
+      for (const projectId of Object.keys(delegation)) {
+        const project = await this.projectRegistry.get(projectId);
+        if (!project || project.archivedAt !== null)
+          throw Error("Choose an active registered project");
+      }
+    }
     const isAuthorized = () =>
       Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) &&
       !this.isCleanedUp &&
@@ -4358,7 +4374,12 @@ export class Session {
       this.authorization.allowsPermission("workspace.manage");
     let config: ReturnType<DaemonConfigStore["get"]>;
     if (route === undefined) {
-      config = await this.daemonConfigStore.patch(msg.config);
+      config = await this.daemonConfigStore.patch(() => {
+        if (delegation !== undefined && !canSetDelegation()) {
+          throw Error("Project worker delegation is no longer authorized");
+        }
+        return msg.config;
+      });
     } else {
       if (!isAuthorized())
         throw Error("Authenticated owner permission required to set maintenance lead");
@@ -4369,6 +4390,9 @@ export class Session {
         throw Error("Choose an independent Lead in an active registered maintenance workspace");
       config = await this.daemonConfigStore.patch(() => {
         if (!isAuthorized()) throw Error("Maintenance lead selection is no longer authorized");
+        if (delegation !== undefined && !canSetDelegation()) {
+          throw Error("Project worker delegation is no longer authorized");
+        }
         return msg.config;
       });
     }
@@ -6025,6 +6049,49 @@ export class Session {
       ? (await this.workspaceRegistry.get(id)) !== null
       : this.agentManager.getAgent(id) != null || (await this.agentStorage.get(id)) !== null;
 
+  private assertProjectWorkerCreateOptions(request: AgentCreateRequest): void {
+    if (
+      request.config.provider !== "codex" ||
+      request.config.modeId !== PROJECT_WORKER_MODE ||
+      request.independentProjectLead ||
+      request.callerAgentId ||
+      request.worktree ||
+      request.internal ||
+      Object.keys(request.config.providerOptions ?? {}).length > 0
+    ) {
+      throw Error("Project worker permission changed or no longer matches this workspace");
+    }
+  }
+
+  private async assertProjectWorkerAdmission(
+    request: AgentCreateRequest,
+    delegationProjectId: string | undefined,
+  ): Promise<void> {
+    if (delegationProjectId === undefined) return;
+    this.assertProjectWorkerCreateOptions(request);
+    const workspace = request.workspaceId
+      ? await this.workspaceRegistry.get(request.workspaceId)
+      : null;
+    const project = workspace ? await this.projectRegistry.get(workspace.projectId) : null;
+    if (
+      !this.authorization.allowsPermission("access.manage") ||
+      !this.authorization.allowsPermission("workspace.write") ||
+      !workspace ||
+      workspace.archivedAt !== null ||
+      workspace.untrustedSource ||
+      workspace.projectId !== delegationProjectId ||
+      !project ||
+      project.archivedAt !== null ||
+      request.config.cwd !== workspace.cwd ||
+      !allowsProjectWorker(
+        this.daemonConfigStore.get().projectWorkerDelegation,
+        delegationProjectId,
+      )
+    ) {
+      throw Error("Project worker permission changed or no longer matches this workspace");
+    }
+  }
+
   private createRequestedAgent(
     request: AgentCreateRequest,
     observer?: (snapshot: CreationSnapshot) => void,
@@ -6046,7 +6113,8 @@ export class Session {
         },
         createAgent: async (id, _workspace, onReady) => {
           try {
-            const { independentProjectLead, ...input } = request;
+            const { independentProjectLead, delegationProjectId, ...input } = request;
+            await this.assertProjectWorkerAdmission(request, delegationProjectId);
             const create = (config = input.config) =>
               this.createSessionAgent(
                 { ...input, config, type: "create_agent_request" },

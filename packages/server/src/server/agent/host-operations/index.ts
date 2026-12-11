@@ -31,6 +31,7 @@ import {
   type PaseoToolResult,
 } from "../tools/types.js";
 import type { AgentCallerPolicy } from "../agent-caller-policy.js";
+import { allowsProjectWorker, requestsProjectWorkerMode, PROJECT_WORKER_MODE } from "../project-worker-delegation.js";
 
 export class HostOperationRejectedError extends Error {
   readonly code: unknown;
@@ -217,6 +218,7 @@ export function createHostResolver(input: {
   local: HostOperations;
   hosts: () => ToolHosts;
   callerAgentId?: string;
+  hasAuthenticatedProjectLead?: () => Promise<boolean>;
   /** The destination can't see the caller, so its background and mode defaults resolve before routing. */
   caller: () => (BackgroundCaller & { provider: string; currentModeId: string | null }) | null;
   callerPolicy: Pick<
@@ -225,6 +227,35 @@ export function createHostResolver(input: {
   > & Partial<Pick<AgentCallerPolicy, "resolveWorkerMode">>;
   lockedCwd?: string;
 }) {
+  async function resolveRemoteWorkerAdmission(
+    client: DaemonClient,
+    projectId: string,
+    provider: string,
+    settings: z.infer<typeof remoteCreate>["settings"],
+  ): Promise<{ workerMode?: string; delegationProjectId?: string }> {
+    const request = {
+      provider,
+      modeId: settings?.modeId,
+      providerOptions: settings?.features,
+      inheritFromSameProvider: true,
+      isRemote: true,
+    };
+    if (requestsProjectWorkerMode(request) &&
+      (await input.hasAuthenticatedProjectLead?.()) === true) {
+      const authority = await client.getDaemonConfig().catch(() => undefined);
+      if (allowsProjectWorker(authority?.config.projectWorkerDelegation, projectId)) {
+        return { workerMode: PROJECT_WORKER_MODE, delegationProjectId: projectId };
+      }
+    }
+    const workerMode = (await input.callerPolicy.resolveWorkerMode?.(request)) ?? request.modeId;
+    if (workerMode === PROJECT_WORKER_MODE && input.callerAgentId) {
+      throw new PaseoToolInputError("Enable project worker write access on the destination first.");
+    }
+    await input.callerPolicy.assertWithinCeiling({ ...request, modeId: workerMode });
+    return { workerMode };
+  }
+
+
   return {
     directory: () => input.hosts().directory(),
     async use<T>(
@@ -274,22 +305,16 @@ export function createHostResolver(input: {
             const parsed = remoteCreate.parse(args);
             const { provider, model } = resolveRequiredProviderModel(parsed.provider);
             input.callerPolicy.assertMutableLabels(parsed.labels);
-            const request = {
-              provider,
-              modeId: parsed.settings?.modeId,
-              providerOptions: parsed.settings?.features,
-              inheritFromSameProvider: true,
-              isRemote: true,
-            };
-            const workerMode = (await input.callerPolicy.resolveWorkerMode?.(request)) ?? request.modeId;
-            await input.callerPolicy.assertWithinCeiling({ ...request, modeId: workerMode });
+            const workspace = await client.findWorkspace(parsed.workspaceId);
+            if (!workspace) throw new Error(`Workspace ${parsed.workspaceId} not found`);
+            const { workerMode, delegationProjectId } = await resolveRemoteWorkerAdmission(
+              client, workspace.projectId, provider, parsed.settings,
+            );
             const caller = input.caller();
             // Same-provider children inherit the caller's mode, as they would on the same host.
             const modeId =
               workerMode ??
               (caller?.provider === provider ? (caller.currentModeId ?? undefined) : undefined);
-            const workspace = await client.findWorkspace(parsed.workspaceId);
-            if (!workspace) throw new Error(`Workspace ${parsed.workspaceId} not found`);
             const labels = {
               ...parsed.labels,
               ...(input.callerAgentId
@@ -307,6 +332,7 @@ export function createHostResolver(input: {
                 featureValues: parsed.settings?.features,
               },
               workspaceId: parsed.workspaceId,
+              delegationProjectId,
               // Older hosts reject any background with a workspaceId, so a visible create omits it.
               ...(inheritAgentBackground(parsed.background, caller) ? { background: true } : {}),
               labels,
@@ -338,6 +364,9 @@ export function createHostResolver(input: {
               ? undefined
               : requestedMode;
             if (input.callerAgentId && sessionMode !== undefined) {
+              if (agent.currentModeId === PROJECT_WORKER_MODE || sessionMode === PROJECT_WORKER_MODE) {
+                throw new PaseoToolInputError("The project worker mode can only be changed by the owner.");
+              }
               await input.callerPolicy.assertLineage(
                 {
                   agentId: agent.id,

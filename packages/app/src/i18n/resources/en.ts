@@ -1564,6 +1564,13 @@ export const en = {
         title: "No projects yet",
         description: "Add a project to get started",
       },
+      workerDelegation: {
+        title: "Worker delegation",
+        info: "Allows authenticated project leads on connected hosts to start Codex workers with project write access.",
+        toggle: "Allow Codex project edits",
+        hint: "Only the selected workspace. Network and broader access still require approval. Switching off stops new grants.",
+        saveError: "Could not save the project worker permission.",
+      },
       accountRollover: {
         title: "Automatic account rollover",
         info: "For this project’s lead, use the next registered account when the current account’s quota is exhausted. A running turn stays on its current account.",

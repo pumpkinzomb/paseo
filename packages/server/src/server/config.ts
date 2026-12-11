@@ -585,6 +585,7 @@ function resolveStaticLoadConfigSettings(
     projectDependencyRecipe: daemon.projectDependencyRecipe,
     projectDependencyRecipes: daemon.projectDependencyRecipes,
     leadAccountPools: daemon.leadAccountPools,
+    projectWorkerDelegation: daemon.projectWorkerDelegation,
     leadPersona: resolveLeadPersona(daemon.leadPersona),
     maintenanceLeadRoute: daemon.maintenanceLeadRoute,
     automaticProjectDependencyDonors:
@@ -625,6 +626,7 @@ export type ResolvedDaemonSettings = Pick<
   | "projectDependencyRecipe"
   | "projectDependencyRecipes"
   | "leadAccountPools"
+  | "projectWorkerDelegation"
   | "leadPersona"
   | "maintenanceLeadRoute"
   | "automaticProjectDependencyDonors"

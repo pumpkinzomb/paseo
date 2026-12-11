@@ -332,6 +332,12 @@ function ProjectSettingsBody({
           volumeRegistrationSupported={volumeRegistrationSupported}
         />
       ) : null}
+      <ProjectWorkerDelegationSettings
+        client={client}
+        serverId={selectedHost.serverId}
+        projectId={selectedHost.projectId}
+        disabled={isHostGone}
+      />
       <ProjectAccountRolloverSettings
         client={client}
         serverId={selectedHost.serverId}
@@ -352,6 +358,69 @@ function ProjectSettingsBody({
         onBackToProjects,
       })}
     </View>
+  );
+}
+
+function ProjectWorkerDelegationSettings({
+  client,
+  serverId,
+  projectId,
+  disabled,
+}: {
+  client: DaemonClient;
+  serverId: string;
+  projectId: string;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const key = ["project-worker-delegation", serverId] as const;
+  const query = useQuery({
+    queryKey: key,
+    queryFn: () => client.getDaemonConfig(),
+    enabled: !disabled,
+    retry: false,
+  });
+  const mutation = useMutation({
+    mutationFn: (enabled: boolean) =>
+      client.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: enabled } }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+  });
+  const policy = query.data?.config.projectWorkerDelegation;
+  if (policy === undefined) return null;
+  return (
+    <SettingsGroup
+      title={t("settings.project.workerDelegation.title")}
+      info={t("settings.project.workerDelegation.info")}
+      testID="project-worker-delegation"
+    >
+      <View style={settingsStyles.card}>
+        <View style={settingsStyles.row}>
+          <View style={styles.workerDelegationDescription}>
+            <Text style={settingsStyles.rowTitle}>
+              {t("settings.project.workerDelegation.toggle")}
+            </Text>
+            <Text style={settingsStyles.rowHint}>
+              {t("settings.project.workerDelegation.hint")}
+            </Text>
+          </View>
+          <Switch
+            testID="project-worker-write"
+            accessibilityLabel={t("settings.project.workerDelegation.toggle")}
+            value={policy[projectId] === true}
+            disabled={disabled || mutation.isPending}
+            onValueChange={mutation.mutate}
+          />
+        </View>
+      </View>
+      {mutation.isError ? (
+        <Alert
+          size="sm"
+          variant="warning"
+          title={t("settings.project.workerDelegation.saveError")}
+        />
+      ) : null}
+    </SettingsGroup>
   );
 }
 
@@ -1204,6 +1273,7 @@ function ScriptEditModal({ script, onChange, onCancel, onSave }: ScriptEditModal
 }
 
 const styles = StyleSheet.create((theme) => ({
+  workerDelegationDescription: { flex: 1 },
   noTargetContainer: {
     padding: theme.spacing[4],
     alignItems: "flex-start",

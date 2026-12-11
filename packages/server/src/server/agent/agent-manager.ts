@@ -4294,6 +4294,18 @@ export class AgentManager {
     });
   }
 
+  /** A delegated archive is a soft change to exactly one inactive record. */
+  async archiveIdleAgentForClient(
+    agentId: string,
+    assertAuthorized: () => Promise<unknown>,
+  ): Promise<{ archivedAt: string }> {
+    return this.runLifecycleMutation(agentId, async () => {
+      await assertAuthorized();
+      if (this.hasInFlightRun(agentId)) throw new Error("This session has active work");
+      return this.archiveAgentUnlocked(agentId, undefined, false);
+    });
+  }
+
   private async runAgentArchive(
     agentId: string,
     requestedArchivedAt: string | undefined,
@@ -4312,6 +4324,7 @@ export class AgentManager {
   private async archiveAgentUnlocked(
     agentId: string,
     requestedArchivedAt?: string,
+    cascade = true,
   ): Promise<{ archivedAt: string }> {
     const agent = this.agents.get(agentId);
     if (!agent) {
@@ -4330,6 +4343,7 @@ export class AgentManager {
           const archived = await this.archiveSnapshotUnlocked(
             agentId,
             requestedArchivedAt ?? new Date().toISOString(),
+            cascade,
           );
           if (!archived.archivedAt) {
             throw new Error(`Agent missing archivedAt after archive: ${agentId}`);
@@ -4354,7 +4368,7 @@ export class AgentManager {
       await this.closeAgentRuntime(agentId);
       await this.deleteAgentState(agentId);
       this.retireInternalAgent({ record, lastMessage });
-      await this.cascadeArchiveChildren(record);
+      if (cascade) await this.cascadeArchiveChildren(record);
       return { archivedAt };
     }
     if (!this.registry) {
@@ -4377,7 +4391,7 @@ export class AgentManager {
     // The history and provider children stay: an archived chat reads them without its provider.
     this.paseoToolPolicies.delete(agentId);
 
-    await this.cascadeArchiveChildren(archivedRecord);
+    if (cascade) await this.cascadeArchiveChildren(archivedRecord);
     this.runs.discardAgentHistory(agentId);
 
     return { archivedAt };
@@ -5297,12 +5311,13 @@ export class AgentManager {
   private async archiveSnapshotUnlocked(
     agentId: string,
     archivedAt: string,
+    cascade = true,
   ): Promise<StoredAgentRecord> {
     const registry = this.requireRegistry();
     // A stored-only archive can have waited behind a persisted resume. Reuse the
     // live archive transition so its newly acquired runtime is closed as well.
     if (this.agents.has(agentId)) {
-      await this.archiveAgentUnlocked(agentId, archivedAt);
+      await this.archiveAgentUnlocked(agentId, archivedAt, cascade);
       const archivedRecord = await registry.get(agentId);
       if (!archivedRecord) throw new Error(`Agent not found: ${agentId}`);
       return archivedRecord;
@@ -5326,7 +5341,7 @@ export class AgentManager {
     if (!nextRecord.internal) this.dispatchStoredAgentState(nextRecord);
 
     await this.fireAgentArchived(agentId);
-    await this.cascadeArchiveChildren(nextRecord);
+    if (cascade) await this.cascadeArchiveChildren(nextRecord);
 
     return nextRecord;
   }

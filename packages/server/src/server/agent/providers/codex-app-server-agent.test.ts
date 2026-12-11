@@ -1871,6 +1871,59 @@ describe("Codex app-server provider", () => {
     });
   });
 
+  test("Project Workspace pins writes to the workspace and does not inherit network or extra roots", async () => {
+    const requests: Array<{ method: string; params: unknown }> = [];
+    const session = createSession({
+      cwd: "/workspace",
+      modeId: "project-write",
+      thinkingOptionId: "medium",
+      providerOptions: {
+        sandbox_mode: "danger-full-access",
+        approval_policy: "never",
+        sandbox_workspace_write: { network_access: true, writable_roots: ["/other"] },
+      },
+    });
+    session.currentThreadId = null;
+    session.activeForegroundTurnId = null;
+    session.client = {
+      request: vi.fn(async (method: string, params: unknown) => {
+        requests.push({ method, params });
+        if (method === "thread/start") {
+          return {
+            thread: { id: "project-worker" },
+            sandbox: {
+              type: "workspaceWrite",
+              networkAccess: true,
+              writableRoots: ["/other"],
+            },
+          };
+        }
+        if (method === "turn/start") return {};
+        throw new Error(`Unexpected request: ${method}`);
+      }),
+    };
+    await session.startTurn("inspect a fixture");
+    expect(requests.find((req) => req.method === "thread/start")?.params).toMatchObject({
+      cwd: "/workspace",
+      approvalPolicy: "on-request",
+      sandbox: "workspace-write",
+      approvalsReviewer: "user",
+      config: {
+        sandbox_workspace_write: {
+          network_access: false,
+          writable_roots: [],
+          exclude_slash_tmp: true,
+          exclude_tmpdir_env_var: true,
+        },
+      },
+    });
+    expect(requests.find((req) => req.method === "turn/start")?.params).toMatchObject({
+      approvalPolicy: "on-request",
+      approvalsReviewer: "user",
+      sandboxPolicy: { type: "workspaceWrite", networkAccess: false, writableRoots: [] },
+    });
+  });
+
   test("setMode and setThinkingOption return a next-turn notice while a turn is active", async () => {
     const session = createSession({ modeId: "auto", thinkingOptionId: "medium" });
 
