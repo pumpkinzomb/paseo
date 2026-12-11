@@ -1,4 +1,3 @@
-export const PASEO_INTEGRATED_BASELINE = "0.21.1";
 const PASEO_RELEASES_API = "https://api.github.com/repos/getpaseo/paseo/releases?per_page=15";
 const PASEO_RELEASE_BASE = "https://github.com/getpaseo/paseo/releases/tag";
 
@@ -13,7 +12,7 @@ function stableVersion(value: unknown): number[] | null {
   return parts.every(Number.isSafeInteger) ? parts : null;
 }
 
-export function parseNewPaseoRelease(payload: unknown, baseline = PASEO_INTEGRATED_BASELINE) {
+export function parseNewPaseoRelease(payload: unknown, baseline: string | null) {
   if (typeof payload !== "object" || !payload) return null;
   const record = payload as Record<string, unknown>;
   if (record.prerelease !== false || record.draft !== false) return null;
@@ -26,7 +25,7 @@ export function parseNewPaseoRelease(payload: unknown, baseline = PASEO_INTEGRAT
   return { version, url: `${PASEO_RELEASE_BASE}/v${version}` };
 }
 
-export function selectNewPaseoRelease(payload: unknown, baseline = PASEO_INTEGRATED_BASELINE) {
+export function selectNewPaseoRelease(payload: unknown, baseline: string | null) {
   if (!Array.isArray(payload)) return null;
   let latest: ReturnType<typeof parseNewPaseoRelease> = null;
   let threshold = baseline;
@@ -39,7 +38,7 @@ export function selectNewPaseoRelease(payload: unknown, baseline = PASEO_INTEGRA
   return latest;
 }
 
-export async function getNewPaseoRelease(signal: AbortSignal) {
+export async function getNewPaseoRelease(signal: AbortSignal, baseline: string | null) {
   // The /latest shortcut can point to an older release. Compare stable records instead.
   const response = await fetch(PASEO_RELEASES_API, {
     credentials: "omit",
@@ -47,5 +46,5 @@ export async function getNewPaseoRelease(signal: AbortSignal) {
     signal,
   });
   if (!response.ok) throw new Error("Unable to check the upstream Paseo release");
-  return selectNewPaseoRelease(await response.json());
+  return selectNewPaseoRelease(await response.json(), baseline);
 }

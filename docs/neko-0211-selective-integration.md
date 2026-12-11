@@ -1,6 +1,6 @@
 # Paseo 0.21.1: selected improvements in Neko Agent
 
-Neko leads the integration. Upstream reference: `cfdc734f2` (`v0.21.1`). This is a selective integration, not a replacement of the Neko branch or adoption of all upstream behavior. The desktop app version and update channel remain independent from the upstream baseline used by Help.
+Neko leads the integration. Upstream reference: `cfdc734f2` (`v0.21.1`). This is a selective integration, not a replacement of the Neko branch or adoption of all upstream behavior. The Neko release adopts version 0.21.1; Help compares upstream stable versions against the installed app version. The build number and update channel remain Neko-specific.
 
 | Upstream change                                                                                                                      | Decision                                                                                                                                                                         |
 | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -14,7 +14,7 @@ Neko leads the integration. Upstream reference: `cfdc734f2` (`v0.21.1`). This is
 | Broad mobile/desktop sidebar rewrite, new workspace home policy, unrelated MCP/provider permission or auth architecture replacements | Not accepted in this batch; preserve Neko controls, update channel, sessions, settings, attachment sync and physical browser containment.                                        |
 | Standalone touch-diff, idle-error reclamation and embedded-chat hotkey hunks                                                         | Did not apply cleanly; deferred rather than forcing shared surfaces in this batch.                                                                                               |
 
-Neko-only additions: registered task finalization without an old lab manifest (without widening deletion authority), plus a separate upstream New dot on the Help icon. Read stable upstream release records and compare to the selected upstream baseline, not to the private build number. New must not offer to install upstream Paseo. The existing Neko desktop update action is separate.
+Neko-only additions: registered task finalization without an old lab manifest (without widening deletion authority), plus a separate upstream New dot on the Help icon. Read stable upstream release records and compare to the installed Neko app version, not to a hardcoded baseline or the private build number. New must not offer to install upstream Paseo. The existing Neko desktop update action is separate.
 
 Do not deploy before the relevant connection, archive, attachment, pane/layout, workspace, account, updater and sidebar tests pass. No live cleanup is authorized.
 
