@@ -42,8 +42,8 @@ export function isRuntimePaseoDiscoveryTool(
   );
 }
 
-const BOUNDED_REMOTE_TOOLS = ["delegate_project_worker", "review_remote_permission"] as const;
-const BOUNDED_PROJECT_WORKER_TOOLS = ["list_terminals", "archive_agent"] as const;
+const BOUNDED_REMOTE_TOOLS = ["delegate_project_worker", "review_remote_permission", "archive_agent"] as const;
+const BOUNDED_PROJECT_WORKER_TOOLS = ["list_terminals"] as const;
 
 /** Only for authenticated daemon-injected tools with server-side project/lineage checks. */
 export function isRuntimePaseoApprovalTool(

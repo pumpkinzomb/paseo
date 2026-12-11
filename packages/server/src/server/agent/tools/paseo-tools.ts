@@ -3561,20 +3561,39 @@ function createToolCatalog(
     {
       title: "Archive agent",
       description:
-        "Archive an agent (soft-delete). The agent is interrupted if running and removed from the active list.",
+        "Archive one session without deleting its history. A Lead can archive its inactive worker locally or on its exact connected host (use the full agent ID and serverId for remote). Never use this to stop work.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
+        serverId: z.string().min(1).optional().describe("Exact connected host owning the worker; omit for local."),
       },
       outputSchema: {
         success: z.boolean(),
       },
     },
-    async ({ agentId: requestedAgentId }) => {
+    async ({ agentId: requestedAgentId, serverId }, context) => {
+      if (serverId !== undefined && serverId !== options.serverId) {
+        return hostResolver.use(serverId, (host) => {
+          if (!host.archiveAgent) throw new PaseoToolInputError("Remote worker archive is unavailable.");
+          return host.archiveAgent({ agentId: requestedAgentId }, context);
+        });
+      }
       const agentId = await resolveToolAgentId(requestedAgentId);
       if (resolveCallerAgent()?.currentModeId === PROJECT_WORKER_MODE) {
         await agentManager.archiveIdleAgentForClient(agentId, () =>
           assertProjectWorkerArchiveScope(agentId),
         );
+      } else if (scope === "agent" && options.agentCallerBound) {
+        await agentManager.archiveIdleAgentForClient(agentId, async () => {
+          if (!callerAgentId || !(await authenticatedProjectLeadForDelegation())) {
+            throw new PaseoToolInputError("Archiving requires the authenticated managing Lead.");
+          }
+          await requireInactiveProjectArchiveTarget(callerAgentId, agentId);
+          const target = agentManager.getAgent(agentId) ?? await agentStorage.get(agentId);
+          if (!target || target.owner || target.internal || target.background) {
+            throw new PaseoToolInputError("Only an inactive managed worker can be archived.");
+          }
+          await callerPolicy.assertLineage({ agentId, labels: target.labels }, "descendant", "archive");
+        });
       } else {
         await archiveAgentCommand({ agentManager, agentStorage, logger: childLogger }, agentId);
       }

@@ -2678,15 +2678,47 @@ test.each([
       name: "review_remote_permission",
       arguments: { serverId: originServer, ...safe, decision: "allow" },
     })).isError).toBe(true);
+    const archive = (mcp: Client, agentId: string, serverId = remoteServer) =>
+      mcp.callTool({ name: "archive_agent", arguments: { serverId, agentId } });
+    expect((await archive(manager, safe.agentId)).isError).toBe(true);
     expect((await review(manager, safe)).isError).toBe(true);
     await destination.client.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: true } });
     expect((await review(unbound, safe)).isError).toBe(true);
     expect((await review(outsider, safe)).isError).toBe(true);
     expect((await review(manager, { ...safe, requestId: crypto.randomUUID() })).isError).toBe(true);
+    expect((await archive(manager, safe.agentId)).isError).toBe(true);
+    expect((await destination.client.fetchAgent(safe.agentId))?.agent.pendingPermissions).toHaveLength(1);
     const allowed = await review(manager, safe);
     expect(allowed.structuredContent, JSON.stringify(allowed)).toEqual({ success: true });
     expect(await destination.client.waitForFinish(safe.agentId, 7000)).toMatchObject({ status: "idle" });
     expect((await review(manager, safe)).isError).toBe(true);
+
+    expect((await archive(outsider, safe.agentId)).isError).toBe(true);
+    expect((await archive(unbound, safe.agentId)).isError).toBe(true);
+    expect((await archive(manager, safe.agentId, originServer)).isError).toBe(true);
+    expect((await destination.client.fetchAgent(safe.agentId))?.agent.archivedAt).toBeNull();
+    await destination.client.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: false } });
+    expect((await archive(manager, safe.agentId)).isError).toBe(true);
+    await destination.client.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: true } });
+    await b.daemon.agentManager.flush();
+    await b.daemon.agentManager.closeAgent(safe.agentId);
+    const archived = await archive(manager, safe.agentId);
+    expect(archived.structuredContent, JSON.stringify(archived)).toEqual({ success: true });
+    const at = (await destination.client.fetchAgent(safe.agentId))?.agent.archivedAt;
+    expect(at).toBeTruthy();
+    expect((await archive(manager, safe.agentId)).structuredContent).toEqual({ success: true });
+    expect((await destination.client.fetchAgent(safe.agentId))?.agent.archivedAt).toBe(at);
+
+    const localWorker = await origin.client.createAgent({
+      provider: workerProvider, cwd: a.staticDir, workspaceId: local.id,
+      labels: parentAddressLabels({ serverId: originServer, agentId: lead.id }),
+      initialPrompt: "Return a disposable fixture result.",
+    });
+    await origin.client.waitForFinish(localWorker.id, 7000);
+    expect((await archive(outsider, localWorker.id, originServer)).isError).toBe(true);
+    expect((await archive(manager, other.id, originServer)).isError).toBe(true);
+    expect((await archive(manager, localWorker.id, originServer)).structuredContent).toEqual({ success: true });
+    expect((await origin.client.fetchAgent(localWorker.id))?.agent.archivedAt).toBeTruthy();
 
     // Synthetic provider request only; the fixture never runs shell commands.
     const outside = await request('Create a file named "permission.txt" with the content "fixture"');

@@ -4279,7 +4279,7 @@ export class Session {
       case "delete_agent_request":
         return this.handleDeleteAgentRequest(msg.agentId, msg.requestId);
       case "archive_agent_request":
-        return this.handleArchiveAgentRequest(msg.agentId, msg.requestId);
+        return this.handleArchiveAgentRequest(msg.agentId, msg.requestId, msg.delegatedArchive);
       case "close_items_request":
         return this.handleCloseItemsRequest(msg);
       case "answer-reroll.settings.request":
@@ -5072,10 +5072,18 @@ export class Session {
     });
   }
 
-  private async handleArchiveAgentRequest(agentId: string, requestId: string): Promise<void> {
+  private async handleArchiveAgentRequest(
+    agentId: string,
+    requestId: string,
+    delegatedArchive?: { leadId: string; serverId: string },
+  ): Promise<void> {
     this.sessionLogger.info({ agentId }, `Archiving agent ${agentId}`);
 
-    const { archivedAt } = await this.archiveAgentForClose(agentId);
+    const { archivedAt } = delegatedArchive
+      ? await this.agentManager.archiveIdleAgentForClient(agentId, () =>
+          this.assertDelegatedWorkerArchive(agentId, delegatedArchive),
+        )
+      : await this.archiveAgentForClose(agentId);
 
     this.emit({
       type: "agent_archived",
@@ -8382,6 +8390,34 @@ export class Session {
     if (!agent?.workspaceId || agent.internal || lead.serverId === this.serverId) return false;
     const parent = getParentAddressFromLabels(agent.labels, this.serverId ?? "");
     return parent?.agentId === lead.leadId && parent.serverId === lead.serverId;
+  }
+
+  private async assertDelegatedWorkerArchive(
+    agentId: string,
+    lead: { leadId: string; serverId: string },
+  ): Promise<void> {
+    const initial = this.agentManager.getAgent(agentId) ?? await this.agentStorage.get(agentId);
+    if (!initial?.workspaceId) throw new Error("This worker has no registered workspace.");
+    const projectId = await this.requireDelegatedReviewProject(initial.workspaceId);
+    const stored = await this.agentStorage.get(agentId);
+    const live = this.agentManager.getAgent(agentId);
+    const target = live ?? stored;
+    const parent = target && getParentAddressFromLabels(target.labels, this.serverId ?? "");
+    if (agentId === lead.leadId || lead.serverId === this.serverId ||
+        parent?.agentId !== lead.leadId || parent.serverId !== lead.serverId ||
+        target?.workspaceId !== initial.workspaceId) {
+      throw new Error("This worker does not belong to this managing Lead.");
+    }
+    if (!this.authorization.allowsPermission("access.manage") ||
+        !this.authorization.allowsPermission("workspace.write") ||
+        !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId)) {
+      throw new Error("Delegated worker archive is not authorized on this host.");
+    }
+    if (target.internal || target.background || target.owner || isIndependentLead(target) ||
+        live?.lifecycle === "running" || live?.lifecycle === "initializing" ||
+        live?.pendingPermissions.size) {
+      throw new Error("Only an inactive managed worker can be archived.");
+    }
   }
 
   private async requireDelegatedReviewProject(workspaceId: string): Promise<string> {

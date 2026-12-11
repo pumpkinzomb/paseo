@@ -1941,7 +1941,7 @@ describe("Codex app-server provider", () => {
       const tools = requested["mcp_servers.paseo"].tools!;
       expect(tools.list_hosts).toEqual({ approval_mode: "approve" });
       expect(tools.list_workspaces).toEqual({ approval_mode: "approve" });
-      expect(Boolean(tools.archive_agent)).toBe(modeId === "project-write");
+      expect(tools.archive_agent).toEqual({ approval_mode: "approve" });
       expect(Boolean(tools.list_terminals)).toBe(modeId === "project-write");
       expect(tools.review_remote_permission).toEqual({ approval_mode: "approve" });
       expect(tools.delegate_project_worker).toEqual({ approval_mode: "approve" });

@@ -542,6 +542,36 @@ test.runIf(process.env.NEKO_COMPLETE_CLEANUP_NATIVE === "1")(
         ),
       ).toEqual(storedBefore.map(({ item }) => item));
 
+      // The Lead itself uses the same tool and arguments as the normal UI flow.
+      await a.waitForFinish(lead.id, 10000);
+      const workerTranscript = (await b.fetchAgentTimeline(worker.id, { storedOnly: true })).entries;
+      expect(workerTranscript.length).toBeGreaterThan(0);
+      await a.sendMessage(
+        lead.id,
+        "The disposable worker is finished. Directly call MCP paseo archive_agent exactly once with " +
+          JSON.stringify({ serverId, agentId: worker.id }) +
+          ". Do not create or delegate to another worker or use the shell. " +
+          "Verify its archived state with get_agent_status and report NEKO_DIRECT_REMOTE_ARCHIVE_VERIFIED.",
+      );
+      await expect.poll(async () => {
+        expect((await a.fetchAgent(lead.id))!.agent.pendingPermissions).toHaveLength(0);
+        const timeline = await a.fetchAgentTimeline(lead.id, { limit: 120 });
+        return Boolean((await b.fetchAgent(worker.id))?.agent.archivedAt) &&
+          timeline.entries.some(({ item }) => item.type === "assistant_message" &&
+            item.text.includes("NEKO_DIRECT_REMOTE_ARCHIVE_VERIFIED"));
+      }, { timeout: 60_000 }).toBe(true);
+      const directTimeline = await a.fetchAgentTimeline(lead.id, { limit: 120 });
+      const directCalls = directTimeline.entries
+        .map(({ item }) => item)
+        .filter((item) => item.type === "tool_call" && item.status === "completed");
+      expect(new Set(directCalls.filter((item) =>
+        /archive_agent/.test(JSON.stringify(item)) && JSON.stringify(item).includes(worker.id) &&
+        !/delegate_project_worker/.test(item.name),
+      ).map((item) => item.callId)).size, directCalls.map((item) => item.name).join(", ")).toBe(1);
+      expect((await b.fetchAgentTimeline(worker.id, { storedOnly: true })).entries.map(({ item }) => item))
+        .toEqual(workerTranscript.map(({ item }) => item));
+      expect((await b.fetchAgent(protectedSession.id))?.agent.archivedAt).toBeNull();
+
       // Exercise the actual Cursor callback for the dedicated review tool.
       // A fake provider request supplies a known harmless, tagged fixture.
       await a.waitForFinish(lead.id, 10000);

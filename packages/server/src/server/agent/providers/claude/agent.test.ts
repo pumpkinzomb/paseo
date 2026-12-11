@@ -1082,7 +1082,7 @@ describe("ClaudeAgentSession features", () => {
       await (session as unknown as { ensureQuery(): Promise<unknown> }).ensureQuery();
       const options = queryFactory.mock.calls[0]?.[0].options;
       expect(options?.allowedTools).toContain("mcp__paseo__list_hosts");
-      expect(options?.allowedTools).not.toContain("mcp__paseo__archive_agent");
+      expect(options?.allowedTools).toContain("mcp__paseo__archive_agent");
       expect(options?.disallowedTools).toEqual(["Bash", "mcp__paseo__list_workspaces"]);
     } finally {
       await session.close();

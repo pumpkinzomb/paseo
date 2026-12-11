@@ -65,6 +65,7 @@ export interface HostOperations {
   listAgents: HostOperation;
   updateAgent: HostOperation;
   reviewPermission?: HostOperation;
+  archiveAgent?: HostOperation;
 }
 /** Connection authority at the host boundary, independent of child lifecycle. */
 export class HostObservationError extends Error {
@@ -270,6 +271,14 @@ export function createHostResolver(input: {
         throw new Error("This caller is restricted to its local working directory");
       return input.hosts().use(destination, async (client) =>
         action({
+          async archiveAgent(args) {
+            if (!input.callerAgentId || !(await input.hasAuthenticatedProjectLead?.())) {
+              throw new PaseoToolInputError("Remote archiving requires the authenticated managing Lead.");
+            }
+            const agentId = z.string().uuid().parse(args.agentId);
+            await client.archiveAgent(agentId, { leadId: input.callerAgentId, serverId: input.serverId });
+            return result({ success: true });
+          },
           async reviewPermission(args) {
             if (!input.callerAgentId || !(await input.hasAuthenticatedProjectLead?.())) {
               throw new PaseoToolInputError("This approval belongs to another host; only the authenticated managing Lead can review it.");

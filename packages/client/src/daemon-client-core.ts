@@ -4059,12 +4059,19 @@ export class DaemonClientCore {
     });
   }
 
-  async archiveAgent(agentId: string): Promise<{ archivedAt: string }> {
+  async archiveAgent(
+    agentId: string,
+    delegatedArchive?: { leadId: string; serverId: string },
+  ): Promise<{ archivedAt: string }> {
+    if (delegatedArchive && !this.getLastServerInfoMessage()?.features?.delegatedWorkerArchive) {
+      throw new Error("The destination does not support delegated worker archive. Update it first.");
+    }
     const requestId = this.createRequestId();
     const message = this.codec.parseInbound({
       type: "archive_agent_request",
       agentId,
       requestId,
+      ...(delegatedArchive ? { delegatedArchive } : {}),
     });
     const result = await this.sendRequest({
       requestId,

@@ -1263,6 +1263,7 @@ export const ArchiveAgentRequestMessageSchema = z.object({
   type: z.literal("archive_agent_request"),
   agentId: z.string(),
   requestId: z.string(),
+  delegatedArchive: z.object({ leadId: z.string().uuid(), serverId: z.string().min(1) }).strict().optional(),
 });
 
 export const CloseItemsRequestMessageSchema = z.object({
@@ -5423,6 +5424,7 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(pluginSubscriptions): added in v0.15.0, remove gate after 2027-05-02.
         pluginSubscriptions: z.boolean().optional(),
         delegatedPermissionReview: z.boolean().optional(),
+        delegatedWorkerArchive: z.boolean().optional(),
         // COMPAT(pluginNotifications): added in v0.18.0, remove gate after 2027-06-01.
         pluginNotifications: z.boolean().optional(),
         // COMPAT(tunnelProviders): added in v0.18.0, remove gate after 2027-06-01.
