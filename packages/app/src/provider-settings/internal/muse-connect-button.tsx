@@ -1,12 +1,19 @@
+import Plug from "lucide-react-native/icons/plug";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
+import { withUnistyles } from "react-native-unistyles";
+import { extraMutedIconColorMapping } from "@/components/ui/icon-button-chrome";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-content-toolbar";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { TerminalPane } from "@/components/terminal-pane";
 import { Button } from "@/components/ui/button";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { startMuseLogin } from "./muse-connect";
 
+const ThemedPlug = withUnistyles(Plug);
+const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const ignore = () => {};
 const snapPoints = ["70%"];
 const connectStyle = { alignItems: "flex-start", gap: 8 } as const;
@@ -16,11 +23,13 @@ export function MuseConnectButton({
   onRefresh,
   visible = true,
   buttonTestID = "provider-muse-connect",
+  toolbar,
 }: {
   serverId: string;
   onRefresh: () => void;
   visible?: boolean;
   buttonTestID?: string;
+  toolbar?: { compact: boolean; onError: (message: string | null) => void };
 }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
@@ -30,6 +39,7 @@ export function MuseConnectButton({
   const owned = useRef<{ stop: () => void } | null>(null);
   const owner = useRef<object | null>(null);
   const launching = useRef(false);
+  const reportToolbarError = toolbar?.onError;
   useEffect(() => {
     owner.current = {};
     return () => {
@@ -45,6 +55,7 @@ export function MuseConnectButton({
     launching.current = true;
     setPending(true);
     setError(null);
+    reportToolbarError?.(null);
     try {
       const created = await startMuseLogin(
         client,
@@ -60,15 +71,16 @@ export function MuseConnectButton({
       setTerminal(created);
     } catch (err) {
       if (owner.current === token) {
-        setError(
-          err instanceof Error ? err.message : t("settings.providers.detail.museLoginFailed"),
-        );
+        const message =
+          err instanceof Error ? err.message : t("settings.providers.detail.museLoginFailed");
+        if (reportToolbarError) reportToolbarError(message);
+        else setError(message);
       }
     } finally {
       launching.current = false;
       if (owner.current === token) setPending(false);
     }
-  }, [client, t]);
+  }, [client, reportToolbarError, t]);
 
   const close = useCallback(() => {
     owned.current?.stop();
@@ -78,9 +90,26 @@ export function MuseConnectButton({
   }, [onRefresh]);
   const header = useMemo(() => ({ title: t("settings.providers.detail.museLoginTitle") }), [t]);
 
+  const label = t("settings.providers.detail.museConnect");
+  const iconSize = paneContentToolbarIconSize(toolbar?.compact ?? false);
   return (
     <>
-      {visible ? (
+      {visible && toolbar && (
+        <ToolbarButton
+          label={label}
+          compact={toolbar.compact}
+          disabled={!client || pending || Boolean(terminal)}
+          onPress={connect}
+          testID={buttonTestID}
+        >
+          {pending ? (
+            <ThemedLoadingSpinner size={iconSize} uniProps={extraMutedIconColorMapping} />
+          ) : (
+            <ThemedPlug size={iconSize} uniProps={extraMutedIconColorMapping} />
+          )}
+        </ToolbarButton>
+      )}
+      {visible && !toolbar && (
         <View style={connectStyle}>
           <Button
             size="sm"
@@ -94,7 +123,7 @@ export function MuseConnectButton({
           </Button>
           {error ? <Text accessibilityRole="alert">{error}</Text> : null}
         </View>
-      ) : null}
+      )}
       {terminal ? (
         <AdaptiveModalSheet
           visible

@@ -1,6 +1,6 @@
 import GripVertical from "lucide-react-native/icons/grip-vertical";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View, type StyleProp, type TextStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -79,6 +79,7 @@ export function UsageCard({
   const isCompact = useIsCompactFormFactor();
   const revealsWithoutHover = useRevealsWithoutHover();
   const { refresh, refreshState } = useReportRefresh(serverId, entry, agentId);
+  const [museError, setMuseError] = useState<string | null>(null);
   // Where there is no hover the freshness is printed on the card; elsewhere the Refresh tooltip.
   const showsFreshnessInline = revealsWithoutHover || !refreshable;
   const usage = entry.report;
@@ -128,6 +129,15 @@ export function UsageCard({
             <Text style={styles.statusLabel}>{status}</Text>
           </View>
         ) : null}
+        {agentId === undefined && entry.sourceId === "muse" ? (
+          <UsageMuseAccountAction
+            key={serverId}
+            serverId={serverId}
+            refreshUsage={refresh}
+            compact={isCompact}
+            reportError={setMuseError}
+          />
+        ) : null}
         {refreshable ? (
           <UsageRefreshButton
             sourceLabel={entry.sourceLabel}
@@ -141,8 +151,10 @@ export function UsageCard({
         ) : null}
       </View>
 
-      {agentId === undefined && entry.sourceId === "muse" ? (
-        <UsageMuseAccountAction key={serverId} serverId={serverId} refreshUsage={refresh} />
+      {museError ? (
+        <Text style={styles.error} accessibilityRole="alert">
+          {museError}
+        </Text>
       ) : null}
 
       <UsageCardBody
@@ -160,12 +172,17 @@ export function UsageCard({
 function UsageMuseAccountAction({
   serverId,
   refreshUsage,
+  compact,
+  reportError,
 }: {
   serverId: string;
   refreshUsage: () => void;
+  compact: boolean;
+  reportError: (message: string | null) => void;
 }) {
   const { entries, refresh } = useProvidersSnapshot(serverId);
   const muse = entries?.find((entry) => entry.provider === "muse");
+  const toolbar = useMemo(() => ({ compact, onError: reportError }), [compact, reportError]);
   const refreshAfterLogin = useCallback(() => {
     // Refresh quota after the provider probe so its availability has also been updated.
     void refresh(["muse"]).then(refreshUsage, refreshUsage);
@@ -176,6 +193,7 @@ function UsageMuseAccountAction({
       onRefresh={refreshAfterLogin}
       visible={canConnectMuseFromUsage("muse", muse)}
       buttonTestID="usage-muse-connect"
+      toolbar={toolbar}
     />
   );
 }
