@@ -22,6 +22,7 @@ const INBOUND_PERMISSION = {
   "workspace.development.read.request": "workspace.read",
   "workspace.development.link.request": "workspace.manage",
   "workspace.development.capture.request": "workspace.manage",
+  "agent.lead-note.post.request": "workspace.write",
   "delegated.agent.model.request": "workspace.write",
   "delegated.agent.provider.switch.request": "workspace.write",
   "delegated.operation.control.request": {
@@ -319,6 +320,7 @@ const OUTBOUND_PERMISSION = {
   "workspace.development.read.response": "workspace.read",
   "workspace.development.link.response": "workspace.manage",
   "workspace.development.capture.response": "workspace.manage",
+  "agent.lead-note.post.response": "workspace.write",
   "delegated.agent.model.response": "workspace.read",
   "delegated.agent.provider.switch.response": "workspace.read",
   "delegated.operation.control.response": "access.manage",

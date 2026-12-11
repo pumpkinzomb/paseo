@@ -3,31 +3,19 @@ import type {
   AgentSessionConfig,
   McpServerConfig,
 } from "./agent-sdk-types.js";
-import { BUILTIN_TOOL_METADATA, type BuiltInToolName } from "./tools/tool-metadata.js";
+import { BUILTIN_TOOL_METADATA, type PaseoToolMetadata } from "./tools/tool-metadata.js";
 
 export const PASEO_MCP_SERVER_NAME = "paseo";
 const PASEO_MCP_PATHNAME = "/mcp/agents";
 const authenticatedRuntimePaseoServers = new WeakSet<McpServerConfig>();
-const ROUTINE_DISCOVERY_TOOLS: ReadonlySet<string> = new Set([
-  "list_providers",
-  "list_profiles",
-  "list_models",
-  "inspect_provider",
-  "list_hosts",
-  "list_workspaces",
-  "inspect_workspace_cleanup",
-  "list_workspace_scripts",
-  "list_agents",
-  "list_project_leads",
-  "get_agent_status",
-  "read_paseo_result_page",
-  "get_own_context_status",
-] satisfies BuiltInToolName[]);
+const capabilities: Readonly<Record<string, PaseoToolMetadata | undefined>> = BUILTIN_TOOL_METADATA;
 
 function isReadOnlyDiscovery(tool: string): boolean {
-  if (!ROUTINE_DISCOVERY_TOOLS.has(tool)) return false;
-  const permission = BUILTIN_TOOL_METADATA[tool as BuiltInToolName].permission;
-  return permission === "daemon.read" || permission === "workspace.read";
+  const cap = Object.hasOwn(capabilities, tool) ? capabilities[tool] : undefined;
+  return (
+    cap?.runtimeApproval === "scoped_read" &&
+    (cap.permission === "daemon.read" || cap.permission === "workspace.read")
+  );
 }
 
 /** Provenance is attached to the object made by the daemon, not to a name or URL. */
@@ -45,15 +33,6 @@ export function isRuntimePaseoDiscoveryTool(
   );
 }
 
-const BOUNDED_REMOTE_TOOLS = [
-  "delegate_project_worker",
-  "review_remote_permission",
-  "archive_agent",
-  "archive_completed_workspace_checkout",
-  "update_delegated_remote_agent",
-] as const;
-const BOUNDED_PROJECT_WORKER_TOOLS = ["list_terminals"] as const;
-
 /** Only for authenticated daemon-injected tools with server-side project/lineage checks. */
 export function isRuntimePaseoApprovalTool(
   config: AgentSessionConfig,
@@ -70,11 +49,18 @@ export function isRuntimePaseoApprovalTool(
 export function runtimePaseoApprovalTools(config: AgentSessionConfig, modeId: string): string[] {
   const server = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
   if (!server || !authenticatedRuntimePaseoServers.has(server)) return [];
-  const tools = [...ROUTINE_DISCOVERY_TOOLS].filter(isReadOnlyDiscovery);
-  tools.push(...BOUNDED_REMOTE_TOOLS);
-  // The daemon rechecks the owner's live grant and inactive, same-project target
-  // on every archive; never preapprove destructive or generic mutation tools.
-  if (modeId === "project-write") tools.push(...BOUNDED_PROJECT_WORKER_TOOLS);
+  const tools = Object.keys(capabilities).filter((tool) => {
+    const cap = capabilities[tool];
+    if (!cap || cap.scope === "top-level") return false;
+    if (isReadOnlyDiscovery(tool)) return true;
+    if (cap.runtimeApproval === "project_write_read")
+      return modeId === "project-write" && cap.permission === "workspace.read";
+    if (cap.runtimeApproval === "sandboxed_workspace")
+      return modeId === "agent" && cap.permission === "workspace.write";
+    // These handlers check live owner scope or store only a passive message.
+    // Neither class includes shell commands or starting a general agent turn.
+    return cap.runtimeApproval === "owner_delegated" || cap.runtimeApproval === "scoped_delivery";
+  });
   if (!config.toolPolicy?.preapproved.length) return tools;
   return tools.filter((tool) =>
     config.toolPolicy?.preapproved.some(

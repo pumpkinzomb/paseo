@@ -151,6 +151,10 @@ test.each(["cursor", "claude", "codex"] as const)(
       mcpAuthToken: "test-auth",
     });
     const approved = runtimePaseoApprovalTools(config, "default");
+    expect(approved).toContain("inspect_local_project");
+    expect(approved).toContain("post_passive_lead_note");
+    expect(approved).not.toContain("send_agent_prompt");
+
     expect(approved).toContain("inspect_workspace_cleanup");
     expect(approved).not.toContain("archive_workspace");
     expect(approved).not.toContain("archive_workspace_conversation");

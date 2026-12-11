@@ -9884,6 +9884,20 @@ export class DaemonClientCore {
     });
   }
 
+  async postPassiveLeadNote(
+    input: Omit<
+      Extract<
+        import("@getpaseo/protocol/messages").SessionInboundMessage,
+        { type: "agent.lead-note.post.request" }
+      >,
+      "type" | "requestId"
+    >,
+  ) {
+    return this.sendNamespacedCorrelatedSessionRequest({
+      message: { type: "agent.lead-note.post.request", ...input },
+    });
+  }
+
   async setDelegatedAgentModel(
     input: Omit<
       Extract<

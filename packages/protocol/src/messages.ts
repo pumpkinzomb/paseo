@@ -2387,6 +2387,17 @@ export const DelegatedOperationGrantSchema = z
   })
   .strict();
 const delegatedOperationCredential = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const PassiveLeadNoteRequestSchema = z.strictObject({
+  type: z.literal("agent.lead-note.post.request"),
+  requestId: z.string().min(1).max(256),
+  recipientId: z.uuid(),
+  workspaceId: z.string().min(1).max(180),
+  destinationServerId: z.string().min(1).max(180),
+  sourceServerId: z.string().min(1).max(180),
+  sourceAgentId: z.uuid(),
+  noteId: z.uuid(),
+  text: z.string().trim().min(1).max(2000),
+});
 export const DelegatedAgentModelRequestSchema = z
   .object({
     type: z.literal("delegated.agent.model.request"),
@@ -5293,6 +5304,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   LoopStopRequestSchema,
   ProjectStorageManageRequestSchema,
   DelegatedOperationControlRequestSchema,
+  PassiveLeadNoteRequestSchema,
   DelegatedAgentModelRequestSchema,
   DelegatedAgentProviderSwitchRequestSchema,
   ExternalWorkspaceParkRequestSchema,
@@ -9583,6 +9595,16 @@ export const AssistantEnsureResponseSchema = z.object({
   }),
 });
 
+export const PassiveLeadNoteResponseSchema = z.strictObject({
+  type: z.literal("agent.lead-note.post.response"),
+  payload: z.strictObject({
+    requestId: z.string(),
+    noteId: z.uuid(),
+    recipientId: z.uuid(),
+    receivedAt: z.iso.datetime(),
+    startedAgent: z.literal(false),
+  }),
+});
 export const DelegatedAgentModelResponseSchema = z
   .object({
     type: z.literal("delegated.agent.model.response"),
@@ -9970,6 +9992,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceSessionsDeleteResponseSchema,
   ProjectStorageManageResponseSchema,
   DelegatedOperationControlResponseSchema,
+  PassiveLeadNoteResponseSchema,
   DelegatedAgentModelResponseSchema,
   DelegatedAgentProviderSwitchResponseSchema,
   ExternalWorkspaceParkResponseSchema,

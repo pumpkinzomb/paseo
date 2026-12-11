@@ -7,6 +7,7 @@ import { createPaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { expect, test } from "vitest";
+import { listPassiveLeadNotes } from "../agent/passive-lead-notes.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 
 function git(cwd: string, ...args: string[]) {
@@ -304,6 +305,30 @@ test(
         workspaceId: source.id,
         labels: { "paseo.role": "assistant" },
       });
+      const note = {
+        name: "post_passive_lead_note",
+        arguments: {
+          serverId,
+          recipientId: remoteLead.id,
+          noteId: "55555555-5555-4555-8555-555555555555",
+          text: "An informational note only.",
+        },
+      };
+      expect((await workerMcp.callTool(note)).isError).toBe(true);
+      const delivered = await bound.callTool(note);
+      expect(delivered.isError, JSON.stringify(delivered)).not.toBe(true);
+      expect(delivered.structuredContent).toMatchObject({
+        recipientId: remoteLead.id,
+        startedAgent: false,
+      });
+      const retried = await bound.callTool(note);
+      expect(retried.structuredContent).toEqual(delivered.structuredContent);
+      expect(await listPassiveLeadNotes(b.paseoHome, remoteLead.id)).toMatchObject([
+        { sourceAgentId: lead.id, text: note.arguments.text },
+      ]);
+      const passiveState = (await cb.fetchAgent(remoteLead.id))?.agent;
+      expect(passiveState?.lastUserMessageAt).toBeNull();
+      expect(passiveState?.activeTurn ?? null).toBeNull();
       const remoteModel = (await cb.listProviderModels("claude", { cwd: repo })).models?.find(
         (model) => model.isSelectable !== false && model.id !== remoteLead.model,
       )?.id;

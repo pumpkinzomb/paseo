@@ -9,6 +9,13 @@ export interface PaseoToolMetadata {
   readonly group: PaseoToolGroup;
   readonly scope: PaseoToolScope;
   readonly permission: DaemonPermission;
+  /** Only built-in handlers that enforce these effects server-side may set this. */
+  readonly runtimeApproval?:
+    | "scoped_read"
+    | "scoped_delivery"
+    | "sandboxed_workspace"
+    | "owner_delegated"
+    | "project_write_read";
 }
 
 const BUILTIN_TOOL_GROUP_SET: ReadonlySet<string> = new Set(BUILTIN_TOOL_GROUPS);
@@ -54,16 +61,57 @@ export const BUILTIN_TOOL_METADATA = {
   browser_close_tab: { group: "browser", scope: "agent", permission: "workspace.write" },
 
   // Orchestration (hosts, workspaces, agents, prompts, permissions, providers, scripts, terminals)
-  list_hosts: { group: "orchestration", scope: "both", permission: "daemon.read" },
+  list_hosts: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "daemon.read",
+  },
   create_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
-  read_paseo_result_page: { group: "orchestration", scope: "agent", permission: "workspace.read" },
-  list_workspaces: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  read_paseo_result_page: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
+  list_workspaces: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.read",
+  },
+  inspect_local_project: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
+  run_reviewed_workspace_command: {
+    runtimeApproval: "sandboxed_workspace",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
+  post_passive_lead_note: {
+    runtimeApproval: "scoped_delivery",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
+  list_passive_lead_notes: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
   inspect_workspace_cleanup: {
+    runtimeApproval: "scoped_read",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.read",
   },
   archive_completed_workspace_checkout: {
+    runtimeApproval: "owner_delegated",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.manage",
@@ -78,13 +126,29 @@ export const BUILTIN_TOOL_METADATA = {
   update_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
   create_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   send_agent_prompt: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  get_agent_status: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  get_agent_status: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.read",
+  },
   get_agent_activity: { group: "orchestration", scope: "both", permission: "workspace.read" },
-  list_agents: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  list_agents: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.read",
+  },
   cancel_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  archive_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  archive_agent: {
+    runtimeApproval: "owner_delegated",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.write",
+  },
   kill_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   update_delegated_remote_agent: {
+    runtimeApproval: "owner_delegated",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.write",
@@ -94,30 +158,67 @@ export const BUILTIN_TOOL_METADATA = {
   list_pending_permissions: { group: "orchestration", scope: "both", permission: "workspace.read" },
   respond_to_permission: { group: "orchestration", scope: "both", permission: "workspace.write" },
   review_remote_permission: {
+    runtimeApproval: "owner_delegated",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.write",
   },
   delegate_project_worker: {
+    runtimeApproval: "owner_delegated",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.write",
   },
-  list_providers: { group: "orchestration", scope: "both", permission: "daemon.read" },
-  list_models: { group: "orchestration", scope: "both", permission: "daemon.read" },
-  list_profiles: { group: "orchestration", scope: "both", permission: "daemon.read" },
-  inspect_provider: { group: "orchestration", scope: "both", permission: "daemon.read" },
-  list_workspace_scripts: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  list_providers: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "daemon.read",
+  },
+  list_models: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "daemon.read",
+  },
+  list_profiles: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "daemon.read",
+  },
+  inspect_provider: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "daemon.read",
+  },
+  list_workspace_scripts: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.read",
+  },
   start_workspace_script: { group: "orchestration", scope: "both", permission: "workspace.write" },
   stop_workspace_script: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  list_terminals: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  list_terminals: {
+    runtimeApproval: "project_write_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.read",
+  },
   create_terminal: { group: "orchestration", scope: "both", permission: "workspace.write" },
   kill_terminal: { group: "orchestration", scope: "both", permission: "workspace.write" },
   capture_terminal: { group: "orchestration", scope: "both", permission: "workspace.read" },
   send_terminal_keys: { group: "orchestration", scope: "both", permission: "workspace.write" },
 
   // Neko lead delegation, scoped workspace maintenance and provider-session connection
-  get_own_context_status: { group: "orchestration", scope: "agent", permission: "workspace.read" },
+  get_own_context_status: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
   checkpoint_own_context: { group: "orchestration", scope: "agent", permission: "workspace.write" },
   react_to_current_user_message: {
     group: "orchestration",
@@ -152,7 +253,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.manage",
   },
-  list_project_leads: { group: "orchestration", scope: "agent", permission: "workspace.read" },
+  list_project_leads: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
   unlink_project_lead: { group: "orchestration", scope: "agent", permission: "workspace.manage" },
   report_to_home_lead: { group: "orchestration", scope: "agent", permission: "workspace.write" },
   get_home_lead_report_status: {

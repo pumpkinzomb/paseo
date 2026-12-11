@@ -109,6 +109,7 @@ import {
   TunnelSession,
   type TunnelManager,
 } from "./tunnels/index.js";
+import { depositPassiveLeadNote } from "./agent/passive-lead-notes.js";
 import { parseOwnerChatDelegationIntent } from "./owner-chat-delegation/intent.js";
 import { grantConnectedOwnerChat } from "./owner-chat-delegation/connected.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
@@ -3556,6 +3557,7 @@ export class Session {
     if (msg.type === "daemon.get_host_metrics.request") {
       return this.handleGetHostMetrics(msg.requestId);
     }
+    if (msg.type === "agent.lead-note.post.request") return this.handlePassiveLeadNote(msg, source);
     if (msg.type === "delegated.agent.model.request")
       return this.handleDelegatedAgentModel(msg, source);
     if (msg.type === "delegated.agent.provider.switch.request")
@@ -4486,6 +4488,68 @@ export class Session {
       default:
         return undefined;
     }
+  }
+
+  private async handlePassiveLeadNote(
+    request: Extract<SessionInboundMessage, { type: "agent.lead-note.post.request" }>,
+    source?: object,
+  ) {
+    const {
+      recipientId,
+      workspaceId,
+      destinationServerId,
+      sourceServerId,
+      sourceAgentId,
+      noteId,
+      text,
+    } = request;
+    const assertAllowed = async () => {
+      if (
+        this.isCleanedUp ||
+        destinationServerId !== this.serverId ||
+        !this.authorization.allowsPermission("workspace.write") ||
+        (sourceServerId === destinationServerId && sourceAgentId === recipientId)
+      )
+        throw Error("Lead note destination is not authorized");
+      const [workspace, record] = await Promise.all([
+        this.workspaceRegistry.get(workspaceId),
+        this.agentStorage.get(recipientId),
+      ]);
+      const recipient = this.agentManager.getAgent(recipientId) ?? record;
+      if (
+        !workspace ||
+        workspace.archivedAt ||
+        workspace.untrustedSource ||
+        workspace.background ||
+        !recipient ||
+        recipient.workspaceId !== workspaceId ||
+        recipient.internal ||
+        recipient.owner ||
+        recipient.background ||
+        record?.archivedAt ||
+        !isIndependentLead(recipient)
+      )
+        throw Error("No active independent Lead for this inbox");
+    };
+    const result = await depositPassiveLeadNote({
+      home: this.paseoHome,
+      recipientId,
+      note: { sourceServerId, sourceAgentId, noteId, text },
+      assertAllowed,
+    });
+    this.emitForSource(
+      {
+        type: "agent.lead-note.post.response",
+        payload: {
+          requestId: request.requestId,
+          noteId,
+          recipientId,
+          ...result,
+          startedAgent: false,
+        },
+      },
+      source,
+    );
   }
 
   private async handleDelegatedAgentProviderSwitch(

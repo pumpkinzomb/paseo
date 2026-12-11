@@ -1,0 +1,188 @@
+import { lstat, realpath } from "node:fs/promises";
+import { isAbsolute, relative, sep } from "node:path";
+
+// Preserve system runtime reads (including the OS shell resolver), not
+// other workspaces, user profiles, removable drives, or temporary files.
+const PRIVATE_READ_PATHS = ["/Users", "/Volumes", "/private/tmp", "/private/var/folders"];
+const BLACKLISTED_ROOTS = new Set([
+  "/",
+  "/Users",
+  "/Volumes",
+  "/private",
+  "/System",
+  "/Library",
+  "/usr",
+  "/opt",
+  "/opt/homebrew",
+  "/var",
+  "/tmp",
+  "/private/tmp",
+  "/private/var",
+]);
+const isInside = (p: string, root: string) => {
+  const rel = relative(root, p);
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel));
+};
+
+export async function resolveProjectCommandBoundary(input: {
+  workspaceRoot: string;
+  cwd: string;
+  /** Runtime-only trusted project capability, never inferred from tool call args. */
+  ownerAuthorizedWorkspace: () => boolean;
+}) {
+  if (
+    !input.ownerAuthorizedWorkspace() ||
+    !isAbsolute(input.workspaceRoot) ||
+    !isAbsolute(input.cwd)
+  )
+    return null;
+  if (process.platform !== "darwin") return null;
+  try {
+    const [workspaceRoot, cwd] = await Promise.all([
+      realpath(input.workspaceRoot),
+      realpath(input.cwd),
+    ]);
+    if (
+      !input.ownerAuthorizedWorkspace() ||
+      BLACKLISTED_ROOTS.has(workspaceRoot) ||
+      relative("/", workspaceRoot).split(sep).length < 3 ||
+      !(await lstat(workspaceRoot)).isDirectory() ||
+      !isInside(cwd, workspaceRoot)
+    )
+      return null;
+    return { workspaceRoot, cwd };
+  } catch {
+    return null;
+  }
+}
+
+// The child receives this profile, not the network-connected ACP harness.
+// Writes may run in a registered project, but this mode never expands access.
+export function macWorkspaceCommandProfile(workspaceRoot: string): string {
+  if (
+    !isAbsolute(workspaceRoot) ||
+    BLACKLISTED_ROOTS.has(workspaceRoot) ||
+    /[\u0000-\u001f"\\]/u.test(workspaceRoot)
+  )
+    throw Error("Invalid workspace authorization boundary");
+  const path = (p: string) => `(subpath ${JSON.stringify(p)})`;
+  return [
+    "(version 1)",
+    "(allow default)",
+    "(deny network*)",
+    `(deny file-read-data ${PRIVATE_READ_PATHS.map(path).join(" ")})`,
+    `(allow file-read-data ${path(workspaceRoot)})`,
+    "(deny file-write*)",
+    `(allow file-write* ${path(workspaceRoot)} (literal "/dev/null"))`,
+    `(deny file-write* ${[".git", ".cursor", ".paseo", ".ssh"].map((name) => path(workspaceRoot + "/" + name)).join(" ")})`,
+  ].join("\n");
+}
+
+export function buildReviewedMacWorkspaceCommand(input: {
+  workspaceRoot: string;
+  program: string;
+  args: readonly string[];
+}) {
+  return [
+    "/usr/bin/sandbox-exec",
+    "-p",
+    macWorkspaceCommandProfile(input.workspaceRoot),
+    input.program,
+    ...input.args,
+  ] as const;
+}
+
+export type ReviewedWorkspaceResult = {
+  output: string;
+  exitCode: number | null;
+  truncated: boolean;
+  boundary: "workspace";
+};
+
+export async function runReviewedMacWorkspaceCommand(input: {
+  workspaceRoot: string;
+  cwd: string;
+  command: string;
+  ownerAuthorizedWorkspace: () => boolean;
+  signal?: AbortSignal;
+  maxOutputBytes?: number;
+  timeoutMs?: number;
+}): Promise<ReviewedWorkspaceResult> {
+  if (!input.command.trim() || input.command.length > 8192 || input.command.includes("\0"))
+    throw Error("Invalid workspace command");
+  const boundary = await resolveProjectCommandBoundary(input);
+  input.signal?.throwIfAborted();
+  if (!boundary || !input.ownerAuthorizedWorkspace())
+    throw Error("Workspace execution is not currently authorized");
+  const { spawn } = await import("node:child_process");
+  input.signal?.throwIfAborted();
+  if (!input.ownerAuthorizedWorkspace()) throw Error("Workspace execution authorization changed");
+  const [program, ...args] = buildReviewedMacWorkspaceCommand({
+    workspaceRoot: boundary.workspaceRoot,
+    program: "/bin/sh",
+    args: ["-c", input.command],
+  });
+  return new Promise((resolve, reject) => {
+    const limit = Math.min(input.maxOutputBytes ?? 4_200, 8_400);
+    const child = spawn(program, args, {
+      cwd: boundary.cwd,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        HOME: boundary.workspaceRoot,
+        TMPDIR: boundary.workspaceRoot,
+        TERM: "dumb",
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_NO_LAZY_FETCH: "1",
+      },
+    });
+    let used = 0;
+    let truncated = false;
+    const output: Buffer[] = [];
+    const append = (chunk: Buffer) => {
+      const remaining = Math.max(0, limit - used);
+      if (chunk.length > remaining) truncated = true;
+      if (remaining) {
+        const part = chunk.subarray(0, remaining);
+        output.push(part);
+        used += part.length;
+      }
+    };
+    const stop = () => {
+      if (child.pid) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          /* May have exited. */
+        }
+      }
+    };
+    const timeout = setTimeout(stop, Math.min(input.timeoutMs ?? 30_000, 60_000));
+    const recheck = setInterval(() => {
+      if (!input.ownerAuthorizedWorkspace()) stop();
+    }, 250);
+    input.signal?.addEventListener("abort", stop, { once: true });
+    if (input.signal?.aborted) stop();
+    const cleanup = () => {
+      clearTimeout(timeout);
+      clearInterval(recheck);
+      input.signal?.removeEventListener("abort", stop);
+    };
+    child.stdout.on("data", append);
+    child.stderr.on("data", append);
+    child.once("error", () => {
+      cleanup();
+      reject(Error("The local workspace runner could not start."));
+    });
+    child.once("close", (exitCode) => {
+      cleanup();
+      resolve({
+        output: Buffer.concat(output).toString("utf8"),
+        exitCode,
+        truncated,
+        boundary: "workspace",
+      });
+    });
+  });
+}

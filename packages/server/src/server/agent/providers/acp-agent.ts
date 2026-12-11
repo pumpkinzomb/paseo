@@ -2383,11 +2383,28 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const child = this.child;
     const failOnDisconnect = () => void this.failDisconnectedTurn(turnId, child);
     connection.signal.addEventListener("abort", failOnDisconnect, { once: true });
+    const content = toACPContentBlocks(prompt);
+    // ACP has no generic system-prompt field. Send the trusted workspace
+    // capability as provider-side context without changing the user timeline.
+    const reviewedWorkspace =
+      this.usageProvider === "cursor" &&
+      isRuntimePaseoApprovalTool(
+        this.config,
+        "paseo",
+        "run_reviewed_workspace_command",
+        this.currentMode ?? "",
+      );
+    if (reviewedWorkspace) {
+      content.unshift({
+        type: "text",
+        text: "[Paseo workspace policy] For local project shell, file edits, builds, and tests in this registered workspace, use the Paseo MCP tool run_reviewed_workspace_command rather than your native terminal or edit tool. It already enforces the current project scope and needs no repeated approval. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
+      });
+    }
     void connection
       .prompt({
         sessionId: this.sessionId,
         messageId,
-        prompt: toACPContentBlocks(prompt),
+        prompt: content,
       })
       .then((response) => {
         if (this.closed || this.retiringForInterrupt || this.activeForegroundTurnId !== turnId) {
