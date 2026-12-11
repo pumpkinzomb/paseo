@@ -29,7 +29,15 @@ import { useSidebarViewSelection } from "./selection";
 const source = createPluginClientStateSource();
 const themeMapping = (theme: Theme) => ({ theme: toPluginTheme(theme) });
 
-export function SidebarViewSlot({ children, dismiss }: { children: ReactNode; dismiss(): void }) {
+export function SidebarViewSlot({
+  children,
+  dismiss,
+  beforeCustomView,
+}: {
+  children: ReactNode;
+  dismiss(): void;
+  beforeCustomView?: ReactNode;
+}) {
   const { t } = useTranslation();
   const installed = useInstalledPlugins();
   const { state, reload, setSelection, pending, error } = useSidebarViewSelection();
@@ -63,7 +71,12 @@ export function SidebarViewSlot({ children, dismiss }: { children: ReactNode; di
   ) : null;
   return (
     <SidebarViewFrame state={state} fallback={children} reload={reload}>
-      {view}
+      {view ? (
+        <>
+          {beforeCustomView}
+          {view}
+        </>
+      ) : null}
     </SidebarViewFrame>
   );
 }

@@ -164,7 +164,9 @@ const TRAILING_LABEL_KEYS: Record<SidebarTrailingChoice, string> = {
  * shape is deliberate — every option of every decision on one surface is what this menu used to
  * be, and it grew a row for each host on top of that.
  */
-export function SidebarDisplayPreferencesMenu(): ReactElement {
+export function SidebarDisplayPreferencesMenu({
+  compact = false,
+}: { compact?: boolean } = {}): ReactElement {
   const { t } = useTranslation();
   const preferences = useSidebarDisplayPreferences();
   const hosts = useHosts();
@@ -178,10 +180,10 @@ export function SidebarDisplayPreferencesMenu(): ReactElement {
 
   const triggerStyle = useCallback(
     ({ hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => [
-      styles.trigger,
+      compact ? styles.compactTrigger : styles.trigger,
       hovered && styles.triggerHovered,
     ],
-    [],
+    [compact],
   );
 
   // Desktop's default is local even when the only registered entry is remote.
@@ -809,9 +811,10 @@ function HostFilterPage({
   const { t } = useTranslation();
   const desktop = shouldUseDesktopDaemon();
   const selectHostFilter = useSidebarViewStore((state) => state.selectHostFilter);
-  const selectedHost = desktop && preferences.hostFilters.length === 1
-    ? hosts.find((host) => preferences.hostFilters[0] === host.serverId)
-    : undefined;
+  const selectedHost =
+    desktop && preferences.hostFilters.length === 1
+      ? hosts.find((host) => preferences.hostFilters[0] === host.serverId)
+      : undefined;
   return (
     <>
       <MenuItem
@@ -827,7 +830,11 @@ function HostFilterPage({
           key={host.serverId}
           serverId={host.serverId}
           label={host.label?.trim() || host.serverId}
-          selected={desktop ? selectedHost?.serverId === host.serverId : preferences.hostFilters.includes(host.serverId)}
+          selected={
+            desktop
+              ? selectedHost?.serverId === host.serverId
+              : preferences.hostFilters.includes(host.serverId)
+          }
           onSelect={desktop ? selectHostFilter : preferences.toggleHostFilter}
           closeOnSelect={false}
           testID={`sidebar-host-filter-${host.serverId}`}
@@ -845,6 +852,13 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: theme.borderRadius.md,
+  },
+  compactTrigger: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: theme.borderRadius.full,
   },
   triggerHovered: {
     backgroundColor: theme.colors.surfaceSidebarHover,

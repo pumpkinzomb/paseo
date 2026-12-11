@@ -7,6 +7,7 @@ export interface PrepareWorkspaceTabInput {
   workspaceId: string;
   target: WorkspaceTabTarget;
   pin?: boolean;
+  retainUntilClosed?: boolean;
   placement?: WorkspaceTabPlacement;
   asTab?: boolean;
 }
@@ -17,6 +18,7 @@ export interface PrepareWorkspaceTabDeps {
     target: WorkspaceTabTarget;
     intent: "reveal";
     pin?: boolean;
+    retainUntilClosed?: boolean;
     placement?: WorkspaceTabPlacement;
     asTab?: boolean;
   }) => string | null;
@@ -45,6 +47,7 @@ export function prepareWorkspaceTab(
     target,
     intent: "reveal",
     pin: input.pin === true && target.kind === "agent",
+    ...(input.retainUntilClosed && target.kind === "agent" ? { retainUntilClosed: true } : {}),
     placement: input.placement,
     asTab: input.asTab,
   });

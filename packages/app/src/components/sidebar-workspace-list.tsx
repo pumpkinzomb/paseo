@@ -254,6 +254,7 @@ interface SidebarWorkspaceListProps {
   onAddProject?: () => void;
   onImportSession?: () => void;
   listFooterComponent?: ReactElement | null;
+  listLeadingComponent?: ReactElement | null;
   // Rendered inside the scroll area, below the Pinned section and above the workspace
   // list. Holds the "Workspaces" section header so pinned items sit above it.
   listHeaderComponent?: ReactElement | null;
@@ -2021,6 +2022,7 @@ export function SidebarWorkspaceList({
   onAddProject,
   onImportSession,
   listFooterComponent,
+  listLeadingComponent,
   listHeaderComponent,
   parentGestureRef,
   dragGestureHostActive,
@@ -2093,6 +2095,7 @@ export function SidebarWorkspaceList({
         supportsPinningByServerId={supportsPinningByServerId}
         onToggleWorkspacePin={onToggleWorkspacePin}
         onPinnedWorkspaceReorder={handlePinnedWorkspaceReorder}
+        listLeadingComponent={listLeadingComponent}
         listHeaderComponent={listHeaderComponent}
         sidebarFilterEmpty={sidebarFilterEmpty}
         parentGestureRef={parentGestureRef}
@@ -2111,6 +2114,7 @@ export function SidebarWorkspaceList({
         onAddProject={onAddProject}
         onImportSession={onImportSession}
         listFooterComponent={listFooterComponent}
+        listLeadingComponent={listLeadingComponent}
         listHeaderComponent={listHeaderComponent}
         sidebarFilterEmpty={sidebarFilterEmpty}
         hasActiveProjectFilter={hasActiveProjectFilter}
@@ -2145,6 +2149,7 @@ function SidebarGroupedModeList({
   supportsPinningByServerId,
   onToggleWorkspacePin,
   onPinnedWorkspaceReorder,
+  listLeadingComponent,
   listHeaderComponent,
   sidebarFilterEmpty,
   parentGestureRef,
@@ -2160,6 +2165,7 @@ function SidebarGroupedModeList({
   supportsPinningByServerId: ReadonlyMap<string, boolean>;
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
   onPinnedWorkspaceReorder: (workspaces: SidebarWorkspacePlacement[]) => void;
+  listLeadingComponent?: ReactElement | null;
   listHeaderComponent?: ReactElement | null;
   sidebarFilterEmpty: boolean;
   parentGestureRef?: MutableRefObject<GestureType | undefined>;
@@ -2187,6 +2193,7 @@ function SidebarGroupedModeList({
       supportsPinningByServerId={supportsPinningByServerId}
       onToggleWorkspacePin={onToggleWorkspacePin}
       onPinnedWorkspaceReorder={onPinnedWorkspaceReorder}
+      listLeadingComponent={listLeadingComponent}
       listHeaderComponent={listHeaderComponent}
       sidebarFilterEmpty={sidebarFilterEmpty}
       parentGestureRef={parentGestureRef}
@@ -2207,6 +2214,7 @@ function ProjectModeList({
   onAddProject,
   onImportSession,
   listFooterComponent,
+  listLeadingComponent,
   listHeaderComponent,
   sidebarFilterEmpty,
   hasActiveProjectFilter,
@@ -2633,6 +2641,7 @@ function ProjectModeList({
 
   const content = (
     <>
+      {listLeadingComponent}
       {pinnedChats.length > 0 ? (
         <View style={styles.pinnedSection} testID="sidebar-pinned-section">
           <SidebarSectionHeader

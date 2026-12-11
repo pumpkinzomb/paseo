@@ -9,6 +9,8 @@ export interface NavigateToAgentInput {
   // (cold deep-links). Otherwise the workspace is read from the store.
   workspaceId?: string | null;
   pin?: boolean;
+  /** Keep the opened link in this session without changing the pinned tabs. */
+  retainUntilClosed?: boolean;
   /** Opens the agent with its composer, where a compact layout would show a sheet without one. */
   asTab?: boolean;
 }
@@ -33,7 +35,9 @@ export function resolveNavigateToAgent(
   const workspaceId = normalizeWorkspaceOpaqueId(agentWorkspaceId);
 
   if (!workspaceId) {
-    const route = buildHostAgentDetailRoute(input.serverId, input.agentId);
+    const agentRoute = buildHostAgentDetailRoute(input.serverId, input.agentId);
+    const route =
+      input.retainUntilClosed && agentRoute !== "/" ? `${agentRoute}?preview=1` : agentRoute;
     deps.navigateToHostAgent(route);
     return route;
   }
@@ -43,6 +47,7 @@ export function resolveNavigateToAgent(
     workspaceId,
     target: { kind: "agent", agentId: input.agentId },
     pin: input.pin,
-    asTab: input.asTab,
+    asTab: input.retainUntilClosed || input.asTab,
+    ...(input.retainUntilClosed ? { retainUntilClosed: true } : {}),
   });
 }

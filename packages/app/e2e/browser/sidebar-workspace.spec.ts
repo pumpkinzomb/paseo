@@ -1,3 +1,4 @@
+import { declineExternalConnectionsInFixture } from "../support/helpers/decline-external-connections";
 import path from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
@@ -25,7 +26,7 @@ import { getServerId } from "../support/helpers/server-id";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { escapeRegex } from "../support/helpers/regex";
-import { openFilesPanel } from "../support/helpers/workspace-tabs";
+import { ensureExplorerSidebar, openFilesPanel } from "../support/helpers/workspace-tabs";
 import { seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import {
   readSharedStylesheetChanges,
@@ -335,6 +336,10 @@ async function cacheSecondaryHostWorkspace(page: Page, serverId: string, workspa
   await expect(page.getByTestId(`sidebar-workspace-row-${serverId}:${workspaceId}`)).toBeVisible();
   await expect.poll(() => readCachedRowIds(page, "workspace", serverId)).toContain(workspaceId);
 }
+
+test.beforeEach(async ({ page }) => {
+  await declineExternalConnectionsInFixture(page);
+});
 
 test.describe("Sidebar workspace list", () => {
   test("keeps time sorting when a host's cached workspaces load offline", async ({ page }) => {
@@ -686,7 +691,7 @@ test.describe("Mobile sidebar panelState transition", () => {
     await expectMobileAgentSidebarHidden(page);
   });
 
-  test("places the close button beside the first nav row instead of over it", async ({ page }) => {
+  test("places the close button above the first nav row instead of over it", async ({ page }) => {
     await gotoAppShell(page);
     await openMobileAgentSidebar(page);
     await expectMobileAgentSidebarVisible(page);
@@ -694,7 +699,7 @@ test.describe("Mobile sidebar panelState transition", () => {
     const firstRow = await page.getByTestId("sidebar-global-new-workspace").boundingBox();
     const closeButton = await page.getByTestId("sidebar-close").boundingBox();
     if (!firstRow || !closeButton) throw new Error("first nav row and close button must render");
-    expect(closeButton.x).toBeGreaterThanOrEqual(firstRow.x + firstRow.width);
+    expect(closeButton.y + closeButton.height).toBeLessThanOrEqual(firstRow.y);
   });
 
   test("keeps a pinned workspace rendered while the retained sidebar is closed", async ({
@@ -822,6 +827,11 @@ test.describe("Half-screen desktop layout", () => {
       await waitForSidebarProject(page, path.basename(workspace.repoPath));
       await openWorkspaceFromSidebar(page, workspace.workspaceId);
 
+      const explorer = await ensureExplorerSidebar(page);
+      const filesTab = explorer.getByTestId("workspace-tab-files").filter({ visible: true });
+      const addFilesTab = explorer.getByTestId("workspace-new-tab-files").filter({ visible: true });
+      await expect(filesTab.or(addFilesTab).first()).toBeVisible({ timeout: 30_000 });
+      if (!(await filesTab.isVisible())) await addFilesTab.click();
       await openFilesPanel(page);
       const explorerToggle = page.getByTestId("workspace-explorer-toggle").first();
       await expect(page.getByTestId("workspace-tab-files").filter({ visible: true })).toBeVisible();

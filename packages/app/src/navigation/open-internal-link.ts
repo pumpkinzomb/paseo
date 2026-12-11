@@ -2,10 +2,10 @@ import { router, type Href } from "expo-router";
 import type { PaseoInternalLinkTarget } from "@getpaseo/protocol/internal-link";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { decodeWorkspaceIdFromPathSegment } from "@/utils/host-routes";
-import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { navigateToAgent, type NavigateToAgentInput } from "@/utils/navigate-to-agent";
 
 export interface InternalLinkNavigatorDeps {
-  openAgent: (input: { serverId: string; agentId: string }) => void;
+  openAgent: (input: NavigateToAgentInput) => void;
   openWorkspace: (input: { serverId: string; workspaceId: string }) => void;
   navigateRoute: (route: string) => void;
 }
@@ -32,7 +32,7 @@ export function openInternalLink(
   deps: InternalLinkNavigatorDeps = DEFAULT_DEPS,
 ): void {
   if (target.kind === "agent") {
-    deps.openAgent({ serverId: target.serverId, agentId: target.agentId });
+    deps.openAgent({ serverId: target.serverId, agentId: target.agentId, retainUntilClosed: true });
     return;
   }
 

@@ -116,6 +116,8 @@ export interface OpenWorkspaceTabInput {
   intent: WorkspaceTabOpenIntent;
   /** Keeps an explicitly opened agent visible even when it is archived. */
   pin?: boolean;
+  /** Reconciliation keeps this already-open pane tab, but cannot auto-open or pin it. */
+  retainUntilClosed?: boolean;
   placement?: WorkspaceTabPlacement;
   /** Opens a tab where a compact layout would otherwise use a sheet. */
   asTab?: boolean;
@@ -161,6 +163,7 @@ interface WorkspaceLayoutStore {
   splitSizesByWorkspace: Record<string, Record<string, number[]>>;
   explorerSidebarWidthByWorkspace: Record<string, number>;
   pinnedAgentIdsByWorkspace: Record<string, Set<string>>;
+  retainedAgentIdsByWorkspace: Record<string, Set<string>>;
   hiddenAgentIdsByWorkspace: Record<string, Set<string>>;
   focusRestorationByWorkspace: Record<string, WorkspaceFocusRestorationState>;
   paneTabFocusHistoryByWorkspace: Record<string, PaneTabFocusHistory>;
@@ -743,11 +746,17 @@ function withRequestedSplitSizes(
 }
 
 function withUpdatedWorkspaceLayout(
-  state: Pick<WorkspaceLayoutStore, "layoutByWorkspace" | "paneTabFocusHistoryByWorkspace">,
+  state: Pick<
+    WorkspaceLayoutStore,
+    "layoutByWorkspace" | "paneTabFocusHistoryByWorkspace" | "retainedAgentIdsByWorkspace"
+  >,
   workspaceKey: string,
   nextLayout: WorkspaceLayout,
   renamedTab?: { from: string; to: string } | null,
-): Pick<WorkspaceLayoutStore, "layoutByWorkspace" | "paneTabFocusHistoryByWorkspace"> {
+): Pick<
+  WorkspaceLayoutStore,
+  "layoutByWorkspace" | "paneTabFocusHistoryByWorkspace" | "retainedAgentIdsByWorkspace"
+> {
   const previousLayout = state.layoutByWorkspace[workspaceKey] ?? null;
   const previousHistory = state.paneTabFocusHistoryByWorkspace[workspaceKey];
   const nextHistory = syncPaneTabFocusHistory({
@@ -756,7 +765,26 @@ function withUpdatedWorkspaceLayout(
     nextPanes: collectAllPanesIncludingHidden(nextLayout.root),
     renamedTab,
   });
+  let retainedAgentIdsByWorkspace = state.retainedAgentIdsByWorkspace;
+  const retained = retainedAgentIdsByWorkspace[workspaceKey];
+  if (retained?.size) {
+    const visibleIds = new Set(
+      collectAllTabs(nextLayout.root).flatMap(({ target }) =>
+        target.kind === "agent" ? [target.agentId] : [],
+      ),
+    );
+    for (const id of retained) {
+      if (!visibleIds.has(id)) {
+        retainedAgentIdsByWorkspace = removeAgentIdFromWorkspaceSet(
+          retainedAgentIdsByWorkspace,
+          workspaceKey,
+          id,
+        );
+      }
+    }
+  }
   return {
+    retainedAgentIdsByWorkspace,
     layoutByWorkspace: {
       ...state.layoutByWorkspace,
       [workspaceKey]: nextLayout,
@@ -1190,6 +1218,7 @@ export function createWorkspaceLayoutStore(
         splitSizesByWorkspace: {},
         explorerSidebarWidthByWorkspace: {},
         pinnedAgentIdsByWorkspace: {},
+        retainedAgentIdsByWorkspace: {},
         hiddenAgentIdsByWorkspace: {},
         focusRestorationByWorkspace: {},
         paneTabFocusHistoryByWorkspace: {},
@@ -1208,7 +1237,7 @@ export function createWorkspaceLayoutStore(
             input.parentTabId,
           );
           const sheetPlacement =
-            input.placement?.mode === "pane" || input.asTab
+            input.placement?.mode === "pane" || input.asTab || input.retainUntilClosed
               ? null
               : resolveSheetPlacement(
                   get(),
@@ -1335,7 +1364,20 @@ export function createWorkspaceLayoutStore(
                   normalizedTarget.agentId,
                 )
               : state.pinnedAgentIdsByWorkspace,
-            ...withUpdatedWorkspaceLayout(state, normalizedWorkspaceKey, finalLayout),
+            ...withUpdatedWorkspaceLayout(
+              input.retainUntilClosed && normalizedTarget.kind === "agent"
+                ? {
+                    ...state,
+                    retainedAgentIdsByWorkspace: addAgentIdToWorkspaceSet(
+                      state.retainedAgentIdsByWorkspace,
+                      normalizedWorkspaceKey,
+                      normalizedTarget.agentId,
+                    ),
+                  }
+                : state,
+              normalizedWorkspaceKey,
+              finalLayout,
+            ),
           }));
           return result.tabId;
         },
@@ -1803,6 +1845,7 @@ export function createWorkspaceLayoutStore(
                 layout: currentLayout,
                 reservedTabIds: new Set(fittingSheets.map((sheet) => sheet.tab.tabId)),
                 pinnedAgentIds: state.pinnedAgentIdsByWorkspace[normalizedWorkspaceKey] ?? null,
+                retainedAgentIds: state.retainedAgentIdsByWorkspace[normalizedWorkspaceKey],
                 hiddenAgentIds: state.hiddenAgentIdsByWorkspace[normalizedWorkspaceKey] ?? null,
                 explorerSidebarPaneId,
               },
@@ -2340,6 +2383,7 @@ export function createWorkspaceLayoutStore(
               normalizedWorkspaceKey in state.splitSizesByWorkspace ||
               normalizedWorkspaceKey in state.explorerSidebarWidthByWorkspace ||
               normalizedWorkspaceKey in state.pinnedAgentIdsByWorkspace ||
+              normalizedWorkspaceKey in state.retainedAgentIdsByWorkspace ||
               normalizedWorkspaceKey in state.hiddenAgentIdsByWorkspace ||
               normalizedWorkspaceKey in state.focusRestorationByWorkspace ||
               normalizedWorkspaceKey in state.paneTabFocusHistoryByWorkspace ||
@@ -2366,6 +2410,8 @@ export function createWorkspaceLayoutStore(
             } = state.explorerSidebarWidthByWorkspace;
             const { [normalizedWorkspaceKey]: _pinned, ...pinnedAgentIdsByWorkspace } =
               state.pinnedAgentIdsByWorkspace;
+            const { [normalizedWorkspaceKey]: _retained, ...retainedAgentIdsByWorkspace } =
+              state.retainedAgentIdsByWorkspace;
             const { [normalizedWorkspaceKey]: _hidden, ...hiddenAgentIdsByWorkspace } =
               state.hiddenAgentIdsByWorkspace;
             const { [normalizedWorkspaceKey]: _restoration, ...focusRestorationByWorkspace } =
@@ -2386,6 +2432,7 @@ export function createWorkspaceLayoutStore(
               splitSizesByWorkspace,
               explorerSidebarWidthByWorkspace,
               pinnedAgentIdsByWorkspace,
+              retainedAgentIdsByWorkspace,
               hiddenAgentIdsByWorkspace,
               focusRestorationByWorkspace,
               paneTabFocusHistoryByWorkspace,

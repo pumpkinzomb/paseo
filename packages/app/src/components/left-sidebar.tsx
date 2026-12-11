@@ -41,6 +41,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
 import { SidebarCloseButton } from "@/components/headers/sidebar-close-button";
+import { PaseoLogo } from "@/components/icons/paseo-logo";
 import {
   resolveDesktopSidebarInsetLeft,
   resolveDesktopSidebarInsetTop,
@@ -118,6 +119,9 @@ type SidebarTheme = ReturnType<typeof useUnistyles>["theme"];
 
 /** The footer icon line's inset; the overflow layout counts it as space the buttons can't use. */
 const FOOTER_ROW_PADDING = SPACING[2];
+const COMPACT_FOOTER_ACTIONS = SIDEBAR_FOOTER_ACTIONS.filter((action) => action !== "hosts");
+// Leave the label useful after safe-area insets and three touch targets.
+const COMPACT_TOP_HOSTS_MIN_WIDTH = 300;
 
 const DEV_BUILD_LABEL = process.env.EXPO_PUBLIC_PASEO_DEV_BUILD_LABEL?.trim() || null;
 
@@ -381,8 +385,10 @@ function SidebarHostPicker({
   onAddHost,
   onManageHosts,
   onOpenHostSettings,
+  inHeader = false,
 }: {
   label: string;
+  inHeader?: boolean;
   onAddHost: () => void;
   onManageHosts: () => void;
   onOpenHostSettings: (serverId: string) => void;
@@ -414,7 +420,7 @@ function SidebarHostPicker({
       showActiveConnection
       searchable
       title={label}
-      desktopPlacement="top-start"
+      desktopPlacement={inHeader ? "bottom-end" : "top-start"}
       desktopMinWidth={328}
       addHostTestID="sidebar-host-add"
       hostOptionTestID={sidebarHostOptionTestID}
@@ -455,6 +461,8 @@ function SidebarFooter({
   handleManageHosts,
   handleOpenHostSettings,
   onBeforeNavigate,
+  compactChrome = false,
+  hostsInHeader = false,
 }: {
   handleOpenProject: () => void;
   handleSettings: () => void;
@@ -469,6 +477,8 @@ function SidebarFooter({
   handleManageHosts: () => void;
   handleOpenHostSettings: (serverId: string) => void;
   onBeforeNavigate?: () => void;
+  compactChrome?: boolean;
+  hostsInHeader?: boolean;
 }) {
   const { t } = useTranslation();
   const [identityOpen, setIdentityOpen] = useState(false);
@@ -487,9 +497,9 @@ function SidebarFooter({
         rowWidth,
         controlSize: TOOLBAR_CONTROL_SIZES[controlSizingForLayout(isCompactLayout)],
         rowPadding: FOOTER_ROW_PADDING,
-        actions: SIDEBAR_FOOTER_ACTIONS,
+        actions: hostsInHeader ? COMPACT_FOOTER_ACTIONS : SIDEBAR_FOOTER_ACTIONS,
       }),
-    [rowWidth, isCompactLayout],
+    [rowWidth, isCompactLayout, hostsInHeader],
   );
   const isInline = (action: SidebarFooterAction) => inline.includes(action);
 
@@ -497,11 +507,14 @@ function SidebarFooter({
   // don't fit move behind a caret before Settings.
   return (
     <UsageSidebarRoot>
-      <View style={styles.footerContainer} testID="sidebar-footer">
+      <View
+        style={compactChrome ? styles.compactFooterContainer : styles.footerContainer}
+        testID="sidebar-footer"
+      >
         <SidebarFooterRows onBeforeNavigate={onBeforeNavigate} />
         <SidebarProactiveSuggestions />
         <View
-          style={styles.sidebarFooter}
+          style={[styles.sidebarFooter, compactChrome && styles.compactFooterChrome]}
           onLayout={handleRowLayout}
           testID="sidebar-footer-bottom-line"
         >
@@ -638,25 +651,15 @@ function MobileSidebar({
   closeSidebar,
 }: MobileSidebarProps) {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const { t } = useTranslation();
+  const hostsInHeader = width - insets.left - insets.right >= COMPACT_TOP_HOSTS_MIN_WIDTH;
   const hasActiveHostFilter = useSidebarViewStore((state) => state.hostFilters.length > 0);
   const { gesture: closeGesture, gestureRef: closeGestureRef } = useCloseAgentListGesture();
 
   const handleWorkspacePress = useCallback(() => {
     closeSidebar();
   }, [closeSidebar]);
-
-  const closeButton = useMemo(
-    () => (
-      <SidebarCloseButton
-        label={labels.closeSidebar}
-        onPress={closeSidebar}
-        testID="sidebar-close"
-        nativeID="sidebar-close"
-        style={styles.mobileCloseButton(insets.right)}
-      />
-    ),
-    [labels.closeSidebar, closeSidebar, insets.right],
-  );
 
   const mobileSidebarInsetStyle = useMemo(
     () => ({
@@ -667,12 +670,14 @@ function MobileSidebar({
     [insetsTop, insetsBottom, theme.colors.surfaceSidebar],
   );
 
-  const navRows = (
-    <SidebarNavRows
-      style={styles.mobileNavRowsGroup}
-      onBeforeNavigate={closeSidebar}
-      firstRowTrailing={closeButton}
-    />
+  const navRows = useMemo(
+    () => (
+      <View testID="sidebar-compact-list-leading">
+        <SidebarNavRows style={styles.mobileNavRowsGroup} onBeforeNavigate={closeSidebar} />
+        <SidebarSeparator testID="sidebar-nav-separator" />
+      </View>
+    ),
+    [closeSidebar],
   );
 
   return (
@@ -683,12 +688,43 @@ function MobileSidebar({
     >
       <View style={styles.sidebarContent} pointerEvents="auto">
         <WindowChromeSafeArea placement="below" />
-        <SidebarNavScroll closeGestureRef={closeGestureRef}>{navRows}</SidebarNavScroll>
+        <View
+          style={styles.compactHeader(insets.left, insets.right)}
+          testID="sidebar-compact-header"
+        >
+          <View style={styles.compactBrand}>
+            <PaseoLogo size={24} />
+            <Text style={styles.compactBrandName} numberOfLines={1}>
+              {t("sidebar.help.appName")}
+            </Text>
+          </View>
+          <View style={styles.compactTopCapsule} testID="sidebar-compact-top-capsule">
+            <SidebarDisplayPreferencesMenu compact />
+            {hostsInHeader ? (
+              <SidebarHostPicker
+                inHeader
+                label={labels.hosts}
+                onAddHost={handleAddHost}
+                onManageHosts={handleManageHosts}
+                onOpenHostSettings={handleOpenHostSettings}
+              />
+            ) : null}
+            <SidebarCloseButton
+              label={labels.closeSidebar}
+              onPress={closeSidebar}
+              testID="sidebar-close"
+              nativeID="sidebar-close"
+            />
+          </View>
+        </View>
 
-        <SidebarViewSlot dismiss={handleWorkspacePress}>
+        <SidebarViewSlot dismiss={handleWorkspacePress} beforeCustomView={navRows}>
           <SidebarToastRegion active={active}>
             {isInitialLoad && !hasActiveHostFilter ? (
-              <SidebarAgentListSkeleton />
+              <>
+                {navRows}
+                <SidebarAgentListSkeleton />
+              </>
             ) : (
               <SidebarWorkspaceList
                 collapsedProjectKeys={collapsedProjectKeys}
@@ -709,7 +745,8 @@ function MobileSidebar({
                 onImportSession={handleImportSession}
                 parentGestureRef={closeGestureRef}
                 dragGestureHostActive={active}
-                listHeaderComponent={workspacesSectionHeaderElement}
+                listLeadingComponent={navRows}
+                listHeaderComponent={compactWorkspacesSectionHeaderElement}
               />
             )}
             <SidebarSelectionHost active={active} workspaceEntriesByKey={workspaceEntriesByKey} />
@@ -724,6 +761,8 @@ function MobileSidebar({
           handleManageHosts={handleManageHosts}
           handleOpenHostSettings={handleOpenHostSettings}
           onBeforeNavigate={closeSidebar}
+          compactChrome={hostsInHeader}
+          hostsInHeader={hostsInHeader}
         />
       </View>
     </MobilePanelOverlay>
@@ -1014,6 +1053,11 @@ function WorkspacesSectionHeader() {
 // Stable element so the sidebar list's listHeaderComponent prop keeps identity across
 // renders (WorkspacesSectionHeader takes no props).
 const workspacesSectionHeaderElement = <WorkspacesSectionHeader />;
+function CompactWorkspacesSectionHeader() {
+  const { t } = useTranslation();
+  return <SidebarSectionHeader title={t("sidebar.sections.workspaces")} />;
+}
+const compactWorkspacesSectionHeaderElement = <CompactWorkspacesSectionHeader />;
 
 // Static styles for Animated.Views — must NOT use Unistyles dynamic theme to
 // avoid the "Unable to find node on an unmounted component" crash when Unistyles
@@ -1051,9 +1095,35 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minHeight: 0,
   },
-  mobileCloseButton: (rightInset: number) => ({
-    marginRight: theme.spacing[2] + rightInset,
+  compactHeader: (leftInset: number, rightInset: number) => ({
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingLeft: theme.spacing[3] + leftInset,
+    paddingRight: theme.spacing[2] + rightInset,
+    paddingTop: theme.spacing[2],
+    gap: theme.spacing[2],
   }),
+  compactBrand: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 1,
+    minWidth: 0,
+    gap: theme.spacing[1],
+  },
+  compactBrandName: {
+    flexShrink: 1,
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    fontWeight: theme.fontWeight.semibold,
+  },
+  compactTopCapsule: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 0,
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: theme.colors.surface2,
+  },
   desktopSidebarBorder: (hasDivision: boolean) => ({
     borderRightWidth: hasDivision ? 0 : 1,
     borderRightColor: theme.colors.border,
@@ -1092,6 +1162,14 @@ const styles = StyleSheet.create((theme) => ({
   footerContainer: {
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
+  },
+  compactFooterContainer: {
+    paddingHorizontal: theme.spacing[2],
+    paddingBottom: theme.spacing[1],
+  },
+  compactFooterChrome: {
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: theme.colors.surface2,
   },
   // Buttons sit edge to edge; their own inset spaces the glyphs.
   // As tall as its buttons from the first frame, which places none until the row has measured.

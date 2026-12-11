@@ -7,6 +7,8 @@ import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { declineExternalConnectionsInFixture } from "../support/helpers/decline-external-connections";
 import {
+  archiveAgentFromDaemon,
+  closeActiveAgentWithShortcut,
   clickSessionRow,
   createMockIdleAgent,
   expectWorkspaceTabHidden,
@@ -122,13 +124,16 @@ async function openWorkspaceTabUrl(page: Page, route: string): Promise<void> {
   await expectAppRoute(page, route.split("?")[0]);
 }
 
+test.beforeEach(async ({ page }) => {
+  await declineExternalConnectionsInFixture(page);
+});
+
 test.describe("Workspace navigation regression", () => {
   test.describe.configure({ timeout: 240_000 });
 
   test("removes a foreign pinned agent when restoring a saved workspace layout", async ({
     page,
   }, testInfo) => {
-    await declineExternalConnectionsInFixture(page);
     const serverId = getServerId();
     const firstWorkspace = await seedWorkspace({
       repoPrefix: "workspace-owner-",
@@ -256,6 +261,42 @@ test.describe("Workspace navigation regression", () => {
         timeout: 30_000,
       });
       await expectComposerVisible(page);
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  test("cold preview keeps an archived session open without persisting a pin", async ({ page }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "archived-deep-link-" });
+    try {
+      const agent = await createMockIdleAgent(workspace.client, {
+        cwd: workspace.repoPath,
+        workspaceId: workspace.workspaceId,
+        title: "Archived deep link",
+      });
+      await archiveAgentFromDaemon(workspace.client, agent.id);
+      await gotoAppShell(page);
+      const serverId = getServerId();
+      await page.goto(`${buildHostAgentDetailRoute(serverId, agent.id)}?preview=1`);
+      await expectAppRoute(page, buildHostWorkspaceRoute(serverId, workspace.workspaceId), {
+        timeout: 30_000,
+      });
+      await expectWorkspaceTabVisible(page, agent.id);
+      const pinned = await page.evaluate(
+        ({ key, id }) => {
+          const layout = JSON.parse(localStorage.getItem("workspace-layout-state") ?? "{}");
+          return layout.state?.pinnedAgentIdsByWorkspace?.[key]?.includes(id) ?? false;
+        },
+        { key: `${serverId}:${workspace.workspaceId}`, id: agent.id },
+      );
+      expect(pinned).toBe(false);
+      await closeActiveAgentWithShortcut(page, agent.id);
+      await expectWorkspaceTabHidden(page, agent.id);
+      await expectAgentAbsentFromWorkspaceLayout(page, {
+        serverId,
+        workspaceId: workspace.workspaceId,
+        agentId: agent.id,
+      });
     } finally {
       await workspace.cleanup();
     }

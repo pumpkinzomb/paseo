@@ -25,6 +25,7 @@ export interface NavigateToWorkspaceInput {
   target?: WorkspaceTabTarget;
   surface?: "sidebar";
   pin?: boolean;
+  retainUntilClosed?: boolean;
   placement?: WorkspaceTabPlacement;
   asTab?: boolean;
 }

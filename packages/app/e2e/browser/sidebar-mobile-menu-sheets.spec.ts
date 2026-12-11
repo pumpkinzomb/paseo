@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "../support/fixtures";
+import { declineExternalConnectionsInFixture } from "../support/helpers/decline-external-connections";
 import { gotoAppShell } from "../support/helpers/app";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { seedWorkspace } from "../support/helpers/seed-client";
@@ -18,11 +19,31 @@ test("project and workspace kebabs open action sheets on compact layouts", async
   const secondProject = await seedWorkspace({ repoPrefix: "sidebar-mobile-menu-filter-" });
 
   try {
+    await declineExternalConnectionsInFixture(page);
     await gotoAppShell(page);
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
     await waitForSidebarHydration(page);
 
-    await page.getByTestId("sidebar-display-preferences-menu").click();
+    const header = page.getByTestId("sidebar-compact-header");
+    const topCapsule = header.getByTestId("sidebar-compact-top-capsule");
+    await expect(header.getByText("Neko Agent", { exact: true })).toBeVisible();
+    await expect(topCapsule.getByTestId("sidebar-hosts-trigger")).toBeVisible();
+    await expect(page.getByTestId("sidebar-hosts-trigger")).toHaveCount(1);
+    await topCapsule.getByTestId("sidebar-hosts-trigger").click();
+    await expect(page.getByTestId("sidebar-host-add")).toBeVisible();
+    await closeMenuSheet(page);
+    await expect(page.getByTestId("sidebar-footer").getByTestId("sidebar-help")).toBeVisible();
+    await expect(page.getByTestId("sidebar-footer").getByTestId("sidebar-settings")).toBeVisible();
+    const scroller = page.getByTestId("sidebar-project-workspace-list-scroll");
+    await expect(scroller.getByTestId("sidebar-compact-list-leading")).toHaveCount(1);
+    await expect(scroller.getByTestId("sidebar-global-new-workspace")).toBeVisible();
+    await expect(
+      scroller.getByTestId(
+        `sidebar-project-new-lead-${projectEquivalenceViewKey(seeded.projectKey)}`,
+      ),
+    ).toHaveCount(1);
+
+    await topCapsule.getByTestId("sidebar-display-preferences-menu").click();
     await expect(page.getByRole("menuitem")).toHaveText([
       /^Grouping/,
       /^Sort/,

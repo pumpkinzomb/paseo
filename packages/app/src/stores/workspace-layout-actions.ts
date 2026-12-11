@@ -271,6 +271,7 @@ interface ReorderPaneTabsInLayoutInput {
 export interface WorkspaceTabReconcileState {
   layout: WorkspaceLayout;
   reservedTabIds?: ReadonlySet<string>;
+  retainedAgentIds?: ReadonlySet<string>;
   pinnedAgentIds?: ReadonlySet<string> | null;
   hiddenAgentIds?: ReadonlySet<string> | null;
   explorerSidebarPaneId: string | null;
@@ -1935,15 +1936,11 @@ export function retargetTabInLayout(
   };
 }
 
-/** Replaces one pane-local slot and never claims an equivalent tab elsewhere. */
-export function replaceTabTargetInLayout(
+function reusePaneExplorerTab(
   input: ReplaceTabTargetInLayoutInput,
+  currentTab: WorkspaceTab | null,
+  paneTabs: WorkspaceTab[],
 ): RetargetTabInLayoutResult | null {
-  const layout = asInternalLayout(input.layout);
-  const pane = findPaneContainingTab(layout.root, input.tabId);
-  if (!pane) return null;
-  const paneTabs = collectAllTabs(layout.root).filter((tab) => pane.tabIds.includes(tab.tabId));
-  const currentTab = paneTabs.find((tab) => tab.tabId === input.tabId) ?? null;
   if (
     currentTab?.target.kind === "new_tab" &&
     (input.target.kind === "files" || input.target.kind === "changes_tree")
@@ -1961,6 +1958,20 @@ export function replaceTabTargetInLayout(
       }
     }
   }
+  return null;
+}
+
+/** Replaces one pane-local slot and never claims an equivalent tab elsewhere. */
+export function replaceTabTargetInLayout(
+  input: ReplaceTabTargetInLayoutInput,
+): RetargetTabInLayoutResult | null {
+  const layout = asInternalLayout(input.layout);
+  const pane = findPaneContainingTab(layout.root, input.tabId);
+  if (!pane) return null;
+  const paneTabs = collectAllTabs(layout.root).filter((tab) => pane.tabIds.includes(tab.tabId));
+  const currentTab = paneTabs.find((tab) => tab.tabId === input.tabId) ?? null;
+  const reusableTab = reusePaneExplorerTab(input, currentTab, paneTabs);
+  if (reusableTab) return reusableTab;
   if (currentTab && workspaceTabTargetsEqual(currentTab.target, input.target)) {
     if (input.state === undefined) {
       return { layout: input.layout, tabId: input.tabId };
@@ -2621,6 +2632,15 @@ function addMissingEntityTabs(input: {
   return nextLayout;
 }
 
+function includeRetainedAgentIds(
+  pinned: Set<string>,
+  retained: ReadonlySet<string> | undefined,
+  foreign: ReadonlySet<string>,
+): Set<string> {
+  if (!retained?.size) return pinned;
+  return new Set([...pinned, ...[...retained].filter((id) => !foreign.has(id))]);
+}
+
 export function reconcileWorkspaceTabs(
   state: WorkspaceTabReconcileState,
   snapshot: WorkspaceTabSnapshot,
@@ -2649,7 +2669,11 @@ export function reconcileWorkspaceTabs(
     : standaloneTerminalIds;
   const visibleAgentIds = applyPinnedAndHidden({
     baseAgentIds: activeAgentIds,
-    pinnedAgentIds,
+    pinnedAgentIds: includeRetainedAgentIds(
+      pinnedAgentIds,
+      state.retainedAgentIds,
+      foreignAgentIds,
+    ),
     hiddenAgentIds,
   });
   const autoOpenSet = applyPinnedAndHidden({

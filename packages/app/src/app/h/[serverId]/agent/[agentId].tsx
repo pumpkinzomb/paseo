@@ -29,10 +29,12 @@ function HostAgentReadyRouteContent() {
   const params = useLocalSearchParams<{
     serverId?: string;
     agentId?: string;
+    preview?: string;
   }>();
   const handledNavigationRef = useRef<string | null>(null);
   const serverId = readStringParam(params.serverId);
   const agentId = readStringParam(params.agentId);
+  const retainUntilClosed = params.preview === "1";
   const hosts = useHosts();
   const runtimeSnapshot = useHostRuntimeSnapshot(serverId);
   const client = runtimeSnapshot?.client ?? null;
@@ -115,11 +117,16 @@ function HostAgentReadyRouteContent() {
     handledNavigationRef.current = navigationKey;
 
     if (resolution.kind === "resolved") {
-      navigateToAgent({ serverId, agentId, workspaceId: resolution.workspaceId, pin: true });
+      navigateToAgent({
+        serverId,
+        agentId,
+        workspaceId: resolution.workspaceId,
+        ...(retainUntilClosed ? { retainUntilClosed: true } : { pin: true }),
+      });
       return;
     }
     router.replace(resolution.kind === "invalid" ? ("/" as Href) : buildHostRootRoute(serverId));
-  }, [agentId, resolution, router, serverId]);
+  }, [agentId, resolution, retainUntilClosed, router, serverId]);
 
   const handleRetry = useCallback(() => {
     if (resolution.kind === "lookupError") {
