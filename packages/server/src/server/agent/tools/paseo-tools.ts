@@ -4967,9 +4967,9 @@ function createToolCatalog(
     {
       title: "Respond to permission",
       description:
-        "Respond to a permission request on this host only, with the user's approval for the specific action. For a remote linked lead, the user can review the request in Project leads from this Paseo app.",
+        "Resolve an exact pending request. On another host the authenticated managing Lead can allow owner-delegated built-in requests, or decline an out-of-scope tool request. Remote review never changes mode or parameters.",
       inputSchema: {
-        serverId: z.string().min(1).optional().describe("Host that owns this request. Remote approvals must be reviewed by the user."),
+        serverId: z.string().min(1).optional().describe("Host that owns this request."),
         agentId: AGENT_ID_INPUT_SCHEMA,
         requestId: z.string(),
         response: AgentPermissionResponseSchema,
@@ -4980,9 +4980,10 @@ function createToolCatalog(
     },
     async ({ serverId, agentId: requestedAgentId, requestId, response }) => {
       if (serverId !== undefined && serverId !== options.serverId) {
-        throw new PaseoToolInputError(
-          "This approval belongs to another host. Ask the user to review it from Project leads in this Paseo app.",
-        );
+        return hostResolver.use(serverId, (host) => {
+          if (!host.reviewPermission) throw new PaseoToolInputError("Remote review is unavailable.");
+          return host.reviewPermission({ agentId: requestedAgentId, requestId, response }, {});
+        });
       }
       const agentId = await resolveToolAgentId(requestedAgentId);
       await callerPolicy.assertLineage({ agentId }, "descendant", "respond to permissions for");

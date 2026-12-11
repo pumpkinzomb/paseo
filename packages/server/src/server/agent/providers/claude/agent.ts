@@ -1,3 +1,4 @@
+import { PASEO_MCP_SERVER_NAME, runtimePaseoApprovalTools } from "../../runtime-mcp-config.js";
 import { ACCOUNT_PROFILE_ENV } from "../../account-profile.js";
 import {
   CLAUDE_ACCOUNT_MARKER,
@@ -4483,6 +4484,24 @@ class ClaudeAgentSession implements AgentSession {
     });
   }
 
+  private applyBuiltinToolPolicy(
+    sdkProviderOptions: ClaudeProviderOptions,
+    permissionMode: PermissionMode,
+  ): ClaudeProviderOptions {
+    const builtinGrants = runtimePaseoApprovalTools(this.config, permissionMode).map((tool) => ({
+      kind: "mcp" as const,
+      server: PASEO_MCP_SERVER_NAME,
+      tool,
+    }));
+    const policy = this.config.toolPolicy;
+    return applyClaudeToolPolicy(
+      sdkProviderOptions,
+      builtinGrants.length === 0
+        ? policy
+        : { preapproved: [...(policy?.preapproved ?? []), ...builtinGrants] },
+    );
+  }
+
   private async buildOptions(permissionMode: PermissionMode): Promise<ClaudeOptions> {
     const { thinking, effort } = this.resolveThinkingConfig();
     const appendedSystemPrompt = this.buildAppendedSystemPrompt();
@@ -4491,7 +4510,7 @@ class ClaudeAgentSession implements AgentSession {
       ultracode: _ultracode,
       ...sdkProviderOptions
     } = this.config.providerOptions;
-    const providerOptions = applyClaudeToolPolicy(sdkProviderOptions, this.config.toolPolicy);
+    const providerOptions = this.applyBuiltinToolPolicy(sdkProviderOptions, permissionMode);
     const settingsOptions = await this.buildSettingsOptions(providerOptions);
     const sdkEnv = this.harnessEnvironment;
 

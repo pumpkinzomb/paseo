@@ -7908,12 +7908,17 @@ export class DaemonClientCore {
     requestId: string,
     response: AgentPermissionResponse,
     timeout = 15000,
+    delegatedReview?: { leadId: string; serverId: string },
   ): Promise<AgentPermissionResolvedPayload> {
+    if (delegatedReview && !this.getLastServerInfoMessage()?.features?.delegatedPermissionReview) {
+      throw new Error("Update the destination host to support scoped Lead review.");
+    }
     const message = this.codec.parseInbound({
       type: "agent_permission_response",
       agentId,
       requestId,
       response,
+      ...(delegatedReview ? { delegatedReview } : {}),
     });
     return this.sendRequest({
       requestId,

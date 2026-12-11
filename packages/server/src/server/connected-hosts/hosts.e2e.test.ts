@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import { z } from "zod";
 import pino from "pino";
-import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
+import { createTestAgentClient, createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, expect, test } from "vitest";
@@ -2602,6 +2602,96 @@ test(
         arguments: { serverId, agentId: codexChild.id, prompt: "Go", sessionMode: "careful" },
       }),
     ).toMatchObject(refusal);
+  },
+);
+
+test.each([
+  ["cursor", "claude"],
+  ["claude", "codex"],
+  ["codex", "cursor"],
+])(
+  "%s managing Lead resolves only project-scoped requests for a remote %s worker",
+  { timeout: 35_000 },
+  async (provider, workerProvider) => {
+    const options = { supportsMcpServers: true };
+    const clients = { ...createTestAgentClients(options), cursor: createTestAgentClient("cursor", options) };
+    const a = await daemon({
+      agentClients: clients,
+      providerOverrides: { cursor: { extends: "acp", label: "Cursor", enabled: true, command: ["cursor", "acp"] } },
+    });
+    const b = await daemon({
+      agentClients: clients,
+      providerOverrides: { cursor: { extends: "acp", label: "Cursor", enabled: true, command: ["cursor", "acp"] } },
+    });
+    const origin = await api(a);
+    const destination = await api(b);
+    await origin.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
+    const remoteServer = (await online(origin.paseo)).hosts[0]!.serverId!;
+    const originServer = origin.client.getLastServerInfoMessage()!.serverId;
+    const local = await origin.paseo.workspaces.create({
+      source: { kind: "directory", path: a.staticDir },
+    });
+    const remote = await destination.paseo.workspaces.create({
+      source: { kind: "directory", path: b.staticDir },
+    });
+    const projectId = (await destination.client.findWorkspace(remote.id))!.projectId;
+    const lead = await origin.client.createAgent({
+      provider, cwd: a.staticDir, workspaceId: local.id,
+      labels: { "paseo.role": "assistant" },
+    });
+    const other = await origin.client.createAgent({
+      provider, cwd: a.staticDir, workspaceId: local.id,
+      labels: { "paseo.role": "assistant" },
+    });
+    const issue = Reflect.get(a.daemon.agentManager, "mcpCallerTokenFor") as
+      (agentId: string) => string;
+    async function bind(id: string, authenticated: boolean) {
+      const mcp = new Client({ name: "scoped-review-test", version: "1" });
+      cleanup.push(() => mcp.close());
+      await mcp.connect(new StreamableHTTPClientTransport(
+        new URL(`http://127.0.0.1:${a.port}/mcp/agents?callerAgentId=${id}`),
+        authenticated ? { requestInit: { headers: { Authorization: "Bearer " + issue(id) } } } : {},
+      ));
+      return mcp;
+    }
+    const manager = await bind(lead.id, true);
+    const unbound = await bind(lead.id, false);
+    const outsider = await bind(other.id, true);
+    async function request(prompt: string) {
+      const child = await destination.client.createAgent({
+        provider: workerProvider, cwd: b.staticDir, workspaceId: remote.id, modeId: "always-ask",
+        labels: parentAddressLabels({ serverId: originServer, agentId: lead.id }),
+        initialPrompt: prompt,
+      });
+      await expect.poll(async () => (await destination.client.fetchAgent(child.id))?.agent.pendingPermissions.length)
+        .toBe(1);
+      const requestId = (await destination.client.fetchAgent(child.id))!.agent.pendingPermissions[0]!.id;
+      return { agentId: child.id, requestId };
+    }
+    const safe = await request("NEKO_DELEGATED_REVIEW_FIXTURE");
+    const review = (mcp: Client, ref: typeof safe, behavior = "allow") =>
+      mcp.callTool({ name: "respond_to_permission", arguments: {
+        serverId: remoteServer, ...ref, response: { behavior },
+      } });
+    expect((await review(manager, safe)).isError).toBe(true);
+    await destination.client.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: true } });
+    expect((await review(unbound, safe)).isError).toBe(true);
+    expect((await review(outsider, safe)).isError).toBe(true);
+    expect((await review(manager, { ...safe, requestId: crypto.randomUUID() })).isError).toBe(true);
+    const allowed = await review(manager, safe);
+    expect(allowed.structuredContent, JSON.stringify(allowed)).toEqual({ success: true });
+    expect(await destination.client.waitForFinish(safe.agentId, 7000)).toMatchObject({ status: "idle" });
+    expect((await review(manager, safe)).isError).toBe(true);
+
+    // Synthetic provider request only; the fixture never runs shell commands.
+    const outside = await request('Create a file named "permission.txt" with the content "fixture"');
+    expect((await review(manager, outside)).isError).toBe(true);
+    expect((await destination.client.fetchAgent(outside.agentId))?.agent.pendingPermissions).toHaveLength(1);
+    expect((await review(manager, outside, "deny")).structuredContent).toEqual({ success: true });
+    const revoked = await request("NEKO_DELEGATED_REVIEW_FIXTURE");
+    await destination.client.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: false } });
+    expect((await review(manager, revoked)).isError).toBe(true);
+    expect((await destination.client.fetchAgent(revoked.agentId))?.agent.pendingPermissions).toHaveLength(1);
   },
 );
 

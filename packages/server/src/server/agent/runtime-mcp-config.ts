@@ -1,4 +1,8 @@
-import type { AgentSessionConfig, McpServerConfig } from "./agent-sdk-types.js";
+import type {
+  AgentPermissionRequest,
+  AgentSessionConfig,
+  McpServerConfig,
+} from "./agent-sdk-types.js";
 import { BUILTIN_TOOL_METADATA, type BuiltInToolName } from "./tools/tool-metadata.js";
 
 export const PASEO_MCP_SERVER_NAME = "paseo";
@@ -36,6 +40,57 @@ export function isRuntimePaseoDiscoveryTool(
     authenticatedRuntimePaseoServers.has(connection) &&
     isReadOnlyDiscovery(tool)
   );
+}
+
+/** Native Codex prompts separately for MCP tools even in workspace-write mode. */
+export function runtimePaseoApprovalTools(config: AgentSessionConfig, modeId: string): string[] {
+  const server = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
+  if (!server || !authenticatedRuntimePaseoServers.has(server)) return [];
+  const tools = [...ROUTINE_DISCOVERY_TOOLS].filter(isReadOnlyDiscovery);
+  // The daemon rechecks the owner's live grant and inactive, same-project target
+  // on every archive; never preapprove destructive or generic mutation tools.
+  if (modeId === "project-write") tools.push("archive_agent");
+  if (!config.toolPolicy?.preapproved.length) return tools;
+  return tools.filter((tool) =>
+    config.toolPolicy?.preapproved.some(
+      (grant) => grant.server === PASEO_MCP_SERVER_NAME && grant.tool === tool,
+    ),
+  );
+}
+
+// Keep provenance in process: a tool payload, display title or persisted JSON
+// cannot manufacture an eligible permission.
+const delegablePermissions = new WeakSet<AgentPermissionRequest>();
+
+export function markRuntimePaseoDelegablePermission(
+  request: AgentPermissionRequest,
+  config: AgentSessionConfig,
+  server: string,
+  tool: string,
+): void {
+  if (
+    request.kind === "tool" &&
+    server === PASEO_MCP_SERVER_NAME &&
+    runtimePaseoApprovalTools(config, config.modeId ?? "").includes(tool)
+  ) {
+    delegablePermissions.add(request);
+  }
+}
+
+// Only the Codex adapter creates this plan request. Accepting it does not
+// change the pinned workspace sandbox, and no resume-mode option is exposed.
+export function markBoundedCodexProjectPlan(request: AgentPermissionRequest, modeId: string): void {
+  if (
+    request.kind === "plan" &&
+    request.name === "CodexPlanApproval" &&
+    modeId === "project-write"
+  ) {
+    delegablePermissions.add(request);
+  }
+}
+
+export function isRuntimePaseoDelegablePermission(request: AgentPermissionRequest): boolean {
+  return delegablePermissions.has(request);
 }
 
 export function stripInternalPaseoMcpServer(config: AgentSessionConfig): AgentSessionConfig {

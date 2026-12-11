@@ -143,11 +143,15 @@ export function applyCodexMcpToolApproval(
   config: Record<string, unknown>,
   server: string,
   tool: string,
+  options?: { preserveEnabledTools?: boolean },
 ): Record<string, unknown> {
   const approveServerTool = (serverConfig: Record<string, unknown>): Record<string, unknown> => {
     const existingTools = readRecord(serverConfig.tools);
     let enabledTools: unknown[] | undefined;
     if (Array.isArray(serverConfig.enabled_tools)) {
+      if (options?.preserveEnabledTools && !serverConfig.enabled_tools.includes(tool)) {
+        return serverConfig;
+      }
       enabledTools = serverConfig.enabled_tools.includes(tool)
         ? serverConfig.enabled_tools
         : [...serverConfig.enabled_tools, tool];

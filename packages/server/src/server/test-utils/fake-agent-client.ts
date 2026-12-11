@@ -1,3 +1,4 @@
+import { markRuntimePaseoDelegablePermission } from "../agent/runtime-mcp-config.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, rmSync, readdirSync } from "node:fs";
@@ -684,6 +685,9 @@ class FakeAgentSession implements AgentSession {
       description: "Test permission request",
       input: tool.input ?? {},
     };
+    if (tool.name === "NekoDelegatedDiscoveryFixture") {
+      markRuntimePaseoDelegablePermission(request, this.config, "paseo", "list_hosts");
+    }
     this.pendingPermissions = [request];
     this.permissionGate = createDeferred<AgentPermissionResponse>();
     const permissionRequested: AgentStreamEvent = {
@@ -893,6 +897,9 @@ class FakeAgentSession implements AgentSession {
         return;
       }
 
+      if (textPrompt === "NEKO_DELEGATED_REVIEW_FIXTURE") {
+        await this.resolveToolPermission({ name: "NekoDelegatedDiscoveryFixture" });
+      }
       const tool = buildToolCallForPrompt(this.providerName, textPrompt);
       if (tool) {
         const returnedEarly = await this.emitToolCallTurn(tool, textPrompt);

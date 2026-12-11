@@ -192,7 +192,11 @@ import {
   CodexProviderOptionsSchema,
   type CodexProviderOptions,
 } from "./codex/options.js";
-import { PASEO_MCP_SERVER_NAME } from "../runtime-mcp-config.js";
+import {
+  markBoundedCodexProjectPlan,
+  PASEO_MCP_SERVER_NAME,
+  runtimePaseoApprovalTools,
+} from "../runtime-mcp-config.js";
 
 function assertChildWithPipes(
   child: ChildProcess,
@@ -4646,6 +4650,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     };
 
     this.pendingPermissions.set(requestId, request);
+    markBoundedCodexProjectPlan(request, this.currentMode);
     this.pendingPermissionHandlers.set(requestId, {
       resolve: () => undefined,
       kind: "plan",
@@ -6952,6 +6957,11 @@ export class CodexAppServerAgentSession implements AgentSession {
       }
     }
     let configured = applyCodexToolPolicy(innerConfig, this.config.toolPolicy);
+    for (const tool of runtimePaseoApprovalTools(this.config, this.currentMode)) {
+      configured = applyCodexMcpToolApproval(configured, PASEO_MCP_SERVER_NAME, tool, {
+        preserveEnabledTools: true,
+      });
+    }
     if (this.deps.voiceToolsEnabled && this.config.mcpServers?.[PASEO_MCP_SERVER_NAME]) {
       configured = applyCodexMcpToolApproval(configured, PASEO_MCP_SERVER_NAME, "speak");
     }

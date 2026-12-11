@@ -66,7 +66,7 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
   if (params.reason === "needs permission" && params.permissionRequest) {
     sections.push(
       params.remote
-        ? "This approval belongs to the destination host. For a linked project lead, the user can approve or deny from this device without opening the other computer. Direct them to the inline tool approval card in this conversation if visible; otherwise use Project leads to open the linked lead. For a chat reply, ask once and give the destination lead title, the complete command if there is one, and the exact requested permission scope. If the scope is not visible, direct the user to the approval card rather than asking for a blind approval. The user may accept naturally. Then wait for its resolution; do not reissue the same action. Do not call the local `respond_to_permission` tool for this remote request or treat delegation as approval."
+        ? "This approval belongs to the destination host. The managing Lead should handle owner-delegated work with respond_to_permission using the exact serverId, agentId and requestId; use only allow or deny. Do not call the local `respond_to_permission` path. The destination validates project scope and the live request. If it refuses because the action exceeds that scope, explain exactly what requires an owner decision. The owner can approve or deny from this device. Do not retry the same rejected request or ask twice."
         : "Respond with `respond_to_permission` using the `agentId` and `requestId` below only if you have the user's approval for the specific action.",
       `<permission-request>\n${JSON.stringify(
         {

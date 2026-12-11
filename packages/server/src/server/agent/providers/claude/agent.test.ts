@@ -1,3 +1,4 @@
+import { withRuntimePaseoMcpServer } from "../../runtime-mcp-config.js";
 import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -1056,6 +1057,36 @@ describe("ClaudeAgentSession features", () => {
     await session.setModel?.("claude-fable-5[1m]");
     expect(queryMock.setModel).toHaveBeenCalledWith("claude-fable-5[1m]");
     await session.close();
+  });
+
+  test("allows only the authenticated built-in discovery tools by default", async () => {
+    const { queryFactory } = createQueryMock();
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+    });
+    const session = await client.createSession(
+      withRuntimePaseoMcpServer({
+        config: {
+          provider: "claude",
+          cwd: process.cwd(),
+          providerOptions: { disallowedTools: ["Bash", "mcp__paseo__list_workspaces"] },
+        },
+        agentId: "claude-fixture",
+        mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+        mcpAuthToken: "test-token",
+      }),
+    );
+    try {
+      await (session as unknown as { ensureQuery(): Promise<unknown> }).ensureQuery();
+      const options = queryFactory.mock.calls[0]?.[0].options;
+      expect(options?.allowedTools).toContain("mcp__paseo__list_hosts");
+      expect(options?.allowedTools).not.toContain("mcp__paseo__archive_agent");
+      expect(options?.disallowedTools).toEqual(["Bash", "mcp__paseo__list_workspaces"]);
+    } finally {
+      await session.close();
+    }
   });
 
   test("preapproves only granted Hub MCP tools while preserving Claude denies", async () => {

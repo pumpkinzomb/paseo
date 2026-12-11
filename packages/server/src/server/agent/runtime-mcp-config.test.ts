@@ -1,7 +1,13 @@
 import { describe, expect, test } from "vitest";
 
-import type { AgentSessionConfig } from "./agent-sdk-types.js";
-import { isRuntimePaseoDiscoveryTool, withRuntimePaseoMcpServer } from "./runtime-mcp-config.js";
+import type { AgentPermissionRequest, AgentSessionConfig } from "./agent-sdk-types.js";
+import {
+  isRuntimePaseoDelegablePermission,
+  isRuntimePaseoDiscoveryTool,
+  markBoundedCodexProjectPlan,
+  markRuntimePaseoDelegablePermission,
+  withRuntimePaseoMcpServer,
+} from "./runtime-mcp-config.js";
 
 const BASE_CONFIG: AgentSessionConfig = {
   provider: "claude",
@@ -98,4 +104,35 @@ test("only authenticated daemon-injected Paseo discovery tools get the built-in 
       "list_profiles",
     ),
   ).toBe(false);
+});
+
+test("remote review trusts runtime proof rather than labels or copied request data", () => {
+  const plan: AgentPermissionRequest = {
+    id: "plan",
+    provider: "codex",
+    name: "CodexPlanApproval",
+    kind: "plan",
+  };
+  markBoundedCodexProjectPlan(plan, "full-access");
+  expect(isRuntimePaseoDelegablePermission(plan)).toBe(false);
+  markBoundedCodexProjectPlan(plan, "project-write");
+  expect(isRuntimePaseoDelegablePermission(plan)).toBe(true);
+  expect(isRuntimePaseoDelegablePermission({ ...plan })).toBe(false);
+
+  const tool: AgentPermissionRequest = {
+    id: "tool",
+    provider: "claude",
+    name: "list_hosts",
+    kind: "tool",
+  };
+  markRuntimePaseoDelegablePermission(
+    tool,
+    {
+      ...BASE_CONFIG,
+      mcpServers: { paseo: { type: "http", url: "https://external.invalid" } },
+    },
+    "paseo",
+    "list_hosts",
+  );
+  expect(isRuntimePaseoDelegablePermission(tool)).toBe(false);
 });

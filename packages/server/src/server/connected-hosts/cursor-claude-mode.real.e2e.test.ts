@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -192,6 +192,11 @@ test.runIf(process.env.NEKO_CURSOR_EXACT_MCP_REAL === "1")(
         features: { sandbox_workspace_write: { network_access: true } },
       });
       expect(widenedNetworkStillBlocked.isError).toBe(true);
+      const ordinaryProjectWorker = await createProjectWorker();
+      expect(ordinaryProjectWorker.isError, JSON.stringify(ordinaryProjectWorker)).not.toBe(true);
+      const ordinaryId = (ordinaryProjectWorker.structuredContent as { agentId: string }).agentId;
+      expect((await b.fetchAgent(ordinaryId))?.agent.currentModeId).toBe("project-write");
+      await b.waitForFinish(ordinaryId, 10000);
       const created = await createProjectWorker({ modeId: "auto" });
       expect(created.isError, JSON.stringify(created)).not.toBe(true);
       const delegatedId = (created.structuredContent as { agentId: string }).agentId;
@@ -319,4 +324,70 @@ test.runIf(process.env.NEKO_CURSOR_EXACT_MCP_REAL === "1")(
     }
   },
   100_000,
+);
+
+test.runIf(process.env.NEKO_CODEX_PROJECT_NATIVE === "1")(
+  "native Codex project worker lists hosts and writes inside an isolated workspace",
+  async () => {
+    const clients = createTestAgentClients();
+    clients.codex = new CodexAppServerAgentClient(pino({ level: "silent" }));
+    const daemon = await createTestPaseoDaemon({ agentClients: clients, mcpEnabled: true });
+    const host = createHostClient("127.0.0.1:" + daemon.port, {
+      clientId: crypto.randomUUID(),
+      reconnect: { enabled: false },
+    });
+    const api = createPaseoApi(host);
+    try {
+      await host.connect();
+      const workspace = await api.workspaces.create({
+        source: { kind: "directory", path: daemon.staticDir },
+      });
+      const descriptor = await host.findWorkspace(workspace.id);
+      if (!descriptor?.projectId) throw new Error("Target test project missing");
+      const projectId = descriptor.projectId;
+      await host.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: true } });
+      const probe = await host.createAgent({
+        provider: "codex",
+        cwd: daemon.staticDir,
+        workspaceId: workspace.id,
+        modeId: "project-write",
+        delegationProjectId: projectId,
+        thinkingOptionId: "low",
+        title: "Isolated native worker regression",
+        initialPrompt:
+          "This directory contains only test fixtures. First call the built-in paseo list_hosts MCP tool exactly once. " +
+          "After the tool has returned, write exactly nekoworker-ok without a trailing newline to the relative file neko-permission-proof.txt. " +
+          "Then read back that file and reply with the exact text. Do not use network or access any path outside this workspace.",
+      });
+      expect((await host.fetchAgent(probe.id))?.agent.currentModeId).toBe("project-write");
+      await expect
+        .poll(
+          async () => {
+            const fetched = await host.fetchAgent(probe.id);
+            expect(fetched?.agent.pendingPermissions).toHaveLength(0);
+            return fetched?.agent.status;
+          },
+          { timeout: 65_000, interval: 500 },
+        )
+        .toBe("idle");
+      const timeline = await host.fetchAgentTimeline(probe.id, { limit: 50 });
+      expect(
+        timeline.entries.some(
+          ({ item }) =>
+            item.type === "tool_call" &&
+            item.status === "completed" &&
+            /list_hosts/.test(JSON.stringify(item)),
+        ),
+        JSON.stringify(timeline.entries.map(({ item }) => item)),
+      ).toBe(true);
+      expect(await readFile(path.join(daemon.staticDir, "neko-permission-proof.txt"), "utf8")).toBe(
+        "nekoworker-ok",
+      );
+    } finally {
+      await api.dispose();
+      await host.close();
+      await daemon.close();
+    }
+  },
+  85_000,
 );

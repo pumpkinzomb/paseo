@@ -16,6 +16,7 @@ import {
   type ProjectRetrospectives,
 } from "./agent/project-retrospectives.js";
 import { isRegisteredMaintenanceLead } from "./agent/tools/paseo-product-gap.js";
+import { isRuntimePaseoDelegablePermission } from "./agent/runtime-mcp-config.js";
 import { allowsProjectWorker, PROJECT_WORKER_MODE } from "./agent/project-worker-delegation.js";
 import { verifyTaskFailedDependencyScratch } from "./workspace-managed-dependencies.js";
 import {
@@ -222,7 +223,10 @@ import { toWireDaemonConfig, type DaemonConfigStore } from "./daemon-config-stor
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
 import { getErrorMessage, getErrorMessageOr } from "@getpaseo/protocol/error-utils";
 import { getAgentStatusPriority } from "@getpaseo/protocol/agent-state-bucket";
-import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
+import {
+  getParentAddressFromLabels,
+  getParentAgentIdFromLabels,
+} from "@getpaseo/protocol/agent-labels";
 import { applyRecordPatch } from "./record-patch.js";
 import type { WorkspaceGitRuntimeSnapshot, WorkspaceGitService } from "./workspace-git-service.js";
 import type { ProjectUpdate } from "./workspace-reconciliation-service.js";
@@ -4301,7 +4305,12 @@ export class Session {
       case "cancel_agent_request":
         return this.handleCancelAgentRequest(msg.agentId, msg.requestId);
       case "agent_permission_response":
-        return this.handleAgentPermissionResponse(msg.agentId, msg.requestId, msg.response);
+        return this.handleAgentPermissionResponse(
+          msg.agentId,
+          msg.requestId,
+          msg.response,
+          msg.delegatedReview,
+        );
       case "clear_agent_attention":
         return this.handleClearAgentAttention(msg.agentId, msg.requestId);
       default:
@@ -8366,6 +8375,62 @@ export class Session {
     }
   }
 
+  private isRemoteManagingLead(
+    agent: ReturnType<AgentManager["getAgent"]>,
+    lead: { leadId: string; serverId: string },
+  ): boolean {
+    if (!agent?.workspaceId || agent.internal || lead.serverId === this.serverId) return false;
+    const parent = getParentAddressFromLabels(agent.labels, this.serverId ?? "");
+    return parent?.agentId === lead.leadId && parent.serverId === lead.serverId;
+  }
+
+  private async requireDelegatedReviewProject(workspaceId: string): Promise<string> {
+    const workspace = await this.workspaceRegistry.get(workspaceId);
+    if (!workspace || workspace.archivedAt !== null || workspace.untrustedSource)
+      throw new Error("This remote request does not have an active project workspace.");
+    const project = await this.projectRegistry.get(workspace.projectId);
+    if (
+      !project ||
+      project.archivedAt !== null ||
+      !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, project.projectId)
+    )
+      throw new Error("This project's owner has not delegated remote review.");
+    return project.projectId;
+  }
+
+  private validateDelegatedPermissionReview(
+    previous: NonNullable<ReturnType<AgentManager["getAgent"]>>,
+    projectId: string,
+    agentId: string,
+    requestId: string,
+    response: AgentPermissionResponse,
+    lead: { leadId: string; serverId: string },
+  ): AgentPermissionResponse {
+    if (!this.isRemoteManagingLead(previous, lead))
+      throw new Error("This remote request does not belong to this managing Lead.");
+    // Read the live request after the final await; stored copies cannot
+    // provide authority or supply replacement tool arguments.
+    const current = this.agentManager.getAgent(agentId);
+    const pending = current?.pendingPermissions.get(requestId);
+    if (
+      !current ||
+      current.session !== previous.session ||
+      current.workspaceId !== previous.workspaceId ||
+      !this.isRemoteManagingLead(current, lead) ||
+      !this.authorization.allowsPermission("access.manage") ||
+      !this.authorization.allowsPermission("workspace.write") ||
+      !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId) ||
+      !pending ||
+      !["tool", "plan"].includes(pending.kind)
+    )
+      throw new Error("This exact request is no longer available for delegated review.");
+    if (pending.kind === "plan" && current.currentModeId !== PROJECT_WORKER_MODE)
+      throw new Error("A Lead cannot change a worker's review mode.");
+    if (response.behavior === "allow" && !isRuntimePaseoDelegablePermission(pending))
+      throw new Error("This action is outside the project's delegated review scope.");
+    return { behavior: response.behavior };
+  }
+
   /**
    * Handle agent permission response from user
    */
@@ -8373,8 +8438,22 @@ export class Session {
     agentId: string,
     requestId: string,
     response: AgentPermissionResponse,
+    delegatedReview?: { leadId: string; serverId: string },
   ): Promise<void> {
     try {
+      if (delegatedReview) {
+        const agent = this.agentManager.getAgent(agentId);
+        if (!agent?.workspaceId) throw new Error("This request needs a project workspace.");
+        const projectId = await this.requireDelegatedReviewProject(agent.workspaceId);
+        response = this.validateDelegatedPermissionReview(
+          agent,
+          projectId,
+          agentId,
+          requestId,
+          response,
+          delegatedReview,
+        );
+      }
       await respondToAgentPermission({
         agentManager: this.agentManager,
         agentId,

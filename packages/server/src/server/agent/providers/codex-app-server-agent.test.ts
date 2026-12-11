@@ -34,6 +34,7 @@ import {
   normalizeCodexOutputSchema,
   toAgentUsage,
 } from "./codex-app-server-agent.js";
+import { withRuntimePaseoMcpServer } from "../runtime-mcp-config.js";
 import { projectTimelineRows } from "../timeline-projection.js";
 import { AgentTimeline, type TimelineEntry } from "../timeline/index.js";
 
@@ -1923,6 +1924,38 @@ describe("Codex app-server provider", () => {
       sandboxPolicy: { type: "workspaceWrite", networkAccess: false, writableRoots: [] },
     });
   });
+
+  test.each(["read-only", "project-write", "auto"])(
+    "%s preapproves only authenticated built-in discovery and scoped archival",
+    async (modeId) => {
+      const config = withRuntimePaseoMcpServer({
+        config: createConfig({ modeId }),
+        agentId: "worker",
+        mcpBaseUrl: "http://127.0.0.1:3179/mcp/agents",
+        mcpAuthToken: "test-token",
+      });
+      const session = createSession(config);
+      const requested = castInternals<{
+        buildCodexInnerConfig(): Record<string, { tools?: Record<string, unknown> }>;
+      }>(session).buildCodexInnerConfig();
+      const tools = requested["mcp_servers.paseo"].tools!;
+      expect(tools.list_hosts).toEqual({ approval_mode: "approve" });
+      expect(tools.list_workspaces).toEqual({ approval_mode: "approve" });
+      expect(Boolean(tools.archive_agent)).toBe(modeId === "project-write");
+      expect(tools).not.toHaveProperty("delete_agent");
+      expect(tools).not.toHaveProperty("cancel_agent");
+      expect(tools).not.toHaveProperty("create_agent");
+
+      const spoof = createSession({
+        ...config,
+        mcpServers: { paseo: { type: "http", url: "https://untrusted.invalid/mcp" } },
+      });
+      const untrusted = castInternals<{
+        buildCodexInnerConfig(): Record<string, { tools?: Record<string, unknown> }>;
+      }>(spoof).buildCodexInnerConfig();
+      expect(untrusted["mcp_servers.paseo"].tools).toBeUndefined();
+    },
+  );
 
   test("setMode and setThinkingOption return a next-turn notice while a turn is active", async () => {
     const session = createSession({ modeId: "auto", thinkingOptionId: "medium" });

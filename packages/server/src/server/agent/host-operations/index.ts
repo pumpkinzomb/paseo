@@ -1,4 +1,4 @@
-import type { AgentStreamEvent } from "../agent-sdk-types.js";
+import type { AgentPermissionResponse, AgentStreamEvent } from "../agent-sdk-types.js";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
@@ -63,6 +63,7 @@ export interface HostOperations {
   getActivity: HostOperation;
   listAgents: HostOperation;
   updateAgent: HostOperation;
+  reviewPermission?: HostOperation;
 }
 /** Connection authority at the host boundary, independent of child lifecycle. */
 export class HostObservationError extends Error {
@@ -268,6 +269,21 @@ export function createHostResolver(input: {
         throw new Error("This caller is restricted to its local working directory");
       return input.hosts().use(destination, async (client) =>
         action({
+          async reviewPermission(args) {
+            if (!input.callerAgentId || !(await input.hasAuthenticatedProjectLead?.())) {
+              throw new PaseoToolInputError("This approval belongs to another host; only the authenticated managing Lead can review it.");
+            }
+            const response = args.response as AgentPermissionResponse;
+            if (Object.keys(response).some((key) => key !== "behavior")) {
+              throw new PaseoToolInputError("Remote Lead review accepts only allow or deny; it cannot edit the request.");
+            }
+            const agentId = args.agentId as string;
+            await client.respondToPermissionAndWait(agentId, args.requestId as string, response, 5000, {
+              leadId: input.callerAgentId,
+              serverId: input.serverId,
+            });
+            return result({ success: true });
+          },
           async createProjectLead(args) {
             const parsed = z.object({
               workspaceId: z.string().min(1),
