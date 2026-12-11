@@ -3865,11 +3865,16 @@ export const WorkspaceTaskCompletionRequestSchema = z.object({
   headSha: z.string(),
   sourceWorkspaceId: z.string().optional(),
   evidenceId: z.string().optional(),
+  reviewedBaseSha: z
+    .string()
+    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+    .optional(),
   declareComplete: z.literal(true),
 });
 export interface WorkspaceTaskAcceptanceReview {
   sourceWorkspaceId?: string;
   evidenceId?: string;
+  reviewedBaseSha?: string;
 }
 export const WorkspaceTaskCompletionResponseSchema = z.object({
   type: z.literal("workspace.taskCompletion.declare.response"),

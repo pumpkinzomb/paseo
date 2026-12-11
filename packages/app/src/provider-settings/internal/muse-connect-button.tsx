@@ -14,9 +14,13 @@ const connectStyle = { alignItems: "flex-start", gap: 8 } as const;
 export function MuseConnectButton({
   serverId,
   onRefresh,
+  visible = true,
+  buttonTestID = "provider-muse-connect",
 }: {
   serverId: string;
   onRefresh: () => void;
+  visible?: boolean;
+  buttonTestID?: string;
 }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
@@ -76,19 +80,21 @@ export function MuseConnectButton({
 
   return (
     <>
-      <View style={connectStyle}>
-        <Button
-          size="sm"
-          variant="outline"
-          loading={pending}
-          disabled={!client}
-          testID="provider-muse-connect"
-          onPress={connect}
-        >
-          {t("settings.providers.detail.museConnect")}
-        </Button>
-        {error ? <Text accessibilityRole="alert">{error}</Text> : null}
-      </View>
+      {visible ? (
+        <View style={connectStyle}>
+          <Button
+            size="sm"
+            variant="outline"
+            loading={pending}
+            disabled={!client}
+            testID={buttonTestID}
+            onPress={connect}
+          >
+            {t("settings.providers.detail.museConnect")}
+          </Button>
+          {error ? <Text accessibilityRole="alert">{error}</Text> : null}
+        </View>
+      ) : null}
       {terminal ? (
         <AdaptiveModalSheet
           visible

@@ -9452,7 +9452,9 @@ export class DaemonClientCore {
     if (!this.lastServerInfoMessage?.features?.workspaceTaskCompletion)
       throw new Error("Update the host to declare task completion");
     if (
-      (review.sourceWorkspaceId !== undefined || review.evidenceId !== undefined) &&
+      (review.sourceWorkspaceId !== undefined ||
+        review.evidenceId !== undefined ||
+        review.reviewedBaseSha !== undefined) &&
       !this.lastServerInfoMessage?.features?.workspaceTaskAcceptance
     )
       throw new Error("Update the host to atomically accept an exact reviewed task source");

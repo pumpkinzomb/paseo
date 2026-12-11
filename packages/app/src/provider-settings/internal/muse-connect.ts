@@ -1,3 +1,4 @@
+import type { ProviderSnapshotEntry } from "@getpaseo/protocol/agent-types";
 import type { useHostRuntimeClient } from "@/runtime/host-runtime";
 
 const MUSE_LOGGED_OUT_MESSAGE = "Run `muse login` or set META_API_KEY";
@@ -6,6 +7,19 @@ export function isMuseConnectAvailable(provider: string, error: string | null): 
   return (
     provider === "muse" &&
     (error === MUSE_LOGGED_OUT_MESSAGE || error === `${MUSE_LOGGED_OUT_MESSAGE}.`)
+  );
+}
+
+/** Usage unavailability alone does not indicate that an account needs to sign in. */
+export function canConnectMuseFromUsage(
+  sourceId: string,
+  entry: Pick<ProviderSnapshotEntry, "provider" | "enabled" | "status" | "error"> | undefined,
+): boolean {
+  return (
+    sourceId === "muse" &&
+    entry?.enabled === true &&
+    entry.status === "error" &&
+    isMuseConnectAvailable(entry.provider, entry.error?.trim() ?? null)
   );
 }
 

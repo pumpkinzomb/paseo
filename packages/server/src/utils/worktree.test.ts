@@ -30,6 +30,7 @@ import { join } from "path";
 import { createServer, type AddressInfo, type Socket } from "net";
 import { tmpdir } from "os";
 import { createRealpathAwarePathMatcher } from "./path";
+import { readPaseoWorktreeMetadata } from "./worktree-metadata";
 
 interface LegacyCreateWorktreeTestOptions {
   branchName: string;
@@ -666,6 +667,9 @@ process.exitCode = 1;`,
       });
 
       expect(git(["rev-parse", "HEAD"], created.worktreePath)).toBe(remoteTip);
+      expect((await readPaseoWorktreeMetadata(created.worktreePath))?.reviewBaseSha).toBe(
+        remoteTip,
+      );
       expect(git(["config", "--get-all", "remote.origin.fetch"], repoDir)).toBe(fetchRefspecs);
     });
 

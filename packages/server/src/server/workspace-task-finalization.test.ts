@@ -2673,6 +2673,59 @@ it("one reviewed acceptance atomically captures missing evidence and survives lo
   );
 });
 
+it("accepts an explicit reviewed base for older tasks without changing scope on rejection", async () => {
+  const f = await fixture();
+  await f.registry.update("task", (r) => ({ ...r, developmentEvidence: undefined }));
+  await writePaseoWorktreeMetadata(f.task, { baseRefName: "main" });
+  await expect(
+    f.service.declareComplete("task", f.head, { reviewedBaseSha: f.base }),
+  ).rejects.toThrow("requires sourceWorkspaceId");
+  await expect(
+    f.service.declareComplete("task", f.head, {
+      sourceWorkspaceId: "source",
+      reviewedBaseSha: "f".repeat(40),
+    }),
+  ).rejects.toThrow();
+  expect((await f.registry.get("task"))?.developmentEvidence).toBeUndefined();
+  expect((await f.registry.get("task"))?.taskCompletion).toBeUndefined();
+  const accepted = await f.service.declareComplete("task", f.head, {
+    sourceWorkspaceId: "source",
+    reviewedBaseSha: f.base,
+  });
+  expect((await f.registry.get("task"))?.developmentEvidence?.baseSha).toBe(f.base);
+  expect(accepted.state).toBe("pending");
+  await expect(
+    f.service.declareComplete("task", f.head, {
+      sourceWorkspaceId: "source",
+      reviewedBaseSha: f.head,
+    }),
+  ).rejects.toThrow("scope changed");
+});
+
+it("accepts and retires integrated legacy work even when no reviewed base is known", async () => {
+  const f = await fixture();
+  await f.registry.update("task", (r) => ({ ...r, developmentEvidence: undefined }));
+  await writePaseoWorktreeMetadata(f.task, { baseRefName: "main" });
+  const outcome = await f.service.declareComplete("task", f.head, { sourceWorkspaceId: "source" });
+  expect(outcome.state).toBe("pending");
+  expect((await f.registry.get("task"))?.developmentEvidence).toMatchObject({ headSha: f.head });
+  expect((await f.registry.get("task"))?.developmentEvidence?.baseSha).toBeUndefined();
+  await f.service.reconcileCompletions();
+  expect((await f.registry.get("task"))?.taskCompletion?.state).toBe("retired");
+});
+
+it("preserves unpublished files when a legacy task without a base is accepted", async () => {
+  const f = await fixture();
+  await f.registry.update("task", (r) => ({ ...r, developmentEvidence: undefined }));
+  const userFile = path.join(f.task, "unpublished-note.txt");
+  await writeFile(userFile, "not part of the reviewed tip");
+  await f.service.declareComplete("task", f.head, { sourceWorkspaceId: "source" });
+  await f.service.reconcileCompletions();
+  expect((await f.registry.get("task"))?.taskCompletion?.reason).toMatch(/unpublished/);
+  expect(await readFile(userFile, "utf8")).toBe("not part of the reviewed tip");
+  expect(f.state.archives).toBe(0);
+});
+
 it("acceptance never overwrites mismatched capture or captures an unreviewed tip", async () => {
   const f = await fixture();
   const before = (await f.registry.get("task"))!.developmentEvidence!;

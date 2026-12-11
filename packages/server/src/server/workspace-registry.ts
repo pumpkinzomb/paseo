@@ -66,7 +66,8 @@ const DevelopmentEvidenceSchema = z.object({
   id: z.string(),
   sourceWorkspaceId: z.string(),
   repository: z.string(),
-  baseSha: z.string(),
+  // Older worktrees can carry a lead-attested exact tip without a recoverable diff base.
+  baseSha: z.string().optional(),
   headSha: z.string(),
   capturedAt: z.string(),
 });

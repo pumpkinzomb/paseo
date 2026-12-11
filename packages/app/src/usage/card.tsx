@@ -15,6 +15,9 @@ import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
+import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
+import { MuseConnectButton } from "@/provider-settings/internal/muse-connect-button";
+import { canConnectMuseFromUsage } from "@/provider-settings/internal/muse-connect";
 import type { TFunction } from "i18next";
 import { useCallback } from "react";
 import { UsageBalanceBar } from "./balance-bar";
@@ -138,6 +141,10 @@ export function UsageCard({
         ) : null}
       </View>
 
+      {agentId === undefined && entry.sourceId === "muse" ? (
+        <UsageMuseAccountAction key={serverId} serverId={serverId} refreshUsage={refresh} />
+      ) : null}
+
       <UsageCardBody
         entry={entry}
         display={display}
@@ -147,6 +154,29 @@ export function UsageCard({
         refreshState={refreshState}
       />
     </View>
+  );
+}
+
+function UsageMuseAccountAction({
+  serverId,
+  refreshUsage,
+}: {
+  serverId: string;
+  refreshUsage: () => void;
+}) {
+  const { entries, refresh } = useProvidersSnapshot(serverId);
+  const muse = entries?.find((entry) => entry.provider === "muse");
+  const refreshAfterLogin = useCallback(() => {
+    // Refresh quota after the provider probe so its availability has also been updated.
+    void refresh(["muse"]).then(refreshUsage, refreshUsage);
+  }, [refresh, refreshUsage]);
+  return (
+    <MuseConnectButton
+      serverId={serverId}
+      onRefresh={refreshAfterLogin}
+      visible={canConnectMuseFromUsage("muse", muse)}
+      buttonTestID="usage-muse-connect"
+    />
   );
 }
 

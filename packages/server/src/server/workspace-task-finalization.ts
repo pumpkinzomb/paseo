@@ -946,6 +946,8 @@ export class WorkspaceTaskFinalizer {
       frozen.headSha !== headSha ||
       (review.sourceWorkspaceId && frozen.sourceWorkspaceId !== review.sourceWorkspaceId) ||
       (review.evidenceId && frozen.evidenceId !== review.evidenceId) ||
+      (review.reviewedBaseSha !== undefined &&
+        record.developmentEvidence?.baseSha !== review.reviewedBaseSha) ||
       record.developmentEvidence?.id !== frozen.evidenceId ||
       ownership.revision !== frozen.ownershipRevision ||
       (await this.completionScopeChanged(record, existing))
@@ -979,7 +981,7 @@ export class WorkspaceTaskFinalizer {
   async declareComplete(
     workspaceId: string,
     headSha: string,
-    review: { sourceWorkspaceId?: string; evidenceId?: string } = {},
+    review: import("@getpaseo/protocol/messages").WorkspaceTaskAcceptanceReview = {},
   ) {
     this.deps.gate.assertCompletionSupport?.();
     return this.deps.exclusive(workspaceId, async () => {
@@ -992,12 +994,15 @@ export class WorkspaceTaskFinalizer {
       await this.assertNotRetained(record);
       const activity = this.deps.gate.revision(workspaceId);
       const parent = await this.record(ownership.lead.roomWorkspaceId);
+      if (review.reviewedBaseSha !== undefined && !review.sourceWorkspaceId)
+        throw new Error("A reviewed base requires sourceWorkspaceId");
       const evidence = review.sourceWorkspaceId
         ? await new DevelopmentReview(this.deps.registry).prepareAcceptance(
             ownership.lead.roomWorkspaceId,
             workspaceId,
             review.sourceWorkspaceId,
             headSha,
+            review.reviewedBaseSha,
           )
         : record.developmentEvidence;
       if (!evidence)

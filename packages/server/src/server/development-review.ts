@@ -66,6 +66,32 @@ async function commit(cwd: string, sha: string): Promise<string> {
     throw new Error("Commit evidence changed");
   return sha;
 }
+function matchingAcceptanceEvidence(
+  existing: NonNullable<PersistedWorkspaceRecord["developmentEvidence"]>,
+  input: { headSha: string; sourceId: string; identity: string; reviewedBaseSha?: string },
+) {
+  if (
+    existing.headSha !== input.headSha ||
+    (input.reviewedBaseSha !== undefined && existing.baseSha !== input.reviewedBaseSha) ||
+    existing.sourceWorkspaceId !== input.sourceId ||
+    existing.repository !== input.identity
+  )
+    throw new Error("Existing review evidence differs; acceptance cannot overwrite capture");
+  return existing;
+}
+
+async function optionalAcceptanceBase(cwd: string, headSha: string, reviewedBaseSha?: string) {
+  const pinnedBase = (await readPaseoWorktreeMetadata(cwd))?.reviewBaseSha;
+  if (pinnedBase && reviewedBaseSha && pinnedBase !== reviewedBaseSha)
+    throw new Error("Reviewed base does not match the pinned task base");
+  // An exact reviewed tip is sufficient for legacy cleanup. Do not invent a diff base.
+  const base = pinnedBase ?? reviewedBaseSha;
+  if (!base) return undefined;
+  const baseSha = await commit(cwd, base);
+  await git(cwd, ["merge-base", "--is-ancestor", baseSha, headSha]);
+  return baseSha;
+}
+
 function relativeFile(value = ""): string {
   if (path.isAbsolute(value) || value.includes("\0") || value.split(/[\\/]/).includes(".."))
     throw new Error("Review path must stay inside the selected source");
@@ -328,7 +354,13 @@ export class DevelopmentReview {
     return id;
   }
   /** Prepares reviewed evidence without publishing it; acceptance owns the atomic registry CAS. */
-  async prepareAcceptance(parentId: string, taskId: string, sourceId: string, headSha: string) {
+  async prepareAcceptance(
+    parentId: string,
+    taskId: string,
+    sourceId: string,
+    headSha: string,
+    reviewedBaseSha?: string,
+  ) {
     const task = await this.get(taskId);
     const source = await this.linked(parentId, sourceId);
     if (!task.isPaseoOwnedWorktree || !(await this.descendant(parentId, task)))
@@ -344,25 +376,14 @@ export class DevelopmentReview {
     if ((await gitControl(task.cwd, ["rev-parse", "HEAD"])) !== headSha)
       throw new Error("Completion must name the exact reviewed tip");
     const existing = task.developmentEvidence;
-    if (existing) {
-      if (
-        existing.headSha !== headSha ||
-        existing.sourceWorkspaceId !== sourceId ||
-        existing.repository !== identity
-      )
-        throw new Error("Existing review evidence differs; acceptance cannot overwrite capture");
-      return existing;
-    }
-    const marker = await readPaseoWorktreeMetadata(task.cwd);
-    if (!marker?.reviewBaseSha)
-      throw new Error("Task has no pinned review base; capture explicit reviewed evidence first");
-    const baseSha = await commit(task.cwd, marker.reviewBaseSha);
-    await git(task.cwd, ["merge-base", "--is-ancestor", baseSha, headSha]);
+    if (existing)
+      return matchingAcceptanceEvidence(existing, { headSha, sourceId, identity, reviewedBaseSha });
+    const baseSha = await optionalAcceptanceBase(task.cwd, headSha, reviewedBaseSha);
     return {
       id: randomUUID(),
       sourceWorkspaceId: sourceId,
       repository: identity,
-      baseSha,
+      ...(baseSha ? { baseSha } : {}),
       headSha,
       capturedAt: new Date().toISOString(),
     };
@@ -408,7 +429,7 @@ export class DevelopmentReview {
       if (evidence) {
         if (evidence.sourceWorkspaceId !== sourceId || evidence.repository !== identity)
           throw new Error("Repository identity changed");
-        await commit(source.cwd, evidence.baseSha);
+        if (evidence.baseSha) await commit(source.cwd, evidence.baseSha);
         await commit(source.cwd, evidence.headSha);
         const integrated = await runGitCommand(
           ["merge-base", "--is-ancestor", evidence.headSha, "HEAD"],
@@ -513,6 +534,10 @@ export class DevelopmentReview {
       const source = await this.linked(request.workspaceId, evidence.sourceWorkspaceId);
       const cwd = source.cwd;
       if (request.operation === "diff") {
+        if (!evidence.baseSha)
+          throw new Error(
+            "The reviewed tip was saved, but there is no recorded base for a comparison.",
+          );
         const diff = await git(cwd, [
           "diff",
           "--no-ext-diff",

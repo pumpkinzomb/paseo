@@ -1966,6 +1966,7 @@ async function createWorktreeAtRepositoryRoot({
 
     await writePaseoWorktreeMetadata(worktreePath, {
       baseRefName: sourcePlan.metadataBaseRefName,
+      reviewBaseSha: sourcePlan.reviewBaseSha,
       ...(sourcePlan.metadataBaseRef ? { baseRef: sourcePlan.metadataBaseRef } : {}),
       ...(sourcePlan.changeRequestLookupTarget
         ? { changeRequestLookupTarget: sourcePlan.changeRequestLookupTarget }
@@ -2310,6 +2311,12 @@ async function adoptPluginWorktree(
       : undefined;
   const metadata = await resolveWorktreeMetadata({ cwd, source, branchName, resolvedBaseRef });
   await writePaseoWorktreeMetadata(normalizedPath, {
+    reviewBaseSha: await verifiedPluginReviewBase(
+      cwd,
+      normalizedPath,
+      source,
+      metadata.metadataBaseRef,
+    ),
     baseRefName: metadata.metadataBaseRefName,
     ...(metadata.metadataBaseRef ? { baseRef: metadata.metadataBaseRef } : {}),
     ...(metadata.changeRequestLookupTarget
@@ -2325,6 +2332,26 @@ async function adoptPluginWorktree(
     comparisonBaseRef: metadata.metadataBaseRef ?? metadata.metadataBaseRefName,
     worktreeManagerPluginId,
   };
+}
+
+async function verifiedPluginReviewBase(
+  cwd: string,
+  target: string,
+  source: WorktreeSource,
+  baseRef?: string,
+): Promise<string | undefined> {
+  // External managers can choose a different starting point. Pin a verified exact base only.
+  if (source.kind !== "branch-off" || !baseRef) return undefined;
+  const [head, base] = await Promise.all([
+    runGitCommand(["rev-parse", "--verify", "HEAD^{commit}"], { cwd: target }),
+    runGitCommand(["rev-parse", "--verify", `${baseRef}^{commit}`], {
+      cwd,
+      acceptExitCodes: [0, 128],
+    }),
+  ]);
+  return base.exitCode === 0 && head.stdout.trim() === base.stdout.trim()
+    ? head.stdout.trim()
+    : undefined;
 }
 
 /**
@@ -2542,6 +2569,7 @@ interface WorktreeSourcePlan {
   metadataBaseRef?: string;
   changeRequestLookupTarget?: PaseoWorktreeChangeRequestHint;
   addArguments: string[];
+  reviewBaseSha?: string;
   pushRemote?: {
     name: string;
     url: string;
@@ -2658,10 +2686,16 @@ async function resolveBranchOffWorktreeSourcePlan(
     resolvedBaseRef: baseRef,
   });
 
+  // Use one immutable commit for Git creation and the review marker even if the base ref moves.
+  const reviewedBase = await runGitCommand(["rev-parse", "--verify", `${checkoutRef}^{commit}`], {
+    cwd,
+  });
+  const reviewBaseSha = reviewedBase.stdout.trim();
   return {
     branchName: newBranchName,
     ...metadata,
-    addArguments: ["-b", newBranchName, "--no-track", checkoutRef],
+    reviewBaseSha,
+    addArguments: ["-b", newBranchName, "--no-track", reviewBaseSha],
   };
 }
 

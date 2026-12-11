@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { isMuseConnectAvailable, startMuseLogin } from "./muse-connect";
+import { canConnectMuseFromUsage, isMuseConnectAvailable, startMuseLogin } from "./muse-connect";
 
 const notice = "Run `muse login` or set META_API_KEY";
 
@@ -42,5 +42,25 @@ describe("Muse Code connect", () => {
       startMuseLogin({ fetchWorkspaces, createTerminal }, "empty", "failed"),
     ).rejects.toThrow("empty");
     expect(createTerminal).not.toHaveBeenCalled();
+  });
+});
+
+describe("Muse usage card connection action", () => {
+  const offline = {
+    provider: "muse",
+    enabled: true,
+    status: "error",
+    error: "Run `muse login` or set META_API_KEY",
+  } as const;
+
+  it("only offers login for an enabled built-in Muse account with a confirmed login error", () => {
+    expect(canConnectMuseFromUsage("muse", offline)).toBe(true);
+    expect(canConnectMuseFromUsage("muse", undefined)).toBe(false);
+    expect(canConnectMuseFromUsage("muse", { ...offline, error: "No usage quota reported" })).toBe(
+      false,
+    );
+    expect(canConnectMuseFromUsage("muse", { ...offline, status: "ready" })).toBe(false);
+    expect(canConnectMuseFromUsage("muse", { ...offline, enabled: false })).toBe(false);
+    expect(canConnectMuseFromUsage("codex", offline)).toBe(false);
   });
 });

@@ -555,17 +555,8 @@ test.each(process.platform === "darwin" && process.arch === "arm64" ? ["manual",
     const head = git(child.cwd, "rev-parse", "HEAD");
     const childBranch = git(child.cwd, "branch", "--show-current");
     await writeFile(join(child.cwd, "user-note.txt"), "preserve user attachment");
-    // This fixture uses the explicit capture path because generic worktree
-    // metadata does not always carry a pinned review base.
-    const { evidenceId } = await client.captureDevelopmentReview(
-      room,
-      child.workspaceId,
-      registered.workspaceId,
-      base,
-    );
-    expect(evidenceId).toBeTruthy();
+    // A newly delegated worktree must be directly accepted without a separate capture.
     const acceptanceArgs = {
-      evidenceId,
       workspaceId: child.workspaceId,
       headSha: head,
       sourceWorkspaceId: registered.workspaceId,
