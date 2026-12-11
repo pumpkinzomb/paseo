@@ -4544,6 +4544,12 @@ export const ko: TranslationResources = {
     handoffDisconnected: "호스트 연결이 끊겼습니다.",
     handoffSourceMissing: "원본 대화를 확인할 수 없습니다. 닫고 미리보기를 다시 열어주세요.",
     handoffTextLabel: "선택한 공급자에게 전달할 맥락",
+    handoffSeparate: "요약으로 별도 리드 시작",
+    handoffSeparateNotice:
+      "대상: {{provider}} / {{model}}. 원본 대화를 불러오지 못했습니다. 원본은 그대로 남습니다. 아래에 직접 작성한 요약만 사용하며, 대화 기록·파일·권한은 넘기지 않습니다.",
+    handoffSeparateDraftNotice:
+      "요약은 새 리드의 보내지 않은 초안으로 남습니다. 확인 후 직접 보내세요.",
+    handoffSeparateConfirm: "별도 리드 만들고 초안 남기기",
     handoffReviewNotice:
       "저장된 인계문과 최근 메시지를 이번 전달 대상에 맞게 다시 검토해주세요. 저장된 인계문이 없는 과거 세션은 최근 메시지만 포함됩니다. 개인정보나 불필요한 내용을 직접 지워주세요. 도구·첨부·숨겨진 추론은 제외하며 비밀정보 자동 감지는 완전하지 않습니다. 원본이 변경되면 닫고 다시 열어주세요.",
     handoffConfirm: "내용을 승인하고 새 대화 만들기",

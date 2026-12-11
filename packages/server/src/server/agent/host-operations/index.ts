@@ -14,7 +14,7 @@ import {
 } from "@getpaseo/client/internal/daemon-client";
 import type { DaemonTransportFactory } from "@getpaseo/client/internal/daemon-client-transport-types";
 import type { HostDirectory } from "@getpaseo/protocol/hosts";
-import { OWNER_PERMISSIONS } from "../../authorization/index.js";
+import { OWNER_PERMISSIONS, type DaemonPermission } from "../../authorization/index.js";
 import type { ConnectedHosts } from "../../connected-hosts/index.js";
 import { resolveRequiredProviderModel } from "../mcp-shared.js";
 import { selectAgentToolPage } from "../agent-list-tool-page.js";
@@ -63,6 +63,8 @@ export interface HostOperations {
   createProjectLead: HostOperation;
   createWorkspace: HostOperation;
   listWorkspaces: HostOperation;
+  listTerminals: HostOperation;
+  listWorkspaceScripts: HostOperation;
   updateWorkspace: HostOperation;
   sendPrompt: HostOperation;
   getStatus: HostOperation;
@@ -97,103 +99,119 @@ export interface HostObservation {
 }
 export interface ToolHosts {
   directory(): Promise<HostDirectory>;
+  useConfidential?<T>(
+    serverId: string,
+    action: (client: DaemonClient) => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T>;
   use<T>(
     serverId: string,
     action: (client: DaemonClient) => Promise<T>,
     signal?: AbortSignal,
+    permissions?: readonly DaemonPermission[],
   ): Promise<T>;
 }
 
 /** Daemon MCP has the daemon's authority, bounded by the destination's admission of its link. */
 export function createToolHosts(hosts: ConnectedHosts): ToolHosts {
+  async function use<T>(
+    serverId: string,
+    action: (client: DaemonClient) => Promise<T>,
+    signal: AbortSignal | undefined,
+    requireConfidential: boolean,
+    permissions: readonly DaemonPermission[] = OWNER_PERMISSIONS,
+  ): Promise<T> {
+    const lifetime = new AbortController();
+    let routeFailure: unknown;
+    const transportFactory: DaemonTransportFactory = () => {
+      const opens = new Set<() => void>();
+      const closes = new Set<(event?: unknown) => void>();
+      const errors = new Set<(event: unknown) => void>();
+      const messages = new Set<(data: unknown, binary: boolean) => void>();
+      let closed = false;
+      let route: Awaited<ReturnType<ConnectedHosts["openRoute"]>> | undefined;
+      void hosts
+        .openRoute({
+          serverId,
+          scopeId: randomUUID(),
+          requireConfidential,
+          sourceId: "mcp",
+          originSessionId: "mcp",
+          permissions,
+          signal: signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal,
+          frame: (data) => {
+            for (const listener of messages) listener(data, typeof data !== "string");
+          },
+          ended: (code, message) => {
+            for (const listener of errors)
+              listener(Object.assign(new Error(message), { code, serverId }));
+            for (const listener of closes) listener();
+          },
+        })
+        .then((opened) => {
+          route = opened;
+          if (closed) opened.close();
+          else for (const listener of opens) listener();
+          return undefined;
+        })
+        .catch((error) => {
+          routeFailure = error;
+          for (const listener of errors) listener(error);
+          for (const listener of closes) listener(error);
+        });
+      return {
+        send: (data) => {
+          if (!route) throw new Error("Host route is not open");
+          route.send(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
+        },
+        close: () => {
+          closed = true;
+          route?.close();
+        },
+        onOpen: (listener) => {
+          opens.add(listener);
+          return () => opens.delete(listener);
+        },
+        onClose: (listener) => {
+          closes.add(listener);
+          return () => closes.delete(listener);
+        },
+        onError: (listener) => {
+          errors.add(listener);
+          return () => errors.delete(listener);
+        },
+        onMessage: (listener) => {
+          messages.add(listener);
+          return () => messages.delete(listener);
+        },
+      };
+    };
+    const client = new DaemonClient({
+      url: "ws://host-route/ws",
+      clientId: randomUUID(),
+      transportFactory,
+      reconnect: { enabled: false },
+    });
+    const stop = () => void client.close();
+    signal?.addEventListener("abort", stop, { once: true });
+    try {
+      signal?.throwIfAborted();
+      await client.connect().catch((error) => {
+        // The action has not run; no application request could have been transmitted.
+        throw new HostOperationRejectedError(routeFailure ?? error);
+      });
+      return await action(client);
+    } finally {
+      signal?.removeEventListener("abort", stop);
+      lifetime.abort();
+      await client.close();
+    }
+  }
   return {
     directory: () => hosts.list(),
-    async use(serverId, action, signal) {
-      const lifetime = new AbortController();
-      let routeFailure: unknown;
-      const transportFactory: DaemonTransportFactory = () => {
-        const opens = new Set<() => void>();
-        const closes = new Set<(event?: unknown) => void>();
-        const errors = new Set<(event: unknown) => void>();
-        const messages = new Set<(data: unknown, binary: boolean) => void>();
-        let closed = false;
-        let route: Awaited<ReturnType<ConnectedHosts["openRoute"]>> | undefined;
-        void hosts
-          .openRoute({
-            serverId,
-            scopeId: randomUUID(),
-            sourceId: "mcp",
-            originSessionId: "mcp",
-            permissions: OWNER_PERMISSIONS,
-            signal: signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal,
-            frame: (data) => {
-              for (const listener of messages) listener(data, typeof data !== "string");
-            },
-            ended: (code, message) => {
-              for (const listener of errors)
-                listener(Object.assign(new Error(message), { code, serverId }));
-              for (const listener of closes) listener();
-            },
-          })
-          .then((opened) => {
-            route = opened;
-            if (closed) opened.close();
-            else for (const listener of opens) listener();
-            return undefined;
-          })
-          .catch((error) => {
-            routeFailure = error;
-            for (const listener of errors) listener(error);
-            for (const listener of closes) listener(error);
-          });
-        return {
-          send: (data) => {
-            if (!route) throw new Error("Host route is not open");
-            route.send(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
-          },
-          close: () => {
-            closed = true;
-            route?.close();
-          },
-          onOpen: (listener) => {
-            opens.add(listener);
-            return () => opens.delete(listener);
-          },
-          onClose: (listener) => {
-            closes.add(listener);
-            return () => closes.delete(listener);
-          },
-          onError: (listener) => {
-            errors.add(listener);
-            return () => errors.delete(listener);
-          },
-          onMessage: (listener) => {
-            messages.add(listener);
-            return () => messages.delete(listener);
-          },
-        };
-      };
-      const client = new DaemonClient({
-        url: "ws://host-route/ws",
-        clientId: randomUUID(),
-        transportFactory,
-        reconnect: { enabled: false },
-      });
-      const stop = () => void client.close();
-      signal?.addEventListener("abort", stop, { once: true });
-      try {
-        signal?.throwIfAborted();
-        await client.connect().catch((error) => {
-          // The action has not run; no application request could have been transmitted.
-          throw new HostOperationRejectedError(routeFailure ?? error);
-        });
-        return await action(client);
-      } finally {
-        signal?.removeEventListener("abort", stop);
-        lifetime.abort();
-        await client.close();
-      }
-    },
+    use: (serverId, action, signal, permissions) =>
+      use(serverId, action, signal, false, permissions),
+    useConfidential: (serverId, action, signal) => use(serverId, action, signal, true),
   };
 }
 
@@ -242,6 +260,16 @@ async function collectRemoteDirectory<T>(
     visited.add(cursor);
   } while (cursor);
   return entries;
+}
+
+const remoteMetadataWorkspaceId = z.string().trim().min(1).max(256);
+
+async function requireRemoteMetadataWorkspace(client: DaemonClient, workspaceId: string) {
+  const target = await client.findWorkspace(workspaceId);
+  if (!target || target.id !== workspaceId || target.internal || target.archivingAt) {
+    throw new PaseoToolInputError("The exact active destination workspace could not be verified.");
+  }
+  return target;
 }
 
 export function createHostResolver(input: {
@@ -294,12 +322,25 @@ export function createHostResolver(input: {
     async use<T>(
       serverId: string | undefined,
       action: (host: HostOperations) => Promise<T>,
+      options?: { workspaceMetadataOnly?: boolean; signal?: AbortSignal },
     ): Promise<T> {
       const destination = serverId ?? input.serverId;
       if (destination === input.serverId) return action(input.local);
       if (input.lockedCwd)
         throw new Error("This caller is restricted to its local working directory");
-      return input.hosts().use(destination, async (client) =>
+      if (options?.workspaceMetadataOnly && input.caller()?.currentModeId === PROJECT_WORKER_MODE) {
+        throw new PaseoToolInputError("A project worker only sees its assigned project.");
+      }
+      const use = (remote: (client: DaemonClient) => Promise<T>) =>
+        input
+          .hosts()
+          .use(
+            destination,
+            remote,
+            options?.signal,
+            options?.workspaceMetadataOnly ? ["workspace.read"] : undefined,
+          );
+      return use(async (client) =>
         action({
           async archiveAgent(args) {
             if (!input.callerAgentId || !(await input.hasAuthenticatedProjectLead?.())) {
@@ -653,6 +694,65 @@ export function createHostResolver(input: {
                 limit: args.limit as number | undefined,
               }),
             );
+          },
+          async listTerminals(args) {
+            if (args.cwd !== undefined || args.all === true)
+              throw new PaseoToolInputError(
+                "For a connected host, specify workspaceId without cwd or all.",
+              );
+            const workspaceId = remoteMetadataWorkspaceId.parse(args.workspaceId);
+            const target = await requireRemoteMetadataWorkspace(client, workspaceId);
+            const response = await client.listTerminals(target.workspaceDirectory, undefined, {
+              workspaceId,
+            });
+            // Older hosts may ignore workspaceId and list neighboring or unscoped terminals.
+            // Never infer ownership from path, title, or the list response itself.
+            if (
+              response.terminals.length > 0 &&
+              response.terminals.every((item) => !item.workspaceId)
+            )
+              throw new PaseoToolInputError(
+                "Update this host to list workspace-scoped terminal metadata.",
+              );
+            return result({
+              terminals: response.terminals.flatMap(({ id, name, cwd, workspaceId: stampedId }) =>
+                stampedId === workspaceId && typeof cwd === "string" ? [{ id, name, cwd }] : [],
+              ),
+            });
+          },
+          async listWorkspaceScripts(args) {
+            const workspaceId = remoteMetadataWorkspaceId.parse(args.workspaceId);
+            await requireRemoteMetadataWorkspace(client, workspaceId);
+            const response = await client.listWorkspaceScripts(workspaceId);
+            if (response.error) throw new PaseoToolInputError(response.error);
+            if (response.workspaceId !== workspaceId)
+              throw new PaseoToolInputError(
+                "Workspace script metadata did not match the destination.",
+              );
+            return result({
+              scripts: (response.scripts ?? []).map(
+                ({
+                  scriptName,
+                  type,
+                  hostname,
+                  port,
+                  lifecycle,
+                  health,
+                  exitCode,
+                  terminalId,
+                }) => ({
+                  scriptName,
+                  type,
+                  hostname,
+                  port,
+                  lifecycle,
+                  health,
+                  exitCode,
+                  terminalId,
+                  proxyUrl: null,
+                }),
+              ),
+            });
           },
           async createWorkspace(args) {
             const isolation = z.enum(["local", "worktree"]).parse(args.isolation);

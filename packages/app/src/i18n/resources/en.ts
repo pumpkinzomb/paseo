@@ -4689,6 +4689,12 @@ export const en = {
     handoffDisconnected: "The host is disconnected.",
     handoffSourceMissing: "The source conversation is unavailable. Close and reopen this preview.",
     handoffTextLabel: "Context to share with the selected provider",
+    handoffSeparate: "Start a separate Lead with a summary",
+    handoffSeparateNotice:
+      "Destination: {{provider}} / {{model}}. The original conversation could not be loaded and will stay unchanged. Only the summary you write below is used; no history, files, or permissions are transferred.",
+    handoffSeparateDraftNotice:
+      "The summary stays in the new Lead as an unsent draft. Review it there before sending.",
+    handoffSeparateConfirm: "Create separate Lead and keep draft",
     handoffReviewNotice:
       "Review the saved handoff and recent messages again for this destination. Older sessions without a saved handoff include recent messages only. Remove private or unnecessary information. Tools, attachments and hidden reasoning are excluded. Secret detection is incomplete. If the source changes, close and reopen this preview.",
     handoffConfirm: "Approve handoff and create conversation",

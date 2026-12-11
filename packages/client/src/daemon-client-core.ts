@@ -9536,6 +9536,48 @@ export class DaemonClientCore {
     );
   }
 
+  /** Daemon-to-daemon only; credentials must not be passed in model arguments. */
+  async archiveCleanupConversation(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "workspace.cleanup.archive.request" }>,
+      "type" | "requestId"
+    >,
+  ) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.cleanup.archive.response">({
+      message: { type: "workspace.cleanup.archive.request", ...input },
+      timeout: 25_000,
+    });
+  }
+
+  async archiveCleanupCheckout(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "workspace.cleanup.checkout.archive.request" }>,
+      "type" | "requestId"
+    >,
+  ) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.cleanup.checkout.archive.response">(
+      {
+        message: { type: "workspace.cleanup.checkout.archive.request", ...input },
+        timeout: 25_000,
+      },
+    );
+  }
+
+  async previewWorkspaceCleanup(
+    input: Pick<
+      Extract<SessionInboundMessage, { type: "workspace.cleanup.preview.request" }>,
+      "projectId" | "sourceWorkspaceId" | "afterWorkspaceId" | "limit"
+    >,
+  ) {
+    if (!this.lastServerInfoMessage?.features?.workspaceCleanupPreview) {
+      throw new Error("Connected host does not support cleanup preview; update that host.");
+    }
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.cleanup.preview.response">({
+      message: { type: "workspace.cleanup.preview.request", ...input },
+      timeout: 25_000,
+    });
+  }
+
   async inspectWorkspaceTaskFinalization(workspaceId: string) {
     this.requireTaskFinalization();
     return this.sendNamespacedCorrelatedSessionRequest<"workspace.taskFinalization.inspect.response">(
@@ -9839,6 +9881,45 @@ export class DaemonClientCore {
         workspaceId,
         operation: parked ? "park" : "unpark",
       },
+    });
+  }
+
+  async setDelegatedAgentModel(
+    input: Omit<
+      Extract<
+        import("@getpaseo/protocol/messages").SessionInboundMessage,
+        { type: "delegated.agent.model.request" }
+      >,
+      "type" | "requestId"
+    >,
+  ) {
+    return this.sendNamespacedCorrelatedSessionRequest({
+      message: { type: "delegated.agent.model.request", ...input },
+    });
+  }
+
+  async switchDelegatedAgentProvider(
+    input: Omit<
+      Extract<
+        import("@getpaseo/protocol/messages").SessionInboundMessage,
+        { type: "delegated.agent.provider.switch.request" }
+      >,
+      "type" | "requestId"
+    >,
+  ) {
+    return this.sendNamespacedCorrelatedSessionRequest({
+      message: { type: "delegated.agent.provider.switch.request", ...input },
+    });
+  }
+
+  async manageDelegatedOperation(
+    operation: Extract<
+      import("@getpaseo/protocol/messages").SessionInboundMessage,
+      { type: "delegated.operation.control.request" }
+    >["operation"],
+  ) {
+    return this.sendNamespacedCorrelatedSessionRequest({
+      message: { type: "delegated.operation.control.request", operation },
     });
   }
 

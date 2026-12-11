@@ -1,3 +1,4 @@
+import type { OwnerDelegatedOperationControl } from "../owner-delegated-operation-control.js";
 import { selectWorkspaceToolPage } from "../workspace-tool-page.js";
 import { selectAgentToolPage } from "../agent-list-tool-page.js";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
@@ -143,6 +144,10 @@ import { resolveWorktreeSourceCwd } from "../../workspace-source.js";
 import {
   cleanupCandidate,
   cleanupSha,
+  createCleanupRuntimeStatus,
+  inspectWorkspaceCleanupPage,
+  resolveRegisteredCleanupScope,
+  archiveVerifiedCleanupConversation,
   inspectCleanupCandidate,
   isCleanupTask,
 } from "./workspace-cleanup.js";
@@ -177,6 +182,7 @@ import type { ProjectRetrospectives } from "../project-retrospectives.js";
 export interface PaseoToolHostDependencies {
   projectRetrospectives?: () => ProjectRetrospectives;
   agentCallerBound?: boolean;
+  delegatedOperationControl?: OwnerDelegatedOperationControl<() => boolean, string>;
   projectLeadReports?: () => ProjectLeadReports;
   listLeadUsageReports?: (agentId: string) => Promise<UsageReportEntry[]>;
   ensureTaskDependencies?: (
@@ -219,7 +225,8 @@ export interface PaseoToolHostDependencies {
   archiveWorkspaceRecord?: ArchiveDependencies["archiveWorkspaceRecord"];
   archiveWorkspaceRecordOnly?: ArchiveDependencies["archiveWorkspaceRecord"];
   emitWorkspaceUpdatesForWorkspaceIds?: ArchiveDependencies["emitWorkspaceUpdatesForWorkspaceIds"];
-  workspaceRegistry?: Pick<WorkspaceRegistry, "get" | "listActive" | "upsert" | "update">;
+  workspaceRegistry?: Pick<WorkspaceRegistry, "get" | "listActive" | "upsert" | "update"> &
+    Partial<Pick<WorkspaceRegistry, "archive">>;
   projectRegistry?: Pick<ProjectRegistry, "get" | "list">;
   createDirectoryWorkspace?: (
     cwd: string,
@@ -941,6 +948,8 @@ function createToolCatalog(
     ["create_project_lead", "createProjectLead"],
     ["create_workspace", "createWorkspace"],
     ["list_workspaces", "listWorkspaces"],
+    ["list_terminals", "listTerminals"],
+    ["list_workspace_scripts", "listWorkspaceScripts"],
     ["update_workspace", "updateWorkspace"],
     ["send_agent_prompt", "sendPrompt"],
     ["get_agent_status", "getStatus"],
@@ -966,6 +975,9 @@ function createToolCatalog(
       createWorkspace: (args, context) =>
         localHostOperations.get("create_workspace")!(args, context),
       listWorkspaces: (args, context) => localHostOperations.get("list_workspaces")!(args, context),
+      listTerminals: (args, context) => localHostOperations.get("list_terminals")!(args, context),
+      listWorkspaceScripts: (args, context) =>
+        localHostOperations.get("list_workspace_scripts")!(args, context),
       updateWorkspace: (args, context) =>
         localHostOperations.get("update_workspace")!(args, context),
       sendPrompt: (args, context) => localHostOperations.get("send_agent_prompt")!(args, context),
@@ -979,6 +991,86 @@ function createToolCatalog(
     enabled: true,
     groups: normalizeDaemonToolGroups(undefined, options.browserToolsEnabled),
   };
+  async function updateDelegatedAgent(
+    destination: string,
+    input: {
+      agentId: string;
+      settings: { model: string };
+      provider?: AgentProvider;
+      handoffPrompt?: string;
+    },
+    context: PaseoToolExecutionContext,
+  ): Promise<PaseoToolResult> {
+    const control = options.delegatedOperationControl;
+    const host = options.hosts?.();
+    const { model } = input.settings;
+    if ((input.provider === undefined) !== (input.handoffPrompt === undefined))
+      throw new PaseoToolInputError("A provider switch requires both provider and handoffPrompt.");
+    const provider = input.provider;
+    if (
+      !destination ||
+      destination === options.serverId ||
+      scope !== "agent" ||
+      !options.agentCallerBound ||
+      !callerAgentId ||
+      !control ||
+      !host?.useConfidential ||
+      callerContext?.lockedCwd
+    ) {
+      throw new PaseoToolInputError(
+        "A delegated remote model change requires an authenticated requesting Lead and confidential host route.",
+      );
+    }
+    const changed = await host.useConfidential(
+      destination,
+      async (client) => {
+        const agent = (await client.fetchAgent(input.agentId))?.agent;
+        if (!agent?.workspaceId)
+          throw new PaseoToolInputError("Select an exact remote agent workspace.");
+        const workspace = await client.findWorkspace(agent.workspaceId);
+        if (!workspace)
+          throw new PaseoToolInputError("The remote workspace is no longer registered.");
+        return control.runForBoundAgent(
+          callerAgentId,
+          {
+            action: provider ? "agent.provider.switch" : "agent.model.update",
+            target: {
+              destinationServerId: destination,
+              projectId: workspace.projectId,
+              workspaceId: workspace.id,
+              agentId: agent.id,
+            },
+          },
+          (credential, scope) =>
+            provider
+              ? client.switchDelegatedAgentProvider({
+                  scope,
+                  credential,
+                  expectedProvider: agent.provider,
+                  model,
+                  provider,
+                  text: input.handoffPrompt!,
+                })
+              : client.setDelegatedAgentModel({
+                  scope,
+                  credential,
+                  expectedProvider: agent.provider,
+                  model,
+                }),
+        );
+      },
+      context.signal,
+    );
+    return {
+      content: [],
+      structuredContent: ensureValidJson({
+        success: true,
+        serverId: destination,
+        ...changed,
+      }),
+    };
+  }
+
   const registerTool = (
     name: BuiltInToolName,
     config: PaseoToolConfig,
@@ -1041,31 +1133,42 @@ function createToolCatalog(
               }
             : context;
         try {
-          let callInput = input;
+          let response: PaseoToolResult;
           if (
             name === "update_agent" &&
             destination &&
             destination !== (options.serverId ?? "self")
           ) {
-            if (scope !== "agent" || !options.agentCallerBound || !callerAgentId) {
+            if (input.name !== undefined || input.labels !== undefined)
               throw new PaseoToolInputError(
-                "Changing a remote agent requires an authenticated linked Lead. Direct the owner to the destination Lead's model picker; do not retry this change through SSH, shell, or CLI.",
+                "Remote update_agent accepts only model or provider handoff settings.",
               );
-            }
-            const links = await agentManager.listRememberedRemoteProjectLeads(callerAgentId);
-            const link = links.find(
-              (entry) => entry.serverId === destination && entry.agentId === input.agentId,
+            const { model } = z
+              .object({ model: z.string().trim().min(1) })
+              .strict()
+              .parse(input.settings);
+            response = await updateDelegatedAgent(
+              destination,
+              { ...input, settings: { model } },
+              context,
             );
-            if (!link) {
-              throw new PaseoToolInputError(
-                "This remote agent is not in your linked project leads. Direct the owner to the destination Lead's model picker; do not retry this change through SSH, shell, or CLI.",
-              );
-            }
-            callInput = { ...input, workspaceId: link.workspaceId };
+          } else {
+            const workspaceMetadataOnly =
+              name === "list_terminals" || name === "list_workspace_scripts";
+            if (
+              workspaceMetadataOnly &&
+              destination &&
+              destination !== (options.serverId ?? "self") &&
+              (callerContext?.allowCustomCwd === false ||
+                (callerAgentId && !options.agentCallerBound))
+            )
+              throw new PaseoToolInputError("This caller cannot inspect another host.");
+            response = await hostResolver.use(
+              serverId,
+              (host) => host[operation](input, operationContext),
+              workspaceMetadataOnly ? { workspaceMetadataOnly, signal: context.signal } : undefined,
+            );
           }
-          const response = await hostResolver.use(serverId, (host) =>
-            host[operation](callInput, operationContext),
-          );
           if (response.isError) await remoteNotification?.reject();
           else remoteNotification?.accept();
           await registerRemoteCreation(name, destination, input, response);
@@ -2221,30 +2324,63 @@ function createToolCatalog(
     return { registry, source };
   }
 
-  async function getCleanupRuntimeStatus(
-    workspace: Pick<PersistedWorkspaceRecord, "workspaceId" | "cwd" | "worktreeRoot">,
-  ): Promise<"idle" | "busy" | "protected"> {
-    if (!terminalManager || !options.isCheckoutUntrusted) return "protected";
-    const cwd = workspace.worktreeRoot ?? workspace.cwd;
-    if (await options.isCheckoutUntrusted(cwd)) return "protected";
-    const live = agentManager
-      .listAgents({ includeInternal: true })
-      .filter((agent) => agent.workspaceId === workspace.workspaceId);
-    const stored = await agentStorage.listByWorkspace(workspace.workspaceId);
-    if ([...live, ...stored].some(isIndependentLead)) return "protected";
-    if (
-      live.some(
-        (agent) =>
-          agent.lifecycle === "initializing" ||
-          agent.activeForegroundTurnId ||
-          agent.pendingPermissions.size > 0 ||
-          agentManager.hasInFlightRun(agent.id) ||
-          agentManager.listAgentBackgroundWork(agent.id).length > 0,
-      )
-    )
-      return "busy";
-    if ((await terminalManager.getTerminals(cwd)).length) return "busy";
-    return "idle";
+  const getCleanupRuntimeStatus = createCleanupRuntimeStatus({
+    agentManager,
+    agentStorage,
+    terminalManager,
+    isCheckoutUntrusted: options.isCheckoutUntrusted,
+  });
+
+  async function previewSelectedCleanupScope(
+    input: {
+      serverId?: string;
+      projectId?: string;
+      sourceWorkspaceId?: string;
+      afterWorkspaceId?: string;
+      limit: number;
+    },
+    signal?: AbortSignal,
+  ) {
+    const { serverId, projectId, sourceWorkspaceId, ...paging } = input;
+    if (!projectId || !sourceWorkspaceId || !(await authenticatedProjectLeadForDelegation())) {
+      throw new PaseoToolInputError(
+        "An authenticated Lead and exact destination project and source workspace are required.",
+      );
+    }
+    if (!serverId || serverId === options.serverId) {
+      const { workspaceRegistry, projectRegistry } = options;
+      if (!workspaceRegistry || !projectRegistry)
+        throw new PaseoToolInputError("Registered cleanup scopes are unavailable on this host.");
+      const source = await resolveRegisteredCleanupScope(
+        { workspaceRegistry, projectRegistry },
+        {
+          projectId,
+          sourceWorkspaceId,
+        },
+      );
+      return inspectWorkspaceCleanupPage({
+        registry: workspaceRegistry,
+        source,
+        ...paging,
+        getRuntimeStatus: getCleanupRuntimeStatus,
+        signal,
+      });
+    }
+    if (!options.hosts) throw new PaseoToolInputError("Connected hosts are not configured.");
+    const remote = await options
+      .hosts()
+      .use(
+        serverId,
+        (client) => client.previewWorkspaceCleanup({ projectId, sourceWorkspaceId, ...paging }),
+        signal,
+      );
+    if (!(await authenticatedProjectLeadForDelegation())) {
+      throw new PaseoToolInputError("The requesting Lead is no longer authorized.");
+    }
+    if (remote.projectId !== projectId || remote.sourceWorkspaceId !== sourceWorkspaceId)
+      throw new PaseoToolInputError("The destination returned a different cleanup scope.");
+    const { requestId: _requestId, ...page } = remote;
+    return { ...page, serverId };
   }
 
   registerTool(
@@ -2252,48 +2388,41 @@ function createToolCatalog(
     {
       title: "Inspect cleanup candidates (read only)",
       description:
-        "On the host that owns the project, classify that Lead's registered task workspaces without changing anything. Use this before discussing cleanup; never use archive_workspace or SSH as a preview. Merge evidence uses existing remote-tracking refs only; it does not fetch. A squash merge without ancestry is not proven and stays untouched. For another host, ask its connected project Lead to perform this read-only check.",
-      inputSchema: {
-        afterWorkspaceId: z.string().min(1).optional(),
+        "Classify registered task workspaces without changing anything. Use projectId and sourceWorkspaceId from list_workspaces to select a trusted project on this host, or add serverId for a connected host. Omit all three to inspect the current project. This is a read-only snapshot, not an archive grant. Merge evidence uses existing remote-tracking refs only; squash merges without ancestry remain unproven.",
+      inputSchema: z.strictObject({
+        serverId: z.string().min(1).max(180).optional(),
+        projectId: z.string().min(1).max(180).optional(),
+        sourceWorkspaceId: z.string().min(1).max(180).optional(),
+        afterWorkspaceId: z.string().min(1).max(180).optional(),
         limit: z.number().int().min(1).max(12).default(8),
-      },
+      }),
       outputSchema: {
+        serverId: z.string().optional(),
         projectId: z.string(),
+        sourceWorkspaceId: z.string().optional(),
         baseline: z.literal("local_remote_tracking_ref"),
         candidates: z.array(cleanupCandidate),
         nextAfterWorkspaceId: z.string().nullable(),
       },
     },
-    async ({ afterWorkspaceId, limit }, context) => {
+    async (input, context) => {
+      if (input.serverId || input.projectId || input.sourceWorkspaceId)
+        return {
+          content: [],
+          structuredContent: ensureValidJson(
+            await previewSelectedCleanupScope(input, context.signal),
+          ),
+        };
       const { registry, source } = await workspaceCleanupScope();
-      const rows = (await registry.listActive())
-        .filter((item) => isCleanupTask(item, source))
-        .sort((a, b) => {
-          if (a.workspaceId === b.workspaceId) return 0;
-          return a.workspaceId < b.workspaceId ? -1 : 1;
-        })
-        .filter((item) => !afterWorkspaceId || item.workspaceId > afterWorkspaceId);
-      const page = rows.slice(0, limit);
-      const candidates = [];
-      for (const workspace of page) {
-        candidates.push(
-          await inspectCleanupCandidate({
-            workspace,
-            source,
-            getRuntimeStatus: getCleanupRuntimeStatus,
-            signal: context.signal,
-          }),
-        );
-      }
-      return {
-        content: [],
-        structuredContent: ensureValidJson({
-          projectId: source.projectId,
-          baseline: "local_remote_tracking_ref",
-          candidates,
-          nextAfterWorkspaceId: rows.length > page.length ? page.at(-1)!.workspaceId : null,
-        }),
-      };
+      const { sourceWorkspaceId: _scope, ...page } = await inspectWorkspaceCleanupPage({
+        registry,
+        source,
+        afterWorkspaceId: input.afterWorkspaceId,
+        limit: input.limit,
+        getRuntimeStatus: getCleanupRuntimeStatus,
+        signal: context.signal,
+      });
+      return { content: [], structuredContent: ensureValidJson(page) };
     },
   );
 
@@ -2302,19 +2431,131 @@ function createToolCatalog(
     {
       title: "Archive only the workspace conversation",
       description:
-        "Archive one idle merged task's workspace record without removing its folder, branch, stored agent messages, or terminals. Only after an explicit request to archive, pass the exact workspace and both SHAs returned by inspect_workspace_cleanup. The owning Lead must call on the destination host; changed or missing evidence is blocked.",
-      inputSchema: {
+        "Archive one idle merged task's workspace record without removing its folder, branch, stored agent messages, or terminals. Only after an explicit request to archive, pass the exact workspace and both SHAs returned by inspect_workspace_cleanup. For another project use its exact projectId and sourceWorkspaceId from inspection; add serverId if remote. The owner must have delegated this exact task and action to the caller. A preview alone grants no mutation. Changed or missing evidence is blocked.",
+      inputSchema: z.strictObject({
+        serverId: z.string().min(1).max(180).optional(),
+        projectId: z.string().min(1).max(180).optional(),
+        sourceWorkspaceId: z.string().min(1).max(180).optional(),
         workspaceId: z.string().min(1),
         headSha: cleanupSha,
         baseSha: cleanupSha,
-      },
+      }),
       outputSchema: {
         workspaceId: z.string(),
         archived: z.literal(true),
         removedDirectory: z.literal(false),
       },
     },
-    async ({ workspaceId, headSha, baseSha }, context) => {
+    async ({ serverId, projectId, sourceWorkspaceId, workspaceId, headSha, baseSha }, context) => {
+      if (serverId && serverId !== options.serverId) {
+        const control = options.delegatedOperationControl;
+        const hosts = options.hosts?.();
+        const caller = resolveCallerAgent();
+        if (
+          !control ||
+          !hosts?.useConfidential ||
+          !options.agentCallerBound ||
+          !callerAgentId ||
+          !caller ||
+          caller.owner ||
+          !isIndependentLead(caller) ||
+          callerContext?.lockedCwd ||
+          !projectId ||
+          !sourceWorkspaceId
+        ) {
+          throw new PaseoToolInputError(
+            "Use an authenticated Lead and pass the exact remote project and source workspace from inspection.",
+          );
+        }
+        const reply = await control.runForBoundAgent(
+          callerAgentId,
+          {
+            action: "workspace.conversation.archive",
+            target: { destinationServerId: serverId, projectId, sourceWorkspaceId, workspaceId },
+          },
+          (credential, granted) =>
+            hosts.useConfidential!(
+              serverId,
+              (client) =>
+                client.archiveCleanupConversation({
+                  ...granted.subject,
+                  credential,
+                  projectId,
+                  sourceWorkspaceId,
+                  workspaceId,
+                  headSha,
+                  baseSha,
+                }),
+              context.signal,
+            ),
+        );
+        return { content: [], structuredContent: ensureValidJson(reply) };
+      }
+      if (projectId || sourceWorkspaceId) {
+        const {
+          delegatedOperationControl: control,
+          serverId: ownServerId,
+          workspaceRegistry,
+          projectRegistry,
+          workspaceArchiveOperations,
+          markWorkspaceArchiving,
+          clearWorkspaceArchiving,
+          emitWorkspaceUpdatesForWorkspaceIds,
+        } = options;
+        if (
+          !projectId ||
+          !sourceWorkspaceId ||
+          !ownServerId ||
+          !control ||
+          !workspaceRegistry?.archive ||
+          !projectRegistry ||
+          !workspaceArchiveOperations ||
+          !markWorkspaceArchiving ||
+          !clearWorkspaceArchiving ||
+          !emitWorkspaceUpdatesForWorkspaceIds ||
+          !callerAgentId ||
+          !(await authenticatedProjectLeadForDelegation())
+        )
+          throw new PaseoToolInputError(
+            "An authenticated Lead and exact destination scope are required.",
+          );
+        const reply = await control.runForBoundAgent(
+          callerAgentId,
+          {
+            action: "workspace.conversation.archive",
+            target: { destinationServerId: ownServerId, projectId, sourceWorkspaceId, workspaceId },
+          },
+          (credential, scope) =>
+            archiveVerifiedCleanupConversation({
+              registry: {
+                get: workspaceRegistry.get.bind(workspaceRegistry),
+                archive: workspaceRegistry.archive!.bind(workspaceRegistry),
+              },
+              workspaceId,
+              headSha,
+              baseSha,
+              resolveSource: () =>
+                resolveRegisteredCleanupScope(
+                  { workspaceRegistry, projectRegistry },
+                  { projectId, sourceWorkspaceId },
+                ),
+              getRuntimeStatus: getCleanupRuntimeStatus,
+              withCheckout: (checkout, run) =>
+                workspaceArchiveOperations.withCheckout(checkout, run),
+              markArchiving: markWorkspaceArchiving,
+              clearArchiving: clearWorkspaceArchiving,
+              publishUpdates: emitWorkspaceUpdatesForWorkspaceIds,
+              signal: context.signal,
+              assertCurrentGrant: () => {
+                if (!control.permits(credential, scope))
+                  throw new PaseoToolInputError(
+                    "A current exact destination owner grant is required for cleanup archive.",
+                  );
+              },
+            }),
+        );
+        return { content: [], structuredContent: ensureValidJson(reply) };
+      }
       const { registry, source } = await workspaceCleanupScope();
       const {
         workspaceArchiveOperations,
@@ -2386,6 +2627,77 @@ function createToolCatalog(
           removedDirectory: false,
         }),
       };
+    },
+  );
+
+  registerTool(
+    "archive_completed_workspace_checkout",
+    {
+      title: "Archive completed task and remove its checkout",
+      description:
+        "Remove exactly one reviewed, clean, idle managed task checkout on a connected host. Use only when the user requests checkout removal, not conversation-only archive, and with exact serverId, projectId, sourceWorkspaceId, workspaceId and SHAs from the cleanup preview. Requires the separate owner checkout grant. No force, external paths, branch removal, or teardown.",
+      inputSchema: z.strictObject({
+        serverId: z.string().min(1).max(180),
+        projectId: z.string().min(1).max(180),
+        sourceWorkspaceId: z.string().min(1).max(180),
+        workspaceId: z.string().min(1).max(180),
+        headSha: cleanupSha,
+        baseSha: cleanupSha,
+      }),
+      outputSchema: {
+        workspaceId: z.string(),
+        archived: z.boolean(),
+        removedDirectory: z.literal(true),
+      },
+    },
+    async ({ serverId, projectId, sourceWorkspaceId, workspaceId, headSha, baseSha }, context) => {
+      if (serverId && serverId !== options.serverId) {
+        const control = options.delegatedOperationControl;
+        const hosts = options.hosts?.();
+        const caller = resolveCallerAgent();
+        if (
+          !control ||
+          !hosts?.useConfidential ||
+          !options.agentCallerBound ||
+          !callerAgentId ||
+          !caller ||
+          caller.owner ||
+          !isIndependentLead(caller) ||
+          callerContext?.lockedCwd ||
+          !projectId ||
+          !sourceWorkspaceId
+        ) {
+          throw new PaseoToolInputError(
+            "Use an authenticated Lead and pass the exact remote project and source workspace from inspection.",
+          );
+        }
+        const reply = await control.runForBoundAgent(
+          callerAgentId,
+          {
+            action: "workspace.checkout.archive",
+            target: { destinationServerId: serverId, projectId, sourceWorkspaceId, workspaceId },
+          },
+          (credential, granted) =>
+            hosts.useConfidential!(
+              serverId,
+              (client) =>
+                client.archiveCleanupCheckout({
+                  ...granted.subject,
+                  credential,
+                  projectId,
+                  sourceWorkspaceId,
+                  workspaceId,
+                  headSha,
+                  baseSha,
+                }),
+              context.signal,
+            ),
+        );
+        return { content: [], structuredContent: ensureValidJson(reply) };
+      }
+      throw new PaseoToolInputError(
+        "Choose the exact connected destination host for this granted checkout operation.",
+      );
     },
   );
 
@@ -4173,13 +4485,32 @@ function createToolCatalog(
   );
 
   registerTool(
+    "update_delegated_remote_agent",
+    {
+      title: "Update a specifically delegated remote agent",
+      description:
+        "Use an existing owner grant to update one exact remote agent from list_agents. A model-only update preserves the provider. To hand off the same conversation to another provider, include provider and handoffPrompt; this starts the next turn only if the agent is idle. No generic metadata changes or permissions are available here.",
+      inputSchema: z.strictObject({
+        serverId: z.string().trim().min(1).max(180),
+        agentId: z.uuid(),
+        settings: z.strictObject({ model: z.string().trim().min(1).max(256) }),
+        provider: AgentProviderEnum.optional(),
+        handoffPrompt: z.string().trim().min(1).max(12000).optional(),
+      }),
+    },
+    ({ serverId, ...input }, context) => updateDelegatedAgent(serverId, input, context),
+  );
+
+  registerTool(
     "update_agent",
     {
       title: "Update agent",
       description:
-        "Update local agent settings or metadata. To switch the existing model of a linked project lead on another host, pass its serverId and agentId from list_project_leads and settings.model only. Keeps its conversation and provider; does not send a task.",
+        "Update local agent settings or metadata. On a connected host, use exact serverId, agentId and settings.model with an owner grant. Same-provider updates do not send a prompt. For an explicitly delegated provider handoff, also send provider and handoffPrompt to resume the existing conversation on the target provider.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
+        provider: AgentProviderEnum.optional(),
+        handoffPrompt: z.string().trim().min(1).max(12000).optional(),
         name: z.string().optional(),
         labels: z.record(z.string(), z.string()).optional().describe("Labels to set on the agent"),
         settings: UpdateAgentSettingsInputSchema.optional().describe(
@@ -4194,7 +4525,9 @@ function createToolCatalog(
         model: z.string().nullable().optional(),
       },
     },
-    async ({ agentId: requestedAgentId, name, labels, settings }) => {
+    async ({ agentId: requestedAgentId, name, labels, settings, provider, handoffPrompt }) => {
+      if (provider !== undefined || handoffPrompt !== undefined)
+        throw new PaseoToolInputError("Use the native provider switch for an agent on this host.");
       const agentId = await resolveToolAgentId(requestedAgentId);
       callerPolicy.assertMutableLabels(labels);
       await callerPolicy.assertLineage({ agentId }, "self-or-descendant", "update");
@@ -4360,7 +4693,7 @@ function createToolCatalog(
     {
       title: "List workspace scripts",
       description:
-        "List configured workspace scripts and their lifecycle, service port, active tunnel, health, and terminal ID.",
+        "List configured workspace scripts and lifecycle, service port, health, and terminal ID. Pass serverId and the registered workspaceId to inspect a connected host without returning tunnel endpoints.",
       inputSchema: {
         workspaceId: z.string().describe("Workspace ID whose configured scripts to list."),
       },
@@ -4436,8 +4769,10 @@ function createToolCatalog(
     "list_terminals",
     {
       title: "List terminals",
-      description: "List terminals for a working directory or across all working directories.",
+      description:
+        "List terminal metadata, never terminal output. Locally use cwd or all. On a connected host use serverId and the exact workspaceId; omit cwd and all.",
       inputSchema: {
+        workspaceId: z.string().trim().min(1).max(256).optional(),
         cwd: z
           .string()
           .optional()
@@ -4448,7 +4783,9 @@ function createToolCatalog(
         terminals: z.array(TerminalSummarySchema),
       },
     },
-    async ({ cwd, all }) => {
+    async ({ cwd, all, workspaceId }) => {
+      if (workspaceId !== undefined)
+        throw new PaseoToolInputError("Use cwd or all when listing terminals on this host.");
       if (!terminalManager) {
         throw new Error("Terminal manager is not configured");
       }

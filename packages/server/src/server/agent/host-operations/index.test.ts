@@ -1,5 +1,5 @@
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { createHostResolver, type HostOperations } from "./index.js";
 
@@ -423,4 +423,175 @@ test("remote createWorkspace strips null metadata keys before forwarding", async
     metadata?: Record<string, unknown>;
   };
   expect(request.metadata).toEqual({ issues: ["#1"] });
+});
+
+test("remote terminal metadata is bound to the exact destination workspace and omits contents", async () => {
+  const { client, socket } = await olderHost();
+  const original = socket.send.bind(socket);
+  socket.send = (data: string) => {
+    original(data);
+    const request = JSON.parse(data).message;
+    if (request?.type !== "list_terminals_request") return;
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: "session",
+        message: {
+          type: "list_terminals_response",
+          payload: {
+            requestId: request.requestId,
+            terminals: [
+              {
+                id: "exact",
+                name: "dev",
+                cwd: "/repo/older/subdir",
+                workspaceId: workspace.id,
+                title: "private output",
+              },
+              { id: "sibling", name: "sibling", cwd: "/repo/older/subdir", workspaceId: "other" },
+              { id: "old", name: "legacy", cwd: "/repo/older" },
+            ],
+          },
+        },
+      }),
+    });
+  };
+  const result = await resolverFor(client, null).use(
+    "srv_older",
+    (host) => host.listTerminals({ workspaceId: workspace.id }, {}),
+    { workspaceMetadataOnly: true },
+  );
+  expect(socket.requests.at(-1)).toMatchObject({
+    type: "list_terminals_request",
+    workspaceId: workspace.id,
+    cwd: workspace.workspaceDirectory,
+  });
+  expect(result.structuredContent).toEqual({
+    terminals: [{ id: "exact", name: "dev", cwd: "/repo/older/subdir" }],
+  });
+});
+
+test("legacy unscoped terminal metadata is not returned as workspace metadata", async () => {
+  const backend = {
+    findWorkspace: async () => workspace,
+    listTerminals: async () => ({
+      terminals: [{ id: "legacy", name: "older", cwd: "/repo/older" }],
+    }),
+  } as unknown as DaemonClient;
+  await expect(
+    resolverFor(backend, null).use(
+      "srv_older",
+      (host) => host.listTerminals({ workspaceId: workspace.id }, {}),
+      { workspaceMetadataOnly: true },
+    ),
+  ).rejects.toThrow("Update this host");
+});
+
+test("remote script metadata returns status but does not return proxy credentials or tunnel routes", async () => {
+  const script = {
+    scriptName: "dev",
+    type: "service",
+    hostname: "localhost",
+    port: 3000,
+    lifecycle: "running",
+    health: "healthy",
+    terminalId: "terminal",
+    publicProxyUrl: "https://proxy.invalid/sensitive",
+    proxyUrl: "https://proxy.invalid/sensitive",
+    localProxyUrl: "http://localhost/sensitive",
+    tunnel: { url: "https://proxy.invalid/sensitive" },
+  };
+  const backend = {
+    findWorkspace: async () => workspace,
+    listWorkspaceScripts: async () => ({
+      workspaceId: workspace.id,
+      scripts: [script],
+      error: null,
+    }),
+  } as unknown as DaemonClient;
+  const result = await resolverFor(backend, visibleCodexCaller).use(
+    "srv_older",
+    (host) => host.listWorkspaceScripts({ workspaceId: workspace.id }, {}),
+    { workspaceMetadataOnly: true },
+  );
+  expect(result.structuredContent).toEqual({
+    scripts: [
+      {
+        scriptName: "dev",
+        type: "service",
+        hostname: "localhost",
+        port: 3000,
+        lifecycle: "running",
+        health: "healthy",
+        terminalId: "terminal",
+        proxyUrl: null,
+      },
+    ],
+  });
+});
+
+test("metadata route requests workspace.read only and cannot inspect for a restricted worker", async () => {
+  const use = vi.fn(async (_serverId, action) =>
+    action({
+      findWorkspace: async () => workspace,
+      listTerminals: async () => {
+        throw new Error("Workspace read permission denied");
+      },
+    }),
+  );
+  const resolver = (mode: string, lockedCwd?: string) =>
+    createHostResolver({
+      serverId: "origin",
+      callerAgentId: "not-a-lead",
+      caller: () => ({ provider: "claude", background: false, currentModeId: mode }),
+      callerPolicy: {
+        assertMutableLabels() {},
+        async assertLineage() {},
+        async assertWithinCeiling() {},
+      },
+      local: {} as HostOperations,
+      hosts: () => ({
+        directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+        use,
+      }),
+      lockedCwd,
+    });
+  const list = (host: HostOperations) => host.listTerminals({ workspaceId: workspace.id }, {});
+  await expect(
+    resolver("project-write").use("srv_older", list, { workspaceMetadataOnly: true }),
+  ).rejects.toThrow("assigned project");
+  await expect(
+    resolver("auto", "/repo/this").use("srv_older", list, { workspaceMetadataOnly: true }),
+  ).rejects.toThrow("local working directory");
+  expect(use).not.toHaveBeenCalled();
+  await expect(
+    resolver("auto").use("srv_older", list, { workspaceMetadataOnly: true }),
+  ).rejects.toThrow("Workspace read permission denied");
+  expect(use).toHaveBeenCalledExactlyOnceWith("srv_older", expect.any(Function), undefined, [
+    "workspace.read",
+  ]);
+});
+
+test("broad remote requests and unverifiable registry IDs never call the metadata RPC", async () => {
+  const findWorkspace = vi.fn().mockResolvedValue({ ...workspace, id: "sibling" });
+  const listTerminals = vi.fn();
+  const listWorkspaceScripts = vi.fn();
+  const backend = { findWorkspace, listTerminals, listWorkspaceScripts } as unknown as DaemonClient;
+  const resolver = resolverFor(backend, visibleCodexCaller);
+  for (const params of [{ all: true }, { cwd: "/other" }, {}]) {
+    await expect(
+      resolver.use("srv_older", (host) => host.listTerminals(params, {}), {
+        workspaceMetadataOnly: true,
+      }),
+    ).rejects.toThrow();
+  }
+  expect(findWorkspace).not.toHaveBeenCalled();
+  await expect(
+    resolver.use(
+      "srv_older",
+      (host) => host.listWorkspaceScripts({ workspaceId: workspace.id }, {}),
+      { workspaceMetadataOnly: true },
+    ),
+  ).rejects.toThrow("exact active destination workspace");
+  expect(listTerminals).not.toHaveBeenCalled();
+  expect(listWorkspaceScripts).not.toHaveBeenCalled();
 });

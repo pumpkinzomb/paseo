@@ -1,3 +1,4 @@
+import { OwnerDelegatedOperationControl } from "./agent/owner-delegated-operation-control.js";
 import { recoverTaskCompletion } from "./workspace-task-finalization.js";
 import { prepareTaskCompletionCancellations } from "./private-files.js";
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
@@ -1865,9 +1866,57 @@ async function assemblePaseoDaemon({
     idleRuntimeCleanup,
   );
 
+  const delegatedOperationControl = new OwnerDelegatedOperationControl<() => boolean, string>({
+    serverId,
+    verifiedOwner: (source) => source(),
+    boundAgentId: (id) => id || null,
+    registeredTarget: async (target) => {
+      const targetWorkspace = await workspaceRegistry?.get(target.workspaceId);
+      if (
+        !targetWorkspace ||
+        targetWorkspace.archivedAt ||
+        targetWorkspace.untrustedSource ||
+        targetWorkspace.projectId !== target.projectId
+      )
+        return false;
+      if (target.sourceWorkspaceId) {
+        const parent = await workspaceRegistry?.get(target.sourceWorkspaceId);
+        if (
+          !parent ||
+          parent.projectId !== target.projectId ||
+          parent.archivedAt ||
+          parent.untrustedSource
+        )
+          return false;
+      }
+      if (target.agentId) {
+        const record = await agentStorage.get(target.agentId);
+        const targetAgent = agentManager.getAgent(target.agentId) ?? record;
+        return Boolean(
+          targetAgent &&
+          targetAgent.workspaceId === target.workspaceId &&
+          !targetAgent.internal &&
+          !record?.archivedAt,
+        );
+      }
+      return true;
+    },
+    registeredLead: async (id) => {
+      const record = await agentStorage.get(id);
+      const lead = agentManager.getAgent(id) ?? record;
+      return Boolean(
+        lead?.workspaceId &&
+        !lead.owner &&
+        !lead.internal &&
+        !record?.archivedAt &&
+        isIndependentLead(lead),
+      );
+    },
+  });
   const createAgentToolHostDependencies = (
     runtime: PaseoToolRuntimeContext & { agentCallerBound?: boolean },
   ): PaseoToolHostDependencies => ({
+    delegatedOperationControl,
     agentCallerBound: runtime.agentCallerBound === true,
     workspaceProvisioning,
     declareTaskCompletion: async (workspaceId, headSha, callerAgentId, review) => {
@@ -2270,6 +2319,7 @@ async function assemblePaseoDaemon({
                 relayConfig: dependencies.serverFeatureOverrides?.relayConfig,
                 startPaused: true,
                 isolatedOwnerStorageProjectIds: dependencies.isolatedOwnerStorageProjectIds,
+                delegatedOperationControl,
               },
               workspaceAutoName,
               workspaceRuntimeStore,

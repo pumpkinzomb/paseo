@@ -878,12 +878,22 @@ describe("ForgeService", () => {
     const cwd = mkdtempSync(join(tmpdir(), "paseo-fork-pr-"));
     try {
       execFileSync("git", ["init", "-q"], { cwd });
-      execFileSync("git", ["remote", "add", "origin", "https://github.com/example/paseo.git"], { cwd });
-      execFileSync("git", ["remote", "add", "canonical", "git@github.com:getpaseo/paseo.git"], { cwd });
+      execFileSync("git", ["remote", "add", "origin", "https://github.com/example/paseo.git"], {
+        cwd,
+      });
+      execFileSync("git", ["remote", "add", "canonical", "git@github.com:getpaseo/paseo.git"], {
+        cwd,
+      });
       const fixture = createRunner([repoViewJson(), pullRequestCheckoutTargetJson()]);
-      const service = createGitHubService({ runner: fixture.runner, resolveGhPath: async () => "/usr/bin/gh" });
-      await expect(service.getPullRequestCheckoutTarget?.({ cwd, number: 526 }))
-        .resolves.toMatchObject({ checkoutRefs: [{ remoteName: "canonical", remoteRef: "refs/pull/526/head" }] });
+      const service = createGitHubService({
+        runner: fixture.runner,
+        resolveGhPath: async () => "/usr/bin/gh",
+      });
+      await expect(
+        service.getPullRequestCheckoutTarget?.({ cwd, number: 526 }),
+      ).resolves.toMatchObject({
+        checkoutRefs: [{ remoteName: "canonical", remoteRef: "refs/pull/526/head" }],
+      });
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
@@ -1022,6 +1032,50 @@ describe("ForgeService", () => {
     expect(currentPullRequestStatusCalls(runner.calls)).toHaveLength(2);
     expect(reads.map((read) => read.reason)).toEqual([undefined, "self-heal-github"]);
 
+    subscription?.unsubscribe();
+    service.dispose?.();
+  });
+
+  it("stops background PR polling when gh is missing and resumes after an explicit successful refresh", async () => {
+    let now = 0;
+    let available = false;
+    const resolveGhPath = vi.fn(async () => (available ? "/usr/bin/gh" : null));
+    const runner = createRunner([
+      currentPullRequestJson({}),
+      currentPullRequestGithubFactsJson(),
+      currentPullRequestJson({}),
+      currentPullRequestGithubFactsJson(),
+    ]);
+    const service = createGitHubService({
+      ttlMs: 0,
+      runner: runner.runner,
+      resolveGhPath,
+      resolveRepoHost: async () => null,
+      resolveRepoSlug: async () => null,
+      now: () => now,
+    });
+    const errors: unknown[] = [];
+    const target = { cwd: "/repo", headRef: "trader-missing-gh" };
+    const subscription = service.retainCurrentPullRequestStatusPoll?.({
+      ...target,
+      onError: (error) => errors.push(error),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await flushMicrotasks();
+    expect(errors).toEqual([expect.any(GitHubCliMissingError)]);
+    const attempts = resolveGhPath.mock.calls.length;
+    now += 30 * 60_000;
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(resolveGhPath).toHaveBeenCalledTimes(attempts);
+    expect(runner.calls).toHaveLength(0);
+
+    available = true;
+    await service.getCurrentPullRequestStatus({ ...target, force: true, reason: "user refresh" });
+    expect(currentPullRequestStatusCalls(runner.calls)).toHaveLength(1);
+    now += EXPECTED_GITHUB_SLOW_POLL_MS;
+    await vi.advanceTimersByTimeAsync(EXPECTED_GITHUB_SLOW_POLL_MS);
+    expect(currentPullRequestStatusCalls(runner.calls)).toHaveLength(2);
+    expect(errors).toHaveLength(1);
     subscription?.unsubscribe();
     service.dispose?.();
   });

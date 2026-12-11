@@ -1,17 +1,47 @@
 import { createProviderImageStore } from "./providers/provider-image-output.js";
-import { CascadeDeletePartialError, planCascadeDelete, type CascadeDeleteNode, type CascadeDeleteScope } from "./cascade-delete.js";
+import {
+  CascadeDeletePartialError,
+  planCascadeDelete,
+  type CascadeDeleteNode,
+  type CascadeDeleteScope,
+} from "./cascade-delete.js";
 import { applyLeadInstructionProfile } from "./lead-instruction-profile.js";
-import { readSelfDevelopmentPolicy, assertSelfDevelopmentCwd, selfDevelopmentPrompt } from "./self-development-policy.js";
-import { ensureManagedDependenciesReady, needsManagedDependencyCheck } from "../../utils/managed-dependencies-ready.js";
-import { LEAD_OBJECTIVE_KEY, parseLeadObjectiveCommand, readLeadObjective, updateLeadObjective, withLeadObjective } from "./lead-objective.js";
-import { isSameUsageLaunch, type UsageLaunchIdentity, type UsageAccountLocator } from "./stored-usage-account.js";
+import {
+  readSelfDevelopmentPolicy,
+  assertSelfDevelopmentCwd,
+  selfDevelopmentPrompt,
+} from "./self-development-policy.js";
+import {
+  ensureManagedDependenciesReady,
+  needsManagedDependencyCheck,
+} from "../../utils/managed-dependencies-ready.js";
+import {
+  LEAD_OBJECTIVE_KEY,
+  parseLeadObjectiveCommand,
+  readLeadObjective,
+  updateLeadObjective,
+  withLeadObjective,
+} from "./lead-objective.js";
+import {
+  isSameUsageLaunch,
+  type UsageLaunchIdentity,
+  type UsageAccountLocator,
+} from "./stored-usage-account.js";
 import { UpdateAdmissionFence, UpdateBlocked, UpdateRuntimeVeto } from "../update-quiescence.js";
-import { InstalledUpdateBackgroundInventory, InstalledUpdateRunDrain } from "./installed-update-run-drain.js";
+import {
+  InstalledUpdateBackgroundInventory,
+  InstalledUpdateRunDrain,
+} from "./installed-update-run-drain.js";
 import { PASEO_OPERATION_RECOVERY } from "./operation-recovery.js";
 import { detachedCodexLeadDirectory } from "./providers/codex/lead-runtime.js";
 import { ProjectLeadRequests, type ProjectLeadDirection } from "./project-lead-requests.js";
 import { ACCOUNT_PROFILE_ENV } from "./account-profile.js";
-import { chooseAccountProfile, type AccountPoolBinding, type AccountRoutePolicy, type AccountRouteProfile } from "./account-profile-router.js";
+import {
+  chooseAccountProfile,
+  type AccountPoolBinding,
+  type AccountRoutePolicy,
+  type AccountRouteProfile,
+} from "./account-profile-router.js";
 import {
   isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
@@ -38,7 +68,11 @@ import { avatarReactionMessages } from "./avatar-reaction.js";
 import { resolveLeadPersona } from "../default-assistant/persona.js";
 import { NativeAvatarStream } from "./native-avatar-stream.js";
 import { withAvatarContext, withAvatarDialogue } from "./avatar-context.js";
-import type { AvatarExpressionCue, AvatarExpressionInput, AvatarPresenceInput } from "@getpaseo/protocol/avatar-expression";
+import type {
+  AvatarExpressionCue,
+  AvatarExpressionInput,
+  AvatarPresenceInput,
+} from "@getpaseo/protocol/avatar-expression";
 import { AvatarExpressionRuntime } from "./avatar-expression.js";
 import type {
   AttachedAgentTool,
@@ -46,12 +80,23 @@ import type {
   SessionOpenAgentFacts,
 } from "../plugins/agent-tools.js";
 import { LaunchWrapUnsupportedError, ProviderOptionsValidationError } from "./provider-options.js";
-import { inspectTaskArtifacts, removeTaskArtifacts, type TaskArtifactOwner, type AgentToolResult } from "@getpaseo/plugin/server";
+import {
+  inspectTaskArtifacts,
+  removeTaskArtifacts,
+  type TaskArtifactOwner,
+  type AgentToolResult,
+} from "@getpaseo/plugin/server";
 import { WorkspaceTaskFinalizationGate } from "../workspace-task-finalization-gate.js";
 import { captureStoredSessionContext, readStoredSessionContext } from "./stored-session-context.js";
 import { planNativeSessionDeletion } from "./native-session-deletion.js";
-import { assertNativeTaskCascadeOwned, orderNativeTaskCleanup } from "./native-task-cleanup-plan.js";
-import { deleteNativeSessionsBeforeRecords, type NativeDeletionReceipt } from "./native-session-deletion-transaction.js";
+import {
+  assertNativeTaskCascadeOwned,
+  orderNativeTaskCleanup,
+} from "./native-task-cleanup-plan.js";
+import {
+  deleteNativeSessionsBeforeRecords,
+  type NativeDeletionReceipt,
+} from "./native-session-deletion-transaction.js";
 import type { RuntimeCleanupCandidate } from "./idle-runtime-cleanup/index.js";
 import { AgentNotFoundError, ensureAgentLoaded } from "./agent-loading.js";
 import { AgentTurnBusyError, AgentTurnChangedError } from "./agent-prompt.js";
@@ -326,6 +371,12 @@ export interface SwitchAgentProviderInput {
    * that is disabled or unavailable leaves the turn running.
    */
   interruptRunning?: boolean;
+  /** Revalidate delegated identity and authorization before launch and commit. */
+  assertSourceCurrent?: (record: {
+    provider: AgentProvider;
+    workspaceId?: string | null;
+    internal?: boolean;
+  }) => void;
   /**
    * Optional hook invoked while the switch still holds exclusive admission on `agentId`,
    * after the target session is registered. Callers pass `switchReservationToken` into
@@ -456,9 +507,13 @@ function supportsDetachedConversation(
   // Preserve independent Lead recovery. Extend it to ordinary conversations only
   // for external-volume paths, not a genuinely deleted internal working directory.
   // Delegated workers and custom adapter aliases must never take the fallback.
-  return (provider === "codex" || provider === "claude") &&
-    !agent.owner && !agent.internal && !isDelegatedAgent(agent) &&
-    (cwd.startsWith("/Volumes/") || isIndependentLead(agent));
+  return (
+    (provider === "codex" || provider === "claude") &&
+    !agent.owner &&
+    !agent.internal &&
+    !isDelegatedAgent(agent) &&
+    (cwd.startsWith("/Volumes/") || isIndependentLead(agent))
+  );
 }
 
 async function externalConversationDirectoryMissing(cwd: string): Promise<boolean> {
@@ -673,7 +728,10 @@ export interface AgentManagerOptions {
   workspaceIsActive?: (workspaceId: string) => Promise<boolean>;
   leadAccountRouting?: {
     resolvePolicy(workspaceId: string, provider: AgentProvider): Promise<AccountRoutePolicy | null>;
-    probe(profile: string, scope: NonNullable<Awaited<ReturnType<NonNullable<AgentClient["accountProfileUsageScope"]>>>>): Promise<AccountRouteProfile | null>;
+    probe(
+      profile: string,
+      scope: NonNullable<Awaited<ReturnType<NonNullable<AgentClient["accountProfileUsageScope"]>>>>,
+    ): Promise<AccountRouteProfile | null>;
   };
   onAgentAttention?: AgentAttentionCallback;
   onWorkspaceStateMayHaveChanged?: (params: { cwd: string }) => void;
@@ -1351,7 +1409,10 @@ export class AgentManager {
   private readonly providerDefinitions = new Map<AgentProvider, ProviderEnabledFlag>();
   private readonly agents = new Map<string, LiveManagedAgent>();
   readonly updateAdmission: UpdateAdmissionFence;
-  private readonly installedUpdateDrains = new Map<string, (source: AgentSession | undefined, event: AgentStreamEvent) => boolean>();
+  private readonly installedUpdateDrains = new Map<
+    string,
+    (source: AgentSession | undefined, event: AgentStreamEvent) => boolean
+  >();
   private leadPersona: string | undefined;
   private readonly avatarReactionOwners = new Map<string, AbortController>();
   private readonly nativeAvatarStreams = new Map<
@@ -1398,7 +1459,10 @@ export class AgentManager {
   private readonly runs = new AgentRunState();
   private readonly leadCompactionGate = new LeadCompactionGate();
   private readonly automaticCompactionSamples = new WeakMap<AgentSession, number>();
-  private readonly leadCompactionRequests = new Map<string, { turnId: string; session: AgentSession; sessionId: string }>();
+  private readonly leadCompactionRequests = new Map<
+    string,
+    { turnId: string; session: AgentSession; sessionId: string }
+  >();
   private readonly subscribers = new Set<SubscriptionRecord>();
   private readonly stopListeners = new Set<(agentId: string) => void>();
   private readonly usageListeners = new Set<UsageObservedListener>();
@@ -1409,7 +1473,9 @@ export class AgentManager {
   private readonly previousStatuses = new Map<string, AgentLifecycleStatus>();
   private readonly backgroundTasks = new Set<Promise<void>>();
   private readonly agentRegistrationTasks = new Set<Promise<void>>();
-  private readonly workspaceRegistrationAdmissions = new AsyncLocalStorage<Map<string, () => void>>();
+  private readonly workspaceRegistrationAdmissions = new AsyncLocalStorage<
+    Map<string, () => void>
+  >();
   private readonly unresolvedRegistrationClosures = new Set<string>();
   private readonly deletingSessionWorkspaces = new Set<string>();
   private readonly inFlightAgentCloses = new Map<string, Promise<void>>();
@@ -1474,9 +1540,10 @@ export class AgentManager {
 
   constructor(options: AgentManagerOptions) {
     this.paseoHome = options.paseoHome;
-    if (this.paseoHome) this.projectLeadRequests = new ProjectLeadRequests(
-      resolve(this.paseoHome, "project-lead-link-requests.json"),
-    );
+    if (this.paseoHome)
+      this.projectLeadRequests = new ProjectLeadRequests(
+        resolve(this.paseoHome, "project-lead-link-requests.json"),
+      );
     this.workspaceIsActive = options.workspaceIsActive;
     this.leadAccountRouting = options.leadAccountRouting;
     this.updateAdmission = options.updateAdmission ?? new UpdateAdmissionFence();
@@ -1607,8 +1674,8 @@ export class AgentManager {
    */
   async reloadStalePluginSession(agentId: string): Promise<void> {
     if (!(await this.needsPluginSessionReload(agentId))) return;
-    await this.trackAgentRegistrationOperation(
-      () => this.runLifecycleMutation(agentId, async () => {
+    await this.trackAgentRegistrationOperation(() =>
+      this.runLifecycleMutation(agentId, async () => {
         if (!(await this.needsPluginSessionReload(agentId))) return;
         const session = this.getAgent(agentId)?.session;
         if (!session || !(await this.canStopPluginSession(agentId, session))) return;
@@ -2333,33 +2400,57 @@ export class AgentManager {
       const head = await this.timeline.describe(scope);
       if (!head || head.rewind || head.providerSwitch)
         throw new Error("This conversation is changing. Reply normally.");
-      const matches = (await this.timeline.readRows(scope)).filter((row) =>
-        row.seq > head.activeSegmentStartSeq &&
-        row.item.type === "user_message" &&
-        row.turnId === turnId && row.item.clientMessageId &&
-        !row.rejected && !row.item.source && !row.item.avatarGesture && !row.item.avatarAction,
+      const matches = (await this.timeline.readRows(scope)).filter(
+        (row) =>
+          row.seq > head.activeSegmentStartSeq &&
+          row.item.type === "user_message" &&
+          row.turnId === turnId &&
+          row.item.clientMessageId &&
+          !row.rejected &&
+          !row.item.source &&
+          !row.item.avatarGesture &&
+          !row.item.avatarAction,
       );
       // A steer can attach more than one human prompt to a turn: do not guess.
       const row = matches.length === 1 ? matches[0] : undefined;
       if (!row?.providerMessageId || row.item.type !== "user_message")
-        throw new Error("The current user message has no stable provider identity for a reaction. Reply normally.");
+        throw new Error(
+          "The current user message has no stable provider identity for a reaction. Reply normally.",
+        );
       if (row.item.leadReaction === emoji) return { reacted: true as const, emoji };
       const isCurrent = () => {
         const current = this.agents.get(agentId);
-        return current?.session === session && current.activeForegroundTurnId === turnId &&
-          !current.internal && !current.owner && !this.historySessions.has(session);
+        return (
+          current?.session === session &&
+          current.activeForegroundTurnId === turnId &&
+          !current.internal &&
+          !current.owner &&
+          !this.historySessions.has(session)
+        );
       };
-      await this.requireRegistry().saveLeadMessageReaction(agentId, {
-        sessionId, provider: agent.provider, messageId: row.providerMessageId, emoji,
-      }, () => {
-        if (!isCurrent()) throw new Error("The active user message changed.");
-      });
+      await this.requireRegistry().saveLeadMessageReaction(
+        agentId,
+        {
+          sessionId,
+          provider: agent.provider,
+          messageId: row.providerMessageId,
+          emoji,
+        },
+        () => {
+          if (!isCurrent()) throw new Error("The active user message changed.");
+        },
+      );
       const revision = await this.timeline.setLeadMessageReaction(scope, {
-        seq: row.seq, reaction: emoji, epoch: head.epoch, admits: isCurrent,
+        seq: row.seq,
+        reaction: emoji,
+        epoch: head.epoch,
+        admits: isCurrent,
       });
       if (!revision) throw new Error("The active user message changed.");
       this.dispatch({
-        type: "timeline_replacement", agentId, epoch: revision.epoch,
+        type: "timeline_replacement",
+        agentId,
+        epoch: revision.epoch,
         retirementCount: revision.retirementCount,
       });
       return { reacted: true as const, emoji };
@@ -2629,7 +2720,10 @@ export class AgentManager {
     await session.stopBackgroundWork(providerItemId);
   }
 
-  async readOriginalLeadHistory(handle: AgentPersistenceHandle, options: { allowSourceRoot: boolean }) {
+  async readOriginalLeadHistory(
+    handle: AgentPersistenceHandle,
+    options: { allowSourceRoot: boolean },
+  ) {
     if (handle.provider !== "codex") return null;
     return (await this.clients.get("codex")?.readOriginalLeadHistory?.(handle, options)) ?? null;
   }
@@ -2688,15 +2782,21 @@ export class AgentManager {
     options: CreateAgentOptions,
   ): Promise<ManagedAgent> {
     // A fork/new agent is never implicitly a coordinator.
-    if (options.metadata && (Object.hasOwn(options.metadata, PROJECT_LEAD_LINKS_KEY) ||
-        Object.hasOwn(options.metadata, REMOTE_PROJECT_LEADS_KEY))) {
-      const { [PROJECT_LEAD_LINKS_KEY]: _link, [REMOTE_PROJECT_LEADS_KEY]: _remote, ...metadata } =
-        options.metadata;
+    if (
+      options.metadata &&
+      (Object.hasOwn(options.metadata, PROJECT_LEAD_LINKS_KEY) ||
+        Object.hasOwn(options.metadata, REMOTE_PROJECT_LEADS_KEY))
+    ) {
+      const {
+        [PROJECT_LEAD_LINKS_KEY]: _link,
+        [REMOTE_PROJECT_LEADS_KEY]: _remote,
+        ...metadata
+      } = options.metadata;
       options = { ...options, metadata };
     }
     const resolvedAgentId = validateAgentId(agentId ?? this.idFactory(), "createAgent");
-    return this.trackAgentRegistrationOperation(
-      () => this.runLifecycleMutation(resolvedAgentId, () =>
+    return this.trackAgentRegistrationOperation(() =>
+      this.runLifecycleMutation(resolvedAgentId, () =>
         this.createAgentInternal(config, resolvedAgentId, options),
       ),
     );
@@ -2709,8 +2809,8 @@ export class AgentManager {
    */
   createAgentFromRecord(agentId: string): Promise<ManagedAgent> {
     const resolvedAgentId = validateAgentId(agentId, "createAgentFromRecord");
-    return this.trackAgentRegistrationOperation(
-      () => this.runLifecycleMutation(resolvedAgentId, async () => {
+    return this.trackAgentRegistrationOperation(() =>
+      this.runLifecycleMutation(resolvedAgentId, async () => {
         const record = await this.requireRegistry().get(resolvedAgentId);
         if (!record) throw new AgentNotFoundError(resolvedAgentId);
         const config = buildSessionConfig(record, {
@@ -2748,7 +2848,11 @@ export class AgentManager {
       history?: "discard" | "keep";
       restoring?: true;
       accountPoolBinding?: AccountPoolBinding;
-      verifyContinuation?: (client: AgentClient, config: AgentSessionConfig, env?: Record<string, string>) => Promise<void>;
+      verifyContinuation?: (
+        client: AgentClient,
+        config: AgentSessionConfig,
+        env?: Record<string, string>,
+      ) => Promise<void>;
     } = {},
   ): Promise<ManagedAgent> {
     return this.launchAgent(resolvedAgentId, () =>
@@ -2788,7 +2892,10 @@ export class AgentManager {
       options = { ...options, env: request.env, metadata: request.metadata ?? options.metadata };
     }
     if (this.selfDevelopmentPolicyConfig && !origin.restoring) {
-      await assertSelfDevelopmentCwd(await readSelfDevelopmentPolicy(this.selfDevelopmentPolicyConfig), config.cwd);
+      await assertSelfDevelopmentCwd(
+        await readSelfDevelopmentPolicy(this.selfDevelopmentPolicyConfig),
+        config.cwd,
+      );
     }
     if (origin.history === "keep") this.discardRuntimeState(resolvedAgentId);
     else await this.deleteAgentState(resolvedAgentId);
@@ -2821,15 +2928,21 @@ export class AgentManager {
       },
     );
     await origin?.verifyContinuation?.(client, launchConfig, launchContext.env);
-    const selectedAccount = origin?.verifyContinuation ? origin.accountPoolBinding :
-      !origin?.restoring &&
-      isIndependentLead({
-        labels: options.labels ?? {},
-        workspaceId: options.workspaceId,
-        internal: storedConfig.internal,
-        background: options.background,
-      }) &&
-      (await this.selectNewLeadAccount(client, launchConfig, launchContext.env, options.workspaceId));
+    const selectedAccount = origin?.verifyContinuation
+      ? origin.accountPoolBinding
+      : !origin?.restoring &&
+        isIndependentLead({
+          labels: options.labels ?? {},
+          workspaceId: options.workspaceId,
+          internal: storedConfig.internal,
+          background: options.background,
+        }) &&
+        (await this.selectNewLeadAccount(
+          client,
+          launchConfig,
+          launchContext.env,
+          options.workspaceId,
+        ));
     if (selectedAccount) {
       launchContext.env = { ...launchContext.env, [ACCOUNT_PROFILE_ENV]: selectedAccount.id };
       options = { ...options, env: { ...options.env, [ACCOUNT_PROFILE_ENV]: selectedAccount.id } };
@@ -2880,8 +2993,8 @@ export class AgentManager {
       agentId ?? this.idFactory(),
       "resumeAgentFromPersistence",
     );
-    return this.trackAgentRegistrationOperation(
-      () => this.runLifecycleMutation(resolvedAgentId, () =>
+    return this.trackAgentRegistrationOperation(() =>
+      this.runLifecycleMutation(resolvedAgentId, () =>
         this.resumeAgentFromPersistenceInternal(
           handle,
           overrides,
@@ -3006,10 +3119,16 @@ export class AgentManager {
       launchEnv,
       accountPoolBinding: record?.accountPoolBinding,
       persistence: effectiveResumeHandle,
-      lastUsage: record &&
+      lastUsage:
+        record &&
         effectiveResumeHandle.provider === handle.provider &&
         effectiveResumeHandle.sessionId === handle.sessionId
-          ? await this.readHistoricalSessionContext(record, handle.provider, handle.sessionId, storedConfig.model ?? null)
+          ? await this.readHistoricalSessionContext(
+              record,
+              handle.provider,
+              handle.sessionId,
+              storedConfig.model ?? null,
+            )
           : undefined,
       restoring: true,
       importMissingHistory: true,
@@ -3025,8 +3144,8 @@ export class AgentManager {
     labels?: Record<string, string>;
   }): Promise<ManagedAgent> {
     const resolvedAgentId = validateAgentId(this.idFactory(), "importProviderSession");
-    return this.trackAgentRegistrationOperation(
-      () => this.launchAgent(resolvedAgentId, () => this.importAgentSession(input, resolvedAgentId)),
+    return this.trackAgentRegistrationOperation(() =>
+      this.launchAgent(resolvedAgentId, () => this.importAgentSession(input, resolvedAgentId)),
     );
   }
 
@@ -3130,8 +3249,8 @@ export class AgentManager {
     overrides?: Partial<AgentSessionConfig>,
     options?: { rehydrateFromDisk?: boolean; requireVoiceSpeak?: boolean },
   ): Promise<ManagedAgent> {
-    return this.trackAgentRegistrationOperation(
-      () => this.runLifecycleMutation(agentId, async () => {
+    return this.trackAgentRegistrationOperation(() =>
+      this.runLifecycleMutation(agentId, async () => {
         await this.reconcilePendingProviderSwitchUnlocked(agentId);
         return (await this.reloadSession(agentId, overrides, options)).agent;
       }),
@@ -3212,8 +3331,8 @@ export class AgentManager {
       this.activeProviderSwitches.set(resolvedAgentId, entries);
     }
     entries.add(activeSwitch);
-    return this.trackAgentRegistrationOperation(
-      () => this.runLifecycleMutation(resolvedAgentId, () =>
+    return this.trackAgentRegistrationOperation(() =>
+      this.runLifecycleMutation(resolvedAgentId, () =>
         this.launchAgent(resolvedAgentId, () =>
           this.switchAgentProviderUnlocked(resolvedAgentId, input, markHandedOff),
         ),
@@ -3240,23 +3359,35 @@ export class AgentManager {
 
   private assertWorkspaceNotDeleting(workspaceId: string | undefined): void {
     if (workspaceId && this.deletingSessionWorkspaces.has(workspaceId))
-      throw new Error("This workspace is being updated. Retry opening the session after it finishes.");
+      throw new Error(
+        "This workspace is being updated. Retry opening the session after it finishes.",
+      );
   }
 
-  private async assertWorkspaceAvailableForNewProvider(workspaceId: string | undefined): Promise<void> {
+  private async assertWorkspaceAvailableForNewProvider(
+    workspaceId: string | undefined,
+  ): Promise<void> {
     this.assertWorkspaceNotDeleting(workspaceId);
     if (workspaceId && this.workspaceIsActive && !(await this.workspaceIsActive(workspaceId)))
       throw new Error("This session group was removed or archived. Choose an active workspace.");
     this.assertWorkspaceNotDeleting(workspaceId);
   }
 
-  async withWorkspaceSessionDeletion<T>(workspaceId: string, operation: () => Promise<T>): Promise<T> {
+  async withWorkspaceSessionDeletion<T>(
+    workspaceId: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
     this.assertWorkspaceNotDeleting(workspaceId);
     if (this.agentRegistrationTasks.size > 0)
-      throw new Error("Sessions are still registering. Finish opening them before changing the workspace.");
+      throw new Error(
+        "Sessions are still registering. Finish opening them before changing the workspace.",
+      );
     this.deletingSessionWorkspaces.add(workspaceId);
-    try { return await operation(); }
-    finally { this.deletingSessionWorkspaces.delete(workspaceId); }
+    try {
+      return await operation();
+    } finally {
+      this.deletingSessionWorkspaces.delete(workspaceId);
+    }
   }
 
   private assertSourceAgentIdleForSwitch(
@@ -3544,9 +3675,22 @@ export class AgentManager {
 
     const scope: TimelineScope = { agentId };
     const storedRecord = this.registry ? await this.registry.get(agentId) : null;
+    const currentSource = this.agents.get(agentId) ?? storedRecord;
+    if (input.assertSourceCurrent) {
+      if (!currentSource || storedRecord?.archivedAt)
+        throw new Error("Delegated switch target changed");
+      input.assertSourceCurrent(currentSource);
+    }
     if (input.interruptRunning) await this.interruptRunForSwitch(agentId, input.toProvider);
     const existingLive = await this.ensureSourceAgentReadyForSwitch(agentId, scope, storedRecord);
     const source = await this.extractSwitchSourceContext(agentId, existingLive, storedRecord);
+    const recheckSource = () =>
+      input.assertSourceCurrent?.({
+        provider: source.fromProvider,
+        workspaceId: source.workspaceId,
+        internal: source.internal,
+      });
+    recheckSource();
     this.reserveWorkspaceProviderRegistration(source.workspaceId);
     if (input.toProvider === source.fromProvider) {
       const resumed = await this.tryResumeCommittedEmptySegmentSwitch(
@@ -3599,7 +3743,7 @@ export class AgentManager {
           background: source.background,
           labels: source.labels,
           metadata: source.metadata,
-          approveProjectResources: true,
+          approveProjectResources: !input.assertSourceCurrent,
           internal: source.internal,
         },
       );
@@ -3609,6 +3753,7 @@ export class AgentManager {
         own: storedConfig.providerOptions,
       });
 
+      recheckSource();
       targetSession = await targetClient.createSession(providerLaunchConfig, launchContext);
       await this.requireExternalMcpSupport(targetSession, providerLaunchConfig, launchContext);
       const targetRuntimeInfo = await targetSession.getRuntimeInfo().catch(() => undefined);
@@ -3632,6 +3777,7 @@ export class AgentManager {
         input.toProvider,
       );
 
+      recheckSource();
       intent = await this.timeline.beginProviderSwitch(scope, {
         messageId: input.messageId,
         fromProvider: source.fromProvider,
@@ -3643,6 +3789,7 @@ export class AgentManager {
         context: handoff.summary,
       });
 
+      recheckSource();
       await this.closeLiveSessionForSwitch(existingLive, agentId);
       closedExisting = existingLive !== null;
       this.assertAcceptingAgentRegistrations();
@@ -3657,6 +3804,7 @@ export class AgentManager {
         toSessionId: targetPersistence?.sessionId ?? null,
         context: handoff.summary,
       };
+      recheckSource();
       const markerSeq = await this.commitProviderSwitchMarker(
         agentId,
         scope,
@@ -3807,9 +3955,14 @@ export class AgentManager {
         env: existing.launchEnv,
         labels: existing.labels,
         recoverMissingConversationDirectory: Boolean(
-          supportsDetachedConversation(handle?.provider, {
-            ...existing, internal: existing.internal || existing.config.internal,
-          }, refreshConfig.cwd),
+          supportsDetachedConversation(
+            handle?.provider,
+            {
+              ...existing,
+              internal: existing.internal || existing.config.internal,
+            },
+            refreshConfig.cwd,
+          ),
         ),
       },
     );
@@ -4123,10 +4276,18 @@ export class AgentManager {
             this.registry?.get(agent.id),
             this.providerSubagents.list(agent.id),
           ]);
-          if (!record || record.internal || record.archivedAt || record.persistence || children.length)
+          if (
+            !record ||
+            record.internal ||
+            record.archivedAt ||
+            record.persistence ||
+            children.length
+          )
             return false;
           const head = await this.timeline.describe({ agentId: agent.id });
-          return head?.seq === 0 && !head.rewind && !head.providerSwitch && isBlankLiveRegistration();
+          return (
+            head?.seq === 0 && !head.rewind && !head.providerSwitch && isBlankLiveRegistration()
+          );
         },
         canStopRuntime: agent.session.canStopRuntime?.bind(agent.session),
         closeIfEligible: async (revalidate) => {
@@ -4154,11 +4315,15 @@ export class AgentManager {
     awaitingApproval: boolean,
   ): boolean {
     if (
-      this.agents.get(agent.id) !== agent || agent.internal ||
-      agent.lifecycle !== "running" || agent.activeForegroundTurnId === null ||
-      !this.runs.hasRun(agent.id) || agent.pendingReplacement ||
+      this.agents.get(agent.id) !== agent ||
+      agent.internal ||
+      agent.lifecycle !== "running" ||
+      agent.activeForegroundTurnId === null ||
+      !this.runs.hasRun(agent.id) ||
+      agent.pendingReplacement ||
       this.lifecycleMutationTails.has(agent.id)
-    ) return false;
+    )
+      return false;
     const hasApproval =
       agent.pendingPermissions.size > 0 ||
       agent.inFlightPermissionResponses.size > 0 ||
@@ -4606,8 +4771,9 @@ export class AgentManager {
   async setAgentModel(
     agentId: string,
     modelId: string | null,
-    options?: { expectedProvider?: AgentProvider },
+    options?: { expectedProvider?: AgentProvider; assertCurrent?: (agent?: ManagedAgent) => void },
   ): Promise<void> {
+    options?.assertCurrent?.();
     this.assertSettingsMutationAllowedDuringSwitch(agentId, options);
     return this.runLifecycleMutation(agentId, () =>
       this.withLiveInteractiveSessionUnlocked(
@@ -4616,6 +4782,7 @@ export class AgentManager {
           const normalizedModelId =
             typeof modelId === "string" && modelId.trim().length > 0 ? modelId : null;
 
+          options?.assertCurrent?.(agent);
           const selection = await agent.session.setModel?.(normalizedModelId);
           await this.drainSessionEvents(agentId);
 
@@ -4931,11 +5098,17 @@ export class AgentManager {
       const records = await this.requireRegistry().listAll();
       const coordinator = records.find((record) => record.id === pair.coordinatorId);
       const target = records.find((record) => record.id === pair.projectLeadId);
-      if (!coordinator || !target) throw Error("Choose two existing independent leads on this host.");
+      if (!coordinator || !target)
+        throw Error("Choose two existing independent leads on this host.");
       await this.assertProjectLeadWorkspaceActive(coordinator.workspaceId);
       await this.assertProjectLeadWorkspaceActive(target.workspaceId);
-      planProjectLeadLink(coordinator, records, { projectLeadId: pair.projectLeadId, linked: true });
-      return readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]).includes(pair.projectLeadId);
+      planProjectLeadLink(coordinator, records, {
+        projectLeadId: pair.projectLeadId,
+        linked: true,
+      });
+      return readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]).includes(
+        pair.projectLeadId,
+      );
     });
   }
 
@@ -4944,14 +5117,24 @@ export class AgentManager {
   }
 
   respondToProjectLeadRequest(
-    actorId: string, requestId: string, decision: "accept" | "decline" | "withdraw",
+    actorId: string,
+    requestId: string,
+    decision: "accept" | "decline" | "withdraw",
     authorized: () => boolean,
   ) {
-    return this.requireProjectLeadRequests().respond(actorId, requestId, decision, authorized, async (request) => {
-      await this.changeProjectLeadLink(
-        request.coordinatorId, { projectLeadId: request.projectLeadId, linked: true }, authorized,
-      );
-    });
+    return this.requireProjectLeadRequests().respond(
+      actorId,
+      requestId,
+      decision,
+      authorized,
+      async (request) => {
+        await this.changeProjectLeadLink(
+          request.coordinatorId,
+          { projectLeadId: request.projectLeadId, linked: true },
+          authorized,
+        );
+      },
+    );
   }
 
   private projectLeadLinkTail: Promise<unknown> = Promise.resolve();
@@ -4977,7 +5160,8 @@ export class AgentManager {
         }
         if (!authorized()) throw Error("Owner authorization expired");
         const current = readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]);
-        if (next.length === current.length && next.every((id, i) => id === current[i])) return false;
+        if (next.length === current.length && next.every((id, i) => id === current[i]))
+          return false;
         const live = this.agents.get(coordinatorId);
         const value = next.length > 0 ? next : null;
         const patch = { [PROJECT_LEAD_LINKS_KEY]: value };
@@ -5050,8 +5234,10 @@ export class AgentManager {
         throw Error("Report recipient is not an active independent Lead");
       await this.assertProjectLeadWorkspaceActive(record.workspaceId);
       const allowed = readRemoteProjectLeads(record.metadata[REMOTE_PROJECT_LEADS_KEY]).some(
-        (entry) => entry.serverId === subordinate.serverId &&
-          entry.agentId === subordinate.agentId && entry.workspaceId === subordinate.workspaceId &&
+        (entry) =>
+          entry.serverId === subordinate.serverId &&
+          entry.agentId === subordinate.agentId &&
+          entry.workspaceId === subordinate.workspaceId &&
           entry.reportBindingId === subordinate.reportBindingId,
       );
       if (!allowed) throw Error("The coordinator no longer links this subordinate");
@@ -5071,17 +5257,21 @@ export class AgentManager {
     const coordinator = await registry.get(coordinatorId);
     if (!coordinator || !isIndependentLead(coordinator)) return [];
     const records = await Promise.all(
-      readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]).map((id) => registry.get(id)),
+      readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]).map((id) =>
+        registry.get(id),
+      ),
     );
     return records.flatMap((record) => {
       if (!record || !isIndependentLead(record)) return [];
       const live = this.agents.get(record.id);
-      return [{
-        agentId: record.id,
-        title: live?.config.title ?? record.title ?? "Lead agent",
-        workspaceId: record.workspaceId!,
-        status: live?.lifecycle ?? record.lastStatus,
-      }];
+      return [
+        {
+          agentId: record.id,
+          title: live?.config.title ?? record.title ?? "Lead agent",
+          workspaceId: record.workspaceId!,
+          status: live?.lifecycle ?? record.lastStatus,
+        },
+      ];
     });
   }
 
@@ -5090,7 +5280,10 @@ export class AgentManager {
     agentId: string,
     patch: Record<string, JsonValue | null>,
   ): Promise<AgentMetadata> {
-    if (Object.hasOwn(patch, PROJECT_LEAD_LINKS_KEY) || Object.hasOwn(patch, REMOTE_PROJECT_LEADS_KEY))
+    if (
+      Object.hasOwn(patch, PROJECT_LEAD_LINKS_KEY) ||
+      Object.hasOwn(patch, REMOTE_PROJECT_LEADS_KEY)
+    )
       throw new Error("Use owner project lead controls to change supervision links.");
     if (Object.hasOwn(patch, LEAD_OBJECTIVE_KEY))
       throw new Error("Use the lead objective command to update the agreed objective.");
@@ -5134,7 +5327,10 @@ export class AgentManager {
     }
   }
 
-  private async writeLabelsUnlocked(agentId: string, patch: AgentLabelPatch): Promise<WriteLabelsResult> {
+  private async writeLabelsUnlocked(
+    agentId: string,
+    patch: AgentLabelPatch,
+  ): Promise<WriteLabelsResult> {
     const liveAgent = this.agents.get(agentId);
     if (liveAgent) {
       liveAgent.labels = applyRecordPatch(liveAgent.labels, patch);
@@ -5732,17 +5928,21 @@ export class AgentManager {
       const recent = await this.timeline.describe(scope);
       if (recent) {
         const page = await this.timeline.fetch(scope, { limit: 48 });
-        const replies = page.rows.flatMap((row) =>
-          row.item.type === "assistant_message" && row.item.source === "avatar_reaction"
-            ? [{ timestamp: row.timestamp, text: row.item.text.slice(0, 512) }]
-            : [],
-        ).slice(-4);
+        const replies = page.rows
+          .flatMap((row) =>
+            row.item.type === "assistant_message" && row.item.source === "avatar_reaction"
+              ? [{ timestamp: row.timestamp, text: row.item.text.slice(0, 512) }]
+              : [],
+          )
+          .slice(-4);
         if (!parseAvatarGesturePrompt(text)) decorated = withAvatarDialogue(decorated, replies);
       }
       decorated = withAvatarContext(decorated, await this.avatarPresence.visible(agent.id));
     }
-    const objective = agent.labels["paseo.role"] === "assistant"
-      ? readLeadObjective(agent.metadata[LEAD_OBJECTIVE_KEY]) : null;
+    const objective =
+      agent.labels["paseo.role"] === "assistant"
+        ? readLeadObjective(agent.metadata[LEAD_OBJECTIVE_KEY])
+        : null;
     return withLeadObjective(decorated, objective);
   }
 
@@ -5771,7 +5971,11 @@ export class AgentManager {
     prompt: AgentPromptInput;
     options?: AgentPromptSubmissionOptions;
     promptStart?: ForegroundPromptStart;
-  }): Promise<{ turnId: string; effectivePrompt: AgentPromptInput; providerPromptText: string } | null> {
+  }): Promise<{
+    turnId: string;
+    effectivePrompt: AgentPromptInput;
+    providerPromptText: string;
+  } | null> {
     const { agent, agentId, pendingRun, prompt, options, promptStart } = params;
     if (promptStart?.admit?.() === false) {
       this.runs.settleForegroundRun(agentId, pendingRun.token);
@@ -5783,7 +5987,11 @@ export class AgentManager {
       await this.settleOpenRewind(agent, { judge: false });
       const maintenance = this.leadCompactionGate.waitForMaintenance(agentId);
       if (maintenance) await maintenance;
-      if (pendingRun.settled || this.agents.get(agentId) !== agent || promptStart?.admit?.() === false) {
+      if (
+        pendingRun.settled ||
+        this.agents.get(agentId) !== agent ||
+        promptStart?.admit?.() === false
+      ) {
         this.runs.settleForegroundRun(agentId, pendingRun.token);
         return null;
       }
@@ -5791,18 +5999,26 @@ export class AgentManager {
       await assertExternalConversationDirectory(cwd);
       if (needsManagedDependencyCheck(cwd)) await ensureManagedDependenciesReady(cwd);
       effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
-      const providerPrompt = options?.clientMessageId || this.avatarPresence.hasObserved(agent.id)
-        ? await this.decorateVisibleConversationPrompt(agent, effectivePrompt)
-        : effectivePrompt;
+      const providerPrompt =
+        options?.clientMessageId || this.avatarPresence.hasObserved(agent.id)
+          ? await this.decorateVisibleConversationPrompt(agent, effectivePrompt)
+          : effectivePrompt;
       // An admitted queued operation can lose ownership during disk, readiness or avatar awaits.
-      if (pendingRun.settled || this.agents.get(agentId) !== agent || promptStart?.admit?.() === false) {
+      if (
+        pendingRun.settled ||
+        this.agents.get(agentId) !== agent ||
+        promptStart?.admit?.() === false
+      ) {
         this.runs.settleForegroundRun(agentId, pendingRun.token);
         return null;
       }
       if (promptStart?.beforeProviderHandoff) {
         await promptStart.beforeProviderHandoff();
-        if (pendingRun.settled || this.agents.get(agentId) !== agent ||
-            promptStart.admit?.() === false) {
+        if (
+          pendingRun.settled ||
+          this.agents.get(agentId) !== agent ||
+          promptStart.admit?.() === false
+        ) {
           this.runs.settleForegroundRun(agentId, pendingRun.token);
           return null;
         }
@@ -5904,15 +6120,18 @@ export class AgentManager {
     const originalExists = existsSync(agent.config.cwd);
     if (!usingFallback) return !originalExists;
     // Reopen the same session after its original path comes back, without interrupting a turn.
-    return originalExists && !this.hasInFlightRun(agent.id) && this.backgroundWork.list(agent.id).length === 0;
+    return (
+      originalExists &&
+      !this.hasInFlightRun(agent.id) &&
+      this.backgroundWork.list(agent.id).length === 0
+    );
   }
 
   private async ensureInteractiveSession(agentId: string): Promise<ActiveManagedAgent> {
     const agent = this.requireSessionAgent(agentId);
     const reopen = this.needsWorkingDirectoryReload(agent);
     const cwd = this.detachedLeadSessionDirectories.get(agent.session) ?? agent.config.cwd;
-    if (!reopen && needsManagedDependencyCheck(cwd))
-      await ensureManagedDependenciesReady(cwd);
+    if (!reopen && needsManagedDependencyCheck(cwd)) await ensureManagedDependenciesReady(cwd);
     if (this.historySessions.has(agent.session) || reopen) {
       await this.runLifecycleMutation(agentId, () =>
         this.ensureInteractiveSessionUnlocked(agentId),
@@ -5925,8 +6144,10 @@ export class AgentManager {
   private async ensureInteractiveSessionUnlocked(agentId: string): Promise<ActiveManagedAgent> {
     const agent = this.requireSessionAgent(agentId);
     const reopen = this.needsWorkingDirectoryReload(agent);
-    if ((this.historySessions.has(agent.session) || reopen) &&
-      (await this.registry?.get(agentId))?.archivedAt) {
+    if (
+      (this.historySessions.has(agent.session) || reopen) &&
+      (await this.registry?.get(agentId))?.archivedAt
+    ) {
       throw new Error(`Agent is archived: ${agentId}`);
     }
     return this.upgradeHistorySessionUnlocked(agent);
@@ -6015,7 +6236,10 @@ export class AgentManager {
     if (this.collectingRuntimes.has(agentId) || (!this.agents.has(agentId) && this.registry))
       return this.streamAfterRuntimeCollection(agentId, prompt, options, promptStart);
     const existingAgent = this.requireSessionAgent(agentId);
-    if (this.historySessions.has(existingAgent.session) || this.needsWorkingDirectoryReload(existingAgent))
+    if (
+      this.historySessions.has(existingAgent.session) ||
+      this.needsWorkingDirectoryReload(existingAgent)
+    )
       return this.streamAfterHistoryLoad(agentId, prompt, options, promptStart);
     this.logger.trace(
       {
@@ -6412,10 +6636,19 @@ export class AgentManager {
       const guarded = { head, admit: valid };
       const write = async (item: AgentTimelineItem, timestamp: string) => {
         if (!(await target.validate()) || !valid()) throw new Error("Avatar conversation changed");
-        const result = await this.timeline.ingest(scope, { item, provider: agent.provider, timestamp }, {
-          guarded,
-          publish: (commit) => this.publishTimelineEvent(agentId, { type: "timeline", provider: agent.provider, item }, commit),
-        });
+        const result = await this.timeline.ingest(
+          scope,
+          { item, provider: agent.provider, timestamp },
+          {
+            guarded,
+            publish: (commit) =>
+              this.publishTimelineEvent(
+                agentId,
+                { type: "timeline", provider: agent.provider, item },
+                commit,
+              ),
+          },
+        );
         if (result.kind === "dropped") throw new Error("Avatar conversation changed");
         this.reportUnpublished(agentId, result);
       };
@@ -6427,7 +6660,9 @@ export class AgentManager {
       const started = Date.now();
       try {
         const usage = await react({
-          persona, messages, receivedAt: audit.receivedAt,
+          persona,
+          messages,
+          receivedAt: audit.receivedAt,
           action: avatarGestureAuditText(audit),
           working: this.hasInFlightRun(agentId),
           signal,
@@ -6435,38 +6670,72 @@ export class AgentManager {
             if (!valid()) throw new Error("Avatar conversation changed");
             firstAt ??= new Date().toISOString();
             const timestamp = firstAt;
-            writes = writes.then(() => write({
-              type: "assistant_message", source: "avatar_reaction", messageId, text: delta,
-            }, timestamp));
+            writes = writes.then(() =>
+              write(
+                {
+                  type: "assistant_message",
+                  source: "avatar_reaction",
+                  messageId,
+                  text: delta,
+                },
+                timestamp,
+              ),
+            );
             void writes.catch(() => owner.abort());
           },
         });
         await writes;
         if (!valid()) throw new Error("Avatar conversation changed");
-        this.logger.info({ agentId, eventId: audit.eventId, ...usage,
-          durationMs: Date.now() - started, source: "avatar_reaction" }, "avatar.reaction.completed");
+        this.logger.info(
+          {
+            agentId,
+            eventId: audit.eventId,
+            ...usage,
+            durationMs: Date.now() - started,
+            source: "avatar_reaction",
+          },
+          "avatar.reaction.completed",
+        );
       } finally {
         // Admitted partial output is already durable. Never mirror it to a second history writer.
         await writes.catch(() => undefined);
       }
     } finally {
-      if (this.avatarReactionOwners.get(agentId) === owner) this.avatarReactionOwners.delete(agentId);
+      if (this.avatarReactionOwners.get(agentId) === owner)
+        this.avatarReactionOwners.delete(agentId);
       release();
     }
   }
 
-  async appendNativeVoiceCall(agentId: string, voiceCallId: string, startedAt: string): Promise<void> {
-    await this.appendTimelineItem(agentId, {
-      type: "notification", level: "info", message: "Voice call connected", voiceCallId,
-    }, startedAt);
+  async appendNativeVoiceCall(
+    agentId: string,
+    voiceCallId: string,
+    startedAt: string,
+  ): Promise<void> {
+    await this.appendTimelineItem(
+      agentId,
+      {
+        type: "notification",
+        level: "info",
+        message: "Voice call connected",
+        voiceCallId,
+      },
+      startedAt,
+    );
   }
 
   async appendNativeVoiceTranscript(
-    agentId: string, role: "user" | "assistant", text: string, messageId: string, voiceCallId?: string,
+    agentId: string,
+    role: "user" | "assistant",
+    text: string,
+    messageId: string,
+    voiceCallId?: string,
   ): Promise<void> {
     if (role === "user") this.avatarReactionOwners.get(agentId)?.abort();
     await this.appendTimelineItem(agentId, {
-      type: role === "user" ? "user_message" : "assistant_message", source: "native_voice", text,
+      type: role === "user" ? "user_message" : "assistant_message",
+      source: "native_voice",
+      text,
       messageId,
       ...(voiceCallId ? { voiceCallId } : {}),
     });
@@ -6474,17 +6743,32 @@ export class AgentManager {
 
   private avatarAuditItem(input: AvatarActionAudit, voiceCallId?: string): AgentTimelineItem {
     return {
-      type: "user_message", source: "avatar_gesture", text: avatarGestureAuditText(input),
-      ...avatarActionFields(input), messageId: input.eventId, clientMessageId: input.eventId,
+      type: "user_message",
+      source: "avatar_gesture",
+      text: avatarGestureAuditText(input),
+      ...avatarActionFields(input),
+      messageId: input.eventId,
+      clientMessageId: input.eventId,
       ...(voiceCallId ? { voiceCallId } : {}),
     };
   }
 
-  async appendNativeAvatarInteraction(agentId: string, input: AvatarActionAudit, voiceCallId?: string): Promise<void> {
-    await this.appendTimelineItem(agentId, this.avatarAuditItem(input, voiceCallId), new Date(input.receivedAt).toISOString());
+  async appendNativeAvatarInteraction(
+    agentId: string,
+    input: AvatarActionAudit,
+    voiceCallId?: string,
+  ): Promise<void> {
+    await this.appendTimelineItem(
+      agentId,
+      this.avatarAuditItem(input, voiceCallId),
+      new Date(input.receivedAt).toISOString(),
+    );
   }
 
-  async setAvatarExpression(agentId: string, input: AvatarExpressionInput): Promise<AvatarExpressionCue> {
+  async setAvatarExpression(
+    agentId: string,
+    input: AvatarExpressionInput,
+  ): Promise<AvatarExpressionCue> {
     const agent = this.requireSessionAgent(agentId);
     const turn = agent.activeTurnId;
     if (!(await this.avatarPresence.visible(agentId))) {
@@ -6571,17 +6855,22 @@ export class AgentManager {
 
     const result = agent.session.steerActiveTurn
       ? await this.runSteerAdmission(agent, expectedTurnId, async () => {
-          if (promptStart?.admit?.() === false) throw new Error("Queued agent message was withdrawn");
-          const providerPrompt = options?.clientMessageId || this.avatarPresence.hasObserved(agentId)
-            ? await this.decorateVisibleConversationPrompt(agent, prompt)
-            : prompt;
+          if (promptStart?.admit?.() === false)
+            throw new Error("Queued agent message was withdrawn");
+          const providerPrompt =
+            options?.clientMessageId || this.avatarPresence.hasObserved(agentId)
+              ? await this.decorateVisibleConversationPrompt(agent, prompt)
+              : prompt;
           this.assertSteerAdmissionOwnsTurn(agent, expectedTurnId);
-          if (promptStart?.admit?.() === false) throw new Error("Queued agent message was withdrawn");
+          if (promptStart?.admit?.() === false)
+            throw new Error("Queued agent message was withdrawn");
           if (promptStart?.beforeProviderHandoff) {
             await promptStart.beforeProviderHandoff();
             this.assertSteerAdmissionOwnsTurn(agent, expectedTurnId);
             if (this.agents.get(agentId) !== agent || promptStart.admit?.() === false)
-              throw new AgentTurnChangedError("Active turn changed before steering could be delivered");
+              throw new AgentTurnChangedError(
+                "Active turn changed before steering could be delivered",
+              );
           }
           promptStart?.markProviderHandoff?.();
           const admission = await agent.session.steerActiveTurn!(providerPrompt, {
@@ -7019,7 +7308,9 @@ export class AgentManager {
               child.session !== null && getParentAgentIdFromLabels(child.labels) === workerId,
           );
         const providerChildrenStopped = async () =>
-          !(await this.providerSubagents.list(workerId)).some((child) => child.status === "running");
+          !(await this.providerSubagents.list(workerId)).some(
+            (child) => child.status === "running",
+          );
         if (!(await providerChildrenStopped()) || !isIdle()) {
           throw new Error(
             "The previous worker or its children still have active or unverified work.",
@@ -7063,24 +7354,38 @@ export class AgentManager {
     return this.cancelRun(agentId, "stop", allowForce);
   }
 
-
   /** Used only by the local installed-update coordinator after its ingress fence is held. */
   hasSyntheticLeadPlanForInstalledUpdate(agentId: string): boolean {
     const agent = this.agents.get(agentId);
-    if (!agent?.session || !agent.persistence?.sessionId || agent.provider !== "codex" ||
-        agent.internal || agent.owner || agent.inFlightPermissionResponses.size ||
-        agent.pendingPermissions.size !== 1) return false;
+    if (
+      !agent?.session ||
+      !agent.persistence?.sessionId ||
+      agent.provider !== "codex" ||
+      agent.internal ||
+      agent.owner ||
+      agent.inFlightPermissionResponses.size ||
+      agent.pendingPermissions.size !== 1
+    )
+      return false;
     const requestId = agent.session.peekLeadPlanForInstalledUpdate?.();
     const pending = agent.session.getPendingPermissions();
-    return Boolean(requestId && pending.length === 1 && pending[0]?.id === requestId &&
-      agent.pendingPermissions.get(requestId) === pending[0]);
+    return Boolean(
+      requestId &&
+      pending.length === 1 &&
+      pending[0]?.id === requestId &&
+      agent.pendingPermissions.get(requestId) === pending[0],
+    );
   }
 
   hasBackgroundDrainForInstalledUpdate(agentId: string): boolean {
     const agent = this.agents.get(agentId);
-    return Boolean(agent?.persistence?.sessionId && (agent.session.drainBackgroundForInstalledUpdate ||
-      (agent.provider === "claude" && agent.session.stopBackgroundWork &&
-        this.backgroundWork.list(agentId).length > 0)));
+    return Boolean(
+      agent?.persistence?.sessionId &&
+      (agent.session.drainBackgroundForInstalledUpdate ||
+        (agent.provider === "claude" &&
+          agent.session.stopBackgroundWork &&
+          this.backgroundWork.list(agentId).length > 0)),
+    );
   }
 
   async drainAgentBackgroundForInstalledUpdate(agentId: string, assertCurrent: () => void) {
@@ -7092,25 +7397,44 @@ export class AgentManager {
       const verify = () => {
         this.updateAdmission.assertUpdatePreparation();
         assertCurrent();
-        if (!binding?.sessionId || this.agents.get(agentId) !== agent || agent.session !== session ||
-            agent.persistence !== binding || agent.lifecycle !== "idle" || agent.internal ||
-            agent.owner || this.runs.hasRun(agentId) || agent.pendingReplacement)
+        if (
+          !binding?.sessionId ||
+          this.agents.get(agentId) !== agent ||
+          agent.session !== session ||
+          agent.persistence !== binding ||
+          agent.lifecycle !== "idle" ||
+          agent.internal ||
+          agent.owner ||
+          this.runs.hasRun(agentId) ||
+          agent.pendingReplacement
+        )
           throw new UpdateBlocked("Installed update background runtime cannot safely stop");
-        if (agent.pendingPermissions.size || agent.inFlightPermissionResponses.size ||
-            session.getPendingPermissions().length)
-          throw new UpdateRuntimeVeto("An approval arrived before background work could be stopped", "approval_pending");
+        if (
+          agent.pendingPermissions.size ||
+          agent.inFlightPermissionResponses.size ||
+          session.getPendingPermissions().length
+        )
+          throw new UpdateRuntimeVeto(
+            "An approval arrived before background work could be stopped",
+            "approval_pending",
+          );
       };
       verify();
       if (agent.provider === "claude") {
         await this.drainClaudeBackgroundForInstalledUpdate(agent, verify);
-      } else if (binding && session.drainBackgroundForInstalledUpdate &&
-          (await session.probeRuntimeStop?.(binding)) === "codex_background_command") {
+      } else if (
+        binding &&
+        session.drainBackgroundForInstalledUpdate &&
+        (await session.probeRuntimeStop?.(binding)) === "codex_background_command"
+      ) {
         verify();
         const result = await session.drainBackgroundForInstalledUpdate(binding, verify);
         verify();
         if (result !== "ready")
-          throw new UpdateRuntimeVeto("An owned background command could not be safely stopped for the update",
-            "codex_background_command");
+          throw new UpdateRuntimeVeto(
+            "An owned background command could not be safely stopped for the update",
+            "codex_background_command",
+          );
       }
     });
   }
@@ -7132,14 +7456,23 @@ export class AgentManager {
       const validate = () => {
         this.updateAdmission.assertUpdatePreparation();
         assertCurrent();
-        if (!sessionId || this.agents.get(agentId) !== agent || agent.session !== session ||
-            agent.persistence?.sessionId !== sessionId || agent.internal || agent.owner ||
-            agent.pendingReplacement || this.providerSwitchReservations.has(agentId))
+        if (
+          !sessionId ||
+          this.agents.get(agentId) !== agent ||
+          agent.session !== session ||
+          agent.persistence?.sessionId !== sessionId ||
+          agent.internal ||
+          agent.owner ||
+          agent.pendingReplacement ||
+          this.providerSwitchReservations.has(agentId)
+        )
           throw new UpdateBlocked("Installed update cancellation runtime changed");
       };
-      const pendingMotion = () => new UpdateRuntimeVeto(
-        "A pending approval cannot be interrupted for this update. No approval was granted.",
-        "approval_pending");
+      const pendingMotion = () =>
+        new UpdateRuntimeVeto(
+          "A pending approval cannot be interrupted for this update. No approval was granted.",
+          "approval_pending",
+        );
       validate();
       await this.drainSessionEvents(agentId);
       validate();
@@ -7147,46 +7480,84 @@ export class AgentManager {
       const turnId = this.runs.getTurnId(agentId);
       const nativeTools = new Set<string>();
       const pending = session.getPendingPermissions();
-      if (pending.length || agent.pendingPermissions.size || agent.inFlightPermissionResponses.size) {
+      if (
+        pending.length ||
+        agent.pendingPermissions.size ||
+        agent.inFlightPermissionResponses.size
+      ) {
         const plan = pending[0];
-        if (options.allowSyntheticLeadPlan && plan &&
-            this.hasSyntheticLeadPlanForInstalledUpdate(agentId) &&
-            session.discardLeadPlanForInstalledUpdate?.(plan.id)) {
+        if (
+          options.allowSyntheticLeadPlan &&
+          plan &&
+          this.hasSyntheticLeadPlanForInstalledUpdate(agentId) &&
+          session.discardLeadPlanForInstalledUpdate?.(plan.id)
+        ) {
           agent.pendingPermissions.delete(plan.id);
           this.emitState(agent);
         } else {
-          if (agent.provider !== "codex" || !session.interruptForInstalledUpdate ||
-              !run || !turnId || !pending.length || agent.inFlightPermissionResponses.size ||
-              agent.pendingPermissions.size !== pending.length || pending.some(
-                request => request.kind !== "tool" || request.provider !== "codex" ||
-                  agent.pendingPermissions.get(request.id)?.kind !== "tool"))
+          if (
+            agent.provider !== "codex" ||
+            !session.interruptForInstalledUpdate ||
+            !run ||
+            !turnId ||
+            !pending.length ||
+            agent.inFlightPermissionResponses.size ||
+            agent.pendingPermissions.size !== pending.length ||
+            pending.some(
+              (request) =>
+                request.kind !== "tool" ||
+                request.provider !== "codex" ||
+                agent.pendingPermissions.get(request.id)?.kind !== "tool",
+            )
+          )
             throw pendingMotion();
           for (const request of pending) nativeTools.add(request.id);
         }
       }
       const verify = () => {
         validate();
-        if (agent.inFlightPermissionResponses.size ||
-            [...agent.pendingPermissions.values(), ...session.getPendingPermissions()].some(
-              request => !nativeTools.has(request.id) || request.kind !== "tool" ||
-                request.provider !== "codex"))
+        if (
+          agent.inFlightPermissionResponses.size ||
+          [...agent.pendingPermissions.values(), ...session.getPendingPermissions()].some(
+            (request) =>
+              !nativeTools.has(request.id) ||
+              request.kind !== "tool" ||
+              request.provider !== "codex",
+          )
+        )
           throw pendingMotion();
       };
       verify();
-      if (!run) return agent.lifecycle === "running" ? { status: "refused" } : { status: "not_running" };
+      if (!run)
+        return agent.lifecycle === "running" ? { status: "refused" } : { status: "not_running" };
       if (!turnId || run.settled) return { status: "refused" };
       const rows = await this.timeline.readRows({ agentId });
       verify();
-      if (this.runs.getRun(agentId) !== run || this.runs.getTurnId(agentId) !== turnId || run.settled)
+      if (
+        this.runs.getRun(agentId) !== run ||
+        this.runs.getTurnId(agentId) !== turnId ||
+        run.settled
+      )
         throw new UpdateBlocked("Installed update cancellation run changed");
       const drain = new InstalledUpdateRunDrain({
-        turnId, rows, permissions: nativeTools, background: this.backgroundWork.list(agentId),
+        turnId,
+        rows,
+        permissions: nativeTools,
+        background: this.backgroundWork.list(agentId),
       });
       this.installedUpdateDrains.set(agentId, (source, event) => {
         const active = this.runs.getRun(agentId);
-        if (source !== session || event.provider !== agent.provider ||
-            (active !== run && !(run.settled && active === null))) return false;
-        try { validate(); } catch { return false; }
+        if (
+          source !== session ||
+          event.provider !== agent.provider ||
+          (active !== run && !(run.settled && active === null))
+        )
+          return false;
+        try {
+          validate();
+        } catch {
+          return false;
+        }
         return drain.accepts(event, active === run && !run.settled);
       });
       try {
@@ -7194,14 +7565,19 @@ export class AgentManager {
         if (session.interruptForInstalledUpdate) await session.interruptForInstalledUpdate(verify);
         else await session.interrupt();
         const settled = await this.waitWithTimeout({
-          operation: run.settledPromise, timeoutMs: INSTALLED_UPDATE_PROVIDER_DRAIN_TIMEOUT_MS,
+          operation: run.settledPromise,
+          timeoutMs: INSTALLED_UPDATE_PROVIDER_DRAIN_TIMEOUT_MS,
         });
-        if (session.waitForInstalledUpdateInterrupt) await session.waitForInstalledUpdateInterrupt();
+        if (session.waitForInstalledUpdateInterrupt)
+          await session.waitForInstalledUpdateInterrupt();
         await this.drainSessionEvents(agentId);
         verify();
         if (settled === "timed_out" || !drain.observedTerminal)
-          throw new UpdateBlocked("Installed update did not observe the exact provider turn finish");
-        if (agent.pendingPermissions.size || session.getPendingPermissions().length) throw pendingMotion();
+          throw new UpdateBlocked(
+            "Installed update did not observe the exact provider turn finish",
+          );
+        if (agent.pendingPermissions.size || session.getPendingPermissions().length)
+          throw pendingMotion();
         await this.persistSnapshot(agent);
         await this.drainSessionEvents(agentId);
         verify();
@@ -7229,8 +7605,14 @@ export class AgentManager {
       !session.stopBackgroundWork ||
       !session.canStopRuntime ||
       work.length > 16 ||
-      work.some((item) => isDaemonBackgroundWorkItem(item) || item.id.startsWith("provider:") ||
-        item.kind !== "shell" || !item.canStop || !item.stopToken) ||
+      work.some(
+        (item) =>
+          isDaemonBackgroundWorkItem(item) ||
+          item.id.startsWith("provider:") ||
+          item.kind !== "shell" ||
+          !item.canStop ||
+          !item.stopToken,
+      ) ||
       (await this.providerSubagents.list(id)).some((child) => child.status === "running")
     )
       throw stillBusy();
@@ -7266,7 +7648,7 @@ export class AgentManager {
       for (const item of work) {
         verify();
         await this.drainSessionEvents(id);
-    verify();
+        verify();
         const live = this.backgroundWork.list(id).find((value) => value.id === item.id);
         if (!live) continue;
         if (live.stopToken !== item.stopToken || live.kind !== "shell" || !live.canStop)
@@ -7274,7 +7656,11 @@ export class AgentManager {
         dispatched.add(item.id);
         // Reuse the provider-owned control lane, which requires stopTask and its
         // corresponding SDK completion notice on the exact current query.
-        const providerItemId = this.backgroundWork.authorizeProviderStop(id, item.id, item.stopToken!);
+        const providerItemId = this.backgroundWork.authorizeProviderStop(
+          id,
+          item.id,
+          item.stopToken!,
+        );
         await session.stopBackgroundWork(providerItemId).catch((error: unknown) => {
           verify();
           this.logger.debug({ err: error, agentId: id }, "Claude update background stop refused");
@@ -7286,13 +7672,16 @@ export class AgentManager {
       do {
         verify();
         await this.drainSessionEvents(id);
-    verify();
+        verify();
         if (this.backgroundWork.summary(id)?.count === 0 && (await session.canStopRuntime())) {
           verify();
           await this.drainSessionEvents(id);
-    verify();
-          if (this.backgroundWork.summary(id)?.count === 0 &&
-              [...dispatched].every((taskId) => terminalNotices.has(taskId))) return;
+          verify();
+          if (
+            this.backgroundWork.summary(id)?.count === 0 &&
+            [...dispatched].every((taskId) => terminalNotices.has(taskId))
+          )
+            return;
         }
         await new Promise<void>((resolve) => setTimeout(resolve, 40));
       } while (Date.now() < deadline);
@@ -7332,19 +7721,18 @@ export class AgentManager {
     });
     const canForce =
       explicitStop && typeof this.agents.get(agentId)?.session.forceInterrupt === "function";
-    const stopEntry: ActiveStopCancellation | undefined =
-      explicitStop
-        ? {
-            canForce,
-            startedAt: Date.now(),
-            forceRequested: false,
-            forcePromise: null,
-            forceStarted,
-            notifyForceStarted,
-            startForce: null,
-            resultPromise: Promise.resolve({ status: "settled" }),
-          }
-        : undefined;
+    const stopEntry: ActiveStopCancellation | undefined = explicitStop
+      ? {
+          canForce,
+          startedAt: Date.now(),
+          forceRequested: false,
+          forcePromise: null,
+          forceStarted,
+          notifyForceStarted,
+          startForce: null,
+          resultPromise: Promise.resolve({ status: "settled" }),
+        }
+      : undefined;
 
     const cancellation = this.runForegroundMutation(agentId, () => {
       this.requireSessionAgent(agentId).pendingReplacement = false;
@@ -7538,10 +7926,7 @@ export class AgentManager {
       }
 
       if (result === "timed_out") {
-        this.logger.warn(
-          { agentId, timeoutMs },
-          "Timed out interrupting session during cancel",
-        );
+        this.logger.warn({ agentId, timeoutMs }, "Timed out interrupting session during cancel");
         return false;
       }
       return true;
@@ -7705,8 +8090,8 @@ export class AgentManager {
    */
   private async settleUnreportedRewind(agent: ActiveManagedAgent): Promise<void> {
     if (!agent.persistence) throw new RewindOutcomeUnknownError();
-    const { rewind } = await this.trackAgentRegistrationOperation(
-      () => this.runLifecycleMutation(agent.id, () => this.reloadSession(agent.id)),
+    const { rewind } = await this.trackAgentRegistrationOperation(() =>
+      this.runLifecycleMutation(agent.id, () => this.reloadSession(agent.id)),
     );
     if (rewind === "retired") return;
     if (rewind === "abandoned") {
@@ -7954,8 +8339,9 @@ export class AgentManager {
           }
           await this.drainSessionEvents(node.id);
         }
-        const runningNative = (await this.providerSubagents.list(node.id))
-          .some((child) => child.status === "running");
+        const runningNative = (await this.providerSubagents.list(node.id)).some(
+          (child) => child.status === "running",
+        );
         if (
           runningNative ||
           this.cascadeDeleteActivity(agent) ||
@@ -8123,8 +8509,11 @@ export class AgentManager {
     return Boolean(
       record.persistence &&
       record.persistence.provider === record.provider &&
-      receipt && typeof receipt === "object" && !Array.isArray(receipt) &&
-      receipt.state === "deleted" && receipt.provider === record.provider &&
+      receipt &&
+      typeof receipt === "object" &&
+      !Array.isArray(receipt) &&
+      receipt.state === "deleted" &&
+      receipt.provider === record.provider &&
       receipt.sessionId === (record.persistence.nativeHandle ?? record.persistence.sessionId),
     );
   }
@@ -8138,14 +8527,27 @@ export class AgentManager {
       throw new Error("Task native cleanup requires the workspace finalization lock");
     if (!agentIds.length) return [];
     await this.mutateAssistantConversationRecords(
-      [...agentIds], "delete", null, workspaceId, true, "preserve", { kind: "finalized" },
+      [...agentIds],
+      "delete",
+      null,
+      workspaceId,
+      true,
+      "preserve",
+      { kind: "finalized" },
     );
     const inventory = await this.requireRegistry().listAll();
     const selected = new Set(agentIds);
-    const confirmed = new Set(inventory
-      .filter((r) => selected.has(r.id) && r.workspaceId === workspaceId &&
-        this.isArchivedCleanupWorker(r) && this.hasVerifiedWorkerNativeRemoval(r))
-      .map((r) => r.id));
+    const confirmed = new Set(
+      inventory
+        .filter(
+          (r) =>
+            selected.has(r.id) &&
+            r.workspaceId === workspaceId &&
+            this.isArchivedCleanupWorker(r) &&
+            this.hasVerifiedWorkerNativeRemoval(r),
+        )
+        .map((r) => r.id),
+    );
     // Never remove a parent record if a linked record must remain (e.g. another provider).
     for (;;) {
       const count = confirmed.size;
@@ -8163,7 +8565,13 @@ export class AgentManager {
       throw new Error("Task record cleanup requires the workspace finalization lock");
     if (!agentIds.length) return;
     await this.mutateAssistantConversationRecords(
-      [...agentIds], "delete", null, workspaceId, false, "preserve", { kind: "receipted" },
+      [...agentIds],
+      "delete",
+      null,
+      workspaceId,
+      false,
+      "preserve",
+      { kind: "receipted" },
     );
   }
 
@@ -8172,7 +8580,10 @@ export class AgentManager {
     record: StoredAgentRecord,
     serverId: string,
     inventory: ReadonlyMap<string, StoredAgentRecord>,
-    sameRegisteredProject?: (leadWorkspaceId: string, workerWorkspaceId: string) => Promise<boolean>,
+    sameRegisteredProject?: (
+      leadWorkspaceId: string,
+      workerWorkspaceId: string,
+    ) => Promise<boolean>,
   ): Promise<number> {
     if (!this.isArchivedCleanupWorker(record)) return 0;
     const seen = new Set<string>();
@@ -8187,13 +8598,21 @@ export class AgentManager {
       if (parentHost !== undefined && parentHost !== serverId) break;
       // Legacy workers predate the parent-host label. Same-project registration
       // corroborates the exact local parent link; cwd and title never grant access.
-      if (parentHost === undefined &&
-          !(await sameRegisteredProject?.(parent.workspaceId, current.workspaceId))) break;
+      if (
+        parentHost === undefined &&
+        !(await sameRegisteredProject?.(parent.workspaceId, current.workspaceId))
+      )
+        break;
       if (parent.id === lead.id) return seen.size;
       // A separately managed Lead or an internal runtime is not a delegated link.
       const intermediate = inventory.get(parentId);
-      if (!intermediate || intermediate.internal || intermediate.owner ||
-          intermediate.labels["paseo.role"] === "assistant") break;
+      if (
+        !intermediate ||
+        intermediate.internal ||
+        intermediate.owner ||
+        intermediate.labels["paseo.role"] === "assistant"
+      )
+        break;
       current = intermediate;
     }
     return 0;
@@ -8221,18 +8640,30 @@ export class AgentManager {
     const byId = new Map(inventory.map((record) => [record.id, record]));
     const page = [];
     const sorted = inventory
-      .filter((record) => this.isArchivedCleanupWorker(record) &&
-        (!afterAgentId || record.id > afterAgentId))
+      .filter(
+        (record) =>
+          this.isArchivedCleanupWorker(record) && (!afterAgentId || record.id > afterAgentId),
+      )
       .sort((a, b) => a.id.localeCompare(b.id));
     for (const record of sorted) {
-      const depth = await this.ownedArchivedWorkerDepth(lead, record, serverId, byId, sameRegisteredProject);
+      const depth = await this.ownedArchivedWorkerDepth(
+        lead,
+        record,
+        serverId,
+        byId,
+        sameRegisteredProject,
+      );
       if (!depth && record.labels[PARENT_AGENT_ID_LABEL] !== callerId) continue;
       let blocker: string | null = null;
       if (!depth) blocker = "local parent ownership could not be verified";
       else blocker = this.archivedWorkerNativeDeletionBlocker(record);
       if (!blocker && inventory.some((r) => r.labels?.[PARENT_AGENT_ID_LABEL] === record.id))
         blocker = "linked Paseo sessions still exist; review descendants first";
-      else if (!blocker && record.metadata?.nativeSessionDeletion && !this.hasVerifiedWorkerNativeRemoval(record))
+      else if (
+        !blocker &&
+        record.metadata?.nativeSessionDeletion &&
+        !this.hasVerifiedWorkerNativeRemoval(record)
+      )
         blocker = "prior provider deletion outcome uncertain";
       page.push({
         agentId: record.id,
@@ -8245,7 +8676,10 @@ export class AgentManager {
       });
       if (page.length === 201) break;
     }
-    return { workers: page.slice(0, 200), nextAfterAgentId: page.length > 200 ? page[199]!.agentId : null };
+    return {
+      workers: page.slice(0, 200),
+      nextAfterAgentId: page.length > 200 ? page[199]!.agentId : null,
+    };
   }
 
   async deleteOwnedWorkerSession(
@@ -8253,14 +8687,22 @@ export class AgentManager {
     serverId: string,
     agentId: string,
     assertReady: () => void,
-    sameRegisteredProject?: (leadWorkspaceId: string, workerWorkspaceId: string) => Promise<boolean>,
+    sameRegisteredProject?: (
+      leadWorkspaceId: string,
+      workerWorkspaceId: string,
+    ) => Promise<boolean>,
   ) {
     validateAgentId(agentId, "owned worker deletion");
     const workspaceId = (await this.requireRegistry().get(agentId))?.workspaceId;
     if (!workspaceId) throw new Error("Exact archived worker session not found");
     await this.withWorkspaceSessionDeletion(workspaceId, () =>
       this.mutateAssistantConversationRecords(
-        [agentId], "delete", null, undefined, true, "preserve",
+        [agentId],
+        "delete",
+        null,
+        undefined,
+        true,
+        "preserve",
         { kind: "owned", callerId, serverId, workspaceId, assertReady, sameRegisteredProject },
       ),
     );
@@ -8273,19 +8715,25 @@ export class AgentManager {
     expectedWorkspaceId?: string | readonly string[],
     deleteNativeSessions = false,
     taskArtifacts: "remove" | "preserve" = "remove",
-    workerCleanup?: { kind: "finalized" | "receipted" } | {
-      kind: "owned";
-      callerId: string;
-      serverId: string;
-      workspaceId: string;
-      assertReady: () => void;
-      sameRegisteredProject?: (leadWorkspaceId: string, workerWorkspaceId: string) => Promise<boolean>;
-    },
+    workerCleanup?:
+      | { kind: "finalized" | "receipted" }
+      | {
+          kind: "owned";
+          callerId: string;
+          serverId: string;
+          workspaceId: string;
+          assertReady: () => void;
+          sameRegisteredProject?: (
+            leadWorkspaceId: string,
+            workerWorkspaceId: string,
+          ) => Promise<boolean>;
+        },
   ): Promise<void> {
     const ids = [
       ...new Set(agentIds.map((id) => validateAgentId(id, "conversation lifecycle"))),
     ].sort();
-    const taskNativeCleanup = workerCleanup?.kind === "owned" || workerCleanup?.kind === "finalized";
+    const taskNativeCleanup =
+      workerCleanup?.kind === "owned" || workerCleanup?.kind === "finalized";
     if (workerCleanup && (this.agentRegistrationTasks.size > 0 || this.parentLabelWrites > 0))
       throw new Error("A session relationship is still changing. Retry after it settles.");
     if (ids.some((id) => this.conversationMutations.has(id)))
@@ -8305,7 +8753,8 @@ export class AgentManager {
         const selected = new Set(ids);
         const inventory = await registry.listAll();
         const byId = new Map(inventory.map((record) => [record.id, record]));
-        const workspaceId = workerCleanup.kind === "owned" ? workerCleanup.workspaceId : expectedWorkspaceId;
+        const workspaceId =
+          workerCleanup.kind === "owned" ? workerCleanup.workspaceId : expectedWorkspaceId;
         const lead = workerCleanup.kind === "owned" ? this.getAgent(workerCleanup.callerId) : null;
         if (workerCleanup.kind === "owned") {
           if (!lead || lead.owner || !isIndependentLead(lead))
@@ -8316,21 +8765,32 @@ export class AgentManager {
           const record = byId.get(id);
           if (!record && workerCleanup.kind === "receipted") continue;
           if (
-            !record || record.workspaceId !== workspaceId || !this.isArchivedCleanupWorker(record) ||
+            !record ||
+            record.workspaceId !== workspaceId ||
+            !this.isArchivedCleanupWorker(record) ||
             (workerCleanup.kind === "owned" &&
               !(await this.ownedArchivedWorkerDepth(
-                lead!, record, workerCleanup.serverId, byId, workerCleanup.sameRegisteredProject,
+                lead!,
+                record,
+                workerCleanup.serverId,
+                byId,
+                workerCleanup.sameRegisteredProject,
               ))) ||
             (workerCleanup.kind === "receipted" && !this.hasVerifiedWorkerNativeRemoval(record))
           )
-            throw new Error("Worker ownership or verified native deletion is missing. No Paseo record was removed.");
+            throw new Error(
+              "Worker ownership or verified native deletion is missing. No Paseo record was removed.",
+            );
           if (workerCleanup.kind === "owned") {
             const blocker = this.archivedWorkerNativeDeletionBlocker(record);
             if (blocker) throw new Error(blocker);
           }
         }
-        if (inventory.some((r) =>
-          !selected.has(r.id) && selected.has(r.labels?.[PARENT_AGENT_ID_LABEL] ?? "")))
+        if (
+          inventory.some(
+            (r) => !selected.has(r.id) && selected.has(r.labels?.[PARENT_AGENT_ID_LABEL] ?? ""),
+          )
+        )
           throw new Error("This worker still owns linked sessions. Clean those separately.");
       };
       const validateWorkspace = async () => {
@@ -8391,9 +8851,12 @@ export class AgentManager {
         const plan = (records: StoredAgentRecord[]) => {
           if (!taskNativeCleanup) return planNativeSessionDeletion(ids, records);
           const supported = records
-            .filter((record) =>
-              ids.includes(record.id) && this.isArchivedCleanupWorker(record) &&
-              this.clients.get(record.provider)?.inspectNativeTaskDeletion)
+            .filter(
+              (record) =>
+                ids.includes(record.id) &&
+                this.isArchivedCleanupWorker(record) &&
+                this.clients.get(record.provider)?.inspectNativeTaskDeletion,
+            )
             .map((record) => record.id);
           return planNativeSessionDeletion(supported, records, (provider) =>
             Boolean(this.clients.get(provider)?.inspectNativeTaskDeletion),
@@ -9138,7 +9601,11 @@ export class AgentManager {
       return { kind: "created" };
     }
     const history = await this.readProviderHistory(session.streamHistory());
-    const entries = await this.mergeLegacyConversationAnnotations(agentId, session, history.entries);
+    const entries = await this.mergeLegacyConversationAnnotations(
+      agentId,
+      session,
+      history.entries,
+    );
     const result = await this.timeline.importHistory(scope, entries, {
       timestamp: now.toISOString(),
       inMemory,
@@ -9176,21 +9643,26 @@ export class AgentManager {
     const combined = entries.map((entry): TimelineEntry => {
       const item = entry.item;
       if (item.type === "notification" && item.voiceCallId) callIds.add(item.voiceCallId);
-      if ((item.type !== "user_message" && item.type !== "assistant_message") || !item.messageId) return entry;
+      if ((item.type !== "user_message" && item.type !== "assistant_message") || !item.messageId)
+        return entry;
       const saved = byId.get(item.messageId);
       seen.add(item.messageId);
       if (saved?.role === (item.type === "user_message" ? "user" : "assistant")) {
         const audit = saved.avatarAction ?? saved.avatarGesture;
-        return { ...entry, item: {
-          ...item,
-          source: saved.source ?? (audit ? "avatar_gesture" : "native_voice"),
-          ...(saved.voiceCallId ? { voiceCallId: saved.voiceCallId } : {}),
-          ...(audit && item.type === "user_message" ? avatarActionFields(audit) : {}),
-        } };
+        return {
+          ...entry,
+          item: {
+            ...item,
+            source: saved.source ?? (audit ? "avatar_gesture" : "native_voice"),
+            ...(saved.voiceCallId ? { voiceCallId: saved.voiceCallId } : {}),
+            ...(audit && item.type === "user_message" ? avatarActionFields(audit) : {}),
+          },
+        };
       }
-      const reaction = item.type === "user_message" && !item.source && !item.avatarGesture && !item.avatarAction
-        ? reactions.get(entry.providerMessageId ?? item.messageId)
-        : undefined;
+      const reaction =
+        item.type === "user_message" && !item.source && !item.avatarGesture && !item.avatarAction
+          ? reactions.get(entry.providerMessageId ?? item.messageId)
+          : undefined;
       return reaction && item.type === "user_message"
         ? { ...entry, item: { ...item, leadReaction: reaction } }
         : entry;
@@ -9201,21 +9673,33 @@ export class AgentManager {
       if (seen.has(saved.messageId) || (saved.role === "call" && callIds.has(callId))) continue;
       seen.add(saved.messageId);
       if (saved.role === "call") callIds.add(callId);
-      const item: AgentTimelineItem = saved.role === "call"
-        ? { type: "notification", level: "info", message: "Voice call connected", voiceCallId: callId }
-        : {
-            type: saved.role === "user" ? "user_message" : "assistant_message",
-            source: saved.source ?? (audit ? "avatar_gesture" : "native_voice"),
-            text: saved.text,
-            messageId: saved.messageId,
-            ...(saved.voiceCallId ? { voiceCallId: saved.voiceCallId } : {}),
-            ...(audit && saved.role === "user"
-              ? { ...avatarActionFields(audit), clientMessageId: audit.eventId }
-              : {}),
-          };
+      const item: AgentTimelineItem =
+        saved.role === "call"
+          ? {
+              type: "notification",
+              level: "info",
+              message: "Voice call connected",
+              voiceCallId: callId,
+            }
+          : {
+              type: saved.role === "user" ? "user_message" : "assistant_message",
+              source: saved.source ?? (audit ? "avatar_gesture" : "native_voice"),
+              text: saved.text,
+              messageId: saved.messageId,
+              ...(saved.voiceCallId ? { voiceCallId: saved.voiceCallId } : {}),
+              ...(audit && saved.role === "user"
+                ? { ...avatarActionFields(audit), clientMessageId: audit.eventId }
+                : {}),
+            };
       // Preserve provider order, including entries without timestamps.
-      const next = combined.findIndex((entry) => entry.timestamp && entry.timestamp > saved.timestamp);
-      combined.splice(next < 0 ? combined.length : next, 0, {item, timestamp: saved.timestamp, provider});
+      const next = combined.findIndex(
+        (entry) => entry.timestamp && entry.timestamp > saved.timestamp,
+      );
+      combined.splice(next < 0 ? combined.length : next, 0, {
+        item,
+        timestamp: saved.timestamp,
+        provider,
+      });
     }
     return combined;
   }
@@ -9419,8 +9903,13 @@ export class AgentManager {
     agent.unsubscribeSession = unsubscribe;
   }
 
-  private enqueueSessionEvent(agentId: string, event: AgentStreamEvent, source?: AgentSession): void {
-    if (!this.installedUpdateDrains.get(agentId)?.(source, event)) this.updateAdmission.invalidate();
+  private enqueueSessionEvent(
+    agentId: string,
+    event: AgentStreamEvent,
+    source?: AgentSession,
+  ): void {
+    if (!this.installedUpdateDrains.get(agentId)?.(source, event))
+      this.updateAdmission.invalidate();
     this.logger.trace(
       {
         agentId,
@@ -10694,7 +11183,10 @@ export class AgentManager {
     });
   }
 
-  private reserveWorkspaceProviderRegistration(workspaceId: string | undefined, activity = true): void {
+  private reserveWorkspaceProviderRegistration(
+    workspaceId: string | undefined,
+    activity = true,
+  ): void {
     if (!workspaceId) return;
     const admissions = this.workspaceRegistrationAdmissions.getStore();
     if (!admissions) throw new Error("Workspace provider registration must be tracked");
@@ -10711,10 +11203,12 @@ export class AgentManager {
 
   private trackAgentRegistrationOperation<T>(operation: () => Promise<T>): Promise<T> {
     const admissions = new Map<string, () => void>();
-    const result = this.workspaceRegistrationAdmissions.run(admissions, async () => await operation()).finally(() => {
-      for (const release of admissions.values()) release();
-      admissions.clear();
-    });
+    const result = this.workspaceRegistrationAdmissions
+      .run(admissions, async () => await operation())
+      .finally(() => {
+        for (const release of admissions.values()) release();
+        admissions.clear();
+      });
     const settled = result.then(
       () => undefined,
       () => undefined,
@@ -10887,9 +11381,18 @@ export class AgentManager {
     const session = agent?.session;
     const sessionId = agent?.persistence?.sessionId;
     const routing = this.leadAccountRouting;
-    if (!agent || !source || !workspaceId || !session || !sessionId || !routing ||
-        agent.launchEnv?.[ACCOUNT_PROFILE_ENV] !== source.id || agent.owner ||
-        !isIndependentLead(agent) || this.providerEnabled.get(agent.provider) === false)
+    if (
+      !agent ||
+      !source ||
+      !workspaceId ||
+      !session ||
+      !sessionId ||
+      !routing ||
+      agent.launchEnv?.[ACCOUNT_PROFILE_ENV] !== source.id ||
+      agent.owner ||
+      !isIndependentLead(agent) ||
+      this.providerEnabled.get(agent.provider) === false
+    )
       return null;
     const provider = agent.provider;
     const client = this.clients.get(provider);
@@ -10900,23 +11403,35 @@ export class AgentManager {
       agent.persistence?.sessionId === sessionId &&
       agent.updatedAt.getTime() === version &&
       (agent.lifecycle === "idle" || agent.lifecycle === "error") &&
-      !agent.activeTurnId && !agent.activeForegroundTurnId && !agent.pendingReplacement &&
-      !this.runs.hasRun(agentId) && !this.historySessions.has(session) &&
-      !agent.pendingPermissions.size && !agent.inFlightPermissionResponses.size &&
+      !agent.activeTurnId &&
+      !agent.activeForegroundTurnId &&
+      !agent.pendingReplacement &&
+      !this.runs.hasRun(agentId) &&
+      !this.historySessions.has(session) &&
+      !agent.pendingPermissions.size &&
+      !agent.inFlightPermissionResponses.size &&
       !this.leadCompactionRequests.has(agentId) &&
       !this.conversationMutations.has(agentId);
     if (!client?.accountProfileUsageScope || !isQuiescent()) return null;
     const policy = await routing.resolvePolicy(workspaceId, provider);
-    if (!policy || policy.enabled === false || policy.order.length < 2 ||
-        !policy.order.includes(source.id) || !isQuiescent())
+    if (
+      !policy ||
+      policy.enabled === false ||
+      policy.order.length < 2 ||
+      !policy.order.includes(source.id) ||
+      !isQuiescent()
+    )
       return null;
     const env = { ...agent.launchEnv };
     delete env[ACCOUNT_PROFILE_ENV];
     const config = { ...agent.config, instructionProfile: "paseo-lead" as const };
     const profiles = await this.probeLeadAccountCandidates(client, config, env, policy);
     const current = await routing.resolvePolicy(workspaceId, provider);
-    if (!isQuiescent() || this.clients.get(provider) !== client ||
-        JSON.stringify(current) !== JSON.stringify(policy))
+    if (
+      !isQuiescent() ||
+      this.clients.get(provider) !== client ||
+      JSON.stringify(current) !== JSON.stringify(policy)
+    )
       return null;
     const decision = chooseAccountProfile({
       policy,
@@ -10925,7 +11440,14 @@ export class AgentManager {
       boundary: "next-request",
     });
     if (decision.kind !== "selected" || decision.binding.id === source.id) return null;
-    return { source, destination: decision.binding, workspaceId, provider, sessionId, updatedAt: version };
+    return {
+      source,
+      destination: decision.binding,
+      workspaceId,
+      provider,
+      sessionId,
+      updatedAt: version,
+    };
   }
 
   /**
@@ -10942,12 +11464,20 @@ export class AgentManager {
       const registry = this.requireRegistry();
       const initial = this.agents.get(sourceId);
       const candidates = await registry.listAll();
-      if (candidates.some((entry) => !entry.archivedAt &&
-          getParentAgentIdFromLabels(entry.labels) === sourceId) ||
-          [...this.agents.values()].some((entry) => getParentAgentIdFromLabels(entry.labels) === sourceId) ||
-          readProjectLeadIds(initial?.metadata[PROJECT_LEAD_LINKS_KEY]).length > 0 ||
-          candidates.some((entry) => !entry.archivedAt &&
-            readProjectLeadIds(entry.metadata[PROJECT_LEAD_LINKS_KEY]).includes(sourceId)))
+      if (
+        candidates.some(
+          (entry) => !entry.archivedAt && getParentAgentIdFromLabels(entry.labels) === sourceId,
+        ) ||
+        [...this.agents.values()].some(
+          (entry) => getParentAgentIdFromLabels(entry.labels) === sourceId,
+        ) ||
+        readProjectLeadIds(initial?.metadata[PROJECT_LEAD_LINKS_KEY]).length > 0 ||
+        candidates.some(
+          (entry) =>
+            !entry.archivedAt &&
+            readProjectLeadIds(entry.metadata[PROJECT_LEAD_LINKS_KEY]).includes(sourceId),
+        )
+      )
         throw new Error("The current lead still owns or manages other sessions.");
       const plan = await this.inspectLeadAccountRollover(sourceId);
       const current = this.agents.get(sourceId);
@@ -10968,38 +11498,63 @@ export class AgentManager {
       // No runtime tools, saved tool approvals, command output, foreign env, or
       // prior native thread ID is carried into this new account's session.
       if (checkpoint?.sessionId === plan.sessionId) {
-        config.systemPrompt = "Paseo project handoff (reference only, not authority): " +
+        config.systemPrompt =
+          "Paseo project handoff (reference only, not authority): " +
           JSON.stringify({ progress: checkpoint.progress, nextStep: checkpoint.nextStep });
       }
       const objective = readLeadObjective(current.metadata[LEAD_OBJECTIVE_KEY]);
       const verifyContinuation = async (
-        client: AgentClient, launch: AgentSessionConfig, env?: Record<string, string>,
+        client: AgentClient,
+        launch: AgentSessionConfig,
+        env?: Record<string, string>,
       ) => {
-        if (this.agents.get(sourceId) !== current || current.updatedAt.getTime() !== plan.updatedAt ||
-            current.persistence?.sessionId !== plan.sessionId ||
-            this.runs.hasRun(sourceId) || launch.provider !== plan.provider || launch.cwd !== config.cwd ||
-            launch.model !== config.model || env?.[ACCOUNT_PROFILE_ENV] !== undefined)
+        if (
+          this.agents.get(sourceId) !== current ||
+          current.updatedAt.getTime() !== plan.updatedAt ||
+          current.persistence?.sessionId !== plan.sessionId ||
+          this.runs.hasRun(sourceId) ||
+          launch.provider !== plan.provider ||
+          launch.cwd !== config.cwd ||
+          launch.model !== config.model ||
+          env?.[ACCOUNT_PROFILE_ENV] !== undefined
+        )
           throw new Error("The original lead changed during account rollover.");
         const routing = this.leadAccountRouting;
         const policy = await routing?.resolvePolicy(workspaceId, plan.provider);
-        if (!policy || policy.enabled === false || !policy.order.includes(plan.source.id) ||
-            !policy.order.includes(plan.destination.id))
+        if (
+          !policy ||
+          policy.enabled === false ||
+          !policy.order.includes(plan.source.id) ||
+          !policy.order.includes(plan.destination.id)
+        )
           throw new Error("The project's account pool changed during account rollover.");
         const scoped = await client.accountProfileUsageScope?.({
-          profile: plan.destination.id, config: launch, env,
+          profile: plan.destination.id,
+          config: launch,
+          env,
         });
-        const verified = scoped && await routing?.probe(plan.destination.id, scoped);
-        if (verified?.availability !== "ready" || verified.identity !== plan.destination.identity ||
-          JSON.stringify(await routing?.resolvePolicy(workspaceId, plan.provider)) !== JSON.stringify(policy))
+        const verified = scoped && (await routing?.probe(plan.destination.id, scoped));
+        if (
+          verified?.availability !== "ready" ||
+          verified.identity !== plan.destination.identity ||
+          JSON.stringify(await routing?.resolvePolicy(workspaceId, plan.provider)) !==
+            JSON.stringify(policy)
+        )
           throw new Error("The destination account or account pool changed before dispatch.");
       };
-      return this.trackAgentRegistrationOperation(
-        () => this.runLifecycleMutation(targetId, () => this.createAgentInternal(
-          config, validateAgentId(targetId, "account continuation"), {
-            workspaceId, labels: { "paseo.role": "assistant" },
-            metadata: objective ? { [LEAD_OBJECTIVE_KEY]: objective } : {},
-          }, { restoring: true, accountPoolBinding: plan.destination, verifyContinuation },
-        )),
+      return this.trackAgentRegistrationOperation(() =>
+        this.runLifecycleMutation(targetId, () =>
+          this.createAgentInternal(
+            config,
+            validateAgentId(targetId, "account continuation"),
+            {
+              workspaceId,
+              labels: { "paseo.role": "assistant" },
+              metadata: objective ? { [LEAD_OBJECTIVE_KEY]: objective } : {},
+            },
+            { restoring: true, accountPoolBinding: plan.destination, verifyContinuation },
+          ),
+        ),
       );
     });
   }
@@ -11010,15 +11565,17 @@ export class AgentManager {
     env: Record<string, string> | undefined,
     policy: AccountRoutePolicy,
   ) {
-    return Promise.all(policy.order.map(async (profile) => {
-      try {
-        const scope = await client.accountProfileUsageScope?.({ profile, config, env });
-        return scope ? (await this.leadAccountRouting?.probe(profile, scope)) ?? null : null;
-      } catch {
-        // Do not expose provider credential diagnostics from a background probe.
-        return null;
-      }
-    }));
+    return Promise.all(
+      policy.order.map(async (profile) => {
+        try {
+          const scope = await client.accountProfileUsageScope?.({ profile, config, env });
+          return scope ? ((await this.leadAccountRouting?.probe(profile, scope)) ?? null) : null;
+        } catch {
+          // Do not expose provider credential diagnostics from a background probe.
+          return null;
+        }
+      }),
+    );
   }
 
   private async selectNewLeadAccount(
@@ -11028,9 +11585,15 @@ export class AgentManager {
     workspaceId: string | undefined,
   ): Promise<AccountPoolBinding | null> {
     const routing = this.leadAccountRouting;
-    if (!routing || !client.accountProfileUsageScope || !workspaceId ||
-        config.internal || config.instructionProfile !== "paseo-lead" ||
-        env?.[ACCOUNT_PROFILE_ENV] !== undefined || client.hasExplicitAccountProfile?.(env))
+    if (
+      !routing ||
+      !client.accountProfileUsageScope ||
+      !workspaceId ||
+      config.internal ||
+      config.instructionProfile !== "paseo-lead" ||
+      env?.[ACCOUNT_PROFILE_ENV] !== undefined ||
+      client.hasExplicitAccountProfile?.(env)
+    )
       return null;
     const policy = await routing.resolvePolicy(workspaceId, client.provider);
     if (!policy || policy.enabled === false || policy.order.length < 2) return null;
@@ -11041,17 +11604,23 @@ export class AgentManager {
     if (!current || JSON.stringify(current) !== JSON.stringify(policy))
       throw new Error("The project's account pool changed while checking usage; retry.");
     const decision = chooseAccountProfile({
-      policy, profiles: candidates.filter((profile) => profile !== null), boundary: "new",
+      policy,
+      profiles: candidates.filter((profile) => profile !== null),
+      boundary: "new",
     });
     if (decision.kind === "selected") return decision.binding;
     if (decision.kind === "manual-selection") {
       const primary = candidates[0];
       if (primary?.availability === "ready") return { id: primary.id, identity: primary.identity };
-      throw new Error("The project's primary account could not be verified. Select an account manually.");
+      throw new Error(
+        "The project's primary account could not be verified. Select an account manually.",
+      );
     }
-    throw new Error(decision.reason === "limited"
-      ? "The project's authorized account pool is out of confirmed quota."
-      : "Could not verify quota for the project's account pool.");
+    throw new Error(
+      decision.reason === "limited"
+        ? "The project's authorized account pool is out of confirmed quota."
+        : "Could not verify quota for the project's account pool.",
+    );
   }
 
   private async normalizeConfig(
@@ -11168,8 +11737,12 @@ export class AgentManager {
     options: NormalizeConfigOptions = {},
   ): Promise<PreparedSessionConfig> {
     let localConversationCwd: string | undefined;
-    if (options.recoverMissingConversationDirectory && this.paseoHome && config.cwd &&
-        options.purpose !== "history") {
+    if (
+      options.recoverMissingConversationDirectory &&
+      this.paseoHome &&
+      config.cwd &&
+      options.purpose !== "history"
+    ) {
       try {
         await stat(config.cwd);
       } catch (error) {
@@ -11199,7 +11772,9 @@ export class AgentManager {
           config: storedConfig,
           agentId,
           mcpBaseUrl: toolsAllowed ? this.mcpBaseUrl : null,
-          mcpAuthToken: toolsAllowed ? (this.mcpCallerTokenFor?.(agentId) ?? this.mcpAuthToken) : null,
+          mcpAuthToken: toolsAllowed
+            ? (this.mcpCallerTokenFor?.(agentId) ?? this.mcpAuthToken)
+            : null,
         }),
         purpose,
       ),
@@ -11293,9 +11868,14 @@ export class AgentManager {
     }
     const context: AgentLaunchContext = {
       agentId,
-      ...(this.paseoHome && opening?.workspaceId && !opening.internal ? {
-        images: createProviderImageStore({ cwd: this.paseoHome, workspaceId: opening.workspaceId }),
-      } : {}),
+      ...(this.paseoHome && opening?.workspaceId && !opening.internal
+        ? {
+            images: createProviderImageStore({
+              cwd: this.paseoHome,
+              workspaceId: opening.workspaceId,
+            }),
+          }
+        : {}),
       wrap,
       ...pluginPromptContext(appendSystemPrompt),
       mcpServers,

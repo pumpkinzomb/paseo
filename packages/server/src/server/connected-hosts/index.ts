@@ -30,6 +30,16 @@ import {
 } from "@getpaseo/protocol/messages";
 import { webSocketProxyAgent } from "../network/index.js";
 
+export function protectsDelegatedOperationCredential(connection: string): boolean {
+  const target = parseHostTarget(connection);
+  // All registered SSH host links use strict host-key verification in start().
+  if (target.kind === "ssh") return true;
+  if (target.offer) return target.offer.minimumSecurityMode === "protected";
+  if (target.socketPath) return true;
+  const url = new URL(target.url);
+  return url.protocol === "wss:" || ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+}
+
 function resolveNodeHostOs(platform: NodeJS.Platform): {
   platform: HelloClientPlatform;
   osName?: string;
@@ -279,6 +289,7 @@ export class ConnectedHosts {
     const transports =
       resume?.transports ??
       createHostTransportFactory(row.connection, this.budget, {
+        requireVerifiedSshHostKey: true,
         webSocketAgent: webSocketProxyAgent,
       });
     let stopped = false;
@@ -431,6 +442,8 @@ export class ConnectedHosts {
   async openRoute(input: {
     serverId: string;
     scopeId: string;
+    /** Required when an opaque delegated-operation credential will be transmitted. */
+    requireConfidential?: boolean;
     sourceId: string;
     originSessionId: string;
     permissions: readonly DaemonPermission[];
@@ -441,6 +454,13 @@ export class ConnectedHosts {
     await this.ready;
     const row = this.rows.find((entry) => entry.serverId === input.serverId);
     if (!row) throw new HostError("host_unknown", `Unknown host ${input.serverId}`, input.serverId);
+    if (input.requireConfidential && !protectsDelegatedOperationCredential(row.connection)) {
+      throw new HostError(
+        "confidential_transport_required",
+        "Use an authenticated encrypted host route for delegated writes.",
+        input.serverId,
+      );
+    }
     if (!row.enabled)
       throw new HostError(
         "host_disabled",

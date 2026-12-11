@@ -16,6 +16,7 @@ const ROUTINE_DISCOVERY_TOOLS: ReadonlySet<string> = new Set([
   "list_hosts",
   "list_workspaces",
   "inspect_workspace_cleanup",
+  "list_workspace_scripts",
   "list_agents",
   "list_project_leads",
   "get_agent_status",
@@ -48,6 +49,8 @@ const BOUNDED_REMOTE_TOOLS = [
   "delegate_project_worker",
   "review_remote_permission",
   "archive_agent",
+  "archive_completed_workspace_checkout",
+  "update_delegated_remote_agent",
 ] as const;
 const BOUNDED_PROJECT_WORKER_TOOLS = ["list_terminals"] as const;
 

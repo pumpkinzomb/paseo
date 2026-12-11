@@ -1,3 +1,4 @@
+import type { OwnerDelegatedOperationControl } from "./agent/owner-delegated-operation-control.js";
 import { classifyNativeAvatar, directAvatarCredential } from "./agent/native-avatar-classifier.js";
 import type { ProactiveSuggestions } from "./agent/proactive-suggestions.js";
 import {
@@ -72,6 +73,13 @@ import {
 import { workspaceAgentProvenance } from "./workspace-agent-provenance.js";
 import { DevelopmentReview } from "./development-review.js";
 import { taskAccountingProjection } from "./managed-dependency-maintenance.js";
+import {
+  archiveVerifiedCleanupCheckout,
+  archiveVerifiedCleanupConversation,
+  createCleanupRuntimeStatus,
+  inspectWorkspaceCleanupPage,
+  resolveRegisteredCleanupScope,
+} from "./agent/tools/workspace-cleanup.js";
 import { WorkspaceTaskFinalizer } from "./workspace-task-finalization.js";
 import { resolveTaskOwnership } from "./workspace-task-owner.js";
 import { assertNoTaskConsumers } from "./task-process-consumers.js";
@@ -671,6 +679,17 @@ export interface SessionOptions {
   installedOwnerStorage?: () => Promise<boolean>;
   isolatedOwnerStorageProjectIds?: readonly string[];
   isOwnerTaskSourceCurrent?: (source: object) => boolean;
+  /** Destination-owned capability verifier; absent by default. */
+  delegatedOperationControl?: OwnerDelegatedOperationControl<() => boolean, string>;
+  verifyDelegatedWorkspaceArchive?: (input: {
+    action: "workspace.conversation.archive" | "workspace.checkout.archive";
+    originServerId: string;
+    originAgentId: string;
+    credential: string;
+    projectId: string;
+    sourceWorkspaceId: string;
+    workspaceId: string;
+  }) => boolean;
   hasPendingTaskDelivery?: (agentId: string) => boolean;
   connectedHosts?: ConnectedHosts;
   tunnelManager?: TunnelManager;
@@ -1026,6 +1045,8 @@ export class Session {
   private readonly isolatedOwnerStorageProjectIds: ReadonlySet<string>;
   private readonly answerVoiceBridge: SessionOptions["voiceBridge"];
   private readonly isOwnerTaskSourceCurrent: SessionOptions["isOwnerTaskSourceCurrent"];
+  private readonly delegatedOperationControl: SessionOptions["delegatedOperationControl"];
+  private readonly verifyDelegatedWorkspaceArchive: SessionOptions["verifyDelegatedWorkspaceArchive"];
   private readonly ownerMemory: SessionOptions["ownerMemory"];
   private readonly proactiveSuggestions: SessionOptions["proactiveSuggestions"];
   private readonly projectRetrospectives: SessionOptions["projectRetrospectives"];
@@ -1433,6 +1454,8 @@ export class Session {
     this.authorization = new SessionAuthorization(permissions);
     this.answerVoiceBridge = voiceBridge;
     this.isOwnerTaskSourceCurrent = options.isOwnerTaskSourceCurrent;
+    this.delegatedOperationControl = options.delegatedOperationControl;
+    this.verifyDelegatedWorkspaceArchive = options.verifyDelegatedWorkspaceArchive;
     this.projectRetrospectives = options.projectRetrospectives;
     this.ownerMemory = options.ownerMemory;
     this.proactiveSuggestions = options.proactiveSuggestions;
@@ -3531,6 +3554,12 @@ export class Session {
     if (msg.type === "daemon.get_host_metrics.request") {
       return this.handleGetHostMetrics(msg.requestId);
     }
+    if (msg.type === "delegated.agent.model.request")
+      return this.handleDelegatedAgentModel(msg, source);
+    if (msg.type === "delegated.agent.provider.switch.request")
+      return this.handleDelegatedAgentProviderSwitch(msg, source);
+    if (msg.type === "delegated.operation.control.request")
+      return this.handleDelegatedOperationControl(msg, source);
     if (msg.type === "workspace.external.park.request")
       return this.handleExternalWorkspacePark(msg, source);
     if (msg.type === "project.storage.manage.request")
@@ -4232,6 +4261,12 @@ export class Session {
         return this.handleWorkspaceCreation(msg, source);
       case "workspace.taskCompletion.declare.request":
         return this.handleTaskCompletionDeclaration(msg, source);
+      case "workspace.cleanup.archive.request":
+        return this.handleDelegatedWorkspaceArchive(msg, source);
+      case "workspace.cleanup.checkout.archive.request":
+        return this.handleDelegatedWorkspaceCheckoutArchive(msg, source);
+      case "workspace.cleanup.preview.request":
+        return this.handleWorkspaceCleanupPreview(msg, source);
       case "workspace.taskFinalization.inspect.request":
       case "workspace.taskFinalization.apply.request":
       case "workspace.taskFinalization.status.request":
@@ -4449,6 +4484,218 @@ export class Session {
       default:
         return undefined;
     }
+  }
+
+  private async handleDelegatedAgentProviderSwitch(
+    request: Extract<SessionInboundMessage, { type: "delegated.agent.provider.switch.request" }>,
+    source?: object,
+  ): Promise<void> {
+    const { scope, credential, provider, expectedProvider, model, text } = request;
+    const { agentId, workspaceId, projectId } = scope.target;
+    const assertCurrent = (agent: {
+      provider: string;
+      workspaceId?: string | null;
+      internal?: boolean;
+    }) => {
+      if (
+        scope.action !== "agent.provider.switch" ||
+        !agentId ||
+        this.isCleanedUp ||
+        !this.authorization.allowsPermission("workspace.write") ||
+        !this.delegatedOperationControl?.permits(credential, scope) ||
+        agent.provider !== expectedProvider ||
+        agent.workspaceId !== workspaceId ||
+        agent.internal ||
+        expectedProvider === provider
+      )
+        throw Error(
+          "A current exact destination owner grant and unchanged source agent are required for this provider switch",
+        );
+    };
+    if (!agentId) throw Error("Select an exact destination agent");
+    const workspace = await this.workspaceRegistry.get(workspaceId);
+    const record = await this.agentStorage.get(agentId);
+    const current = this.agentManager.getAgent(agentId) ?? record;
+    if (
+      !workspace ||
+      workspace.projectId !== projectId ||
+      workspace.archivedAt ||
+      workspace.untrustedSource ||
+      !current ||
+      record?.archivedAt
+    )
+      throw Error("Delegated provider switch target changed");
+    assertCurrent(current);
+    const catalog = await this.providerSnapshotManager.listModels({ provider, cwd: current.cwd });
+    const selected = catalog.find(
+      (item) => item.isSelectable !== false && (item.id === model || item.aliases?.includes(model)),
+    );
+    if (!selected) throw Error("The requested model is not selectable on the destination provider");
+    const { prompt } = await resolveAgentPrompt({
+      paseoHome: this.paseoHome,
+      text,
+      logger: this.sessionLogger,
+    });
+    const providerSwitch: QueuedProviderSwitch = { provider, model: selected.id };
+    const switched = await this.agentMessages.sendDirect(
+      {
+        recipientId: agentId,
+        prompt,
+        text,
+        messageId: request.requestId,
+        providerSwitch,
+        directOnly: true,
+        fingerprint: fingerprintRequest({
+          kind: "provider_switch",
+          provider,
+          model: selected.id,
+          prompt,
+        }),
+      },
+      (joined) =>
+        startProviderSwitchTurn({
+          agentManager: this.agentManager,
+          logger: this.sessionLogger,
+          agentId,
+          providerSwitch,
+          prompt: joined.prompt,
+          uploadedImages: joined.uploadedImages,
+          messageId: request.requestId,
+          assertSourceCurrent: assertCurrent,
+          beforeDispatch: async () => assertCurrent(current),
+        }),
+    );
+    if (switched.disposition === "turn_started") {
+      await waitForAgentRunStartWithTimeout(
+        this.agentManager,
+        agentId,
+        switched.started,
+        this.delivery.requestSignal,
+      );
+    }
+    this.emitForSource(
+      {
+        type: "delegated.agent.provider.switch.response",
+        payload: { requestId: request.requestId, agentId, provider, model: selected.id },
+      },
+      source,
+    );
+  }
+
+  private async handleDelegatedAgentModel(
+    request: Extract<SessionInboundMessage, { type: "delegated.agent.model.request" }>,
+    source?: object,
+  ): Promise<void> {
+    const { scope, credential, expectedProvider, model } = request;
+    const { agentId, workspaceId, projectId } = scope.target;
+    const assertGrant = () => {
+      if (
+        scope.action !== "agent.model.update" ||
+        !agentId ||
+        this.isCleanedUp ||
+        !this.authorization.allowsPermission("workspace.write") ||
+        !this.delegatedOperationControl?.permits(credential, scope)
+      ) {
+        throw Error("A current exact destination owner grant is required for this model change");
+      }
+    };
+    assertGrant();
+    const workspace = await this.workspaceRegistry.get(workspaceId);
+    const record = await this.agentStorage.get(agentId!);
+    const current = this.agentManager.getAgent(agentId!) ?? record;
+    if (
+      !workspace ||
+      workspace.projectId !== projectId ||
+      workspace.archivedAt ||
+      workspace.untrustedSource ||
+      !current ||
+      current.internal ||
+      record?.archivedAt ||
+      current.workspaceId !== workspaceId ||
+      current.provider !== expectedProvider
+    )
+      throw Error("Delegated model target changed");
+    const catalog = await this.providerSnapshotManager.listModels({
+      provider: current.provider,
+      cwd: current.cwd,
+    });
+    const selected = catalog.find(
+      (item) => item.isSelectable !== false && (item.id === model || item.aliases?.includes(model)),
+    );
+    if (!selected) throw Error("The requested model is not selectable on the destination provider");
+    await this.agentManager.setAgentModel(agentId!, selected.id, {
+      expectedProvider: current.provider,
+      assertCurrent: (agent) => {
+        assertGrant();
+        if (
+          agent &&
+          (agent.workspaceId !== workspaceId ||
+            agent.provider !== current.provider ||
+            agent.internal)
+        )
+          throw Error("Delegated model target changed");
+      },
+    });
+    this.emitForSource(
+      {
+        type: "delegated.agent.model.response",
+        payload: {
+          requestId: request.requestId,
+          agentId: agentId!,
+          provider: current.provider,
+          model: selected.id,
+        },
+      },
+      source,
+    );
+  }
+
+  private async handleDelegatedOperationControl(
+    request: Extract<SessionInboundMessage, { type: "delegated.operation.control.request" }>,
+    source?: object,
+  ): Promise<void> {
+    const owner = () =>
+      Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) &&
+      !this.isCleanedUp &&
+      this.authorization.allowsPermission("access.manage") &&
+      this.authorization.allowsPermission("daemon.manage") &&
+      this.authorization.allowsPermission("workspace.manage");
+    const control = this.delegatedOperationControl;
+    let result: Extract<
+      SessionOutboundMessage,
+      { type: "delegated.operation.control.response" }
+    >["payload"]["result"] = null;
+    let error: string | null = null;
+    try {
+      if (!owner() || !control)
+        throw Error("Authenticated owner required to manage shared task delegation");
+      const op = request.operation;
+      switch (op.kind) {
+        case "issue":
+          result = await control.issue(owner, op.scope, op.durationMs);
+          break;
+        case "adopt":
+          result = await control.adopt(owner, op.grant, op.credential);
+          break;
+        case "revoke":
+          result = { removed: control.revoke(owner, op.grantId) };
+          break;
+        case "forget":
+          result = { removed: control.forget(owner, op.grantId) };
+          break;
+      }
+    } catch (failure) {
+      error = getErrorMessage(failure);
+    }
+    // Issue replies carry a credential. Never broadcast or allow replay to another connection.
+    if (source)
+      this.emitForSource(
+        {
+          type: "delegated.operation.control.response",
+          payload: { requestId: request.requestId, result, error },
+        },
+        source,
+      );
   }
 
   private async handleExternalWorkspacePark(
@@ -6304,6 +6551,186 @@ export class Session {
       {
         type: "workspace.taskCompletion.declare.response",
         payload: { requestId: request.requestId, completion },
+      },
+      source,
+    );
+  }
+
+  private async handleDelegatedWorkspaceArchive(
+    request: Extract<SessionInboundMessage, { type: "workspace.cleanup.archive.request" }>,
+    source?: object,
+  ) {
+    const { originServerId, originAgentId, credential, projectId, sourceWorkspaceId, workspaceId } =
+      request;
+    const authority = {
+      action: "workspace.conversation.archive" as const,
+      originServerId,
+      originAgentId,
+      credential,
+      projectId,
+      sourceWorkspaceId,
+      workspaceId,
+    };
+    const assertCurrentGrant = () => {
+      if (
+        this.isCleanedUp ||
+        !this.authorization.allowsPermission("workspace.write") ||
+        this.verifyDelegatedWorkspaceArchive?.(authority) !== true
+      )
+        throw Error("A current exact destination owner grant is required for cleanup archive.");
+    };
+    const archived = await archiveVerifiedCleanupConversation({
+      registry: this.workspaceRegistry,
+      workspaceId,
+      headSha: request.headSha,
+      baseSha: request.baseSha,
+      resolveSource: () =>
+        resolveRegisteredCleanupScope(
+          { workspaceRegistry: this.workspaceRegistry, projectRegistry: this.projectRegistry },
+          { projectId, sourceWorkspaceId },
+        ),
+      getRuntimeStatus: createCleanupRuntimeStatus({
+        agentManager: this.agentManager,
+        agentStorage: this.agentStorage,
+        terminalManager: this.terminalManager,
+        isCheckoutUntrusted: (checkoutPath) =>
+          isCheckoutUntrusted(this.workspaceRegistry, checkoutPath),
+      }),
+      withCheckout: (checkout, run) => this.workspaceArchiveOperations.withCheckout(checkout, run),
+      markArchiving: (ids, when) => this.markWorkspaceArchiving(ids, when),
+      clearArchiving: (ids) => this.clearWorkspaceArchiving(ids),
+      publishUpdates: this.publishWorkspaceArchiveUpdates,
+      signal: AbortSignal.timeout(20_000),
+      assertCurrentGrant,
+    });
+    this.emitForSource(
+      {
+        type: "workspace.cleanup.archive.response",
+        payload: { requestId: request.requestId, ...archived },
+      },
+      source,
+    );
+  }
+
+  private async handleDelegatedWorkspaceCheckoutArchive(
+    request: Extract<SessionInboundMessage, { type: "workspace.cleanup.checkout.archive.request" }>,
+    source?: object,
+  ) {
+    const { originServerId, originAgentId, credential, projectId, sourceWorkspaceId, workspaceId } =
+      request;
+    const authority = {
+      action: "workspace.checkout.archive" as const,
+      originServerId,
+      originAgentId,
+      credential,
+      projectId,
+      sourceWorkspaceId,
+      workspaceId,
+    };
+    const assertCurrentGrant = () => {
+      if (
+        this.isCleanedUp ||
+        !this.authorization.allowsPermission("workspace.write") ||
+        this.verifyDelegatedWorkspaceArchive?.(authority) !== true
+      )
+        throw Error("A current exact destination owner grant is required for cleanup archive.");
+    };
+    assertCurrentGrant();
+    const archived = await this.agentManager.withWorkspaceSessionDeletion(workspaceId, () =>
+      archiveVerifiedCleanupCheckout({
+        registry: this.workspaceRegistry,
+        workspaceId,
+        headSha: request.headSha,
+        baseSha: request.baseSha,
+        resolveSource: () =>
+          resolveRegisteredCleanupScope(
+            { workspaceRegistry: this.workspaceRegistry, projectRegistry: this.projectRegistry },
+            { projectId, sourceWorkspaceId },
+          ),
+        getRuntimeStatus: createCleanupRuntimeStatus({
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+          terminalManager: this.terminalManager,
+          isCheckoutUntrusted: (checkoutPath) =>
+            isCheckoutUntrusted(this.workspaceRegistry, checkoutPath),
+        }),
+        withCheckout: (checkout, run) =>
+          this.workspaceArchiveOperations.withCheckout(checkout, run),
+        markArchiving: (ids, when) => this.markWorkspaceArchiving(ids, when),
+        clearArchiving: (ids) => this.clearWorkspaceArchiving(ids),
+        publishUpdates: this.publishWorkspaceArchiveUpdates,
+        signal: AbortSignal.timeout(20_000),
+        assertCurrentGrant,
+        assertNoConsumers: async (workspace) => {
+          if (
+            this.workspaceSetupRuntime.isRunning(workspaceId) ||
+            !this.terminalManager ||
+            this.terminalManager.getUnavailableError?.()
+          )
+            throw Error("Checkout consumer state is unavailable or busy.");
+          for (const cwd of this.terminalManager.listDirectories()) {
+            if ((await this.terminalManager.getTerminals(cwd, { workspaceId })).length)
+              throw Error("This task still owns a terminal.");
+          }
+          const agents = await this.agentStorage.listByWorkspace(workspaceId);
+          if (
+            agents.some(
+              (agent) =>
+                this.hasPendingTaskDelivery(agent.id) || this.agentMessages.hasPending(agent.id),
+            )
+          )
+            throw Error("Task deliveries are still pending.");
+          await assertNoTaskConsumers(workspace.worktreeRoot ?? workspace.cwd);
+        },
+      }),
+    );
+    this.emitForSource(
+      {
+        type: "workspace.cleanup.checkout.archive.response",
+        payload: { requestId: request.requestId, ...archived },
+      },
+      source,
+    );
+  }
+
+  private async handleWorkspaceCleanupPreview(
+    request: Extract<SessionInboundMessage, { type: "workspace.cleanup.preview.request" }>,
+    source?: object,
+  ): Promise<void> {
+    const assertRead = () => {
+      if (this.isCleanedUp || !this.authorization.allowsPermission("workspace.read"))
+        throw Error("Workspace read authority is no longer available.");
+    };
+    assertRead();
+    const scope = await resolveRegisteredCleanupScope(
+      { workspaceRegistry: this.workspaceRegistry, projectRegistry: this.projectRegistry },
+      request,
+    );
+    const result = await inspectWorkspaceCleanupPage({
+      registry: this.workspaceRegistry,
+      source: scope,
+      limit: request.limit,
+      afterWorkspaceId: request.afterWorkspaceId,
+      signal: AbortSignal.timeout(20_000),
+      getRuntimeStatus: createCleanupRuntimeStatus({
+        agentManager: this.agentManager,
+        agentStorage: this.agentStorage,
+        terminalManager: this.terminalManager,
+        isCheckoutUntrusted: (checkoutPath) =>
+          isCheckoutUntrusted(this.workspaceRegistry, checkoutPath),
+      }),
+    });
+    const fresh = await resolveRegisteredCleanupScope(
+      { workspaceRegistry: this.workspaceRegistry, projectRegistry: this.projectRegistry },
+      request,
+    );
+    if (fresh.cwd !== scope.cwd || fresh.worktreeRoot !== scope.worktreeRoot)
+      throw Error("Cleanup scope changed; inspect it again.");
+    assertRead();
+    this.emitForSource(
+      {
+        type: "workspace.cleanup.preview.response",
+        payload: { requestId: request.requestId, ...result },
       },
       source,
     );
@@ -8396,26 +8823,38 @@ export class Session {
     agentId: string,
     lead: { leadId: string; serverId: string },
   ): Promise<void> {
-    const initial = this.agentManager.getAgent(agentId) ?? await this.agentStorage.get(agentId);
+    const initial = this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId));
     if (!initial?.workspaceId) throw new Error("This worker has no registered workspace.");
     const projectId = await this.requireDelegatedReviewProject(initial.workspaceId);
     const stored = await this.agentStorage.get(agentId);
     const live = this.agentManager.getAgent(agentId);
     const target = live ?? stored;
     const parent = target && getParentAddressFromLabels(target.labels, this.serverId ?? "");
-    if (agentId === lead.leadId || lead.serverId === this.serverId ||
-        parent?.agentId !== lead.leadId || parent.serverId !== lead.serverId ||
-        target?.workspaceId !== initial.workspaceId) {
+    if (
+      agentId === lead.leadId ||
+      lead.serverId === this.serverId ||
+      parent?.agentId !== lead.leadId ||
+      parent.serverId !== lead.serverId ||
+      target?.workspaceId !== initial.workspaceId
+    ) {
       throw new Error("This worker does not belong to this managing Lead.");
     }
-    if (!this.authorization.allowsPermission("access.manage") ||
-        !this.authorization.allowsPermission("workspace.write") ||
-        !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId)) {
+    if (
+      !this.authorization.allowsPermission("access.manage") ||
+      !this.authorization.allowsPermission("workspace.write") ||
+      !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId)
+    ) {
       throw new Error("Delegated worker archive is not authorized on this host.");
     }
-    if (target.internal || target.background || target.owner || isIndependentLead(target) ||
-        live?.lifecycle === "running" || live?.lifecycle === "initializing" ||
-        live?.pendingPermissions.size) {
+    if (
+      target.internal ||
+      target.background ||
+      target.owner ||
+      isIndependentLead(target) ||
+      live?.lifecycle === "running" ||
+      live?.lifecycle === "initializing" ||
+      live?.pendingPermissions.size
+    ) {
       throw new Error("Only an inactive managed worker can be archived.");
     }
   }

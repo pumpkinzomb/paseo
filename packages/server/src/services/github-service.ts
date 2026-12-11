@@ -1112,6 +1112,7 @@ interface GitHubPollTarget extends CurrentPullRequestLookup {
   pollCycleStartedAt: number | null;
   latestStatus: CurrentPullRequestStatus | null;
   consecutiveErrors: number;
+  missingCli: boolean;
   callbacks: Set<(status: CurrentPullRequestStatus | null) => void>;
   errorCallbacks: Set<(error: unknown) => void>;
 }
@@ -1453,6 +1454,7 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
 
     target.latestStatus = update.status;
     target.consecutiveErrors = 0;
+    target.missingCli = false;
     if (update.notify) {
       for (const callback of target.callbacks) {
         callback(update.status);
@@ -1473,7 +1475,7 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
   }
 
   function scheduleGitHubPollAfter(target: GitHubPollTarget, delayMs: number): void {
-    if (target.retainCount <= 0) {
+    if (target.retainCount <= 0 || target.missingCli) {
       return;
     }
     const now = deps.now();
@@ -2448,6 +2450,15 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
     if (target.retainCount <= 0) {
       return;
     }
+    if (error instanceof GitHubCliMissingError) {
+      if (target.missingCli) return;
+      // A missing local executable is not a transient GitHub failure. Stop
+      // background polling for this checkout until a successful explicit read
+      // or a new subscription shows the tool has become available.
+      target.missingCli = true;
+      target.nextDueAt = null;
+      target.pollCycleStartedAt = null;
+    }
     target.consecutiveErrors += 1;
     for (const callback of target.errorCallbacks) {
       callback(error);
@@ -3084,6 +3095,7 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
           pollCycleStartedAt: null,
           latestStatus: null,
           consecutiveErrors: 0,
+          missingCli: false,
           callbacks: new Set(),
           errorCallbacks: new Set(),
         };

@@ -105,7 +105,10 @@ const PersistedWorkspaceRecordSchema = z.object({
     .object({
       attemptId: z.string().uuid(),
       startedAt: z.string(),
-      recipeAuthority: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      recipeAuthority: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
       failure: z.object({ code: z.string(), error: z.string() }).optional(),
     })
     .optional(),
@@ -303,6 +306,7 @@ export interface WorkspaceRegistry {
     workspaceId: string,
     archivedAt: string,
     context?: WorkspaceArchiveContext,
+    canCommit?: (current: PersistedWorkspaceRecord) => boolean,
   ): Promise<boolean>;
   remove(workspaceId: string): Promise<void>;
   /** Central lifecycle seam for daemon-global workspace observers. */
@@ -903,10 +907,11 @@ export class FileBackedWorkspaceRegistry
     workspaceId: string,
     archivedAt: string,
     context?: WorkspaceArchiveContext,
+    canCommit?: (current: PersistedWorkspaceRecord) => boolean,
   ): Promise<boolean> {
     const [workspace] = await this.mutateMany((records) => {
       const existing = records.get(workspaceId);
-      if (!existing || existing.archivedAt) return [];
+      if (!existing || existing.archivedAt || (canCommit && !canCommit(existing))) return [];
       return [
         {
           ...existing,

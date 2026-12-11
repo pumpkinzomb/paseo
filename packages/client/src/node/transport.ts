@@ -20,6 +20,7 @@ import { HostTransportBudget } from "./buffering.js";
 import { createSshTunnel, type SshTunnel } from "./ssh-tunnel.js";
 
 export interface HostTransportOptions {
+  requireVerifiedSshHostKey?: boolean;
   webSocketAgent?: (url: string) => Agent | undefined;
   /** Environment for the `ssh` child of ssh:// hosts; defaults to this process's environment. */
   sshEnv?: NodeJS.ProcessEnv;
@@ -171,7 +172,10 @@ export function createHostTransportFactory(
       let sshTunnel: SshTunnel | null = null;
       let socketTarget: Extract<HostTarget, { kind: "socket" }>;
       if (target.kind === "ssh") {
-        const tunnel = await createSshTunnel(target.ssh, { env: options.sshEnv });
+        const tunnel = await createSshTunnel(target.ssh, {
+          env: options.sshEnv,
+          requireVerifiedHostKey: options.requireVerifiedSshHostKey,
+        });
         sshTunnel = tunnel;
         scope.defer(() => tunnel.close());
         socketTarget = parseHostTarget(tunnel.endpoint) as Extract<HostTarget, { kind: "socket" }>;

@@ -1263,7 +1263,10 @@ export const ArchiveAgentRequestMessageSchema = z.object({
   type: z.literal("archive_agent_request"),
   agentId: z.string(),
   requestId: z.string(),
-  delegatedArchive: z.object({ leadId: z.string().uuid(), serverId: z.string().min(1) }).strict().optional(),
+  delegatedArchive: z
+    .object({ leadId: z.string().uuid(), serverId: z.string().min(1) })
+    .strict()
+    .optional(),
 });
 
 export const CloseItemsRequestMessageSchema = z.object({
@@ -2351,6 +2354,85 @@ const ProjectStorageOperationSchema = z.discriminatedUnion("kind", [
     })
     .strict(),
 ]);
+
+const delegatedOperationAtom = z.string().min(1).max(256);
+export const DelegatedOperationScopeSchema = z
+  .object({
+    subject: z
+      .object({ originServerId: delegatedOperationAtom, originAgentId: delegatedOperationAtom })
+      .strict(),
+    target: z
+      .object({
+        destinationServerId: delegatedOperationAtom,
+        projectId: delegatedOperationAtom,
+        workspaceId: delegatedOperationAtom,
+        sourceWorkspaceId: delegatedOperationAtom.optional(),
+        agentId: delegatedOperationAtom.optional(),
+      })
+      .strict(),
+    action: z.enum([
+      "workspace.cleanup.inspect",
+      "workspace.conversation.archive",
+      "workspace.checkout.archive",
+      "agent.model.update",
+      "agent.provider.switch",
+    ]),
+  })
+  .strict();
+export const DelegatedOperationGrantSchema = z
+  .object({
+    grantId: z.string().uuid(),
+    scope: DelegatedOperationScopeSchema,
+    expiresAt: z.number().int().positive(),
+  })
+  .strict();
+const delegatedOperationCredential = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const DelegatedAgentModelRequestSchema = z
+  .object({
+    type: z.literal("delegated.agent.model.request"),
+    requestId: z.string().min(1).max(256),
+    scope: DelegatedOperationScopeSchema,
+    credential: delegatedOperationCredential,
+    expectedProvider: z.string().min(1).max(128),
+    model: z.string().trim().min(1).max(256),
+  })
+  .strict();
+export const DelegatedAgentProviderSwitchRequestSchema = z
+  .object({
+    type: z.literal("delegated.agent.provider.switch.request"),
+    requestId: z.string().min(1).max(256),
+    scope: DelegatedOperationScopeSchema,
+    credential: delegatedOperationCredential,
+    expectedProvider: AgentProviderSchema,
+    provider: AgentProviderSchema,
+    model: z.string().trim().min(1).max(256),
+    text: z.string().trim().min(1).max(12000),
+  })
+  .strict();
+export const DelegatedOperationControlRequestSchema = z
+  .object({
+    type: z.literal("delegated.operation.control.request"),
+    requestId: z.string().min(1).max(256),
+    operation: z.discriminatedUnion("kind", [
+      z
+        .object({
+          kind: z.literal("issue"),
+          scope: DelegatedOperationScopeSchema,
+          durationMs: z.number().int().min(1).max(28800000),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal("adopt"),
+          grant: DelegatedOperationGrantSchema,
+          credential: delegatedOperationCredential,
+        })
+        .strict(),
+      z.object({ kind: z.literal("revoke"), grantId: z.string().uuid() }).strict(),
+      z.object({ kind: z.literal("forget"), grantId: z.string().uuid() }).strict(),
+    ]),
+  })
+  .strict();
 
 export const ProjectStorageManageRequestSchema = z
   .object({
@@ -3894,6 +3976,93 @@ export const WorkspaceTaskCompletionResponseSchema = z.object({
   type: z.literal("workspace.taskCompletion.declare.response"),
   payload: z.object({ requestId: z.string(), completion: WorkspaceTaskCompletionSchema }),
 });
+// Destination-owned preview; it does not mint an archive or finalization capability.
+export const WorkspaceCleanupCandidateSchema = z.object({
+  workspaceId: z.string(),
+  title: z.string(),
+  status: z.enum([
+    "merged_clean",
+    "not_proven_merged",
+    "dirty",
+    "busy",
+    "protected",
+    "base_unavailable",
+    "checkout_unavailable",
+  ]),
+  baseRef: z.string().nullable(),
+  baseSha: z
+    .string()
+    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+    .nullable(),
+  headSha: z
+    .string()
+    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+    .nullable(),
+});
+export const WorkspaceCleanupScopeSchema = z.strictObject({
+  projectId: z.string().min(1).max(180),
+  sourceWorkspaceId: z.string().min(1).max(180),
+});
+export const WorkspaceCleanupPagingSchema = z.strictObject({
+  afterWorkspaceId: z.string().min(1).max(180).optional(),
+  limit: z.number().int().min(1).max(12).default(8),
+});
+export const WorkspaceCleanupPreviewInputSchema = WorkspaceCleanupScopeSchema.extend(
+  WorkspaceCleanupPagingSchema.shape,
+);
+export const WorkspaceCleanupPreviewSchema = WorkspaceCleanupScopeSchema.extend({
+  baseline: z.literal("local_remote_tracking_ref"),
+  candidates: z.array(WorkspaceCleanupCandidateSchema).max(12),
+  nextAfterWorkspaceId: z.string().nullable(),
+});
+export const WorkspaceCleanupPreviewRequestSchema = WorkspaceCleanupPreviewInputSchema.extend({
+  type: z.literal("workspace.cleanup.preview.request"),
+  requestId: z.string(),
+});
+const WorkspaceCleanupArchiveShaSchema = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+
+export const WorkspaceCleanupArchiveAuthoritySchema = WorkspaceCleanupScopeSchema.extend({
+  workspaceId: z.string().min(1).max(180),
+  originServerId: z.string().min(1).max(180),
+  originAgentId: z.string().min(1).max(180),
+  credential: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
+
+export const WorkspaceCleanupArchiveRequestSchema = WorkspaceCleanupArchiveAuthoritySchema.extend({
+  type: z.literal("workspace.cleanup.archive.request"),
+  requestId: z.string(),
+  headSha: WorkspaceCleanupArchiveShaSchema,
+  baseSha: WorkspaceCleanupArchiveShaSchema,
+});
+
+export const WorkspaceCleanupCheckoutArchiveRequestSchema =
+  WorkspaceCleanupArchiveRequestSchema.extend({
+    type: z.literal("workspace.cleanup.checkout.archive.request"),
+  });
+export const WorkspaceCleanupCheckoutArchiveResponseSchema = z.object({
+  type: z.literal("workspace.cleanup.checkout.archive.response"),
+  payload: z.object({
+    requestId: z.string(),
+    workspaceId: z.string(),
+    archived: z.boolean(),
+    removedDirectory: z.literal(true),
+  }),
+});
+
+export const WorkspaceCleanupArchiveResponseSchema = z.object({
+  type: z.literal("workspace.cleanup.archive.response"),
+  payload: z.object({
+    requestId: z.string(),
+    workspaceId: z.string(),
+    archived: z.literal(true),
+    removedDirectory: z.literal(false),
+  }),
+});
+
+export const WorkspaceCleanupPreviewResponseSchema = z.object({
+  type: z.literal("workspace.cleanup.preview.response"),
+  payload: WorkspaceCleanupPreviewSchema.extend({ requestId: z.string() }),
+});
 export const WorkspaceTaskFinalizationPreviewSchema = z.object({
   workspaceId: z.string(),
   name: z.string(),
@@ -4852,6 +5021,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   NativeVoiceActivityRequestSchema,
   DaemonClientsListRequestSchema,
   WorkspaceTaskCompletionRequestSchema,
+  WorkspaceCleanupPreviewRequestSchema,
+  WorkspaceCleanupArchiveRequestSchema,
+  WorkspaceCleanupCheckoutArchiveRequestSchema,
   WorkspaceTaskFinalizationInspectRequestSchema,
   WorkspaceTaskFinalizationApplyRequestSchema,
   WorkspaceTaskFinalizationStatusRequestSchema,
@@ -5120,6 +5292,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   LoopLogsRequestSchema,
   LoopStopRequestSchema,
   ProjectStorageManageRequestSchema,
+  DelegatedOperationControlRequestSchema,
+  DelegatedAgentModelRequestSchema,
+  DelegatedAgentProviderSwitchRequestSchema,
   ExternalWorkspaceParkRequestSchema,
   AssistantEnsureRequestSchema,
   AssistantConversationGetRequestSchema,
@@ -5594,6 +5769,7 @@ export const ServerInfoStatusPayloadSchema = z
         assistantConversationLifecycle: z.boolean().optional(),
         workspaceLeadAssociation: z.boolean().optional(),
         workspaceTaskFinalization: z.boolean().optional(),
+        workspaceCleanupPreview: z.boolean().optional(),
         workspaceTaskCompletion: z.boolean().optional(),
         workspaceTaskAcceptance: z.boolean().optional(),
         agentRecordDeletion: z.boolean().optional(),
@@ -9407,6 +9583,48 @@ export const AssistantEnsureResponseSchema = z.object({
   }),
 });
 
+export const DelegatedAgentModelResponseSchema = z
+  .object({
+    type: z.literal("delegated.agent.model.response"),
+    payload: z
+      .object({
+        requestId: z.string(),
+        agentId: z.string(),
+        provider: z.string(),
+        model: z.string(),
+      })
+      .strict(),
+  })
+  .strict();
+export const DelegatedAgentProviderSwitchResponseSchema = DelegatedAgentModelResponseSchema.extend({
+  type: z.literal("delegated.agent.provider.switch.response"),
+});
+export const DelegatedOperationControlResponseSchema = z
+  .object({
+    type: z.literal("delegated.operation.control.response"),
+    payload: z
+      .object({
+        requestId: z.string(),
+        result: z
+          .union([
+            z
+              .object({
+                grant: DelegatedOperationGrantSchema,
+                credential: delegatedOperationCredential,
+              })
+              .strict(),
+            z
+              .object({ grantId: z.string().uuid(), expiresAt: z.number().int().positive() })
+              .strict(),
+            z.object({ removed: z.boolean() }).strict(),
+          ])
+          .nullable(),
+        error: z.string().nullable(),
+      })
+      .strict(),
+  })
+  .strict();
+
 export const ProjectStorageManageResponseSchema = z.object({
   type: z.literal("project.storage.manage.response"),
   payload: z.object({
@@ -9439,6 +9657,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DaemonClientsListResponseSchema,
   DaemonClientsChangedSchema,
   WorkspaceTaskCompletionResponseSchema,
+  WorkspaceCleanupPreviewResponseSchema,
+  WorkspaceCleanupArchiveResponseSchema,
+  WorkspaceCleanupCheckoutArchiveResponseSchema,
   WorkspaceTaskFinalizationInspectResponseSchema,
   WorkspaceTaskFinalizationApplyResponseSchema,
   WorkspaceTaskFinalizationStatusResponseSchema,
@@ -9748,6 +9969,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceSessionsDeleteInspectResponseSchema,
   WorkspaceSessionsDeleteResponseSchema,
   ProjectStorageManageResponseSchema,
+  DelegatedOperationControlResponseSchema,
+  DelegatedAgentModelResponseSchema,
+  DelegatedAgentProviderSwitchResponseSchema,
   ExternalWorkspaceParkResponseSchema,
 ]);
 

@@ -1,27 +1,20 @@
-import { realpath } from "node:fs/promises";
+import { WorkspaceCleanupCandidateSchema } from "@getpaseo/protocol/messages";
+import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { lstat, realpath } from "node:fs/promises";
 import { z } from "zod";
+import { isRealpathInsideRoot } from "../../../utils/path.js";
 import { runGitCommand, type RunGitCommand } from "../../../utils/run-git-command.js";
-import type { PersistedWorkspaceRecord } from "../../workspace-registry.js";
+import type { AgentManager } from "../agent-manager.js";
+import type { AgentStorage } from "../agent-storage.js";
+import type { TerminalManager } from "../../../terminal/terminal-manager.js";
+import type {
+  PersistedWorkspaceRecord,
+  ProjectRegistry,
+  WorkspaceRegistry,
+} from "../../workspace-registry.js";
 
 export const cleanupSha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
-export const cleanupStatuses = [
-  "merged_clean",
-  "not_proven_merged",
-  "dirty",
-  "busy",
-  "protected",
-  "base_unavailable",
-  "checkout_unavailable",
-] as const;
-
-export const cleanupCandidate = z.object({
-  workspaceId: z.string(),
-  title: z.string(),
-  status: z.enum(cleanupStatuses),
-  baseRef: z.string().nullable(),
-  baseSha: cleanupSha.nullable(),
-  headSha: cleanupSha.nullable(),
-});
+export const cleanupCandidate = WorkspaceCleanupCandidateSchema;
 
 type Candidate = z.infer<typeof cleanupCandidate>;
 type RecordForCleanup = Pick<
@@ -51,6 +44,10 @@ export function isCleanupTask(workspace: RecordForCleanup, source: RecordForClea
     workspace.background
   )
     return false;
+  return isRegisteredCleanupTask(workspace);
+}
+
+function isRegisteredCleanupTask(workspace: RecordForCleanup) {
   // New managed task rows carry their purpose. Old rows also need the explicit
   // registered worktree owner; a title or a task-looking branch is not authority.
   return (
@@ -188,4 +185,314 @@ export async function inspectCleanupCandidate(input: {
     signal?.throwIfAborted();
     return { ...result, status: "checkout_unavailable" };
   }
+}
+
+type CleanupRuntime = "idle" | "busy" | "protected";
+
+export function createCleanupRuntimeStatus(input: {
+  agentManager: Pick<AgentManager, "listAgents" | "hasInFlightRun" | "listAgentBackgroundWork">;
+  agentStorage: Pick<AgentStorage, "listByWorkspace">;
+  terminalManager?: Pick<TerminalManager, "getTerminals"> | null;
+  isCheckoutUntrusted?: (path: string) => Promise<boolean>;
+}) {
+  return async (workspace: RecordForCleanup): Promise<CleanupRuntime> => {
+    const { agentManager, agentStorage, terminalManager, isCheckoutUntrusted } = input;
+    if (!terminalManager || !isCheckoutUntrusted) return "protected";
+    const cwd = workspace.worktreeRoot ?? workspace.cwd;
+    if (await isCheckoutUntrusted(cwd)) return "protected";
+    const live = agentManager
+      .listAgents({ includeInternal: true })
+      .filter((agent) => agent.workspaceId === workspace.workspaceId);
+    const stored = await agentStorage.listByWorkspace(workspace.workspaceId);
+    if ([...live, ...stored].some(isIndependentLead)) return "protected";
+    if (
+      live.some(
+        (agent) =>
+          agent.lifecycle === "initializing" ||
+          agent.activeForegroundTurnId ||
+          agent.pendingPermissions.size > 0 ||
+          agentManager.hasInFlightRun(agent.id) ||
+          agentManager.listAgentBackgroundWork(agent.id).length > 0,
+      )
+    )
+      return "busy";
+    return (await terminalManager.getTerminals(cwd)).length ? "busy" : "idle";
+  };
+}
+
+export async function resolveRegisteredCleanupScope(
+  {
+    workspaceRegistry,
+    projectRegistry,
+  }: {
+    workspaceRegistry: Pick<WorkspaceRegistry, "get">;
+    projectRegistry: Pick<ProjectRegistry, "get">;
+  },
+  { projectId, sourceWorkspaceId }: { projectId: string; sourceWorkspaceId: string },
+) {
+  const [project, source] = await Promise.all([
+    projectRegistry.get(projectId),
+    workspaceRegistry.get(sourceWorkspaceId),
+  ]);
+  if (
+    !project ||
+    project.archivedAt !== null ||
+    !source ||
+    source.projectId !== project.projectId ||
+    source.archivedAt !== null ||
+    source.background ||
+    source.untrustedSource ||
+    isRegisteredCleanupTask(source)
+  ) {
+    throw new Error("Choose an active trusted source workspace in the exact destination project.");
+  }
+  return source;
+}
+
+export async function inspectWorkspaceCleanupPage(input: {
+  registry: Pick<WorkspaceRegistry, "listActive">;
+  source: RecordForCleanup;
+  afterWorkspaceId?: string;
+  limit: number;
+  getRuntimeStatus: (workspace: RecordForCleanup) => Promise<CleanupRuntime>;
+  signal?: AbortSignal;
+}) {
+  const { registry, source, afterWorkspaceId, limit, getRuntimeStatus, signal } = input;
+  const rows = (await registry.listActive())
+    .filter((item) => isCleanupTask(item, source))
+    .filter((item) => !afterWorkspaceId || item.workspaceId > afterWorkspaceId)
+    .sort((a, b) => (a.workspaceId < b.workspaceId ? -1 : Number(a.workspaceId > b.workspaceId)));
+  const page = rows.slice(0, limit);
+  const candidates = [];
+  for (const workspace of page) {
+    candidates.push(await inspectCleanupCandidate({ workspace, source, getRuntimeStatus, signal }));
+  }
+  return {
+    projectId: source.projectId,
+    sourceWorkspaceId: source.workspaceId,
+    baseline: "local_remote_tracking_ref" as const,
+    candidates,
+    nextAfterWorkspaceId: rows.length > page.length ? page.at(-1)!.workspaceId : null,
+  };
+}
+
+/** Archive just the workspace record, using the authority and checkout of the destination. */
+export async function archiveVerifiedCleanupConversation(input: {
+  registry: Pick<WorkspaceRegistry, "get" | "archive">;
+  workspaceId: string;
+  headSha: string;
+  baseSha: string;
+  resolveSource: () => Promise<RecordForCleanup>;
+  getRuntimeStatus: (workspace: RecordForCleanup) => Promise<CleanupRuntime>;
+  withCheckout: <T>(checkout: string, run: () => Promise<T>) => Promise<T>;
+  markArchiving: (workspaceIds: string[], archivedAt: string) => void;
+  clearArchiving: (workspaceIds: string[]) => void;
+  publishUpdates: (workspaceIds: string[]) => Promise<void>;
+  assertCurrentGrant: () => void;
+  signal?: AbortSignal;
+}) {
+  const { registry, workspaceId, resolveSource, assertCurrentGrant, signal } = input;
+  assertCurrentGrant();
+  const source = await resolveSource();
+  const target = await registry.get(workspaceId);
+  if (!target || !isCleanupTask(target, source))
+    throw Error("Choose a task in this cleanup scope.");
+  const checkout = target.worktreeRoot ?? target.cwd;
+  const archivedAt = new Date().toISOString();
+  return input.withCheckout(checkout, async () => {
+    input.markArchiving([workspaceId], archivedAt);
+    try {
+      assertCurrentGrant();
+      const freshSource = await resolveSource();
+      const workspace = await registry.get(workspaceId);
+      if (
+        !workspace ||
+        !isCleanupTask(workspace, freshSource) ||
+        (workspace.worktreeRoot ?? workspace.cwd) !== checkout ||
+        freshSource.workspaceId !== source.workspaceId ||
+        freshSource.projectId !== source.projectId ||
+        freshSource.cwd !== source.cwd ||
+        freshSource.worktreeRoot !== source.worktreeRoot
+      )
+        throw Error("Cleanup scope changed; inspect it again.");
+      const inspected = await inspectCleanupCandidate({
+        workspace,
+        source: freshSource,
+        getRuntimeStatus: input.getRuntimeStatus,
+        signal,
+      });
+      if (
+        inspected.status !== "merged_clean" ||
+        inspected.headSha !== input.headSha ||
+        inspected.baseSha !== input.baseSha ||
+        (await input.getRuntimeStatus(workspace)) !== "idle"
+      )
+        throw Error("Workspace is not idle with matching merge evidence; inspect it again.");
+      const commit = (existing: PersistedWorkspaceRecord) => {
+        signal?.throwIfAborted();
+        assertCurrentGrant();
+        return (
+          isCleanupTask(existing, freshSource) &&
+          (existing.worktreeRoot ?? existing.cwd) === checkout
+        );
+      };
+      if (!(await registry.archive(workspaceId, archivedAt, { head: input.headSha }, commit))) {
+        throw Error("Workspace record changed before it could be archived.");
+      }
+      return { workspaceId, archived: true as const, removedDirectory: false as const };
+    } finally {
+      input.clearArchiving([workspaceId]);
+      await input.publishUpdates([workspaceId]);
+    }
+  });
+}
+
+/** Exact scoped checkout disposal: deliberately no teardown, plugin hooks or force. */
+export async function archiveVerifiedCleanupCheckout(input: {
+  registry: Pick<WorkspaceRegistry, "get" | "listActive" | "archive">;
+  workspaceId: string;
+  headSha: string;
+  baseSha: string;
+  resolveSource: () => Promise<RecordForCleanup>;
+  getRuntimeStatus: (workspace: RecordForCleanup) => Promise<CleanupRuntime>;
+  withCheckout: <T>(checkout: string, run: () => Promise<T>) => Promise<T>;
+  markArchiving: (workspaceIds: string[], archivedAt: string) => void;
+  clearArchiving: (workspaceIds: string[]) => void;
+  publishUpdates: (workspaceIds: string[]) => Promise<void>;
+  assertCurrentGrant: () => void;
+  /** Additional daemon-wide setup and physical-consumer check. */
+  assertNoConsumers: (workspace: PersistedWorkspaceRecord) => Promise<void>;
+  signal?: AbortSignal;
+  git?: RunGitCommand;
+}) {
+  const { registry, workspaceId, resolveSource, signal, git = runGitCommand } = input;
+  const assertCurrent = () => {
+    signal?.throwIfAborted();
+    input.assertCurrentGrant();
+  };
+  const assertEligible = (workspace: PersistedWorkspaceRecord | null, source: RecordForCleanup) => {
+    if (
+      !workspace ||
+      !isCleanupTask(workspace, source) ||
+      !workspace.isPaseoOwnedWorktree ||
+      workspace.worktreeManagerPluginId ||
+      !workspace.mainRepoRoot ||
+      workspace.pinnedAt
+    )
+      throw Error("Choose an unpinned, native-managed task checkout in the delegated scope.");
+    return workspace;
+  };
+  assertCurrent();
+  const initialSource = await resolveSource();
+  const initialTask = assertEligible(await registry.get(workspaceId), initialSource);
+  const checkout = initialTask.worktreeRoot ?? initialTask.cwd;
+  const archivedAt = new Date().toISOString();
+  return input.withCheckout(checkout, async () => {
+    input.markArchiving([workspaceId], archivedAt);
+    try {
+      assertCurrent();
+      const source = await resolveSource();
+      const task = assertEligible(await registry.get(workspaceId), source);
+      const repo = await realpath(task.mainRepoRoot!);
+      const checkoutReal = await realpath(checkout);
+      const sourceRoot = await realpath(source.worktreeRoot ?? source.cwd);
+      if (
+        (task.worktreeRoot ?? task.cwd) !== checkout ||
+        source.cwd !== initialSource.cwd ||
+        source.worktreeRoot !== initialSource.worktreeRoot ||
+        source.workspaceId !== initialSource.workspaceId ||
+        source.projectId !== initialSource.projectId ||
+        isRealpathInsideRoot(checkoutReal, sourceRoot) ||
+        isRealpathInsideRoot(checkoutReal, repo)
+      )
+        throw Error("Cleanup scope changed or the checkout contains the protected source.");
+      const active = await registry.listActive();
+      if (
+        active.some(
+          (record) =>
+            record.workspaceId !== workspaceId &&
+            (isRealpathInsideRoot(checkoutReal, record.cwd) ||
+              (record.worktreeRoot && isRealpathInsideRoot(checkoutReal, record.worktreeRoot))),
+        )
+      )
+        throw Error("Another registered workspace uses this checkout.");
+      await input.assertNoConsumers(task);
+      const reader = createGitRead(git, signal);
+      // A normal Git status/removal ignores arbitrary ignored user files. Never
+      // discard them implicitly under a delegated maintenance grant.
+      const extra = await reader.read(checkoutReal, [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignored=matching",
+        "--ignore-submodules=none",
+      ]);
+      if (extra.stdout || extra.stderr || extra.truncated || extra.signal || extra.exitCode !== 0)
+        throw Error("Checkout has ignored or uncommitted contents, or Git could not verify it.");
+      const inspected = await inspectCleanupCandidate({
+        workspace: task,
+        source,
+        getRuntimeStatus: input.getRuntimeStatus,
+        signal,
+        git,
+      });
+      if (
+        inspected.status !== "merged_clean" ||
+        inspected.headSha !== input.headSha ||
+        inspected.baseSha !== input.baseSha ||
+        (await input.getRuntimeStatus(task)) !== "idle"
+      )
+        throw Error("Checkout is not idle with matching merge evidence; inspect it again.");
+      await input.assertNoConsumers(task);
+      // Only a durable branch owns the reviewed HEAD. A detached checkout
+      // could hold a newly committed object without any surviving reference.
+      const branchRef = await reader.value(checkoutReal, "symbolic-ref", "--quiet", "HEAD");
+      if (
+        !branchRef.startsWith("refs/heads/") ||
+        (await reader.value(repo, "rev-parse", "--verify", branchRef + "^{commit}")) !==
+          input.headSha
+      )
+        throw Error("Checkout HEAD is detached or no longer matches the retained branch.");
+      assertCurrent();
+      // Git does its final non-forced cleanliness/ref check. No shell or
+      // recursive filesystem fallback; submodule/plugin checkouts remain intact.
+      try {
+        await git(["-c", "core.hooksPath=/dev/null", "worktree", "remove", "--", checkoutReal], {
+          cwd: repo,
+          timeout: 30_000,
+          maxOutputBytes: 8192,
+          envOverlay: { GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" },
+        });
+      } catch {
+        throw Error("Git declined safe checkout removal; no forced fallback was used.");
+      }
+      const absent = await lstat(checkoutReal).then(
+        () => false,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return true;
+        },
+      );
+      if (!absent)
+        throw Error("Git did not remove the checkout; its workspace record was not archived.");
+      // Reconcile the already authorized destructive action even if the grant
+      // is revoked after Git starts. Never mark a changed or reassigned row.
+      const archived = await registry
+        .archive(
+          workspaceId,
+          archivedAt,
+          { head: input.headSha },
+          (record) =>
+            record.projectId === task.projectId &&
+            record.updatedAt === task.updatedAt &&
+            (record.worktreeRoot ?? record.cwd) === checkout,
+        )
+        .catch(() => false);
+      return { workspaceId, archived, removedDirectory: true as const };
+    } finally {
+      input.clearArchiving([workspaceId]);
+      await input.publishUpdates([workspaceId]);
+    }
+  });
 }

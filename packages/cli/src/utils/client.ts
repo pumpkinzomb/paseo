@@ -28,6 +28,7 @@ export interface ConnectOptions {
   timeout?: number;
   instance?: DaemonInstance;
   preferLocalCredential?: boolean;
+  requireLocalCredential?: boolean;
 }
 export function resolveClientPaseoHome(
   target: DaemonTarget,
@@ -258,12 +259,21 @@ async function connectSelectedDaemon(options: ConnectOptions): Promise<DaemonCli
           })
         ).listen;
   const home = resolveClientPaseoHome(options.target);
-  const password = resolveDaemonPassword(host);
-  const credential = resolveDaemonCredential(host, home, {
-    preferLocalCredential: options.preferLocalCredential,
-  });
-  const effectivePassword =
-    password ?? (credential?.kind === "password" ? credential.password : undefined);
+  let credential;
+  let effectivePassword;
+  if (options.requireLocalCredential) {
+    if (options.target.kind !== "instance") throw Error("Local daemon instance required");
+    const token = readLocalCredentialForTarget(home, host);
+    if (!token) throw Error("Local daemon owner credential unavailable");
+    credential = { kind: "localCredential" as const, token };
+  } else {
+    const password = resolveDaemonPassword(host);
+    credential = resolveDaemonCredential(host, home, {
+      preferLocalCredential: options.preferLocalCredential,
+    });
+    effectivePassword =
+      password ?? (credential?.kind === "password" ? credential.password : undefined);
+  }
   const client = createLeanHostClient(host, {
     clientId: await getOrCreateCliClientId(home),
     clientType: "cli",

@@ -26,6 +26,7 @@ export function resolveSshFailureDetail(failure: string | null, stderr: string):
 }
 
 export interface SshTunnelOptions {
+  requireVerifiedHostKey?: boolean;
   /** Environment for the `ssh` child; defaults to this process's environment. */
   env?: NodeJS.ProcessEnv;
 }
@@ -55,11 +56,15 @@ export function createSshTunnel(
       server?.close();
       server = null;
 
-      child = spawn("ssh", buildSshTunnelArgs(target), {
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-        ...(options.env ? { env: options.env } : {}),
-      });
+      child = spawn(
+        "ssh",
+        buildSshTunnelArgs(target, { requireVerifiedHostKey: options.requireVerifiedHostKey }),
+        {
+          stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+          ...(options.env ? { env: options.env } : {}),
+        },
+      );
       child.stderr.on("data", (chunk: Buffer | string) => {
         stderr = `${stderr}${chunk.toString()}`.slice(-SSH_STDERR_LIMIT);
       });

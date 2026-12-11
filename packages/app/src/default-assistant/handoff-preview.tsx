@@ -1,4 +1,7 @@
-import { getStagedProviderSwitch, isStagedProviderSwitchInFlight } from "@/composer/provider-switch/store";
+import {
+  getStagedProviderSwitch,
+  isStagedProviderSwitchInFlight,
+} from "@/composer/provider-switch/store";
 import { navigateAssistantConversation } from "./conversation-navigation";
 import { ASSISTANT_CONVERSATION_QUERY_ROOT, cacheAssistantConversation } from "./conversation";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -14,6 +17,8 @@ import { Button } from "@/components/ui/button";
 import { SettingsTextArea } from "@/components/settings-textarea";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { toErrorMessage } from "@/utils/error-messages";
 import type { AssistantModelSelection } from "./model-selection";
@@ -32,6 +37,7 @@ export function AssistantHandoffPreview(props: HandoffPreviewProps) {
   const client = useHostRuntimeClient(props.serverId);
   const supportsConversations = useHostFeature(props.serverId, "defaultAssistantConversations");
   const [requestId] = useState(randomUUID);
+  const [separateLead, setSeparateLead] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const { onClose } = props;
   const close = useCallback(() => {
@@ -76,12 +82,14 @@ export function AssistantHandoffPreview(props: HandoffPreviewProps) {
   const header = useMemo(
     () => ({
       title: t(
-        props.purpose === "isolation"
-          ? "defaultAssistant.isolationTitle"
-          : "defaultAssistant.handoffTitle",
+        separateLead
+          ? "defaultAssistant.handoffSeparate"
+          : props.purpose === "isolation"
+            ? "defaultAssistant.isolationTitle"
+            : "defaultAssistant.handoffTitle",
       ),
     }),
-    [props.purpose, t],
+    [props.purpose, separateLead, t],
   );
   const { refetch } = query;
   const retry = useCallback(() => {
@@ -96,15 +104,30 @@ export function AssistantHandoffPreview(props: HandoffPreviewProps) {
       testID="assistant-handoff-preview"
     >
       <Text style={styles.notice}>
-        {t("defaultAssistant.handoffNotice", {
-          provider: props.selection.provider,
-          model: props.selection.model,
-        })}
+        {t(
+          separateLead
+            ? "defaultAssistant.handoffSeparateNotice"
+            : "defaultAssistant.handoffNotice",
+          {
+            provider: props.selection.provider,
+            model: props.selection.model,
+          },
+        )}
       </Text>
       {props.purpose === "isolation" ? (
         <Text style={styles.notice}>{t("defaultAssistant.isolationPreviewNotice")}</Text>
       ) : null}
-      {query.data ? (
+      {separateLead ? (
+        <>
+          <HandoffEditor
+            {...props}
+            onPendingChange={setSubmitting}
+            requestId={requestId}
+            draftOnly
+            initialText=""
+          />
+        </>
+      ) : query.data ? (
         <>
           <Text style={styles.notice}>
             {t("defaultAssistant.handoffCounts", {
@@ -133,6 +156,15 @@ export function AssistantHandoffPreview(props: HandoffPreviewProps) {
             {t("common.actions.cancel")}
           </Button>
           {query.error ? <Button onPress={retry}>{t("common.actions.retry")}</Button> : null}
+          {query.error && client && props.purpose !== "isolation" ? (
+            <Button
+              variant="outline"
+              onPress={() => setSeparateLead(true)}
+              testID="assistant-handoff-separate"
+            >
+              {t("defaultAssistant.handoffSeparate")}
+            </Button>
+          ) : null}
         </View>
       )}
     </AdaptiveModalSheet>
@@ -146,11 +178,13 @@ function HandoffEditor({
   onClose,
   requestId,
   sourceUpdatedAt,
+  draftOnly = false,
   initialText,
   onPendingChange,
 }: HandoffPreviewProps & {
   requestId: string;
-  sourceUpdatedAt: string;
+  sourceUpdatedAt?: string;
+  draftOnly?: boolean;
   initialText: string;
   onPendingChange: (pending: boolean) => void;
 }) {
@@ -173,20 +207,32 @@ function HandoffEditor({
     mutationFn: async () => {
       if (!client) throw new Error(t("defaultAssistant.handoffDisconnected"));
       if (
-        getStagedProviderSwitch(serverId, sourceAgentId) ||
-        isStagedProviderSwitchInFlight(serverId, sourceAgentId)
+        !draftOnly &&
+        (getStagedProviderSwitch(serverId, sourceAgentId) ||
+          isStagedProviderSwitchInFlight(serverId, sourceAgentId))
       ) {
         throw new Error(t("defaultAssistant.handoffPendingProviderSwitch"));
       }
+      if (!draftOnly && !sourceUpdatedAt)
+        throw new Error(t("defaultAssistant.handoffSourceMissing"));
       const result = await client.ensureDefaultAssistant({
         newSession: true,
         requestId,
         provider: selection.provider,
         model: selection.model,
-        handoff: { sourceAgentId, sourceUpdatedAt, text: text.trim() },
+        ...(sourceUpdatedAt && !draftOnly
+          ? { handoff: { sourceAgentId, sourceUpdatedAt, text: text.trim() } }
+          : {}),
       });
       if (result.error || !result.agent || !result.workspace)
         throw new Error(result.error ?? t("defaultAssistant.handoffSourceMissing"));
+      if (draftOnly) {
+        const draftKey = buildDraftStoreKey({ serverId, agentId: result.agent.id });
+        const store = useDraftStore.getState();
+        // A retry or another window may already have typed into the new Lead.
+        if (!store.getDraftInput(draftKey)?.text)
+          store.replaceDraftText({ draftKey, text: text.trim() });
+      }
       if (result.conversation)
         await cacheAssistantConversation(queryClient, serverId, result.conversation);
       if (active.current) {
@@ -218,7 +264,12 @@ function HandoffEditor({
         style={styles.editor}
       />
       <Text style={styles.notice}>
-        {text.length} / 12000 · {t("defaultAssistant.handoffReviewNotice")}
+        {text.length} / 12000 ·{" "}
+        {t(
+          draftOnly
+            ? "defaultAssistant.handoffSeparateDraftNotice"
+            : "defaultAssistant.handoffReviewNotice",
+        )}
       </Text>
       {mutation.error ? <Text style={styles.error}>{toErrorMessage(mutation.error)}</Text> : null}
       <View style={styles.actions}>
@@ -230,7 +281,11 @@ function HandoffEditor({
           disabled={mutation.isPending || !text.trim() || text.length > 12000}
           testID="assistant-handoff-confirm"
         >
-          {t("defaultAssistant.handoffConfirm")}
+          {t(
+            draftOnly
+              ? "defaultAssistant.handoffSeparateConfirm"
+              : "defaultAssistant.handoffConfirm",
+          )}
         </Button>
       </View>
     </View>

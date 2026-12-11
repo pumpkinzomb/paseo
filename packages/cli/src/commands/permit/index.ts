@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { createDelegationCommand } from "./delegation.js";
 import { runLsCommand } from "./ls.js";
 import { runAllowCommand } from "./allow.js";
 import { runDenyCommand } from "./deny.js";
@@ -33,5 +34,6 @@ export function createPermitCommand(): Command {
       .option("--interrupt", "Stop agent after denial"),
   ).action(withOutput(runDenyCommand));
 
+  permit.addCommand(createDelegationCommand());
   return permit;
 }

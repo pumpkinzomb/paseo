@@ -80,7 +80,10 @@ export function serializeSshTransportUri(
   }${sshPort}${query}`;
 }
 
-export function buildSshTunnelArgs(target: SshTransportTarget): string[] {
+export function buildSshTunnelArgs(
+  target: SshTransportTarget,
+  options: { requireVerifiedHostKey?: boolean } = {},
+): string[] {
   const host = validateSshHost(target.host);
   const daemonPort = validatePort(target.daemonPort, "Daemon port");
   const args = [
@@ -94,6 +97,9 @@ export function buildSshTunnelArgs(target: SshTransportTarget): string[] {
     "-o",
     "ExitOnForwardFailure=yes",
   ];
+  if (options.requireVerifiedHostKey) {
+    args.push("-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no");
+  }
   if (target.sshPort !== undefined) {
     args.push("-p", String(validatePort(target.sshPort, "SSH port")));
   }

@@ -11,6 +11,9 @@ export type PermissionRequirement =
 
 const INBOUND_PERMISSION = {
   "workspace.taskCompletion.declare.request": "workspace.manage",
+  "workspace.cleanup.preview.request": "workspace.read",
+  "workspace.cleanup.archive.request": "workspace.write",
+  "workspace.cleanup.checkout.archive.request": "workspace.write",
   "workspace.taskFinalization.inspect.request": "workspace.manage",
   "workspace.taskFinalization.apply.request": "workspace.manage",
   "workspace.taskFinalization.status.request": "workspace.read",
@@ -19,6 +22,11 @@ const INBOUND_PERMISSION = {
   "workspace.development.read.request": "workspace.read",
   "workspace.development.link.request": "workspace.manage",
   "workspace.development.capture.request": "workspace.manage",
+  "delegated.agent.model.request": "workspace.write",
+  "delegated.agent.provider.switch.request": "workspace.write",
+  "delegated.operation.control.request": {
+    all: ["access.manage", "daemon.manage", "workspace.manage"],
+  },
   "project.storage.manage.request": "daemon.manage",
   "workspace.external.park.request": "workspace.manage",
   "assistant.conversation.get.request": "workspace.read",
@@ -300,6 +308,9 @@ const INBOUND_PERMISSION = {
 
 const OUTBOUND_PERMISSION = {
   "workspace.taskCompletion.declare.response": "workspace.manage",
+  "workspace.cleanup.preview.response": "workspace.read",
+  "workspace.cleanup.archive.response": "workspace.write",
+  "workspace.cleanup.checkout.archive.response": "workspace.write",
   "workspace.taskFinalization.inspect.response": "workspace.manage",
   "workspace.taskFinalization.apply.response": "workspace.manage",
   "workspace.taskFinalization.status.response": "workspace.read",
@@ -308,6 +319,9 @@ const OUTBOUND_PERMISSION = {
   "workspace.development.read.response": "workspace.read",
   "workspace.development.link.response": "workspace.manage",
   "workspace.development.capture.response": "workspace.manage",
+  "delegated.agent.model.response": "workspace.read",
+  "delegated.agent.provider.switch.response": "workspace.read",
+  "delegated.operation.control.response": "access.manage",
   "project.storage.manage.response": "daemon.manage",
   "workspace.external.park.response": "workspace.manage",
   "assistant.conversation.get.response": "workspace.read",

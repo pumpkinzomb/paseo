@@ -27,6 +27,7 @@ export interface ProviderSwitchTurn {
   messageId: string;
   /** Cut a running turn for the switch. Otherwise the switch is rejected while one runs. */
   interruptRunning?: boolean;
+  assertSourceCurrent?: import("./agent-manager.js").SwitchAgentProviderInput["assertSourceCurrent"];
   /** Runs once the target provider is committed, before its first turn starts. */
   beforeDispatch?: () => Promise<void>;
   markProviderHandoff?: () => void;
@@ -53,6 +54,7 @@ export async function startProviderSwitchTurn(
     prompt: turn.prompt,
     messageId,
     interruptRunning: turn.interruptRunning,
+    assertSourceCurrent: turn.assertSourceCurrent,
     admitFirstTurn: async (result, switchReservationToken) => {
       try {
         await turn.beforeDispatch?.();

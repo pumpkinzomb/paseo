@@ -258,6 +258,7 @@ interface WebSocketConnectionIdentity {
 }
 
 interface WebSocketServerConfig {
+  delegatedOperationControl?: SessionOptions["delegatedOperationControl"];
   nativeDesktopOwnerStorage?: boolean;
   installedOwnerStorage?: () => Promise<boolean>;
   isolatedOwnerStorageProjectIds?: readonly string[];
@@ -752,6 +753,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly daemonRuntimeConfig: DaemonRuntimeConfig | undefined;
   private readonly agentManager: AgentManager;
   private readonly agentStorage: AgentStorage;
+  private readonly delegatedOperationControl: SessionOptions["delegatedOperationControl"];
   public readonly messageReceipts: MessageReceipts;
   readonly agentMessages: AgentMessageDelivery;
   /** Synced agent queues. Callers evict an agent's partition when it is archived or deleted. */
@@ -909,6 +911,7 @@ export class VoiceAssistantWebSocketServer {
     agentMessageQueueStore?: AgentMessageQueueStore,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
+    this.delegatedOperationControl = wsConfig.delegatedOperationControl;
     this.workspaceSetupRuntime = workspaceSetupRuntime;
     this.workspaceArchiveOperations = resolveWorkspaceArchiveOperations(workspaceArchiveOperations);
     this.advertiseDaemonStatusRpc = wsConfig.daemonStatusRpc !== false;
@@ -2344,6 +2347,19 @@ export class VoiceAssistantWebSocketServer {
       worktreesRoot: this.worktreesRoot,
       agentManager: this.agentManager,
       agentStorage: this.agentStorage,
+      delegatedOperationControl: this.delegatedOperationControl,
+      verifyDelegatedWorkspaceArchive: ({
+        action,
+        credential,
+        originServerId,
+        originAgentId,
+        ...target
+      }) =>
+        this.delegatedOperationControl?.permits(credential, {
+          action,
+          subject: { originServerId, originAgentId },
+          target: { ...target, destinationServerId: this.serverId },
+        }) === true,
       messageReceipts: this.messageReceipts,
       agentMessages: this.agentMessages,
       agentQueue: this.agentQueue,
@@ -2854,6 +2870,7 @@ export class VoiceAssistantWebSocketServer {
         assistantConversationLifecycle: true,
         workspaceLeadAssociation: true,
         workspaceTaskFinalization: true,
+        workspaceCleanupPreview: true,
         workspaceTaskCompletion: true,
         workspaceTaskAcceptance: true,
         agentRecordDeletion: true,

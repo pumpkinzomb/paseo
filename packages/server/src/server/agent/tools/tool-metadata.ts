@@ -63,6 +63,11 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.read",
   },
+  archive_completed_workspace_checkout: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.manage",
+  },
   archive_workspace_conversation: {
     group: "orchestration",
     scope: "agent",
@@ -79,6 +84,11 @@ export const BUILTIN_TOOL_METADATA = {
   cancel_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   archive_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   kill_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  update_delegated_remote_agent: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
   update_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   set_agent_mode: { group: "orchestration", scope: "both", permission: "workspace.write" },
   list_pending_permissions: { group: "orchestration", scope: "both", permission: "workspace.read" },
