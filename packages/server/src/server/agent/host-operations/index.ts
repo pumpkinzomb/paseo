@@ -1,3 +1,4 @@
+import { selectWorkspaceToolPage } from "../workspace-tool-page.js";
 import type { AgentPermissionResponse, AgentStreamEvent } from "../agent-sdk-types.js";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
@@ -219,6 +220,29 @@ const result = (structuredContent: unknown): PaseoToolResult => ({
   content: [],
   structuredContent,
 });
+
+// The daemon protocol defaults to 200 rows. Drain its cursor before applying
+// the tool's own filtering/order, or later rows silently disappear remotely.
+async function collectRemoteDirectory<T>(
+  fetch: (cursor: string | undefined) => Promise<{
+    entries: T[];
+    pageInfo: { nextCursor: string | null; hasMore: boolean };
+  }>,
+): Promise<T[]> {
+  const entries: T[] = [];
+  const visited = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await fetch(cursor);
+    entries.push(...page.entries);
+    if (!page.pageInfo.hasMore) break;
+    cursor = page.pageInfo.nextCursor ?? undefined;
+    if (!cursor || visited.has(cursor))
+      throw new Error("Remote directory did not advance its page cursor");
+    visited.add(cursor);
+  } while (cursor);
+  return entries;
+}
 
 export function createHostResolver(input: {
   serverId: string;
@@ -593,10 +617,13 @@ export function createHostResolver(input: {
             });
           },
           async listAgents(args) {
-            const { entries } = await client.fetchAgents({
-              includeBackground: args.includeBackground === true,
-              filter: { includeArchived: args.includeArchived === true },
-            });
+            const entries = await collectRemoteDirectory((cursor) =>
+              client.fetchAgents({
+                includeBackground: args.includeBackground === true,
+                filter: { includeArchived: args.includeArchived === true },
+                page: { limit: 200, ...(cursor ? { cursor } : {}) },
+              }),
+            );
             return result(
               selectAgentToolPage(
                 entries.map((entry) => entry.agent),
@@ -613,10 +640,19 @@ export function createHostResolver(input: {
             );
           },
           async listWorkspaces(args) {
-            const { entries } = await client.fetchWorkspaces({
-              includeBackground: args.includeBackground === true,
-            });
-            return result({ workspaces: entries.map(workspaceSummary) });
+            const entries = await collectRemoteDirectory((cursor) =>
+              client.fetchWorkspaces({
+                includeBackground: args.includeBackground === true,
+                page: { limit: 200, ...(cursor ? { cursor } : {}) },
+              }),
+            );
+            return result(
+              selectWorkspaceToolPage(entries.map(workspaceSummary), {
+                projectId: args.projectId as string | undefined,
+                offset: args.offset as number | undefined,
+                limit: args.limit as number | undefined,
+              }),
+            );
           },
           async createWorkspace(args) {
             const isolation = z.enum(["local", "worktree"]).parse(args.isolation);

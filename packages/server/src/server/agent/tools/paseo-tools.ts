@@ -1,3 +1,4 @@
+import { selectWorkspaceToolPage } from "../workspace-tool-page.js";
 import { selectAgentToolPage } from "../agent-list-tool-page.js";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import { changeRequestStatusSchema } from "../../../services/change-request-source.js";
@@ -2167,11 +2168,21 @@ function createToolCatalog(
     "list_workspaces",
     {
       title: "List workspaces",
-      description: "List active workspaces.",
-      inputSchema: { includeBackground: z.boolean().optional().default(false) },
-      outputSchema: { workspaces: z.array(WorkspaceAutomationSummarySchema) },
+      description:
+        "List active workspaces in a byte-bounded page. Filter by projectId when known. If nextOffset is present, repeat the same serverId and filters with offset set to nextOffset. Do not read provider cache files.",
+      inputSchema: {
+        includeBackground: z.boolean().optional().default(false),
+        projectId: z.string().min(1).optional(),
+        offset: z.number().int().min(0).max(100000).optional().default(0),
+        limit: z.number().int().min(1).max(200).optional().default(50),
+      },
+      outputSchema: {
+        workspaces: z.array(WorkspaceAutomationSummarySchema),
+        nextOffset: z.number().int().optional(),
+        detailsOmitted: z.literal(true).optional(),
+      },
     },
-    async ({ includeBackground = false }) => {
+    async ({ includeBackground = false, projectId, offset, limit }) => {
       if (!options.workspaceRegistry) {
         throw new Error("Workspace registry is not configured");
       }
@@ -2182,7 +2193,9 @@ function createToolCatalog(
         .map(toWorkspaceAutomationSummary);
       return {
         content: [],
-        structuredContent: ensureValidJson({ workspaces }),
+        structuredContent: ensureValidJson(
+          selectWorkspaceToolPage(workspaces, { projectId, offset, limit }),
+        ),
       };
     },
   );

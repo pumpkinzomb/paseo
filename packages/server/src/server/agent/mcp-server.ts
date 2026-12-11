@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/server";
 import type {
   CallToolResult,
@@ -5,6 +6,12 @@ import type {
   StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server";
 
+import {
+  McpInlineReadPages,
+  INLINE_PAGE_TOOL,
+  isInlineOrchestrationRead,
+} from "./mcp-inline-read-pages.js";
+import { isPaseoToolEnabled } from "./paseo-tool-policy.js";
 import { addModelVisibleStructuredContent } from "./tools/paseo-tool-serialization.js";
 import { createPaseoToolCatalog, type PaseoToolHostDependencies } from "./tools/paseo-tools.js";
 import type { PaseoToolResult } from "./tools/types.js";
@@ -27,12 +34,41 @@ function toMcpToolResult(result: PaseoToolResult): CallToolResult {
   };
 }
 
-export async function createAgentMcpServer(options: AgentMcpServerOptions): Promise<McpServer> {
+export async function createAgentMcpServer(
+  options: AgentMcpServerOptions,
+  inlinePages?: McpInlineReadPages,
+): Promise<McpServer> {
   const catalog = await createPaseoToolCatalog(options);
   const server = new McpServer({
     name: "agent-mcp",
     version: "2.0.0",
   });
+
+  const caller = options.agentCallerBound && !options.voiceOnly ? options.callerAgentId : undefined;
+  const pageStore =
+    caller &&
+    isPaseoToolEnabled(options.paseoToolPolicy, INLINE_PAGE_TOOL) &&
+    [...catalog.tools.values()].some(isInlineOrchestrationRead)
+      ? inlinePages
+      : undefined;
+  if (caller && pageStore) {
+    const schema = z.object({ resultId: z.uuid(), page: z.number().int().min(1) });
+    server.registerTool(
+      INLINE_PAGE_TOOL,
+      {
+        title: "Read next inline result page",
+        description:
+          "Continue an oversized Paseo read for this agent. Use the resultId and nextPage returned by the tool. No filesystem access.",
+        inputSchema: schema as StandardSchemaWithJSON,
+      },
+      async (args: unknown) => {
+        const { resultId, page } = schema.parse(args);
+        return pageStore.read(caller, resultId, page, (name) =>
+          isInlineOrchestrationRead(catalog.getTool(name)),
+        );
+      },
+    );
+  }
 
   for (const tool of catalog.tools.values()) {
     server.registerTool(
@@ -46,10 +82,14 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
         // single narrowing cast is required at this boundary.
         inputSchema: tool.inputSchema as StandardSchemaWithJSON,
       },
-      async (args: unknown, context?: McpToolContext) =>
-        toMcpToolResult(
+      async (args: unknown, context?: McpToolContext) => {
+        const result = toMcpToolResult(
           await catalog.executeTool(tool.name, args, { signal: context?.mcpReq?.signal }),
-        ),
+        );
+        return caller && pageStore && isInlineOrchestrationRead(tool)
+          ? pageStore.format(caller, tool.name, result)
+          : result;
+      },
     );
   }
 

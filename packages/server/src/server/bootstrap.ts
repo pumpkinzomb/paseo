@@ -137,6 +137,7 @@ import {
 import { openDaemonDatabase, type DaemonDatabase } from "./database/index.js";
 import { AgentStorage } from "./agent/agent-storage.js";
 import { attachAgentStoragePersistence } from "./persistence-hooks.js";
+import { McpInlineReadPages } from "./agent/mcp-inline-read-pages.js";
 import { createAgentMcpServer } from "./agent/mcp-server.js";
 import {
   createPaseoToolCatalog,
@@ -2000,6 +2001,7 @@ async function assemblePaseoDaemon({
 
   {
     const agentMcpRoute = "/mcp/agents";
+    const inlineReadPages = new McpInlineReadPages();
 
     // Stateless serving: createMcpHandler builds a fresh server per request and
     // serves both protocol eras — modern 2026-07-28 (per-request envelope) and
@@ -2022,6 +2024,7 @@ async function assemblePaseoDaemon({
           voiceOnly: options?.voiceOnly,
           agentCallerBound: options?.agentCallerBound,
         }),
+        inlineReadPages,
       );
 
       const handler = createMcpHandler(() => agentMcpServer, {

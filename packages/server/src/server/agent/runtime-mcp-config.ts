@@ -19,6 +19,7 @@ const ROUTINE_DISCOVERY_TOOLS: ReadonlySet<string> = new Set([
   "list_agents",
   "list_project_leads",
   "get_agent_status",
+  "read_paseo_result_page",
   "get_own_context_status",
 ] satisfies BuiltInToolName[]);
 
