@@ -124,9 +124,12 @@ vi.mock("@/utils/navigate-to-agent", () => ({
   },
 }));
 vi.mock("@/hooks/use-delete-session-record", () => ({
-  useDeleteSessionRecord:
-    (serverId: string, id: string, _done?: () => void, workspaceId?: string) => () =>
-      actions.removeLead(serverId, id, workspaceId),
+  useDeleteSessionRecord: (
+    serverId: string,
+    id?: string,
+    _done?: () => void,
+    workspaceId?: string,
+  ) => (id ? () => actions.removeLead(serverId, id, workspaceId) : undefined),
 }));
 vi.mock("@/hooks/use-delete-workspace-sessions", () => ({
   useDeleteWorkspaceSessions: (
@@ -761,20 +764,22 @@ describe("logical lead task hierarchy", () => {
       ["jun", "Trader · 준 (개발 1)", "step3"],
     ] as const;
     records.splice(0, records.length);
-    records.push(
-      ...(["staff", "step5", "env", "step3"] as const).map((id) => ({
+    for (const id of ["staff", "step5", "env", "step3"] as const) {
+      let sessionCount = 0;
+      for (const [, , workspaceId] of staff) if (workspaceId === id) sessionCount++;
+      records.push({
         ...entry(id, id === "env" ? "running" : "done"),
-        workspaceKind: id === "staff" ? ("directory" as const) : ("worktree" as const),
-        sessionCount: staff.filter(([, , workspaceId]) => workspaceId === id).length,
+        workspaceKind: id === "staff" ? "directory" : "worktree",
+        sessionCount,
         leadAssociation: {
           serverId: "host",
           roomWorkspaceId: "parent",
           logicalId: "logical-a",
           anchorAgentId: "lead-a",
         },
-      })),
-      { ...entry("recovery-unassigned", "done"), sessionCount: 0 },
-    );
+      });
+    }
+    records.push({ ...entry("recovery-unassigned", "done"), sessionCount: 0 });
     const agents = new Map(useSessionStore.getState().sessions.host!.agents);
     for (const [id, title, workspaceId] of staff) {
       agents.set(id, {
@@ -1141,6 +1146,7 @@ describe("logical lead task hierarchy", () => {
       "오른쪽 탭 닫기",
       "다른 탭 닫기",
       "에이전트 다시 로드",
+      testI18n.t("sessionRecordDeletion.title"),
       "닫기",
     ]);
     expect(expected[3].disabled).toBe(true);
@@ -1161,14 +1167,18 @@ describe("logical lead task hierarchy", () => {
     expect(reload).toHaveBeenCalledExactlyOnceWith("lead-a");
     expect(actions.removeLead).not.toHaveBeenCalled();
     expect(actions.navigate).not.toHaveBeenCalled();
+    await sidebar.click({ button: "right" });
+    await page.getByTestId("sidebar-lead-delete-session-host:lead-a").click();
+    expect(actions.removeLead).toHaveBeenCalledExactlyOnceWith("host", "lead-a", "parent");
+    actions.removeLead.mockClear();
+    await top.click({ button: "right" });
+    await page.getByTestId(`${topMenu}-delete-agent`).click();
+    expect(actions.removeLead).toHaveBeenCalledExactlyOnceWith("host", "lead-a", "parent");
+    actions.removeLead.mockClear();
     upper.unmount();
     await sidebar.click({ button: "right" });
     const fallback = await readContextMenuRows(leadMenu);
-    expect(fallback.map((item) => item.label)).toEqual([
-      ...expected.slice(0, -1).map((item) => item.label),
-      testI18n.t("sessionRecordDeletion.title"),
-      expected.at(-1)?.label,
-    ]);
+    expect(fallback.map((item) => item.label)).toEqual(expected.map((item) => item.label));
     for (const index of [2, 3, 4, 5, 8]) expect(fallback[index].disabled).toBe(true);
     expect(fallback[0].disabled).toBe(false);
     await page.getByTestId("sidebar-lead-delete-session-host:lead-a").click();
@@ -1484,9 +1494,12 @@ describe("logical lead task hierarchy", () => {
 });
 
 function DescriptorProbe({ serverId, agentId }: { serverId: string; agentId: string }) {
-  const conversation = useCachedAssistantConversation(serverId, agentId);
-  const anchorId = conversation?.segments[0]?.agentId ?? agentId;
-  const descriptor = useAgentDescriptor({ kind: "agent", agentId: anchorId }, { serverId, conversation });
+  const cachedConversation = useCachedAssistantConversation(serverId, agentId);
+  const anchorId = cachedConversation?.segments[0]?.agentId ?? agentId;
+  const descriptor = useAgentDescriptor(
+    { kind: "agent", agentId: anchorId },
+    { serverId, conversation: cachedConversation },
+  );
   return (
     <output data-testid="descriptor-probe">{`${descriptor.label}|${descriptor.statusBucket}`}</output>
   );
@@ -1870,8 +1883,15 @@ it("does not surface retired tasks as live Completed work using synthetic direct
   for (const helper of archivedDirectory.archivedHelpers)
     expect(container.textContent).not.toContain(helper.title);
   for (const item of archives)
-    expect(testElement(container, `sidebar-archived-sub-session-${serverId}:${item.workspaceId}`)).toBeTruthy();
-  act(() => testElement(container, `sidebar-archived-sub-session-${serverId}:${archives[0].workspaceId}`).click());
+    expect(
+      testElement(container, `sidebar-archived-sub-session-${serverId}:${item.workspaceId}`),
+    ).toBeTruthy();
+  act(() =>
+    testElement(
+      container,
+      `sidebar-archived-sub-session-${serverId}:${archives[0].workspaceId}`,
+    ).click(),
+  );
   expect(actions.navigate).toHaveBeenCalledWith({
     pathname: "/h/[serverId]/history/[agentId]",
     params: expect.objectContaining({ serverId, agentId: archives[0].agentId, parentWorkspaceId }),

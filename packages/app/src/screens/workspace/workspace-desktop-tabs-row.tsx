@@ -70,6 +70,7 @@ import {
   type WorkspaceTabMenuLabels,
 } from "@/screens/workspace/workspace-tab-menu";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
+import { useDeleteSessionRecord } from "@/hooks/use-delete-session-record";
 import type { PaneHost } from "@/panels/panel-manifest";
 import type { WorkspaceTabLaunchPurpose } from "@/workspace-tabs/launcher";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
@@ -1600,12 +1601,15 @@ function ResolvedDesktopTabChip({
 }) {
   const { t } = useTranslation();
   const presentation = item.presentation;
+  const currentAgentId = item.tab.target.kind === "agent" ? item.tab.target.agentId : undefined;
+  const deleteSession = useDeleteSessionRecord(serverId, currentAgentId, undefined, workspaceId);
   const resolvedTab = useMemo(
     () =>
       buildWorkspaceDesktopTabActions({
         tab: item.tab,
         index,
         tabCount,
+        onDeleteAgent: deleteSession,
         onCopyResumeCommand,
         onCopyAgentId,
         onCopyTerminalId,
@@ -1618,6 +1622,7 @@ function ResolvedDesktopTabChip({
         labels,
       }),
     [
+      deleteSession,
       index,
       item.tab,
       onCloseOtherTabs,

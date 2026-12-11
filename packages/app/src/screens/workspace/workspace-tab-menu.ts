@@ -79,6 +79,7 @@ interface BuildWorkspaceTabMenuEntriesInput {
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
+  onDeleteAgent?: (agentId: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onRenameTab: (tab: WorkspaceTabDescriptor) => void;
   onCloseTab: (tabId: string) => Promise<void> | void;
@@ -95,6 +96,7 @@ interface BuildWorkspaceDesktopTabActionsInput {
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
+  onDeleteAgent?: (agentId: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onRenameTab: (tab: WorkspaceTabDescriptor) => void;
   onCloseTab: (tabId: string) => Promise<void> | void;
@@ -183,10 +185,12 @@ interface LeadSessionFallbackMenuInput {
 }
 
 type WorkspaceMenuInput = Omit<BuildWorkspaceTabMenuEntriesInput, "tab"> &
-  ({ tab: WorkspaceTabDescriptor } | { tab: null; agentId: string; onDeleteAgent?: LeadSessionFallbackMenuInput["onDeleteAgent"] });
+  ({ tab: WorkspaceTabDescriptor } | { tab: null; agentId: string });
 
 /** Sidebar Lead without an open tab. Tab-only actions have no target. */
-export function buildLeadSessionFallbackMenu(input: LeadSessionFallbackMenuInput): WorkspaceTabMenuEntry[] {
+export function buildLeadSessionFallbackMenu(
+  input: LeadSessionFallbackMenuInput,
+): WorkspaceTabMenuEntry[] {
   const noop = () => {};
   return buildWorkspaceMenuEntries({
     ...input,
@@ -231,7 +235,9 @@ function buildWorkspaceMenuEntries(input: WorkspaceMenuInput): WorkspaceTabMenuE
   const isLastTab = index === tabCount - 1;
   const isOnlyTab = tabCount <= 1;
   const entries: WorkspaceTabMenuEntry[] = [];
-  const agentId = input.tab === null ? input.agentId : input.tab.target.kind === "agent" ? input.tab.target.agentId : null;
+  let agentId: string | null = null;
+  if (input.tab === null) agentId = input.agentId;
+  else if (input.tab.target.kind === "agent") agentId = input.tab.target.agentId;
 
   if (agentId) {
     entries.push({
@@ -342,7 +348,7 @@ function buildWorkspaceMenuEntries(input: WorkspaceMenuInput): WorkspaceTabMenuE
       },
     });
   }
-  if (tab === null && input.tab === null && input.onDeleteAgent && agentId) {
+  if (input.onDeleteAgent && agentId) {
     const remove = input.onDeleteAgent;
     entries.push({
       kind: "item",
@@ -350,7 +356,9 @@ function buildWorkspaceMenuEntries(input: WorkspaceMenuInput): WorkspaceTabMenuE
       label: i18n.t("sessionRecordDeletion.title"),
       destructive: true,
       testID: menuTestIDBase + "-delete-agent",
-      onSelect: () => { void remove(agentId); },
+      onSelect: () => {
+        void remove(agentId);
+      },
     });
   }
   entries.push({
@@ -383,6 +391,7 @@ export function buildWorkspaceDesktopTabActions(
       onCopyResumeCommand: input.onCopyResumeCommand,
       onCopyAgentId: input.onCopyAgentId,
       onCopyTerminalId: input.onCopyTerminalId,
+      onDeleteAgent: input.onDeleteAgent,
       onReloadAgent: input.onReloadAgent,
       onRenameTab: input.onRenameTab,
       onCloseTab: input.onCloseTab,
