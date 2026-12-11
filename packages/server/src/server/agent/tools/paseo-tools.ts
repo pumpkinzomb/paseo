@@ -759,6 +759,22 @@ export function createPaseoAgentToolManifest(
   return { tools: createToolCatalog(options, "agent").tools };
 }
 
+async function resolveAgentMessageMode(
+  agentManager: Pick<AgentManager, "getAgent">,
+  agentStorage: Pick<AgentStorage, "get">,
+  agentId: string,
+  requestedMode: string | undefined,
+): Promise<string | undefined> {
+  const live = agentManager.getAgent(agentId);
+  const stored = live ? undefined : await agentStorage.get(agentId);
+  if (!live && !stored) throw new PaseoToolInputError(`Agent ${agentId} not found`);
+  // Do not queue a mutation for an unchanged mode: the recipient might
+  // legitimately change modes before the message is delivered.
+  const currentMode =
+    live?.currentModeId ?? live?.config?.modeId ?? stored?.lastModeId ?? stored?.config?.modeId;
+  return requestedMode === currentMode ? undefined : requestedMode;
+}
+
 function createToolCatalog(
   options: PaseoToolHostDependencies,
   scope: "agent" | "top-level",
@@ -2171,7 +2187,7 @@ function createToolCatalog(
     {
       title: "Create agent",
       description:
-        "Create an agent. Agent-scoped creation defaults to your workspace and creates your subagent. Top-level creation without workspaceId creates a new local workspace. Requires provider/model (for example codex/gpt-5.4) and an initial prompt. For a different provider, set settings.modeId from inspect_provider within your mode ceiling. If the tool offers a compatible mode, retry once with it only when the user did not explicitly require the rejected mode. Do not try shell or SSH for a denied create. Use list_providers and list_models if uncertain.",
+        "Create an agent. Agent-scoped creation defaults to your workspace and creates your subagent. Top-level creation without workspaceId creates a new local workspace. Requires provider/model (for example codex/gpt-5.4) and an initial prompt. For a different provider, omit settings.modeId unless the user needs a specific mode; known providers use a compatible supervised worker mode when possible. An explicit mode must stay within the caller's ceiling. Do not try shell or SSH for a denied create. Use list_providers and list_models if uncertain.",
       inputSchema: createAgentInputSchema,
       outputSchema: {
         agentId: z.string(),
@@ -2201,6 +2217,25 @@ function createToolCatalog(
     },
   );
 
+  async function resolveCollaborativeWorkerMode(
+    resolvedArgs: ResolvedCreateAgentToolArgs,
+    provider: string,
+    inheritedConfig: Partial<AgentSessionConfig> | undefined,
+  ): Promise<string | undefined> {
+    const { parsedArgs } = resolvedArgs;
+    const request = {
+      provider,
+      cwd: resolvedArgs.cwd,
+      modeId: parsedArgs.settings?.modeId,
+      inheritedProviderOptions: inheritedConfig?.providerOptions,
+      providerOptions: parsedArgs.settings?.features,
+      inheritFromSameProvider: true,
+    };
+    const workerMode = await callerPolicy.resolveWorkerMode(request);
+    await callerPolicy.assertWithinCeiling({ ...request, modeId: workerMode });
+    return workerMode;
+  }
+
   async function createResolvedAgent(
     resolvedArgs: ResolvedCreateAgentToolArgs,
     verifyPreviousWorker?: () => Promise<void>,
@@ -2214,14 +2249,11 @@ function createToolCatalog(
     const choice = resolveRequiredProviderModel(parsedArgs.provider);
     const inheritedConfig = resolveCreateAgentConfig(choice.provider, parsedArgs.settings?.systemPrompt);
     callerPolicy.assertMutableLabels(parsedArgs.labels);
-    await callerPolicy.assertWithinCeiling({
-      provider: choice.provider,
-      cwd: resolvedArgs.cwd,
-      modeId: parsedArgs.settings?.modeId,
-      inheritedProviderOptions: inheritedConfig?.providerOptions,
-      providerOptions: parsedArgs.settings?.features,
-      inheritFromSameProvider: true,
-    });
+    const workerMode = await resolveCollaborativeWorkerMode(
+      resolvedArgs,
+      choice.provider,
+      inheritedConfig,
+    );
     const isolated = await provisionDevelopmentTask(
       resolvedArgs,
       choice,
@@ -2274,7 +2306,7 @@ function createToolCatalog(
             ? { "paseo.parent-server-id": options.serverId }
             : {}),
         },
-        mode: parsedArgs.settings?.modeId,
+        mode: workerMode,
         promptFailure: "throw",
         notifyOnFinish,
         background: parsedArgs.background,
@@ -2684,7 +2716,7 @@ function createToolCatalog(
       title: "Send agent prompt",
       description:
         scope === "agent"
-          ? "Send a message to another agent. The response returns at once. Its guidance says whether the message steers the running turn, waits for it to end, or interrupts it, and how to deliver a waiting message now. By default activeTurnBehavior is steer (or queue if the provider cannot steer); pass queue to wait for turn end. The recipient reads your messages in the order you sent them. A steer the recipient has not read is lost if its turn stops or is interrupted, along with the agent-queued messages it carried. Completion reports include the target’s last response by default. Paseo supplies caller identity."
+          ? "Send a message to another agent. The response returns at once. Its guidance says whether the message steers the running turn, waits for it to end, or interrupts it, and how to deliver a waiting message now. By default activeTurnBehavior is steer (or queue if the provider cannot steer); pass queue to wait for turn end. The recipient reads your messages in the order you sent them. A steer the recipient has not read is lost if its turn stops or is interrupted, along with the agent-queued messages it carried. Completion reports include the target’s last response by default. Paseo supplies caller identity. Leave sessionMode unset for normal collaboration; use it only to request a real permission-mode change."
           : "Send a prompt to an agent. A running turn is interrupted unless activeTurnBehavior is steer.",
       inputSchema: sendAgentPromptInputSchema,
       outputSchema: {
@@ -2705,8 +2737,8 @@ function createToolCatalog(
       activeTurnBehavior,
     }) => {
       const agentId = await resolveToolAgentId(requestedAgentId);
-      if (callerAgentId && !agentManager.getAgent(agentId) && !(await agentStorage.get(agentId))) {
-        throw new PaseoToolInputError(`Agent ${agentId} not found`);
+      if (callerAgentId) {
+        sessionMode = await resolveAgentMessageMode(agentManager, agentStorage, agentId, sessionMode);
       }
       if (sessionMode !== undefined) {
         await callerPolicy.assertLineage({ agentId }, "self-or-descendant", "change the mode of");

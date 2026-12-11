@@ -1825,10 +1825,18 @@ describe("Codex app-server provider", () => {
     );
   });
 
-  test("Read-only pins the user as approvals reviewer on thread/start", async () => {
+  test("Read-only pins the native sandbox and user approvals despite broader profile options", async () => {
     const requests: Array<{ method: string; params: unknown }> = [];
     const session = createSession(
-      { modeId: "read-only", thinkingOptionId: "medium" },
+      {
+        modeId: "read-only",
+        thinkingOptionId: "medium",
+        providerOptions: {
+          sandbox_mode: "workspace-write",
+          approval_policy: "untrusted",
+          sandbox_workspace_write: { network_access: true, writable_roots: ["/workspace"] },
+        },
+      },
       { autoReviewEnabled: true },
     );
     session.currentThreadId = null;
@@ -1852,6 +1860,13 @@ describe("Codex app-server provider", () => {
     expect(startCall?.params).toMatchObject({
       approvalPolicy: "on-request",
       sandbox: "read-only",
+      approvalsReviewer: "user",
+      config: { sandbox_mode: "read-only", approval_policy: "on-request" },
+    });
+    const turnCall = requests.find((req) => req.method === "turn/start");
+    expect(turnCall?.params).toMatchObject({
+      approvalPolicy: "on-request",
+      sandboxPolicy: { type: "readOnly" },
       approvalsReviewer: "user",
     });
   });

@@ -341,6 +341,11 @@ const CODEX_APP_SERVER_CAPABILITIES: AgentCapabilityFlags = {
 
 const CODEX_MODES: AgentMode[] = [
   {
+    id: "read-only",
+    label: "Read Only",
+    description: "Inspect files without write access. Exceptions require user approval.",
+  },
+  {
     id: "auto",
     label: "Default Permissions",
     description: "Edit files and run commands with Codex's default approval flow.",
@@ -5114,10 +5119,12 @@ export class CodexAppServerAgentSession implements AgentSession {
     preset: CodexModePreset,
   ): { approvalPolicy?: string; sandboxPolicyType?: string } {
     const approvalPolicy = this.hasWorkflowModeOverride ? preset.approvalPolicy : undefined;
-    const sandboxPolicyType =
-      this.providerOptions.sandbox_mode ??
-      (this.hasWorkflowModeOverride ? preset.sandbox : undefined);
-    if (approvalPolicy && this.providerOptions.approval_policy === undefined) {
+    const pinnedReadOnly = this.currentMode === "read-only";
+    const sandboxPolicyType = pinnedReadOnly
+      ? preset.sandbox
+      : (this.providerOptions.sandbox_mode ??
+        (this.hasWorkflowModeOverride ? preset.sandbox : undefined));
+    if (approvalPolicy && (pinnedReadOnly || this.providerOptions.approval_policy === undefined)) {
       params.approvalPolicy = approvalPolicy;
     }
     if (sandboxPolicyType) {
@@ -5127,7 +5134,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         ...this.providerOptions.sandbox_workspace_write,
       };
       params.sandboxPolicy =
-        this.resolvedSandboxPolicy?.type === nativeType
+        !pinnedReadOnly && this.resolvedSandboxPolicy?.type === nativeType
           ? this.resolvedSandboxPolicy
           : toSandboxPolicy(sandboxPolicyType, workspaceWrite);
     }
@@ -6820,15 +6827,18 @@ export class CodexAppServerAgentSession implements AgentSession {
     const approvalPolicy = this.hasWorkflowModeOverride ? preset.approvalPolicy : undefined;
     const sandbox = this.hasWorkflowModeOverride ? preset.sandbox : undefined;
     const innerConfig = this.buildCodexInnerConfig();
+    const pinnedReadOnly = this.currentMode === "read-only";
     const developerInstructions = this.threadDeveloperInstructions();
     const params: Record<string, unknown> = {
       model,
       cwd: this.config.cwd ?? null,
       ...this.leadBaseInstructions(),
-      ...(approvalPolicy && this.providerOptions.approval_policy === undefined
+      ...(approvalPolicy && (pinnedReadOnly || this.providerOptions.approval_policy === undefined)
         ? { approvalPolicy }
         : {}),
-      ...(sandbox && this.providerOptions.sandbox_mode === undefined ? { sandbox } : {}),
+      ...(sandbox && (pinnedReadOnly || this.providerOptions.sandbox_mode === undefined)
+        ? { sandbox }
+        : {}),
       ...(developerInstructions ? { developerInstructions } : {}),
       ...(innerConfig ? { config: innerConfig } : {}),
       ...(this.ephemeral ? { ephemeral: true } : {}),
@@ -6884,6 +6894,17 @@ export class CodexAppServerAgentSession implements AgentSession {
     Object.assign(innerConfig, codexConfig);
     if (this.deps.customCodexConfig) {
       Object.assign(innerConfig, this.deps.customCodexConfig);
+    }
+    if (this.currentMode === "read-only") {
+      // Keep the advertised baseline on native start, resume and turn, including
+      // when an inherited profile otherwise configures broader permissions.
+      innerConfig.sandbox_mode = "read-only";
+      innerConfig.approval_policy = "on-request";
+      innerConfig.approvals_reviewer = "user";
+      delete innerConfig.sandbox_workspace_write;
+      for (const key of Object.keys(innerConfig)) {
+        if (key.startsWith("sandbox_workspace_write.")) delete innerConfig[key];
+      }
     }
     this.applyPermissionToolDefault(innerConfig);
     const mcpEntries = Object.entries(this.config.mcpServers ?? {});

@@ -222,7 +222,7 @@ export function createHostResolver(input: {
   callerPolicy: Pick<
     AgentCallerPolicy,
     "assertMutableLabels" | "assertLineage" | "assertWithinCeiling"
-  >;
+  > & Partial<Pick<AgentCallerPolicy, "resolveWorkerMode">>;
   lockedCwd?: string;
 }) {
   return {
@@ -274,17 +274,19 @@ export function createHostResolver(input: {
             const parsed = remoteCreate.parse(args);
             const { provider, model } = resolveRequiredProviderModel(parsed.provider);
             input.callerPolicy.assertMutableLabels(parsed.labels);
-            await input.callerPolicy.assertWithinCeiling({
+            const request = {
               provider,
               modeId: parsed.settings?.modeId,
               providerOptions: parsed.settings?.features,
               inheritFromSameProvider: true,
               isRemote: true,
-            });
+            };
+            const workerMode = (await input.callerPolicy.resolveWorkerMode?.(request)) ?? request.modeId;
+            await input.callerPolicy.assertWithinCeiling({ ...request, modeId: workerMode });
             const caller = input.caller();
             // Same-provider children inherit the caller's mode, as they would on the same host.
             const modeId =
-              parsed.settings?.modeId ??
+              workerMode ??
               (caller?.provider === provider ? (caller.currentModeId ?? undefined) : undefined);
             const workspace = await client.findWorkspace(parsed.workspaceId);
             if (!workspace) throw new Error(`Workspace ${parsed.workspaceId} not found`);
@@ -331,7 +333,11 @@ export function createHostResolver(input: {
             )?.agent;
             if (!agent)
               throw new HostOperationRejectedError(new Error(`Agent ${requestedId} not found`));
-            if (input.callerAgentId && args.sessionMode !== undefined) {
+            const requestedMode = args.sessionMode as string | undefined;
+            const sessionMode = input.callerAgentId && requestedMode === agent.currentModeId
+              ? undefined
+              : requestedMode;
+            if (input.callerAgentId && sessionMode !== undefined) {
               await input.callerPolicy.assertLineage(
                 {
                   agentId: agent.id,
@@ -356,7 +362,7 @@ export function createHostResolver(input: {
               await input.callerPolicy.assertWithinCeiling({
                 provider: agent.provider,
                 cwd: agent.cwd,
-                modeId: args.sessionMode as string,
+                modeId: sessionMode,
                 availableModes: agent.availableModes,
                 isRemote: true,
               });
@@ -372,9 +378,7 @@ export function createHostResolver(input: {
             });
             const receipt = await client
               .sendMessage(agentId, args.prompt as string, {
-                sessionMode: input.callerAgentId
-                  ? (args.sessionMode as string | undefined)
-                  : undefined,
+                sessionMode: input.callerAgentId ? sessionMode : undefined,
                 sourceAgentId: input.callerAgentId,
                 sourceAgentServerId: input.callerAgentId ? input.serverId : undefined,
                 activeTurnBehavior: args.activeTurnBehavior as AgentActiveTurnBehavior | undefined,

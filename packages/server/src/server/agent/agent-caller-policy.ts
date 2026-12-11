@@ -37,6 +37,14 @@ export interface LineageTarget {
   lookupLabels?: (address: AgentAddress) => Promise<Record<string, string> | undefined>;
 }
 
+// Only offer modes whose built-in execution behavior we know. Provider catalog
+// labels or project files alone cannot authorize an automatic permission grant.
+const COOPERATIVE_WORKER_MODES: Readonly<Record<string, readonly string[]>> = {
+  claude: ["default", "plan"],
+  codex: ["read-only"],
+  cursor: ["agent", "plan"],
+};
+
 export type CeilingTarget =
   | {
       agentId: string;
@@ -78,6 +86,11 @@ export interface AgentCallerPolicy {
 
   /** Enforces `descendant` or `self-or-descendant` lineage against a local or remote target. */
   assertLineage(target: LineageTarget, scope: AgentLineageScope, action: string): Promise<void>;
+
+  /** Selects a safe cross-provider worker mode only when the caller did not request a mode. */
+  resolveWorkerMode(
+    target: Extract<CeilingTarget, { provider: AgentProvider }>,
+  ): Promise<string | undefined>;
 
   /** Enforces the caller's mode and unattended-option ceiling against a target agent or config. */
   assertWithinCeiling(target: CeilingTarget): Promise<void>;
@@ -152,6 +165,9 @@ const OWNER_POLICY: AgentCallerPolicy = {
     return true;
   },
   async assertLineage() {},
+  async resolveWorkerMode(target) {
+    return target.modeId;
+  },
   async assertWithinCeiling() {},
 };
 
@@ -274,15 +290,55 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
     }
   }
 
-  function defaultClaudeCreateHint(
+  function compatibleCreateMode(
+    caller: AgentModePrivilege,
+    target: Parameters<ProviderSnapshotManager["classifyMode"]>[0],
+  ): string | undefined {
+    if (caller.rank === null || !Object.hasOwn(COOPERATIVE_WORKER_MODES, target.provider)) {
+      return undefined;
+    }
+    for (const modeId of COOPERATIVE_WORKER_MODES[target.provider] ?? []) {
+      const candidate = providerSnapshotManager.classifyMode({ ...target, modeId });
+      if (
+        candidate.rank !== null &&
+        !candidate.isUnattended &&
+        checkModeCeiling(caller, candidate).allowed
+      )
+        return modeId;
+    }
+    return undefined;
+  }
+
+  function compatibleCreateModeHint(
     caller: AgentModePrivilege,
     target: Parameters<ProviderSnapshotManager["classifyMode"]>[0],
   ): string {
-    if (target.provider !== "claude" || target.modeId === "default" || caller.rank === null)
-      return "";
-    const fallback = providerSnapshotManager.classifyMode({ ...target, modeId: "default" });
-    if (fallback.rank === null || !checkModeCeiling(caller, fallback).allowed) return "";
-    return " Use settings.modeId='default' for a Claude worker with normal tool approvals. If the user specifically requires Auto, they can select it in the destination host UI.";
+    const modeId = compatibleCreateMode(caller, target);
+    if (!modeId || modeId === target.modeId) return "";
+    if (target.provider === "codex") {
+      return " For inspection, use settings.modeId='read-only'. It cannot write files without user approval. If the task needs Default Permissions or Auto-review, the user can select it in the destination host UI.";
+    }
+    return ` Use settings.modeId='${modeId}' for a compatible supervised worker. If the user explicitly requires a more permissive mode, they can select it in the destination host UI.`;
+  }
+
+  async function resolveWorkerMode(
+    target: Extract<CeilingTarget, { provider: AgentProvider }>,
+  ): Promise<string | undefined> {
+    if (target.modeId !== undefined) return target.modeId;
+    const { agent: caller, privilege } = await requireCaller();
+    // Preserve same-provider inheritance and owner/unattended workflow defaults.
+    if (caller.provider === target.provider || privilege.isUnattended) return undefined;
+    const own = applyProviderOptionsPatch({
+      options: target.inheritedProviderOptions,
+      patch: target.providerOptions ?? {},
+    });
+    return compatibleCreateMode(privilege, {
+      provider: target.provider,
+      modeId: null,
+      cwd: target.cwd ?? caller.cwd,
+      providerOptions: effectiveOptions(target.provider, own),
+      availableModes: target.availableModes,
+    });
   }
 
   async function assertTargetWithinCeiling(
@@ -310,7 +366,7 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
     const check = checkModeCeiling(callerPrivilege, targetPrivilege);
     if (!check.allowed) {
       const hint = options.suggestCreateMode
-        ? defaultClaudeCreateHint(callerPrivilege, targetConfig)
+        ? compatibleCreateModeHint(callerPrivilege, targetConfig)
         : "";
       throw new PaseoToolInputError(check.reason + hint);
     }
@@ -417,7 +473,7 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
       if (!sameProvider) {
         throw new PaseoToolInputError(
           `Pass an explicit mode in settings.modeId within the caller's mode ceiling when creating an agent on provider '${target.provider}' (caller is in '${formatModePrivilegeLabel(callerPrivilege)}' on '${caller.provider}'; providers without modes require the user or an unattended caller)` +
-            defaultClaudeCreateHint(callerPrivilege, {
+            compatibleCreateModeHint(callerPrivilege, {
               provider: target.provider,
               cwd,
               modeId: null,
@@ -446,5 +502,11 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
     );
   }
 
-  return { assertMutableLabels, isDescendant, assertLineage, assertWithinCeiling };
+  return {
+    assertMutableLabels,
+    isDescendant,
+    assertLineage,
+    resolveWorkerMode,
+    assertWithinCeiling,
+  };
 }

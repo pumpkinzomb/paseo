@@ -943,6 +943,26 @@ describe("agent MCP caller authorization policy", () => {
     );
   });
 
+  it("selects a compatible local worker without making the caller name the destination mode", async () => {
+    const h = await createHarness();
+    const codex = await h.spawn("codex", { modeId: "auto" });
+    const plan = await h.spawn("claude", { modeId: "plan" });
+    await expect(
+      h.catalogFor(codex.id).executeTool("create_agent", {
+        provider: "claude/sonnet",
+        title: "Cross-provider worker",
+        initialPrompt: "Inspect the project.",
+      }),
+    ).resolves.toMatchObject({ structuredContent: { currentModeId: "default" } });
+    await expect(
+      h.catalogFor(plan.id).executeTool("create_agent", {
+        provider: "codex/gpt-5.4",
+        title: "Outside planning ceiling",
+        initialPrompt: "Inspect the project.",
+      }),
+    ).rejects.toThrow("Pass an explicit mode");
+  });
+
   it("allows a same-mode child without loading the provider catalog", async () => {
     const h = await createHarness();
     const parent = await h.spawn("custom-acp", { modeId: "review" });
