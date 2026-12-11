@@ -121,6 +121,13 @@ Build prerequisites after the owner prepares the personal team:
    node scripts/prepare-managed-local-release.mjs review-inputs ATTEMPT_ID TOKEN
    ```
 
+   If a canceled signer left an exact unsealed attempt, the operator can run
+   `node scripts/prepare-managed-local-release.mjs retain-interrupted-signing ATTEMPT_ID BUILD_VERSION`
+   from the owning checkout. This keeps the incomplete output and checkpoint
+   for audit, refuses live or publication-referenced attempts, and does not
+   attest to a signing result. Prepare again with a **new** build number; all
+   normal signing and verification requirements still apply.
+
    Preparation takes one explicit shared semantic workspace release version and
    a distinct macOS build number, such as `20261120.3.0`. It synchronizes only
    first-party version metadata and internal lock pins, runs normal git hooks

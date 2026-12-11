@@ -154,7 +154,13 @@ export async function withProducerScope(home, run) {
       )
         throw Error("Exact local release producer lease changed");
     };
-    const slot = (job) => `job-${hash([job.namespace, job.build])}.json`;
+    const buildKey = (job) => hash([job.namespace, job.build]);
+    const slot = (job) => `job-${buildKey(job)}.json`;
+    const interruptedSlot = (job) => `interrupted-${buildKey(job)}.json`;
+    const assertBuildNotRetained = async (job) => {
+      if (await read(dir, interruptedSlot(job)))
+        throw Error("Interrupted signing build number is retained; choose a different build number");
+    };
     await assertHeld();
     return await run({
       assertHeld,
@@ -164,7 +170,28 @@ export async function withProducerScope(home, run) {
       },
       async setActive(value) {
         await assertHeld();
+        if (value) await assertBuildNotRetained(value.job);
         return write(dir, "active.json", value);
+      },
+      async assertBuildNotRetained(job) {
+        await assertHeld();
+        await assertBuildNotRetained(job);
+      },
+      async retainInterruptedSigning(active) {
+        await assertHeld();
+        if (active.phase !== "signing" || !equal(active, await read(dir, "active.json")) ||
+            (await read(dir, slot(active.job))))
+          throw Error("Interrupted signing checkpoint changed or was already sealed");
+        const name = interruptedSlot(active.job);
+        const record = { schema: 1, reason: "interrupted-signing-no-release-proof", active };
+        const previous = await read(dir, name);
+        if (previous && !equal(previous, record))
+          throw Error("Interrupted signing retention record changed");
+        if (!previous) await write(dir, name, record);
+        // The exact old checkpoint and build reservation survive in the journal.
+        // If interrupted here, an explicit retry validates the same attempt again.
+        await assertHeld();
+        await write(dir, "active.json", null);
       },
       async listSealedJobs() {
         await assertHeld();
@@ -189,6 +216,7 @@ export async function withProducerScope(home, run) {
       },
       async sealJob(job, producer) {
         await assertHeld();
+        await assertBuildNotRetained(job);
         const old = await read(dir, slot(job));
         if (old) {
           if (!equal(old, { schema: 1, job, producer }))

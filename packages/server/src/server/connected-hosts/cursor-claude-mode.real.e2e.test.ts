@@ -498,6 +498,7 @@ test.runIf(process.env.NEKO_COMPLETE_CLEANUP_NATIVE === "1")(
         ].join("\n"),
       );
 
+      const reportMarker = "NEKO_LEAD_ARCHIVE_CONFIRMED";
       const inspectTurns = async () => {
         expect((await a.fetchAgent(lead.id))!.agent.pendingPermissions).toHaveLength(0);
         const entries = (await b.fetchAgents()).entries;
@@ -512,13 +513,58 @@ test.runIf(process.env.NEKO_COMPLETE_CLEANUP_NATIVE === "1")(
         const liveResult = await a.fetchAgentTimeline(lead.id, { limit: 80 });
         return (
           liveResult.entries.some(
-            ({ item }) =>
-              item.type === "assistant_message" &&
-              item.text.includes("NEKO_LEAD_ARCHIVE_CONFIRMED"),
+            ({ item }) => item.type === "assistant_message" && item.text.includes(reportMarker),
           ) && Boolean((await b.fetchAgent(finished.id))?.agent.archivedAt)
         );
       };
-      await expect.poll(inspectTurns, { timeout: 140_000, interval: 800 }).toBe(true);
+      try {
+        await expect.poll(inspectTurns, { timeout: 140_000, interval: 800 }).toBe(true);
+      } catch (error) {
+        // Report only fixture checkpoints, never provider response text or tool arguments.
+        const safe = await (async () => {
+          const leadState = (await a.fetchAgent(lead.id))?.agent;
+          const workers = (await b.fetchAgents()).entries
+            .map(({ agent }) => agent)
+            .filter((agent) => agent.title === "Native delegated archive fixture");
+          const summarize = (
+            entries: Awaited<ReturnType<typeof a.fetchAgentTimeline>>["entries"],
+          ) => {
+            const calls = entries.flatMap(({ item }) =>
+              item.type === "tool_call" ? [{ name: item.name, status: item.status }] : [],
+            );
+            return {
+              delegate: calls
+                .filter((call) => call.name.includes("delegate_project_worker"))
+                .map((call) => call.status),
+              listTerminals: calls
+                .filter((call) => call.name.includes("list_terminals"))
+                .map((call) => call.status),
+              archive: calls
+                .filter((call) => call.name.includes("archive_agent"))
+                .map((call) => call.status),
+              messages: entries.filter(({ item }) => item.type === "assistant_message").length,
+              errors: entries.filter(({ item }) => String(item.type) === "error").length,
+              leadReport: entries.some(
+                ({ item }) => item.type === "assistant_message" && item.text.includes(reportMarker),
+              ),
+            };
+          };
+          const [leadTimeline, workerTimeline, archive] = await Promise.all([
+            a.fetchAgentTimeline(lead.id, { limit: 80 }),
+            workers[0] ? b.fetchAgentTimeline(workers[0].id, { limit: 80 }) : null,
+            b.fetchAgent(finished.id),
+          ]);
+          return {
+            leadPermissions: leadState?.pendingPermissions.length,
+            workerCount: workers.length,
+            workerMode: workers[0]?.currentModeId,
+            archived: Boolean(archive?.agent.archivedAt),
+            lead: summarize(leadTimeline.entries),
+            worker: workerTimeline ? summarize(workerTimeline.entries) : null,
+          };
+        })().catch(() => ({ diagnosticUnavailable: true }));
+        throw new Error("Native archive checkpoints: " + JSON.stringify(safe), { cause: error });
+      }
       const worker = (await b.fetchAgents()).entries
         .map((entry) => entry.agent)
         .find((agent) => agent.title === "Native delegated archive fixture")!;
@@ -544,7 +590,8 @@ test.runIf(process.env.NEKO_COMPLETE_CLEANUP_NATIVE === "1")(
 
       // The Lead itself uses the same tool and arguments as the normal UI flow.
       await a.waitForFinish(lead.id, 10000);
-      const workerTranscript = (await b.fetchAgentTimeline(worker.id, { storedOnly: true })).entries;
+      const workerTranscript = (await b.fetchAgentTimeline(worker.id, { storedOnly: true }))
+        .entries;
       expect(workerTranscript.length).toBeGreaterThan(0);
       await a.sendMessage(
         lead.id,
@@ -553,23 +600,45 @@ test.runIf(process.env.NEKO_COMPLETE_CLEANUP_NATIVE === "1")(
           ". Do not create or delegate to another worker or use the shell. " +
           "Verify its archived state with get_agent_status and report NEKO_DIRECT_REMOTE_ARCHIVE_VERIFIED.",
       );
-      await expect.poll(async () => {
-        expect((await a.fetchAgent(lead.id))!.agent.pendingPermissions).toHaveLength(0);
-        const timeline = await a.fetchAgentTimeline(lead.id, { limit: 120 });
-        return Boolean((await b.fetchAgent(worker.id))?.agent.archivedAt) &&
-          timeline.entries.some(({ item }) => item.type === "assistant_message" &&
-            item.text.includes("NEKO_DIRECT_REMOTE_ARCHIVE_VERIFIED"));
-      }, { timeout: 60_000 }).toBe(true);
+      await expect
+        .poll(
+          async () => {
+            expect((await a.fetchAgent(lead.id))!.agent.pendingPermissions).toHaveLength(0);
+            const timeline = await a.fetchAgentTimeline(lead.id, { limit: 120 });
+            return (
+              Boolean((await b.fetchAgent(worker.id))?.agent.archivedAt) &&
+              timeline.entries.some(
+                ({ item }) =>
+                  item.type === "assistant_message" &&
+                  item.text.includes("NEKO_DIRECT_REMOTE_ARCHIVE_VERIFIED"),
+              )
+            );
+          },
+          { timeout: 60_000 },
+        )
+        .toBe(true);
       const directTimeline = await a.fetchAgentTimeline(lead.id, { limit: 120 });
       const directCalls = directTimeline.entries
         .map(({ item }) => item)
         .filter((item) => item.type === "tool_call" && item.status === "completed");
-      expect(new Set(directCalls.filter((item) =>
-        /archive_agent/.test(JSON.stringify(item)) && JSON.stringify(item).includes(worker.id) &&
-        !/delegate_project_worker/.test(item.name),
-      ).map((item) => item.callId)).size, directCalls.map((item) => item.name).join(", ")).toBe(1);
-      expect((await b.fetchAgentTimeline(worker.id, { storedOnly: true })).entries.map(({ item }) => item))
-        .toEqual(workerTranscript.map(({ item }) => item));
+      expect(
+        new Set(
+          directCalls
+            .filter(
+              (item) =>
+                /archive_agent/.test(JSON.stringify(item)) &&
+                JSON.stringify(item).includes(worker.id) &&
+                !/delegate_project_worker/.test(item.name),
+            )
+            .map((item) => item.callId),
+        ).size,
+        directCalls.map((item) => item.name).join(", "),
+      ).toBe(1);
+      expect(
+        (await b.fetchAgentTimeline(worker.id, { storedOnly: true })).entries.map(
+          ({ item }) => item,
+        ),
+      ).toEqual(workerTranscript.map(({ item }) => item));
       expect((await b.fetchAgent(protectedSession.id))?.agent.archivedAt).toBeNull();
 
       // Exercise the actual Cursor callback for the dedicated review tool.

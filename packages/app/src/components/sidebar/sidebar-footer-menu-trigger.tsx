@@ -17,11 +17,13 @@ export function SidebarFooterMenuTrigger({
   label,
   menuOpen,
   testID,
+  noticeLabel,
 }: {
   icon: LucideIcon;
   label: string;
   menuOpen: boolean;
   testID: string;
+  noticeLabel?: string;
 }): ReactElement {
   return (
     <Tooltip delayDuration={300} enabledOnDesktop={!menuOpen}>
@@ -31,7 +33,7 @@ export function SidebarFooterMenuTrigger({
             style={styles.trigger}
             testID={testID}
             accessibilityRole="button"
-            accessibilityLabel={label}
+            accessibilityLabel={noticeLabel ? `${label}. ${noticeLabel}` : label}
           >
             {({ hovered, pressed, open }) => (
               <>
@@ -41,6 +43,14 @@ export function SidebarFooterMenuTrigger({
                   size="md"
                   color={hovered ? "foreground" : "foregroundMuted"}
                 />
+                {noticeLabel ? (
+                  <View
+                    pointerEvents="none"
+                    accessible={false}
+                    style={styles.noticeDot}
+                    testID={`${testID}-upstream-dot`}
+                  />
+                ) : null}
               </>
             )}
           </DropdownMenuTrigger>
@@ -61,6 +71,15 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
     paddingVertical: theme.spacing[1],
     paddingHorizontal: theme.spacing[1],
+  },
+  noticeDot: {
+    position: "absolute",
+    top: 2,
+    right: 2,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: theme.colors.destructive,
   },
   tooltipText: {
     fontSize: theme.fontSize.base,

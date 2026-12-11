@@ -5,6 +5,7 @@ import {
 } from "@/utils/host-routes";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
+import { declineExternalConnectionsInFixture } from "../support/helpers/decline-external-connections";
 import {
   clickSessionRow,
   createMockIdleAgent,
@@ -127,6 +128,7 @@ test.describe("Workspace navigation regression", () => {
   test("removes a foreign pinned agent when restoring a saved workspace layout", async ({
     page,
   }, testInfo) => {
+    await declineExternalConnectionsInFixture(page);
     const serverId = getServerId();
     const firstWorkspace = await seedWorkspace({
       repoPrefix: "workspace-owner-",

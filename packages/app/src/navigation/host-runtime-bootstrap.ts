@@ -148,6 +148,21 @@ export function resolveWorkspaceSelectionStatus(input: {
   return input.hasHydratedWorkspaces ? "missing" : "unknown";
 }
 
+/** Host home is a valid destination unless its matching saved workspace will redirect it. */
+export function isNotificationStartupRoutePending(input: {
+  pathname: string;
+  workspaceSelection: ActiveWorkspaceSelection | null;
+  workspaceSelectionStatus: WorkspaceSelectionStatus;
+}): boolean {
+  const pathname = input.pathname.replace(/\/$/, "");
+  if (pathname === "") return true;
+
+  return (
+    shouldRestoreWorkspaceSelection(input) &&
+    pathname === buildHostRootRoute(input.workspaceSelection.serverId)
+  );
+}
+
 export function resolveHostIndexRoute(input: {
   serverId: string;
   workspaceSelection: ActiveWorkspaceSelection | null;

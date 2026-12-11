@@ -10,6 +10,7 @@ import {
   managedReviewInputs,
   prepareManagedLocalRelease,
   prepareManagedProjectRelease,
+  retainInterruptedSigningAttempt,
   stageManagedReleaseArchive,
 } from "./prepare-managed-local-release.mjs";
 import { verifyPhysicalBundleParity } from "./local-release-verification.mjs";
@@ -677,6 +678,70 @@ test("an interrupted signing phase without sealed proof cannot silently launch a
     /outcome is unconfirmed/,
   );
   assert.equal(f.calls.filter((x) => x === "signed").length, 0);
+});
+
+test("explicit interruption retention preserves evidence and admits only a new build", async (t) => {
+  const f = await fixture(t);
+  const home = path.dirname(f.root);
+  await fs.unlink(f.live);
+  const producerGuard = (run) => withProducerScope(home, run);
+  const job = exactProducerJob(request);
+  const ownedAttempt = await f.ports.createAttempt(f.root, { request, approvalToken });
+  const active = { schema: 1, job, ownedAttempt, phase: "signing", ephemeralExtract: false };
+  await producerGuard((control) => control.setActive(active));
+  const partial = path.join(ownedAttempt.attempt, "partial.app");
+  await fs.writeFile(partial, "interrupted output");
+  const args = { root: f.root, attemptId, buildVersion: request.buildVersion };
+  const config = { producerGuard, verifyAttempt: f.ports.verifyAttempt, updaterRoot: f.updaterRoot };
+  await assert.rejects(
+    retainInterruptedSigningAttempt(args, { ...config, activeInUse: async () => true }),
+    /still in use/,
+  );
+  await assert.rejects(
+    retainInterruptedSigningAttempt(args, {
+      ...config,
+      activeInUse: async () => { throw Error("process inventory unavailable"); },
+    }),
+    /inventory unavailable/,
+  );
+  const ref = path.join(ownedAttempt.attempt, "managed-release-proof.json");
+  await fs.writeFile(ref, "do not discard even unverified evidence");
+  await assert.rejects(
+    retainInterruptedSigningAttempt(args, { ...config, activeInUse: async () => false }),
+    /release evidence/,
+  );
+  await fs.unlink(ref);
+  await fs.writeFile(f.live, JSON.stringify({ capability: { token: approvalToken } }), {
+    mode: 0o600,
+  });
+  await assert.rejects(
+    retainInterruptedSigningAttempt(args, { ...config, activeInUse: async () => false }),
+    /referenced by the updater/,
+  );
+  await fs.unlink(f.live);
+  assert.deepEqual(await producerGuard((control) => control.readActive()), active);
+  await assert.rejects(
+    retainInterruptedSigningAttempt({ ...args, attemptId: "attempt-Other1" }, config),
+    /No matching/,
+  );
+  let checks = 0;
+  assert.equal((await retainInterruptedSigningAttempt(args, {
+    ...config, activeInUse: async () => { checks++; return false; },
+  })).state, "interrupted-signing-retained");
+  assert.equal(checks, 2);
+  assert.equal(await fs.readFile(partial, "utf8"), "interrupted output");
+  const dir = path.join(home, ".paseo-local-release-producer-v1");
+  const journal = (await fs.readdir(dir)).find((x) => x.startsWith("interrupted-"));
+  assert.ok(journal);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, journal), "utf8")).active, active);
+  const guarded = { ...f.ports, producerGuard };
+  await assert.rejects(prepareManagedLocalRelease(f.args, guarded), /choose a different build/);
+  const next = { ...request, buildVersion: "20261120.8.0" };
+  await assert.rejects(prepareManagedLocalRelease(
+    { ...f.args, buildVersion: next.buildVersion },
+    { ...guarded, source: () => next, checkSpace: async () => { throw Error("reached next build"); } },
+  ), /reached next build/);
+  assert.equal(f.calls.includes("signed"), false);
 });
 
 test(

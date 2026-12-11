@@ -1,12 +1,18 @@
 import { useEffect } from "react";
 import { router, usePathname, useRootNavigationState, type Href } from "expo-router";
 import { openPluginNotification } from "@/plugins/notification-open";
+import {
+  isNotificationStartupRoutePending,
+  resolveWorkspaceSelectionStatus,
+} from "@/navigation/host-runtime-bootstrap";
 import { pluginRegistry } from "@/plugins/registry";
 import { getHostRuntimeStore, useHostRegistryStatus } from "@/runtime/host-runtime";
 import {
   navigateToWorkspace,
   useIsLastWorkspaceSelectionHydrated,
+  useLastWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
+import { useHasHydratedWorkspaces, useWorkspaceExists } from "@/stores/session-store-hooks";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { createNotificationOpenRouter } from "../model";
@@ -61,8 +67,21 @@ export function NotificationOpenRouter({ startupBlocked }: { startupBlocked: boo
   const pathname = usePathname();
   const registryStatus = useHostRegistryStatus();
   const selectionHydrated = useIsLastWorkspaceSelectionHydrated();
-  // Index routes redirect during startup. Let their final leaf commit before dispatching a tap.
-  const atStartupIndex = pathname === "/" || /^\/h\/[^/]+\/?$/.test(pathname);
+  const workspaceSelection = useLastWorkspaceSelection();
+  const selectedHostId = workspaceSelection?.serverId ?? null;
+  const hasHydratedWorkspaces = useHasHydratedWorkspaces(selectedHostId);
+  const workspaceExists = useWorkspaceExists(
+    selectedHostId,
+    workspaceSelection?.workspaceId ?? null,
+  );
+  const atStartupIndex = isNotificationStartupRoutePending({
+    pathname,
+    workspaceSelection,
+    workspaceSelectionStatus: resolveWorkspaceSelectionStatus({
+      hasHydratedWorkspaces,
+      workspaceExists,
+    }),
+  });
   const canNavigate = Boolean(
     root?.key &&
     registryStatus === "ready" &&

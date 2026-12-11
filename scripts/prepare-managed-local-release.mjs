@@ -164,12 +164,9 @@ async function startProducer(
     );
   if (control) {
     await recoverPriorProducer(control, ports);
-    const replay = await replayBeforeReservation(
-      control,
-      ports,
-      source(root, buildVersion, predecessorRevision),
-      releaseVersion,
-    );
+    const committed = source(root, buildVersion, predecessorRevision);
+    await control.assertBuildNotRetained(exactProducerJob(committed));
+    const replay = await replayBeforeReservation(control, ports, committed, releaseVersion);
     if (replay) return { early: replay };
   }
   await checkSpace(root, 2);
@@ -603,6 +600,70 @@ export async function retainRejectedOriginalSmoke({ root, attemptId }) {
     await control.assertHeld();
     await control.setActive(null);
     return { id: attemptId, state: "unverified-failed-archive-retained" };
+  });
+}
+
+// Unlike a successful signing recovery, this operator action never promotes,
+// signs, removes, or opens the incomplete app. Future builds need a new number.
+export async function retainInterruptedSigningAttempt(
+  { root, attemptId, buildVersion },
+  {
+    producerGuard = withLocalReleaseProducer,
+    verifyAttempt = verifyManagedSigningAttempt,
+    activeInUse = attemptInUse,
+    updaterRoot = path.join(os.userInfo().homedir, ".paseo-installed"),
+  } = {},
+) {
+  if (!attemptIdPattern.test(attemptId ?? "") || !build.test(buildVersion ?? ""))
+    throw Error("Expected exact interrupted signing attempt and build number");
+  return producerGuard(async (control) => {
+    const active = await control.readActive();
+    const owned = active?.ownedAttempt;
+    const request = owned?.binding?.request;
+    if (
+      active?.schema !== 1 || active.phase !== "signing" || owned?.root !== root ||
+      owned.id !== attemptId || !request || request.buildVersion !== buildVersion ||
+      !isExactJob(active.job, exactProducerJob(request)) || (await control.readJob(active.job))
+    )
+      throw Error("No matching unsealed signing checkpoint");
+    const approvalToken = owned.binding.approvalToken;
+    const scope = attemptPaths(root, attemptId, approvalToken);
+    if (owned.attempt !== scope.attempt) throw Error("Unexpected signing attempt path");
+    const absent = async (file) => {
+      try { await fs.lstat(file); }
+      catch (err) { if (err.code === "ENOENT") return; throw err; }
+      throw Error("Attempt has release evidence or update references; retain through normal recovery");
+    };
+    const validate = async () => {
+      await control.assertHeld();
+      await verifyAttempt(root, owned);
+      if (await activeInUse(scope.attempt)) throw Error("Signing attempt is still in use");
+      for (const file of [
+        scope.receipt, scope.zip, scope.scratch,
+        ...["terminal-builder-exit.json", "original-smoke", ".paseo-installed"].map(
+          (name) => path.join(scope.attempt, name),
+        ),
+        ...[
+          `candidates/${approvalToken}`, `version-references-v1/${approvalToken}.json`,
+          `maintenance-transactions-v1/${approvalToken}`,
+          `published-scratch-retirements-v1/${approvalToken}.json`,
+        ].map((name) => path.join(updaterRoot, name)),
+      ]) await absent(file);
+      for (const file of [
+        "approved-update.json", "applied-handoff-v1.json", "daemon-update-v1/approval.json",
+      ]) {
+        const row = await readPrivateProof(path.join(updaterRoot, file)).catch((err) => {
+          if (err.code === "ENOENT") return null;
+          throw err;
+        });
+        if ((row?.capability?.token ?? row?.token) === approvalToken)
+          throw Error("Attempt is referenced by the updater");
+      }
+    };
+    await validate();
+    await validate();
+    await control.retainInterruptedSigning(active);
+    return { id: owned.id, buildVersion, state: "interrupted-signing-retained" };
   });
 }
 
@@ -1131,8 +1192,17 @@ async function main([action, first, second, third, ...extra]) {
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.status ?? 0;
 }
+async function dispatch(args) {
+  if (args[0] !== "retain-interrupted-signing") return main(args);
+  if (args.length !== 3)
+    throw Error("Use retain-interrupted-signing ATTEMPT_ID BUILD_VERSION");
+  const [, attemptId, buildVersion] = args;
+  console.log(JSON.stringify(
+    await retainInterruptedSigningAttempt({ root: rootOfScript, attemptId, buildVersion }),
+  ));
+}
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  main(process.argv.slice(2)).catch((error) => {
+  dispatch(process.argv.slice(2)).catch((error) => {
     console.error(error.message);
     process.exitCode = 1;
   });

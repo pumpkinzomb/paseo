@@ -14,8 +14,21 @@ const REMOTE_SERVER = "srv_sidebar_help_remote";
 
 async function setupAppUpdate(
   page: Page,
-  options: { available: boolean; ready?: boolean; localHost?: boolean },
+  options: { available: boolean; ready?: boolean; localHost?: boolean; upstream?: string | false },
 ) {
+  await page.route(
+    "https://api.github.com/repos/getpaseo/paseo/releases?per_page=15",
+    async (route) => {
+      if (options.upstream === false) {
+        await route.fulfill({ status: 503, body: "unavailable" });
+        return;
+      }
+      await route.fulfill({
+        json: [{ tag_name: options.upstream ?? "v0.21.1", draft: false, prerelease: false }],
+        headers: { "Access-Control-Allow-Origin": "*" },
+      });
+    },
+  );
   await page.addInitScript(
     ({ localServerId, available, ready }) => {
       const probe: UpdateProbe = { checks: 0, confirms: 0, installs: 0 };
@@ -114,5 +127,28 @@ for (const [label, options] of [
     await page.getByTestId("sidebar-help").click();
     await expect(page.getByTestId("sidebar-help-menu")).toBeVisible();
     await expect(page.getByTestId("sidebar-help-local-update")).toHaveCount(0);
+  });
+}
+
+test("shows the upstream New dot and keeps the unrelated local desktop update button", async ({
+  page,
+}) => {
+  await setupAppUpdate(page, { available: true, upstream: "v0.21.2" });
+  const trigger = page.getByTestId("sidebar-help");
+  await expect(page.getByTestId("sidebar-help-upstream-dot")).toBeVisible();
+  await expect(trigger).toHaveAccessibleName(/Paseo v0.21.2/);
+  await trigger.click();
+  await expect(page.getByTestId("sidebar-help-upstream-release")).toContainText("Paseo v0.21.2");
+  await expect(page.getByTestId("sidebar-help-local-update")).toBeVisible();
+  expect((await readProbe(page)).installs).toBe(0);
+});
+
+for (const upstream of ["v0.21.1", "v0.20.3", false] as const) {
+  test(`no upstream New dot for ${upstream || "failed lookup"}`, async ({ page }) => {
+    await setupAppUpdate(page, { available: false, upstream });
+    await page.getByTestId("sidebar-help").click();
+    await expect(page.getByTestId("sidebar-help-menu")).toBeVisible();
+    await expect(page.getByTestId("sidebar-help-upstream-dot")).toHaveCount(0);
+    await expect(page.getByTestId("sidebar-help-upstream-release")).toHaveCount(0);
   });
 }

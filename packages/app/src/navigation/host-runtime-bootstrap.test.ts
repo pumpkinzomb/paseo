@@ -3,6 +3,7 @@ import {
   resolveStartupBlocker,
   resolveStartupNavigationReady,
   resolveHostIndexRoute,
+  isNotificationStartupRoutePending,
   resolveStartupRoute,
   startHostRuntimeBootstrap,
   bindHostRuntimeAppState,
@@ -387,6 +388,31 @@ describe("resolveStartupRoute", () => {
       }),
     ).toEqual({ kind: "redirect", href: "/welcome" });
   });
+});
+
+describe("notification startup route readiness", () => {
+  const workspaceSelection = { serverId: "mini", workspaceId: "workspace" };
+
+  it.each([
+    ["/", null, "missing", true],
+    ["/h/mini", null, "missing", false],
+    ["/h/mini/", workspaceSelection, "exists", true],
+    ["/h/mini", workspaceSelection, "unknown", true],
+    ["/h/mini", workspaceSelection, "missing", false],
+    ["/h/macbook", workspaceSelection, "exists", false],
+    ["/h/mini/workspace/workspace", workspaceSelection, "exists", false],
+  ] as const)(
+    "evaluates %s with workspace state %s (%s)",
+    (pathname, selection, status, expected) => {
+      expect(
+        isNotificationStartupRoutePending({
+          pathname,
+          workspaceSelection: selection,
+          workspaceSelectionStatus: status,
+        }),
+      ).toBe(expected);
+    },
+  );
 });
 
 describe("resolveHostIndexRoute", () => {

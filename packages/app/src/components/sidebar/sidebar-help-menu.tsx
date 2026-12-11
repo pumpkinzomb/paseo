@@ -32,6 +32,7 @@ import {
   useDesktopAppUpdater,
 } from "@/desktop/updates/use-desktop-app-updater";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
+import { usePaseoUpstreamRelease } from "@/desktop/updates/use-paseo-upstream-release";
 import { resolveAppVersion } from "@/utils/app-version";
 import { openChangelog } from "@/changelog";
 import { openExternalUrl } from "@/utils/open-external-url";
@@ -116,6 +117,7 @@ function HostVersionHint({
 export function SidebarHelpMenu() {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const upstream = usePaseoUpstreamRelease();
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
@@ -124,6 +126,7 @@ export function SidebarHelpMenu() {
         label={t("sidebar.help.trigger")}
         menuOpen={open}
         testID="sidebar-help"
+        noticeLabel={upstream ? `Paseo v${upstream.version}` : undefined}
       />
       <DropdownMenuContent side="top" align="end" offset={8} width={280} testID="sidebar-help-menu">
         <SidebarHelpMenuItems />
@@ -140,6 +143,10 @@ export function SidebarHelpMenuItems() {
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
   const version = formatVersionWithPrefix(resolveAppVersion());
   const hosts = useHosts();
+  const upstream = usePaseoUpstreamRelease();
+  const openUpstreamRelease = useCallback(() => {
+    if (upstream) void openExternalUrl(upstream.url);
+  }, [upstream]);
   const localServerId = useLocalDaemonServerId();
   // Observe the background updater's status without starting checks when the menu opens.
   const { isDesktopApp, status, availableUpdate, isInstalling, installUpdate } =
@@ -214,6 +221,15 @@ export function SidebarHelpMenuItems() {
         {t("sidebar.help.github")}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
+      {upstream ? (
+        <DropdownMenuItem
+          testID="sidebar-help-upstream-release"
+          leading={githubLeadingIcon}
+          onSelect={openUpstreamRelease}
+        >
+          {`Paseo v${upstream.version}`}
+        </DropdownMenuItem>
+      ) : null}
       <View style={styles.versionList}>
         <DropdownMenuHint
           style={styles.versionHint}
