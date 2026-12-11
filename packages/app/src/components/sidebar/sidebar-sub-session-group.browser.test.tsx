@@ -731,6 +731,7 @@ async function readContextMenuRows(menu: string) {
       label: item.textContent?.trim() ?? "",
       disabled: item.getAttribute("aria-disabled") === "true",
       icon: item.querySelector("[data-icon]")?.getAttribute("data-icon") ?? null,
+      iconColor: item.querySelector("[data-icon]")?.getAttribute("color") ?? null,
     }),
   );
 }
@@ -1153,6 +1154,18 @@ describe("logical lead task hierarchy", () => {
     expect(expected[3].disabled).toBe(true);
     expect(expected[4].disabled).toBe(false);
     expect(expected[7].icon).toBe("Trash");
+    const deletionItem = testElement(document.body, topMenu).querySelectorAll("[role=menuitem]")[7];
+    const label = Array.from(deletionItem.querySelectorAll<HTMLElement>("*")).find(
+      (node) => node.children.length === 0 && node.textContent?.trim() === expected[7].label,
+    );
+    expect(label).toBeDefined();
+    expect(expected[7].iconColor).toBeTruthy();
+    const normalize = document.createElement("span");
+    normalize.style.color = expected[7].iconColor!;
+    document.body.append(normalize);
+    expect(getComputedStyle(normalize).color).toBe(getComputedStyle(label!).color);
+    normalize.remove();
+    expect(expected[7].iconColor).not.toBe(expected[8].iconColor);
     expect(expected[8].icon).toBe("X");
     await userEvent.keyboard("{Escape}");
     await sidebar.click({ button: "right" });

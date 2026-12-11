@@ -25,12 +25,23 @@ const icons = {
 };
 
 const muted = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+const danger = (theme: Theme) => ({ color: theme.colors.destructive });
 
-function WorkspaceTabMenuLeadingIcon({ icon }: { icon: MenuIcon }) {
+function WorkspaceTabMenuLeadingIcon({
+  icon,
+  destructive,
+}: {
+  icon: MenuIcon;
+  destructive: boolean;
+}) {
   const Icon = icons[icon];
-  return <Icon size={16} uniProps={muted} />;
+  return <Icon size={16} uniProps={destructive ? danger : muted} />;
 }
 
-export function useWorkspaceTabMenuLeadingIcon(icon: MenuIcon | undefined) {
-  return useMemo(() => (icon ? <WorkspaceTabMenuLeadingIcon icon={icon} /> : undefined), [icon]);
+export function useWorkspaceTabMenuLeadingIcon(icon: MenuIcon | undefined, destructive = false) {
+  return useMemo(
+    () =>
+      icon ? <WorkspaceTabMenuLeadingIcon icon={icon} destructive={destructive} /> : undefined,
+    [icon, destructive],
+  );
 }

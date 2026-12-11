@@ -440,7 +440,7 @@ function TabContextMenuItem({
 }: {
   entry: Extract<WorkspaceTabMenuEntry, { kind: "item" }>;
 }) {
-  const leading = useWorkspaceTabMenuLeadingIcon(entry.icon);
+  const leading = useWorkspaceTabMenuLeadingIcon(entry.icon, entry.destructive);
   const trailing = useMemo(
     () => (entry.hint ? <Text style={styles.menuItemHint}>{entry.hint}</Text> : undefined),
     [entry.hint],
