@@ -47,6 +47,7 @@ export type WorkspaceTabMenuEntry =
         | "arrow-right-to-line"
         | "copy-x"
         | "pencil"
+        | "trash"
         | "x";
       hint?: string;
       tooltip?: string;
@@ -354,6 +355,7 @@ function buildWorkspaceMenuEntries(input: WorkspaceMenuInput): WorkspaceTabMenuE
       kind: "item",
       key: "delete-agent",
       label: i18n.t("sessionRecordDeletion.title"),
+      icon: "trash",
       destructive: true,
       testID: menuTestIDBase + "-delete-agent",
       onSelect: () => {

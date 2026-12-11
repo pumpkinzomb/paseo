@@ -1,3 +1,4 @@
+import { useWorkspaceTabMenuLeadingIcon } from "./workspace-tab-menu-leading-icon";
 import { usePublishDesktopAgentTabMenu } from "./workspace-agent-tab-menu-registry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import React, {
@@ -16,12 +17,6 @@ import React, {
 import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import { useFilePanelOpenWithMenu } from "@/file-panels";
 import { useFileTabMenu } from "@/screens/workspace/use-file-tab-menu";
-import CopyX from "lucide-react-native/icons/copy-x";
-import ArrowLeftToLine from "lucide-react-native/icons/arrow-left-to-line";
-import ArrowRightToLine from "lucide-react-native/icons/arrow-right-to-line";
-import Copy from "lucide-react-native/icons/copy";
-import Pencil from "lucide-react-native/icons/pencil";
-import RotateCw from "lucide-react-native/icons/rotate-cw";
 import Columns2 from "lucide-react-native/icons/columns-2";
 import Rows2 from "lucide-react-native/icons/rows-2";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
@@ -130,13 +125,7 @@ const AGENT_TOOLTIP_TITLE_MAX_LENGTH = 80;
 
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const ThemedX = withUnistyles(X);
-const ThemedCopy = withUnistyles(Copy);
 
-const ThemedRotateCw = withUnistyles(RotateCw);
-const ThemedArrowLeftToLine = withUnistyles(ArrowLeftToLine);
-const ThemedArrowRightToLine = withUnistyles(ArrowRightToLine);
-const ThemedCopyX = withUnistyles(CopyX);
-const ThemedPencil = withUnistyles(Pencil);
 const ThemedPlus = withUnistyles(Plus);
 const ThemedColumns2 = withUnistyles(Columns2);
 const ThemedRows2 = withUnistyles(Rows2);
@@ -451,26 +440,7 @@ function TabContextMenuItem({
 }: {
   entry: Extract<WorkspaceTabMenuEntry, { kind: "item" }>;
 }) {
-  const leading = useMemo(() => {
-    switch (entry.icon) {
-      case "copy":
-        return <ThemedCopy size={16} uniProps={mutedColorMapping} />;
-      case "rotate-cw":
-        return <ThemedRotateCw size={16} uniProps={mutedColorMapping} />;
-      case "arrow-left-to-line":
-        return <ThemedArrowLeftToLine size={16} uniProps={mutedColorMapping} />;
-      case "arrow-right-to-line":
-        return <ThemedArrowRightToLine size={16} uniProps={mutedColorMapping} />;
-      case "copy-x":
-        return <ThemedCopyX size={16} uniProps={mutedColorMapping} />;
-      case "pencil":
-        return <ThemedPencil size={16} uniProps={mutedColorMapping} />;
-      case "x":
-        return <ThemedX size={16} uniProps={mutedColorMapping} />;
-      default:
-        return undefined;
-    }
-  }, [entry.icon]);
+  const leading = useWorkspaceTabMenuLeadingIcon(entry.icon);
   const trailing = useMemo(
     () => (entry.hint ? <Text style={styles.menuItemHint}>{entry.hint}</Text> : undefined),
     [entry.hint],

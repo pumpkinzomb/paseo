@@ -730,6 +730,7 @@ async function readContextMenuRows(menu: string) {
     (item) => ({
       label: item.textContent?.trim() ?? "",
       disabled: item.getAttribute("aria-disabled") === "true",
+      icon: item.querySelector("[data-icon]")?.getAttribute("data-icon") ?? null,
     }),
   );
 }
@@ -1151,6 +1152,8 @@ describe("logical lead task hierarchy", () => {
     ]);
     expect(expected[3].disabled).toBe(true);
     expect(expected[4].disabled).toBe(false);
+    expect(expected[7].icon).toBe("Trash");
+    expect(expected[8].icon).toBe("X");
     await userEvent.keyboard("{Escape}");
     await sidebar.click({ button: "right" });
     expect(await readContextMenuRows(leadMenu)).toEqual(expected);
@@ -1181,6 +1184,7 @@ describe("logical lead task hierarchy", () => {
     expect(fallback.map((item) => item.label)).toEqual(expected.map((item) => item.label));
     for (const index of [2, 3, 4, 5, 8]) expect(fallback[index].disabled).toBe(true);
     expect(fallback[0].disabled).toBe(false);
+    expect(fallback[7].icon).toBe("Trash");
     await page.getByTestId("sidebar-lead-delete-session-host:lead-a").click();
     expect(actions.removeLead).toHaveBeenCalledExactlyOnceWith("host", "lead-a", "parent");
     expect(actions.remove).not.toHaveBeenCalled();
