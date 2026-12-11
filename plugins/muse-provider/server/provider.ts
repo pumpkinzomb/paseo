@@ -32,6 +32,7 @@ const capabilities = [
   "session.launch_wrap",
   "session.persistence",
   "permission",
+  "permission.tool_policy",
   "session.list",
 ] as const;
 

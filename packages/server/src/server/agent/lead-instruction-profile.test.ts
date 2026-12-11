@@ -49,6 +49,18 @@ describe("lead instruction profile", () => {
       expect(applyLeadInstructionProfile(first, labels, savedPersona)).toEqual(first);
     },
   );
+  it.each(["cursor", "claude", "codex"])(
+    "gives %s the same remote model-change fallback without a shell escalation",
+    (provider) => {
+      const prompt = applyLeadInstructionProfile(
+        { ...config, provider },
+        { "paseo.role": "assistant" },
+      ).systemPrompt;
+      expect(prompt).toContain("use update_agent on the exact destination");
+      expect(prompt).toContain("do not fall back to SSH, shell, or CLI");
+      expect(prompt).toContain("model picker");
+    },
+  );
   it("keeps a new lead's full common prompt intact", () => {
     expect(
       applyLeadInstructionProfile(

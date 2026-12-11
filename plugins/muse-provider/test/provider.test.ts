@@ -15,6 +15,7 @@ import {
   type ProviderRegistration,
   type ProviderLaunch,
   type ProviderInput,
+  type ProviderSessionConfig,
 } from "@getpaseo/plugin/server/provider";
 import type { UsageSourceRegistration } from "@getpaseo/plugin/server";
 import { execCommand } from "@getpaseo/plugin/server";
@@ -94,7 +95,15 @@ async function harness(
       mode = "onRequest",
       model = "meta/muse-spark-1.3",
       systemPrompt = "Test instructions",
-    }: { mode?: string; model?: string | null; systemPrompt?: string } = {},
+      toolPolicy,
+      mcpServers = {},
+    }: {
+      mode?: string;
+      model?: string | null;
+      systemPrompt?: string;
+      toolPolicy?: ProviderSessionConfig["toolPolicy"];
+      mcpServers?: ProviderSessionConfig["mcpServers"];
+    } = {},
   ) {
     await send({
       type: "session.open",
@@ -105,7 +114,8 @@ async function harness(
         providerOptions,
         env: {},
         settings: {},
-        mcpServers: {},
+        mcpServers,
+        toolPolicy,
         persist: true,
         mode,
         model: model ?? undefined,
@@ -755,6 +765,33 @@ test("configure reports the effective model, approval mode, and per-turn effort"
     }),
   );
 });
+test.each([true, false])(
+  "Muse exact MCP policy reuses approval only for a verified MCP request: %s",
+  async (matchesMcp) => {
+    const h = await harness("staged-approval", matchesMcp ? { MUSE_TEST_EXACT_MCP: "1" } : {});
+    expect(
+      await h.open(undefined, {
+        mcpServers: { paseo: { type: "stdio", command: "paseo" } },
+        toolPolicy: { preapproved: [{ kind: "mcp", server: "paseo", tool: "list_agents" }] },
+      }),
+    ).toMatchObject({ type: "session.ready" });
+    await h.prompt();
+    if (matchesMcp) {
+      await h.wait((event) => event.type === "session.turn" && event.state === "completed");
+      expect(h.events.filter((event) => event.type === "session.permission")).toEqual([]);
+      expect(
+        (await h.recorded())
+          .filter((frame) => frame.method === "approval/decide")
+          .map((frame) => frame.params.choiceId),
+      ).toEqual(["allow_once"]);
+    } else {
+      const permission = await h.wait((event) => event.type === "session.permission");
+      expect(permission).toMatchObject({ request: { detail: { type: "shell" } } });
+      expect((await h.recorded()).some((frame) => frame.method === "approval/decide")).toBe(false);
+    }
+  },
+);
+
 test("CLI-style allow response selects a published allow action without a supplied id", async () => {
   const h = await harness("staged-approval");
   await h.open();

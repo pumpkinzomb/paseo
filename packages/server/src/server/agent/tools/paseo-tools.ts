@@ -1014,11 +1014,17 @@ function createToolCatalog(
           let callInput = input;
           if (name === "update_agent" && destination && destination !== (options.serverId ?? "self")) {
             if (scope !== "agent" || !options.agentCallerBound || !callerAgentId) {
-              throw new PaseoToolInputError("Use an authenticated linked lead or the destination host's model picker.");
+              throw new PaseoToolInputError(
+                "Changing a remote agent requires an authenticated linked Lead. Direct the owner to the destination Lead's model picker; do not retry this change through SSH, shell, or CLI.",
+              );
             }
             const links = await agentManager.listRememberedRemoteProjectLeads(callerAgentId);
             const link = links.find((entry) => entry.serverId === destination && entry.agentId === input.agentId);
-            if (!link) throw new PaseoToolInputError("This remote agent is not in your linked project leads.");
+            if (!link) {
+              throw new PaseoToolInputError(
+                "This remote agent is not in your linked project leads. Direct the owner to the destination Lead's model picker; do not retry this change through SSH, shell, or CLI.",
+              );
+            }
             callInput = { ...input, workspaceId: link.workspaceId };
           }
           const response = await hostResolver.use(serverId, (host) =>

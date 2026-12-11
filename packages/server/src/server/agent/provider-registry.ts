@@ -172,6 +172,7 @@ interface ProviderContract {
 const PROVIDER_CONTRACTS: Record<string, ProviderContract> = {
   claude: { supportsExactMcpPreapproval: true, supportsLaunchWrap: true },
   codex: { supportsExactMcpPreapproval: true, supportsLaunchWrap: true },
+  cursor: { supportsExactMcpPreapproval: true, supportsLaunchWrap: true },
   copilot: { supportsExactMcpPreapproval: false, supportsLaunchWrap: true },
   opencode: { supportsExactMcpPreapproval: true, supportsLaunchWrap: true },
   pi: { supportsExactMcpPreapproval: false, supportsLaunchWrap: true },
@@ -514,7 +515,8 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     waitForInstalledUpdateInterrupt: inner.waitForInstalledUpdateInterrupt?.bind(inner),
     discardLeadPlanForInstalledUpdate: inner.discardLeadPlanForInstalledUpdate?.bind(inner),
     peekLeadPlanForInstalledUpdate: inner.peekLeadPlanForInstalledUpdate?.bind(inner),
-    getInstalledUpdateRestartablePermissionIds: inner.getInstalledUpdateRestartablePermissionIds?.bind(inner),
+    getInstalledUpdateRestartablePermissionIds:
+      inner.getInstalledUpdateRestartablePermissionIds?.bind(inner),
     probeRuntimeStop: inner.probeRuntimeStop?.bind(inner),
     forceInterrupt: inner.forceInterrupt?.bind(inner),
     stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
@@ -597,7 +599,10 @@ function wrapClientProvider(
     supportsLaunchWrap,
     hasExplicitAccountProfile: hasNamedAccount,
     accountProfileUsageScope: inner.accountProfileUsageScope
-      ? (input) => hasNamedAccount(input.env) ? Promise.resolve(null) : inner.accountProfileUsageScope!(input)
+      ? (input) =>
+          hasNamedAccount(input.env)
+            ? Promise.resolve(null)
+            : inner.accountProfileUsageScope!(input)
       : undefined,
     configuredUsageScope: inner.configuredUsageScope
       ? (input) =>
@@ -960,6 +965,8 @@ function addDerivedProviders(
       }
       // Capture command in const for closure - TypeScript can't track type refinement inside closures
       const command = override.command;
+      const acpContract =
+        providerId === "cursor" ? PROVIDER_CONTRACTS.cursor : CUSTOM_ACP_PROVIDER_CONTRACT;
 
       resolvedProviders.set(providerId, {
         definition: createDerivedDefinition(
@@ -1002,10 +1009,7 @@ function addDerivedProviders(
           }
           return new GenericACPAgentClient(acpOptions);
         },
-        contract:
-          providerId === HUB_E2E_PROVIDER_ID
-            ? HUB_E2E_PROVIDER_CONTRACT
-            : CUSTOM_ACP_PROVIDER_CONTRACT,
+        contract: providerId === HUB_E2E_PROVIDER_ID ? HUB_E2E_PROVIDER_CONTRACT : acpContract,
       });
       continue;
     }

@@ -231,6 +231,23 @@ export interface ProviderToolPolicy {
   preapproved: Array<{ kind: "mcp"; server: string; tool: string }>;
 }
 
+/** Only a tool on a server registered in this session can consume an exact grant. */
+export function hasExactMcpGrant(
+  policy: ProviderToolPolicy | undefined,
+  registeredServers: readonly string[],
+  server: string,
+  tool: string,
+): boolean {
+  if (!server || !tool || /[*?]/u.test(server) || /[*?]/u.test(tool)) return false;
+  return (
+    registeredServers.includes(server) &&
+    (policy?.preapproved.some(
+      (grant) => grant.kind === "mcp" && grant.server === server && grant.tool === tool,
+    ) ??
+      false)
+  );
+}
+
 export interface ProviderSessionConfig {
   cwd: string;
   env: Readonly<Record<string, string>>;

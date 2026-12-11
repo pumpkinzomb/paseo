@@ -1,3 +1,4 @@
+import { hasExactMcpGrant } from "@getpaseo/plugin/server/provider";
 import type {
   ProviderEvent,
   ProviderInput,
@@ -72,6 +73,39 @@ interface Live {
   questions: Questions;
   commands: Commands;
   recovery: Recovery;
+}
+
+export function exactMuseMcpApproval(
+  config: Pick<ProviderSessionConfig, "mcpServers" | "toolPolicy">,
+  approval: WireApproval,
+  nativeSessionId: string,
+): string | undefined {
+  // Only a provider-identified MCP tool in the owning native session qualifies.
+  // Shell, network, child, staged, and escalated requests stay with the user.
+  if (
+    approval.sessionId !== nativeSessionId ||
+    approval.subagentOrigin != null ||
+    approval.judgeEscalated !== false ||
+    approval.protectedWrite !== false ||
+    approval.subject.kind !== "tool" ||
+    approval.subject.toolName !== approval.toolName ||
+    (approval.subject.origin !== undefined && approval.subject.origin.kind !== "mcp") ||
+    approval.subject.stages.length !== 0 ||
+    !approval.currentRequirementId ||
+    approval.currentRequirementId.approvalId !== approval.approvalId
+  )
+    return;
+  const servers = Object.keys(config.mcpServers);
+  const matching = servers.filter((server) =>
+    approval.toolName.startsWith("mcp__" + server + "__"),
+  );
+  if (matching.length !== 1) return;
+  const [server] = matching;
+  const tool = approval.toolName.slice(("mcp__" + server + "__").length);
+  if (!hasExactMcpGrant(config.toolPolicy, servers, server, tool)) return;
+  return approval.availableChoices.find(
+    (choice) => choice.decision === "approved" && choice.scope === "once",
+  )?.choiceId;
 }
 
 export class Session {
@@ -547,7 +581,15 @@ export class Session {
     );
     if (current && current.resolution.kind !== "unresolved") return;
     this.approvals.set(approval.approvalId, approval);
-    if (this.config.mode === "allowAll") {
+    const exact =
+      approval.turnId && this.turns.get(approval.turnId) === "active"
+        ? exactMuseMcpApproval(this.config, approval, this.live().nativeId)
+        : undefined;
+    if (exact) {
+      await this.decide(approval, exact);
+      return;
+    }
+    if (!this.config.toolPolicy?.preapproved.length && this.config.mode === "allowAll") {
       const choice = approval.availableChoices.find(
         (candidate) => candidate.decision === "approved" && candidate.scope === "once",
       );

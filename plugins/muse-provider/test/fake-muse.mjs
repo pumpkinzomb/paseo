@@ -408,7 +408,14 @@ function parityDelivery(message) {
     });
   return false;
 }
+function applyExactMcpVariant(message) {
+  if (process.env.MUSE_TEST_EXACT_MCP && message.method === "approval/requested") {
+    message.params.toolName = "mcp__paseo__list_agents";
+    message.params.subject = { kind: "tool", toolName: message.params.toolName };
+  }
+}
 function applyTestVariants(message) {
+  applyExactMcpVariant(message);
   applyParityVariants(message);
   if (message.method === "turn/completed" && process.env.MUSE_TEST_INTERRUPT_TERMINAL)
     message.params.terminal = process.env.MUSE_TEST_INTERRUPT_TERMINAL;

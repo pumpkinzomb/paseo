@@ -224,6 +224,9 @@ function createSessionWithConfig(
     modeId?: string | null;
     model?: string | null;
     providerOptions?: Record<string, unknown>;
+    usageProvider?: string;
+    mcpServers?: ConstructorParameters<typeof ACPAgentSession>[0]["mcpServers"];
+    toolPolicy?: ConstructorParameters<typeof ACPAgentSession>[0]["toolPolicy"];
   } = {},
   logger: ReturnType<typeof createTestLogger> = createTestLogger(),
 ): ACPAgentSession {
@@ -234,9 +237,12 @@ function createSessionWithConfig(
       modeId: config.modeId ?? undefined,
       model: config.model ?? undefined,
       providerOptions: config.providerOptions,
+      mcpServers: config.mcpServers,
+      toolPolicy: config.toolPolicy,
     },
     {
       provider: config.provider ?? "claude-acp",
+      usageProvider: config.usageProvider,
       logger,
       defaultCommand: ["claude", "--acp"],
       defaultModes: [],
@@ -1664,6 +1670,64 @@ describe("ACPAgentSession Zed parity", () => {
       outcome: { outcome: "selected", optionId: "allow-once" },
     });
   });
+
+  test.each(["allowed", "ungranted", "shell", "unknown", "wrong-session"] as const)(
+    "uses Cursor's exact session MCP grant only for %s",
+    async (scenario) => {
+      const session = createSessionWithConfig({
+        usageProvider: "cursor",
+        mcpServers: { paseo: { type: "stdio", command: "paseo" } },
+        toolPolicy: { preapproved: [{ kind: "mcp", server: "paseo", tool: "list_agents" }] },
+        providerOptions: { auto_accept: true },
+      });
+      const internals = asInternals<ACPSessionInternals>(session);
+      internals.sessionId = "session-1";
+      internals.activeForegroundTurnId = "turn-1";
+      const events: AgentStreamEvent[] = [];
+      session.subscribe((event) => events.push(event));
+      const toolName = scenario === "ungranted" ? "update_agent" : "list_agents";
+      if (scenario !== "unknown") {
+        await session.sessionUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "tool-1",
+            title: "paseo: " + toolName,
+            kind: "other",
+            status: "pending",
+            rawInput: { providerIdentifier: "paseo", toolName },
+          },
+        });
+      }
+      const response = session.requestPermission({
+        sessionId: scenario === "wrong-session" ? "session-other" : "session-1",
+        toolCall: {
+          toolCallId: "tool-1",
+          title: "Provider display label: " + toolName,
+          kind: scenario === "shell" ? "execute" : "other",
+          status: "pending",
+        },
+        options: [
+          { optionId: "always", name: "Always allow", kind: "allow_always" },
+          { optionId: "once", name: "Allow once", kind: "allow_once" },
+          { optionId: "reject", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      if (scenario === "allowed") {
+        await expect(response).resolves.toEqual({
+          outcome: { outcome: "selected", optionId: "once" },
+        });
+        expect(events.some((event) => event.type === "permission_requested")).toBe(false);
+      } else {
+        const card = events.find((event) => event.type === "permission_requested");
+        if (!card) throw new Error("Expected permission card");
+        await session.respondToPermission(card.request.id, { behavior: "deny" });
+        await expect(response).resolves.toEqual({
+          outcome: { outcome: "selected", optionId: "reject" },
+        });
+      }
+    },
+  );
 
   test("preserves ACP chooser actions and returns the selected option", async () => {
     const session = createSessionWithConfig({

@@ -15,7 +15,10 @@ import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
-import type { ProviderCatalogRefreshMode } from "@getpaseo/plugin/server/provider";
+import {
+  hasExactMcpGrant,
+  type ProviderCatalogRefreshMode,
+} from "@getpaseo/plugin/server/provider";
 import { resolveDaemonVersion } from "../../daemon-version.js";
 import { terminateWithTreeKill } from "../../../utils/tree-kill.js";
 import type { ProcessTerminator } from "../../../utils/tree-kill.js";
@@ -2110,6 +2113,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private readonly validatePrompt?: (prompt: AgentPromptInput) => void;
   private currentTurnUsage: AgentUsage | undefined;
   private activeForegroundTurnId: string | null = null;
+  private readonly currentTurnToolInputs = new Set<string>();
   private activeTurn: {
     turnId: string;
     settled: Promise<void>;
@@ -2365,6 +2369,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     this.deliverTranslatedEvents(this.flushPendingUserMessage());
     const turnId = randomUUID();
     const messageId = options?.clientMessageId ?? randomUUID();
+    this.currentTurnToolInputs.clear();
     this.activeForegroundTurnId = turnId;
     this.activeTurn = this.createActiveTurnWaiter(turnId);
     this.fallbackAssistantMessageId = null;
@@ -3253,9 +3258,36 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     this.activeForegroundTurnId = null;
   }
 
+  private exactCursorMcpPermission(params: RequestPermissionRequest): PermissionOption | undefined {
+    const call = params.toolCall;
+    if (
+      this.usageProvider !== "cursor" ||
+      !this.activeForegroundTurnId ||
+      params.sessionId !== this.sessionId ||
+      call.kind !== "other"
+    )
+      return;
+    const existing = this.toolCalls.get(call.toolCallId);
+    // Cursor's approval frame omits rawInput; the matching tool update carries
+    // the exact provider/tool identifiers. A display title is never authority.
+    if (existing?.kind !== "other" || !this.currentTurnToolInputs.has(call.toolCallId)) return;
+    const identity = readRecord(existing.rawInput);
+    const server = readString(identity, ["providerIdentifier"]);
+    const tool = readString(identity, ["toolName"]);
+    if (!server || !tool) return;
+    const registered = this.acpMcpServers().map(({ name }) => name);
+    if (!hasExactMcpGrant(this.config.toolPolicy, registered, server, tool)) return;
+    return params.options.find((option) => option.kind === "allow_once");
+  }
+
   async requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+    const isChooser = isACPChooserRequest(params.options);
+    const exact = isChooser ? undefined : this.exactCursorMcpPermission(params);
+    if (exact) return { outcome: { outcome: "selected", optionId: exact.optionId } };
     const canAutoAccept =
-      isACPAutoAcceptEnabled(this.config) && !isACPChooserRequest(params.options);
+      !this.config.toolPolicy?.preapproved.length &&
+      isACPAutoAcceptEnabled(this.config) &&
+      !isChooser;
     if (canAutoAccept) {
       const allowOption = selectPermissionOption(params.options, { behavior: "allow" });
       if (allowOption) {
@@ -3939,6 +3971,13 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       snapshot = this.toolSnapshotTransformer(snapshot);
     }
     this.toolCalls.set(toolCallId, snapshot);
+    if (
+      this.usageProvider === "cursor" &&
+      this.activeForegroundTurnId &&
+      update.rawInput !== undefined
+    ) {
+      this.currentTurnToolInputs.add(toolCallId);
+    }
     if (update.status === "completed" || update.status === "failed") {
       this.cancelPendingPermissions((pending) => pending.toolCallId === toolCallId);
     }
