@@ -110,6 +110,10 @@ import {
   type TunnelManager,
 } from "./tunnels/index.js";
 import { depositPassiveLeadNote } from "./agent/passive-lead-notes.js";
+import {
+  looksLikeOwnerProjectEdit,
+  parseOwnerProjectEditIntent,
+} from "./owner-chat-delegation/project-edit-intent.js";
 import { parseOwnerChatDelegationIntent } from "./owner-chat-delegation/intent.js";
 import { grantConnectedOwnerChat } from "./owner-chat-delegation/connected.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
@@ -153,7 +157,7 @@ import {
 import { handleSyncRequest } from "./sync/index.js";
 import { legacyWireEpoch, readLegacyWireCursor } from "./session/legacy-rewind-epoch/index.js";
 import { v4 as uuidv4 } from "uuid";
-import { lstat, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
@@ -13886,6 +13890,78 @@ export class Session {
         requestSignal.throwIfAborted();
         await this.prepareAgentMessage(destinationAgentId, msg.text);
         await this.rememberDefaultAssistant(destinationAgentId);
+        const isCurrentOwner = () =>
+          this.nativeMemoryOwner(source) && this.authorization.allowsPermission("workspace.write");
+        let reviewedOwnerProjectEdit;
+        if (
+          destinationAgentId === agentId &&
+          !msg.sourceAgentId &&
+          !msg.sourceAgentServerId &&
+          msg.messageId &&
+          !msg.images?.length &&
+          !msg.attachments?.length &&
+          requested !== "steer" &&
+          looksLikeOwnerProjectEdit(msg.text) &&
+          isCurrentOwner()
+        ) {
+          const lead = this.agentManager.getAgent(agentId);
+          if (
+            lead?.provider === "cursor" &&
+            !lead.owner &&
+            !lead.internal &&
+            isIndependentLead(lead)
+          ) {
+            const registeredProjects = await this.projectRegistry.list();
+            const projects = registeredProjects.filter((record) => record.archivedAt === null);
+            const localRoot = await realpath(join(homedir(), "workspaces")).catch(() => null);
+            const localDirs = localRoot
+              ? (await readdir(localRoot, { withFileTypes: true }).catch(() => [])).filter(
+                  (item) => item.isDirectory() && !item.name.startsWith("."),
+                )
+              : [];
+            const registeredNames = new Set(
+              registeredProjects.map((record) => record.displayName.toLowerCase()),
+            );
+            const intent = parseOwnerProjectEditIntent(msg.text, [
+              ...projects.map((record) => record.displayName),
+              ...localDirs
+                .map((item) => item.name)
+                .filter((name) => !registeredNames.has(name.toLowerCase())),
+            ]);
+            const project = projects.find((record) => record.displayName === intent?.projectLabel);
+            let path: string | null = null;
+            if (project) {
+              const target = (await this.workspaceRegistry.listActive()).find(
+                (record) =>
+                  record.projectId === project.projectId &&
+                  !record.untrustedSource &&
+                  !record.background &&
+                  (record.worktreeRoot ?? record.cwd) === project.rootPath,
+              );
+              if (target) path = await realpath(project.rootPath).catch(() => null);
+            } else if (
+              intent &&
+              localRoot &&
+              localDirs.some((item) => item.name === intent.projectLabel)
+            ) {
+              const selected = join(localRoot, intent.projectLabel);
+              if ((await realpath(selected).catch(() => null)) === selected) path = selected;
+            }
+            const identity = path ? await lstat(path).catch(() => null) : null;
+            if (intent && path && identity?.isDirectory() && isCurrentOwner()) {
+              const validUntil = Date.now() + 5 * 60_000;
+              reviewedOwnerProjectEdit = {
+                root: path,
+                identity: { dev: identity.dev, ino: identity.ino },
+                label: intent.projectLabel,
+                agentId,
+                messageId: msg.messageId,
+                projectTaskId: crypto.randomUUID(),
+                isCurrentOwner: () => Date.now() < validUntil && isCurrentOwner(),
+              };
+            }
+          }
+        }
         const result = await sendPromptToAgent({
           agentMessages: this.agentMessages,
           agentManager: this.agentManager,
@@ -13894,6 +13970,7 @@ export class Session {
           ...(destinationAgentId !== agentId ? { directOnly: true, idleOnly: true } : {}),
           prompt,
           text: msg.text,
+          ...(reviewedOwnerProjectEdit ? { runOptions: { reviewedOwnerProjectEdit } } : {}),
           attachments: msg.images?.length ? undefined : msg.attachments,
           ...(msg.images?.length ? { resolveAttachments: () => this.queuedAttachments(msg) } : {}),
           ...(uploadedImages.length > 0 ? { uploadedImages } : {}),

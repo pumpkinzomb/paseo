@@ -97,6 +97,7 @@ import {
   type AgentCreateSessionOptions,
   type AgentResumeSessionOptions,
   type AgentRunOptions,
+  type ReviewedOwnerProjectEditScope,
   type AgentRunResult,
   type AgentRuntimeInfo,
   type AgentSession,
@@ -2343,6 +2344,15 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     return result;
   }
 
+  private reviewedOwnerProjectEdit: ReviewedOwnerProjectEditScope | null = null;
+
+  currentReviewedOwnerProjectEdit(): ReviewedOwnerProjectEditScope | null {
+    const scope = this.reviewedOwnerProjectEdit;
+    return this.activeForegroundTurnId && this.currentMode === "agent" && scope?.isCurrentOwner()
+      ? scope
+      : null;
+  }
+
   async startTurn(
     prompt: AgentPromptInput,
     options?: AgentRunOptions,
@@ -2372,6 +2382,13 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const messageId = options?.clientMessageId ?? randomUUID();
     this.currentTurnToolInputs.clear();
     this.activeForegroundTurnId = turnId;
+    const editScope = options?.reviewedOwnerProjectEdit;
+    this.reviewedOwnerProjectEdit =
+      this.usageProvider === "cursor" &&
+      editScope?.messageId === messageId &&
+      editScope?.isCurrentOwner()
+        ? editScope
+        : null;
     this.activeTurn = this.createActiveTurnWaiter(turnId);
     this.fallbackAssistantMessageId = null;
     this.submittedUserMessageTurnId = null;
@@ -2395,10 +2412,17 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         this.currentMode ?? "",
       );
     if (reviewedWorkspace) {
-      content.unshift({
-        type: "text",
-        text: "[Paseo workspace policy] For local project shell, file edits, builds, and tests in this registered workspace, use the Paseo MCP tool run_reviewed_workspace_command rather than your native terminal or edit tool. It already enforces the current project scope and needs no repeated approval. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
-      });
+      const scope = this.currentReviewedOwnerProjectEdit();
+      if (scope)
+        content.unshift({
+          type: "text",
+          text: `[Paseo task scope] The owner explicitly selected ${JSON.stringify(scope.label)} at ${JSON.stringify(scope.root)} for this turn. run_reviewed_workspace_command now runs confined to that selected project root, NOT the Lead scratch directory. Perform this edit using that tool with relative paths and projectTaskId ${scope.projectTaskId}. Do not use native Edit or Terminal for this task. Keep this control note out of the reply.`,
+        });
+      else
+        content.unshift({
+          type: "text",
+          text: "[Paseo workspace policy] For local project shell, file edits, builds, and tests in this registered workspace, use the Paseo MCP tool run_reviewed_workspace_command rather than your native terminal or edit tool. It already enforces the current project scope and needs no repeated approval. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
+        });
     }
     void connection
       .prompt({
@@ -3274,6 +3298,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     this.connection = null;
     this.child = null;
     this.activeForegroundTurnId = null;
+    this.reviewedOwnerProjectEdit = null;
   }
 
   private exactCursorMcpPermission(params: RequestPermissionRequest): PermissionOption | undefined {
@@ -3296,16 +3321,70 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const registered = this.acpMcpServers().map(({ name }) => name);
     if (!registered.includes(server)) return;
     if (
-      !isRuntimePaseoApprovalTool(this.config, server, tool) &&
+      !isRuntimePaseoApprovalTool(this.config, server, tool, this.currentMode ?? "") &&
       !hasExactMcpGrant(this.config.toolPolicy, registered, server, tool)
     )
       return;
     return params.options.find((option) => option.kind === "allow_once");
   }
 
+  private async awaitCursorMcpIdentity(
+    params: RequestPermissionRequest,
+  ): Promise<PermissionOption | undefined> {
+    const current = this.exactCursorMcpPermission(params);
+    if (current) return current;
+    const turnId = this.activeForegroundTurnId;
+    if (
+      this.usageProvider !== "cursor" ||
+      !turnId ||
+      params.sessionId !== this.sessionId ||
+      params.toolCall.kind !== "other" ||
+      this.acpMcpServers().length === 0
+    )
+      return;
+    const { toolCallId } = params.toolCall;
+    const hasIdentity = () => {
+      const call = this.toolCalls.get(toolCallId);
+      if (!this.currentTurnToolInputs.has(toolCallId) || call?.kind !== "other") return false;
+      const input = readRecord(call.rawInput);
+      return !!readString(input, ["providerIdentifier"]) && !!readString(input, ["toolName"]);
+    };
+    // Cursor can publish a tool event with null rawInput, begin requesting
+    // permission, then publish the identity. Give that update a bounded window
+    // without trusting a display label or carrying authority across turns.
+    if (hasIdentity()) return;
+    for (let i = 0; i < 10; i++) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      if (
+        this.closed ||
+        this.activeForegroundTurnId !== turnId ||
+        this.sessionId !== params.sessionId
+      )
+        return;
+      if (hasIdentity()) return this.exactCursorMcpPermission(params);
+    }
+    return;
+  }
+
   async requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
     const isChooser = isACPChooserRequest(params.options);
-    const exact = isChooser ? undefined : this.exactCursorMcpPermission(params);
+    const initialExact = isChooser ? undefined : this.exactCursorMcpPermission(params);
+    const candidate =
+      !initialExact &&
+      !isChooser &&
+      this.usageProvider === "cursor" &&
+      params.toolCall.kind === "other" &&
+      params.sessionId === this.sessionId &&
+      this.activeForegroundTurnId &&
+      this.acpMcpServers().length > 0 &&
+      !readString(readRecord(this.toolCalls.get(params.toolCall.toolCallId)?.rawInput), [
+        "toolName",
+      ]);
+    const startedTurn = this.activeForegroundTurnId;
+    const exact =
+      initialExact ?? (candidate ? await this.awaitCursorMcpIdentity(params) : undefined);
+    if (candidate && (this.closed || this.activeForegroundTurnId !== startedTurn))
+      return { outcome: { outcome: "cancelled" } };
     if (exact) return { outcome: { outcome: "selected", optionId: exact.optionId } };
     const canAutoAccept =
       !this.config.toolPolicy?.preapproved.length &&
@@ -3326,9 +3405,13 @@ export class ACPAgentSession implements AgentSession, ACPClient {
 
     // Match Zed acp.rs:3189-3220 when Paseo is not handling the request locally.
     const requestId = randomUUID();
-    let toolSnapshot =
-      this.toolCalls.get(params.toolCall.toolCallId) ??
-      mergeToolSnapshot(params.toolCall.toolCallId, params.toolCall);
+    // Cursor may send the actual change only in the approval frame, after an
+    // earlier timeline update with no diff. Keep it for display, not authority.
+    let toolSnapshot = mergeToolSnapshot(
+      params.toolCall.toolCallId,
+      params.toolCall,
+      this.toolCalls.get(params.toolCall.toolCallId),
+    );
     if (this.toolSnapshotTransformer) {
       toolSnapshot = this.toolSnapshotTransformer(toolSnapshot);
     }
@@ -4254,6 +4337,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       this.activeTurn = null;
     }
     this.activeForegroundTurnId = null;
+    this.reviewedOwnerProjectEdit = null;
     this.fallbackAssistantMessageId = null;
     if (this.submittedUserMessageTurnId === event.turnId) {
       this.submittedUserMessageTurnId = null;
@@ -4742,7 +4826,11 @@ function buildEditToolDetail(context: MapToolDetailContext): ToolCallDetail {
   const { snapshot, firstLocation, textContent, diffContent, rawInput } = context;
   return {
     type: "edit",
-    filePath: firstLocation ?? readString(rawInput, ["path", "filePath", "file"]) ?? snapshot.title,
+    filePath:
+      diffContent?.path ??
+      firstLocation ??
+      readString(rawInput, ["path", "filePath", "file"]) ??
+      snapshot.title,
     oldString: diffContent?.oldText ?? readString(rawInput, ["oldText", "oldString"]),
     newString:
       snapshot.kind === "delete"
@@ -4889,11 +4977,13 @@ function extractToolText(content: ToolCallContent[] | null | undefined): string 
 
 function extractDiffContent(
   content: ToolCallContent[] | null | undefined,
-): { oldText?: string | null; newText: string } | null {
+): { path: string; oldText?: string | null; newText: string } | null {
   const diff = content?.find(
     (item): item is Extract<ToolCallContent, { type: "diff" }> => item.type === "diff",
   );
-  return diff ? { oldText: diff.oldText ?? undefined, newText: diff.newText } : null;
+  return diff
+    ? { path: diff.path, oldText: diff.oldText ?? undefined, newText: diff.newText }
+    : null;
 }
 
 function extractTerminalContent(

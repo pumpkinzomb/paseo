@@ -1,3 +1,4 @@
+import { withRuntimePaseoMcpServer } from "../runtime-mcp-config.js";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -1671,61 +1672,128 @@ describe("ACPAgentSession Zed parity", () => {
     });
   });
 
-  test.each(["allowed", "ungranted", "shell", "unknown", "wrong-session"] as const)(
-    "uses Cursor's exact session MCP grant only for %s",
-    async (scenario) => {
-      const session = createSessionWithConfig({
-        usageProvider: "cursor",
-        mcpServers: { paseo: { type: "stdio", command: "paseo" } },
-        toolPolicy: { preapproved: [{ kind: "mcp", server: "paseo", tool: "list_agents" }] },
-        providerOptions: { auto_accept: true },
+  test.each([
+    "allowed",
+    "ungranted",
+    "shell",
+    "unknown",
+    "wrong-session",
+    "late-identity",
+  ] as const)("uses Cursor's exact session MCP grant only for %s", async (scenario) => {
+    const session = createSessionWithConfig({
+      usageProvider: "cursor",
+      mcpServers: { paseo: { type: "stdio", command: "paseo" } },
+      toolPolicy: { preapproved: [{ kind: "mcp", server: "paseo", tool: "list_agents" }] },
+      providerOptions: { auto_accept: true },
+    });
+    const internals = asInternals<ACPSessionInternals>(session);
+    internals.sessionId = "session-1";
+    internals.activeForegroundTurnId = "turn-1";
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const toolName = scenario === "ungranted" ? "update_agent" : "list_agents";
+    if (scenario !== "unknown" && scenario !== "late-identity") {
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "tool-1",
+          title: "paseo: " + toolName,
+          kind: "other",
+          status: "pending",
+          rawInput: { providerIdentifier: "paseo", toolName },
+        },
       });
+    }
+    const response = session.requestPermission({
+      sessionId: scenario === "wrong-session" ? "session-other" : "session-1",
+      toolCall: {
+        toolCallId: "tool-1",
+        title: "Provider display label: " + toolName,
+        kind: scenario === "shell" ? "execute" : "other",
+        status: "pending",
+      },
+      options: [
+        { optionId: "always", name: "Always allow", kind: "allow_always" },
+        { optionId: "once", name: "Allow once", kind: "allow_once" },
+        { optionId: "reject", name: "Reject", kind: "reject_once" },
+      ],
+    });
+    if (scenario === "late-identity") {
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "tool-1",
+          title: "Late exact identity",
+          kind: "other",
+          status: "pending",
+          rawInput: { providerIdentifier: "paseo", toolName },
+        },
+      });
+    }
+    if (scenario === "allowed" || scenario === "late-identity") {
+      await expect(response).resolves.toEqual({
+        outcome: { outcome: "selected", optionId: "once" },
+      });
+      expect(events.some((event) => event.type === "permission_requested")).toBe(false);
+    } else {
+      const card = await vi.waitFor(() => {
+        const pending = events.find((event) => event.type === "permission_requested");
+        expect(pending).toBeDefined();
+        return pending;
+      });
+      if (!card) throw new Error("Expected permission card");
+      await session.respondToPermission(card.request.id, { behavior: "deny" });
+      await expect(response).resolves.toEqual({
+        outcome: { outcome: "selected", optionId: "reject" },
+      });
+    }
+  });
+
+  test.each(["agent", "plan", "ask"] as const)(
+    "uses the live Cursor %s mode for the authenticated workspace runner",
+    async (mode) => {
+      const config = withRuntimePaseoMcpServer({
+        config: { provider: "acp", cwd: "/workspace" },
+        agentId: "test-lead",
+        mcpBaseUrl: "http://localhost:6768/mcp/agents",
+        mcpAuthToken: "fixture-token",
+      });
+      const session = createSessionWithConfig({ ...config, usageProvider: "cursor" });
       const internals = asInternals<ACPSessionInternals>(session);
       internals.sessionId = "session-1";
       internals.activeForegroundTurnId = "turn-1";
-      const events: AgentStreamEvent[] = [];
-      session.subscribe((event) => events.push(event));
-      const toolName = scenario === "ungranted" ? "update_agent" : "list_agents";
-      if (scenario !== "unknown") {
-        await session.sessionUpdate({
-          sessionId: "session-1",
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId: "tool-1",
-            title: "paseo: " + toolName,
-            kind: "other",
-            status: "pending",
-            rawInput: { providerIdentifier: "paseo", toolName },
-          },
-        });
-      }
-      const response = session.requestPermission({
-        sessionId: scenario === "wrong-session" ? "session-other" : "session-1",
-        toolCall: {
-          toolCallId: "tool-1",
-          title: "Provider display label: " + toolName,
-          kind: scenario === "shell" ? "execute" : "other",
+      asInternals<ACPConfiguredOverrideInternals>(session).currentMode = mode;
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "reviewed-1",
+          kind: "other",
           status: "pending",
+          rawInput: { providerIdentifier: "paseo", toolName: "run_reviewed_workspace_command" },
         },
+      });
+      const response = session.requestPermission({
+        sessionId: "session-1",
+        toolCall: { toolCallId: "reviewed-1", kind: "other", status: "pending" },
         options: [
-          { optionId: "always", name: "Always allow", kind: "allow_always" },
-          { optionId: "once", name: "Allow once", kind: "allow_once" },
+          { optionId: "always", name: "Always", kind: "allow_always" },
+          { optionId: "once", name: "Once", kind: "allow_once" },
           { optionId: "reject", name: "Reject", kind: "reject_once" },
         ],
       });
-      if (scenario === "allowed") {
-        await expect(response).resolves.toEqual({
-          outcome: { outcome: "selected", optionId: "once" },
-        });
-        expect(events.some((event) => event.type === "permission_requested")).toBe(false);
+      const [card] = session.getPendingPermissions();
+      if (mode !== "agent") {
+        expect(card).toBeDefined();
+        await session.respondToPermission(card!.id, { behavior: "deny" });
       } else {
-        const card = events.find((event) => event.type === "permission_requested");
-        if (!card) throw new Error("Expected permission card");
-        await session.respondToPermission(card.request.id, { behavior: "deny" });
-        await expect(response).resolves.toEqual({
-          outcome: { outcome: "selected", optionId: "reject" },
-        });
+        expect(card).toBeUndefined();
       }
+      await expect(response).resolves.toEqual({
+        outcome: { outcome: "selected", optionId: mode === "agent" ? "once" : "reject" },
+      });
     },
   );
 
@@ -1791,6 +1859,45 @@ describe("ACPAgentSession Zed parity", () => {
 
     await expect(permission).resolves.toEqual({
       outcome: { outcome: "selected", optionId: "q0_opt_1" },
+    });
+  });
+
+  test("shows the native file diff even when the earlier ACP update has no changes", async () => {
+    const session = createSessionWithConfig({ provider: "generic-acp" });
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "edit-1",
+        kind: "edit",
+        status: "pending",
+        title: "Edit",
+      },
+    });
+    const permission = session.requestPermission({
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "edit-1",
+        kind: "edit",
+        status: "pending",
+        title: "Edit README",
+        content: [
+          { type: "diff", path: "/workspace/README.md", oldText: "# Old", newText: "# New" },
+        ],
+      },
+      options: [{ optionId: "reject", name: "Reject", kind: "reject_once" }],
+    });
+    const [req] = session.getPendingPermissions();
+    expect(req?.detail).toMatchObject({
+      type: "edit",
+      filePath: "/workspace/README.md",
+      oldString: "# Old",
+      newString: "# New",
+    });
+    await session.respondToPermission(req!.id, { behavior: "deny" });
+    await expect(permission).resolves.toEqual({
+      outcome: { outcome: "selected", optionId: "reject" },
     });
   });
 

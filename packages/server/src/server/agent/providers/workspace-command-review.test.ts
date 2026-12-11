@@ -1,5 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -7,6 +17,7 @@ import { expect, test } from "vitest";
 import {
   buildReviewedMacWorkspaceCommand,
   resolveProjectCommandBoundary,
+  runReviewedMacWorkspaceCommand,
 } from "./workspace-command-review.js";
 
 test.skipIf(process.platform !== "darwin")(
@@ -90,6 +101,34 @@ test.skipIf(process.platform !== "darwin")(
       expect(guarded.status).toBe(1);
     } finally {
       server.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== "darwin")(
+  "a selected project replaced since the owner request is not modified",
+  async () => {
+    const home = await realpath(await mkdtemp(join(tmpdir(), "neko-project-identity-")));
+    const root = join(home, "target");
+    try {
+      await mkdir(root);
+      const { dev, ino } = await lstat(root);
+      await rename(root, join(home, "prior"));
+      await mkdir(root);
+      await expect(
+        runReviewedMacWorkspaceCommand({
+          workspaceRoot: root,
+          cwd: root,
+          expectedProjectIdentity: { dev, ino },
+          ownerAuthorizedWorkspace: () => true,
+          command: "printf unexpected > harmless-fixture",
+        }),
+      ).rejects.toThrow("directory changed");
+      await expect(readFile(join(root, "harmless-fixture"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } finally {
       await rm(home, { recursive: true, force: true });
     }
   },

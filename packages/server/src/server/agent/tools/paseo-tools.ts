@@ -2079,10 +2079,13 @@ function createToolCatalog(
     {
       title: "Run a command inside your authorized local workspace",
       description:
-        "Run an edit, build or test confined to your own registered trusted workspace. Use this instead of a native shell to avoid repetitive approval for in-workspace work. Project files only; no network, outside writes, other-host paths, or inherited credentials. An outside access failure is not an approval; explain the new scope before asking.",
-      inputSchema: z.strictObject({ command: z.string().trim().min(1).max(8192) }),
+        "Run an edit, build or test confined to your registered trusted workspace or the local project selected by the authenticated owner for this active turn. Use this instead of a native shell to avoid repetitive approval for in-workspace work. Project files only; no network, outside writes, other-host paths, or inherited credentials. An outside access failure is not an approval; explain the new scope before asking.",
+      inputSchema: z.strictObject({
+        command: z.string().trim().min(1).max(8192),
+        projectTaskId: z.uuid().optional(),
+      }),
     },
-    async ({ command }, context) => {
+    async ({ command, projectTaskId }, context) => {
       const lead = resolveCallerAgent();
       if (
         !options.agentCallerBound ||
@@ -2099,10 +2102,26 @@ function createToolCatalog(
       const target = await options.workspaceRegistry.get(lead.workspaceId);
       if (!target || target.untrustedSource || target.archivedAt || target.background)
         throw new PaseoToolInputError("This workspace is not authorized for project commands.");
-      const workspaceRoot = target.worktreeRoot ?? target.cwd;
+      const readScope = () => {
+        const active = agentManager.getAgent(lead.id);
+        return active && "session" in active
+          ? active.session?.currentReviewedOwnerProjectEdit?.()
+          : null;
+      };
+      const activeScope = readScope();
+      if (
+        (activeScope || projectTaskId) &&
+        (!activeScope ||
+          activeScope.agentId !== lead.id ||
+          projectTaskId !== activeScope.projectTaskId)
+      )
+        throw new PaseoToolInputError("The selected project authorization changed.");
+      const scope = activeScope;
+      const workspaceRoot = scope?.root ?? target.worktreeRoot ?? target.cwd;
       const result = await runReviewedMacWorkspaceCommand({
         workspaceRoot,
-        cwd: lead.cwd,
+        cwd: scope?.root ?? lead.cwd,
+        ...(scope ? { expectedProjectIdentity: scope.identity } : {}),
         command,
         signal: context.signal,
         ownerAuthorizedWorkspace: () => {
@@ -2113,6 +2132,7 @@ function createToolCatalog(
             latest.workspaceId === lead.workspaceId &&
             latest.cwd === lead.cwd &&
             latest.currentModeId === "agent" &&
+            (scope ? scope === readScope() && scope.isCurrentOwner() : !readScope()) &&
             !context.signal?.aborted
           );
         },

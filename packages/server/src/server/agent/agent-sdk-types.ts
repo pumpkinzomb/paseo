@@ -234,7 +234,19 @@ export type AgentPromptContentBlock =
 
 export type AgentPromptInput = string | AgentPromptContentBlock[];
 
+export type ReviewedOwnerProjectEditScope = Readonly<{
+  root: string;
+  identity: Readonly<{ dev: number; ino: number }>;
+  label: string;
+  agentId: string;
+  messageId: string;
+  projectTaskId: string;
+  isCurrentOwner: () => boolean;
+}>;
+
 export interface AgentRunOptions {
+  /** In-process only; stamped by the native owner chat ingress, never by a tool. */
+  reviewedOwnerProjectEdit?: ReviewedOwnerProjectEditScope;
   outputSchema?: unknown;
   resumeFrom?: AgentPersistenceHandle;
   maxThinkingTokens?: number;
@@ -914,6 +926,7 @@ export interface ProjectRetrospectiveProposal {
 }
 
 export interface AgentSession {
+  currentReviewedOwnerProjectEdit?(): ReviewedOwnerProjectEditScope | null;
   /** Persist the session's current handle immediately after an interactive resume. */
   readonly persistenceUpdatedOnResume?: boolean;
   /** No-tool proposal lane; never starts or steers the provider conversation. */

@@ -107,6 +107,7 @@ export async function runReviewedMacWorkspaceCommand(input: {
   signal?: AbortSignal;
   maxOutputBytes?: number;
   timeoutMs?: number;
+  expectedProjectIdentity?: { dev: number; ino: number };
 }): Promise<ReviewedWorkspaceResult> {
   if (!input.command.trim() || input.command.length > 8192 || input.command.includes("\0"))
     throw Error("Invalid workspace command");
@@ -114,6 +115,16 @@ export async function runReviewedMacWorkspaceCommand(input: {
   input.signal?.throwIfAborted();
   if (!boundary || !input.ownerAuthorizedWorkspace())
     throw Error("Workspace execution is not currently authorized");
+  if (input.expectedProjectIdentity) {
+    const observed = await lstat(boundary.workspaceRoot);
+    if (
+      boundary.workspaceRoot !== input.workspaceRoot ||
+      !observed.isDirectory() ||
+      observed.dev !== input.expectedProjectIdentity.dev ||
+      observed.ino !== input.expectedProjectIdentity.ino
+    )
+      throw Error("The owner-selected project directory changed.");
+  }
   const { spawn } = await import("node:child_process");
   input.signal?.throwIfAborted();
   if (!input.ownerAuthorizedWorkspace()) throw Error("Workspace execution authorization changed");

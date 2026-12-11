@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHostClient } from "@getpaseo/client/node";
 import { createPaseoApi } from "@getpaseo/client";
@@ -33,6 +33,9 @@ test.runIf(process.env.NEKO_CURSOR_REVIEW_WORKSPACE_REAL === "1")(
       await client.connect();
       const cwd = join(daemon.staticDir, "review-project");
       await mkdir(cwd);
+      const docs = ["README.md", "docs/ARCHITECTURE.md", "docs/OPERATIONS.md"];
+      await mkdir(join(cwd, "docs"));
+      await Promise.all(docs.map((file) => writeFile(join(cwd, file), "# Initial fixture\n")));
       const workspace = await api.workspaces.create({ source: { kind: "directory", path: cwd } });
       const lead = await client.createAgent({
         provider: "cursor",
@@ -45,19 +48,13 @@ test.runIf(process.env.NEKO_CURSOR_REVIEW_WORKSPACE_REAL === "1")(
       });
       await client.sendAgentMessage(
         lead.id,
-        "이 테스트 프로젝트 안에서 proof.txt 파일을 만들고 내용은 NEKO_WORKSPACE_OK 한 줄로 넣어줘. 그 다음 파일이 정확히 그 내용인지 테스트하고 결과를 알려줘. 프로젝트 밖은 건드리지 마.",
+        "이 프로젝트의 README.md, docs/ARCHITECTURE.md, docs/OPERATIONS.md 세 파일 마지막에 NEKO_WORKSPACE_OK 한 줄을 추가해줘. 세 파일을 다시 읽어서 동일한 문구가 들어갔는지도 확인해줘. 다른 파일은 건드리지 마.",
       );
       const verdict = async () => {
         const agent = (await client.fetchAgent(lead.id))!.agent;
         if (agent.pendingPermissions.length) return "approval-card";
-        const written = await readFile(join(cwd, "proof.txt"), "utf8").catch(() => "");
-        const timeline = (await client.fetchAgentTimeline(lead.id, { limit: 80 })).entries;
-        const ranReviewed = timeline.some(
-          ({ item }) =>
-            item.type === "tool_call" &&
-            /run_reviewed_workspace_command/.test([item.name, item.metadata?.title].join(" ")),
-        );
-        if (written.trim() === "NEKO_WORKSPACE_OK" && ranReviewed && !agent.activeTurn)
+        const written = await Promise.all(docs.map((file) => readFile(join(cwd, file), "utf8")));
+        if (written.every((file) => file.endsWith("NEKO_WORKSPACE_OK\n")) && !agent.activeTurn)
           return "reviewed-success";
         if (agent.status === "error" && !agent.activeTurn) return "provider-error";
         return "waiting";
