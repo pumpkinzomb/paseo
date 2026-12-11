@@ -4,7 +4,10 @@ import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { createAgentMcpCallerBinding } from "./agent/mcp-caller-binding.js";
-import { UsageConnectionHistory, hasLegacyClaudeConnection } from "./plugins/usage-sources/connection-history.js";
+import {
+  UsageConnectionHistory,
+  hasLegacyClaudeConnection,
+} from "./plugins/usage-sources/connection-history.js";
 import { homedir } from "node:os";
 import { assertNoPendingHomeMigration } from "./migration-startup-barrier.js";
 import { UpdateAdmissionFence } from "./update-quiescence.js";
@@ -165,7 +168,11 @@ import {
   type ResolvedDaemonSettings,
   type CliConfigOverrides,
 } from "./config.js";
-import { isPaseoToolEnabled, isPaseoToolPolicyEnabled, resolvePaseoToolPolicy } from "./agent/paseo-tool-policy.js";
+import {
+  isPaseoToolEnabled,
+  isPaseoToolPolicyEnabled,
+  resolvePaseoToolPolicy,
+} from "./agent/paseo-tool-policy.js";
 import { BrowserToolsBroker } from "./browser-tools/broker.js";
 import { DaemonConfigBrowserToolsPolicy } from "./browser-tools/policy.js";
 import { WorkspaceGitServiceImpl } from "./workspace-git-service.js";
@@ -863,12 +870,19 @@ async function assemblePaseoDaemon({
       const agent = agentManager.getAgent(id);
       if (!agent?.session) return "not-open";
       const mcp = daemonConfigStore.get().mcp;
-      if (mcp.enabled === false || mcp.injectIntoAgents === false ||
-          !isPaseoToolEnabled(agentManager.getPaseoToolPolicy(id), "gmail_check_inbox"))
+      if (
+        mcp.enabled === false ||
+        mcp.injectIntoAgents === false ||
+        !isPaseoToolEnabled(agentManager.getPaseoToolPolicy(id), "gmail_check_inbox")
+      )
         return "blocked";
-      return agentManager.getPluginTools(id).some((tool) =>
-        tool.pluginId === "external-connections" && tool.name === "gmail_check_inbox")
-        ? "attached" : "missing";
+      return agentManager
+        .getPluginTools(id)
+        .some(
+          (tool) => tool.pluginId === "external-connections" && tool.name === "gmail_check_inbox",
+        )
+        ? "attached"
+        : "missing";
     },
     builtinIsGmailLead: async (id) => {
       const agent = await agentStorage.get(id);
@@ -1293,7 +1307,15 @@ async function assemblePaseoDaemon({
     agentStorage,
   );
   await agentStorage.initialize();
-  await configureTaskFinalization(config.paseoHome, agentManager, workspaceRegistry, agentStorage, terminalManager, workspaceSetupRuntime, logger);
+  await configureTaskFinalization(
+    config.paseoHome,
+    agentManager,
+    workspaceRegistry,
+    agentStorage,
+    terminalManager,
+    workspaceSetupRuntime,
+    logger,
+  );
   const restartRecovery = createRestartRecovery({
     storage: agentStorage,
     settings: () => ({
@@ -1906,6 +1928,11 @@ async function assemblePaseoDaemon({
     listActiveWorkspaces: listActiveWorkspacesExternal,
     archiveWorkspaceRecord: (workspaceId, archivedAt) =>
       archiveWorkspaceRecordExternal(workspaceId, undefined, archivedAt),
+    // Soft archive must not call teardownArchivedWorkspaceRuntime; the
+    // conversation operation changes only the workspace record.
+    archiveWorkspaceRecordOnly: async (workspaceId, archivedAt) => {
+      await archivePersistedWorkspaceRecord({ workspaceId, workspaceRegistry, archivedAt });
+    },
     lifecycle: pluginRuntime,
     emitWorkspaceUpdatesForWorkspaceIds: emitWorkspaceUpdatesExternal,
     workspaceRegistry,
@@ -2029,7 +2056,10 @@ async function assemblePaseoDaemon({
       // daemon password). Without this, a password-protected daemon would be
       // wide open on its agent control plane.
       const authorizationHeader = req.header("authorization");
-      const agentCallerBound = agentMcpCallerBinding.verifies(callerAgentIdRaw, authorizationHeader);
+      const agentCallerBound = agentMcpCallerBinding.verifies(
+        callerAgentIdRaw,
+        authorizationHeader,
+      );
       if (
         !agentCallerBound &&
         !(await isAgentMcpRequestAuthorized({
@@ -2073,7 +2103,10 @@ async function assemblePaseoDaemon({
         const generalPaseoToolsEnabled =
           mcpEnabled && agentManager.isPaseoToolsEnabled() && isPaseoToolPolicyEnabled(policy);
         const voiceOnly = voiceActive && !generalPaseoToolsEnabled;
-        const { handler } = await createAgentMcpSession(callerAgentId, { voiceOnly, agentCallerBound });
+        const { handler } = await createAgentMcpSession(callerAgentId, {
+          voiceOnly,
+          agentCallerBound,
+        });
         try {
           // express.json() already consumed the stream, so hand the parsed body over.
           await toNodeHandler(handler)(
@@ -2315,9 +2348,11 @@ async function assemblePaseoDaemon({
             await listeners.apply(config.listen);
             wsServer.beginAcceptingConnections();
             // Run the legacy migration after startup, without blocking daemon readiness on old resumes.
-            void wsServer.recoverContextMessages(restartRecovery.waitForResume).catch((err) =>
-              logger.warn({ err }, "Could not migrate legacy queued agent messages"),
-            );
+            void wsServer
+              .recoverContextMessages(restartRecovery.waitForResume)
+              .catch((err) =>
+                logger.warn({ err }, "Could not migrate legacy queued agent messages"),
+              );
             const relaySecurityLogger = logger.child({ module: "relay-security" });
             relayRuntime = createRelayRuntime({
               config: {
@@ -2375,23 +2410,39 @@ async function assemblePaseoDaemon({
       scriptHealthMonitor.start();
       const lifecycle = config.onLifecycleIntent;
       const actualListen = boundListenTarget as ListenTarget | null;
-      if (process.env.PASEO_INSTALLED_UPDATE_CONTROL === "1" && lifecycle &&
-          actualListen?.type === "tcp" && ["127.0.0.1", "::1"].includes(actualListen.host)) {
+      if (
+        process.env.PASEO_INSTALLED_UPDATE_CONTROL === "1" &&
+        lifecycle &&
+        actualListen?.type === "tcp" &&
+        ["127.0.0.1", "::1"].includes(actualListen.host)
+      ) {
         const owned = await getPidLockInfo(config.paseoHome);
         const listen = formatListenTarget(actualListen);
         if (owned && listen) {
           installedUpdateRuntime = startInstalledUpdateRuntime({
             userHome: homedir(),
             expected: {
-              uid: owned.uid, pid: owned.pid, startedAt: owned.startedAt, home: config.paseoHome,
-              serverId, listen, version: daemonVersion,
+              uid: owned.uid,
+              pid: owned.pid,
+              startedAt: owned.startedAt,
+              home: config.paseoHome,
+              serverId,
+              listen,
+              version: daemonVersion,
             },
-            workerPid: process.pid, hostname: owned.hostname, bootId: owned.bootId ?? null,
+            workerPid: process.pid,
+            hostname: owned.hostname,
+            bootId: owned.bootId ?? null,
             ownsInstance: async () => {
               const current = await getPidLockInfo(config.paseoHome);
-              return Boolean(current && current.pid === owned.pid && current.uid === owned.uid &&
-                current.startedAt === owned.startedAt && current.hostname === owned.hostname &&
-                (current.bootId ?? null) === (owned.bootId ?? null));
+              return Boolean(
+                current &&
+                current.pid === owned.pid &&
+                current.uid === owned.uid &&
+                current.startedAt === owned.startedAt &&
+                current.hostname === owned.hostname &&
+                (current.bootId ?? null) === (owned.bootId ?? null),
+              );
             },
             quiescence: {
               fence: updateAdmission,
@@ -2402,14 +2453,22 @@ async function assemblePaseoDaemon({
               blockers: () => [
                 ...scheduleService.getUpdateBlockers(),
                 ...pluginRuntime.getUpdateBlockers(),
-                ...(browserToolsBroker.getPendingRequestCount() ? ["browser requests pending"] : []),
+                ...(browserToolsBroker.getPendingRequestCount()
+                  ? ["browser requests pending"]
+                  : []),
               ],
               stop: async () => {
-                lifecycle({ type: "shutdown", clientId: "installed-update", requestId: randomUUID(),
-                  reason: "verified installed update", keepTerminals: true });
+                lifecycle({
+                  type: "shutdown",
+                  clientId: "installed-update",
+                  requestId: randomUUID(),
+                  reason: "verified installed update",
+                  keepTerminals: true,
+                });
               },
             },
-            onError: (error) => logger.warn({ err: error }, "Installed update control publication deferred"),
+            onError: (error) =>
+              logger.warn({ err: error }, "Installed update control publication deferred"),
           });
         } else logger.warn("Installed update control requires the live supervisor identity");
       }

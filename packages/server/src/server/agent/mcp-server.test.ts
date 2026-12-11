@@ -1363,13 +1363,15 @@ describe("browser MCP tools", () => {
 
     await tool.handler({ profile: "shared" });
     expect(execute.mock.lastCall?.[0]).toMatchObject({
-      agentId: "agent-1", command: { command: "list_tabs" },
+      agentId: "agent-1",
+      command: { command: "list_tabs" },
     });
     expect(execute.mock.lastCall?.[0]).not.toHaveProperty("agentBrowserIsolation");
     const privateId = "agent-browser-11111111-1111-4111-8111-111111111111";
     await registeredTool(server, "browser_snapshot").handler({ browserId: privateId });
     expect(execute.mock.lastCall?.[0]).toMatchObject({
-      agentBrowserIsolation: true, command: { command: "snapshot", args: { browserId: privateId } },
+      agentBrowserIsolation: true,
+      command: { command: "snapshot", args: { browserId: privateId } },
     });
   });
 
@@ -2537,6 +2539,185 @@ describe("create_agent MCP tool", () => {
         },
       }),
     );
+  });
+
+  it("inspects same-project tasks and archives only an unchanged idle workspace record", async () => {
+    const root = realpathSync.native(await mkdtemp(join(tmpdir(), "neko-cleanup-mcp-")));
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    const terminalManager = createTerminalManagerStub();
+    const repo = join(root, "source");
+    const worktree = join(root, "task-worktree");
+    const init = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    const makeRecord = (workspaceId: string, cwd: string, projectId: string, task = true) =>
+      createPersistedWorkspaceRecord({
+        workspaceId,
+        projectId,
+        cwd,
+        displayName: workspaceId,
+        kind: task ? "worktree" : "local_checkout",
+        worktreeRoot: task ? cwd : null,
+        workspacePurpose: task ? "task" : "source",
+        baseBranch: task ? "refs/remotes/origin/main" : null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    const source = makeRecord("source", repo, "study", false);
+    const target = makeRecord("task", worktree, "study");
+    const foreign = makeRecord("foreign", worktree, "other");
+    const records = new Map([source, target, foreign].map((row) => [row.workspaceId, row]));
+    const archive = vi.fn(async (id: string, at: string) => {
+      records.set(id, { ...records.get(id)!, archivedAt: at });
+    });
+    const worktrees = { removeWorktree: vi.fn() };
+    const baseOptions = {
+      logger,
+      agentManager,
+      agentStorage: Object.assign(agentStorage, { listByWorkspace: vi.fn(async () => []) }),
+      terminalManager,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      callerAgentId: "safe-lead",
+      workspaceRegistry: {
+        get: async (id: string) => records.get(id) ?? null,
+        listActive: async () => [...records.values()].filter((x) => !x.archivedAt),
+        upsert: vi.fn(),
+        update: vi.fn(),
+      },
+      workspaceArchiveOperations: {
+        withCheckout: async <T>(_cwd: string, operation: () => Promise<T>) => operation(),
+      },
+      worktreeManagers: worktrees,
+      isCheckoutUntrusted: async () => false,
+      archiveWorkspaceRecord: vi.fn(() => {
+        throw Error("destructive archive must not run");
+      }),
+      archiveWorkspaceRecordOnly: archive,
+      emitWorkspaceUpdatesForWorkspaceIds: vi.fn(async () => {}),
+      markWorkspaceArchiving: vi.fn(),
+      clearWorkspaceArchiving: vi.fn(),
+    };
+    spies.agentManager.getAgent.mockReturnValue({
+      id: "safe-lead",
+      workspaceId: source.workspaceId,
+      cwd: repo,
+      labels: { "paseo.role": "assistant" },
+    });
+    let mcp: Client | undefined;
+    let unbound: Client | undefined;
+    try {
+      init(root, "init", "-b", "main", "source");
+      await writeFile(join(repo, "README.md"), "fixture\n");
+      init(repo, "add", "README.md");
+      init(
+        repo,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "initial",
+      );
+      init(repo, "worktree", "add", "-b", "task-fixture", worktree);
+      const head = init(worktree, "rev-parse", "HEAD");
+      init(repo, "update-ref", "refs/remotes/origin/main", head);
+      mcp = await connectInMemoryMcpClient(
+        await createAgentMcpServer({
+          ...baseOptions,
+          agentCallerBound: true,
+        }),
+      );
+      unbound = await connectInMemoryMcpClient(await createAgentMcpServer(baseOptions));
+      const check = () => mcp!.callTool({ name: "inspect_workspace_cleanup", arguments: {} });
+      const archiveArgs = { workspaceId: "task", headSha: head, baseSha: head };
+      expect(
+        (await unbound.callTool({ name: "inspect_workspace_cleanup", arguments: {} })).isError,
+      ).toBe(true);
+      expect((await check()).structuredContent).toEqual({
+        projectId: "study",
+        baseline: "local_remote_tracking_ref",
+        candidates: [
+          expect.objectContaining({ workspaceId: "task", status: "merged_clean", headSha: head }),
+        ],
+        nextAfterWorkspaceId: null,
+      });
+      expect(archive).not.toHaveBeenCalled();
+      await writeFile(join(worktree, "untracked.txt"), "do not delete");
+      expect((await check()).structuredContent).toMatchObject({
+        candidates: [{ status: "dirty" }],
+      });
+      expect(
+        (await mcp.callTool({ name: "archive_workspace_conversation", arguments: archiveArgs }))
+          .isError,
+      ).toBe(true);
+      await rm(join(worktree, "untracked.txt"));
+      init(repo, "update-ref", "-d", "refs/remotes/origin/main");
+      expect((await check()).structuredContent).toMatchObject({
+        candidates: [{ status: "base_unavailable" }],
+      });
+      init(repo, "update-ref", "refs/remotes/origin/main", head);
+      const foreignArchive = await mcp.callTool({
+        name: "archive_workspace_conversation",
+        arguments: { ...archiveArgs, workspaceId: "foreign" },
+      });
+      expect(foreignArchive.isError).toBe(true);
+      vi.mocked(terminalManager.getTerminals).mockResolvedValueOnce([
+        { id: "live-terminal" },
+      ] as never);
+      expect((await check()).structuredContent).toMatchObject({ candidates: [{ status: "busy" }] });
+      expect(
+        (
+          await mcp.callTool({
+            name: "archive_workspace_conversation",
+            arguments: { ...archiveArgs, baseSha: "f".repeat(40) },
+          })
+        ).isError,
+      ).toBe(true);
+      expect(archive).not.toHaveBeenCalled();
+      await writeFile(join(worktree, "completed.txt"), "unmerged commit");
+      init(worktree, "add", "completed.txt");
+      init(
+        worktree,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "task-only change",
+      );
+      const completedTip = init(worktree, "rev-parse", "HEAD");
+      expect((await check()).structuredContent).toMatchObject({
+        candidates: [{ status: "not_proven_merged", headSha: completedTip, baseSha: head }],
+      });
+      init(repo, "update-ref", "refs/remotes/origin/main", completedTip);
+      const result = await mcp.callTool({
+        name: "archive_workspace_conversation",
+        arguments: { ...archiveArgs, headSha: completedTip, baseSha: completedTip },
+      });
+      expect(result.structuredContent).toEqual({
+        workspaceId: "task",
+        archived: true,
+        removedDirectory: false,
+      });
+      expect(archive).toHaveBeenCalledTimes(1);
+      expect(records.get("foreign")?.archivedAt).toBeNull();
+      expect(worktrees.removeWorktree).not.toHaveBeenCalled();
+      expect(terminalManager.killTerminal).not.toHaveBeenCalled();
+      expect(init(repo, "worktree", "list", "--porcelain")).toContain(worktree);
+      expect(await readFile(join(worktree, "README.md"), "utf8")).toBe("fixture\n");
+    } finally {
+      await Promise.allSettled([mcp?.close(), unbound?.close()]);
+      await removeTempDir(root);
+    }
   });
 
   it("archives a worktree-isolated workspace by workspace id", async () => {
@@ -6903,10 +7084,20 @@ describe("heartbeat ownership MCP tools", () => {
       cadence: { type: "cron", expression: "0 * * * *" },
       target: { type: "agent", agentId: "parent-agent" },
     });
-    const foreign = { ...mine, id: "foreign", target: { type: "agent" as const, agentId: "other-agent" } };
-    const regular = { ...mine, id: "regular", target: { type: "new-agent" as const, config: { provider: "claude" as const, cwd: "/tmp" } } };
+    const foreign = {
+      ...mine,
+      id: "foreign",
+      target: { type: "agent" as const, agentId: "other-agent" },
+    };
+    const regular = {
+      ...mine,
+      id: "regular",
+      target: { type: "new-agent" as const, config: { provider: "claude" as const, cwd: "/tmp" } },
+    };
     const pause = vi.fn(async () => (mine = { ...mine, status: "paused", nextRunAt: null }));
-    const resume = vi.fn(async () => (mine = { ...mine, status: "active", nextRunAt: mine.updatedAt }));
+    const resume = vi.fn(
+      async () => (mine = { ...mine, status: "active", nextRunAt: mine.updatedAt }),
+    );
     const opts = {
       agentManager,
       agentStorage,
@@ -6923,24 +7114,38 @@ describe("heartbeat ownership MCP tools", () => {
     const server = await createAgentMcpServer({ ...opts, agentCallerBound: true });
     const client = await connectInMemoryMcpClient(server);
     try {
-      const heartbeats = (await client.callTool({ name: "list_heartbeats", arguments: {} })).structuredContent?.heartbeats;
+      const heartbeats = (await client.callTool({ name: "list_heartbeats", arguments: {} }))
+        .structuredContent?.heartbeats;
       expect(heartbeats).toEqual([expect.objectContaining({ id: mine.id })]);
       expect(JSON.stringify(heartbeats)).not.toContain("not needed in discovery");
-      const schedules = (await client.callTool({ name: "list_schedules", arguments: {} })).structuredContent?.schedules;
+      const schedules = (await client.callTool({ name: "list_schedules", arguments: {} }))
+        .structuredContent?.schedules;
       expect(schedules).toEqual([expect.objectContaining({ id: regular.id })]);
       const bad = await client.callTool({ name: "pause_heartbeat", arguments: { id: foreign.id } });
       expect(bad.isError).toBe(true);
       expect(pause).not.toHaveBeenCalled();
       const paused = await client.callTool({ name: "pause_heartbeat", arguments: { id: mine.id } });
-      expect(paused.structuredContent).toMatchObject({ id: mine.id, status: "paused", nextRunAt: null });
-      const resumed = await client.callTool({ name: "resume_heartbeat", arguments: { id: mine.id } });
-      expect(resumed.structuredContent).toMatchObject({ id: mine.id, status: "active", nextRunAt: mine.updatedAt });
+      expect(paused.structuredContent).toMatchObject({
+        id: mine.id,
+        status: "paused",
+        nextRunAt: null,
+      });
+      const resumed = await client.callTool({
+        name: "resume_heartbeat",
+        arguments: { id: mine.id },
+      });
+      expect(resumed.structuredContent).toMatchObject({
+        id: mine.id,
+        status: "active",
+        nextRunAt: mine.updatedAt,
+      });
     } finally {
       await client.close();
     }
     const legacy = await createAgentMcpServer(opts);
-    await expect(registeredTool(legacy, "list_heartbeats").handler({}))
-      .rejects.toThrow("requires an authenticated agent session");
+    await expect(registeredTool(legacy, "list_heartbeats").handler({})).rejects.toThrow(
+      "requires an authenticated agent session",
+    );
   });
 
   it("deletes the caller's heartbeat", async () => {
@@ -8908,7 +9113,8 @@ describe("owned worker recovery MCP", () => {
       }
       expect(remove).not.toHaveBeenCalled();
       expect(
-        (await bound.callTool({ name: "list_owned_archived_worker_sessions", arguments: {} })).structuredContent,
+        (await bound.callTool({ name: "list_owned_archived_worker_sessions", arguments: {} }))
+          .structuredContent,
       ).toEqual({ workers: [{ agentId: workerId }], nextAfterAgentId: null });
       expect(list).toHaveBeenCalledWith("lead-a", "host", expect.any(Function), undefined);
       const args = { agentId: workerId, confirmPermanentDeletion: true };
@@ -8917,7 +9123,13 @@ describe("owned worker recovery MCP", () => {
       const result = await bound.callTool({ name, arguments: args });
       expect(result.isError).not.toBe(true);
       expect(result.structuredContent).toEqual({ deletedAgentId: workerId });
-      expect(remove).toHaveBeenLastCalledWith("lead-a", "host", workerId, expect.any(Function), expect.any(Function));
+      expect(remove).toHaveBeenLastCalledWith(
+        "lead-a",
+        "host",
+        workerId,
+        expect.any(Function),
+        expect.any(Function),
+      );
       pending.mockImplementation((id) => id === otherId);
       const batch = await bound.callTool({
         name,
@@ -8948,7 +9160,9 @@ describe("Paseo product defect handoff", () => {
       getAgent: (id: string) => ({ id, workspaceId: "trader", labels }),
     });
     const enqueue = vi.fn((_message: Parameters<AgentMessageDelivery["enqueue"]>[0]) => ({
-      status: "queued" as const, messageId: "defect-1", dispatched: Promise.resolve("turn_started" as const),
+      status: "queued" as const,
+      messageId: "defect-1",
+      dispatched: Promise.resolve("turn_started" as const),
     }));
     const options = {
       agentManager: manager as unknown as AgentManager,
@@ -8966,10 +9180,16 @@ describe("Paseo product defect handoff", () => {
     const bound = await connectInMemoryMcpClient(
       await createAgentMcpServer({ ...options, agentCallerBound: true }),
     );
-    const report = { symptom: "Cursor ACP cleanup retained", reproduction: "Complete a disposable task", expected: "Remove both disposable records" };
+    const report = {
+      symptom: "Cursor ACP cleanup retained",
+      reproduction: "Complete a disposable task",
+      expected: "Remove both disposable records",
+    };
     try {
       expect((await unbound.listTools()).tools.some((tool) => tool.name === name)).toBe(false);
-      expect((await bound.callTool({ name, arguments: { ...report, agentId: "other" } })).isError).toBe(true);
+      expect(
+        (await bound.callTool({ name, arguments: { ...report, agentId: "other" } })).isError,
+      ).toBe(true);
       expect(enqueue).not.toHaveBeenCalled();
       const result = await bound.callTool({ name, arguments: report });
       expect(result.structuredContent).toEqual({ status: "queued", messageId: "defect-1" });
@@ -8985,8 +9205,10 @@ describe("Paseo product defect handoff", () => {
       await expect(message.validateBeforeDispatch?.()).rejects.toThrow("maintenance route changed");
       route = { agentId: "maintainer", workspaceId: "paseo-lab" };
       vi.stubEnv("PASEO_MAINTENANCE_LEAD_ID", "non-target");
-      expect((await bound.callTool({ name, arguments: report })).structuredContent)
-        .toEqual({ status: "queued", messageId: "defect-1" });
+      expect((await bound.callTool({ name, arguments: report })).structuredContent).toEqual({
+        status: "queued",
+        messageId: "defect-1",
+      });
       await expect(message.validateBeforeDispatch?.()).resolves.toBeUndefined();
       workspace.mockResolvedValueOnce({ archivedAt: "2026-11-30T00:00:00.000Z" });
       await expect(message.validateBeforeDispatch?.()).rejects.toThrow("maintenance route changed");

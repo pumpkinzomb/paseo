@@ -5,6 +5,7 @@ import {
   isRuntimePaseoDelegablePermission,
   isRuntimePaseoDiscoveryTool,
   markBoundedCodexProjectPlan,
+  runtimePaseoApprovalTools,
   markRuntimePaseoDelegablePermission,
   withRuntimePaseoMcpServer,
 } from "./runtime-mcp-config.js";
@@ -70,6 +71,7 @@ test("only authenticated daemon-injected Paseo discovery tools get the built-in 
     "inspect_provider",
     "list_hosts",
     "list_workspaces",
+    "inspect_workspace_cleanup",
     "list_agents",
     "list_project_leads",
     "get_agent_status",
@@ -78,6 +80,8 @@ test("only authenticated daemon-injected Paseo discovery tools get the built-in 
     expect(isRuntimePaseoDiscoveryTool(config, "paseo", tool)).toBe(true);
   for (const tool of [
     "update_agent",
+    "archive_workspace",
+    "archive_workspace_conversation",
     "send_agent_prompt",
     "shell",
     "list_profiles_extra",
@@ -136,3 +140,19 @@ test("remote review trusts runtime proof rather than labels or copied request da
   );
   expect(isRuntimePaseoDelegablePermission(tool)).toBe(false);
 });
+
+test.each(["cursor", "claude", "codex"] as const)(
+  "%s allows only the read-only cleanup check on the authenticated runtime",
+  (provider) => {
+    const config = withRuntimePaseoMcpServer({
+      config: { ...BASE_CONFIG, provider },
+      agentId: "fresh-lead",
+      mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+      mcpAuthToken: "test-auth",
+    });
+    const approved = runtimePaseoApprovalTools(config, "default");
+    expect(approved).toContain("inspect_workspace_cleanup");
+    expect(approved).not.toContain("archive_workspace");
+    expect(approved).not.toContain("archive_workspace_conversation");
+  },
+);

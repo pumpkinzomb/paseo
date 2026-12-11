@@ -262,6 +262,20 @@ export const PASEO_TOOL_CATALOG = {
     context: field("title", "workspaceId"),
     detail: { inputOrder: ["title", "workspaceId", "metadata"] },
   },
+  inspect_workspace_cleanup: {
+    label: "Inspect cleanup candidates",
+    completedLabel: "Inspected cleanup candidates",
+    detail: { inputOrder: ["limit", "afterWorkspaceId"], outputFields: ["candidates"] },
+  },
+  archive_workspace_conversation: {
+    label: "Archive workspace conversation",
+    completedLabel: "Archived workspace conversation",
+    context: field("workspaceId"),
+    detail: {
+      inputOrder: ["workspaceId", "headSha", "baseSha"],
+      outputFields: ["removedDirectory"],
+    },
+  },
   archive_workspace: {
     label: "Archive workspace",
     completedLabel: "Archived workspace",
