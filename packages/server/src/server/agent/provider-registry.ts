@@ -38,6 +38,7 @@ import { ClaudeAgentClient } from "./providers/claude/agent.js";
 import { CodexAppServerAgentClient } from "./providers/codex-app-server-agent.js";
 import { CopilotACPAgentClient } from "./providers/copilot-acp-agent.js";
 import { CursorACPAgentClient } from "./providers/cursor-acp-agent.js";
+import { nativeCursorAcpModes } from "./providers/cursor-acp-modes.js";
 import { GenericACPAgentClient } from "./providers/generic-acp-agent.js";
 import { KimiACPAgentClient } from "./providers/kimi-acp-agent.js";
 import { KiroACPAgentClient } from "./providers/kiro-acp-agent.js";
@@ -976,7 +977,7 @@ function addDerivedProviders(
             label: override.label ?? providerId,
             description: override.description ?? "Custom ACP provider",
             defaultModeId: null,
-            modes: [],
+            modes: providerId === "cursor" ? nativeCursorAcpModes(command) : [],
           },
           override,
         ),

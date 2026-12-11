@@ -29,6 +29,7 @@ import {
   resolveSnapshotCwd,
 } from "./provider-snapshot-manager.js";
 import { raceProviderRefreshAbort } from "./provider-refresh-deadline.js";
+import { checkModeCeiling } from "./create-agent-mode.js";
 import { OpenCodeAgentClient } from "./providers/opencode-agent.js";
 import { getClaudeModels } from "./providers/claude/models.js";
 
@@ -4494,3 +4495,35 @@ test("listProviderEnvironments returns enabled env-configured providers with bas
     manager.destroy();
   }
 });
+
+test.each([
+  ["cursor-agent", true],
+  ["/opt/homebrew/bin/cursor-agent", true],
+  ["other-acp", false],
+])(
+  "classifies native Cursor delegation only for the native launcher %s",
+  async (binary, trusted) => {
+    const cwd = tmpdir();
+    const manager = new ProviderSnapshotManager({
+      logger: createTestLogger(),
+      providerOverrides: { cursor: { extends: "acp", label: "Cursor", command: [binary, "acp"] } },
+    });
+    try {
+      const caller = manager.classifyMode({
+        provider: "cursor",
+        cwd,
+        modeId: "agent",
+        availableModes: [{ id: "agent", label: "Agent" }],
+      });
+      const claude = (modeId: string) => manager.classifyMode({ provider: "claude", cwd, modeId });
+      expect(checkModeCeiling(caller, claude("default")).allowed).toBe(trusted);
+      expect(checkModeCeiling(caller, claude("auto")).allowed).toBe(false);
+      expect(checkModeCeiling(caller, claude("bypassPermissions")).allowed).toBe(false);
+      const planner = manager.classifyMode({ provider: "cursor", cwd, modeId: "plan" });
+      expect(checkModeCeiling(planner, claude("default")).allowed).toBe(false);
+    } finally {
+      await manager.shutdown();
+      manager.destroy();
+    }
+  },
+);

@@ -274,15 +274,21 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
     }
   }
 
-  function assertAllowed(caller: AgentModePrivilege, target: AgentModePrivilege): void {
-    const check = checkModeCeiling(caller, target);
-    if (!check.allowed) throw new PaseoToolInputError(check.reason);
+  function defaultClaudeCreateHint(
+    caller: AgentModePrivilege,
+    target: Parameters<ProviderSnapshotManager["classifyMode"]>[0],
+  ): string {
+    if (target.provider !== "claude" || target.modeId === "default" || caller.rank === null)
+      return "";
+    const fallback = providerSnapshotManager.classifyMode({ ...target, modeId: "default" });
+    if (fallback.rank === null || !checkModeCeiling(caller, fallback).allowed) return "";
+    return " Use settings.modeId='default' for a Claude worker with normal tool approvals. If the user specifically requires Auto, they can select it in the destination host UI.";
   }
 
   async function assertTargetWithinCeiling(
     callerPrivilege: AgentModePrivilege,
     targetConfig: Parameters<ProviderSnapshotManager["classifyMode"]>[0],
-    options: { isRemote?: boolean } = {},
+    options: { isRemote?: boolean; suggestCreateMode?: boolean } = {},
   ): Promise<void> {
     let targetPrivilege = providerSnapshotManager.classifyMode(targetConfig);
     // classifyMode reads only catalogs already loaded for this cwd, and plugin providers define no
@@ -301,7 +307,13 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
         }),
       });
     }
-    assertAllowed(callerPrivilege, targetPrivilege);
+    const check = checkModeCeiling(callerPrivilege, targetPrivilege);
+    if (!check.allowed) {
+      const hint = options.suggestCreateMode
+        ? defaultClaudeCreateHint(callerPrivilege, targetConfig)
+        : "";
+      throw new PaseoToolInputError(check.reason + hint);
+    }
   }
 
   async function assertExistingAgentCeiling(
@@ -404,7 +416,13 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
     } else if (target.inheritFromSameProvider && modeId === undefined) {
       if (!sameProvider) {
         throw new PaseoToolInputError(
-          `Pass an explicit mode in settings.modeId within the caller's mode ceiling when creating an agent on provider '${target.provider}' (caller is in '${formatModePrivilegeLabel(callerPrivilege)}' on '${caller.provider}'; providers without modes require the user or an unattended caller)`,
+          `Pass an explicit mode in settings.modeId within the caller's mode ceiling when creating an agent on provider '${target.provider}' (caller is in '${formatModePrivilegeLabel(callerPrivilege)}' on '${caller.provider}'; providers without modes require the user or an unattended caller)` +
+            defaultClaudeCreateHint(callerPrivilege, {
+              provider: target.provider,
+              cwd,
+              modeId: null,
+              providerOptions: requestedOwn,
+            }),
         );
       }
       modeId = caller.modeId ?? undefined;
@@ -424,7 +442,7 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
         providerOptions: resolvedOptions,
         availableModes: target.availableModes,
       },
-      { isRemote: target.isRemote },
+      { isRemote: target.isRemote, suggestCreateMode: target.inheritFromSameProvider },
     );
   }
 
