@@ -1,6 +1,7 @@
 // Only fixed artifact paths inside the private installed updater. Install
 // history is not an inventory: failed and superseded builds were never in it.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import * as nodeFs from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -39,25 +40,29 @@ async function stat(target: string) {
   }
 }
 
-async function readPlistVersion(bytes: Buffer) {
-  return new Promise<string | null>((resolve, reject) => {
+async function readPlistIdentity(bytes: Buffer) {
+  return new Promise<{ version: string; build: string | null } | null>((resolve, reject) => {
     const child = execFile(
       "/usr/bin/plutil",
       ["-convert", "json", "-o", "-", "-"],
       { timeout: 5000, maxBuffer: 128 * 1024 },
       (error, stdout) => {
         if (error) return reject(error);
+        let plist;
         try {
-          const plist = JSON.parse(stdout);
-          resolve(
-            plist.CFBundleIdentifier === "sh.paseo.local" &&
-              typeof plist.CFBundleShortVersionString === "string"
-              ? plist.CFBundleShortVersionString
-              : null,
-          );
-        } catch (error) {
-          reject(error);
+          plist = JSON.parse(stdout);
+        } catch (parseError) {
+          return reject(parseError);
         }
+        resolve(
+          plist.CFBundleIdentifier === "sh.paseo.local" &&
+            typeof plist.CFBundleShortVersionString === "string"
+            ? {
+                version: plist.CFBundleShortVersionString,
+                build: typeof plist.CFBundleVersion === "string" ? plist.CFBundleVersion : null,
+              }
+            : null,
+        );
       },
     );
     child.stdin?.on("error", reject);
@@ -65,19 +70,33 @@ async function readPlistVersion(bytes: Buffer) {
   });
 }
 
-export async function readInstalledArtifactVersion(target: string) {
+export async function readInstalledArtifactIdentity(target: string) {
   if (target.endsWith(".zip")) {
     const { stdout } = await exec(
       "/usr/bin/unzip",
       ["-p", target, "Paseo.app/Contents/Info.plist"],
       { encoding: "buffer", timeout: 5000, maxBuffer: 128 * 1024 },
     );
-    return readPlistVersion(stdout);
+    return readPlistIdentity(stdout);
   }
   const plist = path.join(target, "Contents", "Info.plist");
   const info = await stat(plist);
   if (!info?.isFile() || info.size > 128n * 1024n || (await realpath(plist)) !== plist) return null;
-  return readPlistVersion(await readFile(plist));
+  return readPlistIdentity(await readFile(plist));
+}
+
+export async function readInstalledArtifactVersion(target: string) {
+  return (await readInstalledArtifactIdentity(target))?.version ?? null;
+}
+
+const managedBuild = /^\d{8}\.\d{1,6}\.\d{1,6}$/;
+export function isEarlierManagedBuild(candidate: string | null, installed: string | null) {
+  if (!candidate || !installed || !managedBuild.test(candidate) || !managedBuild.test(installed))
+    return false;
+  const old = candidate.split(".").map(Number);
+  const current = installed.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if (old[i] !== current[i]) return old[i]! < current[i]!;
+  return false;
 }
 
 function same(a: BigIntStats, b: BigIntStats | null) {
@@ -87,7 +106,10 @@ function same(a: BigIntStats, b: BigIntStats | null) {
 // Recover only the exact shape left by the previous Electron rm: no executable,
 // metadata, user data, or arbitrary siblings. The embedded package proves which
 // generation this private updater payload was, even after Info.plist was removed.
-async function readAsarOnlyRemnant(target: string, directory: (path: string) => Promise<BigIntStats | null>) {
+async function readAsarOnlyRemnant(
+  target: string,
+  directory: (path: string) => Promise<BigIntStats | null>,
+) {
   if ((await readdir(target)).join() !== "Contents") return null;
   const contents = path.join(target, "Contents");
   const contentsInfo = await directory(contents);
@@ -98,28 +120,41 @@ async function readAsarOnlyRemnant(target: string, directory: (path: string) => 
   const names = (await readdir(resources)).sort();
   if (names.join() !== "app.asar,default_app.asar" && names.join() !== "app.asar") return null;
   const archive = path.join(resources, "app.asar");
-  const snapshots = await Promise.all(names.map(async (name) => {
-    const file = path.join(resources, name);
-    const info = await stat(file);
-    return info?.isFile() && info.nlink === 1n && info.uid === owner.uid &&
-      info.dev === owner.dev && (info.mode & 0o022n) === 0n
-      ? { file, info }
-      : null;
-  }));
+  const snapshots = await Promise.all(
+    names.map(async (name) => {
+      const file = path.join(resources, name);
+      const info = await stat(file);
+      return info?.isFile() &&
+        info.nlink === 1n &&
+        info.uid === owner.uid &&
+        info.dev === owner.dev &&
+        (info.mode & 0o022n) === 0n
+        ? { file, info }
+        : null;
+    }),
+  );
   if (snapshots.some((snapshot) => snapshot === null)) return null;
   const handle = await open(archive, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const info = await handle.stat({ bigint: true });
     if (!same(snapshots[0]!.info, info) || info.size > BigInt(Number.MAX_SAFE_INTEGER)) return null;
-    const value = JSON.parse((await physicalAsarMetadataBytes(handle, Number(info.size))).toString("utf8"));
+    const value = JSON.parse(
+      (await physicalAsarMetadataBytes(handle, Number(info.size))).toString("utf8"),
+    );
     if (value?.name !== "@getpaseo/desktop" || typeof value.version !== "string") return null;
     return {
       version: value.version as string,
       async unchanged() {
-        if (!same(contentsInfo, await directory(contents)) || !same(owner, await directory(resources))) return false;
-        return (await Promise.all(snapshots.map(async (snapshot) =>
-          same(snapshot!.info, await stat(snapshot!.file)),
-        ))).every(Boolean);
+        if (
+          !same(contentsInfo, await directory(contents)) ||
+          !same(owner, await directory(resources))
+        )
+          return false;
+        return (
+          await Promise.all(
+            snapshots.map(async (snapshot) => same(snapshot!.info, await stat(snapshot!.file))),
+          )
+        ).every(Boolean);
       },
     };
   } finally {
@@ -127,21 +162,151 @@ async function readAsarOnlyRemnant(target: string, directory: (path: string) => 
   }
 }
 
-type SweepInput = {
+interface CandidateScope {
+  root: string;
+  owner: BigIntStats;
+  directory(target: string): Promise<BigIntStats | null>;
+}
+async function eligiblePayload(
+  { owner, directory }: CandidateScope,
+  target: string,
+  payload: BigIntStats | null,
+  zip: boolean,
+): Promise<boolean> {
+  return (
+    !!payload &&
+    (zip ? payload.isFile() && payload.nlink === 1n : !!(await directory(target))) &&
+    payload.uid === owner.uid &&
+    payload.dev === owner.dev &&
+    (payload.mode & 0o022n) === 0n
+  );
+}
+
+function boundReleasedPlan(
+  plan: {
+    approval?: { capability?: { token?: string; nextRevision?: string } };
+    candidate?: { revision?: string; version?: string; asarSha256?: string };
+  },
+  receipt: { schemaVersion?: number; phase?: string; digest?: string },
+  approved: Buffer,
+  token: string,
+  version: string,
+) {
+  return (
+    receipt.schemaVersion === 1 &&
+    receipt.phase === "released" &&
+    createHash("sha256").update(approved).digest("hex") === receipt.digest &&
+    plan.approval?.capability?.token === token &&
+    plan.approval.capability.nextRevision === plan.candidate?.revision &&
+    /^[a-f0-9]{40}$/.test(plan.candidate?.revision ?? "") &&
+    plan.candidate?.version === version &&
+    /^[a-f0-9]{64}$/.test(plan.candidate?.asarSha256 ?? "")
+  );
+}
+async function completedCandidate(
+  { root, owner, directory }: CandidateScope,
+  parent: string,
+  version: string,
+) {
+  const token = path.basename(parent);
+  if (!tokenPattern.test(token)) return null;
+  const transactions = path.join(root, "maintenance-transactions-v1");
+  const control = path.join(transactions, token);
+  const journal = path.join(control, "journal");
+  if (
+    !(await directory(transactions)) ||
+    !(await directory(control)) ||
+    !(await directory(journal))
+  )
+    return null;
+  const files = [path.join(control, "approved-plan.json"), path.join(journal, "11-released.json")];
+  const entries = await Promise.all(
+    files.map(async (file) => {
+      const info = await stat(file);
+      if (
+        !info?.isFile() ||
+        info.uid !== owner.uid ||
+        info.dev !== owner.dev ||
+        info.nlink !== 1n ||
+        (info.mode & 0o077n) !== 0n ||
+        info.size > 131072n ||
+        (await realpath(file)) !== file
+      )
+        return null;
+      const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        if (!same(info, await handle.stat({ bigint: true }))) return null;
+        return { file, info, bytes: await handle.readFile() };
+      } finally {
+        await handle.close();
+      }
+    }),
+  );
+  const [approved, released] = entries;
+  if (!approved || !released) return null;
+  const plan = JSON.parse(approved.bytes.toString("utf8"));
+  const receipt = JSON.parse(released.bytes.toString("utf8"));
+  if (!boundReleasedPlan(plan, receipt, approved.bytes, token, version)) return null;
+  if (await stat(path.join(root, "offline-rollbacks-v1", token))) return null;
+  return { entries: [approved, released], token, digest: plan.candidate.asarSha256 as string };
+}
+
+async function proveOlderCandidate(
+  scope: CandidateScope,
+  parent: string,
+  target: string,
+  version: string,
+  installed: string,
+) {
+  const info = await readInstalledArtifactIdentity(target);
+  if (info?.version !== version || !isEarlierManagedBuild(info.build, installed)) return null;
+  const completed = await completedCandidate(scope, parent, version);
+  if (!completed) return null;
+  const archive = path.join(target, "Contents", "Resources", "app.asar");
+  if ((await realpath(archive)) !== archive) return null;
+  const handle = await open(archive, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let identity: BigIntStats;
+  try {
+    identity = await handle.stat({ bigint: true });
+    if (!identity.isFile() || identity.uid !== scope.owner.uid || identity.dev !== scope.owner.dev)
+      return null;
+    const hash = createHash("sha256");
+    for await (const bytes of handle.createReadStream({ autoClose: false })) hash.update(bytes);
+    if (hash.digest("hex") !== completed.digest) return null;
+  } finally {
+    await handle.close();
+  }
+  return {
+    async unchanged() {
+      if (await stat(path.join(scope.root, "offline-rollbacks-v1", completed.token))) return false;
+      return (
+        await Promise.all(
+          [...completed.entries, { file: archive, info: identity }].map(async (entry) =>
+            same(entry.info, await stat(entry.file)),
+          ),
+        )
+      ).every(Boolean);
+    },
+  };
+}
+
+interface SweepInput {
   root: string;
   installedVersion: string;
+  installedBuild?: string | null;
   currentToken: string;
   assertIdle(): Promise<void>;
   inUse(target: string): Promise<boolean>;
   readVersion?: typeof readInstalledArtifactVersion;
   onRetained?(kind: string, error: unknown): void;
   page?: { after: string | null; limit: number };
-};
+}
 
 /** Call only while the provision/handoff fence and archive reader lease are held. */
 export async function sweepOlderInstalledBuilds({
   root,
   installedVersion,
+  installedBuild,
   currentToken,
   assertIdle,
   inUse,
@@ -176,6 +341,24 @@ export async function sweepOlderInstalledBuilds({
     return (await directory(target)) ? (await readdir(target)).sort() : [];
   }
 
+  const candidateScope = { root, owner: rootStat, directory };
+  async function classifyCandidate(
+    kind: "archives" | "candidates" | "extracts",
+    parent: string,
+    target: string,
+    version: string,
+  ) {
+    if (strictlyOlder(version, installedVersion)) return { unchanged: async () => true };
+    if (
+      kind !== "candidates" ||
+      !target.endsWith("/candidate.app") ||
+      version !== installedVersion ||
+      !installedBuild
+    )
+      return null;
+    return proveOlderCandidate(candidateScope, parent, target, version, installedBuild);
+  }
+
   async function visit(
     kind: "archives" | "candidates" | "extracts",
     parent: string,
@@ -188,31 +371,21 @@ export async function sweepOlderInstalledBuilds({
       const target = path.join(parent, file);
       const payload = await stat(target);
       const zip = file.endsWith(".zip");
-      if (
-        !payload ||
-        (zip ? !payload.isFile() : !(await directory(target))) ||
-        payload.uid !== rootStat!.uid ||
-        payload.dev !== rootStat!.dev ||
-        (payload.mode & 0o022n) !== 0n ||
-        (zip && payload.nlink !== 1n)
-      )
-        return;
+      if (!payload || !(await eligiblePayload(candidateScope, target, payload, zip))) return;
       const normalVersion = await readVersion(target);
       const remnant = !normalVersion && !zip ? await readAsarOnlyRemnant(target, directory) : null;
       const version = normalVersion ?? remnant?.version;
-      if (
-        !version ||
-        !strictlyOlder(version, installedVersion) ||
-        (expectedVersion !== undefined && version !== expectedVersion)
-      )
-        return;
-      if (await inUse(target)) return;
+      if (!version || (expectedVersion !== undefined && version !== expectedVersion)) return;
+      const proof = await classifyCandidate(kind, parent, target, version);
+      if (!proof || (await inUse(target))) return;
       await assertIdle();
+      if (!(await proof.unchanged())) return;
       if (
         !same(before, await directory(parent)) ||
         !same(payload, await stat(target)) ||
         (remnant && !(await remnant.unchanged()))
-      ) return;
+      )
+        return;
       // Remove only the payload, never approvals, receipts, or arbitrary slot contents.
       await rm(target, { recursive: !zip });
       result[kind]++;
@@ -240,33 +413,50 @@ export async function sweepOlderInstalledBuilds({
     return true;
   }
 
-  const versions = path.join(root, "versions");
-  for (const version of await list(versions)) {
-    if (!strictlyOlder(version, installedVersion)) continue;
-    const versionRoot = path.join(versions, version);
-    for (const slot of await list(versionRoot)) {
-      const parsed = slotPattern.exec(slot);
-      if (!parsed || parsed[2] === currentToken) continue;
-      if (!(await visitInPage("archives", path.join(versionRoot, slot), "candidate.zip", version)))
-        return result;
+  async function visitArchives() {
+    const versions = path.join(root, "versions");
+    for (const version of await list(versions)) {
+      if (!strictlyOlder(version, installedVersion)) continue;
+      const versionRoot = path.join(versions, version);
+      for (const slot of await list(versionRoot)) {
+        const parsed = slotPattern.exec(slot);
+        if (!parsed || parsed[2] === currentToken) continue;
+        if (
+          !(await visitInPage("archives", path.join(versionRoot, slot), "candidate.zip", version))
+        )
+          return false;
+      }
     }
+
+    return true;
   }
 
-  const candidates = path.join(root, "candidates");
-  for (const token of await list(candidates)) {
-    if (!tokenPattern.test(token) || token === currentToken) continue;
-    const slot = path.join(candidates, token);
-    if (!(await visitInPage("candidates", slot, "candidate.app"))) return result;
-    if (!(await visitInPage("candidates", slot, "candidate.zip"))) return result;
+  async function visitCandidates() {
+    const candidates = path.join(root, "candidates");
+    for (const token of await list(candidates)) {
+      if (!tokenPattern.test(token) || token === currentToken) continue;
+      const slot = path.join(candidates, token);
+      if (!(await visitInPage("candidates", slot, "candidate.app"))) return false;
+      if (!(await visitInPage("candidates", slot, "candidate.zip"))) return false;
+    }
+
+    return true;
   }
 
-  const scratch = path.join(root, "retention-scratch-v1");
-  for (const token of await list(scratch)) {
-    if (!tokenPattern.test(token) || token === currentToken) continue;
-    const slot = path.join(scratch, token);
-    if (!(await directory(slot)) || (await stat(path.join(slot, "retire.lock")))) continue;
-    if (!(await visitInPage("extracts", path.join(slot, "extracted"), "Paseo.app"))) return result;
+  async function visitExtracts() {
+    const scratch = path.join(root, "retention-scratch-v1");
+    for (const token of await list(scratch)) {
+      if (!tokenPattern.test(token) || token === currentToken) continue;
+      const slot = path.join(scratch, token);
+      if (!(await directory(slot)) || (await stat(path.join(slot, "retire.lock")))) continue;
+      if (!(await visitInPage("extracts", path.join(slot, "extracted"), "Paseo.app"))) return false;
+    }
+
+    return true;
   }
+
+  if (!(await visitArchives()) || !(await visitCandidates())) return result;
+  await visitExtracts();
 
   return result;
 }

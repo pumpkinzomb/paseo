@@ -1,0 +1,87 @@
+import { createHash } from "node:crypto";
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { expect, it, vi } from "vitest";
+import { sweepOlderInstalledBuilds } from "./older-installed-builds.js";
+
+it.skipIf(process.platform !== "darwin")(
+  "removes only released older same-version candidate payloads and preserves receipts",
+  async () => {
+    const root = await mkdtemp(path.join(await realpath(os.tmpdir()), "neko-retirement-"));
+    const old = "a".repeat(32),
+      current = "b".repeat(32),
+      pending = "c".repeat(32);
+    const newer = "d".repeat(32),
+      mismatched = "e".repeat(32),
+      busy = "f".repeat(32);
+    const rollback = "1".repeat(32),
+      changed = "2".repeat(32);
+    const assertIdle = vi.fn(async () => {});
+    try {
+      async function put(id: string, build: string, released: boolean, content = "bound") {
+        const app = path.join(root, "candidates", id, "candidate.app");
+        const journal = path.join(root, "maintenance-transactions-v1", id, "journal");
+        const info = path.join(app, "Contents");
+        await mkdir(path.join(info, "Resources"), { recursive: true, mode: 0o700 });
+        await mkdir(journal, { recursive: true, mode: 0o700 });
+        await writeFile(
+          path.join(info, "Info.plist"),
+          `<?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sh.paseo.local</string>
+        <key>CFBundleShortVersionString</key><string>0.20.3</string>
+        <key>CFBundleVersion</key><string>${build}</string></dict></plist>`,
+        );
+        await writeFile(path.join(info, "Resources", "app.asar"), content);
+        const revision = "9".repeat(40);
+        const plan = JSON.stringify({
+          candidate: {
+            revision,
+            version: "0.20.3",
+            asarSha256: createHash("sha256").update("bound").digest("hex"),
+          },
+          approval: { capability: { token: id, nextRevision: revision } },
+        });
+        const receipt = path.join(journal, "11-released.json");
+        await writeFile(path.join(journal, "..", "approved-plan.json"), plan, { mode: 0o600 });
+        if (released)
+          await writeFile(
+            receipt,
+            JSON.stringify({
+              schemaVersion: 1,
+              phase: "released",
+              digest: createHash("sha256").update(plan).digest("hex"),
+            }),
+            { mode: 0o600 },
+          );
+        return { app, receipt };
+      }
+      const one = await put(old, "20261211.9.0", true);
+      const rest = await Promise.all([
+        put(current, "20261211.9.0", true),
+        put(pending, "20261211.9.0", false),
+        put(newer, "20261211.15.0", true),
+        put(mismatched, "20261211.9.0", true, "changed"),
+        put(busy, "20261211.9.0", true),
+        put(rollback, "20261211.9.0", true),
+        put(changed, "20261211.9.0", true),
+      ]);
+      await writeFile(rest[6]!.receipt, "{}");
+      await mkdir(path.join(root, "offline-rollbacks-v1", rollback), { recursive: true });
+      const result = await sweepOlderInstalledBuilds({
+        root,
+        currentToken: current,
+        installedVersion: "0.20.3",
+        installedBuild: "20261211.13.0",
+        assertIdle,
+        inUse: async (target) => target === rest[4]!.app,
+      });
+      expect(result).toMatchObject({ candidates: 1, failed: 0 });
+      await expect(access(one.app)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(access(one.receipt)).resolves.toBeUndefined();
+      for (const entry of rest) await expect(access(entry.app)).resolves.toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

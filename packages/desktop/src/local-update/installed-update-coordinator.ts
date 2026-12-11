@@ -417,8 +417,10 @@ export async function createInstalledUpdateCoordinator({
         console.warn("Historical legacy ZIP archive retirement retained", error);
       }
       try {
-        const result = await retireOlderInstalledBuildsByVersion(input, (kind, error) =>
-          log.warn("Older installed build artifact retained", { kind, error }),
+        const result = await retireOlderInstalledBuildsByVersion(
+          input,
+          (kind, error) => log.warn("Older installed build artifact retained", { kind, error }),
+          bundle,
         );
         if (result) log.info("Older installed build cleanup finished", result);
       } catch (error: unknown) {
@@ -456,10 +458,7 @@ export async function createInstalledUpdateCoordinator({
         await finalizeCompleted(false, true);
         return;
       }
-      if (
-        !live &&
-        bundle === path.join(home, "Documents", "Paseo", "Paseo.app")
-      ) {
+      if (!live && bundle === path.join(home, "Documents", "Paseo", "Paseo.app")) {
         const ports = {
           assertRecoverySafe: async () => {
             if (await readDaemonInstance(c.original.home))
@@ -469,7 +468,9 @@ export async function createInstalledUpdateCoordinator({
           },
         };
         const offline = await resolveStartupReleasedOfflineCompletion(
-          finalizationInput(false), c.token, ports,
+          finalizationInput(false),
+          c.token,
+          ports,
         );
         if (offline) {
           await finalizeCompletedInstalledUpdate(offline, ports);
@@ -503,13 +504,17 @@ export async function createInstalledUpdateCoordinator({
     let announced = false;
     for (;;) {
       await assertApprovalUnchanged();
-      const present = await Promise.all(candidates.map((file) => lstat(file).then(
-        () => true,
-        (error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return false;
-          throw error;
-        },
-      )));
+      const present = await Promise.all(
+        candidates.map((candidateFile) =>
+          lstat(candidateFile).then(
+            () => true,
+            (error: NodeJS.ErrnoException) => {
+              if (error.code === "ENOENT") return false;
+              throw error;
+            },
+          ),
+        ),
+      );
       if (present.some(Boolean)) {
         await verifyApproval();
         await verifyArchive();
@@ -750,7 +755,9 @@ export async function createInstalledUpdateCoordinator({
   };
   return {
     driver,
-    onServerConnected() { scheduleRetirement(); },
+    onServerConnected() {
+      scheduleRetirement();
+    },
     async resumeIfPending() {
       const hold = await store.read("hold"),
         stopped = await store.read("stopped"),
@@ -760,10 +767,14 @@ export async function createInstalledUpdateCoordinator({
           await finalizeOnStartup();
         } catch (error) {
           if (
-            receipt || hold || stopped ||
-            (error as NodeJS.ErrnoException | null)?.code !== "PASEO_ARCHIVED_UPDATE_DEVICE_CHANGED" ||
+            receipt ||
+            hold ||
+            stopped ||
+            (error as NodeJS.ErrnoException | null)?.code !==
+              "PASEO_ARCHIVED_UPDATE_DEVICE_CHANGED" ||
             (await readdir(transactionDir)).length !== 0
-          ) throw error;
+          )
+            throw error;
           log.warn("Archived update verification deferred after filesystem remount");
           return;
         }

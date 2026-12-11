@@ -15,7 +15,10 @@ import {
   hasEnrolledLegacyPredecessor,
   retireArchivedLegacyPredecessor,
 } from "@getpaseo/server/daemon-control";
-import { sweepOlderInstalledBuilds } from "./older-installed-builds.js";
+import {
+  readInstalledArtifactIdentity,
+  sweepOlderInstalledBuilds,
+} from "./older-installed-builds.js";
 import { verifyOwnedExtractionRetired } from "./installed-extract-retirement.js";
 import {
   hasPublishedScratchRetirement,
@@ -64,6 +67,7 @@ async function archiveInUse(directory: string) {
 export async function retireOlderInstalledBuildsByVersion(
   input: Input,
   onRetained?: (kind: string, error: unknown) => void,
+  runningBundle?: string,
 ) {
   const total = { archives: 0, candidates: 0, extracts: 0, failed: 0 };
   let after: string | null = null;
@@ -75,6 +79,9 @@ export async function retireOlderInstalledBuildsByVersion(
         async (auth) => {
           if (approvalDigest !== null && approvalDigest !== auth.approvalDigest) return null;
           approvalDigest = auth.approvalDigest;
+          const installed = runningBundle
+            ? await readInstalledArtifactIdentity(runningBundle)
+            : null;
           const operation = {
             kind: "retire" as const,
             currentToken: auth.current.token,
@@ -95,6 +102,8 @@ export async function retireOlderInstalledBuildsByVersion(
               sweepOlderInstalledBuilds({
                 root: auth.root,
                 installedVersion: auth.current.nextVersion,
+                installedBuild:
+                  installed?.version === auth.current.nextVersion ? installed.build : null,
                 currentToken: auth.current.token,
                 assertIdle: () => assertInstalledVersionArchiveLease(lease, scope),
                 inUse: archiveInUse,
