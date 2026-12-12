@@ -5737,7 +5737,7 @@ export class Session {
             );
           }
         } else {
-          await this.agentManager.changeProjectLeadLink(agentId, projectLeadLink, isAuthorized);
+          await this.agentManager.changeProjectLeadLink(agentId, projectLeadLink, isAuthorized, "native_owner");
         }
         this.emitForSource(
           {
@@ -14093,6 +14093,7 @@ export class Session {
             coordinatorId,
             { projectLeadId, linked: true },
             isAuthorized,
+            "native_owner",
           );
           await this.agentManager
             .recordOwnerProjectLeadCommand(agentId, msg.text, msg.messageId)

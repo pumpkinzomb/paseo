@@ -30,6 +30,7 @@ export interface ManagementAssignmentPin {
   serverId: string;
   leadWorkspaceId: string;
   projectId: string;
+  ownerLinkId: string;
 }
 export interface ManagementAssignmentAdmission {
   managerToLead?: ManagementAssignmentPin;
@@ -245,7 +246,8 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   function samePin(a: ManagementAssignmentPin, b: ManagementAssignmentPin): boolean {
     return a.id === b.id && a.managerAgentId === b.managerAgentId &&
       a.leadAgentId === b.leadAgentId && a.serverId === b.serverId &&
-      a.leadWorkspaceId === b.leadWorkspaceId && a.projectId === b.projectId;
+      a.leadWorkspaceId === b.leadWorkspaceId && a.projectId === b.projectId &&
+      a.ownerLinkId === b.ownerLinkId;
   }
   async function managementAssignmentCurrent(pin: ManagementAssignmentPin): Promise<boolean> {
     if (!deps.validateManagementAssignment || closed || recovering) return false;

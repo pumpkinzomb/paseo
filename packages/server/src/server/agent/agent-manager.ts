@@ -50,7 +50,7 @@ import {
   REMOTE_PROJECT_LEADS_KEY,
   type RemoteProjectLead,
 } from "@getpaseo/protocol/project-lead-links";
-import { planProjectLeadLink, type ProjectLeadLinkChange } from "./project-lead-links.js";
+import { OWNER_PROJECT_LEAD_LINKS_KEY, planProjectLeadLink, readOwnerProjectLeadLinks, type ProjectLeadLinkChange } from "./project-lead-links.js";
 import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import { reachedPaseoCompactionCeiling } from "./context-compaction-policy.js";
 import { LeadCompactionGate } from "./lead-compaction-gate.js";
@@ -2785,11 +2785,13 @@ export class AgentManager {
     if (
       options.metadata &&
       (Object.hasOwn(options.metadata, PROJECT_LEAD_LINKS_KEY) ||
-        Object.hasOwn(options.metadata, REMOTE_PROJECT_LEADS_KEY))
+        Object.hasOwn(options.metadata, REMOTE_PROJECT_LEADS_KEY) ||
+        Object.hasOwn(options.metadata, OWNER_PROJECT_LEAD_LINKS_KEY))
     ) {
       const {
         [PROJECT_LEAD_LINKS_KEY]: _link,
         [REMOTE_PROJECT_LEADS_KEY]: _remote,
+        [OWNER_PROJECT_LEAD_LINKS_KEY]: _ownerLink,
         ...metadata
       } = options.metadata;
       options = { ...options, metadata };
@@ -5172,6 +5174,7 @@ export class AgentManager {
     coordinatorId: string,
     change: ProjectLeadLinkChange,
     authorized: () => boolean,
+    origin?: "native_owner",
   ): Promise<boolean> {
     // Serialize the graph validation and mutation across coordinators.
     const operation = this.projectLeadLinkTail.then(() =>
@@ -5189,11 +5192,24 @@ export class AgentManager {
         }
         if (!authorized()) throw Error("Owner authorization expired");
         const current = readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]);
-        if (next.length === current.length && next.every((id, i) => id === current[i]))
+        const ownerLinks = readOwnerProjectLeadLinks(coordinator.metadata[OWNER_PROJECT_LEAD_LINKS_KEY]);
+        let ownerLinkChanged = false;
+        if (!change.linked && Object.hasOwn(ownerLinks, change.projectLeadId)) {
+          delete ownerLinks[change.projectLeadId];
+          ownerLinkChanged = true;
+        } else if (change.linked && origin === "native_owner" &&
+                   !Object.hasOwn(ownerLinks, change.projectLeadId)) {
+          ownerLinks[change.projectLeadId] = randomUUID();
+          ownerLinkChanged = true;
+        }
+        if (!ownerLinkChanged && next.length === current.length && next.every((id, i) => id === current[i]))
           return false;
         const live = this.agents.get(coordinatorId);
         const value = next.length > 0 ? next : null;
-        const patch = { [PROJECT_LEAD_LINKS_KEY]: value };
+        const patch = {
+          [PROJECT_LEAD_LINKS_KEY]: value,
+          ...(ownerLinkChanged ? { [OWNER_PROJECT_LEAD_LINKS_KEY]: Object.keys(ownerLinks).length ? ownerLinks : null } : {}),
+        };
         if (!live) {
           const record = await this.writeStoredMetadata(coordinatorId, { metadata: patch });
           this.dispatchStoredAgentState(record);
@@ -5311,7 +5327,8 @@ export class AgentManager {
   ): Promise<AgentMetadata> {
     if (
       Object.hasOwn(patch, PROJECT_LEAD_LINKS_KEY) ||
-      Object.hasOwn(patch, REMOTE_PROJECT_LEADS_KEY)
+      Object.hasOwn(patch, REMOTE_PROJECT_LEADS_KEY) ||
+      Object.hasOwn(patch, OWNER_PROJECT_LEAD_LINKS_KEY)
     )
       throw new Error("Use owner project lead controls to change supervision links.");
     if (Object.hasOwn(patch, LEAD_OBJECTIVE_KEY))

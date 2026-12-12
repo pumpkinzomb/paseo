@@ -10,6 +10,7 @@ const managementPin = z.strictObject({
   leadAgentId: z.uuid(),
   serverId: z.string().min(1),
   leadWorkspaceId: z.string().min(1),
+  ownerLinkId: z.uuid(),
   projectId: z.string().min(1),
 });
 const recordsSchema = z.array(

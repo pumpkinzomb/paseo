@@ -6,6 +6,16 @@ import {
 } from "@getpaseo/protocol/project-lead-links";
 import type { StoredAgentRecord } from "./agent-storage.js";
 
+/** Issued only by the native owner link controls; absent on legacy or agent-negotiated links. */
+export const OWNER_PROJECT_LEAD_LINKS_KEY = "paseo.owner-project-lead-links.v1";
+
+export function readOwnerProjectLeadLinks(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([leadId, generation]) =>
+    /^[0-9a-f-]{36}$/i.test(leadId) && typeof generation === "string" && /^[0-9a-f-]{36}$/i.test(generation),
+  ));
+}
+
 export interface ProjectLeadLinkChange {
   projectLeadId: string;
   linked: boolean;

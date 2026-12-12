@@ -1,4 +1,8 @@
 import {
+  OWNER_PROJECT_LEAD_LINKS_KEY,
+  readOwnerProjectLeadLinks,
+} from "../../project-lead-links.js";
+import {
   isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
   readProjectLeadIds,
@@ -43,6 +47,10 @@ export async function pinLinkedLocalManagementAssignment(
     !readProjectLeadIds(manager.metadata[PROJECT_LEAD_LINKS_KEY]).includes(lead.id)
   )
     return null;
+  const ownerLinkId = readOwnerProjectLeadLinks(manager.metadata[OWNER_PROJECT_LEAD_LINKS_KEY])[
+    lead.id
+  ];
+  if (!ownerLinkId) return null;
   const [managerWorkspace, workspace] = await Promise.all([
     deps.workspace(manager.workspaceId),
     deps.workspace(lead.workspaceId),
@@ -72,6 +80,7 @@ export async function pinLinkedLocalManagementAssignment(
     serverId: deps.serverId,
     leadWorkspaceId: workspace.workspaceId,
     projectId: workspace.projectId,
+    ownerLinkId,
   };
 }
 
@@ -86,7 +95,11 @@ export async function validateLinkedLocalManagementAssignment(
     pin.leadAgentId,
     pin.id,
   );
-  return current?.leadWorkspaceId === pin.leadWorkspaceId && current?.projectId === pin.projectId;
+  return (
+    current?.leadWorkspaceId === pin.leadWorkspaceId &&
+    current?.projectId === pin.projectId &&
+    current?.ownerLinkId === pin.ownerLinkId
+  );
 }
 
 /** Runtime-only: never let a remembered assignment ID enroll new workers in a later turn. */

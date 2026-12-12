@@ -10,6 +10,7 @@ import { expect, test } from "vitest";
 import { createTestAgentClient } from "../../test-utils/fake-agent-client.js";
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "../../test-utils/paseo-daemon.js";
 import type { FinishSubscription } from "./index.js";
+import { OWNER_PROJECT_LEAD_LINKS_KEY } from "../project-lead-links.js";
 
 const address = (daemon: TestPaseoDaemon) => `127.0.0.1:${daemon.port}`;
 const openOwner = (daemon: TestPaseoDaemon) =>
@@ -60,6 +61,7 @@ test(
             if (contents(prompt).includes("hold-manager-assignment")) await liveAssignment;
             else if (
               contents(prompt).includes("hold-worker") ||
+              contents(prompt).includes("hold-reused") ||
               contents(prompt).includes("other-active-task")
             )
               await liveWorker;
@@ -121,6 +123,28 @@ test(
         );
       const denied = await send(manager, leadId, "forbidden", { trackManagementAssignment: true });
       expect(denied.isError).toBe(true);
+      const proposed = await lead.callTool({
+        name: "request_project_lead_link",
+        arguments: {
+          agentId: managerId,
+          direction: "supervisor",
+        },
+      });
+      expect(proposed.isError, JSON.stringify(proposed)).not.toBe(true);
+      const requestId = (proposed.structuredContent as { request: { id: string } }).request.id;
+      const negotiated = await manager.callTool({
+        name: "respond_to_project_lead_request",
+        arguments: { requestId, decision: "accept" },
+      });
+      expect(negotiated.structuredContent).toMatchObject({ status: "linked" });
+      // A negotiated roster link exists but has no native owner grant for automatic status publication.
+      expect(
+        (
+          await send(manager, leadId, "forbidden negotiated only", {
+            trackManagementAssignment: true,
+          })
+        ).isError,
+      ).toBe(true);
       await owner.updateAgent(managerId, {
         projectLeadLink: { projectLeadId: leadId, linked: true },
       });
@@ -172,6 +196,10 @@ test(
       expect(
         turns.some((text) => text.includes(assignmentId) && !text.includes("hold-ordinary")),
       ).toBe(true);
+      const originalOwnerLink = (await records()).find(
+        (record) => record.messageId === assignmentId,
+      )?.acceptedManagementAssignment?.ownerLinkId;
+      expect(originalOwnerLink).toBeTruthy();
       const worker = await work(lead, assignmentId);
       expect(worker.isError, JSON.stringify(worker)).not.toBe(true);
       await expect
@@ -180,6 +208,36 @@ test(
             (record) =>
               record.callerAgentId === leadId && record.managementAssignment?.id === assignmentId,
           ),
+        )
+        .toBe(true);
+      const ordinaryWorker = await lead.callTool({
+        name: "create_agent",
+        arguments: {
+          provider: "claude/haiku",
+          title: "Reusable worker",
+          initialPrompt: "independent tiny assignment",
+        },
+      });
+      expect(ordinaryWorker.isError, JSON.stringify(ordinaryWorker)).not.toBe(true);
+      const reusedId = (ordinaryWorker.structuredContent as { agentId: string }).agentId;
+      expect(
+        (await records()).some(
+          (record) => record.childAgentId === reusedId && record.managementAssignment !== undefined,
+        ),
+      ).toBe(false);
+      const reuse = await send(lead, reusedId, "hold-reused", {
+        managementAssignmentId: assignmentId,
+      });
+      expect(reuse.isError, JSON.stringify(reuse)).not.toBe(true);
+      await expect
+        .poll(
+          async () =>
+            (await records()).some(
+              (record) =>
+                record.childAgentId === reusedId &&
+                record.managementAssignment?.id === assignmentId,
+            ),
+          { timeout: 12_000 },
         )
         .toBe(true);
       const wrong = await work(lead, randomUUID());
@@ -199,6 +257,14 @@ test(
         projectLeadLink: { projectLeadId: leadId, linked: false },
       });
       expect((await work(lead, assignmentId)).isError).toBe(true);
+      await owner.updateAgent(managerId, {
+        projectLeadLink: { projectLeadId: leadId, linked: true },
+      });
+      const renewed = (await owner.fetchAgent(managerId))?.agent.metadata?.[
+        OWNER_PROJECT_LEAD_LINKS_KEY
+      ] as Record<string, string>;
+      expect(renewed[leadId]).toBeTruthy();
+      expect(renewed[leadId]).not.toBe(originalOwnerLink);
     } finally {
       release();
       releaseAssignment();

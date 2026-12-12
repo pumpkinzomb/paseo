@@ -2043,6 +2043,7 @@ test("management attribution is not inferred on restart and an accepted pin is s
     serverId: "origin",
     leadWorkspaceId: "desk",
     projectId: "project",
+    ownerLinkId: randomUUID(),
   });
   const register = (service: FinishSubscriptions, pin: ReturnType<typeof makePin>) =>
     service.register({ callerAgentId: pin.managerAgentId, childAgentId: pin.leadAgentId, messageId: pin.id }, true, { managerToLead: pin });
