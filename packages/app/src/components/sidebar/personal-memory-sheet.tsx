@@ -7,6 +7,7 @@ import type {
   OwnerMemorySnapshot,
 } from "@getpaseo/protocol/messages";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import { ProfileSectionIntro } from "@/avatar/profile-section-intro";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -18,8 +19,10 @@ export function PersonalMemorySheet({
   name,
   manage,
   onClose,
+  fromProfile = false,
 }: {
   name: string;
+  fromProfile?: boolean;
   manage: Manage;
   onClose(): void;
 }) {
@@ -84,7 +87,11 @@ export function PersonalMemorySheet({
       testID="lead-personal-memory"
     >
       <View style={styles.content}>
-        <Text selectable style={styles.detail}>{t("leadIdentity.memory.scope")}</Text>
+        {fromProfile ? (
+          <ProfileSectionIntro tone="memory" title={t("avatar.memoryHint")} detail={t("leadIdentity.memory.scope")} />
+        ) : (
+          <Text selectable style={styles.detail}>{t("leadIdentity.memory.scope")}</Text>
+        )}
         {failure ? (
           <View style={styles.notice} accessibilityRole="alert">
             <Text selectable style={styles.text}>{failure}</Text>
@@ -100,64 +107,6 @@ export function PersonalMemorySheet({
         ) : null}
         {snapshot ? (
           <>
-            {snapshot.proactive ? (
-              <View style={styles.panel} testID="owner-proactive-settings">
-                <Text style={styles.heading}>{t("leadIdentity.proactive.title")}</Text>
-                <Text selectable style={styles.detail}>{t("leadIdentity.proactive.scope")}</Text>
-                <Button variant="outline" disabled={busy} onPress={() => {
-                  const state = snapshot.proactive!;
-                  void change({ kind: "proactive-toggle", enabled: !state.enabled, revision: state.revision });
-                }}>
-                  {t(snapshot.proactive.enabled ? "leadIdentity.proactive.disable" : "leadIdentity.proactive.enable")}
-                </Button>
-                {snapshot.proactive.enabled ? (
-                  <>
-                    <Text selectable style={styles.detail}>{t("leadIdentity.proactive.publicScope")}</Text>
-                    <Button variant="outline" disabled={busy} onPress={() => {
-                      const state = snapshot.proactive!;
-                      void change({ kind: "proactive-public", enabled: !state.publicEnabled, revision: state.revision });
-                    }}>
-                      {t(snapshot.proactive.publicEnabled ? "leadIdentity.proactive.disablePublic" : "leadIdentity.proactive.enablePublic")}
-                    </Button>
-                  </>
-                ) : null}
-                {snapshot.proactive.current ? (
-                  <View style={styles.suggestion} testID="owner-proactive-current">
-                    <Text selectable style={styles.heading}>{snapshot.proactive.current.title}</Text>
-                    <Text selectable style={styles.detail}>
-                      {snapshot.proactive.current.reason === "deadline"
-                        ? t("leadIdentity.proactive.deadline", { date: snapshot.proactive.current.dueDate })
-                        : snapshot.proactive.current.reason === "public-opportunity"
-                          ? t("leadIdentity.proactive.publicWhy", { date: snapshot.proactive.current.dueDate })
-                          : t("leadIdentity.proactive.blocked")}
-                    </Text>
-                    <Text selectable style={styles.detail}>
-                      {snapshot.proactive.current.source.kind === "memory"
-                        ? t("leadIdentity.proactive.memory", { key: snapshot.proactive.current.source.key })
-                        : t(snapshot.proactive.current.source.kind === "conversation"
-                          ? "leadIdentity.proactive.conversation"
-                          : snapshot.proactive.current.source.kind === "official-kstartup"
-                            ? "leadIdentity.proactive.publicSource" : "leadIdentity.proactive.workspace")}
-                    </Text>
-                    {snapshot.proactive.current.source.kind === "official-kstartup" ? (
-                      <Button variant="outline" onPress={() => {
-                        const source = snapshot.proactive?.current?.source;
-                        if (source?.kind === "official-kstartup") void Linking.openURL(source.url).catch(() => setFailure(t("leadIdentity.failed")));
-                      }}>
-                        {t("leadIdentity.proactive.openSource")}
-                      </Button>
-                    ) : null}
-                    <Button variant="outline" disabled={busy} onPress={() => {
-                      const state = snapshot.proactive!;
-                      if (state.current)
-                        void change({ kind: "proactive-dismiss", id: state.current.id, revision: state.revision });
-                    }}>
-                      {t("leadIdentity.proactive.dismiss")}
-                    </Button>
-                  </View>
-                ) : null}
-              </View>
-            ) : null}
             <Button
               variant="outline"
               disabled={busy}
@@ -266,6 +215,64 @@ export function PersonalMemorySheet({
                 </View>
               </View>
             ))}
+            {snapshot.proactive ? (
+              <View style={styles.panel} testID="owner-proactive-settings">
+                <Text style={styles.heading}>{t("leadIdentity.proactive.title")}</Text>
+                <Text selectable style={styles.detail}>{t("leadIdentity.proactive.scope")}</Text>
+                <Button variant="outline" disabled={busy} onPress={() => {
+                  const state = snapshot.proactive!;
+                  void change({ kind: "proactive-toggle", enabled: !state.enabled, revision: state.revision });
+                }}>
+                  {t(snapshot.proactive.enabled ? "leadIdentity.proactive.disable" : "leadIdentity.proactive.enable")}
+                </Button>
+                {snapshot.proactive.enabled ? (
+                  <>
+                    <Text selectable style={styles.detail}>{t("leadIdentity.proactive.publicScope")}</Text>
+                    <Button variant="outline" disabled={busy} onPress={() => {
+                      const state = snapshot.proactive!;
+                      void change({ kind: "proactive-public", enabled: !state.publicEnabled, revision: state.revision });
+                    }}>
+                      {t(snapshot.proactive.publicEnabled ? "leadIdentity.proactive.disablePublic" : "leadIdentity.proactive.enablePublic")}
+                    </Button>
+                  </>
+                ) : null}
+                {snapshot.proactive.current ? (
+                  <View style={styles.suggestion} testID="owner-proactive-current">
+                    <Text selectable style={styles.heading}>{snapshot.proactive.current.title}</Text>
+                    <Text selectable style={styles.detail}>
+                      {snapshot.proactive.current.reason === "deadline"
+                        ? t("leadIdentity.proactive.deadline", { date: snapshot.proactive.current.dueDate })
+                        : snapshot.proactive.current.reason === "public-opportunity"
+                          ? t("leadIdentity.proactive.publicWhy", { date: snapshot.proactive.current.dueDate })
+                          : t("leadIdentity.proactive.blocked")}
+                    </Text>
+                    <Text selectable style={styles.detail}>
+                      {snapshot.proactive.current.source.kind === "memory"
+                        ? t("leadIdentity.proactive.memory", { key: snapshot.proactive.current.source.key })
+                        : t(snapshot.proactive.current.source.kind === "conversation"
+                          ? "leadIdentity.proactive.conversation"
+                          : snapshot.proactive.current.source.kind === "official-kstartup"
+                            ? "leadIdentity.proactive.publicSource" : "leadIdentity.proactive.workspace")}
+                    </Text>
+                    {snapshot.proactive.current.source.kind === "official-kstartup" ? (
+                      <Button variant="outline" onPress={() => {
+                        const source = snapshot.proactive?.current?.source;
+                        if (source?.kind === "official-kstartup") void Linking.openURL(source.url).catch(() => setFailure(t("leadIdentity.failed")));
+                      }}>
+                        {t("leadIdentity.proactive.openSource")}
+                      </Button>
+                    ) : null}
+                    <Button variant="outline" disabled={busy} onPress={() => {
+                      const state = snapshot.proactive!;
+                      if (state.current)
+                        void change({ kind: "proactive-dismiss", id: state.current.id, revision: state.revision });
+                    }}>
+                      {t("leadIdentity.proactive.dismiss")}
+                    </Button>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
           </>
         ) : null}
       </View>

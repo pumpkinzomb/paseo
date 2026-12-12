@@ -1,6 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
 import { Text, View } from "react-native";
-import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { Pencil } from "lucide-react-native";
+import { AdaptiveRenameModal } from "@/components/rename-modal";
+import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { HostIdentity } from "@/components/sidebar/sidebar-lead-identity";
@@ -8,6 +11,8 @@ import { useSessionStore } from "@/stores/session-store";
 import { profileGlassPalette } from "./profile-glass-palette";
 import { ProfilePanelCurrent } from "./profile-panel-current";
 import type { AvatarScope } from "./model";
+
+const ThemedPencil = withUnistyles(Pencil, (theme) => ({ color: theme.colors.foregroundMuted }));
 
 export function LeadProfileName({ scope }: { scope: AvatarScope }) {
   const { t } = useTranslation();
@@ -18,11 +23,58 @@ export function LeadProfileName({ scope }: { scope: AvatarScope }) {
       s.sessions[scope.serverId]?.agents.get(scope.agentId) ??
       s.sessions[scope.serverId]?.agentDetails.get(scope.agentId),
   );
+  const client = useHostRuntimeClient(scope.serverId);
+  const connected = useHostRuntimeIsConnected(scope.serverId);
+  const [rename, setRename] = useState<{ id: string; title: string; ownerKey: string } | null>(
+    null,
+  );
+  const cancelRename = useCallback(() => setRename(null), []);
+  const saveName = useCallback(
+    async (value: string) => {
+      if (!connected || !client) throw new Error(t("workspace.terminal.hostDisconnected"));
+      if (!rename || rename.ownerKey !== scope.ownerKey || rename.id !== scope.leadAgentId)
+        throw new Error(t("avatar.lineageUnavailable"));
+      const name = value.trim();
+      if (name !== rename.title.trim()) await client.updateAgent(rename.id, { name });
+    },
+    [client, connected, rename, scope.leadAgentId, scope.ownerKey, t],
+  );
+  const leadTitle = lead?.title ?? "";
+  const openRename = useCallback(() => {
+    setRename({ id: scope.leadAgentId, title: leadTitle, ownerKey: scope.ownerKey });
+  }, [scope.leadAgentId, scope.ownerKey, leadTitle]);
+  const canRename = connected && !!client && lead?.id === scope.leadAgentId;
   return (
     <View style={styles.nameBlock} testID="lead-profile-name">
-      <Text accessibilityRole="header" style={styles.name} numberOfLines={2}>
-        {lead?.title?.trim() || t("avatar.conversation")}
-      </Text>
+      <View style={styles.nameRow}>
+        <Text accessibilityRole="header" style={styles.name} numberOfLines={2}>
+          {lead?.title?.trim() || t("avatar.conversation")}
+        </Text>
+        {canRename && (
+          <PressHighlight
+            accessibilityRole="button"
+            accessibilityLabel={t("workspace.tabs.menu.renameAgent")}
+            testID="lead-profile-rename"
+            onPress={openRename}
+            style={styles.renameButton}
+            highlightStyle={styles.actionHighlighted}
+          >
+            <ThemedPencil size={15} />
+          </PressHighlight>
+        )}
+      </View>
+      {rename && rename.ownerKey === scope.ownerKey && rename.id === scope.leadAgentId && (
+        <AdaptiveRenameModal
+          visible
+          title={t("workspace.tabs.menu.renameAgent")}
+          initialValue={rename.title}
+          submitLabel={t("workspace.tabs.menu.rename")}
+          maxLength={200}
+          onClose={cancelRename}
+          onSubmit={saveName}
+          testID="lead-profile-rename-dialog"
+        />
+      )}
       {!!(lead?.model || lead?.provider) && (
         <Text style={styles.model} numberOfLines={1}>
           {lead.model || lead.provider}
@@ -43,11 +95,16 @@ export function LeadProfileShortcuts({
   const host = useSessionStore((s) => s.sessions[serverId]?.serverInfo?.hostname) ?? serverId;
   // Stylesheet callbacks receive CSS var() tokens on web. The hook reads the
   // actual scoped theme and subscribes to updates, so color arithmetic sees hex.
-  const { theme: { colors } } = useUnistyles();
-  const palette = useMemo(() => ({
-    identity: profileGlassPalette(colors, "identity"),
-    memory: profileGlassPalette(colors, "memory"),
-  }), [colors.surfaceWorkspace, colors.foreground, colors.foregroundMuted, colors.accent]);
+  const {
+    theme: { colors },
+  } = useUnistyles();
+  const palette = useMemo(
+    () => ({
+      identity: profileGlassPalette(colors, "identity"),
+      memory: profileGlassPalette(colors, "memory"),
+    }),
+    [colors.surfaceWorkspace, colors.foreground, colors.foregroundMuted, colors.accent],
+  );
   const [open, setOpen] = useState<"identity" | "memory" | null>(null);
   const close = useCallback(() => setOpen(null), []);
   const identity = useCallback(() => setOpen("identity"), []);
@@ -68,29 +125,17 @@ export function LeadProfileShortcuts({
             accessibilityHint={t(hint)}
             testID={`lead-profile-${section}`}
             onPress={section === "identity" ? identity : memory}
-            style={[
-              styles.action,
-              { backgroundColor: palette[section].fill },
-            ]}
+            style={[styles.action, { backgroundColor: palette[section].fill }]}
             highlightStyle={styles.actionHighlighted}
           >
             <ProfilePanelCurrent top={0} tone={section} />
             <View style={styles.titleRow}>
               <Text style={styles.label}>{t(label)}</Text>
-              <Text
-                style={[
-                  styles.actionWord,
-                  { color: palette[section].secondary },
-                ]}
-              >
+              <Text style={[styles.actionWord, { color: palette[section].secondary }]}>
                 {t(action)}
               </Text>
             </View>
-            <Text
-              style={[styles.hint, { color: palette[section].secondary }]}
-            >
-              {t(hint)}
-            </Text>
+            <Text style={[styles.hint, { color: palette[section].secondary }]}>{t(hint)}</Text>
           </PressHighlight>
         ))}
       </View>
@@ -102,6 +147,7 @@ export function LeadProfileShortcuts({
           serverId={serverId}
           name={host}
           initialSection={open}
+          fromProfile
           onClose={close}
         />
       )}
@@ -111,14 +157,28 @@ export function LeadProfileShortcuts({
 
 // Panel text follows the app theme; the ASCII canvas owns its own backdrop.
 const styles = StyleSheet.create((theme) => ({
-  nameBlock: { paddingHorizontal: 36, paddingTop: 8, alignItems: "center", gap: 4 },
+  nameBlock: { paddingHorizontal: 28, paddingTop: 24, alignItems: "center", gap: 3 },
+  nameRow: {
+    maxWidth: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+  },
+  renameButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   name: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.lg,
     lineHeight: Math.round(theme.fontSize.lg * 1.375),
     fontWeight: "600",
     textAlign: "center",
-    alignSelf: "stretch",
+    flexShrink: 1,
   },
   model: {
     color: theme.colors.foregroundMuted,

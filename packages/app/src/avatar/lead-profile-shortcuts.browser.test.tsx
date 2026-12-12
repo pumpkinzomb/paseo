@@ -30,6 +30,7 @@ function render(element: React.ReactElement) {
 }
 const state = vi.hoisted(() => ({
   motion: "moving" as "moving" | "held" | "resting",
+  rename: vi.fn(async (_id: string, _patch: { name: string }) => undefined),
   get: vi.fn(async () => ({ config: { leadPersona: "Original persona" } })),
   patch: vi.fn(async () => ({ config: { leadPersona: "Edited persona" } })),
   memory: vi.fn(async () => ({ entries: [], revision: 0, enabled: true })),
@@ -52,6 +53,7 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [{ serverId: "host", label: "Mac" }],
   useHostRuntimeIsConnected: () => true,
   useHostRuntimeClient: () => ({
+    updateAgent: state.rename,
     getDaemonConfig: state.get,
     patchDaemonConfig: state.patch,
     manageOwnerMemory: state.memory,
@@ -96,6 +98,7 @@ const scope = {
 beforeEach(() => {
   vi.stubGlobal("React", React);
   state.motion = "moving";
+  state.rename.mockClear();
   state.get.mockClear();
   state.patch.mockClear();
   state.memory.mockClear();
@@ -135,6 +138,18 @@ it("uses live editable lead title and actual metadata without a separate name se
   expect(screen.queryByText("바꿀 수 있는 리드")).toBeNull();
 });
 
+const childScope = { ...scope, agentId: "child" };
+it("renames only the top-level lead using the existing update API", async () => {
+  render(<LeadProfileName scope={childScope} />);
+  await userEvent.click(screen.getByTestId("lead-profile-rename"));
+  const input = await screen.findByTestId("lead-profile-rename-dialog-input");
+  fireEvent.change(input, { target: { value: " 써니 " } });
+  await userEvent.click(screen.getByTestId("lead-profile-rename-dialog-submit"));
+  await waitFor(() => expect(state.rename).toHaveBeenCalledWith("a", { name: "써니" }));
+  expect(state.patch).not.toHaveBeenCalled();
+  expect(state.memory).not.toHaveBeenCalled();
+});
+
 it.each([288, 320, 360])(
   "stacks spacious actions at %ipx and enters the existing host editors",
   async (width) => {
@@ -155,6 +170,7 @@ it.each([288, 320, 360])(
     await userEvent.tab();
     expect(document.activeElement).toBe(soul);
     await userEvent.keyboard("{Enter}");
+    expect(await screen.findByTestId("profile-soul-intro")).toBeTruthy();
     const editor = await screen.findByTestId("lead-identity-text");
     expect((editor as HTMLTextAreaElement).value).toBe("Original persona");
     fireEvent.change(editor, { target: { value: "Edited persona" } });
@@ -164,7 +180,8 @@ it.each([288, 320, 360])(
     );
     await userEvent.click(screen.getByRole("button", { name: "Close editor" }));
     await userEvent.click(memory);
-    expect(await screen.findByTestId("lead-personal-memory")).toBeTruthy();
+    const memoryDialog = await screen.findByTestId("lead-personal-memory");
+    expect(memoryDialog.querySelector('[data-testid="profile-memory-intro"]')).toBeTruthy();
     await waitFor(() => expect(state.memory).toHaveBeenCalledWith({ kind: "read" }));
     expect(state.patch).toHaveBeenCalledTimes(1);
   },

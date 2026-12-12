@@ -51,7 +51,7 @@ export const avatarTranslations = {
   ko: {
     soulShortcut: "소울",
     soulHint: "정체성과 말투",
-    memoryHint: "기억하고 있는 내용",
+    memoryHint: "나에 대해 저장한 내용",
     editSoul: "편집",
     openMemory: "열기",
     soulScope: "소울은 이 호스트의 리드가 공유해요.",

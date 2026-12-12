@@ -3,6 +3,7 @@ import { Text, View, useWindowDimensions } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import { ProfileSectionIntro } from "@/avatar/profile-section-intro";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { useFetchQuery } from "@/data/query";
@@ -78,8 +79,10 @@ export function HostIdentity({
   name,
   onClose,
   initialSection = "identity",
+  fromProfile = false,
 }: {
   initialSection?: "identity" | "memory";
+  fromProfile?: boolean;
   serverId: string;
   name: string;
   onClose(): void;
@@ -115,10 +118,10 @@ export function HostIdentity({
   });
   const header = useMemo(
     () => ({
-      title: t("leadIdentity.title"),
+      title: t(fromProfile ? "avatar.soulShortcut" : "leadIdentity.title"),
       subtitle: <Text style={styles.detail}>{name}</Text>,
     }),
-    [t, name],
+    [t, name, fromProfile],
   );
   const persist = useCallback(
     async (text: string, previous: string) => {
@@ -138,7 +141,7 @@ export function HostIdentity({
   if (memoryOpen) {
     const closeMemory = initialSection === "memory" ? onClose : dismissMemory;
     if (connected && memorySupported && client)
-      return <PersonalMemorySheet name={name} manage={manageMemory} onClose={closeMemory} />;
+      return <PersonalMemorySheet name={name} manage={manageMemory} onClose={closeMemory} fromProfile={fromProfile} />;
     return (
       <AdaptiveModalSheet
         visible
@@ -160,7 +163,8 @@ export function HostIdentity({
         connected={connected}
         onClose={onClose}
         persist={persist}
-        onOpenMemory={canOpenMemory ? openMemory : undefined}
+        fromProfile={fromProfile}
+        onOpenMemory={canOpenMemory && !fromProfile ? openMemory : undefined}
       />
     );
   }
@@ -188,12 +192,14 @@ function IdentityEditor({
   persist,
   onClose,
   onOpenMemory,
+  fromProfile,
 }: {
   initial: string;
   name: string;
   connected: boolean;
   persist(text: string, previous: string): Promise<string>;
   onOpenMemory?: () => void;
+  fromProfile: boolean;
   onClose(): void;
 }) {
   const { t } = useTranslation();
@@ -231,10 +237,10 @@ function IdentityEditor({
   }, [model, persist]);
   const header = useMemo(
     () => ({
-      title: t("leadIdentity.title"),
+      title: t(fromProfile ? "avatar.soulShortcut" : "leadIdentity.title"),
       subtitle: <Text style={styles.detail}>{name}</Text>,
     }),
-    [t, name],
+    [t, name, fromProfile],
   );
   const footer = useMemo(
     () => (
@@ -273,7 +279,11 @@ function IdentityEditor({
       footer={footer}
     >
       <View style={styles.content}>
-        <Text style={styles.detail}>{t("leadIdentity.scope")}</Text>
+        {fromProfile ? (
+          <ProfileSectionIntro tone="identity" title={t("avatar.soulHint")} detail={t("leadIdentity.scope")} />
+        ) : (
+          <Text style={styles.detail}>{t("leadIdentity.scope")}</Text>
+        )}
         <Text style={styles.detail}>{t("leadIdentity.optional")}</Text>
         {onOpenMemory ? (
           <Button variant="outline" disabled={dirty || state.saving} onPress={onOpenMemory}>

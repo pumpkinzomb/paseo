@@ -26,7 +26,13 @@ export function profileGlassPalette(colors: GlassColors, tone: ProfileGlassTone)
   for (let i = 0; i < 12 && contrastRatio(fill, foreground) < floor; i++)
     fill = mixHexColors(fill, surface, 0.2);
   const seed = mixHexColors(accent, foreground, soul ? 0.34 : 0.58);
-  const reflection = stepContrast(fill, seed, soul ? 1.85 : 1.65);
+  let reflection = stepContrast(fill, seed, soul ? 2.65 : 2.45);
+  for (
+    let i = 0;
+    i < 12 && contrastRatio(mixHexColors(fill, reflection, 0.5), foreground) < 4.75;
+    i++
+  )
+    reflection = mixHexColors(reflection, fill, 0.2);
   // The fixed scrim limits all overlapping glass highlights below this conservative peak.
   const peak = mixHexColors(fill, reflection, 0.5);
   const muted = paintHexOver(fill, colors.foregroundMuted);
