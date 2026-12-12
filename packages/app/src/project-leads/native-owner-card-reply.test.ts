@@ -38,3 +38,26 @@ test("routes explicit Korean owner decisions to one native, scoped, linked card 
   expect(nativeOnceAction(edit, "allow")?.id).toBe("yes");
   expect(nativeOnceAction({ ...edit, request: { ...edit.request, metadata: { options: [{ optionId: "forever", kind: "allow_always" }] } } }, "allow")).toBeUndefined();
 });
+
+
+test("only offers a nested worker card within the linked root's registered project task worktree", () => {
+  const manager = { ...lead("management"), metadata: {
+    [REMOTE_PROJECT_LEADS_KEY]: [{ serverId: "mini", workspaceId: "target", agentId: "sublead", title: "Project Lead" }],
+  } };
+  const book = session([["manager", manager]], []);
+  const mini = session([["sublead", lead("target")], ["worker", worker("mini", "task")]]);
+
+  const metadata = { workspaceKind: "worktree", workspacePurpose: "task", parentWorkspaceId: "target" };
+  expect(selectNativeOwnerCards("book", "manager", {
+    book, mini: { ...mini, workspaces: new Map([
+      ["target", { projectId: "project" }],
+      ["task", { ...metadata, projectId: "project" }],
+    ]) },
+  })).toMatchObject([{ workspaceId: "task", rootWorkspaceId: "target", rootAgentId: "sublead" }]);
+  expect(selectNativeOwnerCards("book", "manager", {
+    book, mini: { ...mini, workspaces: new Map([
+      ["target", { projectId: "project" }],
+      ["task", { ...metadata, projectId: "unrelated" }],
+    ]) },
+  })).toEqual([]);
+});
