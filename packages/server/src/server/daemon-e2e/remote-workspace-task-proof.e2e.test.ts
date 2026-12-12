@@ -24,7 +24,7 @@ test("a protected linked task is queued then recorded only after actual provider
   const agentClients = createTestAgentClients({
     onStartTurn: (prompt) => starts.push(String(prompt)),
     beforeTurnComplete: (prompt) => String(prompt).includes("hold-existing") ? busy :
-      String(prompt).includes("hold-assignment") ? assigned : Promise.resolve(),
+      /hold-assignment|hold-worker/u.test(String(prompt)) ? assigned : Promise.resolve(),
   });
   const book = await createTestPaseoDaemon({ agentClients });
   const mini = await createTestPaseoDaemon({ agentClients });
@@ -34,6 +34,8 @@ test("a protected linked task is queued then recorded only after actual provider
     localCredential: async () => (await readFile(join(daemon.paseoHome, "local-credential"), "utf8")).trim(),
   });
   const mcp = new Client({ name: "isolated-book-manager", version: "1" });
+  const miniMcp = new Client({ name: "isolated-mini-project-lead", version: "1" });
+  const unrelatedMcp = new Client({ name: "isolated-other-mini-lead", version: "1" });
   const a = direct(book);
   const b = direct(mini);
   const destination = mini.daemon.getServerId();
@@ -58,6 +60,20 @@ test("a protected linked task is queued then recorded only after actual provider
     });
     const workspaceId = (await b.fetchAgent(lead.id))!.agent.workspaceId!;
     const projectId = (await b.findWorkspace(workspaceId))!.projectId;
+    const unrelated = await b.createAgent({
+      cwd: mini.staticDir, workspaceId, provider: "claude", labels: { "paseo.role": "assistant" },
+    });
+    const signMini = Reflect.get(mini.daemon.agentManager, "mcpCallerTokenFor") as (id: string) => string;
+    const openMiniMcp = (client: Client, id: string) => client.connect(new StreamableHTTPClientTransport(
+      new URL(`http://127.0.0.1:${mini.port}/mcp/agents?callerAgentId=${id}`),
+      { requestInit: { headers: { Authorization: "Bearer " + signMini(id) } } },
+    ));
+    await Promise.all([openMiniMcp(miniMcp, lead.id), openMiniMcp(unrelatedMcp, unrelated.id)]);
+    const scopedWorker = (client: Client, assignmentId: string) => client.callTool({
+      name: "create_agent",
+      arguments: { provider: "claude/haiku", title: "Scoped worker", initialPrompt: "hold-worker", managementAssignmentId: assignmentId },
+    });
+
     await a.updateAgent(manager.id, { projectLeadLink: { projectLeadId: lead.id, serverId: destination, linked: true } });
     const readScope = {
       subject: { originServerId: origin, originAgentId: manager.id },
@@ -129,6 +145,8 @@ test("a protected linked task is queued then recorded only after actual provider
     await expect(dispatch({ ...tracked, prompt: "Different task" })).rejects.toMatchObject({ code: "permission_denied" });
     expect(starts.some((text) => text.includes(tracked.prompt))).toBe(false);
     expect(await readReceipt(tracked.assignmentId)).toMatchObject({ state: "queued" });
+    expect((await scopedWorker(miniMcp, tracked.assignmentId)).isError).toBe(true);
+    expect((await scopedWorker(unrelatedMcp, tracked.assignmentId)).isError).toBe(true);
     releaseExisting();
     await expect.poll(() => readReceipt(tracked.assignmentId), { timeout: 15000 }).toMatchObject({
       state: "accepted", turnId: expect.any(String),
@@ -138,6 +156,19 @@ test("a protected linked task is queued then recorded only after actual provider
     expect(JSON.stringify(await readReceipt(tracked.assignmentId))).not.toContain(credential);
     expect(JSON.stringify(await readReceipt(tracked.assignmentId))).not.toContain(tracked.prompt);
     await expect(dispatch(tracked)).resolves.toMatchObject({ state: "accepted" });
+    expect((await scopedWorker(unrelatedMcp, tracked.assignmentId)).isError).toBe(true);
+    const worker = await scopedWorker(miniMcp, tracked.assignmentId);
+    expect(worker.isError, JSON.stringify(worker.content)).not.toBe(true);
+    const childAgentId = (worker.structuredContent as { agentId: string }).agentId;
+    await expect.poll(async () => {
+      const records = JSON.parse(await readFile(join(mini.paseoHome, "finish-subscriptions.json"), "utf8")) as Array<{
+        childAgentId: string; remoteManagementAssignment?: unknown;
+      }>;
+      return records.find((record) => record.childAgentId === childAgentId)?.remoteManagementAssignment;
+    }, { timeout: 15_000 }).toMatchObject({
+      assignmentId: tracked.assignmentId, bindingId, managerServerId: origin, managerAgentId: manager.id,
+      leadServerId: destination, leadAgentId: lead.id, leadWorkspaceId: workspaceId, projectId,
+    });
     const revoked = { assignmentId: randomUUID(), prompt: "revoked-before-dispatch" };
     await expect(dispatch(revoked)).resolves.toMatchObject({ state: "queued" });
     await b.manageDelegatedOperation({ kind: "revoke", grantId: grant.grantId });
@@ -150,7 +181,7 @@ test("a protected linked task is queued then recorded only after actual provider
   } finally {
     releaseExisting();
     releaseAssigned();
-    await Promise.allSettled([a.close(), b.close(), transport.close(), mcp.close()]);
+    await Promise.allSettled([a.close(), b.close(), transport.close(), mcp.close(), miniMcp.close(), unrelatedMcp.close()]);
     await Promise.allSettled([book.close(), mini.close(), rm(directory, { recursive: true, force: true })]);
   }
 });

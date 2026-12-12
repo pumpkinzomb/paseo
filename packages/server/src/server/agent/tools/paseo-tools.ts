@@ -1,4 +1,4 @@
-import type { RemoteAssignmentReceipt } from "../remote-assignment-receipts.js";
+import type { AcceptedRemoteAssignmentReceipt, RemoteAssignmentReceipt, RemoteManagerAssignmentPin } from "../remote-assignment-receipts.js";
 import { dispatchTrackedRemoteWorkspaceTask } from "../remote-workspace-task-dispatch.js";
 import type { ManagementAssignmentPin } from "../finish-subscriptions/index.js";
 import { pinLinkedLocalManagementAssignment, validateLinkedLocalManagementAssignment } from "../finish-subscriptions/internal/management-admission.js";
@@ -201,6 +201,8 @@ export interface PaseoToolHostDependencies {
   agentCallerBound?: boolean;
   delegatedOperationControl?: OwnerDelegatedOperationControl<() => boolean, string>;
   onOriginRemoteAssignmentStaged?: (record: RemoteAssignmentReceipt) => void;
+  resolveAcceptedRemoteAssignment?: (id: string) => AcceptedRemoteAssignmentReceipt | null;
+  validateRemoteManagementAssignment?: (pin: RemoteManagerAssignmentPin, workerId?: string) => Promise<boolean>;
   projectLeadReports?: () => ProjectLeadReports;
   listLeadUsageReports?: (agentId: string) => Promise<UsageReportEntry[]>;
   ensureTaskDependencies?: (
@@ -3312,12 +3314,33 @@ function createToolCatalog(
   }
 
   // eslint-disable-next-line complexity -- Existing worker creation keeps one checked lifecycle path.
-  async function trustedWorkerAssignment(id: string) {
+  type WorkerAssignment =
+    | { local: ManagementAssignmentPin; remote?: never; projectId: string; serverId: string }
+    | { local?: never; remote: RemoteManagerAssignmentPin; projectId: string; serverId: string };
+  async function trustedWorkerAssignment(id: string): Promise<WorkerAssignment> {
     if (!(await authenticatedProjectLeadForDelegation()) || !callerAgentId)
       throw new PaseoToolInputError("No exact accepted management assignment.");
-    const pin = await finishSubscriptions().resolveManagementAssignment(callerAgentId, id);
-    if (!pin) throw new PaseoToolInputError("No exact accepted management assignment.");
-    return pin;
+    const local = await finishSubscriptions().resolveManagementAssignment(callerAgentId, id);
+    if (local) return { local, projectId: local.projectId, serverId: local.serverId };
+    const accepted = options.resolveAcceptedRemoteAssignment?.(id);
+    if (accepted) {
+      const sameForeground = () => {
+        const lead = agentManager.getAgent(callerAgentId);
+        return accepted.proof.leadServerId === options.serverId &&
+          accepted.proof.leadAgentId === callerAgentId &&
+          lead?.workspaceId === accepted.proof.leadWorkspaceId &&
+          lead.activeForegroundTurnId === accepted.turnId;
+      };
+      const remote = { ...accepted.proof, assignmentId: accepted.assignmentId };
+      if (sameForeground() && await options.validateRemoteManagementAssignment?.(remote) && sameForeground())
+        return { remote, projectId: remote.projectId, serverId: remote.leadServerId };
+    }
+    throw new PaseoToolInputError("No exact accepted management assignment.");
+  }
+  async function workerAssignmentCurrent(assignment: WorkerAssignment, workerId?: string) {
+    return assignment.local
+      ? finishSubscriptions().managementAssignmentCurrent(assignment.local)
+      : options.validateRemoteManagementAssignment?.(assignment.remote, workerId);
   }
   async function assertWorkerProject(workspaceId: string | undefined, projectId: string) {
     const workspace = workspaceId ? await options.workspaceRegistry?.get(workspaceId) : null;
@@ -3389,10 +3412,11 @@ function createToolCatalog(
         onCreated: ({ agentId }) => {
           createdAgentId = agentId;
         },
-        managementAssignment: assignment,
+        managementAssignment: assignment?.local,
+        remoteManagementAssignment: assignment?.remote,
         beforeInitialPrompt: async () => {
           await verifyPreviousWorker?.();
-          if (assignment && !(await finishSubscriptions().managementAssignmentCurrent(assignment)))
+          if (assignment && !(await workerAssignmentCurrent(assignment, createdAgentId)))
             throw new PaseoToolInputError("The management assignment is no longer active.");
           if (
             callerAgentId &&
@@ -3872,7 +3896,7 @@ function createToolCatalog(
       // Named before it is queued, so the subscription can follow this message across restarts.
       const messageId = callerAgentId ? randomUUID() : undefined;
       let managerToLead: ManagementAssignmentPin | null = null;
-      let leadToWorker: ManagementAssignmentPin | undefined;
+      let leadToWorker: WorkerAssignment | undefined;
       if (trackManagementAssignment || managementAssignmentId) {
         if (!notifying || !callerAgentId || !messageId || !options.serverId ||
             !options.workspaceRegistry || !options.projectRegistry ||
@@ -3912,7 +3936,9 @@ function createToolCatalog(
                 .register(
                   { childAgentId: agentId, callerAgentId, messageId, requireParentOwnership: Boolean(leadToWorker) },
                   true,
-                  managerToLead ? { managerToLead } : leadToWorker ? { leadToWorker } : undefined,
+                  managerToLead ? { managerToLead } :
+                    leadToWorker?.local ? { leadToWorker: leadToWorker.local } :
+                    leadToWorker?.remote ? { remoteLeadToWorker: leadToWorker.remote } : undefined,
                 );
             })()
           : undefined;
@@ -3979,7 +4005,7 @@ function createToolCatalog(
                   project: (id) => options.projectRegistry!.get(id),
                 }, managerToLead))) throw new PaseoToolInputError("The managing Lead link is no longer active.");
                 if (leadToWorker) {
-                  if (!(await finishSubscriptions().managementAssignmentCurrent(leadToWorker)))
+                  if (!(await workerAssignmentCurrent(leadToWorker, agentId)))
                     throw new PaseoToolInputError("The management assignment is no longer active.");
                   const worker = await agentStorage.get(agentId);
                   const parent = worker && getParentAddressFromLabels(worker.labels, leadToWorker.serverId);

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { writePrivateFileAtomicSync } from "../private-files.js";
 import type { RemoteWorkspaceTaskProof } from "./remote-workspace-task-proof.js";
 
-const proofSchema = z.strictObject({
+export const remoteWorkspaceTaskProofSchema = z.strictObject({
   bindingId: z.string(),
   managerServerId: z.string(),
   managerAgentId: z.string(),
@@ -14,10 +14,16 @@ const proofSchema = z.strictObject({
   leadWorkspaceId: z.string(),
   projectId: z.string(),
 });
+export const remoteManagerAssignmentPinSchema = remoteWorkspaceTaskProofSchema.extend({ assignmentId: z.uuid() });
+export type RemoteManagerAssignmentPin = z.infer<typeof remoteManagerAssignmentPinSchema>;
+
+export function sameRemoteManagerAssignment(left: RemoteManagerAssignmentPin, right: RemoteManagerAssignmentPin): boolean {
+  return JSON.stringify(remoteManagerAssignmentPinSchema.parse(left)) === JSON.stringify(remoteManagerAssignmentPinSchema.parse(right));
+}
 const receiptSchema = z.strictObject({
   assignmentId: z.uuid(),
   messageId: z.uuid(),
-  proof: proofSchema,
+  proof: remoteWorkspaceTaskProofSchema,
   fingerprint: z.string(),
   state: z.enum(["outcome_unknown", "queued", "rejected", "accepted"]),
   acceptedAt: z.iso.datetime().optional(),

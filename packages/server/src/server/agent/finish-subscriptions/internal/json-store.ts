@@ -1,3 +1,4 @@
+import { remoteManagerAssignmentPinSchema } from "../../remote-assignment-receipts.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -23,6 +24,7 @@ const recordsSchema = z.array(
     messageId: z.string().min(1).optional(),
     acceptedManagementAssignment: managementPin.optional(),
     managementAssignment: managementPin.optional(),
+    remoteManagementAssignment: remoteManagerAssignmentPinSchema.optional(),
   }),
 );
 

@@ -1,3 +1,4 @@
+import type { RemoteManagerAssignmentPin } from "../remote-assignment-receipts.js";
 import { setTimeout as pause } from "node:timers/promises";
 import { HostObservationError } from "../host-operations/index.js";
 import { randomUUID } from "node:crypto";
@@ -33,6 +34,7 @@ export interface ManagementAssignmentPin {
 export interface ManagementAssignmentAdmission {
   managerToLead?: ManagementAssignmentPin;
   leadToWorker?: ManagementAssignmentPin;
+  remoteLeadToWorker?: RemoteManagerAssignmentPin;
 }
 
 export interface FinishSubscription {
@@ -51,6 +53,7 @@ export interface FinishSubscription {
   messageId?: string;
   acceptedManagementAssignment?: ManagementAssignmentPin;
   managementAssignment?: ManagementAssignmentPin;
+  remoteManagementAssignment?: RemoteManagerAssignmentPin;
 }
 /**
  * Work that will start the child's next turn without a new prompt from the caller.
@@ -89,6 +92,7 @@ interface Dependencies extends FinishObservation {
   messages(): FinishMessages;
   callerIsActive(agentId: string): Promise<boolean>;
   validateManagementAssignment?(pin: ManagementAssignmentPin): Promise<boolean>;
+  validateRemoteManagementAssignment?(pin: RemoteManagerAssignmentPin, workerId: string): Promise<boolean>;
   serverId: string;
   logger: Logger;
   retryDelayMs?: number;
@@ -280,17 +284,21 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           if (!watch.pending || closed || watch.controller.signal.aborted) return;
           const manager = management.managerToLead;
           const worker = management.leadToWorker;
+          const remoteWorker = management.remoteLeadToWorker;
           if (manager && deps.validateManagementAssignment &&
               await deps.validateManagementAssignment(manager))
             record.acceptedManagementAssignment = manager;
           if (worker && await managementAssignmentCurrent(worker))
             record.managementAssignment = worker;
-          if (record.acceptedManagementAssignment || record.managementAssignment)
+          if (remoteWorker && await deps.validateRemoteManagementAssignment?.(remoteWorker, record.childAgentId))
+            record.remoteManagementAssignment = remoteWorker;
+          if (record.acceptedManagementAssignment || record.managementAssignment || record.remoteManagementAssignment)
             await deps.store.put(record);
         }).then(activate, (error) => {
           // A failed checkpoint never suppresses the original direct Lead's reports.
           delete record.acceptedManagementAssignment;
           delete record.managementAssignment;
+          delete record.remoteManagementAssignment;
           deps.logger.warn({ err: error }, "Could not persist accepted management assignment");
           activate();
         });
@@ -660,9 +668,13 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         if (closed) throw new Error("Finish subscriptions are closed");
         ensureMessageSubscription();
         if (management) {
-          const { managerToLead: manager, leadToWorker: worker } = management;
+          const { managerToLead: manager, leadToWorker: worker, remoteLeadToWorker: remoteWorker } = management;
           if (!pendingDispatch || input.serverId && input.serverId !== deps.serverId ||
-              Boolean(manager) === Boolean(worker) ||
+              [manager, worker, remoteWorker].filter(Boolean).length !== 1 ||
+              (remoteWorker && (remoteWorker.leadServerId !== deps.serverId ||
+                remoteWorker.managerServerId === deps.serverId ||
+                remoteWorker.leadAgentId !== input.callerAgentId || !input.requireParentOwnership ||
+                !(await deps.validateRemoteManagementAssignment?.(remoteWorker, input.childAgentId)))) ||
               (manager && (manager.serverId !== deps.serverId || manager.id !== input.messageId ||
                 manager.managerAgentId !== input.callerAgentId || manager.leadAgentId !== input.childAgentId)) ||
               (worker && (worker.serverId !== deps.serverId || worker.leadAgentId !== input.callerAgentId ||
@@ -673,6 +685,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           ...input,
           acceptedManagementAssignment: undefined,
           managementAssignment: undefined,
+          remoteManagementAssignment: undefined,
           serverId: normalizeServerId(input.serverId),
           id: randomUUID(),
         };
