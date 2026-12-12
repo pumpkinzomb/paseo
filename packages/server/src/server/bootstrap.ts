@@ -1824,9 +1824,22 @@ async function assemblePaseoDaemon({
       const parent = getParentAddressFromLabels(stored.labels, serverId);
       if (parent?.serverId !== serverId || parent.agentId !== outcome.pin.leadAgentId)
         return false;
-      const workspace = await workspaceRegistry.get(outcome.childWorkspaceId);
-      return Boolean(workspace && workspace.projectId === outcome.pin.projectId &&
-        workspace.archivedAt === null && !workspace.untrustedSource);
+      const visited = new Set<string>();
+      let id = outcome.childWorkspaceId;
+      while (!visited.has(id) && visited.size < 64) {
+        visited.add(id);
+        const workspace = await workspaceRegistry.get(id);
+        if (!workspace || workspace.projectId !== outcome.pin.projectId ||
+          workspace.archivedAt !== null || workspace.untrustedSource || workspace.background)
+          return false;
+        if (workspace.workspaceId === outcome.pin.leadWorkspaceId) return true;
+        if (workspace.kind !== "worktree" || workspace.workspacePurpose !== "task" ||
+          !workspace.parentWorkspaceId || (workspace.creatorAgent &&
+            (workspace.creatorAgent.serverId !== serverId || workspace.creatorAgent.agentId !== outcome.pin.leadAgentId)))
+          return false;
+        id = workspace.parentWorkspaceId;
+      }
+      return false;
     },
     isManagerRunning: (agentId) => agentManager.hasInFlightRun(agentId),
     wasDelivered: (agentId, messageId) => wsServer?.messageReceipts.wasCompleted({
