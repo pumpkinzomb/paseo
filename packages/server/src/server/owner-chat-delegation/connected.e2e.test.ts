@@ -308,7 +308,7 @@ test(
       const ids = { serverId, projectId: target.projectId, workspaceId: remote.id };
       const call = (client: Client, query: Record<string, string | number>, overrides = {}) =>
         client.callTool({
-          name: "inspect_remote_workspace_files",
+          name: "inspect_workspace_files",
           arguments: { ...ids, query, ...overrides },
         });
       const read = { kind: "read", relativePath: "src/test.ts" };

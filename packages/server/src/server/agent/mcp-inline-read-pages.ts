@@ -21,7 +21,7 @@ interface Entry {
 export function isInlineOrchestrationRead(tool: PaseoToolDefinition | undefined): boolean {
   return (
     // Remote file pagination must recheck the grant at the destination for every page.
-    tool?.name !== "inspect_remote_workspace_files" &&
+    tool?.name !== "inspect_workspace_files" &&
     tool?.group === "orchestration" &&
     (tool.permission === "daemon.read" || tool.permission === "workspace.read")
   );

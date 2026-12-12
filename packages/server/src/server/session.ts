@@ -117,6 +117,7 @@ import {
 } from "./owner-chat-delegation/project-edit-intent.js";
 import { parseOwnerChatDelegationIntent } from "./owner-chat-delegation/intent.js";
 import { grantConnectedOwnerChat } from "./owner-chat-delegation/connected.js";
+import { grantLocalWorkspaceReadFromChat, isLocalFileReadIntent } from "./owner-chat-delegation/local-read.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
 import {
   createWorkspaceBaseBranchService,
@@ -13778,12 +13779,13 @@ export class Session {
             this.authorization.allowsPermission("workspace.manage");
           const control = this.delegatedOperationControl;
           const hosts = this.connectedLeadHosts;
+          const localRead = this.serverId && isLocalFileReadIntent(chatDelegation, this.serverId);
           const lead =
             this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId));
           if (
             !owner() ||
             !control ||
-            !hosts ||
+            (!hosts && !localRead) ||
             !this.serverId ||
             !msg.messageId ||
             !lead ||
@@ -13793,13 +13795,19 @@ export class Session {
           )
             throw Error("소유자 계정으로 연결된 리드의 채팅에서 위임해 줘.");
           await guardedBeforeDispatch();
-          const result = await grantConnectedOwnerChat({
-            hosts,
+          const input = {
             control,
             origin: { serverId: this.serverId, agentId, trustedOwnerCurrent: owner },
             message: { text: msg.text, messageId: msg.messageId, containsFiles: false },
             signal: requestSignal,
-          });
+          };
+          const result = localRead
+            ? await grantLocalWorkspaceReadFromChat({
+                ...input,
+                projectRegistry: this.projectRegistry,
+                workspaceRegistry: this.workspaceRegistry,
+              })
+            : await grantConnectedOwnerChat({ ...input, hosts: hosts! });
           if (!result) throw Error("채팅에서 위임할 대상을 확인하지 못했어.");
           await this.agentManager.appendTimelineItem(agentId, {
             type: "user_message",
