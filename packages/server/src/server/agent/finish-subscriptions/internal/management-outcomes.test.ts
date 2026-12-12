@@ -9,6 +9,7 @@ import { createManagementOutcomes } from "./management-outcomes.js";
 const pin = {
   id: "assignment",
   managerAgentId: "manager",
+  ownerLinkId: "owner-link-1",
   leadAgentId: "project-lead",
   serverId: "same-host",
   leadWorkspaceId: "lead-workspace",
@@ -180,4 +181,18 @@ test("a crash after an uncertain dispatch retains the outcome for the manager wi
     await recovered.settled("manager");
     expect(f.offers).toHaveLength(2);
   } finally { await f.service.close(); await recovered?.close(); await f.close(); }
+});
+
+
+test("an occupied inbox explicitly rejects backpressure without evicting valid unresolved records", async () => {
+  const f = await fixture();
+  try {
+    f.service.stop("manager");
+    for (let number = 0; number < 64; number++)
+      await f.service.put({ ...terminal, observationId: "bounded-event-" + number });
+    await expect(f.service.put({ ...terminal, observationId: "overflow" }))
+      .rejects.toThrow("inbox is full; the original direct worker notification is retained");
+    expect(await f.service.list("manager")).toHaveLength(16);
+    expect(f.offers).toHaveLength(0);
+  } finally { await f.service.close(); await f.close(); }
 });

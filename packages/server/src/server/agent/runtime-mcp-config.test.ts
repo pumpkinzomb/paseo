@@ -155,6 +155,8 @@ test.each(["cursor", "claude", "codex"] as const)(
     const approved = runtimePaseoApprovalTools(config, "default");
     expect(approved).toContain("inspect_local_project");
     expect(approved).toContain("post_passive_lead_note");
+    expect(approved).toContain("list_management_outcomes");
+    expect(approved).toContain("acknowledge_management_outcome");
     expect(approved).not.toContain("send_agent_prompt");
 
     expect(approved).toContain("inspect_workspace_cleanup");

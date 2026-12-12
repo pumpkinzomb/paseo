@@ -8,6 +8,7 @@ import type { FinishMessages } from "../index.js";
 export const managementAssignmentPinSchema = z.object({
   id: z.string().min(1).max(128),
   managerAgentId: z.string().min(1).max(128),
+  ownerLinkId: z.string().min(1).max(128),
   leadAgentId: z.string().min(1).max(128),
   serverId: z.string().min(1).max(128),
   leadWorkspaceId: z.string().min(1).max(128),
@@ -174,12 +175,13 @@ export function createManagementOutcomes(deps: {
       if (input.childServerId !== input.pin.serverId || !(await currentAuthority(input)) ||
         (input.requestId && deps.hasLivePermission && !deps.hasLivePermission(input.childAgentId, input.requestId))) return;
       const id = createHash("sha256").update(JSON.stringify([
-        input.pin.id, input.childServerId, input.childAgentId, input.childWorkspaceId, input.event, input.requestId ?? input.observationId,
+        input.pin.id, input.pin.ownerLinkId, input.childServerId, input.childAgentId, input.childWorkspaceId, input.event, input.requestId ?? input.observationId,
       ])).digest("hex");
       await transaction((rows) => {
-        if (rows.some((row) => row.id === id) || rows.length >= 4096) return;
-        if (rows.filter((row) => row.pin.managerAgentId === input.pin.managerAgentId &&
-          row.state !== "handled").length >= 64) return;
+        if (rows.some((row) => row.id === id)) return;
+        if (rows.length >= 4096 || rows.filter((row) => row.pin.managerAgentId === input.pin.managerAgentId &&
+          row.state !== "handled").length >= 64)
+          throw Error("Addressed manager outcome inbox is full; the original direct worker notification is retained.");
         rows.push({ ...input, id, state: "recorded", attempts: 0, createdAt: now() });
       });
       void offer(id, true).catch(deps.onError);
