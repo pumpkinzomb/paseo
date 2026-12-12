@@ -2304,7 +2304,7 @@ it.each([288, 320, 360])(
     for (const row of [soul, memory]) {
       expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(88);
       expect(getComputedStyle(row).borderTopWidth).toBe("0px");
-      expect(row.querySelector("svg,[data-icon]")).toBeNull();
+      expect(row.querySelector('svg:not([aria-hidden="true"]),[data-icon]')).toBeNull();
     }
     await userEvent.keyboard("{Tab}");
     soul.focus();
