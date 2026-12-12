@@ -7,6 +7,7 @@ export type OwnerChatDelegationIntent = {
   action:
     | "workspace.conversation.archive"
     | "workspace.checkout.archive"
+    | "workspace.files.read"
     | "agent.model.update"
     | "agent.provider.switch";
 };
@@ -14,6 +15,7 @@ export type OwnerChatDelegationIntent = {
 const operation = {
   "대화 보관": "workspace.conversation.archive",
   "작업폴더 정리": "workspace.checkout.archive",
+  "파일 읽기": "workspace.files.read",
   "모델 변경": "agent.model.update",
   "프로바이더 변경": "agent.provider.switch",
 } as const;
@@ -23,11 +25,11 @@ export function parseOwnerChatDelegationIntent(text: string): OwnerChatDelegatio
   if (value.length > 405 || /[\r\n`<>\u0000-\u001F]/u.test(value)) return null;
   // Labels are quoted so an operation cannot absorb the names of a second target.
   const quoted =
-    /^(?:이 리드(?:에게|한테) )?"([^"]{1,90})"의? "(?:프로젝트 )?([^"]{1,90})"(?: 프로젝트)?(?: 안의 |에 있는 | )"([^"]{1,120})"(?: 작업| 세션)?의? (대화 보관|작업폴더 정리|모델 변경|프로바이더 변경)(?:을|를)? (?:맡겨\s?줘|위임해\s?줘)[.!]?$/u.exec(
+    /^(?:이 리드(?:에게|한테) )?"([^"]{1,90})"의? "(?:프로젝트 )?([^"]{1,90})"(?: 프로젝트)?(?: 안의 |에 있는 | )"([^"]{1,120})"(?: 작업| 세션)?의? (대화 보관|작업폴더 정리|파일 읽기|모델 변경|프로바이더 변경)(?:을|를)? (?:맡겨\s?줘|위임해\s?줘)[.!]?$/u.exec(
       value,
     );
   const natural =
-    /^([^"!?.,;:]{1,48}?)에서 ([^"!?.,;:]{1,75}?) 프로젝트의 ([^"!?.,;:]{1,95}?) (대화 보관|작업폴더 정리|모델 변경|프로바이더 변경)(?:을|를)? 이 리드(?:에게|한테) (?:맡겨\s?줘|위임해\s?줘)[.!]?$/u.exec(
+    /^([^"!?.,;:]{1,48}?)에서 ([^"!?.,;:]{1,75}?) 프로젝트의 ([^"!?.,;:]{1,95}?) (대화 보관|작업폴더 정리|파일 읽기|모델 변경|프로바이더 변경)(?:을|를)? 이 리드(?:에게|한테) (?:맡겨\s?줘|위임해\s?줘)[.!]?$/u.exec(
       value,
     );
   const match = quoted ?? natural;

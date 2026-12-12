@@ -492,7 +492,7 @@ export class ConnectedHosts {
     if (input.requireConfidential && !protectsDelegatedOperationCredential(row.connection)) {
       throw new HostError(
         "confidential_transport_required",
-        "Use an authenticated encrypted host route for delegated writes.",
+        "Use an authenticated encrypted host route for this delegated operation.",
         input.serverId,
       );
     }

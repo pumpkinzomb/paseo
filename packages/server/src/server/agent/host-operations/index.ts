@@ -103,6 +103,7 @@ export interface ToolHosts {
     serverId: string,
     action: (client: DaemonClient) => Promise<T>,
     signal?: AbortSignal,
+    permissions?: readonly DaemonPermission[],
   ): Promise<T>;
   use<T>(
     serverId: string,
@@ -211,7 +212,7 @@ export function createToolHosts(hosts: ConnectedHosts): ToolHosts {
     directory: () => hosts.list(),
     use: (serverId, action, signal, permissions) =>
       use(serverId, action, signal, false, permissions),
-    useConfidential: (serverId, action, signal) => use(serverId, action, signal, true),
+    useConfidential: (serverId, action, signal, permissions) => use(serverId, action, signal, true, permissions),
   };
 }
 

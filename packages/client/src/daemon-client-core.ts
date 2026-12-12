@@ -9563,6 +9563,18 @@ export class DaemonClientCore {
     );
   }
 
+  /** Authenticated host-to-host only. The scoped bearer stays in the daemon. */
+  async inspectDelegatedWorkspaceFiles(
+    input: Omit<Extract<SessionInboundMessage, { type: "workspace.delegated.files.request" }>, "type" | "requestId">,
+  ) {
+    if (!this.lastServerInfoMessage?.features?.delegatedWorkspaceFiles)
+      throw new Error("Connected host does not support delegated file reading; update that host.");
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.delegated.files.response">({
+      message: { type: "workspace.delegated.files.request", ...input },
+      timeout: 15_000,
+    });
+  }
+
   async previewWorkspaceCleanup(
     input: Pick<
       Extract<SessionInboundMessage, { type: "workspace.cleanup.preview.request" }>,

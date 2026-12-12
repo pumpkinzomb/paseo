@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 export const DELEGATED_OPERATION_ACTIONS = [
   "workspace.cleanup.inspect",
+  "workspace.files.read",
   "workspace.conversation.archive",
   "workspace.checkout.archive",
   "agent.model.update",

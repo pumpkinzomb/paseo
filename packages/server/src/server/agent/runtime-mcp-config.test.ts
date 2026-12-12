@@ -156,6 +156,7 @@ test.each(["cursor", "claude", "codex"] as const)(
     expect(approved).not.toContain("send_agent_prompt");
 
     expect(approved).toContain("inspect_workspace_cleanup");
+    expect(approved).toContain("inspect_remote_workspace_files");
     expect(approved).not.toContain("archive_workspace");
     expect(approved).not.toContain("archive_workspace_conversation");
   },

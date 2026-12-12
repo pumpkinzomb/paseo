@@ -262,6 +262,12 @@ export const PASEO_TOOL_CATALOG = {
     context: field("title", "workspaceId"),
     detail: { inputOrder: ["title", "workspaceId", "metadata"] },
   },
+  inspect_remote_workspace_files: {
+    label: "Inspect remote project files",
+    completedLabel: "Inspected remote project files",
+    context: field("workspaceId"),
+    detail: { inputOrder: ["serverId", "projectId", "workspaceId", "query"] },
+  },
   inspect_workspace_cleanup: {
     label: "Inspect cleanup candidates",
     completedLabel: "Inspected cleanup candidates",

@@ -80,6 +80,7 @@ import {
   inspectWorkspaceCleanupPage,
   resolveRegisteredCleanupScope,
 } from "./agent/tools/workspace-cleanup.js";
+import { inspectDelegatedWorkspaceFiles } from "./agent/tools/delegated-workspace-files.js";
 import { WorkspaceTaskFinalizer } from "./workspace-task-finalization.js";
 import { resolveTaskOwnership } from "./workspace-task-owner.js";
 import { assertNoTaskConsumers } from "./task-process-consumers.js";
@@ -3562,6 +3563,8 @@ export class Session {
       return this.handleGetHostMetrics(msg.requestId);
     }
     if (msg.type === "agent.lead-note.post.request") return this.handlePassiveLeadNote(msg, source);
+    if (msg.type === "workspace.delegated.files.request")
+      return this.handleDelegatedWorkspaceFiles(msg, source);
     if (msg.type === "delegated.agent.model.request")
       return this.handleDelegatedAgentModel(msg, source);
     if (msg.type === "delegated.agent.provider.switch.request")
@@ -4650,6 +4653,31 @@ export class Session {
       },
       source,
     );
+  }
+
+  private async handleDelegatedWorkspaceFiles(
+    request: Extract<SessionInboundMessage, { type: "workspace.delegated.files.request" }>,
+    source?: object,
+  ): Promise<void> {
+    const { scope, credential, query } = request;
+    const { projectId, workspaceId } = scope.target;
+    const assertGrant = () => {
+      const pin = this.delegatedOperationControl?.readGrantPin(credential, scope);
+      if (!source || this.isCleanedUp || !this.authorization.allowsPermission("workspace.read") || !pin)
+        throw Error("A current exact destination owner read grant is required.");
+      return pin;
+    };
+    const result = await inspectDelegatedWorkspaceFiles({
+      projectRegistry: this.projectRegistry,
+      workspaceRegistry: this.workspaceRegistry,
+      assertGrant,
+      signal: AbortSignal.timeout(10_000),
+    }, { projectId, workspaceId }, query);
+    assertGrant();
+    this.emitForSource({
+      type: "workspace.delegated.files.response",
+      payload: { requestId: request.requestId, projectId, workspaceId, result },
+    }, source);
   }
 
   private async handleDelegatedAgentModel(
@@ -13781,7 +13809,7 @@ export class Session {
           });
           await this.agentManager.appendTimelineItem(agentId, {
             type: "assistant_message",
-            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
+            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
           });
           return;
         }

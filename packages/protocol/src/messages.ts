@@ -2373,6 +2373,7 @@ export const DelegatedOperationScopeSchema = z
       .strict(),
     action: z.enum([
       "workspace.cleanup.inspect",
+      "workspace.files.read",
       "workspace.conversation.archive",
       "workspace.checkout.archive",
       "agent.model.update",
@@ -2398,6 +2399,53 @@ export const PassiveLeadNoteRequestSchema = z.strictObject({
   sourceAgentId: z.uuid(),
   noteId: z.uuid(),
   text: z.string().trim().min(1).max(2000),
+});
+export const DelegatedWorkspaceFilesQuerySchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("list"),
+    relativePath: z.string().max(1024).default(""),
+    offset: z.number().int().min(0).max(3000).default(0),
+  }),
+  z.strictObject({
+    kind: z.literal("read"),
+    relativePath: z.string().min(1).max(1024),
+    startLine: z.number().int().min(1).max(262145).default(1),
+  }),
+]);
+export const DelegatedWorkspaceFilesResultSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("list"),
+    relativePath: z.string(),
+    entries: z.array(z.strictObject({
+      name: z.string(),
+      kind: z.enum(["directory", "file"]),
+    })).max(24),
+    nextOffset: z.number().int().nullable(),
+  }),
+  z.strictObject({
+    kind: z.literal("read"),
+    relativePath: z.string(),
+    startLine: z.number().int(),
+    text: z.string().max(4000),
+    nextStartLine: z.number().int().nullable(),
+    clippedLine: z.boolean(),
+  }),
+]);
+export const DelegatedWorkspaceFilesRequestSchema = z.strictObject({
+  type: z.literal("workspace.delegated.files.request"),
+  requestId: z.string().min(1).max(256),
+  scope: DelegatedOperationScopeSchema,
+  credential: delegatedOperationCredential,
+  query: DelegatedWorkspaceFilesQuerySchema,
+});
+export const DelegatedWorkspaceFilesResponseSchema = z.strictObject({
+  type: z.literal("workspace.delegated.files.response"),
+  payload: z.strictObject({
+    requestId: z.string(),
+    projectId: delegatedOperationAtom,
+    workspaceId: delegatedOperationAtom,
+    result: DelegatedWorkspaceFilesResultSchema,
+  }),
 });
 export const DelegatedAgentModelRequestSchema = z
   .object({
@@ -5034,6 +5082,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DaemonClientsListRequestSchema,
   WorkspaceTaskCompletionRequestSchema,
   WorkspaceCleanupPreviewRequestSchema,
+  DelegatedWorkspaceFilesRequestSchema,
   WorkspaceCleanupArchiveRequestSchema,
   WorkspaceCleanupCheckoutArchiveRequestSchema,
   WorkspaceTaskFinalizationInspectRequestSchema,
@@ -5783,6 +5832,7 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceLeadAssociation: z.boolean().optional(),
         workspaceTaskFinalization: z.boolean().optional(),
         workspaceCleanupPreview: z.boolean().optional(),
+        delegatedWorkspaceFiles: z.boolean().optional(),
         workspaceTaskCompletion: z.boolean().optional(),
         workspaceTaskAcceptance: z.boolean().optional(),
         agentRecordDeletion: z.boolean().optional(),
@@ -9681,6 +9731,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DaemonClientsChangedSchema,
   WorkspaceTaskCompletionResponseSchema,
   WorkspaceCleanupPreviewResponseSchema,
+  DelegatedWorkspaceFilesResponseSchema,
   WorkspaceCleanupArchiveResponseSchema,
   WorkspaceCleanupCheckoutArchiveResponseSchema,
   WorkspaceTaskFinalizationInspectResponseSchema,

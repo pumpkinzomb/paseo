@@ -14,6 +14,7 @@ interface OwnerDelegatedOperationControlOptions<OwnerSource, AgentBinding> {
   readonly boundAgentId: (caller: AgentBinding) => string | null;
   /** Destination resolves the exact registered handle itself, never an input filesystem path. */
   readonly registeredTarget: (target: DelegatedOperationTarget) => Promise<boolean>;
+  readonly captureReadTarget?: (target: DelegatedOperationTarget) => Promise<string>;
   readonly registeredLead: (agentId: string) => Promise<boolean>;
 }
 
@@ -24,6 +25,7 @@ interface OwnerDelegatedOperationControlOptions<OwnerSource, AgentBinding> {
  */
 export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
   private readonly authority: DelegatedOperationGrants<OwnerSource>;
+  private readonly readPins = new Map<string, { pin: string; expiresAt: number }>();
   private readonly custody: DelegatedOperationCustody<OwnerSource, AgentBinding>;
 
   constructor(
@@ -45,7 +47,18 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
       !(await this.options.registeredTarget(scope.target))
     )
       throw Error("Delegation target is not an exact registered destination resource");
-    return this.authority.issue(owner, scope, durationMs);
+    const pin =
+      scope.action === "workspace.files.read"
+        ? await this.options.captureReadTarget?.(scope.target)
+        : undefined;
+    if (scope.action === "workspace.files.read" && !pin)
+      throw Error("The selected workspace cannot be pinned for reading.");
+    const issued = this.authority.issue(owner, scope, durationMs);
+    for (const [id, item] of this.readPins) {
+      if (item.expiresAt <= Date.now()) this.readPins.delete(id);
+    }
+    if (pin) this.readPins.set(issued.grant.grantId, { pin, expiresAt: issued.grant.expiresAt });
+    return issued;
   }
 
   async adopt(owner: OwnerSource, grant: DelegatedOperationGrant, credential: string) {
@@ -61,7 +74,9 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
   }
 
   revoke(owner: OwnerSource, grantId: string): boolean {
-    return this.authority.revoke(owner, grantId);
+    const removed = this.authority.revoke(owner, grantId);
+    if (removed) this.readPins.delete(grantId);
+    return removed;
   }
 
   forget(owner: OwnerSource, grantId: string): boolean {
@@ -73,6 +88,16 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
       resolvedScope.target.destinationServerId === this.options.serverId &&
       !!this.authority.verify(credential, resolvedScope)
     );
+  }
+
+  readGrantPin(credential: string, scope: DelegatedOperationScope): string | null {
+    if (
+      scope.action !== "workspace.files.read" ||
+      scope.target.destinationServerId !== this.options.serverId
+    )
+      return null;
+    const grant = this.authority.verify(credential, scope);
+    return (grant && this.readPins.get(grant.grantId)?.pin) || null;
   }
 
   runForBoundAgent<T>(

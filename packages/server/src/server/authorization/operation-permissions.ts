@@ -12,6 +12,7 @@ export type PermissionRequirement =
 const INBOUND_PERMISSION = {
   "workspace.taskCompletion.declare.request": "workspace.manage",
   "workspace.cleanup.preview.request": "workspace.read",
+  "workspace.delegated.files.request": "workspace.read",
   "workspace.cleanup.archive.request": "workspace.write",
   "workspace.cleanup.checkout.archive.request": "workspace.write",
   "workspace.taskFinalization.inspect.request": "workspace.manage",
@@ -310,6 +311,7 @@ const INBOUND_PERMISSION = {
 const OUTBOUND_PERMISSION = {
   "workspace.taskCompletion.declare.response": "workspace.manage",
   "workspace.cleanup.preview.response": "workspace.read",
+  "workspace.delegated.files.response": "workspace.read",
   "workspace.cleanup.archive.response": "workspace.write",
   "workspace.cleanup.checkout.archive.response": "workspace.write",
   "workspace.taskFinalization.inspect.response": "workspace.manage",
