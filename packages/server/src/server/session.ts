@@ -4841,6 +4841,7 @@ export class Session {
             op.readScope,
             op.scriptName,
             op.durationMs,
+            op.taskObservation,
           );
           break;
         case "adopt":

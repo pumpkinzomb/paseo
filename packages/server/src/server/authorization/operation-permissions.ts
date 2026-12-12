@@ -12,6 +12,7 @@ export type PermissionRequirement =
 const INBOUND_PERMISSION = {
   "workspace.taskCompletion.declare.request": "workspace.manage",
   "workspace.cleanup.preview.request": "workspace.read",
+  "workspace.task.observe.prove.request": "workspace.read",
   "workspace.delegated.files.request": "workspace.read",
   "workspace.delegated.files.edit.request": "workspace.write",
   "workspace.delegated.script.start.request": "workspace.write",
@@ -311,6 +312,7 @@ const INBOUND_PERMISSION = {
 } as const satisfies Record<InboundOperation, PermissionRequirement>;
 
 const OUTBOUND_PERMISSION = {
+  "workspace.task.observe.prove.response": "workspace.read",
   "workspace.taskCompletion.declare.response": "workspace.manage",
   "workspace.cleanup.preview.response": "workspace.read",
   "workspace.delegated.files.response": "workspace.read",

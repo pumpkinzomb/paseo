@@ -2393,6 +2393,18 @@ export const DelegatedOperationGrantSchema = z
   })
   .strict();
 const delegatedOperationCredential = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const RemoteWorkspaceTaskProofRequestSchema = z.strictObject({
+  type: z.literal("workspace.task.observe.prove.request"),
+  requestId: z.string().min(1).max(256),
+  scope: DelegatedOperationScopeSchema,
+  credential: delegatedOperationCredential,
+  bindingId: z.string().regex(/^[a-f0-9-]{32,64}$/u),
+  leadAgentId: z.uuid(),
+});
+export const RemoteWorkspaceTaskProofResponseSchema = z.strictObject({
+  type: z.literal("workspace.task.observe.prove.response"),
+  payload: z.strictObject({ requestId: z.string(), verified: z.literal(true) }),
+});
 export const PassiveLeadNoteRequestSchema = z.strictObject({
   type: z.literal("agent.lead-note.post.request"),
   requestId: z.string().min(1).max(256),
@@ -2525,6 +2537,7 @@ export const DelegatedOperationControlRequestSchema = z
         .strict(),
       z.strictObject({
         kind: z.literal("issue-workspace-task"),
+        taskObservation: z.literal(true).optional(),
         readScope: DelegatedOperationScopeSchema,
         scriptName: z.string().min(1).max(120).optional(),
         durationMs: z.number().int().min(1).max(28800000),
@@ -5145,6 +5158,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceTaskCompletionRequestSchema,
   WorkspaceCleanupPreviewRequestSchema,
   DelegatedWorkspaceFilesRequestSchema,
+  RemoteWorkspaceTaskProofRequestSchema,
   DelegatedWorkspaceEditRequestSchema,
   WorkspaceCleanupArchiveRequestSchema,
   WorkspaceCleanupCheckoutArchiveRequestSchema,
@@ -5898,6 +5912,7 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceTaskFinalization: z.boolean().optional(),
         workspaceCleanupPreview: z.boolean().optional(),
         delegatedWorkspaceFiles: z.boolean().optional(),
+        remoteWorkspaceTaskProof: z.boolean().optional(),
         delegatedWorkspaceEdit: z.boolean().optional(),
         delegatedWorkspaceScriptStart: z.boolean().optional(),
         workspaceTaskCompletion: z.boolean().optional(),
@@ -9820,6 +9835,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceTaskCompletionResponseSchema,
   WorkspaceCleanupPreviewResponseSchema,
   DelegatedWorkspaceFilesResponseSchema,
+  RemoteWorkspaceTaskProofResponseSchema,
   DelegatedWorkspaceEditResponseSchema,
   WorkspaceCleanupArchiveResponseSchema,
   WorkspaceCleanupCheckoutArchiveResponseSchema,

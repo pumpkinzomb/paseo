@@ -1,3 +1,4 @@
+import { verifyRemoteWorkspaceTaskProof } from "./agent/remote-workspace-task-proof.js";
 import {
   FrameTransport,
   FrameTransportProtocolError,
@@ -245,6 +246,7 @@ interface WebSocketConnectionIdentity {
   transport: "direct" | "relay" | "hub";
   peer: "loopback" | "local_ipc" | "external";
   browserOrigin: boolean;
+  tls?: true;
   host?: string;
   origin?: string;
   userAgent?: string;
@@ -743,6 +745,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly pendingConnections: Map<WebSocketLike, PendingConnection> = new Map();
   private readonly sessions: Map<WebSocketLike, SessionConnection> = new Map();
   private readonly socketLocalEndpoints = new WeakMap<object, string>();
+  private readonly hostChannelParents = new WeakMap<WebSocketLike, WebSocketLike>();
   private readonly socketViaSessionIds = new WeakMap<WebSocketLike, string>();
   private readonly socketIdentities: Map<WebSocketLike, WebSocketConnectionIdentity> = new Map();
   private readonly externalSessionsByKey: Map<string, ReconnectableSessionConnection> = new Map();
@@ -2847,6 +2850,7 @@ export class VoiceAssistantWebSocketServer {
         projectLeadLinks: true,
         projectLeadHierarchy: true,
         projectLeadReports: true,
+        remoteWorkspaceTaskProof: true,
         projectLeadWorkerReports: true,
         maintenanceLeadRoute: true,
         avatarExpressions: true,
@@ -3863,6 +3867,7 @@ export class VoiceAssistantWebSocketServer {
         bufferedAmount: () => this.socketBufferedAmount(ws),
         delivery: connection.session.delivery,
         admit: (socket, permissions) => {
+          this.hostChannelParents.set(socket, ws);
           this.socketViaSessionIds.set(socket, connection.session.getSessionId());
           return this.attachSocket(socket, undefined, undefined, false, {
             principalId: connection.principalId,
@@ -3884,6 +3889,57 @@ export class VoiceAssistantWebSocketServer {
     activeConnection: SessionConnection,
     message: Extract<WSInboundMessage, { type: "session" }>,
   ): Promise<void> {
+    if (message.message.type === "workspace.task.observe.prove.request") {
+      const request = message.message;
+      const { session } = activeConnection;
+      await session.delivery.request(ws, request, async () => {
+        const conduit = session.getHostSourceId();
+        const parts = conduit.split(":");
+        const assertProtectedRouteCurrent = () => {
+          const parent = this.hostChannelParents.get(ws);
+          const transport = parent && this.socketIdentities.get(parent);
+          const protectedTransport = transport &&
+            (transport.securityMode === "protected" || transport.tls === true ||
+              (transport.transport === "direct" && transport.peer !== "external"));
+          if (
+            !parent || parent.readyState !== 1 || !protectedTransport ||
+            this.connectionLifecycle !== "accepting" ||
+            !(ws instanceof VirtualHostSocket) ||
+            ws.readyState !== 1 ||
+            this.sessions.get(ws) !== activeConnection ||
+            !session.isRouted() ||
+            session.getHostSourceId() !== conduit ||
+            !session.allowsInbound(request) ||
+            parts.length !== 4 ||
+            parts[0] !== "route" ||
+            parts[3] !== "mcp"
+          ) throw Error("Protected management task route required");
+        };
+        try {
+          assertProtectedRouteCurrent();
+          const control = this.delegatedOperationControl;
+          if (!control) throw Error("Task proof service unavailable");
+          await verifyRemoteWorkspaceTaskProof({
+            localServerId: this.serverId,
+            connection: { serverId: decodeURIComponent(parts[2]!), conduit },
+            assertProtectedRouteCurrent,
+            reports: this.projectLeadReports,
+            verifyRemoteWorkspaceTask: (...args) => control.verifyRemoteWorkspaceTask(...args),
+          }, request);
+          void session.delivery.reply({
+            type: "workspace.task.observe.prove.response",
+            payload: { requestId: request.requestId, verified: true },
+          });
+        } catch {
+          void session.delivery.reply({
+            type: "rpc_error",
+            payload: { requestId: request.requestId, requestType: request.type,
+              code: "permission_denied", error: "Current exact remote management task proof required." },
+          });
+        }
+      });
+      return;
+    }
     if (message.message.type === "projectLead.reports.sync.request") {
       const request = message.message;
       const { session } = activeConnection;
@@ -4459,6 +4515,7 @@ export class VoiceAssistantWebSocketServer {
 }
 
 interface SocketRequestMetadata {
+  tls?: true;
   localEndpoint?: string;
   host?: string;
   origin?: string;
@@ -4475,6 +4532,7 @@ function createWebSocketConnectionIdentity(
     transport: metadata?.transport ?? "direct",
     peer: resolveConnectionPeer(requestMetadata, metadata),
     browserOrigin: requestMetadata.origin !== undefined,
+    ...(requestMetadata.tls ? { tls: true } : {}),
     ...(requestMetadata.host ? { host: requestMetadata.host } : {}),
     ...(requestMetadata.origin ? { origin: requestMetadata.origin } : {}),
     ...(requestMetadata.userAgent ? { userAgent: requestMetadata.userAgent } : {}),
@@ -4575,6 +4633,7 @@ function extractSocketRequestMetadata(request: unknown): SocketRequestMetadata {
     };
     url?: unknown;
     socket?: {
+      encrypted?: unknown;
       remoteAddress?: unknown;
       localAddress?: unknown;
       localPort?: unknown;
@@ -4589,6 +4648,7 @@ function extractSocketRequestMetadata(request: unknown): SocketRequestMetadata {
     typeof record.socket?.remoteAddress === "string" ? record.socket.remoteAddress : undefined;
 
   return {
+    ...(record.socket?.encrypted === true ? { tls: true as const } : {}),
     ...(typeof record.socket?.localAddress === "string" &&
     typeof record.socket.localPort === "number"
       ? { localEndpoint: `${record.socket.localAddress}:${record.socket.localPort}` }
