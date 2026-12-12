@@ -133,7 +133,13 @@ describe("DaemonConfigStore", () => {
     expect(loadPersistedConfig(home).daemon?.leadPersona).toBeUndefined();
     const changed: unknown[] = [];
     store.onFieldChange("leadPersona", (value) => changed.push(value));
+    expect(store.profileWireConfig().leadPersonaUpdatedAt).toBeUndefined();
     await store.patch({ leadPersona: "써니 사용자 설정" });
+    const editedAt = store.profileWireConfig().leadPersonaUpdatedAt;
+    expect(typeof editedAt).toBe("string");
+    expect(new DaemonConfigStore(home, { ...store.get() }).profileWireConfig().leadPersonaUpdatedAt).toBe(editedAt);
+    await store.patch({ leadPersona: "써니 사용자 설정" });
+    expect(store.profileWireConfig().leadPersonaUpdatedAt).toBe(editedAt);
     expect(toWireDaemonConfig(store.get()).leadPersona).toBe("써니 사용자 설정");
     expect(loadPersistedConfig(home).daemon?.leadPersona).toBe("써니 사용자 설정");
     expect(loadConfig(home, { env: {} }).leadPersona).toBe("써니 사용자 설정");

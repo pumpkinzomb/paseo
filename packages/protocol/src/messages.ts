@@ -2280,6 +2280,7 @@ export const OwnerMemoryResponseMessageSchema = z
       requestId: z.string(),
       memory: OwnerMemorySnapshotSchema.nullable(),
       error: z.string().nullable(),
+      lastChangedAt: z.iso.datetime().optional(),
     }),
   })
   .strict();

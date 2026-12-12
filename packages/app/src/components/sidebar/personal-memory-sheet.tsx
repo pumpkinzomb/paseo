@@ -9,6 +9,7 @@ import type {
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { ProfileSectionIntro } from "@/avatar/profile-section-intro";
 import { Button } from "@/components/ui/button";
+import { ProfileMarkdownEditor, ProfileMarkdownText } from "./profile-markdown";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { confirmDialog } from "@/utils/confirm-dialog";
 
@@ -133,8 +134,10 @@ export function PersonalMemorySheet({
               />
             </Field>
             <Field label={t("leadIdentity.memory.value")}>
-              <FormTextInput
-                initialValue={textInput}
+              <ProfileMarkdownEditor
+                compactTools
+                testID="lead-memory-text"
+                text={textInput}
                 resetKey={reset}
                 onChangeText={setText}
                 multiline
@@ -168,9 +171,8 @@ export function PersonalMemorySheet({
             </View>
             {snapshot.entries.map((entry) => (
               <View key={entry.key} style={styles.panel}>
-                <Text selectable style={styles.text}>
-                  {entry.key}: {entry.text}
-                </Text>
+                <Text selectable style={styles.heading}>{entry.key}</Text>
+                <ProfileMarkdownText text={entry.text} />
                 <Text selectable style={styles.detail}>
                   {t(
                     entry.source.kind === "settings"

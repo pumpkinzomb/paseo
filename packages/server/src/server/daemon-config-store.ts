@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writePrivateFileAtomic } from "./private-files.js";
 import { resolveLeadPersona } from "./default-assistant/persona.js";
 import { resolveNativeAvatarSpeechCredential } from "./speech/providers/openai/config.js";
 import type { createDaemonListeners } from "./listeners.js";
@@ -642,7 +646,13 @@ export interface DaemonPasswordReloadOwner {
   reloadFromPersisted(persistedHash: string | undefined): { changed: boolean };
 }
 
+type LeadPersonaEdit = { fingerprint: string; at: string };
+function leadPersonaFingerprint(persona?: string) {
+  return createHash("sha256").update(resolveLeadPersona(persona)).digest("hex");
+}
+
 export class DaemonConfigStore {
+  private leadPersonaEdit?: LeadPersonaEdit;
   private mutations: Promise<unknown> = Promise.resolve();
   private current: MutableDaemonConfig;
   private readonly paseoHome: string;
@@ -670,6 +680,7 @@ export class DaemonConfigStore {
     } = {},
   ) {
     this.paseoHome = paseoHome;
+    this.leadPersonaEdit = this.readLeadPersonaEdit();
     this.logger = getLogger(logger);
     this.relayEnabledMutable = options.relayEnabledMutable ?? true;
     this.reloadSource = options.reloadSource;
@@ -685,6 +696,37 @@ export class DaemonConfigStore {
 
   public get(): MutableDaemonConfig {
     return this.current;
+  }
+
+  private readLeadPersonaEdit(): LeadPersonaEdit | undefined {
+    try {
+      const record = JSON.parse(readFileSync(join(this.paseoHome, "lead-persona-edit-v1.json"), "utf8"));
+      if (typeof record?.fingerprint === "string" && /^[a-f0-9]{64}$/.test(record.fingerprint) &&
+          typeof record?.at === "string" && Number.isFinite(Date.parse(record.at))) return record;
+    } catch {
+      // Older and manually edited profiles have no trustworthy field-level date.
+    }
+  }
+
+  public profileWireConfig(config = this.current): MutableDaemonConfig {
+    const edit = this.leadPersonaEdit;
+    return toWireDaemonConfig({
+      ...config,
+      ...(edit && edit.fingerprint === leadPersonaFingerprint(config.leadPersona)
+        ? { leadPersonaUpdatedAt: edit.at }
+        : {}),
+    });
+  }
+
+  private async recordLeadPersonaEdit(persona?: string) {
+    const edit = { fingerprint: leadPersonaFingerprint(persona), at: new Date().toISOString() };
+    this.leadPersonaEdit = undefined;
+    try {
+      await writePrivateFileAtomic(join(this.paseoHome, "lead-persona-edit-v1.json"), JSON.stringify(edit) + "\n");
+      this.leadPersonaEdit = edit;
+    } catch {
+      this.logger?.info({}, "Could not record the Lead persona update date");
+    }
   }
 
   /** Server-only reuse, gated by the requesting renderer's explicit native-avatar lease. */
@@ -776,6 +818,8 @@ export class DaemonConfigStore {
     );
 
     const configChanged = !isEqualValue(this.current, next);
+    const personaChanged = patch.leadPersona !== undefined &&
+      leadPersonaFingerprint(this.current.leadPersona) !== leadPersonaFingerprint(next.leadPersona);
 
     // A replaced API key leaves the speech view unchanged, so a speech patch always persists.
     // Profiles held folded in memory may still be on disk with `featureValues`; saving them writes `options`.
@@ -806,6 +850,7 @@ export class DaemonConfigStore {
     }
     this.lastKnownPersisted = knownNext;
     if (speechChanged) this.speechOwner?.apply(knownNext);
+    if (personaChanged) await this.recordLeadPersonaEdit(next.leadPersona);
 
     return this.current;
   }

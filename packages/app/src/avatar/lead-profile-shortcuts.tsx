@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { Pencil } from "lucide-react-native";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
@@ -7,6 +7,8 @@ import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles"
 import { useTranslation } from "react-i18next";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { HostIdentity } from "@/components/sidebar/sidebar-lead-identity";
+import { useHostFeature } from "@/runtime/host-features";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useSessionStore } from "@/stores/session-store";
 import { profileGlassPalette } from "./profile-glass-palette";
 import { ProfilePanelCurrent } from "./profile-panel-current";
@@ -84,6 +86,66 @@ export function LeadProfileName({ scope }: { scope: AvatarScope }) {
   );
 }
 
+type ProfileDates = { identity?: string; memory?: string };
+function realProfileDate(value: unknown): string | undefined {
+  return typeof value === "string" && value.includes("T") && Number.isFinite(Date.parse(value))
+    ? value
+    : undefined;
+}
+
+function useProfileDates(serverId: string, active: boolean): ProfileDates {
+  const source = useHostRuntimeClient(serverId);
+  const online = useHostRuntimeIsConnected(serverId);
+  const identitySupported = useHostFeature(serverId, "leadIdentitySettings");
+  const memorySupported = useHostFeature(serverId, "ownerMemory");
+  const [state, setState] = useState<{ host: string; dates: ProfileDates }>();
+  const fetch = useStableEvent(async () => {
+    if (!source) return {};
+    const [identity, memory] = await Promise.all([
+      identitySupported
+        ? source
+            .getDaemonConfig()
+            .then(({ config }) => realProfileDate(config.leadPersonaUpdatedAt))
+            .catch(() => undefined)
+        : undefined,
+      memorySupported
+        ? source
+            .manageOwnerMemory({ kind: "read" })
+            .then((snapshot) =>
+              "lastChangedAt" in snapshot ? realProfileDate(snapshot.lastChangedAt) : undefined,
+            )
+            .catch(() => undefined)
+        : undefined,
+    ]);
+    return { identity, memory };
+  });
+  const available = Boolean(source);
+  useEffect(() => {
+    if (!active || !online || !available || (!identitySupported && !memorySupported)) return;
+    let cancelled = false;
+    void fetch().then((dates) => {
+      if (!cancelled) setState({ host: serverId, dates });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, available, online, identitySupported, memorySupported, serverId, fetch]);
+  return state?.host === serverId && online
+    ? {
+        identity: identitySupported ? state.dates.identity : undefined,
+        memory: memorySupported ? state.dates.memory : undefined,
+      }
+    : {};
+}
+
+function formatProfileDate(date: string, language: string) {
+  return new Intl.DateTimeFormat(language, {
+    year: "2-digit",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(date));
+}
+
 export function LeadProfileShortcuts({
   serverId,
   embedded = false,
@@ -91,7 +153,7 @@ export function LeadProfileShortcuts({
   serverId: string;
   embedded?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const host = useSessionStore((s) => s.sessions[serverId]?.serverInfo?.hostname) ?? serverId;
   // Stylesheet callbacks receive CSS var() tokens on web. The hook reads the
   // actual scoped theme and subscribes to updates, so color arithmetic sees hex.
@@ -106,6 +168,7 @@ export function LeadProfileShortcuts({
     [colors.surfaceWorkspace, colors.foreground, colors.foregroundMuted, colors.accent],
   );
   const [open, setOpen] = useState<"identity" | "memory" | null>(null);
+  const dates = useProfileDates(serverId, open === null);
   const close = useCallback(() => setOpen(null), []);
   const identity = useCallback(() => setOpen("identity"), []);
   const memory = useCallback(() => setOpen("memory"), []);
@@ -117,27 +180,40 @@ export function LeadProfileShortcuts({
             ["identity", "avatar.soulShortcut", "avatar.soulHint", "avatar.editSoul"],
             ["memory", "leadIdentity.memory.title", "avatar.memoryHint", "avatar.openMemory"],
           ] as const
-        ).map(([section, label, hint, action]) => (
-          <PressHighlight
-            key={section}
-            accessibilityRole="button"
-            accessibilityLabel={t(label)}
-            accessibilityHint={t(hint)}
-            testID={`lead-profile-${section}`}
-            onPress={section === "identity" ? identity : memory}
-            style={[styles.action, { backgroundColor: palette[section].fill }]}
-            highlightStyle={styles.actionHighlighted}
-          >
-            <ProfilePanelCurrent top={0} tone={section} />
-            <View style={styles.titleRow}>
-              <Text style={styles.label}>{t(label)}</Text>
-              <Text style={[styles.actionWord, { color: palette[section].secondary }]}>
-                {t(action)}
-              </Text>
-            </View>
-            <Text style={[styles.hint, { color: palette[section].secondary }]}>{t(hint)}</Text>
-          </PressHighlight>
-        ))}
+        ).map(([section, label, hint, action]) => {
+          const knownDate = dates[section];
+          const date = knownDate ? formatProfileDate(knownDate, i18n.language) : undefined;
+          return (
+            <PressHighlight
+              key={section}
+              accessibilityRole="button"
+              accessibilityLabel={t(label)}
+              accessibilityHint={t(hint)}
+              testID={`lead-profile-${section}`}
+              onPress={section === "identity" ? identity : memory}
+              style={[styles.action, { backgroundColor: palette[section].fill }]}
+              highlightStyle={styles.actionHighlighted}
+            >
+              <ProfilePanelCurrent top={0} tone={section} />
+              <View style={styles.titleRow}>
+                <Text style={styles.label}>{t(label)}</Text>
+                <Text style={[styles.actionWord, { color: palette[section].secondary }]}>
+                  {t(action)}
+                </Text>
+              </View>
+              <Text style={[styles.hint, { color: palette[section].secondary }]}>{t(hint)}</Text>
+              {date ? (
+                <Text
+                  testID={"lead-profile-" + section + "-date"}
+                  accessibilityLabel={t("avatar.profileLastUpdated", { date })}
+                  style={[styles.date, { color: palette[section].secondary }]}
+                >
+                  {date}
+                </Text>
+              ) : null}
+            </PressHighlight>
+          );
+        })}
       </View>
       <Text style={styles.scope}>{t("avatar.soulScope")}</Text>
       <Text style={styles.scopeMemory}>{t("avatar.memoryScope")}</Text>
@@ -220,6 +296,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     lineHeight: Math.round(theme.fontSize.sm * 1.5),
   },
+  date: { marginTop: 8, fontSize: theme.fontSize.sm, fontVariant: ["tabular-nums"] },
   scope: {
     marginTop: 16,
     marginHorizontal: 16,

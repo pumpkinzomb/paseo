@@ -13,7 +13,8 @@ const state = vi.hoisted(() => ({
   confirm: vi.fn(),
   memory: vi.fn(),
 }));
-vi.mock("react-i18next", () => ({
+vi.mock("react-i18next", async (original) => ({
+  ...(await original<typeof import("react-i18next")>()),
   useTranslation: () => ({
     i18n: { language: "en" },
     t: (key: string, values?: { count: number; maximum: number }) =>
@@ -199,7 +200,8 @@ it("edits owner memory with the current revision and shows its source", async ()
   );
   render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
   fireEvent.click(screen.getByText("leadIdentity.memory.title"));
-  await screen.findByText(/style: brief/);
+  await screen.findByText("style");
+  await screen.findByText("brief");
   expect(screen.getByText(/leadIdentity.memory.chatSource/)).toBeTruthy();
   fireEvent.click(screen.getByText("leadIdentity.memory.edit"));
   fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "two sentences" } });
@@ -274,7 +276,7 @@ it("uses themed foreground and surfaces for Personal Memory copy and suggestions
   });
   render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
   fireEvent.click(screen.getByText("leadIdentity.memory.title"));
-  const entry = await screen.findByText("style: brief");
+  const entry = await screen.findByText("brief");
   const read = (text: string) => getComputedStyle(screen.getByText(text)).color;
   expect(getComputedStyle(entry).color).toBe("rgb(17, 17, 17)");
   expect(read("leadIdentity.proactive.title")).toBe("rgb(17, 17, 17)");
@@ -302,7 +304,8 @@ it("opens host memory directly and edits the loaded revision without loading ide
     ],
   });
   render(<HostIdentity serverId="host" name="Mac" initialSection="memory" onClose={close} />);
-  await screen.findByText("tone: concise");
+  await screen.findByText("tone");
+  await screen.findByText("concise");
   expect(state.memory).toHaveBeenCalledWith({ kind: "read" });
   expect(state.get).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("leadIdentity.memory.delete"));

@@ -5,7 +5,8 @@ import { StyleSheet } from "react-native-unistyles";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { ProfileSectionIntro } from "@/avatar/profile-section-intro";
 import { Button } from "@/components/ui/button";
-import { Field, FormTextInput } from "@/components/ui/form-field";
+import { ProfileMarkdownEditor } from "./profile-markdown";
+import { Field } from "@/components/ui/form-field";
 import { useFetchQuery } from "@/data/query";
 import { useHosts, useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useHostFeature } from "@/runtime/host-features";
@@ -294,8 +295,8 @@ function IdentityEditor({
           label={t("leadIdentity.persona")}
           error={state.error ? t(`leadIdentity.${state.error}`) : null}
         >
-          <FormTextInput
-            initialValue={state.text}
+          <ProfileMarkdownEditor
+            text={state.text}
             resetKey={state.resetKey}
             onChangeText={model.setText}
             multiline

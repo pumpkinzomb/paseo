@@ -15,6 +15,7 @@ test("durable keyed correction, no duplicate writes, read isolation, and stale e
   try {
     const ownerMemory = new OwnerMemory(home);
     const authorize = () => true;
+    expect(await ownerMemory.lastChangedAt()).toBeUndefined();
     await expect(
       ownerMemory.apply({ kind: "read" }, () => false)
     ).rejects.toThrow(/owner/);
@@ -23,6 +24,8 @@ test("durable keyed correction, no duplicate writes, read isolation, and stale e
       authorize
     );
     expect(first.revision).toBe(1);
+    const firstDate = (await stat(join(home, "personal-memory-v1.json"))).mtime.toISOString();
+    expect(await ownerMemory.lastChangedAt()).toBe(firstDate);
     first.entries[0].text = "mutated outside";
     expect((await ownerMemory.read()).entries[0].text).toBe("short");
     const same = await ownerMemory.apply(
@@ -30,6 +33,7 @@ test("durable keyed correction, no duplicate writes, read isolation, and stale e
       authorize
     );
     expect(same.revision).toBe(1);
+    expect(await ownerMemory.lastChangedAt()).toBe(firstDate);
     const concurrently = await Promise.allSettled([
       ownerMemory.apply(
         { kind: "save", key: "style", text: "now detailed", revision: 1 },

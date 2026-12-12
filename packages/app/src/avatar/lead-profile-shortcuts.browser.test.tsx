@@ -31,12 +31,13 @@ function render(element: React.ReactElement) {
 const state = vi.hoisted(() => ({
   motion: "moving" as "moving" | "held" | "resting",
   rename: vi.fn(async (_id: string, _patch: { name: string }) => undefined),
-  get: vi.fn(async () => ({ config: { leadPersona: "Original persona" } })),
+  get: vi.fn(async () => ({ config: { leadPersona: "Original persona", leadPersonaUpdatedAt: undefined as string | undefined } })),
   patch: vi.fn(async () => ({ config: { leadPersona: "Edited persona" } })),
-  memory: vi.fn(async () => ({ entries: [], revision: 0, enabled: true })),
+  memory: vi.fn(async () => ({ entries: [], revision: 0, enabled: true, lastChangedAt: undefined as string | undefined })),
 }));
 vi.mock("@/components/indicator-motion", () => ({ useIndicatorMotion: () => state.motion }));
-vi.mock("react-i18next", () => ({
+vi.mock("react-i18next", async (original) => ({
+  ...(await original<typeof import("react-i18next")>()),
   useTranslation: () => ({
     i18n: { language: "ko" },
     t: (key: string) =>
@@ -243,4 +244,31 @@ it("slightly softens the installed glass fold at its midpoint without fading", a
     expect(midpoint.opacity).toBe("1");
     expect(at(1).filter).toBe("blur(5px)");
   }
+});
+
+it("shows only verified profile dates, with no empty date for an older Soul", async () => {
+  state.memory.mockResolvedValue({ entries: [], revision: 0, enabled: true, lastChangedAt: "2026-12-12T12:30:00.000Z" });
+  try {
+    render(<LeadProfileShortcuts serverId="host" />);
+    expect(await screen.findByTestId("lead-profile-memory-date")).toBeTruthy();
+    expect(screen.queryByTestId("lead-profile-identity-date")).toBeNull();
+  } finally {
+    state.memory.mockResolvedValue({ entries: [], revision: 0, enabled: true, lastChangedAt: undefined });
+  }
+});
+it("lets a Soul draft use Markdown formatting and preserves its source on preview and save", async () => {
+  render(<LeadProfileShortcuts serverId="host" />);
+  await userEvent.click(screen.getByTestId("lead-profile-identity"));
+  const field = (await screen.findByTestId("lead-identity-text")) as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "My profile" } });
+  await userEvent.click(screen.getByTestId("profile-md-heading2"));
+  await waitFor(() => expect(field.value).toBe("## My profile"));
+  await userEvent.click(screen.getByTestId("lead-identity-text-preview-toggle"));
+  const preview = await screen.findByTestId("lead-identity-text-preview");
+  expect(preview).toBeTruthy();
+  await waitFor(() => expect(preview.querySelector("h2")?.textContent).toBe("My profile"));
+  await userEvent.click(screen.getByTestId("lead-identity-text-preview-toggle"));
+  expect((await screen.findByTestId("lead-identity-text") as HTMLTextAreaElement).value).toBe("## My profile");
+  await userEvent.click(screen.getByTestId("lead-identity-save"));
+  await waitFor(() => expect(state.patch).toHaveBeenCalledWith({ leadPersona: "## My profile" }));
 });

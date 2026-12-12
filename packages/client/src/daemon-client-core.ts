@@ -9957,13 +9957,13 @@ export class DaemonClientCore {
 
   async manageOwnerMemory(
     operation: import("@getpaseo/protocol/messages").OwnerMemoryOperation,
-  ): Promise<import("@getpaseo/protocol/messages").OwnerMemorySnapshot> {
+  ): Promise<import("@getpaseo/protocol/messages").OwnerMemorySnapshot & { lastChangedAt?: string }> {
     const reply = await this.sendCorrelatedSessionRequest({
       message: { type: "owner.memory.manage.request", operation },
       responseType: "owner.memory.manage.response",
     });
     if (!reply.memory) throw new Error(reply.error ?? "Personal memory is unavailable.");
-    return reply.memory;
+    return reply.lastChangedAt ? { ...reply.memory, lastChangedAt: reply.lastChangedAt } : reply.memory;
   }
 
   async getHostMetrics(): Promise<DaemonHostMetrics> {

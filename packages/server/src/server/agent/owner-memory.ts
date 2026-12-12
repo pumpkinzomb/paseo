@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { z } from "zod";
 import { basename, dirname, join, resolve } from "node:path";
 import {
@@ -131,6 +131,12 @@ export class OwnerMemory {
       throw error;
     });
     return structuredClone(await this.loaded);
+  }
+
+  async lastChangedAt(): Promise<string | undefined> {
+    // This exact file is only rewritten for a successful memory-store change.
+    const info = await stat(this.file).catch(() => undefined);
+    return info?.isFile() && Number.isFinite(info.mtimeMs) ? info.mtime.toISOString() : undefined;
   }
 
   private async load(): Promise<OwnerMemorySnapshot> {

@@ -234,7 +234,7 @@ import {
   createWorkspaceScriptsService,
   type WorkspaceScriptsService,
 } from "./session/workspace-scripts/workspace-scripts-service.js";
-import { toWireDaemonConfig, type DaemonConfigStore } from "./daemon-config-store.js";
+import { type DaemonConfigStore } from "./daemon-config-store.js";
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
 import { getErrorMessage, getErrorMessageOr } from "@getpaseo/protocol/error-utils";
 import { getAgentStatusPriority } from "@getpaseo/protocol/agent-state-bucket";
@@ -4383,7 +4383,7 @@ export class Session {
           type: "get_daemon_config_response",
           payload: {
             requestId: msg.requestId,
-            config: toWireDaemonConfig(this.daemonConfigStore.get()),
+            config: this.daemonConfigStore.profileWireConfig(),
           },
         });
         return undefined;
@@ -4451,7 +4451,7 @@ export class Session {
     this.emitForSource(
       {
         type: "set_daemon_config_response",
-        payload: { requestId: msg.requestId, config: toWireDaemonConfig(config) },
+        payload: { requestId: msg.requestId, config: this.daemonConfigStore.profileWireConfig(config) },
       },
       route !== undefined ? source : undefined,
     );
@@ -13583,10 +13583,12 @@ export class Session {
           ? err.message
           : "Could not manage personal memory. Check the input and reload.";
     }
+    const lastChangedAt = memory && authorize() && operation.kind !== "proactive-read"
+      ? await this.ownerMemory?.lastChangedAt() : undefined;
     // Never broadcast private contents, even if the originating attachment disappeared.
     this.delivery.reply({
       type: "owner.memory.manage.response",
-      payload: { requestId: msg.requestId, memory: authorize() ? memory : null, error },
+      payload: { requestId: msg.requestId, memory: authorize() ? memory : null, error, lastChangedAt: authorize() ? lastChangedAt : undefined },
     });
   }
 
