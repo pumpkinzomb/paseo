@@ -326,12 +326,12 @@ test("batches retain each sender's attachment context and image order", async ()
   expect(prompt).toEqual([
     {
       type: "text",
-      text: 'First\n\n<paseo-message kind="agent-message" message-id="first" source-agent-id="one" length="5"/>',
+      text: 'First\n\n<paseo-message kind="agent-message" message-id="first" source-agent-id="one" addressing-audience="colleague" length="5"/>',
     },
     firstImage,
     {
       type: "text",
-      text: 'Second\n\nGitHub Issue #42: Context\nhttps://example.com/42\n\nAttached\n\n<paseo-message kind="agent-message" message-id="second" source-agent-id="two" length="66"/>',
+      text: 'Second\n\nGitHub Issue #42: Context\nhttps://example.com/42\n\nAttached\n\n<paseo-message kind="agent-message" message-id="second" source-agent-id="two" addressing-audience="colleague" length="66"/>',
     },
     secondImage,
   ]);

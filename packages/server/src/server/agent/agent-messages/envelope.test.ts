@@ -31,7 +31,7 @@ describe("trailing marker", () => {
       text: "/compact keep the plan",
     });
     expect(encoded).toBe(
-      '/compact keep the plan\n\n<paseo-message kind="agent-message" message-id="delivery-1" source-agent-id="sender" source-agent-title="Lead" length="22"/>',
+      '/compact keep the plan\n\n<paseo-message kind="agent-message" message-id="delivery-1" source-agent-id="sender" source-agent-title="Lead" addressing-audience="colleague" length="22"/>',
     );
     expect(prepareAgentMessage("/compact", undefined, "human").prompt).toBe("/compact");
   });

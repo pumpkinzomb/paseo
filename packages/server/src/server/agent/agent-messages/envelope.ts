@@ -1,4 +1,4 @@
-import { stripCursorLeadIdentityContext } from "../cursor-lead-identity.js";
+import { stripCursorLeadIdentityContext, type AddressingAudience } from "../cursor-lead-identity.js";
 import { stripAvatarContext } from "../avatar-context.js";
 import { stripOwnerMemory } from "../owner-memory.js";
 import { stripLeadObjective } from "../lead-objective.js";
@@ -112,6 +112,23 @@ function unescapeXml(value: string): string | null {
   });
 }
 
+function addressingAudience(source: MarkedSource | null): Exclude<AddressingAudience, "mixed"> {
+  if (!source) return "owner";
+  return source.kind === "agent-message" || source.kind === "agent-notification"
+    ? "colleague"
+    : "event";
+}
+
+export function promptAddressingAudience(prompt: AgentPromptInput): AddressingAudience {
+  const text = typeof prompt === "string"
+    ? prompt
+    : prompt.flatMap((block) => block.type === "text" && !("mimeType" in block) ? [block.text] : []).join("\n");
+  const messages = parseAgentMessages(text);
+  if (!messages?.length) return "owner";
+  const audiences = new Set(messages.map(({ source }) => addressingAudience(source)));
+  return audiences.size > 1 ? "mixed" : audiences.values().next().value!;
+}
+
 function markerAttributes(message: AgentMessage): Array<[string, string]> {
   const { source } = message;
   const attributes: Array<[string, string]> = [
@@ -129,6 +146,7 @@ function markerAttributes(message: AgentMessage): Array<[string, string]> {
       attributes.push(["permission-request-id", source.permissionRequestId]);
   }
   if (source?.kind === "change-request-update") attributes.push(["source-url", source.url]);
+  attributes.push(["addressing-audience", addressingAudience(source)]);
   attributes.push(["length", String(message.text.length)]);
   return attributes;
 }

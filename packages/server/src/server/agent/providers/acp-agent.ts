@@ -1,3 +1,4 @@
+import { promptAddressingAudience } from "../agent-messages/envelope.js";
 import {
   cursorLeadIdentityContext,
   stripCursorLeadIdentityContext,
@@ -2437,7 +2438,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       // so the exact envelope is also stripped on echo/import below.
       content.unshift({
         type: "text",
-        text: cursorLeadIdentityContext(options.cursorLeadPersona),
+        text: cursorLeadIdentityContext(options.cursorLeadPersona, promptAddressingAudience(prompt)),
         annotations: { audience: ["assistant"] },
       });
     }

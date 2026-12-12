@@ -57,7 +57,7 @@ describe("lead instruction profile", () => {
         { "paseo.role": "assistant" },
       ).systemPrompt;
       expect(prompt).toContain("use update_agent on the exact destination");
-      expect(prompt).toContain("do not fall back to SSH, shell, or CLI");
+      expect(prompt).toContain("Do not use SSH, shell, or CLI to bypass a denial");
       expect(prompt).toContain("model picker");
     },
   );

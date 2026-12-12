@@ -1,3 +1,4 @@
+import { envelopeMessage } from "../agent-messages/envelope.js";
 import { withRuntimePaseoMcpServer } from "../runtime-mcp-config.js";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter, once } from "node:events";
@@ -4461,6 +4462,26 @@ describe("ACPAgentSession", () => {
     ]);
 
     resolvePrompt({ stopReason: "end_turn" });
+  });
+
+  test("Cursor Lead sends distinct audience guidance for owner and colleague in the same session", async () => {
+    const session = createSessionWithConfig({ provider: "custom-cursor", usageProvider: "cursor" });
+    const rpc = vi.fn(async (_request: unknown) => ({ stopReason: "end_turn" as const }));
+    const internals = asInternals<ACPSessionInternals>(session);
+    internals.sessionId = "audience-test";
+    internals.connection = openPromptConnection(rpc);
+    const profile = { cursorLeadPersona: "Name is Sunny. Call the human owner 오빠." };
+    await session.startTurn("써니야", profile);
+    const first = rpc.mock.lastCall![0] as { prompt: Array<{ text: string }> };
+    expect(first.prompt[0]?.text).toContain("This is a human conversation");
+    await vi.waitFor(() => expect(internals.activeForegroundTurnId).toBeNull());
+    const peer = envelopeMessage("검토 끝났어", { kind: "agent-message", agentId: "review" }).prompt;
+    await session.startTurn(peer, profile);
+    const second = rpc.mock.lastCall![0] as { prompt: Array<{ text: string }> };
+    expect(second.prompt[0]?.text).toContain("from a Lead or worker, not the human owner");
+    expect(second.prompt[1]?.text).toContain('addressing-audience="colleague"');
+    expect(second.prompt[0]?.text).toContain(JSON.stringify(profile.cursorLeadPersona));
+    await vi.waitFor(() => expect(internals.activeForegroundTurnId).toBeNull());
   });
 
   test("Cursor lead identity reaches ACP without becoming a live or replayed user message", async () => {
