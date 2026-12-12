@@ -2377,6 +2377,7 @@ export const DelegatedOperationScopeSchema = z
       "workspace.files.read",
       "workspace.files.edit",
       "workspace.script.start",
+      "workspace.task.observe",
       "workspace.conversation.archive",
       "workspace.checkout.archive",
       "agent.model.update",
@@ -9773,7 +9774,7 @@ export const DelegatedOperationControlResponseSchema = z
                   }),
                 )
                 .min(2)
-                .max(3),
+                .max(4),
             }),
             z.object({ removed: z.boolean() }).strict(),
             z.object({ cardResolved: z.literal(true) }).strict(),

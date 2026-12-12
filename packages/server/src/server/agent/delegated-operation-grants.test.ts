@@ -80,7 +80,7 @@ test("project task issuance is all-or-nothing and every capability expires toget
   const grants = new DelegatedOperationGrants({
     isOwnerCurrent: (source) => source === owner,
     now: () => now,
-    maxGrants: 3,
+    maxGrants: 4,
   });
   const scopes = workspaceTaskScopes(
     {
@@ -89,6 +89,7 @@ test("project task issuance is all-or-nothing and every capability expires toget
       action: "workspace.files.read",
     },
     "test",
+    true,
   );
   const old = grants.issue(owner, scope, 2000);
   expect(() => grants.issueBatch(owner, scopes, 1000)).toThrow("Too many active");
@@ -96,7 +97,9 @@ test("project task issuance is all-or-nothing and every capability expires toget
   grants.revoke(owner, old.grant.grantId);
   expect(() => grants.issueBatch({}, scopes, 1000)).toThrow("Current owner approval");
   const issued = grants.issueBatch(owner, scopes, 1000);
-  expect(issued).toHaveLength(3);
+  expect(issued.map(({ grant }) => grant.scope.action)).toEqual([
+    "workspace.files.read", "workspace.files.edit", "workspace.script.start", "workspace.task.observe",
+  ]);
   now = 1000;
   for (const { grant, credential } of issued) {
     expect(grant.expiresAt).toBe(1001);
