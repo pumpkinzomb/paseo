@@ -86,6 +86,8 @@ interface Admitted extends QueuedContent {
   /** True when explicitly released by Send now (`promote`) and allowed to replace a non-steering turn. */
   promoted: boolean;
   outOfBandDeclined: boolean;
+  /** At most one retry for a host-generated outcome that never reached the provider. */
+  callbackRetryUsed?: boolean;
   /** Settles once the store holds it. Nothing dispatches it before that. */
   saved: Promise<void>;
   /** True once the record exists in the store (for ordering concurrent lazy saves). */
@@ -815,8 +817,21 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       await handBack(recipientId, messages);
       return "done";
     }
-    // Transient timeouts, non-fatal RPC failures, and rejected turn starts stay queued
-    // and hold until the next user prompt instead of dropping batches.
+    // A daemon-owned worker outcome has no human sender to reopen its queue.
+    // One retry of the original batch is safe only before provider handoff, with
+    // no Stop and no regular user/agent messages mixed in. Unknown outcomes
+    // above remain withheld; persistent failures below still hold the inbox.
+    if (
+      messages.length > 0 && messages.every((message) =>
+        message.source?.kind === "agent-notification" && !message.callbackRetryUsed,
+      )
+    ) {
+      for (const message of messages) message.callbackRetryUsed = true;
+      await handBack(recipientId, messages);
+      return "retry";
+    }
+    // Other failures (including a second callback failure) stay queued and
+    // hold until the user reopens the queue rather than dropping anything.
     await handBack(recipientId, messages);
     const inbox = inboxes.get(recipientId);
     if (inbox) hold(recipientId, inbox);
