@@ -47,6 +47,7 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
     this.assertOwner(owner);
     if (
       !validDelegatedOperationScope(scope) ||
+      scope.action === "workspace.task.observe" ||
       scope.target.destinationServerId !== this.options.serverId ||
       !(await this.options.registeredTarget(scope.target))
     )
@@ -69,9 +70,10 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
     readScope: DelegatedOperationScope,
     scriptName: string | undefined,
     durationMs: number,
+    taskObservation = false,
   ) {
     this.assertOwner(owner);
-    const scopes = workspaceTaskScopes(readScope, scriptName);
+    const scopes = workspaceTaskScopes(readScope, scriptName, taskObservation);
     if (
       readScope.target.destinationServerId !== this.options.serverId ||
       !(await this.options.registeredTarget(readScope.target))
@@ -80,10 +82,11 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
     const capture = this.options.captureWorkspaceTarget;
     if (!capture) throw Error("The selected workspace operation cannot be pinned.");
     const rootPin = await capture(readScope);
-    const scriptPin = scopes[2] ? await capture(scopes[2]) : undefined;
+    const scriptScope = scopes.find(({ action }) => action === "workspace.script.start");
+    const scriptPin = scriptScope ? await capture(scriptScope) : undefined;
     if (
       !rootPin ||
-      (scopes[2] && (!scriptPin || JSON.parse(scriptPin)[0] !== rootPin)) ||
+      (scriptScope && (!scriptPin || JSON.parse(scriptPin)[0] !== rootPin)) ||
       (await capture(readScope)) !== rootPin
     )
       throw Error("The selected task workspace changed during approval.");
@@ -91,9 +94,9 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
     for (const [id, item] of this.workspacePins) {
       if (item.expiresAt <= Date.now()) this.workspacePins.delete(id);
     }
-    for (const [index, { grant }] of issued.entries()) {
+    for (const { grant } of issued) {
       this.workspacePins.set(grant.grantId, {
-        pin: index === 2 ? scriptPin! : rootPin,
+        pin: grant.scope.action === "workspace.script.start" ? scriptPin! : rootPin,
         expiresAt: grant.expiresAt,
       });
     }
@@ -105,9 +108,10 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
     readScope: DelegatedOperationScope,
     scriptName: string | undefined,
     issued: readonly IssuedDelegatedGrant[],
+    taskObservation = false,
   ) {
     this.assertOwner(owner);
-    const expected = workspaceTaskScopes(readScope, scriptName);
+    const expected = workspaceTaskScopes(readScope, scriptName, taskObservation);
     const expiresAt = issued[0]?.grant.expiresAt;
     if (
       issued.length !== expected.length ||
@@ -130,6 +134,7 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
     this.assertOwner(owner);
     if (
       !validDelegatedOperationScope(grant.scope) ||
+      grant.scope.action === "workspace.task.observe" ||
       grant.scope.subject.originServerId !== this.options.serverId ||
       !(await this.options.registeredLead(grant.scope.subject.originAgentId))
     )
@@ -167,6 +172,29 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
       return null;
     const grant = this.authority.verify(credential, scope);
     return (grant && this.workspacePins.get(grant.grantId)?.pin) || null;
+  }
+
+  /**
+   * A task-observation grant proves the exact workspace, never message acceptance.
+   * Callers must separately verify the admitted remote relationship and bind actual dispatch.
+   */
+  async verifyRemoteWorkspaceTask(
+    credential: string,
+    scope: DelegatedOperationScope,
+    assertProtectedRouteCurrent: () => void,
+  ): Promise<boolean> {
+    assertProtectedRouteCurrent();
+    const pin = this.workspaceGrantPin(credential, scope, "workspace.task.observe");
+    if (!pin || !(await this.options.registeredTarget(scope.target))) return false;
+    const currentPin = await this.options.captureWorkspaceTarget?.({
+      ...scope,
+      action: "workspace.files.read",
+    });
+    assertProtectedRouteCurrent();
+    return Boolean(
+      pin === currentPin &&
+        pin === this.workspaceGrantPin(credential, scope, "workspace.task.observe"),
+    );
   }
 
   runForBoundAgent<T>(

@@ -2377,6 +2377,7 @@ export const DelegatedOperationScopeSchema = z
       "workspace.files.read",
       "workspace.files.edit",
       "workspace.script.start",
+      "workspace.task.observe",
       "workspace.conversation.archive",
       "workspace.checkout.archive",
       "agent.model.update",
@@ -2392,6 +2393,31 @@ export const DelegatedOperationGrantSchema = z
   })
   .strict();
 const delegatedOperationCredential = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const RemoteWorkspaceTaskProofRequestSchema = z.strictObject({
+  type: z.literal("workspace.task.observe.prove.request"),
+  requestId: z.string().min(1).max(256),
+  scope: DelegatedOperationScopeSchema,
+  credential: delegatedOperationCredential,
+  bindingId: z.string().regex(/^[a-f0-9-]{32,64}$/u),
+  leadAgentId: z.uuid(),
+});
+export const RemoteWorkspaceTaskDispatchRequestSchema = RemoteWorkspaceTaskProofRequestSchema.extend({
+  type: z.literal("workspace.task.observe.dispatch.request"),
+  assignmentId: z.uuid(),
+  prompt: z.string().trim().min(1).max(16000),
+});
+export const RemoteWorkspaceTaskDispatchResponseSchema = z.strictObject({
+  type: z.literal("workspace.task.observe.dispatch.response"),
+  payload: z.strictObject({
+    requestId: z.string(),
+    assignmentId: z.uuid(),
+    state: z.enum(["outcome_unknown", "queued", "rejected", "accepted"]),
+  }),
+});
+export const RemoteWorkspaceTaskProofResponseSchema = z.strictObject({
+  type: z.literal("workspace.task.observe.prove.response"),
+  payload: z.strictObject({ requestId: z.string(), verified: z.literal(true) }),
+});
 export const PassiveLeadNoteRequestSchema = z.strictObject({
   type: z.literal("agent.lead-note.post.request"),
   requestId: z.string().min(1).max(256),
@@ -2524,6 +2550,7 @@ export const DelegatedOperationControlRequestSchema = z
         .strict(),
       z.strictObject({
         kind: z.literal("issue-workspace-task"),
+        taskObservation: z.literal(true).optional(),
         readScope: DelegatedOperationScopeSchema,
         scriptName: z.string().min(1).max(120).optional(),
         durationMs: z.number().int().min(1).max(28800000),
@@ -5144,6 +5171,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceTaskCompletionRequestSchema,
   WorkspaceCleanupPreviewRequestSchema,
   DelegatedWorkspaceFilesRequestSchema,
+  RemoteWorkspaceTaskProofRequestSchema,
+  RemoteWorkspaceTaskDispatchRequestSchema,
   DelegatedWorkspaceEditRequestSchema,
   WorkspaceCleanupArchiveRequestSchema,
   WorkspaceCleanupCheckoutArchiveRequestSchema,
@@ -5897,6 +5926,7 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceTaskFinalization: z.boolean().optional(),
         workspaceCleanupPreview: z.boolean().optional(),
         delegatedWorkspaceFiles: z.boolean().optional(),
+        remoteWorkspaceTaskProof: z.boolean().optional(),
         delegatedWorkspaceEdit: z.boolean().optional(),
         delegatedWorkspaceScriptStart: z.boolean().optional(),
         workspaceTaskCompletion: z.boolean().optional(),
@@ -9773,7 +9803,7 @@ export const DelegatedOperationControlResponseSchema = z
                   }),
                 )
                 .min(2)
-                .max(3),
+                .max(4),
             }),
             z.object({ removed: z.boolean() }).strict(),
             z.object({ cardResolved: z.literal(true) }).strict(),
@@ -9819,6 +9849,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceTaskCompletionResponseSchema,
   WorkspaceCleanupPreviewResponseSchema,
   DelegatedWorkspaceFilesResponseSchema,
+  RemoteWorkspaceTaskProofResponseSchema,
+  RemoteWorkspaceTaskDispatchResponseSchema,
   DelegatedWorkspaceEditResponseSchema,
   WorkspaceCleanupArchiveResponseSchema,
   WorkspaceCleanupCheckoutArchiveResponseSchema,

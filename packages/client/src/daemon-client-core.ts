@@ -9474,6 +9474,38 @@ export class DaemonClientCore {
     return { promise, cancel };
   }
 
+  /** Internal daemon route only. Invoke via ToolHosts.useConfidential. */
+  async proveRemoteWorkspaceTask(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "workspace.task.observe.prove.request" }>,
+      "type" | "requestId"
+    >,
+  ) {
+    if (this.lastServerInfoMessage?.features?.remoteWorkspaceTaskProof !== true)
+      throw Error("Update the linked daemon to verify remote workspace task authority.");
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "workspace.task.observe.prove.request", ...input },
+      responseType: "workspace.task.observe.prove.response",
+      timeout: 5000,
+    });
+  }
+
+  /** Internal daemon route only. Keep credential custody in ToolHosts.useConfidential. */
+  async dispatchRemoteWorkspaceTask(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "workspace.task.observe.dispatch.request" }>,
+      "type" | "requestId"
+    >,
+  ) {
+    if (this.lastServerInfoMessage?.features?.remoteWorkspaceTaskProof !== true)
+      throw Error("Update the linked daemon to dispatch tracked work.");
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "workspace.task.observe.dispatch.request", ...input },
+      responseType: "workspace.task.observe.dispatch.response",
+      timeout: 5000,
+    });
+  }
+
   async syncLinkedLeadReports(
     input: Omit<
       Extract<SessionInboundMessage, { type: "projectLead.reports.sync.request" }>,

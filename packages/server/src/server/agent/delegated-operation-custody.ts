@@ -37,7 +37,7 @@ export class DelegatedOperationCustody<OwnerSource, AgentBinding> {
   adoptBatch(owner: OwnerSource, issued: readonly IssuedDelegatedGrant[]): void {
     if (!this.options.verifiedOwner(owner)) throw Error("Current owner approval required");
     const now = this.now();
-    if (!issued.length || issued.length > 3)
+    if (!issued.length || issued.length > 4)
       throw Error("Invalid delegated operation for this origin host");
     const staged = new Map<string, CustodyEntry>();
     for (const { grant, credential } of issued) {

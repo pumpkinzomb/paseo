@@ -46,7 +46,8 @@ const bindingSchema = z
   })
   .strict();
 type Binding = z.infer<typeof bindingSchema>;
-type Connection = z.infer<typeof connectionSchema>;
+export type LinkedLeadConnection = z.infer<typeof connectionSchema>;
+type Connection = LinkedLeadConnection;
 const outboundSchema = z
   .object({
     binding: bindingSchema,
@@ -248,6 +249,27 @@ export class ProjectLeadReports {
       current = parent;
     }
     return null;
+  }
+
+  /** A previously admitted exact report relationship, not an assignment or a grant. */
+  async hasCurrentTaskLink(
+    connection: LinkedLeadConnection,
+    input: { bindingId: string; coordinatorId: string; subordinateId: string; workspaceId: string; projectId: string },
+  ): Promise<boolean> {
+    const { projectId, ...parties } = input;
+    if (!(await this.exactLead(parties.subordinateId, parties.workspaceId))) return false;
+    const workspace = await this.deps.workspaces.get(parties.workspaceId);
+    if (!workspace || workspace.projectId !== projectId || workspace.archivedAt || workspace.untrustedSource)
+      return false;
+    await this.tail;
+    const state = await this.load();
+    const now = this.deps.now();
+    return state.bindings.some(
+      (binding) =>
+        binding.workerReports &&
+        binding.seenAt + LEASE_MS > now &&
+        hasExactBinding(binding, { ...parties, connection, seenAt: now }),
+    );
   }
 
   /** Called only on the coordinator's admitted virtual channel, not from MCP inputs. */

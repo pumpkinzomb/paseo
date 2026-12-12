@@ -1,3 +1,5 @@
+import { RemoteAssignmentReceipts } from "./agent/remote-assignment-receipts.js";
+import { verifyRemoteWorkspaceTaskProof } from "./agent/remote-workspace-task-proof.js";
 import {
   FrameTransport,
   FrameTransportProtocolError,
@@ -245,6 +247,7 @@ interface WebSocketConnectionIdentity {
   transport: "direct" | "relay" | "hub";
   peer: "loopback" | "local_ipc" | "external";
   browserOrigin: boolean;
+  tls?: true;
   host?: string;
   origin?: string;
   userAgent?: string;
@@ -743,6 +746,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly pendingConnections: Map<WebSocketLike, PendingConnection> = new Map();
   private readonly sessions: Map<WebSocketLike, SessionConnection> = new Map();
   private readonly socketLocalEndpoints = new WeakMap<object, string>();
+  private readonly hostChannelParents = new WeakMap<WebSocketLike, WebSocketLike>();
   private readonly socketViaSessionIds = new WeakMap<WebSocketLike, string>();
   private readonly socketIdentities: Map<WebSocketLike, WebSocketConnectionIdentity> = new Map();
   private readonly externalSessionsByKey: Map<string, ReconnectableSessionConnection> = new Map();
@@ -766,6 +770,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly isolatedOwnerStorageProjectIds: readonly string[];
   private readonly durableContextRecovery: boolean;
   readonly projectLeadReports: ProjectLeadReports;
+  readonly remoteAssignmentReceipts: RemoteAssignmentReceipts;
   private readonly ownerMemory: OwnerMemory;
   private unsubscribeMemoryCompaction?: () => void;
   private readonly proactiveSuggestions: ProactiveSuggestions;
@@ -1105,6 +1110,7 @@ export class VoiceAssistantWebSocketServer {
     this.workspaceAutoName = workspaceAutoName;
     this.downloadTokenStore = downloadTokenStore;
     this.paseoHome = paseoHome;
+    this.remoteAssignmentReceipts = new RemoteAssignmentReceipts(join(paseoHome, "remote-assignment-receipts"));
     this.connectedHosts = new ConnectedHosts(paseoHome, {
       serverId,
       label: getHostName(),
@@ -2847,6 +2853,7 @@ export class VoiceAssistantWebSocketServer {
         projectLeadLinks: true,
         projectLeadHierarchy: true,
         projectLeadReports: true,
+        remoteWorkspaceTaskProof: true,
         projectLeadWorkerReports: true,
         maintenanceLeadRoute: true,
         avatarExpressions: true,
@@ -3863,6 +3870,7 @@ export class VoiceAssistantWebSocketServer {
         bufferedAmount: () => this.socketBufferedAmount(ws),
         delivery: connection.session.delivery,
         admit: (socket, permissions) => {
+          this.hostChannelParents.set(socket, ws);
           this.socketViaSessionIds.set(socket, connection.session.getSessionId());
           return this.attachSocket(socket, undefined, undefined, false, {
             principalId: connection.principalId,
@@ -3884,6 +3892,103 @@ export class VoiceAssistantWebSocketServer {
     activeConnection: SessionConnection,
     message: Extract<WSInboundMessage, { type: "session" }>,
   ): Promise<void> {
+    if (
+      message.message.type === "workspace.task.observe.prove.request" ||
+      message.message.type === "workspace.task.observe.dispatch.request"
+    ) {
+      const request = message.message;
+      const { session } = activeConnection;
+      await session.delivery.request(ws, request, async () => {
+        const conduit = session.getHostSourceId();
+        const parts = conduit.split(":");
+        const assertProtectedRouteCurrent = () => {
+          const parent = this.hostChannelParents.get(ws);
+          const transport = parent && this.socketIdentities.get(parent);
+          const protectedTransport = transport &&
+            (transport.securityMode === "protected" || transport.tls === true ||
+              (transport.transport === "direct" && transport.peer !== "external"));
+          if (
+            !parent || parent.readyState !== 1 || !protectedTransport ||
+            this.connectionLifecycle !== "accepting" ||
+            !(ws instanceof VirtualHostSocket) ||
+            ws.readyState !== 1 ||
+            this.sessions.get(ws) !== activeConnection ||
+            !session.isRouted() ||
+            session.getHostSourceId() !== conduit ||
+            !session.allowsInbound(request) ||
+            parts.length !== 4 ||
+            parts[0] !== "route" ||
+            parts[3] !== "mcp"
+          ) throw Error("Protected management task route required");
+        };
+        try {
+          assertProtectedRouteCurrent();
+          const control = this.delegatedOperationControl;
+          if (!control) throw Error("Task proof service unavailable");
+          const verify = (guard: () => void) => verifyRemoteWorkspaceTaskProof({
+            localServerId: this.serverId,
+            connection: { serverId: decodeURIComponent(parts[2]!), conduit },
+            assertProtectedRouteCurrent: guard,
+            reports: this.projectLeadReports,
+            verifyRemoteWorkspaceTask: (...args) => control.verifyRemoteWorkspaceTask(...args),
+          }, request);
+          const proof = await verify(assertProtectedRouteCurrent);
+          if (request.type === "workspace.task.observe.prove.request") {
+            void session.delivery.reply({
+              type: "workspace.task.observe.prove.response",
+              payload: { requestId: request.requestId, verified: true },
+            });
+            return;
+          }
+          const release = this.agentManager.updateAdmission?.enter();
+          if (this.agentManager.updateAdmission && !release) throw Error("Safe update in progress");
+          const { assignmentId, prompt, leadAgentId } = request;
+          try {
+            const journal = this.remoteAssignmentReceipts;
+            const staged = journal.stage(proof, assignmentId, prompt);
+            if (!staged.existing) {
+              const assertQueuedGrantCurrent = () => {
+                if (this.connectionLifecycle !== "accepting") throw Error("Daemon is not accepting tasks");
+              };
+              // The native closure never goes into queue persistence. Recovered unaccepted
+              // guarded work cannot run without fresh authorization.
+              const queued = await this.agentMessages.enqueue({
+                recipientId: leadAgentId,
+                messageId: assignmentId,
+                text: prompt,
+                source: { kind: "agent-message", agentId: proof.managerAgentId, serverId: proof.managerServerId },
+                activeTurnBehavior: "queue",
+                clearPendingPermissions: false,
+                unarchive: false,
+                validateBeforeDispatch: async () => { await verify(assertQueuedGrantCurrent); },
+                onDispatch: (disposition) => {
+                  const turnId = this.agentManager.getAgent(leadAgentId)?.activeForegroundTurnId;
+                  if (disposition !== "turn_started") journal.update(assignmentId, "rejected");
+                  else if (turnId) journal.accept(assignmentId, turnId);
+                  else journal.markUncertain(assignmentId);
+                },
+              });
+              void queued.dispatched.catch(() => journal.update(assignmentId, "rejected")).catch(() => {});
+              journal.update(assignmentId, "queued");
+            }
+            const state = journal.read(assignmentId)?.state ?? "outcome_unknown";
+            void session.delivery.reply({
+              type: "workspace.task.observe.dispatch.response",
+              payload: { requestId: request.requestId, assignmentId, state },
+            });
+          } finally {
+            release?.();
+          }
+        } catch {
+          void session.delivery.reply({
+            type: "rpc_error",
+            payload: { requestId: request.requestId, requestType: request.type,
+              code: "permission_denied", error: "Current exact remote management task proof required." },
+          });
+        }
+      });
+      return;
+    }
     if (message.message.type === "projectLead.reports.sync.request") {
       const request = message.message;
       const { session } = activeConnection;
@@ -4459,6 +4564,7 @@ export class VoiceAssistantWebSocketServer {
 }
 
 interface SocketRequestMetadata {
+  tls?: true;
   localEndpoint?: string;
   host?: string;
   origin?: string;
@@ -4475,6 +4581,7 @@ function createWebSocketConnectionIdentity(
     transport: metadata?.transport ?? "direct",
     peer: resolveConnectionPeer(requestMetadata, metadata),
     browserOrigin: requestMetadata.origin !== undefined,
+    ...(requestMetadata.tls ? { tls: true } : {}),
     ...(requestMetadata.host ? { host: requestMetadata.host } : {}),
     ...(requestMetadata.origin ? { origin: requestMetadata.origin } : {}),
     ...(requestMetadata.userAgent ? { userAgent: requestMetadata.userAgent } : {}),
@@ -4575,6 +4682,7 @@ function extractSocketRequestMetadata(request: unknown): SocketRequestMetadata {
     };
     url?: unknown;
     socket?: {
+      encrypted?: unknown;
       remoteAddress?: unknown;
       localAddress?: unknown;
       localPort?: unknown;
@@ -4589,6 +4697,7 @@ function extractSocketRequestMetadata(request: unknown): SocketRequestMetadata {
     typeof record.socket?.remoteAddress === "string" ? record.socket.remoteAddress : undefined;
 
   return {
+    ...(record.socket?.encrypted === true ? { tls: true as const } : {}),
     ...(typeof record.socket?.localAddress === "string" &&
     typeof record.socket.localPort === "number"
       ? { localEndpoint: `${record.socket.localAddress}:${record.socket.localPort}` }

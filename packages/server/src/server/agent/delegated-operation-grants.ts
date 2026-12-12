@@ -5,6 +5,7 @@ export const DELEGATED_OPERATION_ACTIONS = [
   "workspace.files.read",
   "workspace.files.edit",
   "workspace.script.start",
+  "workspace.task.observe",
   "workspace.conversation.archive",
   "workspace.checkout.archive",
   "agent.model.update",
@@ -79,6 +80,7 @@ export function validDelegatedOperationScope(scope: DelegatedOperationScope): bo
   const { subject, target, action } = scope;
   return (
     DELEGATED_OPERATION_ACTIONS.includes(action) &&
+    (action !== "workspace.task.observe" || subject.originServerId !== target.destinationServerId) &&
     [
       subject.originServerId,
       subject.originAgentId,
@@ -106,6 +108,7 @@ export function validDelegatedOperationScope(scope: DelegatedOperationScope): bo
 export function workspaceTaskScopes(
   readScope: DelegatedOperationScope,
   scriptName?: string,
+  taskObservation = false,
 ): DelegatedOperationScope[] {
   if (readScope.action !== "workspace.files.read" || !validDelegatedOperationScope(readScope))
     throw Error("The task must identify one exact workspace.");
@@ -121,6 +124,11 @@ export function workspaceTaskScopes(
     };
     if (!validDelegatedOperationScope(script)) throw Error("Invalid registered task script.");
     scopes.push(script);
+  }
+  if (taskObservation) {
+    if (readScope.subject.originServerId === readScope.target.destinationServerId)
+      throw Error("Task observation requires an exact connected host.");
+    scopes.push({ ...readScope, action: "workspace.task.observe" });
   }
   return scopes;
 }
@@ -181,7 +189,7 @@ export class DelegatedOperationGrants<OwnerSource> {
       durationMs < 1 ||
       durationMs > MAX_DURATION_MS ||
       !scopes.length ||
-      scopes.length > 3 ||
+      scopes.length > 4 ||
       !scopes.every(validDelegatedOperationScope) ||
       new Set(scopes.map(delegatedOperationScopeKey)).size !== scopes.length
     ) {
