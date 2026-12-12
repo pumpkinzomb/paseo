@@ -4136,6 +4136,8 @@ export const ptBR: TranslationResources = {
   projectLeads: {
     pendingApprovals: "Aguardando aprovação: {{count}}",
     linkedApprovalNotice: "Líderes vinculados · Aguardando aprovação: {{count}}",
+    nativeChatApprove: "approve {{id}}",
+    nativeChatDeny: "deny {{id}}",
     reviewRemoteApproval: "{{lead}} · Revisar solicitação de aprovação",
     setMaintenance: "Designar este líder para a manutenção do Neko Agent",
     clearMaintenance: "Desativar o encaminhamento de manutenção do Neko Agent",

@@ -4769,6 +4769,8 @@ export const en = {
   projectLeads: {
     pendingApprovals: "Awaiting approval: {{count}}",
     linkedApprovalNotice: "Linked Leads · Awaiting approval: {{count}}",
+    nativeChatApprove: "approve {{id}}",
+    nativeChatDeny: "deny {{id}}",
     reviewRemoteApproval: "{{lead}} · Review approval",
     setMaintenance: "Use this Lead for Neko Agent maintenance",
     clearMaintenance: "Turn off Neko Agent maintenance routing",

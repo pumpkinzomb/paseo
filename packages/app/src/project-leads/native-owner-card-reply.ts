@@ -1,0 +1,115 @@
+import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
+import {
+  isIndependentLead,
+  PROJECT_LEAD_LINKS_KEY,
+  readProjectLeadIds,
+  readRemoteProjectLeads,
+  REMOTE_PROJECT_LEADS_KEY,
+} from "@getpaseo/protocol/project-lead-links";
+import type { PendingPermission } from "@/types/shared";
+
+type Agent = Parameters<typeof isIndependentLead>[0] & {
+  metadata?: Record<string, unknown>;
+  title?: string | null;
+  provider?: string;
+};
+type Session<T> = {
+  client?: T | null;
+  agents: ReadonlyMap<string, Agent>;
+  agentDetails?: ReadonlyMap<string, Agent>;
+  pendingPermissions: ReadonlyMap<string, PendingPermission>;
+};
+
+const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+export function parseNativeOwnerCardReply(text: string) {
+  const match = new RegExp("^(승인|거절|approve|deny) " + "(" + uuid + ")" + "$", "iu").exec(text.trim());
+  if (!match) return null;
+  return {
+    requestId: match[2]!.toLowerCase(),
+    behavior: (/^(?:승인|approve)$/iu.test(match[1]!) ? "allow" : "deny") as "allow" | "deny",
+  };
+}
+
+export function nativeOnceAction(permission: PendingPermission, behavior: "allow" | "deny") {
+  const request = permission.request;
+  if (request.kind !== "tool" ||
+    !((request.name === "edit" && request.detail?.type === "edit") ||
+      (request.name === "execute" && request.detail?.type === "shell")))
+    return undefined;
+  const options = request.metadata?.options;
+  if (!Array.isArray(options)) return undefined;
+  const expectedKind = behavior === "allow" ? "allow_once" : "reject_once";
+  const exact = options.filter((option) =>
+    option && typeof option === "object" && option.kind === expectedKind &&
+    typeof option.optionId === "string",
+  );
+  return exact.length === 1
+    ? request.actions?.find((action) => action.behavior === behavior && action.id === exact[0].optionId)
+    : undefined;
+}
+
+export function selectNativeOwnerCards<T extends { isConnected: boolean }>(
+  sourceHost: string,
+  managerId: string,
+  sessions: Record<string, Session<T> | undefined>,
+) {
+  const origin = sessions[sourceHost];
+  const lookup = (session: Session<T> | undefined, id: string) =>
+    session?.agents.get(id) ?? session?.agentDetails?.get(id);
+  const manager = lookup(origin, managerId);
+  if (!manager || !isIndependentLead(manager)) return [];
+  const roots = [
+    { serverId: sourceHost, agentId: managerId, workspaceId: manager.workspaceId, title: manager.title },
+    ...readProjectLeadIds(manager.metadata?.[PROJECT_LEAD_LINKS_KEY]).map((agentId) => {
+      const lead = lookup(origin, agentId);
+      return { serverId: sourceHost, agentId, workspaceId: lead?.workspaceId, title: lead?.title };
+    }),
+    ...readRemoteProjectLeads(manager.metadata?.[REMOTE_PROJECT_LEADS_KEY]),
+  ];
+  const visible = (agent: Agent | undefined, workspaceId: string) =>
+    agent && agent.workspaceId === workspaceId && !agent.archivedAt && !agent.internal && !agent.background;
+  const cards = new Map<string, {
+    serverId: string;
+    workspaceId: string;
+    rootAgentId: string;
+    title: string;
+    client: T;
+    permission: PendingPermission;
+  }>();
+  for (const root of roots) {
+    const target = sessions[root.serverId];
+    const lead = lookup(target, root.agentId);
+    const workspaceId = root.workspaceId;
+    if (!workspaceId || !target?.client?.isConnected || !lead || !isIndependentLead(lead) ||
+      !visible(lead, workspaceId)) continue;
+    for (const permission of target.pendingPermissions.values()) {
+      const worker = lookup(target, permission.agentId);
+      if (worker?.provider !== "cursor" ||
+        !new RegExp("^" + uuid + "$", "iu").test(permission.request.id) ||
+        (!nativeOnceAction(permission, "allow") && !nativeOnceAction(permission, "deny"))) continue;
+      const visited = new Set<string>();
+      let id = permission.agentId;
+      while (!visited.has(id)) {
+        visited.add(id);
+        const node = lookup(target, id);
+        if (!node || !visible(node, workspaceId)) break;
+        if (id === root.agentId) {
+          // The current agent's own card already has its usual in-place presentation.
+          if (id !== managerId || permission.agentId !== managerId || root.serverId !== sourceHost) {
+            const key = JSON.stringify([root.serverId, workspaceId, permission.agentId, permission.request.id]);
+            if (cards.has(key)) break;
+            cards.set(key, {
+              serverId: root.serverId, workspaceId, rootAgentId: root.agentId, title: worker.title || root.title || permission.agentId,
+              client: target.client, permission,
+            });
+          }
+          break;
+        }
+        const parent = getParentAddressFromLabels(node.labels, root.serverId);
+        if (parent?.serverId !== root.serverId) break;
+        id = parent.agentId;
+      }
+    }
+  }
+  return [...cards.values()];
+}

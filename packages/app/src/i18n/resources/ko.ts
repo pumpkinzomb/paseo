@@ -4628,6 +4628,8 @@ export const ko: TranslationResources = {
     supervisor: "총괄 리드",
     pendingApprovals: "승인 대기 {{count}}건",
     linkedApprovalNotice: "연결된 리드 · 승인 대기 {{count}}건",
+    nativeChatApprove: "승인 {{id}}",
+    nativeChatDeny: "거절 {{id}}",
     reviewRemoteApproval: "{{lead}} · 승인 요청 보기",
     unavailable: "열 수 없는 프로젝트 리드",
     remoteOffline: "{{lead}} · 호스트 연결 끊김",

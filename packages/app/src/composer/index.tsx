@@ -150,6 +150,7 @@ import {
   dispatchRemoteApprovalReply,
   selectRemoteApprovalReply,
 } from "@/project-leads/approval-reply";
+import { nativeOnceAction, parseNativeOwnerCardReply, selectNativeOwnerCards } from "@/project-leads/native-owner-card-reply";
 import { selectLinkedRemoteToolApprovals } from "@/project-leads/remote-approvals";
 import {
   isIndependentLead,
@@ -1899,6 +1900,10 @@ function ComposerContentImpl({
               },
             )
           : [];
+      const ownerCardReply = !outgoingAttachments.length && !hasExternalContent &&
+        !onSubmitMessageRef.current && !readOnly
+        ? parseNativeOwnerCardReply(outgoingMessage)
+        : null;
       const approval = selectRemoteApprovalReply(
         outgoingMessage,
         origin?.agentStreamTail.get(agentId),
@@ -1911,7 +1916,7 @@ function ComposerContentImpl({
         allowEmptySubmit,
         forceSend: stagedSwitch && isAgentRunning ? false : forceSend,
         submitBehavior,
-        isAgentRunning: isAgentRunning && supportsQueue,
+        isAgentRunning: !ownerCardReply && isAgentRunning && supportsQueue,
         // Parent-managed submits are still valid submit paths even when the
         // transport is disconnected, because the parent decides the failure mode.
         canSubmit: Boolean(sendAgentMessageRef.current || onSubmitMessageRef.current),
@@ -1924,6 +1929,31 @@ function ComposerContentImpl({
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
+          }
+          if (ownerCardReply) {
+            const matches = selectNativeOwnerCards(serverId, agentId, useSessionStore.getState().sessions)
+              .filter(({ permission }) => permission.request.id === ownerCardReply.requestId);
+            const card = matches.length === 1 ? matches[0] : undefined;
+            const action = card && nativeOnceAction(card.permission, ownerCardReply.behavior);
+            if (!card || !action) throw new Error("This exact Cursor card is no longer available or is ambiguous.");
+            const key = JSON.stringify([card.serverId, card.workspaceId, card.permission.agentId, card.permission.request.id]);
+            if (activeApprovalReplies.current.has(key)) return;
+            activeApprovalReplies.current.add(key);
+            try {
+              const isRemote = card.serverId !== serverId;
+              const ownerClient = isRemote ? useSessionStore.getState().sessions[serverId]?.client : card.client;
+              if (!ownerClient?.isConnected) throw new Error("The owner host is not connected.");
+              await ownerClient.respondToPermissionAndWait(
+                card.permission.agentId, card.permission.request.id,
+                { behavior: ownerCardReply.behavior, selectedActionId: action.id },
+                20000, undefined, card.workspaceId,
+                isRemote ? { serverId: card.serverId, managerId: agentId, rootAgentId: card.rootAgentId } : undefined,
+              );
+              onMessageSent?.();
+            } finally {
+              activeApprovalReplies.current.delete(key);
+            }
+            return;
           }
           if (!approval) {
             await submitMessage(submitText, submitAttachments);

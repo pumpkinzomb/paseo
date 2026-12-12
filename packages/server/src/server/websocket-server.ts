@@ -2978,6 +2978,7 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(pluginSubscriptions): added in v0.15.0, remove gate after 2027-05-02.
         pluginSubscriptions: true,
         delegatedPermissionReview: true,
+        ownerChatNativeApproval: true,
         delegatedWorkerArchive: true,
         // COMPAT(pluginNotifications): added in v0.18.0, remove gate after 2027-06-01.
         pluginNotifications: true,

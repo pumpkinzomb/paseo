@@ -7966,9 +7966,14 @@ export class DaemonClientCore {
     response: AgentPermissionResponse,
     timeout = 15000,
     delegatedReview?: { leadId: string; serverId: string },
+    ownerChatApprovalWorkspace?: string,
+    ownerChatRemote?: { serverId: string; managerId: string; rootAgentId: string },
   ): Promise<AgentPermissionResolvedPayload> {
     if (delegatedReview && !this.getLastServerInfoMessage()?.features?.delegatedPermissionReview) {
       throw new Error("Update the destination host to support scoped Lead review.");
+    }
+    if (ownerChatApprovalWorkspace && !this.getLastServerInfoMessage()?.features?.ownerChatNativeApproval) {
+      throw new Error("Update the destination host to support Cursor card replies.");
     }
     const message = this.codec.parseInbound({
       type: "agent_permission_response",
@@ -7976,6 +7981,8 @@ export class DaemonClientCore {
       requestId,
       response,
       ...(delegatedReview ? { delegatedReview } : {}),
+      ...(ownerChatApprovalWorkspace ? { ownerChatApprovalWorkspace } : {}),
+      ...(ownerChatRemote ? { ownerChatRemote } : {}),
     });
     return this.sendRequest({
       requestId,
