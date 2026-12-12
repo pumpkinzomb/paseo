@@ -9506,6 +9506,50 @@ export class DaemonClientCore {
     });
   }
 
+  /** Confidential daemon route only. Own and release this status-only subscription. */
+  observeRemoteWorkspaceTaskOutcomes(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "workspace.task.observe.outcomes.subscribe.request" }>,
+      "type" | "requestId"
+    >,
+    options?: { signal?: AbortSignal },
+  ): OwnedSubscription<CorrelatedResponsePayload<"workspace.task.observe.outcomes.subscribe.response">> {
+    if (this.lastServerInfoMessage?.features?.remoteWorkspaceTaskOutcomes !== true)
+      throw Error("Update the linked daemon to observe tracked task outcomes.");
+    const handle = this.observe(
+      "workspace.task.observe.outcomes.subscribe.response",
+      { type: "workspace.task.observe.outcomes.subscribe.request", ...input },
+      {
+        signal: options?.signal,
+        validateSnapshot: (payload) => {
+          if (payload.assignmentId !== input.assignmentId ||
+            payload.events.some((event) => event.assignmentId !== input.assignmentId))
+            throw Error("The remote task outcome snapshot belongs to another assignment.");
+        },
+      },
+    );
+    return {
+      get subscriptionId() { return handle.subscriptionId; },
+      ready: handle.ready,
+      release: () => handle.release(),
+      subscribe(observer) {
+        return handle.subscribe({
+          ...observer,
+          update(message) {
+            if (message.type !== "workspace.task.observe.outcomes.update" ||
+              message.payload.assignmentId !== input.assignmentId ||
+              message.payload.event.assignmentId !== input.assignmentId) {
+              observer.error?.(Error("Remote task outcome update belongs to another assignment."));
+              void handle.release().catch(() => undefined);
+              return;
+            }
+            observer.update(message);
+          },
+        });
+      },
+    };
+  }
+
   async syncLinkedLeadReports(
     input: Omit<
       Extract<SessionInboundMessage, { type: "projectLead.reports.sync.request" }>,

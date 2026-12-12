@@ -1,4 +1,8 @@
 import { RemoteWorkspaceTaskOutcomes, verifyRemoteOutcomeWorker } from "./agent/remote-workspace-task-outcomes.js";
+import {
+  createProtectedRemoteOutcomeFeed,
+  matchesRemoteAssignmentReceipt,
+} from "./agent/remote-workspace-task-outcome-feed.js";
 import { RemoteAssignmentReceipts } from "./agent/remote-assignment-receipts.js";
 import { verifyRemoteWorkspaceTaskProof } from "./agent/remote-workspace-task-proof.js";
 import {
@@ -772,7 +776,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly durableContextRecovery: boolean;
   readonly projectLeadReports: ProjectLeadReports;
   readonly remoteAssignmentReceipts: RemoteAssignmentReceipts;
-  readonly remoteWorkspaceTaskOutcomes: RemoteWorkspaceTaskOutcomes;
+  remoteWorkspaceTaskOutcomes: RemoteWorkspaceTaskOutcomes;
   private readonly ownerMemory: OwnerMemory;
   private unsubscribeMemoryCompaction?: () => void;
   private readonly proactiveSuggestions: ProactiveSuggestions;
@@ -2869,6 +2873,7 @@ export class VoiceAssistantWebSocketServer {
         projectLeadHierarchy: true,
         projectLeadReports: true,
         remoteWorkspaceTaskProof: true,
+        ...(this.remoteWorkspaceTaskOutcomes ? { remoteWorkspaceTaskOutcomes: true } : {}),
         projectLeadWorkerReports: true,
         maintenanceLeadRoute: true,
         avatarExpressions: true,
@@ -3909,7 +3914,8 @@ export class VoiceAssistantWebSocketServer {
   ): Promise<void> {
     if (
       message.message.type === "workspace.task.observe.prove.request" ||
-      message.message.type === "workspace.task.observe.dispatch.request"
+      message.message.type === "workspace.task.observe.dispatch.request" ||
+      message.message.type === "workspace.task.observe.outcomes.subscribe.request"
     ) {
       const request = message.message;
       const { session } = activeConnection;
@@ -3936,6 +3942,7 @@ export class VoiceAssistantWebSocketServer {
             parts[3] !== "mcp"
           ) throw Error("Protected management task route required");
         };
+        let releaseOutcomeFeed: (() => Promise<void>) | undefined;
         try {
           assertProtectedRouteCurrent();
           const control = this.delegatedOperationControl;
@@ -3953,6 +3960,49 @@ export class VoiceAssistantWebSocketServer {
               type: "workspace.task.observe.prove.response",
               payload: { requestId: request.requestId, verified: true },
             });
+            return;
+          }
+          if (request.type === "workspace.task.observe.outcomes.subscribe.request") {
+            const journal = this.remoteWorkspaceTaskOutcomes;
+            if (!journal || !session.delivery.isModern(ws)) throw Error("Outcome feed unavailable");
+            const family = "remote-workspace-task-outcomes";
+            if (session.delivery.subscriptionIds(ws, family).length >= 32)
+              throw Error("Outcome feed subscription capacity reached");
+            const { assignmentId } = request;
+            let feed: ReturnType<typeof createProtectedRemoteOutcomeFeed> | undefined;
+            const subscription = session.delivery.begin(family, undefined, () => feed?.close());
+            releaseOutcomeFeed = subscription.release;
+            const receipts = this.remoteAssignmentReceipts;
+            feed = createProtectedRemoteOutcomeFeed({
+              assignmentId,
+              journal,
+              async verify() {
+                const refreshedProof = await verify(assertProtectedRouteCurrent);
+                const receipt = receipts.read(assignmentId);
+                assertProtectedRouteCurrent();
+                if (!matchesRemoteAssignmentReceipt(receipt, assignmentId, refreshedProof))
+                  throw Error("Exact task receipt required");
+                if (receipt?.state === "queued") return { state: "queued" };
+                if (receipt?.state === "accepted" && receipt.turnId && receipt.acceptedAt)
+                  return { state: "accepted", acceptedAt: receipt.acceptedAt };
+                throw Error("No current queued or accepted task receipt");
+              },
+              sendSnapshot: (events) => subscription.emitAndWait({
+                type: "workspace.task.observe.outcomes.subscribe.response",
+                payload: {
+                  requestId: request.requestId,
+                  subscriptionId: subscription.responseId,
+                  assignmentId,
+                  events,
+                },
+              }),
+              sendUpdate: (event) => subscription.emitAndWait({
+                type: "workspace.task.observe.outcomes.update",
+                payload: { subscriptionId: subscription.responseId, assignmentId, event },
+              }),
+              onFailure: () => { void subscription.release().catch(() => undefined); },
+            });
+            await feed.start();
             return;
           }
           const release = this.agentManager.updateAdmission?.enter();
@@ -3997,6 +4047,7 @@ export class VoiceAssistantWebSocketServer {
             release?.();
           }
         } catch {
+          await releaseOutcomeFeed?.().catch(() => undefined);
           void session.delivery.reply({
             type: "rpc_error",
             payload: { requestId: request.requestId, requestType: request.type,
