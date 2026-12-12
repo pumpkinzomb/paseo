@@ -245,6 +245,8 @@ export type ReviewedOwnerProjectEditScope = Readonly<{
 }>;
 
 export interface AgentRunOptions {
+  /** In-process, current host identity for a managed Cursor Lead only. */
+  cursorLeadPersona?: string;
   /** In-process only; stamped by the native owner chat ingress, never by a tool. */
   reviewedOwnerProjectEdit?: ReviewedOwnerProjectEditScope;
   outputSchema?: unknown;

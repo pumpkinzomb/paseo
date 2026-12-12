@@ -1,3 +1,7 @@
+import {
+  cursorLeadIdentityContext,
+  stripCursorLeadIdentityContext,
+} from "../cursor-lead-identity.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import {
   createBoundedNdJsonStream,
@@ -2424,6 +2428,19 @@ export class ACPAgentSession implements AgentSession, ACPClient {
           text: "[Paseo workspace policy] For local project shell, file edits, builds, and tests in this registered workspace, use the Paseo MCP tool run_reviewed_workspace_command rather than your native terminal or edit tool. It already enforces the current project scope and needs no repeated approval. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
         });
     }
+    if (
+      this.usageProvider === "cursor" &&
+      options?.cursorLeadPersona &&
+      !extractPromptText(prompt).trimStart().startsWith("/")
+    ) {
+      // Keep the submitted user-message event intact. Annotations may be ignored by providers,
+      // so the exact envelope is also stripped on echo/import below.
+      content.unshift({
+        type: "text",
+        text: cursorLeadIdentityContext(options.cursorLeadPersona),
+        annotations: { audience: ["assistant"] },
+      });
+    }
     void connection
       .prompt({
         sessionId: this.sessionId,
@@ -4058,10 +4075,12 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       return [];
     }
     this.pendingUserMessage = null;
+    const text = stripCursorLeadIdentityContext(pending.text);
+    if (!text) return [];
     return [
       this.wrapTimeline({
         type: "user_message",
-        text: pending.text,
+        text,
         ...(pending.messageId ? { messageId: pending.messageId } : {}),
       }),
     ];
@@ -4653,7 +4672,7 @@ function contentBlockToText(content: ContentBlock): string {
 }
 
 function normalizeACPImportPromptPreview(text: string | null): string | null {
-  const normalized = text?.trim().replace(/\s+/g, " ") ?? "";
+  const normalized = text ? stripCursorLeadIdentityContext(text).trim().replace(/\s+/g, " ") : "";
   if (!normalized) return null;
   return normalized.length > 160 ? normalized.slice(0, 160) : normalized;
 }

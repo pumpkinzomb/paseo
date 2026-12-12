@@ -7,19 +7,20 @@ import {
   reachesProjectLead,
 } from "@getpaseo/protocol/project-lead-links";
 import { useCallback, useEffect, useState } from "react";
-import { Text } from "react-native";
+import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/shallow";
 import { ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
 import { useToast } from "@/contexts/toast-context";
 import { useHostFeature } from "@/runtime/host-features";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/utils/error-messages";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { MaintenanceLeadRow } from "./maintenance-lead-row";
 import { countLinkedRemoteApprovals } from "./remote-approvals";
+import { countLinkedApprovalStatus } from "./linked-approval-status";
 import { useRemoteRoster } from "./use-remote-roster";
 import type { RemoteProjectLead } from "@getpaseo/protocol/project-lead-links";
 
@@ -29,6 +30,7 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
   const hierarchy = useHostFeature(serverId, "projectLeadHierarchy");
   const remoteLinkSupport = useHostFeature(serverId, "remoteProjectLeadLink");
   const toast = useToast();
+  const localConnected = useHostRuntimeIsConnected(serverId);
   const [operation, setOperation] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const sessions = useSessionStore((state) => state.sessions);
@@ -54,11 +56,17 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
   const remoteRoster = useRemoteRoster(remote, sessions);
   if (!feature || !coordinator || !isIndependentLead(coordinator)) return null;
   const ids = readProjectLeadIds(coordinator.metadata?.[PROJECT_LEAD_LINKS_KEY]);
+  const localPending = countLinkedApprovalStatus(
+    serverId,
+    ids,
+    directory,
+    localConnected ? sessions[serverId]?.pendingPermissions : undefined,
+  );
   const pendingByLead = countLinkedRemoteApprovals(remote, sessions);
   const actionable = remoteRoster.filter(({ state }) => state !== "missing");
   const pendingCount = remoteRoster.reduce(
     (total, row, index) => total + (row.state === "ready" ? (pendingByLead[index] ?? 0) : 0),
-    0,
+    Array.from(localPending.values()).reduce((sum, count) => sum + count, 0),
   );
   const managedCount = ids.length + actionable.length;
   const otherLeads = [...(directory?.values() ?? [])].filter(
@@ -173,11 +181,21 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
           {ids.map((id) => (
             <ComposerTrackRow
               key={id}
+              testID={`linked-project-lead:${id}`}
               onPress={
                 directory?.has(id) ? () => navigateToAgent({ serverId, agentId: id }) : undefined
               }
             >
-              <Text style={styles.label}>{label(id)}</Text>
+              <View style={styles.linkedRow}>
+                <Text style={[styles.label, styles.linkedLabel]} numberOfLines={1}>
+                  {label(id)}
+                </Text>
+                {!!localPending.get(id) && (
+                  <Text style={styles.pending} testID="linked-lead-approval-status">
+                    {t("projectLeads.pendingApprovals", { count: localPending.get(id) })}
+                  </Text>
+                )}
+              </View>
             </ComposerTrackRow>
           ))}
           {ids.map((id) => (
@@ -282,4 +300,14 @@ function RemoteLeadOpenRow({
 
 const styles = StyleSheet.create((theme) => ({
   label: { color: theme.colors.foreground, fontSize: 13 },
+  linkedRow: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  linkedLabel: { flex: 1, minWidth: 0 },
+  pending: { flexShrink: 0, color: theme.colors.foregroundMuted, fontSize: 12 },
 }));

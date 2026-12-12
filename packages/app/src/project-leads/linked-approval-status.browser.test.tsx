@@ -1,0 +1,152 @@
+import React, { useSyncExternalStore } from "react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { page, userEvent } from "vitest/browser";
+import { afterEach, expect, it, vi } from "vitest";
+import { PROJECT_LEAD_LINKS_KEY } from "@getpaseo/protocol/project-lead-links";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { agent as agentFixture } from "@/plugins/client-state/fixtures";
+import { useSessionStore, type Agent } from "@/stores/session-store";
+import type { PendingPermission } from "@/types/shared";
+import { ProjectLeadsTrack } from "./track";
+
+const runtime = vi.hoisted(() => ({
+  connected: true,
+  listeners: new Set<() => void>(),
+  demands: vi.fn(() => () => {}),
+  navigate: vi.fn(),
+}));
+vi.mock("@/runtime/host-runtime", () => ({
+  getHostRuntimeStore: () => ({ acquireDirectoryDemand: runtime.demands }),
+  useHostRuntimeIsConnected: () =>
+    useSyncExternalStore(
+      (fn) => {
+        runtime.listeners.add(fn);
+        return () => runtime.listeners.delete(fn);
+      },
+      () => runtime.connected,
+    ),
+}));
+vi.mock("@/runtime/host-features", () => ({
+  useHostFeature: (_host: string, feature: string) =>
+    feature === "projectLeadLinks" || feature === "projectLeadHierarchy",
+}));
+vi.mock("./maintenance-lead-row", () => ({ MaintenanceLeadRow: () => null }));
+vi.mock("./use-remote-roster", () => ({ useRemoteRoster: () => [] }));
+vi.mock("@/contexts/toast-context", () => ({ useToast: () => ({ error: vi.fn() }) }));
+vi.mock("@/utils/navigate-to-agent", () => ({ navigateToAgent: runtime.navigate }));
+vi.mock("react-i18next", async (original) => ({
+  ...(await original<typeof import("react-i18next")>()),
+  useTranslation: () => ({
+    t: (key: string, vars?: { count?: number; lead?: string }) => {
+      if (key === "projectLeads.pendingApprovals") return `승인 대기 ${vars?.count}건`;
+      if (key === "projectLeads.title") return "관리 리드";
+      if (key === "projectLeads.unlink") return `연결 해제 ${vars?.lead}`;
+      return key;
+    },
+  }),
+}));
+
+const host = "synthetic-editor-host";
+function member(id: string, parent?: string): Agent {
+  return {
+    ...agentFixture,
+    serverId: host,
+    id,
+    title: id,
+    workspaceId: "docs",
+    labels: parent
+      ? { "paseo.parent-agent-id": parent, "paseo.parent-server-id": host }
+      : { "paseo.role": "assistant" },
+  };
+}
+function request(id: string, agentId: string): PendingPermission {
+  return {
+    key: id,
+    agentId,
+    request: {
+      id,
+      kind: "tool",
+      name: "preview_document",
+      provider: "codex",
+      title: "Private synthetic title",
+    },
+  };
+}
+function connect(connected: boolean) {
+  runtime.connected = connected;
+  for (const subscriber of runtime.listeners) subscriber();
+}
+
+afterEach(() => {
+  cleanup();
+  useSessionStore.getState().clearSession(host);
+  runtime.connected = true;
+  runtime.listeners.clear();
+  runtime.navigate.mockClear();
+  runtime.demands.mockClear();
+});
+
+it("shows the local linked team's count in the real Lead picker without forwarding any approval card", async () => {
+  vi.stubGlobal("React", React);
+  await page.viewport(1060, 760);
+  const supervisor = {
+    ...member("문서 총괄"),
+    metadata: { [PROJECT_LEAD_LINKS_KEY]: ["편집 리드", "검토 리드"] },
+  };
+  const agents = [
+    supervisor,
+    member("편집 리드"),
+    member("검토 리드"),
+    member("편집 작업자", "편집 리드"),
+    member("요약 작업자", "편집 작업자"),
+    member("다른 리드"),
+  ];
+  const store = useSessionStore.getState();
+  store.initializeSession(host, null);
+  store.setAgents(host, new Map(agents.map((agent) => [agent.id, agent])));
+  const setRequests = (...entries: PendingPermission[]) =>
+    store.setPendingPermissions(host, new Map(entries.map((entry) => [entry.key, entry])));
+  const unrelated = request("unrelated", "다른 리드");
+  setRequests(unrelated);
+  render(
+    <CoreRegistriesProvider>
+      <ProjectLeadsTrack serverId={host} agentId={supervisor.id} />
+    </CoreRegistriesProvider>,
+  );
+  const toggle = screen.getByTestId("project-leads-track");
+  expect(toggle.getAttribute("aria-label")).not.toContain("승인 대기");
+  const first = request("edit", "편집 작업자");
+  const next = request("summary", "요약 작업자");
+  await act(async () => setRequests(unrelated, first, next));
+  await waitFor(() => expect(toggle.getAttribute("aria-label")).toContain("승인 대기 2건"));
+  await userEvent.click(toggle);
+  const editRow = screen.getByTestId("linked-project-lead:편집 리드");
+  const reviewRow = screen.getByTestId("linked-project-lead:검토 리드");
+  expect(within(editRow).getByText("승인 대기 2건")).toBeTruthy();
+  expect(within(reviewRow).queryByText(/승인 대기/)).toBeNull();
+  expect(screen.queryByText("Private synthetic title")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(허용|승인|거절|Allow|Deny)$/ })).toBeNull();
+  expect(runtime.navigate).not.toHaveBeenCalled();
+  expect(runtime.demands).not.toHaveBeenCalled();
+  await act(async () => setRequests(unrelated, next));
+  await waitFor(() => expect(within(editRow).getByText("승인 대기 1건")).toBeTruthy());
+  await act(async () => connect(false));
+  expect(screen.queryByTestId("linked-lead-approval-status")).toBeNull();
+  await act(async () => connect(true));
+  expect(within(editRow).getByText("승인 대기 1건")).toBeTruthy();
+  await act(async () => {
+    store.setAgents(
+      host,
+      new Map(
+        agents.map((agent) => [
+          agent.id,
+          agent.id === supervisor.id
+            ? { ...supervisor, metadata: { [PROJECT_LEAD_LINKS_KEY]: ["검토 리드"] } }
+            : agent,
+        ]),
+      ),
+    );
+  });
+  expect(screen.queryByTestId("linked-project-lead:편집 리드")).toBeNull();
+  expect(toggle.getAttribute("aria-label")).not.toContain("승인 대기");
+});

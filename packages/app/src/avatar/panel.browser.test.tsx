@@ -6,7 +6,7 @@ import {
 import type { AvatarExpressionCue } from "@getpaseo/protocol/avatar-expression";
 import { commands, page, userEvent } from "vitest/browser";
 import React, { useSyncExternalStore } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render as renderComponent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agent as agentFixture } from "@/plugins/client-state/fixtures";
@@ -28,6 +28,20 @@ import { avatarOwnerKey } from "./model";
 import { sunnyAssets } from "./assets.web";
 import { AvatarActivityLog } from "./activity-log";
 import { avatarTranslations } from "@/i18n/resources/avatar";
+
+import { ActionRegistryProvider, createActionRegistry, createActionScopeStore } from "@/actions";
+
+function render(element: React.ReactElement) {
+  const scopes = createActionScopeStore();
+  const actions = createActionRegistry({ scopes });
+  return renderComponent(element, {
+    wrapper: ({ children }) => (
+      <ActionRegistryProvider actions={actions} scopes={scopes}>
+        {children}
+      </ActionRegistryProvider>
+    ),
+  });
+}
 
 declare module "vitest/internal/browser" {
   interface BrowserCommands {
@@ -74,6 +88,8 @@ const transport = vi.hoisted(() => ({
   prepareTimeline: vi.fn(async () => {}),
   retarget: vi.fn(),
 }));
+// The host editors have their own integration suite; this fixture only exercises the avatar panel.
+vi.mock("@/components/sidebar/sidebar-lead-identity", () => ({ HostIdentity: () => null }));
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeClient: () => transport.client,
   useHostRuntimeIsConnected: () =>
@@ -115,10 +131,11 @@ vi.mock("./assets.web", () => ({
   ),
 }));
 vi.mock("react-i18next", async (importOriginal) => ({
-  ...await importOriginal<typeof import("react-i18next")>(),
+  ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({
     t: (key: string, options?: { count?: number }) => {
       if (!transport.localized) return key;
+      if (key === "leadIdentity.memory.title") return "개인 기억";
       const values = avatarTranslations.ko;
       const value = values[key.replace("avatar.", "") as keyof typeof values] ?? key;
       return value.replace("{{count}}", String(options?.count ?? ""));
@@ -2127,3 +2144,44 @@ it("varies live contact without losing the completed action or restarting its an
     observer.disconnect();
   }
 });
+
+// These captures use the real registered panel and real ASCII canvas, not a portrait image mock.
+it.each([288, 320, 360])(
+  "captures the approved full avatar panel at %ipx and follows title edits",
+  async (width) => {
+    transport.localized = true;
+    useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), { packId: "sunny" });
+    publish("a", { title: "편집 가능한 리드", model: "actual-test-model" });
+    const layout = { width, height: 780, display: "flex" };
+    const mounted = render(
+      <div style={layout} data-testid="approved-full-panel">
+        <QueryClientProvider client={query}>
+          <PaneProvider value={pane("a")}>
+            <RetainedPanelActivity active>
+              <Panel />
+            </RetainedPanelActivity>
+          </PaneProvider>
+        </QueryClientProvider>
+      </div>,
+    );
+    await ready();
+    expect(screen.getByText("편집 가능한 리드")).toBeTruthy();
+    expect(screen.getByText("actual-test-model")).toBeTruthy();
+    const root = screen.getByTestId("avatar-panel");
+    expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth + 1);
+    const soul = screen.getByTestId("lead-profile-identity");
+    const memory = screen.getByTestId("lead-profile-memory");
+    expect(memory.getBoundingClientRect().top).toBeGreaterThan(soul.getBoundingClientRect().bottom);
+    expect(memory.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      root.getBoundingClientRect().bottom,
+    );
+    act(() => publish("a", { title: "새 이름이 즉시 표시" }));
+    await waitFor(() => expect(screen.getByText("새 이름이 즉시 표시")).toBeTruthy());
+    await page.screenshot({
+      element: screen.getByTestId("approved-full-panel"),
+      path: "/tmp/Neko-approved-full-" + width + ".png",
+    });
+    mounted.unmount();
+  },
+  30000,
+);

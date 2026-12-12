@@ -414,7 +414,10 @@ class TestAgentSession implements AgentSession {
   private turnIdCounter = 0;
   private interrupted = false;
 
-  constructor(private readonly config: AgentSessionConfig, provider: AgentProvider = config.provider) {
+  constructor(
+    private readonly config: AgentSessionConfig,
+    provider: AgentProvider = config.provider,
+  ) {
     this.provider = provider;
   }
 
@@ -667,7 +670,9 @@ test("OpenCode persistence excludes launch-only instructions from storage and cl
     workspaceId: undefined,
   });
   try {
-    expect(harness.instructions.get("paseo")).toBe(["Daemon instruction", PASEO_OPERATION_RECOVERY, "Plugin instruction"].join("\n\n"));
+    expect(harness.instructions.get("paseo")).toBe(
+      ["Daemon instruction", PASEO_OPERATION_RECOVERY, "Plugin instruction"].join("\n\n"),
+    );
     await manager.flush();
     const record = await storage.get(agent.id);
     expect(record?.persistence?.metadata).not.toHaveProperty("pluginAppendSystemPrompt");
@@ -3377,7 +3382,9 @@ test("createAgent injects daemon append system prompt at runtime only", async ()
 
   expect(client.createdConfigs[0]?.systemPrompt).toBe("Agent instructions.");
   expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("Daemon instructions.");
-  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("same-host CLI (`paseo`) or SDK");
+  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain(
+    "same-host CLI (`paseo`) or SDK",
+  );
   expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("verify before repeating");
   expect(snapshot.config).not.toHaveProperty("daemonAppendSystemPrompt");
   expect(record?.config?.systemPrompt).toBe("Agent instructions.");
@@ -3413,7 +3420,9 @@ test("daemon append system prompt is injected into Pi configs", async () => {
   );
 
   expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("Daemon instructions.");
-  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain("Neko Agent operation recovery");
+  expect(client.createdConfigs[0]?.daemonAppendSystemPrompt).toContain(
+    "Neko Agent operation recovery",
+  );
 });
 
 test("setAgentMode persists the selected mode across session reload", async () => {
@@ -17884,7 +17893,9 @@ test("plugin instructions are recomputed for each launch without changing saved 
     snapshot.id,
   );
   expect(client.resumeOverrides.at(-1)?.systemPrompt).toBe("Saved");
-  expect(client.resumeOverrides.at(-1)?.daemonAppendSystemPrompt).toBe(["Daemon", PASEO_OPERATION_RECOVERY].join("\n\n"));
+  expect(client.resumeOverrides.at(-1)?.daemonAppendSystemPrompt).toBe(
+    ["Daemon", PASEO_OPERATION_RECOVERY].join("\n\n"),
+  );
   expect((await storage.get(snapshot.id))?.config?.systemPrompt).toBe("Saved");
 });
 
@@ -19452,7 +19463,9 @@ test("cascade delete fences new work and attachment during close; a failed close
   } finally {
     release.resolve();
   }
-  expect(await rejected).toEqual(expect.objectContaining({ message: expect.stringContaining("owned provider writer remains") }));
+  expect(await rejected).toEqual(
+    expect.objectContaining({ message: expect.stringContaining("owned provider writer remains") }),
+  );
   session.close = async () => {};
   for (const agent of [parent, child, other]) expect(await f.storage.get(agent.id)).not.toBeNull();
 });
@@ -19578,7 +19591,9 @@ test("assistant lifecycle blocks new prompts during close and propagates close f
   } finally {
     release.resolve();
   }
-  expect(await rejected).toEqual(expect.objectContaining({ message: expect.stringContaining("writer still owned") }));
+  expect(await rejected).toEqual(
+    expect.objectContaining({ message: expect.stringContaining("writer still owned") }),
+  );
   expect(await f.storage.get(a.id)).not.toBeNull();
   session.close = async () => {};
 });
@@ -19785,6 +19800,54 @@ test("lead profile follows role on create and refresh without changing native wo
   }
 });
 
+test("Cursor identity follows the latest host profile on the same Lead session only", async () => {
+  const observed: Array<{ provider: AgentProvider; identity: string | undefined }> = [];
+  class IdentityClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new (class extends TestAgentSession {
+        override async startTurn(_prompt?: AgentPromptInput, options?: AgentRunOptions) {
+          observed.push({ provider: config.provider, identity: options?.cursorLeadPersona });
+          return super.startTurn();
+        }
+      })(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { cursor: new IdentityClient("cursor"), codex: new IdentityClient("codex") },
+    leadPersona: "First profile",
+    logger,
+  });
+  try {
+    const lead = await manager.createAgent({ provider: "cursor", cwd: tmpdir() }, undefined, {
+      labels: { "paseo.role": "assistant" },
+    });
+    const worker = await manager.createAgent({ provider: "cursor", cwd: tmpdir() }, undefined, {});
+    const child = await manager.createAgent({ provider: "cursor", cwd: tmpdir() }, undefined, {
+      labels: { "paseo.role": "assistant", [PARENT_AGENT_ID_LABEL]: lead.id },
+    });
+    const codex = await manager.createAgent({ provider: "codex", cwd: tmpdir() }, undefined, {
+      labels: { "paseo.role": "assistant" },
+    });
+    const live = lead.session;
+    await drainAsyncGenerator(manager.streamAgent(lead.id, "first"));
+    manager.setLeadPersona("Edited profile");
+    await drainAsyncGenerator(manager.streamAgent(lead.id, "second"));
+    await drainAsyncGenerator(manager.streamAgent(worker.id, "worker"));
+    await drainAsyncGenerator(manager.streamAgent(child.id, "child pretending to be a Lead"));
+    await drainAsyncGenerator(manager.streamAgent(codex.id, "other provider"));
+    expect(manager.getAgent(lead.id)?.session).toBe(live);
+    expect(observed).toEqual([
+      { provider: "cursor", identity: "First profile" },
+      { provider: "cursor", identity: "Edited profile" },
+      { provider: "cursor", identity: undefined },
+      { provider: "cursor", identity: undefined },
+      { provider: "codex", identity: undefined },
+    ]);
+  } finally {
+    for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+  }
+});
+
 test("explicit native deletion completes provider removal before Paseo removal", async () => {
   const f = await conversationLifecycleFixture();
   const agent = await f.create();
@@ -19866,20 +19929,26 @@ test("permanent recovery is confined to the owning Lead and exact archived leaf 
     deleteNativeSession: remove,
   });
   const ready = () => {};
-  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready))
-    .rejects.toThrow("ownership");
+  await expect(
+    f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready),
+  ).rejects.toThrow("ownership");
   await f.manager.archiveAgent(child.id);
   await f.manager.archiveAgent(worker.id);
-  await expect(f.manager.deleteOwnedWorkerSession(otherLead.id, "host", worker.id, ready))
-    .rejects.toThrow("ownership");
-  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "foreign", worker.id, ready))
-    .rejects.toThrow("ownership");
-  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready))
-    .rejects.toThrow("linked sessions");
+  await expect(
+    f.manager.deleteOwnedWorkerSession(otherLead.id, "host", worker.id, ready),
+  ).rejects.toThrow("ownership");
+  await expect(
+    f.manager.deleteOwnedWorkerSession(lead.id, "foreign", worker.id, ready),
+  ).rejects.toThrow("ownership");
+  await expect(
+    f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready),
+  ).rejects.toThrow("linked sessions");
   await f.manager.detachAgent(child.id);
-  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {
-    throw new Error("delivery pending");
-  })).rejects.toThrow("delivery pending");
+  await expect(
+    f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {
+      throw new Error("delivery pending");
+    }),
+  ).rejects.toThrow("delivery pending");
   expect(remove).not.toHaveBeenCalled();
   await f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready);
   expect(remove).toHaveBeenCalledTimes(1);
@@ -19941,7 +20010,10 @@ test("an owning Lead can recover nested archive records leaf-first", async () =>
   const sameProject = async () => true;
   const { workers } = await f.manager.listOwnedArchivedWorkerSessions(lead.id, "host", sameProject);
   expect(workers.find((item) => item.agentId === parent.id)?.blocker).toContain("descendants");
-  expect(workers.find((item) => item.agentId === child.id)).toMatchObject({ depth: 2, blocker: null });
+  expect(workers.find((item) => item.agentId === child.id)).toMatchObject({
+    depth: 2,
+    blocker: null,
+  });
   await f.manager.deleteOwnedWorkerSession(lead.id, "host", child.id, () => {}, sameProject);
   await f.manager.deleteOwnedWorkerSession(lead.id, "host", parent.id, () => {}, sameProject);
   expect(remove).toHaveBeenCalledTimes(2);
@@ -19973,8 +20045,9 @@ test("legacy archive recovery requires the exact local parent and same registere
   expect(workers.find((item) => item.agentId === legacy.id)?.blocker).toBeNull();
   for (const worker of [crossProject, foreign]) {
     expect(workers.find((item) => item.agentId === worker.id)?.blocker).toMatch(/ownership/);
-    await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}, sameProject))
-      .rejects.toThrow("ownership");
+    await expect(
+      f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}, sameProject),
+    ).rejects.toThrow("ownership");
   }
   expect(remove).not.toHaveBeenCalled();
   await f.manager.deleteOwnedWorkerSession(lead.id, "host", legacy.id, () => {}, sameProject);
@@ -19995,17 +20068,23 @@ test("no native capability leaves the archived worker record intact", async () =
   await f.manager.archiveAgent(worker.id);
   await f.manager.withWorkspaceSessionDeletion("task", async () => {
     expect(await f.manager.deleteFinalizedTaskNativeSessions("task", [worker.id])).toEqual([]);
-    await expect(f.manager.purgeFinalizedTaskWorkerRecords("task", [worker.id]))
-      .rejects.toThrow("verified native deletion is missing");
+    await expect(f.manager.purgeFinalizedTaskWorkerRecords("task", [worker.id])).rejects.toThrow(
+      "verified native deletion is missing",
+    );
   });
-  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}))
-    .rejects.toThrow("Paseo has not implemented native worker deletion");
-  expect((await f.manager.listOwnedArchivedWorkerSessions(lead.id, "host", async () => false)).workers)
-    .toEqual([expect.objectContaining({ blocker: expect.stringContaining("Paseo has not implemented") })]);
+  await expect(
+    f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}),
+  ).rejects.toThrow("Paseo has not implemented native worker deletion");
+  expect(
+    (await f.manager.listOwnedArchivedWorkerSessions(lead.id, "host", async () => false)).workers,
+  ).toEqual([
+    expect.objectContaining({ blocker: expect.stringContaining("Paseo has not implemented") }),
+  ]);
   const stored = (await f.storage.get(worker.id))!;
   await f.storage.upsert({ ...stored, persistence: null });
-  await expect(f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}))
-    .rejects.toThrow("Original provider session ID is missing");
+  await expect(
+    f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, () => {}),
+  ).rejects.toThrow("Original provider session ID is missing");
   expect(await f.storage.get(worker.id)).not.toBeNull();
 });
 
@@ -20237,8 +20316,8 @@ test("avatar presence revalidates live model cues and steer context while cancel
     expect(manager.getAgent(agent.id)?.avatarExpression?.expression).toBe("soft-smile");
     await manager.steerOrReplaceActiveTurn(agent.id, "keep explaining");
     expect(String(steer.mock.calls.at(-1)?.[0])).toContain('visible="true"');
-    const displayed = (await manager.fetchTimeline(agent.id, { direction: "tail", limit: 20 }))
-      .rows.flatMap((row) => (row.item.type === "user_message" ? [row.item.text] : []))
+    const displayed = (await manager.fetchTimeline(agent.id, { direction: "tail", limit: 20 })).rows
+      .flatMap((row) => (row.item.type === "user_message" ? [row.item.text] : []))
       .join("\n");
     expect(displayed).toContain("keep explaining");
     expect(displayed).not.toContain("paseo-avatar-context");
@@ -20347,7 +20426,6 @@ test("native avatar binds exact opt-in socket and call without a fake turn, hide
     rmSync(workdir, { recursive: true, force: true });
   }
 });
-
 
 const automaticCompactionCases = [
   [1_000_000, 499_999, true, "turn_completed", 0],
@@ -20539,7 +20617,9 @@ test.each(["success", "failure"] as const)(
       expect(session.interruptCount).toBe(0);
       done(3);
       await manager.waitForAgentEvent(lead.id);
-      const markers = (await manager.getTimeline(lead.id)).filter((item) => item.type === "compaction");
+      const markers = (await manager.getTimeline(lead.id)).filter(
+        (item) => item.type === "compaction",
+      );
       expect(markers).toHaveLength(2);
       expect(markers[0]).toMatchObject({ status: "loading", operationId: expect.any(String) });
       expect(markers[1]).toMatchObject({
@@ -20554,7 +20634,6 @@ test.each(["success", "failure"] as const)(
     }
   },
 );
-
 
 test.each(["claude", "codex"] as const)(
   "%s launches a new Lead once on an eligible account after verified primary exhaustion",
@@ -20586,7 +20665,8 @@ test.each(["claude", "codex"] as const)(
           return {
             id: profile,
             identity: profile,
-            availability: profile === "business" ? "ready" : primaryUnknown ? "unknown" : "exhausted",
+            availability:
+              profile === "business" ? "ready" : primaryUnknown ? "unknown" : "exhausted",
           };
         },
       },
@@ -20599,10 +20679,15 @@ test.each(["claude", "codex"] as const)(
       expect(scopes).toEqual(["personal", "business"]);
       expect(launchProfiles).toEqual(["business"]);
       primaryUnknown = true;
-      await expect(manager.createAgent(config, undefined, lead)).rejects.toThrow("Could not verify quota");
+      await expect(manager.createAgent(config, undefined, lead)).rejects.toThrow(
+        "Could not verify quota",
+      );
       expect(launchProfiles).toEqual(["business"]);
       scopes.length = 0;
-      await manager.createAgent(config, undefined, { ...lead, env: { PASEO_ACCOUNT_PROFILE: "personal" } });
+      await manager.createAgent(config, undefined, {
+        ...lead,
+        env: { PASEO_ACCOUNT_PROFILE: "personal" },
+      });
       await manager.createAgent(config, undefined, { ...lead, workspaceId: "other-project" });
       await manager.createAgent(config, undefined, { workspaceId: "approved" });
       enabled = false;
@@ -20645,9 +20730,10 @@ test.each(["claude", "codex"] as const)(
           expect(profile).toBe(scope.env.TEST_PROFILE);
           return {
             id: profile,
-            identity: profile === "business" || mode === "changed-identity"
-              ? alternateIdentity
-              : originalIdentity,
+            identity:
+              profile === "business" || mode === "changed-identity"
+                ? alternateIdentity
+                : originalIdentity,
             availability: profile === "business" || mode === "ready" ? "ready" : "exhausted",
           };
         },
@@ -20659,18 +20745,21 @@ test.each(["claude", "codex"] as const)(
       const lead = { workspaceId: "approved", labels: { "paseo.role": "assistant" } };
       const original = await manager.createAgent(config, undefined, lead);
       expect((await registry.get(original.id))?.accountPoolBinding).toEqual({
-        id: "personal", identity: originalIdentity,
+        id: "personal",
+        identity: originalIdentity,
       });
       expect(await manager.inspectLeadAccountRollover(original.id)).toBeNull();
       const manuallyPinned = await manager.createAgent(config, undefined, {
-        ...lead, env: { PASEO_ACCOUNT_PROFILE: "personal" },
+        ...lead,
+        env: { PASEO_ACCOUNT_PROFILE: "personal" },
       });
       mode = "exhausted";
       expect(await manager.inspectLeadAccountRollover(manuallyPinned.id)).toBeNull();
       expect(await manager.inspectLeadAccountRollover(original.id)).toMatchObject({
         source: { id: "personal", identity: originalIdentity },
         destination: { id: "business", identity: alternateIdentity },
-        workspaceId: "approved", provider,
+        workspaceId: "approved",
+        provider,
       });
       expect(manager.listAgents()).toHaveLength(2); // Planning does not open or send to a successor.
       mode = "changed-identity";
@@ -20709,7 +20798,12 @@ test("Lead message reaction persists on the exact current user row and survives 
     }
   })("codex");
   const startDaemon = (registry: AgentStorage) =>
-    new AgentManager({ clients: { codex: client }, registry, timeline: createStoredAgentTimeline(database), logger });
+    new AgentManager({
+      clients: { codex: client },
+      registry,
+      timeline: createStoredAgentTimeline(database),
+      logger,
+    });
   const manager = startDaemon(storage);
   try {
     const lead = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
@@ -20789,11 +20883,20 @@ test("Lead message reaction persists on the exact current user row and survives 
     const restartedStorage = new AgentStorage(registryPath, logger);
     const restarted = startDaemon(restartedStorage);
     try {
-      await ensureAgentLoaded(lead.id, { agentManager: restarted, agentStorage: restartedStorage, logger });
+      await ensureAgentLoaded(lead.id, {
+        agentManager: restarted,
+        agentStorage: restartedStorage,
+        logger,
+      });
       const beforeReplay = await restarted.getTimelineRows(lead.id);
       expect(beforeReplay.map((row) => row.item)).toEqual([
         expect.objectContaining({ type: "user_message", text, clientMessageId: "submitted-1" }),
-        expect.objectContaining({ type: "user_message", text, clientMessageId: "submitted-2", leadReaction: "👍" }),
+        expect.objectContaining({
+          type: "user_message",
+          text,
+          clientMessageId: "submitted-2",
+          leadReaction: "👍",
+        }),
       ]);
       expect(beforeReplay[0]?.item).not.toHaveProperty("leadReaction");
       await restarted.reconcileProviderHistory(lead.id);
@@ -20823,7 +20926,9 @@ test("registered blank child is eligible for update without deleting its registr
     provider: "codex",
     item: { type: "user_message", text: "Previous work without a native handle" },
   });
-  await vi.waitFor(async () => expect(await getCandidate()?.isUnstartedForInstalledUpdate?.()).toBe(false));
+  await vi.waitFor(async () =>
+    expect(await getCandidate()?.isUnstartedForInstalledUpdate?.()).toBe(false),
+  );
   expect((await h.storage.get(child.id))?.labels?.["paseo.parent-agent-id"]).toBe(lead.id);
 });
 

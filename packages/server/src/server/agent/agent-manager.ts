@@ -762,12 +762,12 @@ export type ActiveTurnSteerDispatchResult =
   | { status: "inactive" | "steered" | "busy" }
   | { status: "replaced"; iterator: AsyncGenerator<AgentStreamEvent> };
 
-export interface AgentPromptSubmissionOptions extends AgentRunOptions {
+export interface AgentPromptSubmissionOptions extends Omit<AgentRunOptions, "cursorLeadPersona"> {
   /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
   uploadedImages?: readonly UploadedImage[];
 }
 
-export interface AgentPromptSteerOptions extends AgentSteerOptions {
+export interface AgentPromptSteerOptions extends Omit<AgentSteerOptions, "cursorLeadPersona"> {
   /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
   uploadedImages?: readonly UploadedImage[];
   /** Whether unavailable/rejected mid-turn steering may cancel and replace the running turn. */
@@ -6026,7 +6026,21 @@ export class AgentManager {
       const providerPromptText = renderProviderPromptText(providerPrompt);
       this.trackPendingSubmittedPrompt(options, effectivePrompt, providerPromptText);
       promptStart?.markProviderHandoff?.();
-      const result = await agent.session.startTurn(providerPrompt, toProviderRunOptions(options));
+      const runOptions = toProviderRunOptions(options);
+      // Re-read at dispatch, including queued turns and already-running/resumed Cursor sessions.
+      const cursorLeadPersona =
+        !agent.internal &&
+        !agent.background &&
+        !agent.owner &&
+        !agent.labels[PARENT_AGENT_ID_LABEL] &&
+        agent.labels["paseo.role"] === "assistant" &&
+        this.adapterOf(agent.provider) === "cursor"
+          ? resolveLeadPersona(this.leadPersona)
+          : undefined;
+      const result = await agent.session.startTurn(
+        providerPrompt,
+        cursorLeadPersona === undefined ? runOptions : { ...runOptions, cursorLeadPersona },
+      );
       if (pendingRun.settled) {
         this.clearPendingSubmittedPrompt(options);
         throw new Error(`Agent ${agentId} run was canceled before its turn started`);

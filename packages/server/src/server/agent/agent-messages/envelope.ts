@@ -1,3 +1,4 @@
+import { stripCursorLeadIdentityContext } from "../cursor-lead-identity.js";
 import { stripAvatarContext } from "../avatar-context.js";
 import { stripOwnerMemory } from "../owner-memory.js";
 import { stripLeadObjective } from "../lead-objective.js";
@@ -319,7 +320,9 @@ export function envelopeMessage(
 }
 
 function stripInjectedContext(text: string): string {
-  return stripOwnerMemory(stripAvatarContext(stripLeadObjective(text)));
+  return stripOwnerMemory(
+    stripAvatarContext(stripLeadObjective(stripCursorLeadIdentityContext(text))),
+  );
 }
 
 /** The same projection owns provider echoes, acceptance, import, and replay. */
@@ -335,16 +338,19 @@ export function projectAgentMessages(
     text: stripInjectedContext(item.text),
   };
   const messages = parseAgentMessages(userMessage.text);
-  if (messages) return messages.map((message) => projectAgentMessage(userMessage, message, options));
+  if (messages)
+    return messages.map((message) => projectAgentMessage(userMessage, message, options));
   const action = parseAvatarGesturePrompt(userMessage.text);
   if (!action) return [userMessage];
-  return [{
-    ...userMessage,
-    source: "avatar_gesture",
-    ...avatarActionFields(action),
-    clientMessageId: action.eventId,
-    text: avatarGestureAuditText(action),
-  }];
+  return [
+    {
+      ...userMessage,
+      source: "avatar_gesture",
+      ...avatarActionFields(action),
+      clientMessageId: action.eventId,
+      text: avatarGestureAuditText(action),
+    },
+  ];
 }
 
 const AGENT_MESSAGE_CALL = "paseo-agent-message:";

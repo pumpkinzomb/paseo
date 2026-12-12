@@ -4463,6 +4463,79 @@ describe("ACPAgentSession", () => {
     resolvePrompt({ stopReason: "end_turn" });
   });
 
+  test("Cursor lead identity reaches ACP without becoming a live or replayed user message", async () => {
+    const session = createSessionWithConfig({ provider: "custom-cursor", usageProvider: "cursor" });
+    const rpc = vi.fn(async (_request: unknown) => ({
+      stopReason: "end_turn" as const,
+    }));
+    const internals = asInternals<ACPSessionInternals>(session);
+    internals.sessionId = "identity-test";
+    internals.connection = openPromptConnection(rpc);
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+
+    await session.startTurn("Tell me your name", { cursorLeadPersona: "Name is Alpha" });
+    const { prompt } = rpc.mock.lastCall![0] as { prompt: Array<{ text: string }> };
+    const [context, userText] = prompt;
+    expect(context.text).toContain('"Name is Alpha"');
+    expect(userText).toEqual({ type: "text", text: "Tell me your name" });
+    await vi.waitFor(() => expect(internals.activeForegroundTurnId).toBeNull());
+    expect(
+      events.filter((event) => event.type === "timeline" && event.item.type === "user_message"),
+    ).toEqual([
+      expect.objectContaining({
+        item: expect.objectContaining({ text: "Tell me your name" }),
+      }),
+    ]);
+
+    await session.sessionUpdate({
+      sessionId: "identity-test",
+      update: {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: context.text + "Tell me your name" },
+      },
+    });
+    await session.sessionUpdate({
+      sessionId: "identity-test",
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Alpha" },
+      },
+    });
+    expect(
+      events.filter((event) => event.type === "timeline" && event.item.type === "user_message"),
+    ).toEqual(
+      Array.from({ length: 2 }, () =>
+        expect.objectContaining({
+          item: expect.objectContaining({ text: "Tell me your name" }),
+        }),
+      ),
+    );
+  });
+
+  test("Cursor commands and other ACP adapters do not receive the Cursor identity block", async () => {
+    for (const input of [
+      { provider: "cursor", usageProvider: "cursor", prompt: "/mode" },
+      { provider: "claude-acp", prompt: "hello" },
+      { provider: "cursor", usageProvider: "cursor", prompt: "worker task", worker: true },
+    ]) {
+      const session = createSessionWithConfig(input);
+      const rpc = vi.fn(async () => ({ stopReason: "end_turn" as const }));
+      const internals = asInternals<ACPSessionInternals>(session);
+      internals.sessionId = input.provider;
+      internals.connection = openPromptConnection(rpc);
+      await session.startTurn(
+        input.prompt,
+        input.worker ? undefined : { cursorLeadPersona: "Test" },
+      );
+      expect(rpc).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt: [{ type: "text", text: input.prompt }],
+        }),
+      );
+    }
+  });
+
   test("startTurn dedupes ACP user echo chunks for the submitted message", async () => {
     const session = createSession();
     const events: AgentStreamEvent[] = [];

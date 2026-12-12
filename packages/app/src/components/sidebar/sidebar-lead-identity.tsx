@@ -73,11 +73,13 @@ function IdentityHostButton({
     </Button>
   );
 }
-function HostIdentity({
+export function HostIdentity({
   serverId,
   name,
   onClose,
+  initialSection = "identity",
 }: {
+  initialSection?: "identity" | "memory";
   serverId: string;
   name: string;
   onClose(): void;
@@ -87,15 +89,22 @@ function HostIdentity({
   const connected = useHostRuntimeIsConnected(serverId);
   const supported = useHostFeature(serverId, "leadIdentitySettings");
   const memorySupported = useHostFeature(serverId, "ownerMemory");
-  const [memoryOpen, setMemoryOpen] = useState(false);
-  const manageMemory = useCallback((operation: OwnerMemoryOperation) => {
-    if (!connected || !client) throw new Error("Host disconnected");
-    return client.manageOwnerMemory(operation);
-  }, [client, connected]);
+  const [memoryOpen, setMemoryOpen] = useState(initialSection === "memory");
+  const openMemory = useCallback(() => setMemoryOpen(true), []);
+  const dismissMemory = useCallback(() => setMemoryOpen(false), []);
+  const memoryHeader = useMemo(() => ({ title: t("leadIdentity.memory.title") }), [t]);
+  const canOpenMemory = connected && memorySupported;
+  const manageMemory = useCallback(
+    (operation: OwnerMemoryOperation) => {
+      if (!connected || !client) throw new Error("Host disconnected");
+      return client.manageOwnerMemory(operation);
+    },
+    [client, connected],
+  );
   const query = useFetchQuery({
     dataShape: "value",
     queryKey: ["lead-identity", serverId],
-    enabled: connected && supported && Boolean(client),
+    enabled: !memoryOpen && connected && supported && Boolean(client),
     queryFn: async () => {
       if (!client) throw new Error("offline");
       return (await client.getDaemonConfig()).config;
@@ -126,8 +135,22 @@ function HostIdentity({
   const retry = useCallback(() => {
     void refetch();
   }, [refetch]);
-  if (memoryOpen && connected && memorySupported) {
-    return <PersonalMemorySheet name={name} manage={manageMemory} onClose={() => setMemoryOpen(false)} />;
+  if (memoryOpen) {
+    const closeMemory = initialSection === "memory" ? onClose : dismissMemory;
+    if (connected && memorySupported && client)
+      return <PersonalMemorySheet name={name} manage={manageMemory} onClose={closeMemory} />;
+    return (
+      <AdaptiveModalSheet
+        visible
+        onClose={closeMemory}
+        header={memoryHeader}
+        testID="lead-memory-unavailable"
+      >
+        <Text style={styles.detail}>
+          {t(connected ? "leadIdentity.unsupported" : "leadIdentity.offline")}
+        </Text>
+      </AdaptiveModalSheet>
+    );
   }
   if (query.isFetchedAfterMount && query.data?.leadPersona !== undefined) {
     return (
@@ -137,7 +160,7 @@ function HostIdentity({
         connected={connected}
         onClose={onClose}
         persist={persist}
-        onOpenMemory={memorySupported && connected ? () => setMemoryOpen(true) : undefined}
+        onOpenMemory={canOpenMemory ? openMemory : undefined}
       />
     );
   }
@@ -252,9 +275,11 @@ function IdentityEditor({
       <View style={styles.content}>
         <Text style={styles.detail}>{t("leadIdentity.scope")}</Text>
         <Text style={styles.detail}>{t("leadIdentity.optional")}</Text>
-        {onOpenMemory ? <Button variant="outline" disabled={dirty || state.saving} onPress={onOpenMemory}>
-          {t("leadIdentity.memory.title")}
-        </Button> : null}
+        {onOpenMemory ? (
+          <Button variant="outline" disabled={dirty || state.saving} onPress={onOpenMemory}>
+            {t("leadIdentity.memory.title")}
+          </Button>
+        ) : null}
         <Field
           label={t("leadIdentity.persona")}
           error={state.error ? t(`leadIdentity.${state.error}`) : null}

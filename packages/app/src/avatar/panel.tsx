@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
 import { ContactRound, Settings2 } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -18,6 +18,8 @@ import { useAvatarPreferences, useAvatarPreferencesHydrated } from "./preference
 import { AVATAR_FACE_PACKS } from "./face-packs";
 import { useAvatarBinding } from "./use-avatar-binding";
 import { AvatarCanvas } from "./canvas";
+import { LeadProfileName, LeadProfileShortcuts } from "./lead-profile-shortcuts";
+import { ProfilePanelCurrent } from "./profile-panel-current";
 import { toAvatarAgent } from "./binding";
 import { avatarConversationOptions, preferredAvatarConversation } from "./selection";
 
@@ -36,6 +38,11 @@ function ActiveAvatarPanel() {
   const { serverId, workspaceId, target, retargetCurrentTab } = usePaneContext();
   invariant(target.kind === "avatar", "AvatarPanel requires avatar target");
   const [settings, setSettings] = useState(false);
+  const measurePortrait = useCallback((event: LayoutChangeEvent) => {
+    setPanelWidth(event.nativeEvent.layout.width);
+  }, []);
+  const [panelWidth, setPanelWidth] = useState(320);
+  const portraitHeight = Math.max(336, Math.min(432, panelWidth * 1.2));
   const {
     agentId,
     followsConversation,
@@ -130,21 +137,29 @@ function ActiveAvatarPanel() {
             {face && phase !== "unavailable" && (
               <Button onPress={closeSettings}>{t("avatar.showFace")}</Button>
             )}
+            <LeadProfileShortcuts key={scope.ownerKey} serverId={scope.serverId} />
           </>
         )}
       </ScrollView>
     );
   return (
-    <View style={styles.root} testID="avatar-panel">
-      <AvatarCanvas
-        key={JSON.stringify([scope.ownerKey, scope.agentId])}
-        scope={scope}
-        phase={phase}
-        expressionsSupported={canvasExpressionsSupported}
-        presenceSupported={canvasPresenceSupported}
-        settingsControl={settingsControl}
-      />
-    </View>
+    <ScrollView style={styles.root} testID="avatar-panel" onLayout={measurePortrait}>
+      <View style={styles.surface}>
+        <ProfilePanelCurrent top={portraitHeight - 84} />
+        <View style={[styles.canvasRegion, { height: portraitHeight }]}>
+          <AvatarCanvas
+            key={JSON.stringify([scope.ownerKey, scope.agentId])}
+            scope={scope}
+            phase={phase}
+            expressionsSupported={canvasExpressionsSupported}
+            presenceSupported={canvasPresenceSupported}
+            settingsControl={settingsControl}
+          />
+        </View>
+        <LeadProfileName scope={scope} />
+        <LeadProfileShortcuts key={scope.ownerKey} serverId={scope.serverId} />
+      </View>
+    </ScrollView>
   );
 }
 
@@ -223,6 +238,8 @@ export const avatarPanelRegistration = definePanel("avatar", {
 });
 const styles = StyleSheet.create((theme) => ({
   root: { flex: 1, minHeight: 0, backgroundColor: "#050708" },
+  surface: { position: "relative", overflow: "hidden", backgroundColor: "#050708" },
+  canvasRegion: { minWidth: 0, overflow: "hidden", backgroundColor: "#050708" },
   settings: { padding: theme.spacing[4], gap: theme.spacing[4] },
   hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
 }));

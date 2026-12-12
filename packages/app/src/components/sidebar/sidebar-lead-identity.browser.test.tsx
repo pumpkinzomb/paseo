@@ -1,7 +1,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { SidebarLeadIdentitySheet } from "./sidebar-lead-identity";
+import { HostIdentity, SidebarLeadIdentitySheet } from "./sidebar-lead-identity";
 const defaultPersona = "Your name is Sunny (써니).";
 const state = vi.hoisted(() => ({
   connected: true,
@@ -20,12 +20,19 @@ vi.mock("react-i18next", () => ({
       key === "leadIdentity.characterCount" && values ? `${values.count} / ${values.maximum}` : key,
   }),
 }));
-vi.mock("@/constants/layout", () => ({ useIsCompactFormFactor: () => false }));
+vi.mock("@/constants/layout", async (original) => ({
+  ...(await original<typeof import("@/constants/layout")>()),
+  useIsCompactFormFactor: () => false,
+}));
 vi.mock("@/runtime/host-features", () => ({ useHostFeature: () => state.supported }));
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [{ serverId: "host", label: "Mac" }],
   useHostRuntimeIsConnected: () => state.connected,
-  useHostRuntimeClient: () => ({ getDaemonConfig: state.get, patchDaemonConfig: state.patch, manageOwnerMemory: state.memory }),
+  useHostRuntimeClient: () => ({
+    getDaemonConfig: state.get,
+    patchDaemonConfig: state.patch,
+    manageOwnerMemory: state.memory,
+  }),
 }));
 vi.mock("@/data/query", () => ({
   useFetchQuery: () => ({
@@ -101,7 +108,7 @@ beforeEach(() => {
     config: { leadPersona: leadPersona || defaultPersona },
   }));
   state.confirm.mockReset().mockResolvedValue(true);
-  state.memory.mockReset().mockResolvedValue({revision:0,enabled:true,entries:[]});
+  state.memory.mockReset().mockResolvedValue({ revision: 0, enabled: true, entries: [] });
 });
 afterEach(cleanup);
 it("saves a common identity and restores the daemon default", async () => {
@@ -113,7 +120,9 @@ it("saves a common identity and restores the daemon default", async () => {
   state.latest = "Sunny edited";
   fireEvent.click(screen.getByText("leadIdentity.reset"));
   await waitFor(() => expect(state.patch).toHaveBeenCalledWith({ leadPersona: "" }));
-  await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(defaultPersona));
+  await waitFor(() =>
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(defaultPersona),
+  );
 });
 it("shows the daemon default and does not require saving on a new host", () => {
   state.persona = defaultPersona;
@@ -172,50 +181,80 @@ it("updates the character count while editing without saving", () => {
 });
 
 it("edits owner memory with the current revision and shows its source", async () => {
-  state.memory.mockImplementation(async (operation) => operation.kind === "read"
-    ? {revision:4, enabled:true, entries:[{
-      key:"style", text:"brief", updatedAt:"2026-12-04T00:00:00.000Z", source:{kind:"conversation"},
-    }]}
-    : {revision:5, enabled:true, entries:[]});
+  state.memory.mockImplementation(async (operation) =>
+    operation.kind === "read"
+      ? {
+          revision: 4,
+          enabled: true,
+          entries: [
+            {
+              key: "style",
+              text: "brief",
+              updatedAt: "2026-12-04T00:00:00.000Z",
+              source: { kind: "conversation" },
+            },
+          ],
+        }
+      : { revision: 5, enabled: true, entries: [] },
+  );
   render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
   fireEvent.click(screen.getByText("leadIdentity.memory.title"));
   await screen.findByText(/style: brief/);
   expect(screen.getByText(/leadIdentity.memory.chatSource/)).toBeTruthy();
   fireEvent.click(screen.getByText("leadIdentity.memory.edit"));
-  fireEvent.change(screen.getAllByRole("textbox")[1], {target:{value:"two sentences"}});
+  fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "two sentences" } });
   fireEvent.click(screen.getByText("leadIdentity.save"));
-  await waitFor(() => expect(state.memory).toHaveBeenCalledWith({
-    kind:"save", key:"style", text:"two sentences", revision:4,
-  }));
+  await waitFor(() =>
+    expect(state.memory).toHaveBeenCalledWith({
+      kind: "save",
+      key: "style",
+      text: "two sentences",
+      revision: 4,
+    }),
+  );
 });
 
 it("offers explicit public discovery opt-in and explains the official suggestion", async () => {
   const current = {
-    id: "11111111111111111111111111111111", title: "Sample startup opportunity",
-    reason: "public-opportunity", dueDate: "2026-12-10",
-    source: { kind: "official-kstartup", topic: "ir",
-      url: "https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do?schM=view&pbancSn=179929&pbancEndYn=N" },
+    id: "11111111111111111111111111111111",
+    title: "Sample startup opportunity",
+    reason: "public-opportunity",
+    dueDate: "2026-12-10",
+    source: {
+      kind: "official-kstartup",
+      topic: "ir",
+      url: "https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do?schM=view&pbancSn=179929&pbancEndYn=N",
+    },
   };
   const memory = { revision: 0, enabled: true, entries: [] };
   state.memory.mockImplementation(async (operation) => ({
     ...memory,
-    proactive: operation.kind === "read"
-      ? { enabled: true, publicEnabled: false, revision: 4, current: null }
-      : operation.kind === "proactive-public"
-        ? { enabled: true, publicEnabled: true, revision: 5, current }
-        : { enabled: true, publicEnabled: true, revision: 6, current: null },
+    proactive:
+      operation.kind === "read"
+        ? { enabled: true, publicEnabled: false, revision: 4, current: null }
+        : operation.kind === "proactive-public"
+          ? { enabled: true, publicEnabled: true, revision: 5, current }
+          : { enabled: true, publicEnabled: true, revision: 6, current: null },
   }));
   render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
   fireEvent.click(screen.getByText("leadIdentity.memory.title"));
   fireEvent.click(await screen.findByText("leadIdentity.proactive.enablePublic"));
   await screen.findByText("Sample startup opportunity");
-  expect(state.memory).toHaveBeenCalledWith({ kind: "proactive-public", enabled: true, revision: 4 });
+  expect(state.memory).toHaveBeenCalledWith({
+    kind: "proactive-public",
+    enabled: true,
+    revision: 4,
+  });
   expect(screen.getByText("leadIdentity.proactive.publicSource")).toBeTruthy();
   expect(screen.getByText("leadIdentity.proactive.publicWhy")).toBeTruthy();
   fireEvent.click(screen.getByText("leadIdentity.proactive.dismiss"));
-  await waitFor(() => expect(state.memory).toHaveBeenCalledWith({
-    kind: "proactive-dismiss", id: current.id, revision: 5,
-  }));
+  await waitFor(() =>
+    expect(state.memory).toHaveBeenCalledWith({
+      kind: "proactive-dismiss",
+      id: current.id,
+      revision: 5,
+    }),
+  );
   await waitFor(() => expect(screen.queryByText("Sample startup opportunity")).toBeNull());
 });
 
@@ -223,7 +262,14 @@ it("uses themed foreground and surfaces for Personal Memory copy and suggestions
   state.memory.mockResolvedValue({
     revision: 1,
     enabled: true,
-    entries: [{ key: "style", text: "brief", updatedAt: "2026-12-04T00:00:00.000Z", source: { kind: "settings" } }],
+    entries: [
+      {
+        key: "style",
+        text: "brief",
+        updatedAt: "2026-12-04T00:00:00.000Z",
+        source: { kind: "settings" },
+      },
+    ],
     proactive: { enabled: false, publicEnabled: false, revision: 1, current: null },
   });
   render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
@@ -234,7 +280,35 @@ it("uses themed foreground and surfaces for Personal Memory copy and suggestions
   expect(read("leadIdentity.proactive.title")).toBe("rgb(17, 17, 17)");
   expect(read("leadIdentity.memory.scope")).toBe("rgb(102, 102, 102)");
   expect(read("leadIdentity.proactive.scope")).toBe("rgb(102, 102, 102)");
-  expect(getComputedStyle(screen.getByTestId("owner-proactive-settings")).backgroundColor).toBe("rgb(250, 250, 250)");
+  expect(getComputedStyle(screen.getByTestId("owner-proactive-settings")).backgroundColor).toBe(
+    "rgb(250, 250, 250)",
+  );
   const host = screen.getAllByTestId("identity-subtitle").at(-1);
   expect(getComputedStyle(host!.firstElementChild!).color).toBe("rgb(102, 102, 102)");
+});
+
+it("opens host memory directly and edits the loaded revision without loading identity", async () => {
+  const close = vi.fn();
+  state.memory.mockResolvedValue({
+    revision: 17,
+    enabled: true,
+    entries: [
+      {
+        key: "tone",
+        text: "concise",
+        updatedAt: "2026-12-12T00:00:00Z",
+        source: { kind: "settings" },
+      },
+    ],
+  });
+  render(<HostIdentity serverId="host" name="Mac" initialSection="memory" onClose={close} />);
+  await screen.findByText("tone: concise");
+  expect(state.memory).toHaveBeenCalledWith({ kind: "read" });
+  expect(state.get).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("leadIdentity.memory.delete"));
+  await waitFor(() =>
+    expect(state.memory).toHaveBeenCalledWith({ kind: "remove", key: "tone", revision: 17 }),
+  );
+  fireEvent.click(screen.getByText("Close"));
+  expect(close).toHaveBeenCalled();
 });
