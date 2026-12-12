@@ -1,5 +1,5 @@
 import { app } from "electron";
-import { lstat } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { INSTALLED_MAINTENANCE_TRUST } from "@getpaseo/server/daemon-control";
@@ -7,7 +7,7 @@ import { maintenancePrivateDirectory, maintenanceRecord } from "./installed-main
 import type { LocalUpdateDriver } from "./ipc.js";
 import { startRendererRequestSocket } from "./renderer-request-socket.js";
 import { createRendererGenerationStore } from "./renderer-generation-store.js";
-import { inspectSignedInstalledBundle } from "./signed-installed-bundle.js";
+import { inspectSignedInstalledBundle, verifyInstalledRendererBase } from "./signed-installed-bundle.js";
 import {
   createVerifiedRendererGenerationResolver,
   rendererArtifactApprovalSchema,
@@ -23,8 +23,27 @@ async function exists(file: string) {
   );
 }
 
+async function ensurePrivateDirectory(directory: string) {
+  await mkdir(directory, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "EEXIST") throw error;
+  });
+  // Never chmod or follow an existing directory to make it pass.
+  await maintenancePrivateDirectory(directory);
+}
+
+function installedRendererBundle(home: string, appPath: string): string | null {
+  const installedLocations = [
+    path.join(home, "Documents", "Paseo", "Paseo.app"),
+    path.join(home, "Applications", "Paseo.app"),
+    "/Applications/Paseo.app",
+  ];
+  return installedLocations.find((bundle) =>
+    appPath === path.join(bundle, "Contents", "Resources", "app.asar")
+  ) ?? null;
+}
+
 /**
- * Local signed builds only, opt-in through a private provisioning directory.
+ * Local signed builds in the supported macOS installation locations only.
  * Call after acquiring the app's single-instance lock. No filesystem path or
  * compatibility assertion can be supplied by an IPC caller.
  */
@@ -34,19 +53,22 @@ export async function openInstalledRendererUpdates({
   requestUiRelaunch(): boolean;
 }) {
   if (!app.isPackaged || process.platform !== "darwin") return null;
-  const deployment = path.join(homedir(), ".paseo-installed");
-  const root = path.join(deployment, "renderer-updates-v1");
-  if (!(await exists(root))) return null;
-  await maintenancePrivateDirectory(deployment);
-  await maintenancePrivateDirectory(root);
-  const artifactRoot = path.join(root, "artifacts");
-  await maintenancePrivateDirectory(artifactRoot);
-  const appPath = app.getAppPath();
-  if (!appPath.endsWith("/Contents/Resources/app.asar")) return null;
-  const installedBundle = path.resolve(appPath, "../../..");
+  const home = homedir();
+  const installedBundle = installedRendererBundle(home, app.getAppPath());
+  if (!installedBundle) return null;
   const team = INSTALLED_MAINTENANCE_TRUST.teamId;
+  await verifyInstalledRendererBase(installedBundle, team);
+
+  const deployment = path.join(home, ".paseo-installed");
+  const root = path.join(deployment, "renderer-updates-v1");
+  const artifactRoot = path.join(root, "artifacts");
+  await ensurePrivateDirectory(deployment);
+  await ensurePrivateDirectory(root);
+  await ensurePrivateDirectory(artifactRoot);
   let verifiedBase: ReturnType<typeof inspectSignedInstalledBundle> | undefined;
-  const getBase = () => (verifiedBase ??= inspectSignedInstalledBundle(installedBundle, team));
+  const getBase = () => (verifiedBase ??= inspectSignedInstalledBundle(
+    installedBundle, team, { rendererSystemBase: true },
+  ));
   const readRecord = async (file: string): Promise<unknown> =>
     JSON.parse((await maintenanceRecord(file)).bytes);
   const readApproval = async (renderer: string) => {
@@ -74,7 +96,7 @@ export async function openInstalledRendererUpdates({
   });
   const store = await createRendererGenerationStore(root, { verifyRenderer });
   const runtime = async () => (await getBase()).rendererUpdateEvidence.runtimeDigest;
-  const selected = await store.selectForBoot(await runtime());
+  const selected = await store.selectForBoot(runtime);
   let readyForRequests = !selected.isTrial;
   let starting = false;
   let operationInFlight = false;
@@ -144,9 +166,7 @@ export async function openInstalledRendererUpdates({
       },
     },
     async startRequestSocket(full: LocalUpdateDriver) {
-      // Other packaged copies must not listen. A trial boot listens too, but
-      // cannot admit another request before the current trial is promoted.
-      if (installedBundle !== path.join(homedir(), "Documents", "Paseo", "Paseo.app")) return;
+      // A trial boot listens too, but cannot admit a new request before promotion.
       return startRendererRequestSocket(root, (token) =>
         exclusiveApply(async () => {
           if (!readyForRequests || fullUpdateOwnsLane(await full.readStatus())) {

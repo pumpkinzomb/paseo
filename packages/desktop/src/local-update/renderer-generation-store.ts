@@ -153,10 +153,12 @@ export async function createRendererGenerationStore(root: string, ports: Rendere
         return true;
       });
     },
-    async selectForBoot(currentRuntime: string): Promise<RendererBootSelection> {
+    async selectForBoot(readRuntime: () => Promise<string>): Promise<RendererBootSelection> {
       return serialized(async () => {
         const state = await read();
         const { trial } = state;
+        if (!trial && !state.active) return stable(null);
+        const currentRuntime = await readRuntime();
         if (!trial) return loadStable(state.active, currentRuntime);
         // Failure to mark a previously claimed boot ready never loops; retain
         // the last good UI. A new runtime cannot inherit the prior UI.

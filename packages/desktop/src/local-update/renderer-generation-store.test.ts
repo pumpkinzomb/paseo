@@ -23,16 +23,16 @@ it("keeps the previous UI until the new generation is verified and marked ready"
   const f = await fixture();
   const stage = await f.open();
   expect(await stage.stage(first, baseRuntime)).toBe(true);
-  const boot = await (await f.open()).selectForBoot(baseRuntime);
+  const boot = await (await f.open()).selectForBoot(async () => baseRuntime);
   expect(boot.directory).toBe(path.join(f.root, first.renderer));
   expect(await boot.markReady()).toBe(true);
   expect(await boot.markReady()).toBe(false);
   expect(await stage.stage(second, baseRuntime)).toBe(true);
-  expect((await (await f.open()).selectForBoot(baseRuntime)).directory).toBe(
+  expect((await (await f.open()).selectForBoot(async () => baseRuntime)).directory).toBe(
     path.join(f.root, second.renderer),
   );
   // An interrupted boot rolls back once and old callbacks cannot approve it.
-  expect((await (await f.open()).selectForBoot(baseRuntime)).directory).toBe(
+  expect((await (await f.open()).selectForBoot(async () => baseRuntime)).directory).toBe(
     path.join(f.root, first.renderer),
   );
 });
@@ -44,14 +44,22 @@ it("rejects different runtimes and revalidates a candidate before serving a path
   expect(f.verifyRenderer).not.toHaveBeenCalled();
   expect(await stage.stage(first, baseRuntime)).toBe(true);
   f.verifyRenderer.mockRejectedValueOnce(new Error("Not signed anymore"));
-  expect((await (await f.open()).selectForBoot(baseRuntime)).directory).toBeNull();
-  expect((await (await f.open()).selectForBoot(baseRuntime)).directory).toBeNull();
+  expect((await (await f.open()).selectForBoot(async () => baseRuntime)).directory).toBeNull();
+  expect((await (await f.open()).selectForBoot(async () => baseRuntime)).directory).toBeNull();
   expect(f.verifyRenderer).toHaveBeenCalledTimes(2);
 });
 
 it("does not read a symlink as the active generation pointer", async () => {
   const f = await fixture();
   await symlink("/dev/null", path.join(f.root, "renderer-generation-v1.json"));
-  await expect((await f.open()).selectForBoot(baseRuntime)).rejects.toThrow();
+  await expect((await f.open()).selectForBoot(async () => baseRuntime)).rejects.toThrow();
+  expect(f.verifyRenderer).not.toHaveBeenCalled();
+});
+
+it("does not hash the installed runtime on a fresh UI store", async () => {
+  const f = await fixture();
+  const readRuntime = vi.fn(async () => baseRuntime);
+  expect((await (await f.open()).selectForBoot(readRuntime)).directory).toBeNull();
+  expect(readRuntime).not.toHaveBeenCalled();
   expect(f.verifyRenderer).not.toHaveBeenCalled();
 });

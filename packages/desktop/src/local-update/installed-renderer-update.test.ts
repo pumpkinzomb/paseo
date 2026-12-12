@@ -7,6 +7,10 @@ const m = vi.hoisted(() => ({
   isTrial: false,
   markReady: vi.fn(),
   stage: vi.fn(),
+  mkdir: vi.fn(),
+  privateDir: vi.fn(),
+  verifyInstalled: vi.fn(),
+  inspectInstalled: vi.fn(),
   discard: vi.fn(),
   record: vi.fn(),
   socket: vi.fn(),
@@ -15,19 +19,18 @@ vi.mock("electron", () => ({
   app: { isPackaged: true, getAppPath: m.appPath, getVersion: () => "1.2.3" },
 }));
 vi.mock("node:os", () => ({ homedir: () => "/test-user" }));
-vi.mock("node:fs/promises", () => ({ lstat: async () => ({}) }));
+vi.mock("node:fs/promises", () => ({ lstat: async () => ({}), mkdir: m.mkdir }));
 vi.mock("@getpaseo/server/daemon-control", () => ({
   INSTALLED_MAINTENANCE_TRUST: { teamId: "test" },
 }));
 vi.mock("./installed-maintenance.js", () => ({
-  maintenancePrivateDirectory: async () => undefined,
+  maintenancePrivateDirectory: m.privateDir,
   maintenanceRecord: m.record,
 }));
 vi.mock("./renderer-request-socket.js", () => ({ startRendererRequestSocket: m.socket }));
 vi.mock("./signed-installed-bundle.js", () => ({
-  inspectSignedInstalledBundle: async () => ({
-    rendererUpdateEvidence: { runtimeDigest: "a".repeat(64) },
-  }),
+  inspectSignedInstalledBundle: m.inspectInstalled,
+  verifyInstalledRendererBase: m.verifyInstalled,
 }));
 vi.mock("./renderer-generation-store.js", () => ({
   createRendererGenerationStore: async () => ({
@@ -60,6 +63,9 @@ describe.skipIf(process.platform !== "darwin")("installed button-free renderer u
     m.stage.mockResolvedValue(true);
     m.record.mockResolvedValue(record);
     m.socket.mockResolvedValue(() => undefined);
+    m.mkdir.mockResolvedValue(undefined);
+    m.verifyInstalled.mockResolvedValue(undefined);
+    m.inspectInstalled.mockResolvedValue({ rendererUpdateEvidence: { runtimeDigest: offer.baseRuntime } });
   });
 
   async function fixture() {
@@ -122,9 +128,56 @@ describe.skipIf(process.platform !== "darwin")("installed button-free renderer u
     expect(f.relaunch).not.toHaveBeenCalled();
   });
 
-  it("does not claim an update socket from another packaged copy", async () => {
-    m.appPath.mockReturnValue("/Applications/Paseo.app/Contents/Resources/app.asar");
-    await fixture();
+  it.each([
+    installedBundle,
+    "/Applications/Paseo.app",
+    "/test-user/Applications/Paseo.app",
+  ])("starts the same UI-only lane from %s on first use", async (bundle) => {
+    m.appPath.mockReturnValue(bundle + "/Contents/Resources/app.asar");
+    const f = await fixture();
+    expect(m.verifyInstalled).toHaveBeenCalledExactlyOnceWith(bundle, "test");
+    expect(m.mkdir.mock.calls.map(([dir]) => dir)).toEqual([
+      "/test-user/.paseo-installed",
+      "/test-user/.paseo-installed/renderer-updates-v1",
+      "/test-user/.paseo-installed/renderer-updates-v1/artifacts",
+    ]);
+    expect(m.inspectInstalled).not.toHaveBeenCalled();
+    await f.requestLocal(digest);
+    expect(m.inspectInstalled).toHaveBeenCalledExactlyOnceWith(bundle, "test", {
+      rendererSystemBase: true,
+    });
+    expect(f.relaunch).toHaveBeenCalledOnce();
+    expect(f.requestFull).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "/test-user/Downloads/Paseo.app",
+    "/private/var/AppTranslocation/Paseo.app",
+    "/Applications/Paseo Copy.app",
+  ])("does not claim shared state or a socket from %s", async (bundle) => {
+    m.appPath.mockReturnValue(bundle + "/Contents/Resources/app.asar");
+    expect(await openInstalledRendererUpdates({ requestUiRelaunch: () => true })).toBeNull();
+    expect(m.verifyInstalled).not.toHaveBeenCalled();
+    expect(m.mkdir).not.toHaveBeenCalled();
+    expect(m.socket).not.toHaveBeenCalled();
+  });
+
+  it("does not provision anything when the installed signature is rejected", async () => {
+    m.verifyInstalled.mockRejectedValueOnce(new Error("Wrong signing identity"));
+    await expect(openInstalledRendererUpdates({ requestUiRelaunch: () => true })).rejects.toThrow(
+      "Wrong signing identity",
+    );
+    expect(m.mkdir).not.toHaveBeenCalled();
+    expect(m.socket).not.toHaveBeenCalled();
+  });
+
+  it("stops at an unsafe existing store without fixing its mode or following it", async () => {
+    m.mkdir.mockRejectedValueOnce(Object.assign(new Error("exists"), { code: "EEXIST" }));
+    m.privateDir.mockRejectedValueOnce(new Error("Untrusted maintenance directory"));
+    await expect(openInstalledRendererUpdates({ requestUiRelaunch: () => true })).rejects.toThrow(
+      "Untrusted maintenance directory",
+    );
+    expect(m.mkdir).toHaveBeenCalledTimes(1);
     expect(m.socket).not.toHaveBeenCalled();
   });
 });

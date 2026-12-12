@@ -101,29 +101,52 @@ export async function verifySignedInstalledBundle(
 }
 
 /** Read preparation provenance without expanding the installed-maintenance descriptor. */
+const signedCodeRequirement = `=anchor apple generic and certificate leaf[subject.OU] = "${INSTALLED_MAINTENANCE_TRUST.teamId}" and certificate leaf[subject.CN] = "${INSTALLED_MAINTENANCE_TRUST.authority}"`;
+const requirement = `${signedCodeRequirement} and identifier "${INSTALLED_MAINTENANCE_TRUST.bundleId}"`;
+
+async function assertSignedBundleRoot(bundle: string, teamId: string, systemBase = false) {
+  if (process.platform !== "darwin" || teamId !== INSTALLED_MAINTENANCE_TRUST.teamId)
+    throw Error("Signed macOS bundle required");
+  const root = await lstat(bundle);
+  const allowedRootOwner = systemBase && bundle === "/Applications/Paseo.app" && root.uid === 0;
+  if (
+    !root.isDirectory() ||
+    root.isSymbolicLink() ||
+    (!allowedRootOwner && root.uid !== process.getuid!()) ||
+    root.mode & 0o022 ||
+    (await realpath(bundle)) !== bundle
+  )
+    throw Error("Untrusted signed bundle root");
+  return root;
+}
+
+/** Verify the running bundle's identity before it can claim the local UI socket.
+ * The full sealed-tree verifier still runs before an offer can be selected.
+ */
+export async function verifyInstalledRendererBase(bundle: string, teamId: string) {
+  await assertSignedBundleRoot(bundle, teamId, true);
+  await exec("/usr/bin/codesign", ["--verify", "--strict", "-R", requirement, bundle], {
+    timeout: 15000,
+    maxBuffer: 16384,
+  });
+}
+
 export async function inspectSignedInstalledBundle(
   bundle: string,
   teamId: string,
-  { allowRendererArtifact = false }: { allowRendererArtifact?: boolean } = {},
+  { allowRendererArtifact = false, rendererSystemBase = false }: {
+    allowRendererArtifact?: boolean;
+    rendererSystemBase?: boolean;
+  } = {},
 ): Promise<{
   bundle: MaintenanceBundle;
   preparation: LocalUpdatePreparation | null;
   rendererUpdateEvidence: RendererUpdateEvidence;
   rendererArtifactBase: string | null;
 }> {
-  if (process.platform !== "darwin" || teamId !== INSTALLED_MAINTENANCE_TRUST.teamId)
-    throw Error("Signed macOS bundle required");
-  const root = await lstat(bundle);
-  if (
-    !root.isDirectory() ||
-    root.isSymbolicLink() ||
-    root.uid !== process.getuid!() ||
-    root.mode & 0o022 ||
-    (await realpath(bundle)) !== bundle
-  )
-    throw Error("Untrusted signed bundle root");
-  const signedCodeRequirement = `=anchor apple generic and certificate leaf[subject.OU] = "${INSTALLED_MAINTENANCE_TRUST.teamId}" and certificate leaf[subject.CN] = "${INSTALLED_MAINTENANCE_TRUST.authority}"`;
-  const requirement = `${signedCodeRequirement} and identifier "${INSTALLED_MAINTENANCE_TRUST.bundleId}"`;
+  // System ownership is opt-in for the read-only base only. Staged update
+  // wrappers and full-maintenance bundles keep their original owner rules.
+  const root = await assertSignedBundleRoot(bundle, teamId, rendererSystemBase && !allowRendererArtifact);
   await exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", requirement, bundle], {
     timeout: 30000,
     maxBuffer: 16384,
@@ -138,7 +161,7 @@ export async function inspectSignedInstalledBundle(
     if (
       !before.isFile() ||
       before.nlink !== 1 ||
-      before.uid !== process.getuid!() ||
+      before.uid !== root.uid ||
       before.mode & 0o022
     )
       throw Error("Untrusted signed bundle payload");
@@ -204,6 +227,9 @@ export async function inspectSignedInstalledBundle(
           target,
         });
       } else if (before.isDirectory()) {
+        if (root.uid === 0 && rendererSystemBase &&
+            (before.uid !== 0 || before.mode & 0o022))
+          throw Error("Untrusted system bundle directory");
         tree.update("directory");
         rendererEvidence.record({ path: relative, mode: before.mode & 0o777, kind: "directory" });
         await walk(file);
