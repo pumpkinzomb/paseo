@@ -1,6 +1,6 @@
 import { createElement, type ElementType } from "react";
 import { lightHighlightColors } from "@getpaseo/highlight";
-import { lightTheme } from "../src/styles/theme";
+import { REGISTERED_THEMES, darkMidnightTheme, lightTheme, type Theme } from "../src/styles/theme";
 
 const pinnedTheme = {
   colorScheme: "light",
@@ -92,7 +92,7 @@ const pinnedTheme = {
 
 // Tokens a test does not pin come from the real light theme, so a style or `uniProps` mapping
 // that reads one (the markdown renderer reads `colors.terminal`) gets a value instead of crashing.
-const testTheme = {
+const defaultTestTheme = {
   ...lightTheme,
   ...pinnedTheme,
   colors: {
@@ -101,6 +101,18 @@ const testTheme = {
     palette: { ...lightTheme.colors.palette, ...pinnedTheme.colors.palette },
   },
 };
+
+const fixtureTheme = (import.meta as ImportMeta & { env?: Record<string, string> }).env
+  ?.VITE_TEST_AVATAR_THEME;
+const registered: Readonly<Record<string, Theme>> = REGISTERED_THEMES;
+const runtimeFixture = registered[fixtureTheme ?? ""];
+let testTheme =
+  runtimeFixture ??
+  (fixtureTheme === "midnight"
+    ? darkMidnightTheme
+    : fixtureTheme === "light"
+      ? lightTheme
+      : defaultTestTheme);
 
 type StyleFactory<T> = (theme: typeof testTheme) => T;
 
@@ -153,9 +165,16 @@ function resolveStyles<T>(styles: T): T {
   ) as T;
 }
 
+const refreshThemeStyles = new Set<() => void>();
 export const StyleSheet = {
-  create: <T>(styles: T | StyleFactory<T>): T =>
-    resolveStyles(isStyleFactory(styles) ? styles(testTheme) : styles),
+  create: <T>(styles: T | StyleFactory<T>): T => {
+    const value = resolveStyles(isStyleFactory(styles) ? styles(testTheme) : styles);
+    if (isStyleFactory(styles))
+      refreshThemeStyles.add(() =>
+        Object.assign(value as object, resolveStyles(styles(testTheme))),
+      );
+    return value;
+  },
 };
 
 type UniPropsMapping = (theme: typeof testTheme, runtime: object) => Record<string, unknown>;
@@ -182,7 +201,18 @@ export const useUnistyles = () => ({
   breakpoint: undefined,
 });
 
+const initialTheme = testTheme;
+let fixtureThemeName = fixtureTheme ?? "default-test";
+const initialThemeName = fixtureThemeName;
 export const UnistylesRuntime = {
-  setTheme: () => undefined,
-  themeName: "light",
+  setTheme: (name: string) => {
+    const next = name === initialThemeName ? initialTheme : registered[name];
+    if (!next) throw new Error("Unknown fixture theme: " + name);
+    testTheme = next;
+    fixtureThemeName = name;
+    refreshThemeStyles.forEach((refresh) => refresh());
+  },
+  get themeName() {
+    return fixtureThemeName;
+  },
 };

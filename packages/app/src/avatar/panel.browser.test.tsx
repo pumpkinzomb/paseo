@@ -1,10 +1,13 @@
+import { profileGlassPalette } from "./profile-glass-palette";
+import { contrastRatio } from "@/utils/color";
+import { UnistylesRuntime, useUnistyles } from "react-native-unistyles";
 import { validateWSOutboundMessage } from "@getpaseo/protocol/validation/ws-outbound";
 import {
   SessionOutboundMessageSchema,
   type AgentSnapshotPayload,
 } from "@getpaseo/protocol/messages";
 import type { AvatarExpressionCue } from "@getpaseo/protocol/avatar-expression";
-import { commands, page, userEvent } from "vitest/browser";
+import { cdp, commands, page, userEvent } from "vitest/browser";
 import React, { useSyncExternalStore } from "react";
 import { act, cleanup, render as renderComponent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -2149,6 +2152,13 @@ it("varies live contact without losing the completed action or restarting its an
 it.each([288, 320, 360])(
   "captures the approved full avatar panel at %ipx and follows title edits",
   async (width) => {
+    await page.viewport(1000, 1000);
+    await cdp().send("Emulation.setDeviceMetricsOverride", {
+      width: 1200,
+      height: 1200,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
     transport.localized = true;
     useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), { packId: "sunny" });
     publish("a", { title: "편집 가능한 리드", model: "actual-test-model" });
@@ -2185,3 +2195,275 @@ it.each([288, 320, 360])(
   },
   30000,
 );
+
+it("keeps the unassigned avatar settings and Profile text on the chosen app theme", async () => {
+  await page.viewport(1000, 1000);
+  await cdp().send("Emulation.setDeviceMetricsOverride", {
+    width: 1200,
+    height: 1200,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  transport.localized = true;
+  useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), null);
+  publish("a", { title: "테마 검증 리드" });
+  const layout = { width: 320, height: 780, display: "flex" };
+  const mounted = render(
+    <div style={layout}>
+      <QueryClientProvider client={query}>
+        <PaneProvider value={pane("a")}>
+          <RetainedPanelActivity active>
+            <Panel />
+          </RetainedPanelActivity>
+        </PaneProvider>
+      </QueryClientProvider>
+    </div>,
+  );
+  const soul = await screen.findByText("소울");
+  expect(screen.getByText("개인 기억")).toBeTruthy();
+  expect(screen.queryByTestId("agent-avatar")).toBeNull();
+  function rgb(value: string) {
+    const node = document.createElement("div");
+    node.style.color = value;
+    document.body.append(node);
+    try {
+      return getComputedStyle(node).color;
+    } finally {
+      node.remove();
+    }
+  }
+  const { theme } = useUnistyles();
+  expect(getComputedStyle(screen.getByTestId("avatar-panel")).backgroundColor).toBe(
+    rgb(theme.colors.surfaceWorkspace),
+  );
+  expect(getComputedStyle(soul).color).toBe(rgb(theme.colors.foreground));
+  await page.screenshot({
+    element: screen.getByTestId("avatar-panel"),
+    path: "/tmp/Neko-profile-settings-" + theme.colorScheme + ".png",
+  });
+  mounted.unmount();
+});
+
+it.each([288, 320, 360])(
+  "shows two pastel water actions in unassigned settings at %ipx",
+  async (width) => {
+    await page.viewport(1000, 1000);
+    await cdp().send("Emulation.setDeviceMetricsOverride", {
+      width: 1200,
+      height: 1200,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    transport.localized = true;
+    useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), null);
+    const { theme } = useUnistyles();
+    const scheme =
+      (import.meta as ImportMeta & { env?: Record<string, string> }).env?.VITE_TEST_AVATAR_THEME ||
+      theme.colorScheme;
+    const view = (active = true) => (
+      <div style={{ width, height: 780, display: "flex" }}>
+        <QueryClientProvider client={query}>
+          <PaneProvider value={pane("a")}>
+            <RetainedPanelActivity active={active}>
+              <Panel />
+            </RetainedPanelActivity>
+          </PaneProvider>
+        </QueryClientProvider>
+      </div>
+    );
+    const mounted = render(view());
+    const soul = await screen.findByTestId("lead-profile-identity");
+    const memory = screen.getByTestId("lead-profile-memory");
+    const layers = [soul, memory].map(
+      (row) => row.querySelector<HTMLElement>("[data-current-tone]")!,
+    );
+    await waitFor(() =>
+      layers.forEach((layer) => expect(layer.dataset.panelMotion).toBe("moving")),
+    );
+    expect(layers[0].dataset.currentTone).toBe("identity");
+    expect(layers[1].dataset.currentTone).toBe("memory");
+    for (const [i, tone] of (["identity", "memory"] as const).entries()) {
+      const palette = profileGlassPalette(theme.colors, tone);
+      const actualFill = getComputedStyle([soul, memory][i]).backgroundColor;
+      const probe = document.createElement("div");
+      probe.style.color = palette.fill;
+      document.body.append(probe);
+      expect(actualFill).toBe(getComputedStyle(probe).color);
+      probe.remove();
+      expect(contrastRatio(theme.colors.foreground, palette.peak)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(palette.secondary, palette.peak)).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const layer of layers) {
+      const grain = layer.querySelector<HTMLElement>(".current-grain")!;
+      expect(getComputedStyle(grain).backgroundImage).toContain("feTurbulence");
+      expect(grain.getAnimations()).toHaveLength(0);
+    }
+    expect(getComputedStyle(layers[0]).getPropertyValue("--avatar-flow-reflection")).not.toBe(
+      getComputedStyle(layers[1]).getPropertyValue("--avatar-flow-reflection"),
+    );
+    for (const row of [soul, memory]) {
+      expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(88);
+      expect(getComputedStyle(row).borderTopWidth).toBe("0px");
+      expect(row.querySelector("svg,[data-icon]")).toBeNull();
+    }
+    await userEvent.keyboard("{Tab}");
+    soul.focus();
+    expect(document.activeElement).toBe(soul);
+    expect(getComputedStyle(layers[0]).outlineStyle).toBe("solid");
+    expect(getComputedStyle(layers[0]).outlineWidth).toBe("2px");
+    expect(layers[0].style.getPropertyValue("--avatar-flow-focus")).toBe(theme.colors.foreground);
+    soul.blur();
+    const panel = screen.getByTestId("avatar-panel");
+    expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
+    const folds = layers.map((layer) => layer.querySelector<HTMLElement>(".current-fold")!);
+    const transforms = folds.map((fold) => getComputedStyle(fold).transform);
+    const textTop = screen.getByText("소울").getBoundingClientRect().top;
+    await waitFor(() =>
+      folds.forEach((fold, i) => expect(getComputedStyle(fold).transform).not.toBe(transforms[i])),
+    );
+    expect(screen.getByText("소울").getBoundingClientRect().top).toBe(textTop);
+    await page.screenshot({
+      element: panel,
+      path: "/tmp/neko-theme-glass/" + scheme + "-settings-" + width + ".png",
+    });
+    if (width === 320) {
+      const start = performance.now();
+      for (let i = 0; i < 18; i++) {
+        await page.screenshot({
+          element: panel,
+          path: "/tmp/neko-theme-glass/" + scheme + "-frame-" + String(i).padStart(2, "0") + ".png",
+        });
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.max(0, (i + 1) * 333 - (performance.now() - start))),
+        );
+      }
+    }
+    try {
+      await cdp().send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+      });
+      await waitFor(() =>
+        layers.forEach((layer) => expect(layer.dataset.panelMotion).toBe("resting")),
+      );
+      for (const fold of folds) {
+        expect(fold.getAnimations()[0].playState).toBe("paused");
+        expect(getComputedStyle(fold).transform).toBe("none");
+      }
+      expect(screen.getByText("소울").getBoundingClientRect().top).toBe(textTop);
+    } finally {
+      await cdp().send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+      });
+    }
+    await waitFor(() =>
+      layers.forEach((layer) => expect(layer.dataset.panelMotion).toBe("moving")),
+    );
+    const oldFlex = panel.style.flex,
+      oldHeight = panel.style.height;
+    panel.style.flex = "none";
+    panel.style.height = "200px";
+    panel.scrollTop = 0;
+    await waitFor(() => layers.forEach((layer) => expect(layer.dataset.panelMotion).toBe("held")));
+    panel.style.flex = oldFlex;
+    panel.style.height = oldHeight;
+    await waitFor(() =>
+      layers.forEach((layer) => expect(layer.dataset.panelMotion).toBe("moving")),
+    );
+    const hidden = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    try {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await waitFor(() =>
+        layers.forEach((layer) => expect(layer.dataset.panelMotion).toBe("held")),
+      );
+      for (const fold of folds) expect(fold.getAnimations()[0].playState).toBe("paused");
+    } finally {
+      if (hidden) Object.defineProperty(document, "visibilityState", hidden);
+      else delete (document as { visibilityState?: string }).visibilityState;
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+    const animations = folds.flatMap((fold) => fold.getAnimations());
+    mounted.rerender(view(false));
+    await waitFor(() => expect(screen.queryByTestId("lead-profile-shortcuts")).toBeNull());
+    animations.forEach((animation) => expect(animation.playState).toBe("idle"));
+    mounted.unmount();
+  },
+  30000,
+);
+
+it("updates the open panel through runtime themes and bounds the brightest neutral reflections", async () => {
+  await page.viewport(1000, 1000);
+  transport.localized = true;
+  useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), { packId: "sunny" });
+  const view = () => (
+    <div style={{ width: 320, height: 840, display: "flex" }}>
+      <QueryClientProvider client={query}>
+        <PaneProvider value={pane("a")}>
+          <RetainedPanelActivity active>
+            <Panel />
+          </RetainedPanelActivity>
+        </PaneProvider>
+      </QueryClientProvider>
+    </div>
+  );
+  const originalTheme = UnistylesRuntime.themeName ?? "darkZinc";
+  const mounted = render(view());
+  try {
+    await ready();
+    const originalCanvas = canvas();
+    const root = screen.getByTestId("avatar-panel");
+    const soul = screen.getByTestId("lead-profile-identity");
+    const memory = screen.getByTestId("lead-profile-memory");
+    const layer = soul.querySelector<HTMLElement>("[data-current-tone]")!;
+    const animation = layer.querySelector(".current-fold")!.getAnimations()[0];
+    for (const name of [
+      "darkZinc",
+      "darkPureBlack",
+      "darkClaude",
+      "light",
+      "darkMidnight",
+    ] as const) {
+      act(() => UnistylesRuntime.setTheme(name));
+      mounted.rerender(view());
+      const { theme } = useUnistyles();
+      expect(canvas()).toBe(originalCanvas);
+      expect(soul.querySelector("[data-current-tone]")).toBe(layer);
+      expect(layer.querySelector(".current-fold")!.getAnimations()[0]).toBe(animation);
+      const textTop = screen.getByText("소울").getBoundingClientRect().top;
+      for (const [index, tone] of (["identity", "memory"] as const).entries()) {
+        const row = [soul, memory][index],
+          palette = profileGlassPalette(theme.colors, tone);
+        const node = row.querySelector<HTMLElement>("[data-current-tone]")!;
+        expect(node.style.getPropertyValue("--avatar-flow-surface")).toBe(palette.fill);
+        expect(node.style.getPropertyValue("--avatar-flow-reflection")).toBe(palette.reflection);
+        const probe = document.createElement("div");
+        probe.style.color = palette.fill;
+        document.body.append(probe);
+        expect(getComputedStyle(row).backgroundColor).toBe(getComputedStyle(probe).color);
+        probe.style.color = theme.colors.foreground;
+        expect(getComputedStyle(screen.getByText("소울")).color).toBe(
+          getComputedStyle(probe).color,
+        );
+        probe.remove();
+        expect(contrastRatio(palette.secondary, palette.peak)).toBeGreaterThanOrEqual(4.5);
+        for (const phase of [0, 0.5, 1]) {
+          for (const fold of row.querySelectorAll(".current-fold")) {
+            const loop = fold.getAnimations()[0];
+            loop.pause();
+            loop.currentTime = Number(loop.effect!.getTiming().duration) * phase;
+          }
+          expect(screen.getByText("소울").getBoundingClientRect().top).toBe(textTop);
+        }
+      }
+      if (name === "darkZinc" || name === "darkPureBlack")
+        await page.screenshot({
+          element: root,
+          path: "/tmp/neko-theme-glass/bright-" + name + ".png",
+        });
+      for (const loop of root.getAnimations({ subtree: true })) loop.play();
+    }
+  } finally {
+    mounted.unmount();
+    act(() => UnistylesRuntime.setTheme(originalTheme));
+  }
+}, 30000);

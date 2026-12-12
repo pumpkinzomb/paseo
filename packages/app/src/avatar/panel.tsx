@@ -137,7 +137,7 @@ function ActiveAvatarPanel() {
             {face && phase !== "unavailable" && (
               <Button onPress={closeSettings}>{t("avatar.showFace")}</Button>
             )}
-            <LeadProfileShortcuts key={scope.ownerKey} serverId={scope.serverId} />
+            <LeadProfileShortcuts key={scope.ownerKey} serverId={scope.serverId} embedded />
           </>
         )}
       </ScrollView>
@@ -237,8 +237,8 @@ export const avatarPanelRegistration = definePanel("avatar", {
   },
 });
 const styles = StyleSheet.create((theme) => ({
-  root: { flex: 1, minHeight: 0, backgroundColor: "#050708" },
-  surface: { position: "relative", overflow: "hidden", backgroundColor: "#050708" },
+  root: { flex: 1, minHeight: 0, backgroundColor: theme.colors.surfaceWorkspace },
+  surface: { position: "relative", overflow: "hidden" },
   canvasRegion: { minWidth: 0, overflow: "hidden", backgroundColor: "#050708" },
   settings: { padding: theme.spacing[4], gap: theme.spacing[4] },
   hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },

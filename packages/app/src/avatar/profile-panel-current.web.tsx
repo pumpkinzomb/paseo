@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useUnistyles } from "react-native-unistyles";
+import { profileGlassPalette } from "./profile-glass-palette";
 import { useIndicatorMotion } from "@/components/indicator-motion";
 
 const sheet = `
@@ -8,22 +10,56 @@ const sheet = `
 }
 .neko-panel-current .current-fold {
   position:absolute; inset:-15%; pointer-events:none;
-  background:radial-gradient(ellipse at 77% 40%,transparent 25%,#3d51494d 36%,#8b9e8f38 38%,#354a4159 42%,transparent 53%),
-    radial-gradient(ellipse at 36% 77%,#5b526c35,transparent 58%);
+  background:radial-gradient(ellipse at 77% 40%,transparent 25%,color-mix(in srgb,var(--avatar-flow-accent) 12%,transparent) 36%,color-mix(in srgb,var(--avatar-flow-accent) 14%,transparent) 38%,color-mix(in srgb,var(--avatar-flow-accent) 11%,transparent) 42%,transparent 53%),
+    radial-gradient(ellipse at 36% 77%,color-mix(in srgb,var(--avatar-flow-accent) 7%,transparent),transparent 58%);
   filter:blur(15px);
 }
 .neko-panel-current .current-eddy {
-  background:radial-gradient(ellipse at 90% 64%,transparent 31%,#78908325 40%,#344e4355 43%,transparent 56%);
+  background:radial-gradient(ellipse at 90% 64%,transparent 31%,color-mix(in srgb,var(--avatar-flow-accent) 7%,transparent) 40%,color-mix(in srgb,var(--avatar-flow-accent) 10%,transparent) 43%,transparent 56%);
   filter:blur(3px);
 }
 .neko-panel-current .current-scrim {
   position:absolute; inset:0; pointer-events:none;
-  background:linear-gradient(90deg,#050708c7,#05070882 65%,#05070852),
-    linear-gradient(180deg,transparent 55%,#05070870);
+  background:linear-gradient(90deg,color-mix(in srgb,var(--avatar-flow-surface) 78%,transparent),color-mix(in srgb,var(--avatar-flow-surface) 51%,transparent) 65%,color-mix(in srgb,var(--avatar-flow-surface) 32%,transparent)),
+    linear-gradient(180deg,transparent 55%,color-mix(in srgb,var(--avatar-flow-surface) 44%,transparent));
 }
-[data-testid="lead-profile-shortcuts"] [role="button"]:hover {background:#ffffff09}
+
+.neko-panel-current[data-current-tone] {
+  left:0;right:0;top:0;bottom:0;mask-image:none;border-radius:inherit;
+}
+.neko-panel-current[data-current-tone] .current-fold {
+  inset:-65% -15%;
+  background:
+    linear-gradient(118deg,transparent 14%,color-mix(in srgb,var(--avatar-flow-reflection) 8%,transparent) 30%,color-mix(in srgb,var(--avatar-flow-reflection) 62%,transparent) 52%,color-mix(in srgb,var(--avatar-flow-reflection) 18%,transparent) 67%,transparent 85%),
+    radial-gradient(ellipse at 100% 8%,color-mix(in srgb,var(--avatar-flow-reflection) 38%,transparent),transparent 65%);
+  filter:blur(8px);
+}
+.neko-panel-current[data-current-tone] .current-eddy {
+  background:radial-gradient(ellipse 125% 145% at 35% -37%,transparent 40%,color-mix(in srgb,var(--avatar-flow-reflection) 8%,transparent) 49%,color-mix(in srgb,var(--avatar-flow-reflection) 42%,transparent) 58%,color-mix(in srgb,var(--avatar-flow-reflection) 12%,transparent) 66%,transparent 77%);
+  filter:blur(3px);
+}
+
+.neko-panel-current[data-current-tone="memory"] .current-fold {
+  background:radial-gradient(ellipse 145% 170% at 94% -35%,transparent 35%,color-mix(in srgb,var(--avatar-flow-reflection) 58%,transparent) 54%,color-mix(in srgb,var(--avatar-flow-reflection) 18%,transparent) 65%,transparent 82%);
+}
+.neko-panel-current[data-current-tone="memory"] .current-eddy {
+  background:linear-gradient(62deg,transparent 18%,color-mix(in srgb,var(--avatar-flow-reflection) 38%,transparent) 54%,transparent 85%);
+}
+.neko-panel-current[data-current-tone] .current-scrim {
+  background:linear-gradient(90deg,color-mix(in srgb,var(--avatar-flow-surface) 82%,transparent),color-mix(in srgb,var(--avatar-flow-surface) var(--avatar-flow-guard-mid),transparent) 64%,color-mix(in srgb,var(--avatar-flow-surface) var(--avatar-flow-guard-end),transparent));
+}
+
+
+.neko-panel-current .current-grain {
+  position:absolute;inset:0;pointer-events:none;opacity:.055;mix-blend-mode:soft-light;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23grain)'/%3E%3C/svg%3E");
+  background-size:128px 128px;
+}
 [data-testid="lead-profile-shortcuts"] [role="button"]:focus-visible {
-  outline:2px solid #c4d4ca; outline-offset:2px;
+  outline:none;
+}
+[data-testid="lead-profile-shortcuts"] [role="button"]:focus-visible > .neko-panel-current {
+  outline:2px solid var(--avatar-flow-focus); outline-offset:-2px;
 }
 @media(prefers-reduced-motion:reduce) {
   .neko-panel-current .current-fold {transform:none!important}
@@ -39,8 +75,22 @@ const frames = [
     { transform: "translate3d(-8px,8px,0) rotate(-3deg)" },
   ],
 ];
-export function ProfilePanelCurrent({ top }: { top: number }) {
+export function ProfilePanelCurrent({ top, tone }: { top: number; tone?: "identity" | "memory" }) {
   const motion = useIndicatorMotion();
+  const {
+    theme: { colors },
+  } = useUnistyles();
+  const palette = useMemo(
+    () => (tone ? profileGlassPalette(colors, tone) : null),
+    [
+      colors,
+      colors.surfaceWorkspace,
+      colors.foreground,
+      colors.foregroundMuted,
+      colors.accent,
+      tone,
+    ],
+  );
   const root = useRef<HTMLDivElement>(null);
   const animations = useRef<Animation[]>([]);
   const [visible, setVisible] = useState(false);
@@ -53,19 +103,20 @@ export function ProfilePanelCurrent({ top }: { top: number }) {
     observer.observe(node);
     animations.current = [...node.querySelectorAll<HTMLElement>(".current-fold")].map((fold, i) => {
       const animation = fold.animate(frames[i], {
-        duration: i ? 34000 : 26000,
+        duration: tone ? (i ? 28000 : 22000) : i ? 34000 : 26000,
         iterations: Infinity,
         direction: "alternate",
         easing: "ease-in-out",
       });
       animation.pause();
+      if (tone) animation.currentTime = (tone === "identity" ? 4500 : 9000) + i * 2200;
       return animation;
     });
     return () => {
       observer.disconnect();
       animations.current.forEach((a) => a.cancel());
     };
-  }, []);
+  }, [tone]);
   useEffect(() => {
     for (const animation of animations.current) {
       if (motion === "moving" && visible) animation.play();
@@ -78,19 +129,33 @@ export function ProfilePanelCurrent({ top }: { top: number }) {
   let motionState = "held";
   if (motion === "moving" && visible) motionState = "moving";
   if (motion === "resting") motionState = "resting";
-  const placement = useMemo(() => ({ top }), [top]);
+  const placement = useMemo(
+    (): CSSProperties =>
+      ({
+        top,
+        "--avatar-flow-accent": colors.accent,
+        "--avatar-flow-focus": colors.foreground,
+        "--avatar-flow-surface": palette?.fill ?? colors.surfaceWorkspace,
+        "--avatar-flow-reflection": palette?.reflection ?? colors.accent,
+        "--avatar-flow-guard-mid": "70%",
+        "--avatar-flow-guard-end": "60%",
+      }) as CSSProperties,
+    [top, palette, colors.accent, colors.foreground, colors.surfaceWorkspace],
+  );
   return (
     <div
       ref={root}
       aria-hidden="true"
       className="neko-panel-current"
       data-panel-motion={motionState}
+      data-current-tone={tone}
       style={placement}
     >
       <style>{sheet}</style>
       <div className="current-fold" />
       <div className="current-fold current-eddy" />
       <div className="current-scrim" />
+      {tone && <div className="current-grain" />}
     </div>
   );
 }

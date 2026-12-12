@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { HostIdentity } from "@/components/sidebar/sidebar-lead-identity";
 import { useSessionStore } from "@/stores/session-store";
+import { profileGlassPalette } from "./profile-glass-palette";
+import { ProfilePanelCurrent } from "./profile-panel-current";
 import type { AvatarScope } from "./model";
 
 export function LeadProfileName({ scope }: { scope: AvatarScope }) {
@@ -30,7 +32,13 @@ export function LeadProfileName({ scope }: { scope: AvatarScope }) {
   );
 }
 
-export function LeadProfileShortcuts({ serverId }: { serverId: string }) {
+export function LeadProfileShortcuts({
+  serverId,
+  embedded = false,
+}: {
+  serverId: string;
+  embedded?: boolean;
+}) {
   const { t } = useTranslation();
   const host = useSessionStore((s) => s.sessions[serverId]?.serverInfo?.hostname) ?? serverId;
   const [open, setOpen] = useState<"identity" | "memory" | null>(null);
@@ -38,7 +46,7 @@ export function LeadProfileShortcuts({ serverId }: { serverId: string }) {
   const identity = useCallback(() => setOpen("identity"), []);
   const memory = useCallback(() => setOpen("memory"), []);
   return (
-    <View style={styles.footer} testID="lead-profile-shortcuts">
+    <View style={[styles.footer, embedded && styles.embedded]} testID="lead-profile-shortcuts">
       <View style={styles.actions}>
         {(
           [
@@ -53,14 +61,29 @@ export function LeadProfileShortcuts({ serverId }: { serverId: string }) {
             accessibilityHint={t(hint)}
             testID={`lead-profile-${section}`}
             onPress={section === "identity" ? identity : memory}
-            style={styles.action}
+            style={[
+              styles.action,
+              section === "identity" ? styles.soulSurface : styles.memorySurface,
+            ]}
             highlightStyle={styles.actionHighlighted}
           >
+            <ProfilePanelCurrent top={0} tone={section} />
             <View style={styles.titleRow}>
               <Text style={styles.label}>{t(label)}</Text>
-              <Text style={styles.actionWord}>{t(action)}</Text>
+              <Text
+                style={[
+                  styles.actionWord,
+                  section === "identity" ? styles.soulText : styles.memoryText,
+                ]}
+              >
+                {t(action)}
+              </Text>
             </View>
-            <Text style={styles.hint}>{t(hint)}</Text>
+            <Text
+              style={[styles.hint, section === "identity" ? styles.soulText : styles.memoryText]}
+            >
+              {t(hint)}
+            </Text>
           </PressHighlight>
         ))}
       </View>
@@ -79,60 +102,76 @@ export function LeadProfileShortcuts({ serverId }: { serverId: string }) {
   );
 }
 
-// The portrait stays a dark surface in every app theme, matching the unchanged canvas.
-const styles = StyleSheet.create((theme) => ({
-  nameBlock: { paddingHorizontal: 36, paddingTop: 8, alignItems: "center", gap: 4 },
-  name: {
-    color: "#E8ECE9",
-    fontSize: theme.fontSize.lg,
-    lineHeight: Math.round(theme.fontSize.lg * 1.375),
-    fontWeight: "600",
-    textAlign: "center",
-    alignSelf: "stretch",
-  },
-  model: {
-    color: "#AAB4AE",
-    fontSize: theme.fontSize.sm,
-    lineHeight: Math.round(theme.fontSize.sm * 1.5),
-  },
-  footer: { paddingTop: 28, paddingHorizontal: 20, paddingBottom: 24 },
-  actions: { gap: 4 },
-  action: { minHeight: 84, padding: 16, borderRadius: 16, gap: 6 },
-  actionHighlighted: { backgroundColor: "#FFFFFF0F" },
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  label: {
-    color: "#E8ECE9",
-    fontSize: theme.fontSize.base,
-    lineHeight: Math.round(theme.fontSize.base * 1.43),
-    fontWeight: "600",
-    flexShrink: 1,
-  },
-  actionWord: {
-    color: "#BAC5BE",
-    fontSize: theme.fontSize.sm,
-    lineHeight: Math.round(theme.fontSize.sm * 1.5),
-  },
-  hint: {
-    color: "#BCC5C0",
-    fontSize: theme.fontSize.sm,
-    lineHeight: Math.round(theme.fontSize.sm * 1.5),
-  },
-  scope: {
-    marginTop: 16,
-    marginHorizontal: 16,
-    color: "#AAB4AE",
-    fontSize: theme.fontSize.sm,
-    lineHeight: Math.round(theme.fontSize.sm * 1.5),
-  },
-  scopeMemory: {
-    marginHorizontal: 16,
-    color: "#AAB4AE",
-    fontSize: theme.fontSize.sm,
-    lineHeight: Math.round(theme.fontSize.sm * 1.5),
-  },
-}));
+// Panel text follows the app theme; the ASCII canvas owns its own backdrop.
+const styles = StyleSheet.create((theme) => {
+  const soul = profileGlassPalette(theme.colors, "identity");
+  const memory = profileGlassPalette(theme.colors, "memory");
+  return {
+    nameBlock: { paddingHorizontal: 36, paddingTop: 8, alignItems: "center", gap: 4 },
+    name: {
+      color: theme.colors.foreground,
+      fontSize: theme.fontSize.lg,
+      lineHeight: Math.round(theme.fontSize.lg * 1.375),
+      fontWeight: "600",
+      textAlign: "center",
+      alignSelf: "stretch",
+    },
+    model: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+      lineHeight: Math.round(theme.fontSize.sm * 1.5),
+    },
+    footer: { paddingTop: 28, paddingHorizontal: 20, paddingBottom: 24 },
+    embedded: { paddingHorizontal: 0, paddingTop: 16 },
+    actions: { gap: 10 },
+    action: {
+      position: "relative",
+      overflow: "hidden",
+      minHeight: 88,
+      padding: 16,
+      borderRadius: 18,
+      gap: 6,
+    },
+    soulSurface: { backgroundColor: soul.fill },
+    soulText: { color: soul.secondary },
+    memorySurface: { backgroundColor: memory.fill },
+    memoryText: { color: memory.secondary },
+    actionHighlighted: { backgroundColor: theme.colors.surfaceHover },
+    titleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 12,
+    },
+    label: {
+      color: theme.colors.foreground,
+      fontSize: theme.fontSize.base,
+      lineHeight: Math.round(theme.fontSize.base * 1.43),
+      fontWeight: "600",
+      flexShrink: 1,
+    },
+    actionWord: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+      lineHeight: Math.round(theme.fontSize.sm * 1.5),
+    },
+    hint: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+      lineHeight: Math.round(theme.fontSize.sm * 1.5),
+    },
+    scope: {
+      marginTop: 16,
+      marginHorizontal: 16,
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+      lineHeight: Math.round(theme.fontSize.sm * 1.5),
+    },
+    scopeMemory: {
+      marginHorizontal: 16,
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+      lineHeight: Math.round(theme.fontSize.sm * 1.5),
+    },
+  };
+});
