@@ -2463,13 +2463,24 @@ async function assemblePaseoDaemon({
             providerSnapshotManager.settlePluginProviders();
             connectAgentMessageLifecycle(wsServer.agentMessages, wsServer.agentQueue);
             // Queues are restored before anything can prompt an agent or observe it as finished.
+            const assignmentReady = Promise.withResolvers<void>();
+            // A guarded restored notice can exist before its assignment watcher
+            // is loaded, but cannot reach the Lead until that proof is restored.
+            void assignmentReady.promise.catch(() => undefined);
             await wsServer.agentMessages.start({
+              restoreGuard: (record) => managementOutcomes.restoredGuard(record, assignmentReady.promise),
               waitForResume: (agentId) =>
                 restartRecovery.waitForResume(agentId, new AbortController().signal),
             });
             restartRecovery.resumePending();
-            await finishSubscriptions.start();
-            await managementOutcomes.resumeRecorded();
+            try {
+              await finishSubscriptions.start();
+              await managementOutcomes.resumeRecorded();
+              assignmentReady.resolve();
+            } catch (error) {
+              assignmentReady.reject(error);
+              throw error;
+            }
             wsServer.hasPendingTaskDelivery = (id) => finishSubscriptions.hasPendingForAgent(id);
             await changeRequestWatches.start();
             await listeners.apply(config.listen);

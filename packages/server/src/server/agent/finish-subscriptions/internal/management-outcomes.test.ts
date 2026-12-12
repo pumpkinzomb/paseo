@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test, vi } from "vitest";
-import type { AgentMessageReceipt } from "../../agent-messages/index.js";
+import { createAgentMessageDelivery, createMemoryAgentMessageQueueStore, type AgentMessageReceipt } from "../../agent-messages/index.js";
 import type { FinishMessages } from "../index.js";
 import { createManagementOutcomes } from "./management-outcomes.js";
 
@@ -215,4 +215,61 @@ test("an ended assignment does not reoffer, but unresolved status stays visible 
     expect(await f.service.list("manager")).toEqual([]);
     expect(await f.service.acknowledge("manager", row!.id)).toBe(false);
   } finally { await f.service.close(); await f.close(); }
+});
+
+test("a known-unsent sealed notice survives queue and inbox restart and waits for restored owner assignment proof", async () => {
+  const paseoHome = await mkdtemp(join(tmpdir(), "paseo-restored-manager-outcome-"));
+  const store = createMemoryAgentMessageQueueStore();
+  const offers: string[] = [];
+  const ready = Promise.withResolvers<void>();
+  const live = (running: boolean) => {
+    const delivery = createAgentMessageDelivery({
+      store,
+      isRunning: () => running,
+      dispatch: async (request) => {
+        expect(request.admit()).toBe(true);
+        request.markProviderHandoff();
+        offers.push(...request.messageIds);
+        return "turn_started";
+      },
+      onError: () => {},
+    });
+    const inbox = createManagementOutcomes({
+      paseoHome,
+      messages: () => delivery,
+      verify: async () => true,
+      onError: () => {},
+    });
+    return { delivery, inbox };
+  };
+  const first = live(true);
+  let restarted: ReturnType<typeof live> | undefined;
+  try {
+    await first.inbox.put(terminal);
+    await vi.waitFor(async () => expect(await store.listAll()).toMatchObject([{ state: "queued" }]));
+    const [saved] = await store.listAll();
+    await first.inbox.close();
+    await first.delivery.close();
+    restarted = live(false);
+    await restarted.delivery.start({
+      restoreGuard: (record) => restarted!.inbox.restoredGuard(record, ready.promise),
+    });
+    expect(restarted.inbox.restoredGuard({ ...saved!, state: "dispatching" }, ready.promise)).toBeUndefined();
+    const changed = restarted.inbox.restoredGuard({ ...saved!, text: "unrelated text" }, ready.promise);
+    expect(changed).toBeTypeOf("function");
+    expect(offers).toEqual([]);
+    await restarted.inbox.resumeRecorded();
+    ready.resolve();
+    await expect(changed!()).rejects.toThrow("does not match");
+    await vi.waitFor(() => expect(offers).toEqual([saved!.id]));
+    await vi.waitFor(async () => expect(await restarted!.inbox.list("manager"))
+      .toMatchObject([{ state: "handed_off", attempts: 1 }]));
+  } finally {
+    ready.resolve();
+    await first.inbox.close();
+    await first.delivery.close();
+    await restarted?.inbox.close();
+    await restarted?.delivery.close();
+    await rm(paseoHome, { recursive: true, force: true });
+  }
 });

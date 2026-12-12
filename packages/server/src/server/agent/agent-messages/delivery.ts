@@ -228,6 +228,8 @@ export interface AgentMessageDelivery {
   start(options?: {
     /** Resolves once the recipient's restart resume was sent or abandoned. */
     waitForResume?: (recipientId: string) => Promise<void>;
+    /** Reattach a known-unsent, application-owned guard from its exact durable source. */
+    restoreGuard?: (record: PersistedQueuedMessage) => (() => Promise<void>) | undefined;
   }): Promise<void>;
   /**
    * Admit a message and resolve once it is saved. A queued one waits for the running turn to
@@ -1306,19 +1308,23 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     recipientId: string,
     records: PersistedQueuedMessage[],
     waitForResume: ((recipientId: string) => Promise<void>) | undefined,
+    restoreGuard: ((record: PersistedQueuedMessage) => (() => Promise<void>) | undefined) | undefined,
   ): void {
     const existing = inboxes.get(recipientId);
     const admitted = new Set(existing?.messages.map((message) => message.id));
     const saved = records.filter((record) => !admitted.has(record.id));
     if (!saved.length) return;
     const restored = saved.map(
-      ({ seq: _seq, state: _state, dispatchAttemptedAt: _at, ...record }) => {
+      (source) => {
+        const { seq: _seq, state, dispatchAttemptedAt: _at, ...record } = source;
         const item = createAdmitted(
           record,
           { urgency: record.urgency, held: record.held },
           receiptFor(recipientId, record.urgency ?? "queue", record.source),
         );
         item.persisted = true;
+        if (state === "queued" && item.requiresDispatchGuard)
+          item.validateBeforeDispatch = restoreGuard?.(source);
         return item;
       },
     );
@@ -1442,7 +1448,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   }
 
   return {
-    async start({ waitForResume } = {}) {
+    async start({ waitForResume, restoreGuard } = {}) {
       const queues = new Map<string, PersistedQueuedMessage[]>();
       for (const record of await store.listAll()) {
         const queue = queues.get(record.recipientId) ?? [];
@@ -1465,6 +1471,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           recipientId,
           records.filter((record) => !purged.includes(record)),
           waitForResume,
+          restoreGuard,
         );
       }
     },
