@@ -59,6 +59,7 @@ export function cloneQueuedMessage(record: PersistedQueuedMessage): PersistedQue
   if (record.fingerprint !== undefined) {
     cloned.fingerprint = record.fingerprint;
   }
+  if (record.requiresDispatchGuard) cloned.requiresDispatchGuard = true;
   if (record.recoveredBinding) cloned.recoveredBinding = { ...record.recoveredBinding };
   return cloned;
 }
@@ -119,6 +120,7 @@ export function enqueueIntoQueue(
   const existing = current.items.find((item) => item.id === input.id);
   if (existing) {
     if (existing.fingerprint !== input.fingerprint ||
+        existing.requiresDispatchGuard !== input.requiresDispatchGuard ||
         !sameRecoveredQueueBinding(existing.recoveredBinding, input.recoveredBinding)) {
       return { nextState: current, changed: false, result: { status: "conflict" } };
     }
@@ -165,6 +167,7 @@ export function enqueueIntoQueue(
       : {}),
     ...(input.fingerprint !== undefined ? { fingerprint: input.fingerprint } : {}),
     ...(input.recoveredBinding ? { recoveredBinding: { ...input.recoveredBinding } } : {}),
+    ...(input.requiresDispatchGuard ? { requiresDispatchGuard: true as const } : {}),
   };
 
   if (insertIndex >= 0) {
