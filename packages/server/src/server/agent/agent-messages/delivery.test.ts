@@ -3944,3 +3944,105 @@ test("hasPending excludes agent-notification items only when includeNotification
 
   await recipient.delivery.close();
 });
+
+test.each([
+  { first: "preflight", attempts: 2, delivered: true },
+  { first: "persistent", attempts: 2, delivered: false },
+  { first: "handed-off", attempts: 1, delivered: false },
+  { first: "user-stop", attempts: 1, delivered: false },
+] as const)("daemon child outcome with $first failure respects handoff, Stop and retry limit", async ({ first, attempts, delivered }) => {
+  const clock = createClock();
+  let count = 0;
+  const sent: string[] = [];
+  const store = createMemoryAgentMessageQueueStore();
+  let announceStop: ((recipientId: string) => void) | undefined;
+  const delivery = createAgentMessageDelivery({
+    store,
+    schedule: clock.schedule,
+    onStop: (listener) => {
+      announceStop = listener;
+      return () => { announceStop = undefined; };
+    },
+    dispatch: async (request) => {
+      count++;
+      if (count === 1 || first === "persistent") {
+        if (first === "handed-off") request.markProviderHandoff();
+        if (first === "user-stop") announceStop?.("lead");
+        throw Error("disposable provider failure");
+      }
+      expect(request.admit()).toBe(true);
+      request.markProviderHandoff();
+      sent.push(...request.messageIds);
+      return "turn_started";
+    },
+    onError: () => {},
+  });
+  try {
+    const receipt = await delivery.enqueue({
+      recipientId: "lead",
+      messageId: "child-outcome",
+      text: "Worker has a live permission request",
+      source: { kind: "agent-notification", event: "permission-required", agentId: "child", permissionRequestId: "card" },
+      activeTurnBehavior: "steer",
+    });
+    clock.advance(2000);
+    const settled = delivery.waitForDispatch("lead", new AbortController().signal);
+    if (first === "handed-off") await expect(settled).rejects.toThrow("agent_request_outcome_unknown");
+    else await settled;
+    expect(count).toBe(attempts);
+    expect(sent).toEqual(delivered ? ["child-outcome"] : []);
+    if (delivered) await expect(receipt.dispatched).resolves.toBe("turn_started");
+    else if (first === "handed-off") await expect(receipt.dispatched).rejects.toThrow("agent_request_outcome_unknown");
+    else expect((await delivery.list("lead")).held).toBe(true);
+  } finally {
+    await delivery.close();
+  }
+});
+
+test("a busy non-steering Lead gets one fresh worker-outcome turn after settling, even if preflight fails once", async () => {
+  const clock = createClock();
+  let running = true;
+  let attempts = 0;
+  let didSettle: ((recipientId: string) => void) | undefined;
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    isRunning: () => running,
+    canSteer: () => false,
+    subscribe: (listener) => {
+      didSettle = listener;
+      return () => { didSettle = undefined; };
+    },
+    dispatch: async (request) => {
+      expect(running).toBe(false);
+      expect(request.messageIds).toEqual(["settled-worker"]);
+      if (++attempts === 1) throw new Error("provider preflight temporarily unavailable");
+      expect(request.admit()).toBe(true);
+      request.markProviderHandoff();
+      return "turn_started";
+    },
+    onError: () => {},
+  });
+  try {
+    const receipt = await delivery.enqueue({
+      recipientId: "lead",
+      messageId: "settled-worker",
+      text: "Worker finished",
+      source: { kind: "agent-notification", event: "finished", agentId: "worker" },
+      activeTurnBehavior: "steer",
+    });
+    clock.advance(2000);
+    await vi.waitFor(async () => expect(await delivery.list("lead")).toMatchObject({
+      held: false,
+      items: [{ id: "settled-worker", urgency: null }],
+    }));
+    expect(attempts).toBe(0);
+    running = false;
+    didSettle?.("lead");
+    await expect(receipt.dispatched).resolves.toBe("turn_started");
+    expect(attempts).toBe(2);
+    expect(await delivery.list("lead")).toEqual({ held: false, items: [] });
+  } finally {
+    await delivery.close();
+  }
+});
