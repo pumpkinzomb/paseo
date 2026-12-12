@@ -1,3 +1,4 @@
+import { RemoteWorkspaceTaskOutcomes, verifyRemoteOutcomeWorker } from "./agent/remote-workspace-task-outcomes.js";
 import { RemoteAssignmentReceipts } from "./agent/remote-assignment-receipts.js";
 import { verifyRemoteWorkspaceTaskProof } from "./agent/remote-workspace-task-proof.js";
 import {
@@ -771,6 +772,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly durableContextRecovery: boolean;
   readonly projectLeadReports: ProjectLeadReports;
   readonly remoteAssignmentReceipts: RemoteAssignmentReceipts;
+  readonly remoteWorkspaceTaskOutcomes: RemoteWorkspaceTaskOutcomes;
   private readonly ownerMemory: OwnerMemory;
   private unsubscribeMemoryCompaction?: () => void;
   private readonly proactiveSuggestions: ProactiveSuggestions;
@@ -792,6 +794,9 @@ export class VoiceAssistantWebSocketServer {
 
   toolHosts() {
     return createToolHosts(this.connectedHosts);
+  }
+  observeConnectedHosts(changed: () => void) {
+    return this.connectedHosts.observe(changed);
   }
   private readonly passwordStore: DaemonPasswordStore;
   private readonly credentialSource: DaemonAuthConfig | undefined;
@@ -1111,6 +1116,16 @@ export class VoiceAssistantWebSocketServer {
     this.downloadTokenStore = downloadTokenStore;
     this.paseoHome = paseoHome;
     this.remoteAssignmentReceipts = new RemoteAssignmentReceipts(join(paseoHome, "remote-assignment-receipts"));
+    this.remoteWorkspaceTaskOutcomes = new RemoteWorkspaceTaskOutcomes({
+      directory: join(paseoHome, "remote-workspace-task-outcomes"),
+      receipts: this.remoteAssignmentReceipts,
+      hasLivePermission: (childAgentId, requestId) =>
+        agentManager.getAgent(childAgentId)?.pendingPermissions.has(requestId) ?? false,
+      verifyWorker: (receipt, input) => verifyRemoteOutcomeWorker(
+        { agents: agentStorage, workspaces: this.workspaceRegistry, localServerId: this.serverId },
+        receipt, input,
+      ),
+    });
     this.connectedHosts = new ConnectedHosts(paseoHome, {
       serverId,
       label: getHostName(),

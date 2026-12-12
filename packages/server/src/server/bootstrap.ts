@@ -8,7 +8,11 @@ import { recoverTaskCompletion } from "./workspace-task-finalization.js";
 import { prepareTaskCompletionCancellations } from "./private-files.js";
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
-import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { isIndependentLead, readRemoteProjectLeads, REMOTE_PROJECT_LEADS_KEY } from "@getpaseo/protocol/project-lead-links";
+import { remoteLeadReportBinding } from "./agent/project-lead-reports.js";
+import { listOriginRemoteAssignments, readOriginRemoteAssignment } from "./agent/remote-assignment-receipts.js";
+import { RemoteManagementOutcomes } from "./agent/finish-subscriptions/internal/remote-management-outcomes.js";
+import { subscribeRemoteManagementOutcomes } from "./agent/finish-subscriptions/internal/remote-outcome-transport.js";
 import { createAgentMcpCallerBinding } from "./agent/mcp-caller-binding.js";
 import {
   UsageConnectionHistory,
@@ -1822,9 +1826,12 @@ async function assemblePaseoDaemon({
     },
     verify: (pin) => pin.serverId === serverId
       ? finishSubscriptions.managementAssignmentCurrent(pin)
-      : Promise.resolve(false),
-    verifyInbox: (pin) => validateLinkedLocalManagementAssignment(localManagementAssignment, pin),
+      : remoteManagementOutcomes.verify(pin),
+    verifyInbox: (pin) => pin.serverId === serverId
+      ? validateLinkedLocalManagementAssignment(localManagementAssignment, pin)
+      : remoteManagementOutcomes.verifyInbox(pin),
     verifyWorker: async (outcome) => {
+      if (outcome.pin.serverId !== serverId) return remoteManagementOutcomes.verify(outcome.pin);
       const stored = await agentStorage.get(outcome.childAgentId);
       if (!stored || stored.workspaceId !== outcome.childWorkspaceId || stored.internal || stored.background)
         return false;
@@ -1852,10 +1859,41 @@ async function assemblePaseoDaemon({
     wasDelivered: (agentId, messageId) => wsServer?.messageReceipts.wasCompleted({
       agentId, messageId, fingerprint: messageId,
     }) ?? Promise.resolve(false),
-    hasLivePermission: (childAgentId, requestId) =>
-      agentManager.getAgent(childAgentId)?.pendingPermissions.has(requestId) ?? false,
+    isRemote: (pin) => pin.serverId !== serverId,
+    hasLivePermission: (outcome) => outcome.pin.serverId === serverId
+      ? Boolean(outcome.requestId && agentManager.getAgent(outcome.childAgentId)?.pendingPermissions.has(outcome.requestId))
+      : remoteManagementOutcomes.hasLivePermission(outcome.pin, outcome),
     onError: (err) => logger.warn({ err }, "Could not offer addressed worker outcome"),
   });
+  const remoteManagementOutcomes = new RemoteManagementOutcomes({
+    localServerId: serverId,
+    inbox: managementOutcomes,
+    read: async (assignmentId) => readOriginRemoteAssignment(config.paseoHome, assignmentId),
+    list: async () => listOriginRemoteAssignments(config.paseoHome),
+    ownerLinkCurrent: async (pin) => {
+      if (pin.serverId === serverId) return false;
+      const manager = await agentStorage.get(pin.managerAgentId);
+      if (!manager || manager.owner || !manager.workspaceId || !isIndependentLead(manager))
+        return false;
+      const workspace = await workspaceRegistry?.get(manager.workspaceId);
+      if (!workspace || workspace.archivedAt !== null || workspace.untrustedSource || workspace.background ||
+        (await projectRegistry.get(workspace.projectId))?.archivedAt !== null) return false;
+      return readRemoteProjectLeads(manager.metadata[REMOTE_PROJECT_LEADS_KEY]).some((lead) =>
+        lead.serverId === pin.serverId && lead.agentId === pin.leadAgentId &&
+        lead.workspaceId === pin.leadWorkspaceId && remoteLeadReportBinding(manager.id, lead) === pin.ownerLinkId,
+      );
+    },
+    subscribe: (receipt, handler, signal) => {
+      if (!wsServer) return Promise.reject(Error("Daemon is not accepting agent messages."));
+      return subscribeRemoteManagementOutcomes({
+        hosts: wsServer.toolHosts(),
+        withCredential: (managerId, target, use) =>
+          delegatedOperationControl.runForBoundAgent(managerId, target, use),
+      }, receipt, handler, signal);
+    },
+    onError: (err) => logger.warn({ err }, "Protected remote task outcome feed unavailable"),
+  });
+  let removeRemoteOutcomeHostObserver: (() => void) | undefined;
   const stopManagementOutcomes = agentManager.onStop((agentId) => managementOutcomes.stop(agentId));
   const unsubscribeManagementOutcomes = agentManager.subscribe((entry) => {
     if (entry.type !== "agent_stream") return;
@@ -2006,6 +2044,7 @@ async function assemblePaseoDaemon({
     },
     changeRequestWatches,
     finishSubscriptions: () => finishSubscriptions,
+    onOriginRemoteAssignmentStaged: (record) => remoteManagementOutcomes.staged(record),
     projectRetrospectives: () => {
       if (!wsServer) throw new Error("Daemon is not accepting project retrospective operations");
       return wsServer.projectRetrospectives;
@@ -2490,6 +2529,17 @@ async function assemblePaseoDaemon({
             await changeRequestWatches.start();
             await listeners.apply(config.listen);
             wsServer.beginAcceptingConnections();
+            const syncTaskOutcomeHosts = async () => {
+              if (!wsServer) return;
+              const directory = await wsServer.toolHosts().directory();
+              await remoteManagementOutcomes.onlineHosts(new Set(directory.hosts.flatMap((host) =>
+                host.status === "online" && host.serverId && host.enabled ? [host.serverId] : [],
+              )));
+            };
+            const updateTaskOutcomeHosts = () => void syncTaskOutcomeHosts()
+              .catch((err) => logger.warn({ err }, "Could not attach protected remote task outcomes"));
+            removeRemoteOutcomeHostObserver = wsServer.observeConnectedHosts(updateTaskOutcomeHosts);
+            updateTaskOutcomeHosts();
             // Run the legacy migration after startup, without blocking daemon readiness on old resumes.
             void wsServer
               .recoverContextMessages(restartRecovery.waitForResume)
@@ -2661,6 +2711,8 @@ async function assemblePaseoDaemon({
       // Freeze both ingress and registration before taking the agent closure snapshot.
       wsServer?.prepareForShutdown();
       await changeRequestWatches.close();
+      removeRemoteOutcomeHostObserver?.();
+      remoteManagementOutcomes.close();
       stopManagementOutcomes();
       unsubscribeManagementOutcomes();
       await managementOutcomes.close();

@@ -42,7 +42,8 @@ export function createManagementOutcomes(deps: {
   /** Owner link still permits reading already-recorded status after a normal assignment end. */
   verifyInbox?(pin: Pin): Promise<boolean>;
   verifyWorker?(outcome: NewOutcome): Promise<boolean>;
-  hasLivePermission?(childAgentId: string, requestId: string): boolean;
+  hasLivePermission?(outcome: NewOutcome): boolean;
+  isRemote?(pin: Pin): boolean;
   isManagerRunning?(agentId: string): boolean;
   wasDelivered?(recipientId: string, messageId: string): Promise<boolean>;
   now?(): number;
@@ -112,7 +113,7 @@ Use list_management_outcomes for unresolved items and acknowledge_management_out
     const live = await transaction((rows) => rows.find((item) => item.id === row.id));
     if (!live || live.attempts !== row.attempts || live.state === "handled" ||
       closed || suspended.has(row.pin.managerAgentId) || !(await currentAuthority(row)) ||
-      (row.requestId && deps.hasLivePermission && !deps.hasLivePermission(row.childAgentId, row.requestId)))
+      (row.requestId && deps.hasLivePermission && !deps.hasLivePermission(row)))
       throw Error("This manager outcome is no longer authorized or its request has resolved.");
   }
 
@@ -195,7 +196,7 @@ Use list_management_outcomes for unresolved items and acknowledge_management_out
       // Assignment provenance does not establish cross-host worker identity.
       // This path only forwards a worker observed by the authoritative host.
       if (input.childServerId !== input.pin.serverId || !(await currentAuthority(input)) ||
-        (input.requestId && deps.hasLivePermission && !deps.hasLivePermission(input.childAgentId, input.requestId))) return;
+        (input.requestId && deps.hasLivePermission && !deps.hasLivePermission(input))) return;
       const id = createHash("sha256").update(JSON.stringify([
         input.pin.id, input.pin.ownerLinkId, input.childServerId, input.childAgentId, input.childWorkspaceId, input.event, input.requestId ?? input.observationId,
       ])).digest("hex");
@@ -208,10 +209,13 @@ Use list_management_outcomes for unresolved items and acknowledge_management_out
       });
       void offer(id, true).catch(deps.onError);
     },
-    async resolvePermission(childServerId: string, childAgentId: string, requestId: string) {
+    async resolvePermission(childServerId: string, childAgentId: string, requestId: string,
+      scope?: { assignmentId: string; workspaceId: string },
+    ) {
       const affected = await transaction((rows) => rows.filter((row) => {
         if (row.childServerId !== childServerId || row.childAgentId !== childAgentId ||
-          row.requestId !== requestId || row.state === "handled") return false;
+          row.requestId !== requestId || row.state === "handled" || (scope &&
+            (row.pin.id !== scope.assignmentId || row.childWorkspaceId !== scope.workspaceId))) return false;
         row.state = "handled";
         return true;
       }));
@@ -222,11 +226,12 @@ Use list_management_outcomes for unresolved items and acknowledge_management_out
       const rows = await transaction((items) => items.filter((row) =>
         row.pin.managerAgentId === managerAgentId && row.state !== "handled"));
       const visible = await Promise.all(rows.map(async (row) =>
-        (!row.requestId || !deps.hasLivePermission || deps.hasLivePermission(row.childAgentId, row.requestId)) &&
+        (!row.requestId || deps.isRemote?.(row.pin) || !deps.hasLivePermission || deps.hasLivePermission(row)) &&
         await (deps.verifyInbox ?? deps.verify)(row.pin)));
       return rows.filter((_row, index) => visible[index]).slice(0, 16).map((row) => ({
         id: row.id, childAgentId: row.childAgentId, childServerId: row.childServerId,
         event: row.event, requestId: row.requestId, state: row.state, attempts: row.attempts,
+        ...(row.requestId ? { requestVerifiedLive: deps.hasLivePermission?.(row) ?? false } : {}),
       }));
     },
     async acknowledge(managerAgentId: string, outcomeId: string) {

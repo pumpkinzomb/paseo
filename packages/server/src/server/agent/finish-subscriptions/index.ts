@@ -1,3 +1,4 @@
+import type { RemoteWorkspaceTaskOutcomes } from "../remote-workspace-task-outcomes.js";
 import type { ManagementOutcomes } from "./internal/management-outcomes.js";
 import { setTimeout as pause } from "node:timers/promises";
 import { HostObservationError } from "../host-operations/index.js";
@@ -88,6 +89,7 @@ export interface FinishObservation {
 }
 interface Dependencies extends FinishObservation {
   managementOutcomes?: ManagementOutcomes;
+  remoteOutcomes?: () => RemoteWorkspaceTaskOutcomes | undefined;
   store: FinishSubscriptionStore;
   messages(): FinishMessages;
   callerIsActive(agentId: string): Promise<boolean>;
@@ -395,6 +397,20 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   async function captureManagementOutcome(
     record: FinishSubscription, notice: Notice, requestId?: string,
   ) {
+    const remote = record.remoteManagementAssignment;
+    if (remote && notice.result?.final?.workspaceId && !notice.pendingWork && !notice.followLimit &&
+      remote.leadServerId === deps.serverId && record.callerAgentId === remote.leadAgentId &&
+      (!record.serverId || record.serverId === deps.serverId)) {
+      await deps.remoteOutcomes?.()?.publish({
+        assignmentId: remote.assignmentId,
+        proof: remote,
+        observationId: record.id,
+        childAgentId: record.childAgentId,
+        childWorkspaceId: notice.result.final.workspaceId,
+        event: finishNotificationEvents[notice.reason],
+        ...(requestId ? { requestId } : {}),
+      }).catch((err) => deps.logger.warn({ err }, "Could not persist the typed remote manager outcome"));
+    }
     const assignment = record.managementAssignment;
     if (!assignment || !deps.managementOutcomes || notice.pendingWork || notice.followLimit ||
       !notice.result?.final?.workspaceId || record.callerAgentId !== assignment.leadAgentId) return;
@@ -412,6 +428,12 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     }).catch((err) => deps.logger.warn({ err }, "Could not record the addressed manager outcome"));
   }
   async function dismissManagementPermission(record: FinishSubscription, requestId: string) {
+    const remote = record.remoteManagementAssignment;
+    if (remote && remote.leadServerId === deps.serverId && record.callerAgentId === remote.leadAgentId)
+      await deps.remoteOutcomes?.()?.resolvePermission({
+        assignmentId: remote.assignmentId, proof: remote, childAgentId: record.childAgentId,
+        requestId, observationId: record.id,
+      }).catch((err) => deps.logger.warn({ err }, "Could not persist the typed worker permission resolution"));
     if (record.managementAssignment)
       await deps.managementOutcomes?.resolvePermission(record.serverId ?? deps.serverId, record.childAgentId, requestId)
         .catch((err) => deps.logger.warn({ err }, "Could not dismiss a settled manager permission notice"));
