@@ -1,0 +1,138 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { expect, test, vi } from "vitest";
+import type { AgentMessageReceipt } from "../../agent-messages/index.js";
+import type { FinishMessages } from "../index.js";
+import { createManagementOutcomes } from "./management-outcomes.js";
+
+const pin = {
+  id: "assignment",
+  managerAgentId: "manager",
+  leadAgentId: "project-lead",
+  serverId: "same-host",
+  leadWorkspaceId: "lead-workspace",
+  projectId: "project",
+};
+const terminal = {
+  pin,
+  observationId: "watch-1",
+  childAgentId: "worker",
+  childServerId: "same-host",
+  event: "finished" as const,
+};
+
+async function fixture() {
+  const paseoHome = await mkdtemp(join(tmpdir(), "paseo-management-inbox-"));
+  const offers: Parameters<FinishMessages["enqueue"]>[0][] = [];
+  const pending = new Map<string, PromiseWithResolvers<"turn_started">>();
+  const withdraw = vi.fn(async (_recipient: string, id: string) => {
+    pending.delete(id);
+    return { status: "withdrawn" as const };
+  });
+  const errors = vi.fn();
+  let scopeActive = true;
+  let pendingPermission = true;
+  const options = {
+    paseoHome,
+    messages() {
+      return {
+        dispatchOf: (_recipient, id) => pending.get(id)?.promise,
+        withdraw,
+        async enqueue(message) {
+          offers.push(message);
+          const receipt = Promise.withResolvers<"turn_started">();
+          pending.set(message.messageId!, receipt);
+          return {
+            status: "queued",
+            messageId: message.messageId!,
+            activeTurnBehavior: "queue",
+            guidance: "",
+            dispatched: receipt.promise,
+          } satisfies AgentMessageReceipt;
+        },
+      } as FinishMessages;
+    },
+    verify: async () => scopeActive,
+    hasLivePermission: () => pendingPermission,
+    onError: errors,
+  };
+  return {
+    service: createManagementOutcomes(options),
+    recover: () => createManagementOutcomes(options),
+    offers, pending, withdraw, errors,
+    revoke() { scopeActive = false; },
+    clearPermission() { pendingPermission = false; },
+    handoff(index: number) {
+      const key = offers[index]!.messageId!;
+      pending.get(key)?.resolve("turn_started");
+      pending.delete(key);
+    },
+    async close() { await rm(paseoHome, { recursive: true, force: true }); },
+  };
+}
+
+test("durably addresses one outcome to its manager, reserves one lifecycle reoffer, and never wakes after ack", async () => {
+  const f = await fixture();
+  const { service } = f;
+  let recovered: ReturnType<typeof f.recover> | undefined;
+  try {
+    await service.put(terminal);
+    await service.put(terminal);
+    await vi.waitFor(() => expect(f.offers).toHaveLength(1));
+    expect(f.offers[0]).toMatchObject({ recipientId: "manager", activeTurnBehavior: "queue", unarchive: false });
+    await expect(f.offers[0]!.validateBeforeDispatch!()).resolves.toBeUndefined();
+    const [row] = await service.list("manager");
+    expect(row?.state).toBe("offered");
+    expect(await service.list("unrelated-manager")).toEqual([]);
+    expect(await service.acknowledge("unrelated-manager", row!.id)).toBe(false);
+    await service.settled("manager"); // still queued; don't offer twice
+    expect(f.offers).toHaveLength(1);
+    f.handoff(0);
+    await vi.waitFor(async () => expect((await service.list("manager"))[0]?.state).toBe("handed_off"));
+    await service.close();
+    recovered = f.recover();
+    await recovered.resumeRecorded();
+    expect(f.offers).toHaveLength(1);
+    await recovered.settled("manager");
+    expect(f.offers).toHaveLength(2);
+    f.handoff(1);
+    await recovered.settled("manager");
+    expect(f.offers).toHaveLength(2);
+    expect(await recovered.acknowledge("manager", row!.id)).toBe(true);
+    await recovered.settled("manager");
+    await recovered.put(terminal);
+    expect(await recovered.list("manager")).toEqual([]);
+    expect(f.offers).toHaveLength(2);
+  } finally {
+    await service.close();
+    await recovered?.close();
+    await f.close();
+  }
+});
+
+test("a resolved, revoked, or nonlocal permission cannot wake the manager again", async () => {
+  const f = await fixture();
+  const { service } = f;
+  try {
+    const permission = { ...terminal, event: "permission-required" as const, requestId: "actual-card" };
+    await service.put({ ...permission, childServerId: "unverified-peer" });
+    await service.put(permission);
+    await vi.waitFor(() => expect(f.offers).toHaveLength(1));
+    f.clearPermission();
+    await expect(f.offers[0]!.validateBeforeDispatch!()).rejects.toThrow("resolved");
+    await service.resolvePermission("different-host", "worker", "actual-card");
+    expect(f.withdraw).not.toHaveBeenCalled();
+    await service.resolvePermission("same-host", "worker", "actual-card");
+    expect(f.withdraw).toHaveBeenCalledOnce();
+    await service.settled("manager");
+    expect(await service.list("manager")).toEqual([]);
+    await service.put({ ...terminal, observationId: "different-turn" });
+    await vi.waitFor(() => expect(f.offers).toHaveLength(2));
+    f.revoke();
+    await expect(f.offers[1]!.validateBeforeDispatch!()).rejects.toThrow("authorized");
+    await service.settled("manager");
+    expect(f.offers).toHaveLength(2);
+    expect(await service.list("manager")).toEqual([]);
+  } finally { await service.close(); await f.close(); }
+});

@@ -1,3 +1,4 @@
+import { createManagementOutcomes } from "./agent/finish-subscriptions/internal/management-outcomes.js";
 import { captureDelegatedWorkspaceScriptPin } from "./agent/tools/delegated-workspace-script.js";
 import { captureDelegatedWorkspaceReadPin } from "./agent/tools/delegated-workspace-files.js";
 import { OwnerDelegatedOperationControl } from "./agent/owner-delegated-operation-control.js";
@@ -1805,8 +1806,35 @@ async function assemblePaseoDaemon({
   );
   logger.info({ elapsed: elapsed() }, "Preparing voice and MCP runtime");
 
-  const finishSubscriptions = createFinishSubscriptions({
+  const managementOutcomes = createManagementOutcomes({
+    paseoHome: config.paseoHome,
+    messages: () => {
+      if (!wsServer) throw new Error("Daemon is not accepting agent messages");
+      return wsServer.agentMessages;
+    },
+    verify: async (pin) => {
+      if (pin.serverId !== serverId) return false;
+      const current = await finishSubscriptions.resolveManagementAssignment(pin.leadAgentId, pin.id);
+      return Boolean(current && current.managerAgentId === pin.managerAgentId &&
+        current.leadAgentId === pin.leadAgentId && current.serverId === pin.serverId &&
+        current.leadWorkspaceId === pin.leadWorkspaceId && current.projectId === pin.projectId);
+    },
+    hasLivePermission: (childAgentId, requestId) =>
+      agentManager.getAgent(childAgentId)?.pendingPermissions.has(requestId) ?? false,
+    onError: (err) => logger.warn({ err }, "Could not offer addressed worker outcome"),
+  });
+  const stopManagementOutcomes = agentManager.onStop((agentId) => managementOutcomes.stop(agentId));
+  const unsubscribeManagementOutcomes = agentManager.subscribe((entry) => {
+    if (entry.type !== "agent_stream") return;
+    const event = entry.event;
+    if (event.type === "turn_started") managementOutcomes.resume(entry.agentId);
+    if (event.type === "turn_completed" || event.type === "turn_failed")
+      void managementOutcomes.settled(entry.agentId)
+        .catch((err) => logger.warn({ err }, "Could not reopen an addressed worker outcome"));
+  }, { replayState: false });
+  const finishSubscriptions: ReturnType<typeof createFinishSubscriptions> = createFinishSubscriptions({
     store: createJsonFinishSubscriptionStore(config.paseoHome),
+    managementOutcomes,
     serverId,
     logger,
     messages: () => {
@@ -2407,6 +2435,7 @@ async function assemblePaseoDaemon({
             });
             restartRecovery.resumePending();
             await finishSubscriptions.start();
+            await managementOutcomes.resumeRecorded();
             wsServer.hasPendingTaskDelivery = (id) => finishSubscriptions.hasPendingForAgent(id);
             await changeRequestWatches.start();
             await listeners.apply(config.listen);
@@ -2582,6 +2611,9 @@ async function assemblePaseoDaemon({
       // Freeze both ingress and registration before taking the agent closure snapshot.
       wsServer?.prepareForShutdown();
       await changeRequestWatches.close();
+      stopManagementOutcomes();
+      unsubscribeManagementOutcomes();
+      await managementOutcomes.close();
       await finishSubscriptions.close();
       // Queued messages stay saved. Only a dispatch already in flight is given time to commit.
       await withTimeout({

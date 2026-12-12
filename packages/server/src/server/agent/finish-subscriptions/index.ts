@@ -1,3 +1,4 @@
+import type { ManagementOutcomes } from "./internal/management-outcomes.js";
 import { setTimeout as pause } from "node:timers/promises";
 import { HostObservationError } from "../host-operations/index.js";
 import { randomUUID } from "node:crypto";
@@ -69,6 +70,7 @@ export interface FinishObservation {
   isTurnRunning?(subscription: FinishSubscription): boolean;
 }
 interface Dependencies extends FinishObservation {
+  managementOutcomes?: ManagementOutcomes;
   store: FinishSubscriptionStore;
   messages(): FinishMessages;
   callerIsActive(agentId: string): Promise<boolean>;
@@ -85,6 +87,8 @@ export interface FinishRegistration {
   reject(): Promise<void>;
 }
 export interface FinishSubscriptions {
+  listManagementOutcomes(managerAgentId: string): ReturnType<ManagementOutcomes["list"]>;
+  acknowledgeManagementOutcome(managerAgentId: string, outcomeId: string): Promise<boolean>;
   start(): Promise<void>;
   /** Pending notification intent, including registration, recovery and unacknowledged delivery. */
   hasPendingForCaller(agentId: string): boolean;
@@ -311,6 +315,29 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   async function retractPermissionNotice(record: FinishSubscription, requestId: string) {
     await deps.messages().withdraw(record.callerAgentId, `${record.id}:permission:${requestId}`);
   }
+  async function captureManagementOutcome(
+    record: FinishSubscription, notice: Notice, requestId?: string,
+  ) {
+    const assignment = record.managementAssignment;
+    if (!assignment || !deps.managementOutcomes || notice.pendingWork || notice.followLimit ||
+      !notice.result?.final || record.callerAgentId !== assignment.leadAgentId) return;
+    const workerHost = record.serverId ?? deps.serverId;
+    const parent = getParentAddressFromLabels(notice.result.final.labels, workerHost);
+    if (parent?.serverId !== deps.serverId || parent.agentId !== record.callerAgentId) return;
+    await deps.managementOutcomes.put({
+      pin: assignment,
+      observationId: record.id,
+      childAgentId: record.childAgentId,
+      childServerId: workerHost,
+      event: finishNotificationEvents[notice.reason],
+      ...(requestId ? { requestId } : {}),
+    }).catch((err) => deps.logger.warn({ err }, "Could not record the addressed manager outcome"));
+  }
+  async function dismissManagementPermission(record: FinishSubscription, requestId: string) {
+    if (record.managementAssignment)
+      await deps.managementOutcomes?.resolvePermission(record.serverId ?? deps.serverId, record.childAgentId, requestId)
+        .catch((err) => deps.logger.warn({ err }, "Could not dismiss a settled manager permission notice"));
+  }
   async function deliver(
     record: FinishSubscription,
     notice: Notice,
@@ -326,6 +353,9 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     for (const request of reason === "needs permission" ? requests : [undefined]) {
       if (signal.aborted) return;
       if (request && (permissions.has(request.id) || resolved.has(request.id))) continue;
+      await captureManagementOutcome(record, notice, request?.id);
+      if (request && resolved.has(request.id))
+        await dismissManagementPermission(record, request.id);
       const title = result?.final?.title ?? record.childAgentId;
       const receipt = await deps.messages().enqueue({
         recipientId: record.callerAgentId,
@@ -444,6 +474,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       if (signal.aborted || resolved.has(requestId)) return;
       resolved.add(requestId);
       if (resolved.size > 256) resolved.delete(resolved.values().next().value!);
+      void dismissManagementPermission(record, requestId);
       void retractPermissionNotice(record, requestId).catch((error) =>
         deps.logger.warn({ err: error, subscription: record.id }, "Could not retract resolved permission notice"),
       );
@@ -523,7 +554,14 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         current.sent = true;
       }
       // A removal failure retries only the commit, never the already accepted callback.
-      if (done) return end(notice !== undefined);
+      if (done) {
+        // A substantive direct child report suppresses a redundant parent wake,
+        // not a separate authenticated manager assignment's durable outcome.
+        const outcome = current.outcome;
+        if (!notice && outcome !== FOLLOW_LIMIT && outcome.status !== "permission")
+          await captureManagementOutcome(record, { reason: reasonFor(outcome), result: outcome });
+        return end(notice !== undefined);
+      }
       current = undefined;
       retries = 0;
       warned = false;
@@ -553,6 +591,9 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   }
 
   return {
+    listManagementOutcomes: (managerAgentId) => deps.managementOutcomes?.list(managerAgentId) ?? Promise.resolve([]),
+    acknowledgeManagementOutcome: (managerAgentId, outcomeId) =>
+      deps.managementOutcomes?.acknowledge(managerAgentId, outcomeId) ?? Promise.resolve(false),
     hasPendingForCaller(agentId) {
       return recovering || delegates(agentId);
     },

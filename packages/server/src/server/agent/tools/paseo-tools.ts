@@ -6189,6 +6189,36 @@ function createToolCatalog(
   );
 
   registerTool(
+    "list_management_outcomes",
+    {
+      title: "List assigned worker outcomes",
+      description: "Your own still-open worker outcomes for verified management assignments. A handoff is delivery, not action. This tool grants no permission.",
+      inputSchema: {},
+    },
+    async () => {
+      if (!callerAgentId || !(await authenticatedProjectLeadForDelegation()))
+        throw new PaseoToolInputError("An authenticated managing Lead is required.");
+      const outcomes = await finishSubscriptions().listManagementOutcomes(callerAgentId);
+      return { content: [], structuredContent: { outcomes } };
+    },
+  );
+
+  registerTool(
+    "acknowledge_management_outcome",
+    {
+      title: "Mark one addressed worker outcome handled",
+      description: "Acknowledge one outcome from your own addressed inbox after dealing with it. This only dismisses the reminder. It never approves, denies or executes a worker action.",
+      inputSchema: { outcomeId: z.string().regex(/^[a-f0-9]{64}$/u) },
+    },
+    async ({ outcomeId }) => {
+      if (!callerAgentId || !(await authenticatedProjectLeadForDelegation()))
+        throw new PaseoToolInputError("An authenticated managing Lead is required.");
+      const handled = await finishSubscriptions().acknowledgeManagementOutcome(callerAgentId, outcomeId);
+      return { content: [], structuredContent: { handled } };
+    },
+  );
+
+  registerTool(
     "list_pending_permissions",
     {
       title: "List pending permissions",

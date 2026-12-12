@@ -74,6 +74,7 @@ test("only authenticated daemon-injected Paseo discovery tools get the built-in 
     "inspect_workspace_cleanup",
     "list_agents",
     "list_pending_permissions",
+    "list_management_outcomes",
     "list_project_leads",
     "get_agent_status",
     "get_own_context_status",

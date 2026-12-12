@@ -1,0 +1,211 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import { writeJsonFileAtomic } from "../../../atomic-file.js";
+import type { FinishMessages } from "../index.js";
+
+export const managementAssignmentPinSchema = z.object({
+  id: z.string().min(1).max(128),
+  managerAgentId: z.string().min(1).max(128),
+  leadAgentId: z.string().min(1).max(128),
+  serverId: z.string().min(1).max(128),
+  leadWorkspaceId: z.string().min(1).max(128),
+  projectId: z.string().min(1).max(128),
+}).strict();
+type Pin = z.infer<typeof managementAssignmentPinSchema>;
+
+const outcomeSchema = z.object({
+  id: z.string().min(1),
+  pin: managementAssignmentPinSchema,
+  observationId: z.string().min(1),
+  childAgentId: z.string().min(1),
+  childServerId: z.string().min(1),
+  event: z.enum(["finished", "errored", "permission-required", "closed"]),
+  requestId: z.string().min(1).optional(),
+  createdAt: z.number(),
+  attempts: z.number().int().min(0).max(2),
+  state: z.enum(["recorded", "offered", "handed_off", "handled"]),
+}).strict();
+type Outcome = z.infer<typeof outcomeSchema>;
+type NewOutcome = Pick<Outcome, "pin" | "observationId" | "childAgentId" | "childServerId" | "event" | "requestId">;
+const retentionMs = 7 * 24 * 60 * 60_000;
+const messageId = (row: Outcome) => `manager-outcome:${row.id}:${row.attempts}`;
+
+export function createManagementOutcomes(deps: {
+  paseoHome: string;
+  messages(): FinishMessages;
+  verify(pin: Pin): Promise<boolean>;
+  hasLivePermission?(childAgentId: string, requestId: string): boolean;
+  now?(): number;
+  onError(error: unknown): void;
+}) {
+  const path = join(deps.paseoHome, "management-outcomes.json");
+  const now = deps.now ?? Date.now;
+  let data: Outcome[] | undefined;
+  let serial = Promise.resolve();
+  let closed = false;
+  const suspended = new Set<string>();
+  const active = new Set<string>();
+
+  async function load() {
+    if (data) return data;
+    try {
+      data = z.array(outcomeSchema).parse(JSON.parse(await readFile(path, "utf8")));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      data = [];
+    }
+    return data;
+  }
+
+  function transaction<T>(fn: (records: Outcome[]) => Promise<T> | T): Promise<T> {
+    const operation = serial.then(async () => {
+      const previous = await load();
+      const rows = previous.filter((row) => now() - row.createdAt < retentionMs).map((row) => ({ ...row }));
+      const outcome = await fn(rows);
+      if (JSON.stringify(rows) !== JSON.stringify(previous)) {
+        await writeJsonFileAtomic(path, rows);
+        data = rows;
+      }
+      return outcome;
+    });
+    serial = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
+  async function handoff(id: string, attempt: number) {
+    if (closed) return;
+    await transaction((rows) => {
+      const row = rows.find((item) => item.id === id);
+      if (row?.attempts === attempt && row.state === "offered") row.state = "handed_off";
+    });
+  }
+
+  async function offer(id: string, firstOnly = false) {
+    if (closed || active.has(id)) return;
+    active.add(id);
+    try {
+      const current = await transaction((rows) => rows.find((row) => row.id === id));
+      if (!current || current.state === "handled" || current.attempts >= 2 ||
+        (firstOnly && current.attempts !== 0) || suspended.has(current.pin.managerAgentId) ||
+        !(await deps.verify(current.pin))) return;
+
+      if (current.attempts && deps.messages().dispatchOf(current.pin.managerAgentId, messageId(current))) return;
+
+      const reserved = await transaction((rows) => {
+        const row = rows.find((item) => item.id === id);
+        if (!row || row.state === "handled" || row.attempts !== current.attempts ||
+          suspended.has(row.pin.managerAgentId) || closed) return null;
+        // Persist reservation first. After a crash an uncertain attempt is never
+        // repeated with the same ID; another safe lifecycle may offer it once.
+        row.attempts++;
+        row.state = "offered";
+        return { ...row };
+      });
+      if (!reserved) return;
+      const valid = async () => {
+        const live = await transaction((rows) => rows.find((row) => row.id === id));
+        if (!live || live.attempts !== reserved.attempts || live.state === "handled" ||
+          closed || suspended.has(reserved.pin.managerAgentId) ||
+          !(await deps.verify(reserved.pin)) ||
+          (reserved.requestId && deps.hasLivePermission &&
+            !deps.hasLivePermission(reserved.childAgentId, reserved.requestId)))
+          throw Error("This manager outcome is no longer authorized or its request has resolved.");
+      };
+      await valid();
+      const outcome = reserved.event === "permission-required"
+        ? "A worker is blocked by an exact live permission request. Review only if the existing project policy authorizes it; otherwise show the original card once. Acknowledging this reminder does not allow or deny the request."
+        : "A worker reached a terminal outcome. Check its exact session result and update the assigned work before marking the event handled.";
+      const receipt = await deps.messages().enqueue({
+        recipientId: reserved.pin.managerAgentId,
+        messageId: messageId(reserved),
+        source: {
+          kind: "agent-notification",
+          event: reserved.event,
+          agentId: reserved.childAgentId,
+          serverId: reserved.childServerId,
+          ...(reserved.requestId ? { permissionRequestId: reserved.requestId } : {}),
+        },
+        text: `${outcome}\nOutcome ID: ${id}\nAssignment: ${reserved.pin.id}\nWorker: ${reserved.childAgentId}\nHost: ${reserved.childServerId}${reserved.requestId ? `\nRequest: ${reserved.requestId}` : ""}\nUse list_management_outcomes for unresolved items and acknowledge_management_outcome when handled. Do not repeat a blocked or rejected operation.`,
+        activeTurnBehavior: "queue",
+        validateBeforeDispatch: valid,
+        unarchive: false,
+      });
+      void receipt.dispatched.then(
+        () => handoff(id, reserved.attempts),
+        () => undefined,
+      ).catch(deps.onError);
+    } finally { active.delete(id); }
+  }
+
+  return {
+    async put(input: NewOutcome) {
+      if (closed) return;
+      // Assignment provenance does not establish cross-host worker identity.
+      // This path only forwards a worker observed by the authoritative host.
+      if (input.childServerId !== input.pin.serverId || !(await deps.verify(input.pin)) ||
+        (input.requestId && deps.hasLivePermission && !deps.hasLivePermission(input.childAgentId, input.requestId))) return;
+      const id = createHash("sha256").update(JSON.stringify([
+        input.pin.id, input.childServerId, input.childAgentId, input.event, input.requestId ?? input.observationId,
+      ])).digest("hex");
+      await transaction((rows) => {
+        if (rows.some((row) => row.id === id) || rows.length >= 4096) return;
+        if (rows.filter((row) => row.pin.managerAgentId === input.pin.managerAgentId &&
+          row.state !== "handled").length >= 64) return;
+        rows.push({ ...input, id, state: "recorded", attempts: 0, createdAt: now() });
+      });
+      void offer(id, true).catch(deps.onError);
+    },
+    async resolvePermission(childServerId: string, childAgentId: string, requestId: string) {
+      const affected = await transaction((rows) => rows.filter((row) => {
+        if (row.childServerId !== childServerId || row.childAgentId !== childAgentId ||
+          row.requestId !== requestId || row.state === "handled") return false;
+        row.state = "handled";
+        return true;
+      }));
+      for (const row of affected)
+        if (row.attempts) await deps.messages().withdraw(row.pin.managerAgentId, messageId(row));
+    },
+    async list(managerAgentId: string) {
+      const rows = await transaction((items) => items.filter((row) =>
+        row.pin.managerAgentId === managerAgentId && row.state !== "handled").slice(0, 16));
+      const visible = await Promise.all(rows.map(async (row) =>
+        (!row.requestId || !deps.hasLivePermission || deps.hasLivePermission(row.childAgentId, row.requestId)) &&
+        await deps.verify(row.pin)));
+      return rows.filter((_row, index) => visible[index]).map((row) => ({
+        id: row.id, childAgentId: row.childAgentId, childServerId: row.childServerId,
+        event: row.event, requestId: row.requestId, state: row.state, attempts: row.attempts,
+      }));
+    },
+    async acknowledge(managerAgentId: string, outcomeId: string) {
+      const candidate = await transaction((rows) => rows.find((row) =>
+        row.id === outcomeId && row.pin.managerAgentId === managerAgentId));
+      if (!candidate || !(await deps.verify(candidate.pin))) return false;
+      const row = await transaction((rows) => {
+        const match = rows.find((item) => item.id === candidate.id && item.pin.managerAgentId === managerAgentId);
+        if (!match) return null;
+        match.state = "handled";
+        return match;
+      });
+      if (row?.attempts && row.state === "handled")
+        await deps.messages().withdraw(managerAgentId, messageId(row));
+      return Boolean(row);
+    },
+    async resumeRecorded() {
+      const rows = await transaction((items) => items.filter((item) => item.state === "recorded"));
+      for (const row of rows) void offer(row.id, true).catch(deps.onError);
+    },
+    stop(managerAgentId: string) { suspended.add(managerAgentId); },
+    resume(managerAgentId: string) { suspended.delete(managerAgentId); },
+    async settled(managerAgentId: string) {
+      if (closed || suspended.has(managerAgentId)) return;
+      const rows = await transaction((items) => items.filter((item) =>
+        item.pin.managerAgentId === managerAgentId && item.state !== "handled" && item.attempts < 2));
+      for (const row of rows.slice(0, 16)) await offer(row.id);
+    },
+    async close() { closed = true; await serial; },
+  };
+}
+
+export type ManagementOutcomes = ReturnType<typeof createManagementOutcomes>;

@@ -173,6 +173,8 @@ export const BUILTIN_TOOL_METADATA = {
   },
   update_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   set_agent_mode: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  list_management_outcomes: { group: "orchestration", scope: "agent", permission: "workspace.read", runtimeApproval: "scoped_read" },
+  acknowledge_management_outcome: { group: "orchestration", scope: "agent", permission: "workspace.write", runtimeApproval: "scoped_delivery" },
   list_pending_permissions: { group: "orchestration", scope: "both", permission: "workspace.read", runtimeApproval: "scoped_read" },
   respond_to_permission: { group: "orchestration", scope: "both", permission: "workspace.write" },
   review_remote_permission: {
