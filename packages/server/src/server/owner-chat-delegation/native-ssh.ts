@@ -7,7 +7,7 @@ import type { z } from "zod";
 import type { ConnectedHosts } from "../connected-hosts/index.js";
 
 type Operation = z.infer<typeof DelegatedOperationControlRequestSchema.shape.operation>;
-type Request = Extract<Operation, { kind: "issue" | "revoke" | "native_card" }>;
+type Request = Extract<Operation, { kind: "issue" | "issue-workspace-task" | "revoke" | "native_card" }>;
 const responseSchema = DelegatedOperationControlResponseSchema.shape.payload.shape.result;
 
 // Fixed helper only. User text and credentials are not shell arguments.
@@ -21,7 +21,11 @@ export async function exchangeOwnerDelegation(
   operation: Request,
   ownerCurrent: () => boolean,
 ) {
-  if (operation.kind === "issue" && operation.scope.target.destinationServerId !== serverId)
+  if (
+    (operation.kind === "issue" && operation.scope.target.destinationServerId !== serverId) ||
+    (operation.kind === "issue-workspace-task" &&
+      operation.readScope.target.destinationServerId !== serverId)
+  )
     throw Error("Owner delegation destination mismatch");
   const { target, assertCurrent } = await hosts.trustedOwnerSshRoute(serverId, ownerCurrent);
   assertCurrent();
@@ -65,8 +69,13 @@ export async function exchangeOwnerDelegation(
         const parsed = responseSchema.parse(JSON.parse(output));
         if (
           !parsed ||
-          (operation.kind === "issue" ? !("credential" in parsed) :
-            operation.kind === "native_card" ? !("cardResolved" in parsed) : !("removed" in parsed))
+          (operation.kind === "issue"
+            ? !("credential" in parsed)
+            : operation.kind === "issue-workspace-task"
+              ? !("grants" in parsed)
+              : operation.kind === "native_card"
+                ? !("cardResolved" in parsed)
+                : !("removed" in parsed))
         )
           return refuse();
         // The caller must recheck live owner authority and revoke if custody fails.

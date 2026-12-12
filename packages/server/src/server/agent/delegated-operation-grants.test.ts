@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   DelegatedOperationGrants,
   type DelegatedOperationScope,
+  workspaceTaskScopes,
 } from "./delegated-operation-grants.js";
 
 const owner = {};
@@ -72,4 +73,42 @@ test("copied metadata has no bearer, cannot alter a grant and cannot register wi
   ).toThrow("Invalid exact");
   expect(() => grants.issue(owner, scope, 1000)).toThrow("Too many active");
   expect(grants.verify(credential, scope)).toEqual(grant);
+});
+
+test("project task issuance is all-or-nothing and every capability expires together", () => {
+  let now = 1;
+  const grants = new DelegatedOperationGrants({
+    isOwnerCurrent: (source) => source === owner,
+    now: () => now,
+    maxGrants: 3,
+  });
+  const scopes = workspaceTaskScopes(
+    {
+      ...scope,
+      target: { ...scope.target, sourceWorkspaceId: undefined },
+      action: "workspace.files.read",
+    },
+    "test",
+  );
+  const old = grants.issue(owner, scope, 2000);
+  expect(() => grants.issueBatch(owner, scopes, 1000)).toThrow("Too many active");
+  expect(grants.verify(old.credential, scope)).toEqual(old.grant);
+  grants.revoke(owner, old.grant.grantId);
+  expect(() => grants.issueBatch({}, scopes, 1000)).toThrow("Current owner approval");
+  const issued = grants.issueBatch(owner, scopes, 1000);
+  expect(issued).toHaveLength(3);
+  now = 1000;
+  for (const { grant, credential } of issued) {
+    expect(grant.expiresAt).toBe(1001);
+    expect(grants.verify(credential, grant.scope)).toEqual(grant);
+    expect(
+      grants.verify(credential, {
+        ...grant.scope,
+        subject: { ...grant.scope.subject, originAgentId: "unlinked-lead" },
+      }),
+    ).toBeNull();
+  }
+  now = 1001;
+  for (const { grant, credential } of issued)
+    expect(grants.verify(credential, grant.scope)).toBeNull();
 });

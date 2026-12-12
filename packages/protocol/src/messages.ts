@@ -2522,6 +2522,12 @@ export const DelegatedOperationControlRequestSchema = z
           durationMs: z.number().int().min(1).max(28800000),
         })
         .strict(),
+      z.strictObject({
+        kind: z.literal("issue-workspace-task"),
+        readScope: DelegatedOperationScopeSchema,
+        scriptName: z.string().min(1).max(120).optional(),
+        durationMs: z.number().int().min(1).max(28800000),
+      }),
       z
         .object({
           kind: z.literal("adopt"),
@@ -9758,6 +9764,17 @@ export const DelegatedOperationControlResponseSchema = z
             z
               .object({ grantId: z.string().uuid(), expiresAt: z.number().int().positive() })
               .strict(),
+            z.strictObject({
+              grants: z
+                .array(
+                  z.strictObject({
+                    grant: DelegatedOperationGrantSchema,
+                    credential: delegatedOperationCredential,
+                  }),
+                )
+                .min(2)
+                .max(3),
+            }),
             z.object({ removed: z.boolean() }).strict(),
             z.object({ cardResolved: z.literal(true) }).strict(),
           ])

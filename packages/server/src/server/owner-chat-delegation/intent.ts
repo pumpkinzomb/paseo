@@ -3,6 +3,7 @@
 export type OwnerChatDelegationIntent = {
   host: string;
   scriptName?: string;
+  workspaceTask?: true;
   project: string;
   target: string;
   action:
@@ -28,8 +29,31 @@ const operation = {
 export function parseOwnerChatDelegationIntent(text: string): OwnerChatDelegationIntent | null {
   const value = text.trim().normalize("NFC");
   if (value.length > 405 || /[\r\n`<>\u0000-\u001F]/u.test(value)) return null;
+  const task =
+    /^(?:이 리드(?:에게|한테) )?"([^"]{1,90})"의? "([^"]{1,90})" 프로젝트 안의 "([^"]{1,120})" (?:파일 작업|읽기·수정)(?:과 등록된 "([^"]{1,120})" 실행)?(?:을|를)? (?:맡겨\s?줘|위임해\s?줘)[.!]?$/u.exec(
+      value,
+    );
+  if (task) {
+    const [, host, project, target, scriptName] = task;
+    if (
+      ![host, project, target, ...(scriptName === undefined ? [] : [scriptName])].every(
+        (label) => label && label === label.trim(),
+      )
+    )
+      return null;
+    return {
+      host,
+      project,
+      target,
+      action: "workspace.files.read",
+      workspaceTask: true,
+      ...(scriptName !== undefined ? { scriptName } : {}),
+    };
+  }
   const script =
-    /^(?:이 리드(?:에게|한테) )?"([^"]{1,90})"의? "([^"]{1,90})"(?: 프로젝트)? 안의 "([^"]{1,120})"에 등록된 "([^"]{1,120})" 실행(?:을)? (?:맡겨\s?줘|위임해\s?줘)[.!]?$/u.exec(value);
+    /^(?:이 리드(?:에게|한테) )?"([^"]{1,90})"의? "([^"]{1,90})"(?: 프로젝트)? 안의 "([^"]{1,120})"에 등록된 "([^"]{1,120})" 실행(?:을)? (?:맡겨\s?줘|위임해\s?줘)[.!]?$/u.exec(
+      value,
+    );
   if (script) {
     const [, host, project, target, scriptName] = script;
     if (![host, project, target, scriptName].every((label) => label && label === label.trim()))

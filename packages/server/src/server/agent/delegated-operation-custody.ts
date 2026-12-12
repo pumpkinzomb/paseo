@@ -3,6 +3,7 @@ import {
   validDelegatedOperationScope,
   type DelegatedOperationGrant,
   type DelegatedOperationScope,
+  type IssuedDelegatedGrant,
 } from "./delegated-operation-grants.js";
 
 interface CustodyEntry {
@@ -30,38 +31,50 @@ export class DelegatedOperationCustody<OwnerSource, AgentBinding> {
   }
 
   adopt(owner: OwnerSource, grant: DelegatedOperationGrant, credential: string): void {
+    this.adoptBatch(owner, [{ grant, credential }]);
+  }
+
+  adoptBatch(owner: OwnerSource, issued: readonly IssuedDelegatedGrant[]): void {
     if (!this.options.verifiedOwner(owner)) throw Error("Current owner approval required");
-    if (
-      !validDelegatedOperationScope(grant.scope) ||
-      grant.scope.subject.originServerId !== this.options.serverId ||
-      typeof credential !== "string" ||
-      !/^[A-Za-z0-9_-]{43}$/.test(credential) ||
-      !/^[a-f0-9-]{36}$/.test(grant.grantId) ||
-      !Number.isSafeInteger(grant.expiresAt) ||
-      grant.expiresAt <= this.now() ||
-      grant.expiresAt > this.now() + 8 * 60 * 60 * 1000
-    ) {
+    const now = this.now();
+    if (!issued.length || issued.length > 3)
       throw Error("Invalid delegated operation for this origin host");
-    }
-    const key = delegatedOperationScopeKey(grant.scope);
-    for (const [id, item] of this.entries) {
-      if (item.grant.expiresAt <= this.now()) this.entries.delete(id);
-    }
-    if (!this.entries.has(key) && this.entries.size >= 128) {
-      throw Error("Too many active delegated operations");
-    }
-    this.entries.set(key, {
-      credential,
-      grant: {
-        grantId: grant.grantId,
-        expiresAt: grant.expiresAt,
-        scope: {
-          action: grant.scope.action,
-          subject: { ...grant.scope.subject },
-          target: { ...grant.scope.target },
+    const staged = new Map<string, CustodyEntry>();
+    for (const { grant, credential } of issued) {
+      if (
+        !validDelegatedOperationScope(grant.scope) ||
+        grant.scope.subject.originServerId !== this.options.serverId ||
+        typeof credential !== "string" ||
+        !/^[A-Za-z0-9_-]{43}$/.test(credential) ||
+        !/^[a-f0-9-]{36}$/.test(grant.grantId) ||
+        !Number.isSafeInteger(grant.expiresAt) ||
+        grant.expiresAt <= now ||
+        grant.expiresAt > now + 8 * 60 * 60 * 1000
+      ) {
+        throw Error("Invalid delegated operation for this origin host");
+      }
+      const key = delegatedOperationScopeKey(grant.scope);
+      if (staged.has(key)) throw Error("Duplicate delegated operation");
+      staged.set(key, {
+        credential,
+        grant: {
+          grantId: grant.grantId,
+          expiresAt: grant.expiresAt,
+          scope: {
+            action: grant.scope.action,
+            subject: { ...grant.scope.subject },
+            target: { ...grant.scope.target },
+          },
         },
-      },
-    });
+      });
+    }
+    for (const [key, item] of this.entries) {
+      if (item.grant.expiresAt <= now) this.entries.delete(key);
+    }
+    if (new Set([...this.entries.keys(), ...staged.keys()]).size > 128)
+      throw Error("Too many active delegated operations");
+    // No await between validation and installation; a failed batch never replaces an old grant.
+    for (const [key, item] of staged) this.entries.set(key, item);
   }
 
   forget(owner: OwnerSource, grantId: string): boolean {

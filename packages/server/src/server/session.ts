@@ -417,6 +417,7 @@ import type { Resolvable } from "./speech/provider-resolver.js";
 import type { SpeechReadinessSnapshot } from "./speech/speech-runtime.js";
 import type pino from "pino";
 import { ScheduleService } from "./schedule/service.js";
+import { parseOwnerHeartbeat } from "./session/schedule/owner-heartbeat.js";
 import {
   createGitHubService,
   GitHubAuthenticationError,
@@ -4833,6 +4834,14 @@ export class Session {
       switch (op.kind) {
         case "issue":
           result = await control.issue(owner, op.scope, op.durationMs);
+          break;
+        case "issue-workspace-task":
+          result = await control.issueWorkspaceTask(
+            owner,
+            op.readScope,
+            op.scriptName,
+            op.durationMs,
+          );
           break;
         case "adopt":
           result = await control.adopt(owner, op.grant, op.credential);
@@ -13855,6 +13864,14 @@ export class Session {
         !msg.images?.length &&
         !msg.attachments?.length &&
         parseOwnerChatDelegationIntent(msg.text);
+      const heartbeatIntent =
+        !msg.sourceAgentId &&
+        !msg.sourceAgentServerId &&
+        !msg.images?.length &&
+        !msg.attachments?.length &&
+        !msg.sessionMode
+          ? parseOwnerHeartbeat(msg.text)
+          : null;
       const memoryCommand =
         !msg.sourceAgentId &&
         !msg.sourceAgentServerId &&
@@ -13872,6 +13889,7 @@ export class Session {
         !msg.sessionMode &&
         !memoryCommand &&
         !chatDelegation &&
+        !heartbeatIntent &&
         msg.activeTurnBehavior !== "steer" &&
         msg.activeTurnBehavior !== "queue" &&
         !msg.text.trimStart().startsWith("/") &&
@@ -13966,6 +13984,41 @@ export class Session {
           handoffJournaled = true;
           assertSendPermission();
         };
+        if (heartbeatIntent) {
+          const assertOwner = () => {
+            if (
+              !source ||
+              !this.isOwnerTaskSourceCurrent?.(source) ||
+              this.isCleanedUp ||
+              !this.authorization.allowsPermission("automation.manage") ||
+              !this.authorization.allowsInbound(msg)
+            ) {
+              throw Error("소유자 계정으로 연결된 세션에서만 예약할 수 있어.");
+            }
+          };
+          assertOwner();
+          const target = this.agentManager.getAgent(agentId);
+          if (!msg.messageId || !target || target.internal) {
+            throw Error("예약하려면 대상 세션을 열고 메시지를 직접 보내줘.");
+          }
+          await guardedBeforeDispatch();
+          await this.scheduleSession.createOwnerHeartbeat(agentId, heartbeatIntent, assertOwner);
+          const limit =
+            heartbeatIntent.durationMs === undefined
+              ? `최대 ${heartbeatIntent.maxRuns}회`
+              : `${heartbeatIntent.durationMs / 60_000}분 동안`;
+          await this.agentManager.appendTimelineItem(agentId, {
+            type: "user_message",
+            text: msg.text,
+            clientMessageId: msg.messageId,
+            confirmedPlainUserText: true,
+          });
+          await this.agentManager.appendTimelineItem(agentId, {
+            type: "assistant_message",
+            text: `이 세션에 ${heartbeatIntent.everyMs / 60_000}분 간격으로 ${limit} 확인하도록 예약했어.`,
+          });
+          return;
+        }
         if (chatDelegation) {
           const owner = () =>
             Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) &&
@@ -14013,7 +14066,7 @@ export class Session {
           });
           await this.agentManager.appendTimelineItem(agentId, {
             type: "assistant_message",
-            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : chatDelegation.action === "workspace.files.edit" ? "파일 수정" : chatDelegation.action === "workspace.script.start" ? `등록 스크립트 "${chatDelegation.scriptName}" 실행` : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
+            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.workspaceTask ? `파일 읽기·수정${chatDelegation.scriptName ? `과 등록 스크립트 "${chatDelegation.scriptName}" 실행` : ""}` : chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : chatDelegation.action === "workspace.files.edit" ? "파일 수정" : chatDelegation.action === "workspace.script.start" ? `등록 스크립트 "${chatDelegation.scriptName}" 실행` : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
           });
           return;
         }
@@ -14305,7 +14358,7 @@ export class Session {
           }
         }
       };
-      if (!chatDelegation && (msg.sourceAgentId || requested === "queue")) {
+      if (!chatDelegation && !heartbeatIntent && (msg.sourceAgentId || requested === "queue")) {
         // The queue owns the message until it is delivered, so a retry is answered at once.
         if (msg.messageId)
           await this.messageReceipts.accept({

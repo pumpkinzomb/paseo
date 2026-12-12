@@ -71,10 +71,15 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
     if (scratch) await rm(scratch, { recursive: true, force: true });
   });
 
-  test.each(["local", "remote"] as const)(
-    "real owner chat allows %s edit on exactly the authorized file scope",
+  test.each([
+    ["local", false],
+    ["remote", false],
+    ["local", true],
+    ["remote", true],
+  ] as const)(
+    "real owner chat grants the exact %s edit (task bundle: %s)",
     { timeout: 70_000 },
-    async (route) => {
+    async (route, taskBundle) => {
       const book = await createTestPaseoDaemon();
       const targetDaemon = route === "remote" ? await createTestPaseoDaemon() : book;
       const address = (port: number) => `127.0.0.1:${port}`;
@@ -114,6 +119,14 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
             if (result.error || !result.result)
               throw Error("Synthetic target owner refused the grant");
             if ("grant" in result.result) grantId = result.result.grant.grantId;
+            if ("grants" in result.result) {
+              expect(new Set(result.result.grants.map(({ grant }) => grant.expiresAt)).size).toBe(
+                1,
+              );
+              grantId = result.result.grants.find(
+                ({ grant }) => grant.scope.action === "workspace.files.edit",
+              )!.grant.grantId;
+            }
             return result.result;
           });
         }
@@ -177,11 +190,55 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
             },
           });
         expect((await call()).isError).toBe(true);
+        const workspaceTitle = "수정과 테스트";
+        if (taskBundle) await target.setWorkspaceTitle(fixture.workspaceId, workspaceTitle);
         const hostLabel = route === "remote" ? "Mac mini" : "이 호스트";
-        const command = `이 리드에게 "${hostLabel}"의 "EditFixture" 프로젝트 안의 "${fixture.workspaceId}" 파일 수정 권한을 맡겨줘.`;
+        const command = taskBundle
+          ? `이 리드에게 "${hostLabel}"의 "EditFixture" 프로젝트 안의 "${workspaceTitle}" 파일 작업과 등록된 "test" 실행을 맡겨줘.`
+          : `이 리드에게 "${hostLabel}"의 "EditFixture" 프로젝트 안의 "${fixture.workspaceId}" 파일 수정 권한을 맡겨줘.`;
+        const scoped = {
+          ...(route === "remote" ? { serverId } : {}),
+          projectId: fixture.projectId,
+          workspaceId: fixture.workspaceId,
+        };
+        const inspect = () =>
+          mcp.callTool({
+            name: "inspect_workspace_files",
+            arguments: { ...scoped, query: { kind: "read", relativePath: "file.ts" } },
+          });
+        const start = (scriptName: string) =>
+          mcp.callTool({
+            name: "start_delegated_workspace_script",
+            arguments: { ...scoped, scriptName },
+          });
         // "권한을" is accepted; only the verified owner chat may mint the exact grant.
         await expect(source.sendAgentMessage(lead.id, command)).rejects.toThrow("소유자");
+        if (taskBundle) {
+          await expect(bookOwner.sendAgentMessage(lead.id, command)).rejects.toThrow();
+          expect((await inspect()).isError).toBe(true);
+          expect((await call()).isError).toBe(true);
+          expect((await start("test")).isError).toBe(true);
+          await writeFile(
+            join(fixture.directory, "paseo.json"),
+            JSON.stringify({
+              scripts: {
+                test: { type: "script", command: "printf done > task-result.txt" },
+                other: { type: "script", command: "printf wrong > unwanted.txt" },
+              },
+            }),
+          );
+        }
         await bookOwner.sendAgentMessage(lead.id, command);
+        if (taskBundle) {
+          expect((await inspect()).structuredContent).toMatchObject({
+            result: { kind: "read", text: original, sha256: digest(original) },
+          });
+          expect((await start("other")).isError).toBe(true);
+          if (route === "remote")
+            expect(
+              exchange.mock.calls.filter(([, , op]) => op.kind === "issue-workspace-task"),
+            ).toHaveLength(2);
+        }
         expect((await call(query, sibling)).isError).toBe(true);
         expect((await call(query, fixture, "wrong-host")).isError).toBe(true);
         expect((await call({ ...query, expectedSha256: digest("stale") })).isError).toBe(true);
@@ -213,6 +270,16 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
         });
         expect(await readFile(exact(fixture.directory), "utf8")).toBe(updated);
         expect(await readFile(exact(sibling.directory), "utf8")).toBe(original);
+        if (taskBundle) {
+          const result = await start("test");
+          expect(result.isError, JSON.stringify(result)).not.toBe(true);
+          await expect
+            .poll(
+              () => readFile(join(fixture.directory, "task-result.txt"), "utf8").catch(() => null),
+              { timeout: 10_000 },
+            )
+            .toBe("done");
+        }
         if (route === "remote") {
           if (!grantId) throw Error("Missing actual destination grant");
           await targetOwner.manageDelegatedOperation({ kind: "revoke", grantId });
