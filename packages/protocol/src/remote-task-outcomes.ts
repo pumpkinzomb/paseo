@@ -8,7 +8,8 @@ export const RemoteTaskOutcomeEventSchema = z
     childAgentId: z.uuid(),
     childWorkspaceId: z.string().min(1).max(180),
     event: z.enum(["finished", "errored", "closed", "permission-required", "permission-resolved"]),
-    requestId: z.uuid().optional(),
+    // Provider IDs are opaque: Cursor uses UUIDs; Codex and OpenCode can use prefixed IDs.
+    requestId: z.string().min(1).max(512).regex(/^[^\u0000-\u001f\u007f]+$/u).optional(),
     createdAt: z.iso.datetime(),
   })
   .refine(
