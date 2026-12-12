@@ -88,3 +88,31 @@ export async function validateLinkedLocalManagementAssignment(
   );
   return current?.leadWorkspaceId === pin.leadWorkspaceId && current?.projectId === pin.projectId;
 }
+
+/** Runtime-only: never let a remembered assignment ID enroll new workers in a later turn. */
+const foregroundAssignments = new WeakMap<
+  object,
+  Map<string, { assignmentId: string; turnId: string }>
+>();
+export function bindManagementAssignmentTurn(
+  host: object,
+  leadId: string,
+  assignmentId: string,
+  turnId: string,
+) {
+  let byLead = foregroundAssignments.get(host);
+  if (!byLead) {
+    byLead = new Map();
+    foregroundAssignments.set(host, byLead);
+  }
+  byLead.set(leadId, { assignmentId, turnId });
+}
+export function managementAssignmentTurnMatches(
+  host: object,
+  leadId: string,
+  assignmentId: string,
+  turnId: string | null | undefined,
+): boolean {
+  const current = foregroundAssignments.get(host)?.get(leadId);
+  return !!turnId && current?.assignmentId === assignmentId && current.turnId === turnId;
+}

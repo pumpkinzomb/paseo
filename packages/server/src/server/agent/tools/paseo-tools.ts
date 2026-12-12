@@ -1,5 +1,5 @@
 import type { ManagementAssignmentPin } from "../finish-subscriptions/index.js";
-import { pinLinkedLocalManagementAssignment, validateLinkedLocalManagementAssignment } from "../finish-subscriptions/internal/management-admission.js";
+import { bindManagementAssignmentTurn, managementAssignmentTurnMatches, pinLinkedLocalManagementAssignment, validateLinkedLocalManagementAssignment } from "../finish-subscriptions/internal/management-admission.js";
 import { runReviewedMacWorkspaceCommand } from "../providers/workspace-command-review.js";
 import { homedir } from "node:os";
 import { join as pathJoin } from "node:path";
@@ -3285,7 +3285,9 @@ function createToolCatalog(
     if (!(await authenticatedProjectLeadForDelegation()) || !callerAgentId)
       throw new PaseoToolInputError("No exact accepted management assignment.");
     const pin = await finishSubscriptions().resolveManagementAssignment(callerAgentId, id);
-    if (!pin) throw new PaseoToolInputError("No exact accepted management assignment.");
+    if (!pin || !managementAssignmentTurnMatches(
+      agentManager, callerAgentId, pin.id, agentManager.getAgent(callerAgentId)?.activeForegroundTurnId,
+    )) throw new PaseoToolInputError("No exact management assignment for this Lead turn.");
     return pin;
   }
   async function assertWorkerProject(workspaceId: string | undefined, projectId: string) {
@@ -3888,6 +3890,14 @@ function createToolCatalog(
         if ((managerToLead || leadToWorker) && disposition !== "turn_started") {
           rejectNotification();
           return;
+        }
+        if (managerToLead) {
+          const turnId = agentManager.getAgent(agentId)?.activeForegroundTurnId;
+          if (!turnId) {
+            rejectNotification();
+            return;
+          }
+          bindManagementAssignmentTurn(agentManager, agentId, managerToLead.id, turnId);
         }
         notification?.accept();
       }

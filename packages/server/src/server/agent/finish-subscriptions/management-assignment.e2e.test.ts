@@ -48,16 +48,21 @@ test(
     const liveAssignment = new Promise<void>((resolve) => {
       releaseAssignment = resolve;
     });
+    let releaseWorker!: () => void;
+    const liveWorker = new Promise<void>((resolve) => {
+      releaseWorker = resolve;
+    });
     const host = await createTestPaseoDaemon({
       agentClients: {
         claude: createTestAgentClient("claude", {
           onStartTurn: (prompt) => turns.push(contents(prompt)),
           beforeTurnComplete: async (prompt) => {
-            if (
-              contents(prompt).includes("hold-manager-assignment") ||
-              contents(prompt).includes("hold-worker")
+            if (contents(prompt).includes("hold-manager-assignment")) await liveAssignment;
+            else if (
+              contents(prompt).includes("hold-worker") ||
+              contents(prompt).includes("other-active-task")
             )
-              await liveAssignment;
+              await liveWorker;
             else if (contents(prompt).includes("hold-ordinary")) await gate;
           },
         }),
@@ -179,6 +184,17 @@ test(
         .toBe(true);
       const wrong = await work(lead, randomUUID());
       expect(wrong.isError).toBe(true);
+      releaseAssignment();
+      await owner.sendAgentMessage(leadId, "other-active-task", { activeTurnBehavior: "queue" });
+      await expect
+        .poll(() => turns.some((text) => text.includes("other-active-task")), { timeout: 12_000 })
+        .toBe(true);
+      // The genuine original worker keeps its durable assignment, but a copied ID
+      // in the Lead's unrelated new turn cannot recruit additional workers.
+      expect(
+        (await records()).some((record) => record.managementAssignment?.id === assignmentId),
+      ).toBe(true);
+      expect((await work(lead, assignmentId)).isError).toBe(true);
       await owner.updateAgent(managerId, {
         projectLeadLink: { projectLeadId: leadId, linked: false },
       });
@@ -186,6 +202,7 @@ test(
     } finally {
       release();
       releaseAssignment();
+      releaseWorker();
       await Promise.allSettled([
         ...mcps.map((mcp) => mcp.close()),
         owner.close(),
