@@ -2500,6 +2500,15 @@ export const DelegatedAgentProviderSwitchRequestSchema = z
     text: z.string().trim().min(1).max(12000),
   })
   .strict();
+export const OwnerChatNativeCardSchema = z.object({
+  kind: z.literal("native_card"),
+  agentId: z.string().uuid(),
+  requestId: z.string().uuid(),
+  workspaceId: z.string().min(1).max(128),
+  rootAgentId: z.string().uuid(),
+  actionId: z.string().min(1).max(256),
+  behavior: z.enum(["allow", "deny"]),
+}).strict();
 export const DelegatedOperationControlRequestSchema = z
   .object({
     type: z.literal("delegated.operation.control.request"),
@@ -2521,6 +2530,7 @@ export const DelegatedOperationControlRequestSchema = z
         .strict(),
       z.object({ kind: z.literal("revoke"), grantId: z.string().uuid() }).strict(),
       z.object({ kind: z.literal("forget"), grantId: z.string().uuid() }).strict(),
+      OwnerChatNativeCardSchema,
     ]),
   })
   .strict();
@@ -3351,6 +3361,12 @@ export const AgentPermissionResponseMessageSchema = z.object({
   agentId: z.string(),
   requestId: z.string(),
   response: AgentPermissionResponseSchema,
+  ownerChatApprovalWorkspace: z.string().min(1).optional(),
+  ownerChatRemote: z.object({
+    serverId: z.string().min(1).max(128),
+    managerId: z.string().uuid(),
+    rootAgentId: z.string().uuid(),
+  }).strict().optional(),
   delegatedReview: z.object({ leadId: z.string().uuid(), serverId: z.string().min(1) }).optional(),
 });
 
@@ -5700,6 +5716,7 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(pluginSubscriptions): added in v0.15.0, remove gate after 2027-05-02.
         pluginSubscriptions: z.boolean().optional(),
         delegatedPermissionReview: z.boolean().optional(),
+        ownerChatNativeApproval: z.boolean().optional(),
         delegatedWorkerArchive: z.boolean().optional(),
         // COMPAT(pluginNotifications): added in v0.18.0, remove gate after 2027-06-01.
         pluginNotifications: z.boolean().optional(),
@@ -9740,6 +9757,7 @@ export const DelegatedOperationControlResponseSchema = z
               .object({ grantId: z.string().uuid(), expiresAt: z.number().int().positive() })
               .strict(),
             z.object({ removed: z.boolean() }).strict(),
+            z.object({ cardResolved: z.literal(true) }).strict(),
           ])
           .nullable(),
         error: z.string().nullable(),

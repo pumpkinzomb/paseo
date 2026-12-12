@@ -4153,6 +4153,8 @@ export const ru: TranslationResources = {
   projectLeads: {
     pendingApprovals: "Ожидают одобрения: {{count}}",
     linkedApprovalNotice: "Связанные лиды · Ожидают одобрения: {{count}}",
+    nativeChatApprove: "approve {{id}}",
+    nativeChatDeny: "deny {{id}}",
     reviewRemoteApproval: "{{lead}} · Проверить запрос на одобрение",
     setMaintenance: "Назначить этого руководителя для обслуживания Neko Agent",
     clearMaintenance: "Отключить маршрутизацию обслуживания Neko Agent",

@@ -1,3 +1,4 @@
+import { exchangeOwnerDelegation } from "./owner-chat-delegation/native-ssh.js";
 import type { OwnerDelegatedOperationControl } from "./agent/owner-delegated-operation-control.js";
 import { classifyNativeAvatar, directAvatarCredential } from "./agent/native-avatar-classifier.js";
 import type { ProactiveSuggestions } from "./agent/proactive-suggestions.js";
@@ -4364,6 +4365,9 @@ export class Session {
           msg.requestId,
           msg.response,
           msg.delegatedReview,
+          msg.ownerChatApprovalWorkspace,
+          msg.ownerChatRemote,
+          source,
         );
       case "clear_agent_attention":
         return this.handleClearAgentAttention(msg.agentId, msg.requestId);
@@ -4839,6 +4843,12 @@ export class Session {
           break;
         case "forget":
           result = { removed: control.forget(owner, op.grantId) };
+          break;
+        case "native_card":
+          await this.resolveNativeOwnerCard(op.agentId, op.requestId,
+            { behavior: op.behavior, selectedActionId: op.actionId },
+            op.workspaceId, source, op.rootAgentId);
+          result = { cardResolved: true };
           break;
       }
     } catch (failure) {
@@ -9066,13 +9076,104 @@ export class Session {
   /**
    * Handle agent permission response from user
    */
+  private async resolveNativeOwnerCard(
+    agentId: string, requestId: string, response: AgentPermissionResponse,
+    workspaceId: string, source?: object, rootAgentId?: string,
+  ): Promise<void> {
+    const authorized = () =>
+      this.nativeMemoryOwner(source) && this.authorization.allowsPermission("workspace.write");
+    if (!authorized()) throw new Error("An authenticated owner is required for a Cursor card reply.");
+    const original = this.agentManager.getAgent(agentId);
+    const pending = original?.pendingPermissions.get(requestId);
+    const workspace = await this.workspaceRegistry.get(workspaceId);
+    const project = workspace && await this.projectRegistry.get(workspace.projectId);
+    const record = await this.agentStorage.get(agentId);
+    // A remote reply must still belong to the exact owner-linked project Lead.
+    if (rootAgentId) {
+      const root = await this.agentStorage.get(rootAgentId);
+      if (!root || !isIndependentLead(root) || root.workspaceId !== workspaceId || !this.serverId)
+        throw Error("The linked project Lead is no longer active.");
+      const seen = new Set<string>();
+      let at = agentId;
+      while (at !== rootAgentId) {
+        if (seen.has(at) || seen.size >= 64) throw Error("Invalid linked project lineage.");
+        const node = await this.agentStorage.get(at);
+        if (!node || node.archivedAt || node.workspaceId !== workspaceId || node.internal || node.background)
+          throw Error("The card is not in the linked project Lead's lineage.");
+        seen.add(at);
+        const parent = getParentAddressFromLabels(node.labels, this.serverId);
+        if (!parent || parent.serverId !== this.serverId)
+          throw Error("The card is not in the linked project Lead's lineage.");
+        at = parent.agentId;
+      }
+    }
+    const current = this.agentManager.getAgent(agentId);
+    const options = pending?.metadata?.options;
+    const expectedKind = response.behavior === "allow" ? "allow_once" : "reject_once";
+    const exact = Array.isArray(options) && options.filter((option) =>
+      option && typeof option === "object" && option.kind === expectedKind &&
+      typeof option.optionId === "string",
+    );
+    if (
+      !authorized() || !workspace || workspace.archivedAt !== null || workspace.untrustedSource ||
+      !project || project.archivedAt !== null || !record || record.archivedAt || !current?.session ||
+      !original?.session || current.session !== original.session || current.workspaceId !== workspaceId ||
+      current.internal || current.background || current.provider !== "cursor" ||
+      !pending || current.pendingPermissions.get(requestId) !== pending ||
+      pending.kind !== "tool" ||
+      !((pending.name === "edit" && pending.detail?.type === "edit") ||
+        (pending.name === "execute" && pending.detail?.type === "shell")) ||
+      !exact || exact.length !== 1 || exact[0].optionId !== response.selectedActionId
+    ) throw new Error("This exact one-time Cursor card is no longer available.");
+    await respondToAgentPermission({
+      agentManager: this.agentManager, agentId, requestId,
+      response: { behavior: response.behavior, selectedActionId: response.selectedActionId },
+      logger: this.sessionLogger,
+    });
+  }
+
   private async handleAgentPermissionResponse(
     agentId: string,
     requestId: string,
     response: AgentPermissionResponse,
     delegatedReview?: { leadId: string; serverId: string },
+    ownerChatApprovalWorkspace?: string,
+    ownerChatRemote?: { serverId: string; managerId: string; rootAgentId: string },
+    source?: object,
   ): Promise<void> {
     try {
+      if (ownerChatApprovalWorkspace || ownerChatRemote) {
+        if (delegatedReview || !ownerChatApprovalWorkspace || !this.nativeMemoryOwner(source) ||
+          !this.authorization.allowsPermission("workspace.write") || !response.selectedActionId)
+          throw new Error("An authenticated owner exact card decision is required.");
+        const actionId = response.selectedActionId;
+        response = { behavior: response.behavior, selectedActionId: actionId };
+        if (ownerChatRemote) {
+          const { serverId, managerId, rootAgentId } = ownerChatRemote;
+          const hosts = this.connectedLeadHosts;
+          const stillOwner = () =>
+            this.nativeMemoryOwner(source) && this.authorization.allowsPermission("workspace.write");
+          const linked = await this.agentManager.listRememberedRemoteProjectLeads(managerId);
+          const manager = await this.agentStorage.get(managerId);
+          const sourceWorkspace = manager?.workspaceId && await this.workspaceRegistry.get(manager.workspaceId);
+          if (!hosts || serverId === this.serverId || !sourceWorkspace || sourceWorkspace.archivedAt !== null ||
+            sourceWorkspace.untrustedSource || !stillOwner() || !linked.some((lead) =>
+              lead.serverId === serverId && lead.agentId === rootAgentId && lead.workspaceId === ownerChatApprovalWorkspace,
+            )) throw Error("This Cursor card is not in an active owner-linked project.");
+          const result = await exchangeOwnerDelegation(hosts, serverId, {
+            kind: "native_card", agentId, requestId, workspaceId: ownerChatApprovalWorkspace,
+            rootAgentId, behavior: response.behavior, actionId,
+          }, stillOwner);
+          if (!("cardResolved" in result)) throw Error("The destination did not confirm this Cursor card.");
+        } else {
+          await this.resolveNativeOwnerCard(agentId, requestId, response, ownerChatApprovalWorkspace, source);
+        }
+        this.delivery.reply({
+          type: "agent_permission_resolved",
+          payload: { agentId, requestId, resolution: response },
+        });
+        return;
+      }
       if (delegatedReview) {
         const agent = this.agentManager.getAgent(agentId);
         if (!agent?.workspaceId) throw new Error("This request needs a project workspace.");

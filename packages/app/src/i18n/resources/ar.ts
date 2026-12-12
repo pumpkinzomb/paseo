@@ -4116,6 +4116,8 @@ export const ar: TranslationResources = {
   projectLeads: {
     pendingApprovals: "بانتظار الموافقة: {{count}}",
     linkedApprovalNotice: "القادة المرتبطون · بانتظار الموافقة: {{count}}",
+    nativeChatApprove: "approve {{id}}",
+    nativeChatDeny: "deny {{id}}",
     reviewRemoteApproval: "{{lead}} · مراجعة طلب الموافقة",
     setMaintenance: "تعيين هذا القائد لصيانة Neko Agent",
     clearMaintenance: "إيقاف توجيه صيانة Neko Agent",

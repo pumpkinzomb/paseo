@@ -7,7 +7,7 @@ import type { z } from "zod";
 import type { ConnectedHosts } from "../connected-hosts/index.js";
 
 type Operation = z.infer<typeof DelegatedOperationControlRequestSchema.shape.operation>;
-type Request = Extract<Operation, { kind: "issue" | "revoke" }>;
+type Request = Extract<Operation, { kind: "issue" | "revoke" | "native_card" }>;
 const responseSchema = DelegatedOperationControlResponseSchema.shape.payload.shape.result;
 
 // Fixed helper only. User text and credentials are not shell arguments.
@@ -65,7 +65,8 @@ export async function exchangeOwnerDelegation(
         const parsed = responseSchema.parse(JSON.parse(output));
         if (
           !parsed ||
-          (operation.kind === "issue" ? !("credential" in parsed) : !("removed" in parsed))
+          (operation.kind === "issue" ? !("credential" in parsed) :
+            operation.kind === "native_card" ? !("cardResolved" in parsed) : !("removed" in parsed))
         )
           return refuse();
         // The caller must recheck live owner authority and revoke if custody fails.

@@ -4156,6 +4156,8 @@ export const es: TranslationResources = {
   projectLeads: {
     pendingApprovals: "Pendientes de aprobación: {{count}}",
     linkedApprovalNotice: "Líderes vinculados · Pendientes de aprobación: {{count}}",
+    nativeChatApprove: "approve {{id}}",
+    nativeChatDeny: "deny {{id}}",
     reviewRemoteApproval: "{{lead}} · Revisar solicitud de aprobación",
     setMaintenance: "Asignar a este líder al mantenimiento de Neko Agent",
     clearMaintenance: "Desactivar el enrutamiento de mantenimiento de Neko Agent",

@@ -4167,6 +4167,8 @@ export const fr: TranslationResources = {
   projectLeads: {
     pendingApprovals: "Approbations en attente : {{count}}",
     linkedApprovalNotice: "Leads liés · Approbations en attente : {{count}}",
+    nativeChatApprove: "approve {{id}}",
+    nativeChatDeny: "deny {{id}}",
     reviewRemoteApproval: "{{lead}} · Examiner la demande d’approbation",
     setMaintenance: "Désigner ce responsable pour la maintenance de Neko Agent",
     clearMaintenance: "Désactiver le routage de maintenance Neko Agent",

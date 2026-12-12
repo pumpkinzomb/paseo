@@ -39,7 +39,7 @@ function zDestinationEnvelope(input: unknown) {
   )
     throw Error("Invalid destination owner envelope");
   const op = operation(input.operation);
-  if (op.kind !== "issue" && op.kind !== "revoke") throw Error("Unexpected destination operation");
+  if (op.kind !== "issue" && op.kind !== "revoke" && op.kind !== "native_card") throw Error("Unexpected destination operation");
   return { destinationServerId: input.destinationServerId, operation: op };
 }
 

@@ -2,6 +2,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import { LatestAssistantAnswerActions } from "./latest-assistant-answer-actions";
 import { getLaterAnswerContext } from "./later-answer-context";
 import { getPlainAssistantTurnIssue } from "./plain-assistant-turn";
+import { nativeOnceAction, selectNativeOwnerCards } from "@/project-leads/native-owner-card-reply";
 import { useLinkedRemoteApprovals } from "@/project-leads/use-linked-remote-approvals";
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -1134,12 +1135,35 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     const remoteApprovals = useLinkedRemoteApprovals(resolvedServerId, agentId, Boolean(readOnly));
+    const approvalSessions = useSessionStore((state) => state.sessions);
+    const ownerCards = useMemo(
+      () => readOnly ? [] : selectNativeOwnerCards(resolvedServerId, agentId, approvalSessions),
+      [resolvedServerId, agentId, approvalSessions, readOnly],
+    );
     const pendingPermissionsNode = useMemo(() => {
       const local = renderPendingPermissionsNode({ pendingPermissions: pendingPermissionItems, client });
-      if (remoteApprovals.length === 0) return local;
+      if (remoteApprovals.length === 0 && ownerCards.length === 0) return local;
       return (
         <>
           {local}
+          {ownerCards.map(({ serverId, workspaceId, permission, title, client: destination }) => (
+            <View key={JSON.stringify([serverId, workspaceId, permission.key])} style={stylesheet.permissionsContainer}>
+              <Text style={permissionStyles.question}>
+                {t("projectLeads.reviewRemoteApproval", {
+                  lead: [destination.getLastServerInfoMessage()?.hostname, title].filter(Boolean).join(" · "),
+                })}
+              </Text>
+              <PermissionRequestCard permission={permission} client={destination} />
+              {client?.getLastServerInfoMessage()?.localCredentialAuth &&
+                (["allow", "deny"] as const).filter((behavior) => nativeOnceAction(permission, behavior)).map((behavior) => (
+                <Text key={behavior} selectable style={permissionStyles.question}>
+                  {t(behavior === "allow" ? "projectLeads.nativeChatApprove" : "projectLeads.nativeChatDeny", {
+                    id: permission.request.id,
+                  })}
+                </Text>
+              ))}
+            </View>
+          ))}
           {remoteApprovals.map(({ lead, client: destination, permissions }) => (
             <View key={JSON.stringify([lead.serverId, lead.agentId])} style={stylesheet.permissionsContainer}>
               <Text style={permissionStyles.question}>
@@ -1147,14 +1171,17 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                   lead: [destination.getLastServerInfoMessage()?.hostname, lead.title].filter(Boolean).join(" · "),
                 })}
               </Text>
-              {permissions.map((permission) => (
+              {permissions.filter((permission) => !ownerCards.some((card) =>
+                card.serverId === lead.serverId && card.permission.agentId === permission.agentId &&
+                card.permission.request.id === permission.request.id
+              )).map((permission) => (
                 <PermissionRequestCard key={permission.key} permission={permission} client={destination} />
               ))}
             </View>
           ))}
         </>
       );
-    }, [client, pendingPermissionItems, remoteApprovals, t]);
+    }, [client, ownerCards, pendingPermissionItems, remoteApprovals, t]);
     const firstResponseStatus = useMemo(
       () => isTurnActive && pendingPermissionItems.length === 0 && remoteApprovals.length === 0
         ? getFirstResponseStatus(effectiveTurnPresentation.turnId, effectiveStreamItems)
