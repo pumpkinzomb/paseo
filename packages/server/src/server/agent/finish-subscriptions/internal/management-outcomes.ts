@@ -198,11 +198,11 @@ export function createManagementOutcomes(deps: {
     },
     async list(managerAgentId: string) {
       const rows = await transaction((items) => items.filter((row) =>
-        row.pin.managerAgentId === managerAgentId && row.state !== "handled").slice(0, 16));
+        row.pin.managerAgentId === managerAgentId && row.state !== "handled"));
       const visible = await Promise.all(rows.map(async (row) =>
         (!row.requestId || !deps.hasLivePermission || deps.hasLivePermission(row.childAgentId, row.requestId)) &&
         await currentAuthority(row)));
-      return rows.filter((_row, index) => visible[index]).map((row) => ({
+      return rows.filter((_row, index) => visible[index]).slice(0, 16).map((row) => ({
         id: row.id, childAgentId: row.childAgentId, childServerId: row.childServerId,
         event: row.event, requestId: row.requestId, state: row.state, attempts: row.attempts,
       }));
@@ -233,7 +233,7 @@ export function createManagementOutcomes(deps: {
         settlementEpochs.set(managerAgentId, settlementEpochs.get(managerAgentId)! + 1);
       const rows = await transaction((items) => items.filter((item) =>
         item.pin.managerAgentId === managerAgentId && item.state !== "handled" && item.attempts < 2));
-      for (const row of rows.slice(0, 16)) await offer(row.id);
+      for (const row of rows) await offer(row.id);
     },
     async close() { closed = true; await serial; },
   };
