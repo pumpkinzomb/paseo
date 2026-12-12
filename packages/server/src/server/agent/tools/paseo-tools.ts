@@ -1,3 +1,5 @@
+import type { ManagementAssignmentPin } from "../finish-subscriptions/index.js";
+import { pinLinkedLocalManagementAssignment, validateLinkedLocalManagementAssignment } from "../finish-subscriptions/internal/management-admission.js";
 import { runReviewedMacWorkspaceCommand } from "../providers/workspace-command-review.js";
 import { homedir } from "node:os";
 import { join as pathJoin } from "node:path";
@@ -17,7 +19,7 @@ import type { ProjectLeadReports } from "../project-lead-reports.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { serializeProjectLeadCreation } from "../project-lead-links.js";
 import { registerPaseoProductGapTool } from "./paseo-product-gap.js";
-import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { getParentAddressFromLabels, PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { LeadMessageReactionSchema } from "@getpaseo/protocol/message-reaction";
 import type { UsageReportEntry } from "@getpaseo/protocol/messages";
 import { LeadContextNoteSchema, summarizeLeadAccountUsage } from "../lead-context.js";
@@ -1146,6 +1148,9 @@ function createToolCatalog(
               }
             : context;
         try {
+          if (destination !== options.serverId &&
+              (Object.hasOwn(input, "managementAssignmentId") || Object.hasOwn(input, "trackManagementAssignment")))
+            throw new PaseoToolInputError("Tracked management assignments are local to the paired Leads for now.");
           let response: PaseoToolResult;
           if (
             name === "update_agent" &&
@@ -1708,8 +1713,12 @@ function createToolCatalog(
         "Existing workspace id. Agent-scoped calls default to the caller workspace; top-level calls create a new local workspace when omitted.",
       ),
   };
+  const managementAssignmentIdSchema = z.uuid().optional().describe(
+    "When working on a tracked assignment from a linked managing Lead, use the exact management assignment ID carried by the incoming Paseo message. Never infer or copy a previous ID. Local-only; this routes status, not authority.",
+  );
   const agentToAgentInputSchema = {
     ...canonicalCreateAgentFields,
+    managementAssignmentId: managementAssignmentIdSchema,
     replacesAgentId: z
       .string()
       .trim()
@@ -1738,6 +1747,7 @@ function createToolCatalog(
     ...commonCreateAgentFields,
     ...legacyCreateAgentPlacementFields,
     replacesAgentId: agentToAgentInputSchema.replacesAgentId,
+    managementAssignmentId: managementAssignmentIdSchema,
     notifyOnFinish: agentToAgentInputSchema.notifyOnFinish,
   };
   const legacyTopLevelCreateAgentInputSchema = {
@@ -1775,6 +1785,10 @@ function createToolCatalog(
   };
   const agentToAgentSendAgentPromptInputSchema = {
     ...commonSendAgentPromptInputSchema,
+    managementAssignmentId: managementAssignmentIdSchema,
+    trackManagementAssignment: z.literal(true).optional().describe(
+      "Track this exact local assignment for a linked independent Lead; begins only when a new turn is admitted. No remote inference or permission inheritance.",
+    ),
     activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional().describe(
       'Default "steer": the message joins the running turn, or waits until the turn ends if the provider cannot steer. "queue": the message waits until the running turn ends. "interrupt": the running turn stops and a new turn starts with the message. A steer or interrupt carries earlier agent-queued messages ahead of it (never human-queued items), in order.',
     ),
@@ -3267,11 +3281,31 @@ function createToolCatalog(
   }
 
   // eslint-disable-next-line complexity -- Existing worker creation keeps one checked lifecycle path.
+  async function trustedWorkerAssignment(id: string) {
+    if (!(await authenticatedProjectLeadForDelegation()) || !callerAgentId)
+      throw new PaseoToolInputError("No exact accepted management assignment.");
+    const pin = await finishSubscriptions().resolveManagementAssignment(callerAgentId, id);
+    if (!pin) throw new PaseoToolInputError("No exact accepted management assignment.");
+    return pin;
+  }
+  async function assertWorkerProject(workspaceId: string | undefined, projectId: string) {
+    const workspace = workspaceId ? await options.workspaceRegistry?.get(workspaceId) : null;
+    if (!workspace || workspace.projectId !== projectId || workspace.archivedAt !== null ||
+        workspace.untrustedSource || workspace.background)
+      throw new PaseoToolInputError("The worker must use a trusted workspace in the assigned project.");
+  }
+
   async function createResolvedAgent(
     resolvedArgs: ResolvedCreateAgentToolArgs,
     verifyPreviousWorker?: () => Promise<void>,
   ) {
     const { parsedArgs } = resolvedArgs;
+    const assignmentId = resolvedArgs.kind === "agent-scoped"
+      ? resolvedArgs.parsedArgs.managementAssignmentId : undefined;
+    const assignment = assignmentId ? await trustedWorkerAssignment(assignmentId) : undefined;
+    if (assignment && (resolvedArgs.detached || parsedArgs.background || !parsedArgs.notifyOnFinish))
+      throw new PaseoToolInputError("Tracked work needs a directly owned worker and finish reporting.");
+    if (assignment) await assertWorkerProject(resolvedArgs.workspaceId, assignment.projectId);
     if (callerAgentId && parsedArgs.labels?.["paseo.role"] === "assistant") {
       throw new PaseoToolInputError(
         "Use create_project_lead for an independent lead; create_agent creates a worker.",
@@ -3302,6 +3336,7 @@ function createToolCatalog(
       notifyOnFinish = resolvedArgs.parsedArgs.notifyOnFinish ?? false;
     }
     const placement = isolated ?? resolvedArgs;
+    if (assignment) await assertWorkerProject(placement.workspaceId, assignment.projectId);
     let createdAgentId: string | undefined;
     const { snapshot, initialPromptStarted } = await createAgentCommand(
       {
@@ -3323,8 +3358,11 @@ function createToolCatalog(
         onCreated: ({ agentId }) => {
           createdAgentId = agentId;
         },
+        managementAssignment: assignment,
         beforeInitialPrompt: async () => {
           await verifyPreviousWorker?.();
+          if (assignment && !(await finishSubscriptions().managementAssignmentCurrent(assignment)))
+            throw new PaseoToolInputError("The management assignment is no longer active.");
           if (
             callerAgentId &&
             workerMode === PROJECT_WORKER_MODE &&
@@ -3782,6 +3820,8 @@ function createToolCatalog(
       sessionMode,
       notifyOnFinish = Boolean(callerAgentId),
       activeTurnBehavior,
+      managementAssignmentId,
+      trackManagementAssignment,
     }) => {
       const agentId = await resolveToolAgentId(requestedAgentId);
       if (callerAgentId) {
@@ -3799,6 +3839,37 @@ function createToolCatalog(
       const notifying = Boolean(callerAgentId && notifyOnFinish);
       // Named before it is queued, so the subscription can follow this message across restarts.
       const messageId = callerAgentId ? randomUUID() : undefined;
+      let managerToLead: ManagementAssignmentPin | null = null;
+      let leadToWorker: ManagementAssignmentPin | undefined;
+      if (trackManagementAssignment || managementAssignmentId) {
+        if (!notifying || !callerAgentId || !messageId || !options.serverId ||
+            !options.workspaceRegistry || !options.projectRegistry ||
+            trackManagementAssignment && managementAssignmentId ||
+            !(await authenticatedProjectLeadForDelegation()))
+          throw new PaseoToolInputError("An authenticated, exact local Lead assignment needs finish reporting.");
+        if (trackManagementAssignment) {
+          if (activeTurnBehavior && activeTurnBehavior !== "queue")
+            throw new PaseoToolInputError("Tracked Lead assignments require a fresh queued turn.");
+          managerToLead = await pinLinkedLocalManagementAssignment({
+            serverId: options.serverId,
+            agents: agentStorage,
+            workspace: (id) => options.workspaceRegistry!.get(id),
+            project: (id) => options.projectRegistry!.get(id),
+          }, callerAgentId, agentId, messageId);
+          if (!managerToLead)
+            throw new PaseoToolInputError("Only an owner-linked local Lead can receive a tracked assignment.");
+        } else {
+          leadToWorker = await trustedWorkerAssignment(managementAssignmentId!);
+          if (activeTurnBehavior && activeTurnBehavior !== "queue")
+            throw new PaseoToolInputError("Tracked worker work requires a fresh queued turn.");
+          const worker = await agentStorage.get(agentId);
+          const parent = worker && getParentAddressFromLabels(worker.labels, options.serverId);
+          if (!worker || worker.archivedAt || worker.owner || worker.internal || worker.background ||
+              parent?.agentId !== callerAgentId || parent.serverId !== options.serverId)
+            throw new PaseoToolInputError("Choose a directly owned local worker for the assignment.");
+          await assertWorkerProject(worker.workspaceId, leadToWorker.projectId);
+        }
+      }
       const notification =
         notifying && callerAgentId
           ? await (() => {
@@ -3806,10 +3877,18 @@ function createToolCatalog(
                 throw new Error("Finish subscriptions are not configured");
               return options
                 .finishSubscriptions()
-                .register({ childAgentId: agentId, callerAgentId, messageId }, true);
+                .register(
+                  { childAgentId: agentId, callerAgentId, messageId, requireParentOwnership: Boolean(leadToWorker) },
+                  true,
+                  managerToLead ? { managerToLead } : leadToWorker ? { leadToWorker } : undefined,
+                );
             })()
           : undefined;
-      function confirmDispatch(_disposition: PromptDispatchDisposition): void {
+      function confirmDispatch(disposition: PromptDispatchDisposition): void {
+        if ((managerToLead || leadToWorker) && disposition !== "turn_started") {
+          rejectNotification();
+          return;
+        }
         notification?.accept();
       }
       function rejectNotification(): void {
@@ -3846,14 +3925,39 @@ function createToolCatalog(
           .enqueue({
             recipientId: agentId,
             messageId,
-            text: prompt,
+            text: managerToLead
+              ? `${prompt}
+
+[Paseo assignment ${managerToLead.id}] When starting or reusing a worker specifically for this assignment, include managementAssignmentId "${managerToLead.id}" in create_agent or send_agent_prompt. For other work omit it. This does not give anyone new permissions.`
+              : prompt,
             source: {
               kind: "agent-message",
               agentId: callerAgentId,
               title: resolveCallerAgent()?.config.title ?? undefined,
             },
             sessionMode,
-            activeTurnBehavior: activeTurnBehavior ?? "steer",
+            activeTurnBehavior: managerToLead || leadToWorker ? "queue" : activeTurnBehavior ?? "steer",
+            ...(managerToLead || leadToWorker ? {
+              // Guarded queue items are dispatched individually rather than aggregated with unrelated work.
+              validateBeforeDispatch: async () => {
+                if (managerToLead && !(await validateLinkedLocalManagementAssignment({
+                  serverId: options.serverId!,
+                  agents: agentStorage,
+                  workspace: (id) => options.workspaceRegistry!.get(id),
+                  project: (id) => options.projectRegistry!.get(id),
+                }, managerToLead))) throw new PaseoToolInputError("The managing Lead link is no longer active.");
+                if (leadToWorker) {
+                  if (!(await finishSubscriptions().managementAssignmentCurrent(leadToWorker)))
+                    throw new PaseoToolInputError("The management assignment is no longer active.");
+                  const worker = await agentStorage.get(agentId);
+                  const parent = worker && getParentAddressFromLabels(worker.labels, leadToWorker.serverId);
+                  if (!worker || worker.archivedAt || worker.owner || worker.internal || worker.background ||
+                      parent?.agentId !== callerAgentId || parent?.serverId !== leadToWorker.serverId)
+                    throw new PaseoToolInputError("The directly owned worker is no longer available.");
+                  await assertWorkerProject(worker.workspaceId, leadToWorker.projectId);
+                }
+              },
+            } : {}),
             onDispatch: confirmDispatch,
           })
           .catch((error) => {

@@ -1,0 +1,90 @@
+import {
+  isIndependentLead,
+  PROJECT_LEAD_LINKS_KEY,
+  readProjectLeadIds,
+} from "@getpaseo/protocol/project-lead-links";
+import type { AgentStorage } from "../../agent-storage.js";
+import type { ManagementAssignmentPin } from "../index.js";
+
+type Workspace = {
+  workspaceId: string;
+  projectId: string;
+  archivedAt: string | Date | null;
+  background?: boolean;
+  untrustedSource?: unknown;
+};
+type Dependencies = {
+  serverId: string;
+  agents: Pick<AgentStorage, "get">;
+  workspace(id: string): Promise<Workspace | null | undefined>;
+  project(id: string): Promise<{ archivedAt: string | Date | null } | null | undefined>;
+};
+
+export async function pinLinkedLocalManagementAssignment(
+  deps: Dependencies,
+  managerAgentId: string,
+  leadAgentId: string,
+  messageId: string,
+): Promise<ManagementAssignmentPin | null> {
+  if (managerAgentId === leadAgentId) return null;
+  const [manager, lead] = await Promise.all([
+    deps.agents.get(managerAgentId),
+    deps.agents.get(leadAgentId),
+  ]);
+  if (
+    !manager ||
+    !lead ||
+    manager.owner ||
+    lead.owner ||
+    !isIndependentLead(manager) ||
+    !isIndependentLead(lead) ||
+    !manager.workspaceId ||
+    !lead.workspaceId ||
+    !readProjectLeadIds(manager.metadata[PROJECT_LEAD_LINKS_KEY]).includes(lead.id)
+  )
+    return null;
+  const [managerWorkspace, workspace] = await Promise.all([
+    deps.workspace(manager.workspaceId),
+    deps.workspace(lead.workspaceId),
+  ]);
+  if (
+    !managerWorkspace ||
+    managerWorkspace.workspaceId !== manager.workspaceId ||
+    managerWorkspace.archivedAt !== null ||
+    managerWorkspace.untrustedSource ||
+    managerWorkspace.background ||
+    !workspace ||
+    workspace.workspaceId !== lead.workspaceId ||
+    workspace.archivedAt !== null ||
+    workspace.untrustedSource ||
+    workspace.background
+  )
+    return null;
+  const [managerProject, project] = await Promise.all([
+    deps.project(managerWorkspace.projectId),
+    deps.project(workspace.projectId),
+  ]);
+  if (managerProject?.archivedAt !== null || project?.archivedAt !== null) return null;
+  return {
+    id: messageId,
+    managerAgentId,
+    leadAgentId,
+    serverId: deps.serverId,
+    leadWorkspaceId: workspace.workspaceId,
+    projectId: workspace.projectId,
+  };
+}
+
+export async function validateLinkedLocalManagementAssignment(
+  deps: Dependencies,
+  pin: ManagementAssignmentPin,
+): Promise<boolean> {
+  if (pin.serverId !== deps.serverId) return false;
+  const current = await pinLinkedLocalManagementAssignment(
+    deps,
+    pin.managerAgentId,
+    pin.leadAgentId,
+    pin.id,
+  );
+  return current?.leadWorkspaceId === pin.leadWorkspaceId && current?.projectId === pin.projectId;
+}

@@ -1,5 +1,6 @@
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { createManagementOutcomes } from "./agent/finish-subscriptions/internal/management-outcomes.js";
+import { validateLinkedLocalManagementAssignment } from "./agent/finish-subscriptions/internal/management-admission.js";
 import { captureDelegatedWorkspaceScriptPin } from "./agent/tools/delegated-workspace-script.js";
 import { captureDelegatedWorkspaceReadPin } from "./agent/tools/delegated-workspace-files.js";
 import { OwnerDelegatedOperationControl } from "./agent/owner-delegated-operation-control.js";
@@ -1847,6 +1848,12 @@ async function assemblePaseoDaemon({
   const finishSubscriptions: ReturnType<typeof createFinishSubscriptions> = createFinishSubscriptions({
     store: createJsonFinishSubscriptionStore(config.paseoHome),
     managementOutcomes,
+    validateManagementAssignment: (pin) => validateLinkedLocalManagementAssignment({
+      serverId,
+      agents: agentStorage,
+      workspace: async (id) => workspaceRegistry?.get(id),
+      project: (id) => projectRegistry.get(id),
+    }, pin),
     serverId,
     logger,
     messages: () => {

@@ -92,6 +92,7 @@ export interface CreateAgentFromMcpInput {
   unattended?: boolean;
   promptFailure?: CreateAgentPromptFailureMode;
   notifyOnFinish: boolean;
+  managementAssignment?: import("../finish-subscriptions/index.js").ManagementAssignmentPin;
   internal?: boolean;
   /** Omitted with a caller, the caller agent's own background applies. */
   background?: boolean;
@@ -208,6 +209,7 @@ export async function createAgentCommand(
             requireParentOwnership: !(input.detached ?? false),
           },
           true,
+          input.managementAssignment ? { leadToWorker: input.managementAssignment } : undefined,
         )
       : undefined;
 
@@ -219,7 +221,9 @@ export async function createAgentCommand(
       await notification?.reject();
       throw error;
     });
-    notification?.accept();
+    if (input.kind === "mcp" && input.managementAssignment && !sendResult.started)
+      await notification?.reject();
+    else notification?.accept();
     initialPromptStarted = sendResult.started;
     liveSnapshot = sendResult.liveSnapshot;
     initialPromptError = sendResult.error ?? null;

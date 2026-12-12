@@ -22,6 +22,20 @@ import {
 import { createReportTracker, type ReportTracker } from "./internal/report-tracker.js";
 export { createJsonFinishSubscriptionStore } from "./internal/json-store.js";
 
+/** Immutable, same-host linkage. This is attribution, never authority to review. */
+export interface ManagementAssignmentPin {
+  id: string;
+  managerAgentId: string;
+  leadAgentId: string;
+  serverId: string;
+  leadWorkspaceId: string;
+  projectId: string;
+}
+export interface ManagementAssignmentAdmission {
+  managerToLead?: ManagementAssignmentPin;
+  leadToWorker?: ManagementAssignmentPin;
+}
+
 export interface FinishSubscription {
   id: string;
   callerAgentId: string;
@@ -36,6 +50,8 @@ export interface FinishSubscription {
   followingSince?: string;
   /** The agent message whose completion this reports. Withdrawing it ends the subscription. */
   messageId?: string;
+  acceptedManagementAssignment?: ManagementAssignmentPin;
+  managementAssignment?: ManagementAssignmentPin;
 }
 /**
  * Work that will start the child's next turn without a new prompt from the caller.
@@ -74,6 +90,7 @@ interface Dependencies extends FinishObservation {
   store: FinishSubscriptionStore;
   messages(): FinishMessages;
   callerIsActive(agentId: string): Promise<boolean>;
+  validateManagementAssignment?(pin: ManagementAssignmentPin): Promise<boolean>;
   serverId: string;
   logger: Logger;
   retryDelayMs?: number;
@@ -96,7 +113,10 @@ export interface FinishSubscriptions {
   register(
     input: Omit<FinishSubscription, "id">,
     pendingDispatch?: boolean,
+    management?: ManagementAssignmentAdmission,
   ): Promise<FinishRegistration>;
+  resolveManagementAssignment(leadAgentId: string, id: string): Promise<ManagementAssignmentPin | null>;
+  managementAssignmentCurrent(pin: ManagementAssignmentPin): Promise<boolean>;
   /** The message was withdrawn before delivery, so there is no completion to report. */
   withdraw(messageId: string): Promise<void>;
   close(): Promise<void>;
@@ -207,22 +227,77 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     // Only IDs captured by this observer are eligible; newer registrations survive.
     for (const record of watch.records) await deps.store.remove(record.id);
   }
+  function currentManagementPins(leadAgentId: string): ManagementAssignmentPin[] {
+    const pins: ManagementAssignmentPin[] = [];
+    for (const group of watches.values())
+      for (const watch of group) {
+        if (watch.pending || watch.controller.signal.aborted) continue;
+        for (const record of watch.records) {
+          const pin = record.acceptedManagementAssignment;
+          if (pin?.leadAgentId === leadAgentId && pin.serverId === deps.serverId &&
+              !record.serverId && pin.id === record.messageId &&
+              record.callerAgentId === pin.managerAgentId && record.childAgentId === pin.leadAgentId)
+            pins.push(pin);
+        }
+      }
+    return pins;
+  }
+  function samePin(a: ManagementAssignmentPin, b: ManagementAssignmentPin): boolean {
+    return a.id === b.id && a.managerAgentId === b.managerAgentId &&
+      a.leadAgentId === b.leadAgentId && a.serverId === b.serverId &&
+      a.leadWorkspaceId === b.leadWorkspaceId && a.projectId === b.projectId;
+  }
+  async function managementAssignmentCurrent(pin: ManagementAssignmentPin): Promise<boolean> {
+    if (!deps.validateManagementAssignment || closed || recovering) return false;
+    const pins = currentManagementPins(pin.leadAgentId);
+    if (pins.length !== 1 || !samePin(pins[0]!, pin)) return false;
+    if (!(await deps.validateManagementAssignment(pin))) return false;
+    const after = currentManagementPins(pin.leadAgentId);
+    return !closed && after.length === 1 && samePin(after[0]!, pin);
+  }
+
   /** A watch that supersedes its group's older ones once its prompt is dispatched. */
-  function attachPending(record: FinishSubscription): FinishRegistration {
+  function attachPending(record: FinishSubscription, management?: ManagementAssignmentAdmission): FinishRegistration {
     const predecessors = [...(watches.get(key(record)) ?? [])];
     const watch = attach([record], true);
     const group = watches.get(key(record))!;
+    let accepting = false;
+    function activate() {
+      if (!watch.pending || closed || watch.controller.signal.aborted) return;
+      watch.pending = false;
+      for (const prior of predecessors) stop(prior, group);
+      watch.decide(true);
+      void serialize(async () => {
+        for (const prior of predecessors) await remove(prior);
+      }).catch((error) =>
+        deps.logger.error({ err: error }, "Failed to remove superseded finish subscriptions"),
+      );
+    }
     return {
       accept() {
-        if (!watch.pending || closed) return;
-        watch.pending = false;
-        for (const prior of predecessors) stop(prior, group);
-        watch.decide(true);
+        if (!watch.pending || closed || accepting) return;
+        if (!management) return activate();
+        accepting = true;
+        // Only actual provider acknowledgment can add provenance. The staged row contains
+        // neither pin; a crash before this commit is deliberately not inferred as acceptance.
         void serialize(async () => {
-          for (const prior of predecessors) await remove(prior);
-        }).catch((error) =>
-          deps.logger.error({ err: error }, "Failed to remove superseded finish subscriptions"),
-        );
+          if (!watch.pending || closed || watch.controller.signal.aborted) return;
+          const manager = management.managerToLead;
+          const worker = management.leadToWorker;
+          if (manager && deps.validateManagementAssignment &&
+              await deps.validateManagementAssignment(manager))
+            record.acceptedManagementAssignment = manager;
+          if (worker && await managementAssignmentCurrent(worker))
+            record.managementAssignment = worker;
+          if (record.acceptedManagementAssignment || record.managementAssignment)
+            await deps.store.put(record);
+        }).then(activate, (error) => {
+          // A failed checkpoint never suppresses the original direct Lead's reports.
+          delete record.acceptedManagementAssignment;
+          delete record.managementAssignment;
+          deps.logger.warn({ err: error }, "Could not persist accepted management assignment");
+          activate();
+        });
       },
       reject: () =>
         serialize(async () => {
@@ -615,18 +690,36 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
         for (const records of groups.values()) restore(records);
         recovering = false;
       }),
-    register: (input, pendingDispatch = false) => {
+    managementAssignmentCurrent,
+    async resolveManagementAssignment(leadAgentId, id) {
+      const pins = currentManagementPins(leadAgentId);
+      const pin = pins.length === 1 && pins[0]!.id === id ? pins[0]! : null;
+      return pin && await managementAssignmentCurrent(pin) ? { ...pin } : null;
+    },
+    register: (input, pendingDispatch = false, management) => {
       registering.set(input.callerAgentId, (registering.get(input.callerAgentId) ?? 0) + 1);
       return serialize(async () => {
         if (closed) throw new Error("Finish subscriptions are closed");
         ensureMessageSubscription();
+        if (management) {
+          const { managerToLead: manager, leadToWorker: worker } = management;
+          if (!pendingDispatch || input.serverId && input.serverId !== deps.serverId ||
+              Boolean(manager) === Boolean(worker) ||
+              (manager && (manager.serverId !== deps.serverId || manager.id !== input.messageId ||
+                manager.managerAgentId !== input.callerAgentId || manager.leadAgentId !== input.childAgentId)) ||
+              (worker && (worker.serverId !== deps.serverId || worker.leadAgentId !== input.callerAgentId ||
+                !(await managementAssignmentCurrent(worker)))))
+            throw Error("No exact accepted management assignment");
+        }
         const record: FinishSubscription = {
           ...input,
+          acceptedManagementAssignment: undefined,
+          managementAssignment: undefined,
           serverId: normalizeServerId(input.serverId),
           id: randomUUID(),
         };
         await deps.store.put(record);
-        const registration = attachPending(record);
+        const registration = attachPending(record, management);
         if (!pendingDispatch) registration.accept();
         return registration;
       }).finally(() => {
