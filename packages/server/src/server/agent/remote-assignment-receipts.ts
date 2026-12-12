@@ -51,6 +51,20 @@ export class RemoteAssignmentReceipts {
     }
   }
 
+  list(): readonly RemoteAssignmentReceipt[] {
+    try {
+      return readdirSync(this.directory).flatMap((name) => {
+        const id = name.endsWith(".json") ? name.slice(0, -5) : "";
+        if (!z.uuid().safeParse(id).success) return [];
+        const receipt = this.read(id);
+        return receipt ? [receipt] : [];
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  }
+
   readAccepted(id: string): AcceptedRemoteAssignmentReceipt | null {
     const receipt = this.read(id);
     if (receipt?.state !== "accepted" || !receipt.turnId || !receipt.acceptedAt) return null;
@@ -103,4 +117,16 @@ export class RemoteAssignmentReceipts {
   private write(receipt: RemoteAssignmentReceipt) {
     writePrivateFileAtomicSync(this.file(receipt.assignmentId), JSON.stringify(receipt));
   }
+}
+
+export function originRemoteAssignmentReceipts(paseoHome: string) {
+  return new RemoteAssignmentReceipts(join(paseoHome, "origin-remote-assignment-receipts"));
+}
+
+export function readOriginRemoteAssignment(paseoHome: string, assignmentId: string) {
+  return originRemoteAssignmentReceipts(paseoHome).read(assignmentId);
+}
+
+export function listOriginRemoteAssignments(paseoHome: string): readonly RemoteAssignmentReceipt[] {
+  return originRemoteAssignmentReceipts(paseoHome).list();
 }

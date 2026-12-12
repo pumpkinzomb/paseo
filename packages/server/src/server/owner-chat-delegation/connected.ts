@@ -120,6 +120,7 @@ export async function grantConnectedOwnerChat(input: {
   message: ChatInput["message"];
   origin: ChatInput["origin"];
   signal: AbortSignal;
+  mayTrackExactWorkspace?: (projectId: string, workspaceId: string, serverId: string) => Promise<boolean>;
   exchange?: typeof exchangeOwnerDelegation;
 }) {
   const exchange = input.exchange ?? exchangeOwnerDelegation;
@@ -147,11 +148,21 @@ export async function grantConnectedOwnerChat(input: {
       const serverId = readScope.target.destinationServerId;
       input.signal.throwIfAborted();
       if (!stillAuthorized()) throw Error("소유자 연결이 끊겼어.");
+      const taskObservation = Boolean(
+        (await input.mayTrackExactWorkspace?.(readScope.target.projectId, readScope.target.workspaceId, serverId)) &&
+        (await createToolHosts(input.hosts).use(serverId,
+          async (client) => client.getLastServerInfoMessage()?.features?.remoteWorkspaceTaskProof === true,
+          input.signal, ["workspace.read"],
+        )),
+      );
+      input.signal.throwIfAborted();
+      if (!stillAuthorized()) throw Error("소유자 연결이 끊겼어.");
       const issued = await exchange(
         input.hosts,
         serverId,
         {
           kind: "issue-workspace-task",
+          ...(taskObservation ? { taskObservation: true as const } : {}),
           readScope,
           scriptName,
           durationMs,
@@ -171,11 +182,12 @@ export async function grantConnectedOwnerChat(input: {
           readScope,
           scriptName,
           issued.grants,
+          taskObservation,
         );
       } catch (error) {
         // A failed batch installs no credentials. Never revoke a mismatched reply's grant.
         const expected = new Set(
-          workspaceTaskScopes(readScope, scriptName).map(delegatedOperationScopeKey),
+          workspaceTaskScopes(readScope, scriptName, taskObservation).map(delegatedOperationScopeKey),
         );
         const exact = issued.grants.filter(({ grant }) =>
           expected.has(delegatedOperationScopeKey(grant.scope)),

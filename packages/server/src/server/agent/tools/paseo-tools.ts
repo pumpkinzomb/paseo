@@ -1,3 +1,5 @@
+import type { RemoteAssignmentReceipt } from "../remote-assignment-receipts.js";
+import { dispatchTrackedRemoteWorkspaceTask } from "../remote-workspace-task-dispatch.js";
 import type { ManagementAssignmentPin } from "../finish-subscriptions/index.js";
 import { pinLinkedLocalManagementAssignment, validateLinkedLocalManagementAssignment } from "../finish-subscriptions/internal/management-admission.js";
 import { runReviewedMacWorkspaceCommand } from "../providers/workspace-command-review.js";
@@ -198,6 +200,7 @@ export interface PaseoToolHostDependencies {
   projectRetrospectives?: () => ProjectRetrospectives;
   agentCallerBound?: boolean;
   delegatedOperationControl?: OwnerDelegatedOperationControl<() => boolean, string>;
+  onOriginRemoteAssignmentStaged?: (record: RemoteAssignmentReceipt) => void;
   projectLeadReports?: () => ProjectLeadReports;
   listLeadUsageReports?: (agentId: string) => Promise<UsageReportEntry[]>;
   ensureTaskDependencies?: (
@@ -1148,9 +1151,34 @@ function createToolCatalog(
               }
             : context;
         try {
-          if (destination !== options.serverId &&
-              (Object.hasOwn(input, "managementAssignmentId") || Object.hasOwn(input, "trackManagementAssignment")))
-            throw new PaseoToolInputError("Tracked management assignments are local to the paired Leads for now.");
+          if (destination !== options.serverId && name === "send_agent_prompt" && input.trackManagementAssignment === true) {
+            const transport = options.hosts?.();
+            const control = options.delegatedOperationControl;
+            if (!destination || !options.serverId || !callerAgentId || !options.agentCallerBound ||
+                !transport || !control || !options.paseoHome || input.sessionMode || input.managementAssignmentId ||
+                input.notifyOnFinish === false || (input.activeTurnBehavior && input.activeTurnBehavior !== "queue") ||
+                typeof input.remoteAssignmentRequestId !== "string") {
+              throw new PaseoToolInputError("Use exact linked remote Lead ID, a stable remoteAssignmentRequestId, and queue without a mode change to track remote work.");
+            }
+            const prompt = z.string().trim().min(1).max(16000).parse(input.prompt);
+            const { receipt, status } = await dispatchTrackedRemoteWorkspaceTask({
+              originServerId: options.serverId, agentStorage, control, hosts: transport,
+              paseoHome: options.paseoHome, signal: context.signal,
+              onOriginRemoteAssignmentStaged: options.onOriginRemoteAssignmentStaged,
+            }, { managerId: callerAgentId, serverId: destination, agentId: input.agentId as string,
+              assignmentId: input.remoteAssignmentRequestId, prompt });
+            if (receipt.state === "rejected" || receipt.state === "outcome_unknown")
+              throw new PaseoToolInputError("The remote assignment was not confirmed. Do not resend it with a new request ID.");
+            return { content: [], structuredContent: ensureValidJson({
+              success: true, status, messageId: receipt.assignmentId, managementAssignmentId: receipt.assignmentId,
+              ...(receipt.state === "queued" ? { deliveryStatus: "queued", activeTurnBehavior: "queue" } : { disposition: "turn_started" }),
+              guidance: receipt.state === "queued" ? "The destination queued this tracked assignment; its provider has not accepted it yet." : "The destination provider accepted this tracked assignment.",
+            }) };
+          }
+          if (input.remoteAssignmentRequestId !== undefined ||
+              (destination !== options.serverId &&
+                (Object.hasOwn(input, "managementAssignmentId") || Object.hasOwn(input, "trackManagementAssignment"))))
+            throw new PaseoToolInputError("Use a remote assignment request ID only for explicit tracked Lead-to-Lead work.");
           let response: PaseoToolResult;
           if (
             name === "update_agent" &&
@@ -1787,7 +1815,10 @@ function createToolCatalog(
     ...commonSendAgentPromptInputSchema,
     managementAssignmentId: managementAssignmentIdSchema,
     trackManagementAssignment: z.literal(true).optional().describe(
-      "Track this exact local assignment for a linked independent Lead; begins only when a new turn is admitted. No remote inference or permission inheritance.",
+      "Track this exact assignment for a linked independent Lead; begins only when a new turn is admitted. A remote Lead requires prior owner approval for the exact workspace and remoteAssignmentRequestId.",
+    ),
+    remoteAssignmentRequestId: z.uuid().optional().describe(
+      "New stable request UUID for explicitly tracked remote Lead work. Reuse the same UUID with the same task after an uncertain reply; never replace it to retry.",
     ),
     activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional().describe(
       'Default "steer": the message joins the running turn, or waits until the turn ends if the provider cannot steer. "queue": the message waits until the running turn ends. "interrupt": the running turn stops and a new turn starts with the message. A steer or interrupt carries earlier agent-queued messages ahead of it (never human-queued items), in order.',
@@ -3809,6 +3840,7 @@ function createToolCatalog(
         disposition: z.enum(["turn_started", "out_of_band", "steered"]).optional(),
         deliveryStatus: z.literal("queued").optional(),
         messageId: z.string().optional(),
+        managementAssignmentId: z.uuid().optional(),
         activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional(),
         status: AgentStatusEnum,
         guidance: z.string().optional(),
