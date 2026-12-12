@@ -220,10 +220,10 @@ export class ScheduleStore {
     return schedule;
   }
 
-  async create(schedule: Omit<StoredSchedule, "id">): Promise<StoredSchedule> {
+  async create(schedule: Omit<StoredSchedule, "id">, assertWritable?: () => void): Promise<StoredSchedule> {
     const created = StoredScheduleSchema.parse({ ...schedule, id: generateScheduleId() });
     return this.serializeScheduleMutation(created.id, async () => {
-      await this.write(created);
+      await this.write(created, assertWritable);
       return created;
     });
   }
@@ -283,9 +283,10 @@ export class ScheduleStore {
     });
   }
 
-  private async write(schedule: StoredSchedule): Promise<void> {
+  private async write(schedule: StoredSchedule, assertWritable?: () => void): Promise<void> {
     const filePath = this.filePath(schedule.id);
     await this.ensureDir();
+    assertWritable?.();
     await writeJsonFileAtomic(filePath, schedule);
     this.onChange?.(schedule, "write");
   }

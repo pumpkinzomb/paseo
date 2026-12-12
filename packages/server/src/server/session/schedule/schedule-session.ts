@@ -1,6 +1,7 @@
 import type pino from "pino";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
 import type { ScheduleService } from "../../schedule/service.js";
+import type { OwnerHeartbeatIntent } from "./owner-heartbeat.js";
 
 export interface ScheduleSessionHost {
   emit(msg: SessionOutboundMessage): void;
@@ -21,6 +22,23 @@ export class ScheduleSession {
     this.host = options.host;
     this.scheduleService = options.scheduleService;
     this.logger = options.logger;
+  }
+
+  async createOwnerHeartbeat(
+    agentId: string,
+    intent: OwnerHeartbeatIntent,
+    assertOwner: () => void,
+  ): Promise<void> {
+    assertOwner();
+    await this.scheduleService.create({
+      target: { type: "agent", agentId },
+      prompt: intent.objective,
+      cadence: { type: "every", everyMs: intent.everyMs },
+      runOnCreate: false,
+      ...(intent.durationMs === undefined
+        ? { maxRuns: intent.maxRuns }
+        : { expiresAt: new Date(Date.now() + intent.durationMs).toISOString() }),
+    }, assertOwner);
   }
 
   private toScheduleSummary(

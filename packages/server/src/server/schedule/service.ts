@@ -361,21 +361,22 @@ export class ScheduleService {
     }
   }
 
-  async create(input: CreateScheduleInput): Promise<StoredSchedule> {
+  async create(input: CreateScheduleInput, assertWritable?: () => void): Promise<StoredSchedule> {
     const prompt = normalizePrompt(input.prompt);
     validateScheduleCadence(input.cadence);
     return this.createScheduleRecord(input, {
       name: trimOptionalName(input.name),
       prompt,
       target: input.target,
-    });
+    }, assertWritable);
   }
 
   private async createScheduleRecord(
     input: CreateScheduleInput,
     fields: { name: string | null; prompt: string; target: ScheduleTarget },
+    assertWritable?: () => void,
   ): Promise<StoredSchedule> {
-    return this.store.create(this.buildScheduleRecord(input, fields));
+    return this.store.create(this.buildScheduleRecord(input, fields), assertWritable);
   }
 
   private buildScheduleRecord(
