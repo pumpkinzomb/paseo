@@ -1808,6 +1808,12 @@ async function assemblePaseoDaemon({
   );
   logger.info({ elapsed: elapsed() }, "Preparing voice and MCP runtime");
 
+  const localManagementAssignment = {
+    serverId,
+    agents: agentStorage,
+    workspace: async (id: string) => workspaceRegistry?.get(id),
+    project: (id: string) => projectRegistry.get(id),
+  };
   const managementOutcomes = createManagementOutcomes({
     paseoHome: config.paseoHome,
     messages: () => {
@@ -1817,6 +1823,7 @@ async function assemblePaseoDaemon({
     verify: (pin) => pin.serverId === serverId
       ? finishSubscriptions.managementAssignmentCurrent(pin)
       : Promise.resolve(false),
+    verifyInbox: (pin) => validateLinkedLocalManagementAssignment(localManagementAssignment, pin),
     verifyWorker: async (outcome) => {
       const stored = await agentStorage.get(outcome.childAgentId);
       if (!stored || stored.workspaceId !== outcome.childWorkspaceId || stored.internal || stored.background)
@@ -1861,12 +1868,7 @@ async function assemblePaseoDaemon({
   const finishSubscriptions: ReturnType<typeof createFinishSubscriptions> = createFinishSubscriptions({
     store: createJsonFinishSubscriptionStore(config.paseoHome),
     managementOutcomes,
-    validateManagementAssignment: (pin) => validateLinkedLocalManagementAssignment({
-      serverId,
-      agents: agentStorage,
-      workspace: async (id) => workspaceRegistry?.get(id),
-      project: (id) => projectRegistry.get(id),
-    }, pin),
+    validateManagementAssignment: (pin) => validateLinkedLocalManagementAssignment(localManagementAssignment, pin),
     serverId,
     logger,
     messages: () => {

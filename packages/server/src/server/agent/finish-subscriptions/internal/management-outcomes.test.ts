@@ -35,6 +35,7 @@ async function fixture(trackFastSettlement = false) {
   const errors = vi.fn();
   const durableReceipts = new Set<string>();
   let scopeActive = true;
+  let assignmentActive = true;
   let pendingPermission = true;
   const options = {
     paseoHome,
@@ -56,7 +57,8 @@ async function fixture(trackFastSettlement = false) {
         },
       } as FinishMessages;
     },
-    verify: async () => scopeActive,
+    verify: async () => scopeActive && assignmentActive,
+    verifyInbox: async () => scopeActive,
     hasLivePermission: () => pendingPermission,
     wasDelivered: async (_recipient: string, id: string) => durableReceipts.has(id),
     ...(trackFastSettlement ? { isManagerRunning: () => false } : {}),
@@ -67,6 +69,7 @@ async function fixture(trackFastSettlement = false) {
     recover: () => createManagementOutcomes(options),
     offers, pending, withdraw, errors, durableReceipts,
     revoke() { scopeActive = false; },
+    finishAssignment() { assignmentActive = false; },
     clearPermission() { pendingPermission = false; },
     handoff(index: number) {
       const key = offers[index]!.messageId!;
@@ -194,5 +197,22 @@ test("an occupied inbox explicitly rejects backpressure without evicting valid u
       .rejects.toThrow("inbox is full; the original direct worker notification is retained");
     expect(await f.service.list("manager")).toHaveLength(16);
     expect(f.offers).toHaveLength(0);
+  } finally { await f.service.close(); await f.close(); }
+});
+
+test("an ended assignment does not reoffer, but unresolved status stays visible under its original owner link", async () => {
+  const f = await fixture();
+  try {
+    await f.service.put(terminal);
+    await vi.waitFor(() => expect(f.offers).toHaveLength(1));
+    f.handoff(0);
+    f.finishAssignment();
+    await f.service.settled("manager");
+    expect(f.offers).toHaveLength(1);
+    const [row] = await f.service.list("manager");
+    expect(row).toMatchObject({ event: "finished" });
+    f.revoke();
+    expect(await f.service.list("manager")).toEqual([]);
+    expect(await f.service.acknowledge("manager", row!.id)).toBe(false);
   } finally { await f.service.close(); await f.close(); }
 });

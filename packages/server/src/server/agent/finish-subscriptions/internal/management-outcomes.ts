@@ -38,6 +38,8 @@ export function createManagementOutcomes(deps: {
   paseoHome: string;
   messages(): FinishMessages;
   verify(pin: Pin): Promise<boolean>;
+  /** Owner link still permits reading already-recorded status after a normal assignment end. */
+  verifyInbox?(pin: Pin): Promise<boolean>;
   verifyWorker?(outcome: NewOutcome): Promise<boolean>;
   hasLivePermission?(childAgentId: string, requestId: string): boolean;
   isManagerRunning?(agentId: string): boolean;
@@ -201,7 +203,7 @@ export function createManagementOutcomes(deps: {
         row.pin.managerAgentId === managerAgentId && row.state !== "handled"));
       const visible = await Promise.all(rows.map(async (row) =>
         (!row.requestId || !deps.hasLivePermission || deps.hasLivePermission(row.childAgentId, row.requestId)) &&
-        await currentAuthority(row)));
+        await (deps.verifyInbox ?? deps.verify)(row.pin)));
       return rows.filter((_row, index) => visible[index]).slice(0, 16).map((row) => ({
         id: row.id, childAgentId: row.childAgentId, childServerId: row.childServerId,
         event: row.event, requestId: row.requestId, state: row.state, attempts: row.attempts,
@@ -210,7 +212,7 @@ export function createManagementOutcomes(deps: {
     async acknowledge(managerAgentId: string, outcomeId: string) {
       const candidate = await transaction((rows) => rows.find((row) =>
         row.id === outcomeId && row.pin.managerAgentId === managerAgentId));
-      if (!candidate || !(await deps.verify(candidate.pin))) return false;
+      if (!candidate || !(await (deps.verifyInbox ?? deps.verify)(candidate.pin))) return false;
       const row = await transaction((rows) => {
         const match = rows.find((item) => item.id === candidate.id && item.pin.managerAgentId === managerAgentId);
         if (!match) return null;
