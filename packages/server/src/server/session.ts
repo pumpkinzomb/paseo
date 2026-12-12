@@ -120,6 +120,7 @@ import {
 } from "./owner-chat-delegation/project-edit-intent.js";
 import { parseOwnerChatDelegationIntent } from "./owner-chat-delegation/intent.js";
 import { grantConnectedOwnerChat } from "./owner-chat-delegation/connected.js";
+import { readRemoteProjectLeads as linkedRemoteTaskLeads, REMOTE_PROJECT_LEADS_KEY as REMOTE_TASK_ROSTER_KEY } from "@getpaseo/protocol/project-lead-links";
 import { grantLocalWorkspaceActionFromChat, isLocalWorkspaceActionIntent } from "./owner-chat-delegation/local-read.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
 import {
@@ -14057,7 +14058,16 @@ export class Session {
                 projectRegistry: this.projectRegistry,
                 workspaceRegistry: this.workspaceRegistry,
               })
-            : await grantConnectedOwnerChat({ ...input, hosts: hosts! });
+            : await grantConnectedOwnerChat({
+                ...input, hosts: hosts!,
+                mayTrackExactWorkspace: async (_projectId, workspaceId, destinationServerId) => {
+                  const current = await this.agentStorage.get(agentId);
+                  return owner() && Boolean(current && !current.owner && isIndependentLead(current) &&
+                    linkedRemoteTaskLeads(current.metadata[REMOTE_TASK_ROSTER_KEY]).filter(
+                      (entry) => entry.serverId === destinationServerId && entry.workspaceId === workspaceId,
+                    ).length === 1);
+                },
+              });
           if (!result) throw Error("채팅에서 위임할 대상을 확인하지 못했어.");
           await this.agentManager.appendTimelineItem(agentId, {
             type: "user_message",

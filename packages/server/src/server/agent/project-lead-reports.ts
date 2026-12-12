@@ -272,6 +272,19 @@ export class ProjectLeadReports {
     );
   }
 
+  async hasCurrentAcceptedTaskLink(proof: import("./remote-workspace-task-proof.js").RemoteWorkspaceTaskProof): Promise<boolean> {
+    if (!(await this.exactLead(proof.leadAgentId, proof.leadWorkspaceId))) return false;
+    const workspace = await this.deps.workspaces.get(proof.leadWorkspaceId);
+    if (!workspace || workspace.projectId !== proof.projectId || workspace.archivedAt || workspace.untrustedSource)
+      return false;
+    await this.tail;
+    const now = this.deps.now();
+    return (await this.load()).bindings.some((row) => row.bindingId === proof.bindingId &&
+      row.connection.serverId === proof.managerServerId && row.coordinatorId === proof.managerAgentId &&
+      row.subordinateId === proof.leadAgentId && row.workspaceId === proof.leadWorkspaceId &&
+      row.workerReports && row.seenAt + LEASE_MS > now);
+  }
+
   /** Called only on the coordinator's admitted virtual channel, not from MCP inputs. */
   async synchronize(connection: Connection, input: SyncInput, stillAuthorized: () => boolean) {
     if (!(await this.exactLead(input.subordinateId, input.workspaceId)) || !stillAuthorized())

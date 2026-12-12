@@ -1,5 +1,6 @@
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { createManagementOutcomes } from "./agent/finish-subscriptions/internal/management-outcomes.js";
+import { sameRemoteManagerAssignment, type RemoteManagerAssignmentPin } from "./agent/remote-assignment-receipts.js";
 import { validateLinkedLocalManagementAssignment } from "./agent/finish-subscriptions/internal/management-admission.js";
 import { captureDelegatedWorkspaceScriptPin } from "./agent/tools/delegated-workspace-script.js";
 import { captureDelegatedWorkspaceReadPin } from "./agent/tools/delegated-workspace-files.js";
@@ -1812,6 +1813,23 @@ async function assemblePaseoDaemon({
   );
   logger.info({ elapsed: elapsed() }, "Preparing voice and MCP runtime");
 
+  async function validateRemoteManagementAssignment(pin: RemoteManagerAssignmentPin, workerId?: string): Promise<boolean> {
+    const server = wsServer;
+    const receipt = server?.remoteAssignmentReceipts.readAccepted(pin.assignmentId);
+    if (!server || !receipt || pin.leadServerId !== serverId ||
+        !sameRemoteManagerAssignment(pin, { ...receipt.proof, assignmentId: receipt.assignmentId }) ||
+        !(await server.projectLeadReports.hasCurrentAcceptedTaskLink(receipt.proof)))
+      return false;
+    if (!workerId) return true;
+    const worker = await agentStorage.get(workerId);
+    const parent = worker && getParentAddressFromLabels(worker.labels, serverId);
+    const workspace = worker?.workspaceId ? await workspaceRegistry?.get(worker.workspaceId) : null;
+    return !!worker && !worker.owner && !worker.internal && !worker.background && !worker.archivedAt &&
+      parent?.serverId === serverId && parent.agentId === pin.leadAgentId &&
+      !!workspace && workspace.projectId === pin.projectId &&
+      !workspace.untrustedSource && !workspace.background && !workspace.archivedAt;
+  }
+
   const localManagementAssignment = {
     serverId,
     agents: agentStorage,
@@ -1907,6 +1925,7 @@ async function assemblePaseoDaemon({
     store: createJsonFinishSubscriptionStore(config.paseoHome),
     managementOutcomes,
     validateManagementAssignment: (pin) => validateLinkedLocalManagementAssignment(localManagementAssignment, pin),
+    validateRemoteManagementAssignment,
     serverId,
     logger,
     messages: () => {
@@ -2053,6 +2072,8 @@ async function assemblePaseoDaemon({
       if (!wsServer) throw new Error("Daemon is not accepting Lead reports");
       return wsServer.projectLeadReports;
     },
+    validateRemoteManagementAssignment,
+    resolveAcceptedRemoteAssignment: (id) => wsServer?.remoteAssignmentReceipts.readAccepted(id) ?? null,
     agentMessages: () => {
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
       return wsServer.agentMessages;

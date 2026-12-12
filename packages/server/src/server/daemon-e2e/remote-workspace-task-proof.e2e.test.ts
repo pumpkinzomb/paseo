@@ -3,11 +3,17 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHostClient } from "@getpaseo/client/node";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { IssuedDelegatedGrant } from "../agent/delegated-operation-grants.js";
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { ConnectedHosts } from "../connected-hosts/index.js";
 import { createToolHosts } from "../agent/host-operations/index.js";
+
+const { exchange } = vi.hoisted(() => ({ exchange: vi.fn() }));
+vi.mock("../owner-chat-delegation/native-ssh.js", () => ({ exchangeOwnerDelegation: exchange }));
 
 test("a protected linked task is queued then recorded only after actual provider turn acceptance", { timeout: 60_000 }, async () => {
   const starts: string[] = [];
@@ -18,7 +24,7 @@ test("a protected linked task is queued then recorded only after actual provider
   const agentClients = createTestAgentClients({
     onStartTurn: (prompt) => starts.push(String(prompt)),
     beforeTurnComplete: (prompt) => String(prompt).includes("hold-existing") ? busy :
-      String(prompt).includes("hold-assignment") ? assigned : Promise.resolve(),
+      /hold-assignment|hold-worker/u.test(String(prompt)) ? assigned : Promise.resolve(),
   });
   const book = await createTestPaseoDaemon({ agentClients });
   const mini = await createTestPaseoDaemon({ agentClients });
@@ -27,6 +33,9 @@ test("a protected linked task is queued then recorded only after actual provider
     reconnect: { enabled: false },
     localCredential: async () => (await readFile(join(daemon.paseoHome, "local-credential"), "utf8")).trim(),
   });
+  const mcp = new Client({ name: "isolated-book-manager", version: "1" });
+  const miniMcp = new Client({ name: "isolated-mini-project-lead", version: "1" });
+  const unrelatedMcp = new Client({ name: "isolated-other-mini-lead", version: "1" });
   const a = direct(book);
   const b = direct(mini);
   const destination = mini.daemon.getServerId();
@@ -36,7 +45,7 @@ test("a protected linked task is queued then recorded only after actual provider
   const transport = new ConnectedHosts(directory, { serverId: origin, label: "Book", version: "0.21.1" });
   try {
     await Promise.all([a.connect(), b.connect()]);
-    await a.addHost({ connection, expectedServerId: destination });
+    await a.addHost({ connection, expectedServerId: destination, label: "Mac mini" });
     await transport.add({ connection, expectedServerId: destination }, { sourceId: "owner", manageSources: true });
     const hosts = createToolHosts(transport);
     await expect.poll(async () => [
@@ -51,17 +60,54 @@ test("a protected linked task is queued then recorded only after actual provider
     });
     const workspaceId = (await b.fetchAgent(lead.id))!.agent.workspaceId!;
     const projectId = (await b.findWorkspace(workspaceId))!.projectId;
+    const unrelated = await b.createAgent({
+      cwd: mini.staticDir, workspaceId, provider: "claude", labels: { "paseo.role": "assistant" },
+    });
+    const signMini = Reflect.get(mini.daemon.agentManager, "mcpCallerTokenFor") as (id: string) => string;
+    const openMiniMcp = (client: Client, id: string) => client.connect(new StreamableHTTPClientTransport(
+      new URL(`http://127.0.0.1:${mini.port}/mcp/agents?callerAgentId=${id}`),
+      { requestInit: { headers: { Authorization: "Bearer " + signMini(id) } } },
+    ));
+    await Promise.all([openMiniMcp(miniMcp, lead.id), openMiniMcp(unrelatedMcp, unrelated.id)]);
+    const scopedWorker = (client: Client, assignmentId: string) => client.callTool({
+      name: "create_agent",
+      arguments: { provider: "claude/haiku", title: "Scoped worker", initialPrompt: "hold-worker", managementAssignmentId: assignmentId },
+    });
+
     await a.updateAgent(manager.id, { projectLeadLink: { projectLeadId: lead.id, serverId: destination, linked: true } });
     const readScope = {
       subject: { originServerId: origin, originAgentId: manager.id },
       target: { destinationServerId: destination, workspaceId, projectId },
       action: "workspace.files.read" as const,
     };
-    const response = await b.manageDelegatedOperation({
-      kind: "issue-workspace-task", readScope, durationMs: 60000, taskObservation: true,
+    const sign = Reflect.get(book.daemon.agentManager, "mcpCallerTokenFor") as (id: string) => string;
+    await mcp.connect(new StreamableHTTPClientTransport(
+      new URL(`http://127.0.0.1:${book.port}/mcp/agents?callerAgentId=${manager.id}`),
+      { requestInit: { headers: { Authorization: "Bearer " + sign(manager.id) } } },
+    ));
+    const tracked = { assignmentId: randomUUID(), prompt: "hold-assignment" };
+    const sendTracked = (task = tracked) => mcp.callTool({
+      name: "send_agent_prompt",
+      arguments: {
+        agentId: lead.id, serverId: destination, trackManagementAssignment: true,
+        remoteAssignmentRequestId: task.assignmentId, prompt: task.prompt,
+      },
     });
-    if (!response.result || !("grants" in response.result)) throw Error(response.error ?? "No test grant");
-    const { grant, credential } = response.result.grants.find(({ grant }) => grant.scope.action === "workspace.task.observe")!;
+    expect((await sendTracked()).isError).toBe(true);
+    let observingGrant: IssuedDelegatedGrant | undefined;
+    exchange.mockImplementation(async (_hosts, actual, op, authorize) => {
+      expect(actual).toBe(destination);
+      expect(authorize()).toBe(true);
+      if (op.kind === "issue-workspace-task") expect(op.taskObservation).toBe(true);
+      const response = await b.manageDelegatedOperation(op);
+      if (!response.result) throw Error(response.error ?? "No test grant");
+      if ("grants" in response.result) observingGrant = response.result.grants.find(({ grant }) => grant.scope.action === "workspace.task.observe");
+      return response.result;
+    });
+    const ownerIntent = `이 리드에게 "Mac mini"의 "${projectId}" 프로젝트 안의 "${workspaceId}" 파일 작업을 맡겨줘.`;
+    await a.sendAgentMessage(manager.id, ownerIntent, { messageId: randomUUID() });
+    if (!observingGrant) throw Error("The owner chat did not issue exact observation authority");
+    const { grant, credential } = observingGrant as IssuedDelegatedGrant;
     const linkedBindingId = async () => {
       const result = await readFile(join(mini.paseoHome, "project-lead-reports.json"), "utf8").catch(() => '{"bindings":[]}');
       return (JSON.parse(result) as { bindings: Array<{ bindingId: string; coordinatorId: string; subordinateId: string }> }).bindings
@@ -81,18 +127,26 @@ test("a protected linked task is queued then recorded only after actual provider
       destination, (client) => client.dispatchRemoteWorkspaceTask({ ...request, ...extra }),
       undefined, ["workspace.write"],
     );
-    const tracked = { assignmentId: randomUUID(), prompt: "hold-assignment" };
     const readReceipt = (id: string) =>
       readFile(join(mini.paseoHome, "remote-assignment-receipts", `${id}.json`), "utf8")
         .then((json) => JSON.parse(json) as { state: string; turnId?: string; proof: unknown })
         .catch(() => null);
     await b.sendAgentMessage(lead.id, "hold-existing");
     await expect.poll(() => starts.some((text) => text.includes("hold-existing"))).toBe(true);
-    await expect(dispatch(tracked)).resolves.toMatchObject({ state: "queued" });
+    const fromMcp = await sendTracked();
+    expect(fromMcp.isError, JSON.stringify(fromMcp.content)).not.toBe(true);
+    expect(fromMcp.structuredContent).toMatchObject({
+      messageId: tracked.assignmentId, deliveryStatus: "queued",
+    });
+    const originRecord = await readFile(join(book.paseoHome, "origin-remote-assignment-receipts", `${tracked.assignmentId}.json`), "utf8");
+    expect(JSON.parse(originRecord)).toMatchObject({ proof: { managerAgentId: manager.id, leadAgentId: lead.id, projectId } });
+    expect(originRecord).not.toContain(credential);
     await expect(dispatch(tracked)).resolves.toMatchObject({ state: "queued" });
     await expect(dispatch({ ...tracked, prompt: "Different task" })).rejects.toMatchObject({ code: "permission_denied" });
     expect(starts.some((text) => text.includes(tracked.prompt))).toBe(false);
     expect(await readReceipt(tracked.assignmentId)).toMatchObject({ state: "queued" });
+    expect((await scopedWorker(miniMcp, tracked.assignmentId)).isError).toBe(true);
+    expect((await scopedWorker(unrelatedMcp, tracked.assignmentId)).isError).toBe(true);
     releaseExisting();
     await expect.poll(() => readReceipt(tracked.assignmentId), { timeout: 15000 }).toMatchObject({
       state: "accepted", turnId: expect.any(String),
@@ -102,6 +156,19 @@ test("a protected linked task is queued then recorded only after actual provider
     expect(JSON.stringify(await readReceipt(tracked.assignmentId))).not.toContain(credential);
     expect(JSON.stringify(await readReceipt(tracked.assignmentId))).not.toContain(tracked.prompt);
     await expect(dispatch(tracked)).resolves.toMatchObject({ state: "accepted" });
+    expect((await scopedWorker(unrelatedMcp, tracked.assignmentId)).isError).toBe(true);
+    const worker = await scopedWorker(miniMcp, tracked.assignmentId);
+    expect(worker.isError, JSON.stringify(worker.content)).not.toBe(true);
+    const childAgentId = (worker.structuredContent as { agentId: string }).agentId;
+    await expect.poll(async () => {
+      const records = JSON.parse(await readFile(join(mini.paseoHome, "finish-subscriptions.json"), "utf8")) as Array<{
+        childAgentId: string; remoteManagementAssignment?: unknown;
+      }>;
+      return records.find((record) => record.childAgentId === childAgentId)?.remoteManagementAssignment;
+    }, { timeout: 15_000 }).toMatchObject({
+      assignmentId: tracked.assignmentId, bindingId, managerServerId: origin, managerAgentId: manager.id,
+      leadServerId: destination, leadAgentId: lead.id, leadWorkspaceId: workspaceId, projectId,
+    });
     const revoked = { assignmentId: randomUUID(), prompt: "revoked-before-dispatch" };
     await expect(dispatch(revoked)).resolves.toMatchObject({ state: "queued" });
     await b.manageDelegatedOperation({ kind: "revoke", grantId: grant.grantId });
@@ -114,7 +181,7 @@ test("a protected linked task is queued then recorded only after actual provider
   } finally {
     releaseExisting();
     releaseAssigned();
-    await Promise.allSettled([a.close(), b.close(), transport.close()]);
+    await Promise.allSettled([a.close(), b.close(), transport.close(), mcp.close(), miniMcp.close(), unrelatedMcp.close()]);
     await Promise.allSettled([book.close(), mini.close(), rm(directory, { recursive: true, force: true })]);
   }
 });
