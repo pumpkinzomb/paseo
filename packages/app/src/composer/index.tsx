@@ -1947,7 +1947,7 @@ function ComposerContentImpl({
                 card.permission.agentId, card.permission.request.id,
                 { behavior: ownerCardReply.behavior, selectedActionId: action.id },
                 20000, undefined, card.workspaceId,
-                isRemote ? { serverId: card.serverId, managerId: agentId, rootAgentId: card.rootAgentId } : undefined,
+                { serverId: card.serverId, managerId: agentId, rootAgentId: card.rootAgentId, rootWorkspaceId: card.rootWorkspaceId },
               );
               onMessageSent?.();
             } finally {

@@ -7967,7 +7967,7 @@ export class DaemonClientCore {
     timeout = 15000,
     delegatedReview?: { leadId: string; serverId: string },
     ownerChatApprovalWorkspace?: string,
-    ownerChatRemote?: { serverId: string; managerId: string; rootAgentId: string },
+    ownerChatLink?: { serverId: string; managerId: string; rootAgentId: string; rootWorkspaceId: string },
   ): Promise<AgentPermissionResolvedPayload> {
     if (delegatedReview && !this.getLastServerInfoMessage()?.features?.delegatedPermissionReview) {
       throw new Error("Update the destination host to support scoped Lead review.");
@@ -7982,7 +7982,7 @@ export class DaemonClientCore {
       response,
       ...(delegatedReview ? { delegatedReview } : {}),
       ...(ownerChatApprovalWorkspace ? { ownerChatApprovalWorkspace } : {}),
-      ...(ownerChatRemote ? { ownerChatRemote } : {}),
+      ...(ownerChatLink ? { ownerChatLink } : {}),
     });
     return this.sendRequest({
       requestId,

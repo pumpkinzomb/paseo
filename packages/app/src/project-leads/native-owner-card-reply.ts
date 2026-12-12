@@ -18,6 +18,8 @@ type Session<T> = {
   agents: ReadonlyMap<string, Agent>;
   agentDetails?: ReadonlyMap<string, Agent>;
   pendingPermissions: ReadonlyMap<string, PendingPermission>;
+  workspaces?: ReadonlyMap<string, { projectId: string; parentWorkspaceId?: string;
+    workspaceKind?: string; workspacePurpose?: string; archivingAt?: string | null; background?: boolean }>;
 };
 
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -66,12 +68,13 @@ export function selectNativeOwnerCards<T extends { isConnected: boolean }>(
     }),
     ...readRemoteProjectLeads(manager.metadata?.[REMOTE_PROJECT_LEADS_KEY]),
   ];
-  const visible = (agent: Agent | undefined, workspaceId: string) =>
-    agent && agent.workspaceId === workspaceId && !agent.archivedAt && !agent.internal && !agent.background;
+  const visible = (agent: Agent | undefined) =>
+    agent && !agent.archivedAt && !agent.internal && !agent.background;
   const cards = new Map<string, {
     serverId: string;
     workspaceId: string;
     rootAgentId: string;
+    rootWorkspaceId: string;
     title: string;
     client: T;
     permission: PendingPermission;
@@ -79,12 +82,28 @@ export function selectNativeOwnerCards<T extends { isConnected: boolean }>(
   for (const root of roots) {
     const target = sessions[root.serverId];
     const lead = lookup(target, root.agentId);
-    const workspaceId = root.workspaceId;
-    if (!workspaceId || !target?.client?.isConnected || !lead || !isIndependentLead(lead) ||
-      !visible(lead, workspaceId)) continue;
+    const rootWorkspaceId = root.workspaceId;
+    if (!rootWorkspaceId || !target?.client?.isConnected || !lead ||
+      lead.workspaceId !== rootWorkspaceId || !isIndependentLead(lead)) continue;
+    const belongs = (id: string) => {
+      const visited = new Set<string>();
+      let current = id;
+      const projectId = target.workspaces?.get(rootWorkspaceId)?.projectId;
+      while (current !== rootWorkspaceId) {
+        if (!projectId || visited.has(current) || visited.size >= 64) return false;
+        visited.add(current);
+        const workspace = target.workspaces?.get(current);
+        if (!workspace?.parentWorkspaceId || workspace.projectId !== projectId ||
+           workspace.workspaceKind !== "worktree" || workspace.workspacePurpose !== "task" ||
+           workspace.archivingAt || workspace.background) return false;
+        current = workspace.parentWorkspaceId;
+      }
+      return true;
+    };
     for (const permission of target.pendingPermissions.values()) {
       const worker = lookup(target, permission.agentId);
-      if (worker?.provider !== "cursor" ||
+      const workspaceId = worker?.workspaceId;
+      if (!workspaceId || !belongs(workspaceId) || worker?.provider !== "cursor" ||
         !new RegExp("^" + uuid + "$", "iu").test(permission.request.id) ||
         (!nativeOnceAction(permission, "allow") && !nativeOnceAction(permission, "deny"))) continue;
       const visited = new Set<string>();
@@ -92,14 +111,14 @@ export function selectNativeOwnerCards<T extends { isConnected: boolean }>(
       while (!visited.has(id)) {
         visited.add(id);
         const node = lookup(target, id);
-        if (!node || !visible(node, workspaceId)) break;
+        if (!node?.workspaceId || !visible(node) || !belongs(node.workspaceId)) break;
         if (id === root.agentId) {
           // The current agent's own card already has its usual in-place presentation.
           if (id !== managerId || permission.agentId !== managerId || root.serverId !== sourceHost) {
             const key = JSON.stringify([root.serverId, workspaceId, permission.agentId, permission.request.id]);
             if (cards.has(key)) break;
             cards.set(key, {
-              serverId: root.serverId, workspaceId, rootAgentId: root.agentId, title: worker.title || root.title || permission.agentId,
+              serverId: root.serverId, workspaceId, rootAgentId: root.agentId, rootWorkspaceId, title: worker.title || root.title || permission.agentId,
               client: target.client, permission,
             });
           }

@@ -2506,6 +2506,7 @@ export const OwnerChatNativeCardSchema = z.object({
   requestId: z.string().uuid(),
   workspaceId: z.string().min(1).max(128),
   rootAgentId: z.string().uuid(),
+  rootWorkspaceId: z.string().min(1).max(128),
   actionId: z.string().min(1).max(256),
   behavior: z.enum(["allow", "deny"]),
 }).strict();
@@ -3362,10 +3363,11 @@ export const AgentPermissionResponseMessageSchema = z.object({
   requestId: z.string(),
   response: AgentPermissionResponseSchema,
   ownerChatApprovalWorkspace: z.string().min(1).optional(),
-  ownerChatRemote: z.object({
+  ownerChatLink: z.object({
     serverId: z.string().min(1).max(128),
     managerId: z.string().uuid(),
     rootAgentId: z.string().uuid(),
+    rootWorkspaceId: z.string().min(1).max(128),
   }).strict().optional(),
   delegatedReview: z.object({ leadId: z.string().uuid(), serverId: z.string().min(1) }).optional(),
 });
