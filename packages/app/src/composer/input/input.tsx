@@ -1,4 +1,9 @@
-import { useKeyboardFocusSurface } from "@/keyboard";
+import {
+  supportsConfigurableComposerSendKeys,
+  useHardwareKeyboardPresent,
+  useKeyboardFocusSurface,
+  useShortcutKeys,
+} from "@/keyboard";
 import type { SendShortcut } from "@/hooks/use-settings";
 import {
   useComposerEditingSession,
@@ -76,11 +81,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useShortcutKeys } from "@/keyboard";
 import { useIosHardwareKeyboardSubmit } from "@/hooks/use-ios-hardware-keyboard-submit";
 import { formatShortcut, type ShortcutKey } from "@/utils/format-shortcut";
 import { getShortcutOs } from "@/utils/shortcut-platform";
-import { supportsConfigurableComposerSendKeys } from "@/keyboard";
 import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
 import { isWeb } from "@/constants/platform";
 import { composerMinInputHeight } from "@/constants/presentation";
@@ -114,6 +117,7 @@ import {
   resolveComposerSurfaceText,
   resolveMessageInputEnterAction,
   resolveRetainedSelection,
+  resolveShouldSubmitOnEnter,
   runAlternateSendAction,
   runDefaultSendAction,
   runMessageInputKeyboardAction,
@@ -1852,8 +1856,13 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       [onSelectionChangeCallback],
     );
 
+    const hasHardwareKeyboard = useHardwareKeyboardPresent();
     const shouldHandleKeyPress = supportsConfigurableComposerSendKeys;
-    const shouldSubmitOnEnter = supportsConfigurableComposerSendKeys && !isCompact;
+    const shouldSubmitOnEnter = resolveShouldSubmitOnEnter({
+      supportsConfigurableComposerSendKeys,
+      hasHardwareKeyboard,
+      isElectron: getIsElectron(),
+    });
     const composerSubmitBehavior = resolveComposerSubmitBehavior(
       shouldSubmitOnEnter,
       sendShortcut,
