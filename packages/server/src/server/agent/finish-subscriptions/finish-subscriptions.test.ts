@@ -159,6 +159,7 @@ async function scenario(
   removalFailures = 0,
   retryDelayMs = 1,
   followLimitMs?: number,
+  verifyManagement?: () => Promise<boolean>,
 ) {
   const home = directory ?? (await mkdtemp(join(tmpdir(), "finish-recovery-")));
   if (!directory) homes.push(home);
@@ -182,6 +183,7 @@ async function scenario(
     open: observation.open.bind(observation),
     pendingWork: observation.pendingWork.bind(observation),
     callerIsActive: async () => active,
+    validateManagementAssignment: verifyManagement,
     serverId: "origin",
     logger: createTestLogger(),
     retryDelayMs,
@@ -2026,4 +2028,42 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
       await second.close();
     }
   });
+});
+
+test("management attribution is not inferred on restart and an accepted pin is superseded", async () => {
+  let linked = true;
+  const validate = async () => linked;
+  const first = await scenario(undefined, 0, 1, undefined, validate);
+  const managerAgentId = randomUUID();
+  const leadAgentId = randomUUID();
+  const makePin = () => ({
+    id: randomUUID(),
+    managerAgentId,
+    leadAgentId,
+    serverId: "origin",
+    leadWorkspaceId: "desk",
+    projectId: "project",
+  });
+  const register = (service: FinishSubscriptions, pin: ReturnType<typeof makePin>) =>
+    service.register({ callerAgentId: pin.managerAgentId, childAgentId: pin.leadAgentId, messageId: pin.id }, true, { managerToLead: pin });
+  const notAccepted = makePin();
+  await register(first.service, notAccepted);
+  await first.service.close();
+  const second = await scenario(first.home, 0, 1, undefined, validate);
+  expect(await second.service.resolveManagementAssignment(leadAgentId, notAccepted.id)).toBeNull();
+  const firstAccepted = makePin();
+  (await register(second.service, firstAccepted)).accept();
+  await expect.poll(() => second.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toEqual(firstAccepted);
+  await second.service.close();
+  const third = await scenario(first.home, 0, 1, undefined, validate);
+  expect(await third.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toEqual(firstAccepted);
+  const secondAccepted = makePin();
+  const registration = await register(third.service, secondAccepted);
+  expect(await third.service.resolveManagementAssignment(leadAgentId, secondAccepted.id)).toBeNull();
+  expect(await third.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toEqual(firstAccepted);
+  registration.accept();
+  await expect.poll(() => third.service.resolveManagementAssignment(leadAgentId, secondAccepted.id)).toEqual(secondAccepted);
+  expect(await third.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toBeNull();
+  linked = false;
+  expect(await third.service.resolveManagementAssignment(leadAgentId, secondAccepted.id)).toBeNull();
 });

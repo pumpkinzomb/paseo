@@ -4,6 +4,14 @@ import { z } from "zod";
 import { writeJsonFileAtomic } from "../../../atomic-file.js";
 import type { FinishSubscription, FinishSubscriptionStore } from "../index.js";
 
+const managementPin = z.strictObject({
+  id: z.uuid(),
+  managerAgentId: z.uuid(),
+  leadAgentId: z.uuid(),
+  serverId: z.string().min(1),
+  leadWorkspaceId: z.string().min(1),
+  projectId: z.string().min(1),
+});
 const recordsSchema = z.array(
   z.object({
     id: z.string().min(1),
@@ -13,6 +21,8 @@ const recordsSchema = z.array(
     requireParentOwnership: z.boolean().optional(),
     followingSince: z.iso.datetime().optional(),
     messageId: z.string().min(1).optional(),
+    acceptedManagementAssignment: managementPin.optional(),
+    managementAssignment: managementPin.optional(),
   }),
 );
 
