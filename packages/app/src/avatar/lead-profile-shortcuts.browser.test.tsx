@@ -219,33 +219,29 @@ it("moves only the shared field and rests or holds without moving text", async (
   expect(fold.getAnimations()).toHaveLength(0);
 });
 
-it("bends an S contour, visibly separates two bodies, and gathers again on both cards", async () => {
+it("moves continuous satin shading without outlines, separate blobs, or fading to flat", async () => {
   state.motion = "held";
   render(<LeadProfileShortcuts serverId="host" />);
   for (const tone of ["identity", "memory"] as const) {
     const card = screen.getByTestId("lead-profile-" + tone);
-    const paths = [...card.querySelectorAll<SVGPathElement>(".current-lobe")];
-    expect(paths).toHaveLength(2);
-    const loops = paths.map((path) => path.getAnimations()[0]);
+    expect(card.querySelector("svg")).toBeNull();
+    const folds = [...card.querySelectorAll<HTMLElement>(".current-fold")];
+    expect(folds).toHaveLength(2);
+    const loops = folds.map((fold) => fold.getAnimations()[0]);
     const duration = Number(loops[0].effect?.getTiming().duration);
-    expect(loops[1].effect?.getTiming().duration).toBe(duration);
-    const at = (phase: number) => {
-      loops.forEach((a) => { a.currentTime = phase * duration; });
-      return paths.map((path) => ({
-        outline: getComputedStyle(path).getPropertyValue("d"),
-        opacity: Number(getComputedStyle(path).opacity),
-        bounds: path.getBBox(),
-      }));
-    };
-    const joined = at(0);
-    const split = at(0.43);
-    expect(split[0].outline).not.toBe(joined[0].outline);
-    expect(split[1].outline).not.toBe(joined[1].outline);
-    expect(split[1].bounds.x - (split[0].bounds.x + split[0].bounds.width)).toBeGreaterThan(10);
-    expect(joined[1].opacity).toBeLessThan(0.2);
-    for (const body of split) expect(body.opacity).toBeGreaterThan(0.8);
-    const rejoined = at(0.99);
-    expect(rejoined[0].opacity).toBeGreaterThan(0.8);
-    expect(rejoined[1].opacity).toBeLessThan(0.2);
+    expect(loops[1].effect?.getTiming().duration).not.toBe(duration);
+    const titleTop = card.getBoundingClientRect().top;
+    const poses = new Set<string>();
+    for (const phase of [0, 0.22, 0.44, 0.72]) {
+      loops.forEach((a) => {
+        a.currentTime = phase * duration;
+      });
+      const shade = getComputedStyle(folds[0]);
+      expect(shade.backgroundImage).toContain("linear-gradient");
+      expect(Number(shade.opacity)).toBe(1);
+      poses.add(shade.transform);
+      expect(card.getBoundingClientRect().top).toBe(titleTop);
+    }
+    expect(poses.size).toBe(4);
   }
 });
