@@ -110,6 +110,7 @@ import {
   normalizeCollabAgentChildStatus,
   splitCodexMcpToolResultImages,
 } from "./codex/tool-call-mapper.js";
+import { mapCodexSleepItem } from "./codex/sleep-item.js";
 import { normalizeCodexFilePath } from "./codex/tool-call-detail-parser.js";
 import {
   buildProviderUsageLaunch,
@@ -2316,6 +2317,8 @@ export async function threadItemToTimeline(
     includeUserMessage?: boolean;
     cwd?: string | null;
     images?: AgentLaunchContext["images"];
+    /** Codex has not finished the item. Only items without their own status read it. */
+    inFlight?: boolean;
   },
 ): Promise<AgentTimelineItem | null> {
   const itemRecord = toObjectRecord(item);
@@ -2335,6 +2338,9 @@ export async function threadItemToTimeline(
   }
   if (normalizedType && CODEX_TOOL_THREAD_ITEM_TYPES.has(normalizedType)) {
     return mapCodexToolCallFromThreadItem(normalizedItem, { cwd });
+  }
+  if (normalizedType === "sleep") {
+    return mapCodexSleepItem(normalizedItem, options);
   }
 
   switch (normalizedType) {
@@ -2385,11 +2391,7 @@ async function mcpToolResultImagesToTimeline(
 
 async function threadItemToTimelineEntries(
   item: unknown,
-  options?: {
-    includeUserMessage?: boolean;
-    cwd?: string | null;
-    images?: AgentLaunchContext["images"];
-  },
+  options?: Parameters<typeof threadItemToTimeline>[1],
 ): Promise<AgentTimelineItem[]> {
   const timelineItem = await threadItemToTimeline(item, options);
   if (!timelineItem) {
@@ -2509,6 +2511,7 @@ async function projectCodexThreadHistory(
     for (const timelineItem of await threadItemToTimelineEntries(item, {
       cwd: params.cwd,
       images: params.images,
+      inFlight: row.inFlight,
     })) {
       const timestamp =
         readCodexHistoryTimestamp(item) ?? readCodexHistoryRowTimestamp(row, timelineItem);
@@ -8658,6 +8661,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       includeUserMessage: false,
       cwd: this.config.cwd ?? null,
       images: this.deps.images,
+      inFlight: true,
     });
     if (!timelineItem || timelineItem.type !== "tool_call") {
       return;
