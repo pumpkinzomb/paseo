@@ -29,10 +29,10 @@ const sheet = `
 }
 .neko-panel-current[data-current-tone] .current-fold {
   inset:-62% -39%;
-  background:radial-gradient(ellipse 49% 61% at 25% 52%,
+  background:radial-gradient(ellipse 54% 82% at 11% 51%,
     color-mix(in srgb,var(--avatar-flow-surface) 67%,#000) 27%,
     color-mix(in srgb,var(--avatar-flow-surface) 83%,#000) 41%,
-    color-mix(in srgb,var(--avatar-flow-reflection) 46%,transparent) 51%,
+    color-mix(in srgb,var(--avatar-flow-reflection) 39%,transparent) 51%,
     color-mix(in srgb,var(--avatar-flow-reflection) 19%,transparent) 58%,transparent 70%);
   filter:blur(5px);
 }

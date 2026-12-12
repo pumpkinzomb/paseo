@@ -225,6 +225,8 @@ it("slightly softens the installed glass fold at its midpoint without fading", a
   for (const tone of ["identity", "memory"] as const) {
     const card = screen.getByTestId("lead-profile-" + tone);
     const fold = card.querySelector<HTMLElement>(".current-fold")!;
+    const fill = getComputedStyle(fold).backgroundImage;
+    expect(fill).toContain(tone === "identity" ? "54% 82% at 11% 51%" : "54% 63% at 82% 40%");
     const loop = fold.getAnimations()[0];
     const duration = Number(loop.effect?.getTiming().duration);
     expect(duration).toBe(8900);
