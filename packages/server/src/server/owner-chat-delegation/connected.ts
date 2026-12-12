@@ -59,12 +59,17 @@ async function resolveDestination(
   const projects = [...new Set(projectRows.map((w) => w.projectId))];
   if (projects.length !== 1) return null;
   const [projectId] = projects;
-  if (intent.action === "workspace.files.read") {
+  if (intent.action.startsWith("workspace.files.") || intent.action === "workspace.script.start") {
     const matchesWorkspace = projectRows.filter(
       (w) => !w.background && matches(intent.target, w.title, w.name, w.id),
     );
     if (matchesWorkspace.length !== 1) return null;
-    return { destinationServerId: serverId, projectId, workspaceId: matchesWorkspace[0]!.id };
+    return {
+      destinationServerId: serverId,
+      projectId,
+      workspaceId: matchesWorkspace[0]!.id,
+      ...(intent.scriptName ? { scriptName: intent.scriptName } : {}),
+    };
   }
   if (intent.action.startsWith("agent.")) {
     const agents = await allPages((cursor) => client.fetchAgents({ page: { limit: 200, cursor } }));

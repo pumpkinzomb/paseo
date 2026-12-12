@@ -112,6 +112,35 @@ test(
           })
         ).isError,
       ).toBe(true);
+      const start = () =>
+        client.callTool({
+          name: "start_delegated_workspace_script",
+          arguments: {
+            projectId: target.projectId,
+            workspaceId: target.workspaceId,
+            scriptName: "probe",
+          },
+        });
+      expect((await start()).isError).toBe(true);
+      await writeFile(
+        join(target.directory, "paseo.json"),
+        JSON.stringify({
+          scripts: { probe: { type: "script", command: "printf local > approved-run.txt" } },
+        }),
+      );
+      await owner.sendAgentMessage(
+        lead.id,
+        `이 리드에게 "이 호스트"의 "${target.name}" 프로젝트 안의 "${target.workspaceId}"에 등록된 "probe" 실행을 맡겨줘.`,
+        { messageId: "f6c5a60b-4d59-44de-9674-08518c38e6e8" },
+      );
+      const started = await start();
+      expect(started.isError, JSON.stringify(started)).not.toBe(true);
+      await expect
+        .poll(
+          () => readFile(join(target.directory, "approved-run.txt"), "utf8").catch(() => null),
+          { timeout: 10_000 },
+        )
+        .toBe("local");
       expect(unexpectedExchange).not.toHaveBeenCalled();
     } finally {
       await Promise.allSettled(mcpClients.map((client) => client.close()));

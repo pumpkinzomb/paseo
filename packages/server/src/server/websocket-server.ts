@@ -2872,6 +2872,7 @@ export class VoiceAssistantWebSocketServer {
         workspaceTaskFinalization: true,
         workspaceCleanupPreview: true,
         delegatedWorkspaceFiles: true,
+        delegatedWorkspaceScriptStart: true,
         workspaceTaskCompletion: true,
         workspaceTaskAcceptance: true,
         agentRecordDeletion: true,

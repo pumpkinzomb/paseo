@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 export const DELEGATED_OPERATION_ACTIONS = [
   "workspace.cleanup.inspect",
   "workspace.files.read",
+  "workspace.script.start",
   "workspace.conversation.archive",
   "workspace.checkout.archive",
   "agent.model.update",
@@ -24,6 +25,8 @@ export interface DelegatedOperationTarget {
   readonly sourceWorkspaceId?: string;
   /** Required for model/provider operations; absent on workspace operations. */
   readonly agentId?: string;
+  /** Only for the exact registered script start operation. */
+  readonly scriptName?: string;
 }
 
 export interface DelegatedOperationScope {
@@ -66,6 +69,7 @@ export function delegatedOperationScopeKey(scope: DelegatedOperationScope): stri
     scope.target.workspaceId,
     scope.target.sourceWorkspaceId ?? null,
     scope.target.agentId ?? null,
+    scope.target.scriptName ?? null,
     scope.action,
   ]);
 }
@@ -84,6 +88,9 @@ export function validDelegatedOperationScope(scope: DelegatedOperationScope): bo
     (action === "workspace.conversation.archive" || action === "workspace.checkout.archive"
       ? Boolean(target.sourceWorkspaceId && VALID_ATOM.test(target.sourceWorkspaceId))
       : target.sourceWorkspaceId === undefined) &&
+    (action === "workspace.script.start"
+      ? Boolean(target.scriptName && /^[\p{L}\p{N}._: -]{1,120}$/u.test(target.scriptName) && target.scriptName.trim() === target.scriptName)
+      : target.scriptName === undefined) &&
     (action.startsWith("agent.")
       ? Boolean(target.agentId && VALID_ATOM.test(target.agentId))
       : target.agentId === undefined)

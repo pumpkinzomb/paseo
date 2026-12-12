@@ -262,6 +262,12 @@ export const PASEO_TOOL_CATALOG = {
     context: field("title", "workspaceId"),
     detail: { inputOrder: ["title", "workspaceId", "metadata"] },
   },
+  start_delegated_workspace_script: {
+    label: "Start delegated workspace script",
+    completedLabel: "Started delegated workspace script",
+    context: field("scriptName", "workspaceId"),
+    detail: { inputOrder: ["serverId", "projectId", "workspaceId", "scriptName"] },
+  },
   inspect_workspace_files: {
     label: "Inspect delegated workspace files",
     completedLabel: "Inspected delegated workspace files",

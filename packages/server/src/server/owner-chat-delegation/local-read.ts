@@ -3,17 +3,17 @@ import type { ProjectRegistry, WorkspaceRegistry } from "../workspace-registry.j
 import { admitOwnerChatDelegation } from "./admission.js";
 import type { OwnerChatDelegationIntent } from "./intent.js";
 
-const readGrantDurationMs = 60 * 60_000;
+const workspaceGrantDurationMs = 60 * 60_000;
 const normal = (value: string) => value.trim().normalize("NFC").toLowerCase();
 const matches = (query: string, ...values: (string | null | undefined)[]) =>
   values.some((value) => typeof value === "string" && normal(value) === normal(query));
 
-export function isLocalFileReadIntent(
+export function isLocalWorkspaceActionIntent(
   intent: OwnerChatDelegationIntent,
   serverId: string,
 ): boolean {
   return (
-    intent.action === "workspace.files.read" &&
+    (intent.action.startsWith("workspace.files.") || intent.action === "workspace.script.start") &&
     matches(intent.host, "이 호스트", "이 컴퓨터", serverId)
   );
 }
@@ -21,7 +21,7 @@ export function isLocalFileReadIntent(
 type Chat = Parameters<typeof admitOwnerChatDelegation>[0];
 
 /** Only an already verified owner chat request can get here. No host routing or SSH. */
-export async function grantLocalWorkspaceReadFromChat(input: {
+export async function grantLocalWorkspaceActionFromChat(input: {
   control: OwnerDelegatedOperationControl<() => boolean, string>;
   projectRegistry: Pick<ProjectRegistry, "list">;
   workspaceRegistry: Pick<WorkspaceRegistry, "listActive">;
@@ -33,7 +33,7 @@ export async function grantLocalWorkspaceReadFromChat(input: {
     message: input.message,
     origin: input.origin,
     resolveTarget: async (intent) => {
-      if (!isLocalFileReadIntent(intent, input.origin.serverId)) return null;
+      if (!isLocalWorkspaceActionIntent(intent, input.origin.serverId)) return null;
       input.signal.throwIfAborted();
       const projects = (await input.projectRegistry.list()).filter(
         (project) =>
@@ -56,11 +56,12 @@ export async function grantLocalWorkspaceReadFromChat(input: {
         destinationServerId: input.origin.serverId,
         projectId,
         workspaceId: selected[0]!.workspaceId,
+        ...(intent.scriptName ? { scriptName: intent.scriptName } : {}),
       };
     },
     grantExact: async ({ scope, stillAuthorized }) => {
       input.signal.throwIfAborted();
-      const issued = await input.control.issue(stillAuthorized, scope, readGrantDurationMs);
+      const issued = await input.control.issue(stillAuthorized, scope, workspaceGrantDurationMs);
       try {
         input.signal.throwIfAborted();
         const adopted = await input.control.adopt(stillAuthorized, issued.grant, issued.credential);

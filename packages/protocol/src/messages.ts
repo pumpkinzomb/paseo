@@ -2369,11 +2369,13 @@ export const DelegatedOperationScopeSchema = z
         workspaceId: delegatedOperationAtom,
         sourceWorkspaceId: delegatedOperationAtom.optional(),
         agentId: delegatedOperationAtom.optional(),
+        scriptName: z.string().min(1).max(120).optional(),
       })
       .strict(),
     action: z.enum([
       "workspace.cleanup.inspect",
       "workspace.files.read",
+      "workspace.script.start",
       "workspace.conversation.archive",
       "workspace.checkout.archive",
       "agent.model.update",
@@ -2427,6 +2429,7 @@ export const DelegatedWorkspaceFilesResultSchema = z.discriminatedUnion("kind", 
     relativePath: z.string(),
     startLine: z.number().int(),
     text: z.string().max(4000),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
     nextStartLine: z.number().int().nullable(),
     clippedLine: z.boolean(),
   }),
@@ -4732,6 +4735,12 @@ export const WorkspaceScriptListRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const DelegatedWorkspaceScriptStartRequestSchema = z.strictObject({
+  type: z.literal("workspace.delegated.script.start.request"),
+  requestId: z.string().min(1).max(256),
+  scope: DelegatedOperationScopeSchema,
+  credential: delegatedOperationCredential,
+});
 export const WorkspaceScriptStartRequestSchema = z.object({
   type: z.literal("workspace.script.start.request"),
   workspaceId: z.string(),
@@ -5320,6 +5329,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   StartWorkspaceScriptRequestSchema,
   WorkspaceScriptListRequestSchema,
   WorkspaceScriptStartRequestSchema,
+  DelegatedWorkspaceScriptStartRequestSchema,
   WorkspaceScriptStopRequestSchema,
   WorkspaceScriptTunnelOpenRequestSchema,
   WorkspaceScriptTunnelCloseRequestSchema,
@@ -5833,6 +5843,7 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceTaskFinalization: z.boolean().optional(),
         workspaceCleanupPreview: z.boolean().optional(),
         delegatedWorkspaceFiles: z.boolean().optional(),
+        delegatedWorkspaceScriptStart: z.boolean().optional(),
         workspaceTaskCompletion: z.boolean().optional(),
         workspaceTaskAcceptance: z.boolean().optional(),
         agentRecordDeletion: z.boolean().optional(),
@@ -6782,6 +6793,15 @@ export const WorkspaceScriptListResponseMessageSchema = z.object({
   payload: WorkspaceScriptOperationPayloadSchema,
 });
 
+export const DelegatedWorkspaceScriptStartResponseMessageSchema = z.strictObject({
+  type: z.literal("workspace.delegated.script.start.response"),
+  payload: z.strictObject({
+    requestId: z.string(),
+    projectId: delegatedOperationAtom,
+    workspaceId: delegatedOperationAtom,
+    script: WorkspaceScriptPayloadSchema.pick({ scriptName: true, lifecycle: true, terminalId: true }),
+  }),
+});
 export const WorkspaceScriptStartResponseMessageSchema = z.object({
   type: z.literal("workspace.script.start.response"),
   payload: WorkspaceScriptOperationPayloadSchema,
@@ -9840,6 +9860,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   StartWorkspaceScriptResponseMessageSchema,
   WorkspaceScriptListResponseMessageSchema,
   WorkspaceScriptStartResponseMessageSchema,
+  DelegatedWorkspaceScriptStartResponseMessageSchema,
   WorkspaceScriptStopResponseMessageSchema,
   WorkspaceScriptTunnelOpenResponseMessageSchema,
   WorkspaceScriptTunnelCloseResponseMessageSchema,

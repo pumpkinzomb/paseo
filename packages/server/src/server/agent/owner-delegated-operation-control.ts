@@ -2,6 +2,7 @@ import { DelegatedOperationCustody } from "./delegated-operation-custody.js";
 import {
   DelegatedOperationGrants,
   validDelegatedOperationScope,
+  type DelegatedOperationAction,
   type DelegatedOperationGrant,
   type DelegatedOperationScope,
   type DelegatedOperationTarget,
@@ -14,7 +15,7 @@ interface OwnerDelegatedOperationControlOptions<OwnerSource, AgentBinding> {
   readonly boundAgentId: (caller: AgentBinding) => string | null;
   /** Destination resolves the exact registered handle itself, never an input filesystem path. */
   readonly registeredTarget: (target: DelegatedOperationTarget) => Promise<boolean>;
-  readonly captureReadTarget?: (target: DelegatedOperationTarget) => Promise<string>;
+  readonly captureWorkspaceTarget?: (scope: DelegatedOperationScope) => Promise<string>;
   readonly registeredLead: (agentId: string) => Promise<boolean>;
 }
 
@@ -25,7 +26,7 @@ interface OwnerDelegatedOperationControlOptions<OwnerSource, AgentBinding> {
  */
 export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
   private readonly authority: DelegatedOperationGrants<OwnerSource>;
-  private readonly readPins = new Map<string, { pin: string; expiresAt: number }>();
+  private readonly workspacePins = new Map<string, { pin: string; expiresAt: number }>();
   private readonly custody: DelegatedOperationCustody<OwnerSource, AgentBinding>;
 
   constructor(
@@ -47,17 +48,15 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
       !(await this.options.registeredTarget(scope.target))
     )
       throw Error("Delegation target is not an exact registered destination resource");
-    const pin =
-      scope.action === "workspace.files.read"
-        ? await this.options.captureReadTarget?.(scope.target)
-        : undefined;
-    if (scope.action === "workspace.files.read" && !pin)
-      throw Error("The selected workspace cannot be pinned for reading.");
+    const needsPin = scope.action.startsWith("workspace.files.") || scope.action === "workspace.script.start";
+    const pin = needsPin ? await this.options.captureWorkspaceTarget?.(scope) : undefined;
+    if (needsPin && !pin)
+      throw Error("The selected workspace operation cannot be pinned.");
     const issued = this.authority.issue(owner, scope, durationMs);
-    for (const [id, item] of this.readPins) {
-      if (item.expiresAt <= Date.now()) this.readPins.delete(id);
+    for (const [id, item] of this.workspacePins) {
+      if (item.expiresAt <= Date.now()) this.workspacePins.delete(id);
     }
-    if (pin) this.readPins.set(issued.grant.grantId, { pin, expiresAt: issued.grant.expiresAt });
+    if (pin) this.workspacePins.set(issued.grant.grantId, { pin, expiresAt: issued.grant.expiresAt });
     return issued;
   }
 
@@ -75,7 +74,7 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
 
   revoke(owner: OwnerSource, grantId: string): boolean {
     const removed = this.authority.revoke(owner, grantId);
-    if (removed) this.readPins.delete(grantId);
+    if (removed) this.workspacePins.delete(grantId);
     return removed;
   }
 
@@ -90,14 +89,18 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
     );
   }
 
-  readGrantPin(credential: string, scope: DelegatedOperationScope): string | null {
+  workspaceGrantPin(
+    credential: string,
+    scope: DelegatedOperationScope,
+    expectedAction: DelegatedOperationAction,
+  ): string | null {
     if (
-      scope.action !== "workspace.files.read" ||
+      scope.action !== expectedAction ||
       scope.target.destinationServerId !== this.options.serverId
     )
       return null;
     const grant = this.authority.verify(credential, scope);
-    return (grant && this.readPins.get(grant.grantId)?.pin) || null;
+    return (grant && this.workspacePins.get(grant.grantId)?.pin) || null;
   }
 
   runForBoundAgent<T>(

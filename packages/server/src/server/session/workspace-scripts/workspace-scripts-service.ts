@@ -34,6 +34,8 @@ type WorkspaceScriptsPayload = WorkspaceDescriptorPayload["scripts"];
  * payload snapshot, publish a script_status_update to every client, and
  * launch/stop scripts.
  */
+type LaunchWorkspaceScriptInput = Pick<SpawnWorkspaceScriptOptions, "workspaceId" | "scriptName" | "assertApprovedDefinition">;
+
 export interface WorkspaceScriptsService {
   buildSnapshot(
     workspace: PersistedWorkspaceRecord,
@@ -41,7 +43,7 @@ export interface WorkspaceScriptsService {
   ): Promise<WorkspaceScriptsPayload>;
   emitStatusUpdate(workspaceId: string, workspaceDirectory: string): Promise<void>;
   list(workspaceId: string): Promise<WorkspaceScriptPayload[]>;
-  launch(input: { workspaceId: string; scriptName: string }): Promise<WorkspaceScriptPayload>;
+  launch(input: LaunchWorkspaceScriptInput): Promise<WorkspaceScriptPayload>;
   stop(input: { workspaceId: string; scriptName: string }): Promise<WorkspaceScriptPayload>;
   start(request: StartWorkspaceScriptRequest): Promise<void>;
   /** Exposes a running service through a tunnel provider; the tunnel closes when the service stops. */
@@ -149,7 +151,7 @@ export function createWorkspaceScriptsService(deps: {
     return buildSnapshot(workspace);
   }
 
-  async function launchProcess(input: { workspaceId: string; scriptName: string }) {
+  async function launchProcess(input: LaunchWorkspaceScriptInput) {
     const available = requireAvailable();
     const globalServicePorts = await getGlobalServicePorts();
     const workspace = await getWorkspace(input.workspaceId);
@@ -159,6 +161,7 @@ export function createWorkspaceScriptsService(deps: {
       workspaceId: workspace.workspaceId,
       branchName: resolveCurrentBranch(workspace),
       scriptName: input.scriptName,
+      ...(input.assertApprovedDefinition ? { assertApprovedDefinition: input.assertApprovedDefinition } : {}),
       daemonListenHost: getDaemonTcpHost?.() ?? null,
       runtimeStore: available.runtimeStore,
       terminalManager: available.terminalManager,
@@ -172,10 +175,7 @@ export function createWorkspaceScriptsService(deps: {
     return { workspace, terminalId: result.terminalId };
   }
 
-  async function launch(input: {
-    workspaceId: string;
-    scriptName: string;
-  }): Promise<WorkspaceScriptPayload> {
+  async function launch(input: LaunchWorkspaceScriptInput): Promise<WorkspaceScriptPayload> {
     const { workspace } = await launchProcess(input);
     const script = await buildScriptPayload(workspace, input.scriptName);
     void emitStatusUpdate(workspace.workspaceId, workspace.cwd);

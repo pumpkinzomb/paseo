@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
@@ -57,7 +58,7 @@ async function readText(
   path: string,
   info: FileStat,
   assertStable: () => Promise<void>,
-): Promise<string> {
+): Promise<{ text: string; sha256: string }> {
   if (!info.isFile() || info.nlink !== 1 || info.size > maxTextBytes)
     throw Error("Only regular text files up to 256 KiB are readable.");
   if (!constants.O_NOFOLLOW || !constants.O_NONBLOCK)
@@ -93,13 +94,17 @@ async function readText(
     }
     if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(text))
       throw Error("Only UTF-8 text files are readable.");
-    return text;
+    return { text, sha256: createHash("sha256").update(bytes.subarray(0, length)).digest("hex") };
   } finally {
     await file.close();
   }
 }
 
-function textPage(text: string, relativePath: string, startLine: number): Result {
+function textPage(
+  { text, sha256 }: { text: string; sha256: string },
+  relativePath: string,
+  startLine: number,
+): Result {
   const lines = text.split(/\r?\n/u);
   const start = startLine - 1;
   let end = start;
@@ -132,6 +137,7 @@ function textPage(text: string, relativePath: string, startLine: number): Result
     relativePath,
     startLine,
     text: excerpt,
+    sha256,
     nextStartLine: end < lines.length ? end + 1 : null,
     clippedLine,
   };
@@ -143,7 +149,7 @@ function sanitizeFsError(error: unknown): never {
   throw error;
 }
 
-async function resolveRegisteredReadRoot(
+export async function resolveRegisteredReadRoot(
   deps: {
     projectRegistry: Pick<ProjectRegistry, "get">;
     workspaceRegistry: Pick<WorkspaceRegistry, "get">;

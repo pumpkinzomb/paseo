@@ -80,6 +80,7 @@ import {
   inspectWorkspaceCleanupPage,
   resolveRegisteredCleanupScope,
 } from "./agent/tools/workspace-cleanup.js";
+import { startPinnedDelegatedWorkspaceScript } from "./agent/tools/delegated-workspace-script.js";
 import { inspectDelegatedWorkspaceFiles } from "./agent/tools/delegated-workspace-files.js";
 import { WorkspaceTaskFinalizer } from "./workspace-task-finalization.js";
 import { resolveTaskOwnership } from "./workspace-task-owner.js";
@@ -117,7 +118,7 @@ import {
 } from "./owner-chat-delegation/project-edit-intent.js";
 import { parseOwnerChatDelegationIntent } from "./owner-chat-delegation/intent.js";
 import { grantConnectedOwnerChat } from "./owner-chat-delegation/connected.js";
-import { grantLocalWorkspaceReadFromChat, isLocalFileReadIntent } from "./owner-chat-delegation/local-read.js";
+import { grantLocalWorkspaceActionFromChat, isLocalWorkspaceActionIntent } from "./owner-chat-delegation/local-read.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
 import {
   createWorkspaceBaseBranchService,
@@ -3564,6 +3565,8 @@ export class Session {
       return this.handleGetHostMetrics(msg.requestId);
     }
     if (msg.type === "agent.lead-note.post.request") return this.handlePassiveLeadNote(msg, source);
+    if (msg.type === "workspace.delegated.script.start.request")
+      return this.handleDelegatedWorkspaceScriptStart(msg, source);
     if (msg.type === "workspace.delegated.files.request")
       return this.handleDelegatedWorkspaceFiles(msg, source);
     if (msg.type === "delegated.agent.model.request")
@@ -4656,6 +4659,33 @@ export class Session {
     );
   }
 
+  private async handleDelegatedWorkspaceScriptStart(
+    request: Extract<SessionInboundMessage, { type: "workspace.delegated.script.start.request" }>,
+    source?: object,
+  ): Promise<void> {
+    const { scope, credential } = request;
+    const { projectId, workspaceId, scriptName } = scope.target;
+    const signal = this.delivery.requestSignal;
+    const assertGrant = () => {
+      signal.throwIfAborted();
+      const pin = this.delegatedOperationControl?.workspaceGrantPin(credential, scope, "workspace.script.start");
+      if (!source || this.isCleanedUp || !this.authorization.allowsPermission("workspace.write") || !pin)
+        throw Error("A current exact owner execution grant is required.");
+      return pin;
+    };
+    if (!scriptName) throw Error("An exact registered script name is required.");
+    const script = await startPinnedDelegatedWorkspaceScript({
+      projectRegistry: this.projectRegistry,
+      workspaceRegistry: this.workspaceRegistry,
+      scripts: this.workspaceScripts,
+      assertGrant,
+    }, { projectId, workspaceId, scriptName });
+    this.emitForSource({
+      type: "workspace.delegated.script.start.response",
+      payload: { requestId: request.requestId, projectId, workspaceId, script },
+    }, source);
+  }
+
   private async handleDelegatedWorkspaceFiles(
     request: Extract<SessionInboundMessage, { type: "workspace.delegated.files.request" }>,
     source?: object,
@@ -4663,7 +4693,7 @@ export class Session {
     const { scope, credential, query } = request;
     const { projectId, workspaceId } = scope.target;
     const assertGrant = () => {
-      const pin = this.delegatedOperationControl?.readGrantPin(credential, scope);
+      const pin = this.delegatedOperationControl?.workspaceGrantPin(credential, scope, "workspace.files.read");
       if (!source || this.isCleanedUp || !this.authorization.allowsPermission("workspace.read") || !pin)
         throw Error("A current exact destination owner read grant is required.");
       return pin;
@@ -13779,13 +13809,13 @@ export class Session {
             this.authorization.allowsPermission("workspace.manage");
           const control = this.delegatedOperationControl;
           const hosts = this.connectedLeadHosts;
-          const localRead = this.serverId && isLocalFileReadIntent(chatDelegation, this.serverId);
+          const localWorkspaceAction = this.serverId && isLocalWorkspaceActionIntent(chatDelegation, this.serverId);
           const lead =
             this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId));
           if (
             !owner() ||
             !control ||
-            (!hosts && !localRead) ||
+            (!hosts && !localWorkspaceAction) ||
             !this.serverId ||
             !msg.messageId ||
             !lead ||
@@ -13801,8 +13831,8 @@ export class Session {
             message: { text: msg.text, messageId: msg.messageId, containsFiles: false },
             signal: requestSignal,
           };
-          const result = localRead
-            ? await grantLocalWorkspaceReadFromChat({
+          const result = localWorkspaceAction
+            ? await grantLocalWorkspaceActionFromChat({
                 ...input,
                 projectRegistry: this.projectRegistry,
                 workspaceRegistry: this.workspaceRegistry,
@@ -13817,7 +13847,7 @@ export class Session {
           });
           await this.agentManager.appendTimelineItem(agentId, {
             type: "assistant_message",
-            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
+            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : chatDelegation.action === "workspace.script.start" ? `등록 스크립트 "${chatDelegation.scriptName}" 실행` : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
           });
           return;
         }

@@ -9575,6 +9575,17 @@ export class DaemonClientCore {
     });
   }
 
+  async startDelegatedWorkspaceScript(
+    input: Omit<Extract<SessionInboundMessage, { type: "workspace.delegated.script.start.request" }>, "type" | "requestId">,
+  ) {
+    if (!this.lastServerInfoMessage?.features?.delegatedWorkspaceScriptStart)
+      throw new Error("Connected host does not support delegated script starts; update that host.");
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.delegated.script.start.response">({
+      message: { type: "workspace.delegated.script.start.request", ...input },
+      timeout: 25_000,
+    });
+  }
+
   async previewWorkspaceCleanup(
     input: Pick<
       Extract<SessionInboundMessage, { type: "workspace.cleanup.preview.request" }>,

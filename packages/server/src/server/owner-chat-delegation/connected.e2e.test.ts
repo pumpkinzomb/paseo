@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { link, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHostClient } from "@getpaseo/client/node";
@@ -366,7 +367,12 @@ test(
       expect(data.isError, JSON.stringify(data)).not.toBe(true);
       expect(data.structuredContent).toMatchObject({
         ...ids,
-        result: { ...read, text: expected, startLine: 1 },
+        result: {
+          ...read,
+          text: expected,
+          startLine: 1,
+          sha256: createHash("sha256").update(expected).digest("hex"),
+        },
       });
       expect(JSON.stringify(data)).not.toContain(grant.credential);
       expect((await call(unbound, read)).isError).toBe(true);
@@ -436,6 +442,75 @@ test(
           .result,
       ).toEqual({ removed: true });
       expect((await call(bound, read)).isError).toBe(true);
+      const start = (client: Client, scriptName = "review-probe", overrides = {}) =>
+        client.callTool({
+          name: "start_delegated_workspace_script",
+          arguments: { ...ids, scriptName, ...overrides },
+        });
+      expect((await start(bound)).isError).toBe(true);
+      const config = join(repo, "paseo.json");
+      const approvedConfig = JSON.stringify({
+        scripts: {
+          "review-probe": { type: "script", command: "printf verified > delegated-probe.txt" },
+          "other-probe": { type: "script", command: "printf wrong > delegated-other.txt" },
+        },
+      });
+      await writeFile(config, approvedConfig);
+      const scriptCommand = `이 리드에게 "맥미니"의 "FileFixture" 프로젝트 안의 "${remote.id}"에 등록된 "review-probe" 실행을 맡겨줘.`;
+      await expect(source.sendAgentMessage(lead.id, scriptCommand)).rejects.toThrow("소유자");
+      expect(endpoint).toHaveBeenCalledTimes(1);
+      await bookOwner.sendAgentMessage(lead.id, scriptCommand, {
+        messageId: "44444444-4444-4444-8444-444444444444",
+      });
+      expect(endpoint).toHaveBeenCalledTimes(2);
+      const scriptGrant = captured!;
+      if (!scriptGrant || !("credential" in scriptGrant))
+        throw Error("Expected exact script grant");
+      expect(scriptGrant.grant.scope).toMatchObject({
+        target: { projectId: target.projectId, workspaceId: remote.id, scriptName: "review-probe" },
+        action: "workspace.script.start",
+      });
+      expect((await call(bound, read)).isError).toBe(true);
+      expect((await start(bound, "other-probe")).isError).toBe(true);
+      expect((await start(workerMcp)).isError).toBe(true);
+      expect((await start(bound, "review-probe", { command: "not allowed" })).isError).toBe(true);
+      await expect(
+        denied.startDelegatedWorkspaceScript({
+          scope: scriptGrant.grant.scope,
+          credential: scriptGrant.credential,
+        }),
+      ).rejects.toMatchObject({ code: "access_denied" });
+      await writeFile(config, approvedConfig.replace("printf verified", "printf changed"));
+      const changed = await start(bound);
+      expect(changed.isError).toBe(true);
+      expect(JSON.stringify(changed)).toContain("script or its workspace changed");
+      await expect(readFile(join(repo, "delegated-probe.txt"), "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      await writeFile(config, approvedConfig);
+      const started = await start(bound);
+      expect(started.isError, JSON.stringify(started)).not.toBe(true);
+      expect(started.structuredContent).toMatchObject({
+        ...ids,
+        script: { scriptName: "review-probe" },
+      });
+      await expect
+        .poll(() => readFile(join(repo, "delegated-probe.txt"), "utf8").catch(() => null), {
+          timeout: 10_000,
+        })
+        .toBe("verified");
+      await expect(readFile(join(repo, "delegated-other.txt"), "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(
+        (
+          await miniOwner.manageDelegatedOperation({
+            kind: "revoke",
+            grantId: scriptGrant.grant.grantId,
+          })
+        ).result,
+      ).toEqual({ removed: true });
+      expect((await start(bound)).isError).toBe(true);
       expect(await readFile(join(repo, "src", "test.ts"), "utf8")).toBe(expected);
     } finally {
       endpoint.mockReset();

@@ -1,6 +1,7 @@
 import { runReviewedMacWorkspaceCommand } from "../providers/workspace-command-review.js";
 import { homedir } from "node:os";
 import { join as pathJoin } from "node:path";
+import { startPinnedDelegatedWorkspaceScript } from "./delegated-workspace-script.js";
 import { inspectDelegatedWorkspaceFiles } from "./delegated-workspace-files.js";
 import { inspectLocalProject } from "./inspect-local-project.js";
 import { depositPassiveLeadNote, listPassiveLeadNotes } from "../passive-lead-notes.js";
@@ -2555,7 +2556,7 @@ function createToolCatalog(
             const result = await inspectDelegatedWorkspaceFiles({
               projectRegistry, workspaceRegistry, signal,
               assertGrant: () => {
-                const pin = control.readGrantPin(credential, granted);
+                const pin = control.workspaceGrantPin(credential, granted, "workspace.files.read");
                 if (!pin) throw new PaseoToolInputError("A current exact owner read grant is required.");
                 return pin;
               },
@@ -2582,6 +2583,64 @@ function createToolCatalog(
           reply.projectId !== projectId || reply.workspaceId !== workspaceId ||
           reply.result.kind !== query.kind || reply.result.relativePath !== query.relativePath)
         throw new PaseoToolInputError("The read scope changed during inspection.");
+      return { content: [], structuredContent: ensureValidJson({ serverId: destination, ...reply }) };
+    },
+  );
+
+  registerTool(
+    "start_delegated_workspace_script",
+    {
+      title: "Start an exact owner-delegated registered script",
+      description:
+        "Start only one named trusted paseo.json script with a current exact owner execution grant. Use list_workspaces and list_workspace_scripts to determine scope and script name. Omit serverId on this host, or pass the connected host ID. File read or edit grants do not authorize this. Never provide a shell command. Changed script configuration requires a new grant.",
+      inputSchema: z.strictObject({
+        serverId: z.string().min(1).max(256).optional(),
+        projectId: z.string().min(1).max(256),
+        workspaceId: z.string().min(1).max(256),
+        scriptName: z.string().min(1).max(120),
+      }),
+      outputSchema: {
+        serverId: z.string(),
+        projectId: z.string(),
+        workspaceId: z.string(),
+        script: WorkspaceScriptPayloadSchema.pick({ scriptName: true, lifecycle: true, terminalId: true }),
+      },
+    },
+    async ({ serverId, projectId, workspaceId, scriptName }, context) => {
+      const destination = serverId ?? options.serverId;
+      const { delegatedOperationControl: control, projectRegistry, workspaceRegistry } = options;
+      if (!destination || !control || !callerAgentId || scope !== "agent" ||
+          !(await authenticatedProjectLeadForDelegation()))
+        throw new PaseoToolInputError("An authenticated Lead and exact workspace execution grant are required.");
+      const reply = await control.runForBoundAgent(callerAgentId, {
+        action: "workspace.script.start",
+        target: { destinationServerId: destination, projectId, workspaceId, scriptName },
+      }, async (credential, granted) => {
+        if (destination === options.serverId) {
+          if (!projectRegistry || !workspaceRegistry || !workspaceScripts)
+            throw new PaseoToolInputError("Registered workspace scripts are unavailable on this host.");
+          const script = await startPinnedDelegatedWorkspaceScript({
+            projectRegistry, workspaceRegistry, scripts: workspaceScripts,
+            assertGrant: () => {
+              context.signal?.throwIfAborted();
+              const pin = control.workspaceGrantPin(credential, granted, "workspace.script.start");
+              if (!pin) throw new PaseoToolInputError("A current exact owner execution grant is required.");
+              return pin;
+            },
+          }, { projectId, workspaceId, scriptName });
+          return { projectId, workspaceId, script };
+        }
+        const hosts = options.hosts?.();
+        if (!hosts?.useConfidential)
+          throw new PaseoToolInputError("Protected connected host access is unavailable.");
+        return hosts.useConfidential(destination, async (client) => {
+          const { requestId: _requestId, ...value } =
+            await client.startDelegatedWorkspaceScript({ scope: granted, credential });
+          return value;
+        }, context.signal, ["workspace.write"]);
+      });
+      if (reply.projectId !== projectId || reply.workspaceId !== workspaceId || reply.script.scriptName !== scriptName)
+        throw new PaseoToolInputError("The destination returned a different script scope. Do not retry.");
       return { content: [], structuredContent: ensureValidJson({ serverId: destination, ...reply }) };
     },
   );

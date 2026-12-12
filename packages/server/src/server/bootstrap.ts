@@ -1,3 +1,4 @@
+import { captureDelegatedWorkspaceScriptPin } from "./agent/tools/delegated-workspace-script.js";
 import { captureDelegatedWorkspaceReadPin } from "./agent/tools/delegated-workspace-files.js";
 import { OwnerDelegatedOperationControl } from "./agent/owner-delegated-operation-control.js";
 import { recoverTaskCompletion } from "./workspace-task-finalization.js";
@@ -1902,9 +1903,14 @@ async function assemblePaseoDaemon({
       }
       return true;
     },
-    captureReadTarget: async (target) => {
+    captureWorkspaceTarget: async ({ action, target }) => {
       if (!projectRegistry || !workspaceRegistry) throw Error("Workspace registry unavailable");
-      return captureDelegatedWorkspaceReadPin({ projectRegistry, workspaceRegistry }, target);
+      const deps = { projectRegistry, workspaceRegistry };
+      if (action === "workspace.script.start") {
+        if (!target.scriptName) throw Error("An exact registered script is required.");
+        return captureDelegatedWorkspaceScriptPin(deps, { ...target, scriptName: target.scriptName });
+      }
+      return captureDelegatedWorkspaceReadPin(deps, target);
     },
     registeredLead: async (id) => {
       const record = await agentStorage.get(id);

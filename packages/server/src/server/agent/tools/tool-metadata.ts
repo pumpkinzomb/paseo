@@ -104,6 +104,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.read",
   },
+  start_delegated_workspace_script: {
+    runtimeApproval: "owner_delegated",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
   inspect_workspace_files: {
     runtimeApproval: "scoped_read",
     group: "orchestration",

@@ -58,7 +58,7 @@ export function runtimePaseoApprovalTools(config: AgentSessionConfig, modeId: st
     if (cap.runtimeApproval === "sandboxed_workspace")
       return modeId === "agent" && cap.permission === "workspace.write";
     // These handlers check live owner scope or store only a passive message.
-    // Neither class includes shell commands or starting a general agent turn.
+    // Neither class includes arbitrary commands or starting a general agent turn.
     return cap.runtimeApproval === "owner_delegated" || cap.runtimeApproval === "scoped_delivery";
   });
   if (!config.toolPolicy?.preapproved.length) return tools;

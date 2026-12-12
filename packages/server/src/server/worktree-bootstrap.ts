@@ -1,3 +1,4 @@
+import type { PaseoConfig } from "@getpaseo/protocol/paseo-config-schema";
 import type { Logger } from "pino";
 import type { TerminalManager } from "../terminal/terminal-manager.js";
 import type { TerminalSession } from "../terminal/terminal.js";
@@ -367,6 +368,7 @@ export interface SpawnWorkspaceScriptOptions {
   globalServicePorts?: PaseoServicePortAllocation;
   logger?: Logger;
   onLifecycleChanged?: () => void;
+  assertApprovedDefinition?: (repoRoot: string, configuration: PaseoConfig | null) => Promise<void>;
 }
 
 interface ServiceScriptSetupResult {
@@ -509,6 +511,7 @@ export async function spawnWorkspaceScript(
     globalServicePorts,
     logger,
     onLifecycleChanged,
+    assertApprovedDefinition,
   } = options;
   const configResult = await readPaseoConfig(repoRoot);
   if (!configResult.ok) {
@@ -520,11 +523,15 @@ export async function spawnWorkspaceScript(
     throw new Error(`Script '${scriptName}' is not configured in paseo.json`);
   }
 
+  // A delegated launch must prove that the exact parsed configuration being
+  // used here is the one the owner authorized, before any runtime effects.
+  if (assertApprovedDefinition) await assertApprovedDefinition(repoRoot, configResult.config);
   const serviceScript = isServiceScript(config);
   const scriptType = serviceScript ? "service" : "script";
   let port: number | null = null;
   let runtimeRegistered = false;
   let disposeLifecycleListeners: (() => void) | null = null;
+  let newlyOpenedDelegatedTerminalId: string | undefined;
 
   try {
     if (runtimeStore.isRunning({ workspaceId, scriptName })) {
@@ -552,7 +559,8 @@ export async function spawnWorkspaceScript(
 
     const { terminal, reusableTerminal } = await acquireWorkspaceScriptTerminal({
       serviceScript,
-      existingRuntimeEntry,
+      // A previous interactive shell may have changed its cwd.
+      existingRuntimeEntry: assertApprovedDefinition ? undefined : existingRuntimeEntry,
       terminalManager,
       repoRoot,
       workspaceId,
@@ -561,6 +569,8 @@ export async function spawnWorkspaceScript(
       env,
     });
 
+    if (assertApprovedDefinition && !reusableTerminal)
+      newlyOpenedDelegatedTerminalId = terminal.id;
     runtimeStore.set({
       workspaceId,
       scriptName,
@@ -625,6 +635,7 @@ export async function spawnWorkspaceScript(
     if (!reusableTerminal) {
       await waitForTerminalBootstrapReadiness(terminal);
     }
+    if (assertApprovedDefinition) await assertApprovedDefinition(repoRoot, configResult.config);
     terminal.send({ type: "input", data: `${config.command}\r` });
 
     logger?.info(
@@ -645,6 +656,8 @@ export async function spawnWorkspaceScript(
     };
   } catch (error) {
     disposeLifecycleListeners?.();
+    if (newlyOpenedDelegatedTerminalId)
+      await terminalManager.killTerminalAndWait(newlyOpenedDelegatedTerminalId).catch(() => {});
     if (serviceScript) {
       void closeServiceTunnel(tunnelManager, workspaceId, scriptName);
     }
