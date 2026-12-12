@@ -81,6 +81,9 @@ describe("protected outcome subscription", () => {
     expect(f.sendUpdate).not.toHaveBeenCalled();
     expect(RemoteTaskOutcomeEventSchema.safeParse(f.row("b", { requestId: randomUUID() })).success).toBe(false);
     expect(RemoteTaskOutcomeEventSchema.safeParse(f.row("b", { event: "permission-required" })).success).toBe(false);
+    expect(RemoteTaskOutcomeEventSchema.safeParse(f.row("b", {
+      event: "permission-required", requestId: "permission-codex-native",
+    })).success).toBe(true);
     expect(RemoteTaskOutcomeEventSchema.safeParse({ ...f.row("b"), text: "untrusted" }).success).toBe(false);
   });
 });
