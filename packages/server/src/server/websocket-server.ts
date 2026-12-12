@@ -1,3 +1,4 @@
+import { RemoteAssignmentReceipts } from "./agent/remote-assignment-receipts.js";
 import { verifyRemoteWorkspaceTaskProof } from "./agent/remote-workspace-task-proof.js";
 import {
   FrameTransport,
@@ -769,6 +770,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly isolatedOwnerStorageProjectIds: readonly string[];
   private readonly durableContextRecovery: boolean;
   readonly projectLeadReports: ProjectLeadReports;
+  readonly remoteAssignmentReceipts: RemoteAssignmentReceipts;
   private readonly ownerMemory: OwnerMemory;
   private unsubscribeMemoryCompaction?: () => void;
   private readonly proactiveSuggestions: ProactiveSuggestions;
@@ -1108,6 +1110,7 @@ export class VoiceAssistantWebSocketServer {
     this.workspaceAutoName = workspaceAutoName;
     this.downloadTokenStore = downloadTokenStore;
     this.paseoHome = paseoHome;
+    this.remoteAssignmentReceipts = new RemoteAssignmentReceipts(join(paseoHome, "remote-assignment-receipts"));
     this.connectedHosts = new ConnectedHosts(paseoHome, {
       serverId,
       label: getHostName(),
@@ -3889,7 +3892,10 @@ export class VoiceAssistantWebSocketServer {
     activeConnection: SessionConnection,
     message: Extract<WSInboundMessage, { type: "session" }>,
   ): Promise<void> {
-    if (message.message.type === "workspace.task.observe.prove.request") {
+    if (
+      message.message.type === "workspace.task.observe.prove.request" ||
+      message.message.type === "workspace.task.observe.dispatch.request"
+    ) {
       const request = message.message;
       const { session } = activeConnection;
       await session.delivery.request(ws, request, async () => {
@@ -3919,17 +3925,60 @@ export class VoiceAssistantWebSocketServer {
           assertProtectedRouteCurrent();
           const control = this.delegatedOperationControl;
           if (!control) throw Error("Task proof service unavailable");
-          await verifyRemoteWorkspaceTaskProof({
+          const verify = (guard: () => void) => verifyRemoteWorkspaceTaskProof({
             localServerId: this.serverId,
             connection: { serverId: decodeURIComponent(parts[2]!), conduit },
-            assertProtectedRouteCurrent,
+            assertProtectedRouteCurrent: guard,
             reports: this.projectLeadReports,
             verifyRemoteWorkspaceTask: (...args) => control.verifyRemoteWorkspaceTask(...args),
           }, request);
-          void session.delivery.reply({
-            type: "workspace.task.observe.prove.response",
-            payload: { requestId: request.requestId, verified: true },
-          });
+          const proof = await verify(assertProtectedRouteCurrent);
+          if (request.type === "workspace.task.observe.prove.request") {
+            void session.delivery.reply({
+              type: "workspace.task.observe.prove.response",
+              payload: { requestId: request.requestId, verified: true },
+            });
+            return;
+          }
+          const release = this.agentManager.updateAdmission?.enter();
+          if (this.agentManager.updateAdmission && !release) throw Error("Safe update in progress");
+          const { assignmentId, prompt, leadAgentId } = request;
+          try {
+            const journal = this.remoteAssignmentReceipts;
+            const staged = journal.stage(proof, assignmentId, prompt);
+            if (!staged.existing) {
+              const assertQueuedGrantCurrent = () => {
+                if (this.connectionLifecycle !== "accepting") throw Error("Daemon is not accepting tasks");
+              };
+              // The native closure never goes into queue persistence. Recovered unaccepted
+              // guarded work cannot run without fresh authorization.
+              const queued = await this.agentMessages.enqueue({
+                recipientId: leadAgentId,
+                messageId: assignmentId,
+                text: prompt,
+                source: { kind: "agent-message", agentId: proof.managerAgentId, serverId: proof.managerServerId },
+                activeTurnBehavior: "queue",
+                clearPendingPermissions: false,
+                unarchive: false,
+                validateBeforeDispatch: async () => { await verify(assertQueuedGrantCurrent); },
+                onDispatch: (disposition) => {
+                  const turnId = this.agentManager.getAgent(leadAgentId)?.activeForegroundTurnId;
+                  if (disposition !== "turn_started") journal.update(assignmentId, "rejected");
+                  else if (turnId) journal.accept(assignmentId, turnId);
+                  else journal.markUncertain(assignmentId);
+                },
+              });
+              void queued.dispatched.catch(() => journal.update(assignmentId, "rejected")).catch(() => {});
+              journal.update(assignmentId, "queued");
+            }
+            const state = journal.read(assignmentId)?.state ?? "outcome_unknown";
+            void session.delivery.reply({
+              type: "workspace.task.observe.dispatch.response",
+              payload: { requestId: request.requestId, assignmentId, state },
+            });
+          } finally {
+            release?.();
+          }
         } catch {
           void session.delivery.reply({
             type: "rpc_error",

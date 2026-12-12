@@ -2401,6 +2401,19 @@ export const RemoteWorkspaceTaskProofRequestSchema = z.strictObject({
   bindingId: z.string().regex(/^[a-f0-9-]{32,64}$/u),
   leadAgentId: z.uuid(),
 });
+export const RemoteWorkspaceTaskDispatchRequestSchema = RemoteWorkspaceTaskProofRequestSchema.extend({
+  type: z.literal("workspace.task.observe.dispatch.request"),
+  assignmentId: z.uuid(),
+  prompt: z.string().trim().min(1).max(16000),
+});
+export const RemoteWorkspaceTaskDispatchResponseSchema = z.strictObject({
+  type: z.literal("workspace.task.observe.dispatch.response"),
+  payload: z.strictObject({
+    requestId: z.string(),
+    assignmentId: z.uuid(),
+    state: z.enum(["outcome_unknown", "queued", "rejected", "accepted"]),
+  }),
+});
 export const RemoteWorkspaceTaskProofResponseSchema = z.strictObject({
   type: z.literal("workspace.task.observe.prove.response"),
   payload: z.strictObject({ requestId: z.string(), verified: z.literal(true) }),
@@ -5159,6 +5172,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCleanupPreviewRequestSchema,
   DelegatedWorkspaceFilesRequestSchema,
   RemoteWorkspaceTaskProofRequestSchema,
+  RemoteWorkspaceTaskDispatchRequestSchema,
   DelegatedWorkspaceEditRequestSchema,
   WorkspaceCleanupArchiveRequestSchema,
   WorkspaceCleanupCheckoutArchiveRequestSchema,
@@ -9836,6 +9850,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCleanupPreviewResponseSchema,
   DelegatedWorkspaceFilesResponseSchema,
   RemoteWorkspaceTaskProofResponseSchema,
+  RemoteWorkspaceTaskDispatchResponseSchema,
   DelegatedWorkspaceEditResponseSchema,
   WorkspaceCleanupArchiveResponseSchema,
   WorkspaceCleanupCheckoutArchiveResponseSchema,

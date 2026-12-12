@@ -9,8 +9,17 @@ import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { ConnectedHosts } from "../connected-hosts/index.js";
 import { createToolHosts } from "../agent/host-operations/index.js";
 
-test("remote task proof verifies only on exact protected linked daemon route", { timeout: 60_000 }, async () => {
-  const agentClients = createTestAgentClients();
+test("a protected linked task is queued then recorded only after actual provider turn acceptance", { timeout: 60_000 }, async () => {
+  const starts: string[] = [];
+  let releaseExisting!: () => void;
+  const busy = new Promise<void>((resolve) => { releaseExisting = resolve; });
+  let releaseAssigned!: () => void;
+  const assigned = new Promise<void>((resolve) => { releaseAssigned = resolve; });
+  const agentClients = createTestAgentClients({
+    onStartTurn: (prompt) => starts.push(String(prompt)),
+    beforeTurnComplete: (prompt) => String(prompt).includes("hold-existing") ? busy :
+      String(prompt).includes("hold-assignment") ? assigned : Promise.resolve(),
+  });
   const book = await createTestPaseoDaemon({ agentClients });
   const mini = await createTestPaseoDaemon({ agentClients });
   const direct = (daemon: TestPaseoDaemon) => createHostClient(`127.0.0.1:${daemon.port}`, {
@@ -68,9 +77,43 @@ test("remote task proof verifies only on exact protected linked daemon route", {
     await expect(prove({ ...request, bindingId: randomUUID() })).rejects.toMatchObject({ code: "permission_denied" });
     await expect(prove({ ...request, scope: readScope })).rejects.toMatchObject({ code: "permission_denied" });
     await expect(prove()).resolves.toMatchObject({ verified: true });
+    const dispatch = (extra: { assignmentId: string; prompt: string }) => hosts.useConfidential!(
+      destination, (client) => client.dispatchRemoteWorkspaceTask({ ...request, ...extra }),
+      undefined, ["workspace.write"],
+    );
+    const tracked = { assignmentId: randomUUID(), prompt: "hold-assignment" };
+    const readReceipt = (id: string) =>
+      readFile(join(mini.paseoHome, "remote-assignment-receipts", `${id}.json`), "utf8")
+        .then((json) => JSON.parse(json) as { state: string; turnId?: string; proof: unknown })
+        .catch(() => null);
+    await b.sendAgentMessage(lead.id, "hold-existing");
+    await expect.poll(() => starts.some((text) => text.includes("hold-existing"))).toBe(true);
+    await expect(dispatch(tracked)).resolves.toMatchObject({ state: "queued" });
+    await expect(dispatch(tracked)).resolves.toMatchObject({ state: "queued" });
+    await expect(dispatch({ ...tracked, prompt: "Different task" })).rejects.toMatchObject({ code: "permission_denied" });
+    expect(starts.some((text) => text.includes(tracked.prompt))).toBe(false);
+    expect(await readReceipt(tracked.assignmentId)).toMatchObject({ state: "queued" });
+    releaseExisting();
+    await expect.poll(() => readReceipt(tracked.assignmentId), { timeout: 15000 }).toMatchObject({
+      state: "accepted", turnId: expect.any(String),
+      proof: { managerAgentId: manager.id, leadAgentId: lead.id, leadWorkspaceId: workspaceId, projectId },
+    });
+    expect(starts.filter((text) => text.includes(tracked.prompt))).toHaveLength(1);
+    expect(JSON.stringify(await readReceipt(tracked.assignmentId))).not.toContain(credential);
+    expect(JSON.stringify(await readReceipt(tracked.assignmentId))).not.toContain(tracked.prompt);
+    await expect(dispatch(tracked)).resolves.toMatchObject({ state: "accepted" });
+    const revoked = { assignmentId: randomUUID(), prompt: "revoked-before-dispatch" };
+    await expect(dispatch(revoked)).resolves.toMatchObject({ state: "queued" });
     await b.manageDelegatedOperation({ kind: "revoke", grantId: grant.grantId });
     await expect(prove()).rejects.toMatchObject({ code: "permission_denied" });
+    releaseAssigned();
+    await expect.poll(() => readReceipt(revoked.assignmentId), { timeout: 15000 }).toMatchObject({
+      state: "rejected",
+    });
+    expect(starts.some((text) => text.includes(revoked.prompt))).toBe(false);
   } finally {
+    releaseExisting();
+    releaseAssigned();
     await Promise.allSettled([a.close(), b.close(), transport.close()]);
     await Promise.allSettled([book.close(), mini.close(), rm(directory, { recursive: true, force: true })]);
   }
