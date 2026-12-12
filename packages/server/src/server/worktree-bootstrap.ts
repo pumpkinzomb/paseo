@@ -560,7 +560,7 @@ export async function spawnWorkspaceScript(
     const { terminal, reusableTerminal } = await acquireWorkspaceScriptTerminal({
       serviceScript,
       // A previous interactive shell may have changed its cwd.
-      existingRuntimeEntry: assertApprovedDefinition ? undefined : existingRuntimeEntry,
+      existingRuntimeEntry: assertApprovedDefinition ? null : existingRuntimeEntry,
       terminalManager,
       repoRoot,
       workspaceId,
