@@ -1,3 +1,4 @@
+import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { createManagementOutcomes } from "./agent/finish-subscriptions/internal/management-outcomes.js";
 import { captureDelegatedWorkspaceScriptPin } from "./agent/tools/delegated-workspace-script.js";
 import { captureDelegatedWorkspaceReadPin } from "./agent/tools/delegated-workspace-files.js";
@@ -1812,13 +1813,24 @@ async function assemblePaseoDaemon({
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
       return wsServer.agentMessages;
     },
-    verify: async (pin) => {
-      if (pin.serverId !== serverId) return false;
-      const current = await finishSubscriptions.resolveManagementAssignment(pin.leadAgentId, pin.id);
-      return Boolean(current && current.managerAgentId === pin.managerAgentId &&
-        current.leadAgentId === pin.leadAgentId && current.serverId === pin.serverId &&
-        current.leadWorkspaceId === pin.leadWorkspaceId && current.projectId === pin.projectId);
+    verify: (pin) => pin.serverId === serverId
+      ? finishSubscriptions.managementAssignmentCurrent(pin)
+      : Promise.resolve(false),
+    verifyWorker: async (outcome) => {
+      const stored = await agentStorage.get(outcome.childAgentId);
+      if (!stored || stored.workspaceId !== outcome.childWorkspaceId || stored.internal || stored.background)
+        return false;
+      const parent = getParentAddressFromLabels(stored.labels, serverId);
+      if (parent?.serverId !== serverId || parent.agentId !== outcome.pin.leadAgentId)
+        return false;
+      const workspace = await workspaceRegistry.get(outcome.childWorkspaceId);
+      return Boolean(workspace && workspace.projectId === outcome.pin.projectId &&
+        workspace.archivedAt === null && !workspace.untrustedSource);
     },
+    isManagerRunning: (agentId) => agentManager.hasInFlightRun(agentId),
+    wasDelivered: (agentId, messageId) => wsServer?.messageReceipts.wasCompleted({
+      agentId, messageId, fingerprint: messageId,
+    }) ?? Promise.resolve(false),
     hasLivePermission: (childAgentId, requestId) =>
       agentManager.getAgent(childAgentId)?.pendingPermissions.has(requestId) ?? false,
     onError: (err) => logger.warn({ err }, "Could not offer addressed worker outcome"),

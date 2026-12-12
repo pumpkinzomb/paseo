@@ -320,7 +320,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   ) {
     const assignment = record.managementAssignment;
     if (!assignment || !deps.managementOutcomes || notice.pendingWork || notice.followLimit ||
-      !notice.result?.final || record.callerAgentId !== assignment.leadAgentId) return;
+      !notice.result?.final?.workspaceId || record.callerAgentId !== assignment.leadAgentId) return;
     const workerHost = record.serverId ?? deps.serverId;
     const parent = getParentAddressFromLabels(notice.result.final.labels, workerHost);
     if (parent?.serverId !== deps.serverId || parent.agentId !== record.callerAgentId) return;
@@ -329,6 +329,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       observationId: record.id,
       childAgentId: record.childAgentId,
       childServerId: workerHost,
+      childWorkspaceId: notice.result.final.workspaceId,
       event: finishNotificationEvents[notice.reason],
       ...(requestId ? { requestId } : {}),
     }).catch((err) => deps.logger.warn({ err }, "Could not record the addressed manager outcome"));

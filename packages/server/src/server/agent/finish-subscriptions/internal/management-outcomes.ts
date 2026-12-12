@@ -21,6 +21,7 @@ const outcomeSchema = z.object({
   observationId: z.string().min(1),
   childAgentId: z.string().min(1),
   childServerId: z.string().min(1),
+  childWorkspaceId: z.string().min(1),
   event: z.enum(["finished", "errored", "permission-required", "closed"]),
   requestId: z.string().min(1).optional(),
   createdAt: z.number(),
@@ -28,7 +29,7 @@ const outcomeSchema = z.object({
   state: z.enum(["recorded", "offered", "handed_off", "handled"]),
 }).strict();
 type Outcome = z.infer<typeof outcomeSchema>;
-type NewOutcome = Pick<Outcome, "pin" | "observationId" | "childAgentId" | "childServerId" | "event" | "requestId">;
+type NewOutcome = Pick<Outcome, "pin" | "observationId" | "childAgentId" | "childServerId" | "childWorkspaceId" | "event" | "requestId">;
 const retentionMs = 7 * 24 * 60 * 60_000;
 const messageId = (row: Outcome) => `manager-outcome:${row.id}:${row.attempts}`;
 
@@ -36,7 +37,10 @@ export function createManagementOutcomes(deps: {
   paseoHome: string;
   messages(): FinishMessages;
   verify(pin: Pin): Promise<boolean>;
+  verifyWorker?(outcome: NewOutcome): Promise<boolean>;
   hasLivePermission?(childAgentId: string, requestId: string): boolean;
+  isManagerRunning?(agentId: string): boolean;
+  wasDelivered?(recipientId: string, messageId: string): Promise<boolean>;
   now?(): number;
   onError(error: unknown): void;
 }) {
@@ -47,6 +51,7 @@ export function createManagementOutcomes(deps: {
   let closed = false;
   const suspended = new Set<string>();
   const active = new Set<string>();
+  const settlementEpochs = new Map<string, number>();
 
   async function load() {
     if (data) return data;
@@ -74,6 +79,10 @@ export function createManagementOutcomes(deps: {
     return operation;
   }
 
+  async function currentAuthority(row: NewOutcome) {
+    return await deps.verify(row.pin) && (await deps.verifyWorker?.(row) ?? true);
+  }
+
   async function handoff(id: string, attempt: number) {
     if (closed) return;
     await transaction((rows) => {
@@ -89,9 +98,15 @@ export function createManagementOutcomes(deps: {
       const current = await transaction((rows) => rows.find((row) => row.id === id));
       if (!current || current.state === "handled" || current.attempts >= 2 ||
         (firstOnly && current.attempts !== 0) || suspended.has(current.pin.managerAgentId) ||
-        !(await deps.verify(current.pin))) return;
+        !(await currentAuthority(current))) return;
 
       if (current.attempts && deps.messages().dispatchOf(current.pin.managerAgentId, messageId(current))) return;
+      if (current.state === "offered") {
+        // Absence of a queue entry is not proof of provider acceptance. After
+        // transport loss/restart, only the exact saved receipt permits reoffer.
+        if (!(await deps.wasDelivered?.(current.pin.managerAgentId, messageId(current)))) return;
+        await handoff(id, current.attempts);
+      }
 
       const reserved = await transaction((rows) => {
         const row = rows.find((item) => item.id === id);
@@ -108,18 +123,23 @@ export function createManagementOutcomes(deps: {
         const live = await transaction((rows) => rows.find((row) => row.id === id));
         if (!live || live.attempts !== reserved.attempts || live.state === "handled" ||
           closed || suspended.has(reserved.pin.managerAgentId) ||
-          !(await deps.verify(reserved.pin)) ||
+          !(await currentAuthority(reserved)) ||
           (reserved.requestId && deps.hasLivePermission &&
             !deps.hasLivePermission(reserved.childAgentId, reserved.requestId)))
           throw Error("This manager outcome is no longer authorized or its request has resolved.");
       };
       await valid();
+      if (settlementEpochs.size >= 4096 && !settlementEpochs.has(reserved.pin.managerAgentId))
+        settlementEpochs.delete(settlementEpochs.keys().next().value!);
+      const settlementEpoch = settlementEpochs.get(reserved.pin.managerAgentId) ?? 0;
+      settlementEpochs.set(reserved.pin.managerAgentId, settlementEpoch);
       const outcome = reserved.event === "permission-required"
         ? "A worker is blocked by an exact live permission request. Review only if the existing project policy authorizes it; otherwise show the original card once. Acknowledging this reminder does not allow or deny the request."
         : "A worker reached a terminal outcome. Check its exact session result and update the assigned work before marking the event handled.";
       const receipt = await deps.messages().enqueue({
         recipientId: reserved.pin.managerAgentId,
         messageId: messageId(reserved),
+        fingerprint: messageId(reserved),
         source: {
           kind: "agent-notification",
           event: reserved.event,
@@ -127,13 +147,20 @@ export function createManagementOutcomes(deps: {
           serverId: reserved.childServerId,
           ...(reserved.requestId ? { permissionRequestId: reserved.requestId } : {}),
         },
-        text: `${outcome}\nOutcome ID: ${id}\nAssignment: ${reserved.pin.id}\nWorker: ${reserved.childAgentId}\nHost: ${reserved.childServerId}${reserved.requestId ? `\nRequest: ${reserved.requestId}` : ""}\nUse list_management_outcomes for unresolved items and acknowledge_management_outcome when handled. Do not repeat a blocked or rejected operation.`,
+        text: `${outcome}\nOutcome ID: ${id}\nAssignment: ${reserved.pin.id}\nWorker: ${reserved.childAgentId}\nHost: ${reserved.childServerId}${reserved.requestId ? `\nRequest: ${reserved.requestId}` : ""}\nUse list_management_outcomes for unresolved items and acknowledge_management_outcome when handled. Do not repeat a blocked or rejected operation, or rerun work to acknowledge an outcome. Verify actual state first.`,
         activeTurnBehavior: "queue",
         validateBeforeDispatch: valid,
         unarchive: false,
       });
       void receipt.dispatched.then(
-        () => handoff(id, reserved.attempts),
+        async () => {
+          await handoff(id, reserved.attempts);
+          // Very fast provider turns can finish before the queue commits its
+          // handoff receipt. Preserve that already-observed safe boundary.
+          if (deps.isManagerRunning && !deps.isManagerRunning(reserved.pin.managerAgentId) &&
+            (settlementEpochs.get(reserved.pin.managerAgentId) ?? 0) > settlementEpoch)
+            await offer(id);
+        },
         () => undefined,
       ).catch(deps.onError);
     } finally { active.delete(id); }
@@ -144,10 +171,10 @@ export function createManagementOutcomes(deps: {
       if (closed) return;
       // Assignment provenance does not establish cross-host worker identity.
       // This path only forwards a worker observed by the authoritative host.
-      if (input.childServerId !== input.pin.serverId || !(await deps.verify(input.pin)) ||
+      if (input.childServerId !== input.pin.serverId || !(await currentAuthority(input)) ||
         (input.requestId && deps.hasLivePermission && !deps.hasLivePermission(input.childAgentId, input.requestId))) return;
       const id = createHash("sha256").update(JSON.stringify([
-        input.pin.id, input.childServerId, input.childAgentId, input.event, input.requestId ?? input.observationId,
+        input.pin.id, input.childServerId, input.childAgentId, input.childWorkspaceId, input.event, input.requestId ?? input.observationId,
       ])).digest("hex");
       await transaction((rows) => {
         if (rows.some((row) => row.id === id) || rows.length >= 4096) return;
@@ -172,7 +199,7 @@ export function createManagementOutcomes(deps: {
         row.pin.managerAgentId === managerAgentId && row.state !== "handled").slice(0, 16));
       const visible = await Promise.all(rows.map(async (row) =>
         (!row.requestId || !deps.hasLivePermission || deps.hasLivePermission(row.childAgentId, row.requestId)) &&
-        await deps.verify(row.pin)));
+        await currentAuthority(row)));
       return rows.filter((_row, index) => visible[index]).map((row) => ({
         id: row.id, childAgentId: row.childAgentId, childServerId: row.childServerId,
         event: row.event, requestId: row.requestId, state: row.state, attempts: row.attempts,
@@ -200,6 +227,8 @@ export function createManagementOutcomes(deps: {
     resume(managerAgentId: string) { suspended.delete(managerAgentId); },
     async settled(managerAgentId: string) {
       if (closed || suspended.has(managerAgentId)) return;
+      if (settlementEpochs.has(managerAgentId))
+        settlementEpochs.set(managerAgentId, settlementEpochs.get(managerAgentId)! + 1);
       const rows = await transaction((items) => items.filter((item) =>
         item.pin.managerAgentId === managerAgentId && item.state !== "handled" && item.attempts < 2));
       for (const row of rows.slice(0, 16)) await offer(row.id);

@@ -63,6 +63,13 @@ export class MessageReceipts {
     });
   }
 
+  /** True only for the exact persisted provider handoff, never inferred from queue absence. */
+  async wasCompleted(input: { agentId: string; messageId: string; fingerprint: string }): Promise<boolean> {
+    const receipt = await readReceipt(this.file(receiptKey(input)));
+    return Boolean(receipt?.state === "completed" &&
+      receipt.agentId === input.agentId && receipt.fingerprint === input.fingerprint);
+  }
+
   /** Records the delivery of an accepted message, so a client's retry reads as done. */
   complete(input: { agentId: string; messageId: string; fingerprint: string }): Promise<void> {
     const { agentId, fingerprint } = input;
