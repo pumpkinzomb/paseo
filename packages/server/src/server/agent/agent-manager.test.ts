@@ -13729,6 +13729,72 @@ test("idle runtime cleanup honors a provider veto and resumes the saved conversa
   }
 });
 
+test.each(["blank", "started", "other-error"] as const)(
+  "only re-creates a missing Cursor session when its Lead is untouched (%s)",
+  async (scenario) => {
+    const workdir = mkdtempSync(join(tmpdir(), "agent-manager-cursor-blank-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    const client = new (class extends TestAgentClient {
+      override async resumeSession(handle: AgentPersistenceHandle): Promise<AgentSession> {
+        throw Object.assign(
+          new Error(
+            scenario === "other-error"
+              ? "Invalid params: missing working directory"
+              : `Invalid params: Session "${handle.sessionId}" not found: Invalid params`,
+          ),
+          { code: -32602 },
+        );
+      }
+    })("cursor");
+    const manager = new AgentManager({ clients: { cursor: client }, registry: storage, logger });
+    try {
+      const agent = await manager.createAgent(
+        { provider: "cursor", cwd: workdir, model: "claude-sonnet-5-5" },
+        undefined,
+        { workspaceId: "cursor-blank-workspace", labels: { "paseo.role": "assistant" } },
+      );
+      if (scenario === "started") {
+        // The generic fake does not echo prompts the way Cursor ACP does.
+        const session = agent.session as TestAgentSession;
+        session.pushEvent({
+          type: "timeline",
+          provider: "cursor",
+          item: { type: "user_message", text: "An earlier message", messageId: "cursor-prompt" },
+        });
+        await manager.flush();
+      }
+      await manager.closeAgent(agent.id);
+      const deps = { agentManager: manager, agentStorage: storage, logger };
+      if (scenario !== "blank") {
+        await expect(ensureAgentLoaded(agent.id, deps)).rejects.toThrow("Invalid params");
+        expect(client.createdConfigs).toHaveLength(1);
+        expect((await storage.get(agent.id))?.persistence).toEqual(agent.persistence);
+      } else {
+        const [resumed, concurrent] = await Promise.all([
+          ensureAgentLoaded(agent.id, deps),
+          ensureAgentLoaded(agent.id, deps),
+        ]);
+        expect(concurrent.id).toBe(agent.id);
+        expect(resumed.createdAt).toEqual(agent.createdAt);
+        expect(resumed.labels).toEqual(agent.labels);
+        expect(resumed.persistence?.sessionId).not.toBe(agent.persistence?.sessionId);
+        expect(client.createdConfigs).toHaveLength(2);
+        expect(client.createdConfigs[1]).toMatchObject({
+          cwd: workdir,
+          model: "claude-sonnet-5-5",
+        });
+        await manager.runAgent(agent.id, "First message after reopening");
+        await manager.flush();
+        expect((await storage.get(agent.id))?.persistence).toEqual(resumed.persistence);
+      }
+    } finally {
+      for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+      await storage.flush();
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  },
+);
+
 test("idle agents remain resident until an explicit lifecycle action closes them", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-idle-residency-"));
   let closeCount = 0;

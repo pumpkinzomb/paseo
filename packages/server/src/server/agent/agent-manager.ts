@@ -3087,20 +3087,49 @@ export class AgentManager {
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
     const launchedOptions = this.launchOptionsFor({ client, own: storedConfig.providerOptions });
-    const session = await client.resumeSession(
-      handle,
-      providerLaunchConfig,
-      launchContext,
-      currentResumeOptions,
-    );
+    let replacementHandle: AgentPersistenceHandle | undefined;
+    const session = await client
+      .resumeSession(handle, providerLaunchConfig, launchContext, currentResumeOptions)
+      .catch(async (error: unknown) => {
+        // Cursor can issue a native session ID before it has saved anything to resume.
+        // Only replace the missing runtime of a proven-empty, app-owned Lead.
+        if (
+          handle.provider !== "cursor" ||
+          purpose !== "interactive" ||
+          resumeOptions?.purpose === "history" ||
+          !record ||
+          !isIndependentLead(record) ||
+          record.lastUserMessageAt != null ||
+          record.persistence?.sessionId !== handle.sessionId ||
+          !(error instanceof Error) ||
+          !("code" in error) ||
+          error.code !== -32602 ||
+          !error.message.includes(`Session "${handle.sessionId}" not found`)
+        ) {
+          throw error;
+        }
+        const head = await this.timeline.describe({ agentId: resolvedAgentId });
+        if (head?.seq !== 0 || head.rewind || head.providerSwitch) throw error;
+
+        const fresh = await client.createSession(providerLaunchConfig, launchContext);
+        const persistence = fresh.describePersistence();
+        if (!persistence || persistence.sessionId === handle.sessionId) {
+          await this.closeUnregisteredSession(fresh);
+          throw error;
+        }
+        replacementHandle = persistence;
+        this.logger.info({ agentId: resolvedAgentId }, "Reopened a blank Cursor Lead");
+        return fresh;
+      });
     if (purpose === "history") this.historySessions.add(session);
     if (launchConfig.detachedLeadProjectCwd)
       this.detachedLeadSessionDirectories.set(session, launchConfig.cwd);
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
     const effectiveResumeHandle =
-      purpose === "interactive" && session.persistenceUpdatedOnResume
+      replacementHandle ??
+      (purpose === "interactive" && session.persistenceUpdatedOnResume
         ? (session.describePersistence() ?? handle)
-        : handle;
+        : handle);
     const registered = await this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
       ...options,
