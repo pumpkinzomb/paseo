@@ -203,6 +203,8 @@ it("edits owner memory with the current revision and shows its source", async ()
   await screen.findByText("style");
   await screen.findByText("brief");
   expect(screen.getByText(/leadIdentity.memory.chatSource/)).toBeTruthy();
+  expect(screen.queryByTestId("lead-memory-editor")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
   fireEvent.click(screen.getByText("leadIdentity.memory.edit"));
   fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "two sentences" } });
   fireEvent.click(screen.getByText("leadIdentity.save"));
@@ -214,6 +216,7 @@ it("edits owner memory with the current revision and shows its source", async ()
       revision: 4,
     }),
   );
+  await waitFor(() => expect(screen.queryByTestId("lead-memory-editor")).toBeNull());
 });
 
 it("offers explicit public discovery opt-in and explains the official suggestion", async () => {
@@ -314,4 +317,20 @@ it("opens host memory directly and edits the loaded revision without loading ide
   );
   fireEvent.click(screen.getByText("Close"));
   expect(close).toHaveBeenCalled();
+});
+
+it("shows an empty memory state first and opens an add editor without saving on cancel", async () => {
+  state.memory.mockResolvedValue({ revision: 0, enabled: true, entries: [] });
+  render(<HostIdentity serverId="host" name="Mac" initialSection="memory" onClose={vi.fn()} />);
+  expect(await screen.findByTestId("lead-memory-empty")).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(screen.getByTestId("lead-memory-add"));
+  expect(screen.getByTestId("lead-memory-editor")).toBeTruthy();
+  expect(screen.getAllByRole("textbox")).toHaveLength(2);
+  fireEvent.change(screen.getAllByRole("textbox")[0], { target: { value: "Language" } });
+  fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "Korean" } });
+  fireEvent.click(screen.getByText("leadIdentity.cancel"));
+  expect(screen.queryByTestId("lead-memory-editor")).toBeNull();
+  expect(screen.getByTestId("lead-memory-empty")).toBeTruthy();
+  expect(state.memory.mock.calls).toEqual([[{ kind: "read" }]]);
 });

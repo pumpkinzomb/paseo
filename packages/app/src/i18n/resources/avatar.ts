@@ -1,5 +1,7 @@
 export const avatarTranslations = {
   en: {
+    memoryEntries: "Saved memories",
+    memoryEmpty: "No saved memories yet.",
     profileLastUpdated: "Last updated {{date}}",
     markdownPreview: "Preview",
     markdownSource: "Edit Markdown",
@@ -60,6 +62,8 @@ export const avatarTranslations = {
     nativeUnavailable: "The animated ASCII avatar is available on web and desktop.",
   },
   ko: {
+    memoryEntries: "저장된 기억",
+    memoryEmpty: "아직 저장된 기억이 없어요.",
     profileLastUpdated: "마지막 수정일 {{date}}",
     markdownPreview: "미리보기",
     markdownSource: "Markdown 편집",
@@ -120,6 +124,8 @@ export const avatarTranslations = {
     nativeUnavailable: "움직이는 ASCII 아바타는 웹과 데스크톱에서 사용할 수 있어요.",
   },
   ja: {
+    memoryEntries: "保存済みの記憶",
+    memoryEmpty: "保存された記憶はまだありません。",
     profileLastUpdated: "最終更新 {{date}}",
     markdownPreview: "プレビュー",
     markdownSource: "Markdown を編集",
@@ -180,6 +186,8 @@ export const avatarTranslations = {
     nativeUnavailable: "動く ASCII アバターはウェブとデスクトップで利用できます。",
   },
   es: {
+    memoryEntries: "Recuerdos guardados",
+    memoryEmpty: "Todavía no hay recuerdos guardados.",
     profileLastUpdated: "Última actualización: {{date}}",
     markdownPreview: "Vista previa",
     markdownSource: "Editar Markdown",
@@ -241,6 +249,8 @@ export const avatarTranslations = {
     nativeUnavailable: "El avatar ASCII animado está disponible en la web y el escritorio.",
   },
   fr: {
+    memoryEntries: "Souvenirs enregistrés",
+    memoryEmpty: "Aucun souvenir enregistré pour le moment.",
     profileLastUpdated: "Dernière modification : {{date}}",
     markdownPreview: "Aperçu",
     markdownSource: "Modifier le Markdown",
@@ -304,6 +314,8 @@ export const avatarTranslations = {
     nativeUnavailable: "L’avatar ASCII animé est disponible sur le web et sur ordinateur.",
   },
   "pt-BR": {
+    memoryEntries: "Memórias salvas",
+    memoryEmpty: "Ainda não há memórias salvas.",
     profileLastUpdated: "Última atualização: {{date}}",
     markdownPreview: "Prévia",
     markdownSource: "Editar Markdown",
@@ -364,6 +376,8 @@ export const avatarTranslations = {
     nativeUnavailable: "O avatar ASCII animado está disponível na web e no desktop.",
   },
   ru: {
+    memoryEntries: "Сохранённые воспоминания",
+    memoryEmpty: "Пока нет сохранённых воспоминаний.",
     profileLastUpdated: "Последнее изменение: {{date}}",
     markdownPreview: "Предпросмотр",
     markdownSource: "Редактировать Markdown",
@@ -424,6 +438,8 @@ export const avatarTranslations = {
     nativeUnavailable: "Анимированный ASCII-аватар доступен в веб-версии и на компьютере.",
   },
   "zh-CN": {
+    memoryEntries: "已保存的记忆",
+    memoryEmpty: "还没有已保存的记忆。",
     profileLastUpdated: "最后更新：{{date}}",
     markdownPreview: "预览",
     markdownSource: "编辑 Markdown",
@@ -483,6 +499,8 @@ export const avatarTranslations = {
     nativeUnavailable: "动态 ASCII 头像可在网页和桌面端使用。",
   },
   ar: {
+    memoryEntries: "الذكريات المحفوظة",
+    memoryEmpty: "لا توجد ذكريات محفوظة بعد.",
     profileLastUpdated: "آخر تحديث: {{date}}",
     markdownPreview: "معاينة",
     markdownSource: "تحرير Markdown",

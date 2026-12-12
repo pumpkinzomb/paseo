@@ -4534,7 +4534,7 @@ export const en = {
       resume: "Turn on personal memory",
       key: "Memory name",
       value: "Preference to remember",
-      new: "New memory",
+      new: "Add memory",
       edit: "Edit",
       delete: "Delete memory",
       settingsSource: "Saved in settings",

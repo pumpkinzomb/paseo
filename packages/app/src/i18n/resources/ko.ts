@@ -4391,7 +4391,7 @@ export const ko: TranslationResources = {
       resume: "기억 사용 켜기",
       key: "기억 이름",
       value: "기억할 선호",
-      new: "새 기억",
+      new: "기억 추가",
       edit: "수정",
       delete: "기억 삭제",
       settingsSource: "설정에서 저장",
