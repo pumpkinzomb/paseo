@@ -1,7 +1,10 @@
 import { DelegatedOperationCustody } from "./delegated-operation-custody.js";
 import {
   DelegatedOperationGrants,
+  delegatedOperationScopeKey,
   validDelegatedOperationScope,
+  workspaceTaskScopes,
+  type IssuedDelegatedGrant,
   type DelegatedOperationAction,
   type DelegatedOperationGrant,
   type DelegatedOperationScope,
@@ -48,16 +51,79 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
       !(await this.options.registeredTarget(scope.target))
     )
       throw Error("Delegation target is not an exact registered destination resource");
-    const needsPin = scope.action.startsWith("workspace.files.") || scope.action === "workspace.script.start";
+    const needsPin =
+      scope.action.startsWith("workspace.files.") || scope.action === "workspace.script.start";
     const pin = needsPin ? await this.options.captureWorkspaceTarget?.(scope) : undefined;
-    if (needsPin && !pin)
-      throw Error("The selected workspace operation cannot be pinned.");
+    if (needsPin && !pin) throw Error("The selected workspace operation cannot be pinned.");
     const issued = this.authority.issue(owner, scope, durationMs);
     for (const [id, item] of this.workspacePins) {
       if (item.expiresAt <= Date.now()) this.workspacePins.delete(id);
     }
-    if (pin) this.workspacePins.set(issued.grant.grantId, { pin, expiresAt: issued.grant.expiresAt });
+    if (pin)
+      this.workspacePins.set(issued.grant.grantId, { pin, expiresAt: issued.grant.expiresAt });
     return issued;
+  }
+
+  async issueWorkspaceTask(
+    owner: OwnerSource,
+    readScope: DelegatedOperationScope,
+    scriptName: string | undefined,
+    durationMs: number,
+  ) {
+    this.assertOwner(owner);
+    const scopes = workspaceTaskScopes(readScope, scriptName);
+    if (
+      readScope.target.destinationServerId !== this.options.serverId ||
+      !(await this.options.registeredTarget(readScope.target))
+    )
+      throw Error("Delegation target is not an exact registered destination resource");
+    const capture = this.options.captureWorkspaceTarget;
+    if (!capture) throw Error("The selected workspace operation cannot be pinned.");
+    const rootPin = await capture(readScope);
+    const scriptPin = scopes[2] ? await capture(scopes[2]) : undefined;
+    if (
+      !rootPin ||
+      (scopes[2] && (!scriptPin || JSON.parse(scriptPin)[0] !== rootPin)) ||
+      (await capture(readScope)) !== rootPin
+    )
+      throw Error("The selected task workspace changed during approval.");
+    const issued = this.authority.issueBatch(owner, scopes, durationMs);
+    for (const [id, item] of this.workspacePins) {
+      if (item.expiresAt <= Date.now()) this.workspacePins.delete(id);
+    }
+    for (const [index, { grant }] of issued.entries()) {
+      this.workspacePins.set(grant.grantId, {
+        pin: index === 2 ? scriptPin! : rootPin,
+        expiresAt: grant.expiresAt,
+      });
+    }
+    return { grants: issued };
+  }
+
+  async adoptWorkspaceTask(
+    owner: OwnerSource,
+    readScope: DelegatedOperationScope,
+    scriptName: string | undefined,
+    issued: readonly IssuedDelegatedGrant[],
+  ) {
+    this.assertOwner(owner);
+    const expected = workspaceTaskScopes(readScope, scriptName);
+    const expiresAt = issued[0]?.grant.expiresAt;
+    if (
+      issued.length !== expected.length ||
+      new Set(issued.map(({ grant }) => grant.grantId)).size !== issued.length ||
+      new Set(issued.map(({ credential }) => credential)).size !== issued.length ||
+      !issued.every(
+        ({ grant }, index) =>
+          delegatedOperationScopeKey(grant.scope) ===
+            delegatedOperationScopeKey(expected[index]!) && grant.expiresAt === expiresAt,
+      ) ||
+      readScope.subject.originServerId !== this.options.serverId ||
+      !(await this.options.registeredLead(readScope.subject.originAgentId))
+    )
+      throw Error("The destination did not confirm the exact task scope.");
+    this.custody.adoptBatch(owner, issued);
+    return { expiresAt: expiresAt! };
   }
 
   async adopt(owner: OwnerSource, grant: DelegatedOperationGrant, credential: string) {

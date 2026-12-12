@@ -4835,6 +4835,14 @@ export class Session {
         case "issue":
           result = await control.issue(owner, op.scope, op.durationMs);
           break;
+        case "issue-workspace-task":
+          result = await control.issueWorkspaceTask(
+            owner,
+            op.readScope,
+            op.scriptName,
+            op.durationMs,
+          );
+          break;
         case "adopt":
           result = await control.adopt(owner, op.grant, op.credential);
           break;
@@ -14020,7 +14028,7 @@ export class Session {
           });
           await this.agentManager.appendTimelineItem(agentId, {
             type: "assistant_message",
-            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : chatDelegation.action === "workspace.files.edit" ? "파일 수정" : chatDelegation.action === "workspace.script.start" ? `등록 스크립트 "${chatDelegation.scriptName}" 실행` : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
+            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.workspaceTask ? `파일 읽기·수정${chatDelegation.scriptName ? `과 등록 스크립트 "${chatDelegation.scriptName}" 실행` : ""}` : chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : chatDelegation.action === "workspace.files.edit" ? "파일 수정" : chatDelegation.action === "workspace.script.start" ? `등록 스크립트 "${chatDelegation.scriptName}" 실행` : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
           });
           return;
         }

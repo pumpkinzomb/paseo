@@ -90,13 +90,42 @@ export function validDelegatedOperationScope(scope: DelegatedOperationScope): bo
       ? Boolean(target.sourceWorkspaceId && VALID_ATOM.test(target.sourceWorkspaceId))
       : target.sourceWorkspaceId === undefined) &&
     (action === "workspace.script.start"
-      ? Boolean(target.scriptName && /^[\p{L}\p{N}._: -]{1,120}$/u.test(target.scriptName) && target.scriptName.trim() === target.scriptName)
+      ? Boolean(
+          target.scriptName &&
+          /^[\p{L}\p{N}._: -]{1,120}$/u.test(target.scriptName) &&
+          target.scriptName.trim() === target.scriptName,
+        )
       : target.scriptName === undefined) &&
     (action.startsWith("agent.")
       ? Boolean(target.agentId && VALID_ATOM.test(target.agentId))
       : target.agentId === undefined)
   );
 }
+
+/** Derive only the fixed project-task actions, never accept an arbitrary action list. */
+export function workspaceTaskScopes(
+  readScope: DelegatedOperationScope,
+  scriptName?: string,
+): DelegatedOperationScope[] {
+  if (readScope.action !== "workspace.files.read" || !validDelegatedOperationScope(readScope))
+    throw Error("The task must identify one exact workspace.");
+  const scopes: DelegatedOperationScope[] = [
+    readScope,
+    { ...readScope, action: "workspace.files.edit" },
+  ];
+  if (scriptName !== undefined) {
+    const script: DelegatedOperationScope = {
+      ...readScope,
+      action: "workspace.script.start",
+      target: { ...readScope.target, scriptName },
+    };
+    if (!validDelegatedOperationScope(script)) throw Error("Invalid registered task script.");
+    scopes.push(script);
+  }
+  return scopes;
+}
+
+export type IssuedDelegatedGrant = { grant: DelegatedOperationGrant; credential: string };
 
 function cloneScope({ subject, target, action }: DelegatedOperationScope): DelegatedOperationScope {
   return { subject: { ...subject }, target: { ...target }, action };
@@ -136,14 +165,25 @@ export class DelegatedOperationGrants<OwnerSource> {
     authenticatedOwner: OwnerSource,
     scope: DelegatedOperationScope,
     durationMs: number,
-  ): { grant: DelegatedOperationGrant; credential: string } {
+  ): IssuedDelegatedGrant {
+    return this.issueBatch(authenticatedOwner, [scope], durationMs)[0]!;
+  }
+
+  issueBatch(
+    authenticatedOwner: OwnerSource,
+    scopes: readonly DelegatedOperationScope[],
+    durationMs: number,
+  ): IssuedDelegatedGrant[] {
     if (!this.options.isOwnerCurrent(authenticatedOwner))
       throw Error("Current owner approval required");
     if (
       !Number.isInteger(durationMs) ||
       durationMs < 1 ||
       durationMs > MAX_DURATION_MS ||
-      !validDelegatedOperationScope(scope)
+      !scopes.length ||
+      scopes.length > 3 ||
+      !scopes.every(validDelegatedOperationScope) ||
+      new Set(scopes.map(delegatedOperationScopeKey)).size !== scopes.length
     ) {
       throw Error("Invalid exact delegation scope or duration");
     }
@@ -151,17 +191,23 @@ export class DelegatedOperationGrants<OwnerSource> {
     for (const [id, item] of this.grantsById) {
       if (item.expiresAt <= now) this.remove(id);
     }
-    if (this.grantsById.size >= this.maxGrants) throw Error("Too many active delegated operations");
-    const credential = randomBytes(32).toString("base64url");
-    const grant: StoredGrant = {
-      grantId: randomUUID(),
-      credentialDigest: digest(credential),
-      scope: cloneScope(scope),
-      expiresAt: now + durationMs,
-    };
-    this.grantsById.set(grant.grantId, grant);
-    this.grantIdsByDigest.set(grant.credentialDigest, grant.grantId);
-    return { grant: projectGrant(grant), credential };
+    if (this.grantsById.size + scopes.length > this.maxGrants)
+      throw Error("Too many active delegated operations");
+    const staged = scopes.map((scope) => {
+      const credential = randomBytes(32).toString("base64url");
+      const grant: StoredGrant = {
+        grantId: randomUUID(),
+        credentialDigest: digest(credential),
+        scope: cloneScope(scope),
+        expiresAt: now + durationMs,
+      };
+      return { grant, credential };
+    });
+    for (const { grant } of staged) {
+      this.grantsById.set(grant.grantId, grant);
+      this.grantIdsByDigest.set(grant.credentialDigest, grant.grantId);
+    }
+    return staged.map(({ grant, credential }) => ({ grant: projectGrant(grant), credential }));
   }
 
   /** Supply the destination-resolved target and bound subject again just before execution. */

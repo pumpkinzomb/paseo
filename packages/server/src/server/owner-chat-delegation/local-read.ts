@@ -56,8 +56,32 @@ export async function grantLocalWorkspaceActionFromChat(input: {
         destinationServerId: input.origin.serverId,
         projectId,
         workspaceId: selected[0]!.workspaceId,
-        ...(intent.scriptName ? { scriptName: intent.scriptName } : {}),
+        ...(!intent.workspaceTask && intent.scriptName ? { scriptName: intent.scriptName } : {}),
       };
+    },
+    grantWorkspaceTask: async ({ readScope, scriptName, stillAuthorized }) => {
+      input.signal.throwIfAborted();
+      const { grants } = await input.control.issueWorkspaceTask(
+        stillAuthorized,
+        readScope,
+        scriptName,
+        workspaceGrantDurationMs,
+      );
+      try {
+        input.signal.throwIfAborted();
+        return await input.control.adoptWorkspaceTask(
+          stillAuthorized,
+          readScope,
+          scriptName,
+          grants,
+        );
+      } catch (error) {
+        // Batch custody has not changed. Revoke newly issued grants when the owner is still present.
+        if (stillAuthorized()) {
+          for (const { grant } of grants) input.control.revoke(stillAuthorized, grant.grantId);
+        }
+        throw error;
+      }
     },
     grantExact: async ({ scope, stillAuthorized }) => {
       input.signal.throwIfAborted();
