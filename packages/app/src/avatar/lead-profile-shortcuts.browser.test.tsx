@@ -219,29 +219,26 @@ it("moves only the shared field and rests or holds without moving text", async (
   expect(fold.getAnimations()).toHaveLength(0);
 });
 
-it("moves continuous satin shading without outlines, separate blobs, or fading to flat", async () => {
+it("slightly softens the installed glass fold at its midpoint without fading", async () => {
   state.motion = "held";
   render(<LeadProfileShortcuts serverId="host" />);
   for (const tone of ["identity", "memory"] as const) {
     const card = screen.getByTestId("lead-profile-" + tone);
-    expect(card.querySelector("svg")).toBeNull();
-    const folds = [...card.querySelectorAll<HTMLElement>(".current-fold")];
-    expect(folds).toHaveLength(2);
-    const loops = folds.map((fold) => fold.getAnimations()[0]);
-    const duration = Number(loops[0].effect?.getTiming().duration);
-    expect(loops[1].effect?.getTiming().duration).not.toBe(duration);
-    const titleTop = card.getBoundingClientRect().top;
-    const poses = new Set<string>();
-    for (const phase of [0, 0.22, 0.44, 0.72]) {
-      loops.forEach((a) => {
-        a.currentTime = phase * duration;
-      });
-      const shade = getComputedStyle(folds[0]);
-      expect(shade.backgroundImage).toContain("linear-gradient");
-      expect(Number(shade.opacity)).toBe(1);
-      poses.add(shade.transform);
-      expect(card.getBoundingClientRect().top).toBe(titleTop);
-    }
-    expect(poses.size).toBe(4);
+    const fold = card.querySelector<HTMLElement>(".current-fold")!;
+    const loop = fold.getAnimations()[0];
+    const duration = Number(loop.effect?.getTiming().duration);
+    expect(duration).toBe(8900);
+    const at = (phase: number) => {
+      loop.currentTime = phase * duration;
+      const style = getComputedStyle(fold);
+      const matrix = new DOMMatrixReadOnly(style.transform);
+      return { width: Math.hypot(matrix.a, matrix.b), filter: style.filter, opacity: style.opacity };
+    };
+    expect(at(0).filter).toBe("blur(5px)");
+    const midpoint = at(0.5);
+    expect(midpoint.width).toBeCloseTo(1.18);
+    expect(midpoint.filter).toBe("blur(5.7px)");
+    expect(midpoint.opacity).toBe("1");
+    expect(at(1).filter).toBe("blur(5px)");
   }
 });

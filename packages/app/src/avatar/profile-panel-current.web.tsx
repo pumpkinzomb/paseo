@@ -28,34 +28,24 @@ const sheet = `
   left:0;right:0;top:0;bottom:0;mask-image:none;border-radius:inherit;box-shadow:inset 0 1px color-mix(in srgb,var(--avatar-flow-reflection) 24%,transparent);
 }
 .neko-panel-current[data-current-tone] .current-fold {
-  inset:-34% -24%;
-  background:radial-gradient(ellipse 61% 100% at 69% -19%, color-mix(in srgb,var(--avatar-flow-depth) 33%,transparent),transparent 83%),
-    linear-gradient(117deg,
-    transparent 10%,
-    color-mix(in srgb,var(--avatar-flow-reflection) 9%,transparent) 23%,
-    color-mix(in srgb,var(--avatar-flow-reflection) 50%,transparent) 39%,
-    color-mix(in srgb,var(--avatar-flow-reflection) 35%,transparent) 48%,
-    color-mix(in srgb,var(--avatar-flow-depth) 69%,transparent) 65%,
-    color-mix(in srgb,var(--avatar-flow-depth) 22%,transparent) 80%,
-    transparent 98%);
-  filter:blur(8px);
-}
-.neko-panel-current[data-current-tone="memory"] .current-fold:not(.current-eddy) {
-  background:radial-gradient(ellipse 58% 103% at 29% 118%, color-mix(in srgb,var(--avatar-flow-depth) 26%,transparent),transparent 81%),
-    linear-gradient(67deg,
-    transparent 6%,
-    color-mix(in srgb,var(--avatar-flow-depth) 18%,transparent) 17%,
-    color-mix(in srgb,var(--avatar-flow-depth) 61%,transparent) 35%,
-    color-mix(in srgb,var(--avatar-flow-reflection) 47%,transparent) 57%,
-    color-mix(in srgb,var(--avatar-flow-reflection) 19%,transparent) 74%,
-    transparent 94%);
+  inset:-62% -39%;
+  background:radial-gradient(ellipse 49% 61% at 25% 52%,
+    color-mix(in srgb,var(--avatar-flow-surface) 67%,#000) 27%,
+    color-mix(in srgb,var(--avatar-flow-surface) 83%,#000) 41%,
+    color-mix(in srgb,var(--avatar-flow-reflection) 46%,transparent) 51%,
+    color-mix(in srgb,var(--avatar-flow-reflection) 19%,transparent) 58%,transparent 70%);
+  filter:blur(5px);
 }
 .neko-panel-current[data-current-tone] .current-eddy {
-  background:radial-gradient(ellipse 90% 110% at 37% 67%,
-    color-mix(in srgb,var(--avatar-flow-reflection) 20%,transparent) 5%,
-    color-mix(in srgb,var(--avatar-flow-reflection) 12%,transparent) 38%,
-    transparent 77%);
-  filter:blur(15px);
+  background:radial-gradient(ellipse 48% 62% at 76% 62%,
+    color-mix(in srgb,var(--avatar-flow-reflection) 23%,transparent),transparent 70%);
+  filter:blur(8px);
+}
+.neko-panel-current[data-current-tone="memory"] .current-fold {
+  background:radial-gradient(ellipse 54% 63% at 82% 40%,
+    color-mix(in srgb,var(--avatar-flow-reflection) 48%,transparent) 27%,
+    color-mix(in srgb,var(--avatar-flow-reflection) 42%,transparent) 43%,
+    color-mix(in srgb,var(--avatar-flow-reflection) 25%,transparent) 54%,transparent 63%);
 }
 .neko-panel-current[data-current-tone] .current-scrim {
   background:linear-gradient(90deg,color-mix(in srgb,var(--avatar-flow-surface) 49%,transparent),color-mix(in srgb,var(--avatar-flow-surface) 35%,transparent) 62%,color-mix(in srgb,var(--avatar-flow-surface) 25%,transparent));
@@ -86,32 +76,15 @@ const frames = [
     { transform: "translate3d(-8px,8px,0) rotate(-3deg)" },
   ],
 ];
-// Move a full sheet of shading rather than drawing a boundary that passes over it.
-const smoothSheet = "translate3d(-6%, 1%, 0) rotate(-7deg) skewX(-5deg) scale(0.96, 1.09)";
-const ambientSilk = "translate3d(4%, -2%, 0) rotate(6deg) scale(1.08, 1.03)";
-const glassFrames: Keyframe[][] = [
+const glassFrames = [
   [
-    { transform: smoothSheet, offset: 0, easing: "ease-in-out" },
-    {
-      transform: "translate3d(10%, -3%, 0) rotate(9deg) skewX(7deg) scale(1.2, 1.02)",
-      offset: 0.44,
-      easing: "ease-in-out",
-    },
-    {
-      transform: "translate3d(2%, 2%, 0) rotate(2deg) skewX(-3deg) scale(1.07, 1.07)",
-      offset: 0.72,
-      easing: "ease-in-out",
-    },
-    { transform: smoothSheet, offset: 1 },
+    { transform: "translate3d(-8%, -3%, 0) rotate(-9deg) scale(0.95, 1.08)", filter: "blur(5px)" },
+    { transform: "translate3d(5%, 1%, 0) rotate(1deg) scale(1.18, 0.94)", filter: "blur(5.7px)" },
+    { transform: "translate3d(17%, 4%, 0) rotate(9deg) scale(1.04, 1.02)", filter: "blur(5px)" },
   ],
   [
-    { transform: ambientSilk, offset: 0, easing: "ease-in-out" },
-    {
-      transform: "translate3d(-8%, 5%, 0) rotate(-7deg) scale(1.18, 0.94)",
-      offset: 0.55,
-      easing: "ease-in-out",
-    },
-    { transform: ambientSilk, offset: 1 },
+    { transform: "translate3d(7%, 4%, 0) rotate(4deg)" },
+    { transform: "translate3d(-8%, -4%, 0) rotate(-6deg)" },
   ],
 ];
 export function ProfilePanelCurrent({ top, tone }: { top: number; tone?: "identity" | "memory" }) {
@@ -140,25 +113,15 @@ export function ProfilePanelCurrent({ top, tone }: { top: number; tone?: "identi
       setVisible(Boolean(entry?.isIntersecting)),
     );
     observer.observe(node);
-    animations.current = [...node.querySelectorAll<Element>(".current-fold")].map((fold, i) => {
+    animations.current = [...node.querySelectorAll<HTMLElement>(".current-fold")].map((fold, i) => {
       const animation = fold.animate((tone ? glassFrames : frames)[i], {
-        duration: tone
-          ? tone === "identity"
-            ? i
-              ? 19400
-              : 12900
-            : i
-              ? 20800
-              : 15100
-          : i
-            ? 34000
-            : 26000,
+        duration: tone ? (i ? 12800 : 8900) : i ? 34000 : 26000,
         iterations: Infinity,
-        direction: tone ? "normal" : "alternate",
-        easing: tone ? "linear" : "ease-in-out",
+        direction: "alternate",
+        easing: "ease-in-out",
       });
       animation.pause();
-      if (tone) animation.currentTime = (tone === "identity" ? 1300 : 4400) + i * 1800;
+      if (tone) animation.currentTime = (tone === "identity" ? 2100 : 5100) + i * 1700;
       return animation;
     });
     return () => {
@@ -186,7 +149,6 @@ export function ProfilePanelCurrent({ top, tone }: { top: number; tone?: "identi
         "--avatar-flow-focus": colors.foreground,
         "--avatar-flow-surface": palette?.fill ?? colors.surfaceWorkspace,
         "--avatar-flow-reflection": palette?.reflection ?? colors.accent,
-        "--avatar-flow-depth": "color-mix(in srgb,var(--avatar-flow-surface) 58%,#000)",
       }) as CSSProperties,
     [top, palette, colors.accent, colors.foreground, colors.surfaceWorkspace],
   );
