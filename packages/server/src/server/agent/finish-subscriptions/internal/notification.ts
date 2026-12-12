@@ -67,7 +67,7 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
     sections.push(
       params.remote
         ? "This approval belongs to the destination host. The managing Lead should handle owner-delegated work with review_remote_permission using the exact serverId, agentId and requestId; use only allow or deny. Do not call the local `respond_to_permission` path. The destination validates project scope and the live request. If it refuses because the action exceeds that scope, explain exactly what requires an owner decision. The owner can approve or deny from this device. Do not retry the same rejected request or ask twice."
-        : "Respond with `respond_to_permission` using the `agentId` and `requestId` below only if you have the user's approval for the specific action.",
+        : "For owner-delegated work this managing Lead can review the exact live request using review_remote_permission (omit serverId for this host). Use only allow or deny; the daemon verifies current project scope, worker ownership and the original request. If it is outside scope, point the owner to the original permission card once. Do not call the generic responder from this notification or retry a rejected review.",
       `<permission-request>\n${JSON.stringify(
         {
           agentId: params.childAgentId,

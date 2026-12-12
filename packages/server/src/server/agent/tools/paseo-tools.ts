@@ -131,6 +131,7 @@ import {
   waitForAgentRunStartWithTimeout,
 } from "../agent-prompt.js";
 import { respondToAgentPermission } from "../permission-response.js";
+import { isRuntimePaseoDelegablePermission } from "../runtime-mcp-config.js";
 import {
   archiveAgentCommand,
   cancelAgentRunCommand,
@@ -6033,15 +6034,92 @@ function createToolCatalog(
 
   // These adapters accept only single, remote, bounded requests. They never
   // fall through to the generic owner/local confirmation or creation paths.
+  function unavailableLocalReview() {
+    return new PaseoToolInputError(
+      "This exact local worker request is not available for delegated review. Use the original owner card if needed.",
+    );
+  }
+
+  async function resolveLocalReviewSubjects(agentId: string) {
+    if (!callerAgentId || !(await authenticatedProjectLeadForDelegation()))
+      throw unavailableLocalReview();
+    const caller = agentManager.getAgent(callerAgentId);
+    const worker = agentManager.getAgent(agentId);
+    if (!caller?.workspaceId || !worker?.workspaceId || worker.owner || isIndependentLead(worker))
+      throw unavailableLocalReview();
+    const [source, target] = await Promise.all([
+      options.workspaceRegistry?.get(caller.workspaceId),
+      options.workspaceRegistry?.get(worker.workspaceId),
+    ]);
+    const active = (workspace: typeof source) =>
+      workspace?.archivedAt === null && !workspace.untrustedSource;
+    if (
+      !source ||
+      !target ||
+      !active(source) ||
+      !active(target) ||
+      source.projectId !== target.projectId
+    )
+      throw unavailableLocalReview();
+    return { caller, worker, source, target };
+  }
+
+  async function assertLocalDelegatedReview(
+    agentId: string,
+    requestId: string,
+    decision: "allow" | "deny",
+  ) {
+    const { caller, worker, source, target } = await resolveLocalReviewSubjects(agentId);
+    const project = await options.projectRegistry?.get(source.projectId);
+    await callerPolicy.assertLineage({ agentId }, "descendant", "review permissions for");
+    const liveCaller = agentManager.getAgent(caller.id);
+    const liveWorker = agentManager.getAgent(agentId);
+    if (
+      !project ||
+      project.archivedAt !== null ||
+      !allowsProjectWorker(daemonConfigStore?.get().projectWorkerDelegation, source.projectId) ||
+      !liveCaller?.session ||
+      liveCaller.session !== caller.session ||
+      liveCaller.workspaceId !== source.workspaceId ||
+      !isIndependentLead(liveCaller) ||
+      !liveWorker?.session ||
+      liveWorker.session !== worker.session ||
+      liveWorker.workspaceId !== target.workspaceId
+    )
+      throw unavailableLocalReview();
+    if (!canReviewLocalRequest(liveWorker, requestId, decision)) throw unavailableLocalReview();
+    await respondToAgentPermission({
+      agentManager,
+      agentId,
+      requestId,
+      response: { behavior: decision },
+      logger: childLogger,
+    });
+  }
+
+  function canReviewLocalRequest(
+    worker: NonNullable<ReturnType<AgentManager["getAgent"]>>,
+    requestId: string,
+    decision: "allow" | "deny",
+  ): boolean {
+    const pending = worker.pendingPermissions.get(requestId);
+    return (
+      !!pending &&
+      (pending.kind === "tool" ||
+        (pending.kind === "plan" && worker.currentModeId === PROJECT_WORKER_MODE)) &&
+      (decision === "deny" || isRuntimePaseoDelegablePermission(pending))
+    );
+  }
+
   registerTool(
     "review_remote_permission",
     {
-      title: "Review a delegated remote request",
+      title: "Review a delegated worker request",
       description:
-        "Resolve one remote worker request you manage, within the owner's project grant. Never changes mode or input.",
+        "Resolve one live request for a worker you manage, only within the owner's project delegation. Omit serverId for this host. Never changes mode or input.",
       inputSchema: z
         .object({
-          serverId: z.string().min(1),
+          serverId: z.string().min(1).optional(),
           agentId: z.string().uuid(),
           requestId: z.string().min(1),
           decision: z.enum(["allow", "deny"]),
@@ -6050,12 +6128,18 @@ function createToolCatalog(
       outputSchema: { success: z.boolean() },
     },
     async ({ serverId, agentId, requestId, decision }) => {
-      if (!options.serverId || serverId === options.serverId)
-        throw new PaseoToolInputError("Choose the exact remote host that owns the request.");
-      return hostResolver.use(serverId, (host) => {
-        if (!host.reviewPermission) throw new PaseoToolInputError("Remote review is unavailable.");
-        return host.reviewPermission({ agentId, requestId, response: { behavior: decision } }, {});
-      });
+      if (serverId && serverId !== options.serverId) {
+        return hostResolver.use(serverId, (host) => {
+          if (!host.reviewPermission)
+            throw new PaseoToolInputError("Remote review is unavailable.");
+          return host.reviewPermission(
+            { agentId, requestId, response: { behavior: decision } },
+            {},
+          );
+        });
+      }
+      await assertLocalDelegatedReview(agentId, requestId, decision);
+      return { content: [], structuredContent: { success: true } };
     },
   );
 

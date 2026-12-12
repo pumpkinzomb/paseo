@@ -332,7 +332,8 @@ test("permission checkpoint retains intent and completion reports after permissi
   ];
   state.observation.waits[0]!.result.resolve(result);
   await until(() => state.delivery.prompts.length === 1);
-  expect(state.delivery.prompts[0]).toContain("respond_to_permission");
+  expect(state.delivery.prompts[0]).toContain("original permission card once");
+  expect(state.delivery.prompts[0]).not.toContain("Respond with");
   expect(await state.store.list()).toHaveLength(1);
   state.delivery.acknowledgments[0]!.resolve("steered");
   state.observation.permission.resolve();
@@ -743,7 +744,8 @@ describe("a child that ends its turn with work pending", () => {
     state.observation.waits[1]!.result.resolve(result);
     await until(() => state.delivery.prompts.length === 2);
     expect(state.delivery.prompts[1]).toContain("needs permission");
-    expect(state.delivery.prompts[1]).toContain("respond_to_permission");
+    expect(state.delivery.prompts[1]).toContain("original permission card once");
+    expect(state.delivery.prompts[1]).not.toContain("Respond with");
     state.delivery.acknowledgments[1]!.resolve("steered");
     await until(() => state.observation.waits.length === 3);
     state.observation.work.set("child", []);
