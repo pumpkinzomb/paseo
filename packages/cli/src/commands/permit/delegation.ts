@@ -39,7 +39,8 @@ function zDestinationEnvelope(input: unknown) {
   )
     throw Error("Invalid destination owner envelope");
   const op = operation(input.operation);
-  if (op.kind !== "issue" && op.kind !== "revoke") throw Error("Unexpected destination operation");
+  if (op.kind !== "issue" && op.kind !== "issue-workspace-task" && op.kind !== "revoke")
+    throw Error("Unexpected destination operation");
   return { destinationServerId: input.destinationServerId, operation: op };
 }
 
@@ -233,8 +234,10 @@ export function createDelegationCommand(): Command {
       try {
         requireDaemon(client, raw.destinationServerId);
         if (
-          raw.operation.kind === "issue" &&
-          raw.operation.scope.target.destinationServerId !== raw.destinationServerId
+          (raw.operation.kind === "issue" &&
+            raw.operation.scope.target.destinationServerId !== raw.destinationServerId) ||
+          (raw.operation.kind === "issue-workspace-task" &&
+            raw.operation.readScope.target.destinationServerId !== raw.destinationServerId)
         )
           throw Error("Destination scope mismatch");
         const result = await manage(client, raw.operation);

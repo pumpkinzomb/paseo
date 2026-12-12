@@ -1,6 +1,9 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ConnectedHosts } from "../connected-hosts/index.js";
-import { delegatedOperationScopeKey } from "../agent/delegated-operation-grants.js";
+import {
+  delegatedOperationScopeKey,
+  workspaceTaskScopes,
+} from "../agent/delegated-operation-grants.js";
 import type { OwnerDelegatedOperationControl } from "../agent/owner-delegated-operation-control.js";
 import { createToolHosts } from "../agent/host-operations/index.js";
 import { admitOwnerChatDelegation } from "./admission.js";
@@ -68,7 +71,7 @@ async function resolveDestination(
       destinationServerId: serverId,
       projectId,
       workspaceId: matchesWorkspace[0]!.id,
-      ...(intent.scriptName ? { scriptName: intent.scriptName } : {}),
+      ...(!intent.workspaceTask && intent.scriptName ? { scriptName: intent.scriptName } : {}),
     };
   }
   if (intent.action.startsWith("agent.")) {
@@ -139,6 +142,61 @@ export async function grantConnectedOwnerChat(input: {
         input.signal,
         ["workspace.read"],
       );
+    },
+    grantWorkspaceTask: async ({ readScope, scriptName, stillAuthorized }) => {
+      const serverId = readScope.target.destinationServerId;
+      input.signal.throwIfAborted();
+      if (!stillAuthorized()) throw Error("소유자 연결이 끊겼어.");
+      const issued = await exchange(
+        input.hosts,
+        serverId,
+        {
+          kind: "issue-workspace-task",
+          readScope,
+          scriptName,
+          durationMs,
+        },
+        stillAuthorized,
+      );
+      if (!("grants" in issued)) throw Error("대상 컴퓨터가 작업 위임을 확인하지 않았어.");
+      try {
+        input.signal.throwIfAborted();
+        if (
+          !stillAuthorized() ||
+          issued.grants.some(({ grant }) => grant.expiresAt > Date.now() + durationMs + 15_000)
+        )
+          throw Error("위임 유효기간 또는 소유자 연결이 달라졌어.");
+        return await input.control.adoptWorkspaceTask(
+          stillAuthorized,
+          readScope,
+          scriptName,
+          issued.grants,
+        );
+      } catch (error) {
+        // A failed batch installs no credentials. Never revoke a mismatched reply's grant.
+        const expected = new Set(
+          workspaceTaskScopes(readScope, scriptName).map(delegatedOperationScopeKey),
+        );
+        const exact = issued.grants.filter(({ grant }) =>
+          expected.has(delegatedOperationScopeKey(grant.scope)),
+        );
+        const revoked = await Promise.all(
+          exact.map(({ grant }) =>
+            exchange(
+              input.hosts,
+              serverId,
+              { kind: "revoke", grantId: grant.grantId },
+              () => true,
+            ).then(
+              (result) => "removed" in result,
+              () => false,
+            ),
+          ),
+        );
+        if (exact.length !== issued.grants.length || revoked.some((ok) => !ok))
+          throw Error("작업 위임은 반영하지 않았어. 대상에서 발급된 권한은 만료돼.");
+        throw error;
+      }
     },
     grantExact: async ({ scope, stillAuthorized }) => {
       const serverId = scope.target.destinationServerId;
