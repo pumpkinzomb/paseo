@@ -2,6 +2,7 @@ import { runReviewedMacWorkspaceCommand } from "../providers/workspace-command-r
 import { homedir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { startPinnedDelegatedWorkspaceScript } from "./delegated-workspace-script.js";
+import { editDelegatedWorkspaceFile } from "./delegated-workspace-edit.js";
 import { inspectDelegatedWorkspaceFiles } from "./delegated-workspace-files.js";
 import { inspectLocalProject } from "./inspect-local-project.js";
 import { depositPassiveLeadNote, listPassiveLeadNotes } from "../passive-lead-notes.js";
@@ -58,6 +59,8 @@ import {
   ActiveTurnBehaviorSchema,
   AgentActiveTurnBehaviorSchema,
   AgentProfileSchema,
+  DelegatedWorkspaceEditQuerySchema,
+  DelegatedWorkspaceEditResultSchema,
   DelegatedWorkspaceFilesQuerySchema,
   DelegatedWorkspaceFilesResultSchema,
   type AgentSnapshotPayload,
@@ -2641,6 +2644,66 @@ function createToolCatalog(
       });
       if (reply.projectId !== projectId || reply.workspaceId !== workspaceId || reply.script.scriptName !== scriptName)
         throw new PaseoToolInputError("The destination returned a different script scope. Do not retry.");
+      return { content: [], structuredContent: ensureValidJson({ serverId: destination, ...reply }) };
+    },
+  );
+
+  registerTool(
+    "edit_delegated_workspace_file",
+    {
+      title: "Edit one existing source snippet in an exact delegated workspace",
+      description:
+        "Requires an exact current owner edit grant (파일 수정). Inspect the existing text to get its SHA-256. Replace one unique exact UTF-8 snippet in the named project-relative file only if that SHA-256 still matches. No file creation, file deletion, links, secret filenames, shell or arbitrary paths. An uncertain result must be inspected before retrying.",
+      inputSchema: z.strictObject({
+        serverId: z.string().min(1).max(256).optional(),
+        projectId: z.string().min(1).max(256),
+        workspaceId: z.string().min(1).max(256),
+        query: DelegatedWorkspaceEditQuerySchema,
+      }),
+      outputSchema: {
+        serverId: z.string(),
+        projectId: z.string(),
+        workspaceId: z.string(),
+        result: DelegatedWorkspaceEditResultSchema,
+      },
+    },
+    async ({ serverId, projectId, workspaceId, query }, context) => {
+      const destination = serverId ?? options.serverId;
+      const { delegatedOperationControl: control, projectRegistry, workspaceRegistry } = options;
+      if (!destination || !control || !callerAgentId || scope !== "agent" ||
+          !(await authenticatedProjectLeadForDelegation()))
+        throw new PaseoToolInputError("An authenticated Lead and exact project edit grant are required.");
+      const reply = await control.runForBoundAgent(callerAgentId, {
+        action: "workspace.files.edit",
+        target: { destinationServerId: destination, projectId, workspaceId },
+      }, async (credential, granted) => {
+        if (destination === options.serverId) {
+          if (!projectRegistry || !workspaceRegistry)
+            throw new PaseoToolInputError("Registered workspace files are unavailable on this host.");
+          const deadline = AbortSignal.timeout(15_000);
+          const signal = context.signal ? AbortSignal.any([context.signal, deadline]) : deadline;
+          return { projectId, workspaceId, result: await editDelegatedWorkspaceFile({
+            projectRegistry, workspaceRegistry, signal,
+            assertGrant: () => {
+              const pin = control.workspaceGrantPin(credential, granted, "workspace.files.edit");
+              if (!pin) throw new PaseoToolInputError("A current exact owner edit grant is required.");
+              return pin;
+            },
+            assertCallerCurrent: authenticatedProjectLeadForDelegation,
+          }, { projectId, workspaceId }, query) };
+        }
+        const hosts = options.hosts?.();
+        if (!hosts?.useConfidential)
+          throw new PaseoToolInputError("Protected connected host access is unavailable.");
+        return hosts.useConfidential(destination, async (client) => {
+          const { requestId: _requestId, ...value } =
+            await client.editDelegatedWorkspaceFile({ scope: granted, credential, query });
+          return value;
+        }, context.signal, ["workspace.write"]);
+      });
+      if (reply.projectId !== projectId || reply.workspaceId !== workspaceId ||
+          reply.result.relativePath !== query.relativePath)
+        throw new PaseoToolInputError("Edit outcome could not be verified; inspect the file before retrying.");
       return { content: [], structuredContent: ensureValidJson({ serverId: destination, ...reply }) };
     },
   );

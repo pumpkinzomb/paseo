@@ -2872,6 +2872,7 @@ export class VoiceAssistantWebSocketServer {
         workspaceTaskFinalization: true,
         workspaceCleanupPreview: true,
         delegatedWorkspaceFiles: true,
+        delegatedWorkspaceEdit: process.platform === "darwin",
         delegatedWorkspaceScriptStart: true,
         workspaceTaskCompletion: true,
         workspaceTaskAcceptance: true,

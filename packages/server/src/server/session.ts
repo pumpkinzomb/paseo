@@ -81,6 +81,7 @@ import {
   resolveRegisteredCleanupScope,
 } from "./agent/tools/workspace-cleanup.js";
 import { startPinnedDelegatedWorkspaceScript } from "./agent/tools/delegated-workspace-script.js";
+import { editDelegatedWorkspaceFile } from "./agent/tools/delegated-workspace-edit.js";
 import { inspectDelegatedWorkspaceFiles } from "./agent/tools/delegated-workspace-files.js";
 import { WorkspaceTaskFinalizer } from "./workspace-task-finalization.js";
 import { resolveTaskOwnership } from "./workspace-task-owner.js";
@@ -3567,6 +3568,8 @@ export class Session {
     if (msg.type === "agent.lead-note.post.request") return this.handlePassiveLeadNote(msg, source);
     if (msg.type === "workspace.delegated.script.start.request")
       return this.handleDelegatedWorkspaceScriptStart(msg, source);
+    if (msg.type === "workspace.delegated.files.edit.request")
+      return this.handleDelegatedWorkspaceEdit(msg, source);
     if (msg.type === "workspace.delegated.files.request")
       return this.handleDelegatedWorkspaceFiles(msg, source);
     if (msg.type === "delegated.agent.model.request")
@@ -4683,6 +4686,30 @@ export class Session {
     this.emitForSource({
       type: "workspace.delegated.script.start.response",
       payload: { requestId: request.requestId, projectId, workspaceId, script },
+    }, source);
+  }
+
+  private async handleDelegatedWorkspaceEdit(
+    request: Extract<SessionInboundMessage, { type: "workspace.delegated.files.edit.request" }>,
+    source?: object,
+  ): Promise<void> {
+    const { scope, credential, query } = request;
+    const { projectId, workspaceId } = scope.target;
+    const result = await editDelegatedWorkspaceFile({
+      projectRegistry: this.projectRegistry,
+      workspaceRegistry: this.workspaceRegistry,
+      signal: AbortSignal.timeout(15_000),
+      assertGrant: () => {
+        if (!source || this.isCleanedUp || !this.authorization.allowsPermission("workspace.write"))
+          throw Error("A current, write-capable destination connection is required.");
+        const pin = this.delegatedOperationControl?.workspaceGrantPin(credential, scope, "workspace.files.edit");
+        if (!pin) throw Error("A current exact destination owner edit grant is required.");
+        return pin;
+      },
+    }, { projectId, workspaceId }, query);
+    this.emitForSource({
+      type: "workspace.delegated.files.edit.response",
+      payload: { requestId: request.requestId, projectId, workspaceId, result },
     }, source);
   }
 
@@ -13847,7 +13874,7 @@ export class Session {
           });
           await this.agentManager.appendTimelineItem(agentId, {
             type: "assistant_message",
-            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : chatDelegation.action === "workspace.script.start" ? `등록 스크립트 "${chatDelegation.scriptName}" 실행` : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
+            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : chatDelegation.action === "workspace.files.edit" ? "파일 수정" : chatDelegation.action === "workspace.script.start" ? `등록 스크립트 "${chatDelegation.scriptName}" 실행` : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
           });
           return;
         }

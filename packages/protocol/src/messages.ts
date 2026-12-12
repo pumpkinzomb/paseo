@@ -2375,6 +2375,7 @@ export const DelegatedOperationScopeSchema = z
     action: z.enum([
       "workspace.cleanup.inspect",
       "workspace.files.read",
+      "workspace.files.edit",
       "workspace.script.start",
       "workspace.conversation.archive",
       "workspace.checkout.archive",
@@ -2401,6 +2402,33 @@ export const PassiveLeadNoteRequestSchema = z.strictObject({
   sourceAgentId: z.uuid(),
   noteId: z.uuid(),
   text: z.string().trim().min(1).max(2000),
+});
+export const DelegatedWorkspaceEditQuerySchema = z.strictObject({
+  relativePath: z.string().min(1).max(512),
+  expectedSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  before: z.string().min(1).max(4096),
+  after: z.string().max(4096),
+});
+export const DelegatedWorkspaceEditResultSchema = z.strictObject({
+  relativePath: z.string(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  replacements: z.literal(1),
+});
+export const DelegatedWorkspaceEditRequestSchema = z.strictObject({
+  type: z.literal("workspace.delegated.files.edit.request"),
+  requestId: z.string().min(1).max(256),
+  scope: DelegatedOperationScopeSchema,
+  credential: delegatedOperationCredential,
+  query: DelegatedWorkspaceEditQuerySchema,
+});
+export const DelegatedWorkspaceEditResponseSchema = z.strictObject({
+  type: z.literal("workspace.delegated.files.edit.response"),
+  payload: z.strictObject({
+    requestId: z.string(),
+    projectId: delegatedOperationAtom,
+    workspaceId: delegatedOperationAtom,
+    result: DelegatedWorkspaceEditResultSchema,
+  }),
 });
 export const DelegatedWorkspaceFilesQuerySchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -5092,6 +5120,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceTaskCompletionRequestSchema,
   WorkspaceCleanupPreviewRequestSchema,
   DelegatedWorkspaceFilesRequestSchema,
+  DelegatedWorkspaceEditRequestSchema,
   WorkspaceCleanupArchiveRequestSchema,
   WorkspaceCleanupCheckoutArchiveRequestSchema,
   WorkspaceTaskFinalizationInspectRequestSchema,
@@ -5843,6 +5872,7 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceTaskFinalization: z.boolean().optional(),
         workspaceCleanupPreview: z.boolean().optional(),
         delegatedWorkspaceFiles: z.boolean().optional(),
+        delegatedWorkspaceEdit: z.boolean().optional(),
         delegatedWorkspaceScriptStart: z.boolean().optional(),
         workspaceTaskCompletion: z.boolean().optional(),
         workspaceTaskAcceptance: z.boolean().optional(),
@@ -9752,6 +9782,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceTaskCompletionResponseSchema,
   WorkspaceCleanupPreviewResponseSchema,
   DelegatedWorkspaceFilesResponseSchema,
+  DelegatedWorkspaceEditResponseSchema,
   WorkspaceCleanupArchiveResponseSchema,
   WorkspaceCleanupCheckoutArchiveResponseSchema,
   WorkspaceTaskFinalizationInspectResponseSchema,

@@ -9575,6 +9575,17 @@ export class DaemonClientCore {
     });
   }
 
+  async editDelegatedWorkspaceFile(
+    input: Omit<Extract<SessionInboundMessage, { type: "workspace.delegated.files.edit.request" }>, "type" | "requestId">,
+  ) {
+    if (!this.lastServerInfoMessage?.features?.delegatedWorkspaceEdit)
+      throw new Error("Connected host does not support delegated file edits; update that host.");
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.delegated.files.edit.response">({
+      message: { type: "workspace.delegated.files.edit.request", ...input },
+      timeout: 25_000,
+    });
+  }
+
   async startDelegatedWorkspaceScript(
     input: Omit<Extract<SessionInboundMessage, { type: "workspace.delegated.script.start.request" }>, "type" | "requestId">,
   ) {

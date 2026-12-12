@@ -1,0 +1,256 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createPaseoApi } from "@getpaseo/client";
+import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { createHostClient } from "@getpaseo/client/node";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { nativeWorkspaceFileEditor } from "../agent/tools/delegated-workspace-edit.js";
+import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+
+const { exchange, native } = vi.hoisted(() => ({
+  exchange: vi.fn(),
+  native: { executable: "" },
+}));
+vi.mock("./native-ssh.js", () => ({ exchangeOwnerDelegation: exchange }));
+vi.mock("../agent/tools/delegated-workspace-edit.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../agent/tools/delegated-workspace-edit.js")>();
+  return {
+    ...actual,
+    editDelegatedWorkspaceFile: ((deps, scope, query) =>
+      actual.editDelegatedWorkspaceFile(
+        {
+          ...deps,
+          nativeEdit: actual.nativeWorkspaceFileEditor(native.executable),
+        },
+        scope,
+        query,
+      )) as typeof actual.editDelegatedWorkspaceFile,
+  };
+});
+
+describe.skipIf(process.platform !== "darwin")("owner delegated bounded source edits", () => {
+  let scratch: string;
+  beforeAll(async () => {
+    scratch = await mkdtemp(join(tmpdir(), "neko-native-edit-e2e-"));
+    native.executable = join(scratch, "edit-helper");
+    await promisify(execFile)(
+      "/usr/bin/swiftc",
+      [
+        "-o",
+        native.executable,
+        new URL("../../../../desktop/native/delegated-workspace-edit.swift", import.meta.url)
+          .pathname,
+      ],
+      { timeout: 50_000 },
+    );
+  }, 55_000);
+  afterAll(async () => {
+    if (scratch) await rm(scratch, { recursive: true, force: true });
+  });
+
+  test.each(["local", "remote"] as const)(
+    "real owner chat allows %s edit on exactly the authorized file scope",
+    { timeout: 70_000 },
+    async (route) => {
+      const book = await createTestPaseoDaemon();
+      const targetDaemon = route === "remote" ? await createTestPaseoDaemon() : book;
+      const address = (port: number) => `127.0.0.1:${port}`;
+      const source = createHostClient(address(book.port), { clientId: "editor-book" });
+      const target = createHostClient(address(targetDaemon.port), { clientId: "editor-target" });
+      const owner = (host: typeof book, clientId: string) =>
+        new DaemonClient({
+          url: `ws://${address(host.port)}/ws`,
+          clientId,
+          localCredential: async () =>
+            (await readFile(join(host.paseoHome, "local-credential"), "utf8")).trim(),
+        });
+      const bookOwner = owner(book, "editor-native-book");
+      const targetOwner = owner(targetDaemon, "editor-native-target");
+      const api = createPaseoApi(source);
+      const mcp = new Client({ name: "exact-file-edit", version: "1" });
+      try {
+        await Promise.all([
+          source.connect(),
+          target.connect(),
+          bookOwner.connect(),
+          targetOwner.connect(),
+        ]);
+        const serverId = target.getLastServerInfoMessage()!.serverId;
+        let grantId: string | undefined;
+        if (route === "remote") {
+          await api.hosts.add({
+            connection: address(targetDaemon.port),
+            expectedServerId: serverId,
+            label: "Mac mini",
+          });
+          await expect.poll(async () => (await api.hosts.list()).hosts[0]?.status).toBe("online");
+          exchange.mockImplementation(async (_hosts, actual, operation, authorized) => {
+            expect(actual).toBe(serverId);
+            expect(authorized()).toBe(true);
+            const result = await targetOwner.manageDelegatedOperation(operation);
+            if (result.error || !result.result)
+              throw Error("Synthetic target owner refused the grant");
+            if ("grant" in result.result) grantId = result.result.grant.grantId;
+            return result.result;
+          });
+        }
+        const register = async (host: typeof book, client: typeof source, name: string) => {
+          const directory = join(host.staticDir, name);
+          await mkdir(directory);
+          const ws = (
+            await client.createWorkspace({ source: { kind: "directory", path: directory } })
+          ).workspace!;
+          return {
+            projectId: (await client.findWorkspace(ws.id))!.projectId,
+            workspaceId: ws.id,
+            directory,
+          };
+        };
+        const leadWs = await register(book, source, "Management");
+        const fixture = await register(targetDaemon, target, "EditFixture");
+        const sibling = await register(targetDaemon, target, "SiblingFixture");
+        const original = 'export const value = "한글";\n';
+        const updated = 'export const value = "폰";\n';
+        const exact = (dir: string, name = "file.ts") => join(dir, name);
+        await Promise.all([
+          writeFile(exact(fixture.directory), original),
+          writeFile(exact(fixture.directory, ".env"), original),
+          writeFile(exact(sibling.directory), original),
+          writeFile(exact(fixture.directory, "ambiguous.ts"), original.repeat(2)),
+        ]);
+        await link(exact(sibling.directory), exact(fixture.directory, "hard.ts"));
+        await symlink(exact(sibling.directory), exact(fixture.directory, "link.ts"));
+        await symlink(sibling.directory, join(fixture.directory, "escapeFolder"));
+        const lead = await source.createAgent({
+          provider: "claude",
+          cwd: leadWs.directory,
+          workspaceId: leadWs.workspaceId,
+          labels: { "paseo.role": "assistant" },
+        });
+        const sign = Reflect.get(book.daemon.agentManager, "mcpCallerTokenFor") as (
+          id: string,
+        ) => string;
+        await mcp.connect(
+          new StreamableHTTPClientTransport(
+            new URL(`http://${address(book.port)}/mcp/agents?callerAgentId=${lead.id}`),
+            { requestInit: { headers: { Authorization: "Bearer " + sign(lead.id) } } },
+          ),
+        );
+        const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+        const query = {
+          relativePath: "file.ts",
+          expectedSha256: digest(original),
+          before: "한글",
+          after: "폰",
+        };
+        const call = (q = query, scope = fixture, alternate?: string) =>
+          mcp.callTool({
+            name: "edit_delegated_workspace_file",
+            arguments: {
+              ...(alternate || route === "remote" ? { serverId: alternate ?? serverId } : {}),
+              projectId: scope.projectId,
+              workspaceId: scope.workspaceId,
+              query: q,
+            },
+          });
+        expect((await call()).isError).toBe(true);
+        const hostLabel = route === "remote" ? "Mac mini" : "이 호스트";
+        const command = `이 리드에게 "${hostLabel}"의 "EditFixture" 프로젝트 안의 "${fixture.workspaceId}" 파일 수정 권한을 맡겨줘.`;
+        // "권한을" is accepted; only the verified owner chat may mint the exact grant.
+        await expect(source.sendAgentMessage(lead.id, command)).rejects.toThrow("소유자");
+        await bookOwner.sendAgentMessage(lead.id, command);
+        expect((await call(query, sibling)).isError).toBe(true);
+        expect((await call(query, fixture, "wrong-host")).isError).toBe(true);
+        expect((await call({ ...query, expectedSha256: digest("stale") })).isError).toBe(true);
+        for (const relativePath of [
+          ".env",
+          "hard.ts",
+          "link.ts",
+          "../SiblingFixture/file.ts",
+          "escapeFolder/file.ts",
+          "missing.ts",
+        ])
+          expect((await call({ ...query, relativePath })).isError).toBe(true);
+        expect(
+          (
+            await call({
+              ...query,
+              relativePath: "ambiguous.ts",
+              expectedSha256: digest(original.repeat(2)),
+            })
+          ).isError,
+        ).toBe(true);
+        expect(await readFile(exact(fixture.directory), "utf8")).toBe(original);
+        const result = await call();
+        expect(result.isError, JSON.stringify(result)).not.toBe(true);
+        expect(result.structuredContent).toMatchObject({
+          serverId,
+          workspaceId: fixture.workspaceId,
+          result: { relativePath: "file.ts", sha256: digest(updated), replacements: 1 },
+        });
+        expect(await readFile(exact(fixture.directory), "utf8")).toBe(updated);
+        expect(await readFile(exact(sibling.directory), "utf8")).toBe(original);
+        if (route === "remote") {
+          if (!grantId) throw Error("Missing actual destination grant");
+          await targetOwner.manageDelegatedOperation({ kind: "revoke", grantId });
+        } else {
+          expect(exchange).not.toHaveBeenCalled();
+        }
+        expect((await call()).isError).toBe(true);
+        if (route === "remote") {
+          expect(
+            (await call({ ...query, expectedSha256: digest(updated), before: "폰", after: "번경" }))
+              .isError,
+          ).toBe(true);
+          expect(await readFile(exact(fixture.directory), "utf8")).toBe(updated);
+        }
+      } finally {
+        exchange.mockReset();
+        await Promise.allSettled([
+          mcp.close(),
+          source.close(),
+          target.close(),
+          api.dispose(),
+          bookOwner.close(),
+          targetOwner.close(),
+        ]);
+        if (targetDaemon !== book) await targetDaemon.close();
+        await book.close();
+      }
+    },
+  );
+
+  test("the native helper re-checks after staging and does not replace concurrent edits", async () => {
+    const root = await mkdtemp(join(scratch, "concurrent-"));
+    const file = join(root, "main.ts");
+    await writeFile(file, "first\n");
+    const { lstat, realpath } = await import("node:fs/promises");
+    const { dev, ino } = await lstat(root);
+    const input = {
+      root: await realpath(root),
+      rootDev: String(dev),
+      rootIno: String(ino),
+      parts: ["main.ts"],
+      expectedSha256: createHash("sha256").update("first\n").digest("hex"),
+      before: "first",
+      after: "second",
+    };
+    await expect(
+      nativeWorkspaceFileEditor(native.executable)(
+        input,
+        async () => {
+          await writeFile(file, "external\n");
+        },
+        AbortSignal.timeout(5000),
+      ),
+    ).rejects.toThrow(/changed/);
+    expect(await readFile(file, "utf8")).toBe("external\n");
+  });
+});

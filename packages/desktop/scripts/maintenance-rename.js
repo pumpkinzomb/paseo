@@ -7,12 +7,18 @@ const exec = promisify(execFile);
 async function buildMaintenanceRenameHelper({ appOutDir, arch, bundleName = "Paseo" }) {
   if (process.platform !== "darwin" || !["arm64", "x64"].includes(arch))
     throw Error("Maintenance exclusive rename requires a supported macOS architecture");
-  const output = path.join(appOutDir, `${bundleName}.app/Contents/Helpers/paseo-maintenance-rename`);
+  for (const name of ["maintenance-rename", "delegated-workspace-edit"]) {
+    await buildNativeHelper(appOutDir, arch, bundleName, name);
+  }
+}
+
+async function buildNativeHelper(appOutDir, arch, bundleName, name) {
+  const output = path.join(appOutDir, `${bundleName}.app/Contents/Helpers/paseo-${name}`);
   await mkdir(path.dirname(output), { recursive: true });
   await exec(
     "/usr/bin/swiftc",
     [
-      ...compileArguments(path.join(__dirname, "../native/maintenance-rename.swift"), output, arch),
+      ...compileArguments(path.join(__dirname, `../native/${name}.swift`), output, arch),
       "-module-cache-path",
       path.join(appOutDir, ".maintenance-swift-cache"),
     ],
