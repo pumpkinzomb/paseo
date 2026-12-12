@@ -21,9 +21,12 @@ test("a protected linked task is queued then recorded only after actual provider
   const busy = new Promise<void>((resolve) => { releaseExisting = resolve; });
   let releaseAssigned!: () => void;
   const assigned = new Promise<void>((resolve) => { releaseAssigned = resolve; });
+  let releaseManager!: () => void;
+  const managerBusy = new Promise<void>((resolve) => { releaseManager = resolve; });
   const agentClients = createTestAgentClients({
     onStartTurn: (prompt) => starts.push(String(prompt)),
     beforeTurnComplete: (prompt) => String(prompt).includes("hold-existing") ? busy :
+      String(prompt).includes("hold-book-manager") ? managerBusy :
       /hold-assignment|hold-worker/u.test(String(prompt)) ? assigned : Promise.resolve(),
   });
   const book = await createTestPaseoDaemon({ agentClients });
@@ -45,7 +48,7 @@ test("a protected linked task is queued then recorded only after actual provider
   const transport = new ConnectedHosts(directory, { serverId: origin, label: "Book", version: "0.21.1" });
   try {
     await Promise.all([a.connect(), b.connect()]);
-    await a.addHost({ connection, expectedServerId: destination, label: "Mac mini" });
+    const registeredMini = await a.addHost({ connection, expectedServerId: destination, label: "Mac mini" });
     await transport.add({ connection, expectedServerId: destination }, { sourceId: "owner", manageSources: true });
     const hosts = createToolHosts(transport);
     await expect.poll(async () => [
@@ -71,7 +74,7 @@ test("a protected linked task is queued then recorded only after actual provider
     await Promise.all([openMiniMcp(miniMcp, lead.id), openMiniMcp(unrelatedMcp, unrelated.id)]);
     const scopedWorker = (client: Client, assignmentId: string) => client.callTool({
       name: "create_agent",
-      arguments: { provider: "claude/haiku", title: "Scoped worker", initialPrompt: "hold-worker", managementAssignmentId: assignmentId },
+      arguments: { provider: "claude/haiku", title: "Scoped worker", initialPrompt: "edit the disposable fixture.txt", settings: { modeId: "default" }, managementAssignmentId: assignmentId },
     });
 
     await a.updateAgent(manager.id, { projectLeadLink: { projectLeadId: lead.id, serverId: destination, linked: true } });
@@ -157,6 +160,8 @@ test("a protected linked task is queued then recorded only after actual provider
     expect(JSON.stringify(await readReceipt(tracked.assignmentId))).not.toContain(tracked.prompt);
     await expect(dispatch(tracked)).resolves.toMatchObject({ state: "accepted" });
     expect((await scopedWorker(unrelatedMcp, tracked.assignmentId)).isError).toBe(true);
+    await a.sendAgentMessage(manager.id, "hold-book-manager");
+    await expect.poll(() => starts.some((text) => text.includes("hold-book-manager"))).toBe(true);
     const worker = await scopedWorker(miniMcp, tracked.assignmentId);
     expect(worker.isError, JSON.stringify(worker.content)).not.toBe(true);
     const childAgentId = (worker.structuredContent as { agentId: string }).agentId;
@@ -169,6 +174,55 @@ test("a protected linked task is queued then recorded only after actual provider
       assignmentId: tracked.assignmentId, bindingId, managerServerId: origin, managerAgentId: manager.id,
       leadServerId: destination, leadAgentId: lead.id, leadWorkspaceId: workspaceId, projectId,
     });
+    const pending = async () => (await b.fetchAgent(childAgentId))?.agent.pendingPermissions ?? [];
+    await expect.poll(async () => (await pending()).length, { timeout: 15_000 }).toBe(1);
+    const requestId = (await pending())[0]!.id;
+    await expect.poll(async () => {
+      const journal = await readFile(join(mini.paseoHome, "remote-workspace-task-outcomes", `${tracked.assignmentId}.json`), "utf8").catch(() => "[]");
+      return JSON.parse(journal) as Array<{ requestId?: string; event: string }>;
+    }, { timeout: 8_000 }).toMatchObject([{ requestId, event: "permission-required" }]);
+    const bookInbox = async () => (await mcp.callTool({
+      name: "list_management_outcomes", arguments: {},
+    })).structuredContent as {
+      outcomes: Array<{ id: string; childAgentId: string; childServerId: string;
+        requestId?: string; event: string; requestVerifiedLive?: boolean }>;
+    };
+    await expect.poll(async () => (await bookInbox()).outcomes, { timeout: 15_000 })
+      .toMatchObject([{ childAgentId, childServerId: destination, requestId,
+        event: "permission-required", requestVerifiedLive: true }]);
+    expect(starts.some((text) => text.includes("Outcome ID:"))).toBe(false);
+    const pendingOutcome = (await bookInbox()).outcomes[0]!;
+    // Cut only the Book's registered route. The isolated Mini remains reachable
+    // from its own owner and persists the result while Book is disconnected.
+    await a.updateHost(registeredMini.registrationId, { enabled: false });
+    await expect.poll(async () => (await bookInbox()).outcomes, { timeout: 10_000 })
+      .toMatchObject([{ id: pendingOutcome.id, requestId, requestVerifiedLive: false }]);
+    expect((await unrelatedMcp.callTool({ name: "list_management_outcomes", arguments: {} })).structuredContent)
+      .toEqual({ outcomes: [] });
+    expect((await mcp.callTool({ name: "acknowledge_management_outcome", arguments: {
+      outcomeId: pendingOutcome.id,
+    } })).structuredContent).toEqual({ handled: true });
+    expect((await pending()).map((entry) => entry.id)).toEqual([requestId]);
+    expect((await bookInbox()).outcomes).toEqual([]);
+    await b.respondToPermissionAndWait(childAgentId, requestId, { behavior: "deny" });
+    await expect.poll(async () => (await pending()).length, { timeout: 15_000 }).toBe(0);
+    await expect.poll(async () => {
+      const journal = await readFile(join(mini.paseoHome, "remote-workspace-task-outcomes", `${tracked.assignmentId}.json`), "utf8");
+      return JSON.parse(journal) as Array<{ requestId?: string; event: string }>;
+    }, { timeout: 15_000 }).toEqual(expect.arrayContaining([
+      expect.objectContaining({ requestId, event: "permission-resolved" }),
+    ]));
+    expect((await bookInbox()).outcomes.some((outcome) => outcome.requestId === requestId)).toBe(false);
+    await a.updateHost(registeredMini.registrationId, { enabled: true });
+    await expect.poll(async () => (await bookInbox()).outcomes, { timeout: 15_000 })
+      .toMatchObject([{ childAgentId, childServerId: destination, event: "finished" }]);
+    const terminal = (await bookInbox()).outcomes[0]!;
+    expect(terminal.requestId).toBeUndefined();
+    expect(starts.some((text) => text.includes("Outcome ID:"))).toBe(false);
+    expect((await mcp.callTool({ name: "acknowledge_management_outcome", arguments: {
+      outcomeId: terminal.id,
+    } })).structuredContent).toEqual({ handled: true });
+    expect((await bookInbox()).outcomes).toEqual([]);
     const revoked = { assignmentId: randomUUID(), prompt: "revoked-before-dispatch" };
     await expect(dispatch(revoked)).resolves.toMatchObject({ state: "queued" });
     await b.manageDelegatedOperation({ kind: "revoke", grantId: grant.grantId });
@@ -181,6 +235,7 @@ test("a protected linked task is queued then recorded only after actual provider
   } finally {
     releaseExisting();
     releaseAssigned();
+    releaseManager();
     await Promise.allSettled([a.close(), b.close(), transport.close(), mcp.close(), miniMcp.close(), unrelatedMcp.close()]);
     await Promise.allSettled([book.close(), mini.close(), rm(directory, { recursive: true, force: true })]);
   }

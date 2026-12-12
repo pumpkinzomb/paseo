@@ -1836,7 +1836,7 @@ async function assemblePaseoDaemon({
     workspace: async (id: string) => workspaceRegistry?.get(id),
     project: (id: string) => projectRegistry.get(id),
   };
-  const managementOutcomes = createManagementOutcomes({
+  const managementOutcomes: ReturnType<typeof createManagementOutcomes> = createManagementOutcomes({
     paseoHome: config.paseoHome,
     messages: () => {
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
@@ -1883,7 +1883,7 @@ async function assemblePaseoDaemon({
       : remoteManagementOutcomes.hasLivePermission(outcome.pin, outcome),
     onError: (err) => logger.warn({ err }, "Could not offer addressed worker outcome"),
   });
-  const remoteManagementOutcomes = new RemoteManagementOutcomes({
+  const remoteManagementOutcomes: RemoteManagementOutcomes = new RemoteManagementOutcomes({
     localServerId: serverId,
     inbox: managementOutcomes,
     read: async (assignmentId) => readOriginRemoteAssignment(config.paseoHome, assignmentId),
@@ -1914,6 +1914,9 @@ async function assemblePaseoDaemon({
   let removeRemoteOutcomeHostObserver: (() => void) | undefined;
   const stopManagementOutcomes = agentManager.onStop((agentId) => managementOutcomes.stop(agentId));
   const unsubscribeManagementOutcomes = agentManager.subscribe((entry) => {
+    if (entry.type === "agent_state" || entry.type === "agent_removed")
+      void remoteManagementOutcomes.ownerChanged(entry.type === "agent_state" ? entry.agent.id : entry.agentId)
+        .catch((err) => logger.warn({ err }, "Could not recheck remote outcome link scope"));
     if (entry.type !== "agent_stream") return;
     const event = entry.event;
     if (event.type === "turn_started") managementOutcomes.resume(entry.agentId);
@@ -1924,6 +1927,7 @@ async function assemblePaseoDaemon({
   const finishSubscriptions: ReturnType<typeof createFinishSubscriptions> = createFinishSubscriptions({
     store: createJsonFinishSubscriptionStore(config.paseoHome),
     managementOutcomes,
+    remoteOutcomes: () => wsServer?.remoteOutcomePublisher,
     validateManagementAssignment: (pin) => validateLinkedLocalManagementAssignment(localManagementAssignment, pin),
     validateRemoteManagementAssignment,
     serverId,
@@ -2733,7 +2737,7 @@ async function assemblePaseoDaemon({
       wsServer?.prepareForShutdown();
       await changeRequestWatches.close();
       removeRemoteOutcomeHostObserver?.();
-      remoteManagementOutcomes.close();
+      await remoteManagementOutcomes.close();
       stopManagementOutcomes();
       unsubscribeManagementOutcomes();
       await managementOutcomes.close();

@@ -88,11 +88,24 @@ export class RemoteManagementOutcomes {
       if (newlyOnline.has(receipt.proof.leadServerId)) this.staged(receipt);
   }
 
-  staged(receipt: Receipt) {
+  async ownerChanged(managerAgentId: string) {
+    for (const [id, feed] of this.feeds) {
+      if (feed.receipt.proof.managerAgentId !== managerAgentId ||
+        await this.pinCurrent(toPin(feed.receipt)) || this.feeds.get(id) !== feed) continue;
+      this.feeds.delete(id);
+      feed.controller.abort(ABORTED);
+    }
+  }
+
+  staged(receipt: Receipt, reattaching = false) {
     if (this.closed || !eligible(receipt) || !this.connected.has(receipt.proof.leadServerId) ||
       receipt.proof.managerServerId !== this.deps.localServerId ||
       receipt.proof.leadServerId === this.deps.localServerId ||
-      this.feeds.size >= 64 || this.feeds.has(receipt.assignmentId)) return;
+      this.feeds.has(receipt.assignmentId)) return;
+    if (this.feeds.size >= 64) {
+      this.deps.onError(Error("Protected task status subscription capacity reached; native origin and destination records are retained."));
+      return;
+    }
     const feed: Feed = {
       receipt,
       controller: new AbortController(),
@@ -139,23 +152,32 @@ export class RemoteManagementOutcomes {
       feed.serial = task.catch(() => undefined);
       return task;
     };
+    let transportClosed = false;
     void Promise.resolve().then(async () => {
       if (!attached() || !(await this.pinCurrent(pin)) || !attached()) return;
       await this.deps.subscribe(receipt, {
         snapshot: (events) => apply(events, true),
         update: (event) => apply([event], false),
       }, feed.controller.signal);
+      transportClosed = true;
     }).catch((error) => {
       if (!feed.controller.signal.aborted) this.deps.onError(error);
     }).finally(() => {
       feed.live = false;
-      if (this.feeds.get(receipt.assignmentId) === feed) this.feeds.delete(receipt.assignmentId);
+      if (this.feeds.get(receipt.assignmentId) !== feed) return;
+      this.feeds.delete(receipt.assignmentId);
+      // A single physical stream close can precede directory status changes.
+      // Reattach once without a timer, then wait for a real host lifecycle event.
+      if (transportClosed && !reattaching && !feed.controller.signal.aborted)
+        this.staged(receipt, true);
     });
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.closed = true;
-    for (const feed of this.feeds.values()) feed.controller.abort(ABORTED);
+    const feeds = [...this.feeds.values()];
+    for (const feed of feeds) feed.controller.abort(ABORTED);
     this.feeds.clear();
+    await Promise.allSettled(feeds.map((feed) => feed.serial));
   }
 }

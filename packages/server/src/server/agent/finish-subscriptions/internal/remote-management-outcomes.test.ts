@@ -63,8 +63,9 @@ test("reattaches on real host transitions, keeps a disconnected request unverifi
     });
     expect(service.hasLivePermission(pin, request)).toBe(false);
     linked = false;
+    await service.ownerChanged(receipt.proof.managerAgentId);
     await sessions[1]!.update(request);
     expect(put).toHaveBeenCalledOnce();
     await expect(service.verifyInbox(pin)).resolves.toBe(false);
-  } finally { service.close(); }
+  } finally { await service.close(); }
 });

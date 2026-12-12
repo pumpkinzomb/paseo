@@ -2,6 +2,7 @@ import { RemoteWorkspaceTaskOutcomes, verifyRemoteOutcomeWorker } from "./agent/
 import {
   createProtectedRemoteOutcomeFeed,
   matchesRemoteAssignmentReceipt,
+  type RemoteWorkspaceTaskOutcomeJournal,
 } from "./agent/remote-workspace-task-outcome-feed.js";
 import { RemoteAssignmentReceipts } from "./agent/remote-assignment-receipts.js";
 import { verifyRemoteWorkspaceTaskProof } from "./agent/remote-workspace-task-proof.js";
@@ -776,7 +777,8 @@ export class VoiceAssistantWebSocketServer {
   private readonly durableContextRecovery: boolean;
   readonly projectLeadReports: ProjectLeadReports;
   readonly remoteAssignmentReceipts: RemoteAssignmentReceipts;
-  remoteWorkspaceTaskOutcomes: RemoteWorkspaceTaskOutcomes;
+  readonly remoteOutcomePublisher: RemoteWorkspaceTaskOutcomes;
+  remoteWorkspaceTaskOutcomes?: RemoteWorkspaceTaskOutcomeJournal;
   private readonly ownerMemory: OwnerMemory;
   private unsubscribeMemoryCompaction?: () => void;
   private readonly proactiveSuggestions: ProactiveSuggestions;
@@ -1120,7 +1122,7 @@ export class VoiceAssistantWebSocketServer {
     this.downloadTokenStore = downloadTokenStore;
     this.paseoHome = paseoHome;
     this.remoteAssignmentReceipts = new RemoteAssignmentReceipts(join(paseoHome, "remote-assignment-receipts"));
-    this.remoteWorkspaceTaskOutcomes = new RemoteWorkspaceTaskOutcomes({
+    this.remoteOutcomePublisher = new RemoteWorkspaceTaskOutcomes({
       directory: join(paseoHome, "remote-workspace-task-outcomes"),
       receipts: this.remoteAssignmentReceipts,
       hasLivePermission: (childAgentId, requestId) =>
@@ -1130,6 +1132,7 @@ export class VoiceAssistantWebSocketServer {
         receipt, input,
       ),
     });
+    this.remoteWorkspaceTaskOutcomes = this.remoteOutcomePublisher;
     this.connectedHosts = new ConnectedHosts(paseoHome, {
       serverId,
       label: getHostName(),

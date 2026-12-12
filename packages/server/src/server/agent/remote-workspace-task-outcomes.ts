@@ -1,3 +1,4 @@
+import { MAX_REMOTE_TASK_OUTCOMES, RemoteTaskOutcomeEventSchema, type RemoteTaskOutcomeEvent } from "@getpaseo/protocol/remote-task-outcomes";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import type { AgentStorage } from "./agent-storage.js";
 import type { WorkspaceRegistry } from "../workspace-registry.js";
@@ -9,22 +10,13 @@ import { z } from "zod";
 import { writePrivateFileAtomic } from "../private-files.js";
 import type { AcceptedRemoteAssignmentReceipt, RemoteAssignmentReceipts } from "./remote-assignment-receipts.js";
 
-// Typed native event only. Never copies agent prose, prompt or credential.
-export const remoteTaskOutcomeEventSchema = z.strictObject({
-  id: z.string().regex(/^[a-f0-9]{64}$/u),
-  assignmentId: z.uuid(),
-  childAgentId: z.uuid(),
-  childWorkspaceId: z.string().min(1).max(180),
-  event: z.enum(["finished", "errored", "closed", "permission-required", "permission-resolved"]),
-  requestId: z.uuid().optional(),
-  createdAt: z.iso.datetime(),
-}).refine(({ event, requestId }) => event.startsWith("permission-") === Boolean(requestId));
-export type RemoteTaskOutcomeEvent = z.infer<typeof remoteTaskOutcomeEventSchema>;
+export { RemoteTaskOutcomeEventSchema as remoteTaskOutcomeEventSchema };
+export type { RemoteTaskOutcomeEvent };
 export type RemoteTaskOutcomeInput = Pick<RemoteTaskOutcomeEvent, "assignmentId" | "childAgentId" | "childWorkspaceId" | "event" | "requestId"> & {
   observationId: string;
   proof: RemoteWorkspaceTaskProof;
 };
-const LIMIT = 256;
+const LIMIT = MAX_REMOTE_TASK_OUTCOMES;
 function exactProof(a: RemoteWorkspaceTaskProof, b: RemoteWorkspaceTaskProof) {
   return a.bindingId === b.bindingId && a.managerServerId === b.managerServerId &&
     a.managerAgentId === b.managerAgentId && a.leadServerId === b.leadServerId &&
@@ -81,7 +73,7 @@ export class RemoteWorkspaceTaskOutcomes {
 
   private async readRows(assignmentId: string): Promise<RemoteTaskOutcomeEvent[]> {
     try {
-      const rows = z.array(remoteTaskOutcomeEventSchema).max(LIMIT)
+      const rows = z.array(RemoteTaskOutcomeEventSchema).max(LIMIT)
         .parse(JSON.parse(await readFile(this.file(assignmentId), "utf8")));
       const now = (this.deps.now ?? Date.now)();
       return rows.filter((row) =>
@@ -140,7 +132,7 @@ export class RemoteWorkspaceTaskOutcomes {
         row.event === "permission-resolved" && row.childAgentId === input.childAgentId &&
         row.childWorkspaceId === input.childWorkspaceId && row.requestId === input.requestId)) return;
       const now = (this.deps.now ?? Date.now)();
-      const row = remoteTaskOutcomeEventSchema.parse({
+      const row = RemoteTaskOutcomeEventSchema.parse({
         id, assignmentId, childAgentId: input.childAgentId, childWorkspaceId: input.childWorkspaceId,
         event: input.event, ...(input.requestId ? { requestId: input.requestId } : {}),
         createdAt: new Date(now).toISOString(),
