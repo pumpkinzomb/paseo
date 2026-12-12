@@ -218,3 +218,36 @@ it("moves only the shared field and rests or holds without moving text", async (
   rendered.unmount();
   expect(fold.getAnimations()).toHaveLength(0);
 });
+
+it("loosens the liquid edge and reforms it on each card instead of sliding a rigid ring", async () => {
+  state.motion = "held";
+  render(<LeadProfileShortcuts serverId="host" />);
+  for (const tone of ["identity", "memory"] as const) {
+    const card = screen.getByTestId("lead-profile-" + tone);
+    const folds = [...card.querySelectorAll<HTMLElement>(".current-fold")];
+    expect(folds).toHaveLength(2);
+    const loops = folds.map((element) => element.getAnimations()[0]);
+    const duration = Number(loops[0].effect?.getTiming().duration);
+    expect(loops[1].effect?.getTiming().duration).toBe(duration);
+    const at = (phase: number) => {
+      loops.forEach((a) => { a.currentTime = phase * duration; });
+      return folds.map((element) => getComputedStyle(element));
+    };
+    const width = (style: CSSStyleDeclaration) => {
+      const matrix = new DOMMatrixReadOnly(style.transform);
+      return Math.hypot(matrix.a, matrix.b);
+    };
+    const tight = at(0.18);
+    const tightWidth = width(tight[0]);
+    expect(Number(tight[0].opacity)).toBeGreaterThan(0.85);
+    expect(Number(tight[1].opacity)).toBeLessThan(0.35);
+    const loose = at(0.44);
+    expect(width(loose[0])).toBeGreaterThan(tightWidth * 1.4);
+    expect(Number(loose[0].opacity)).toBeLessThan(0.3);
+    expect(Number(loose[1].opacity)).toBeGreaterThan(0.85);
+    const reformed = at(0.86);
+    expect(width(reformed[0])).toBeLessThan(tightWidth);
+    expect(Number(reformed[0].opacity)).toBeGreaterThan(0.8);
+    expect(Number(reformed[1].opacity)).toBeLessThan(0.5);
+  }
+});

@@ -37,11 +37,11 @@ const sheet = `
   filter:blur(5px);
 }
 .neko-panel-current[data-current-tone] .current-eddy {
-  background:radial-gradient(ellipse 48% 62% at 76% 62%,
-    color-mix(in srgb,var(--avatar-flow-reflection) 23%,transparent),transparent 70%);
+  background:radial-gradient(ellipse 69% 60% at 61% 54%,
+    color-mix(in srgb,var(--avatar-flow-reflection) 40%,transparent) 20%,color-mix(in srgb,var(--avatar-flow-reflection) 25%,transparent) 46%,transparent 72%);
   filter:blur(8px);
 }
-.neko-panel-current[data-current-tone="memory"] .current-fold {
+.neko-panel-current[data-current-tone="memory"] .current-fold:not(.current-eddy) {
   background:radial-gradient(ellipse 54% 63% at 82% 40%,
     color-mix(in srgb,var(--avatar-flow-reflection) 48%,transparent) 27%,
     color-mix(in srgb,var(--avatar-flow-reflection) 42%,transparent) 43%,
@@ -76,15 +76,65 @@ const frames = [
     { transform: "translate3d(-8px,8px,0) rotate(-3deg)" },
   ],
 ];
-const glassFrames = [
+// The tight edge fades into a broad body at maximum expansion; they share one phase.
+const tightGlass = "translate3d(-4%, 2%, 0) rotate(-5deg) scale(0.79, 1.13)";
+const looseGlass = "translate3d(1%, 0%, 0) rotate(2deg) scale(1.14, 0.96)";
+const glassFrames: Keyframe[][] = [
   [
-    { transform: "translate3d(-8%, -3%, 0) rotate(-9deg) scale(0.95, 1.08)" },
-    { transform: "translate3d(5%, 1%, 0) rotate(1deg) scale(1.12, 0.94)" },
-    { transform: "translate3d(17%, 4%, 0) rotate(9deg) scale(1.04, 1.02)" },
+    { offset: 0, transform: tightGlass, opacity: 0.92, easing: "ease-out" },
+    {
+      offset: 0.18,
+      transform: "translate3d(0%, -2%, 0) rotate(-4deg) scale(0.87, 1.18)",
+      opacity: 1,
+      easing: "ease-in-out",
+    },
+    {
+      offset: 0.44,
+      transform: "translate3d(7%, 1%, 0) rotate(5deg) scale(1.37, 0.78)",
+      opacity: 0.18,
+      easing: "ease-in-out",
+    },
+    {
+      offset: 0.63,
+      transform: "translate3d(3%, 2%, 0) rotate(2deg) scale(1.2, 0.92)",
+      opacity: 0.34,
+      easing: "ease-in-out",
+    },
+    {
+      offset: 0.86,
+      transform: "translate3d(-5%, 1%, 0) rotate(-7deg) scale(0.74, 1.11)",
+      opacity: 0.86,
+      easing: "ease-in-out",
+    },
+    { offset: 1, transform: tightGlass, opacity: 0.92 },
   ],
   [
-    { transform: "translate3d(7%, 4%, 0) rotate(4deg)" },
-    { transform: "translate3d(-8%, -4%, 0) rotate(-6deg)" },
+    { offset: 0, transform: looseGlass, opacity: 0.32, easing: "ease-in-out" },
+    {
+      offset: 0.18,
+      transform: "translate3d(-1%, 1%, 0) rotate(4deg) scale(1.04, 0.96)",
+      opacity: 0.24,
+      easing: "ease-in-out",
+    },
+    {
+      offset: 0.44,
+      transform: "translate3d(4%, 0%, 0) rotate(-2deg) scale(1.42, 0.81)",
+      opacity: 1,
+      easing: "ease-in-out",
+    },
+    {
+      offset: 0.63,
+      transform: "translate3d(5%, -1%, 0) rotate(-5deg) scale(1.35, 0.86)",
+      opacity: 0.8,
+      easing: "ease-in-out",
+    },
+    {
+      offset: 0.86,
+      transform: "translate3d(0%, -2%, 0) rotate(0deg) scale(1.08, 0.95)",
+      opacity: 0.41,
+      easing: "ease-in-out",
+    },
+    { offset: 1, transform: looseGlass, opacity: 0.32 },
   ],
 ];
 export function ProfilePanelCurrent({ top, tone }: { top: number; tone?: "identity" | "memory" }) {
@@ -115,13 +165,13 @@ export function ProfilePanelCurrent({ top, tone }: { top: number; tone?: "identi
     observer.observe(node);
     animations.current = [...node.querySelectorAll<HTMLElement>(".current-fold")].map((fold, i) => {
       const animation = fold.animate((tone ? glassFrames : frames)[i], {
-        duration: tone ? (i ? 12800 : 8900) : i ? 34000 : 26000,
+        duration: tone ? (tone === "identity" ? 13800 : 15600) : i ? 34000 : 26000,
         iterations: Infinity,
-        direction: "alternate",
-        easing: "ease-in-out",
+        direction: tone ? "normal" : "alternate",
+        easing: tone ? "linear" : "ease-in-out",
       });
       animation.pause();
-      if (tone) animation.currentTime = (tone === "identity" ? 2100 : 5100) + i * 1700;
+      if (tone) animation.currentTime = tone === "identity" ? 1600 : 4700;
       return animation;
     });
     return () => {
