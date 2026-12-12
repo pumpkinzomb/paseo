@@ -6,13 +6,15 @@ import {
   REMOTE_PROJECT_LEADS_KEY,
   reachesProjectLead,
 } from "@getpaseo/protocol/project-lead-links";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/shallow";
 import { ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
 import { useToast } from "@/contexts/toast-context";
+import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useEnclosingPaneFocus } from "@/panels/pane-context";
 import { useHostFeature } from "@/runtime/host-features";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
@@ -142,127 +144,162 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
   const title =
     supervisor && !managedCount ? t("projectLeads.supervisor") : t("projectLeads.title");
   return (
-    <ComposerTrackPill
-      segments={[
-        { bucket: null, text: managedCount ? `${title} ${managedCount}` : title },
-        ...(pendingCount
-          ? [
-              {
-                bucket: "needs_input" as const,
-                text: t("projectLeads.pendingApprovals", { count: pendingCount }),
-              },
-            ]
-          : []),
-      ]}
-      panelTitle={title}
-      testID="project-leads-track"
-    >
-      <MaintenanceLeadRow
-        serverId={serverId}
-        agentId={agentId}
-        workspaceId={coordinator.workspaceId!}
+    <>
+      <LinkedLeadApprovalNotice
+        key={JSON.stringify([serverId, agentId])}
+        count={pendingCount}
       />
-      {supervisor && (
-        <ComposerTrackRow onPress={() => navigateToAgent({ serverId, agentId: supervisor.id })}>
-          <Text style={styles.label}>{label(supervisor.id)}</Text>
-        </ComposerTrackRow>
-      )}
-      {remoteRoster.map(({ link, state, title: leadTitle }, index) => (
-        <RemoteLeadOpenRow
-          key={JSON.stringify([link.serverId, link.agentId])}
-          link={link}
-          state={state}
-          title={leadTitle}
-          hasPending={Boolean(pendingByLead[index])}
+      <ComposerTrackPill
+        segments={[
+          { bucket: null, text: managedCount ? `${title} ${managedCount}` : title },
+          ...(pendingCount
+            ? [
+                {
+                  bucket: "needs_input" as const,
+                  text: t("projectLeads.pendingApprovals", { count: pendingCount }),
+                },
+              ]
+            : []),
+        ]}
+        panelTitle={title}
+        testID="project-leads-track"
+      >
+        <MaintenanceLeadRow
+          serverId={serverId}
+          agentId={agentId}
+          workspaceId={coordinator.workspaceId!}
         />
-      ))}
-      {(!supervisor || hierarchy) && (
-        <>
-          {ids.map((id) => (
-            <ComposerTrackRow
-              key={id}
-              testID={`linked-project-lead:${id}`}
-              onPress={
-                directory?.has(id) ? () => navigateToAgent({ serverId, agentId: id }) : undefined
-              }
-            >
-              <View style={styles.linkedRow}>
-                <Text style={[styles.label, styles.linkedLabel]} numberOfLines={1}>
-                  {label(id)}
-                </Text>
-                {!!localPending.get(id) && (
-                  <Text style={styles.pending} testID="linked-lead-approval-status">
-                    {t("projectLeads.pendingApprovals", { count: localPending.get(id) })}
-                  </Text>
-                )}
-              </View>
-            </ComposerTrackRow>
-          ))}
-          {ids.map((id) => (
-            <ComposerTrackRow
-              key={`unlink:${id}`}
-              onPress={() => void update(id, false)}
-              closeOnSelect={false}
-              disabled={operation !== null}
-            >
-              <Text style={styles.label}>{t("projectLeads.unlink", { lead: label(id) })}</Text>
-            </ComposerTrackRow>
-          ))}
-          {remoteLinkSupport &&
-            remoteRoster.map(({ link: lead, state, title: leadTitle }) => (
+        {supervisor && (
+          <ComposerTrackRow onPress={() => navigateToAgent({ serverId, agentId: supervisor.id })}>
+            <Text style={styles.label}>{label(supervisor.id)}</Text>
+          </ComposerTrackRow>
+        )}
+        {remoteRoster.map(({ link, state, title: leadTitle }, index) => (
+          <RemoteLeadOpenRow
+            key={JSON.stringify([link.serverId, link.agentId])}
+            link={link}
+            state={state}
+            title={leadTitle}
+            hasPending={Boolean(pendingByLead[index])}
+          />
+        ))}
+        {(!supervisor || hierarchy) && (
+          <>
+            {ids.map((id) => (
               <ComposerTrackRow
-                key={JSON.stringify(["unlink", lead.serverId, lead.agentId])}
-                onPress={() => void update(lead.agentId, false, lead.serverId)}
+                key={id}
+                testID={`linked-project-lead:${id}`}
+                onPress={
+                  directory?.has(id) ? () => navigateToAgent({ serverId, agentId: id }) : undefined
+                }
+              >
+                <View style={styles.linkedRow}>
+                  <Text style={[styles.label, styles.linkedLabel]} numberOfLines={1}>
+                    {label(id)}
+                  </Text>
+                  {!!localPending.get(id) && (
+                    <Text style={styles.pending} testID="linked-lead-approval-status">
+                      {t("projectLeads.pendingApprovals", { count: localPending.get(id) })}
+                    </Text>
+                  )}
+                </View>
+              </ComposerTrackRow>
+            ))}
+            {ids.map((id) => (
+              <ComposerTrackRow
+                key={`unlink:${id}`}
+                onPress={() => void update(id, false)}
                 closeOnSelect={false}
                 disabled={operation !== null}
               >
-                <Text style={styles.label}>
-                  {t(state === "missing" ? "projectLeads.unlinkMissing" : "projectLeads.unlink", {
-                    lead: leadTitle,
-                  })}
-                </Text>
+                <Text style={styles.label}>{t("projectLeads.unlink", { lead: label(id) })}</Text>
               </ComposerTrackRow>
             ))}
-          <ComposerTrackRow
-            onPress={() => setChoosing(!choosing)}
-            closeOnSelect={false}
-            disabled={operation !== null}
-          >
-            <Text style={styles.label}>{t("projectLeads.link")}</Text>
-          </ComposerTrackRow>
-          {choosing &&
-            (candidates.length || remoteCandidates.length ? (
-              <>
-                {candidates.map((lead) => (
-                  <ComposerTrackRow
-                    key={lead.id}
-                    onPress={() => void update(lead.id, true)}
-                    closeOnSelect={false}
-                    disabled={operation !== null}
-                  >
-                    <Text style={styles.label}>{label(lead.id)}</Text>
-                  </ComposerTrackRow>
-                ))}
-                {remoteCandidates.map((lead) => (
-                  <ComposerTrackRow
-                    key={JSON.stringify([lead.serverId, lead.agentId])}
-                    onPress={() => void update(lead.agentId, true, lead.serverId)}
-                    closeOnSelect={false}
-                    disabled={operation !== null}
-                  >
-                    <Text style={styles.label}>{lead.label}</Text>
-                  </ComposerTrackRow>
-                ))}
-              </>
-            ) : (
-              <ComposerTrackRow>
-                <Text style={styles.label}>{t("projectLeads.none")}</Text>
-              </ComposerTrackRow>
-            ))}
-        </>
-      )}
-    </ComposerTrackPill>
+            {remoteLinkSupport &&
+              remoteRoster.map(({ link: lead, state, title: leadTitle }) => (
+                <ComposerTrackRow
+                  key={JSON.stringify(["unlink", lead.serverId, lead.agentId])}
+                  onPress={() => void update(lead.agentId, false, lead.serverId)}
+                  closeOnSelect={false}
+                  disabled={operation !== null}
+                >
+                  <Text style={styles.label}>
+                    {t(state === "missing" ? "projectLeads.unlinkMissing" : "projectLeads.unlink", {
+                      lead: leadTitle,
+                    })}
+                  </Text>
+                </ComposerTrackRow>
+              ))}
+            <ComposerTrackRow
+              onPress={() => setChoosing(!choosing)}
+              closeOnSelect={false}
+              disabled={operation !== null}
+            >
+              <Text style={styles.label}>{t("projectLeads.link")}</Text>
+            </ComposerTrackRow>
+            {choosing &&
+              (candidates.length || remoteCandidates.length ? (
+                <>
+                  {candidates.map((lead) => (
+                    <ComposerTrackRow
+                      key={lead.id}
+                      onPress={() => void update(lead.id, true)}
+                      closeOnSelect={false}
+                      disabled={operation !== null}
+                    >
+                      <Text style={styles.label}>{label(lead.id)}</Text>
+                    </ComposerTrackRow>
+                  ))}
+                  {remoteCandidates.map((lead) => (
+                    <ComposerTrackRow
+                      key={JSON.stringify([lead.serverId, lead.agentId])}
+                      onPress={() => void update(lead.agentId, true, lead.serverId)}
+                      closeOnSelect={false}
+                      disabled={operation !== null}
+                    >
+                      <Text style={styles.label}>{lead.label}</Text>
+                    </ComposerTrackRow>
+                  ))}
+                </>
+              ) : (
+                <ComposerTrackRow>
+                  <Text style={styles.label}>{t("projectLeads.none")}</Text>
+                </ComposerTrackRow>
+              ))}
+          </>
+        )}
+      </ComposerTrackPill>
+    </>
   );
+}
+
+/** Owner-facing visibility only: never forwards a request or wakes an agent. */
+function LinkedLeadApprovalNotice({ count }: { count: number }) {
+  const { t } = useTranslation();
+  const { show } = useToast();
+  const active = useRetainedPanelActive();
+  const focused = useEnclosingPaneFocus()?.isInteractive ?? true;
+  const visible = active && focused;
+  const lastAnnounced = useRef(0);
+  const dismiss = useRef<(() => void) | undefined>(undefined);
+  const label = t("projectLeads.linkedApprovalNotice", { count });
+  useEffect(() => () => dismiss.current?.(), []);
+  useEffect(() => {
+    if (!visible || count < lastAnnounced.current) {
+      dismiss.current?.();
+      dismiss.current = undefined;
+    }
+    if (count < lastAnnounced.current) lastAnnounced.current = count;
+    if (!visible || count <= lastAnnounced.current) return;
+    lastAnnounced.current = count;
+    dismiss.current?.();
+    dismiss.current = show(label, {
+      variant: "warning",
+      durationMs: 5000,
+      testID: "linked-lead-approval-notice",
+    });
+  }, [count, label, show, visible]);
+  return null;
 }
 
 function RemoteLeadOpenRow({

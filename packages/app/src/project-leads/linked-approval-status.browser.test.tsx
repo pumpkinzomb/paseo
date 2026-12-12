@@ -14,6 +14,8 @@ const runtime = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   demands: vi.fn(() => () => {}),
   navigate: vi.fn(),
+  showToast: vi.fn(() => () => runtime.dismissToast()),
+  dismissToast: vi.fn(),
 }));
 vi.mock("@/runtime/host-runtime", () => ({
   getHostRuntimeStore: () => ({ acquireDirectoryDemand: runtime.demands }),
@@ -32,13 +34,14 @@ vi.mock("@/runtime/host-features", () => ({
 }));
 vi.mock("./maintenance-lead-row", () => ({ MaintenanceLeadRow: () => null }));
 vi.mock("./use-remote-roster", () => ({ useRemoteRoster: () => [] }));
-vi.mock("@/contexts/toast-context", () => ({ useToast: () => ({ error: vi.fn() }) }));
+vi.mock("@/contexts/toast-context", () => ({ useToast: () => ({ error: vi.fn(), show: runtime.showToast }) }));
 vi.mock("@/utils/navigate-to-agent", () => ({ navigateToAgent: runtime.navigate }));
 vi.mock("react-i18next", async (original) => ({
   ...(await original<typeof import("react-i18next")>()),
   useTranslation: () => ({
     t: (key: string, vars?: { count?: number; lead?: string }) => {
       if (key === "projectLeads.pendingApprovals") return `승인 대기 ${vars?.count}건`;
+      if (key === "projectLeads.linkedApprovalNotice") return `연결된 리드 · 승인 대기 ${vars?.count}건`;
       if (key === "projectLeads.title") return "관리 리드";
       if (key === "projectLeads.unlink") return `연결 해제 ${vars?.lead}`;
       return key;
@@ -84,6 +87,8 @@ afterEach(() => {
   runtime.listeners.clear();
   runtime.navigate.mockClear();
   runtime.demands.mockClear();
+  runtime.showToast.mockClear();
+  runtime.dismissToast.mockClear();
 });
 
 it("shows the local linked team's count in the real Lead picker without forwarding any approval card", async () => {
@@ -115,10 +120,17 @@ it("shows the local linked team's count in the real Lead picker without forwardi
   );
   const toggle = screen.getByTestId("project-leads-track");
   expect(toggle.getAttribute("aria-label")).not.toContain("승인 대기");
+  expect(runtime.showToast).not.toHaveBeenCalled();
   const first = request("edit", "편집 작업자");
   const next = request("summary", "요약 작업자");
   await act(async () => setRequests(unrelated, first, next));
   await waitFor(() => expect(toggle.getAttribute("aria-label")).toContain("승인 대기 2건"));
+  expect(runtime.showToast).toHaveBeenCalledExactlyOnceWith(
+    "연결된 리드 · 승인 대기 2건",
+    expect.objectContaining({ variant: "warning", testID: "linked-lead-approval-notice" }),
+  );
+  await act(async () => setRequests(unrelated, first, next));
+  expect(runtime.showToast).toHaveBeenCalledTimes(1);
   await userEvent.click(toggle);
   const editRow = screen.getByTestId("linked-project-lead:편집 리드");
   const reviewRow = screen.getByTestId("linked-project-lead:검토 리드");
@@ -132,6 +144,7 @@ it("shows the local linked team's count in the real Lead picker without forwardi
   await waitFor(() => expect(within(editRow).getByText("승인 대기 1건")).toBeTruthy());
   await act(async () => connect(false));
   expect(screen.queryByTestId("linked-lead-approval-status")).toBeNull();
+  expect(runtime.dismissToast).toHaveBeenCalled();
   await act(async () => connect(true));
   expect(within(editRow).getByText("승인 대기 1건")).toBeTruthy();
   await act(async () => {

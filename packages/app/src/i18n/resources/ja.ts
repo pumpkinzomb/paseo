@@ -4123,6 +4123,7 @@ export const ja: TranslationResources = {
   voiceSetup: en.voiceSetup,
   projectLeads: {
     pendingApprovals: "承認待ち：{{count}} 件",
+    linkedApprovalNotice: "接続済みリード · 承認待ち：{{count}} 件",
     reviewRemoteApproval: "{{lead}} · 承認リクエストを確認",
     setMaintenance: "このリードを Neko Agent の保守担当にする",
     clearMaintenance: "Neko Agent の保守ルーティングを無効にする",

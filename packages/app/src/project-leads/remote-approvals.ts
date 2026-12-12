@@ -1,5 +1,7 @@
 import type { RemoteProjectLead } from "@getpaseo/protocol/project-lead-links";
 
+import { countLinkedApprovalStatus, type LinkedApprovalAgent } from "./linked-approval-status";
+
 export function countLinkedRemoteApprovals(
   leads: readonly RemoteProjectLead[],
   sessions: Record<
@@ -7,15 +9,20 @@ export function countLinkedRemoteApprovals(
     | {
         client?: { isConnected: boolean } | null;
         pendingPermissions: ReadonlyMap<string, { agentId: string }>;
+        agents: ReadonlyMap<string, LinkedApprovalAgent>;
       }
     | undefined
   >,
 ): number[] {
   return leads.map((lead) => {
     const target = sessions[lead.serverId];
-    if (!target?.client?.isConnected) return 0;
-    return [...target.pendingPermissions.values()].filter((item) => item.agentId === lead.agentId)
-      .length;
+    if (
+      !target?.client?.isConnected ||
+      target.agents.get(lead.agentId)?.workspaceId !== lead.workspaceId
+    ) return 0;
+    return countLinkedApprovalStatus(
+      lead.serverId, [lead.agentId], target.agents, target.pendingPermissions,
+    ).get(lead.agentId) ?? 0;
   });
 }
 

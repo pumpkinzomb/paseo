@@ -4115,6 +4115,7 @@ export const ar: TranslationResources = {
   voiceSetup: en.voiceSetup,
   projectLeads: {
     pendingApprovals: "بانتظار الموافقة: {{count}}",
+    linkedApprovalNotice: "القادة المرتبطون · بانتظار الموافقة: {{count}}",
     reviewRemoteApproval: "{{lead}} · مراجعة طلب الموافقة",
     setMaintenance: "تعيين هذا القائد لصيانة Neko Agent",
     clearMaintenance: "إيقاف توجيه صيانة Neko Agent",

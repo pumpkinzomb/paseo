@@ -1,21 +1,21 @@
 import { expect, it } from "vitest";
 import { countLinkedRemoteApprovals, selectLinkedRemoteToolApprovals } from "./remote-approvals";
 
-it("counts only the linked destination agent's requests on its connected host", () => {
-  const lead = { serverId: "mini", workspaceId: "trader", agentId: "same-id", title: "Trader" };
-  const session = (isConnected: boolean, agentId: string) => ({
-    client: { isConnected },
-    pendingPermissions: new Map([["same-request", { agentId }]]),
-  });
-  const leads = [lead, { ...lead, serverId: "second" }, { ...lead, serverId: "offline" }];
-  expect(
-    countLinkedRemoteApprovals(leads, {
-      macbook: session(true, "same-id"),
-      mini: session(true, "same-id"),
-      second: session(true, "other-agent"),
-      offline: session(false, "same-id"),
-    }),
-  ).toEqual([1, 0, 0]);
+it("counts only visible descendants of exact linked leads on ready connected hosts", () => {
+  const lead = { serverId: "mini", workspaceId: "docs", agentId: "lead", title: "Docs" };
+  const session = (serverId: string, isConnected: boolean) => {
+    const base: { serverId: string; workspaceId: string; labels: Record<string, string> } = { serverId, workspaceId: "docs", labels: { "paseo.role": "assistant" } };
+    const linked = { ...base, labels: { "paseo.parent-agent-id": "lead", "paseo.parent-server-id": serverId } };
+    return {
+      client: { isConnected },
+      agents: new Map([["lead", base], ["child", linked], ["unrelated", base]]),
+      pendingPermissions: new Map([["one", { agentId: "child" }], ["two", { agentId: "unrelated" }]]),
+    };
+  };
+  expect(countLinkedRemoteApprovals(
+    [lead, { ...lead, serverId: "offline" }, { ...lead, workspaceId: "old" }],
+    { mini: session("mini", true), offline: session("offline", false) },
+  )).toEqual([1, 0, 0]);
 });
 
 it("shows tool approvals from the exact linked workspace and returns the destination client", () => {

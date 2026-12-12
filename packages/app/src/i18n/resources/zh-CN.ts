@@ -4031,6 +4031,7 @@ export const zhCN: TranslationResources = {
   voiceSetup: en.voiceSetup,
   projectLeads: {
     pendingApprovals: "待审批：{{count}} 项",
+    linkedApprovalNotice: "已连接的负责人 · 待审批：{{count}} 项",
     reviewRemoteApproval: "{{lead}} · 查看审批请求",
     setMaintenance: "将此负责人设为 Neko Agent 维护负责人",
     clearMaintenance: "关闭 Neko Agent 维护转发",

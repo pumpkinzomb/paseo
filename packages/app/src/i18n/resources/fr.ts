@@ -4166,6 +4166,7 @@ export const fr: TranslationResources = {
   voiceSetup: en.voiceSetup,
   projectLeads: {
     pendingApprovals: "Approbations en attente : {{count}}",
+    linkedApprovalNotice: "Leads liés · Approbations en attente : {{count}}",
     reviewRemoteApproval: "{{lead}} · Examiner la demande d’approbation",
     setMaintenance: "Désigner ce responsable pour la maintenance de Neko Agent",
     clearMaintenance: "Désactiver le routage de maintenance Neko Agent",

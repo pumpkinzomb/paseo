@@ -1,12 +1,12 @@
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 
-type VisibleAgent = Parameters<typeof isIndependentLead>[0] & { serverId: string };
+export type LinkedApprovalAgent = Parameters<typeof isIndependentLead>[0] & { serverId: string };
 
 export function countLinkedApprovalStatus(
   serverId: string,
   linkedIds: readonly string[],
-  directory: ReadonlyMap<string, VisibleAgent> | undefined,
+  directory: ReadonlyMap<string, LinkedApprovalAgent> | undefined,
   pending: ReadonlyMap<string, { agentId: string }> | undefined,
 ): ReadonlyMap<string, number> {
   // Presentation only. Use the connected owner's existing directory and return no request fields.
