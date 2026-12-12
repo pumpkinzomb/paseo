@@ -53,7 +53,7 @@ export interface FinishObservationSession {
 /** What finish subscriptions need from message delivery. */
 export type FinishMessages = Pick<
   AgentMessageDelivery,
-  "dispatchOf" | "enqueue" | "hasPending" | "onEnqueued" | "waitForDispatch"
+  "dispatchOf" | "enqueue" | "hasPending" | "onEnqueued" | "waitForDispatch" | "withdraw"
 >;
 export type FinishObservationReportTracker = Pick<ReportTracker, "onActivity" | "isReported">;
 export interface FinishObservation {
@@ -61,6 +61,7 @@ export interface FinishObservation {
     subscription: FinishSubscription,
     signal: AbortSignal,
     reportTracker?: FinishObservationReportTracker,
+    onPermissionResolved?: (requestId: string) => void,
   ): Promise<FinishObservationSession>;
   /** The child's own pending work. Empty when its host cannot tell, as for remote children. */
   pendingWork(subscription: FinishSubscription): readonly PendingWork[];
@@ -307,10 +308,14 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     if (permissionId) return `${record.id}:permission:${permissionId}`;
     return notice.pendingWork ? undefined : `${record.id}:final`;
   }
+  async function retractPermissionNotice(record: FinishSubscription, requestId: string) {
+    await deps.messages().withdraw(record.callerAgentId, `${record.id}:permission:${requestId}`);
+  }
   async function deliver(
     record: FinishSubscription,
     notice: Notice,
     permissions: Set<string>,
+    resolved: Set<string>,
     signal: AbortSignal,
   ): Promise<void> {
     const { reason, result } = notice;
@@ -320,7 +325,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     const acknowledgments: Promise<unknown>[] = [];
     for (const request of reason === "needs permission" ? requests : [undefined]) {
       if (signal.aborted) return;
-      if (request && permissions.has(request.id)) continue;
+      if (request && (permissions.has(request.id) || resolved.has(request.id))) continue;
       const title = result?.final?.title ?? record.childAgentId;
       const receipt = await deps.messages().enqueue({
         recipientId: record.callerAgentId,
@@ -360,6 +365,10 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           acknowledge();
         }),
       );
+      // If the child resolved the request while enqueue was persisting, remove
+      // just this notification, never an already-dispatched message.
+      if (request && resolved.has(request.id))
+        await retractPermissionNotice(record, request.id);
     }
     await abortable(Promise.all(acknowledgments), signal);
   }
@@ -430,6 +439,15 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     });
     watch.recheck = following.recheck;
     const permissions = new Set<string>();
+    const resolved = new Set<string>();
+    const onPermissionResolved = (requestId: string) => {
+      if (signal.aborted || resolved.has(requestId)) return;
+      resolved.add(requestId);
+      if (resolved.size > 256) resolved.delete(resolved.values().next().value!);
+      void retractPermissionNotice(record, requestId).catch((error) =>
+        deps.logger.warn({ err: error, subscription: record.id }, "Could not retract resolved permission notice"),
+      );
+    };
     let observation: FinishObservationSession | undefined;
     /** One outcome and how far it got. Retries resume it: nothing is lost or sent twice. */
     let current: { outcome: FollowOutcome; decision?: Decision; sent: boolean } | undefined;
@@ -438,7 +456,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     let warned = false;
     async function observeNext(): Promise<FollowOutcome | undefined> {
       try {
-        observation ??= await deps.open(record, signal, watch.reportTracker);
+        observation ??= await deps.open(record, signal, watch.reportTracker, onPermissionResolved);
         const result = await following.next(abortable(observation.next(), signal), signal);
         remoteFailures = 0;
         return result;
@@ -500,7 +518,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       const { notice, done } = decision;
       if (done) watch.finishing = true;
       if (notice && !current.sent) {
-        await deliver(record, notice, permissions, signal);
+        await deliver(record, notice, permissions, resolved, signal);
         signal.throwIfAborted();
         current.sent = true;
       }

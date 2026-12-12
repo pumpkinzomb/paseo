@@ -129,9 +129,10 @@ export function createFinishObservation(input: {
     },
   });
   return {
-    open: (record, signal, reportTracker) =>
+    open: (record, signal, reportTracker, onPermissionResolved) =>
       openFinishObservation(resolver, record, signal, reportTracker, (turnId) =>
         agentManager.wasTurnNotificationOnly(record.childAgentId, turnId),
+        onPermissionResolved,
       ),
     pendingWork(record) {
       // Only this daemon can tell what will wake its own agents.

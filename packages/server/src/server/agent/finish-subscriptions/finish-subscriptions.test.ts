@@ -59,6 +59,7 @@ class Observation implements FinishObservation {
     result: ReturnType<typeof deferred<FinishObservationResult>>;
   }> = [];
   trackers = new Map<string, FinishObservationReportTracker>();
+  resolution = new Map<string, (requestId: string) => void>();
   permission = deferred<void>();
   opening: Promise<void> = Promise.resolve();
   openedSignals: AbortSignal[] = [];
@@ -68,7 +69,9 @@ class Observation implements FinishObservation {
     record: FinishSubscription,
     signal: AbortSignal,
     reportTracker?: FinishObservationReportTracker,
+    onPermissionResolved?: (requestId: string) => void,
   ) {
+    if (onPermissionResolved) this.resolution.set(record.childAgentId, onPermissionResolved);
     this.openedSignals.push(signal);
     if (reportTracker) this.trackers.set(record.childAgentId, reportTracker);
     await this.opening;
@@ -98,6 +101,14 @@ class Delivery implements FinishMessages {
   enqueued: string[] = [];
   acknowledgments: Array<ReturnType<typeof deferred<"steered">>> = [];
   enqueuedListeners = new Set<Parameters<FinishMessages["onEnqueued"]>[0]>();
+  queued = new Map<string, { recipient: string; acknowledgment: ReturnType<typeof deferred<"steered">> }>();
+  async withdraw(recipient: string, id: string) {
+    const item = this.queued.get(id);
+    if (!item || item.recipient !== recipient) return { status: "not_found" as const };
+    this.queued.delete(id);
+    item.acknowledgment.reject(new DOMException("Withdrawn", "AbortError"));
+    return { status: "withdrawn" as const, item: {} as never };
+  }
   async enqueue(message: Parameters<FinishMessages["enqueue"]>[0]) {
     this.prompts.push(message.text);
     this.behaviors.push(message.activeTurnBehavior);
@@ -110,6 +121,7 @@ class Delivery implements FinishMessages {
     );
     const acknowledgment = deferred<"steered">();
     this.acknowledgments.push(acknowledgment);
+    if (message.messageId) this.queued.set(message.messageId, {recipient: message.recipientId, acknowledgment});
     for (const listener of this.enqueuedListeners)
       listener({
         recipientId: message.recipientId,
@@ -607,6 +619,27 @@ test("an undispatched follow-up does not block the running child's permission no
   expect(state.delivery.prompts[0]).toContain("needs permission");
   expect(state.delivery.prompts[0]).toContain("approval");
   expect(await state.store.list()).toHaveLength(2);
+});
+
+test("a resolved child request retracts only its matching queued notice without waiting for the Lead", async () => {
+  const state = await scenario();
+  await state.service.register(intent);
+  await until(() => state.observation.waits.length === 1);
+  const record = (await state.store.list())[0]!;
+  const result = outcome("running");
+  result.status = "permission";
+  result.final!.pendingPermissions = ["first", "second"].map((id) => ({
+    id, provider: "codex", name: "Test", kind: "tool" as const, input: {},
+  }));
+  state.observation.waits[0]!.result.resolve(result);
+  await until(() => state.delivery.queued.size === 2);
+  const onResolved = state.observation.resolution.get("child")!;
+  onResolved("first");
+  await until(() => state.delivery.queued.size === 1);
+  expect([...state.delivery.queued.keys()]).toEqual([`${record.id}:permission:second`]);
+  onResolved("second");
+  await until(() => state.delivery.queued.size === 0 && state.observation.waits.length === 2);
+  expect(await state.store.list()).toHaveLength(1);
 });
 
 const STILL_WORKING = "You will be notified again when it settles";

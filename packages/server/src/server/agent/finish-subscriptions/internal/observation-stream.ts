@@ -71,6 +71,7 @@ function observeState(
   lastMessage: string | null = null,
   reportTracker?: ObservationReportTracker,
   isTurnNotificationOnly?: (turnId: string) => boolean,
+  onPermissionResolved?: (requestId: string) => void,
 ): void {
   if (recordActivity(event, reportTracker)) return;
   if (!snapshot) {
@@ -79,6 +80,7 @@ function observeState(
   }
   if (event?.type === "permission_resolved") {
     buffer.resolved(event.requestId);
+    onPermissionResolved?.(event.requestId);
     return;
   }
   if (event?.type === "background_work") {
@@ -115,6 +117,7 @@ export async function openFinishObservation(
   signal: AbortSignal,
   reportTracker?: ObservationReportTracker,
   isTurnNotificationOnly?: (turnId: string) => boolean,
+  onPermissionResolved?: (requestId: string) => void,
 ): Promise<FinishObservationSession> {
   signal.throwIfAborted();
   const controller = new AbortController();
@@ -140,6 +143,7 @@ export async function openFinishObservation(
               lastMessage,
               reportTracker,
               isTurnNotificationOnly,
+              onPermissionResolved,
             ),
           lifetime,
           (error) => buffer.fail(error),
