@@ -28,20 +28,21 @@ const blockedName =
   /^(?:\.|[A-Za-z]:|node_modules$|paseo\.json$|id_(?:ed25519|rsa|dsa|ecdsa)(?:[._-]|$)|credentials?(?:[._-]|$)|secrets?(?:[._-]|$))|\.(?:pem|key|pfx|p12|jks|kdbx|sqlite|sqlite3|db)$|[\\\x00-\x1f\x7f]/iu;
 const editInFlight = new Set<string>();
 
+/** Resolve against the outer native bundle, never the nested Electron Helper's Contents. */
+export function editorPathForBundledExecutable(execPath: string): string | null {
+  if (!path.isAbsolute(execPath) || path.normalize(execPath) !== execPath) return null;
+  const daemonHelper =
+    /^(.+\.app\/Contents)\/Frameworks\/[^/]+\.app\/Contents\/MacOS\/[^/]+$/u.exec(execPath);
+  const main = /^(.+\.app\/Contents)\/MacOS\/[^/]+$/u.exec(execPath);
+  const contents = daemonHelper?.[1] ?? main?.[1];
+  if (!contents) return null;
+  return path.join(contents, "Helpers", "paseo-delegated-workspace-edit");
+}
+
 async function packagedEditorPath() {
-  const resources = "resourcesPath" in process ? process.resourcesPath : undefined;
   const candidate =
-    typeof resources === "string"
-      ? path.join(path.dirname(resources), "Helpers", "paseo-delegated-workspace-edit")
-      : path.join(
-          path.dirname(path.dirname(process.execPath)),
-          "Helpers",
-          "paseo-delegated-workspace-edit",
-        );
-  if (
-    process.platform !== "darwin" ||
-    !/\.app\/Contents\/Helpers\/paseo-delegated-workspace-edit$/u.test(candidate)
-  )
+    process.platform === "darwin" ? editorPathForBundledExecutable(process.execPath) : null;
+  if (!candidate)
     throw Error("Safe file editing is available only in an updated macOS desktop build.");
   const entry = await lstat(candidate).catch(() => null);
   if (!entry?.isFile() || entry.mode & 0o022 || (await realpath(candidate)) !== candidate)

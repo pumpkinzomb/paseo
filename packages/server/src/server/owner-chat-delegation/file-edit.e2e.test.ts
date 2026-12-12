@@ -10,7 +10,10 @@ import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { createHostClient } from "@getpaseo/client/node";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { nativeWorkspaceFileEditor } from "../agent/tools/delegated-workspace-edit.js";
+import {
+  editorPathForBundledExecutable,
+  nativeWorkspaceFileEditor,
+} from "../agent/tools/delegated-workspace-edit.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 
 const { exchange, native } = vi.hoisted(() => ({
@@ -33,6 +36,19 @@ vi.mock("../agent/tools/delegated-workspace-edit.js", async (importOriginal) => 
         query,
       )) as typeof actual.editDelegatedWorkspaceFile,
   };
+});
+
+test("the native daemon and embedded Electron worker resolve the same outer signed helper", () => {
+  const bundle = "/Volumes/workspace/Paseo.app/Contents";
+  const expected = bundle + "/Helpers/paseo-delegated-workspace-edit";
+  expect(editorPathForBundledExecutable(bundle + "/MacOS/Paseo")).toBe(expected);
+  expect(
+    editorPathForBundledExecutable(
+      bundle + "/Frameworks/Paseo Helper (Plugin).app/Contents/MacOS/Paseo Helper (Plugin)",
+    ),
+  ).toBe(expected);
+  expect(editorPathForBundledExecutable("/usr/local/bin/node")).toBeNull();
+  expect(editorPathForBundledExecutable(bundle + "/../Contents/MacOS/Paseo")).toBeNull();
 });
 
 describe.skipIf(process.platform !== "darwin")("owner delegated bounded source edits", () => {
