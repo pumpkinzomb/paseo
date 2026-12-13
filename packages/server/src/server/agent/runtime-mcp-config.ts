@@ -61,6 +61,15 @@ export function runtimePaseoApprovalTools(config: AgentSessionConfig, modeId: st
         ((cap.group === "orchestration" && cap.permission === "workspace.read") ||
           (cap.group === "schedules" && cap.permission === "automation.manage"))
       );
+    // Exact daemon-owned handlers enforce the existing tool catalog and host
+    // permissions. These calls are not evidence for reviewing another agent.
+    if (cap.runtimeApproval === "daemon_authorized_read")
+      return (
+        (cap.group === "orchestration" && cap.permission === "workspace.read") ||
+        (cap.group === "schedules" && cap.permission === "automation.manage")
+      );
+    if (cap.runtimeApproval === "daemon_authorized_collaboration")
+      return cap.group === "orchestration" && cap.permission === "workspace.write";
     if (cap.runtimeApproval === "project_write_read")
       return modeId === "project-write" && cap.permission === "workspace.read";
     if (cap.runtimeApproval === "sandboxed_workspace")

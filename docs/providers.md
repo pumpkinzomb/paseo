@@ -122,6 +122,19 @@ preferences and selection history. Cursor versions without that extension must b
 still probes model selections in its own shim. The initial session supplies modes and the current
 model; it does not override the model list returned by a resolver.
 
+
+### Paseo review for Cursor
+
+Cursor ACP sessions default to Paseo's **Auto review** approval control. Use
+**Manual review** on the session to surface Cursor's permission requests.
+Auto review only selects Allow once for a current, exact MCP request that
+matches Paseo's daemon-enforced policy or an existing exact grant. It does not
+auto-accept unknown tools, native search or terminal requests, user choices,
+or changes of mode. In-scope edits and commands can use the existing guarded
+workspace tool. This setting does not change workspace access, connected-host
+permissions, or any other provider. Cursor's legacy blanket Auto Accept
+setting is not used by this review path.
+
 ### Permanent native history removal
 
 Do not treat ACP `session/delete` success as proof of permanent removal: the

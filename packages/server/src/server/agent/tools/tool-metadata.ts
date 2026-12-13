@@ -13,6 +13,8 @@ export interface PaseoToolMetadata {
   readonly runtimeApproval?:
     | "scoped_read"
     | "session_scoped_read"
+    | "daemon_authorized_read"
+    | "daemon_authorized_collaboration"
     | "scoped_delivery"
     | "sandboxed_workspace"
     | "owner_delegated"
@@ -144,14 +146,24 @@ export const BUILTIN_TOOL_METADATA = {
   rename_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
   update_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
   create_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  send_agent_prompt: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  send_agent_prompt: {
+    runtimeApproval: "daemon_authorized_collaboration",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.write",
+  },
   get_agent_status: {
     runtimeApproval: "scoped_read",
     group: "orchestration",
     scope: "both",
     permission: "workspace.read",
   },
-  get_agent_activity: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  get_agent_activity: {
+    runtimeApproval: "daemon_authorized_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.read",
+  },
   list_agents: {
     runtimeApproval: "scoped_read",
     group: "orchestration",
@@ -230,7 +242,12 @@ export const BUILTIN_TOOL_METADATA = {
   },
   create_terminal: { group: "orchestration", scope: "both", permission: "workspace.write" },
   kill_terminal: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  capture_terminal: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  capture_terminal: {
+    runtimeApproval: "daemon_authorized_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.read",
+  },
   send_terminal_keys: { group: "orchestration", scope: "both", permission: "workspace.write" },
 
   // Neko lead delegation, scoped workspace maintenance and provider-session connection
@@ -252,7 +269,12 @@ export const BUILTIN_TOOL_METADATA = {
     permission: "workspace.write",
   },
   complete_task: { group: "orchestration", scope: "agent", permission: "workspace.manage" },
-  list_provider_sessions: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  list_provider_sessions: {
+    runtimeApproval: "daemon_authorized_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.read",
+  },
   connect_provider_session: {
     group: "orchestration",
     scope: "both",
@@ -282,7 +304,12 @@ export const BUILTIN_TOOL_METADATA = {
     permission: "workspace.read",
   },
   unlink_project_lead: { group: "orchestration", scope: "agent", permission: "workspace.manage" },
-  report_to_home_lead: { group: "orchestration", scope: "agent", permission: "workspace.write" },
+  report_to_home_lead: {
+    runtimeApproval: "scoped_delivery",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
   get_home_lead_report_status: {
     runtimeApproval: "session_scoped_read",
     group: "orchestration",
@@ -295,7 +322,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.read",
   },
-  report_project_outcome: { group: "orchestration", scope: "agent", permission: "workspace.write" },
+  report_project_outcome: {
+    runtimeApproval: "scoped_delivery",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
   read_project_memory: {
     runtimeApproval: "session_scoped_read",
     group: "orchestration",
@@ -342,13 +374,28 @@ export const BUILTIN_TOOL_METADATA = {
   resume_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
   create_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
   delete_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
-  list_schedules: { group: "schedules", scope: "both", permission: "automation.manage" },
-  inspect_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
+  list_schedules: {
+    runtimeApproval: "daemon_authorized_read",
+    group: "schedules",
+    scope: "both",
+    permission: "automation.manage",
+  },
+  inspect_schedule: {
+    runtimeApproval: "daemon_authorized_read",
+    group: "schedules",
+    scope: "both",
+    permission: "automation.manage",
+  },
   pause_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
   resume_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
   delete_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
   update_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
-  schedule_logs: { group: "schedules", scope: "both", permission: "automation.manage" },
+  schedule_logs: {
+    runtimeApproval: "daemon_authorized_read",
+    group: "schedules",
+    scope: "both",
+    permission: "automation.manage",
+  },
   run_schedule_once: { group: "schedules", scope: "both", permission: "automation.manage" },
 
   // Change request watching (PR/MR subscriptions)

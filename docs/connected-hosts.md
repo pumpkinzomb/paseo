@@ -48,6 +48,14 @@ Lead list stores the destination server and agent IDs even when the host is
 offline; it grants no additional permissions or global reassignment rights. The authenticated owner may also add an existing independent Lead to this list or unlink it without changing the destination Lead or its workers. Send assignments with `send_agent_prompt` and the same `serverId`
 to receive results.
 
+For an exact linked workspace, an authenticated management Lead may use
+`inspect_workspace_files` without a separate chat grant if the destination's
+protected connection already admits `workspace.read`. The destination verifies
+the active Lead, project, and registered workspace and uses the same bounded
+relative-path reader as explicit read grants. The origin rechecks the link
+before and after the read. The link does not add host permissions and cannot
+authorize edits, execution, or reads of unlinked workspaces.
+
 The parent’s Subagents track shows qualified children across connected hosts. Opening a child uses
 the ordinary conversation on the destination's session. The runtime selects among that host's
 connection candidates, including direct connections and routes discovered through another daemon.

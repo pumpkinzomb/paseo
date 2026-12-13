@@ -13,6 +13,7 @@ import {
   validateCursorACPPrompt,
 } from "./cursor-acp-agent.js";
 import { GenericACPAgentClient } from "./generic-acp-agent.js";
+import { CURSOR_APPROVAL_CONTROL } from "./cursor-approval-review.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 
 function captureWarnings(): {
@@ -200,14 +201,7 @@ describe("CursorACPAgentClient model discovery", () => {
       }),
     ).resolves.toEqual({
       controls: [
-        {
-          type: "toggle",
-          key: "auto_accept",
-          label: "Auto Accept",
-          description: "Automatically approves ACP permission prompts.",
-          tooltip: "Auto accept permission prompts",
-          icon: "shield-check",
-        },
+        CURSOR_APPROVAL_CONTROL,
         {
           type: "select",
           key: CURSOR_FAST_FEATURE_OPTION.id,
@@ -221,7 +215,7 @@ describe("CursorACPAgentClient model discovery", () => {
           ],
         },
       ],
-      options: { fast: "false" },
+      options: { fast: "false", cursor_approval_mode: "auto_review" },
     });
   });
 });
@@ -290,6 +284,7 @@ describe("CursorACPAgentClient session start", () => {
         provider: "acp",
         logger,
         defaultCommand: ["cursor-agent", "acp"],
+        usageProvider: "cursor",
         defaultModes: [],
         capabilities: { supportsStreaming: true, supportsSessionPersistence: true },
         configFeatureOptions: [CURSOR_FAST_FEATURE_OPTION],
@@ -392,39 +387,41 @@ describe("CursorACPAgentClient session start", () => {
     );
   });
 
-  test("removing auto_accept returns the session to asking for permission", async () => {
-    const session = createCursorSession({ model: "composer-2.5" });
-    await session.initializeNewSession();
-    const request = {
-      sessionId: "session-1",
-      toolCall: { toolCallId: "tool-1", title: "Run command", kind: "execute", status: "pending" },
-      options: [{ optionId: "allow-always", name: "Always allow", kind: "allow_always" }],
-    } as const;
-
-    await session.applyOptions({ auto_accept: true });
-    await expect(session.requestPermission({ ...request })).resolves.toEqual({
-      outcome: { outcome: "selected", optionId: "allow-always" },
+  test("keeps native Cursor requests manual even with a legacy auto_accept preference", async () => {
+    const session = createCursorSession({
+      model: "composer-2.5",
+      providerOptions: { auto_accept: true },
     });
-    await expect(session.applyOptions({ auto_accept: null })).resolves.toEqual({});
+    await session.initializeNewSession();
 
-    void session.requestPermission({ ...request });
-    await vi.waitFor(() => expect(session.getPendingPermissions()).toHaveLength(1));
+    for (const kind of ["search", "edit", "execute", "fetch", "delete", "switch_mode"] as const) {
+      const request = session.requestPermission({
+        sessionId: "session-1",
+        toolCall: { toolCallId: kind, title: "An approved looking title", kind, status: "pending" },
+        options: [
+          { optionId: "once", name: "Allow once", kind: "allow_once" },
+          { optionId: "always", name: "Always allow", kind: "allow_always" },
+          { optionId: "deny", name: "Deny", kind: "reject_once" },
+        ],
+      });
+      const card = session.getPendingPermissions()[0]!;
+      expect(card).toBeDefined();
+      await session.respondToPermission(card.id, { behavior: "deny" });
+      await expect(request).resolves.toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+    }
   });
 
-  test("a rejected patch leaves auto_accept as it was", async () => {
-    const session = createCursorSession({ model: "kimi-k3" });
+  test("accepts manual review as a live setting and resets it to the automatic default", async () => {
+    const session = createCursorSession({ model: "composer-2.5" });
     await session.initializeNewSession();
 
-    await expect(
-      session.applyOptions({ auto_accept: true, [CURSOR_FAST_FEATURE_OPTION.id]: "true" }),
-    ).rejects.toThrow("acp does not expose ACP feature 'fast'");
-
-    void session.requestPermission({
-      sessionId: "session-1",
-      toolCall: { toolCallId: "tool-1", title: "Run command", kind: "execute", status: "pending" },
-      options: [{ optionId: "allow-always", name: "Always allow", kind: "allow_always" }],
-    });
-    await vi.waitFor(() => expect(session.getPendingPermissions()).toHaveLength(1));
+    expect(session.controls).toContainEqual(CURSOR_APPROVAL_CONTROL);
+    await expect(session.applyOptions({ cursor_approval_mode: "manual" }))
+      .resolves.toMatchObject({ cursor_approval_mode: "manual" });
+    await expect(session.applyOptions({ cursor_approval_mode: "invalid" }))
+      .rejects.toThrow(/cursor_approval_mode/);
+    await expect(session.applyOptions({ cursor_approval_mode: null }))
+      .resolves.toMatchObject({ cursor_approval_mode: "auto_review" });
   });
 
   test("applies only the selects the patch sets", async () => {

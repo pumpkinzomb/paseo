@@ -2517,6 +2517,14 @@ export const DelegatedWorkspaceFilesRequestSchema = z.strictObject({
   credential: delegatedOperationCredential,
   query: DelegatedWorkspaceFilesQuerySchema,
 });
+export const LinkedWorkspaceFilesRequestSchema = z.strictObject({
+  type: z.literal("workspace.linked.files.request"),
+  requestId: z.string().min(1).max(256),
+  projectId: delegatedOperationAtom,
+  workspaceId: delegatedOperationAtom,
+  leadId: z.uuid(),
+  query: DelegatedWorkspaceFilesQuerySchema,
+});
 export const DelegatedWorkspaceFilesResponseSchema = z.strictObject({
   type: z.literal("workspace.delegated.files.response"),
   payload: z.strictObject({
@@ -2525,6 +2533,10 @@ export const DelegatedWorkspaceFilesResponseSchema = z.strictObject({
     workspaceId: delegatedOperationAtom,
     result: DelegatedWorkspaceFilesResultSchema,
   }),
+});
+export const LinkedWorkspaceFilesResponseSchema = z.strictObject({
+  type: z.literal("workspace.linked.files.response"),
+  payload: DelegatedWorkspaceFilesResponseSchema.shape.payload,
 });
 export const DelegatedAgentModelRequestSchema = z
   .object({
@@ -5193,6 +5205,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceTaskCompletionRequestSchema,
   WorkspaceCleanupPreviewRequestSchema,
   DelegatedWorkspaceFilesRequestSchema,
+  LinkedWorkspaceFilesRequestSchema,
   RemoteWorkspaceTaskProofRequestSchema,
   RemoteWorkspaceTaskDispatchRequestSchema,
   RemoteWorkspaceTaskOutcomesSubscribeRequestSchema,
@@ -5950,6 +5963,7 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceCleanupPreview: z.boolean().optional(),
         delegatedWorkspaceFiles: z.boolean().optional(),
         remoteWorkspaceTaskProof: z.boolean().optional(),
+        linkedWorkspaceFiles: z.boolean().optional(),
         remoteWorkspaceTaskOutcomes: z.boolean().optional(),
         delegatedWorkspaceEdit: z.boolean().optional(),
         delegatedWorkspaceScriptStart: z.boolean().optional(),
@@ -9873,6 +9887,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceTaskCompletionResponseSchema,
   WorkspaceCleanupPreviewResponseSchema,
   DelegatedWorkspaceFilesResponseSchema,
+  LinkedWorkspaceFilesResponseSchema,
   RemoteWorkspaceTaskProofResponseSchema,
   RemoteWorkspaceTaskDispatchResponseSchema,
   RemoteWorkspaceTaskOutcomesSubscribeResponseSchema,

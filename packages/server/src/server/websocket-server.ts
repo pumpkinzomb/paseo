@@ -30,6 +30,11 @@ import {
 import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { ensureAgentLoaded, loadAgentHistory } from "./agent/agent-loading.js";
 import { writeUploadedImage } from "./file-upload/index.js";
+import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import {
+  captureDelegatedWorkspaceReadPin,
+  inspectDelegatedWorkspaceFiles,
+} from "./agent/tools/delegated-workspace-files.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { ProjectLeadReports } from "./agent/project-lead-reports.js";
 import { isPersonalMemoryLead, OwnerMemory } from "./agent/owner-memory.js";
@@ -2902,6 +2907,7 @@ export class VoiceAssistantWebSocketServer {
         workspaceTaskFinalization: true,
         workspaceCleanupPreview: true,
         delegatedWorkspaceFiles: true,
+        linkedWorkspaceFiles: true,
         delegatedWorkspaceEdit: process.platform === "darwin",
         delegatedWorkspaceScriptStart: true,
         workspaceTaskCompletion: true,
@@ -3915,6 +3921,61 @@ export class VoiceAssistantWebSocketServer {
     activeConnection: SessionConnection,
     message: Extract<WSInboundMessage, { type: "session" }>,
   ): Promise<void> {
+    if (message.message.type === "workspace.linked.files.request") {
+      const request = message.message;
+      const { session } = activeConnection;
+      const conduit = session.getHostSourceId();
+      const parts = conduit.split(":");
+      await session.delivery.request(ws, request, async () => {
+        const failure = () => void session.delivery.reply({
+          type: "rpc_error",
+          payload: { requestId: request.requestId, requestType: request.type,
+            code: "permission_denied", error: "Current protected workspace read access and an active managed Lead are required." },
+        });
+        const assertRoute = () => {
+          const parent = this.hostChannelParents.get(ws);
+          const transport = parent && this.socketIdentities.get(parent);
+          const protectedTransport = transport &&
+            (transport.securityMode === "protected" || transport.tls === true ||
+              (transport.transport === "direct" && transport.peer !== "external"));
+          if (!parent || parent.readyState !== 1 || !protectedTransport ||
+              this.connectionLifecycle !== "accepting" ||
+              !(ws instanceof VirtualHostSocket) || ws.readyState !== 1 ||
+              this.sessions.get(ws) !== activeConnection || !session.isRouted() ||
+              session.getHostSourceId() !== conduit || !session.allowsInbound(request) ||
+              parts.length !== 4 || parts[0] !== "route" || parts[3] !== "mcp")
+            throw Error("Protected admitted read route required");
+        };
+        const assertLead = async () => {
+          const stored = await this.agentStorage.get(request.leadId);
+          const lead = this.agentManager.getAgent(request.leadId) ?? stored;
+          if (!stored || stored.archivedAt || !lead || lead.owner ||
+              !isIndependentLead(lead) || lead.workspaceId !== request.workspaceId)
+            throw Error("The exact active destination Lead is required");
+          assertRoute();
+        };
+        try {
+          assertRoute();
+          await assertLead();
+          const regs = { projectRegistry: this.projectRegistry, workspaceRegistry: this.workspaceRegistry };
+          const { projectId, workspaceId } = request;
+          const scope = { projectId, workspaceId };
+          const signal = AbortSignal.timeout(10_000);
+          const pin = await captureDelegatedWorkspaceReadPin(regs, scope);
+          const result = await inspectDelegatedWorkspaceFiles({
+            ...regs, signal, assertGrant: () => { assertRoute(); return pin; },
+          }, scope, request.query);
+          await assertLead();
+          void session.delivery.reply({
+            type: "workspace.linked.files.response",
+            payload: { requestId: request.requestId, ...scope, result },
+          });
+        } catch {
+          failure();
+        }
+      });
+      return;
+    }
     if (
       message.message.type === "workspace.task.observe.prove.request" ||
       message.message.type === "workspace.task.observe.dispatch.request" ||

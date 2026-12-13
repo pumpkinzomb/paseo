@@ -9658,6 +9658,17 @@ export class DaemonClientCore {
     });
   }
 
+  async inspectLinkedWorkspaceFiles(
+    input: Omit<Extract<SessionInboundMessage, { type: "workspace.linked.files.request" }>, "type" | "requestId">,
+  ) {
+    if (!this.lastServerInfoMessage?.features?.linkedWorkspaceFiles)
+      throw new Error("Connected host does not support linked workspace file reading; update that host.");
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.linked.files.response">({
+      message: { type: "workspace.linked.files.request", ...input },
+      timeout: 15_000,
+    });
+  }
+
   async editDelegatedWorkspaceFile(
     input: Omit<Extract<SessionInboundMessage, { type: "workspace.delegated.files.edit.request" }>, "type" | "requestId">,
   ) {

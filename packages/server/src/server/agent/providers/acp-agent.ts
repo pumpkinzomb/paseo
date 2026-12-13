@@ -9,6 +9,13 @@ import {
   type ProviderStreamLimitError,
 } from "@getpaseo/protocol/provider-line-reader";
 import { ACPProviderOptionsSchema } from "./acp-options.js";
+import {
+  CURSOR_APPROVAL_CONTROL,
+  CURSOR_APPROVAL_MODE,
+  cursorEffectiveApprovalOptions,
+  resolveCursorApprovalMode,
+  reviewCursorApproval,
+} from "./cursor-approval-review.js";
 import { isRuntimePaseoApprovalTool } from "../runtime-mcp-config.js";
 import { applyProviderOptionsPatch } from "../option-controls.js";
 import { assertChangesAreLive } from "../provider-options.js";
@@ -1027,10 +1034,12 @@ const ACP_AUTO_ACCEPT_CONTROL: AgentOptionControl = {
 
 function resolveACPCreateConfig(
   input: ResolveAgentCreateConfigInput,
+  legacyAutoAccept: boolean,
 ): ResolveAgentCreateConfigResult {
   const isUnattendedCreate = input.unattended || input.parent?.isUnattended === true;
   const providerOptions =
-    isUnattendedCreate && input.providerOptions?.[ACP_AUTO_ACCEPT_FEATURE_ID] === undefined
+    legacyAutoAccept && isUnattendedCreate &&
+    input.providerOptions?.[ACP_AUTO_ACCEPT_FEATURE_ID] === undefined
       ? { ...input.providerOptions, [ACP_AUTO_ACCEPT_FEATURE_ID]: true }
       : input.providerOptions;
 
@@ -1071,8 +1080,19 @@ export class ACPAgentClient implements AgentClient {
   readonly catalogRefresh: ProviderCatalogRefreshMode = "on_demand";
   private readonly usageProvider?: string;
   readonly capabilities: AgentCapabilityFlags;
-  readonly resolveCreateConfig = resolveACPCreateConfig;
-  readonly isCreateConfigUnattended = isACPCreateConfigUnattended;
+  readonly resolveCreateConfig = (input: ResolveAgentCreateConfigInput) =>
+    resolveACPCreateConfig(input, this.usageProvider !== "cursor");
+
+  readonly isCreateConfigUnattended = (input: AgentCreateConfigUnattendedInput) =>
+    this.usageProvider === "cursor"
+      ? isDefaultAgentCreateConfigUnattended(input)
+      : isACPCreateConfigUnattended(input);
+
+  effectiveOptions(options?: ProviderOptions): ProviderOptions {
+    return this.usageProvider === "cursor"
+      ? cursorEffectiveApprovalOptions(options)
+      : options ?? {};
+  }
 
   protected readonly logger: Logger;
   protected readonly runtimeSettings?: ProviderRuntimeSettings;
@@ -1359,9 +1379,12 @@ export class ACPAgentClient implements AgentClient {
   }
 
   async listControls(config: AgentSessionConfig): Promise<AgentDraftControls> {
-    const options = config.providerOptions ?? {};
+    const options = this.effectiveOptions(config.providerOptions);
+    const approvalControl = this.usageProvider === "cursor"
+      ? CURSOR_APPROVAL_CONTROL
+      : ACP_AUTO_ACCEPT_CONTROL;
     if (this.configFeatureOptions.length === 0) {
-      return { controls: [ACP_AUTO_ACCEPT_CONTROL], options };
+      return { controls: [approvalControl], options };
     }
 
     this.assertProvider(config);
@@ -1378,7 +1401,7 @@ export class ACPAgentClient implements AgentClient {
       const transformed = this.transformSessionResponse(response);
       return {
         controls: [
-          ACP_AUTO_ACCEPT_CONTROL,
+          approvalControl,
           ...deriveControlsFromACP(transformed.configOptions, this.configFeatureOptions),
         ],
         // The probe opened with the agent's own defaults, which a session would overwrite with
@@ -2426,7 +2449,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       else
         content.unshift({
           type: "text",
-          text: "[Paseo workspace policy] For local project shell, file edits, builds, and tests in this registered workspace, use the Paseo MCP tool run_reviewed_workspace_command rather than your native terminal or edit tool. It already enforces the current project scope and needs no repeated approval. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For another local or connected workspace with an owner read grant, call inspect_workspace_files for folders or file excerpts; do not use SSH or wake another agent. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
+          text: "[Paseo workspace policy] For local project shell, file edits, builds, and tests in this registered workspace, use the Paseo MCP tool run_reviewed_workspace_command rather than your native terminal or edit tool. It enforces the current project scope; follow the session’s review setting if prompted. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For an existing linked remote workspace or another workspace with an owner read grant, call inspect_workspace_files for folders or file excerpts; do not use SSH or wake another agent. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
         });
     }
     if (
@@ -2537,7 +2560,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
 
   get controls(): AgentOptionControl[] {
     return [
-      ACP_AUTO_ACCEPT_CONTROL,
+      this.usageProvider === "cursor" ? CURSOR_APPROVAL_CONTROL : ACP_AUTO_ACCEPT_CONTROL,
       ...deriveControlsFromACP(this.configOptions, this.configFeatureOptions),
     ];
   }
@@ -2908,7 +2931,10 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       provider: this.config.provider,
       patch: options,
       current: this.config.providerOptions,
-      live: [ACP_AUTO_ACCEPT_FEATURE_ID, ...this.configFeatureOptions.map(({ id }) => id)],
+      live: [
+        this.usageProvider === "cursor" ? CURSOR_APPROVAL_MODE : ACP_AUTO_ACCEPT_FEATURE_ID,
+        ...this.configFeatureOptions.map(({ id }) => id),
+      ],
     });
     ACPProviderOptionsSchema.parse(
       applyProviderOptionsPatch({ options: this.config.providerOptions, patch: options }),
@@ -2934,8 +2960,16 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       this.reportFeatureChanges(before);
       throw error;
     }
-    // Auto Accept is Paseo's own setting, so it changes only once every write has been accepted.
-    if (ACP_AUTO_ACCEPT_FEATURE_ID in options) {
+    // These settings are local to Paseo. Commit them only after provider writes succeed.
+    if (this.usageProvider === "cursor" && CURSOR_APPROVAL_MODE in options) {
+      const mode = resolveCursorApprovalMode(options[CURSOR_APPROVAL_MODE] ?? undefined);
+      this.config.providerOptions = {
+        ...this.config.providerOptions,
+        [CURSOR_APPROVAL_MODE]: mode,
+      };
+      return { ...this.featureDifferences({ ...before, ...requested }), [CURSOR_APPROVAL_MODE]: mode };
+    }
+    if (this.usageProvider !== "cursor" && ACP_AUTO_ACCEPT_FEATURE_ID in options) {
       this.config.providerOptions = {
         ...this.config.providerOptions,
         [ACP_AUTO_ACCEPT_FEATURE_ID]: options[ACP_AUTO_ACCEPT_FEATURE_ID] === true,
@@ -3323,6 +3357,8 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const call = params.toolCall;
     if (
       this.usageProvider !== "cursor" ||
+      this.closed ||
+      this.cursorApprovalMode() !== "auto_review" ||
       !this.activeForegroundTurnId ||
       params.sessionId !== this.sessionId ||
       call.kind !== "other"
@@ -3331,7 +3367,12 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const existing = this.toolCalls.get(call.toolCallId);
     // Cursor's approval frame omits rawInput; the matching tool update carries
     // the exact provider/tool identifiers. A display title is never authority.
-    if (existing?.kind !== "other" || !this.currentTurnToolInputs.has(call.toolCallId)) return;
+    if (
+      existing?.kind !== "other" ||
+      existing.status === "completed" ||
+      existing.status === "failed" ||
+      !this.currentTurnToolInputs.has(call.toolCallId)
+    ) return;
     const identity = readRecord(existing.rawInput);
     const server = readString(identity, ["providerIdentifier"]);
     const tool = readString(identity, ["toolName"]);
@@ -3343,7 +3384,15 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       !hasExactMcpGrant(this.config.toolPolicy, registered, server, tool)
     )
       return;
-    return params.options.find((option) => option.kind === "allow_once");
+    return reviewCursorApproval({
+      mode: this.cursorApprovalMode(),
+      exactAuthorizedMcpCall: true,
+      options: params.options,
+    });
+  }
+
+  private cursorApprovalMode() {
+    return resolveCursorApprovalMode(this.config.providerOptions?.[CURSOR_APPROVAL_MODE]);
   }
 
   private async awaitCursorMcpIdentity(
@@ -3387,17 +3436,18 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   async requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
     const isChooser = isACPChooserRequest(params.options);
     const initialExact = isChooser ? undefined : this.exactCursorMcpPermission(params);
+    const seenIdentity = readRecord(this.toolCalls.get(params.toolCall.toolCallId)?.rawInput);
     const candidate =
       !initialExact &&
       !isChooser &&
       this.usageProvider === "cursor" &&
+      this.cursorApprovalMode() === "auto_review" &&
       params.toolCall.kind === "other" &&
       params.sessionId === this.sessionId &&
       this.activeForegroundTurnId &&
       this.acpMcpServers().length > 0 &&
-      !readString(readRecord(this.toolCalls.get(params.toolCall.toolCallId)?.rawInput), [
-        "toolName",
-      ]);
+      (!readString(seenIdentity, ["providerIdentifier"]) ||
+        !readString(seenIdentity, ["toolName"]));
     const startedTurn = this.activeForegroundTurnId;
     const exact =
       initialExact ?? (candidate ? await this.awaitCursorMcpIdentity(params) : undefined);
@@ -3405,6 +3455,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       return { outcome: { outcome: "cancelled" } };
     if (exact) return { outcome: { outcome: "selected", optionId: exact.optionId } };
     const canAutoAccept =
+      this.usageProvider !== "cursor" &&
       !this.config.toolPolicy?.preapproved.length &&
       isACPAutoAcceptEnabled(this.config) &&
       !isChooser;

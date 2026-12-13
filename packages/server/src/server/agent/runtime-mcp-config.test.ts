@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 
+import { BUILTIN_TOOL_METADATA } from "./tools/tool-metadata.js";
+
 import type { AgentPermissionRequest, AgentSessionConfig } from "./agent-sdk-types.js";
 import {
   isRuntimePaseoDelegablePermission,
@@ -157,7 +159,7 @@ test.each(["cursor", "claude", "codex"] as const)(
     expect(approved).toContain("post_passive_lead_note");
     expect(approved).toContain("list_management_outcomes");
     expect(approved).toContain("acknowledge_management_outcome");
-    expect(approved).not.toContain("send_agent_prompt");
+    expect(approved).toContain("send_agent_prompt");
 
     expect(approved).toContain("inspect_workspace_cleanup");
     expect(approved).toContain("inspect_workspace_files");
@@ -189,7 +191,24 @@ test.each(["cursor", "claude", "codex", "muse"] as const)(
       expect(isRuntimePaseoDiscoveryTool(config, "paseo", name)).toBe(false);
     }
     for (const name of [
+      "get_agent_activity",
+      "list_provider_sessions",
+      "capture_terminal",
       "list_schedules",
+      "inspect_schedule",
+      "schedule_logs",
+      "send_agent_prompt",
+      "report_to_home_lead",
+      "report_project_outcome",
+      "review_remote_permission",
+    ]) {
+      expect(tools).toContain(name);
+      expect(isRuntimePaseoDiscoveryTool(config, "paseo", name)).toBe(false);
+    }
+    for (const name of [
+      "run_schedule_once",
+      "delete_schedule",
+      "update_schedule",
       "create_heartbeat",
       "pause_heartbeat",
       "resume_heartbeat",
@@ -208,4 +227,155 @@ test.each(["cursor", "claude", "codex", "muse"] as const)(
       runtimePaseoApprovalTools(JSON.parse(JSON.stringify(config)), "agent")
     ).toEqual([]);
   }
+);
+
+// Explicit expected entry-point behavior. Adding a built-in requires assigning it a route here.
+const BUILTIN_APPROVAL_MATRIX = {
+  direct: [
+    "acknowledge_management_outcome",
+    "archive_agent",
+    "archive_completed_workspace_checkout",
+    "capture_terminal",
+    "delegate_project_worker",
+    "edit_delegated_workspace_file",
+    "get_agent_activity",
+    "get_agent_status",
+    "get_home_lead_report_status",
+    "get_own_context_status",
+    "inspect_local_project",
+    "inspect_provider",
+    "inspect_schedule",
+    "inspect_workspace_cleanup",
+    "inspect_workspace_files",
+    "list_agents",
+    "list_heartbeats",
+    "list_hosts",
+    "list_linked_lead_reports",
+    "list_management_outcomes",
+    "list_models",
+    "list_owned_archived_worker_sessions",
+    "list_passive_lead_notes",
+    "list_pending_permissions",
+    "list_profiles",
+    "list_provider_sessions",
+    "list_project_lead_requests",
+    "list_project_leads",
+    "list_providers",
+    "list_schedules",
+    "list_workspace_scripts",
+    "list_workspaces",
+    "post_passive_lead_note",
+    "read_paseo_result_page",
+    "read_project_memory",
+    "read_project_retrospective",
+    "report_project_outcome",
+    "report_to_home_lead",
+    "review_remote_permission",
+    "schedule_logs",
+    "send_agent_prompt",
+    "start_delegated_workspace_script",
+    "update_delegated_remote_agent",
+  ],
+  workspaceSandbox: [
+    "run_reviewed_workspace_command",
+  ],
+  projectWrite: [
+    "list_terminals",
+  ],
+  existingControl: [
+    "archive_workspace",
+    "archive_workspace_conversation",
+    "browser_back",
+    "browser_click",
+    "browser_close_tab",
+    "browser_drag",
+    "browser_evaluate",
+    "browser_fill",
+    "browser_forward",
+    "browser_hover",
+    "browser_keypress",
+    "browser_list_hosts",
+    "browser_list_tabs",
+    "browser_logs",
+    "browser_navigate",
+    "browser_new_tab",
+    "browser_reload",
+    "browser_resize",
+    "browser_screenshot",
+    "browser_scroll",
+    "browser_select",
+    "browser_snapshot",
+    "browser_type",
+    "browser_upload",
+    "browser_wait",
+    "cancel_agent",
+    "checkpoint_own_context",
+    "complete_task",
+    "connect_provider_session",
+    "create_agent",
+    "create_heartbeat",
+    "create_project_lead",
+    "create_schedule",
+    "create_terminal",
+    "create_workspace",
+    "delete_heartbeat",
+    "delete_owned_worker_session",
+    "delete_schedule",
+    "ensure_task_dependencies",
+    "kill_agent",
+    "kill_terminal",
+    "pause_heartbeat",
+    "pause_schedule",
+    "react_to_current_user_message",
+    "rename_workspace",
+    "report_paseo_product_gap",
+    "request_project_lead_link",
+    "respond_to_permission",
+    "respond_to_project_lead_request",
+    "resume_heartbeat",
+    "resume_schedule",
+    "review_project_retrospective",
+    "run_schedule_once",
+    "send_terminal_keys",
+    "set_agent_mode",
+    "speak",
+    "start_workspace_script",
+    "stop_workspace_script",
+    "subscribe_change_request",
+    "unlink_project_lead",
+    "unsubscribe_change_request",
+    "update_agent",
+    "update_schedule",
+    "update_workspace",
+  ],
+} as const;
+
+test("every built-in has exactly one reviewed approval route", () => {
+  const audited = Object.values(BUILTIN_APPROVAL_MATRIX).flat();
+  expect(audited).toHaveLength(new Set(audited).size);
+  expect([...audited].sort()).toEqual(Object.keys(BUILTIN_TOOL_METADATA).sort());
+});
+
+test.each(["cursor", "claude", "codex", "muse"] as const)(
+  "%s has the exact direct, mode-bound and retained approval routes",
+  (provider) => {
+    const config = withRuntimePaseoMcpServer({
+      config: { ...BASE_CONFIG, provider },
+      agentId: "matrix-lead",
+      mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+      mcpAuthToken: "fixture-token",
+    });
+    const matrix = BUILTIN_APPROVAL_MATRIX;
+    expect(runtimePaseoApprovalTools(config, "default").sort()).toEqual([...matrix.direct].sort());
+    expect(runtimePaseoApprovalTools(config, "agent").sort()).toEqual(
+      [...matrix.direct, ...matrix.workspaceSandbox].sort(),
+    );
+    expect(runtimePaseoApprovalTools(config, "project-write").sort()).toEqual(
+      [...matrix.direct, ...matrix.projectWrite].sort(),
+    );
+    const narrowed = { ...config, toolPolicy: {
+      preapproved: [{ kind: "mcp" as const, server: "paseo", tool: "get_agent_activity" }],
+    }};
+    expect(runtimePaseoApprovalTools(narrowed, "agent")).toEqual(["get_agent_activity"]);
+  },
 );

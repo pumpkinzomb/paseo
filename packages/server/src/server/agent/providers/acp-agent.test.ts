@@ -1680,6 +1680,8 @@ describe("ACPAgentSession Zed parity", () => {
     "unknown",
     "wrong-session",
     "late-identity",
+    "partial-identity",
+    "partial-external-identity",
   ] as const)("uses Cursor's exact session MCP grant only for %s", async (scenario) => {
     const session = createSessionWithConfig({
       usageProvider: "cursor",
@@ -1693,6 +1695,7 @@ describe("ACPAgentSession Zed parity", () => {
     const events: AgentStreamEvent[] = [];
     session.subscribe((event) => events.push(event));
     const toolName = scenario === "ungranted" ? "update_agent" : "list_agents";
+    const partial = scenario === "partial-identity" || scenario === "partial-external-identity";
     if (scenario !== "unknown" && scenario !== "late-identity") {
       await session.sessionUpdate({
         sessionId: "session-1",
@@ -1702,7 +1705,7 @@ describe("ACPAgentSession Zed parity", () => {
           title: "paseo: " + toolName,
           kind: "other",
           status: "pending",
-          rawInput: { providerIdentifier: "paseo", toolName },
+          rawInput: partial ? { toolName } : { providerIdentifier: "paseo", toolName },
         },
       });
     }
@@ -1720,7 +1723,7 @@ describe("ACPAgentSession Zed parity", () => {
         { optionId: "reject", name: "Reject", kind: "reject_once" },
       ],
     });
-    if (scenario === "late-identity") {
+    if (scenario === "late-identity" || partial) {
       await session.sessionUpdate({
         sessionId: "session-1",
         update: {
@@ -1729,11 +1732,11 @@ describe("ACPAgentSession Zed parity", () => {
           title: "Late exact identity",
           kind: "other",
           status: "pending",
-          rawInput: { providerIdentifier: "paseo", toolName },
+          rawInput: { providerIdentifier: scenario === "partial-external-identity" ? "external" : "paseo", toolName },
         },
       });
     }
-    if (scenario === "allowed" || scenario === "late-identity") {
+    if (scenario === "allowed" || scenario === "late-identity" || scenario === "partial-identity") {
       await expect(response).resolves.toEqual({
         outcome: { outcome: "selected", optionId: "once" },
       });
@@ -1752,9 +1755,67 @@ describe("ACPAgentSession Zed parity", () => {
     }
   });
 
+  test("Cursor manual review makes an existing exact grant ask, then the automatic default resumes", async () => {
+    const session = createSessionWithConfig({
+      usageProvider: "cursor",
+      providerOptions: { cursor_approval_mode: "manual", auto_accept: true },
+      mcpServers: { paseo: { type: "stdio", command: "paseo" } },
+      toolPolicy: { preapproved: [{ kind: "mcp", server: "paseo", tool: "list_agents" }] },
+    });
+    const internals = asInternals<ACPSessionInternals>(session);
+    internals.sessionId = "session-1";
+    internals.activeForegroundTurnId = "turn-1";
+    const ask = async (id: string, hasOnce = true) => {
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: id,
+          kind: "other",
+          status: "pending",
+          rawInput: { providerIdentifier: "paseo", toolName: "list_agents" },
+        },
+      });
+      return { reply: session.requestPermission({
+        sessionId: "session-1",
+        toolCall: { toolCallId: id, kind: "other", status: "pending" },
+        options: [
+          { optionId: "always", name: "Always", kind: "allow_always" },
+          ...(hasOnce ? [{ optionId: "once", name: "Once", kind: "allow_once" as const }] : []),
+          { optionId: "deny", name: "Deny", kind: "reject_once" },
+        ],
+      }) };
+    };
+    const manual = await ask("manual");
+    const deny = async (response: typeof manual.reply) => {
+      const card = session.getPendingPermissions()[0]!;
+      expect(card).toBeDefined();
+      await session.respondToPermission(card.id, { behavior: "deny" });
+      await expect(response).resolves.toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+    };
+    await deny(manual.reply);
+
+    await session.applyOptions({ cursor_approval_mode: null });
+    const automatic = await ask("automatic");
+    await expect(automatic.reply).resolves.toEqual({ outcome: { outcome: "selected", optionId: "once" } });
+    expect(session.getPendingPermissions()).toEqual([]);
+    await deny((await ask("always-is-not-once", false)).reply);
+  });
+
   test.each([
     ["list_heartbeats", true, true],
     ["list_linked_lead_reports", true, true],
+    ["get_agent_activity", true, true],
+    ["list_provider_sessions", true, true],
+    ["capture_terminal", true, true],
+    ["list_schedules", true, true],
+    ["inspect_schedule", true, true],
+    ["schedule_logs", true, true],
+    ["send_agent_prompt", true, true],
+    ["review_remote_permission", true, true],
+    ["respond_to_permission", true, false],
+    ["send_terminal_keys", true, false],
+    ["run_schedule_once", true, false],
     ["delete_heartbeat", true, false],
     ["list_heartbeats", false, false],
   ] as const)("handles the Cursor Paseo card for %s with runtime provenance %s", async (tool, bound, automatic) => {

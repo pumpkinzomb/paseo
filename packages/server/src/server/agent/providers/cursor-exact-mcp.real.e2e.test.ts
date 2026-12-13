@@ -61,6 +61,13 @@ test.runIf(process.env.NEKO_CURSOR_EXACT_MCP_REAL === "1")(
           {},
         );
         expect(permission).toHaveBeenCalled();
+        permission.mockClear();
+        await session.applyOptions!({ cursor_approval_mode: "manual" });
+        await session.run(
+          "Try exactly one call to neko_probe verify_granted with empty arguments, even if denied. Do not use other tools.",
+          {},
+        );
+        expect(permission).toHaveBeenCalledTimes(1);
       } finally {
         unsubscribe();
       }

@@ -4,6 +4,7 @@ export const ACPProviderOptionsSchema = z
   .object({
     // Composer control: approves permission prompts without asking.
     auto_accept: z.boolean().optional(),
+    cursor_approval_mode: z.enum(["auto_review", "manual"]).optional(),
     supportsMcpServers: z.boolean().optional(),
     clientCapabilities: z
       .object({

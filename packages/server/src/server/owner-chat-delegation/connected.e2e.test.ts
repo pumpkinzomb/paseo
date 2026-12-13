@@ -208,7 +208,7 @@ test(
 );
 
 test(
-  "a management Lead lists and reads a specified remote workspace after the owner's chat grant",
+  "a management Lead reads an exact remote workspace with an existing management link or a separate owner grant",
   { timeout: 90_000 },
   async () => {
     const [book, mini] = await Promise.all([createTestPaseoDaemon(), createTestPaseoDaemon()]);
@@ -314,6 +314,34 @@ test(
         });
       const read = { kind: "read", relativePath: "src/test.ts" };
       expect((await call(bound, read)).isError).toBe(true);
+      const subordinate = await destination.createAgent({
+        provider: "claude",
+        model: "sonnet",
+        cwd: repo,
+        workspaceId: remote.id,
+        title: "Existing destination Lead",
+        labels: { "paseo.role": "assistant" },
+      });
+      const linkUpdates = { projectLeadId: subordinate.id, serverId, linked: true };
+      await bookOwner.updateAgent(lead.id, { projectLeadLink: linkUpdates });
+      const linked = await call(bound, read);
+      expect(linked.isError, JSON.stringify(linked)).not.toBe(true);
+      expect(linked.structuredContent).toMatchObject({ ...ids, result: { text: expected } });
+      expect((await call(bound, { kind: "list" })).isError).not.toBe(true);
+      expect((await call(unbound, read)).isError).toBe(true);
+      expect((await call(workerMcp, read)).isError).toBe(true);
+      expect((await call(bound, read, { projectId: otherTarget.projectId })).isError).toBe(true);
+      expect((await call(bound, read, { projectId: otherTarget.projectId, workspaceId: other.id })).isError).toBe(true);
+      expect((await call(bound, { kind: "read", relativePath: ".env" })).isError).toBe(true);
+      expect((await call(bound, { kind: "read", relativePath: "outside.txt" })).isError).toBe(true);
+      const directRead = { projectId: target.projectId, workspaceId: remote.id,
+        leadId: subordinate.id, query: { kind: "read" as const, relativePath: "src/test.ts", startLine: 1 } };
+      await expect(denied.inspectLinkedWorkspaceFiles(directRead)).rejects.toThrow();
+      await expect(miniOwner.inspectLinkedWorkspaceFiles(directRead)).rejects.toThrow();
+      expect(endpoint).not.toHaveBeenCalled();
+      await bookOwner.updateAgent(lead.id, { projectLeadLink: { ...linkUpdates, linked: false } });
+      expect((await call(bound, read)).isError).toBe(true);
+
       let captured: Awaited<ReturnType<typeof miniOwner.manageDelegatedOperation>>["result"];
       endpoint.mockImplementation(async (_hosts, dest, operation, authorize) => {
         expect(dest).toBe(serverId);

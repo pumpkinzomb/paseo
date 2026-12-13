@@ -673,7 +673,10 @@ function wrapClientProvider(
             signal,
           })
       : undefined,
-    effectiveOptions: (own) => withDefaults(own) ?? {},
+    effectiveOptions: (own) => {
+      const options = withDefaults(own);
+      return inner.effectiveOptions?.(options) ?? options ?? {};
+    },
     listControls: listControls
       ? async (config) =>
           await listControls({
