@@ -9,6 +9,6 @@
 
 1. 실험용 빌드와 구분한다. 실제 배포 후보의 빌드·필수 검증이 통과하면 검증한 소스 SHA를 기록하고, 그 SHA가 로컬 `main`에 반영됐는지 확인한다.
 2. `origin`이 팀이 관리하는 포크인지 확인한다. 최신 `origin/main`을 기준으로 새로 올라갈 커밋 이력에 민감정보나 비공개 파일이 없는지 점검한다. 원격과 로컬 이력이 갈라졌거나 검토가 끝나지 않았으면 푸시하지 않는다. 원격 커밋을 보존해서 통합하고 다시 검증하며, 강제 푸시로 덮지 않는다.
-3. 검증한 커밋을 일반 푸시로 `origin/main`에 올린 뒤, `git ls-remote origin refs/heads/main`으로 원격 SHA가 검증한 SHA와 같은지 확인하고 배포 기록에 남긴다. 원격 푸시가 막혀 있으면 빌드나 설치 성공과 분리해 보고한다. Git 태그 발행이나 GitHub Release 생성은 이 단계에 포함하지 않는다.
+3. 검증한 커밋을 일반 푸시로 `origin/main`에 올린 뒤, `git ls-remote origin refs/heads/main`으로 원격 SHA가 검증한 SHA와 같은지 확인하고 배포 기록에 남긴다. 원격 푸시가 막혀 있으면 빌드나 설치 성공과 분리해 보고한다. 포크의 메이저·마이너 버전이 바뀌면 [Neko source release](../../.github/workflows/neko-source-release.yml)가 같은 원격 SHA로 `neko-vX.Y.Z` GitHub Release를 만든다. 패치·실험 빌드, 설치 파일 및 npm 배포는 자동 발행에 포함하지 않는다. GitHub에서 Latest와 태그 SHA를 확인한다.
 
 원본: [설치 업데이트 조정 구현](../../packages/desktop/src/local-update/installed-update-coordinator.ts), [로컬 서명·유지보수 실행 진입점](../../scripts/launch-signed-maintenance-in-login-session.mjs). 실제 호스트의 현재 설치 여부는 이 문서가 아닌 해당 업데이트 기록과 실행 상태로 판단한다.

@@ -1,0 +1,72 @@
+name: Neko source release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - .github/workflows/neko-source-release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: neko-source-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'pumpkinzomb/paseo' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Publish the current major or minor source release
+        shell: bash
+        run: |
+          set -euo pipefail
+          tip=$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "main moved; skipping the stale event."
+            exit 0
+          fi
+
+          version=$(gh api "repos/$REPO/contents/package.json?ref=$tip" --jq '.content' |
+            base64 --decode | jq -er '.version')
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Not a stable workspace version; skipping."
+            exit 0
+          fi
+
+          IFS=. read -r major minor patch <<< "$version"
+          previous=$(gh api "repos/$REPO/releases?per_page=100" --paginate \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name |
+              select(test("^neko-v[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("neko-v")' |
+            sort -V | tail -n 1)
+          if [[ -n "$previous" ]]; then
+            IFS=. read -r old_major old_minor old_patch <<< "$previous"
+            if (( major < old_major || (major == old_major && minor <= old_minor) )); then
+              echo "No new major or minor series; skipping."
+              exit 0
+            fi
+          fi
+
+          tag="neko-v$version"
+          existing=$(gh api "repos/$REPO/git/matching-refs/tags/$tag" |
+            jq -r --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref) | .object.sha')
+          if [[ -n "$existing" && "$existing" != "$tip" ]]; then
+            echo "::error::Release tag already points elsewhere; refusing to change it."
+            exit 1
+          fi
+          if [[ "$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" != "$tip" ]]; then
+            echo "main moved before publication; skipping."
+            exit 0
+          fi
+
+          gh release create "$tag" --repo "$REPO" --target "$tip" --latest \
+            --title "Neko Paseo $version" \
+            --notes "Source release of the Neko Paseo fork from commit \`$tip\`. This release contains source archives only; it does not publish installers or npm packages."
+          published=$(gh api "repos/$REPO/git/ref/tags/$tag" --jq '.object.sha')
+          [[ "$published" == "$tip" ]]
