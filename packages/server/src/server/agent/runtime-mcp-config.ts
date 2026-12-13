@@ -1,9 +1,11 @@
 import { hasExactMcpGrant } from "@getpaseo/plugin/server/provider";
 import type {
   AgentPermissionRequest,
+  AgentResumePurpose,
   AgentSessionConfig,
   McpServerConfig,
 } from "./agent-sdk-types.js";
+import type { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
 import { BUILTIN_TOOL_METADATA, type PaseoToolMetadata } from "./tools/tool-metadata.js";
 
 export const PASEO_MCP_SERVER_NAME = "paseo";
@@ -193,6 +195,11 @@ export function isRuntimePaseoDelegablePermission(request: AgentPermissionReques
   return delegablePermissions.has(request);
 }
 
+export function hasInternalPaseoMcpServer(config: AgentSessionConfig): boolean {
+  const paseoServer = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
+  return paseoServer !== undefined && isInternalPaseoMcpServer(paseoServer);
+}
+
 export function stripInternalPaseoMcpServer(config: AgentSessionConfig): AgentSessionConfig {
   const mcpServers = config.mcpServers;
   if (!mcpServers) {
@@ -218,12 +225,10 @@ export function stripInternalPaseoMcpServer(config: AgentSessionConfig): AgentSe
 
 export function withRuntimePaseoMcpServer(params: {
   config: AgentSessionConfig;
-  agentId: string;
   mcpBaseUrl: string | null;
   /**
-   * Capability token authenticating the injected connection to the daemon's
-   * Agent MCP endpoint. The daemon password is gated off this route, so without
-   * this header the agent's MCP requests are rejected when a password is set.
+   * Per-agent capability token authenticating the injected connection to the
+   * daemon's `/mcp/agents` endpoint and binding the caller identity server-side.
    */
   mcpAuthToken: string | null;
   ownerLinkedToolApproval?: OwnerLinkedToolApproval;
@@ -235,7 +240,7 @@ export function withRuntimePaseoMcpServer(params: {
 
   const server: McpServerConfig = {
     type: "http",
-    url: params.mcpBaseUrl + "?callerAgentId=" + params.agentId,
+    url: params.mcpBaseUrl,
     ...(params.mcpAuthToken ? { headers: { Authorization: "Bearer " + params.mcpAuthToken } } : {}),
   };
   if (params.mcpAuthToken) {
@@ -247,6 +252,38 @@ export function withRuntimePaseoMcpServer(params: {
     ...storedConfig,
     mcpServers: { [PASEO_MCP_SERVER_NAME]: server, ...storedConfig.mcpServers },
   };
+}
+
+/** Attach MCP only for an interactive runtime with an enabled tool surface. */
+export function withBoundAgentRuntimeMcp(params: {
+  config: AgentSessionConfig;
+  agentId: string;
+  purpose: AgentResumePurpose;
+  mcpBaseUrl: string | null;
+  generalEnabled: boolean;
+  voiceActive: boolean;
+  tokens: Pick<AgentMcpTokenRegistry, "issue" | "get">;
+  ownerLinkedToolApproval?: OwnerLinkedToolApproval;
+}): AgentSessionConfig {
+  const stored = stripInternalPaseoMcpServer(params.config);
+  if (
+    params.purpose !== "interactive" || !params.mcpBaseUrl ||
+    (!params.generalEnabled && !params.voiceActive) ||
+    stored.mcpServers?.[PASEO_MCP_SERVER_NAME]
+  ) return stored;
+  const token = params.tokens.issue(params.agentId);
+  const approve = params.generalEnabled ? params.ownerLinkedToolApproval : undefined;
+  return withRuntimePaseoMcpServer({
+    config: stored,
+    mcpBaseUrl: params.mcpBaseUrl,
+    mcpAuthToken: token,
+    ...(approve ? {
+      ownerLinkedToolApproval: async (stillCurrent) => {
+        const current = () => params.tokens.get(params.agentId) === token && stillCurrent();
+        return current() && await approve(current) && current();
+      },
+    } : {}),
+  });
 }
 
 function isInternalPaseoMcpServer(config: McpServerConfig): boolean {

@@ -17,6 +17,7 @@ import {
   removeResidentBrowserWebview,
   showPaneOwnedBrowserWebview,
   resizeResidentBrowserWebview,
+  suspendBrowserSurfacePointerEvents,
   takeResidentBrowserWebview,
   withResidentBrowserPageActivity,
 } from "./resident-webviews";
@@ -63,6 +64,25 @@ function prepareTestBrowser(
     ...input,
     profileHost,
   });
+}
+
+function presentTestBrowser(browserId: string): { surface: HTMLElement; present: () => void } {
+  const webview = ensureTestBrowser({
+    browserId,
+    workspaceId: "workspace-drag",
+    url: "https://example.com",
+  });
+  const anchor = document.createElement("div");
+  Object.defineProperty(anchor, "getBoundingClientRect", {
+    value: () => ({ left: 40, top: 60, width: 640, height: 480 }),
+  });
+  if (!webview?.parentElement) {
+    throw new Error("Expected resident browser surface");
+  }
+  const present = () =>
+    presentBrowserWebview(browserId, webview, anchor, anchor, { mode: "responsive" });
+  present();
+  return { surface: webview.parentElement, present };
 }
 
 function residentHost(): HTMLElement {
@@ -717,6 +737,29 @@ describe("resident browser webviews", () => {
     expect(webview.parentElement.style.height).toBe("600px");
   });
 
+  it("uses a browser user agent without Electron or Paseo tokens", () => {
+    const userAgent = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue(
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Paseo/0.20.3 Electron/44.2.0",
+      );
+    const webview = document.createElement("webview");
+
+    try {
+      prepareTestBrowser(webview, {
+        browserId: "browser-user-agent",
+        workspaceId: "workspace-user-agent",
+        initialUrl: "https://example.com",
+      });
+
+      expect(webview.getAttribute("useragent")).toBe(
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      );
+    } finally {
+      userAgent.mockRestore();
+    }
+  });
+
   it("creates a resident webview for an agent-created unfocused tab", () => {
     const webview = ensureTestBrowser({
       browserId: "browser-agent",
@@ -1057,5 +1100,41 @@ describe("resident browser webviews", () => {
 
     expect(webview?.isConnected).toBe(false);
     expect(takeResidentBrowserWebview("browser-closed")).toBeNull();
+  });
+
+  it("keeps browsers presented during a drag from taking the pointer", () => {
+    const presented = presentTestBrowser("browser-before-drag");
+    const parked = ensureTestBrowser({
+      browserId: "browser-parked",
+      workspaceId: "workspace-drag",
+      url: "https://example.com",
+    });
+
+    const release = suspendBrowserSurfacePointerEvents();
+    expect(presented.surface.style.pointerEvents).toBe("none");
+
+    // A layout update, and a browser that first appears, both happen mid-drag.
+    presented.present();
+    const arrived = presentTestBrowser("browser-during-drag");
+    expect(presented.surface.style.pointerEvents).toBe("none");
+    expect(arrived.surface.style.pointerEvents).toBe("none");
+
+    release();
+    expect(presented.surface.style.pointerEvents).toBe("auto");
+    expect(arrived.surface.style.pointerEvents).toBe("auto");
+    expect(parked?.parentElement?.style.pointerEvents).toBe("none");
+  });
+
+  it("returns the pointer only after every holder releases it", () => {
+    const { surface } = presentTestBrowser("browser-two-holders");
+    const releaseFirst = suspendBrowserSurfacePointerEvents();
+    const releaseSecond = suspendBrowserSurfacePointerEvents();
+
+    releaseFirst();
+    releaseFirst();
+    expect(surface.style.pointerEvents).toBe("none");
+
+    releaseSecond();
+    expect(surface.style.pointerEvents).toBe("auto");
   });
 });

@@ -5,6 +5,7 @@ import type { NativeVoiceConnection, NativeVoiceEvent } from "../../agent/native
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import type pino from "pino";
+import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
 import { TTSManager } from "../../agent/tts-manager.js";
@@ -18,7 +19,12 @@ import {
   type DictationStreamOutboundMessage,
 } from "../../dictation/dictation-stream-manager.js";
 import { createVoiceTurnController, type VoiceTurnController } from "./voice-turn-controller.js";
-import { buildVoiceModeSystemPrompt, stripVoiceModeSystemPrompt } from "../../voice-config.js";
+import {
+  buildVoiceModeSystemPrompt,
+  buildVoiceModeToolPolicy,
+  stripVoiceModeSystemPrompt,
+  stripVoiceModeToolPolicy,
+} from "../../voice-config.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type { AgentSessionConfig } from "../../agent/agent-sdk-types.js";
@@ -48,6 +54,7 @@ type ProcessingPhase = "idle" | "transcribing";
 
 interface VoiceModeBaseConfig {
   systemPrompt?: string;
+  toolPolicy?: ToolPolicy;
 }
 
 interface AudioBufferState {
@@ -168,6 +175,10 @@ export interface VoiceSessionHost {
     messageId: string,
     voiceCallId?: string,
   ): Promise<void>;
+  rewriteClosedAgentConfig(options: {
+    agentId: string;
+    config: Pick<AgentSessionConfig, "systemPrompt" | "toolPolicy">;
+  }): Promise<void>;
   sendSpokenInput(agentId: string, text: string): Promise<void>;
   interruptAgentIfRunning(agentId: string): Promise<void>;
   hasActiveAgentRun(agentId: string | null): boolean;
@@ -926,10 +937,12 @@ export class VoiceSession {
 
     const baseConfig: VoiceModeBaseConfig = {
       systemPrompt: stripVoiceModeSystemPrompt(existing.config.systemPrompt),
+      toolPolicy: stripVoiceModeToolPolicy(existing.config.toolPolicy),
     };
     this.voiceModeBaseConfig = baseConfig;
     const refreshOverrides: Partial<AgentSessionConfig> = {
       systemPrompt: buildVoiceModeSystemPrompt(baseConfig.systemPrompt, true),
+      toolPolicy: buildVoiceModeToolPolicy(baseConfig.toolPolicy),
     };
 
     try {
@@ -985,25 +998,39 @@ export class VoiceSession {
       await this.drainNativeTranscripts();
     } finally {
       try {
-        await this.stopVoiceTurnController();
+        try {
+          await this.stopVoiceTurnController();
+        } finally {
+          // Do not reload a normal session while the voice-only tools are registered.
+          if (agentId) {
+            this.unregisterVoiceSpeakHandler?.(agentId);
+            this.unregisterVoiceCallerContext?.(agentId);
+          }
+        }
         if (agentId && restoreAgentConfig && this.voiceModeBaseConfig) {
           const baseConfig = this.voiceModeBaseConfig;
+          const restoredConfig = {
+            systemPrompt: buildVoiceModeSystemPrompt(baseConfig.systemPrompt, false),
+            toolPolicy: baseConfig.toolPolicy,
+          };
           try {
-            await this.host.reloadAgentSession(agentId, {
-              systemPrompt: buildVoiceModeSystemPrompt(baseConfig.systemPrompt, false),
-            });
+            await this.host.reloadAgentSession(agentId, restoredConfig);
           } catch (error) {
             this.sessionLogger.warn(
               { err: error, agentId },
-              "Failed to restore agent config while disabling voice mode",
+              "Failed to reload agent while disabling voice mode, restoring its stored config instead",
             );
+            try {
+              await this.host.rewriteClosedAgentConfig({ agentId, config: restoredConfig });
+            } catch (rewriteError) {
+              this.sessionLogger.error(
+                { err: rewriteError, agentId },
+                "Failed to restore agent config while disabling voice mode",
+              );
+            }
           }
         }
       } finally {
-        if (agentId) {
-          this.unregisterVoiceSpeakHandler?.(agentId);
-          this.unregisterVoiceCallerContext?.(agentId);
-        }
         this.voiceModeBaseConfig = null;
         this.voiceModeAgentId = null;
       }

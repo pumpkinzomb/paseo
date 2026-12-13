@@ -597,7 +597,7 @@ const styles = StyleSheet.create((theme) => ({
   // without competing with the transcript. Attention is the only foreground state.
   pill: {
     borderRadius: theme.borderRadius.full,
-    backgroundColor: theme.colors.borderAccent,
+    backgroundColor: theme.colors.treeGuide,
     transitionProperty: "width, height, background-color",
     transitionDuration: "140ms",
     transitionTimingFunction: "ease-out",

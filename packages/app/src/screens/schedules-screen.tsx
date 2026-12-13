@@ -20,6 +20,7 @@ import { SchedulesTable, type ScheduleRowView } from "@/components/schedules/sch
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import { useProjects } from "@/hooks/use-projects";
 import {
@@ -226,6 +227,7 @@ function SchedulesScreenBody({
   onCreate: () => void;
   onEdit: (schedule: AggregatedSchedule) => void;
 }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
   const bodyState = resolveSchedulesScreenBodyState({ loadState, showLoadError });
 
   if (bodyState.kind === "loading") {
@@ -267,7 +269,12 @@ function SchedulesScreenBody({
     schedulesContent = <SchedulesEndedEmptyState partial={hostWarnings.length > 0} />;
   } else {
     schedulesContent = (
-      <View style={styles.filterEmpty}>
+      <View
+        style={[
+          styles.filterEmpty,
+          isCompact ? styles.horizontalGutterCompact : styles.horizontalGutterWide,
+        ]}
+      >
         <SchedulesEmptyState
           onCreate={onCreate}
           testID="schedules-empty"
@@ -279,7 +286,12 @@ function SchedulesScreenBody({
 
   return (
     <View style={styles.body}>
-      <View style={styles.filterRow}>
+      <View
+        style={[
+          styles.filterRow,
+          isCompact ? styles.horizontalGutterCompact : styles.horizontalGutterWide,
+        ]}
+      >
         <View style={styles.filterRowControls}>
           {showHostFilter ? (
             <HostFilter
@@ -341,8 +353,14 @@ function SchedulesEmptyState({
 }
 
 function SchedulesEndedEmptyState({ partial }: { partial: boolean }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
   return (
-    <View style={styles.filterEmpty}>
+    <View
+      style={[
+        styles.filterEmpty,
+        isCompact ? styles.horizontalGutterCompact : styles.horizontalGutterWide,
+      ]}
+    >
       <View style={styles.endedEmptyState}>
         <CalendarClock size={styles.emptyIcon.width} color={styles.emptyIcon.color} />
         <Text style={styles.emptyTitle}>
@@ -358,8 +376,9 @@ function ScheduleHostWarningsBanner({
 }: {
   warnings: ScheduleHostWarning[];
 }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
   return (
-    <View style={styles.errorsBannerWrap}>
+    <View style={isCompact ? styles.horizontalGutterCompact : styles.horizontalGutterWide}>
       <View style={styles.errorsBanner} testID="schedules-host-errors">
         {warnings.map((warning) => (
           <Text key={warning.serverId} style={styles.errorsBannerText}>
@@ -391,12 +410,17 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[6],
     padding: theme.spacing[6],
   },
+  horizontalGutterCompact: {
+    paddingHorizontal: theme.spacing[3],
+  },
+  horizontalGutterWide: {
+    paddingHorizontal: theme.spacing[6],
+  },
   filterRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: theme.spacing[3],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
   },
   filterRowControls: {
@@ -416,9 +440,6 @@ const styles = StyleSheet.create((theme) => ({
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
   },
-  errorsBannerWrap: {
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
-  },
   errorsBanner: {
     borderWidth: 1,
     borderColor: theme.colors.border,
@@ -432,7 +453,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   filterEmpty: {
     flexGrow: 1,
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingVertical: theme.spacing[6],
     alignItems: "center",
     justifyContent: "center",

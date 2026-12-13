@@ -80,10 +80,40 @@ export interface AgentUsageLookup {
   isProviderActive?(provider: string, options?: { forceRefresh?: boolean }): Promise<boolean>;
 }
 
+const DiscoveredAccountSchema = z.object({
+  key: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
+  label: z.string().optional(),
+  harness: z.string().min(1).optional(),
+  provider: z.string().min(1).optional(),
+  input: z.json(),
+  report: UsageReportSchema.optional(),
+});
+
+type DiscoveredAccount = z.infer<typeof DiscoveredAccountSchema>;
+
+const DiscoveredAccountsSchema = z.array(DiscoveredAccountSchema);
+const DISCOVERY_CACHE_MAX = 256;
+
+function stableJsonStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? "null" : stableJsonStringify(item))).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entryValue]) => entryValue !== undefined)
+    .sort(([left], [right]) => left.localeCompare(right));
+  return `{${entries
+    .map(([key, entryValue]) => `${JSON.stringify(key)}:${stableJsonStringify(entryValue)}`)
+    .join(",")}}`;
+}
+
 interface DiscoverOptions {
   portableOnly?: boolean;
   onlySource?: string;
   scope: UsageScope;
+  forceRefresh?: boolean;
   /** When set, dispatch ONLY to usage sources whose declared `providers` includes this ID. */
   matchProvider?: string;
   /** When set, dispatch ONLY to usage sources that own this provider (`source.provider`). */
@@ -163,6 +193,16 @@ export class UsageSourceRegistry {
   private readonly discoveryReportedSources = new Set<string>();
   private readonly byTarget = new Map<string, TargetScope>();
   private readonly targetDiscovery = new Map<string, Promise<Map<string, KnownReport>>>();
+  private readonly discoveryCache = new Map<
+    string,
+    { expiresAtMs: number; epoch: number; accounts: DiscoveredAccount[] }
+  >();
+  private readonly discoveryInFlight = new Map<
+    string,
+    { epoch: number; keyEpoch: number; forced: boolean; promise: Promise<DiscoveredAccount[]> }
+  >();
+  private readonly discoveryEpochBySource = new Map<string, number>();
+  private readonly discoveryKeyEpoch = new Map<string, number>();
   private readonly cache = new Map<
     string,
     { at: number; staleAt: number; entry: UsageReportEntry }
@@ -180,14 +220,25 @@ export class UsageSourceRegistry {
     Map<string, { sessionKey: string; reports: Promise<Map<string, KnownReport>> }>
   >();
 
+  private readonly discoveryTtlMs: number;
+  private readonly connections: UsageConnectionStore | undefined;
+
   constructor(
     private readonly now: () => number = Date.now,
     private readonly ttlMs = 300_000,
     private readonly logger: Pick<Logger, "warn"> = { warn: console.warn },
     private readonly agents: AgentUsageLookup = { hasAgent: () => false, usageSession: () => null },
     private readonly deadlineMs = 20_000,
-    private readonly connections?: UsageConnectionStore,
-  ) {}
+    discoveryTtlOrConnections: number | UsageConnectionStore = 0,
+    connections?: UsageConnectionStore,
+  ) {
+    this.discoveryTtlMs = typeof discoveryTtlOrConnections === "number"
+      ? discoveryTtlOrConnections
+      : 0;
+    this.connections = typeof discoveryTtlOrConnections === "number"
+      ? connections
+      : discoveryTtlOrConnections;
+  }
 
   register(source: UsageSource): void {
     if (this.sources.has(source.id)) throw new Error(`Duplicate usage source: ${source.id}`);
@@ -200,6 +251,7 @@ export class UsageSourceRegistry {
     const prefix = `${id}:`;
     this.sources.delete(id);
     this.discoveryReportedSources.delete(id);
+    this.invalidateDiscovery(id);
     deletePrefixed(this.defaults, prefix);
     for (const reports of this.defaultsByScope.values()) deletePrefixed(reports, prefix);
     for (const agent of this.byAgent.values()) deletePrefixed(agent.reports, prefix);
@@ -214,6 +266,46 @@ export class UsageSourceRegistry {
     this.primedLaunches.clear();
     this.byTarget.clear();
     this.targetDiscovery.clear();
+  }
+
+  /**
+   * Invalidates cached discovery results and prevents stale in-flight probes from populating cache.
+   */
+  invalidateDiscovery(sourceId?: string): void {
+    if (sourceId !== undefined) {
+      this.discoveryEpochBySource.set(
+        sourceId,
+        (this.discoveryEpochBySource.get(sourceId) ?? 0) + 1,
+      );
+      const keyPrefix = `${sourceId}\0`;
+      for (const key of this.discoveryCache.keys()) {
+        if (key.startsWith(keyPrefix)) {
+          this.discoveryCache.delete(key);
+        }
+      }
+      for (const key of this.discoveryInFlight.keys()) {
+        if (key.startsWith(keyPrefix)) {
+          this.discoveryInFlight.delete(key);
+        }
+      }
+      for (const key of this.discoveryKeyEpoch.keys()) {
+        if (key.startsWith(keyPrefix)) {
+          this.discoveryKeyEpoch.delete(key);
+        }
+      }
+      return;
+    }
+
+    const sourceIds = new Set<string>([
+      ...this.sources.keys(),
+      ...this.discoveryEpochBySource.keys(),
+    ]);
+    for (const id of sourceIds) {
+      this.discoveryEpochBySource.set(id, (this.discoveryEpochBySource.get(id) ?? 0) + 1);
+    }
+    this.discoveryCache.clear();
+    this.discoveryInFlight.clear();
+    this.discoveryKeyEpoch.clear();
   }
 
   /** Called with each report the registry updates on its own, outside any list request. */
@@ -663,6 +755,7 @@ export class UsageSourceRegistry {
             env: session.env,
             launch: session.launch,
           },
+          forceRefresh: options.forceRefresh,
           previous,
           discoveredReports,
         });
@@ -752,6 +845,7 @@ export class UsageSourceRegistry {
         scopeTasksBySource.get(source.id)!.push(
           this.discoverSource(source, {
             ...entry,
+            forceRefresh: options.forceRefresh,
             previous: previousScopes.get(key),
             discoveredReports,
           }).then((reports) => [key, reports] as const),
@@ -770,6 +864,7 @@ export class UsageSourceRegistry {
               env: session.env,
               launch: session.launch,
             },
+            forceRefresh: options.forceRefresh,
             previous,
             discoveredReports,
           }).then((reports) => ({ agentId, session, reports })),
@@ -1267,16 +1362,97 @@ export class UsageSourceRegistry {
     return preserved;
   }
 
+  private async resolveDiscoveredAccounts(
+    source: UsageSource,
+    sourceScope: UsageScope,
+    forceRefresh: boolean,
+  ): Promise<DiscoveredAccount[]> {
+    const sourceEpoch = this.discoveryEpochBySource.get(source.id) ?? 0;
+    const baseKey = `${source.id}\0${stableJsonStringify(sourceScope)}`;
+    const cacheKey = `${baseKey}\0${sourceEpoch}`;
+    const now = this.now();
+
+    if (!forceRefresh && this.discoveryTtlMs > 0) {
+      const cached = this.discoveryCache.get(cacheKey);
+      if (cached && cached.epoch === sourceEpoch && now < cached.expiresAtMs) {
+        return cached.accounts;
+      }
+      const existing = this.discoveryInFlight.get(baseKey);
+      if (existing && existing.epoch === sourceEpoch) {
+        return existing.promise;
+      }
+    } else if (forceRefresh) {
+      this.discoveryCache.delete(cacheKey);
+      const existing = this.discoveryInFlight.get(baseKey);
+      if (existing && existing.epoch === sourceEpoch && existing.forced) {
+        return existing.promise;
+      }
+      this.discoveryKeyEpoch.set(baseKey, (this.discoveryKeyEpoch.get(baseKey) ?? 0) + 1);
+      this.discoveryInFlight.delete(baseKey);
+    } else {
+      const existing = this.discoveryInFlight.get(baseKey);
+      if (existing && existing.epoch === sourceEpoch) {
+        return existing.promise;
+      }
+    }
+
+    const keyEpoch = this.discoveryKeyEpoch.get(baseKey) ?? 0;
+    const pending = Promise.resolve(source.discover(sourceScope))
+      .then((rawAccounts) => {
+        const accounts = DiscoveredAccountsSchema.parse(rawAccounts);
+        if (
+          this.discoveryTtlMs > 0 &&
+          (this.discoveryEpochBySource.get(source.id) ?? 0) === sourceEpoch &&
+          (this.discoveryKeyEpoch.get(baseKey) ?? 0) === keyEpoch &&
+          this.sources.get(source.id) === source
+        ) {
+          if (
+            !this.discoveryCache.has(cacheKey) &&
+            this.discoveryCache.size >= DISCOVERY_CACHE_MAX
+          ) {
+            const oldestKey = this.discoveryCache.keys().next().value;
+            if (oldestKey !== undefined) {
+              this.discoveryCache.delete(oldestKey);
+            }
+          }
+          this.discoveryCache.set(cacheKey, {
+            expiresAtMs: this.now() + this.discoveryTtlMs,
+            epoch: sourceEpoch,
+            accounts,
+          });
+        }
+        return accounts;
+      })
+      .finally(() => {
+        const current = this.discoveryInFlight.get(baseKey);
+        if (current && current.promise === pending) {
+          this.discoveryInFlight.delete(baseKey);
+        }
+      });
+
+    this.discoveryInFlight.set(baseKey, {
+      epoch: sourceEpoch,
+      keyEpoch,
+      forced: forceRefresh,
+      promise: pending,
+    });
+    return pending;
+  }
+
   private async discoverSource(
     source: UsageSource,
     {
       scope,
+      forceRefresh = false,
       harness,
       previous = new Map(),
       discoveredReports,
       onSource,
       portableOnly,
-    }: Pick<DiscoverOptions, "scope" | "harness" | "previous" | "discoveredReports" | "onSource" | "portableOnly">,
+    }: Pick<
+      DiscoverOptions,
+      "scope" | "forceRefresh" | "harness" | "previous" | "discoveredReports" | "onSource" | "portableOnly"
+    >,
   ): Promise<Map<string, KnownReport>> {
     const reports = new Map<string, KnownReport>();
     const sourceReports = new Map<string, UsageReport>();
@@ -1296,18 +1472,11 @@ export class UsageSourceRegistry {
           }
         : scope;
     try {
-      const accounts = z
-        .array(
-          z.object({
-            key: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
-            label: z.string().optional(),
-            harness: z.string().min(1).optional(),
-            provider: z.string().min(1).optional(),
-            input: z.json(),
-            report: UsageReportSchema.optional(),
-          }),
-        )
-        .parse(await source.discover(sourceScope));
+      // Portable account checks drive authentication decisions, so they must
+      // freshly verify the isolated account rather than reuse a quota cache.
+      const accounts = portableOnly
+        ? DiscoveredAccountsSchema.parse(await source.discover(sourceScope))
+        : await this.resolveDiscoveredAccounts(source, sourceScope, forceRefresh);
       discovered = accounts.length > 0;
       for (const account of accounts) {
         const id = `${source.id}:${account.key}`;
@@ -1369,6 +1538,7 @@ export class UsageSourceRegistry {
 
   private async discover({
     scope,
+    forceRefresh,
     matchProvider,
     ownerProvider,
     excludeOwner,
@@ -1399,7 +1569,15 @@ export class UsageSourceRegistry {
     );
     const discovered = await Promise.all(
       targets.map((source) =>
-        this.discoverSource(source, { scope, harness, previous, discoveredReports, onSource, portableOnly }),
+        this.discoverSource(source, {
+          scope,
+          forceRefresh,
+          harness,
+          previous,
+          discoveredReports,
+          onSource,
+          portableOnly,
+        }),
       ),
     );
     const merged = new Map<string, KnownReport>();

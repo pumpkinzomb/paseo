@@ -34,7 +34,9 @@ export function useFileHandle(input: {
       setHandle(null);
       return;
     }
-    const session = createDaemonFileSession(client, { workspaceFileEditing, fileByteWrites }, serverId);
+    const session = createDaemonFileSession(
+      client, { workspaceFileEditing, fileByteWrites }, { serverId },
+    );
     const next = new FileHandle(session, { cwd, path }, absolutePath);
     setHandle({ key, handle: next });
     return () => next.dispose();

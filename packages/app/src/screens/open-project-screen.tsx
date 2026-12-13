@@ -8,7 +8,7 @@ import FolderOpen from "lucide-react-native/icons/folder-open";
 import Inbox from "lucide-react-native/icons/inbox";
 import Plug from "lucide-react-native/icons/plug";
 import Smartphone from "lucide-react-native/icons/smartphone";
-import { PaseoLogo } from "@/components/icons/paseo-logo";
+import { NekoLogo as PaseoLogo } from "@/components/icons/neko-logo";
 import { CommunityLinks } from "@/components/community-links";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";

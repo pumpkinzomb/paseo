@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { Image } from "react-native";
 import type { ReactNode } from "react";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import type { FileReadResult } from "@getpaseo/client/internal/daemon-client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { defaultWorkspaceImageReadCoordinator } from "@/assistant-image/file-acquisition";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
 import type { AttachmentStore } from "@/attachments/types";
 import { useMarkdownSource, type MarkdownImageContext } from "./images";
@@ -37,29 +38,47 @@ const memoryStore: AttachmentStore = {
 
 function createHostFiles() {
   const reads: { cwd: string; path: string }[] = [];
+  const validations: { cwd: string; path: string; revision: string }[] = [];
+  const bytesByPath = new Map<string, { revision: string; bytes: Uint8Array }>();
   return {
     reads,
-    async readFile(cwd: string, path: string): Promise<FileReadResult> {
-      reads.push({ cwd, path });
-      return {
-        kind: "image",
+    validations,
+    bytesByPath,
+    async readFileConditional(cwd: string, path: string, options?: { ifRevision?: string }) {
+      const current = bytesByPath.get(path) ?? { revision: "image-rev-1", bytes: new Uint8Array([1, 2, 3, 4]) };
+      const metadata = {
+        kind: "image" as const,
         path,
         mime: "image/png",
-        size: 4,
+        size: current.bytes.byteLength,
         modifiedAt: "2026-11-18T00:00:00.000Z",
-        bytes: new Uint8Array([1, 2, 3, 4]),
+        revision: current.revision,
       };
+      if (options?.ifRevision) validations.push({ cwd, path, revision: options.ifRevision });
+      if (options?.ifRevision === current.revision) {
+        return { status: "not_modified" as const, ...metadata };
+      }
+      reads.push({ cwd, path });
+      return { status: "modified" as const, ...metadata, bytes: current.bytes };
     },
   };
 }
 
 beforeEach(() => {
   __setAttachmentStoreForTests(memoryStore);
+  const ObjectUrl = class extends URL {
+    static createObjectURL = vi.fn(() => "blob:chart");
+    static revokeObjectURL = vi.fn();
+  };
+  vi.stubGlobal("URL", ObjectUrl);
 });
 
 afterEach(() => {
   cleanup();
   __setAttachmentStoreForTests(null);
+  defaultWorkspaceImageReadCoordinator.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function renderMarkdownSource(
@@ -139,4 +158,178 @@ it("never calls client.readFile for UNC, remote file URI, or Windows device path
     expect(result.current.markdown).toBe("Unc SlashUnc Remote Pipe");
   });
   expect(files.reads).toEqual([]);
+});
+
+it("skips Image.getSize when acquired file bytes already have valid raster header dimensions", async () => {
+  const png = new Uint8Array(45);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const view = new DataView(png.buffer);
+  view.setUint32(8, 13, false);
+  png.set([0x49, 0x48, 0x44, 0x52], 12);
+  view.setUint32(16, 1024, false);
+  view.setUint32(20, 1024, false);
+  png.set([0x49, 0x45, 0x4e, 0x44], 37);
+
+  const getSizeSpy = vi.spyOn(Image, "getSize");
+  const files = {
+    reads: [] as Array<{ cwd: string; path: string }>,
+    async readFileConditional(cwd: string, path: string) {
+      this.reads.push({ cwd, path });
+      return {
+        status: "modified" as const,
+        kind: "image" as const,
+        path,
+        mime: "image/png",
+        size: png.byteLength,
+        modifiedAt: "2026-12-09T00:00:00.000Z",
+        bytes: png,
+      };
+    },
+  };
+
+  const { result } = renderMarkdownSource("![Scene](scene.png)", {
+    serverId: "srv_png",
+    workspaceRoot: "/repo",
+    client: files,
+  });
+
+  await waitFor(() => expect(result.current.imageSources).toEqual({ "blob:chart": "scene.png" }));
+  expect(result.current.markdown).toContain("blob:chart");
+  expect(getSizeSpy).not.toHaveBeenCalled();
+});
+
+it("revalidates and reuses unchanged bytes after unscoped previews remount", async () => {
+  const files = createHostFiles();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+
+  // 1. Acquire 25 images with stable occurrenceKeys.
+  const stableMounts = Array.from({ length: 25 }, (_, i) => {
+    const num = String(i + 1).padStart(2, "0");
+    return renderHook(
+      () =>
+        useMarkdownSource(
+          `![Shot ${num}](shots/chat-${num}.png)`,
+          {
+            serverId: "srv_lru_isolation",
+            workspaceRoot: "/synthetic/repo",
+            client: files,
+            itemTimestampMs: 1_000 + i * 100,
+          },
+          {},
+          `agent-chat:msg-${num}`,
+        ),
+      { wrapper },
+    );
+  });
+  await waitFor(() =>
+    expect(stableMounts.every((m) => Object.keys(m.result.current.imageSources).length === 1)).toBe(
+      true,
+    ),
+  );
+  expect(files.reads).toHaveLength(25);
+  stableMounts.forEach((m) => m.unmount());
+
+  // 2. Mount and unmount one unscoped path across more views than the URL cache capacity.
+  for (let wave = 0; wave < 7; wave += 1) {
+    const batch = Array.from({ length: 30 }, () =>
+      renderHook(
+        () =>
+          useMarkdownSource("![Temp](shots/unscoped.png)", {
+            serverId: "srv_lru_isolation",
+            workspaceRoot: "/synthetic/repo",
+            client: files,
+          }),
+        { wrapper },
+      ),
+    );
+    await waitFor(() =>
+      expect(batch.every((m) => Object.keys(m.result.current.imageSources).length === 1)).toBe(
+        true,
+      ),
+    );
+    batch.forEach((m) => m.unmount());
+  }
+  const readsAfterUnscoped = files.reads.length;
+
+  // Clearing occurrence snapshots must not prevent authorized reuse of exact raster revisions.
+  defaultWorkspaceImageReadCoordinator.clear();
+
+  // 3. The daemon must confirm the revision; no new image payload is transferred.
+  const remount = renderHook(
+    () =>
+      useMarkdownSource(
+        "![Shot 01](shots/chat-01.png)",
+        {
+          serverId: "srv_lru_isolation",
+          workspaceRoot: "/synthetic/repo",
+          client: files,
+          itemTimestampMs: 1_000,
+        },
+        {},
+        "agent-chat:msg-01",
+      ),
+    { wrapper },
+  );
+  await waitFor(() => expect(Object.keys(remount.result.current.imageSources)).toHaveLength(1));
+  expect(files.reads).toHaveLength(readsAfterUnscoped);
+  expect(files.validations).toContainEqual({
+    cwd: "/synthetic/repo", path: "shots/chat-01.png", revision: "image-rev-1",
+  });
+});
+
+it("revalidates an older message and reloads bytes when its same-name image changes", async () => {
+  const files = createHostFiles();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+
+  const live = renderHook(
+    ({ itemTimestampMs }: { itemTimestampMs: number | undefined }) =>
+      useMarkdownSource(
+        "![Live](shots/live-seed.png)",
+        {
+          serverId: "srv_live_seed",
+          workspaceRoot: "/synthetic/repo",
+          client: files,
+          itemTimestampMs,
+        },
+        {},
+        "agent-live:msg-live",
+      ),
+    { wrapper, initialProps: { itemTimestampMs: undefined as number | undefined } },
+  );
+  await waitFor(() => expect(Object.keys(live.result.current.imageSources)).toHaveLength(1));
+  expect(files.reads).toHaveLength(1);
+
+  // Live message finishes streaming and receives its daemon timestamp.
+  live.rerender({ itemTimestampMs: 10_000 });
+
+  // The path and size are unchanged, but the daemon revision and bytes are new.
+  files.bytesByPath.set("shots/live-seed.png", {
+    revision: "image-rev-2", bytes: new Uint8Array([9, 8, 7, 6]),
+  });
+  const older = renderHook(
+    () =>
+      useMarkdownSource(
+        "![Live](shots/live-seed.png)",
+        {
+          serverId: "srv_live_seed",
+          workspaceRoot: "/synthetic/repo",
+          client: files,
+          itemTimestampMs: 5_000,
+        },
+        {},
+        "agent-live:msg-older",
+      ),
+    { wrapper },
+  );
+  await waitFor(() => expect(Object.keys(older.result.current.imageSources)).toHaveLength(1));
+  expect(files.validations).toContainEqual({
+    cwd: "/synthetic/repo", path: "shots/live-seed.png", revision: "image-rev-1",
+  });
+  expect(files.reads).toHaveLength(2);
 });

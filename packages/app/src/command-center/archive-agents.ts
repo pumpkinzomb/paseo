@@ -27,7 +27,16 @@ export function buildArchivedAgentRows(input: {
       continue;
     }
     const target = { serverId: agent.serverId, workspaceId: agent.workspaceId, agentId: agent.id };
-    byId.set(id, { kind: "archived-agent", id, title, subtitle, ...target, run: () => input.open(target) });
+    byId.set(id, {
+      kind: "archived-agent",
+      id,
+      title,
+      subtitle,
+      provider: agent.provider,
+      activityAt: agent.archivedAt,
+      ...target,
+      run: () => input.open(target),
+    });
   }
   return [...byId.values()];
 }

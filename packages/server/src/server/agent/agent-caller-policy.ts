@@ -67,6 +67,12 @@ export type CeilingTarget =
       resolveUnattended?: boolean;
     };
 
+export interface SelfModeChange {
+  agentId: string;
+  modeId?: string;
+  featurePatch?: ProviderOptions;
+}
+
 export interface CreateAgentCallerPolicyInput {
   callerAgentId?: string;
   serverId?: string;
@@ -87,6 +93,11 @@ export interface AgentCallerPolicy {
 
   /** Enforces `descendant` or `self-or-descendant` lineage against a local or remote target. */
   assertLineage(target: LineageTarget, scope: AgentLineageScope, action: string): Promise<void>;
+  /** Upstream entry point for explicit descendant-only operations. */
+  assertDescendant(target: LineageTarget, action: string): Promise<void>;
+  /** Upstream entry point: only validate mode changes directed at this session. */
+  assertSelfWithinCeiling(change: SelfModeChange): Promise<void>;
+
 
   /** Selects a safe cross-provider worker mode only when the caller did not request a mode. */
   resolveWorkerMode(
@@ -95,6 +106,16 @@ export interface AgentCallerPolicy {
 
   /** Enforces the caller's mode and unattended-option ceiling against a target agent or config. */
   assertWithinCeiling(target: CeilingTarget): Promise<void>;
+}
+
+/** The established Neko check for an actual mutation, not for a message or a status read. */
+export async function assertManagedAgentMutation(
+  policy: Pick<AgentCallerPolicy, "assertLineage" | "assertWithinCeiling">,
+  target: SelfModeChange,
+  action: "update" | "change the mode of",
+): Promise<void> {
+  await policy.assertLineage({ agentId: target.agentId }, "self-or-descendant", action);
+  await policy.assertWithinCeiling(target);
 }
 
 export function isReservedAgentLabel(label: string): boolean {
@@ -166,6 +187,8 @@ const OWNER_POLICY: AgentCallerPolicy = {
     return true;
   },
   async assertLineage() {},
+  async assertDescendant() {},
+  async assertSelfWithinCeiling() {},
   async resolveWorkerMode(target) {
     return target.modeId;
   },
@@ -515,10 +538,19 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
     );
   }
 
+  async function assertDescendant(target: LineageTarget, action: string): Promise<void> {
+    await assertLineage(target, "descendant", action);
+  }
+  async function assertSelfWithinCeiling(change: SelfModeChange): Promise<void> {
+    if (change.agentId === callerAgentId) await assertExistingAgentCeiling(change);
+  }
+
   return {
     assertMutableLabels,
     isDescendant,
     assertLineage,
+    assertDescendant,
+    assertSelfWithinCeiling,
     resolveWorkerMode,
     assertWithinCeiling,
   };

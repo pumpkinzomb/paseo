@@ -200,6 +200,32 @@ test("an occupied inbox explicitly rejects backpressure without evicting valid u
   } finally { await f.service.close(); await f.close(); }
 });
 
+test("an addressed list continues without treating its cursor as permission", async () => {
+  const f = await fixture();
+  const { service } = f;
+  try {
+    service.stop("manager");
+    for (let number = 0; number < 18; number++)
+      await service.put({ ...terminal, observationId: "list-event-" + number });
+    const first = await service.listPage("manager");
+    expect(first.outcomes).toHaveLength(16);
+    expect(first.nextCursor).toBe(first.outcomes.at(-1)!.id);
+    expect(await service.list("manager")).toEqual(first.outcomes);
+    expect(await service.acknowledge("manager", first.nextCursor!)).toBe(true);
+    const remaining = await service.listPage("manager", first.nextCursor!);
+    expect(remaining.outcomes).toHaveLength(2);
+    expect(remaining.nextCursor).toBeNull();
+    expect(remaining.outcomes.every((row) => !first.outcomes.some((entry) => entry.id === row.id))).toBe(true);
+    expect(await service.listPage("unrelated-manager", first.nextCursor!)).toEqual({
+      outcomes: [], nextCursor: null,
+    });
+    f.revoke();
+    expect(await service.listPage("manager", first.nextCursor!)).toEqual({
+      outcomes: [], nextCursor: null,
+    });
+  } finally { await service.close(); await f.close(); }
+});
+
 test("an ended assignment does not reoffer, but unresolved status stays visible under its original owner link", async () => {
   const f = await fixture();
   try {

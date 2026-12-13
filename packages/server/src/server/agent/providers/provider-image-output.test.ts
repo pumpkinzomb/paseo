@@ -553,3 +553,30 @@ test("keeps generated image bytes in the daemon-owned workspace and denies cross
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("derives a deterministic messageId from toolCallId and imageIndex", async () => {
+  const first = await renderProviderImageOutputAsAssistantMarkdown(
+    { path: "/tmp/shots/tool-output.png" },
+    { toolCallId: "call-123", imageIndex: 0 },
+  );
+  const second = await renderProviderImageOutputAsAssistantMarkdown(
+    { path: "/tmp/shots/tool-output-2.png" },
+    { toolCallId: "call-123", imageIndex: 1 },
+  );
+  const sameAgain = await renderProviderImageOutputAsAssistantMarkdown(
+    { path: "/tmp/shots/tool-output.png" },
+    { toolCallId: "call-123", imageIndex: 0 },
+  );
+
+  expect(first).toEqual({
+    type: "assistant_message",
+    messageId: "tool-image:call-123:0",
+    text: "\n\n![Image](file:///tmp/shots/tool-output.png)\n\n",
+  });
+  expect(second).toEqual({
+    type: "assistant_message",
+    messageId: "tool-image:call-123:1",
+    text: "\n\n![Image](file:///tmp/shots/tool-output-2.png)\n\n",
+  });
+  expect(sameAgain).toEqual(first);
+});

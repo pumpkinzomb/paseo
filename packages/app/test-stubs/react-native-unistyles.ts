@@ -1,4 +1,4 @@
-import { createElement, type ElementType } from "react";
+import { createElement, useSyncExternalStore, type ElementType } from "react";
 import { lightHighlightColors } from "@getpaseo/highlight";
 import { REGISTERED_THEMES, darkMidnightTheme, lightTheme, type Theme } from "../src/styles/theme";
 
@@ -100,6 +100,10 @@ const defaultTestTheme = {
     ...pinnedTheme.colors,
     palette: { ...lightTheme.colors.palette, ...pinnedTheme.colors.palette },
   },
+  fontSize: {
+    ...lightTheme.fontSize,
+    ...pinnedTheme.fontSize,
+  },
 };
 
 const fixtureTheme = (import.meta as ImportMeta & { env?: Record<string, string> }).env
@@ -113,6 +117,14 @@ let testTheme =
     : fixtureTheme === "light"
       ? lightTheme
       : defaultTestTheme);
+const themeListeners = new Set<() => void>();
+const subscribeTheme = (listener: () => void) => {
+  themeListeners.add(listener);
+  return () => {
+    themeListeners.delete(listener);
+  };
+};
+const getThemeSnapshot = () => testTheme;
 
 type StyleFactory<T> = (theme: typeof testTheme) => T;
 
@@ -167,6 +179,7 @@ function resolveStyles<T>(styles: T): T {
 
 const refreshThemeStyles = new Set<() => void>();
 export const StyleSheet = {
+  absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } as const,
   create: <T>(styles: T | StyleFactory<T>): T => {
     const value = resolveStyles(isStyleFactory(styles) ? styles(testTheme) : styles);
     if (isStyleFactory(styles))
@@ -185,10 +198,11 @@ type UniPropsMapping = (theme: typeof testTheme, runtime: object) => Record<stri
  */
 export const withUnistyles = <T>(Component: T, mapping?: UniPropsMapping): T => {
   function ThemedComponent({ uniProps, ...props }: { uniProps?: UniPropsMapping }) {
+    const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot);
     // Explicit props win over mapped ones, as in Unistyles' `deepMergeObjects(mappings, uniProps, props)`.
     return createElement(Component as ElementType, {
-      ...mapping?.(testTheme, {}),
-      ...uniProps?.(testTheme, {}),
+      ...mapping?.(theme, {}),
+      ...uniProps?.(theme, {}),
       ...props,
     });
   }
@@ -196,23 +210,43 @@ export const withUnistyles = <T>(Component: T, mapping?: UniPropsMapping): T => 
 };
 
 export const useUnistyles = () => ({
-  theme: testTheme,
+  theme: useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot),
   rt: {},
   breakpoint: undefined,
 });
 
-const initialTheme = testTheme;
-let fixtureThemeName = fixtureTheme ?? "default-test";
-const initialThemeName = fixtureThemeName;
+const initialThemeName = fixtureTheme ?? "default-test";
+const runtimeThemes: Record<string, typeof testTheme> = {
+  ...registered,
+  [initialThemeName]: testTheme,
+};
+let activeThemeName = initialThemeName;
+
+function applyTheme(name: string) {
+  const next = runtimeThemes[name];
+  if (!next) throw new Error("Unknown fixture theme: " + name);
+  activeThemeName = name;
+  if (testTheme === next) return;
+  testTheme = next;
+  refreshThemeStyles.forEach((refresh) => refresh());
+  for (const listener of themeListeners) listener();
+}
+
 export const UnistylesRuntime = {
-  setTheme: (name: string) => {
-    const next = name === initialThemeName ? initialTheme : registered[name];
-    if (!next) throw new Error("Unknown fixture theme: " + name);
-    testTheme = next;
-    fixtureThemeName = name;
-    refreshThemeStyles.forEach((refresh) => refresh());
-  },
   get themeName() {
-    return fixtureThemeName;
+    return activeThemeName;
   },
+  set themeName(name: string) {
+    applyTheme(name);
+  },
+  hasAdaptiveThemes: false,
+  setTheme: applyTheme,
+  setAdaptiveThemes: (enabled: boolean) => {
+    UnistylesRuntime.hasAdaptiveThemes = enabled;
+  },
+  updateTheme: (name: string, updater: (current: typeof testTheme) => typeof testTheme) => {
+    runtimeThemes[name] = updater(runtimeThemes[name] ?? testTheme);
+    if (name === activeThemeName) applyTheme(name);
+  },
+  getTheme: (name: string = activeThemeName) => runtimeThemes[name] ?? testTheme,
 };

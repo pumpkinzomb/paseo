@@ -38,6 +38,7 @@ export interface NavigateToWorkspaceDeps extends PrepareWorkspaceTabDeps {
   navigateToRoute: (route: string) => void;
   revealTab: (workspaceKey: string, tabId: string | null) => void;
   revealWorkspace: (workspaceKey: string, surface?: "sidebar") => void;
+  clearSettingsSidebarReturn?: () => void;
 }
 
 export interface NavigateToLastWorkspaceDeps extends NavigateToWorkspaceDeps {
@@ -87,6 +88,9 @@ export function navigateToWorkspace(
   input: NavigateToWorkspaceInput,
   deps: NavigateToWorkspaceDeps,
 ): string {
+  if (input.surface !== "sidebar") {
+    deps.clearSettingsSidebarReturn?.();
+  }
   const workspaces = deps.getSessionWorkspaces(input.serverId);
   const resolvedWorkspaceId = resolveWorkspaceMapKeyByIdentity({
     workspaces,

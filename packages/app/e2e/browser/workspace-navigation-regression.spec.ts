@@ -9,11 +9,9 @@ import { declineExternalConnectionsInFixture } from "../support/helpers/decline-
 import {
   archiveAgentFromDaemon,
   closeActiveAgentWithShortcut,
-  clickSessionRow,
   createMockIdleAgent,
   expectWorkspaceTabHidden,
   expectWorkspaceTabVisible,
-  openSessions,
   openWorkspaceWithAgents,
 } from "../support/helpers/archive-tab";
 import {
@@ -715,9 +713,14 @@ test.describe("Workspace navigation regression", () => {
       await waitForWorkspaceTabsVisible(page);
       await markRootLayoutNode(page);
 
-      await test.step("History -> workspace B stays on workspace B without remounting root layout", async () => {
-        await openSessions(page);
-        await clickSessionRow(page, secondAgent.title);
+      await test.step("Schedules -> workspace B stays on workspace B without remounting root layout", async () => {
+        await page.getByTestId("sidebar-schedules").click();
+        await expect(page).toHaveURL(/\/schedules$/, { timeout: 30_000 });
+        await switchWorkspaceViaSidebar({
+          page,
+          serverId,
+          workspaceId: secondWorkspace.workspaceId,
+        });
         await expectAppRoute(page, buildHostWorkspaceRoute(serverId, secondWorkspace.workspaceId), {
           timeout: 30_000,
         });
@@ -756,12 +759,24 @@ test.describe("Workspace navigation regression", () => {
       });
 
       await test.step("genuine browser Back navigates cleanly after late popstate arrival", async () => {
-        await openSessions(page);
+        await page.getByTestId("sidebar-schedules").click();
+        await expect(page).toHaveURL(/\/schedules$/, { timeout: 30_000 });
         await page.goBack();
         await expectAppRoute(page, buildHostWorkspaceRoute(serverId, createdWorkspaceId!), {
           timeout: 30_000,
         });
         await expectRootLayoutUnbroken(page);
+      });
+
+      await test.step("legacy /sessions and host /sessions routes redirect without an error or blank screen", async () => {
+        for (const legacyRoute of ["/sessions", `/h/${serverId}/sessions`]) {
+          await page.goto(legacyRoute);
+          await expect(page).not.toHaveURL(/\/sessions$/);
+          await expect(page.getByText("Unmatched Route")).toHaveCount(0);
+          await expectAppRoute(page, buildHostWorkspaceRoute(serverId, createdWorkspaceId!), {
+            timeout: 30_000,
+          });
+        }
       });
     } finally {
       if (createdWorkspaceDirectory) {

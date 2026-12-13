@@ -1,11 +1,12 @@
 import { isBrowserOpening } from "@/browser-chat-preview/opening";
 import { isTurnTrigger, isTurnBoundary } from "@/agent-stream/turn-membership";
-import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
+import type { ToolCallDetail, McpToolIdentity } from "@getpaseo/protocol/agent-types";
 import type { StreamItem, ToolCallItem, ThoughtItem } from "@/types/stream";
 
 export interface ToolCallDescriptor {
   detail: ToolCallDetail;
   name: string;
+  mcp?: McpToolIdentity;
   status: "executing" | "running" | "completed" | "failed" | "canceled";
   error: unknown;
   metadata?: Record<string, unknown>;
@@ -47,6 +48,7 @@ export function describeToolCall(item: ToolCallItem): ToolCallDescriptor {
     return {
       detail: data.detail,
       name: data.name,
+      mcp: data.mcp,
       status: data.status,
       error: data.error,
       metadata: data.metadata,

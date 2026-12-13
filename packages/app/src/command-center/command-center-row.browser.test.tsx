@@ -105,30 +105,9 @@ describe("CommandCenterResultRow", () => {
 
     const { getByTestId } = render(
       <View style={WIDE_CONTAINER_STYLE}>
-        <CommandCenterResultRow
-          result={newAgent}
-          height={32}
-          query=""
-          active={false}
-          pointerHoverEnabled={false}
-          onSelect={onSelect}
-        />
-        <CommandCenterResultRow
-          result={searchFiles}
-          height={32}
-          query=""
-          active={true}
-          pointerHoverEnabled={false}
-          onSelect={onSelect}
-        />
-        <CommandCenterResultRow
-          result={changeTheme}
-          height={32}
-          query=""
-          active={false}
-          pointerHoverEnabled={false}
-          onSelect={onSelect}
-        />
+        <CommandCenterResultRow result={newAgent} height={32} onSelect={onSelect} />
+        <CommandCenterResultRow result={searchFiles} height={32} onSelect={onSelect} />
+        <CommandCenterResultRow result={changeTheme} height={32} onSelect={onSelect} />
       </View>,
     );
 
@@ -173,14 +152,7 @@ describe("CommandCenterResultRow", () => {
 
     const { getByTestId } = render(
       <View style={NARROW_CONTAINER_STYLE}>
-        <CommandCenterResultRow
-          result={longRow}
-          height={32}
-          query=""
-          active={false}
-          pointerHoverEnabled={false}
-          onSelect={vi.fn()}
-        />
+        <CommandCenterResultRow result={longRow} height={32} onSelect={vi.fn()} />
       </View>,
     );
 

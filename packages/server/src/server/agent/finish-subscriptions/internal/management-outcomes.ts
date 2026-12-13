@@ -190,7 +190,32 @@ Use list_management_outcomes for unresolved items and acknowledge_management_out
     } finally { active.delete(id); }
   }
 
+  async function listPage(managerAgentId: string, after?: string) {
+    // Keep the boundary even if the previous row was handled after reading it.
+    // Scope, visibility and liveness are checked exactly as on the original list.
+    const rows = await transaction((items) =>
+      items.filter((row) => row.pin.managerAgentId === managerAgentId),
+    );
+    const boundary = after ? rows.findIndex((row) => row.id === after) : -1;
+    if (after && boundary < 0) return { outcomes: [], nextCursor: null };
+    const candidates = rows.slice(boundary + 1).filter((row) => row.state !== "handled");
+    const visible = await Promise.all(candidates.map(async (row) =>
+      (!row.requestId || deps.isRemote?.(row.pin) || !deps.hasLivePermission || deps.hasLivePermission(row)) &&
+      await (deps.verifyInbox ?? deps.verify)(row.pin)));
+    const visibleRows = candidates.filter((_row, index) => visible[index]);
+    const page = visibleRows.slice(0, 16);
+    return {
+      outcomes: page.map((row) => ({
+        id: row.id, childAgentId: row.childAgentId, childServerId: row.childServerId,
+        event: row.event, requestId: row.requestId, state: row.state, attempts: row.attempts,
+        ...(row.requestId ? { requestVerifiedLive: deps.hasLivePermission?.(row) ?? false } : {}),
+      })),
+      nextCursor: visibleRows.length > page.length ? page.at(-1)!.id : null,
+    };
+  }
+
   return {
+    listPage,
     async put(input: NewOutcome) {
       if (closed) return;
       // Assignment provenance does not establish cross-host worker identity.
@@ -223,16 +248,7 @@ Use list_management_outcomes for unresolved items and acknowledge_management_out
         if (row.attempts) await deps.messages().withdraw(row.pin.managerAgentId, messageId(row));
     },
     async list(managerAgentId: string) {
-      const rows = await transaction((items) => items.filter((row) =>
-        row.pin.managerAgentId === managerAgentId && row.state !== "handled"));
-      const visible = await Promise.all(rows.map(async (row) =>
-        (!row.requestId || deps.isRemote?.(row.pin) || !deps.hasLivePermission || deps.hasLivePermission(row)) &&
-        await (deps.verifyInbox ?? deps.verify)(row.pin)));
-      return rows.filter((_row, index) => visible[index]).slice(0, 16).map((row) => ({
-        id: row.id, childAgentId: row.childAgentId, childServerId: row.childServerId,
-        event: row.event, requestId: row.requestId, state: row.state, attempts: row.attempts,
-        ...(row.requestId ? { requestVerifiedLive: deps.hasLivePermission?.(row) ?? false } : {}),
-      }));
+      return (await listPage(managerAgentId)).outcomes;
     },
     async acknowledge(managerAgentId: string, outcomeId: string) {
       const candidate = await transaction((rows) => rows.find((row) =>

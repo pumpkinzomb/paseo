@@ -56,6 +56,7 @@ import {
   type McpServerConfig,
   type AgentPersistenceHandle,
   type AgentPermissionRequest,
+  type McpToolIdentity,
   type AgentPermissionResponse,
   type AgentPermissionResult,
   type AgentProviderNotice,
@@ -103,6 +104,7 @@ import { composeAgentSystemPrompt, composeSystemPromptParts } from "../system-pr
 import { CodexInstructionSnapshot } from "./codex/instruction-snapshot.js";
 import { CodexAsyncQuestions, codexAsyncQuestionToTimeline } from "./codex/async-questions.js";
 import {
+  commandExitMessage,
   fileChangesToPreview,
   mapCodexToolCallEnvelope,
   mapCodexToolCallFromThreadItem,
@@ -188,7 +190,6 @@ import {
 } from "../provider-notices.js";
 import type { WorkspaceGitService } from "../../workspace-git-service.js";
 import {
-  applyCodexMcpToolApproval,
   applyCodexToolPolicy,
   CodexProviderOptionsSchema,
   type CodexProviderOptions,
@@ -337,6 +338,7 @@ const CODEX_APP_SERVER_CAPABILITIES: AgentCapabilityFlags = {
   supportsSessionListing: true,
   supportsDynamicModes: false,
   supportsMcpServers: true,
+  supportsAppendSystemPrompt: true,
   supportsReasoningStream: true,
   supportsToolInvocations: true,
   supportsRewindConversation: true,
@@ -421,7 +423,6 @@ interface CodexAppServerAgentDeps {
     extends: string;
   };
   customCodexConfig?: CodexCustomProviderConfig | null;
-  voiceToolsEnabled?: boolean;
   // The CODEX_HOME the session's app-server runs with; prompts and skills are read from it.
   codexHome?: string;
   _createCodexClient?: (
@@ -1858,6 +1859,8 @@ function mapCodexExecNotificationToToolCall(params: {
           ? { exitCode: params.exitCode }
           : {}),
       };
+  const failureMessage =
+    params.stderr?.trim() || commandExitMessage(params.exitCode) || "Command failed";
   const mapped = mapCodexToolCallEnvelope({
     callId: params.callId ?? null,
     name: "shell",
@@ -1866,7 +1869,7 @@ function mapCodexExecNotificationToToolCall(params: {
       ...(params.cwd ? { cwd: params.cwd } : {}),
     },
     output,
-    error: isFailure ? { message: params.stderr?.trim() || "Command failed" } : null,
+    error: isFailure ? { message: failureMessage } : null,
     cwd: params.cwd ?? null,
   });
   if (!mapped) {
@@ -2269,18 +2272,19 @@ async function mapCodexThreadImageItem(
   normalizedItem: Record<string, unknown>,
   images?: AgentLaunchContext["images"],
 ): Promise<AgentTimelineItem | null> {
+  const itemId = firstStringField(normalizedItem, ["id"]);
   if (normalizedType === "imageView") {
     return await renderProviderImageOutputAsAssistantMarkdown(
       {
         path: firstStringField(normalizedItem, ["path"]),
       },
-      images,
+      { ...images, toolCallId: itemId, imageIndex: 0 },
     );
   }
 
   if (normalizedItem.status === "failed") {
     return mapCodexToolCallEnvelope({
-      callId: firstStringField(normalizedItem, ["id"]),
+      callId: itemId,
       name: "image_generation",
       input: { prompt: firstStringField(normalizedItem, ["revisedPrompt", "revised_prompt"]) },
       error: normalizedItem.failure ?? { message: "Image generation failed" },
@@ -2296,7 +2300,7 @@ async function mapCodexThreadImageItem(
       data: result?.data ?? null,
       mimeType: result?.mimeType ?? null,
     },
-    images ?? { materialize: materializeProviderImage },
+    { ...(images ?? { materialize: materializeProviderImage }), toolCallId: itemId, imageIndex: 0 },
   );
 }
 
@@ -2377,13 +2381,15 @@ async function mcpToolResultImagesToTimeline(
     return [];
   }
 
+  const callId = firstStringField(itemRecord, ["id"]);
   const { images } = splitCodexMcpToolResultImages(itemRecord.result);
   const items: AgentTimelineItem[] = [];
-  for (const image of images) {
-    const imageItem = await renderProviderImageOutputAsAssistantMarkdown(
-      image,
-      imageStore ?? { materialize: materializeProviderImage },
-    );
+  for (const [imageIndex, image] of images.entries()) {
+    const imageItem = await renderProviderImageOutputAsAssistantMarkdown(image, {
+      ...(imageStore ?? { materialize: materializeProviderImage }),
+      toolCallId: callId,
+      imageIndex,
+    });
     if (imageItem) items.push(imageItem);
   }
   return items;
@@ -4037,6 +4043,8 @@ export class CodexAppServerAgentSession implements AgentSession {
   private mcpElicitationPermissionIds = new Map<number, string>();
   private pendingPermissionHandlers = new Map<string, CodexPendingPermissionHandler>();
   private resolvedPermissionRequests = new Set<string>();
+  // Denial reasons by Codex item id, held until Codex settles the item.
+  private deniedItemErrors = new Map<string, { message: string }>();
   private pendingAgentMessages = new Map<string, string>();
   private pendingReasoning = new Map<string, string[]>();
   private pendingCommandOutputDeltas = new Map<string, string[]>();
@@ -5945,15 +5953,23 @@ export class CodexAppServerAgentSession implements AgentSession {
     } else {
       fallbackName = pendingRequest.name;
     }
+    const error = { message: response.message ?? "Permission denied" };
+    // Codex settles a declined command or patch under its own item id; denying on that id
+    // keeps one row instead of a second one for the permission.
+    const itemId = pendingRequest.metadata?.itemId;
+    if (typeof itemId === "string") {
+      this.deniedItemErrors.set(itemId, error);
+    }
     this.emitEvent({
       type: "timeline",
       provider: CODEX_PROVIDER,
       item: {
         type: "tool_call",
-        callId: requestId,
+        callId: typeof itemId === "string" ? itemId : requestId,
         name: fallbackName,
+        ...(pendingRequest.mcp ? { mcp: pendingRequest.mcp } : {}),
         status: "failed",
-        error: { message: response.message ?? "Permission denied" },
+        error,
         detail: pendingRequest.detail ?? {
           type: "unknown",
           input: pendingRequest.input ?? null,
@@ -6960,13 +6976,15 @@ export class CodexAppServerAgentSession implements AgentSession {
       }
     }
     let configured = applyCodexToolPolicy(innerConfig, this.config.toolPolicy);
-    for (const tool of runtimePaseoApprovalTools(this.config, this.currentMode)) {
-      configured = applyCodexMcpToolApproval(configured, PASEO_MCP_SERVER_NAME, tool, {
-        preserveEnabledTools: true,
-      });
-    }
-    if (this.deps.voiceToolsEnabled && this.config.mcpServers?.[PASEO_MCP_SERVER_NAME]) {
-      configured = applyCodexMcpToolApproval(configured, PASEO_MCP_SERVER_NAME, "speak");
+    const paseoConfig =
+      toObjectRecord(configured[`mcp_servers.${PASEO_MCP_SERVER_NAME}`]) ??
+      toObjectRecord(toObjectRecord(configured.mcp_servers)?.[PASEO_MCP_SERVER_NAME]);
+    if (paseoConfig) {
+      const enabledTools = Array.isArray(paseoConfig.enabled_tools) ? paseoConfig.enabled_tools : null;
+      const preapproved = runtimePaseoApprovalTools(this.config, this.currentMode)
+        .filter((tool) => !enabledTools || enabledTools.includes(tool))
+        .map((tool) => ({ kind: "mcp" as const, server: PASEO_MCP_SERVER_NAME, tool }));
+      configured = applyCodexToolPolicy(configured, { preapproved });
     }
     return Object.keys(configured).length > 0 ? configured : null;
   }
@@ -8059,6 +8077,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.pendingReasoning.clear();
     this.pendingCommandOutputDeltas.clear();
     this.pendingFileChangeOutputDeltas.clear();
+    this.deniedItemErrors.clear();
     this.pendingToolCallDetails.clear();
     this.pendingAssistantMessageBoundary = false;
     this.warnedIncompleteEditToolCallIds.clear();
@@ -8534,6 +8553,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         }
       }
       this.warnOnIncompleteEditToolCall(timelineItem, "item_completed", parsed.item);
+      this.keepDenialReason(timelineItem, itemId);
     }
     this.emitEvent({ type: "timeline", provider: CODEX_PROVIDER, item: timelineItem });
     if (timelineItem.type === "assistant_message") {
@@ -8548,8 +8568,20 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.emittedItemStartedIds.delete(itemId);
       this.pendingCommandOutputDeltas.delete(itemId);
       this.pendingFileChangeOutputDeltas.delete(itemId);
+      this.deniedItemErrors.delete(itemId);
     }
     await this.replayPendingSubAgentNotifications(registeredChildThreadIds);
+  }
+
+  // Codex settles a declined item without a reason; keep the one the user denied it with.
+  private keepDenialReason(
+    timelineItem: ToolCallTimelineItem,
+    itemId: string | null | undefined,
+  ): void {
+    const error = itemId ? this.deniedItemErrors.get(itemId) : undefined;
+    if (error && timelineItem.status === "failed") {
+      timelineItem.error = error;
+    }
   }
 
   private consumeStreamedTextCompletion(
@@ -9130,6 +9162,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         requestedSchema: z.unknown().optional(),
         url: z.string().optional(),
         elicitationId: z.string().optional(),
+        _meta: z.unknown().optional(),
       })
       .parse(params);
     if (parsed.mode === "url") {
@@ -9140,10 +9173,12 @@ export class CodexAppServerAgentSession implements AgentSession {
       return Promise.resolve({ action: "decline", content: null, _meta: null });
     }
     const requestId = `permission-${randomUUID()}`;
+    const mcp = readCodexMcpToolApproval(parsed.serverName, parsed._meta);
     const request: AgentPermissionRequest = {
       id: requestId,
       provider: CODEX_PROVIDER,
-      name: "CodexMcpElicitation",
+      name: mcp ? `${mcp.server}.${mcp.tool}` : "CodexMcpElicitation",
+      ...(mcp ? { mcp } : {}),
       kind: "tool",
       title: `MCP approval: ${parsed.serverName}`,
       description: parsed.message,
@@ -9166,6 +9201,17 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.pendingPermissionHandlers.set(requestId, { resolve, kind: "mcp_elicitation" });
     });
   }
+}
+
+const CodexMcpToolApprovalMetaSchema = z.object({
+  codex_approval_kind: z.literal("mcp_tool_call"),
+  tool_name: z.string().min(1),
+});
+
+/** Codex asks to approve an MCP tool call as an elicitation from that server. */
+function readCodexMcpToolApproval(server: string, meta: unknown): McpToolIdentity | undefined {
+  const approval = CodexMcpToolApprovalMetaSchema.safeParse(meta).data;
+  return approval ? { server, tool: approval.tool_name } : undefined;
 }
 
 const CODEX_INSTALL_URL = "https://developers.openai.com/codex/cli";
@@ -9701,7 +9747,6 @@ export class CodexAppServerAgentClient implements AgentClient {
         ...this.sessionDeps(environment),
         images: launchContext?.images,
         ...(scope.runtime?.accountProfile !== undefined ? { openAvatarReaction: undefined } : {}),
-        ...(launchContext?.voiceToolsEnabled ? { voiceToolsEnabled: true } : {}),
         environment,
         leadRuntime: scope.runtime,
         leadRuntimeStatus: scope.status,
@@ -9781,7 +9826,6 @@ export class CodexAppServerAgentClient implements AgentClient {
         ...this.sessionDeps(environment),
         images: launchContext?.images,
         ...(namedAccount ? { openAvatarReaction: undefined } : {}),
-        ...(launchContext?.voiceToolsEnabled ? { voiceToolsEnabled: true } : {}),
         environment,
         leadRuntime: scope.runtime,
         leadRuntimeStatus: scope.status,

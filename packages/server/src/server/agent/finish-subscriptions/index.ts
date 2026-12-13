@@ -112,11 +112,16 @@ export interface FinishRegistration {
 }
 export interface FinishSubscriptions {
   listManagementOutcomes(managerAgentId: string): ReturnType<ManagementOutcomes["list"]>;
+  listManagementOutcomesPage(managerAgentId: string, cursor?: string): ReturnType<ManagementOutcomes["listPage"]>;
   acknowledgeManagementOutcome(managerAgentId: string, outcomeId: string): Promise<boolean>;
   start(): Promise<void>;
   /** Pending notification intent, including registration, recovery and unacknowledged delivery. */
   hasPendingForCaller(agentId: string): boolean;
   hasPendingForAgent(agentId: string): boolean;
+  /** How many distinct agents, on any host, the caller holds an open subscription on. */
+  awaitedCount(agentId: string): number;
+  /** Called with the caller whenever its `awaitedCount` changed. Returns the way to stop. */
+  onAwaitedChange(listener: (callerAgentId: string) => void): () => void;
   register(
     input: Omit<FinishSubscription, "id">,
     pendingDispatch?: boolean,
@@ -156,10 +161,33 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   let recovering = true;
   let unsubscribeEnqueued: (() => void) | undefined;
   const registering = new Map<string, number>();
+  const awaitedListeners = new Set<(callerAgentId: string) => void>();
   let mutations = Promise.resolve();
   let pendingMutations = 0;
   function normalizeServerId(serverId: string | undefined): string | undefined {
     return serverId === deps.serverId ? undefined : serverId;
+  }
+  function awaitedCount(agentId: string): number {
+    const awaited = new Set<string>();
+    for (const group of watches.values())
+      for (const watch of group) {
+        const { callerAgentId, childAgentId, serverId } = watch.records[0]!;
+        if (callerAgentId === agentId) awaited.add(JSON.stringify([childAgentId, serverId]));
+      }
+    return awaited.size;
+  }
+  /** Runs a change to the watches and tells listeners if it changed what the caller awaits. */
+  function changingAwaited(callerAgentId: string, change: () => void): void {
+    const before = awaitedCount(callerAgentId);
+    change();
+    if (awaitedCount(callerAgentId) === before) return;
+    for (const listener of awaitedListeners) {
+      try {
+        listener(callerAgentId);
+      } catch (error) {
+        deps.logger.error({ err: error }, "Awaited agents listener failed");
+      }
+    }
   }
   function ensureMessageSubscription(): void {
     if (unsubscribeEnqueued || closed) return;
@@ -201,8 +229,10 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       reportTracker: createReportTracker({ remote: Boolean(records[0]!.serverId) }),
     };
     const group = watches.get(key(records[0]!)) ?? new Set<Watch>();
-    group.add(watch);
-    watches.set(key(records[0]!), group);
+    changingAwaited(records[0]!.callerAgentId, () => {
+      group.add(watch);
+      watches.set(key(records[0]!), group);
+    });
     if (!pending) decide(true);
     watch.task = run(watch, group).catch((error) =>
       deps.logger.error({ err: error }, "Finish subscription failed"),
@@ -214,9 +244,11 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   function stop(watch: Watch, group: Set<Watch>): void {
     watch.controller.abort();
     watch.decide(false);
-    group.delete(watch);
-    if (!group.size && watches.get(key(watch.records[0]!)) === group)
-      watches.delete(key(watch.records[0]!));
+    changingAwaited(watch.records[0]!.callerAgentId, () => {
+      group.delete(watch);
+      if (!group.size && watches.get(key(watch.records[0]!)) === group)
+        watches.delete(key(watch.records[0]!));
+    });
   }
   /**
    * A watch that ends without telling its caller leaves that caller's own watchers with no event:
@@ -700,6 +732,9 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
 
   return {
     listManagementOutcomes: (managerAgentId) => deps.managementOutcomes?.list(managerAgentId) ?? Promise.resolve([]),
+    listManagementOutcomesPage: (managerAgentId, cursor) =>
+      deps.managementOutcomes?.listPage(managerAgentId, cursor) ??
+      Promise.resolve({ outcomes: [], nextCursor: null }),
     acknowledgeManagementOutcome: (managerAgentId, outcomeId) =>
       deps.managementOutcomes?.acknowledge(managerAgentId, outcomeId) ?? Promise.resolve(false),
     hasPendingForCaller(agentId) {
@@ -709,6 +744,11 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       if (recovering || registering.size || pendingMutations) return true;
       return [...watches.values()].some(group => [...group].some(watch =>
         watch.records.some(record => record.callerAgentId === agentId || record.childAgentId === agentId)));
+    },
+    awaitedCount,
+    onAwaitedChange(listener) {
+      awaitedListeners.add(listener);
+      return () => awaitedListeners.delete(listener);
     },
     start: () =>
       serialize(async () => {

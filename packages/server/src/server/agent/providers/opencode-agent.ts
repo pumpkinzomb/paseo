@@ -83,7 +83,7 @@ import {
 import { withTimeout } from "../../../utils/promise-timeout.js";
 import { execCommand } from "../../../utils/spawn.js";
 import type { LaunchWrap } from "../../../utils/launch-wrap.js";
-import { mapOpencodeToolCall } from "./opencode/tool-call-mapper.js";
+import { mapOpencodeToolCall, readOpenCodeMcpTool } from "./opencode/tool-call-mapper.js";
 import {
   OPENCODE_EVENT_STREAM_READY_TIMEOUT_MS,
   OpenCodeServerManager,
@@ -142,6 +142,7 @@ const OPENCODE_CAPABILITIES: AgentCapabilityFlags = {
   supportsSessionListing: true,
   supportsDynamicModes: true,
   supportsMcpServers: true,
+  supportsAppendSystemPrompt: true,
   supportsReasoningStream: true,
   supportsToolInvocations: true,
   supportsRewindConversation: false,
@@ -474,18 +475,17 @@ const OpencodeToolPartTimelineEnvelopeSchema = OpencodeToolPartSchema.transform(
   metadata: part.metadata,
 }));
 
-const OpencodeToolPartToTimelineItemSchema = OpencodeToolPartTimelineEnvelopeSchema.transform(
-  (part) =>
-    mapOpencodeToolCall({
-      toolName: part.toolName,
-      callId: part.callId,
-      status: part.status,
-      input: part.input,
-      output: part.output,
-      error: part.error,
-      metadata: part.metadata,
-    }),
-);
+function mapOpenCodeToolPart(
+  part: unknown,
+  mcpServerNames: readonly string[],
+): ToolCallTimelineItem | null {
+  const parsed = OpencodeToolPartTimelineEnvelopeSchema.safeParse(part);
+  if (!parsed.success) {
+    return null;
+  }
+  const mcp = readOpenCodeMcpTool(parsed.data.toolName, mcpServerNames);
+  return mapOpencodeToolCall({ ...parsed.data, mcp });
+}
 
 function toOpenCodeMcpConfig(config: McpServerConfig): OpenCodeMcpConfig {
   if (config.type === "stdio") {
@@ -1147,8 +1147,9 @@ function buildOpenCodeReplayPartTimelineEvent(params: {
     structured?: unknown;
     time?: { created?: number; completed?: number } | undefined;
   };
+  mcpServerNames: readonly string[];
 }): Extract<AgentStreamEvent, { type: "timeline" }> | null {
-  const { part, message } = params;
+  const { part, message, mcpServerNames } = params;
   if (part.type === "text" && part.text) {
     return buildOpenCodeReplayTimelineEvent({
       item: { type: "assistant_message", text: part.text, messageId: message.id },
@@ -1177,12 +1178,12 @@ function buildOpenCodeReplayPartTimelineEvent(params: {
       part,
     });
   }
-  const parsedToolPart = OpencodeToolPartToTimelineItemSchema.safeParse(part);
-  if (!parsedToolPart.success || !parsedToolPart.data) {
+  const toolCall = mapOpenCodeToolPart(part, mcpServerNames);
+  if (!toolCall) {
     return null;
   }
   return buildOpenCodeReplayTimelineEvent({
-    item: parsedToolPart.data,
+    item: toolCall,
     message,
     part,
   });
@@ -1306,6 +1307,7 @@ function readOpenCodeMessageModel(
 
 function buildOpenCodeReplayTimelineEvents(
   message: OpenCodeSessionMessage,
+  mcpServerNames: readonly string[] = [],
 ): Extract<AgentStreamEvent, { type: "timeline" }>[] {
   const { info, parts } = message;
   if (isOpenCodeCompactionSummaryMessage(info)) {
@@ -1336,7 +1338,11 @@ function buildOpenCodeReplayTimelineEvents(
     if (part.type === "text" && part.text) {
       emittedAssistantText = true;
     }
-    const event = buildOpenCodeReplayPartTimelineEvent({ part, message: info });
+    const event = buildOpenCodeReplayPartTimelineEvent({
+      part,
+      message: info,
+      mcpServerNames,
+    });
     if (event) {
       events.push(event);
     }
@@ -1983,6 +1989,8 @@ export class OpenCodeAgentClient implements AgentClient {
 export interface OpenCodeEventTranslationState {
   sessionId: string;
   cwd?: string;
+  /** The session's configured MCP servers, which decide where the server ends in a tool name. */
+  mcpServerNames?: readonly string[];
   messageRoles: Map<string, OpenCodeMessageRole>;
   pendingUserMessageText?: string | null;
   pendingClientMessageId?: string | null;
@@ -2852,9 +2860,9 @@ function appendOpenCodeMessagePartUpdated(
     return;
   }
   if (part.type === "tool") {
-    const parsedToolPart = OpencodeToolPartToTimelineItemSchema.safeParse(part);
-    if (parsedToolPart.success && parsedToolPart.data) {
-      appendOpenCodeToolCallTimelineItem(parsedToolPart.data, state, events);
+    const toolCall = mapOpenCodeToolPart(part, state.mcpServerNames ?? []);
+    if (toolCall) {
+      appendOpenCodeToolCallTimelineItem(toolCall, state, events);
     }
     return;
   }
@@ -3092,6 +3100,7 @@ function appendOpenCodePermissionAsked(
     cwd,
   });
   const description = buildOpenCodePermissionDescription({ reason, patterns });
+  const mcp = readOpenCodeMcpTool(event.properties.permission, state.mcpServerNames ?? []);
 
   events.push({
     type: "permission_requested",
@@ -3100,6 +3109,7 @@ function appendOpenCodePermissionAsked(
       id: event.properties.id,
       provider: "opencode",
       name: event.properties.permission,
+      ...(mcp ? { mcp } : {}),
       kind: "tool",
       title: toHumanReadablePermissionTitle(event.properties.permission),
       ...(description ? { description } : {}),
@@ -3514,7 +3524,7 @@ class OpenCodeAgentSession implements AgentSession {
     this.logger = logger.child({ agentId: this.agentId });
     this.modelContextWindowsByModelKey = modelContextWindowsByModelKey;
     this.currentMode = normalizeOpenCodeModeId(config.modeId);
-    this.autoAcceptEnabled = !config.toolPolicy && isOpenCodeAutoAcceptEnabled(config);
+    this.autoAcceptEnabled = isOpenCodeAutoAcceptEnabled(config);
     this.releaseBridge = releaseBridge ?? null;
     this.persistSession = persistSession;
     this.selectedModelContextWindowMaxTokens = this.resolveConfiguredModelContextWindowMaxTokens(
@@ -4496,7 +4506,10 @@ class OpenCodeAgentSession implements AgentSession {
         continue;
       }
       latestReplayedMessage = message;
-      for (const timelineEvent of buildOpenCodeReplayTimelineEvents(message)) {
+      for (const timelineEvent of buildOpenCodeReplayTimelineEvents(
+        message,
+        this.mcpServerNames(),
+      )) {
         const event: AgentStreamEvent = {
           type: "provider_subagent",
           provider: "opencode",
@@ -5127,7 +5140,7 @@ class OpenCodeAgentSession implements AgentSession {
 
     const messages = filterOpenCodeRevertedMessages(response.data, sessionResponse.data.revert);
     for (const message of messages) {
-      for (const event of buildOpenCodeReplayTimelineEvents(message)) {
+      for (const event of buildOpenCodeReplayTimelineEvents(message, this.mcpServerNames())) {
         yield event;
       }
     }
@@ -5462,10 +5475,15 @@ class OpenCodeAgentSession implements AgentSession {
     );
   }
 
+  private mcpServerNames(): string[] {
+    return Object.keys(this.config.mcpServers ?? {});
+  }
+
   private createTranslationState(): OpenCodeEventTranslationState {
     return {
       sessionId: this.sessionId,
       cwd: this.config.cwd,
+      mcpServerNames: this.mcpServerNames(),
       messageRoles: this.messageRoles,
       pendingUserMessageText: this.pendingUserMessageText,
       pendingClientMessageId: this.pendingClientMessageId,
@@ -5507,6 +5525,7 @@ class OpenCodeAgentSession implements AgentSession {
     const state: OpenCodeEventTranslationState = {
       sessionId,
       cwd: this.config.cwd,
+      mcpServerNames: this.mcpServerNames(),
       messageRoles: new Map(),
       emittedUserMessageIds: new Set(),
       accumulatedUsage: {},

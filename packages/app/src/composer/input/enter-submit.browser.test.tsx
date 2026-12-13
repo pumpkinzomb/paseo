@@ -7,17 +7,32 @@ import { ComposerKeyboardScopeProvider } from "@/composer/keyboard-scope";
 import type { MessagePayload, TextReplacement } from "@/composer/types";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { ToastProvider } from "@/contexts/toast-context";
+import {
+  PointerCapabilitiesProvider,
+  type PointerCapabilitiesSource,
+} from "@/hooks/pointer-capabilities";
 import type { SendShortcut } from "@/hooks/use-settings";
 import { HardwareKeyboardPresenceProvider, type HardwareKeyboardPresenceSource } from "@/keyboard";
 import { createHardwareKeyboardPresence } from "@/keyboard/internal/hardware-presence";
+import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { MessageInput } from "./input";
 
 vi.stubGlobal("React", React);
 
-const DESKTOP_KEYBOARD: HardwareKeyboardPresenceSource = createHardwareKeyboardPresence({
-  read: () => true,
-  watch: () => () => {},
-});
+const FINE_POINTER_SNAPSHOT = { finePointer: true, touchScreen: false };
+const COARSE_POINTER_SNAPSHOT = { finePointer: false, touchScreen: true };
+
+const FINE_POINTER_SOURCE: PointerCapabilitiesSource = {
+  getSnapshot: () => FINE_POINTER_SNAPSHOT,
+  subscribe: () => () => {},
+  hasTouchPrimaryPointer: () => false,
+};
+
+const COARSE_POINTER_SOURCE: PointerCapabilitiesSource = {
+  getSnapshot: () => COARSE_POINTER_SNAPSHOT,
+  subscribe: () => () => {},
+  hasTouchPrimaryPointer: () => true,
+};
 
 const NO_HARDWARE_KEYBOARD: HardwareKeyboardPresenceSource = createHardwareKeyboardPresence({
   read: () => false,
@@ -35,6 +50,7 @@ const EMPTY_MENU_ITEMS: [] = [];
 
 function renderComposer(options: {
   sendShortcut?: SendShortcut;
+  pointer?: PointerCapabilitiesSource;
   hardwareKeyboard?: HardwareKeyboardPresenceSource;
   onSubmit: (payload: MessagePayload) => void;
 }) {
@@ -46,7 +62,9 @@ function renderComposer(options: {
     }, []);
     return (
       <CoreRegistriesProvider>
+        <ViewportProvider>
           <ToastProvider>
+            <PointerCapabilitiesProvider value={options.pointer ?? FINE_POINTER_SOURCE}>
               <ComposerKeyboardScopeProvider isPaneFocused isActiveComposer isCommandCenterTarget>
                 <MessageInput
                   value={value}
@@ -61,15 +79,19 @@ function renderComposer(options: {
                   textReplacement={EMPTY_REPLACEMENT}
                 />
               </ComposerKeyboardScopeProvider>
+            </PointerCapabilitiesProvider>
           </ToastProvider>
+        </ViewportProvider>
       </CoreRegistriesProvider>
     );
   };
 
-  const tree = (
-    <HardwareKeyboardPresenceProvider value={options.hardwareKeyboard ?? DESKTOP_KEYBOARD}>
+  const tree = options.hardwareKeyboard ? (
+    <HardwareKeyboardPresenceProvider value={options.hardwareKeyboard}>
       <Harness />
     </HardwareKeyboardPresenceProvider>
+  ) : (
+    <Harness />
   );
 
   return render(tree);
@@ -126,12 +148,13 @@ describe("MessageInput Enter-to-send across compact and desktop/touch capabiliti
     expect(submitted[0]?.text).toBe("line 1\nline 2");
   });
 
-  it("inserts newline on Enter without submitting in a narrow mobile web viewport without a hardware keyboard (390px)", async () => {
+  it("inserts newline on Enter without submitting in a narrow touch-only mobile web viewport (390px)", async () => {
     await page.viewport(390, 800);
     await expect.poll(() => Dimensions.get("window").width).toBe(390);
 
     const submitted: MessagePayload[] = [];
     renderComposer({
+      pointer: COARSE_POINTER_SOURCE,
       hardwareKeyboard: NO_HARDWARE_KEYBOARD,
       onSubmit: (payload) => submitted.push(payload),
     });
@@ -145,13 +168,14 @@ describe("MessageInput Enter-to-send across compact and desktop/touch capabiliti
   });
 
   // Keep this last: getIsElectron() latches true once window.paseoDesktop is observed.
-  it("submits on Enter in a narrow Electron window even when hardware keyboard presence reports false", async () => {
+  it("submits on Enter in a narrow Electron window even when pointer/hardware presence reports coarse", async () => {
     window.paseoDesktop = { platform: "linux" };
     await page.viewport(520, 800);
     await expect.poll(() => Dimensions.get("window").width).toBe(520);
 
     const submitted: MessagePayload[] = [];
     renderComposer({
+      pointer: COARSE_POINTER_SOURCE,
       hardwareKeyboard: NO_HARDWARE_KEYBOARD,
       onSubmit: (payload) => submitted.push(payload),
     });

@@ -32,6 +32,7 @@ export function openInternalLink(
   deps: InternalLinkNavigatorDeps = DEFAULT_DEPS,
 ): void {
   if (target.kind === "agent") {
+    // Keep the linked tab open without adding a persistent sidebar pin.
     deps.openAgent({ serverId: target.serverId, agentId: target.agentId, retainUntilClosed: true });
     return;
   }

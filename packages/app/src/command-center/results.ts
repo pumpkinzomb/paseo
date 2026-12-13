@@ -1,4 +1,5 @@
 import {
+  fuzzyPolicyForToken,
   type MatchClass,
   scoreMatch,
   textFieldsMatchClass,
@@ -13,6 +14,8 @@ export const LEADING_SECTION_BAND = -1;
 export const CONTRIBUTION_SECTION_BAND = 0;
 /** Sections pinned below every contribution section regardless of match quality. */
 export const PINNED_SECTION_BAND = 1;
+/** Remote search sources strictly below all local sections in deterministic source order. */
+export const REMOTE_SECTION_BAND = 2;
 
 /** Every query token matched something the user can read on the row. */
 const VISIBLE_FIELD_RANK = 0;
@@ -98,6 +101,8 @@ export interface CommandCenterWorkspaceResult {
   run(): void;
   /** Opens the workspace on this agent's tab. */
   openAgent(agentId: string): void;
+  /** Restores an archived workspace without opening it. Present for archived rows. */
+  unarchive?(): Promise<void>;
 }
 
 export interface CommandCenterArchivedAgentResult {
@@ -107,7 +112,10 @@ export interface CommandCenterArchivedAgentResult {
   workspaceId: string | null;
   agentId: string;
   title: string;
-  subtitle: string;
+  /** Host/project context for the cross-host archive. */
+  subtitle?: string;
+  provider?: string;
+  activityAt?: Date;
   run(): void;
 }
 
@@ -120,12 +128,11 @@ export interface CommandCenterFileResult {
   run(): void;
 }
 
+
 export interface CommandCenterContributionResult {
   kind: "contribution";
   id: string;
   contribution: CommandCenterContribution;
-  /** How well this row matches the query. Absent when the query is empty. */
-  score?: CommandCenterScore;
   /** Runs a leaf contribution; absent when `contribution.sublist` enters a sub-list instead. */
   run?: () => void | Promise<void>;
 }
@@ -145,6 +152,8 @@ export interface CommandCenterResultSection {
   /** Best score among this section's results. Absent when the query is empty. */
   score?: CommandCenterScore;
   results: readonly CommandCenterResult[];
+  /** A line under the last result, such as saying the list was cut. */
+  footnote?: string;
 }
 
 interface MutableCommandCenterResultSection {
@@ -179,13 +188,14 @@ export interface CommandCenterSearchFields {
 function scoreTokenInField(
   token: string,
   field: string,
-  options?: { subsequence?: boolean },
+  options?: { subsequence?: boolean; typoTolerant?: boolean },
 ): number | null {
   // Check start-of-field first: `scoreMatch` prefers a later whole word (tier 1) over a leading
   // prefix (tier 2), which would otherwise demote a field starting with the token when the same
   // token also appears as a standalone word later in the field.
   if (field.toLowerCase().startsWith(token)) return FIELD_START_RANK;
-  const score = scoreMatch(token, field, options);
+  const fuzzy = options?.typoTolerant ? fuzzyPolicyForToken(token) : null;
+  const score = scoreMatch(token, field, { subsequence: options?.subsequence, fuzzy });
   if (!score) return null;
   if (score.tier <= 3) return WORD_START_RANK;
   if (score.tier === 4) return INSIDE_WORD_RANK;
@@ -196,7 +206,7 @@ function bestFieldRank(
   token: string,
   fields: readonly string[],
   currentBest: number | null,
-  options?: { subsequence?: boolean },
+  options?: { subsequence?: boolean; typoTolerant?: boolean },
 ): number | null {
   let best = currentBest;
   for (const field of fields) {
@@ -213,14 +223,20 @@ function scoreFieldsLeftEdge(
   tokens: readonly string[],
   visibleFields: readonly string[],
   hiddenFields: readonly string[] = [],
+  options?: { typoTolerant?: boolean },
 ): number | null {
   let total = 0;
   for (const token of tokens) {
-    let best = bestFieldRank(token, visibleFields, null);
+    let best = bestFieldRank(token, visibleFields, null, {
+      typoTolerant: options?.typoTolerant,
+    });
     if (best !== FIELD_START_RANK && hiddenFields.length > 0) {
       // Hidden keywords (such as raw model IDs or action synonyms) are invisible on the row, so
       // require a contiguous substring match rather than scattered character coincidences.
-      best = bestFieldRank(token, hiddenFields, best, { subsequence: false });
+      best = bestFieldRank(token, hiddenFields, best, {
+        subsequence: false,
+        typoTolerant: options?.typoTolerant,
+      });
     }
     if (best === null) return null;
     total += best;
@@ -245,12 +261,13 @@ function scoreFieldsLeftEdge(
 export function scoreSearchFields(
   query: string,
   fields: CommandCenterSearchFields,
+  options?: { typoTolerant?: boolean },
 ): CommandCenterScore | null {
   const tokens = tokenizeQuery(query);
-  const visible = scoreFieldsLeftEdge(tokens, fields.visible);
+  const visible = scoreFieldsLeftEdge(tokens, fields.visible, [], options);
   if (visible !== null) return { fieldRank: VISIBLE_FIELD_RANK, matchRank: visible };
   if (fields.hidden.length === 0) return null;
-  const matchRank = scoreFieldsLeftEdge(tokens, fields.visible, fields.hidden);
+  const matchRank = scoreFieldsLeftEdge(tokens, fields.visible, fields.hidden, options);
   return matchRank !== null ? { fieldRank: KEYWORD_FIELD_RANK, matchRank } : null;
 }
 
@@ -258,8 +275,9 @@ export function scoreSearchFields(
 export function searchFieldsMatchClass(
   query: string,
   fields: CommandCenterSearchFields,
+  options?: { typoTolerant?: boolean },
 ): MatchClass | null {
-  return textFieldsMatchClass(query, [...fields.visible, ...fields.hidden]);
+  return textFieldsMatchClass(query, [...fields.visible, ...fields.hidden], options);
 }
 
 /** Join non-empty subtitle parts with " · ", dropping null/undefined/empty. */
@@ -314,8 +332,29 @@ function compareResultSections(
   return left.rank - right.rank || left.id.localeCompare(right.id);
 }
 
-function resultScore(result: CommandCenterResult): CommandCenterScore | undefined {
-  return result.kind === "contribution" ? result.score : undefined;
+/**
+ * One result per contribution, the same object on every keystroke, so its list row does not
+ * re-render while the contribution stays in the list. How well it matches is not part of it.
+ */
+const contributionResults = new WeakMap<
+  CommandCenterContribution,
+  CommandCenterContributionResult
+>();
+
+function contributionResult(
+  contribution: CommandCenterContribution,
+): CommandCenterContributionResult {
+  let result = contributionResults.get(contribution);
+  if (!result) {
+    result = {
+      kind: "contribution",
+      id: contribution.id,
+      contribution,
+      run: contribution.run,
+    };
+    contributionResults.set(contribution, result);
+  }
+  return result;
 }
 
 /** A built-in row that orders by how recently it saw activity. */
@@ -339,6 +378,7 @@ export function buildContributionSections(
 ): CommandCenterResultSection[] {
   const groups = new Map<string, MutableCommandCenterResultSection>();
   const registryIndexById = new Map<string, number>();
+  const scoreById = new Map<string, CommandCenterScore>();
   const hasQuery = Boolean(query.trim());
 
   for (const [index, contribution] of contributions.entries()) {
@@ -363,13 +403,8 @@ export function buildContributionSections(
       results: [],
     };
     registryIndexById.set(contribution.id, index);
-    section.results.push({
-      kind: "contribution",
-      id: contribution.id,
-      contribution,
-      score,
-      run: contribution.run,
-    });
+    section.results.push(contributionResult(contribution));
+    if (score) scoreById.set(contribution.id, score);
     if (score && (!section.score || compareCommandCenterScores(score, section.score) < 0)) {
       section.score = score;
     }
@@ -382,8 +417,8 @@ export function buildContributionSections(
 
   for (const section of sections) {
     section.results.sort((left, right) => {
-      const leftScore = resultScore(left);
-      const rightScore = resultScore(right);
+      const leftScore = scoreById.get(left.id);
+      const rightScore = scoreById.get(right.id);
       const delta = leftScore && rightScore ? compareCommandCenterScores(leftScore, rightScore) : 0;
       if (delta !== 0) return delta;
       return (registryIndexById.get(left.id) ?? 0) - (registryIndexById.get(right.id) ?? 0);
@@ -392,9 +427,31 @@ export function buildContributionSections(
   return sections.sort(compareResultSections);
 }
 
+/**
+ * Which way the list reads from the field.
+ *
+ * - `top-down`: the field sits above the list, so the best match is the top row.
+ * - `bottom-up`: the field sits below the list, so the best match is the bottom row, nearest the
+ *   field. Rows still come in data order from the best match outward, and the list renders them
+ *   inverted. Each section's label therefore follows its results, so it lands above them on
+ *   screen. Offsets measure from the field, which is where an inverted list's scroll offset
+ *   starts.
+ */
+export type CommandCenterListDirection = "top-down" | "bottom-up";
+
+/** Which way an arrow key moves the selection: the next result is drawn further from the field. */
+export function moveForArrowKey(
+  direction: CommandCenterListDirection,
+  key: "ArrowUp" | "ArrowDown",
+): "next" | "previous" {
+  const towardNext = direction === "top-down" ? "ArrowDown" : "ArrowUp";
+  return key === towardNext ? "next" : "previous";
+}
+
 export function projectCommandCenterRows(
   sections: readonly CommandCenterResultSection[],
   metrics: CommandCenterListMetrics,
+  direction: CommandCenterListDirection = "top-down",
 ): CommandCenterListProjection {
   const populated = sections
     .filter((section) => section.results.length > 0)
@@ -404,30 +461,44 @@ export function projectCommandCenterRows(
   const rowIndexByResultId = new Map<string, number>();
   const offsets: number[] = [];
   let offset = 0;
+  function push(row: CommandCenterListRow) {
+    offsets.push(offset);
+    if (row.kind === "result") rowIndexByResultId.set(row.result.id, rows.length);
+    rows.push(row);
+    offset += row.height;
+  }
 
   for (const [sectionIndex, section] of populated.entries()) {
-    const divider = sectionIndex > 0;
-    const sectionHeight =
+    // The rule sits on top of a section's label, between it and whatever is drawn above it.
+    const divider =
+      direction === "top-down" ? sectionIndex > 0 : sectionIndex < populated.length - 1;
+    const labelHeight =
       (divider ? metrics.sectionDivider : 0) + (section.title ? metrics.sectionTitle : 0);
-    if (sectionHeight > 0) {
-      offsets.push(offset);
-      rows.push({
-        kind: "section",
-        key: `section:${section.id}`,
-        title: section.title,
-        divider,
-        height: sectionHeight,
-      });
-      offset += sectionHeight;
-    }
+    const label: CommandCenterListRow | null =
+      labelHeight > 0
+        ? {
+            kind: "section",
+            key: `section:${section.id}`,
+            title: section.title,
+            divider,
+            height: labelHeight,
+          }
+        : null;
+    if (label && direction === "top-down") push(label);
     for (const result of section.results) {
-      const height = resultHeight(result, metrics);
-      offsets.push(offset);
-      rowIndexByResultId.set(result.id, rows.length);
-      rows.push({ kind: "result", key: result.id, result, height });
+      push({ kind: "result", key: result.id, result, height: resultHeight(result, metrics) });
       selectableResults.push(result);
-      offset += height;
     }
+    if (section.footnote) {
+      push({
+        kind: "section",
+        key: `footnote:${section.id}`,
+        title: section.footnote,
+        divider: false,
+        height: metrics.sectionTitle,
+      });
+    }
+    if (label && direction === "bottom-up") push(label);
   }
 
   return { rows, selectableResults, rowIndexByResultId, offsets };
@@ -453,4 +524,28 @@ export function moveActiveResultId(
   if (current < 0 && direction === "previous") start = 0;
   const next = (start + delta + results.length) % results.length;
   return results[next].id;
+}
+
+/**
+ * Bottom offset of the Archived agents section when trailing sections (such as Archived
+ * workspaces) sit below it, so scrolling near the end of archived agents loads older pages
+ * immediately rather than waiting to cross 200+ archived workspaces.
+ */
+export function findArchivedAgentsEndOffset(
+  rows: readonly CommandCenterListRow[],
+  offsets: readonly number[],
+): number | null {
+  let lastAgentIndex = -1;
+  let hasFollowingResult = false;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    if (row.kind !== "result") continue;
+    if (row.result.kind === "archived-agent") {
+      lastAgentIndex = index;
+      break;
+    }
+    hasFollowingResult = true;
+  }
+  if (lastAgentIndex < 0 || !hasFollowingResult) return null;
+  return offsets[lastAgentIndex] + rows[lastAgentIndex].height;
 }

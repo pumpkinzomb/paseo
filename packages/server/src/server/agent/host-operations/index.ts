@@ -1,14 +1,15 @@
-import { selectWorkspaceToolPage } from "../workspace-tool-page.js";
 import type { AgentPermissionResponse, AgentStreamEvent } from "../agent-sdk-types.js";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import type { AgentActiveTurnBehavior, AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { createHash, randomUUID } from "node:crypto";
+import { posix, win32 } from "node:path";
 import { z } from "zod";
 import {
   DaemonClient,
   DaemonConnectionError,
+  type FetchAgentsEntry,
   type FetchWorkspacesEntry,
   type WaitForFinishResult,
 } from "@getpaseo/client/internal/daemon-client";
@@ -17,14 +18,22 @@ import type { HostDirectory } from "@getpaseo/protocol/hosts";
 import { OWNER_PERMISSIONS, type DaemonPermission } from "../../authorization/index.js";
 import type { ConnectedHosts } from "../../connected-hosts/index.js";
 import { resolveRequiredProviderModel } from "../mcp-shared.js";
-import { selectAgentToolPage } from "../agent-list-tool-page.js";
+import { resolveAgentListActivityTime } from "../agent-projections.js";
+import {
+  selectCompatAgentMcpList,
+  selectCompatWorkspaceMcpList,
+  toAgentMcpListItem,
+  toWorkspaceMcpInspectPayload,
+  toWorkspaceMcpListItem,
+  type AgentDiscoveryItem,
+  type WorkspaceDiscoveryItem,
+} from "../discovery-projections.js";
 import { summarizeAgentActivity } from "../activity-curator.js";
 import {
   inheritAgentBackground,
   inheritWorkspaceBackground,
   type BackgroundCaller,
 } from "../create-agent/intent.js";
-import { expandUserPath } from "../../path-utils.js";
 import { applyRecordPatch } from "../../record-patch.js";
 import {
   PaseoToolInputError,
@@ -66,6 +75,7 @@ export interface HostOperations {
   listWorkspaces: HostOperation;
   listTerminals: HostOperation;
   listWorkspaceScripts: HostOperation;
+  inspectWorkspace: HostOperation;
   updateWorkspace: HostOperation;
   sendPrompt: HostOperation;
   getStatus: HostOperation;
@@ -266,12 +276,223 @@ async function collectRemoteDirectory<T>(
 
 const remoteMetadataWorkspaceId = z.string().trim().min(1).max(256);
 
-async function requireRemoteMetadataWorkspace(client: DaemonClient, workspaceId: string) {
-  const target = await client.findWorkspace(workspaceId);
+async function requireRemoteMetadataWorkspace(
+  client: DaemonClient,
+  workspaceId: string,
+  useDiscoveryQuery = false,
+) {
+  const target = useDiscoveryQuery ? await client.fetchWorkspace(workspaceId) :
+    await client.findWorkspace(workspaceId);
   if (!target || target.id !== workspaceId || target.internal || target.archivingAt) {
     throw new PaseoToolInputError("The exact active destination workspace could not be verified.");
   }
   return target;
+}
+
+interface ParsedListAgentsArgs {
+  query?: string;
+  workspaceId?: string;
+  cwd?: string;
+  statuses?: AgentSnapshotPayload["status"][];
+  labels?: Record<string, string>;
+  hasLabels: boolean;
+  includeArchived: boolean;
+  includeBackground: boolean;
+  limit: number;
+  offset: number;
+  sinceHours?: number;
+}
+
+interface ParsedListWorkspacesArgs {
+  query?: string;
+  projectId?: string;
+  cwd?: string;
+  includeBackground: boolean;
+  limit: number;
+  offset: number;
+}
+
+export function boundedDiscoveryPage(
+  key: "agents",
+  rows: readonly AgentDiscoveryItem[],
+  offset: number, totalCount: number, hasMore: boolean,
+): { agents: AgentDiscoveryItem[]; totalCount: number; hasMore: boolean; nextOffset?: number; detailsOmitted?: true };
+export function boundedDiscoveryPage(
+  key: "workspaces",
+  rows: readonly WorkspaceDiscoveryItem[],
+  offset: number, totalCount: number, hasMore: boolean,
+): { workspaces: WorkspaceDiscoveryItem[]; totalCount: number; hasMore: boolean; nextOffset?: number; detailsOmitted?: true };
+export function boundedDiscoveryPage(
+  key: "agents" | "workspaces",
+  rows: readonly (AgentDiscoveryItem | WorkspaceDiscoveryItem)[],
+  offset: number, totalCount: number, hasMore: boolean,
+) {
+  const selected: Array<AgentDiscoveryItem | WorkspaceDiscoveryItem> = [];
+  let detailsOmitted: true | undefined;
+  const page = (items: typeof selected, more: boolean, omit?: true) => ({
+    [key]: items,
+    totalCount,
+    hasMore: more,
+    ...(more && items.length ? { nextOffset: offset + items.length } : {}),
+    ...(omit ? { detailsOmitted: true } : {}),
+  });
+  const fits = (items: typeof selected) => Buffer.byteLength(JSON.stringify(page(items, true, true))) <= 6 * 1024;
+  for (const row of rows) {
+    if (fits([...selected, row])) selected.push(row);
+    else if (selected.length) break;
+    else {
+      const compact = "agentId" in row
+        ? { ...row, title: row.title.slice(0, 96), labels: undefined }
+        : { ...row, name: row.name.slice(0, 96), project: row.project.slice(0, 96) };
+      if (!fits([compact])) throw new PaseoToolInputError("A discovery record is too large to list inline. Narrow the filters or inspect by exact ID.");
+      selected.push(compact);
+      detailsOmitted = true;
+    }
+  }
+  return page(selected, hasMore || selected.length < rows.length, detailsOmitted);
+}
+
+// Offset is an MCP presentation token, not a synthetic daemon cursor. Skip on
+// the same target-side query and reject nonadvancing/contradictory pages.
+async function fetchRemoteDiscoveryWindow<T>(
+  offset: number,
+  limit: number,
+  fetch: (page: { limit: number; cursor?: string }) => Promise<{
+    entries: T[];
+    pageInfo: { hasMore: boolean; nextCursor: string | null; totalCount?: number };
+  }>,
+) {
+  let remaining = offset;
+  let cursor: string | undefined;
+  const visited = new Set<string>();
+  while (remaining > 0) {
+    const response = await fetch({ limit: Math.min(remaining, 100), ...(cursor ? { cursor } : {}) });
+    remaining -= response.entries.length;
+    cursor = response.pageInfo.nextCursor ?? undefined;
+    if (!response.pageInfo.hasMore)
+      return { entries: [] as T[], pageInfo: response.pageInfo };
+    if (!response.entries.length || !cursor || visited.has(cursor))
+      throw new PaseoToolInputError("Remote discovery did not advance its page cursor.");
+    visited.add(cursor);
+  }
+  return fetch({ limit, ...(cursor ? { cursor } : {}) });
+}
+
+function normalizeOptionalString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function parseListAgentsArgs(args: Record<string, unknown>): ParsedListAgentsArgs {
+  const labels = args.labels as Record<string, string> | undefined;
+  return {
+    query: normalizeOptionalString(args.query),
+    workspaceId: normalizeOptionalString(args.workspaceId),
+    cwd: normalizeOptionalString(args.cwd),
+    statuses: args.statuses as AgentSnapshotPayload["status"][] | undefined,
+    labels,
+    hasLabels: Boolean(labels && Object.keys(labels).length > 0),
+    includeArchived: args.includeArchived === true,
+    includeBackground: args.includeBackground === true,
+    limit: typeof args.limit === "number" ? Math.min(args.limit, 100) : 20,
+    offset: typeof args.offset === "number" ? args.offset : 0,
+    sinceHours: typeof args.sinceHours === "number" ? args.sinceHours : undefined,
+  };
+}
+
+function parseListWorkspacesArgs(args: Record<string, unknown>): ParsedListWorkspacesArgs {
+  return {
+    query: normalizeOptionalString(args.query),
+    projectId: normalizeOptionalString(args.projectId),
+    cwd: normalizeOptionalString(args.cwd),
+    includeBackground: args.includeBackground === true,
+    limit: typeof args.limit === "number" ? Math.min(args.limit, 100) : 20,
+    offset: typeof args.offset === "number" ? args.offset : 0,
+  };
+}
+
+async function fetchRemoteAgentsDirect(client: DaemonClient, parsed: ParsedListAgentsArgs) {
+  const filter: Record<string, unknown> = { includeArchived: parsed.includeArchived };
+  if (parsed.query) filter.query = parsed.query;
+  if (parsed.workspaceId) filter.workspaceId = parsed.workspaceId;
+  if (parsed.cwd) filter.cwd = parsed.cwd;
+  if (parsed.statuses?.length) filter.statuses = parsed.statuses;
+  if (parsed.hasLabels && parsed.labels) filter.labels = parsed.labels;
+  if (parsed.includeBackground) filter.includeBackground = true;
+
+  const response = await fetchRemoteDiscoveryWindow(parsed.offset, parsed.limit, (page) => client.fetchAgents({
+    ...(parsed.includeBackground ? { includeBackground: true } : {}),
+    order: "attention",
+    filter,
+    page,
+  }));
+  return boundedDiscoveryPage("agents", response.entries.map((entry) => toAgentMcpListItem(entry.agent)),
+    parsed.offset, response.pageInfo.totalCount ?? (parsed.offset + response.entries.length),
+    response.pageInfo.hasMore);
+}
+
+function assertCompatRemoteCwdFilter(cwd: string | undefined): void {
+  if (!cwd) return;
+  if (!posix.isAbsolute(cwd) && !win32.isAbsolute(cwd)) {
+    throw new PaseoToolInputError(
+      "Home-relative or relative cwd filters require a destination daemon with discoveryQuery support; pass an absolute path on the target host.",
+    );
+  }
+}
+
+async function fetchAllCompatAgents(
+  client: DaemonClient,
+  parsed: ParsedListAgentsArgs,
+): Promise<FetchAgentsEntry[]> {
+  assertCompatRemoteCwdFilter(parsed.cwd);
+  const filter: Record<string, unknown> = { includeArchived: parsed.includeArchived };
+  if (parsed.statuses?.length) filter.statuses = parsed.statuses;
+  if (parsed.hasLabels && parsed.labels) filter.labels = parsed.labels;
+  if (parsed.includeBackground) filter.includeBackground = true;
+
+  return collectRemoteDirectory((cursor) => client.fetchAgents({
+    ...(parsed.includeBackground ? { includeBackground: true } : {}),
+    filter,
+    page: { limit: 200, ...(cursor ? { cursor } : {}) },
+  }));
+}
+
+async function fetchRemoteWorkspacesDirect(client: DaemonClient, parsed: ParsedListWorkspacesArgs) {
+  const filter: Record<string, unknown> = {};
+  if (parsed.query) filter.query = parsed.query;
+  if (parsed.projectId) filter.projectId = parsed.projectId;
+  if (parsed.cwd) filter.cwd = parsed.cwd;
+  if (parsed.includeBackground) filter.includeBackground = true;
+
+  const response = await fetchRemoteDiscoveryWindow(parsed.offset, parsed.limit, (page) => client.fetchWorkspaces({
+    ...(parsed.includeBackground ? { includeBackground: true } : {}),
+    filter,
+    page,
+  }));
+  return boundedDiscoveryPage("workspaces", response.entries.map(toWorkspaceMcpListItem),
+    parsed.offset, response.pageInfo.totalCount ?? (parsed.offset + response.entries.length),
+    response.pageInfo.hasMore);
+}
+
+async function fetchAllCompatWorkspaces(
+  client: DaemonClient,
+  parsed: ParsedListWorkspacesArgs,
+): Promise<FetchWorkspacesEntry[]> {
+  assertCompatRemoteCwdFilter(parsed.cwd);
+  // Request background workspaces when searching by query on hosts that support them so exact ID
+  // lookups can match background rows before client-side visibility filtering runs.
+  const requestBackground =
+    parsed.includeBackground || (Boolean(parsed.query) && client.supportsBackgroundWorkspaces());
+  const filter: Record<string, unknown> = {};
+  if (parsed.projectId) filter.projectId = parsed.projectId;
+  if (requestBackground) filter.includeBackground = true;
+
+  return collectRemoteDirectory((cursor) => client.fetchWorkspaces({
+    ...(requestBackground ? { includeBackground: true } : {}),
+    filter,
+    page: { limit: 200, ...(cursor ? { cursor } : {}) },
+  }));
 }
 
 export function createHostResolver(input: {
@@ -661,42 +882,22 @@ export function createHostResolver(input: {
             });
           },
           async listAgents(args) {
-            const entries = await collectRemoteDirectory((cursor) =>
-              client.fetchAgents({
-                includeBackground: args.includeBackground === true,
-                filter: { includeArchived: args.includeArchived === true },
-                page: { limit: 200, ...(cursor ? { cursor } : {}) },
-              }),
-            );
-            return result(
-              selectAgentToolPage(
-                entries.map((entry) => entry.agent),
-                {
-                  cwd: (args.cwd as string | undefined)?.trim()
-                    ? expandUserPath(args.cwd as string)
-                    : undefined,
-                  statuses: args.statuses as AgentSnapshotPayload["status"][] | undefined,
-                  sinceHours: args.sinceHours as number | undefined,
-                  limit: args.limit as number | undefined,
-                  offset: args.offset as number | undefined,
-                },
-              ),
-            );
-          },
-          async listWorkspaces(args) {
-            const entries = await collectRemoteDirectory((cursor) =>
-              client.fetchWorkspaces({
-                includeBackground: args.includeBackground === true,
-                page: { limit: 200, ...(cursor ? { cursor } : {}) },
-              }),
-            );
-            return result(
-              selectWorkspaceToolPage(entries.map(workspaceSummary), {
-                projectId: args.projectId as string | undefined,
-                offset: args.offset as number | undefined,
-                limit: args.limit as number | undefined,
-              }),
-            );
+            const parsed = parseListAgentsArgs(args);
+
+            if (client.getLastServerInfoMessage()?.features?.discoveryQuery === true &&
+                (!parsed.includeArchived || parsed.sinceHours === undefined)) {
+              return result(await fetchRemoteAgentsDirect(client, parsed));
+            }
+
+            // COMPAT(discoveryQuery): added in v0.20.x, remove fallback after 2027-06-06.
+            const collected = await fetchAllCompatAgents(client, parsed);
+            const since = parsed.sinceHours === undefined ? null :
+              Date.now() - parsed.sinceHours * 60 * 60 * 1000;
+            const visible = since === null ? collected : collected.filter(({ agent }) =>
+              !agent.archivedAt || resolveAgentListActivityTime(agent) >= since);
+            const page = selectCompatAgentMcpList(visible, { ...parsed, limit: parsed.offset + parsed.limit });
+            return result(boundedDiscoveryPage("agents", page.agents.slice(parsed.offset),
+              parsed.offset, page.totalCount, page.hasMore));
           },
           async listTerminals(args) {
             if (args.cwd !== undefined || args.all === true)
@@ -756,6 +957,27 @@ export function createHostResolver(input: {
                 }),
               ),
             });
+          },
+          async listWorkspaces(args) {
+            const parsed = parseListWorkspacesArgs(args);
+
+            if (client.getLastServerInfoMessage()?.features?.discoveryQuery === true) {
+              return result(await fetchRemoteWorkspacesDirect(client, parsed));
+            }
+
+            // COMPAT(discoveryQuery): added in v0.20.x, remove fallback after 2027-06-06.
+            const collected = await fetchAllCompatWorkspaces(client, parsed);
+            const page = selectCompatWorkspaceMcpList(collected, { ...parsed, limit: parsed.offset + parsed.limit });
+            return result(boundedDiscoveryPage("workspaces", page.workspaces.slice(parsed.offset),
+              parsed.offset, page.totalCount, page.hasMore));
+          },
+          async inspectWorkspace(args) {
+            if (input.caller()?.currentModeId === PROJECT_WORKER_MODE)
+              throw new PaseoToolInputError("A project worker only sees its assigned project.");
+            const workspaceId = remoteMetadataWorkspaceId.parse(args.workspaceId);
+            const workspace = await requireRemoteMetadataWorkspace(client, workspaceId,
+              client.getLastServerInfoMessage()?.features?.discoveryQuery === true);
+            return result(toWorkspaceMcpInspectPayload(workspace));
           },
           async createWorkspace(args) {
             const isolation = z.enum(["local", "worktree"]).parse(args.isolation);

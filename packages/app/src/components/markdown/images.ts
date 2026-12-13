@@ -4,6 +4,7 @@ import { useMemo, useEffect, useId, useRef, useState } from "react";
 import { useFetchQueries } from "@/data/query";
 import { createAssistantImageFileAcquisition } from "@/assistant-image/file-acquisition";
 import { workspaceImageReadCache } from "@/assistant-image/revision-read-cache";
+import { parseRasterImageDimensions } from "@/assistant-image/raster-dimensions";
 import {
   persistAttachmentFromBytes,
   resolveAttachmentPreviewUrl,
@@ -17,22 +18,41 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import { resolveMarkdownPreviewImageSource } from "./image-source";
 import { prepareMarkdownSource, type MarkdownDestinations } from "./source";
 import { decodeMarkdownImage, getMarkdownImageStatus } from "./image-decoding";
+import { useMarkdownOccurrenceContext } from "./occurrence-context";
 
-type StoredPreview = { kind: "stored"; uri: string; attachment: AttachmentMetadata; storedKey: string };
-type RasterBytes = { kind: "bytes"; blob: Blob };
-type FilePreview = StoredPreview | RasterBytes;
-
+type FilePreview =
+  | (AcquiredMarkdownImage & { kind: "stored"; storedKey: string })
+  | { kind: "bytes"; blob: Blob; preDecoded: boolean };
 let nextUnversionedPreview = 0;
-const urls = createAssistantImageAcquisitionCache<StoredPreview>({
-  capacity: 500,
-  onRetain: ({ uri, attachment }) => {
-    const release = retainAttachmentForGarbageCollection(attachment.id);
-    return () => {
-      release();
-      void releaseAttachmentPreviewUrl({ attachment, url: uri });
-    };
-  },
+
+interface AcquiredMarkdownImage {
+  uri: string;
+  attachment: AttachmentMetadata;
+  preDecoded: boolean;
+}
+
+function retainAcquiredImage({ uri, attachment }: AcquiredMarkdownImage) {
+  const release = retainAttachmentForGarbageCollection(attachment.id);
+  return () => {
+    release();
+    void releaseAttachmentPreviewUrl({ attachment, url: uri });
+  };
+}
+
+const urls = createAssistantImageAcquisitionCache<AcquiredMarkdownImage>({
+  capacity: 200,
+  onRetain: retainAcquiredImage,
 });
+
+const ephemeralUrls = createAssistantImageAcquisitionCache<AcquiredMarkdownImage>({
+  capacity: 64,
+  onRetain: retainAcquiredImage,
+  evictOnRelease: true,
+});
+
+export function retainEphemeralMarkdownOccurrence(scopeKey: string): () => void {
+  return ephemeralUrls.retainScope(scopeKey);
+}
 
 /** Own browser object URLs only while this mounted message references them. */
 function useMarkdownObjectUrls(entries: readonly { key: string; blob: Blob }[]) {
@@ -65,10 +85,33 @@ function useMarkdownObjectUrls(entries: readonly { key: string; blob: Blob }[]) 
 }
 
 export interface MarkdownImageContext {
-  client?: (Pick<DaemonClient, "readFile"> & Partial<Pick<DaemonClient, "readFileConditional">>) | null;
+  client?: (Pick<DaemonClient, "readFileConditional"> & Partial<Pick<DaemonClient, "readFile">>) | null;
   workspaceRoot?: string;
   serverId?: string;
   filePath?: string;
+  itemTimestampMs?: number;
+}
+
+type MarkdownReadClient = NonNullable<MarkdownImageContext["client"]>;
+type CacheReadClient = Pick<DaemonClient, "readFile" | "readFileConditional">;
+const cacheClients = new WeakMap<MarkdownReadClient, CacheReadClient>();
+
+function toCacheClient(client: MarkdownImageContext["client"]): CacheReadClient | null {
+  if (!client) return null;
+  if (client.readFile) return client as CacheReadClient;
+  const cached = cacheClients.get(client);
+  if (cached) return cached;
+  const compatible: CacheReadClient = {
+    readFileConditional: client.readFileConditional.bind(client),
+    async readFile(cwd, path) {
+      const file = await client.readFileConditional(cwd, path);
+      if (file.status !== "modified") throw new Error("Image unavailable");
+      const { status: _status, ...data } = file;
+      return data;
+    },
+  };
+  cacheClients.set(client, compatible);
+  return compatible;
 }
 
 export function useMarkdownSource(
@@ -79,12 +122,26 @@ export function useMarkdownSource(
     forgeReferencePattern?: string;
     destinations?: MarkdownDestinations;
   } = {},
-  /** Identity of this occurrence's image acquisitions. Defaults to one per call site. */
+  /** Identity of this occurrence's image acquisitions. Defaults to context or one per call site. */
   occurrence?: string,
+  options?: { ephemeral?: boolean },
 ) {
   const ownOccurrence = useId();
-  const occurrenceKey = occurrence ?? ownOccurrence;
-  const clientScope = workspaceImageReadCache.clientScope(context.client);
+  const occurrenceContext = useMarkdownOccurrenceContext();
+  const explicitOccurrence = occurrence ?? occurrenceContext.occurrenceKey;
+  const isEphemeral =
+    options?.ephemeral === true ||
+    explicitOccurrence === undefined ||
+    occurrenceContext.ephemeral === true;
+  const occurrenceKey = explicitOccurrence ?? ownOccurrence;
+  const targetCache = isEphemeral ? ephemeralUrls : urls;
+  const cacheClient = toCacheClient(context.client);
+  const clientScope = workspaceImageReadCache.clientScope(cacheClient);
+  useEffect(
+    () => (isEphemeral ? retainEphemeralMarkdownOccurrence(occurrenceKey) : undefined),
+    [isEphemeral, occurrenceKey],
+  );
+  const itemTimestampMs = context.itemTimestampMs ?? occurrenceContext.itemTimestampMs;
   const { commandNames, forgeReferencePattern, destinations = "host" } = links;
   const httpsOnly = destinations === "https";
   const workspaceRoot = httpsOnly ? undefined : context.workspaceRoot;
@@ -107,9 +164,11 @@ export function useMarkdownSource(
       workspaceRoot: context.workspaceRoot,
     });
     return createAssistantImageFileAcquisition({
-      port: context.client
+      port: cacheClient
         ? {
-            readFile: (cwd, path) => workspaceImageReadCache.read(context.client!, cwd, path, context.serverId),
+            readFileConditional: (cwd, path, readOptions) =>
+              cacheClient.readFileConditional(cwd, path, readOptions),
+            readImageBytes: (cwd, path) => workspaceImageReadCache.read(cacheClient, cwd, path, context.serverId),
             persist: persistAttachmentFromBytes,
           }
         : null,
@@ -118,51 +177,68 @@ export function useMarkdownSource(
         : null,
       serverId: context.serverId,
       occurrenceKey,
+      clientScope,
+      itemTimestampMs,
       unavailableMessage: "Image unavailable",
     });
   });
-  const results = useFetchQueries<FilePreview>(
+  const results = useFetchQueries(
     acquisitions.map((acquisition, index) => ({
       queryKey: ["markdownImage", clientScope, acquisition?.key ?? sources[index]],
-      // A host that hasn't connected yet has no client. Its images stay pending until it does: the
-      // key doesn't change when the client arrives, so a read that already failed would not run
-      // again. Markdown with no host has no client to wait for and falls back to its alt text.
+      // A known host with no client stays pending rather than exposing a prior client's preview.
+      // Markdown without a host falls back to alt text when the file cannot be read.
       enabled: acquisition !== null && (context.client != null || !context.serverId),
-      refetchOnReconnect: true,
       immutableWhen: () => true,
       dataShape: "value",
       gcTime: 0,
       queryFn: async () => {
         if (!acquisition) throw new Error("No image acquisition");
         if (isWeb) {
-          // The daemon already delivered the image. Display these bytes
-          // without writing a duplicate through the desktop bridge or IDB.
+          // Display the validated bytes without persisting a second workspace image copy.
           const file = await acquisition.read();
           const bytes = new Uint8Array(file.bytes.byteLength);
           bytes.set(file.bytes);
-          return { kind: "bytes", blob: new Blob([bytes], { type: file.mime }) };
+          return {
+            kind: "bytes",
+            blob: new Blob([bytes], { type: file.mime }),
+            preDecoded: parseRasterImageDimensions(bytes) !== null,
+          };
         }
-        const file = await acquisition.read();
-        const storedKey = file.revision
-          ? JSON.stringify([clientScope, acquisition.key, file.revision])
-          : JSON.stringify([acquisition.key, "unversioned", nextUnversionedPreview++]);
-        return urls.acquire(storedKey, async () => {
-          const attachment = await acquisition.locate(file);
-          const uri = await resolveAttachmentPreviewUrl(attachment);
-          return { kind: "stored", attachment, uri, storedKey };
-        });
+        const { attachment, preDecoded, revision } = await acquisition.locate();
+        const storedKey = revision
+          ? JSON.stringify([clientScope, acquisition.key, revision])
+          : JSON.stringify([clientScope, acquisition.key, "unversioned", nextUnversionedPreview++]);
+        const preview = await targetCache.acquire(
+          storedKey,
+          async () => {
+            const uri = await resolveAttachmentPreviewUrl(attachment);
+            return { attachment, uri, preDecoded };
+          },
+          isEphemeral ? occurrenceKey : undefined,
+        );
+        return { ...preview, kind: "stored", storedKey };
       },
     })),
   );
+  const retainedEntries = results.flatMap((result, index) => {
+    const acquisition = acquisitions[index];
+    if (result.data?.kind !== "stored" || !acquisition) return [];
+    return [{ key: result.data.storedKey, value: result.data }];
+  });
+  const retainedSignature = retainedEntries
+    .map((entry) => `${entry.key}\0${entry.value.uri}`)
+    .join("\u0001");
+  const retainedEntriesRef = useRef(retainedEntries);
+  retainedEntriesRef.current = retainedEntries;
   useEffect(() => {
-    const releases = results.flatMap((result, index) => {
-      const acquisition = acquisitions[index];
-      if (result.data?.kind !== "stored" || !acquisition || !result.data.storedKey) return [];
-      const value = result.data;
-      return [urls.acquireRetained(result.data.storedKey, async () => value).release];
-    });
+    const releases = retainedEntriesRef.current.map(
+      ({ key, value }) =>
+        targetCache.acquireRetained(key, async () => value, isEphemeral ? occurrenceKey : undefined)
+          .release,
+    );
     return () => releases.forEach((release) => release());
-  }, [results, acquisitions]);
+  }, [isEphemeral, occurrenceKey, retainedSignature, targetCache]);
+  // Object URLs are owned by each mounted surface, independently of shared raster bytes.
   const objectUrls = useMarkdownObjectUrls(
     results.flatMap(({ data }, index) => {
       const key = acquisitions[index]?.key;
@@ -170,6 +246,9 @@ export function useMarkdownSource(
     }),
   );
   const resolved = new Map<string, string>();
+  const preDecodedFlags = sources.map(
+    (_source, index) => results[index]?.data?.preDecoded === true,
+  );
   results.forEach(({ data }, index) => {
     const key = acquisitions[index]?.key;
     const uri = data?.kind === "stored" ? data.uri : key ? objectUrls.get(key) : undefined;
@@ -183,7 +262,7 @@ export function useMarkdownSource(
     displayUrls.map((uri, index) => ({
       queryKey: ["markdownImageDecode", occurrenceKey, uri ?? sources[index]],
       refetchOnReconnect: true,
-      enabled: uri !== undefined,
+      enabled: uri !== undefined && !preDecodedFlags[index],
       immutableWhen: () => true,
       dataShape: "value",
       gcTime: 0,
@@ -198,8 +277,8 @@ export function useMarkdownSource(
       canAcquire: acquisitions[index] !== null,
       url: displayUrls[index],
       acquisitionFailed: results[index].isError,
-      decodeFailed: decoded[index].isError,
-      decoded: decoded[index].data === true,
+      decodeFailed: !preDecodedFlags[index] && decoded[index].isError,
+      decoded: Boolean(displayUrls[index]) && (preDecodedFlags[index] || decoded[index].data === true),
     }),
   );
   const unavailableImages = new Set(

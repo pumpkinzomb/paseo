@@ -4,6 +4,16 @@ Release checks must use the same initiating actor, host route and provider adapt
 
 For approval policy across all tool routes, use the [Neko tool approval release checklist](neko-tool-approval-release-checklist.md).
 
+## One management workflow
+
+Use the same workflow whether the executor is a child agent or an independent Lead, local or connected:
+
+1. List the work already assigned to the managing Lead. Use the persisted assignment and exact host and agent IDs; do not infer assignment from a matching title, chat message, or a turn merely being queued.
+2. Show queued, accepted, blocked, and finished work in one list. Use the same completion and permission-event categories in each route. A delivery receipt is not execution, and receiving a result is not handling it.
+3. Reuse the owner's existing work scope. Do not ask for another approval based only on Lead type, route, or tool name. Confirm an action against the existing resource policy only when actually executing it; checking status does not grant execution.
+4. Expose the original unresolved request once and retire that same request when resolved. A read, outcome acknowledgement, or event from another host must never grant permission. The durable list must let the manager reach results after the first page, even if items on that page have since been handled.
+5. Test this exact flow for a direct worker, a connected independent Lead, and the same two routes from another host. Verify revoked/out-of-scope cases separately from successful in-scope work. Do not infer remote coverage from the local fixture.
+
 | User action | Routes to exercise | What must be observed |
 | --- | --- | --- |
 | Start a worker | Local and connected host; regular launch and owner-delegated project launch | Exact workspace, requested provider/model and effective mode; one worker on retry; no silent read-only fallback |

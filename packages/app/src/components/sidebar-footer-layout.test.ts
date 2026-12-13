@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   resolveSidebarFooterLayout,
   SIDEBAR_FOOTER_ACTIONS,
+  sidebarFooterActions,
 } from "@/components/sidebar-footer-layout";
 import { DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from "@/stores/panel-store";
 
@@ -19,25 +20,49 @@ function layout(rowWidth: number, controlSize: number) {
 }
 
 describe("sidebar footer layout", () => {
-  it("keeps every action inline at the default width with pointer sizing", () => {
-    for (const controlSize of [POINTER]) {
-      expect(layout(DEFAULT_SIDEBAR_WIDTH, controlSize)).toEqual({
-        inline: ["add-project", "usage", "hosts", "devices", "identity", "archive", "help", "settings"],
-        overflow: [],
-      });
-    }
+  it("keeps every action inline at default pointer width and overflows lower-priority actions on touch", () => {
+    expect(layout(DEFAULT_SIDEBAR_WIDTH, POINTER)).toEqual({
+      inline: ["add-project", "usage", "hosts", "devices", "identity", "schedules", "archived", "help", "settings"],
+      overflow: [],
+    });
+    expect(layout(DEFAULT_SIDEBAR_WIDTH, TOUCH)).toEqual({
+      inline: ["add-project", "hosts", "devices", "identity", "settings"],
+      overflow: ["usage", "schedules", "archived", "help"],
+    });
+    expect(
+      resolveSidebarFooterLayout({
+        rowWidth: DEFAULT_SIDEBAR_WIDTH,
+        controlSize: TOUCH,
+        rowPadding: ROW_PADDING,
+        actions: sidebarFooterActions({ usageItemShown: true }),
+      }),
+    ).toEqual({
+      inline: ["add-project", "hosts", "devices", "identity", "settings"],
+      overflow: ["schedules", "archived", "help"],
+    });
   });
 
-  it("keeps identity and devices inline at minimum pointer width", () => {
-    expect(layout(MIN_SIDEBAR_WIDTH, POINTER).overflow).toEqual(["usage", "archive", "help"]);
+  it("keeps Devices and Lead Identity inline at minimum pointer width", () => {
+    expect(layout(MIN_SIDEBAR_WIDTH, POINTER)).toEqual({
+      inline: ["add-project", "hosts", "devices", "identity", "settings"],
+      overflow: ["usage", "schedules", "archived", "help"],
+    });
+    expect(
+      resolveSidebarFooterLayout({
+        rowWidth: MIN_SIDEBAR_WIDTH,
+        controlSize: POINTER,
+        rowPadding: ROW_PADDING,
+        actions: sidebarFooterActions({ usageItemShown: true }),
+      }).overflow,
+    ).toEqual(["schedules", "archived", "help"]);
   });
 
   // The iPhone Duo report: the folded sidebar column is about the minimum width, and touch
-  // sizing makes five 44pt buttons plus padding 236pt wide.
-  it("moves Help and Usage behind the caret at the minimum width with touch sizing", () => {
+  // sizing makes seven 44pt buttons plus padding exceed 200pt (only 4 slots fit: 3 inline + caret).
+  it("moves Schedules, Archived, Usage, and Help behind the caret at the minimum width with touch sizing", () => {
     expect(layout(MIN_SIDEBAR_WIDTH, TOUCH)).toEqual({
       inline: ["add-project", "hosts", "settings"],
-      overflow: ["usage", "devices", "identity", "archive", "help"],
+      overflow: ["usage", "devices", "identity", "schedules", "archived", "help"],
     });
   });
 
@@ -45,24 +70,24 @@ describe("sidebar footer layout", () => {
     // Three slots: two actions and the caret.
     expect(layout(3 * TOUCH + 2 * ROW_PADDING, TOUCH)).toEqual({
       inline: ["add-project", "settings"],
-      overflow: ["usage", "hosts", "devices", "identity", "archive", "help"],
+      overflow: ["usage", "hosts", "devices", "identity", "schedules", "archived", "help"],
     });
     // Two slots: Settings and the caret.
     expect(layout(2 * TOUCH + 2 * ROW_PADDING, TOUCH)).toEqual({
       inline: ["settings"],
-      overflow: ["add-project", "usage", "hosts", "devices", "identity", "archive", "help"],
+      overflow: ["add-project", "usage", "hosts", "devices", "identity", "schedules", "archived", "help"],
     });
   });
 
   it("puts everything behind the caret when only the caret fits", () => {
     expect(layout(TOUCH + 2 * ROW_PADDING - 10, TOUCH)).toEqual({
       inline: [],
-      overflow: ["add-project", "usage", "hosts", "devices", "identity", "archive", "help", "settings"],
+      overflow: ["add-project", "usage", "hosts", "devices", "identity", "schedules", "archived", "help", "settings"],
     });
   });
 
-  it("fits all eight actions exactly at their combined width", () => {
-    const exact = 8 * TOUCH + 2 * ROW_PADDING;
+  it("fits all actions exactly at their combined width", () => {
+    const exact = SIDEBAR_FOOTER_ACTIONS.length * TOUCH + 2 * ROW_PADDING;
     expect(layout(exact, TOUCH).overflow).toEqual([]);
     // Browser layout rounds a little below the exact width.
     expect(layout(exact - 0.4, TOUCH).overflow).toEqual([]);
@@ -85,5 +110,24 @@ describe("sidebar footer layout", () => {
     for (const controlSize of [TOUCH, POINTER]) {
       expect(layout(0, controlSize)).toEqual({ inline: [], overflow: [] });
     }
+  });
+});
+
+describe("sidebar footer actions", () => {
+  it("leaves Usage off the icon line while the sidebar Usage item opens it", () => {
+    expect(sidebarFooterActions({ usageItemShown: true })).toEqual([
+      "add-project",
+      "hosts",
+      "devices",
+      "identity",
+      "schedules",
+      "archived",
+      "help",
+      "settings",
+    ]);
+  });
+
+  it("keeps the Usage icon when the sidebar Usage item is off", () => {
+    expect(sidebarFooterActions({ usageItemShown: false })).toEqual(SIDEBAR_FOOTER_ACTIONS);
   });
 });

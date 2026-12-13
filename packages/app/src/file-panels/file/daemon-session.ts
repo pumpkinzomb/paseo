@@ -1,13 +1,26 @@
+import { isWeb } from "@/constants/platform";
+import { workspaceImageReadCache } from "@/assistant-image/revision-read-cache";
 import type { DaemonClient, FileReadResult } from "@getpaseo/client/internal/daemon-client";
 import type { FileVersion } from "@getpaseo/protocol/messages";
-import { workspaceImageReadCache } from "@/assistant-image/revision-read-cache";
+import { createAssistantImageFilePreviewAttachmentId } from "@/assistant-image/acquisition-cache";
+import {
+  computeSampledByteFingerprint,
+  parseRasterImageDimensions,
+} from "@/assistant-image/raster-dimensions";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import {
+  findExistingAttachment,
   persistAttachmentFromBytes,
+  readAttachmentBytes,
   releaseAttachmentPreviewUrl,
   resolveAttachmentPreviewUrl,
 } from "@/attachments/service";
+import type { AttachmentMetadata, FindAttachmentInput } from "@/attachments/types";
 import { createPreviewAttachmentId, getFileNameFromPath } from "@/attachments/utils";
+import {
+  defaultWorkspaceFileCache,
+  type WorkspaceFileCache,
+} from "@/attachments/workspace-file-cache";
 import type { FileKind, FileObservation, FileSession } from "./handle";
 
 export interface DaemonFileFeatures {
@@ -17,12 +30,173 @@ export interface DaemonFileFeatures {
   fileByteWrites: boolean;
 }
 
+export interface DaemonFileSessionOptions {
+  serverId?: string;
+  fileCache?: WorkspaceFileCache;
+  findAttachment?: (input: FindAttachmentInput) => Promise<AttachmentMetadata | null>;
+  readAttachmentBytes?: (attachment: AttachmentMetadata) => Promise<Uint8Array>;
+  persistAttachment?: (input: {
+    id?: string;
+    bytes: Uint8Array;
+    mimeType?: string;
+    fileName?: string | null;
+  }) => Promise<AttachmentMetadata>;
+  resolvePreviewUrl?: (attachment: AttachmentMetadata) => Promise<string>;
+  releasePreviewUrl?: (input: { attachment: AttachmentMetadata; url: string }) => Promise<void>;
+  retainAttachment?: (attachmentId: string) => () => void;
+}
+
+async function loadVerifiedCachedFile(options: {
+  cacheTarget: { serverId: string; cwd: string; path: string };
+  fileCache: WorkspaceFileCache;
+  findAttachment: (input: FindAttachmentInput) => Promise<AttachmentMetadata | null>;
+}) {
+  const { cacheTarget, fileCache, findAttachment } = options;
+  const cached = await fileCache.get(cacheTarget);
+  if (!cached) {
+    return null;
+  }
+  const found = await findAttachment({
+    id: cached.attachment.id,
+    mimeType: cached.attachment.mimeType,
+    fileName: cached.attachment.fileName,
+    storageKey: cached.attachment.storageKey,
+  });
+  const localValid =
+    found !== null &&
+    (cached.size <= 0 || found.byteSize == null || found.byteSize === cached.size);
+  if (localValid) {
+    return { cached, verifiedAttachment: found };
+  }
+  await fileCache.delete(cacheTarget);
+  return null;
+}
+
+async function persistReadImageFileCache(options: {
+  cacheTarget: { serverId: string; cwd: string; path: string };
+  targetPath: string;
+  file: FileReadResult;
+  fileCache: WorkspaceFileCache;
+  persistAttachment: NonNullable<DaemonFileSessionOptions["persistAttachment"]>;
+  persistedByBytes: WeakMap<Uint8Array, AttachmentMetadata>;
+}): Promise<void> {
+  const { cacheTarget, targetPath, file, fileCache, persistAttachment, persistedByBytes } = options;
+  if (file.kind !== "image" || !file.revision) {
+    return;
+  }
+  const resolvedPath = file.path || targetPath;
+  const dimensions = parseRasterImageDimensions(file.bytes);
+  const attachment = await persistAttachment({
+    id: createAssistantImageFilePreviewAttachmentId({
+      serverId: cacheTarget.serverId,
+      mimeType: file.mime,
+      path: resolvedPath,
+      size: file.size,
+      modifiedAt: file.modifiedAt,
+      revision: file.revision,
+      byteFingerprint: computeSampledByteFingerprint(file.bytes),
+      contentLength: file.bytes.byteLength,
+    }),
+    bytes: file.bytes,
+    mimeType: file.mime,
+    fileName: getFileNameFromPath(resolvedPath),
+  });
+  persistedByBytes.set(file.bytes, attachment);
+  await fileCache.set({
+    ...cacheTarget,
+    revision: file.revision,
+    attachment,
+    size: file.size,
+    mimeType: file.mime,
+    modifiedAt: file.modifiedAt,
+    ...(dimensions ? { width: dimensions.width, height: dimensions.height } : {}),
+  });
+}
+
+async function readCachedOrRemoteFile(options: {
+  client: DaemonClient;
+  target: { cwd: string; path: string };
+  cacheTarget: { serverId: string; cwd: string; path: string } | null;
+  fileCache: WorkspaceFileCache;
+  findAttachment: (input: FindAttachmentInput) => Promise<AttachmentMetadata | null>;
+  readCachedBytes: (attachment: AttachmentMetadata) => Promise<Uint8Array>;
+  persistedByBytes: WeakMap<Uint8Array, AttachmentMetadata>;
+}): Promise<{ file: FileReadResult; fromCache: boolean }> {
+  const {
+    client,
+    target,
+    cacheTarget,
+    fileCache,
+    findAttachment,
+    readCachedBytes,
+    persistedByBytes,
+  } = options;
+  const verified = cacheTarget
+    ? await loadVerifiedCachedFile({ cacheTarget, fileCache, findAttachment })
+    : null;
+
+  const conditional = await client.readFileConditional(
+    target.cwd,
+    target.path,
+    verified && cacheTarget ? { ifRevision: verified.cached.revision } : undefined,
+  );
+  if (conditional.status === "modified") {
+    const { status: _status, ...modifiedFile } = conditional;
+    return { file: modifiedFile, fromCache: false };
+  }
+
+  if (
+    verified && cacheTarget && conditional.revision === verified.cached.revision &&
+    conditional.kind === "image" && conditional.size === verified.cached.size &&
+    conditional.mime === verified.cached.mimeType
+  ) {
+    try {
+      const localBytes = await readCachedBytes(verified.verifiedAttachment);
+      if (verified.cached.size <= 0 || localBytes.byteLength === verified.cached.size) {
+        persistedByBytes.set(localBytes, verified.verifiedAttachment);
+        return {
+          file: {
+            bytes: localBytes,
+            size: conditional.size || verified.cached.size,
+            modifiedAt: conditional.modifiedAt || verified.cached.modifiedAt || "",
+            revision: conditional.revision || verified.cached.revision,
+            path: conditional.path,
+            mime: conditional.mime,
+            kind: conditional.kind,
+          },
+          fromCache: true,
+        };
+      }
+    } catch {
+      // Fall back to a full read if local cached bytes vanished or failed to read.
+    }
+    await fileCache.delete(cacheTarget);
+  }
+
+  const fullConditional = await client.readFileConditional(target.cwd, target.path);
+  if (fullConditional.status !== "modified") {
+    throw new Error("File unavailable.");
+  }
+  const { status: _status, ...modifiedFile } = fullConditional;
+  return { file: modifiedFile, fromCache: false };
+}
+
 /** A file session over a daemon connection. */
 export function createDaemonFileSession(
   client: DaemonClient,
   features: DaemonFileFeatures,
-  serverId?: string,
+  options?: DaemonFileSessionOptions,
 ): FileSession {
+  const serverId = options?.serverId;
+  const fileCache = options?.fileCache ?? defaultWorkspaceFileCache;
+  const findAttachment = options?.findAttachment ?? findExistingAttachment;
+  const readCachedBytes = options?.readAttachmentBytes ?? readAttachmentBytes;
+  const persistAttachment = options?.persistAttachment ?? persistAttachmentFromBytes;
+  const resolveUrl = options?.resolvePreviewUrl ?? resolveAttachmentPreviewUrl;
+  const releaseUrl = options?.releasePreviewUrl ?? releaseAttachmentPreviewUrl;
+  const retainAttachment = options?.retainAttachment ?? retainAttachmentForGarbageCollection;
+  const persistedByBytes = new WeakMap<Uint8Array, AttachmentMetadata>();
+
   return {
     async observe(target, onObservation) {
       if (!features.workspaceFileEditing) {
@@ -60,12 +234,34 @@ export function createDaemonFileSession(
       };
     },
     async read(target, knownImageRevision) {
-      if (!knownImageRevision) return client.readFile(target.cwd, target.path);
-      const result = await workspaceImageReadCache.read(
-        client, target.cwd, target.path, serverId, knownImageRevision.revision,
-      );
-      // Plugins can receive and mutate FileHandle bytes. Never expose the cache's byte array.
-      return { ...result, bytes: new Uint8Array(result.bytes) };
+      if (isWeb && !options?.fileCache && knownImageRevision) {
+        const file = await workspaceImageReadCache.read(
+          client, target.cwd, target.path, serverId, knownImageRevision.revision,
+        );
+        // Plugin consumers may mutate returned bytes, not the retained snapshot.
+        return { ...file, bytes: new Uint8Array(file.bytes) };
+      }
+      const cacheTarget = serverId ? { serverId, cwd: target.cwd, path: target.path } : null;
+      const { file, fromCache } = await readCachedOrRemoteFile({
+        client,
+        target,
+        cacheTarget,
+        fileCache,
+        findAttachment,
+        readCachedBytes,
+        persistedByBytes,
+      });
+      if (cacheTarget && !fromCache) {
+        await persistReadImageFileCache({
+          cacheTarget,
+          targetPath: target.path,
+          file,
+          fileCache,
+          persistAttachment,
+          persistedByBytes,
+        });
+      }
+      return file;
     },
     async write({ target, content, ...expected }) {
       if (!features.workspaceFileEditing) throw new Error("Update the host to edit files.");
@@ -81,21 +277,23 @@ export function createDaemonFileSession(
       });
     },
     async createUrl({ target, bytes, mimeType }) {
-      const attachment = await persistAttachmentFromBytes({
-        id: createPreviewAttachmentId({
+      const attachment =
+        persistedByBytes.get(bytes) ??
+        (await persistAttachment({
+          id: createPreviewAttachmentId({
+            mimeType,
+            path: `${target.cwd}/${target.path}`,
+            contentLength: bytes.byteLength,
+            contentKey: String(Date.now()),
+          }),
+          bytes,
           mimeType,
-          path: `${target.cwd}/${target.path}`,
-          contentLength: bytes.byteLength,
-          contentKey: String(Date.now()),
-        }),
-        bytes,
-        mimeType,
-        fileName: getFileNameFromPath(target.path),
-      });
-      const releaseRetention = retainAttachmentForGarbageCollection(attachment.id);
+          fileName: getFileNameFromPath(target.path),
+        }));
+      const releaseRetention = retainAttachment(attachment.id);
       let url: string;
       try {
-        url = await resolveAttachmentPreviewUrl(attachment);
+        url = await resolveUrl(attachment);
       } catch (error) {
         releaseRetention();
         throw error;
@@ -104,7 +302,7 @@ export function createDaemonFileSession(
         url,
         release() {
           releaseRetention();
-          void releaseAttachmentPreviewUrl({ attachment, url });
+          void releaseUrl({ attachment, url });
         },
       };
     },

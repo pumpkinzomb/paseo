@@ -6,6 +6,7 @@ import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { getStatusDotColor } from "@/utils/status-dot-color";
 import { StatusRing } from "@/components/status-ring";
+import { StatusWaitingRing } from "@/components/status-ring/waiting";
 import { getStatusRingOffset } from "@/components/status-ring/geometry";
 import {
   STATUS_INDICATOR_ALERT_SIZE,
@@ -39,6 +40,7 @@ export function StatusIcon({
 }: StatusIconProps): ReactElement {
   const bucket = statusBucket;
   const isRunning = bucket === "running";
+  const isWaiting = bucket === "waiting";
   let statusDotColor: string | undefined;
   if (bucket === "failed") statusDotColor = styles.statusDotFailed.color;
   else if (bucket === "attention") statusDotColor = styles.statusDotAttention.color;
@@ -69,6 +71,11 @@ export function StatusIcon({
           accessibilityLabel="Agent running"
         >
           <StatusRing backdrop={backdrop} />
+        </View>
+      ) : null}
+      {isWaiting ? (
+        <View style={styles.statusRing} accessibilityLabel="Agent waiting">
+          <StatusWaitingRing backdrop={backdrop} />
         </View>
       ) : null}
       {statusDotColor ? <View style={statusDotStyle} /> : null}
