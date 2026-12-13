@@ -128,9 +128,20 @@ export function SidebarRoomLeads({
       return ids;
     }),
   );
+  const directorySourceIds = useSessionStore(
+    useShallow((state) => {
+      if (!assistantTree) return [];
+      const workspaces = state.sessions[serverId]?.workspaces;
+      return placements
+        .filter(({ workspaceId }) => workspaces?.get(workspaceId)?.workspacePurpose === "source")
+        .map(({ workspaceId }) => workspaceId);
+    }),
+  );
   const workspaceWork = placements
     .filter((item) => {
       const entry = entries.get(item.workspaceKey);
+      // A placement may outlive its row while sidebar filters or directory data change.
+      if (!entry) return false;
       const official =
         useSessionStore.getState().sessions[serverId]?.workspaces.get(item.workspaceId) ?? entry;
       if (
@@ -138,7 +149,11 @@ export function SidebarRoomLeads({
         (official && isRetiredDelegatedTask(official, serverId, item.workspaceId, workspaceId))
       )
         return false;
-      if (assistantTree && entry?.workspacePurpose === "source") return false;
+      if (
+        assistantTree &&
+        (entry.workspacePurpose === "source" || directorySourceIds.includes(item.workspaceId))
+      )
+        return false;
       return (
         !assistantTree ||
         entry?.sessionCount !== 0 ||
@@ -196,15 +211,20 @@ export function SidebarRoomLeads({
   // The assistant room sidebar only classifies current work. Archived
   // records remain in the Archive surface, with their persisted association.
   // A missing historical worker ID is not evidence of a missing lead.
-  const recovery = assistantTree ? (
-    recoveryItems.length > 0 && (
-      <View testID={`sidebar-room-recovery-${serverId}:${workspaceId}`}>
-        {recoveryItems.map(({ placement }) => (
+  const recoveryRows = assistantTree
+    ? recoveryItems.flatMap(({ placement }) => {
+        const row = renderRoomRow(placement, true);
+        if (row == null || typeof row === "boolean" || row === "") return [];
+        return (
           <SidebarOwnershipReviewRow key={placement.workspaceKey} id={placement.workspaceKey}>
-            {renderRoomRow(placement, true)}
+            {row}
           </SidebarOwnershipReviewRow>
-        ))}
-      </View>
+        );
+      })
+    : [];
+  const recovery = assistantTree ? (
+    recoveryRows.length > 0 && (
+      <View testID={`sidebar-room-recovery-${serverId}:${workspaceId}`}>{recoveryRows}</View>
     )
   ) : partition.unassigned.length > 0 || archivedSubSessions.length > 0 ? (
     <SidebarSubSessionGroup

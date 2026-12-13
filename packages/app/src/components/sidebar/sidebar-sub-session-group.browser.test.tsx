@@ -699,13 +699,18 @@ async function mountLeads(
     for (const record of records) record.leadAssociation = undefined;
     for (const record of archive) record.leadAssociation = undefined;
   }
+  const missingEntries = new Set<string>();
+  const emptyRows = new Set<string>();
   const draw = () => (
     <QueryClientProvider client={queryClient}>
       <SidebarRoomWorkProvider
         parentKey="host:parent"
         subSessions={records.map(placement)}
-        workspaceEntriesByKey={new Map(records.map((item) => [item.workspaceKey, item]))}
-        renderRow={renderTestRow}
+        workspaceEntriesByKey={new Map(
+          records.filter((item) => !missingEntries.has(item.workspaceId))
+            .map((item) => [item.workspaceKey, item]),
+        )}
+        renderRow={(item) => emptyRows.has(item.workspaceId) ? null : renderTestRow(item)}
       >
         <SidebarRoomLeads
           serverId="host"
@@ -726,7 +731,10 @@ async function mountLeads(
       ),
     ).not.toBeNull(),
   );
-  return { container, queryClient, records, archive, redraw: () => render(draw(), { container }) };
+  return {
+    container, queryClient, records, archive, missingEntries, emptyRows,
+    redraw: () => render(draw(), { container }),
+  };
 }
 async function readContextMenuRows(menu: string) {
   await expect.element(page.getByTestId(menu)).toBeVisible();
@@ -1243,6 +1251,34 @@ describe("logical lead task hierarchy", () => {
     expect(
       archive.find((record) => record.workspaceId === "owned-archive")?.leadAssociation,
     ).toEqual(owner);
+  });
+
+  it("does not leave ownership badges for missing rows or stale source projections", async () => {
+    const { container, records, missingEntries, emptyRows, redraw } =
+      await mountLeads(320, false, true);
+    // The list can retain an old placement after its corresponding entry left.
+    missingEntries.add("unknown-workspace");
+    records.push({ ...entry("hidden-by-renderer", "done"), sessionCount: 1 });
+    emptyRows.add("hidden-by-renderer");
+    // The live directory already knows this is a source folder, even if the sidebar
+    // projection has not caught up yet.
+    const index = records.findIndex((item) => item.workspaceId === "room-source");
+    const old = records[index]!;
+    records[index] = { ...old, workspacePurpose: undefined, leadAssociation: undefined };
+    act(() => {
+      useSessionStore.getState().setWorkspaces("host", new Map([
+        ["room-source", {
+          ...baseWorkspace, id: "room-source", workspacePurpose: "source",
+          leadAssociation: old.leadAssociation,
+        }],
+      ]));
+      redraw();
+    });
+    for (const id of ["unknown-workspace", "hidden-by-renderer", "room-source"]) {
+      expect(container.querySelector(`[data-testid="sidebar-ownership-review-host:${id}"]`)).toBeNull();
+    }
+    expect(testElement(container, "sidebar-ownership-review-host:unknown-zero")).toBeTruthy();
+    expect(testElement(container, "sidebar-room-workspace-unknown-zero")).toBeTruthy();
   });
 
   it("keeps each lead's Done toggle and deletion target list independent", async () => {
