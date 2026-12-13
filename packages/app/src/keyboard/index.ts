@@ -23,7 +23,7 @@ export {
   useHardwareKeyboardPresent,
   type HardwareKeyboardPresenceSource,
 } from "./availability";
-export { isMousePress, readPressModifiers } from "./internal/press-modifiers";
+export { readPressModifiers } from "./internal/press-modifiers";
 export type { PressModifiers } from "./internal/press-modifiers";
 export {
   createKeybindingRegistry,
