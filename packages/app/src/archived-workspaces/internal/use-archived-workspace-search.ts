@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useShallow } from "zustand/shallow";
-import { useAgentHistory } from "@/hooks/use-agent-history";
+import { useAgentHistory, type AgentHistoryHostError } from "@/hooks/use-agent-history";
+import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import {
@@ -24,6 +25,12 @@ export interface ArchivedWorkspaceSearch {
   matchedByHost: boolean;
   /** Still searching for the current query, debounce included. */
   pending: boolean;
+  agents: readonly AggregatedAgent[];
+  hasMore: boolean;
+  isLoadingMore: boolean;
+  loadMore(): void;
+  hostErrors: readonly AgentHistoryHostError[];
+  isError: boolean;
 }
 
 function useActiveWorkspaceIds(enabled: boolean): ActiveWorkspaceIdsByServer {
@@ -59,17 +66,18 @@ function useActiveWorkspaceIds(enabled: boolean): ActiveWorkspaceIdsByServer {
  */
 export function useArchivedWorkspaceSearch(
   query: string,
-  options: { enabled: boolean },
+  options: { enabled: boolean; browseArchive?: boolean },
 ): ArchivedWorkspaceSearch {
   const trimmed = query.trim();
   const search = useDebouncedValue(trimmed, SEARCH_DEBOUNCE_MS);
-  const enabled = options.enabled && trimmed.length > 0;
+  const browseArchive = options.browseArchive === true;
+  const enabled = options.enabled && (browseArchive || trimmed.length > 0);
   const activeIds = useActiveWorkspaceIds(enabled);
   const history = useAgentHistory({
     search,
-    enabled: enabled && search.length > 0,
-    searchableHostsOnly: true,
-    keepPreviousResults: true,
+    enabled: enabled && (browseArchive || search.length > 0),
+    searchableHostsOnly: !browseArchive,
+    keepPreviousResults: !browseArchive,
   });
   const workspaces = useMemo(
     () =>
@@ -78,6 +86,16 @@ export function useArchivedWorkspaceSearch(
         : NO_ARCHIVED_WORKSPACES,
     [activeIds, enabled, history.agents],
   );
-  const matchedByHost = search === trimmed && !history.isLoading && !history.isPreviousResults;
-  return { workspaces, matchedByHost, pending: enabled && !matchedByHost };
+  const pending = enabled && (search !== trimmed || history.isLoading || history.isPreviousResults);
+  return {
+    workspaces,
+    matchedByHost: !pending && history.isSearchSupported,
+    pending,
+    agents: enabled && browseArchive ? history.agents : [],
+    hasMore: enabled && browseArchive && history.hasMore,
+    isLoadingMore: history.isLoadingMore,
+    loadMore: history.loadMore,
+    hostErrors: browseArchive ? history.hostErrors : [],
+    isError: browseArchive && history.isError,
+  };
 }

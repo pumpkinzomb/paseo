@@ -3,6 +3,7 @@ import {
   buildContributionSections,
   LEADING_SECTION_BAND,
   PINNED_SECTION_BAND,
+  type CommandCenterArchivedAgentResult,
   type CommandCenterFileResult,
   type CommandCenterResultSection,
   type CommandCenterWorkspaceResult,
@@ -20,6 +21,8 @@ export interface CommandCenterSectionTitles {
   recentWorkspaces: string;
   workspaces: string;
   files: string;
+  archivedWorkspaces?: string;
+  archivedAgents?: string;
 }
 
 export interface CommandCenterSectionsInput {
@@ -31,6 +34,7 @@ export interface CommandCenterSectionsInput {
   workspaces: readonly CommandCenterWorkspaceResult[];
   /** Archived workspaces the host found for the query. Empty without a query. */
   archivedWorkspaces: readonly CommandCenterWorkspaceResult[];
+  archivedAgents?: readonly CommandCenterArchivedAgentResult[];
   /**
    * The host matched the archived workspaces for this exact query. Its search forgives typos,
    * so its matches stay even when the client cannot score them. Results from the previous
@@ -125,6 +129,25 @@ export function buildCommandCenterSections(
     }
     case "workspaces":
       return [workspacesSection(input)];
+    case "archived":
+      return [
+        {
+          id: "archived-workspaces",
+          band: PINNED_SECTION_BAND,
+          rank: 0,
+          title: input.titles.archivedWorkspaces,
+          results: input.rankWorkspaces(input.archivedWorkspaces, input.query, {
+            keepUnmatched: input.archivedMatchedByHost,
+          }),
+        },
+        {
+          id: "archived-agents",
+          band: PINNED_SECTION_BAND,
+          rank: 1,
+          title: input.titles.archivedAgents,
+          results: input.archivedAgents ?? [],
+        },
+      ];
     case "actions":
       return buildContributionSections(input.contributions, input.query, {
         includeQueryOnly: true,

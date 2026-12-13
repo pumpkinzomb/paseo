@@ -4,6 +4,7 @@ import { SidebarConnectedDevicesMenu } from "./sidebar/sidebar-connected-devices
 import { SidebarViewSlot } from "@/plugins/sidebar-view";
 import { useAddHost } from "@/hosts/add-host";
 import type { LucideIcon } from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
 import CircleUserRound from "lucide-react-native/icons/circle-user-round";
 import CircleGauge from "lucide-react-native/icons/circle-gauge";
 import FolderPlus from "lucide-react-native/icons/folder-plus";
@@ -103,6 +104,7 @@ import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import { builtinSidebarNavLabelKey } from "@/sidebar-nav/model";
 import { useSidebarNavItems } from "@/sidebar-nav/use-sidebar-nav-items";
 import { usePanelStore } from "@/stores/panel-store";
+import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useOwnsWindowChromeCorner, WindowChromeSafeArea } from "@/utils/desktop-window";
 import { useCloseAgentListGesture } from "@/mobile-panels/gestures";
 import { useLeftPanelWidth } from "@/mobile-panels/provider";
@@ -484,6 +486,10 @@ function SidebarFooter({
   const [identityOpen, setIdentityOpen] = useState(false);
   const openIdentity = useCallback(() => setIdentityOpen(true), []);
   const closeIdentity = useCallback(() => setIdentityOpen(false), []);
+  const openArchive = useCallback(() => {
+    onBeforeNavigate?.();
+    useKeyboardShortcutsStore.getState().setCommandCenterOpen(true, { tab: "archived" });
+  }, [onBeforeNavigate]);
   const newAgentKeys = useShortcutKeys("paseo/project.open");
   const settingsKeys = useShortcutKeys("paseo/settings.toggle");
   const isCompactLayout = useIsCompactFormFactor();
@@ -545,6 +551,14 @@ function SidebarFooter({
               icon={CircleUserRound}
             />
           ) : null}
+          {isInline("archive") ? (
+            <FooterIconButton
+              onPress={openArchive}
+              testID="sidebar-archive"
+              label={t("shell.commandCenter.tabs.archived")}
+              icon={Archive}
+            />
+          ) : null}
           <SidebarLeadIdentitySheet visible={identityOpen} onClose={closeIdentity} />
           <View style={styles.footerSpacer} />
           {isInline("help") ? <SidebarHelpMenu /> : null}
@@ -552,6 +566,7 @@ function SidebarFooter({
             <SidebarFooterOverflowMenu
               actions={overflow}
               onIdentity={openIdentity}
+              onArchive={openArchive}
               labels={labels}
               onAddProject={handleOpenProject}
               onSettings={handleSettings}

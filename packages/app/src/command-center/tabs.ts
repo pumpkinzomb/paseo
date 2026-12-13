@@ -3,7 +3,7 @@
  * result; Workspaces and Actions focus on one kind. Scoped lists like Search files and Switch
  * model open as sub-lists rather than tabs.
  */
-const COMMAND_CENTER_TABS = ["all", "workspaces", "actions"] as const;
+const COMMAND_CENTER_TABS = ["all", "workspaces", "archived", "actions"] as const;
 
 export type CommandCenterTab = (typeof COMMAND_CENTER_TABS)[number];
 

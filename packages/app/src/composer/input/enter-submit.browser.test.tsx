@@ -14,7 +14,6 @@ import {
 import type { SendShortcut } from "@/hooks/use-settings";
 import { HardwareKeyboardPresenceProvider, type HardwareKeyboardPresenceSource } from "@/keyboard";
 import { createHardwareKeyboardPresence } from "@/keyboard/internal/hardware-presence";
-import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { MessageInput } from "./input";
 
 vi.stubGlobal("React", React);
@@ -62,7 +61,6 @@ function renderComposer(options: {
     }, []);
     return (
       <CoreRegistriesProvider>
-        <ViewportProvider>
           <ToastProvider>
             <PointerCapabilitiesProvider value={options.pointer ?? FINE_POINTER_SOURCE}>
               <ComposerKeyboardScopeProvider isPaneFocused isActiveComposer isCommandCenterTarget>
@@ -81,7 +79,6 @@ function renderComposer(options: {
               </ComposerKeyboardScopeProvider>
             </PointerCapabilitiesProvider>
           </ToastProvider>
-        </ViewportProvider>
       </CoreRegistriesProvider>
     );
   };

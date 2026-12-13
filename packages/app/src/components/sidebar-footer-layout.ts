@@ -5,6 +5,7 @@ export const SIDEBAR_FOOTER_ACTIONS = [
   "hosts",
   "devices",
   "identity",
+  "archive",
   "help",
   "settings",
 ] as const;
@@ -18,6 +19,7 @@ const KEEP_ORDER: readonly SidebarFooterAction[] = [
   "hosts",
   "devices",
   "identity",
+  "archive",
   "usage",
   "help",
 ];

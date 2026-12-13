@@ -1,6 +1,7 @@
 import { SidebarConnectedDevicesContent } from "./sidebar-connected-devices";
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
+import Archive from "lucide-react-native/icons/archive";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
 import CircleGauge from "lucide-react-native/icons/circle-gauge";
 import CircleHelp from "lucide-react-native/icons/circle-question-mark";
@@ -30,6 +31,7 @@ import { SidebarFooterMenuTrigger } from "./sidebar-footer-menu-trigger";
 import { SidebarHelpMenuItems } from "./sidebar-help-menu";
 
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+const ThemedArchive = withUnistyles(Archive);
 const ThemedFolderPlus = withUnistyles(FolderPlus);
 const ThemedCircleGauge = withUnistyles(CircleGauge);
 const ThemedServer = withUnistyles(Server);
@@ -53,6 +55,7 @@ export interface SidebarFooterOverflowMenuProps {
   onAddProject: () => void;
   onSettings: () => void;
   onIdentity: () => void;
+  onArchive: () => void;
   onAddHost: () => void;
   onManageHosts: () => void;
   onOpenHostSettings: (serverId: string) => void;
@@ -69,6 +72,7 @@ export function SidebarFooterOverflowMenu({
   onAddProject,
   onSettings,
   onIdentity,
+  onArchive,
   onAddHost,
   onManageHosts,
   onOpenHostSettings,
@@ -162,6 +166,14 @@ export function SidebarFooterOverflowMenu({
         return (
           <DropdownMenuItem key={action} testID="sidebar-identity" onSelect={onIdentity}>
             {t("leadIdentity.title")}
+          </DropdownMenuItem>
+        );
+      case "archive":
+        return (
+          <DropdownMenuItem key={action} testID="sidebar-archive"
+            leading={<ThemedArchive size={ICON_SIZE.sm} uniProps={mutedIconMapping} />}
+            onSelect={onArchive}>
+            {t("shell.commandCenter.tabs.archived")}
           </DropdownMenuItem>
         );
       case "help":
