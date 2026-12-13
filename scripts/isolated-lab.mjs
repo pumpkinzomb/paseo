@@ -184,6 +184,13 @@ export function managedLabTaskPlan(root, sourceRoot) {
   return plan;
 }
 
+export function releasePackageManager(manifest) {
+  const pin = manifest?.packageManager;
+  if (!pin || /^npm@\d+\.\d+\.\d+$/.test(pin)) return "npm";
+  if (/^pnpm@\d+\.\d+\.\d+$/.test(pin)) return "pnpm";
+  throw new Error("Unsupported or unpinned release package manager");
+}
+
 export function assertLocalPaths(plan) {
   if (fs.existsSync(path.join(plan.root, ".dependencies-pruned.json")))
     throw new Error(
@@ -547,18 +554,19 @@ async function main() {
     return;
   }
   const commands = {
-    build: ["npm", ["run", "build:server"]],
-    desktop: ["npm", ["run", "dev:desktop"]],
-    server: ["npm", ["run", "dev:server"]],
-    app: ["npm", ["run", "dev:app"]],
+    build: ["run", "build:server"],
+    desktop: ["run", "dev:desktop"],
+    server: ["run", "dev:server"],
+    app: ["run", "dev:app"],
   };
-  if (!(action in commands)) throw new Error("Use check, build, desktop, server or app");
+  if (!Object.hasOwn(commands, action)) throw new Error("Use check, build, desktop, server or app");
   if (action === "desktop")
     await Promise.all([freePort(plan.daemonPort), freePort(plan.metroPort)]);
   if (action === "server") await freePort(plan.daemonPort);
   if (action === "app") await freePort(plan.metroPort);
   fs.mkdirSync(plan.state, { recursive: true });
-  const [command, args] = commands[action];
+  const command = releasePackageManager(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")));
+  const args = commands[action];
   const child = spawn(command, args, {
     cwd: root,
     env: labEnv(plan, process.env),

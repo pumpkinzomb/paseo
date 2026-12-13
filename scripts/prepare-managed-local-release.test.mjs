@@ -555,6 +555,50 @@ test(
   },
 );
 
+for (const retry of [false, true]) {
+  test(`managed producer retires only a proven failed verification (${retry ? "next build" : "same run"})`,
+    { skip: !onMac }, async (t) => {
+      const f = await fixture(t);
+      const home = path.dirname(f.root);
+      const attempt = path.dirname(path.dirname(path.dirname(f.original)));
+      const producerGuard = (run) => withProducerScope(home, run);
+      const expected = Error("synthetic verified copy failure");
+      let calls = 0;
+      const ports = {
+        ...f.ports,
+        producerGuard,
+        smoke: async (app) => { if (app.includes("/verified-extract/")) throw expected; },
+        extractionActive: async () => false,
+        retireTerminalAttempt: async (root, owned, reason, assertHeld) => {
+          await assertHeld();
+          assert.equal(root, f.root);
+          assert.equal(owned.attempt, attempt);
+          assert.equal(reason, "discarded-verification-failed");
+          const result = JSON.parse(await fs.readFile(
+            path.join(attempt, "verification-extract-cleanup-result.json"), "utf8"));
+          assert.equal(result.state, "reclaimed");
+          assert.equal(result.outcome, "verification-failed");
+          assert.deepEqual(await fs.readdir(path.join(attempt, "verified-extract")), []);
+          await assert.rejects(fs.access(path.join(attempt, "managed-release-proof.json")),
+            { code: "ENOENT" });
+          if (++calls === 1 && retry) throw Error("simulated interruption before retirement");
+          // The real reclaimer's filesystem, process, and reference checks
+          // are covered by local-signing-attempts.test.mjs.
+          await fs.rm(attempt, { recursive: true });
+        },
+      };
+      await assert.rejects(prepareManagedLocalRelease(f.args, ports), (e) => e === expected);
+      if (retry) assert.equal(expected.cleanupError, "simulated interruption before retirement");
+      else await assert.rejects(fs.access(attempt), { code: "ENOENT" });
+      await assert.rejects(prepareManagedLocalRelease(f.args, ports), /choose a different build/);
+      assert.equal(calls, retry ? 2 : 1);
+      assert.equal(f.calls.filter((x) => x === "signed").length, 1);
+      await assert.rejects(fs.access(attempt), { code: "ENOENT" });
+      assert.equal(await fs.readFile(path.join(f.updaterRoot, "approved-update.json"), "utf8"),
+        "not ours to update");
+    });
+}
+
 test(
   "changed extraction or unavailable process inventory never authorizes deletion",
   { skip: !onMac },
@@ -678,6 +722,33 @@ test("an interrupted signing phase without sealed proof cannot silently launch a
     /outcome is unconfirmed/,
   );
   assert.equal(f.calls.filter((x) => x === "signed").length, 0);
+});
+
+test("next prepare recovers an exact nonzero builder exit recorded before retirement", async (t) => {
+  const f = await fixture(t);
+  const producerGuard = (run) => withProducerScope(path.dirname(f.root), run);
+  const ownedAttempt = await f.ports.createAttempt(f.root, { request, approvalToken });
+  await producerGuard((control) => control.setActive({
+    schema: 1, job: exactProducerJob(request), ownedAttempt, phase: "signing", ephemeralExtract: false,
+  }));
+  const marker = path.join(ownedAttempt.attempt, "terminal-builder-exit.json");
+  await fs.writeFile(marker, JSON.stringify({ id: ownedAttempt.id, status: 7 }), { mode: 0o600 });
+  let called = 0;
+  await assert.rejects(prepareManagedLocalRelease(f.args, {
+    ...f.ports, producerGuard,
+    retireTerminalAttempt: async (root, owned, reason, assertHeld) => {
+      await assertHeld();
+      assert.equal(root, f.root);
+      assert.deepEqual(owned, ownedAttempt);
+      assert.equal(reason, "failed-signing");
+      called++;
+      await fs.rm(owned.attempt, { recursive: true });
+    },
+    checkSpace: async () => { throw Error("reached new preparation"); },
+  }), /reached new preparation/);
+  assert.equal(called, 1);
+  assert.equal(await producerGuard((control) => control.readActive()), null);
+  assert.ok(!f.calls.includes("signed"));
 });
 
 test("explicit interruption retention preserves evidence and admits only a new build", async (t) => {

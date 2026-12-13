@@ -75,11 +75,80 @@ function verifyPins(manifest, locked, workspaceNames, version, label) {
   }
 }
 
+async function readRepoYaml(root, relativePath) {
+  const file = path.join(root, relativePath);
+  if ((await realpath(file)) !== file) throw Error(`Linked release metadata: ${relativePath}`);
+  const { default: yaml } = await import("js-yaml");
+  return assertObject(yaml.load(await readFile(file, "utf8")), relativePath);
+}
+
+async function verifyPnpmReleaseVersions(root, manifest, expectedVersion) {
+  assertSame(manifest.version, expectedVersion, "package.json version");
+  const config = await readRepoYaml(root, "pnpm-workspace.yaml");
+  const lock = await readRepoYaml(root, "pnpm-lock.yaml");
+  assertSame(lock.lockfileVersion, "9.0", "pnpm lockfile format");
+  assertSame(lock.settings?.excludeLinksFromLockfile, false, "pnpm lockfile workspace links");
+  const dirs = config.packages;
+  if (!Array.isArray(dirs) || !dirs.length ||
+      dirs.some((dir) => typeof dir !== "string" || !/^(?:plugins|packages\/[a-z\d-]+)$/.test(dir)) ||
+      new Set(dirs).size !== dirs.length) {
+    throw Error("Expected unique explicit first-party workspace paths");
+  }
+  const importers = assertObject(lock.importers, "pnpm lockfile importers");
+  assertSame(JSON.stringify(Object.keys(importers).sort()),
+    JSON.stringify([".", ...dirs].sort()), "pnpm lockfile importer paths");
+  const workspaceVersions = {};
+  const workspaces = new Map();
+  const sources = [[".", manifest]];
+  for (const dir of dirs) {
+    const item = await readRepoJson(root, `${dir}/package.json`);
+    if (!releaseWorkspaceIdentity(dir, item.name) || workspaces.has(item.name))
+      throw Error(`Invalid or duplicate package name at ${dir}`);
+    const version = releaseWorkspaceVersion(dir, item.name, item.version, expectedVersion);
+    assertSame(item.version, version, `${dir}/package.json version`);
+    workspaces.set(item.name, dir);
+    workspaceVersions[item.name] = version;
+    sources.push([dir, item]);
+  }
+  for (const section of ["packages", "snapshots"])
+    for (const key of Object.keys(assertObject(lock[section], `pnpm lockfile ${section}`))) {
+      if (internal.test(key) || [...workspaces.keys()].some((name) => key.startsWith(`${name}@`)))
+        throw Error(`Shadowed internal package in pnpm-lock.yaml: ${key}`);
+    }
+  for (const [dir, item] of sources) {
+    const importer = assertObject(importers[dir], `pnpm lockfile importer ${dir}`);
+    for (const field of dependencyFields) {
+      const pins = item[field] ?? {};
+      const locked = importer[field] ?? {};
+      for (const name of new Set([...Object.keys(pins), ...Object.keys(locked)])) {
+        const source = pins[name];
+        // pnpm records first-party peers under their materialized dependency
+        // rather than repeating them in an importer peerDependencies field.
+        const resolved = locked[name] ?? (field === "peerDependencies" && source
+          ? importer.dependencies?.[name] ?? importer.devDependencies?.[name] ??
+            importer.optionalDependencies?.[name]
+          : undefined);
+        const target = workspaces.get(name);
+        if (!target && !internal.test(name) &&
+            !source?.startsWith("workspace:") && !resolved?.version?.startsWith("link:")) continue;
+        const label = `${dir} ${field} ${name}`;
+        if (!target || !["workspace:*", `workspace:${workspaceVersions[name]}`].includes(source))
+          throw Error(`Invalid first-party pnpm pin: ${label}`);
+        assertSame(resolved?.specifier, source, `${label} specifier`);
+        assertSame(resolved?.version, `link:${path.posix.relative(dir, target)}`, `${label} link`);
+      }
+    }
+  }
+  return { version: expectedVersion, workspaceVersions };
+}
+
 /** Verify all declared first-party workspace versions and their existing lock graph. No writes. */
 export async function verifyLocalReleaseVersions({ repoRoot, expectedVersion }) {
   assertReleaseVersion(expectedVersion);
   const root = await realpath(repoRoot);
   const manifest = await readRepoJson(root, "package.json");
+  if (/^pnpm@\d+\.\d+\.\d+$/.test(manifest.packageManager ?? ""))
+    return verifyPnpmReleaseVersions(root, manifest, expectedVersion);
   const lock = await readRepoJson(root, "package-lock.json");
   assertSame(manifest.version, expectedVersion, "package.json version");
   assertSame(lock.version, expectedVersion, "package-lock.json version");
@@ -166,14 +235,34 @@ export async function verifyPackagedLocalReleaseVersions({
   const manifests = [["package.json", "@getpaseo/desktop"]];
   for (const name of bundledNames)
     manifests.push([`node_modules/@getpaseo/${name}/package.json`, `@getpaseo/${name}`]);
+  const desktop = assertObject(await readManifest("package.json"), "package.json");
+  const workspacePins = Object.entries(desktop.dependencies ?? {}).some(
+    ([name, pin]) => internal.test(name) && typeof pin === "string" && pin.startsWith("workspace:"),
+  );
+  const knownManifests = new Set(manifests.map(([, name]) => name));
   for (const [relative, name] of manifests) {
-    const manifest = assertObject(await readManifest(relative), relative);
+    const manifest = relative === "package.json"
+      ? desktop
+      : assertObject(await readManifest(relative), relative);
     assertSame(manifest.name, name, `ASAR ${relative} name`);
     assertSame(manifest.version, expectedVersion, `ASAR ${relative} version`);
-    for (const field of dependencyFields)
-      for (const [dependency, pin] of Object.entries(manifest[field] ?? {}))
-        if (internal.test(dependency) && pin !== "*")
-          assertSame(pin, expectedVersion, `ASAR ${relative} ${field} ${dependency}`);
+    for (const field of dependencyFields) {
+      for (const [dependency, pin] of Object.entries(manifest[field] ?? {})) {
+        if (!internal.test(dependency)) continue;
+        const label = `ASAR ${relative} ${field} ${dependency}`;
+        if (!workspacePins) {
+          if (pin !== "*") assertSame(pin, expectedVersion, label);
+          continue;
+        }
+        if (!/^@getpaseo\/[a-z\d-]+$/.test(dependency))
+          throw Error(`Invalid ASAR workspace name: ${label}`);
+        if (pin !== "workspace:*") assertSame(pin, `workspace:${expectedVersion}`, label);
+        if (field !== "devDependencies" && !knownManifests.has(dependency)) {
+          knownManifests.add(dependency);
+          manifests.push([`node_modules/${dependency}/package.json`, dependency]);
+        }
+      }
+    }
   }
   const plugins = assertObject(await readBuiltinManifest(), "bundled builtin plugins package");
   assertSame(plugins.name, "@getpaseo/builtin-plugins", "bundled builtin plugins package name");

@@ -53,9 +53,9 @@
   },
   "scripts": {
     "clean": "node ../../scripts/clean-package-dist.mjs",
-    "build": "npm run build --workspace=@getpaseo/protocol && npm run build --workspace=@getpaseo/relay && npm run build:only",
+    "build": "pnpm --filter @getpaseo/protocol run build && pnpm --filter @getpaseo/relay run build && pnpm run build:only",
     "build:only": "tsc -p tsconfig.json --incremental false",
-    "build:clean": "npm run clean && npm run build",
+    "build:clean": "pnpm run clean && pnpm run build",
     "prepack": "npm run build:clean",
     "typecheck": "tsgo --noEmit",
     "typecheck:examples": "tsgo -p tsconfig.examples.json --noEmit",
@@ -63,8 +63,8 @@
     "measure:diff-materialization": "tsx scripts/measure-diff-materialization.ts"
   },
   "dependencies": {
-    "@getpaseo/protocol": "0.21.2",
-    "@getpaseo/relay": "0.21.2",
+    "@getpaseo/protocol": "workspace:0.21.2",
+    "@getpaseo/relay": "workspace:0.21.2",
     "ws": "8.23.2",
     "zod": "4.6.7"
   },

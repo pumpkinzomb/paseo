@@ -5,8 +5,10 @@ import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { verifyLocalSigningLab, verifyManagedSigningAttempt } from "./local-signing-attempts.mjs";
 import { syncLocalReleaseVersion } from "./sync-local-release-version.mjs";
+import { releasePackageManager } from "./isolated-lab.mjs";
 
 const require = createRequire(import.meta.url);
+const isRootPnpmLock = (file) => file === "pnpm-lock.yaml";
 const allowedMetadataPath = /^(?:(?:packages\/[a-z0-9-]+|plugins)\/)?package(?:-lock)?\.json$/;
 const revision = /^[a-f0-9]{40}$/;
 
@@ -68,7 +70,7 @@ export async function checkpointLocalReleaseVersion(
     git(root, "diff", "--cached", "--name-only", "-z") ||
     git(root, "ls-files", "-z", "--others", "--exclude-standard") ||
     !Array.isArray(changed.changedPaths) ||
-    actual.some((file) => !allowedMetadataPath.test(file)) ||
+    actual.some((file) => !allowedMetadataPath.test(file) && !isRootPnpmLock(file)) ||
     JSON.stringify(actual) !== JSON.stringify([...changed.changedPaths].sort())
   )
     throw Error("Version synchronization touched unexpected worktree state; no build was started");
@@ -143,9 +145,13 @@ export async function buildManagedProductionInputs({ root, plan, approvalToken, 
     npm_config_audit: "false",
     npm_config_fund: "false",
   };
+  const manager = releasePackageManager(JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8")));
+  const desktopMain = manager === "pnpm"
+    ? ["--filter", "@getpaseo/desktop", "run", "build:main"]
+    : ["run", "build:main", "--workspace=@getpaseo/desktop"];
   const steps = [
     [process.execPath, [path.join(root, "scripts/isolated-lab.mjs"), "build"], root, {}, "daemon"],
-    ["npm", ["run", "build:app-deps"], root, {}, "app-deps"],
+    [manager, ["run", "build:app-deps"], root, {}, "app-deps"],
     [
       process.execPath,
       [expo, "export", "--platform", "web", "--max-workers", "1"],
@@ -153,7 +159,7 @@ export async function buildManagedProductionInputs({ root, plan, approvalToken, 
       { PASEO_WEB_PLATFORM: "electron" },
       "renderer",
     ],
-    ["npm", ["run", "build:main", "--workspace=@getpaseo/desktop"], root, {}, "desktop-main"],
+    [manager, desktopMain, root, {}, "desktop-main"],
   ];
   for (const [program, args, cwd, extraEnv, stage] of steps)
     await command(program, args, {

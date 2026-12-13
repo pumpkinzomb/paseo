@@ -152,7 +152,7 @@ describe("desktop packaging", () => {
   it("registers Paseo agent links with the operating system", () => {
     const config = readFileSync(join(packageRoot, "electron-builder.yml"), "utf8");
 
-    expect(config).toContain("name: Paseo agent link");
+    expect(config).toContain("name: Neko Agent link");
     expect(config).toContain("- paseo");
   });
 
@@ -168,8 +168,13 @@ describe("desktop packaging", () => {
     };
     const deps = pkg.dependencies ?? {};
 
-    for (const required of ["@getpaseo/cli", "@getpaseo/server"]) {
-      expect(deps[required], `${required} must be declared in dependencies`).toBe("*");
+    for (const required of [
+      "@getpaseo/cli",
+      "@getpaseo/client",
+      "@getpaseo/protocol",
+      "@getpaseo/server",
+    ]) {
+      expect(deps[required], `${required} must link to the workspace`).toBe("workspace:*");
     }
   });
 

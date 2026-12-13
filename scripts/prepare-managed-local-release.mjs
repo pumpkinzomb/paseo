@@ -116,6 +116,7 @@ const defaultPorts = {
   createAttempt: createManagedSigningAttempt,
   verifyAttempt: verifyManagedSigningAttempt,
   allocateToken: token,
+  retireTerminalAttempt: retireTerminalManagedAttempt,
   verifyBundle: verifyLocalBundle,
   zipBundle: createZip,
   hashArchive: readReleaseArchiveProof,
@@ -293,6 +294,7 @@ async function prepareUnderProducer(args, overrides, control) {
     smoke,
     extractionActive,
     extractionRetryWait,
+    retireTerminalAttempt,
   } = { ...defaultPorts, ...overrides };
   await placement?.assertProducer(root);
   const paths = attemptPaths(root, signed.id, approvalToken);
@@ -413,7 +415,18 @@ async function prepareUnderProducer(args, overrides, control) {
   } catch (error) {
     // Do not infer ownership from a partial unzip, a mutated tree or uncertain
     // receipt publication. Preserve the original verification error unchanged.
-    if (extractedAtStart && !publishingProof) await cleanup("verification-failed");
+    if (extractedAtStart && !publishingProof) {
+      const extraction = await cleanup("verification-failed");
+      if (control && extraction === "reclaimed") {
+        try {
+          await retireTerminalAttempt(root, ownedAttempt, "discarded-verification-failed", control.assertHeld);
+          // A signed but failed attempt must not reuse its macOS build number.
+          await control.retainInterruptedSigning({ ...active, phase: "signing" });
+        } catch (cleanupError) {
+          error.cleanupError = cleanupError.message;
+        }
+      }
+    }
     throw error;
   }
 }
@@ -693,10 +706,26 @@ async function recoverPriorProducer(control, ports) {
     await control.setActive(null);
     return;
   }
-  const retiredReason = await readSigningTerminalReason(owned);
+  const optionalRecord = (name) => readPrivateProof(path.join(owned.attempt, name)).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  let retiredReason = await readSigningTerminalReason(owned);
+  if (!retiredReason) {
+    const builderExit = await optionalRecord("terminal-builder-exit.json");
+    const extraction = await optionalRecord("verification-extract-cleanup-result.json");
+    if (builderExit && extraction) throw Error("Conflicting terminal release evidence");
+    if (builderExit) retiredReason = "failed-signing";
+    if (extraction?.state === "reclaimed" && extraction.outcome === "verification-failed")
+      retiredReason = "discarded-verification-failed";
+  }
   if (retiredReason) {
-    await retireTerminalManagedAttempt(owned.root, owned, retiredReason, control.assertHeld);
-    await control.setActive(null);
+    // These records select a recovery path, never authorize deletion. The
+    // existing reclaimer checks exact producer, updater references and writers.
+    await ports.retireTerminalAttempt(owned.root, owned, retiredReason, control.assertHeld);
+    if (retiredReason === "discarded-verification-failed")
+      await control.retainInterruptedSigning(prior);
+    else await control.setActive(null);
     return;
   }
   await ports.verifyAttempt(owned.root, owned);

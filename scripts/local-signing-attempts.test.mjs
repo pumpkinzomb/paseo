@@ -522,6 +522,15 @@ test("only an exact reclaimed verification failure can retire an unoffered attem
     }),
     /in use/,
   );
+  // An enrolled private updater root must never be swept by failure cleanup.
+  const nestedUpdater = path.join(owned.attempt, ".paseo-installed");
+  await fs.mkdir(nestedUpdater, { mode: 0o700 });
+  const nestedRecord = path.join(nestedUpdater, "session-proof.json");
+  await fs.writeFile(nestedRecord, "session fixture");
+  await assert.rejects(retire(), /published retirement path/);
+  assert.equal(await fs.readFile(nestedRecord, "utf8"), "session fixture");
+  await fs.unlink(nestedRecord);
+  await fs.rmdir(nestedUpdater);
   assert.equal((await retire()).reason, "discarded-verification-failed");
   await assert.rejects(fs.stat(owned.attempt), { code: "ENOENT" });
   assert.equal((await retire()).state, "retired");

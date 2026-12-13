@@ -20,7 +20,7 @@ const minRetentionMs = 24 * 60 * 60 * 1000;
 const bundleRelativePath = path.join("output", "mac-arm64", "Paseo.app");
 const mainRelativePath = path.join("Contents", "MacOS", "Paseo");
 const receiptName = "failed-signing.json";
-const successEvidenceNames = ["managed-release-proof.json", "candidate.zip"];
+const successEvidenceNames = ["managed-release-proof.json", "candidate.zip", ".paseo-installed"];
 const reclaimRecordName = "failed-signing-reclaim.json";
 
 function sha256(value) {
@@ -631,6 +631,8 @@ export async function runManagedSigning(
 async function assertDiscardableVerificationFailure(attempt) {
   if (await inspect(path.join(attempt, "managed-release-proof.json")))
     throw Error("A proven release must use the normal unoffered retirement path");
+  if (await inspect(path.join(attempt, ".paseo-installed")))
+    throw Error("Enrolled attempt state belongs to the published retirement path");
   const load = async (name) =>
     JSON.parse(String(await readPrivate(path.join(attempt, name), 2048)));
   const intent = await load("verification-extract-cleanup-intent.json");

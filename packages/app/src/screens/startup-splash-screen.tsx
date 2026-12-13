@@ -8,7 +8,7 @@ import Copy from "lucide-react-native/icons/copy";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { PaseoLogo } from "@/components/icons/paseo-logo";
+import { NekoLogo as PaseoLogo } from "@/components/icons/neko-logo";
 import { Button } from "@/components/ui/button";
 import { getDesktopDaemonLogs, type DesktopDaemonLogs } from "@/desktop/daemon/desktop-daemon";
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";

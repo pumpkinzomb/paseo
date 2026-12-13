@@ -4,7 +4,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-na
 import { scheduleOnRN } from "react-native-worklets";
 import { StyleSheet } from "react-native-unistyles";
 import * as SplashScreen from "expo-splash-screen";
-import { PaseoLogo } from "@/components/icons/paseo-logo";
+import { NekoLogo as PaseoLogo } from "@/components/icons/neko-logo";
 
 // Android hands its splash to the app in a way the app cannot time: the system can show one app
 // frame before its copy of the splash draws, and a frame the app draws first can be empty. So the

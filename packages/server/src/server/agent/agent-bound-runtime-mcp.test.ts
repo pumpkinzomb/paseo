@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
-import { approveOwnerLinkedTool, withBoundAgentRuntimeMcp } from "./runtime-mcp-config.js";
+import { approveOwnerLinkedTool, hasRegisteredRuntimeMcpGrant, withBoundAgentRuntimeMcp } from "./runtime-mcp-config.js";
 import type { AgentSessionConfig } from "./agent-sdk-types.js";
 
 function fixture() {
@@ -15,6 +15,18 @@ function fixture() {
 }
 
 describe("bound runtime MCP launch", () => {
+  test("only exact MCP grants for registered servers satisfy MCP approval", () => {
+    const { config } = fixture();
+    const withPolicy: AgentSessionConfig = { ...config, toolPolicy: { preapproved: [
+      { kind: "tool", name: "native-only" },
+      { kind: "mcp", server: "notes", tool: "find" },
+    ] }};
+    expect(hasRegisteredRuntimeMcpGrant(withPolicy, ["notes"], "notes", "find")).toBe(true);
+    expect(hasRegisteredRuntimeMcpGrant(withPolicy, ["notes"], "notes", "native-only")).toBe(false);
+    expect(hasRegisteredRuntimeMcpGrant(withPolicy, ["other"], "notes", "find")).toBe(false);
+    expect(hasRegisteredRuntimeMcpGrant(withPolicy, ["notes"], "notes", "*")).toBe(false);
+  });
+
   test("issues distinct credentials to distinct agents with no caller identity in the URL", () => {
     const { input, tokens } = fixture();
     const first = withBoundAgentRuntimeMcp(input);

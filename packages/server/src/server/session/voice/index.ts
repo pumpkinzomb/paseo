@@ -45,6 +45,11 @@ export class VoiceSessions {
     }
   }
 
+  /** Do not continue an account away from a session whose voice stream still owns it. */
+  isActiveForAgent(agentId: string): boolean {
+    return [...this.sources.values()].some(({ voice }) => voice.isActiveForAgent(agentId));
+  }
+
   get hasDemand(): boolean {
     return [...this.sources.values()].some((source) => !source.closing);
   }

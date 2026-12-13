@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, open, readFile, realpath, rename, unlink } from "node:fs/promises";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import {
   releaseWorkspaceIdentity, releaseWorkspaceLockName, releaseWorkspaceVersion,
@@ -16,7 +17,7 @@ const isScope = (item) =>
 const printable = (data) => `${JSON.stringify(data, null, 2)}\n`;
 const inside = (a, b) => a === b || a.startsWith(b + path.sep);
 
-async function readPhysical(root, relative) {
+async function readPhysical(root, relative, parse = JSON.parse) {
   const file = path.join(root, relative);
   const stat = await lstat(file, { bigint: true });
   if (
@@ -28,7 +29,7 @@ async function readPhysical(root, relative) {
   )
     throw Error(`Unsafe version metadata: ${relative}`);
   const original = await readFile(file, "utf8");
-  const data = JSON.parse(original);
+  const data = parse(original);
   if (!data || typeof data !== "object" || Array.isArray(data))
     throw Error(`Invalid version metadata: ${relative}`);
   return { file, relative, stat, original, data };
@@ -174,8 +175,67 @@ async function verifyGraph(root, rootMeta, lock) {
   return { workspaces, metas, names, records };
 }
 
+async function buildPnpmPlan(root, rootMeta, expectedVersion) {
+  const current = rootMeta.data.version;
+  const verified = await verifyLocalReleaseVersions({ repoRoot: root, expectedVersion: current });
+  if (current === expectedVersion) return [];
+  const { default: yaml } = await import("js-yaml");
+  const config = await readPhysical(root, "pnpm-workspace.yaml", yaml.load);
+  const lock = await readPhysical(root, "pnpm-lock.yaml", yaml.load);
+  const dirs = config.data.packages;
+  const manifests = [rootMeta, ...await Promise.all(
+    dirs.map((dir) => readPhysical(root, `${dir}/package.json`)),
+  )];
+  const nextVersions = Object.fromEntries(dirs.map((dir, index) => {
+    const { name, version } = manifests[index + 1].data;
+    return [name, releaseWorkspaceVersion(dir, name, version, expectedVersion)];
+  }));
+  const oldPin = `workspace:${current}`;
+  const newPin = `workspace:${expectedVersion}`;
+  const predictedLock = structuredClone(lock.data);
+
+  for (const importer of Object.values(predictedLock.importers)) {
+    for (const field of fields) {
+      for (const [name, entry] of Object.entries(importer[field] ?? {})) {
+        const target = nextVersions[name];
+        if (!Object.hasOwn(nextVersions, name) || !entry.specifier.startsWith("workspace:") ||
+            entry.specifier === "workspace:*" || verified.workspaceVersions[name] === target) continue;
+        if (entry.specifier !== oldPin || target !== expectedVersion)
+          throw Error(`Unexpected workspace version synchronization: ${name}`);
+        entry.specifier = newPin;
+      }
+    }
+  }
+  lock.next = lock.original.replace(/^([ ]+specifier: )workspace:[^\s]+$/gm,
+    (line, prefix) => line === prefix + oldPin ? prefix + newPin : line);
+  if (!isDeepStrictEqual(yaml.load(lock.next), predictedLock))
+    throw Error("pnpm lockfile edit would touch more than exact first-party version specifiers");
+
+  for (const entry of manifests) {
+    if (printable(entry.data) !== entry.original)
+      throw Error(`Refusing to reformat noncanonical release metadata: ${entry.relative}`);
+    const item = entry.data;
+    updateVersion(item, entry === rootMeta ? expectedVersion : nextVersions[item.name], entry.relative);
+    for (const field of fields) {
+      for (const [name, pin] of Object.entries(item[field] ?? {})) {
+        if (Object.hasOwn(nextVersions, name) && pin !== "workspace:*")
+          item[field][name] = `workspace:${nextVersions[name]}`;
+      }
+    }
+    entry.next = printable(item);
+  }
+  for (const entry of [...manifests, config, lock]) {
+    const index = git(root, "ls-files", "--stage", "--", entry.relative);
+    if (!/^100644 [a-f\d]{40} 0\t[^\n]+$/.test(index))
+      throw Error(`Release metadata must be a regular tracked file: ${entry.relative}`);
+  }
+  return [...manifests, lock].filter(({ original, next }) => original !== next);
+}
+
 async function buildPlan(root, expectedVersion) {
   const rootMeta = await readPhysical(root, "package.json");
+  if (/^pnpm@\d+\.\d+\.\d+$/.test(rootMeta.data.packageManager ?? ""))
+    return buildPnpmPlan(root, rootMeta, expectedVersion);
   const lock = await readPhysical(root, "package-lock.json");
   const { workspaces, metas, names, records } = await verifyGraph(root, rootMeta, lock);
   const pairs = [[rootMeta.data, records[""], "root"]];

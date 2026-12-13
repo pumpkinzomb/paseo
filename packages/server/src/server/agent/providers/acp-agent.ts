@@ -19,6 +19,7 @@ import {
 } from "./cursor-approval-review.js";
 import {
   approveOwnerLinkedTool,
+  hasRegisteredRuntimeMcpGrant,
   isRuntimePaseoApprovalTool,
   linkedLeadToolReview,
   markLinkedLeadToolReview,
@@ -35,7 +36,6 @@ import { Readable, Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
 import {
-  hasExactMcpGrant,
   type ProviderCatalogRefreshMode,
 } from "@getpaseo/plugin/server/provider";
 import { resolveDaemonVersion } from "../../daemon-version.js";
@@ -3403,7 +3403,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     if (!registered.includes(server)) return;
     if (
       !isRuntimePaseoApprovalTool(this.config, server, tool, this.currentMode ?? "") &&
-      !hasExactMcpGrant(this.config.toolPolicy, registered, server, tool)
+      !hasRegisteredRuntimeMcpGrant(this.config, registered, server, tool)
     )
       return;
     return reviewCursorApproval({

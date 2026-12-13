@@ -186,8 +186,13 @@ Build prerequisites after the owner prepares the personal team:
    reuses its original receipt and token after verifying the artifact; it
    never signs a second copy for that build. A crashed pre-sign attempt is
    reclaimed only after its exact scratch and stopped writers are proved.
-   An unconfirmed signing outcome is retained and reported, not restarted.
-   The former direct signing-only command no longer creates bundles.
+   A recorded nonzero builder exit or proven clean failure of the complete
+   verification extract can retire its owned attempt, immediately or on the
+   next prepare. A signed attempt whose verification failed keeps its build
+   number reserved in the compact producer journal. An unconfirmed signing
+   outcome, incomplete extraction, or offer referenced by the updater is
+   retained and reported, not restarted or swept. The former direct
+   signing-only command no longer creates bundles.
 
 4. Notarization remains a separate authorized submission, not a build side
    effect. Let the owner create a `notarytool store-credentials` Keychain profile

@@ -6,6 +6,7 @@ import type {
   McpServerConfig,
 } from "./agent-sdk-types.js";
 import type { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
+import { preapprovedMcpTools } from "./tool-policy.js";
 import { BUILTIN_TOOL_METADATA, type PaseoToolMetadata } from "./tools/tool-metadata.js";
 
 export const PASEO_MCP_SERVER_NAME = "paseo";
@@ -94,7 +95,7 @@ export function runtimePaseoApprovalTools(config: AgentSessionConfig, modeId: st
   if (!config.toolPolicy?.preapproved.length) return tools;
   return tools.filter((tool) =>
     config.toolPolicy?.preapproved.some(
-      (grant) => grant.server === PASEO_MCP_SERVER_NAME && grant.tool === tool,
+      (grant) => grant.kind === "mcp" && grant.server === PASEO_MCP_SERVER_NAME && grant.tool === tool,
     ),
   );
 }
@@ -123,11 +124,21 @@ export function isOwnerLinkedPaseoTool(
       !authenticatedRuntimePaseoServers.has(connection) || !cap || cap.scope === "top-level")
     return false;
   if (config.toolPolicy?.preapproved.length &&
-      !config.toolPolicy.preapproved.some((grant) => grant.server === server && grant.tool === tool))
+      !config.toolPolicy.preapproved.some((grant) => grant.kind === "mcp" && grant.server === server && grant.tool === tool))
     return false;
   return cap.ownerLinkedApproval === "caller_bound" ||
     (cap.runtimeApproval === "project_write_read" && cap.permission === "workspace.read") ||
     isRuntimePaseoApprovalTool(config, server, tool, modeId);
+}
+
+/** The SDK contract exposes only MCP grants. Native grants never match an MCP request. */
+export function hasRegisteredRuntimeMcpGrant(
+  config: AgentSessionConfig,
+  registeredServers: readonly string[],
+  server: string,
+  tool: string,
+): boolean {
+  return hasExactMcpGrant({ preapproved: preapprovedMcpTools(config.toolPolicy) }, registeredServers, server, tool);
 }
 
 export function isOwnerLinkedToolReviewable(
@@ -142,7 +153,7 @@ export function isOwnerLinkedToolReviewable(
     registeredServers.includes(server) &&
     (server === PASEO_MCP_SERVER_NAME
       ? isOwnerLinkedPaseoTool(config, server, tool, modeId)
-      : hasExactMcpGrant(config.toolPolicy, registeredServers, server, tool)));
+      : hasRegisteredRuntimeMcpGrant(config, registeredServers, server, tool)));
 }
 
 export function markLinkedLeadToolReview(

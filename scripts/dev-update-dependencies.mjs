@@ -12,10 +12,10 @@ const cachePath = (name) => /(^|\/)node_modules\/\.(cache|vite)\//.test(name);
 export function isDependencyInput(name) {
   if (dependencyPath(name)) return false;
   return (
-    /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|\.npmrc|\.yarnrc(?:\.yml)?)$/.test(
+    /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|pnpm-workspace\.yaml|bun\.lockb?|\.npmrc|\.yarnrc(?:\.yml)?)$/.test(
       name,
     ) ||
-    /(^|\/)patches\//.test(name) ||
+    /(^|\/)patches(?:-pnpm)?\//.test(name) ||
     /(^|\/)(?:\.?lefthook(?:-local)?\.(?:yml|yaml|json|toml))$/.test(name) ||
     name.startsWith(".lefthook/") ||
     name === "scripts/postinstall-patches.mjs"
@@ -61,8 +61,15 @@ export async function dependencyInputs(source) {
       executable: Boolean(info.mode & 0o111),
     };
   }
-  if (!result["package.json"] || !result["package-lock.json"])
-    throw new Error("Frozen package.json and package-lock.json are required");
+  if (!result["package.json"]) throw new Error("Tracked package.json is required");
+  const rootManifest = JSON.parse(await fs.readFile(path.join(source, "package.json"), "utf8"));
+  const usesPnpm = /^pnpm@\d+\.\d+\.\d+$/.test(rootManifest.packageManager ?? "");
+  if (usesPnpm) {
+    if (!result["pnpm-lock.yaml"] || !result["pnpm-workspace.yaml"] || result["package-lock.json"])
+      throw new Error("Pinned pnpm requires tracked workspace and lock files without a competing npm root lock");
+  } else if (!result["package-lock.json"] || result["pnpm-lock.yaml"] || result["pnpm-workspace.yaml"]) {
+    throw new Error("Frozen npm inputs require package-lock.json and no competing pnpm graph");
+  }
   // This repository's only dependency-mutating lifecycle hook is reviewed here.
   // A new/custom hook needs a clean install, not guessed transitive script inputs.
   for (const name of files.filter(
@@ -391,7 +398,8 @@ export async function verifyPreparedDependencyReceipt(source, releases, donor, r
   if (canonical(actual) !== canonical(receipt.inputs))
     throw new Error("Preparation retry inputs changed");
   if (canonical(actual) !== canonical(expected)) {
-    if (!receipt.metadataEquivalence) throw new Error("Dependency donor inputs changed");
+    if (!receipt.metadataEquivalence || actual["pnpm-lock.yaml"])
+      throw new Error("Dependency donor inputs changed");
     await proveDependencyMetadataEquivalence({
       source,
       donorRevision: verified.manifest.sourceRevision,
@@ -446,7 +454,7 @@ export async function prepareDependencies({
         .map((key) => [key, value[key]]),
     );
   let metadataEquivalence;
-  if (canonical(actual) !== canonical(expected) && metadataEquivalentDependencies) {
+  if (canonical(actual) !== canonical(expected) && metadataEquivalentDependencies && !actual["pnpm-lock.yaml"]) {
     metadataEquivalence = await proveDependencyMetadataEquivalence({
       source,
       donorRevision: verified.manifest.sourceRevision,

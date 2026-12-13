@@ -1,9 +1,10 @@
-import { expect, test, type Page } from "../support/fixtures";
-import { gotoAppShell, openSettings } from "../support/helpers/app";
-import { declineExternalConnectionsInFixture } from "../support/helpers/decline-external-connections";
-import { addOfflineHostAndReload } from "../support/helpers/hosts";
-import { getServerId } from "../support/helpers/server-id";
-import { openSettingsSection } from "../support/helpers/settings";
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "../../app/e2e/support/fixtures";
+import { gotoAppShell, openSettings } from "../../app/e2e/support/helpers/app";
+import { declineExternalConnectionsInFixture } from "../../app/e2e/support/helpers/decline-external-connections";
+import { addOfflineHostAndReload } from "../../app/e2e/support/helpers/hosts";
+import { getServerId } from "../../app/e2e/support/helpers/server-id";
+import { openSettingsSection } from "../../app/e2e/support/helpers/settings";
 
 interface UpdateProbe {
   checks: number;
@@ -11,6 +12,11 @@ interface UpdateProbe {
   installs: number;
 }
 const REMOTE_SERVER = "srv_sidebar_help_remote";
+const { version: currentVersion } = JSON.parse(
+  readFileSync(__dirname + "/../package.json", "utf8"),
+);
+const [major, minor, patch] = currentVersion.split("-")[0].split(".").map(Number);
+const newerVersion = `v${major}.${minor}.${patch + 1}`;
 
 async function setupAppUpdate(
   page: Page,
@@ -24,7 +30,7 @@ async function setupAppUpdate(
         return;
       }
       await route.fulfill({
-        json: [{ tag_name: options.upstream ?? "v0.21.1", draft: false, prerelease: false }],
+        json: [{ tag_name: options.upstream ?? `v${currentVersion}`, draft: false, prerelease: false }],
         headers: { "Access-Control-Allow-Origin": "*" },
       });
     },
@@ -133,17 +139,17 @@ for (const [label, options] of [
 test("shows the upstream New dot and keeps the unrelated local desktop update button", async ({
   page,
 }) => {
-  await setupAppUpdate(page, { available: true, upstream: "v0.21.2" });
+  await setupAppUpdate(page, { available: true, upstream: newerVersion });
   const trigger = page.getByTestId("sidebar-help");
   await expect(page.getByTestId("sidebar-help-upstream-dot")).toBeVisible();
-  await expect(trigger).toHaveAccessibleName(/Paseo v0.21.2/);
+  await expect(trigger).toHaveAccessibleName(new RegExp(`Paseo ${newerVersion.replaceAll(".", "\\.")}$`));
   await trigger.click();
-  await expect(page.getByTestId("sidebar-help-upstream-release")).toContainText("Paseo v0.21.2");
+  await expect(page.getByTestId("sidebar-help-upstream-release")).toContainText(`Paseo ${newerVersion}`);
   await expect(page.getByTestId("sidebar-help-local-update")).toBeVisible();
   expect((await readProbe(page)).installs).toBe(0);
 });
 
-for (const upstream of ["v0.21.1", "v0.20.3", false] as const) {
+for (const upstream of [`v${currentVersion}`, "v0.20.3", false] as const) {
   test(`no upstream New dot for ${upstream || "failed lookup"}`, async ({ page }) => {
     await setupAppUpdate(page, { available: false, upstream });
     await page.getByTestId("sidebar-help").click();

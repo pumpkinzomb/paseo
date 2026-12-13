@@ -14,7 +14,7 @@ import { remoteLeadReportBinding } from "./agent/project-lead-reports.js";
 import { listOriginRemoteAssignments, readOriginRemoteAssignment } from "./agent/remote-assignment-receipts.js";
 import { RemoteManagementOutcomes } from "./agent/finish-subscriptions/internal/remote-management-outcomes.js";
 import { subscribeRemoteManagementOutcomes } from "./agent/finish-subscriptions/internal/remote-outcome-transport.js";
-import { createAgentMcpCallerBinding } from "./agent/mcp-caller-binding.js";
+import { randomUUID } from "node:crypto";
 import {
   UsageConnectionHistory,
   hasLegacyClaudeConnection,

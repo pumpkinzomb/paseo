@@ -42,7 +42,7 @@
   "scripts": {
     "clean": "node ../../scripts/clean-package-dist.mjs",
     "build": "tsc -p tsconfig.json --incremental false",
-    "build:clean": "npm run clean && npm run build",
+    "build:clean": "pnpm run clean && pnpm run build",
     "prepack": "npm run build:clean",
     "typecheck": "tsgo --noEmit && tsgo -p tsconfig.typecheck.json --noEmit",
     "test": "vitest run"
