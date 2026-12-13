@@ -13,8 +13,17 @@ Included:
 - Durable atomic file replacement (#13042), retaining Neko's explicit private mode; stable macOS socket-tool lookup (#12993); worktree-include symlink handling (#13024).
 - OpenCode settings-log minimization (#13067), stricter invalid daemon environment handling (#13069), and selected runtime dependencies from #12622 and #12976. The app is not built or deployed by this branch alone.
 
-Deferred: the replacement Archived Command Center UI and cross-surface image
-cache need adapters for Neko's linked-host/Lead sidebar, existing archived links,
-and file/attachment lifecycle. The two features are promising, but applying the
-upstream implementations wholesale would cross those existing customizations.
-Android fixes and broader upstream build/CI changes are outside this candidate.
+Adapted instead of copied wholesale:
+- Archived Command Center (#13053, #13117): one tab for workspaces and agents;
+  Neko's established host identity, archive history and temporary navigation
+  remain authoritative. Unreachable hosts are shown as incomplete, and older
+  hosts can still use locally filtered, paged history. The sidebar's existing
+  Lead, host and usage entries are preserved, including overflow.
+- Image transfer (#13005): workspace previews and Markdown share an in-memory
+  cache bounded by entries and bytes. Only an exact daemon-confirmed revision
+  permits reuse. A changed file transfers again; a denial does not show stale
+  bytes, and older hosts still use an ordinary full response. This does not
+  add persistent caching across app restarts or duplicate image stores.
+
+Android fixes and broader upstream build/CI changes remain outside this
+selective integration. The source branch is not an app update.
