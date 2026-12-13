@@ -1,3 +1,4 @@
+import { ToastProvider } from "@/contexts/toast-context";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ArchivedWorkspacePayload } from "@getpaseo/protocol/messages";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -218,9 +219,11 @@ function mountCommandCenter() {
       <I18nextProvider i18n={i18n}>
         <QueryClientProvider client={queryClient}>
           <CoreRegistriesProvider>
-            <CommandCenterProvider>
-              <CommandCenter />
-            </CommandCenterProvider>
+            <ToastProvider>
+              <CommandCenterProvider>
+                <CommandCenter />
+              </CommandCenterProvider>
+            </ToastProvider>
           </CoreRegistriesProvider>
         </QueryClientProvider>
       </I18nextProvider>
@@ -503,6 +506,109 @@ describe("CommandCenter jank-free search", () => {
         populatedView.queryByTestId(`command-center-workspace-${SERVER_ID}:arch-1`),
       ).toBeNull(),
     );
+  });
+
+  it("deletes the exact archived workspace record only after confirmation", async () => {
+    const inspect = vi.fn(async () => ({
+      workspaceIds: ["arch-delete"],
+      agentIds: [],
+      deletePlan: { token: "review-token", agentIds: [], runningAgentIds: [], activeDescendantCount: 0 },
+      error: null,
+    }));
+    const remove = vi.fn(async () => ({ workspaceIds: ["arch-delete"], agentIds: [], error: null }));
+    const restore = vi.fn();
+    const client = createFakeArchiveClient(requests);
+    Object.assign(client, {
+      inspectWorkspaceSessionDeletion: inspect,
+      deleteWorkspaceSessions: remove,
+      restoreWorkspace: restore,
+    });
+    setHostRuntimeState(SERVER_ID, {
+      client,
+      connectionStatus: "online",
+      agentDirectoryStatus: "ready",
+      hasEverLoadedAgentDirectory: true,
+      hasEverSettledConnection: true,
+    });
+    useSessionStore.getState().updateSessionServerInfo(SERVER_ID, {
+      serverId: SERVER_ID, hostname: "Local", version: "0.21.2",
+      features: { workspaceArchiveList: true, workspaceRecordCascadeDeletion: true },
+    });
+    useKeyboardShortcutsStore.setState({ commandCenterOpen: true, commandCenterTab: "archived" });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      const view = mountCommandCenter();
+      await resolveArchiveRequest(requests, undefined, {
+        workspaces: [archivedPayload("arch-delete", "Old workspace", "2026-12-01T10:00:00.000Z")],
+        hasMore: false,
+      });
+      const button = await view.findByTestId(`command-center-workspace-${SERVER_ID}:arch-delete-delete`);
+      await userEvent.click(button);
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      expect(remove).not.toHaveBeenCalled();
+      confirm.mockReturnValue(true);
+      await userEvent.click(button);
+      await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith(
+        "arch-delete", [], ["arch-delete"], false, undefined, { deletePlanToken: "review-token" },
+      ));
+      expect(inspect).toHaveBeenCalledWith("arch-delete", undefined, { cascadeRecordsOnly: true });
+      expect(restore).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it("deletes the selected archived agent without restoring its workspace or neighboring chat", async () => {
+    const agent = {
+      id: "archived-target",
+      title: "Archived target",
+      provider: "mock",
+      workspaceId: "active-1",
+      archivedAt: "2026-12-02T11:00:00.000Z",
+      updatedAt: "2026-12-02T11:00:00.000Z",
+    };
+    const prepare = vi.fn(async () => ({
+      plan: {
+        token: "agent-token", agentIds: [agent.id], descendantCount: 0,
+        activeDescendantCount: 0, runningAgentIds: [],
+      },
+      error: null,
+    }));
+    const remove = vi.fn(async () => ({ agentIds: [agent.id], error: null }));
+    const restore = vi.fn();
+    const client = createFakeArchiveClient(requests);
+    Object.assign(client, {
+      fetchAgentHistory: async () => ({
+        entries: [{ agent }, { agent: { ...agent, id: "archived-neighbor", title: "Neighbor" } }],
+        pageInfo: { hasMore: false, nextCursor: null, prevCursor: null },
+      }),
+      fetchAgent: async ({ agentId }: { agentId: string }) => agentId === agent.id ? { agent } : null,
+      prepareAgentRecordDeletion: prepare,
+      cascadeDeleteAgentRecord: remove,
+      restoreWorkspace: restore,
+    });
+    setHostRuntimeState(SERVER_ID, {
+      client, connectionStatus: "online", agentDirectoryStatus: "ready",
+      hasEverLoadedAgentDirectory: true, hasEverSettledConnection: true,
+    });
+    useSessionStore.getState().updateSessionServerInfo(SERVER_ID, {
+      serverId: SERVER_ID, hostname: "Local", version: "0.21.2",
+      features: { workspaceArchiveList: true, archivedAgentsFilter: true, agentRecordCascadeDeletion: true },
+    });
+    routerState.pathname = buildHostWorkspaceRoute(SERVER_ID, "active-1");
+    useKeyboardShortcutsStore.setState({ commandCenterOpen: true, commandCenterTab: "archived" });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      const view = mountCommandCenter();
+      await resolveArchiveRequest(requests, undefined, { workspaces: [], hasMore: false });
+      const button = await view.findByTestId("command-center-archived-agent-archived-target-delete");
+      await userEvent.click(button);
+      await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith(agent.id, "agent-token"));
+      expect(prepare).toHaveBeenCalledExactlyOnceWith(agent.id, "active-1");
+      expect(restore).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+    }
   });
 
   it("inside an active workspace shows Archived agents above Archived workspaces with aligned rails and inline unarchive", async () => {

@@ -1,3 +1,4 @@
+import { ToastProvider } from "@/contexts/toast-context";
 import React from "react";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ArchivedWorkspacePayload } from "@getpaseo/protocol/messages";
@@ -283,7 +284,9 @@ function FullscreenProviders({
     <EnvironmentProviders queryClient={queryClient}>
       <KeyboardShiftProvider>
         <CoreRegistriesProvider>
-          <CommandCenterProvider>{children}</CommandCenterProvider>
+          <ToastProvider>
+            <CommandCenterProvider>{children}</CommandCenterProvider>
+          </ToastProvider>
         </CoreRegistriesProvider>
       </KeyboardShiftProvider>
     </EnvironmentProviders>

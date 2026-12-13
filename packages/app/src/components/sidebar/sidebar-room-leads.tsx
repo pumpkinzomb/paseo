@@ -531,7 +531,9 @@ function LeadRow({
         if (agent.status === "idle" && namedChildren.has(agent.id)) return !done;
         return (buckets[children.indexOf(agent)] === "done") === done;
       })
-      .map((agent) => <LeadWorkRow key={agent.id} agent={agent} serverId={serverId} />);
+      .map((agent) => (
+        <LeadWorkRow key={agent.id} agent={agent} serverId={serverId} completed={done} />
+      ));
   const delegatedBuckets = [
     ...buckets,
     ...subSessions.map(
@@ -625,24 +627,51 @@ function LeadRow({
   );
 }
 
-function LeadWorkRow({ agent, serverId }: { agent: Agent; serverId: string }) {
+function LeadWorkRow({
+  agent,
+  serverId,
+  completed,
+}: {
+  agent: Agent;
+  serverId: string;
+  completed: boolean;
+}) {
+  const { t } = useTranslation();
+  const remove = useDeleteSessionRecord(
+    serverId,
+    completed ? agent.id : undefined,
+    undefined,
+    agent.workspaceId ?? undefined,
+  );
   const open = useCallback(
     () =>
       navigateToAgent({ serverId, agentId: agent.id, workspaceId: agent.workspaceId, pin: true }),
     [serverId, agent.id, agent.workspaceId],
   );
   return (
-    <PressHighlight
-      onPress={open}
-      style={styles.row}
-      testID={`sidebar-lead-work-${serverId}:${agent.id}`}
-    >
-      <Text style={styles.name} numberOfLines={1}>
-        {agent.title || agent.id}
-      </Text>
-    </PressHighlight>
+    <View style={styles.row}>
+      <PressHighlight
+        onPress={open}
+        style={styles.title}
+        testID={`sidebar-lead-work-${serverId}:${agent.id}`}
+      >
+        <Text style={styles.name} numberOfLines={1}>
+          {agent.title || agent.id}
+        </Text>
+      </PressHighlight>
+      {remove ? (
+        <ToolbarButton
+          label={t("sessionRecordDeletion.title")}
+          onPress={remove}
+          testID={`sidebar-lead-work-delete-${serverId}:${agent.id}`}
+        >
+          <DensityIcon icon={Trash2} size="sm" color="foregroundMuted" />
+        </ToolbarButton>
+      ) : null}
+    </View>
   );
 }
+
 const styles = StyleSheet.create((theme) => ({
   group: { paddingLeft: theme.spacing[4] },
   row: {

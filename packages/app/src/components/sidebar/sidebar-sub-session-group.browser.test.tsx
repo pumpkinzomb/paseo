@@ -1344,6 +1344,23 @@ describe("logical lead task hierarchy", () => {
       container.querySelector('[data-testid="sidebar-lead-work-status-lead-b:attention"]'),
     ).toBeNull();
   });
+  it("offers record deletion on a completed direct child, not a running child or its lead", async () => {
+    const { container } = await mountLeads(320, true);
+    const id = "sidebar-lead-work-delete-host:shared-child";
+    expect(container.querySelector(`[data-testid="${id}"]`)).toBeNull();
+    patchLead("shared-child", {
+      status: "closed",
+      requiresAttention: false,
+      turn: { phase: "idle", cancellationRequestId: null },
+    });
+    act(() =>
+      testElement(container, "sidebar-sub-sessions-done-toggle-host:parent:lead:logical-a").click(),
+    );
+    act(() => testElement(container, id).click());
+    expect(actions.removeLead).toHaveBeenCalledExactlyOnceWith("host", "shared-child", "room-source");
+    expect(actions.navigate).not.toHaveBeenCalled();
+  });
+
   it("keeps actual work under its intended lead when another lead prepared its workspace", async () => {
     const { container, records, redraw } = await mountLeads(320, true);
     const index = records.findIndex((item) => item.workspaceId === "room-source");

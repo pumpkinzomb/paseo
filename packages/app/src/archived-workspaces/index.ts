@@ -16,3 +16,4 @@ export {
   useWorkspaceUnarchiving,
 } from "./internal/actions";
 export { toArchiveErrorMessage } from "./internal/errors";
+export { refreshArchivedWorkspaces } from "./internal/live-hosts";

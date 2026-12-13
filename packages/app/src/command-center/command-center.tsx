@@ -35,6 +35,9 @@ import { useTranslation } from "react-i18next";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import ArchiveRestore from "lucide-react-native/icons/archive-restore";
 import X from "lucide-react-native/icons/x";
+import Trash from "lucide-react-native/icons/trash";
+import { DensityIcon } from "@/components/ui/density-icon";
+import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import Check from "lucide-react-native/icons/check";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -43,6 +46,7 @@ import { buildArchivedAgentRows } from "./archive-agents";
 import {
   ARCHIVED_WORKSPACES_LIST_LIMIT,
   openArchivedWorkspace,
+  refreshArchivedWorkspaces,
   toArchiveErrorMessage,
   unarchiveWorkspace,
   useArchivedWorkspaces,
@@ -84,6 +88,8 @@ import { useAggregatedAgents, type AggregatedAgent } from "@/hooks/use-aggregate
 import { allAgentHistoryQueryRootKey } from "@/hooks/agent-history-query-key";
 import { useProjects } from "@/hooks/use-projects";
 import { useTimeAgo } from "@/hooks/use-time-ago";
+import { useDeleteSessionRecord } from "@/hooks/use-delete-session-record";
+import { useDeleteWorkspaceSessions } from "@/hooks/use-delete-workspace-sessions";
 import { useUnarchiveAgent } from "@/hooks/use-unarchive-agent";
 import { createProjectIconTarget } from "@/projects/icon-target";
 import { useProjectIcons } from "@/projects/icons";
@@ -1231,6 +1237,9 @@ interface ArchivedRowFrameProps {
   unarchiveTestID: string;
   unarchiving: boolean;
   onUnarchive(): void;
+  deleteLabel?: string;
+  onDelete?: () => void;
+  deleting?: boolean;
   height: number;
   onSelect(result: CommandCenterResult): void;
   children: ReactNode;
@@ -1245,6 +1254,9 @@ function ArchivedRowFrame({
   unarchiveTestID,
   unarchiving,
   onUnarchive,
+  deleteLabel,
+  onDelete,
+  deleting,
   height,
   onSelect,
   children,
@@ -1278,6 +1290,7 @@ function ArchivedRowFrame({
         size="sm"
         leftIcon={ArchiveRestore}
         loading={unarchiving}
+        disabled={deleting}
         onPress={onUnarchive}
         accessibilityLabel={unarchiveAriaLabel}
         tabIndex={isWeb ? -1 : undefined}
@@ -1287,7 +1300,7 @@ function ArchivedRowFrame({
         {unarchiveLabel}
       </Button>
     ),
-    [onUnarchive, unarchiveAriaLabel, unarchiveLabel, unarchiveTestID, unarchiving],
+    [deleting, onUnarchive, unarchiveAriaLabel, unarchiveLabel, unarchiveTestID, unarchiving],
   );
 
   return (
@@ -1303,7 +1316,21 @@ function ArchivedRowFrame({
       tabIndex={isWeb ? -1 : undefined}
       testID={rowTestID}
       contentStyle={styles.pressRowMain}
-      actions={unarchiveButton}
+      actions={
+        <>
+          {unarchiveButton}
+          {onDelete && deleteLabel ? (
+            <ToolbarButton
+              label={deleteLabel}
+              onPress={onDelete}
+              disabled={deleting || unarchiving}
+              testID={`${rowTestID}-delete`}
+            >
+              <DensityIcon icon={Trash} size="sm" color="foregroundMuted" />
+            </ToolbarButton>
+          ) : null}
+        </>
+      }
     >
       {children}
     </PressRow>
@@ -1325,6 +1352,11 @@ function ArchivedWorkspaceResultRow({
   const toast = useOptionalToast();
   const key = result.id.slice("workspace:".length);
   const unarchiving = useWorkspaceUnarchiving(key);
+  const onDeleted = useCallback(
+    () => refreshArchivedWorkspaces(result.serverId),
+    [result.serverId],
+  );
+  const deletion = useDeleteWorkspaceSessions(result.serverId, result.workspaceId, onDeleted);
 
   const handleUnarchive = useCallback(() => {
     void unarchive().catch((error: unknown) => {
@@ -1347,6 +1379,9 @@ function ArchivedWorkspaceResultRow({
       unarchiveTestID={`command-center-unarchive-${key}`}
       unarchiving={unarchiving}
       onUnarchive={handleUnarchive}
+      deleteLabel={`${t("workspaceSessionDeletion.menu")}: ${result.title}`}
+      onDelete={deletion.remove}
+      deleting={deletion.pending}
       height={height}
       onSelect={onSelect}
     >
@@ -1371,6 +1406,17 @@ function ArchivedAgentResultRow({
     serverId: result.serverId,
     agentId: result.agentId,
   });
+
+  const onDeleted = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: archivedAgentsQueryKey(result.serverId) });
+    refreshArchivedWorkspaces(result.serverId);
+  }, [queryClient, result.serverId]);
+  const remove = useDeleteSessionRecord(
+    result.serverId,
+    result.agentId,
+    onDeleted,
+    result.workspaceId ?? undefined,
+  );
 
   const handleUnarchive = useCallback(() => {
     void (async () => {
@@ -1410,6 +1456,8 @@ function ArchivedAgentResultRow({
       unarchiveTestID={`command-center-unarchive-agent-${result.agentId}`}
       unarchiving={isUnarchiving}
       onUnarchive={handleUnarchive}
+      deleteLabel={`${t("sessionRecordDeletion.title")}: ${result.title}`}
+      onDelete={remove}
       height={height}
       onSelect={onSelect}
     >
