@@ -88,9 +88,11 @@ export async function buildAutomaticProjectDependencyRecipe(
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code === "unsupported_dependency_manager")
       throw new TaskDependencySetupError("recipe_unavailable", (cause as Error).message, { cause });
+    if ((cause as NodeJS.ErrnoException).code === "pnpm_offline_cache_miss")
+      throw new TaskDependencySetupError("donor_invalid", (cause as Error).message, { cause });
     throw new TaskDependencySetupError(
       "donor_invalid",
-      "Automatic donor preparation failed. Use a clean task and verify that the pinned npm dependencies are available in the host cache on compatible storage.",
+      "Automatic donor preparation failed. Use a clean task and verify that the pinned workspace dependencies are available in the host cache on compatible storage.",
       { cause },
     );
   }

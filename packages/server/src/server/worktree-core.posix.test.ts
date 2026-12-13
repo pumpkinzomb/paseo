@@ -2148,6 +2148,28 @@ exit 1
       ).rejects.toBeInstanceOf(MissingCheckoutTargetError);
     });
 
+    test("uses the configured development commit for new work without moving main", async () => {
+      const { tempDir, repoDir, paseoHome } = createGitRepo();
+      cleanupPaths.push(tempDir);
+      const main = git(repoDir, "rev-parse", "HEAD");
+      git(repoDir, "checkout", "-b", "paseo-development");
+      git(repoDir, "commit", "--allow-empty", "--no-gpg-sign", "-m", "development tip");
+      const development = git(repoDir, "rev-parse", "HEAD");
+      git(repoDir, "checkout", "main");
+      git(repoDir, "config", "--local", "paseo.developmentBaseRef", "refs/heads/paseo-development");
+      const result = await createCoreWorktree(
+        { cwd: repoDir, worktreeSlug: "uses-development", paseoHome },
+        createCoreDeps(),
+      );
+      expect(git(result.worktree.worktreePath, "rev-parse", "HEAD")).toBe(development);
+      expect(git(repoDir, "rev-parse", "HEAD")).toBe(main);
+      const explicit = await createCoreWorktree(
+        { cwd: repoDir, worktreeSlug: "explicit-main", refName: "refs/heads/main", paseoHome },
+        createCoreDeps(),
+      );
+      expect(git(explicit.worktree.worktreePath, "rev-parse", "HEAD")).toBe(main);
+    });
+
     test("rejects a blank base instead of branching from the default", async () => {
       const { tempDir, repoDir, paseoHome } = createGitRepo();
       cleanupPaths.push(tempDir);

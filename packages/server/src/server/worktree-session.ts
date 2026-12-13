@@ -52,7 +52,11 @@ const SAFE_GIT_REF_PATTERN = /^[A-Za-z0-9._/-]+$/;
 type EmitSessionMessage = (message: SessionOutboundMessage) => void;
 
 interface CreatePaseoWorktreeInBackgroundDependencies {
-  prepareTaskDependencies?: (workspaceId: string, signal: AbortSignal) => Promise<boolean>;
+  prepareTaskDependencies?: (
+    workspaceId: string,
+    signal: AbortSignal,
+    allowProjectAutomaticDonor?: boolean,
+  ) => Promise<boolean>;
   assertTaskRuntimeReady?: (workspaceId: string) => Promise<void>;
   paseoHome?: string;
   worktreesRoot?: string;
@@ -396,6 +400,8 @@ export async function createPaseoWorktreeWorkflow(
           worktreePath: createdWorktree.worktree.worktreePath,
           workspaceCwd: workspace.cwd,
           requireManagedDependencies: Boolean(workspace.externalOwnerTaskOrigin),
+          managedProjectSetup:
+            workspace.isPaseoOwnedWorktree && workspace.workspacePurpose === "task",
         },
         signal,
       );
@@ -446,8 +452,6 @@ export async function handleWorkspaceSetupStatusRequest(
         };
     }
   }
-
-
 
   dependencies.emit({
     type: "workspace_setup_status_response",
@@ -524,7 +528,12 @@ export async function handleWorkspaceSetupRunRequest(
             slug: basename(worktree.worktreePath),
             worktreePath: worktree.worktreePath,
             workspaceCwd: workspace.cwd,
-            requireManagedDependencies: Boolean(workspace.externalOwnerTaskOrigin || (!consent && workspace.managedDependencyPreparation)),
+            requireManagedDependencies: Boolean(
+              workspace.externalOwnerTaskOrigin ||
+              (!consent && workspace.managedDependencyPreparation),
+            ),
+            managedProjectSetup:
+              workspace.isPaseoOwnedWorktree && workspace.workspacePurpose === "task",
           },
           signal,
         ),
@@ -565,6 +574,7 @@ export async function runWorktreeSetupInBackground(
     worktreePath: string;
     workspaceCwd?: string;
     requireManagedDependencies?: boolean;
+    managedProjectSetup?: boolean;
   },
   signal?: AbortSignal,
 ): Promise<void> {
@@ -604,13 +614,30 @@ export async function runWorktreeSetupInBackground(
         emitSetupProgress("completed", null);
       } else {
         const workspaceCwd = options.workspaceCwd ?? worktree.worktreePath;
-        if (options.requireManagedDependencies) {
-          if (!dependencies.prepareTaskDependencies || !dependencies.assertTaskRuntimeReady ||
-              !(await dependencies.prepareTaskDependencies(workspaceId, signal ?? new AbortController().signal)))
-            throw new Error("External owner task setup requires a verified managed dependency receipt");
+        const configuredCommands = options.requireManagedDependencies
+          ? []
+          : await getWorktreeSetupCommands(workspaceCwd);
+        // The tracked Paseo setup command opts managed tasks into the
+        // native dependency route, not a shell install over an unowned tree.
+        const prepareProjectInDaemon =
+          options.managedProjectSetup &&
+          configuredCommands[0] === "node ./scripts/prepare-worktree-for-development.mjs";
+        if (options.requireManagedDependencies || prepareProjectInDaemon) {
+          if (
+            !dependencies.prepareTaskDependencies ||
+            !dependencies.assertTaskRuntimeReady ||
+            !(await dependencies.prepareTaskDependencies(
+              workspaceId,
+              signal ?? new AbortController().signal,
+              Boolean(prepareProjectInDaemon),
+            ))
+          )
+            throw new Error("Task setup requires a verified managed dependency receipt");
           await dependencies.assertTaskRuntimeReady(workspaceId);
         }
-        const setupCommands = options.requireManagedDependencies ? [] : await getWorktreeSetupCommands(workspaceCwd);
+        const setupCommands = prepareProjectInDaemon
+          ? configuredCommands.slice(1)
+          : configuredCommands;
         const runtimeEnv = await resolveWorktreeRuntimeEnv({
           worktreePath: worktree.worktreePath,
           branchName: worktree.branchName,
@@ -624,6 +651,7 @@ export async function runWorktreeSetupInBackground(
           emitSetupProgress("completed", null);
         } else {
           setupResults = await runWorktreeSetupCommands({
+            commands: setupCommands,
             worktreePath: workspaceCwd,
             branchName: worktree.branchName,
             repoRootPath: options.repoRoot,

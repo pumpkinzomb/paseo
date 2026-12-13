@@ -1,11 +1,11 @@
 {
   "worktree": {
     "setup": [
-      "npm ci",
+      "node ./scripts/prepare-worktree-for-development.mjs",
       "node ./scripts/seed-ios-native-cache.mjs",
       "node ./scripts/seed-worktree-dev-state.mjs",
-      "npm run build:server",
-      "npm run build --workspace=@getpaseo/expo-two-way-audio"
+      "node ./scripts/task-pnpm.mjs run build:server",
+      "node ./scripts/task-pnpm.mjs --filter @getpaseo/expo-two-way-audio run build"
     ]
   },
   "scripts": {
@@ -30,7 +30,7 @@
       "command": "exec node ./scripts/sunny-avatar-preview.mjs --workspace-service"
     },
     "typecheck": {
-      "command": "npm run typecheck"
+      "command": "node ./scripts/task-pnpm.mjs run typecheck"
     }
   }
 }

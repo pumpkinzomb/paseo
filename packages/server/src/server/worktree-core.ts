@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   resolveBaseRefInput,
   resolveRemoteBranchBaseRef,
+  resolveDevelopmentWorktreeBaseRef,
   resolveRepositoryDefaultBaseRef,
   resolveRepositoryDefaultBranch,
 } from "../utils/worktree-base-ref.js";
@@ -114,7 +115,10 @@ async function createWorktreeAtRepositoryRoot(
   let intent = await resolveWorktreeCreationIntent(intentInput, repoRoot, {
     forge: forge.forge,
     forgeService: forge.service,
-    resolveDefaultBaseRef: resolveRepositoryDefaultBaseRef,
+    resolveDefaultBaseRef:
+      intentInput.checkoutSource || intentInput.githubPrNumber !== undefined
+        ? resolveRepositoryDefaultBaseRef
+        : resolveDevelopmentWorktreeBaseRef,
     resolveDefaultBranch: resolveRepositoryDefaultBranch,
     fetchRef: ({ repoRoot: cwd, sources, destination }) =>
       fetchFirstAvailableRef({ cwd, sources, destination }),
@@ -350,7 +354,7 @@ export async function prepareExternalBranchOff(
     {
       forge: forge.forge,
       forgeService: forge.service,
-      resolveDefaultBaseRef: resolveRepositoryDefaultBaseRef,
+      resolveDefaultBaseRef: resolveDevelopmentWorktreeBaseRef,
       resolveDefaultBranch: resolveRepositoryDefaultBranch,
       resolveRemoteBranchBaseRef,
       fetchRef: ({ repoRoot: cwd, sources, destination }) =>

@@ -811,7 +811,17 @@ describe("runWorktreeSetupInBackground", () => {
     }
   });
 
-  function startSubdirectorySetup(command: string) {
+  function startSubdirectorySetup(
+    command: string,
+    managed?: {
+      prepareTaskDependencies: (
+        workspaceId: string,
+        signal: AbortSignal,
+        allowAutomatic?: boolean,
+      ) => Promise<boolean>;
+      assertTaskRuntimeReady: (workspaceId: string) => Promise<void>;
+    },
+  ) {
     const tempDir = realpathSync.native(mkdtempSync(path.join(tmpdir(), "worktree-setup-test-")));
     cleanupPaths.push(tempDir);
     const repoDir = path.join(tempDir, "source");
@@ -832,7 +842,9 @@ describe("runWorktreeSetupInBackground", () => {
       path.join(workspaceCwd, "paseo.json"),
       JSON.stringify({
         worktree: {
-          setup: [command],
+          setup: managed
+            ? ["node ./scripts/prepare-worktree-for-development.mjs", command]
+            : [command],
         },
       }),
     );
@@ -847,6 +859,7 @@ describe("runWorktreeSetupInBackground", () => {
         emit: () => {},
         sessionLogger: createLogger(),
         terminalManager: null,
+        ...managed,
       },
       {
         requestCwd: sourceWorkspaceCwd,
@@ -857,6 +870,7 @@ describe("runWorktreeSetupInBackground", () => {
         slug: "feature-subdirectory-setup",
         worktreePath: worktree.worktreePath,
         workspaceCwd,
+        ...(managed ? { managedProjectSetup: true } : {}),
       },
       controller.signal,
     );
@@ -874,6 +888,29 @@ describe("runWorktreeSetupInBackground", () => {
 
     expect(existsSync(path.join(setup.workspaceCwd, "setup-cwd.txt"))).toBe(true);
     expect(existsSync(path.join(setup.worktreePath, "setup-cwd.txt"))).toBe(false);
+  });
+
+  test("prepares a managed pnpm task in the daemon before any project build commands", async () => {
+    const order: string[] = [];
+    const prepareTaskDependencies = vi.fn(async () => {
+      order.push("prepared");
+      return true;
+    });
+    const assertTaskRuntimeReady = vi.fn(async () => {
+      order.push("verified");
+    });
+    const setup = startSubdirectorySetup("printf ready > built.txt", {
+      prepareTaskDependencies,
+      assertTaskRuntimeReady,
+    });
+    await setup.completion;
+    expect(prepareTaskDependencies).toHaveBeenCalledExactlyOnceWith(
+      "ws-subdirectory-setup",
+      expect.any(AbortSignal),
+      true,
+    );
+    expect(order).toEqual(["prepared", "verified"]);
+    expect(readFileSync(path.join(setup.workspaceCwd, "built.txt"), "utf8")).toBe("ready");
   });
 
   test("teardown stops unfinished setup before removing its workspace", async ({

@@ -77,6 +77,22 @@ PASEO_DEV_RESET_HOME=1 npm run dev            # clear and reseed the derived wor
 
 In Paseo-managed worktree services, use the injected service environment rather than hardcoded root checkout ports.
 
+To pin the branch used for a new worktree when no base was specified, set
+`git config --local paseo.developmentBaseRef refs/heads/<development-branch>`
+in the **registered project checkout**. The branch must already exist locally.
+This does not change the checked-out branch, and a request with an explicit
+revision or change request still wins.
+
+New Paseo worktrees use the pnpm version pinned by their checkout. For a managed
+task, the daemon reuses a verified donor or prepares one from the host's
+existing pnpm cache and the task's committed lockfile. Automatic preparation
+does not download anything or execute dependency lifecycle hooks. If the cache
+is incomplete, seed it using the trusted project's frozen lockfile before retrying.
+An independently created, non-managed development worktree can use the
+project-native setup; that path never creates a managed receipt.
+Use a matching local pnpm binary or populate the pinned Corepack cache if the
+tool is unavailable. Source edits do not need either setup to have completed.
+
 ### Expo Router
 
 Route ownership, startup restore, and native blank-screen gotchas live in

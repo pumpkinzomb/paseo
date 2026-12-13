@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import os from "node:os";
+import { configuredTaskPnpm } from "./task-pnpm.mjs";
 import { promisify } from "node:util";
 import {
   acquireLock,
@@ -28,41 +30,52 @@ const gitEnv = {
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_OPTIONAL_LOCKS: "0",
 };
-const files = ["package-lock.json", "package.json"];
+const npmFiles = ["package-lock.json", "package.json"];
 const jobs = new Map();
 const absent = (error) => error?.code === "ENOENT";
 function unsupported(message) {
   return Object.assign(Error(message), { code: "unsupported_dependency_manager" });
 }
 
-/** Only isolated npm lockfile installs are currently supported. Never infer a
- * package manager from binaries on PATH or execute repository install hooks. */
+/** Freeze all dependency inputs against the selected committed task, without
+ * running workspace scripts or resolving package data from the source checkout. */
 export async function frozenAutomaticDependencyInputs(source) {
   const git = (...args) =>
     run("/usr/bin/git", args, {
       cwd: source,
       env: gitEnv,
       timeout: 10_000,
-      maxBuffer: 8 * 1024 ** 2,
+      maxBuffer: 20 * 1024 ** 2,
     }).then(({ stdout }) => stdout);
-  const listed = (await git("ls-files", "-z")).split("\0");
-  if (listed.some((name) => /(^|\/)(pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|\.npmrc)$/.test(name)))
-    throw unsupported(
-      "Automatic preparation currently supports npm lockfiles without custom package-manager configuration. Use a reviewed donor for this project.",
-    );
+  const listed = (await git("ls-files", "-z")).split("\0").filter(Boolean);
+  const pnpm = listed.includes("pnpm-lock.yaml") && listed.includes("pnpm-workspace.yaml");
+  if (
+    listed.some((name) => /(^|\/)(yarn\.lock|bun\.lockb?|\.?pnpmfile\.[^/]+)$/.test(name)) ||
+    (!pnpm &&
+      listed.some((name) => /(^|\/)(pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc)$/.test(name)))
+  )
+    throw unsupported("Unsupported automatic package manager or custom code/configuration.");
   const inputs = await dependencyInputs(source);
-  if (Object.keys(inputs).sort().join("\0") !== files.join("\0"))
+  const files = Object.keys(inputs).sort();
+  if (!pnpm && files.join("\0") !== npmFiles.join("\0"))
     throw unsupported(
-      "Automatic preparation requires a standalone npm project with only a root package.json and package-lock.json.",
+      "Automatic npm preparation requires a standalone root manifest and lockfile.",
     );
   const revision = (await git("rev-parse", "--verify", "HEAD^{commit}")).trim();
   if (!/^[a-f0-9]{40}$/.test(revision)) throw Error("Invalid dependency source revision");
   const contents = {};
   for (const name of files) {
-    const text = await git("show", revision + ":" + name);
-    if (hash(text) !== inputs[name].sha256 || inputs[name].executable)
+    const body = await git("show", revision + ":" + name);
+    if (
+      hash(body) !== inputs[name].sha256 ||
+      (inputs[name].executable && !(pnpm && name === "packages/cli/bin/paseo"))
+    )
       throw Error("Dependency inputs differ from the task's committed revision");
-    contents[name] = text;
+    contents[name] = body;
+  }
+  if (pnpm) {
+    verifyFrozenPnpmOptions(contents);
+    return { inputs, revision, contents, files, manager: "pnpm" };
   }
   const manifest = JSON.parse(contents["package.json"]);
   const lock = JSON.parse(contents["package-lock.json"]);
@@ -88,7 +101,162 @@ export async function frozenAutomaticDependencyInputs(source) {
         "Automatic preparation only accepts integrity-pinned packages from the public npm registry.",
       );
   }
-  return { inputs, revision, contents };
+  return { inputs, revision, contents, files, manager: "npm" };
+}
+
+function verifyFrozenPnpmOptions(contents) {
+  const packageManager = JSON.parse(contents["package.json"]).packageManager;
+  if (!/^pnpm@\d+\.\d+\.\d+$/u.test(packageManager ?? "") || contents["package-lock.json"])
+    throw unsupported("Automatic pnpm preparation needs one pinned pnpm lockfile.");
+  for (const [name, value] of Object.entries(contents)) {
+    if (!/(^|\/)\.npmrc$/u.test(name)) continue;
+    const root = name === ".npmrc" && /^\s*(?:save-exact=true)?\s*$/u.test(value);
+    const appExample =
+      name === "packages/app/gpui/.npmrc" &&
+      value
+        .split(/\r?\n/u)
+        .every(
+          (line) =>
+            !line.trim() ||
+            line.trim().startsWith("#") ||
+            ["workspaces=false", "legacy-peer-deps=true", "install-links=true"].includes(
+              line.trim(),
+            ),
+        );
+    if (!root && !appExample)
+      throw unsupported("Automatic pnpm preparation does not accept custom npm configuration.");
+  }
+  // Limit automatic setup to declarative workspace configurations. Unknown
+  // options and executable pnpm hooks still require a reviewed explicit donor.
+  const allowed = new Set([
+    "packages",
+    "nodeLinker",
+    "overrides",
+    "onlyBuiltDependencies",
+    "patchedDependencies",
+  ]);
+  const settings = new Map();
+  for (const line of contents["pnpm-workspace.yaml"].split(/\r?\n/u)) {
+    if (!line.trim() || line.startsWith("#")) continue;
+    const match = /^([A-Za-z]+):\s*(.+)$/u.exec(line);
+    if (!match || !allowed.has(match[1]) || settings.has(match[1]))
+      throw unsupported("Unsupported automatic pnpm workspace configuration.");
+    let value;
+    try {
+      value = JSON.parse(match[2]);
+    } catch {
+      throw unsupported("Use a reviewed donor for nonliteral pnpm workspace settings.");
+    }
+    settings.set(match[1], value);
+  }
+  if (
+    !Array.isArray(settings.get("packages")) ||
+    settings
+      .get("packages")
+      .some(
+        (name) =>
+          typeof name !== "string" ||
+          !/^[A-Za-z0-9_*.-]+(?:\/[A-Za-z0-9_*.-]+)*$/u.test(name) ||
+          name.split("/").some((part) => part === "." || part === "..") ||
+          name.includes("node_modules"),
+      )
+  )
+    throw unsupported("Automatic pnpm workspace paths must stay inside the checkout.");
+  if (settings.has("nodeLinker") && settings.get("nodeLinker") !== "hoisted")
+    throw unsupported("Unverified pnpm linker layout; use a reviewed donor.");
+  for (const patch of Object.values(settings.get("patchedDependencies") ?? {}))
+    if (
+      typeof patch !== "string" ||
+      !/^patches-pnpm\/[^/]+\.patch$/u.test(patch) ||
+      !contents[patch]
+    )
+      throw unsupported("The pnpm patch must be a tracked in-tree dependency input.");
+  if (
+    !/^lockfileVersion:\s*['"]?9\.0['"]?\s*$/mu.test(contents["pnpm-lock.yaml"]) ||
+    /(?:^|[\s,{])(?:tarball|directory|repo|git):/mu.test(contents["pnpm-lock.yaml"]) ||
+    /(?:^|\s)(?:file|portal|git\+https?|git\+ssh|github):/mu.test(contents["pnpm-lock.yaml"])
+  )
+    throw unsupported(
+      "Automatic preparation needs the standard pnpm lock graph without external source inputs.",
+    );
+}
+
+/** pnpm's hoisted layout can leave redundant nested .bin aliases to packages
+ * which are hoisted out of that subtree. Only remove in-tree, dangling aliases
+ * made in our own scratch tree; never repair a live checkout or accept escapes. */
+async function clearDanglingPnpmAliases(root) {
+  async function visit(directory) {
+    for (const item of await fs.readdir(directory, { withFileTypes: true })) {
+      const target = path.join(directory, item.name);
+      if (item.isDirectory()) await visit(target);
+      if (
+        !item.isSymbolicLink() ||
+        path.basename(directory) !== ".bin" ||
+        !path.relative(root, directory).split(path.sep).includes("node_modules")
+      )
+        continue;
+      const link = await fs.readlink(target);
+      const relative = path.relative(root, path.resolve(directory, link));
+      if (
+        path.isAbsolute(link) ||
+        relative === ".." ||
+        relative.startsWith(".." + path.sep) ||
+        path.isAbsolute(relative)
+      )
+        throw Error("Installed pnpm binary alias escapes the private donor");
+      try {
+        await fs.realpath(target);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        await fs.unlink(target);
+      }
+    }
+  }
+  await visit(root);
+}
+
+async function installPnpm(root, signal) {
+  signal.throwIfAborted();
+  const originalHome = os.homedir();
+  const home = path.join(root, ".pnpm-private");
+  await fs.mkdir(home, { mode: 0o700 });
+  try {
+    const runPnpm = await configuredTaskPnpm(root, root, {
+      PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+      HOME: home,
+      LANG: "C",
+      CI: "true",
+      COREPACK_HOME: path.join(originalHome, ".cache", "node", "corepack"),
+      NPM_CONFIG_USERCONFIG: "/dev/null",
+      NPM_CONFIG_GLOBALCONFIG: "/dev/null",
+    });
+    signal.throwIfAborted();
+    await runPnpm(
+      [
+        "install",
+        "--offline",
+        "--frozen-lockfile",
+        "--ignore-scripts",
+        "--ignore-pnpmfile",
+        "--package-import-method=copy",
+        "--store-dir",
+        path.join(originalHome, "Library", "pnpm", "store"),
+      ],
+      { signal },
+    );
+  } catch (error) {
+    const output = String(error?.stdout ?? "").concat("\n", String(error?.stderr ?? ""));
+    if (output.includes("ERR_PNPM_NO_OFFLINE_TARBALL"))
+      throw Object.assign(
+        new Error(
+          "The pinned pnpm cache is incomplete. Seed it from the frozen project lock before retrying automatic setup.",
+        ),
+        { code: "pnpm_offline_cache_miss", cause: error },
+      );
+    throw error;
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+  }
 }
 
 async function defaultInstaller(root, signal) {
@@ -131,7 +299,7 @@ async function defaultInstaller(root, signal) {
 
 export async function automaticProjectDependencyDonor(
   { source, releases, repository, signal = new AbortController().signal },
-  { install = defaultInstaller } = {},
+  { install } = {},
 ) {
   const frozen = await frozenAutomaticDependencyInputs(source);
   await privateDirectory(releases);
@@ -139,7 +307,8 @@ export async function automaticProjectDependencyDonor(
   if (process.platform === "darwin" && taskStat.dev !== poolStat.dev)
     throw Error("The task and its automatic donor cache must be on the same volume");
   const id =
-    "npm-" +
+    frozen.manager +
+    "-" +
     hash(
       JSON.stringify({
         repository,
@@ -154,7 +323,7 @@ export async function automaticProjectDependencyDonor(
   const key = root;
   const verify = async () => {
     const manifest = await readJson(path.join(root, "release.json"));
-    for (const name of files)
+    for (const name of frozen.files)
       if (JSON.stringify(manifest.entries?.[name]) !== JSON.stringify(frozen.inputs[name]))
         throw Error("Cached donor dependency input differs");
     const donor = { id, digest: manifestDigest(manifest) };
@@ -182,17 +351,25 @@ export async function automaticProjectDependencyDonor(
       if (after) return after;
       await assertDiskReserve(source, 8 * 1024 ** 3);
       scratch = await fs.mkdtemp(path.join(releases, ".preparing-"));
-      for (const name of files)
-        await fs.writeFile(path.join(scratch, name), frozen.contents[name], {
+      for (const name of frozen.files) {
+        const target = path.join(scratch, name);
+        await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+        await fs.writeFile(target, frozen.contents[name], {
           flag: "wx",
-          mode: 0o600,
+          mode: frozen.inputs[name].executable ? 0o700 : 0o600,
         });
+      }
       signal.throwIfAborted();
-      await install(scratch, signal);
+      await (install ?? (frozen.manager === "pnpm" ? installPnpm : defaultInstaller))(
+        scratch,
+        signal,
+      );
       signal.throwIfAborted();
+      if (frozen.manager === "pnpm") await clearDanglingPnpmAliases(scratch);
+      await assertDiskReserve(source, 8 * 1024 ** 3);
       await detachStagingHardlinks(scratch);
       const entries = await scanRelease(scratch);
-      for (const name of files)
+      for (const name of frozen.files)
         if (entries[name]?.sha256 !== frozen.inputs[name].sha256)
           throw Error("Frozen dependency input changed during install");
       const manifest = {

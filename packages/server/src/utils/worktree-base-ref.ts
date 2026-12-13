@@ -128,6 +128,23 @@ export async function resolveRepositoryDefaultBaseRef(
 ): Promise<string | null> {
   return defaultRef(cwd, await readRefs(cwd, git), git);
 }
+/** An owner's repository-local development branch is only a branch-off default.
+ * It does not affect tracking, PR bases, explicit targets or existing worktrees. */
+export async function resolveDevelopmentWorktreeBaseRef(
+  cwd: string,
+  git: RunGitCommand = runGitCommand,
+): Promise<string | null> {
+  const configured = await git(["config", "--local", "--get-all", "paseo.developmentBaseRef"], {
+    cwd,
+    acceptExitCodes: [0, 1],
+  });
+  if (configured.exitCode === 1) return resolveRepositoryDefaultBaseRef(cwd, git);
+  const ref = configured.stdout.trim();
+  if (!/^refs\/heads\/[^\s]+$/u.test(ref) || isInvalidBaseInput(ref))
+    throw new Error("paseo.developmentBaseRef must name one exact local branch (refs/heads/...)");
+  return resolveBaseRefInput(cwd, ref, git);
+}
+
 function isInvalidBaseInput(input: string): boolean {
   return (
     input === "HEAD" || input.endsWith("/HEAD") || input.includes("..") || input.includes("@{")

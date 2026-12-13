@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   refreshRemoteBaseRef,
   resolveBaseRefInput,
+  resolveDevelopmentWorktreeBaseRef,
   resolveRepositoryDefaultBaseRef,
 } from "./worktree-base-ref.js";
 
@@ -50,6 +51,16 @@ describe("worktree base refs", () => {
     ]) {
       await expect(resolveBaseRefInput(repo, input)).rejects.toThrow("Base branch not found");
     }
+  });
+
+  it("uses an explicitly configured local development base without changing repository or explicit defaults", async () => {
+    git(repo, "branch", "current-development");
+    git(repo, "config", "--local", "paseo.developmentBaseRef", "refs/heads/current-development");
+    expect(await resolveDevelopmentWorktreeBaseRef(repo)).toBe("refs/heads/current-development");
+    expect(await resolveRepositoryDefaultBaseRef(repo)).toBe("refs/heads/main");
+    expect(await resolveBaseRefInput(repo, "refs/heads/main")).toBe("refs/heads/main");
+    git(repo, "config", "--local", "paseo.developmentBaseRef", "refs/heads/missing");
+    await expect(resolveDevelopmentWorktreeBaseRef(repo)).rejects.toThrow("Base branch not found");
   });
 
   it("accepts tags and commit IDs after branch resolution", async () => {

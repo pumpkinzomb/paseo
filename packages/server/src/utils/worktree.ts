@@ -731,12 +731,13 @@ export async function runWorktreeSetupCommands(options: {
   branchName: string;
   repoRootPath?: string;
   runtimeEnv?: WorktreeRuntimeEnv;
+  commands?: readonly string[];
   signal?: AbortSignal;
   onEvent?: (event: WorktreeSetupCommandProgressEvent) => void;
   prepareCommand?: PrepareWorktreeLifecycleCommand;
 }): Promise<WorktreeSetupCommandResult[]> {
   // Read paseo.json from the worktree (it will have the same content as the source repo)
-  const setupCommands = await getWorktreeSetupCommands(options.worktreePath);
+  const setupCommands = options.commands ?? await getWorktreeSetupCommands(options.worktreePath);
   if (setupCommands.length === 0) {
     return [];
   }

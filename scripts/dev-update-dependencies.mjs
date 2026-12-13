@@ -18,7 +18,9 @@ export function isDependencyInput(name) {
     /(^|\/)patches(?:-pnpm)?\//.test(name) ||
     /(^|\/)(?:\.?lefthook(?:-local)?\.(?:yml|yaml|json|toml))$/.test(name) ||
     name.startsWith(".lefthook/") ||
-    name === "scripts/postinstall-patches.mjs"
+    name === "scripts/postinstall-patches.mjs" ||
+    name === "packages/cli/bin/paseo" ||
+    name === "packages/react-native-enriched-markdown/postinstall.mjs"
   );
 }
 function safeRelative(name) {
@@ -66,12 +68,18 @@ export async function dependencyInputs(source) {
   const usesPnpm = /^pnpm@\d+\.\d+\.\d+$/.test(rootManifest.packageManager ?? "");
   if (usesPnpm) {
     if (!result["pnpm-lock.yaml"] || !result["pnpm-workspace.yaml"] || result["package-lock.json"])
-      throw new Error("Pinned pnpm requires tracked workspace and lock files without a competing npm root lock");
-  } else if (!result["package-lock.json"] || result["pnpm-lock.yaml"] || result["pnpm-workspace.yaml"]) {
+      throw new Error(
+        "Pinned pnpm requires tracked workspace and lock files without a competing npm root lock",
+      );
+  } else if (
+    !result["package-lock.json"] ||
+    result["pnpm-lock.yaml"] ||
+    result["pnpm-workspace.yaml"]
+  ) {
     throw new Error("Frozen npm inputs require package-lock.json and no competing pnpm graph");
   }
-  // This repository's only dependency-mutating lifecycle hook is reviewed here.
-  // A new/custom hook needs a clean install, not guessed transitive script inputs.
+  // Recognize only named, reviewed lifecycle hooks. The offline donor does
+  // not run them; hashing the tracked script prevents reusing changed inputs.
   for (const name of files.filter(
     (file) => !dependencyPath(file) && /(^|\/)package\.json$/.test(file),
   )) {
@@ -92,6 +100,12 @@ export async function dependencyInputs(source) {
           ((hook === "postinstall" &&
             pkg.scripts[hook] === "node scripts/postinstall-patches.mjs") ||
             (hook === "prepare" && pkg.scripts[hook] === "lefthook install --force"))
+        ) &&
+        !(
+          name === "packages/react-native-enriched-markdown/package.json" &&
+          hook === "postinstall" &&
+          pkg.scripts[hook] === "node postinstall.mjs" &&
+          result["packages/react-native-enriched-markdown/postinstall.mjs"]
         )
       )
         throw Object.assign(new Error(`Unreviewed dependency lifecycle hook: ${name} ${hook}`), {
@@ -454,7 +468,11 @@ export async function prepareDependencies({
         .map((key) => [key, value[key]]),
     );
   let metadataEquivalence;
-  if (canonical(actual) !== canonical(expected) && metadataEquivalentDependencies && !actual["pnpm-lock.yaml"]) {
+  if (
+    canonical(actual) !== canonical(expected) &&
+    metadataEquivalentDependencies &&
+    !actual["pnpm-lock.yaml"]
+  ) {
     metadataEquivalence = await proveDependencyMetadataEquivalence({
       source,
       donorRevision: verified.manifest.sourceRevision,

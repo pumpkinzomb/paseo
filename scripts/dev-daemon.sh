@@ -26,7 +26,8 @@ export PASEO_CORS_ORIGINS="${PASEO_CORS_ORIGINS:-*}"
 export PASEO_NODE_INSPECT="${PASEO_NODE_INSPECT:---inspect=0}"
 
 if [ "${PASEO_SKIP_DEV_SERVER_BUILD:-0}" = "1" ]; then
-  exec npm run dev:server:watch
+  exec node "$SCRIPT_DIR/task-pnpm.mjs" run dev:server:watch
 fi
 
-exec sh -c 'npm run build:server-deps && npm run dev:server:watch'
+node "$SCRIPT_DIR/task-pnpm.mjs" run build:server-deps
+exec node "$SCRIPT_DIR/task-pnpm.mjs" run dev:server:watch

@@ -12481,8 +12481,8 @@ export class Session {
         paseoHome: this.paseoHome,
         worktreesRoot: this.worktreesRoot,
         createPaseoWorktree: (workflowInput) => this.createPaseoWorktree(workflowInput),
-        prepareTaskDependencies: (workspaceId, signal) =>
-          this.prepareTaskDependencies(workspaceId, signal),
+        prepareTaskDependencies: (workspaceId, signal, allowProjectAutomaticDonor) =>
+          this.prepareTaskDependencies(workspaceId, signal, undefined, allowProjectAutomaticDonor),
         assertTaskRuntimeReady: (workspaceId) =>
           assertManagedTaskRuntimeReady(this.workspaceRegistry, this.serverId, workspaceId),
         warmWorkspaceGitData: (workspace) => this.warmWorkspaceGitDataForWorkspace(workspace),
@@ -12561,8 +12561,8 @@ export class Session {
               (persistedAutonomousDependencyFailure(workspace) ? "failed" : undefined),
             running: this.workspaceSetupRuntime.isRunning(workspace.workspaceId),
           }),
-        prepareTaskDependencies: (workspaceId, signal) =>
-          this.prepareTaskDependencies(workspaceId, signal),
+        prepareTaskDependencies: (workspaceId, signal, allowProjectAutomaticDonor) =>
+          this.prepareTaskDependencies(workspaceId, signal, undefined, allowProjectAutomaticDonor),
         assertTaskRuntimeReady: (workspaceId) =>
           assertManagedTaskRuntimeReady(this.workspaceRegistry, this.serverId, workspaceId),
         startWorkspaceSetup: (workspaceId, operation) =>
