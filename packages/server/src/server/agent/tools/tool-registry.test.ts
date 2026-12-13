@@ -1,3 +1,10 @@
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ProjectRegistry, WorkspaceRegistry } from "../../workspace-registry.js";
+import { OwnerDelegatedOperationControl } from "../owner-delegated-operation-control.js";
+import { captureDelegatedWorkspaceReadPin } from "./delegated-workspace-files.js";
+import { workerWorkspaceReads } from "./worker-workspace-read.js";
 import { DAEMON_PERMISSIONS } from "@getpaseo/protocol/messages";
 import pino from "pino";
 import { describe, expect, test } from "vitest";
@@ -37,6 +44,7 @@ function createMinimalDeps(
     executePluginTool: async () => ({ text: "ok" }),
   } as unknown as AgentManager;
   const agentStorage = {
+    get: async () => null,
     getAgent: async () => null,
     listAgents: async () => [],
   } as unknown as AgentStorage;
@@ -275,4 +283,68 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
       expect(["daemon.read", "workspace.read"]).toContain(tool.permission);
     }
   });
+});
+
+test("assigned scratch worker reads fresh original files through the authenticated local MCP tool", async (t) => {
+  const folder = await mkdtemp(join(await realpath(tmpdir()), "paseo-worker-original-read-"));
+  t.onTestFinished(async () => { await rm(folder, { recursive: true, force: true }); });
+  const original = join(folder, "original");
+  const snapshot = join(folder, "snapshot");
+  await mkdir(original);
+  await mkdir(snapshot);
+  await writeFile(join(original, "model.ts"), "export const model = 'fresh-original';\n");
+  await writeFile(join(snapshot, "model.ts"), "export const model = 'stale-snapshot';\n");
+  const serverId = "this-host";
+  const workerId = "research-worker";
+  const leadId = "owner-linked-lead";
+  const sourceTarget = { projectId: "gauntlet", workspaceId: "original-workspace" };
+  const records = new Map<string, { id: string; workspaceId: string; cwd: string; labels: Record<string, string> }>([
+    [leadId, { id: leadId, workspaceId: "lead-space", cwd: folder, labels: { "paseo.role": "assistant" } }],
+    [workerId, { id: workerId, workspaceId: "scratch-space", cwd: snapshot, labels: { "paseo.parent-agent-id": leadId } }],
+  ]);
+  const agentManager = { getAgent: (id: string) => records.get(id), getPluginTools: () => [] } as unknown as AgentManager;
+  const projectRegistry = { get: async () => ({ archivedAt: null }) } as unknown as ProjectRegistry;
+  const workspaceRegistry = {
+    get: async (id: string) => id === sourceTarget.workspaceId
+      ? { cwd: original, projectId: "gauntlet", archivedAt: null }
+      : { cwd: folder, projectId: "assistant", archivedAt: null },
+  } as unknown as WorkspaceRegistry;
+  const owner = () => true;
+  const control = new OwnerDelegatedOperationControl<() => boolean, string>({
+    serverId,
+    verifiedOwner: (value) => value === owner,
+    boundAgentId: (id) => id === leadId ? id : null,
+    registeredLead: async (id) => id === leadId,
+    registeredTarget: async (target) => target.projectId === sourceTarget.projectId && target.workspaceId === sourceTarget.workspaceId,
+    captureWorkspaceTarget: async (scope) => captureDelegatedWorkspaceReadPin({ projectRegistry, workspaceRegistry }, scope.target),
+  });
+  const accepted = await control.issue(owner, {
+    action: "workspace.files.read",
+    subject: { originServerId: serverId, originAgentId: leadId },
+    target: { destinationServerId: serverId, ...sourceTarget },
+  }, 30000);
+  await control.adopt(owner, accepted.grant, accepted.credential);
+  const catalog = createPaseoToolCatalog(createMinimalDeps({
+    agentManager, workspaceRegistry, projectRegistry,
+    callerAgentId: workerId, agentCallerBound: true, serverId,
+    delegatedOperationControl: control,
+  }));
+  const read = () => catalog.executeTool("inspect_workspace_files", {
+    ...sourceTarget, query: { kind: "read", relativePath: "model.ts", startLine: 1 },
+  });
+  await expect(read()).rejects.toThrow("No current read scope");
+  workerWorkspaceReads(agentManager).bind({
+    workerId, leadId, workerWorkspaceId: "scratch-space", leadWorkspaceId: "lead-space", ...sourceTarget,
+  });
+  const opened = await read();
+  expect(JSON.stringify(opened.structuredContent)).toContain("fresh-original");
+  expect(JSON.stringify(opened.structuredContent)).not.toContain("stale-snapshot");
+  await expect(catalog.executeTool("inspect_workspace_files", {
+    ...sourceTarget, workspaceId: "scratch-space", query: { kind: "read", relativePath: "model.ts", startLine: 1 },
+  })).rejects.toThrow("No current read scope");
+  records.get(workerId)!.labels["paseo.parent-agent-id"] = "different-parent";
+  await expect(read()).rejects.toThrow("No current read scope");
+  records.get(workerId)!.labels["paseo.parent-agent-id"] = leadId;
+  expect(control.revoke(owner, accepted.grant.grantId)).toBe(true);
+  await expect(read()).rejects.toThrow();
 });

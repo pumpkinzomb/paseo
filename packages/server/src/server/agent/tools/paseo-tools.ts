@@ -8,6 +8,7 @@ import { join as pathJoin } from "node:path";
 import { startPinnedDelegatedWorkspaceScript } from "./delegated-workspace-script.js";
 import { editDelegatedWorkspaceFile } from "./delegated-workspace-edit.js";
 import { inspectDelegatedWorkspaceFiles } from "./delegated-workspace-files.js";
+import { workerWorkspaceReads, type WorkerWorkspaceReadBinding } from "./worker-workspace-read.js";
 import { inspectLocalProject } from "./inspect-local-project.js";
 import { depositPassiveLeadNote, listPassiveLeadNotes } from "../passive-lead-notes.js";
 import type { OwnerDelegatedOperationControl } from "../owner-delegated-operation-control.js";
@@ -1764,8 +1765,15 @@ function createToolCatalog(
   const managementAssignmentIdSchema = z.uuid().optional().describe(
     "When working on a tracked assignment from a linked managing Lead, use the exact management assignment ID carried by the incoming Paseo message. Never infer or copy a previous ID. Local-only; this routes status, not authority.",
   );
+  const workerReadTargetSchema = z.strictObject({
+    projectId: z.string().min(1).max(256),
+    workspaceId: z.string().min(1).max(256),
+  }).optional().describe(
+    "Direct read-only worker only: the exact local original workspace the Lead already has owner-granted read access to. The worker reads via inspect_workspace_files without changing its cwd or receiving any write grant.",
+  );
   const agentToAgentInputSchema = {
     ...canonicalCreateAgentFields,
+    readWorkspace: workerReadTargetSchema,
     managementAssignmentId: managementAssignmentIdSchema,
     replacesAgentId: z
       .string()
@@ -1794,6 +1802,7 @@ function createToolCatalog(
   const legacyAgentToAgentInputSchema = {
     ...commonCreateAgentFields,
     ...legacyCreateAgentPlacementFields,
+    readWorkspace: workerReadTargetSchema,
     replacesAgentId: agentToAgentInputSchema.replacesAgentId,
     managementAssignmentId: managementAssignmentIdSchema,
     notifyOnFinish: agentToAgentInputSchema.notifyOnFinish,
@@ -2780,13 +2789,22 @@ function createToolCatalog(
     async ({ serverId, projectId, workspaceId, query }, context) => {
       const { delegatedOperationControl: control, projectRegistry, workspaceRegistry } = options;
       const destination = serverId ?? options.serverId;
-      if (!destination || !control || !callerAgentId || scope !== "agent" ||
-          !(await authenticatedProjectLeadForDelegation()))
+      if (!destination || !control || !callerAgentId || scope !== "agent")
         throw new PaseoToolInputError("An authenticated Lead and project read access are required.");
+      const readTarget = { projectId, workspaceId };
+      const inherited = destination === options.serverId && options.agentCallerBound && !options.voiceOnly
+        ? workerWorkspaceReads(agentManager).find(callerAgentId, readTarget)
+        : null;
+      const readerIsCurrent = async () => inherited
+        ? workerReadBindingCurrent(inherited)
+        : authenticatedProjectLeadForDelegation();
+      if (!(await readerIsCurrent()))
+        throw new PaseoToolInputError("No current read scope for this Lead or assigned worker.");
+      const principal = inherited?.leadId ?? callerAgentId;
 
       const ensureReply = async (reply: { projectId: string; workspaceId: string;
         result: z.infer<typeof DelegatedWorkspaceFilesResultSchema> }) => {
-        if (!(await authenticatedProjectLeadForDelegation()) || context.signal?.aborted ||
+        if (!(await readerIsCurrent()) || context.signal?.aborted ||
             reply.projectId !== projectId || reply.workspaceId !== workspaceId ||
             reply.result.kind !== query.kind || reply.result.relativePath !== query.relativePath)
           throw new PaseoToolInputError("The read scope changed during inspection.");
@@ -2824,7 +2842,7 @@ function createToolCatalog(
 
       // Older destination hosts and explicit exact grants keep their existing path.
       const reply = await control.runForBoundAgent(
-        callerAgentId,
+        principal,
         {
           action: "workspace.files.read",
           target: { destinationServerId: destination, projectId, workspaceId },
@@ -2838,6 +2856,8 @@ function createToolCatalog(
             const result = await inspectDelegatedWorkspaceFiles({
               projectRegistry, workspaceRegistry, signal,
               assertGrant: () => {
+                if (inherited && !workerReadBindingLive(inherited))
+                  throw new PaseoToolInputError("The worker's read assignment is no longer active.");
                 const pin = control.workspaceGrantPin(credential, granted, "workspace.files.read");
                 if (!pin) throw new PaseoToolInputError("A current exact owner read grant is required.");
                 return pin;
@@ -3482,6 +3502,31 @@ function createToolCatalog(
     return Boolean(project && project.archivedAt === null);
   }
 
+  function workerReadBindingLive(binding: WorkerWorkspaceReadBinding): boolean {
+    if (!options.serverId || workerWorkspaceReads(agentManager).find(binding.workerId, binding) !== binding)
+      return false;
+    const lead = agentManager.getAgent(binding.leadId);
+    const worker = agentManager.getAgent(binding.workerId);
+    const parent = worker && getParentAddressFromLabels(worker.labels, options.serverId);
+    return Boolean(lead && worker && lead.lifecycle !== "closed" && worker.lifecycle !== "closed" &&
+      !lead.owner && !worker.owner && isIndependentLead(lead) && !isIndependentLead(worker) &&
+      lead.workspaceId === binding.leadWorkspaceId && worker.workspaceId === binding.workerWorkspaceId &&
+      parent?.serverId === options.serverId && parent.agentId === lead.id);
+  }
+
+  async function workerReadBindingCurrent(binding: WorkerWorkspaceReadBinding): Promise<boolean> {
+    if (!workerReadBindingLive(binding)) return false;
+    const [leadWorkspace, savedLead, savedWorker] = await Promise.all([
+      options.workspaceRegistry?.get(binding.leadWorkspaceId),
+      agentStorage.get(binding.leadId),
+      agentStorage.get(binding.workerId),
+    ]);
+    const leadProject = leadWorkspace ? await options.projectRegistry?.get(leadWorkspace.projectId) : null;
+    return Boolean(!savedLead?.archivedAt && !savedWorker?.archivedAt &&
+      leadWorkspace && leadWorkspace.archivedAt === null && !leadWorkspace.untrustedSource &&
+      leadProject && leadProject.archivedAt === null && workerReadBindingLive(binding));
+  }
+
   async function ownerProjectWorkerMode(
     resolved: ResolvedCreateAgentToolArgs,
     provider: string,
@@ -3587,6 +3632,26 @@ function createToolCatalog(
     verifyPreviousWorker?: () => Promise<void>,
   ) {
     const { parsedArgs } = resolvedArgs;
+    const readWorkspace = resolvedArgs.kind === "agent-scoped"
+      ? resolvedArgs.parsedArgs.readWorkspace : undefined;
+    const leadId = callerAgentId;
+    const localServerId = options.serverId;
+    const control = options.delegatedOperationControl;
+    const validateReadGrant = async () => {
+      if (!readWorkspace) return;
+      if (!leadId || !localServerId || !control || resolvedArgs.detached ||
+          parsedArgs.background || parsedArgs.taskKind !== "read-only" ||
+          !(await authenticatedProjectLeadForDelegation()))
+        throw new PaseoToolInputError("Assign existing workspace reads only to a directly owned read-only worker.");
+      await control.runForBoundAgent(leadId, {
+        action: "workspace.files.read",
+        target: { ...readWorkspace, destinationServerId: localServerId },
+      }, async (credential, granted) => {
+        if (!control.workspaceGrantPin(credential, granted, "workspace.files.read"))
+          throw new PaseoToolInputError("The Lead lacks a current owner grant for this exact workspace.");
+      });
+    };
+    await validateReadGrant();
     const assignmentId = resolvedArgs.kind === "agent-scoped"
       ? resolvedArgs.parsedArgs.managementAssignmentId : undefined;
     const assignment = assignmentId ? await trustedWorkerAssignment(assignmentId) : undefined;
@@ -3649,6 +3714,16 @@ function createToolCatalog(
         remoteManagementAssignment: assignment?.remote,
         beforeInitialPrompt: async () => {
           await verifyPreviousWorker?.();
+          if (readWorkspace && leadId && createdAgentId) {
+            await validateReadGrant();
+            const leadWorkspaceId = agentManager.getAgent(leadId)?.workspaceId;
+            const workerWorkspaceId = agentManager.getAgent(createdAgentId)?.workspaceId;
+            if (!leadWorkspaceId || !workerWorkspaceId)
+              throw new PaseoToolInputError("The exact worker workspace is unavailable.");
+            workerWorkspaceReads(agentManager).bind({
+              ...readWorkspace, leadId, workerId: createdAgentId, leadWorkspaceId, workerWorkspaceId,
+            });
+          }
           if (assignment && !(await workerAssignmentCurrent(assignment, createdAgentId)))
             throw new PaseoToolInputError("The management assignment is no longer active.");
           if (
@@ -3661,9 +3736,14 @@ function createToolCatalog(
         },
         provider: parsedArgs.provider,
         title: parsedArgs.title,
-        initialPrompt: isolated
-          ? developmentTaskPrompt(isolated, parsedArgs.initialPrompt)
-          : parsedArgs.initialPrompt,
+        initialPrompt: readWorkspace
+          ? "Use inspect_workspace_files for the original read-only workspace with projectId " +
+            JSON.stringify(readWorkspace.projectId) + " and workspaceId " +
+            JSON.stringify(readWorkspace.workspaceId) + ". Omit serverId. Do not copy or use the native shell for the original files.\n\n" +
+            parsedArgs.initialPrompt
+          : isolated
+            ? developmentTaskPrompt(isolated, parsedArgs.initialPrompt)
+            : parsedArgs.initialPrompt,
         config: inheritedConfig,
         cwd: placement.cwd,
         workspaceId: placement.workspaceId,
@@ -3684,6 +3764,7 @@ function createToolCatalog(
         callerContext,
       },
     ).catch((error: unknown) => {
+      if (readWorkspace && createdAgentId) workerWorkspaceReads(agentManager).unbind(createdAgentId);
       const detail = error instanceof Error ? error.message : String(error);
       if (!isolated) {
         if (!verifyPreviousWorker || !createdAgentId) throw error;
@@ -3696,6 +3777,8 @@ function createToolCatalog(
       );
     });
 
+    if (readWorkspace && createdAgentId && !initialPromptStarted)
+      workerWorkspaceReads(agentManager).unbind(createdAgentId);
     // Return immediately for async creation.
     const currentSnapshot = agentManager.getAgent(snapshot.id) ?? snapshot;
     const completionGuidance =
