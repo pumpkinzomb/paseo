@@ -204,6 +204,10 @@ function entry(
     parentWorkspaceId: "parent",
     currentBranch: workspaceId,
     statusBucket,
+    waitingOn: 0,
+    heartbeatCount: 0,
+    createdAt: null,
+    lastUserMessageAt: null,
     sessionCount: 1,
     statusEnteredAt: null,
     archivingAt: null,
@@ -1357,7 +1361,11 @@ describe("logical lead task hierarchy", () => {
       testElement(container, "sidebar-sub-sessions-done-toggle-host:parent:lead:logical-a").click(),
     );
     act(() => testElement(container, id).click());
-    expect(actions.removeLead).toHaveBeenCalledExactlyOnceWith("host", "shared-child", "room-source");
+    expect(actions.removeLead).toHaveBeenCalledExactlyOnceWith(
+      "host",
+      "shared-child",
+      "room-source",
+    );
     expect(actions.navigate).not.toHaveBeenCalled();
   });
 

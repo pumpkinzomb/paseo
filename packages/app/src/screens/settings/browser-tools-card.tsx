@@ -1,11 +1,12 @@
-import React, { useCallback } from "react";
+import React, { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { settingsStyles } from "@/styles/settings";
+import { SettingsCard, SettingsRow } from "@/components/settings";
+import { useSettingsRowLayout } from "@/components/settings/row-density";
 import {
   createBrowserToolsPatch,
   getBrowserToolsCardState,
@@ -14,6 +15,7 @@ import {
 
 export function BrowserToolsOptInCard({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
+  const layout = useSettingsRowLayout();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const { config, patchConfig } = useDaemonConfig(serverId);
   const state = getBrowserToolsCardState({ isConnected, config });
@@ -38,25 +40,30 @@ export function BrowserToolsOptInCard({ serverId }: { serverId: string }) {
     [mutation],
   );
 
+  const hint = useMemo(
+    () => (
+      <View>
+        <Text style={layout.hint}>{state.warning}</Text>
+        {mutationView.loadingText ? (
+          <Text style={layout.hint} testID="host-page-browser-tools-loading">
+            {mutationView.loadingText}
+          </Text>
+        ) : null}
+      </View>
+    ),
+    [layout.hint, mutationView.loadingText, state.warning],
+  );
+
   if (!state.isVisible) return null;
 
   return (
-    <View style={settingsStyles.card} testID="host-page-browser-tools-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>{state.title}</Text>
-          <Text style={settingsStyles.rowHint}>{state.warning}</Text>
-          {mutationView.loadingText ? (
-            <Text style={settingsStyles.rowHint} testID="host-page-browser-tools-loading">
-              {mutationView.loadingText}
-            </Text>
-          ) : null}
-          {mutationView.errorText ? (
-            <Text style={settingsStyles.rowError} testID="host-page-browser-tools-error">
-              {mutationView.errorText}
-            </Text>
-          ) : null}
-        </View>
+    <SettingsCard testID="host-page-browser-tools-card">
+      <SettingsRow
+        label={state.title}
+        hint={hint}
+        error={mutationView.errorText ?? undefined}
+        errorTestID="host-page-browser-tools-error"
+      >
         <Switch
           value={state.isEnabled}
           onValueChange={handleValueChange}
@@ -64,7 +71,7 @@ export function BrowserToolsOptInCard({ serverId }: { serverId: string }) {
           accessibilityLabel="Enable browser tools"
           testID="host-page-browser-tools-switch"
         />
-      </View>
-    </View>
+      </SettingsRow>
+    </SettingsCard>
   );
 }

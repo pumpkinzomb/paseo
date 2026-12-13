@@ -6,7 +6,6 @@ import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
 import { StyleSheet } from "react-native-unistyles";
 import { isWeb } from "@/constants/platform";
-import { sidebarWorkspaceRowStyles } from "@/components/sidebar/sidebar-workspace-row-content";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { density, densityIconBox } from "@/styles/density";
 
@@ -16,33 +15,28 @@ import { density, densityIconBox } from "@/styles/density";
  * set of its own. Sitting under a column of rows, anything it does differently reads as a mistake
  * rather than as a distinction.
  *
- * `indented` because the two groupings disagree: status rows sit on their header's label rail and
- * project rows sit flush, so the caller says which list this row is ending. The indent itself is
- * the workspace row's, imported rather than re-derived.
  */
 export function SidebarGroupToggleRow({
   expanded,
   onPress,
-  indented = false,
   label: labelOverride,
   testID,
 }: {
   expanded: boolean;
   onPress: () => void;
-  indented?: boolean;
   label?: string;
   testID: string;
 }) {
   const { t } = useTranslation();
-  const label = labelOverride ??
+  const label =
+    labelOverride ??
     t(expanded ? "sidebar.workspace.actions.showLess" : "sidebar.workspace.actions.showMore");
   const rowStyle = useCallback(
     ({ hovered = false, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.row,
-      indented && sidebarWorkspaceRowStyles.rowIndented,
       hovered && !pressed && styles.rowHovered,
     ],
-    [indented],
+    [],
   );
 
   return (

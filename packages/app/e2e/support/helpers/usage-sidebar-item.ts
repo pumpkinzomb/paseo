@@ -372,38 +372,6 @@ export async function expectEveryPinnedValueShown(page: Page): Promise<void> {
   for (const value of await pinned.all()) await expect(value).toBeInViewport();
 }
 
-/** Drags the docked sidebar's edge to a page x; the sidebar stops at its own minimum and maximum. */
-export async function resizeSidebarTo(page: Page, x: number): Promise<void> {
-  const handle = page.getByTestId("left-sidebar-resize-handle");
-  const box = (await handle.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(x, box.y + box.height / 2, { steps: 10 });
-  await page.mouse.up();
-}
-
-function pinnedValue(page: Page, text: string): Locator {
-  const item = usageItem(page);
-  // The item also holds hidden copies of its values that it measures, without the test id.
-  return item.getByTestId("sidebar-usage-pinned-value").and(item.getByText(text, { exact: true }));
-}
-
-/** One pinned value, by its text, can be seen. */
-export async function expectPinnedValueShown(page: Page, text: string): Promise<void> {
-  await expect(pinnedValue(page, text)).toBeInViewport();
-}
-
-/** One pinned value, by its text, is cut off past the summary's last line. */
-export async function expectPinnedValueCutOff(page: Page, text: string): Promise<void> {
-  await expect(pinnedValue(page, text)).not.toBeInViewport();
-}
-
-/** Every pinned value can be seen: none is cut off at the end of the Usage item. */
-export async function expectEveryPinnedValueShown(page: Page): Promise<void> {
-  const pinned = usageItem(page).getByTestId("sidebar-usage-pinned-value");
-  for (const value of await pinned.all()) await expect(value).toBeInViewport();
-}
-
 /** With the Usage item off in the sidebar, the footer has no Usage item, only the Usage icon. */
 export async function expectNoUsageItem(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="sidebar-usage"]:visible')).toHaveCount(0);

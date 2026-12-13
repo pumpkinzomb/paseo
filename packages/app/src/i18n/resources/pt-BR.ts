@@ -119,7 +119,6 @@ export const ptBR: TranslationResources = {
       archivedCut: "Os {{count}} mais recentes. Digite para pesquisar.",
       archivedMatchesCut: "{{count}} resultados mais recentes. Refine a busca.",
       tabs: {
-        archived: "Arquivo",
         all: "Tudo",
         workspaces: "Espaços de trabalho",
         archived: "Arquivados",

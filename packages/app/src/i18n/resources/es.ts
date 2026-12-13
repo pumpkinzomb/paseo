@@ -119,7 +119,6 @@ export const es: TranslationResources = {
       archivedCut: "Se muestran los {{count}} más recientes. Escribe para buscar.",
       archivedMatchesCut: "{{count}} resultados más recientes. Escribe más.",
       tabs: {
-        archived: "Archivo",
         all: "Todo",
         workspaces: "Espacios de trabajo",
         archived: "Archivados",

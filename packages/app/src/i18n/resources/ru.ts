@@ -119,7 +119,6 @@ export const ru: TranslationResources = {
       archivedCut: "Показаны последние {{count}}. Введите запрос.",
       archivedMatchesCut: "Последние {{count}} совпадений. Уточните запрос.",
       tabs: {
-        archived: "Архив",
         all: "Все",
         workspaces: "Рабочие пространства",
         archived: "Архив",

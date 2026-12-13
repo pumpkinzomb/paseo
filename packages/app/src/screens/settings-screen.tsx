@@ -763,14 +763,16 @@ function DesktopAppUpdateRow() {
     [downloadPercent, readyUpdateVersion, statusText, t],
   );
 
+  const connectedAppVersionStatus = useMemo(() => <ConnectedAppVersionStatus />, []);
+
   if (!isDesktopApp) {
     return null;
   }
 
   return (
     <>
-      <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-        <ConnectedAppVersionStatus />
+      <View style={settingsStyles.rowBorder}>
+        <SettingsRow hint={connectedAppVersionStatus} />
       </View>
       <SettingsRow
         label={t("settings.about.releaseChannel.label")}

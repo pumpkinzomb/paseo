@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 import type { FileReadResult } from "@getpaseo/client/internal/daemon-client";
-import { useMarkdownSource } from "./images";
+import { useMarkdownSource, type MarkdownImageContext } from "./images";
 
 const { persist } = vi.hoisted(() => ({
   // Simulate a desktop file bridge that never finishes a write.
@@ -25,11 +25,7 @@ const png = Uint8Array.from(
 );
 const message = "Saved reply\n\n![Browser capture](file://" + path + ")";
 
-function ExistingMessage({
-  client,
-}: {
-  client?: { readFile: (cwd: string, path: string) => Promise<FileReadResult> };
-}) {
+function ExistingMessage({ client }: { client?: MarkdownImageContext["client"] }) {
   const { markdown, imageSources } = useMarkdownSource(message, {
     workspaceRoot: "/project",
     serverId: "local-server",
@@ -37,7 +33,18 @@ function ExistingMessage({
   });
   // Same decoded URL passed to the production Markdown engine.
   const preview = Object.keys(imageSources).find((url) => markdown.includes(url));
-  return <>{preview ? <img alt="Browser capture" src={preview} /> : null}</>;
+  return preview ? <img alt="Browser capture" src={preview} /> : null;
+}
+
+function makeReadClient(
+  readFile: (cwd: string, filePath: string) => Promise<FileReadResult>,
+): NonNullable<MarkdownImageContext["client"]> {
+  return {
+    readFile,
+    async readFileConditional(cwd, filePath) {
+      return { status: "modified", ...(await readFile(cwd, filePath)) };
+    },
+  };
 }
 
 it("reopens an existing session screenshot even if the native attachment bridge hangs", async () => {
@@ -48,7 +55,7 @@ it("reopens an existing session screenshot even if the native attachment bridge 
   const root = createRoot(container);
   const revoke = vi.spyOn(URL, "revokeObjectURL");
   const readFile = vi.fn(
-    async (): Promise<FileReadResult> => ({
+    async (_cwd: string, _path: string): Promise<FileReadResult> => ({
       kind: "image",
       path,
       mime: "image/png",
@@ -57,7 +64,7 @@ it("reopens an existing session screenshot even if the native attachment bridge 
       modifiedAt: "2026-12-04T10:00:32.620Z",
     }),
   );
-  const client = { readFile };
+  const client = makeReadClient(readFile);
   const show = (node: React.ReactNode) =>
     act(() => root.render(<QueryClientProvider client={queryClient}>{node}</QueryClientProvider>));
   const imageLoaded = () => expect.poll(() => container.querySelector("img")?.naturalWidth).toBe(1);

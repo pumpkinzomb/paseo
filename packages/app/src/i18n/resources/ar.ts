@@ -118,7 +118,6 @@ export const ar: TranslationResources = {
       archivedCut: "يظهر أحدث {{count}}. اكتب للبحث في الكل.",
       archivedMatchesCut: "يظهر أحدث {{count}} نتيجة. اكتب المزيد للتضييق.",
       tabs: {
-        archived: "الأرشيف",
         all: "الكل",
         workspaces: "مساحات العمل",
         archived: "المؤرشفة",

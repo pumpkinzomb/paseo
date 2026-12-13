@@ -117,7 +117,6 @@ export const en = {
       archivedCut: "Latest {{count}} shown. Type to search all.",
       archivedMatchesCut: "Latest {{count}} matches shown. Type more to narrow.",
       tabs: {
-        archived: "Archived",
         all: "All",
         workspaces: "Workspaces",
         archived: "Archived",

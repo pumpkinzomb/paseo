@@ -22,11 +22,21 @@ export function buildArchivedAgentRows(input: {
       agent.serverLabel,
       agent.projectPlacement?.workspaceName || agent.projectPlacement?.projectName,
       agent.provider,
-    ].filter(Boolean).join(" · ");
-    if (!input.matchedByHost && input.query.trim() && !textFieldsMatchClass(input.query, [title, subtitle])) {
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    if (
+      !input.matchedByHost &&
+      input.query.trim() &&
+      !textFieldsMatchClass(input.query, [title, subtitle])
+    ) {
       continue;
     }
-    const target = { serverId: agent.serverId, workspaceId: agent.workspaceId, agentId: agent.id };
+    const target = {
+      serverId: agent.serverId,
+      workspaceId: agent.workspaceId ?? null,
+      agentId: agent.id,
+    };
     byId.set(id, {
       kind: "archived-agent",
       id,

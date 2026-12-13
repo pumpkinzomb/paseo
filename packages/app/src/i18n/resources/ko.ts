@@ -118,7 +118,6 @@ export const ko: TranslationResources = {
       archivedCut: "최근 {{count}}개 표시 중. 입력하여 전체 검색.",
       archivedMatchesCut: "최근 일치 {{count}}개 표시 중. 더 입력해 좁히세요.",
       tabs: {
-        archived: "보관함",
         all: "전체",
         workspaces: "워크스페이스",
         archived: "보관됨",

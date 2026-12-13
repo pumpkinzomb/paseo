@@ -118,7 +118,6 @@ export const zhCN: TranslationResources = {
       archivedCut: "显示最近 {{count}} 个。输入以搜索全部。",
       archivedMatchesCut: "显示最近 {{count}} 个匹配项。继续输入以缩小范围。",
       tabs: {
-        archived: "归档",
         all: "全部",
         workspaces: "工作区",
         archived: "已归档",

@@ -49,7 +49,7 @@ import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { defaultHostAppearance } from "@/hosts/appearance";
-import { SidebarModelProvider, useSidebarModel } from "@/components/sidebar/sidebar-model";
+import { SidebarModelProvider, useSidebarListModel } from "@/components/sidebar/sidebar-model";
 import { useSidebarSubSessionChildren } from "@/components/sidebar/sidebar-sub-sessions-context";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
@@ -331,6 +331,12 @@ function renderSidebarFrame(root: Root, counts: RenderCounts) {
   root.render(<SidebarFrameProbe counts={counts} />);
 }
 
+function projectWorkspaceIds(
+  projects: readonly { workspaces: readonly { workspaceId: string }[] }[],
+) {
+  return projects.flatMap((project) => project.workspaces.map((item) => item.workspaceId));
+}
+
 describe("sidebar workspace render isolation", () => {
   let root: Root | null = null;
   let container: HTMLElement | null = null;
@@ -377,22 +383,15 @@ describe("sidebar workspace render isolation", () => {
         name: "main",
       }),
     ];
-    act(() => seedRuntimeWorkspaces(SERVER_ID, new Map(rows.map((entry) => [entry.id, entry]))));
+    const entries = new Map(rows.map((entry) => [entry.id, entry]));
+    act(() => seedRuntimeWorkspaces(SERVER_ID, entries));
     const { result } = renderHook(
-      () => ({ model: useSidebarModel(), nested: useSidebarSubSessionChildren() }),
+      () => ({ model: useSidebarListModel(), nested: useSidebarSubSessionChildren() }),
       { wrapper: ({ children }) => <SidebarModelProvider active>{children}</SidebarModelProvider> },
     );
     const { model, nested } = result.current;
-    expect(
-      model.allProjects.some((project) =>
-        project.workspaces.some((item) => item.workspaceId === "child"),
-      ),
-    ).toBe(true);
-    expect(
-      model.projects
-        .flatMap((project) => project.workspaces.map((item) => item.workspaceId))
-        .sort(),
-    ).toEqual(["standalone", "sunny"]);
+    expect(projectWorkspaceIds(model.allProjects)).toContain("child");
+    expect(projectWorkspaceIds(model.projects).sort()).toEqual(["standalone", "sunny"]);
     expect(nested.get(SERVER_ID + ":sunny")?.map((item) => item.workspaceId)).toEqual(["child"]);
   });
 

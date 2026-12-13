@@ -2,6 +2,7 @@ import { expect, test, type Page } from "../support/fixtures";
 import { declineExternalConnectionsInFixture } from "../support/helpers/decline-external-connections";
 import { gotoAppShell } from "../support/helpers/app";
 import { seedWorkspace } from "../support/helpers/seed-client";
+import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { getServerId } from "../support/helpers/server-id";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 

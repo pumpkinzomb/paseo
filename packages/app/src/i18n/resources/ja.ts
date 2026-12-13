@@ -119,7 +119,6 @@ export const ja: TranslationResources = {
       archivedCut: "最新{{count}}件を表示中。入力してすべて検索。",
       archivedMatchesCut: "最新{{count}}件の一致を表示中。さらに入力して絞り込み。",
       tabs: {
-        archived: "アーカイブ",
         all: "すべて",
         workspaces: "ワークスペース",
         archived: "アーカイブ済み",

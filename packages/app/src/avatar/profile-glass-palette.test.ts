@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { REGISTERED_THEMES } from "@/styles/theme";
-import { buildPluginTheme } from "@/plugins/themes";
+import { buildPluginTheme } from "@/plugins/themes/palette";
 import { contrastRatio } from "@/utils/color";
 import { profileGlassPalette } from "./profile-glass-palette";
 

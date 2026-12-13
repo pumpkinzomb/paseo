@@ -464,15 +464,10 @@ function ProjectWorkerDelegationSettings({
       testID="project-worker-delegation"
     >
       <View style={settingsStyles.card}>
-        <View style={settingsStyles.row}>
-          <View style={styles.workerDelegationDescription}>
-            <Text style={settingsStyles.rowTitle}>
-              {t("settings.project.workerDelegation.toggle")}
-            </Text>
-            <Text style={settingsStyles.rowHint}>
-              {t("settings.project.workerDelegation.hint")}
-            </Text>
-          </View>
+        <SettingsRow
+          label={t("settings.project.workerDelegation.toggle")}
+          hint={t("settings.project.workerDelegation.hint")}
+        >
           <Switch
             testID="project-worker-write"
             accessibilityLabel={t("settings.project.workerDelegation.toggle")}
@@ -480,7 +475,7 @@ function ProjectWorkerDelegationSettings({
             disabled={disabled || mutation.isPending}
             onValueChange={mutation.mutate}
           />
-        </View>
+        </SettingsRow>
       </View>
       {mutation.isError ? (
         <Alert
@@ -490,6 +485,38 @@ function ProjectWorkerDelegationSettings({
         />
       ) : null}
     </SettingsGroup>
+  );
+}
+
+function ProjectAccountRolloverRow({
+  provider,
+  hint,
+  accessibilityLabel,
+  enabled,
+  disabled,
+  onChange,
+}: {
+  provider: string;
+  hint: string;
+  accessibilityLabel: string;
+  enabled: boolean;
+  disabled: boolean;
+  onChange: (change: { provider: string; enabled: boolean }) => void;
+}) {
+  const onValueChange = useCallback(
+    (next: boolean) => onChange({ provider, enabled: next }),
+    [onChange, provider],
+  );
+  return (
+    <SettingsRow label={provider} hint={hint}>
+      <Switch
+        testID={`account-rollover-${provider}`}
+        accessibilityLabel={accessibilityLabel}
+        value={enabled}
+        disabled={disabled}
+        onValueChange={onValueChange}
+      />
+    </SettingsRow>
   );
 }
 
@@ -535,19 +562,15 @@ function ProjectAccountRolloverSettings({
       <View style={settingsStyles.card}>
         {pools.map(([provider, pool]) =>
           pool && pool.order.length >= 2 ? (
-            <View key={provider} style={settingsStyles.row}>
-              <View style={{ flex: 1 }}>
-                <Text style={settingsStyles.rowTitle}>{provider}</Text>
-                <Text style={settingsStyles.rowHint}>{pool.order.join(" → ")}</Text>
-              </View>
-              <Switch
-                testID={`account-rollover-${provider}`}
-                accessibilityLabel={`${t("settings.project.accountRollover.title")}: ${provider}`}
-                value={pool.enabled !== false}
-                disabled={disabled || mutate.isPending}
-                onValueChange={(enabled) => mutate.mutate({ provider, enabled })}
-              />
-            </View>
+            <ProjectAccountRolloverRow
+              key={provider}
+              provider={provider}
+              hint={pool.order.join(" → ")}
+              accessibilityLabel={`${t("settings.project.accountRollover.title")}: ${provider}`}
+              enabled={pool.enabled !== false}
+              disabled={disabled || mutate.isPending}
+              onChange={mutate.mutate}
+            />
           ) : null,
         )}
       </View>
@@ -1367,7 +1390,6 @@ function ScriptEditModal({ script, onChange, onCancel, onSave }: ScriptEditModal
 }
 
 const styles = StyleSheet.create((theme) => ({
-  workerDelegationDescription: { flex: 1 },
   noTargetContainer: {
     padding: theme.spacing[4],
     alignItems: "flex-start",

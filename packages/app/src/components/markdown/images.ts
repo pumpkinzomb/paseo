@@ -85,7 +85,9 @@ function useMarkdownObjectUrls(entries: readonly { key: string; blob: Blob }[]) 
 }
 
 export interface MarkdownImageContext {
-  client?: (Pick<DaemonClient, "readFileConditional"> & Partial<Pick<DaemonClient, "readFile">>) | null;
+  client?:
+    | (Pick<DaemonClient, "readFileConditional"> & Partial<Pick<DaemonClient, "readFile">>)
+    | null;
   workspaceRoot?: string;
   serverId?: string;
   filePath?: string;
@@ -168,7 +170,8 @@ export function useMarkdownSource(
         ? {
             readFileConditional: (cwd, path, readOptions) =>
               cacheClient.readFileConditional(cwd, path, readOptions),
-            readImageBytes: (cwd, path) => workspaceImageReadCache.read(cacheClient, cwd, path, context.serverId),
+            readImageBytes: (cwd, path) =>
+              workspaceImageReadCache.read(cacheClient, cwd, path, context.serverId),
             persist: persistAttachmentFromBytes,
           }
         : null,
@@ -182,7 +185,7 @@ export function useMarkdownSource(
       unavailableMessage: "Image unavailable",
     });
   });
-  const results = useFetchQueries(
+  const results = useFetchQueries<FilePreview>(
     acquisitions.map((acquisition, index) => ({
       queryKey: ["markdownImage", clientScope, acquisition?.key ?? sources[index]],
       // A known host with no client stays pending rather than exposing a prior client's preview.
@@ -251,7 +254,8 @@ export function useMarkdownSource(
   );
   results.forEach(({ data }, index) => {
     const key = acquisitions[index]?.key;
-    const uri = data?.kind === "stored" ? data.uri : key ? objectUrls.get(key) : undefined;
+    const bytesUri = key ? objectUrls.get(key) : undefined;
+    const uri = data?.kind === "stored" ? data.uri : bytesUri;
     if (uri) resolved.set(sources[index]!, uri);
   });
   const displayUrls = sources.map(
@@ -278,7 +282,8 @@ export function useMarkdownSource(
       url: displayUrls[index],
       acquisitionFailed: results[index].isError,
       decodeFailed: !preDecodedFlags[index] && decoded[index].isError,
-      decoded: Boolean(displayUrls[index]) && (preDecodedFlags[index] || decoded[index].data === true),
+      decoded:
+        Boolean(displayUrls[index]) && (preDecodedFlags[index] || decoded[index].data === true),
     }),
   );
   const unavailableImages = new Set(
