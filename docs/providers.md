@@ -149,8 +149,12 @@ review remains available. If an eligible request is still pending, its linked ma
 can list and resolve that exact request without changing its input or saving a Cursor
 “Always allow” grant.
 
-In-scope reads, searches, edits, builds and shell actions can use the guarded workspace
-tool, rather than accepting opaque provider-native calls. Vendor-native actions without
+For ordinary already-authorized local file work in Auto review, use the guarded
+workspace tool with `fileAction`: list, read, create, replace, copy, or delete.
+This reuses the active project authorization instead of asking Cursor to run a
+native shell command. Manual review does not inject this automatic routing.
+In-scope searches, builds, and other eligible actions can use its existing
+command input rather than accepting opaque provider-native calls. Vendor-native actions without
 verified targets or enforced execution boundaries, unknown tools, user choices and mode
 changes are not auto-accepted. This does not extend permissions to another host or provider.
 Cursor's legacy blanket Auto Accept setting is not used by this review path.

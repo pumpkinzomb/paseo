@@ -3,6 +3,7 @@ import { dispatchTrackedRemoteWorkspaceTask } from "../remote-workspace-task-dis
 import type { ManagementAssignmentPin } from "../finish-subscriptions/index.js";
 import { bindManagementAssignmentTurn, managementAssignmentTurnMatches, pinLinkedLocalManagementAssignment, validateLinkedLocalManagementAssignment } from "../finish-subscriptions/internal/management-admission.js";
 import { runReviewedMacWorkspaceCommand } from "../providers/workspace-command-review.js";
+import { compileWorkspaceFileAction, workspaceFileActionSchema } from "../providers/workspace-file-actions.js";
 import { homedir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { startPinnedDelegatedWorkspaceScript } from "./delegated-workspace-script.js";
@@ -2161,13 +2162,16 @@ function createToolCatalog(
     {
       title: "Run a command inside your authorized local workspace",
       description:
-        "Run an edit, build or test confined to your registered trusted workspace or the local project selected by the authenticated owner for this active turn. Use this instead of a native shell to avoid repetitive approval for in-workspace work. Project files only; no network, outside writes, other-host paths, or inherited credentials. An outside access failure is not an approval; explain the new scope before asking.",
+        "For ordinary local files, set fileAction to list, read, create, replace, copy, or delete with exact relative paths; no shell command needed. Otherwise run an edit, build or test confined to your registered trusted workspace or the local project selected by the authenticated owner for this active turn. Use this instead of a native shell to avoid repetitive approval for in-workspace work. Project files only; no network, outside writes, other-host paths, or inherited credentials. An outside access failure is not an approval; explain the new scope before asking.",
       inputSchema: z.strictObject({
-        command: z.string().trim().min(1).max(8192),
+        command: z.string().trim().min(1).max(8192).optional(),
+        fileAction: workspaceFileActionSchema.optional(),
         projectTaskId: z.uuid().optional(),
       }),
     },
-    async ({ command, projectTaskId }, context) => {
+    async ({ command, fileAction, projectTaskId }, context) => {
+      if ((command === undefined) === (fileAction === undefined))
+        throw new PaseoToolInputError("Provide exactly one of fileAction or command.");
       const lead = resolveCallerAgent();
       if (
         !options.agentCallerBound ||
@@ -2204,7 +2208,7 @@ function createToolCatalog(
         workspaceRoot,
         cwd: scope?.root ?? lead.cwd,
         ...(scope ? { expectedProjectIdentity: scope.identity } : {}),
-        command,
+        command: fileAction ? compileWorkspaceFileAction(fileAction) : command!,
         signal: context.signal,
         ownerAuthorizedWorkspace: () => {
           const latest = resolveCallerAgent();

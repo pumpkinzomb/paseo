@@ -1929,16 +1929,25 @@ describe("ACPAgentSession Zed parity", () => {
     }
   });
 
-  test.each(["agent", "plan", "ask"] as const)(
-    "uses the live Cursor %s mode for the authenticated workspace runner",
-    async (mode) => {
+  test.each([
+    ["agent", "auto_review", true],
+    ["agent", "manual", false],
+    ["plan", "auto_review", false],
+    ["ask", "auto_review", false],
+  ] as const)(
+    "honors Cursor %s and %s for an authenticated workspace file operation",
+    async (mode, approvalMode, automatic) => {
       const config = withRuntimePaseoMcpServer({
         config: { provider: "acp", cwd: "/workspace" },
         agentId: "test-lead",
         mcpBaseUrl: "http://localhost:6768/mcp/agents",
         mcpAuthToken: "fixture-token",
       });
-      const session = createSessionWithConfig({ ...config, usageProvider: "cursor" });
+      const session = createSessionWithConfig({
+        ...config,
+        usageProvider: "cursor",
+        providerOptions: { cursor_approval_mode: approvalMode },
+      });
       const internals = asInternals<ACPSessionInternals>(session);
       internals.sessionId = "session-1";
       internals.activeForegroundTurnId = "turn-1";
@@ -1963,14 +1972,14 @@ describe("ACPAgentSession Zed parity", () => {
         ],
       });
       const [card] = session.getPendingPermissions();
-      if (mode !== "agent") {
+      if (!automatic) {
         expect(card).toBeDefined();
         await session.respondToPermission(card!.id, { behavior: "deny" });
       } else {
         expect(card).toBeUndefined();
       }
       await expect(response).resolves.toEqual({
-        outcome: { outcome: "selected", optionId: mode === "agent" ? "once" : "reject" },
+        outcome: { outcome: "selected", optionId: automatic ? "once" : "reject" },
       });
     },
   );
@@ -4640,6 +4649,35 @@ describe("ACPAgentSession", () => {
 
     resolvePrompt({ stopReason: "end_turn" });
   });
+
+  test.each(["auto_review", "manual"] as const)(
+    "uses scoped workspace routing guidance only in Cursor %s mode",
+    async (approvalMode) => {
+      const config = withRuntimePaseoMcpServer({
+        config: { provider: "acp", cwd: "/workspace" },
+        agentId: "test-lead",
+        mcpBaseUrl: "http://localhost:6768/mcp/agents",
+        mcpAuthToken: "fixture-token",
+      });
+      const session = createSessionWithConfig({
+        ...config,
+        usageProvider: "cursor",
+        providerOptions: { cursor_approval_mode: approvalMode },
+      });
+      const rpc = vi.fn(async (_request: unknown) => ({ stopReason: "end_turn" as const }));
+      const internals = asInternals<ACPSessionInternals>(session);
+      internals.sessionId = "file-test";
+      internals.connection = openPromptConnection(rpc);
+      asInternals<ACPConfiguredOverrideInternals>(session).currentMode = "agent";
+      await session.startTurn("Read notes.txt");
+      const { prompt } = rpc.mock.lastCall![0] as { prompt: Array<{ text: string }> };
+      expect(prompt.some(({ text }) => text?.startsWith("[Paseo workspace policy]"))).toBe(
+        approvalMode === "auto_review",
+      );
+      expect(prompt.at(-1)?.text).toBe("Read notes.txt");
+      await vi.waitFor(() => expect(internals.activeForegroundTurnId).toBeNull());
+    },
+  );
 
   test("Cursor Lead sends distinct audience guidance for owner and colleague in the same session", async () => {
     const session = createSessionWithConfig({ provider: "custom-cursor", usageProvider: "cursor" });
