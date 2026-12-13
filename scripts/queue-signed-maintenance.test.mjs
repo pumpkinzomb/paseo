@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { finishQueuedMaintenance, updateBlocker } from "./queue-signed-maintenance.mjs";
+
+const idle = { agents: [{ id: "lead", status: "idle" }], permits: [], terminals: [] };
+const ready = { state: "complete", revision: "exact" };
+
+function fixture(snapshots) {
+  const calls = [];
+  const events = [];
+  let i = 0;
+  return {
+    calls,
+    events,
+    port: {
+      assertCurrentPlan: async () => calls.push("assert"),
+      inventory: async () => snapshots[i++],
+      report: (event) => events.push(event),
+      waitForChange: async () => true,
+      requestNormalQuit: async () => calls.push("quit"),
+      daemonRunning: async () => true,
+      stopNormally: async () => calls.push("stop"),
+      applyExactlyOnce: async () => {
+        calls.push("apply");
+        return ready;
+      },
+      open: async () => calls.push("open"),
+      verify: async (result, ids) => {
+        assert.equal(result, ready);
+        assert.deepEqual(ids, ["lead"]);
+        calls.push("verify");
+      },
+    },
+  };
+}
+
+test("does not shut down its requesting agent; quits then applies exactly once after it returns", async () => {
+  const f = fixture([{ ...idle, agents: [{ id: "lead", status: "running" }] }, idle, idle]);
+  assert.equal(await finishQueuedMaintenance(f.port), ready);
+  assert.deepEqual(f.events, [{ state: "waiting", kind: "active sessions", count: 1 }]);
+  assert.deepEqual(f.calls, ["assert", "assert", "quit", "stop", "apply", "open", "verify"]);
+});
+
+test("retained terminal blocks before GUI quit without trying to close it", async () => {
+  const f = fixture([{ ...idle, terminals: [{ id: "terminal" }] }]);
+  f.port.waitForChange = async () => false;
+  await assert.rejects(
+    () => finishQueuedMaintenance(f.port),
+    /Deferred before shutdown: terminals/,
+  );
+  assert.deepEqual(f.calls, ["assert"]);
+});
+
+test("new work after GUI quit leaves the existing daemon running and reopens the old app", async () => {
+  const f = fixture([idle, { ...idle, permits: [{}] }]);
+  await assert.rejects(() => finishQueuedMaintenance(f.port), /Work changed before shutdown/);
+  assert.deepEqual(f.calls, ["assert", "quit", "open"]);
+});
+
+test("unavailable inventory and pending review fail closed", () => {
+  assert.throws(
+    () => updateBlocker({ ...idle, terminals: null }),
+    /Unconfirmed terminal inventory/,
+  );
+  assert.deepEqual(updateBlocker({ ...idle, permits: [{}] }), {
+    kind: "pending approval",
+    count: 1,
+  });
+});
+
+test("an ambiguous native result is not retried, reopened, or reported as completion", async () => {
+  const f = fixture([idle, idle]);
+  f.port.applyExactlyOnce = async () => {
+    f.calls.push("apply");
+    throw Error("Inspect journal");
+  };
+  await assert.rejects(() => finishQueuedMaintenance(f.port), /Inspect journal/);
+  assert.deepEqual(f.calls, ["assert", "quit", "stop", "apply"]);
+});

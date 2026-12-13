@@ -425,12 +425,12 @@ it("uses a labelled upgrade action with restart accessibility and a disabled pen
   view.style.width = "220px";
   const button = bounds(view, "local-app-update-restart").element;
   expect(button.textContent).toBe("업데이트");
-  expect(button.getAttribute("aria-label")).toBe("업데이트를 적용하고 앱을 재시작합니다");
+  expect(button.getAttribute("aria-label")).toBe(i18n.t("localAppUpdate.restartHint"));
   await page.screenshot({ element: view });
   await page.getByTestId("local-app-update-restart").hover();
   await expect
     .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
-    .toBe("업데이트를 적용하고 앱을 재시작합니다");
+    .toBe(i18n.t("localAppUpdate.restartHint"));
   await Promise.allSettled(document.getAnimations().map((animation) => animation.finished));
   await page.getByTestId("app-version-label").hover();
   await expect.poll(() => document.querySelector('[role="tooltip"]')).toBeNull();

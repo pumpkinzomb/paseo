@@ -38,6 +38,24 @@ own the signed approval and verification; no renderer-selected path or shutdown
 request is accepted. If completion is uncertain inspect the journal, never retry
 Apply merely because launch or the response failed.
 
+### Queue an approved install from a running Lead
+
+Once the exact signed candidate and reviewed plan are staged, use
+`node scripts/queue-signed-maintenance.mjs queue TOKEN PLAN_SHA256`. The
+queue starts a separate macOS login-session job. A successful queue response
+only means that job was registered; finish the requesting turn and check
+the job's JSONL status for the exact installed revision.
+
+The job waits for active turns, pending approvals and workspace terminals
+before requesting normal app quit. A remaining terminal is a preflight
+blocker, not something to leave running through `--keep-terminals` or close
+automatically. Close only the task's own reviewed idle terminal before asking
+for the install; leave unrelated or unknown terminal work alone.
+The job rechecks the same daemon and plan, then uses an unforced normal daemon
+stop and the exact signed launcher. It reports completion only after the
+signed install receipt, daemon response and preserved session IDs agree. An
+ambiguous native result is never retried automatically.
+
 ### Finalize a managed release after the app is back
 
 Verify the exact installed revision and released transaction before launching the
