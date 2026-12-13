@@ -485,7 +485,23 @@ function configureOpenCodeProviderStub(
     if (!entry) throw new Error(`Provider ${opts.provider} is not configured`);
     return entry;
   });
-  stub.listModels.mockResolvedValue([]);
+  // Keep orchestration tests behind the same exact model check as production.
+  // This catalog belongs to the fixture, not to the developer's installed providers.
+  const modelIdsByProvider = new Map<AgentProvider, readonly string[]>([
+    ["claude", ["claude-sonnet-4-20250514", "sonnet"]],
+    ["codex", ["gpt-5.4"]],
+    ["opencode", ["gpt-5.4"]],
+  ]);
+  if (options.customOpenCodeProvider) {
+    modelIdsByProvider.set(options.customOpenCodeProvider, ["gpt-5.4"]);
+  }
+  stub.listModels.mockImplementation(async ({ provider }) =>
+    (modelIdsByProvider.get(provider as AgentProvider) ?? []).map((id) => ({
+      provider,
+      id,
+      label: id,
+    })),
+  );
   stub.listModes.mockImplementation(async (input) => {
     const opts = input as { provider: AgentProvider };
     return modesByProvider[opts.provider] ?? [];
@@ -1496,31 +1512,62 @@ describe("terminal MCP tools", () => {
   );
 
   it.each([
-    ["in-process", async () => ({ manager: createTerminalManager(), home: null })],
+    [
+      "in-process",
+      async () => {
+        const manager = createTerminalManager();
+        return {
+          manager,
+          close: async (terminalId?: string) => {
+            try {
+              if (terminalId) await manager.killTerminalAndWait(terminalId);
+            } finally {
+              manager.killAll();
+            }
+          },
+        };
+      },
+    ],
     [
       "worker",
       async () => {
         const home = await mkdtemp(join(tmpdir(), "mcp-terminal-keys-home-"));
-        const manager = await startWorkerTerminalManager({
-          paseoHome: home,
-          paseoVersion: "0.0.0-test",
-          logger,
-        });
-        return { manager, home };
+        try {
+          const manager = await startWorkerTerminalManager({
+            paseoHome: home,
+            paseoVersion: "0.0.0-test",
+            logger,
+          });
+          return {
+            manager,
+            close: async (_terminalId?: string) => {
+              // Wait for the worker to close before removing its records and socket directory.
+              await manager.closeTerminals();
+              await rm(home, { recursive: true, force: true });
+            },
+          };
+        } catch (error) {
+          await rm(home, { recursive: true, force: true });
+          throw error;
+        }
       },
     ],
   ] as const)(
     "delivers MCP key tokens through %s after terminal input modes change",
     async (_name, createManager) => {
       const { agentManager, agentStorage } = createTestDeps();
-      const { manager: terminalManager, home } = await createManager();
-      const terminal = await terminalManager.createTerminal({
-        cwd: process.cwd(),
-        workspaceId: "ws-terminal-keys",
-        command: process.execPath,
-        args: [
-          "-e",
-          `process.stdin.setRawMode(true);
+      const { manager: terminalManager, close } = await createManager();
+      let terminalId: string | undefined;
+      let server: Awaited<ReturnType<typeof createAgentMcpServer>> | undefined;
+      let unsubscribe: (() => void) | undefined;
+      try {
+        const terminal = await terminalManager.createTerminal({
+          cwd: process.cwd(),
+          workspaceId: "ws-terminal-keys",
+          command: process.execPath,
+          args: [
+            "-e",
+            `process.stdin.setRawMode(true);
          process.stdout.write("READY\\r\\n");
          process.stdin.on("data", data => {
            if (data.toString() === "application") {
@@ -1533,26 +1580,26 @@ describe("terminal MCP tools", () => {
            }
            process.stdout.write("HEX:" + data.toString("hex") + "\\r\\n");
          });`,
-        ],
-      });
-      const server = await createAgentMcpServer({
-        agentManager,
-        agentStorage,
-        providerSnapshotManager: createClaudeOnlyManager(),
-        terminalManager,
-        logger,
-      });
+          ],
+        });
+        terminalId = terminal.id;
+        server = await createAgentMcpServer({
+          agentManager,
+          agentStorage,
+          providerSnapshotManager: createClaudeOnlyManager(),
+          terminalManager,
+          logger,
+        });
 
-      // Every step is a round trip through a real PTY. A loaded Windows runner (ConPTY) has
-      // taken over 3 s to reach READY, so each step gets the same window rather than 1 s.
-      const roundTrip = { timeout: 5000 };
-      let output = "";
-      const unsubscribe = terminal.subscribe((message) => {
-        if (message.type === "output") {
-          output += message.data;
-        }
-      });
-      try {
+        // Every step is a round trip through a real PTY. A loaded Windows runner (ConPTY) has
+        // taken over 3 s to reach READY, so each step gets the same window rather than 1 s.
+        const roundTrip = { timeout: 5000 };
+        let output = "";
+        unsubscribe = terminal.subscribe((message) => {
+          if (message.type === "output") {
+            output += message.data;
+          }
+        });
         await vi.waitFor(async () => {
           const capture = await terminalManager.captureTerminal(terminal.id);
           expect(capture.lines).toContain("READY");
@@ -1584,13 +1631,17 @@ describe("terminal MCP tools", () => {
           expect(capture.lines).toContain("HEX:1b5b42");
         }, roundTrip);
       } finally {
-        unsubscribe();
-        await server.close();
-        await terminalManager.killTerminalAndWait(terminal.id);
-        terminalManager.killAll();
-        if (home) await rm(home, { recursive: true, force: true });
+        unsubscribe?.();
+        try {
+          await server?.close();
+        } finally {
+          await close(terminalId);
+        }
       }
     },
+    // The startup, 12 bounded PTY round trips and awaited shutdown must fit the outer test.
+    // Each individual response still fails after 5 seconds.
+    90000,
   );
 
   it("captures terminal output through the terminal manager authority", async () => {
@@ -1647,6 +1698,9 @@ describe("create_agent MCP tool", () => {
   const subagentCurrentWorkspace = (cwd?: string) => ({
     relationship: { kind: "subagent" as const },
     workspace: { kind: "current" as const, ...(cwd ? { cwd } : {}) },
+    // These caller/child fixtures exercise current-workspace routing, not writable
+    // development worktree setup. Do not let process.cwd() turn them into Git fixtures.
+    taskKind: "read-only" as const,
   });
   const detachedCurrentWorkspace = (cwd?: string) => ({
     relationship: { kind: "detached" as const },
@@ -3403,6 +3457,52 @@ describe("create_agent MCP tool", () => {
     });
   });
 
+  it("rejects a model listed for another provider without creating the subagent", async () => {
+    const cwd = realpathSync(await mkdtemp(join(tmpdir(), "mcp-model-selection-")));
+    execFileSync("git", ["init", cwd], { stdio: "pipe" });
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    spies.agentManager.getAgent.mockReturnValue({
+      id: "parent-agent",
+      config: {},
+      cwd,
+      workspaceId: "wks_parent",
+      provider: "codex",
+      currentModeId: "default",
+    } as ManagedAgent);
+    const { manager, stub } = createOpenCodeManager();
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: manager,
+      callerAgentId: "parent-agent",
+      logger,
+    });
+    try {
+      await expect(
+        registeredTool(server, "create_agent").handler({
+          ...subagentCurrentWorkspace(),
+          taskKind: "development",
+          title: "Child",
+          provider: "codex/claude-sonnet-4-20250514",
+          initialPrompt: "Do work",
+          notifyOnFinish: false,
+        }),
+      ).rejects.toThrow("is not listed for provider 'codex'");
+      expect(stub.listModels).toHaveBeenCalledWith({
+        provider: "codex",
+        cwd,
+        wait: true,
+      });
+      expect(spies.agentManager.createAgent).not.toHaveBeenCalled();
+    } finally {
+      try {
+        await server.close();
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
+      }
+    }
+  });
+
   it("returns notify-on-finish guidance for caller-created agents", async () => {
     const { agentManager, agentStorage, spies } = createTestDeps();
     const parentAgent = {
@@ -5135,6 +5235,7 @@ describe("send_agent_prompt MCP tool", () => {
       const created = await invokeToolWithParsedInput(registeredTool(server, "create_agent"), {
         relationship: { kind: "subagent" },
         workspace: { kind: "current" },
+        taskKind: "read-only",
         title: "Busy Child",
         provider: "codex/gpt-5.4",
         initialPrompt: "Run a long command",
@@ -5728,6 +5829,7 @@ describe("finish notifications for a child that ends its turn with work pending"
       const created = await invokeToolWithParsedInput(registeredTool(from, "create_agent"), {
         relationship: { kind: "subagent" },
         workspace: { kind: "current" },
+        taskKind: "read-only",
         title,
         provider: "codex/gpt-5.4",
         initialPrompt: "Build it",
