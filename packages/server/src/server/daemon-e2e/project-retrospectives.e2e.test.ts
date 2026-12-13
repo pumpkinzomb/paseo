@@ -68,6 +68,17 @@ test("owner enables retrospective privately and the bound Lead can record its ow
     });
     const memory = await mcp.callTool({ name: "read_project_memory", arguments: {} });
     expect(memory.structuredContent).toMatchObject({ memory: [] });
+    const wiki = (value: string) =>
+      mcp.callTool({ name: "read_project_memory", arguments: { wiki: value } });
+    expect((await wiki("index")).structuredContent).toMatchObject({
+      topics: [
+        { topic: "deployment", count: 0 },
+        { topic: "decisions", count: 0 },
+        { topic: "recurring-bugs", count: 0 },
+      ],
+    });
+    expect((await wiki("deployment")).structuredContent).toMatchObject({ entries: [] });
+    expect((await wiki("not-a-topic")).isError).toBe(true);
     await owner.sendAgentMessage(lead.id, "/retro off", { messageId: randomUUID() });
     expect(prompts).toEqual([]);
     expect((await record()).isError).toBe(true);

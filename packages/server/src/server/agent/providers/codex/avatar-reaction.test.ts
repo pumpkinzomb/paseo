@@ -331,7 +331,7 @@ describe("restricted project retrospective", () => {
   }
 
   it("admits only a private ephemeral read-only no-tool proposal with an exact citation", async () => {
-    const value = { lesson: "Verify the installed build.", evidenceIds: ["local-1"] };
+    const value = { lesson: "Verify the installed build.", evidenceIds: ["local-1"], wikiTopic: "deployment" };
     const port = proposalPort({ proposal: value });
     const responder = new CodexAvatarReaction(async () => ({ client: port, cwd: "/owned" }));
     try {
@@ -358,6 +358,7 @@ describe("restricted project retrospective", () => {
   it.each([
     { proposal: { lesson: "Invented.", evidenceIds: ["other-project"] } },
     { proposal: { lesson: "Duplicate.", evidenceIds: ["local-1", "local-1"] } },
+    { proposal: { lesson: "Unknown topic.", evidenceIds: ["local-1"], wikiTopic: "all" } },
     { proposal: { lesson: "Escalate.", evidenceIds: ["local-1"], capabilities: ["shell"] } },
   ])("rejects invalid or unknown evidence", async (value) => {
     const port = proposalPort(value);

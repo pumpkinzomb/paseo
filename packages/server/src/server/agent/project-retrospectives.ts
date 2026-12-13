@@ -5,6 +5,10 @@ import type { AgentSession } from "./agent-sdk-types.js";
 import type { AgentStorage } from "./agent-storage.js";
 import {
   ProjectRetrospectiveStore,
+  projectWikiTopics,
+  projectWikiTitles,
+  splitProjectWikiLesson,
+  type ProjectWikiSelection,
   type RetrospectiveEvidence,
   type RetrospectiveSnapshot,
 } from "./project-retrospective-store.js";
@@ -147,9 +151,43 @@ export class ProjectRetrospectives {
       throw new Error("Project identity changed");
     return {
       projectId,
-      memory: snapshot.memory.slice(0, 6),
+      memory: snapshot.memory.slice(0, 6).map((entry) => ({
+        ...entry,
+        lesson: splitProjectWikiLesson(entry.lesson).lesson,
+      })),
       enabledForThisLead: snapshot.config?.ownerAgentId === agentId && snapshot.config.enabled,
       pendingReview: snapshot.config?.ownerAgentId === agentId && snapshot.pending !== null,
+    };
+  }
+
+  async readWiki(agentId: string, selection: ProjectWikiSelection) {
+    const { projectId, workspaceId } = await this.projectForLead(agentId);
+    const { memory } = await this.deps.store.snapshot(projectId);
+    const scope = await this.projectForLead(agentId);
+    if (scope.projectId !== projectId || scope.workspaceId !== workspaceId)
+      throw new Error("Project identity changed");
+    const byTopic = (topic: (typeof projectWikiTopics)[number]) =>
+      memory.filter((item) => splitProjectWikiLesson(item.lesson).topic === topic);
+    if (selection === "index") {
+      return {
+        projectId,
+        topics: projectWikiTopics.map((topic) => ({
+          topic,
+          title: projectWikiTitles[topic],
+          count: byTopic(topic).length,
+        })),
+      };
+    }
+    return {
+      projectId,
+      topic: selection,
+      title: projectWikiTitles[selection],
+      // The current store already bounds active lessons; expose at most one page at a time.
+      entries: byTopic(selection).map(({ lesson, evidenceIds, approvedAt }) => ({
+        lesson: splitProjectWikiLesson(lesson).lesson,
+        evidenceIds,
+        approvedAt,
+      })),
     };
   }
 

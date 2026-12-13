@@ -37,10 +37,37 @@ export const retrospectiveEvidenceSchema = cursorSchema
     text: z.string().trim().min(1).max(4000),
   })
   .strict();
+export const projectWikiTopics = ["deployment", "decisions", "recurring-bugs"] as const;
+export type ProjectWikiTopic = (typeof projectWikiTopics)[number];
+export type ProjectWikiSelection = "index" | ProjectWikiTopic;
+const projectWikiTopicSchema = z.enum(projectWikiTopics);
+export const projectWikiTitles = {
+  deployment: "배포 절차",
+  decisions: "결정 이력",
+  "recurring-bugs": "반복 버그",
+} as const;
+
+// Persist categorization as a readable heading on the existing lesson string.
+// Older builds can still read the same store during installed-app rollback.
+function wikiHeading(topic: ProjectWikiTopic): string {
+  return `[${projectWikiTitles[topic]}] `;
+}
+
+export function splitProjectWikiLesson(lesson: string) {
+  const topic = projectWikiTopics.find((topic) => lesson.startsWith(wikiHeading(topic)));
+  return topic ? { topic, lesson: lesson.slice(wikiHeading(topic).length) } : { lesson };
+}
+
+function labelProjectWikiLesson(lesson: string, topic?: ProjectWikiTopic | null): string {
+  const plain = splitProjectWikiLesson(lesson).lesson;
+  return topic && plain ? wikiHeading(topic) + plain : plain || lesson;
+}
+
 export const retrospectiveProposalSchema = z
   .object({
     lesson: z.string().trim().min(1).max(480),
     evidenceIds: z.array(idSchema).min(1).max(MAX_BATCH),
+    wikiTopic: projectWikiTopicSchema.nullish(),
     supersedesId: idSchema.optional(),
   })
   .strict()
@@ -397,13 +424,25 @@ export class ProjectRetrospectiveStore {
           !activeMemory(project).some((entry) => entry.id === checked.supersedesId)
         )
           throw new Error("Memory to supersede is not active in this project");
-        const lesson = checked.lesson.normalize("NFC").toLowerCase();
+        const { wikiTopic, ...proposal } = checked;
+        const previous = activeMemory(project).find((entry) => entry.id === proposal.supersedesId);
+        const annotated = labelProjectWikiLesson(
+          proposal.lesson,
+          wikiTopic ?? (previous && splitProjectWikiLesson(previous.lesson).topic),
+        );
+        const lesson = splitProjectWikiLesson(annotated).lesson.normalize("NFC").toLowerCase();
         if (
           !activeMemory(project).some(
-            (entry) => entry.lesson.normalize("NFC").toLowerCase() === lesson,
+            (entry) =>
+              splitProjectWikiLesson(entry.lesson).lesson.normalize("NFC").toLowerCase() === lesson,
           )
         )
-          project.pending = { ...checked, id: runId, createdAt: now };
+          project.pending = proposalSchema.parse({
+            ...proposal,
+            lesson: annotated,
+            id: runId,
+            createdAt: now,
+          });
       }
       project.processed = project.processed.filter(
         (entry) => entry.processedAt > now - REPORT_RETENTION,
@@ -449,9 +488,10 @@ export class ProjectRetrospectiveStore {
       const pending = project.pending;
       if (!pending || pending.id !== proposalId)
         throw new Error("Retrospective proposal is no longer current");
-      const proposal = options?.supersedesId
-        ? { ...pending, supersedesId: idSchema.parse(options.supersedesId) }
-        : pending;
+      const proposal = {
+        ...pending,
+        ...(options?.supersedesId ? { supersedesId: idSchema.parse(options.supersedesId) } : {}),
+      };
       if (decision === "approve") {
         const existing = activeMemory(project);
         if (proposal.supersedesId) {
@@ -460,10 +500,14 @@ export class ProjectRetrospectiveStore {
           );
           if (!superseded) throw new Error("Memory to supersede is no longer active");
           superseded.supersededBy = proposal.id;
+          const priorTopic = splitProjectWikiLesson(superseded.lesson).topic;
+          if (!splitProjectWikiLesson(proposal.lesson).topic && priorTopic) {
+            proposal.lesson = labelProjectWikiLesson(proposal.lesson, priorTopic);
+          }
         } else if (existing.length >= MAX_ACTIVE_MEMORY) {
           throw new Error("Project memory is full; supersede an existing lesson");
         }
-        project.memory.push({ ...proposal, approvedAt: now });
+        project.memory.push(memorySchema.parse({ ...proposal, approvedAt: now }));
         if (project.memory.length > MAX_MEMORY_HISTORY) {
           const firstSuperseded = project.memory.findIndex(
             (entry) => entry.supersededBy !== undefined,

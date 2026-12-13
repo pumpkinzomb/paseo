@@ -99,6 +99,14 @@ index with `read_project_memory`; no report or project-wide transcript is
 automatically injected. Other projects, foreground conversations, and
 provider compaction stay separate.
 
+For the wiki, call `read_project_memory({wiki: "index"})` for counts only, then
+`wiki: "deployment"`, `wiki: "decisions"`, or `wiki: "recurring-bugs"` for a
+single page of approved lessons and evidence IDs. Existing calls with no
+arguments still return the short lesson list. Untagged legacy entries remain
+there; there is no automatic migration. No second job, external store, or
+personal memory access is added. See the [Paseo project wiki pilot](project-knowledge/index.md).
+
+
 ## Claude
 
 The adapter uses the composed Paseo prompt as a custom system prompt instead of

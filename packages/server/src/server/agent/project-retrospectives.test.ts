@@ -45,6 +45,7 @@ test("due retrospective uses same-project reports only and requires separate rev
   const propose = vi.fn(async (_request: ProjectRetrospectiveRequest) => ({
     lesson: "Verify both installed versions before closing the rollout.",
     evidenceIds: [reportId],
+    wikiTopic: "deployment" as const,
   }));
   const session = { proposeProjectRetrospective: propose };
   const alpha = { workspaceId: "a", lifecycle: "idle", session };
@@ -114,7 +115,21 @@ test("due retrospective uses same-project reports only and requires separate rev
     await expect(service.review("successor", pending.id, "approve", allow)).rejects.toThrow(
       "selected",
     );
+    expect(await service.readWiki("successor", "deployment")).toMatchObject({ entries: [] });
     await service.review("alpha", pending.id, "approve", allow);
+    expect(await service.readWiki("successor", "index")).toEqual({
+      projectId: "one",
+      topics: [
+        { topic: "deployment", title: "배포 절차", count: 1 },
+        { topic: "decisions", title: "결정 이력", count: 0 },
+        { topic: "recurring-bugs", title: "반복 버그", count: 0 },
+      ],
+    });
+    expect(await service.readWiki("successor", "deployment")).toMatchObject({
+      entries: [{ evidenceIds: [reportId], approvedAt: now }],
+    });
+    expect(await service.readWiki("beta", "deployment")).toMatchObject({ entries: [] });
+    expect(await service.readWiki("successor", "decisions")).toMatchObject({ entries: [] });
     expect((await service.readMemory("successor")).memory).toMatchObject([
       {
         lesson: "Verify both installed versions before closing the rollout.",

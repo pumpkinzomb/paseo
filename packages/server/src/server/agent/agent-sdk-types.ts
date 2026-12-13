@@ -925,6 +925,7 @@ export interface ProjectRetrospectiveRequest {
 export interface ProjectRetrospectiveProposal {
   lesson: string;
   evidenceIds: string[];
+  wikiTopic?: import("./project-retrospective-store.js").ProjectWikiTopic | null;
 }
 
 export interface AgentSession {

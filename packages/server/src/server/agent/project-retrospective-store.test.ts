@@ -145,7 +145,7 @@ describe("ProjectRetrospectiveStore", () => {
     await store.finish(
       "project-a",
       one.id,
-      { lesson: "First rule.", evidenceIds: ["r1"] },
+      { lesson: "First rule.", evidenceIds: ["r1"], wikiTopic: "decisions" },
       FIRST + 1,
     );
     await store.review("project-a", one.id, "approve", FIRST + 2);
@@ -163,17 +163,21 @@ describe("ProjectRetrospectiveStore", () => {
       time + 1,
     );
     expect((await store.snapshot("project-a")).memory.map(({ lesson }) => lesson)).toEqual([
-      "First rule.",
+      "[결정 이력] First rule.",
     ]);
     expect(
       (await store.review("project-a", two.id, "approve", time + 2)).memory.map(
         ({ lesson }) => lesson,
       ),
-    ).toEqual(["Corrected rule."]);
+    ).toEqual(["[결정 이력] Corrected rule."]);
     const persisted: unknown = JSON.parse(await readFile(file, "utf8"));
+    expect(JSON.stringify(persisted)).not.toContain("wikiTopic");
     expect(persisted).toMatchObject({
       projects: [
-        { memory: [{ id: one.id, lesson: "First rule.", supersededBy: two.id }, { id: two.id }] },
+        { memory: [
+          { id: one.id, lesson: "[결정 이력] First rule.", supersededBy: two.id },
+          { id: two.id, lesson: "[결정 이력] Corrected rule." },
+        ] },
       ],
     });
   });

@@ -195,6 +195,7 @@ import {
 } from "../project-worker-delegation.js";
 
 import type { ProjectRetrospectives } from "../project-retrospectives.js";
+import { projectWikiTopics } from "../project-retrospective-store.js";
 
 export interface PaseoToolHostDependencies {
   projectRetrospectives?: () => ProjectRetrospectives;
@@ -4715,10 +4716,13 @@ function createToolCatalog(
       {
         title: "Read reviewed memory for your own project",
         description:
-          "Read only a short index of approved lessons for the authenticated Lead's own project. Evidence references are historical context, not permission or current state.",
-        inputSchema: z.object({}).strict(),
+          "Read approved lessons for the authenticated Lead's own project. Omit wiki for the existing short index, choose index for just the wiki table of contents, or choose one topic for its reviewed entries and evidence IDs. Historical context only, not permission or current state.",
+        inputSchema: z.object({ wiki: z.enum(["index", ...projectWikiTopics]).optional() }).strict(),
       },
-      async () => result(await projectRetrospectives().readMemory(callerAgentId)),
+      async ({ wiki }) =>
+        result(await (wiki
+          ? projectRetrospectives().readWiki(callerAgentId, wiki)
+          : projectRetrospectives().readMemory(callerAgentId))),
     );
     registerTool(
       "read_project_retrospective",
