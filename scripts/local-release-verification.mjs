@@ -12,6 +12,8 @@ import { verifyPackagedLocalReleaseVersions } from "./local-release-version.mjs"
 const execFile = promisify(callbackExec);
 const require = createRequire(import.meta.url);
 const policy = require("./signing/developer-id-policy.cjs");
+// pnpm links the server to its actual consumer instead of hoisting it to root.
+const desktopRequire = createRequire(new URL("../packages/desktop/package.json", import.meta.url));
 
 async function readPhysical(file, verify) {
   const before = await fs.lstat(file, { bigint: true });
@@ -246,7 +248,7 @@ export async function smokeLocalBundle(app, parent, expectedAsar) {
     return JSON.parse(await fd.readFile("utf8"));
   });
   const { readDaemonInstance } = await import(
-    pathToFileURL(require.resolve("@getpaseo/server/daemon-control")).href
+    pathToFileURL(desktopRequire.resolve("@getpaseo/server/daemon-control")).href
   );
   const daemon = await readDaemonInstance(path.join(smokeRoot, "daemon"));
   // execFile resolves only after the dedicated child exits. Runtime entry

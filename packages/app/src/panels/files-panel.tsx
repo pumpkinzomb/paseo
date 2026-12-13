@@ -1,25 +1,37 @@
 import { WorkspaceRelocationRecovery } from "@/file-explorer/workspace-relocation-recovery";
 import {
   filesFolderConnectionKey,
+  filesFolderIdentity,
+  savedFoldersForRoom,
   useFilesFolderConnections,
   type FilesFolderConnection,
 } from "@/file-explorer/files-folder-connections";
+import { resolveFilesWorkTarget, type FilesWorkTarget } from "@/file-explorer/files-work-target";
 import { WorkspaceFolderRecovery } from "@/file-explorer/workspace-folder-recovery";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
-import { Text, View } from "react-native";
+import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import Files from "lucide-react-native/icons/files";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { LazyFilePane } from "@/panels/file-panel";
 import { useTranslation } from "react-i18next";
 import invariant from "tiny-invariant";
+import { createLazyPanel } from "@/panels/lazy-panel";
+import { defaultChangesState } from "@/panels/changes/state";
 import { FileExplorerPane } from "@/components/file-explorer-pane";
 import { usePaneContext } from "@/panels/pane-context";
 import { definePanel, type PanelPresentation } from "@/panels/panel-registry";
 import { useAddFileToChat } from "@/panels/use-add-file-to-chat";
 import { useWorkspace, useWorkspaceDirectory } from "@/stores/session-store-hooks";
+
+const LazyChangesSurface = createLazyPanel(
+  async () => (await import("@/git/diff-pane")).ChangesSurface,
+  <ActivityIndicator />,
+);
+
+const EMPTY_FOLDERS: readonly FilesFolderConnection[] = [];
 
 const ThemedFiles = withUnistyles(Files);
 const filesPanelPresentation = {
@@ -42,7 +54,11 @@ function RoomFilesPanel() {
   const connection = useFilesFolderConnections((state) =>
     key ? state.connections[key] : undefined,
   );
+  const folders = useFilesFolderConnections((state) =>
+    key ? savedFoldersForRoom(state, key) : EMPTY_FOLDERS,
+  );
   const setConnection = useFilesFolderConnections((state) => state.setConnection);
+  const disconnectFolder = useFilesFolderConnections((state) => state.disconnectFolder);
   const connectFiles = useCallback(
     (folder: FilesFolderConnection) => {
       if (key) setConnection(key, folder);
@@ -58,7 +74,7 @@ function RoomFilesPanel() {
   const supportsFolderReassignment = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.workspaceFolderReassign === true,
   );
-  const { addFile, canAddToChat } = useAddFileToChat({ serverId, workspaceId });
+  const { addFile, prepareFolderTask, canAddToChat } = useAddFileToChat({ serverId, workspaceId });
   invariant(target.kind === "files", "FilesPanel requires files target");
   const onOpenFile = useCallback(
     (path: string) => openPreferredTarget({ kind: "file", path }, "explorerFiles"),
@@ -68,14 +84,66 @@ function RoomFilesPanel() {
     (path: string) => openTargetToSide?.({ kind: "file", path }),
     [openTargetToSide],
   );
-  if (connection) {
-    return <ConnectedFilesPanel key={key} folder={connection} onBack={resetConnection} />;
-  }
   if (!workspaceRoot) {
     return (
       <View style={styles.centerState}>
         <Text>{t("panels.file.directoryMissing")}</Text>
       </View>
+    );
+  }
+  const folderControls = (
+    <View style={styles.targetControls}>
+      {folders.length > 0 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          {folders.map((folder) => (
+            <Button
+              key={filesFolderIdentity(folder)}
+              variant={
+                connection && filesFolderIdentity(connection) === filesFolderIdentity(folder)
+                  ? "outline"
+                  : "ghost"
+              }
+              size="sm"
+              accessibilityLabel={`${folder.label}: ${folder.directory}`}
+              onPress={() => connectFiles(folder)}
+            >
+              {folder.directory.split(/[\\/]/u).filter(Boolean).at(-1) ?? folder.label}
+            </Button>
+          ))}
+        </ScrollView>
+      ) : null}
+      <WorkspaceRelocationRecovery
+        serverId={serverId}
+        workspaceId={workspaceId}
+        workspaceRoot={workspaceRoot}
+        onConnectFiles={connectFiles}
+        connectOnly
+      />
+    </View>
+  );
+  if (connection) {
+    return (
+      <ConnectedFilesPanel
+        key={filesFolderIdentity(connection)}
+        folder={connection}
+        onBack={resetConnection}
+        controls={folderControls}
+        prepareTask={
+          canAddToChat
+            ? (task, mode) => {
+                const current = key ? useFilesFolderConnections.getState().connections[key] : null;
+                return Boolean(
+                  current &&
+                  filesFolderIdentity(current) === filesFolderIdentity(connection) &&
+                  prepareFolderTask(task, mode),
+                );
+              }
+            : undefined
+        }
+        onDisconnect={() => {
+          if (key) disconnectFolder(key, connection);
+        }}
+      />
     );
   }
   let recovery;
@@ -101,27 +169,77 @@ function RoomFilesPanel() {
     );
   }
   return (
-    <FileExplorerPane
-      serverId={serverId}
-      workspaceId={workspaceId}
-      workspaceRoot={workspaceRoot}
-      workspaceFolderRecovery={recovery}
-      onOpenFile={onOpenFile}
-      onOpenFileToSide={openTargetToSide ? onOpenFileToSide : undefined}
-      onAddToChat={canAddToChat ? addFile : undefined}
-    />
+    <View style={styles.connected}>
+      {folderControls}
+      <FileExplorerPane
+        serverId={serverId}
+        workspaceId={workspaceId}
+        workspaceRoot={workspaceRoot}
+        workspaceFolderRecovery={recovery}
+        onOpenFile={onOpenFile}
+        onOpenFileToSide={openTargetToSide ? onOpenFileToSide : undefined}
+        onAddToChat={canAddToChat ? addFile : undefined}
+      />
+    </View>
   );
 }
 
 function ConnectedFilesPanel({
   folder,
   onBack,
+  controls,
+  onDisconnect,
+  prepareTask,
 }: {
   folder: FilesFolderConnection;
   onBack: () => void;
+  controls: ReactNode;
+  onDisconnect: () => void;
+  prepareTask?: (target: FilesWorkTarget, mode: "read" | "edit") => boolean;
 }) {
   const { t } = useTranslation();
   const [filePath, setFilePath] = useState<string | null>(null);
+  const client = useHostRuntimeClient(folder.serverId);
+  const [taskStatus, setTaskStatus] = useState<"loading" | "unresolved" | "noDraft" | null>(null);
+  const [showGit, setShowGit] = useState(false);
+  const [gitState, setGitState] = useState(defaultChangesState);
+  const [gitTarget, setGitTarget] = useState<FilesWorkTarget | null>(null);
+  const lookupTarget = () =>
+    client
+      ? resolveFilesWorkTarget({
+          serverId: folder.serverId,
+          directory: folder.directory,
+          fetchPage: (cursor) => client.fetchWorkspaces({ page: { limit: 200, cursor } }),
+        })
+      : Promise.resolve(null);
+  const toggleGit = async () => {
+    if (showGit) {
+      setShowGit(false);
+      return;
+    }
+    if (!client || taskStatus === "loading") return;
+    setTaskStatus("loading");
+    try {
+      const target = await lookupTarget();
+      // Git actions are addressed by host and directory. When the
+      // workspace also exists, bind its Git view and history to that ID.
+      setGitTarget(target);
+      setShowGit(true);
+      setTaskStatus(null);
+    } catch {
+      setTaskStatus("unresolved");
+    }
+  };
+  const prepare = async (mode: "read" | "edit") => {
+    if (!client || !prepareTask || taskStatus === "loading") return;
+    setTaskStatus("loading");
+    try {
+      const target = await lookupTarget();
+      setTaskStatus(!target ? "unresolved" : prepareTask(target, mode) ? null : "noDraft");
+    } catch {
+      setTaskStatus("unresolved");
+    }
+  };
   const closeFile = useCallback(() => setFilePath(null), []);
   const location = useMemo(() => (filePath === null ? null : { path: filePath }), [filePath]);
   return (
@@ -137,13 +255,67 @@ function ConnectedFilesPanel({
               : "workspace.fileExplorer.folderRecovery.relocation.resetFiles",
           )}
         </Button>
+        {!filePath ? (
+          <Button variant="ghost" size="sm" onPress={onDisconnect}>
+            {t("workspace.fileExplorer.folderRecovery.relocation.disconnectFiles")}
+          </Button>
+        ) : null}
       </View>
+      {!filePath ? controls : null}
+      {!filePath ? (
+        <View style={styles.targetControls}>
+          <View style={styles.taskActions}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!client || taskStatus === "loading"}
+              onPress={() => void toggleGit()}
+            >
+              {t(showGit ? "panels.files.label" : "panels.diff.changesLabel")}
+            </Button>
+            {prepareTask ? (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!client || taskStatus === "loading"}
+                  onPress={() => void prepare("read")}
+                >
+                  {t("workspace.fileExplorer.folderRecovery.relocation.readWithLead")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!client || taskStatus === "loading"}
+                  onPress={() => void prepare("edit")}
+                >
+                  {t("workspace.fileExplorer.folderRecovery.relocation.editWithLead")}
+                </Button>
+              </>
+            ) : null}
+          </View>
+          {taskStatus === "unresolved" || taskStatus === "noDraft" ? (
+            <Text accessibilityRole="alert" style={styles.connectedFolder}>
+              {t(`workspace.fileExplorer.folderRecovery.relocation.${taskStatus}`)}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       {location ? (
         <LazyFilePane
           serverId={folder.serverId}
           workspaceRoot={folder.directory}
           location={location}
           navigationRevision={0}
+        />
+      ) : showGit ? (
+        <LazyChangesSurface
+          serverId={folder.serverId}
+          workspaceId={gitTarget?.workspaceId}
+          cwd={folder.directory}
+          onOpenFile={setFilePath}
+          state={gitState}
+          onStateChange={setGitState}
         />
       ) : (
         <FileExplorerPane
@@ -169,6 +341,8 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
     paddingHorizontal: theme.spacing[2],
   },
+  taskActions: { flexDirection: "row", flexWrap: "wrap" },
+  targetControls: { paddingHorizontal: theme.spacing[2], gap: theme.spacing[1] },
   connectedFolder: { flex: 1, color: theme.colors.foregroundMuted },
   centerState: {
     flex: 1,

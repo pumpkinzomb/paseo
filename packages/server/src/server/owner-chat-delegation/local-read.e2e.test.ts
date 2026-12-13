@@ -27,9 +27,14 @@ test(
     const openMcp = async (id: string) => {
       const client = new Client({ name: "local-files-fixture", version: "1" });
       mcpClients.push(client);
-      const sign = Reflect.get(host.daemon.agentManager, "mcpCallerTokenFor") as (
-        id: string,
-      ) => string;
+      // Use the test daemon's current per-agent token registry. Production
+      // issues this token only while preparing the interactive agent runtime.
+      const manager = host.daemon.agentManager;
+      const testTokens = Reflect.get(manager, "mcpTokenRegistry") as {
+        issue(id: string): string;
+      };
+      const sign = (agentId: string) =>
+        manager.getAgentMcpToken(agentId) ?? testTokens.issue(agentId);
       await client.connect(
         new StreamableHTTPClientTransport(
           new URL(`http://${address}/mcp/agents?callerAgentId=${id}`),
@@ -43,7 +48,7 @@ test(
       const names = ["Management", "TargetLocalProject", "OtherLocalProject"];
       const registered = await Promise.all(
         names.map(async (name) => {
-          const directory = join(host.staticDir, name);
+          const directory = join(host.workDir, name);
           await mkdir(directory);
           await writeFile(join(directory, "main.ts"), `export const name = "${name}";\n`);
           const workspace = (

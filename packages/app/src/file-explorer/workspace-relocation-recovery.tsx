@@ -55,11 +55,13 @@ export function WorkspaceRelocationRecovery({
   workspaceId,
   workspaceRoot,
   onConnectFiles,
+  connectOnly = false,
 }: {
   serverId: string;
   workspaceId: string;
   workspaceRoot: string;
   onConnectFiles: (folder: FilesFolderConnection) => void;
+  connectOnly?: boolean;
 }) {
   const hosts = useHosts();
   const ids = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
@@ -88,6 +90,7 @@ export function WorkspaceRelocationRecovery({
       getClient={getConnectedClient}
       onConnectFiles={onConnectFiles}
       onOpen={showRecoveredWorkspace}
+      connectOnly={connectOnly}
     />
   );
 }
@@ -114,6 +117,7 @@ export function WorkspaceRelocationRecoveryView({
   getClient,
   onConnectFiles,
   onOpen,
+  connectOnly = false,
 }: {
   oldFolder: string;
   hosts: readonly TargetHost[];
@@ -121,6 +125,7 @@ export function WorkspaceRelocationRecoveryView({
   getClient: (id: string) => DaemonClient | null;
   onConnectFiles: (folder: FilesFolderConnection) => void;
   onOpen: (id: string, result: TargetResult) => void;
+  connectOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const [showHosts, setShowHosts] = useState(false);
@@ -164,6 +169,10 @@ export function WorkspaceRelocationRecoveryView({
           return;
         }
         onConnectFiles({ serverId: target.serverId, directory, label: target.label });
+        if (connectOnly) {
+          setTarget(null);
+          setShowHosts(false);
+        }
         return;
       }
       void run(async () => {
@@ -201,7 +210,7 @@ export function WorkspaceRelocationRecoveryView({
         else setError(preview.reason);
       });
     },
-    [getClient, onConnectFiles, onOpen, readSource, run, target],
+    [connectOnly, getClient, onConnectFiles, onOpen, readSource, run, target],
   );
   const show = useCallback(() => setShowHosts(true), []);
   const hide = useCallback(() => setShowHosts(false), []);
@@ -231,7 +240,11 @@ export function WorkspaceRelocationRecoveryView({
   if (!showHosts)
     return (
       <Button variant="outline" size="sm" onPress={show}>
-        {t("workspace.fileExplorer.folderRecovery.chooseAgain")}
+        {t(
+          connectOnly
+            ? "workspace.fileExplorer.folderRecovery.relocation.connectFiles"
+            : "workspace.fileExplorer.folderRecovery.chooseAgain",
+        )}
       </Button>
     );
   if (!target)
@@ -279,6 +292,7 @@ export function WorkspaceRelocationRecoveryView({
           disabled={disabled}
           getClient={getClient}
           onPick={reviewFolder}
+          connectOnly={connectOnly}
         />
       )}
       <Button variant="ghost" size="sm" disabled={busy} onPress={resetHost}>
@@ -352,12 +366,14 @@ function RecoveryTargetSelector({
   disabled,
   getClient,
   onPick,
+  connectOnly = false,
 }: {
   oldFolder: string;
   target: TargetHost;
   disabled: boolean;
   getClient: (id: string) => DaemonClient | null;
   onPick: (folder: string, action: Action) => void;
+  connectOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const [action, setAction] = useState<Action>("connect-files");
@@ -388,7 +404,7 @@ function RecoveryTargetSelector({
   return (
     <>
       <Text style={styles.label}>{target.label}</Text>
-      {action === "connect-files" ? (
+      {connectOnly ? null : action === "connect-files" ? (
         <Button variant="ghost" size="sm" disabled={locked} onPress={chooseGit}>
           {t("workspace.fileExplorer.folderRecovery.relocation.openTarget")}
         </Button>
@@ -417,7 +433,7 @@ function RecoveryTargetSelector({
           </View>
         </>
       )}
-      {action !== "open-separate-directory" && (
+      {!connectOnly && action !== "open-separate-directory" && (
         <Button variant="outline" size="sm" disabled={locked} onPress={pickOld}>
           {t("workspace.fileExplorer.folderRecovery.relocation.checkOldPath")}
         </Button>

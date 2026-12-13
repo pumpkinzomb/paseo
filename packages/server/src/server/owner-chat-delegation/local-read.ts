@@ -14,7 +14,9 @@ export function isLocalWorkspaceActionIntent(
 ): boolean {
   return (
     (intent.action.startsWith("workspace.files.") || intent.action === "workspace.script.start") &&
-    matches(intent.host, "이 호스트", "이 컴퓨터", serverId)
+    (intent.exactTarget
+      ? intent.host === serverId
+      : matches(intent.host, "이 호스트", "이 컴퓨터", serverId))
   );
 }
 
@@ -38,7 +40,9 @@ export async function grantLocalWorkspaceActionFromChat(input: {
       const projects = (await input.projectRegistry.list()).filter(
         (project) =>
           project.archivedAt === null &&
-          matches(intent.project, project.projectId, project.displayName, project.customName),
+          (intent.exactTarget
+            ? intent.project === project.projectId
+            : matches(intent.project, project.projectId, project.displayName, project.customName)),
       );
       if (projects.length !== 1) return null;
       const projectId = projects[0]!.projectId;
@@ -48,7 +52,16 @@ export async function grantLocalWorkspaceActionFromChat(input: {
           workspace.archivedAt === null &&
           !workspace.background &&
           !workspace.untrustedSource &&
-          matches(intent.target, workspace.workspaceId, workspace.title, workspace.displayName),
+          (intent.projectDefaultTarget
+            ? !workspace.parentWorkspaceId && !workspace.worktreeRoot
+            : intent.exactTarget
+              ? intent.target === workspace.workspaceId
+              : matches(
+                  intent.target,
+                  workspace.workspaceId,
+                  workspace.title,
+                  workspace.displayName,
+                )),
       );
       input.signal.throwIfAborted();
       if (selected.length !== 1) return null;

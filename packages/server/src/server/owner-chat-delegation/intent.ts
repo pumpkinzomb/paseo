@@ -4,6 +4,9 @@ export type OwnerChatDelegationIntent = {
   host: string;
   scriptName?: string;
   workspaceTask?: true;
+  runInline?: "read" | "edit";
+  projectDefaultTarget?: true;
+  exactTarget?: true;
   project: string;
   target: string;
   action:
@@ -27,8 +30,56 @@ const operation = {
 } as const;
 
 export function parseOwnerChatDelegationIntent(text: string): OwnerChatDelegationIntent | null {
+  // The Files panel writes this visible header into the owner's draft. Only
+  // this exact first line carries scope; subsequent lines are the work request.
+  const firstNewline = text.indexOf("\n");
+  const hasInstruction = firstNewline >= 0 && text.slice(firstNewline + 1).trim().length > 0;
+  const header =
+    /^(Paseo target: )([A-Za-z0-9_.:-]{1,128}) ([A-Za-z0-9_.:-]{1,128}) ([A-Za-z0-9_.:-]{1,128}) (read|edit)$/u.exec(
+      text.slice(0, firstNewline >= 0 ? firstNewline : undefined).replace(/\r$/u, ""),
+    );
+  if (header && hasInstruction) {
+    const [, , host, project, target, mode] = header;
+    const edit = mode === "edit";
+    return {
+      host,
+      project,
+      target,
+      action: "workspace.files.read",
+      ...(edit ? { workspaceTask: true as const } : {}),
+      runInline: edit ? "edit" : "read",
+      exactTarget: true,
+    };
+  }
   const value = text.trim().normalize("NFC");
   if (value.length > 405 || /[\r\n`<>\u0000-\u001F]/u.test(value)) return null;
+  // A direct, affirmative request with a named host and project is an
+  // instruction to work, not a request to enter a separate grant command.
+  const inline =
+    /^(?:"([^"]{1,75})"|(맥미니|맥북|Mac ?mini|Mac ?Book|이 호스트|이 컴퓨터))(?:에서|의) (?:"([^"]{1,90})"|([^"!?.,;:·()]{1,90}?))(?: 프로젝트)?(?: 안의 "([^"]{1,120})")? (?:폴더|파일)(?:을|를)? (?:좀 |일단 )?(읽어|확인해|수정해|편집해)(?:\s?줘|봐)?[.!]?$/iu.exec(
+      value,
+    );
+  if (inline) {
+    const [, quotedHost, plainHost, quotedProject, plainProject, work, verb] = inline;
+    const host = quotedHost ?? plainHost;
+    const project = quotedProject ?? plainProject;
+    if (
+      ![host, project, ...(work ? [work] : [])].every(
+        (label) => label && label === label.trim() && !/[*>]/u.test(label),
+      )
+    )
+      return null;
+    const edit = verb === "수정해" || verb === "편집해";
+    return {
+      host,
+      project,
+      target: work ?? project,
+      action: "workspace.files.read",
+      ...(edit ? { workspaceTask: true as const } : {}),
+      runInline: edit ? "edit" : "read",
+      ...(work ? {} : { projectDefaultTarget: true as const }),
+    };
+  }
   const task =
     /^(?:이 리드(?:에게|한테) )?"([^"]{1,90})"의? "([^"]{1,90})" 프로젝트 안의 "([^"]{1,120})" (?:파일 작업|읽기·수정)(?:과 등록된 "([^"]{1,120})" 실행)?(?:을|를)? (?:맡겨\s?줘|위임해\s?줘)[.!]?$/u.exec(
       value,

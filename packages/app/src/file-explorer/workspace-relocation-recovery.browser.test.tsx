@@ -20,11 +20,14 @@ const mocks = vi.hoisted(() => ({
   getSnapshot: vi.fn(),
   navigateToWorkspace: vi.fn(),
   hosts: vi.fn(),
+  prepareFolderTask: vi.fn(),
+  canAddToChat: vi.fn(),
   paneRoom: vi.fn(),
 }));
 vi.mock("@/runtime/host-runtime", () => ({
   getHostRuntimeStore: () => ({ getSnapshot: mocks.getSnapshot }),
-  useHostRuntimeClient: () => mocks.origin,
+  useHostRuntimeClient: (id: string) =>
+    id === "book" ? mocks.origin : (mocks.getSnapshot(id)?.client ?? null),
   isHostRuntimeConnected: (snapshot: { connectionStatus?: string } | null) =>
     snapshot?.connectionStatus === "online",
   useHostRuntimeConnectionStatuses: () =>
@@ -75,6 +78,21 @@ vi.mock("@/panels/file-panel", () => ({
     </section>
   ),
 }));
+vi.mock("@/git/diff-pane", () => ({
+  ChangesSurface: ({
+    serverId,
+    cwd,
+    workspaceId,
+  }: {
+    serverId: string;
+    cwd: string;
+    workspaceId?: string;
+  }) => (
+    <section>
+      Git target: {serverId}:{cwd}:{workspaceId}
+    </section>
+  ),
+}));
 vi.mock("@/panels/pane-context", () => ({
   usePaneContext: () => ({
     serverId: "book",
@@ -87,7 +105,10 @@ vi.mock("@/panels/panel-registry", () => ({
   definePanel: (_: string, definition: { component: React.ComponentType }) => definition,
 }));
 vi.mock("@/panels/use-add-file-to-chat", () => ({
-  useAddFileToChat: () => ({ canAddToChat: false }),
+  useAddFileToChat: () => ({
+    canAddToChat: mocks.canAddToChat(),
+    prepareFolderTask: mocks.prepareFolderTask,
+  }),
 }));
 vi.mock("@/stores/session-store", () => ({
   normalizeWorkspaceDescriptor: (workspace: unknown) => workspace,
@@ -188,9 +209,11 @@ describe("right-panel recovery for a Git working folder", () => {
     vi.stubGlobal("React", React);
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     mocks.isLocal.mockReturnValue(false);
+    mocks.canAddToChat.mockReturnValue(false);
+    mocks.prepareFolderTask.mockReturnValue(true);
     await i18n.changeLanguage("en");
     await useFilesFolderConnections.persist.rehydrate();
-    useFilesFolderConnections.setState({ connections: {} });
+    useFilesFolderConnections.setState({ connections: {}, folders: {} });
     mocks.paneRoom.mockReturnValue("source-room");
     getDirectorySuggestions.mockImplementation(async ({ query }: { query: string }) => ({
       entries: query === "~" ? [{ kind: "directory", path: plain }] : [],
@@ -210,6 +233,7 @@ describe("right-panel recovery for a Git working folder", () => {
   });
 
   it("keeps the MacBook room and browses and previews the same verified Git path on Mini", async () => {
+    mocks.canAddToChat.mockReturnValue(true);
     mocks.hosts.mockReturnValue([...hosts, { serverId: "offline", label: "Offline test host" }]);
     mocks.useWorkspaceDirectory.mockReturnValue(directory);
     mocks.useWorkspace.mockReturnValue({
@@ -232,7 +256,10 @@ describe("right-panel recovery for a Git working folder", () => {
         : null,
     );
     fetchWorkspaces.mockResolvedValue({
-      entries: [{ id: "mini-room", workspaceDirectory: directory }],
+      entries: [
+        { id: "mini-room", projectId: "mini-project", workspaceDirectory: directory },
+        { id: "another-agent-room", projectId: "another-project", workspaceDirectory: plain },
+      ],
       pageInfo: { hasMore: false },
     });
     const FilesPanel = filesPanelRegistration.component;
@@ -277,8 +304,33 @@ describe("right-panel recovery for a Git working folder", () => {
     expect(host.textContent).toContain(`Files from mini:${directory}`);
     await click("Original folder");
     expect(host.textContent).not.toContain("ENOENT");
+    await click("Connect Files tab");
+    await click("Mac mini");
+    await click(plain);
+    await click("Use this folder");
+    expect(host.textContent).toContain(`Files from mini:${plain}`);
+    await click("Ask Lead to edit");
+    await vi.waitFor(() =>
+      expect(mocks.prepareFolderTask).toHaveBeenCalledWith(
+        { serverId: "mini", projectId: "another-project", workspaceId: "another-agent-room" },
+        "edit",
+      ),
+    );
+    await click("Changes");
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(`Git target: mini:${plain}:another-agent-room`),
+    );
+    await act(async () => {
+      const earlier = Array.from(host.querySelectorAll("button")).find(
+        (element) => element.getAttribute("aria-label") === `Mac mini: ${directory}`,
+      );
+      if (!earlier) throw Error("First connected folder was not retained");
+      earlier.click();
+    });
+    expect(host.textContent).toContain(`Files from mini:${directory}`);
+    await click("Disconnect");
     expect(mocks.navigateToWorkspace).not.toHaveBeenCalled();
-    expect(fetchWorkspaces).not.toHaveBeenCalled();
+    expect(fetchWorkspaces).toHaveBeenCalledTimes(2);
     expect(mocks.origin.reassignWorkspaceFolder).not.toHaveBeenCalled();
     expect(createWorkspace).not.toHaveBeenCalled();
   });

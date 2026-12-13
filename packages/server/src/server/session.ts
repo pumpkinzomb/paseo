@@ -14283,17 +14283,21 @@ export class Session {
                 },
               });
           if (!result) throw Error("채팅에서 위임할 대상을 확인하지 못했어.");
-          await this.agentManager.appendTimelineItem(agentId, {
-            type: "user_message",
-            text: msg.text,
-            clientMessageId: msg.messageId,
-            confirmedPlainUserText: true,
-          });
-          await this.agentManager.appendTimelineItem(agentId, {
-            type: "assistant_message",
-            text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.workspaceTask ? `파일 읽기·수정${chatDelegation.scriptName ? `과 등록 스크립트 "${chatDelegation.scriptName}" 실행` : ""}` : chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : chatDelegation.action === "workspace.files.edit" ? "파일 수정" : chatDelegation.action === "workspace.script.start" ? `등록 스크립트 "${chatDelegation.scriptName}" 실행` : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
-          });
-          return;
+          // Direct file instructions keep going in the same Lead after the
+          // exact target is authorized; explicit standalone delegation stays a command.
+          if (!chatDelegation.runInline) {
+            await this.agentManager.appendTimelineItem(agentId, {
+              type: "user_message",
+              text: msg.text,
+              clientMessageId: msg.messageId,
+              confirmedPlainUserText: true,
+            });
+            await this.agentManager.appendTimelineItem(agentId, {
+              type: "assistant_message",
+              text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.workspaceTask ? `파일 읽기·수정${chatDelegation.scriptName ? `과 등록 스크립트 "${chatDelegation.scriptName}" 실행` : ""}` : chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : chatDelegation.action === "workspace.files.edit" ? "파일 수정" : chatDelegation.action === "workspace.script.start" ? `등록 스크립트 "${chatDelegation.scriptName}" 실행` : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
+            });
+            return;
+          }
         }
         if (memoryCommand) {
           if (!(await this.canUsePersonalMemory(agentId, source)) || !this.ownerMemory)

@@ -59,3 +59,18 @@ removes the association, not files, branches, sessions, or saved history.
   conversation and existing branches intact.
 - Folder moves and Git worktree moves remain explicit repository
   operations, not side effects of selecting a target.
+
+## Current implementation
+
+- Files remembers multiple host-and-directory connections for the current room.
+  Their selection is not a provider cwd, Git checkout or permission change.
+- A connected folder's Changes view passes that folder's host and directory to
+  existing Git actions. It does not reuse the room's original checkout.
+- “Ask Lead to read/edit” resolves one registered workspace on that host and
+  adds a visible exact-target header to the current Lead draft. It does not send
+  the draft. On send, the owner's normal chat admission resolves the three IDs
+  again and grants only scoped file operations. Do not parse the request body as
+  authorization, and do not infer authority from folder display names.
+- A folder without a unique registered target is still browsable through Files
+  when already accessible. It is not implicitly registered or granted to a Lead.
+  This path does not yet bind a short reply to a previous denied target.

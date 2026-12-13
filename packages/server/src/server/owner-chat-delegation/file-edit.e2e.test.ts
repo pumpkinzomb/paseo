@@ -131,7 +131,7 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
           });
         }
         const register = async (host: typeof book, client: typeof source, name: string) => {
-          const directory = join(host.staticDir, name);
+          const directory = join(host.workDir, name);
           await mkdir(directory);
           const ws = (
             await client.createWorkspace({ source: { kind: "directory", path: directory } })
@@ -163,13 +163,15 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
           workspaceId: leadWs.workspaceId,
           labels: { "paseo.role": "assistant" },
         });
-        const sign = Reflect.get(book.daemon.agentManager, "mcpCallerTokenFor") as (
-          id: string,
-        ) => string;
+        const manager = book.daemon.agentManager;
+        const testTokens = Reflect.get(manager, "mcpTokenRegistry") as {
+          issue(id: string): string;
+        };
+        const token = manager.getAgentMcpToken(lead.id) ?? testTokens.issue(lead.id);
         await mcp.connect(
           new StreamableHTTPClientTransport(
             new URL(`http://${address(book.port)}/mcp/agents?callerAgentId=${lead.id}`),
-            { requestInit: { headers: { Authorization: "Bearer " + sign(lead.id) } } },
+            { requestInit: { headers: { Authorization: "Bearer " + token } } },
           ),
         );
         const digest = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -195,7 +197,7 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
         const hostLabel = route === "remote" ? "Mac mini" : "이 호스트";
         const command = taskBundle
           ? `이 리드에게 "${hostLabel}"의 "EditFixture" 프로젝트 안의 "${workspaceTitle}" 파일 작업과 등록된 "test" 실행을 맡겨줘.`
-          : `이 리드에게 "${hostLabel}"의 "EditFixture" 프로젝트 안의 "${fixture.workspaceId}" 파일 수정 권한을 맡겨줘.`;
+          : `Paseo target: ${serverId} ${fixture.projectId} ${fixture.workspaceId} edit\n\nfile.ts 한글 표시를 폰으로 고쳐줘.`;
         const scoped = {
           ...(route === "remote" ? { serverId } : {}),
           projectId: fixture.projectId,

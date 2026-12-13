@@ -57,14 +57,22 @@ async function resolveDestination(
   const projectRows = workspaces.filter(
     (w) =>
       !w.internal &&
-      matches(intent.project, w.projectDisplayName, w.projectCustomName, w.projectId),
+      (intent.exactTarget
+        ? w.projectId === intent.project
+        : matches(intent.project, w.projectDisplayName, w.projectCustomName, w.projectId)),
   );
   const projects = [...new Set(projectRows.map((w) => w.projectId))];
   if (projects.length !== 1) return null;
   const [projectId] = projects;
   if (intent.action.startsWith("workspace.files.") || intent.action === "workspace.script.start") {
     const matchesWorkspace = projectRows.filter(
-      (w) => !w.background && matches(intent.target, w.title, w.name, w.id),
+      (w) =>
+        !w.background &&
+        (intent.projectDefaultTarget
+          ? !w.parentWorkspaceId && w.workspaceKind !== "worktree"
+          : intent.exactTarget
+            ? w.id === intent.target
+            : matches(intent.target, w.title, w.name, w.id)),
     );
     if (matchesWorkspace.length !== 1) return null;
     return {
@@ -120,7 +128,11 @@ export async function grantConnectedOwnerChat(input: {
   message: ChatInput["message"];
   origin: ChatInput["origin"];
   signal: AbortSignal;
-  mayTrackExactWorkspace?: (projectId: string, workspaceId: string, serverId: string) => Promise<boolean>;
+  mayTrackExactWorkspace?: (
+    projectId: string,
+    workspaceId: string,
+    serverId: string,
+  ) => Promise<boolean>;
   exchange?: typeof exchangeOwnerDelegation;
 }) {
   const exchange = input.exchange ?? exchangeOwnerDelegation;
@@ -129,10 +141,11 @@ export async function grantConnectedOwnerChat(input: {
     origin: input.origin,
     resolveTarget: async (intent) => {
       const { hosts } = await input.hosts.list();
-      const selected = hosts.filter(
-        (h) =>
-          matches(intent.host, h.label, h.targetDescription, h.serverId) ||
-          (Boolean(h.label) && hostAlias(intent.host) === hostAlias(h.label)),
+      const selected = hosts.filter((h) =>
+        intent.exactTarget
+          ? h.serverId === intent.host
+          : matches(intent.host, h.label, h.targetDescription, h.serverId) ||
+            (Boolean(h.label) && hostAlias(intent.host) === hostAlias(h.label)),
       );
       if (selected.length !== 1 || !selected[0]?.serverId || selected[0].status !== "online")
         return null;
@@ -149,10 +162,17 @@ export async function grantConnectedOwnerChat(input: {
       input.signal.throwIfAborted();
       if (!stillAuthorized()) throw Error("소유자 연결이 끊겼어.");
       const taskObservation = Boolean(
-        (await input.mayTrackExactWorkspace?.(readScope.target.projectId, readScope.target.workspaceId, serverId)) &&
-        (await createToolHosts(input.hosts).use(serverId,
-          async (client) => client.getLastServerInfoMessage()?.features?.remoteWorkspaceTaskProof === true,
-          input.signal, ["workspace.read"],
+        (await input.mayTrackExactWorkspace?.(
+          readScope.target.projectId,
+          readScope.target.workspaceId,
+          serverId,
+        )) &&
+        (await createToolHosts(input.hosts).use(
+          serverId,
+          async (client) =>
+            client.getLastServerInfoMessage()?.features?.remoteWorkspaceTaskProof === true,
+          input.signal,
+          ["workspace.read"],
         )),
       );
       input.signal.throwIfAborted();
@@ -187,7 +207,9 @@ export async function grantConnectedOwnerChat(input: {
       } catch (error) {
         // A failed batch installs no credentials. Never revoke a mismatched reply's grant.
         const expected = new Set(
-          workspaceTaskScopes(readScope, scriptName, taskObservation).map(delegatedOperationScopeKey),
+          workspaceTaskScopes(readScope, scriptName, taskObservation).map(
+            delegatedOperationScopeKey,
+          ),
         );
         const exact = issued.grants.filter(({ grant }) =>
           expected.has(delegatedOperationScopeKey(grant.scope)),

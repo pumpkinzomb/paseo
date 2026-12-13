@@ -27,7 +27,7 @@ test(
         (await readFile(join(remote.paseoHome, "local-credential"), "utf8")).trim(),
     });
     const cb = createHostClient(`127.0.0.1:${remote.port}`, { clientId: "chat-fixture-client" });
-    const localHosts = new ConnectedHosts(join(remote.staticDir, "chat-hosts"), {
+    const localHosts = new ConnectedHosts(join(remote.workDir, "chat-hosts"), {
       serverId: "book",
       label: "맥북",
     });
@@ -47,7 +47,7 @@ test(
         { sourceId: "test-owner", manageSources: true },
       );
       await expect.poll(async () => (await localHosts.list()).hosts[0]?.status).toBe("online");
-      const directory = join(remote.staticDir, "Trader");
+      const directory = join(remote.workDir, "Trader");
       await mkdir(directory);
       const { workspace } = await cb.createWorkspace({
         source: { kind: "directory", path: directory },
@@ -144,8 +144,8 @@ test(
         label: "Mac mini",
       });
       await expect.poll(async () => (await api.hosts.list()).hosts[0]?.status).toBe("online");
-      const leadDir = join(book.staticDir, "Management");
-      const taskDir = join(mini.staticDir, "Trader");
+      const leadDir = join(book.workDir, "Management");
+      const taskDir = join(mini.workDir, "Trader");
       await Promise.all([mkdir(leadDir), mkdir(taskDir)]);
       const ws = (
         await unverifiedBook.createWorkspace({ source: { kind: "directory", path: leadDir } })
@@ -233,9 +233,14 @@ test(
     const mcp = async (id: string, bound = true) => {
       const client = new Client({ name: "remote-project-files-test", version: "1" });
       mcpClients.push(client);
-      const sign = Reflect.get(book.daemon.agentManager, "mcpCallerTokenFor") as (
-        id: string,
-      ) => string;
+      // Use the test daemon's current per-agent token registry. Production
+      // issues this token only while preparing the interactive agent runtime.
+      const manager = book.daemon.agentManager;
+      const testTokens = Reflect.get(manager, "mcpTokenRegistry") as {
+        issue(id: string): string;
+      };
+      const sign = (agentId: string) =>
+        manager.getAgentMcpToken(agentId) ?? testTokens.issue(agentId);
       await client.connect(
         new StreamableHTTPClientTransport(
           new URL(`http://${host(book.port)}/mcp/agents?callerAgentId=${id}`),
@@ -259,9 +264,9 @@ test(
         label: "Mac mini",
       });
       await expect.poll(async () => (await api.hosts.list()).hosts[0]?.status).toBe("online");
-      const leadDir = join(book.staticDir, "Management");
-      const repo = join(mini.staticDir, "FileFixture");
-      const otherRepo = join(mini.staticDir, "OtherFixture");
+      const leadDir = join(book.workDir, "Management");
+      const repo = join(mini.workDir, "FileFixture");
+      const otherRepo = join(mini.workDir, "OtherFixture");
       await Promise.all([
         mkdir(leadDir),
         mkdir(join(repo, "src"), { recursive: true }),
@@ -301,11 +306,8 @@ test(
         title: "일반 작업자",
         labels: { "paseo.parent-agent-id": lead.id },
       });
-      const [bound, unbound, workerMcp] = await Promise.all([
-        mcp(lead.id),
-        mcp(lead.id, false),
-        mcp(worker.id),
-      ]);
+      await expect(mcp(lead.id, false)).rejects.toThrow("Unauthorized");
+      const [bound, workerMcp] = await Promise.all([mcp(lead.id), mcp(worker.id)]);
       const ids = { serverId, projectId: target.projectId, workspaceId: remote.id };
       const call = (client: Client, query: Record<string, string | number>, overrides = {}) =>
         client.callTool({
@@ -328,14 +330,20 @@ test(
       expect(linked.isError, JSON.stringify(linked)).not.toBe(true);
       expect(linked.structuredContent).toMatchObject({ ...ids, result: { text: expected } });
       expect((await call(bound, { kind: "list" })).isError).not.toBe(true);
-      expect((await call(unbound, read)).isError).toBe(true);
       expect((await call(workerMcp, read)).isError).toBe(true);
       expect((await call(bound, read, { projectId: otherTarget.projectId })).isError).toBe(true);
-      expect((await call(bound, read, { projectId: otherTarget.projectId, workspaceId: other.id })).isError).toBe(true);
+      expect(
+        (await call(bound, read, { projectId: otherTarget.projectId, workspaceId: other.id }))
+          .isError,
+      ).toBe(true);
       expect((await call(bound, { kind: "read", relativePath: ".env" })).isError).toBe(true);
       expect((await call(bound, { kind: "read", relativePath: "outside.txt" })).isError).toBe(true);
-      const directRead = { projectId: target.projectId, workspaceId: remote.id,
-        leadId: subordinate.id, query: { kind: "read" as const, relativePath: "src/test.ts", startLine: 1 } };
+      const directRead = {
+        projectId: target.projectId,
+        workspaceId: remote.id,
+        leadId: subordinate.id,
+        query: { kind: "read" as const, relativePath: "src/test.ts", startLine: 1 },
+      };
       await expect(denied.inspectLinkedWorkspaceFiles(directRead)).rejects.toThrow();
       await expect(miniOwner.inspectLinkedWorkspaceFiles(directRead)).rejects.toThrow();
       expect(endpoint).not.toHaveBeenCalled();
@@ -351,7 +359,7 @@ test(
         captured = result.result;
         return result.result;
       });
-      const instruction = `맥미니에서 FileFixture 프로젝트의 ${remote.id} 파일 읽기를 이 리드한테 맡겨줘`;
+      const instruction = "맥미니의 FileFixture 파일 읽어봐";
       await expect(source.sendAgentMessage(lead.id, instruction)).rejects.toThrow("소유자");
       await bookOwner.sendAgentMessage(lead.id, instruction, { sourceAgentId: worker.id });
       expect((await call(bound, read)).isError).toBe(true);
@@ -403,7 +411,6 @@ test(
         },
       });
       expect(JSON.stringify(data)).not.toContain(grant.credential);
-      expect((await call(unbound, read)).isError).toBe(true);
       expect((await call(workerMcp, read)).isError).toBe(true);
       expect(
         (await call(bound, read, { workspaceId: other.id, projectId: otherTarget.projectId }))
@@ -456,14 +463,14 @@ test(
           query,
         }),
       ).rejects.toThrow("current exact destination owner read grant");
-      const originalRepo = join(mini.staticDir, "FileFixture-original");
+      const originalRepo = join(mini.workDir, "FileFixture-original");
       await rename(repo, originalRepo);
       await mkdir(join(repo, "src"), { recursive: true });
       await writeFile(join(repo, "src", "test.ts"), "different folder");
       const moved = await call(bound, read);
       expect(moved.isError).toBe(true);
       expect(JSON.stringify(moved)).not.toContain("different folder");
-      await rename(repo, join(mini.staticDir, "FileFixture-unapproved-replacement"));
+      await rename(repo, join(mini.workDir, "FileFixture-unapproved-replacement"));
       await rename(originalRepo, repo);
       expect(
         (await miniOwner.manageDelegatedOperation({ kind: "revoke", grantId: grant.grant.grantId }))
