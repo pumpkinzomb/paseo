@@ -1,68 +1,41 @@
 #!/usr/bin/env bash
-# Fix workspace-local lockfile entries and update the Nix dependency hash.
-# Requires: node, npm, nix
-#
-# Usage:
-#   ./scripts/update-nix.sh          # fix lockfile + update hash
-#   ./scripts/update-nix.sh --check  # verify everything is up to date (CI mode)
+# Recompute the pnpm dependency store checksum with the pinned Nix fetcher.
+# --check only compares the result; the default updates the sidecar, not the lockfile.
 set -euo pipefail
-
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-LOCK_FILE="$ROOT_DIR/package-lock.json"
-HASH_FILE="$ROOT_DIR/nix/npm-deps.hash"
-
-CHECK_MODE=false
-if [[ "${1:-}" == "--check" ]]; then
-  CHECK_MODE=true
-fi
-
-# 1. Fix lockfile (add resolved/integrity for workspace-local entries)
-#    Workaround for https://github.com/npm/cli/issues/4460
-if ! $CHECK_MODE; then
-  echo "Fixing lockfile..."
-  node "$SCRIPT_DIR/fix-lockfile.mjs" "$LOCK_FILE"
-fi
-
-# 2. Prefetch deps and compute hash
-echo "Prefetching npm dependencies..."
-
-# Resolve prefetch-npm-deps from the same nixpkgs pinned in flake.lock
-NIXPKGS_URL="$(node -p "
-  const l = JSON.parse(require('fs').readFileSync('$ROOT_DIR/flake.lock', 'utf8'));
-  const n = l.nodes.nixpkgs.locked;
-  'github:' + n.owner + '/' + n.repo + '/' + n.rev;
-")"
-
-STDERR_LOG="$(mktemp)"
-trap "rm -f '$STDERR_LOG'" EXIT
-
-if ! NEW_HASH="$(nix shell "${NIXPKGS_URL}#prefetch-npm-deps" -c prefetch-npm-deps "$LOCK_FILE" 2>"$STDERR_LOG")"; then
-  echo "ERROR: prefetch-npm-deps failed:" >&2
-  tail -20 "$STDERR_LOG" >&2
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT_DIR"
+HASH_FILE=nix/pnpm-deps.hash
+case "${1:-}" in
+  --check) check=true ;;
+  "") check=false ;;
+  *) echo "Usage: ./scripts/update-nix.sh [--check]" >&2; exit 2 ;;
+esac
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+# The probe is pinned to the same fetcher and intentionally uses a fake checksum
+# so a cached output for the old sidecar cannot make this check pass.
+# A stuck fetch that prints no progress must fail instead of waiting indefinitely.
+if nix build --no-link --option max-silent-time 420 --option timeout 1800 \
+    "path:$ROOT_DIR#pnpm-deps-prefetch" >"$log" 2>&1; then
+  echo "ERROR: checksum discovery unexpectedly succeeded." >&2
   exit 1
 fi
-echo "Computed hash: $NEW_HASH"
-
-# 3. Read current hash from the sidecar file
-CURRENT_HASH="$(tr -d '[:space:]' < "$HASH_FILE")"
-
-if [[ "$NEW_HASH" == "$CURRENT_HASH" ]]; then
-  echo "Hash is already up to date."
+new_hash="$(sed -nE 's/^[[:space:]]*got:[[:space:]]*(sha256-[A-Za-z0-9+\/]{43}=)[[:space:]]*$/\1/p' "$log" | tail -n 1)"
+if [ -z "$new_hash" ]; then
+  cat "$log" >&2
+  echo "ERROR: Nix did not return a dependency checksum." >&2
+  exit 1
+fi
+old_hash=""
+if [ -f "$HASH_FILE" ]; then
+  old_hash="$(tr -d '[:space:]' < "$HASH_FILE")"
+fi
+if [ "$old_hash" = "$new_hash" ]; then
+  printf 'Nix pnpm dependency checksum is up to date: %s\n' "$new_hash"
+elif $check; then
+  printf 'ERROR: %s is stale.\n  current:  %s\n  expected: %s\nRun ./scripts/update-nix.sh\n' "$HASH_FILE" "$old_hash" "$new_hash" >&2
+  exit 1
 else
-  if $CHECK_MODE; then
-    echo "ERROR: nix/npm-deps.hash is stale."
-    echo "  current (nix/npm-deps.hash): $CURRENT_HASH"
-    echo "  expected:                    $NEW_HASH"
-    echo ""
-    echo "To fix without Nix, run:"
-    echo "  printf '%s\n' '$NEW_HASH' > nix/npm-deps.hash"
-    echo "Or with Nix installed, run:"
-    echo "  ./scripts/update-nix.sh"
-    exit 1
-  fi
-
-  echo "Updating nix/npm-deps.hash..."
-  printf '%s\n' "$NEW_HASH" > "$HASH_FILE"
-  echo "Updated: $CURRENT_HASH -> $NEW_HASH"
+  printf '%s\n' "$new_hash" > "$HASH_FILE"
+  printf 'Updated %s: %s\n' "$HASH_FILE" "$new_hash"
 fi

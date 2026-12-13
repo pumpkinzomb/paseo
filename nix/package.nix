@@ -1,25 +1,22 @@
 {
   lib,
   stdenv,
-  buildNpmPackage,
+  callPackage,
+  fetchPnpmDeps,
+  pnpmConfigHook,
   nodejs_22,
   python3,
   makeWrapper,
   autoPatchelfHook,
   # node-pty needs libuv headers on Linux
   libuv,
-  # Exposed so downstream flakes that follow a different nixpkgs revision
-  # (where `fetchNpmDeps` may produce a different hash for the same lockfile)
-  # can override via `.override { npmDepsHash = "sha256-..."; }` without
-  # `overrideAttrs` gymnastics — `npmDepsHash` is destructured from
-  # `buildNpmPackage`'s args, so `overrideAttrs` cannot reach it.
-  #
-  # The default is read from a sidecar file so the CI auto-updater can replace
-  # the hash with a single file write instead of a sed against this source.
-  npmDepsHash ? lib.fileContents ./npm-deps.hash,
+  # Downstream nixpkgs revisions may normalize the dependency store differently.
+  pnpmDepsHash ? lib.fileContents ./pnpm-deps.hash,
 }:
-
-buildNpmPackage rec {
+let
+  pnpm = callPackage ./pnpm-tool.nix { };
+in
+stdenv.mkDerivation rec {
   pname = "paseo";
   version = (builtins.fromJSON (builtins.readFile ../package.json)).version;
 
@@ -37,11 +34,7 @@ buildNpmPackage rec {
       && !(lib.hasPrefix "/packages/website/public" relPath)
       && !(lib.hasPrefix "/packages/desktop/src" relPath)
       && !(lib.hasPrefix "/packages/desktop/src-tauri" relPath)
-      # Documentation, CI definitions and agent/editor configuration. None of
-      # these reach the build. Excluding them here also matters for the desktop
-      # derivation, which inherits this package's npmDeps: leaving them in makes
-      # a docs-only commit produce a new npm-deps .drv, and so a new desktop
-      # .drv, and so a full rebuild for a byte-identical result.
+      # Exclude documentation, CI definitions and agent/editor configuration.
       && !(lib.hasPrefix "/docs" relPath)
       && !(lib.hasPrefix "/.github" relPath)
       && !(lib.hasPrefix "/.agents" relPath)
@@ -70,16 +63,27 @@ buildNpmPackage rec {
 
   nodejs = nodejs_22;
 
-  # Default hash lives in nix/npm-deps.hash (see arg default above).
-  # CI auto-updates that file when package-lock.json changes (see .github/workflows/).
-  inherit npmDepsHash;
-
-  # Prevent onnxruntime-node's install script from running during automatic
-  # npm rebuild (it tries to download from api.nuget.org, which fails in the sandbox).
-  # We manually rebuild only node-pty in buildPhase.
-  npmRebuildFlags = [ "--ignore-scripts" ];
+  pnpmDeps = fetchPnpmDeps {
+    inherit pname pnpm;
+    src = callPackage ./pnpm-inputs.nix { };
+    fetcherVersion = 3;
+    # Cold stores fetch optional binary packages for every platform. Limit
+    # concurrent bodies and bound individual fetch retries instead of allowing
+    # a burst of large tarballs to leave the whole fixed-output build waiting.
+    pnpmInstallFlags = [
+      "--network-concurrency=1"
+      "--fetch-timeout=180000"
+      "--fetch-retries=2"
+      "--fetch-retry-mintimeout=2000"
+      "--fetch-retry-maxtimeout=8000"
+    ];
+    hash = pnpmDepsHash;
+  };
 
   nativeBuildInputs = [
+    nodejs
+    pnpm
+    pnpmConfigHook
     python3 # for node-gyp (node-pty compilation)
     makeWrapper
   ] ++ lib.optionals stdenv.hostPlatform.isLinux [
@@ -91,28 +95,19 @@ buildNpmPackage rec {
     stdenv.cc.cc.lib # libstdc++ for sherpa-onnx prebuilt binaries
   ];
 
-  # Don't use the default npm build hook — we need a custom build sequence
-  dontNpmBuild = true;
+  # Match the desktop build heap for TypeScript on smaller Linux builders.
+  env.NODE_OPTIONS = "--max-old-space-size=4096";
 
   buildPhase = ''
     runHook preBuild
 
-    # npm ci runs with --ignore-scripts, so the root postinstall that applies
-    # patches/ never runs. The web bundle imports modules those patches add
-    # (lucide-react-native/context). The script spawns patch-package by name,
-    # which only resolves with node_modules/.bin on PATH (npm run sets it).
-    PATH="$PWD/node_modules/.bin:$PATH" node scripts/postinstall-patches.mjs
-
-    # Rebuild only node-pty (native addon for terminal emulation) in parallel with
-    # the workspace TypeScript build. The sherpa speech runtime ships prebuilt platform
-    # packages and is copied into the daemon closure by scripts/trace-daemon.mjs.
-    npm rebuild node-pty &
+    # The offline install applies the pnpm patches without running lifecycle scripts.
+    # Build only the terminal addon using the runtime's pinned node headers.
+    npm_config_nodedir=${nodejs} pnpm rebuild node-pty &
     pty_pid=$!
-
-    # Build all server packages in dependency order (defined in package.json)
-    npm run build:server
+    pnpm run build:server
     wait "$pty_pid"
-    npm run build:daemon-web-ui
+    pnpm run build:daemon-web-ui
 
     runHook postBuild
   '';

@@ -1,7 +1,8 @@
 {
   lib,
   stdenv,
-  buildNpmPackage,
+  callPackage,
+  pnpmConfigHook,
   nodejs_22,
   python3,
   makeWrapper,
@@ -11,13 +12,13 @@
   electron,
   libuv,
   buildVersion,
-  # Reuse the daemon's prebuilt npm-deps FOD. Same lockfile, same content —
-  # without this, the desktop drv produces a separately-named store path
-  # (`paseo-desktop-<v>-npm-deps`) and refetches the entire registry. Override
-  # the upstream hash via `paseo.override { npmDepsHash = "..."; }`.
+  # Share the daemon's fixed-output dependency store.
   paseo,
 }:
-buildNpmPackage {
+let
+  pnpm = callPackage ./pnpm-tool.nix { };
+in
+stdenv.mkDerivation {
   pname = "paseo-desktop";
   version = (builtins.fromJSON (builtins.readFile ../package.json)).version;
 
@@ -33,7 +34,8 @@ buildNpmPackage {
       && !(lib.hasPrefix "/packages/react-native-enriched-markdown/android" relPath)
       && !(lib.hasPrefix "/packages/react-native-enriched-markdown/ios" relPath)
       # Website is unrelated to the desktop app
-      && !(lib.hasPrefix "/packages/website" relPath)
+      && !(lib.hasPrefix "/packages/website/src" relPath)
+      && !(lib.hasPrefix "/packages/website/public" relPath)
       # Documentation, CI definitions and agent/editor configuration. None of
       # these reach the build, but every one of them is part of `src`, so a
       # docs-only or workflow-only commit currently invalidates the whole
@@ -66,14 +68,13 @@ buildNpmPackage {
   };
 
   nodejs = nodejs_22;
-  inherit (paseo) npmDeps;
-
-  # Prevent onnxruntime-node's install script from running during automatic
-  # npm rebuild. We manually rebuild only node-pty in buildPhase.
-  npmRebuildFlags = ["--ignore-scripts"];
+  inherit (paseo) pnpmDeps;
 
   nativeBuildInputs =
     [
+      nodejs_22
+      pnpm
+      pnpmConfigHook
       python3 # for node-gyp (node-pty)
     ]
     ++ lib.optionals stdenv.hostPlatform.isLinux [
@@ -86,8 +87,6 @@ buildNpmPackage {
     libuv
     stdenv.cc.cc.lib # libstdc++ for sherpa-onnx prebuilt binaries
   ];
-
-  dontNpmBuild = true;
 
   env = {
     EXPO_NO_TELEMETRY = "1";
@@ -105,25 +104,17 @@ buildNpmPackage {
   buildPhase = ''
     runHook preBuild
 
-    # npm ci runs with --ignore-scripts, so the root postinstall that applies
-    # patches/ never runs. The web bundle imports modules those patches add
-    # (lucide-react-native/context). The script spawns patch-package by name,
-    # which only resolves with node_modules/.bin on PATH (npm run sets it).
-    PATH="$PWD/node_modules/.bin:$PATH" node scripts/postinstall-patches.mjs
-
-    # Native deps (terminal emulation; libuv-linked on Linux) in parallel with workspace builds
-    npm rebuild node-pty &
+    # The offline install applies patches. Rebuild only the native terminal addon.
+    npm_config_nodedir=${nodejs_22} pnpm rebuild node-pty &
     pty_pid=$!
 
-    # Shared workspace deps (highlight + relay + protocol + client + plugin + expo-two-way-audio)
-    npm run build:app-deps
-    npm run build --workspace=@getpaseo/server
-    npm run build --workspace=@getpaseo/cli
-    npm run build:main --workspace=@getpaseo/desktop
+    pnpm run build:app-deps
+    pnpm --filter @getpaseo/server run build
+    pnpm --filter @getpaseo/cli run build
+    pnpm --filter @getpaseo/desktop run build:main
     wait "$pty_pid"
 
-    # Expo web export for the Electron renderer
-    ( cd packages/app && PASEO_WEB_PLATFORM=electron npx expo export --platform web )
+    ( cd packages/app && PASEO_WEB_PLATFORM=electron pnpm exec expo export --platform web )
 
     ${lib.optionalString stdenv.hostPlatform.isDarwin ''
       # Let electron-builder create the native bundle layout (including helper
@@ -142,7 +133,7 @@ buildNpmPackage {
         # Compiling the Icon Composer document needs Xcode, which the build
         # does not have, so use the prebuilt icns.
         CSC_IDENTITY_AUTO_DISCOVERY=false \
-          npm exec --offline -- electron-builder \
+          pnpm exec electron-builder \
             --config electron-builder.yml \
             --dir \
             --mac \

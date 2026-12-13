@@ -45,6 +45,16 @@
         }
       );
 
+      # A forced checksum discovery target, intentionally outside the ordinary package set.
+      legacyPackages = forAllSystems (
+        system:
+        let
+          pkgs = pkgsFor system;
+          probe = pkgs.callPackage ./nix/package.nix { pnpmDepsHash = pkgs.lib.fakeHash; };
+        in
+        { pnpm-deps-prefetch = probe.pnpmDeps; }
+      );
+
       checks = forAllSystems (
         system:
         let
