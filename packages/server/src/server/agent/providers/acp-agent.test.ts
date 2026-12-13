@@ -1,5 +1,5 @@
 import { envelopeMessage } from "../agent-messages/envelope.js";
-import { withRuntimePaseoMcpServer } from "../runtime-mcp-config.js";
+import { linkedLeadToolReview, withRuntimePaseoMcpServer } from "../runtime-mcp-config.js";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -1803,6 +1803,59 @@ describe("ACPAgentSession Zed parity", () => {
   });
 
   test.each([
+    { ownerLinked: true, manual: false, toolName: "list_terminals", expected: true },
+    { ownerLinked: true, manual: false, toolName: "create_heartbeat", expected: true },
+    { ownerLinked: true, manual: false, toolName: "checkpoint_own_context", expected: true },
+    { ownerLinked: true, manual: false, toolName: "ensure_task_dependencies", expected: true },
+    { ownerLinked: true, manual: false, toolName: "delete_heartbeat", expected: false },
+    { ownerLinked: true, manual: false, toolName: "browser_upload", expected: false },
+    { ownerLinked: true, manual: false, toolName: "respond_to_permission", expected: false },
+    { ownerLinked: false, manual: false, toolName: "list_terminals", expected: false },
+    { ownerLinked: true, manual: true, toolName: "list_terminals", expected: false },
+    { ownerLinked: true, manual: false, toolName: "send_terminal_keys", expected: false },
+  ])("applies default Cursor approval only to verified owner-linked Paseo tools: %j", async ({
+    ownerLinked, manual, toolName, expected,
+  }) => {
+    const config = withRuntimePaseoMcpServer({
+      config: { provider: "acp", cwd: "/workspace" },
+      agentId: "lead",
+      mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+      mcpAuthToken: "test-token",
+      ownerLinkedToolApproval: async (stillCurrent) => ownerLinked && stillCurrent(),
+    });
+    const session = createSessionWithConfig({
+      usageProvider: "cursor", mcpServers: config.mcpServers,
+      providerOptions: manual ? { cursor_approval_mode: "manual" } : undefined,
+    });
+    const internals = asInternals<ACPSessionInternals>(session);
+    internals.sessionId = "session-1";
+    internals.activeForegroundTurnId = "turn-1";
+    await session.sessionUpdate({ sessionId: "session-1", update: {
+      sessionUpdate: "tool_call", toolCallId: "tool-1", title: "Paseo",
+      kind: "other", status: "pending", rawInput: { providerIdentifier: "paseo", toolName },
+    } });
+    const result = session.requestPermission({
+      sessionId: "session-1",
+      toolCall: { toolCallId: "tool-1", title: "Paseo", kind: "other", status: "pending" },
+      options: [
+        { optionId: "always", name: "Always", kind: "allow_always" },
+        { optionId: "once", name: "Once", kind: "allow_once" },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    });
+    if (expected) {
+      await expect(result).resolves.toEqual({ outcome: { outcome: "selected", optionId: "once" } });
+      expect(session.getPendingPermissions()).toEqual([]);
+    } else {
+      await vi.waitFor(() => expect(session.getPendingPermissions()).toHaveLength(1));
+      await session.respondToPermission(session.getPendingPermissions()[0]!.id, { behavior: "deny" });
+      await expect(result).resolves.toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+    }
+  });
+
+  test.each([
+    ["list_terminals", true, false],
+    ["list_terminals", false, false],
     ["list_heartbeats", true, true],
     ["list_linked_lead_reports", true, true],
     ["get_agent_activity", true, true],
@@ -1860,6 +1913,10 @@ describe("ACPAgentSession Zed parity", () => {
       await expect(result).resolves.toEqual({ outcome: { outcome: "selected", optionId: "once" } });
       expect(events.some((event) => event.type === "permission_requested")).toBe(false);
     } else {
+      await vi.waitFor(() => expect(session.getPendingPermissions()).toHaveLength(1));
+      expect(linkedLeadToolReview(session.getPendingPermissions()[0]!)).toEqual(
+        bound && tool === "list_terminals" ? { allow: "once", deny: "deny" } : undefined,
+      );
       const card = await vi.waitFor(() => {
         const pending = events.find((event) => event.type === "permission_requested");
         expect(pending).toBeDefined();

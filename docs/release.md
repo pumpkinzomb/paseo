@@ -2,6 +2,8 @@
 
 All workspaces share one version and release together.
 
+For Neko updates touching tool approvals, provider routing, or Lead delegation, run the [tool approval and delegation checklist](neko-tool-approval-release-checklist.md) before reporting the build ready.
+
 ## Two steps
 
 A release has two steps. The agent runs Preparation before approval, and the user authorizes Ship.

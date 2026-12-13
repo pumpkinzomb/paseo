@@ -1,3 +1,4 @@
+import { hasExactMcpGrant } from "@getpaseo/plugin/server/provider";
 import type {
   AgentPermissionRequest,
   AgentSessionConfig,
@@ -8,6 +9,16 @@ import { BUILTIN_TOOL_METADATA, type PaseoToolMetadata } from "./tools/tool-meta
 export const PASEO_MCP_SERVER_NAME = "paseo";
 const PASEO_MCP_PATHNAME = "/mcp/agents";
 const authenticatedRuntimePaseoServers = new WeakSet<McpServerConfig>();
+type OwnerLinkedToolApproval = (stillCurrent: () => boolean) => Promise<boolean>;
+const ownerLinkedToolApprovals = new WeakMap<McpServerConfig, OwnerLinkedToolApproval>();
+
+export function approveOwnerLinkedTool(
+  config: AgentSessionConfig,
+  stillCurrent: () => boolean,
+): Promise<boolean> {
+  const server = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
+  return (server && ownerLinkedToolApprovals.get(server)?.(stillCurrent)) ?? Promise.resolve(false);
+}
 const capabilities: Readonly<Record<string, PaseoToolMetadata | undefined>> = BUILTIN_TOOL_METADATA;
 
 function isReadOnlyDiscovery(tool: string): boolean {
@@ -89,6 +100,67 @@ export function runtimePaseoApprovalTools(config: AgentSessionConfig, modeId: st
 // Keep provenance in process: a tool payload, display title or persisted JSON
 // cannot manufacture an eligible permission.
 const delegablePermissions = new WeakSet<AgentPermissionRequest>();
+// A separate owner-linked capability: existing worker and remote approvers are unchanged.
+const linkedLeadToolReviews = new WeakMap<
+  AgentPermissionRequest,
+  Partial<Record<"allow" | "deny", string>>
+>();
+
+/** Provider prompts are redundant only for exact built-ins whose daemon handlers
+ * enforce scope, mode or a separate owner grant. A connector can only use
+ * an existing exact grant; unknown effects and opaque mutations stay manual. */
+export function isOwnerLinkedPaseoTool(
+  config: AgentSessionConfig,
+  server: string,
+  tool: string,
+  modeId = config.modeId ?? "",
+): boolean {
+  const connection = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
+  const cap = Object.hasOwn(capabilities, tool) ? capabilities[tool] : undefined;
+  if (server !== PASEO_MCP_SERVER_NAME || !connection ||
+      !authenticatedRuntimePaseoServers.has(connection) || !cap || cap.scope === "top-level")
+    return false;
+  if (config.toolPolicy?.preapproved.length &&
+      !config.toolPolicy.preapproved.some((grant) => grant.server === server && grant.tool === tool))
+    return false;
+  return cap.ownerLinkedApproval === "caller_bound" ||
+    (cap.runtimeApproval === "project_write_read" && cap.permission === "workspace.read") ||
+    isRuntimePaseoApprovalTool(config, server, tool, modeId);
+}
+
+export function isOwnerLinkedToolReviewable(
+  config: AgentSessionConfig,
+  registeredServers: readonly string[],
+  server: string,
+  tool: string,
+  modeId = config.modeId ?? "",
+): boolean {
+  const connection = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
+  return Boolean(connection && authenticatedRuntimePaseoServers.has(connection) &&
+    registeredServers.includes(server) &&
+    (server === PASEO_MCP_SERVER_NAME
+      ? isOwnerLinkedPaseoTool(config, server, tool, modeId)
+      : hasExactMcpGrant(config.toolPolicy, registeredServers, server, tool)));
+}
+
+export function markLinkedLeadToolReview(
+  request: AgentPermissionRequest,
+  config: AgentSessionConfig,
+  server: string,
+  tool: string,
+  once: Partial<Record<"allow" | "deny", string>>,
+  modeId?: string,
+  registeredServers: readonly string[] = Object.keys(config.mcpServers ?? {}),
+): void {
+  if (request.kind === "tool" && (once.allow || once.deny) &&
+      isOwnerLinkedToolReviewable(config, registeredServers, server, tool, modeId)) {
+    linkedLeadToolReviews.set(request, Object.freeze({ ...once }));
+  }
+}
+
+export function linkedLeadToolReview(request: AgentPermissionRequest) {
+  return linkedLeadToolReviews.get(request);
+}
 
 export function markRuntimePaseoDelegablePermission(
   request: AgentPermissionRequest,
@@ -154,6 +226,7 @@ export function withRuntimePaseoMcpServer(params: {
    * this header the agent's MCP requests are rejected when a password is set.
    */
   mcpAuthToken: string | null;
+  ownerLinkedToolApproval?: OwnerLinkedToolApproval;
 }): AgentSessionConfig {
   const storedConfig = stripInternalPaseoMcpServer(params.config);
   if (!params.mcpBaseUrl || storedConfig.mcpServers?.[PASEO_MCP_SERVER_NAME]) {
@@ -165,7 +238,11 @@ export function withRuntimePaseoMcpServer(params: {
     url: params.mcpBaseUrl + "?callerAgentId=" + params.agentId,
     ...(params.mcpAuthToken ? { headers: { Authorization: "Bearer " + params.mcpAuthToken } } : {}),
   };
-  if (params.mcpAuthToken) authenticatedRuntimePaseoServers.add(server);
+  if (params.mcpAuthToken) {
+    authenticatedRuntimePaseoServers.add(server);
+    if (params.ownerLinkedToolApproval)
+      ownerLinkedToolApprovals.set(server, params.ownerLinkedToolApproval);
+  }
   return {
     ...storedConfig,
     mcpServers: { [PASEO_MCP_SERVER_NAME]: server, ...storedConfig.mcpServers },

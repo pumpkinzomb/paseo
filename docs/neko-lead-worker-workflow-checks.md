@@ -2,6 +2,8 @@
 
 Release checks must use the same initiating actor, host route and provider adapter as the user. A worker archiving another fixture does not prove that a Lead can directly archive that worker.
 
+For approval policy across all tool routes, use the [Neko tool approval release checklist](neko-tool-approval-release-checklist.md).
+
 | User action | Routes to exercise | What must be observed |
 | --- | --- | --- |
 | Start a worker | Local and connected host; regular launch and owner-delegated project launch | Exact workspace, requested provider/model and effective mode; one worker on retry; no silent read-only fallback |

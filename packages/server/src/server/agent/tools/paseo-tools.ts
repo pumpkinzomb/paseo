@@ -142,7 +142,7 @@ import {
   waitForAgentRunStartWithTimeout,
 } from "../agent-prompt.js";
 import { respondToAgentPermission } from "../permission-response.js";
-import { isRuntimePaseoDelegablePermission } from "../runtime-mcp-config.js";
+import { isRuntimePaseoDelegablePermission, linkedLeadToolReview } from "../runtime-mcp-config.js";
 import {
   archiveAgentCommand,
   cancelAgentRunCommand,
@@ -6451,12 +6451,36 @@ function createToolCatalog(
     },
   );
 
+  async function linkedToolReviewTarget(agentId: string) {
+    if (!callerAgentId || !options.serverId || !options.workspaceRegistry || !options.projectRegistry ||
+        !(await authenticatedProjectLeadForDelegation())) return null;
+    const caller = agentManager.getAgent(callerAgentId);
+    const lead = agentManager.getAgent(agentId);
+    if (!caller?.session || !lead?.session || lead.owner || !isIndependentLead(lead)) return null;
+    const callerSession = caller.session;
+    const callerWorkspaceId = caller.workspaceId;
+    const targetSession = lead.session;
+    const pin = await pinLinkedLocalManagementAssignment({
+      serverId: options.serverId,
+      agents: agentStorage,
+      workspace: (id) => options.workspaceRegistry!.get(id),
+      project: (id) => options.projectRegistry!.get(id),
+    }, callerAgentId, agentId, "linked-tool-review");
+    const liveCaller = agentManager.getAgent(callerAgentId);
+    const liveLead = agentManager.getAgent(agentId);
+    if (!pin || !liveCaller || !liveLead || liveCaller.session !== callerSession ||
+        liveCaller.workspaceId !== callerWorkspaceId || liveLead.session !== targetSession ||
+        liveLead.workspaceId !== pin.leadWorkspaceId || !isIndependentLead(liveCaller) ||
+        !isIndependentLead(liveLead)) return null;
+    return liveLead;
+  }
+
   registerTool(
     "list_pending_permissions",
     {
       title: "List pending permissions",
       description:
-        "Return all pending permission requests across all agents with the normalized payloads.",
+        "List pending requests for your descendants and reviewable tool requests already in scope for owner-linked local Leads.",
       inputSchema: {},
       outputSchema: {
         permissions: z.array(
@@ -6483,6 +6507,28 @@ function createToolCatalog(
           request: sanitizePermissionRequest(request),
         }));
       });
+      const visibleIds = new Set(visibleAgents.map((agent) => agent.id));
+      for (const candidate of agentManager.listAgents()) {
+        if (visibleIds.has(candidate.id) ||
+            ![...candidate.pendingPermissions.values()].some(linkedLeadToolReview)) continue;
+        const lead = await linkedToolReviewTarget(candidate.id);
+        if (!lead) continue;
+        const payload = toAgentPayload(lead);
+        for (const request of payload.pendingPermissions) {
+          const live = lead.pendingPermissions.get(request.id);
+          const actions = live && linkedLeadToolReview(live);
+          if (actions) {
+            permissions.push({
+              agentId: lead.id,
+              status: payload.status,
+              request: sanitizePermissionRequest({
+                ...request,
+                actions: request.actions?.filter((action) => action.id === actions.allow || action.id === actions.deny),
+              }),
+            });
+          }
+        }
+      }
 
       return {
         content: [],
@@ -6573,9 +6619,9 @@ function createToolCatalog(
   registerTool(
     "review_remote_permission",
     {
-      title: "Review a delegated worker request",
+      title: "Review a delegated permission request",
       description:
-        "Resolve one live request for a worker you manage, only within the owner's project delegation. Use this tool for an already delegated worker request rather than respond_to_permission. Omit serverId for this host. Never changes mode or input.",
+        "Resolve one live request for a worker you manage within the owner's project delegation, or an already authorized tool request from a Lead the owner linked to you on this host. Use list_pending_permissions for exact IDs. Omit serverId for this host. Never changes mode or input.",
       inputSchema: z
         .object({
           serverId: z.string().min(1).optional(),
@@ -6597,7 +6643,27 @@ function createToolCatalog(
           );
         });
       }
-      await assertLocalDelegatedReview(agentId, requestId, decision);
+      const candidate = agentManager.getAgent(agentId);
+      const pending = candidate?.pendingPermissions.get(requestId);
+      if (candidate && isIndependentLead(candidate) && pending && linkedLeadToolReview(pending)) {
+        await agentManager.withProjectLeadLinkSnapshot(async () => {
+          const target = await linkedToolReviewTarget(agentId);
+          const live = target?.pendingPermissions.get(requestId);
+          const actions = live === pending ? linkedLeadToolReview(pending) : undefined;
+          const selectedActionId = decision === "allow" ? actions?.allow : actions?.deny;
+          if (!selectedActionId || !target)
+            throw new PaseoToolInputError("This request is not available for one-time owner-linked Lead review.");
+          await respondToAgentPermission({
+            agentManager,
+            agentId,
+            requestId,
+            response: { behavior: decision, selectedActionId },
+            logger: childLogger,
+          });
+        });
+      } else {
+        await assertLocalDelegatedReview(agentId, requestId, decision);
+      }
       return { content: [], structuredContent: { success: true } };
     },
   );

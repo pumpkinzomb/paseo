@@ -9,6 +9,8 @@ export interface PaseoToolMetadata {
   readonly group: PaseoToolGroup;
   readonly scope: PaseoToolScope;
   readonly permission: DaemonPermission;
+  /** Daemon enforces the authenticated caller's own resource or existing grant. */
+  readonly ownerLinkedApproval?: "caller_bound";
   /** Only built-in handlers that enforce these effects server-side may set this. */
   readonly runtimeApproval?:
     | "scoped_read"
@@ -257,18 +259,20 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.read",
   },
-  checkpoint_own_context: { group: "orchestration", scope: "agent", permission: "workspace.write" },
+  checkpoint_own_context: { ownerLinkedApproval: "caller_bound", group: "orchestration", scope: "agent", permission: "workspace.write" },
   react_to_current_user_message: {
+    ownerLinkedApproval: "caller_bound",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.write",
   },
   ensure_task_dependencies: {
+    ownerLinkedApproval: "caller_bound",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.write",
   },
-  complete_task: { group: "orchestration", scope: "agent", permission: "workspace.manage" },
+  complete_task: { ownerLinkedApproval: "caller_bound", group: "orchestration", scope: "agent", permission: "workspace.manage" },
   list_provider_sessions: {
     runtimeApproval: "daemon_authorized_read",
     group: "orchestration",
@@ -370,9 +374,9 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "automation.manage",
   },
-  pause_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
-  resume_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
-  create_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
+  pause_heartbeat: { ownerLinkedApproval: "caller_bound", group: "schedules", scope: "agent", permission: "automation.manage" },
+  resume_heartbeat: { ownerLinkedApproval: "caller_bound", group: "schedules", scope: "agent", permission: "automation.manage" },
+  create_heartbeat: { ownerLinkedApproval: "caller_bound", group: "schedules", scope: "agent", permission: "automation.manage" },
   delete_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
   list_schedules: {
     runtimeApproval: "daemon_authorized_read",

@@ -726,6 +726,7 @@ export interface AgentManagerOptions {
   idFactory?: () => string;
   registry?: AgentStorage;
   workspaceIsActive?: (workspaceId: string) => Promise<boolean>;
+  linkedLeadWorkspaceIsTrusted?: (workspaceId: string) => Promise<boolean>;
   leadAccountRouting?: {
     resolvePolicy(workspaceId: string, provider: AgentProvider): Promise<AccountRoutePolicy | null>;
     probe(
@@ -1534,6 +1535,7 @@ export class AgentManager {
     | undefined;
   private acceptingAgentRegistrations = true;
   private readonly workspaceIsActive?: AgentManagerOptions["workspaceIsActive"];
+  private readonly linkedLeadWorkspaceIsTrusted?: AgentManagerOptions["linkedLeadWorkspaceIsTrusted"];
   private readonly leadAccountRouting?: AgentManagerOptions["leadAccountRouting"];
 
   readonly taskFinalizationGate = new WorkspaceTaskFinalizationGate();
@@ -1545,6 +1547,7 @@ export class AgentManager {
         resolve(this.paseoHome, "project-lead-link-requests.json"),
       );
     this.workspaceIsActive = options.workspaceIsActive;
+    this.linkedLeadWorkspaceIsTrusted = options.linkedLeadWorkspaceIsTrusted;
     this.leadAccountRouting = options.leadAccountRouting;
     this.updateAdmission = options.updateAdmission ?? new UpdateAdmissionFence();
     this.leadPersona = options.leadPersona;
@@ -5169,6 +5172,35 @@ export class AgentManager {
   }
 
   private projectLeadLinkTail: Promise<unknown> = Promise.resolve();
+
+  async withProjectLeadLinkSnapshot<T>(action: () => Promise<T>): Promise<T> {
+    const operation = this.projectLeadLinkTail.then(action);
+    this.projectLeadLinkTail = operation.catch(() => undefined);
+    return operation;
+  }
+
+  private async approveOwnerLinkedTool(agentId: string, stillCurrent: () => boolean) {
+    const trusted = this.linkedLeadWorkspaceIsTrusted;
+    if (!trusted || !this.registry) return false;
+    return this.withProjectLeadLinkSnapshot(async () => {
+      const lead = this.agents.get(agentId);
+      const targetWorkspaceId = lead?.workspaceId;
+      const targetSession = lead?.session;
+      if (!lead || !targetWorkspaceId || !targetSession || lead.owner || !isIndependentLead(lead)) return false;
+      const records = await this.requireRegistry().listAll();
+      const ownerLink = records.find((manager) =>
+        manager.id !== agentId && !manager.owner && isIndependentLead(manager) &&
+        readProjectLeadIds(manager.metadata[PROJECT_LEAD_LINKS_KEY]).includes(agentId) &&
+        Object.hasOwn(readOwnerProjectLeadLinks(manager.metadata[OWNER_PROJECT_LEAD_LINKS_KEY]), agentId),
+      );
+      const managerWorkspaceId = ownerLink?.workspaceId;
+      if (!managerWorkspaceId) return false;
+      const allowed = await Promise.all([trusted(targetWorkspaceId), trusted(managerWorkspaceId)]);
+      const current = this.agents.get(agentId);
+      return allowed.every(Boolean) && current === lead && current.session === targetSession && current.workspaceId === targetWorkspaceId &&
+        !current.owner && isIndependentLead(current) && stillCurrent();
+    });
+  }
 
   async changeProjectLeadLink(
     coordinatorId: string,
@@ -11835,6 +11867,10 @@ export class AgentManager {
           mcpAuthToken: toolsAllowed
             ? (this.mcpCallerTokenFor?.(agentId) ?? this.mcpAuthToken)
             : null,
+          ...(generalEnabled && this.mcpCallerTokenFor ? {
+            ownerLinkedToolApproval: (stillCurrent) =>
+              this.approveOwnerLinkedTool(agentId, stillCurrent),
+          } : {}),
         }),
         purpose,
       ),

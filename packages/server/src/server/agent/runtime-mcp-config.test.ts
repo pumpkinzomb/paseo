@@ -4,6 +4,8 @@ import { BUILTIN_TOOL_METADATA } from "./tools/tool-metadata.js";
 
 import type { AgentPermissionRequest, AgentSessionConfig } from "./agent-sdk-types.js";
 import {
+  isOwnerLinkedPaseoTool,
+  isOwnerLinkedToolReviewable,
   isRuntimePaseoDelegablePermission,
   isRuntimePaseoDiscoveryTool,
   markBoundedCodexProjectPlan,
@@ -16,6 +18,47 @@ const BASE_CONFIG: AgentSessionConfig = {
   provider: "claude",
   cwd: "/tmp/agent",
 };
+
+test("owner-linked review reuses daemon scope policy across the built-in catalog", () => {
+  const bound = withRuntimePaseoMcpServer({
+    config: BASE_CONFIG, agentId: "agent-1",
+    mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents", mcpAuthToken: "bound-token",
+  });
+  for (const mode of ["agent", "project-write", "plan"]) {
+    for (const tool of runtimePaseoApprovalTools(bound, mode)) {
+      expect(isOwnerLinkedPaseoTool(bound, "paseo", tool, mode), tool).toBe(true);
+    }
+  }
+  for (const tool of ["list_terminals", "create_heartbeat", "pause_heartbeat", "resume_heartbeat",
+    "checkpoint_own_context", "ensure_task_dependencies", "complete_task",
+    "edit_delegated_workspace_file", "start_delegated_workspace_script",
+  ]) expect(isOwnerLinkedPaseoTool(bound, "paseo", tool, "agent"), tool).toBe(true);
+  for (const tool of ["send_terminal_keys", "kill_terminal", "delete_heartbeat",
+    "browser_upload", "respond_to_permission", "set_agent_mode", "__proto__",
+  ]) expect(isOwnerLinkedPaseoTool(bound, "paseo", tool, "agent"), tool).toBe(false);
+  expect(isOwnerLinkedPaseoTool(bound, "external", "list_terminals", "agent")).toBe(false);
+  expect(isOwnerLinkedPaseoTool(BASE_CONFIG, "paseo", "list_terminals", "agent")).toBe(false);
+  expect(isOwnerLinkedPaseoTool({
+    ...bound,
+    toolPolicy: { preapproved: [{ kind: "mcp", server: "paseo", tool: "list_hosts" }] },
+  }, "paseo", "list_terminals", "agent")).toBe(false);
+});
+
+test("owner-linked review honors exact connected MCP grants without inheriting connector access", () => {
+  const config = withRuntimePaseoMcpServer({
+    config: {
+      ...BASE_CONFIG,
+      mcpServers: { notes: { type: "stdio", command: "notes" } },
+      toolPolicy: { preapproved: [{ kind: "mcp", server: "notes", tool: "find" }] },
+    },
+    agentId: "lead", mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents", mcpAuthToken: "token",
+  });
+  const servers = ["paseo", "notes"];
+  expect(isOwnerLinkedToolReviewable(config, servers, "notes", "find")).toBe(true);
+  expect(isOwnerLinkedToolReviewable(config, servers, "notes", "upload")).toBe(false);
+  expect(isOwnerLinkedToolReviewable(config, ["paseo"], "notes", "find")).toBe(false);
+  expect(isOwnerLinkedToolReviewable(config, servers, "other", "find")).toBe(false);
+});
 
 describe("withRuntimePaseoMcpServer", () => {
   test("injects the paseo MCP server with a bearer header when a token is provided", () => {

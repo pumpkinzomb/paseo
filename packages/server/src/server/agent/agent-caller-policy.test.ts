@@ -19,6 +19,7 @@ import type {
   AgentSessionConfig,
   AgentStreamEvent,
 } from "./agent-sdk-types.js";
+import { approveOwnerLinkedTool, markLinkedLeadToolReview, withRuntimePaseoMcpServer } from "./runtime-mcp-config.js";
 import { AgentStorage } from "./agent-storage.js";
 import { createHostResolver } from "./host-operations/index.js";
 import { ProviderSnapshotManager } from "./provider-snapshot-manager.js";
@@ -71,7 +72,7 @@ class StubSession implements AgentSession {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  requestPermission(requestId: string) {
+  requestPermission(requestId: string, prepare?: (request: AgentPermissionRequest) => void) {
     const request: AgentPermissionRequest = {
       id: requestId,
       provider: this.provider,
@@ -80,6 +81,7 @@ class StubSession implements AgentSession {
       title: "Approve Bash",
       input: { command: "echo hi" },
     };
+    prepare?.(request);
     this.pending.set(requestId, request);
     this.emit({ type: "permission_requested", provider: this.provider, request });
   }
@@ -176,6 +178,7 @@ async function createHarness(
     openCodeDefaults?: ProviderOptions;
     openCodeModes?: AgentMode[];
     customAcpModes?: AgentMode[];
+    trustedLeadWorkspace?: (workspaceId: string) => Promise<boolean>;
   } = {},
 ) {
   const logger = createTestLogger();
@@ -218,7 +221,14 @@ async function createHarness(
     ),
     pi: new StubClient("pi", []),
   };
-  const agentManager = new AgentManager({ clients, registry: agentStorage, logger });
+  const agentManager = new AgentManager({
+    clients, registry: agentStorage, logger,
+    ...(options.trustedLeadWorkspace ? {
+      mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+      mcpCallerTokenFor: () => "bound-test-token",
+      linkedLeadWorkspaceIsTrusted: options.trustedLeadWorkspace,
+    } : {}),
+  });
   const realSnapshots = new ProviderSnapshotManager({
     logger,
     extraClients: {
@@ -287,13 +297,14 @@ async function createHarness(
 
   const catalogFor = (
     callerAgentId?: string,
-    extra?: { scheduleService?: ScheduleService; serverId?: string },
+    extra?: Partial<Parameters<typeof createPaseoToolCatalog>[0]>,
   ) =>
     createPaseoToolCatalog({
       agentManager,
       agentStorage,
       providerSnapshotManager: providerStub.manager,
       callerAgentId,
+      ...extra,
       serverId: extra?.serverId,
       scheduleService: extra?.scheduleService,
       finishSubscriptions: () =>
@@ -315,6 +326,81 @@ async function createHarness(
 }
 
 describe("agent MCP caller authorization policy", () => {
+  it("surfaces and resolves only a proven one-time terminal request for a current owner-linked Lead", async () => {
+    let trusted = true;
+    const h = await createHarness({ trustedLeadWorkspace: async () => trusted });
+    const asLead = { labels: { "paseo.role": "assistant" } };
+    const manager = await h.spawn("claude", asLead);
+    const target = await h.spawn("claude", asLead);
+    const unrelated = await h.spawn("claude", asLead);
+    const [, targetSession] = h.clients.claude.sessions;
+    const link = (linked: boolean, origin?: "native_owner") =>
+      h.agentManager.changeProjectLeadLink(
+        manager.id, { projectLeadId: target.id, linked }, () => true, origin,
+      );
+    await link(true);
+    const catalog = (callerAgentId: string, bound = true) =>
+      h.catalogFor(callerAgentId, {
+        agentCallerBound: bound,
+        serverId: "srv_local",
+        workspaceRegistry: { get: async () => ({
+          workspaceId: "wks_1", projectId: "project_1", archivedAt: null,
+        }) } as unknown as NonNullable<Parameters<typeof createPaseoToolCatalog>[0]["workspaceRegistry"]>,
+        projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as NonNullable<
+          Parameters<typeof createPaseoToolCatalog>[0]["projectRegistry"]
+        >,
+      });
+    const config = withRuntimePaseoMcpServer({
+      config: targetSession!.config, agentId: target.id,
+      mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents", mcpAuthToken: "test-token",
+    });
+    const requestId = "verified-terminals";
+    targetSession!.requestPermission(requestId, (request) => {
+      request.name = "paseo-list_terminals";
+      markLinkedLeadToolReview(request, config, "paseo", "list_terminals", { allow: "once" });
+    });
+    targetSession!.requestPermission("same-title-without-proof", (request) => {
+      request.name = "paseo-list_terminals";
+    });
+    await h.agentManager.flush();
+    const list = async (id: string, bound = true) =>
+      (await catalog(id, bound).executeTool("list_pending_permissions", {})).structuredContent;
+    const resolve = (id: string, nextId = requestId, bound = true) =>
+      catalog(id, bound).executeTool("review_remote_permission", {
+        agentId: target.id, requestId: nextId, decision: "allow",
+      });
+
+    const auto = (current = true) => approveOwnerLinkedTool(targetSession!.config, () => current);
+    expect(await auto()).toBe(false);
+    expect(await list(manager.id)).toEqual({ permissions: [] }); // Agent-negotiated link only.
+    await expect(resolve(manager.id)).rejects.toThrow();
+    await link(true, "native_owner");
+    expect(await auto()).toBe(true);
+    expect(await auto(false)).toBe(false);
+    trusted = false;
+    expect(await auto()).toBe(false);
+    trusted = true;
+    expect(await list(unrelated.id)).toEqual({ permissions: [] });
+    expect(await list(manager.id, false)).toEqual({ permissions: [] });
+    await expect(resolve(unrelated.id)).rejects.toThrow();
+    await expect(resolve(manager.id, requestId, false)).rejects.toThrow();
+    await expect(resolve(manager.id, "same-title-without-proof")).rejects.toThrow();
+
+    expect(await list(manager.id)).toMatchObject({
+      permissions: [{ agentId: target.id, request: { id: requestId } }],
+    });
+    await link(false, "native_owner"); // An already listed request cannot be redeemed after unlinking.
+    expect(await auto()).toBe(false);
+    await expect(resolve(manager.id)).rejects.toThrow();
+    await link(true, "native_owner");
+    expect((await resolve(manager.id)).structuredContent).toEqual({ success: true });
+    expect(targetSession!.responded).toEqual([
+      { requestId, response: { behavior: "allow", selectedActionId: "once" } },
+    ]);
+    expect(await list(manager.id)).toEqual({ permissions: [] });
+    await expect(resolve(manager.id)).rejects.toThrow();
+  });
+
   it("enforces mode and unattended-option ceilings across set_agent_mode, update_agent, create_agent, and send_agent_prompt", async () => {
     const h = await createHarness();
     const planCaller = await h.spawn("claude", { modeId: "plan" });

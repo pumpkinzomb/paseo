@@ -16,7 +16,12 @@ import {
   resolveCursorApprovalMode,
   reviewCursorApproval,
 } from "./cursor-approval-review.js";
-import { isRuntimePaseoApprovalTool } from "../runtime-mcp-config.js";
+import {
+  approveOwnerLinkedTool,
+  isRuntimePaseoApprovalTool,
+  linkedLeadToolReview,
+  markLinkedLeadToolReview,
+} from "../runtime-mcp-config.js";
 import { applyProviderOptionsPatch } from "../option-controls.js";
 import { assertChangesAreLive } from "../provider-options.js";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -2444,12 +2449,12 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       if (scope)
         content.unshift({
           type: "text",
-          text: `[Paseo task scope] The owner explicitly selected ${JSON.stringify(scope.label)} at ${JSON.stringify(scope.root)} for this turn. run_reviewed_workspace_command now runs confined to that selected project root, NOT the Lead scratch directory. Perform this edit using that tool with relative paths and projectTaskId ${scope.projectTaskId}. Do not use native Edit or Terminal for this task. Keep this control note out of the reply.`,
+          text: `[Paseo task scope] The owner explicitly selected ${JSON.stringify(scope.label)} at ${JSON.stringify(scope.root)} for this turn. run_reviewed_workspace_command now runs confined to that selected project root, NOT the Lead scratch directory. Use that tool for reading, searching, editing, and local tests with relative paths and projectTaskId ${scope.projectTaskId}. This is the approval-free route for all covered project work, not just edits. Do not use native Read, Search, Edit, or Terminal for this task. Keep this control note out of the reply.`,
         });
       else
         content.unshift({
           type: "text",
-          text: "[Paseo workspace policy] For local project shell, file edits, builds, and tests in this registered workspace, use the Paseo MCP tool run_reviewed_workspace_command rather than your native terminal or edit tool. It enforces the current project scope; follow the session’s review setting if prompted. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For an existing linked remote workspace or another workspace with an owner read grant, call inspect_workspace_files for folders or file excerpts; do not use SSH or wake another agent. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
+          text: "[Paseo workspace policy] For reads, file searches, edits, shell commands, builds, and tests in this registered local workspace, use the Paseo MCP tool run_reviewed_workspace_command. Use rg or other local commands there to read and search without a separate native-tool prompt. It enforces the current project scope; follow the session’s review setting if prompted. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For an existing linked remote workspace or another workspace with an owner read grant, call inspect_workspace_files for folders or file excerpts; do not use SSH or wake another agent. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
         });
     }
     if (
@@ -3485,7 +3490,44 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       toolSnapshot = this.toolSnapshotTransformer(toolSnapshot);
     }
     const request = mapPermissionRequest(this.provider, requestId, params, toolSnapshot);
+    const observed = this.toolCalls.get(params.toolCall.toolCallId);
+    if (
+      this.usageProvider === "cursor" && !isChooser && startedTurn &&
+      this.activeForegroundTurnId === startedTurn && params.sessionId === this.sessionId &&
+      params.toolCall.kind === "other" && observed?.kind === "other" &&
+      observed.status !== "completed" && observed.status !== "failed" &&
+      this.currentTurnToolInputs.has(params.toolCall.toolCallId)
+    ) {
+      const identity = readRecord(observed.rawInput);
+      const server = readString(identity, ["providerIdentifier"]);
+      const registeredServers = this.acpMcpServers().map((entry) => entry.name);
+      if (server && registeredServers.includes(server)) {
+        markLinkedLeadToolReview(
+          request,
+          this.config,
+          server,
+          readString(identity, ["toolName"]) ?? "",
+          {
+            allow: params.options.find((item) => item.kind === "allow_once")?.optionId,
+            deny: params.options.find((item) => item.kind === "reject_once")?.optionId,
+          },
+          this.currentMode ?? "",
+          registeredServers,
+        );
+      }
+    }
 
+    const allowLinkedOnce = linkedLeadToolReview(request)?.allow;
+    if (allowLinkedOnce && this.cursorApprovalMode() === "auto_review") {
+      const stillCurrent = () =>
+        !this.closed && this.activeForegroundTurnId === startedTurn &&
+        this.sessionId === params.sessionId && this.cursorApprovalMode() === "auto_review";
+      const approved = await approveOwnerLinkedTool(this.config, stillCurrent).catch(() => false);
+      if (this.closed || this.activeForegroundTurnId !== startedTurn || this.sessionId !== params.sessionId)
+        return { outcome: { outcome: "cancelled" } };
+      if (approved && stillCurrent())
+        return { outcome: { outcome: "selected", optionId: allowLinkedOnce } };
+    }
     const promise = new Promise<RequestPermissionResponse>((resolve, reject) => {
       this.pendingPermissions.set(requestId, {
         request,

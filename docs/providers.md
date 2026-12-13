@@ -127,13 +127,20 @@ model; it does not override the model list returned by a resolver.
 
 Cursor ACP sessions default to Paseo's **Auto review** approval control. Use
 **Manual review** on the session to surface Cursor's permission requests.
-Auto review only selects Allow once for a current, exact MCP request that
-matches Paseo's daemon-enforced policy or an existing exact grant. It does not
-auto-accept unknown tools, native search or terminal requests, user choices,
-or changes of mode. In-scope edits and commands can use the existing guarded
-workspace tool. This setting does not change workspace access, connected-host
-permissions, or any other provider. Cursor's legacy blanket Auto Accept
-setting is not used by this review path.
+Auto review uses a current, exact tool identity and the effective task policy,
+including existing exact grants for connected MCP tools. A same-host project Lead
+linked by the owner uses automatic admission by default for eligible Paseo built-ins
+and existing exact connector grants. This does not grant a new file, write, execution,
+or connector capability. Unlinking removes the linked-Lead admission, and Manual
+review remains available. If an eligible request is still pending, its linked manager
+can list and resolve that exact request without changing its input or saving a Cursor
+“Always allow” grant.
+
+In-scope reads, searches, edits, builds and shell actions can use the guarded workspace
+tool, rather than accepting opaque provider-native calls. Vendor-native actions without
+verified targets or enforced execution boundaries, unknown tools, user choices and mode
+changes are not auto-accepted. This does not extend permissions to another host or provider.
+Cursor's legacy blanket Auto Accept setting is not used by this review path.
 
 ### Permanent native history removal
 
