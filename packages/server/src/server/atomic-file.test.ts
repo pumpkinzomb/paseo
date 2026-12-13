@@ -332,3 +332,11 @@ it("removes the temp file and skips rename when close fails after sync", async (
   expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({ status: "idle" });
   expect(await fs.readdir(directory)).toEqual(["agent.json"]);
 });
+
+it.skipIf(process.platform === "win32")("flushes private files without widening their mode", async () => {
+  const file = path.join(directory, "credential.json");
+  await writeJsonFileAtomic(file, { stage: "old" }, undefined, 0o600);
+  await writeJsonFileAtomic(file, { stage: "current" }, undefined, 0o600);
+  expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+  expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({ stage: "current" });
+});
