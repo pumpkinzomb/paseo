@@ -109,6 +109,29 @@ function listed(
 }
 
 describe("command center tabs", () => {
+  it("lists both archived entity types without active workspace or action rows", () => {
+    const sections = buildCommandCenterSections({
+      tab: "archived", query: "", rankWorkspaces: createWorkspaceRanker(), workspaces,
+      archivedWorkspaces: archived, archivedMatchedByHost: false,
+      archivedAgents: [{
+        kind: "archived-agent", id: "archived-agent:mini:review", agentId: "review",
+        serverId: "mini", workspaceId: "billing", title: "Billing review",
+        subtitle: "Mac Mini", run: () => undefined,
+      }],
+      showBackground: false, currentWorkspaceId: null, contributions, files: [file],
+      titles: {
+        recentWorkspaces: "Recent workspaces", workspaces: "Workspaces", files: "Files",
+        archivedWorkspaces: "Archived workspaces", archivedAgents: "Archived agents",
+      },
+    });
+    expect(projectCommandCenterRows(sections, COMMAND_CENTER_LIST_METRICS.desktop).rows.map(
+      (row) => row.kind === "section" ? `# ${row.title}` : row.key,
+    )).toEqual([
+      "# Archived workspaces", "workspace:server:billing",
+      "# Archived agents", "archived-agent:mini:review",
+    ]);
+  });
+
   it("All leads with the three most recent workspaces, then actions, before a query", () => {
     expect(listed("all", "")).toEqual([
       "# Recent workspaces",
