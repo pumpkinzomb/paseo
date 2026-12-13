@@ -114,6 +114,14 @@ stdenv.mkDerivation {
     pnpm --filter @getpaseo/desktop run build:main
     wait "$pty_pid"
 
+    # Terminal hooks resolve the CLI from the server's import context.
+    # Stage this runtime-only workspace edge without creating a cyclic
+    # server/CLI package dependency in pnpm's lockfile.
+    mkdir -p packages/server/node_modules/@getpaseo
+    if [ ! -e packages/server/node_modules/@getpaseo/cli ]; then
+      ln -s ../../../cli packages/server/node_modules/@getpaseo/cli
+    fi
+
     ( cd packages/app && PASEO_WEB_PLATFORM=electron pnpm exec expo export --platform web )
 
     ${lib.optionalString stdenv.hostPlatform.isDarwin ''
