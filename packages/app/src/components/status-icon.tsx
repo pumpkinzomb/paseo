@@ -74,7 +74,10 @@ export function StatusIcon({
         </View>
       ) : null}
       {isWaiting ? (
-        <View style={styles.statusRing} accessibilityLabel="Agent waiting">
+        <View
+          style={[styles.statusRing, standalone && styles.standaloneIndicator]}
+          accessibilityLabel="Agent waiting"
+        >
           <StatusWaitingRing backdrop={backdrop} />
         </View>
       ) : null}
