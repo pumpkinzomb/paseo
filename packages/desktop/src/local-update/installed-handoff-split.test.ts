@@ -212,6 +212,7 @@ async function maintenanceFixture(
   actualReleaseVersions = false,
   finalized = false,
   versions?: { predecessor: string; candidate: string; legacyControl?: true },
+  originalOffline = false,
 ) {
   const legacyControl = versions?.legacyControl === true;
   const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "paseo-maintenance-")));
@@ -373,7 +374,7 @@ async function maintenanceFixture(
         ...(legacyControl ? { legacyFinalizedControl: true as const } : {}),
         assertOriginal: async (actual) => {
           expect(actual).toEqual(current);
-          return { workerPid: 201 };
+          return { workerPid: 201, ...(originalOffline ? { offline: true as const } : {}) };
         },
         readArchivedApplied,
       },
@@ -385,7 +386,7 @@ async function maintenanceFixture(
     crashed = false,
     stops = 0,
     starts = 0,
-    live: HandoffIdentity | null = current;
+    live: HandoffIdentity | null = originalOffline ? null : current;
   const receipt = {
     schemaVersion: 1 as const,
     token,
@@ -2011,6 +2012,26 @@ it("finalized direct maintenance inspects the exact archived applied install wit
   expect(audit.reason).toBe("successor-of-finalized-install");
   expect(f.counts()).toEqual({ stops: 1, starts: 1 });
 });
+it("updates an offline finalized installation without stopping or starting the old daemon", async () => {
+  const f = await maintenanceFixture(false, false, true, undefined, true);
+  expect(f.preview.plan.originalOffline).toBe(true);
+  await expect(
+    runInstalledMaintenance(f.home, f.preview.plan, f.preview.digest, "apply", f.ports),
+  ).resolves.toMatchObject({ state: "complete" });
+  expect(f.counts()).toEqual({ stops: 0, starts: 1 });
+  expect(await readFile(path.join(f.home, "user-data"), "utf8")).toBe("history/auth/drafts preserved");
+  const registered = JSON.parse(await readFile(path.join(f.p.root, "daemon.json"), "utf8"));
+  expect(registered).toMatchObject({ pid: 300, version: f.preview.plan.candidate.version });
+});
+
+it("rejects an offline upgrade unless the predecessor is finalized and the transaction is empty", async () => {
+  for (const precommit of [false, true]) {
+    await expect(maintenanceFixture(precommit, false, false, undefined, true)).rejects.toThrow(
+      "Offline upgrade requires an empty transaction and a finalized predecessor",
+    );
+  }
+});
+
 it("binds finalized live maintenance to the replacement server after a registered cold start", async () => {
   const f = await maintenanceFixture(false, false, true);
   const archived = await f.ports.readArchivedApplied!(f.home);
