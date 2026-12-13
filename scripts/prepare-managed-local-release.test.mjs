@@ -14,6 +14,7 @@ import {
   stageManagedReleaseArchive,
 } from "./prepare-managed-local-release.mjs";
 import { verifyPhysicalBundleParity } from "./local-release-verification.mjs";
+import { verifyLocalElectronDist } from "./managed-local-release-source.mjs";
 
 const approvalToken = "7".repeat(32);
 const attemptId = "attempt-Test01";
@@ -1003,4 +1004,24 @@ test("only older registered local releases or builds can enter terminal cleanup"
   assert.equal(older({ version: "0.16.68" }), false);
   assert.equal(older({ version: "0.16.67-beta.1" }), false);
   assert.equal(older({ namespace: "other", version: "0.16.66" }), false);
+});
+
+test("managed release requires a pinned, executable Electron distribution inside the lab", async (t) => {
+  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "paseo-electron-preflight-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const desktop = path.join(root, "packages/desktop");
+  const electron = path.join(root, "node_modules/electron");
+  const dist = path.join(electron, "dist");
+  const executable = path.join(dist, "Electron.app/Contents/MacOS/Electron");
+  await fs.mkdir(desktop, { recursive: true });
+  await fs.mkdir(electron, { recursive: true });
+  await fs.writeFile(path.join(desktop, "package.json"), JSON.stringify({ devDependencies: { electron: "44.12.2" } }));
+  await fs.writeFile(path.join(electron, "package.json"), JSON.stringify({ name: "electron", version: "44.12.2" }));
+  await assert.rejects(verifyLocalElectronDist(root), /Pinned macOS Electron executable is missing or invalid/);
+  await fs.mkdir(path.dirname(executable), { recursive: true });
+  await fs.writeFile(executable, "#!/bin/sh\n", { mode: 0o700 });
+  await fs.writeFile(path.join(dist, "version"), "44.12.1\n");
+  await assert.rejects(verifyLocalElectronDist(root), /Pinned macOS Electron executable is missing or invalid/);
+  await fs.writeFile(path.join(dist, "version"), "44.12.2\n");
+  assert.deepEqual(await verifyLocalElectronDist(root), { version: "44.12.2", binary: executable });
 });

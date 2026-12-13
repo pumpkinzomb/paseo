@@ -1,5 +1,6 @@
 // Exact isolated worktree preparation; normal git hooks remain enabled.
 import fs from "node:fs/promises";
+import { constants } from "node:fs";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -115,6 +116,32 @@ async function command(program, args, { cwd, env, logFile }) {
   }
 }
 
+// pnpm can install the Electron JS package without running its binary installer.
+export async function verifyLocalElectronDist(root) {
+  const desktop = path.join(root, "packages/desktop/package.json");
+  try {
+    const wanted = JSON.parse(await fs.readFile(desktop, "utf8")).devDependencies.electron;
+    const manifest = await fs.realpath(createRequire(desktop).resolve("electron/package.json"));
+    const dist = await fs.realpath(path.join(path.dirname(manifest), "dist"));
+    const binary = await fs.realpath(path.join(dist, "Electron.app/Contents/MacOS/Electron"));
+    const inRoot = (candidate) => {
+      const relative = path.relative(root, candidate);
+      return relative !== "" && relative !== ".." &&
+        !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+    };
+    const installed = JSON.parse(await fs.readFile(manifest, "utf8")).version;
+    const version = (await fs.readFile(path.join(dist, "version"), "utf8")).trim().replace(/^v/, "");
+    if (![manifest, dist, binary].every(inRoot) || installed !== wanted || version !== wanted)
+      throw Error("Electron dependency escapes the lab or has the wrong version");
+    const info = await fs.stat(binary);
+    if (!info.isFile()) throw Error("Electron executable is not a regular file");
+    await fs.access(binary, constants.X_OK);
+    return { version, binary };
+  } catch (cause) {
+    throw Error("Pinned macOS Electron executable is missing or invalid in this lab. Initialize the pinned Electron dependency before building.", { cause });
+  }
+}
+
 // A prepared dependency tree is required. These are fixed production build
 // launches, no npm install, new dependency acquisition or runtime start.
 export async function buildManagedProductionInputs({ root, plan, approvalToken, ownedAttempt }) {
@@ -123,6 +150,7 @@ export async function buildManagedProductionInputs({ root, plan, approvalToken, 
   const lab = await verifyManagedSigningAttempt(root, ownedAttempt);
   if (lab.state !== plan.state || ownedAttempt.binding?.approvalToken !== approvalToken)
     throw Error("Exact isolated release attempt changed");
+  await verifyLocalElectronDist(root);
   const logDir = path.join(ownedAttempt.attempt, "production");
   await fs.mkdir(logDir, { mode: 0o700 });
   const expo = require.resolve("expo/bin/cli");
