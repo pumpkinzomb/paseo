@@ -1,6 +1,7 @@
-import { useCallback, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { View } from "react-native";
 import Activity from "lucide-react-native/icons/activity";
+import CircleArrowUp from "lucide-react-native/icons/circle-arrow-up";
 import CircleHelp from "lucide-react-native/icons/circle-question-mark";
 import Gift from "lucide-react-native/icons/gift";
 import Keyboard from "lucide-react-native/icons/keyboard";
@@ -8,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { DiscordIcon } from "@/components/icons/discord-icon";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { GitHubIcon } from "@/components/icons/github-icon";
 import {
   DropdownMenu,
@@ -31,6 +33,7 @@ import {
   useConfirmDesktopAppUpdate,
   useDesktopAppUpdater,
 } from "@/desktop/updates/use-desktop-app-updater";
+import { useLocalAppUpdate } from "@/hooks/use-local-app-update";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { usePaseoUpstreamRelease } from "@/desktop/updates/use-paseo-upstream-release";
 import { resolveAppVersion } from "@/utils/app-version";
@@ -64,7 +67,17 @@ const changelogLeadingIcon = (
   <ThemedGift size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
 );
 
-function LocalUpdateButton({ onSelect }: { onSelect: () => void }) {
+function LocalUpdateButton({
+  onSelect,
+  testID = "sidebar-help-local-update",
+  label,
+  pending = false,
+}: {
+  onSelect: () => void;
+  testID?: string;
+  label?: string;
+  pending?: boolean;
+}) {
   const { t } = useTranslation();
   const close = useDropdownMenuClose();
   const onPress = useCallback(() => {
@@ -72,16 +85,24 @@ function LocalUpdateButton({ onSelect }: { onSelect: () => void }) {
     onSelect();
   }, [close, onSelect]);
 
+  const actionLabel = label ?? t("settings.about.updates.update");
   return (
-    <Button
-      size="sm"
-      variant="outline"
-      testID="sidebar-help-local-update"
-      dataSet={updateMenuItemDataSet}
-      onPress={onPress}
-    >
-      {t("settings.about.updates.update")}
-    </Button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          size="sm"
+          variant="ghost"
+          leftIcon={CircleArrowUp}
+          testID={testID}
+          accessibilityLabel={actionLabel}
+          disabled={pending}
+          loading={pending}
+          dataSet={updateMenuItemDataSet}
+          onPress={onPress}
+        />
+      </TooltipTrigger>
+      <TooltipContent>{actionLabel}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -141,7 +162,8 @@ export function SidebarHelpMenuItems() {
   const shortcutsAvailable = useHardwareKeyboardPresent();
   const openAppDiagnostic = useAppDiagnosticStore((state) => state.open);
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
-  const version = formatVersionWithPrefix(resolveAppVersion());
+  const local = useLocalAppUpdate();
+  const version = formatVersionWithPrefix(local.version ?? resolveAppVersion());
   const hosts = useHosts();
   const upstream = usePaseoUpstreamRelease();
   const openUpstreamRelease = useCallback(() => {
@@ -164,7 +186,23 @@ export function SidebarHelpMenuItems() {
     installUpdate,
   });
 
-  const updateAction = canUpdate ? <LocalUpdateButton onSelect={handleInstallUpdate} /> : undefined;
+  const localUpdate = !local.waiting && local.update.status === "verified" ? local.update : null;
+  const localUpdateAction = useMemo(
+    () =>
+      localUpdate ? (
+        <LocalUpdateButton
+          testID="sidebar-help-app-update"
+          label={t(local.failure === "blocked" ? "common.actions.retry" : "localAppUpdate.update")}
+          pending={localUpdate.pending}
+          onSelect={localUpdate.onUpdateAndRestart}
+        />
+      ) : undefined,
+    [local.failure, localUpdate, t],
+  );
+  const updateAction =
+    canUpdate && !localUpdate && !local.waiting ? (
+      <LocalUpdateButton onSelect={handleInstallUpdate} />
+    ) : undefined;
 
   const openKeyboardShortcuts = useCallback(() => {
     setShortcutsDialogOpen(true);
@@ -234,6 +272,7 @@ export function SidebarHelpMenuItems() {
         <DropdownMenuHint
           style={styles.versionHint}
           trailing={version}
+          trailingAction={localUpdateAction}
           testID="sidebar-help-version"
         >
           {t("sidebar.help.appName")}
