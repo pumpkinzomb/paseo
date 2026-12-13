@@ -791,6 +791,7 @@ describe("WorkspaceDirectory empty projects", () => {
       logger: createTestLogger(),
       projectRegistry: { list: async () => input.projects },
       workspaceRegistry: {
+        listAll: async () => input.workspaces,
         listActive: async () => input.workspaces.filter((w) => !w.archivedAt),
         get: async (id) => input.workspaces.find((w) => w.workspaceId === id) ?? null,
       },
@@ -835,6 +836,45 @@ describe("WorkspaceDirectory empty projects", () => {
       ...input,
     } satisfies PersistedProjectRecord;
   }
+
+  test("does not resurrect a deleted-child-only project as a blank lead-agent row", async () => {
+    const deletedChild = (id: string, projectId: string): PersistedWorkspaceRecord => ({
+      workspaceId: id,
+      projectId,
+      parentWorkspaceId: "retained-parent",
+      cwd: `/workspace/${projectId}`,
+      kind: "directory",
+      displayName: id,
+      createdAt: NOW,
+      updatedAt: NOW,
+      archivedAt: NOW,
+      metadata: { sessionRecordsDeletedAt: NOW },
+    });
+    const directory = makeDirectory({
+      projects: ["deleted-children", "fresh", "root-history", "archived-child", "mixed"].map(
+        (projectId) => project({ projectId }),
+      ),
+      workspaces: [
+        deletedChild("child-1", "deleted-children"),
+        deletedChild("child-2", "deleted-children"),
+        {
+          ...deletedChild("root", "root-history"),
+          parentWorkspaceId: undefined,
+        },
+        { ...deletedChild("archived", "archived-child"), metadata: {} },
+        deletedChild("deleted-mixed", "mixed"),
+        { ...deletedChild("retained-mixed", "mixed"), metadata: {} },
+      ],
+    });
+
+    const expected = ["fresh", "root-history", "archived-child", "mixed"];
+    expect((await directory.listEmptyProjects()).map((p) => p.projectId)).toEqual(expected);
+    const snapshot = await directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "retained-history",
+    });
+    expect(snapshot.emptyProjects.map((p) => p.projectId)).toEqual(expected);
+  });
 
   test("surfaces a project with no active workspaces through the compatibility projection", async () => {
     const directory = makeDirectory({
@@ -1669,7 +1709,8 @@ describe("WorkspaceDirectory.queryWorkspaces and getWorkspace", () => {
     expect(continued.totalCount).toBe(4);
     expect(continued.hasMore).toBe(false);
     expect(ids).toHaveLength(2);
-    expect(ids.some((id) => page.workspaces.some((workspace) => workspace.id === id))).toBe(false);
+    const previousIds = new Set(page.workspaces.map((workspace) => workspace.id));
+    expect(ids.some((id) => previousIds.has(id))).toBe(false);
     expect(builtIds).toEqual(ids);
     expect(agentQueryIds).toEqual([ids]);
   });

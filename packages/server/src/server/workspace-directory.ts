@@ -111,6 +111,7 @@ export interface WorkspaceDirectoryDeps {
   };
   workspaceRegistry: {
     listActive(): Promise<PersistedWorkspaceRecord[]>;
+    listAll?(): Promise<PersistedWorkspaceRecord[]>;
     get(id: string): Promise<PersistedWorkspaceRecord | null>;
     isPublicationDeferred?(workspaceId: string): boolean;
   };
@@ -912,7 +913,7 @@ export class WorkspaceDirectory {
     includeBackground?: boolean;
   }): Promise<WorkspaceProjectDescriptor[]> {
     const [persistedWorkspaces, persistedProjects] = await Promise.all([
-      this.deps.workspaceRegistry.listActive(),
+      this.deps.workspaceRegistry.listAll?.() ?? this.deps.workspaceRegistry.listActive(),
       this.deps.projectRegistry.list(),
     ]);
     return this.emptyProjectsFromRecords(persistedWorkspaces, persistedProjects, options);
@@ -934,9 +935,27 @@ export class WorkspaceDirectory {
         )
         .map((workspace) => workspace.projectId),
     );
+    // A project created only for a deleted child should not reappear as a blank sidebar row.
+    const deletedChildOnlyCandidates = new Set<string>();
+    const projectsWithRetainedHistory = new Set<string>();
+    for (const workspace of persistedWorkspaces) {
+      if (
+        workspace.parentWorkspaceId &&
+        workspace.archivedAt &&
+        typeof workspace.metadata?.sessionRecordsDeletedAt === "string"
+      ) {
+        deletedChildOnlyCandidates.add(workspace.projectId);
+      } else {
+        projectsWithRetainedHistory.add(workspace.projectId);
+      }
+    }
     return persistedProjects
       .filter(
-        (project) => !project.archivedAt && !projectIdsWithActiveWorkspaces.has(project.projectId),
+        (project) =>
+          !project.archivedAt &&
+          !projectIdsWithActiveWorkspaces.has(project.projectId) &&
+          (!deletedChildOnlyCandidates.has(project.projectId) ||
+            projectsWithRetainedHistory.has(project.projectId)),
       )
       .map((project) => ({
         projectId: project.projectId,
@@ -1077,7 +1096,14 @@ export class WorkspaceDirectory {
     nextCursor: string | null;
     listedCount: number;
   }> {
-    const { persistedWorkspaces, persistedProjects, filter, limit, cursorToken, offset = 0 } = input;
+    const {
+      persistedWorkspaces,
+      persistedProjects,
+      filter,
+      limit,
+      cursorToken,
+      offset = 0,
+    } = input;
     const hasQuery = Boolean(filter?.query?.trim());
     const decodedCursor = cursorToken
       ? decodeWorkspaceDiscoveryCursor(cursorToken, hasQuery)
@@ -1185,14 +1211,16 @@ export class WorkspaceDirectory {
   }> {
     const filter = normalizeFetchWorkspacesFilter(request);
     const sort = this.pager.normalizeSort(request.sort);
-    const [persistedWorkspaces, persistedProjects] = await Promise.all([
-      this.deps.workspaceRegistry.listActive(),
-      this.deps.projectRegistry.list(),
-    ]);
     const limit = request.page?.limit ?? 200;
     const cursorToken = request.page?.cursor;
+    const [registryRecords, persistedProjects] = await Promise.all([
+      (cursorToken ? undefined : this.deps.workspaceRegistry.listAll?.()) ??
+        this.deps.workspaceRegistry.listActive(),
+      this.deps.projectRegistry.list(),
+    ]);
+    const persistedWorkspaces = registryRecords.filter((workspace) => !workspace.archivedAt);
     const emptyProjects = this.resolveFetchEmptyProjects({
-      persistedWorkspaces,
+      persistedWorkspaces: registryRecords,
       persistedProjects,
       filter,
       cursorToken,

@@ -49,6 +49,8 @@ import {
   type WorkspaceLabelTarget,
 } from "@/workspace-labels/picker";
 
+import { WorkspaceSessionDeleteItem } from "./workspace-session-delete-item";
+
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const foregroundMutedColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
@@ -299,6 +301,14 @@ function SidebarWorkspaceMenuItems({
         >
           {archiveLabel ?? t("sidebar.workspace.actions.archive")}
         </WorkspaceMenuItem>
+      ) : null}
+      {serverId && workspaceId ? (
+        <WorkspaceSessionDeleteItem
+          serverId={serverId}
+          workspaceId={workspaceId}
+          workspaceKey={workspaceKey}
+          surface={surface}
+        />
       ) : null}
     </>
   );
