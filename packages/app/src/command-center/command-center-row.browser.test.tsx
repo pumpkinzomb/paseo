@@ -1,6 +1,6 @@
 import React from "react";
 import { View } from "react-native";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterResultRow } from "./command-center";
 import type { CommandCenterResult } from "./results";
@@ -59,6 +59,27 @@ function makeActionResult(overrides: {
 }
 
 describe("CommandCenterResultRow", () => {
+  it("shows host context and sends a selection of the exact archived agent", () => {
+    const onSelect = vi.fn();
+    const archived: CommandCenterResult = {
+      kind: "archived-agent",
+      id: "archived-agent:mini:same-id",
+      serverId: "mini",
+      workspaceId: "same-project",
+      agentId: "same-id",
+      title: "Merge review",
+      subtitle: "Mac Mini · Paseo · codex",
+      run: vi.fn(),
+    };
+    const { getByTestId, getByText } = render(
+      <CommandCenterResultRow result={archived} height={56} query="" active
+        pointerHoverEnabled={false} onSelect={onSelect} />,
+    );
+    expect(getByText("Mac Mini · Paseo · codex")).toBeTruthy();
+    fireEvent.click(getByTestId("command-center-archived-agent:mini:same-id"));
+    expect(onSelect).toHaveBeenCalledWith(archived);
+  });
+
   it("places the sub-list chevron next to the title so shortcuts and trailing values stay right-aligned", () => {
     const onSelect = vi.fn();
     const searchFiles = makeActionResult({
