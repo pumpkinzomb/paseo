@@ -22,11 +22,13 @@ import { describeDaemonTarget, type DaemonTarget } from "../../utils/daemon-targ
 
 export function daemonStatusCommand(): Command {
   return addJsonAndDaemonHostOptions(
-    new Command("status").description("Observe the selected daemon and its published endpoint"),
+    new Command("status")
+      .description("Observe the selected daemon and its published endpoint")
+      .option("--no-providers", "Skip provider availability probes"),
   ).action(withOutput(runStatusCommand));
 }
 
-export async function runStatusCommand(options: CommandOptions, _command: Command) {
+export async function runStatusCommand(options: CommandOptions & { providers?: boolean }, _command: Command) {
   const target = options.daemonTarget;
   const instance = target.kind === "instance" ? await readDaemonInstance(target.home) : null;
   const local =
@@ -35,7 +37,7 @@ export async function runStatusCommand(options: CommandOptions, _command: Comman
       : { host: describeDaemonTarget(target) };
   const observed =
     target.kind === "endpoint" || instance?.listen
-      ? await probeDaemonStatus(target, instance, local)
+      ? await probeDaemonStatus(target, instance, local, options.providers)
       : { connectedDaemon: "not_probed" };
   const data: Record<string, unknown> = { ...local, ...observed };
   return {
@@ -60,6 +62,7 @@ async function probeDaemonStatus(
   target: DaemonTarget,
   instance: Awaited<ReturnType<typeof readDaemonInstance>>,
   local: Record<string, unknown>,
+  includeProviders?: boolean,
 ) {
   const timeout = defaultConnectTimeout(target, 1_500);
   let connectedDaemon = "unreachable";
@@ -83,7 +86,7 @@ async function probeDaemonStatus(
   if (!client) return { connectedDaemon, note };
   try {
     let requestError: unknown;
-    const status = await client.getDaemonStatus({ timeout }).catch((error: unknown) => {
+    const status = await client.getDaemonStatus({ timeout, includeProviders }).catch((error: unknown) => {
       requestError = error;
       return null;
     });

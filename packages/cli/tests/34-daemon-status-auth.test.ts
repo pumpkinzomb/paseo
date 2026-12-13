@@ -228,6 +228,18 @@ import('node:fs').then(({appendFileSync}) => {
 
   let localTimeoutServerId = "";
   await withSlowProviderDaemon("paseo status slow provider local ", async ({ home, marker }) => {
+    console.log("Regression: maintenance status returns worker identity without a provider probe");
+    const maintenance = await runLocalPaseo(
+      ["daemon", "status", "--home", home, "--no-providers", "--json"],
+      { PASEO_PASSWORD: "shared-secret" },
+    );
+    assert.strictEqual(maintenance.exitCode, 0, maintenance.stderr);
+    const identity = JSON.parse(maintenance.stdout);
+    assert.strictEqual(identity.connectedDaemon, "reachable");
+    assert(Number.isSafeInteger(identity.workerPid) && identity.workerPid > 0);
+    assert.deepStrictEqual(identity.providers, []);
+    await assert.rejects(readFile(marker, "utf8"), { code: "ENOENT" });
+
     console.log("Test 4: local status separates authenticated reachability from slow details");
     const local = await runLocalPaseo(["daemon", "status", "--home", home, "--json"], {
       PASEO_PASSWORD: "shared-secret",

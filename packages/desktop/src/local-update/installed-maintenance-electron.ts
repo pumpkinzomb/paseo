@@ -112,6 +112,7 @@ async function assertOriginal(
     "status",
     "--home",
     original.home,
+    "--no-providers",
     "--json",
   ])) as Record<string, unknown>;
   const second = await readDaemonInstance(original.home);

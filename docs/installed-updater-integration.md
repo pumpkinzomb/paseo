@@ -40,6 +40,18 @@ Apply merely because launch or the response failed.
 
 ### Finalize a managed release after the app is back
 
+Verify the exact installed revision and released transaction before launching the
+normal app for the final check. Registration alone does not mean release. Verify
+the real workspace window is usable, not merely that a GUI process exists: a
+startup-error window may have a live daemon and the expected binary version.
+Recheck the existing session and terminal inventories after startup.
+
+The maintenance identity check uses `daemon status --no-providers`. It still
+requires the exact daemon and worker identity, published registration and
+authenticated readiness. Provider availability is checked separately; a slow
+provider executable must not turn a reachable, correctly identified daemon into
+an update failure.
+
 For an owned managed signing attempt, reopen the installed app and verify the
 live daemon and prior session IDs first. Then run the post-Apply finalizer from
 the same producer checkout:
