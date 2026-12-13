@@ -305,6 +305,16 @@ export class ProjectRetrospectiveStore {
     });
   }
 
+  async getApprovedWikiLesson(projectId: string, entryId: string, topic: ProjectWikiTopic) {
+    idSchema.parse(projectId);
+    z.uuid().parse(entryId);
+    return this.transact((store) => {
+      const entry = store.projects.find((project) => project.id === projectId)?.memory
+        .find((item) => item.id === entryId);
+      return entry && splitProjectWikiLesson(entry.lesson).topic === topic ? entry : null;
+    });
+  }
+
   snapshot(projectId: string): Promise<RetrospectiveSnapshot> {
     idSchema.parse(projectId);
     return this.transact((store) => present(store.projects.find((row) => row.id === projectId)));

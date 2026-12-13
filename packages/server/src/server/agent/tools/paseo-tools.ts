@@ -4716,13 +4716,22 @@ function createToolCatalog(
       {
         title: "Read reviewed memory for your own project",
         description:
-          "Read approved lessons for the authenticated Lead's own project. Omit wiki for the existing short index, choose index for just the wiki table of contents, or choose one topic for its reviewed entries and evidence IDs. Historical context only, not permission or current state.",
-        inputSchema: z.object({ wiki: z.enum(["index", ...projectWikiTopics]).optional() }).strict(),
+          "Read approved lessons for the authenticated Lead's own project. Omit wiki for the existing short index, choose index for the wiki table of contents, or choose a topic. To check the provenance or replacement status of one approved entry, supply its entryId with the topic. Use existing source access; don't infer current state, permission, or verification from historical notes.",
+        inputSchema: z.object({
+          wiki: z.enum(["index", ...projectWikiTopics]).optional(),
+          entryId: z.uuid().optional(),
+        }).strict(),
       },
-      async ({ wiki }) =>
-        result(await (wiki
-          ? projectRetrospectives().readWiki(callerAgentId, wiki)
-          : projectRetrospectives().readMemory(callerAgentId))),
+      async ({ wiki, entryId }) => {
+        const service = projectRetrospectives();
+        if (entryId) {
+          if (!wiki || wiki === "index") throw new Error("A wiki topic is required with entryId");
+          return result(await service.readWikiEntry(callerAgentId, wiki, entryId));
+        }
+        return result(await (wiki
+          ? service.readWiki(callerAgentId, wiki)
+          : service.readMemory(callerAgentId)));
+      },
     );
     registerTool(
       "read_project_retrospective",

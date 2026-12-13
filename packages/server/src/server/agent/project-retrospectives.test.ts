@@ -116,6 +116,9 @@ test("due retrospective uses same-project reports only and requires separate rev
       "selected",
     );
     expect(await service.readWiki("successor", "deployment")).toMatchObject({ entries: [] });
+    expect(await service.readWikiEntry("successor", "deployment", pending.id)).toMatchObject({
+      entry: null,
+    });
     await service.review("alpha", pending.id, "approve", allow);
     expect(await service.readWiki("successor", "index")).toEqual({
       projectId: "one",
@@ -130,6 +133,19 @@ test("due retrospective uses same-project reports only and requires separate rev
     });
     expect(await service.readWiki("beta", "deployment")).toMatchObject({ entries: [] });
     expect(await service.readWiki("successor", "decisions")).toMatchObject({ entries: [] });
+    expect(await service.readWikiEntry("successor", "deployment", pending.id)).toMatchObject({
+      entry: {
+        id: pending.id,
+        approvedAt: now,
+        evidence: [{ id: reportId, ownerLookup: `/retro evidence ${reportId}` }],
+      },
+    });
+    expect(await service.readWikiEntry("beta", "deployment", pending.id)).toMatchObject({
+      entry: null,
+    });
+    expect(await service.readWikiEntry("successor", "decisions", pending.id)).toMatchObject({
+      entry: null,
+    });
     expect((await service.readMemory("successor")).memory).toMatchObject([
       {
         lesson: "Verify both installed versions before closing the rollout.",

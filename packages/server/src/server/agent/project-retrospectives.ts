@@ -9,6 +9,7 @@ import {
   projectWikiTitles,
   splitProjectWikiLesson,
   type ProjectWikiSelection,
+  type ProjectWikiTopic,
   type RetrospectiveEvidence,
   type RetrospectiveSnapshot,
 } from "./project-retrospective-store.js";
@@ -183,11 +184,34 @@ export class ProjectRetrospectives {
       topic: selection,
       title: projectWikiTitles[selection],
       // The current store already bounds active lessons; expose at most one page at a time.
-      entries: byTopic(selection).map(({ lesson, evidenceIds, approvedAt }) => ({
+      entries: byTopic(selection).map(({ id, lesson, evidenceIds, approvedAt, supersedesId }) => ({
+        id,
         lesson: splitProjectWikiLesson(lesson).lesson,
         evidenceIds,
         approvedAt,
+        supersedesId: supersedesId ?? null,
       })),
+    };
+  }
+
+  async readWikiEntry(agentId: string, topic: ProjectWikiTopic, entryId: string) {
+    const { projectId, workspaceId } = await this.projectForLead(agentId);
+    const entry = await this.deps.store.getApprovedWikiLesson(projectId, entryId, topic);
+    const scope = await this.projectForLead(agentId);
+    if (scope.projectId !== projectId || scope.workspaceId !== workspaceId)
+      throw new Error("Project identity changed");
+    if (!entry) return { projectId, topic, entry: null };
+    return {
+      projectId,
+      topic,
+      entry: {
+        id: entry.id,
+        lesson: splitProjectWikiLesson(entry.lesson).lesson,
+        approvedAt: entry.approvedAt,
+        supersedesId: entry.supersedesId ?? null,
+        supersededBy: entry.supersededBy ?? null,
+        evidence: entry.evidenceIds.map((id) => ({ id, ownerLookup: `/retro evidence ${id}` })),
+      },
     };
   }
 

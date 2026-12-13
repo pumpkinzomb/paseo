@@ -101,7 +101,9 @@ provider compaction stay separate.
 
 For the wiki, call `read_project_memory({wiki: "index"})` for counts only, then
 `wiki: "deployment"`, `wiki: "decisions"`, or `wiki: "recurring-bugs"` for a
-single page of approved lessons and evidence IDs. Existing calls with no
+single page of approved lessons and evidence IDs. Add the approved `entryId`
+to check its provenance and whether it was replaced. Evidence contents still
+use the existing owner evidence path. Existing calls with no
 arguments still return the short lesson list. Untagged legacy entries remain
 there; there is no automatic migration. No second job, external store, or
 personal memory access is added. See the [Paseo project wiki pilot](project-knowledge/index.md).

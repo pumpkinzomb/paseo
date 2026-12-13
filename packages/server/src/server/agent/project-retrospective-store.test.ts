@@ -170,6 +170,12 @@ describe("ProjectRetrospectiveStore", () => {
         ({ lesson }) => lesson,
       ),
     ).toEqual(["[결정 이력] Corrected rule."]);
+    expect(await store.getApprovedWikiLesson("project-a", one.id, "decisions")).toMatchObject({
+      id: one.id, supersededBy: two.id, evidenceIds: ["r1"],
+    });
+    expect(await store.getApprovedWikiLesson("project-a", two.id, "decisions")).toMatchObject({
+      id: two.id, supersedesId: one.id, evidenceIds: ["r2"],
+    });
     const persisted: unknown = JSON.parse(await readFile(file, "utf8"));
     expect(JSON.stringify(persisted)).not.toContain("wikiTopic");
     expect(persisted).toMatchObject({
