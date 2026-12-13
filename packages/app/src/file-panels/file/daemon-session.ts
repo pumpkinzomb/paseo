@@ -1,5 +1,6 @@
 import type { DaemonClient, FileReadResult } from "@getpaseo/client/internal/daemon-client";
 import type { FileVersion } from "@getpaseo/protocol/messages";
+import { workspaceImageReadCache } from "@/assistant-image/revision-read-cache";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import {
   persistAttachmentFromBytes,
@@ -20,6 +21,7 @@ export interface DaemonFileFeatures {
 export function createDaemonFileSession(
   client: DaemonClient,
   features: DaemonFileFeatures,
+  serverId?: string,
 ): FileSession {
   return {
     async observe(target, onObservation) {
@@ -57,8 +59,13 @@ export function createDaemonFileSession(
         },
       };
     },
-    async read(target) {
-      return client.readFile(target.cwd, target.path);
+    async read(target, knownImageRevision) {
+      if (!knownImageRevision) return client.readFile(target.cwd, target.path);
+      const result = await workspaceImageReadCache.read(
+        client, target.cwd, target.path, serverId, knownImageRevision.revision,
+      );
+      // Plugins can receive and mutate FileHandle bytes. Never expose the cache's byte array.
+      return { ...result, bytes: new Uint8Array(result.bytes) };
     },
     async write({ target, content, ...expected }) {
       if (!features.workspaceFileEditing) throw new Error("Update the host to edit files.");

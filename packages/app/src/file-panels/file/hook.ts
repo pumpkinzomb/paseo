@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { workspaceImageReadCache } from "@/assistant-image/revision-read-cache";
 import { useSessionStore } from "@/stores/session-store";
 import { createDaemonFileSession } from "./daemon-session";
 import { FileHandle, type FileHandleSnapshot, type FileTarget } from "./handle";
@@ -24,18 +25,20 @@ export function useFileHandle(input: {
   const cwd = target?.cwd ?? null;
   const path = target?.path ?? null;
   const [handle, setHandle] = useState<{ key: string; handle: FileHandle } | null>(null);
-  const key = client && cwd && path ? `${cwd}:${path}` : null;
+  const key = client && cwd && path
+    ? JSON.stringify([workspaceImageReadCache.clientScope(client), serverId, cwd, path])
+    : null;
 
   useEffect(() => {
-    if (!client || !cwd || !path) {
+    if (!client || !cwd || !path || !key) {
       setHandle(null);
       return;
     }
-    const session = createDaemonFileSession(client, { workspaceFileEditing, fileByteWrites });
+    const session = createDaemonFileSession(client, { workspaceFileEditing, fileByteWrites }, serverId);
     const next = new FileHandle(session, { cwd, path }, absolutePath);
-    setHandle({ key: `${cwd}:${path}`, handle: next });
+    setHandle({ key, handle: next });
     return () => next.dispose();
-  }, [absolutePath, client, cwd, fileByteWrites, path, workspaceFileEditing]);
+  }, [absolutePath, client, cwd, fileByteWrites, key, path, serverId, workspaceFileEditing]);
 
   const current = handle?.key === key ? handle.handle : null;
   useEffect(() => {

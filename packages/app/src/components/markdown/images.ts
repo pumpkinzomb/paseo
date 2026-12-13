@@ -3,6 +3,7 @@ import { isWeb } from "@/constants/platform";
 import { useMemo, useEffect, useId, useRef, useState } from "react";
 import { useFetchQueries } from "@/data/query";
 import { createAssistantImageFileAcquisition } from "@/assistant-image/file-acquisition";
+import { workspaceImageReadCache } from "@/assistant-image/revision-read-cache";
 import {
   persistAttachmentFromBytes,
   resolveAttachmentPreviewUrl,
@@ -17,10 +18,11 @@ import { resolveMarkdownPreviewImageSource } from "./image-source";
 import { prepareMarkdownSource, type MarkdownDestinations } from "./source";
 import { decodeMarkdownImage, getMarkdownImageStatus } from "./image-decoding";
 
-type StoredPreview = { kind: "stored"; uri: string; attachment: AttachmentMetadata };
+type StoredPreview = { kind: "stored"; uri: string; attachment: AttachmentMetadata; storedKey: string };
 type RasterBytes = { kind: "bytes"; blob: Blob };
 type FilePreview = StoredPreview | RasterBytes;
 
+let nextUnversionedPreview = 0;
 const urls = createAssistantImageAcquisitionCache<StoredPreview>({
   capacity: 500,
   onRetain: ({ uri, attachment }) => {
@@ -63,7 +65,7 @@ function useMarkdownObjectUrls(entries: readonly { key: string; blob: Blob }[]) 
 }
 
 export interface MarkdownImageContext {
-  client?: Pick<DaemonClient, "readFile"> | null;
+  client?: (Pick<DaemonClient, "readFile"> & Partial<Pick<DaemonClient, "readFileConditional">>) | null;
   workspaceRoot?: string;
   serverId?: string;
   filePath?: string;
@@ -82,6 +84,7 @@ export function useMarkdownSource(
 ) {
   const ownOccurrence = useId();
   const occurrenceKey = occurrence ?? ownOccurrence;
+  const clientScope = workspaceImageReadCache.clientScope(context.client);
   const { commandNames, forgeReferencePattern, destinations = "host" } = links;
   const httpsOnly = destinations === "https";
   const workspaceRoot = httpsOnly ? undefined : context.workspaceRoot;
@@ -106,7 +109,7 @@ export function useMarkdownSource(
     return createAssistantImageFileAcquisition({
       port: context.client
         ? {
-            readFile: (cwd, path) => context.client!.readFile(cwd, path),
+            readFile: (cwd, path) => workspaceImageReadCache.read(context.client!, cwd, path, context.serverId),
             persist: persistAttachmentFromBytes,
           }
         : null,
@@ -120,7 +123,7 @@ export function useMarkdownSource(
   });
   const results = useFetchQueries<FilePreview>(
     acquisitions.map((acquisition, index) => ({
-      queryKey: ["markdownImage", acquisition?.key ?? sources[index]],
+      queryKey: ["markdownImage", clientScope, acquisition?.key ?? sources[index]],
       // A host that hasn't connected yet has no client. Its images stay pending until it does: the
       // key doesn't change when the client arrives, so a read that already failed would not run
       // again. Markdown with no host has no client to wait for and falls back to its alt text.
@@ -139,10 +142,14 @@ export function useMarkdownSource(
           bytes.set(file.bytes);
           return { kind: "bytes", blob: new Blob([bytes], { type: file.mime }) };
         }
-        return urls.acquire(acquisition.key, async () => {
-          const attachment = await acquisition.locate();
+        const file = await acquisition.read();
+        const storedKey = file.revision
+          ? JSON.stringify([clientScope, acquisition.key, file.revision])
+          : JSON.stringify([acquisition.key, "unversioned", nextUnversionedPreview++]);
+        return urls.acquire(storedKey, async () => {
+          const attachment = await acquisition.locate(file);
           const uri = await resolveAttachmentPreviewUrl(attachment);
-          return { kind: "stored", attachment, uri };
+          return { kind: "stored", attachment, uri, storedKey };
         });
       },
     })),
@@ -150,9 +157,9 @@ export function useMarkdownSource(
   useEffect(() => {
     const releases = results.flatMap((result, index) => {
       const acquisition = acquisitions[index];
-      if (result.data?.kind !== "stored" || !acquisition) return [];
+      if (result.data?.kind !== "stored" || !acquisition || !result.data.storedKey) return [];
       const value = result.data;
-      return [urls.acquireRetained(acquisition.key, async () => value).release];
+      return [urls.acquireRetained(result.data.storedKey, async () => value).release];
     });
     return () => releases.forEach((release) => release());
   }, [results, acquisitions]);

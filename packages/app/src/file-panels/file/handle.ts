@@ -43,7 +43,7 @@ export interface FileSession {
     target: FileTarget,
     onObservation: (observation: FileObservation) => void,
   ): Promise<{ initial: FileObservation; unsubscribe(): void }>;
-  read(target: FileTarget): Promise<FileContents>;
+  read(target: FileTarget, knownImageRevision?: { revision?: string }): Promise<FileContents>;
   write(input: {
     target: FileTarget;
     content: string | Uint8Array;
@@ -285,7 +285,9 @@ export class FileHandle {
   private async readContents(): Promise<FileContents> {
     this.assertOpen();
     await this.writes;
-    const contents = await this.session.read(this.target);
+    const contents = this.stat?.kind === "image"
+      ? await this.session.read(this.target, { revision: this.stat.revision })
+      : await this.session.read(this.target);
     this.assertOpen();
     this.adopt(contents);
     return contents;

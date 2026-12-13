@@ -1,6 +1,6 @@
 import type { FileReadResult } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata } from "@/attachments/types";
-import { getFileNameFromPath } from "@/attachments/utils";
+import { generateAttachmentId, getFileNameFromPath } from "@/attachments/utils";
 import type { AssistantImageSourceResolution } from "@/utils/assistant-image-source";
 import {
   createAssistantImageFileAcquisitionKey,
@@ -20,7 +20,7 @@ export interface AssistantImageFileAcquisitionPort {
 export interface AssistantImageAcquisition {
   key: string;
   read: () => Promise<FileReadResult>;
-  locate: () => Promise<AttachmentMetadata>;
+  locate: (file?: FileReadResult) => Promise<AttachmentMetadata>;
 }
 
 export function createAssistantImageFileAcquisition(input: {
@@ -50,19 +50,19 @@ export function createAssistantImageFileAcquisition(input: {
       path: resolution.path,
     }),
     read,
-    locate: async () => {
+    locate: async (validatedFile) => {
       if (!port) throw new Error(input.unavailableMessage);
-      const file = await read();
+      const file = validatedFile ?? (await read());
       return await port.persist({
-        id: createAssistantImageFilePreviewAttachmentId({
+        id: file.revision ? createAssistantImageFilePreviewAttachmentId({
           serverId: input.serverId,
           occurrenceKey: input.occurrenceKey,
           mimeType: file.mime,
           path: file.path || resolution.path,
           size: file.size,
-          modifiedAt: file.modifiedAt,
+          modifiedAt: file.revision ?? file.modifiedAt,
           contentLength: file.bytes.byteLength,
-        }),
+        }) : generateAttachmentId(),
         bytes: file.bytes,
         mimeType: file.mime,
         fileName: getFileNameFromPath(file.path || resolution.path),
