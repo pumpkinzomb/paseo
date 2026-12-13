@@ -1676,7 +1676,7 @@ export const en = {
         finalizationBlocked: "Task cleanup blocked",
         finalizationInvalidated: "Task completion canceled",
         ownershipUnavailable:
-          "Some items need their lead or purpose confirmed. Refresh the host or review their assignment.",
+          "Some items need their lead or workspace purpose confirmed. You can still open them.",
         purpose: {
           planned: "Planned",
           source: "Source",

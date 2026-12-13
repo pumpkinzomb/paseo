@@ -52,6 +52,7 @@ import {
   SidebarArchivedTaskHistory,
 } from "./sidebar-sub-session-group";
 import { useSidebarRoomWork } from "./sidebar-room-work-context";
+import { SidebarRecoverySummary } from "./sidebar-recovery-summary";
 import { partitionRoomWork, leadCollapseKey } from "./sidebar-sub-sessions";
 import type {
   SidebarWorkspaceEntry,
@@ -75,7 +76,6 @@ export function SidebarRoomLeads({
   parentName?: string;
   archivedSubSessions?: readonly Archived[];
 }) {
-  const { t } = useTranslation();
   const query = useRoomLeads(serverId, workspaceId);
   const key = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
   const roomWork = useSidebarRoomWork(`${serverId}:${workspaceId}`);
@@ -237,9 +237,10 @@ export function SidebarRoomLeads({
   if (recoveryItems.length || recoveryArchives.length)
     recovery = assistantTree ? (
       <View testID={`sidebar-room-recovery-${serverId}:${workspaceId}`}>
-        <Text style={styles.commonLabel} accessibilityRole="alert">
-          {t("sidebar.workspace.subSessions.ownershipUnavailable")}
-        </Text>
+        <SidebarRecoverySummary
+          id={`${serverId}:${workspaceId}`}
+          count={recoveryItems.length + recoveryArchives.length}
+        />
         {recoveryItems.map((item) => renderRoomRow(item.placement))}
         {recoveryArchives
           .filter((item) => !isArchivedUnverifiedTask(item))
@@ -725,9 +726,4 @@ const styles = StyleSheet.create((theme) => ({
   },
   workStatus: { flexDirection: "row", alignItems: "center", gap: theme.spacing[1], flexShrink: 0 },
   count: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
-  commonLabel: {
-    paddingLeft: theme.spacing[4],
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-  },
 }));

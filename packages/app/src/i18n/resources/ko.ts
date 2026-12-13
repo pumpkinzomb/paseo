@@ -1670,7 +1670,7 @@ export const ko: TranslationResources = {
         finalizationBlocked: "작업 정리 보류",
         finalizationInvalidated: "작업 완료 승인 취소",
         ownershipUnavailable:
-          "일부 항목의 상위 에이전트나 용도를 확인해야 합니다. 호스트를 새로 고치거나 연결 정보를 확인해 주세요.",
+          "아래 항목의 담당 Lead 또는 작업공간 용도를 아직 확인할 수 없어요. 항목은 계속 열 수 있어요.",
         purpose: {
           planned: "계획",
           source: "소스",
