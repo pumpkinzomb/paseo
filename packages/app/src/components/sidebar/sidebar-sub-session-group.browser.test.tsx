@@ -839,13 +839,9 @@ describe("logical lead task hierarchy", () => {
     });
     expect(testElement(lead, "row-env")).toBeTruthy();
     const recovery = testElement(container, "sidebar-room-recovery-host:parent");
-    const details = testElement(recovery, "sidebar-room-recovery-details-host:parent");
-    expect(details.textContent).toMatch(/^Review needed \(\d+\)$/);
     expect(recovery.textContent).not.toContain("need their lead or workspace purpose");
-    act(() => details.click());
-    expect(recovery.textContent).toContain("need their lead or workspace purpose");
-    act(() => details.click());
-    expect(recovery.textContent).not.toContain("need their lead or workspace purpose");
+    expect(testElement(recovery, "sidebar-ownership-review-host:unknown-zero")).toBeTruthy();
+    expect(lead.querySelector('[data-testid^="sidebar-ownership-review-"]')).toBeNull();
   });
 
   it("removes only verified retired delegated rows counts and actions while blocked cleanup remains", async () => {
@@ -1258,9 +1254,10 @@ describe("logical lead task hierarchy", () => {
     const recovery = testElement(container, "sidebar-room-recovery-host:parent");
     expect(recovery.textContent).not.toContain("need their lead or workspace purpose");
     expect(testElement(recovery, "sidebar-room-workspace-unknown-workspace")).toBeTruthy();
-    expect(testElement(recovery, "sidebar-room-workspace-unknown-zero").textContent).toContain(
+    expect(testElement(recovery, "sidebar-room-workspace-unknown-zero").textContent).not.toContain(
       "Review needed",
     );
+    expect(testElement(recovery, "sidebar-ownership-review-host:unknown-zero")).toBeTruthy();
     expect(testElement(recovery, "sidebar-room-workspace-unknown-zero").textContent).not.toContain(
       "Not started",
     );

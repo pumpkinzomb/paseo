@@ -52,7 +52,7 @@ import {
   SidebarArchivedTaskHistory,
 } from "./sidebar-sub-session-group";
 import { useSidebarRoomWork } from "./sidebar-room-work-context";
-import { SidebarRecoverySummary } from "./sidebar-recovery-summary";
+import { SidebarOwnershipReviewRow } from "./sidebar-ownership-review-row";
 import { partitionRoomWork, leadCollapseKey } from "./sidebar-sub-sessions";
 import type {
   SidebarWorkspaceEntry,
@@ -202,7 +202,7 @@ export function SidebarRoomLeads({
       ),
   );
   const renderRoomRow = useCallback(
-    (placement: SidebarWorkspacePlacement) => {
+    (placement: SidebarWorkspacePlacement, ownershipUnresolved = false) => {
       const entry = entries.get(placement.workspaceKey);
       return assistantTree &&
         entry &&
@@ -212,6 +212,7 @@ export function SidebarRoomLeads({
           key={placement.workspaceKey}
           entry={entry}
           roomWorkspaceId={workspaceId}
+          ownershipUnresolved={ownershipUnresolved}
         />
       ) : (
         renderRow(placement)
@@ -224,24 +225,25 @@ export function SidebarRoomLeads({
     void refetch();
   }, [refetch]);
   const renderRecoveryArchive = (item: Archived) => (
-    <ArchivedSubSessionRow
-      key={item.workspaceId}
-      serverId={serverId}
-      parentWorkspaceId={workspaceId}
-      subSession={item}
-      historyRecord={!item.agentId}
-      scopedDeletion
-    />
+    <SidebarOwnershipReviewRow key={item.workspaceId} id={`${serverId}:${item.workspaceId}`}>
+      <ArchivedSubSessionRow
+        serverId={serverId}
+        parentWorkspaceId={workspaceId}
+        subSession={item}
+        historyRecord={!item.agentId}
+        scopedDeletion
+      />
+    </SidebarOwnershipReviewRow>
   );
   let recovery: ReactNode = null;
   if (recoveryItems.length || recoveryArchives.length)
     recovery = assistantTree ? (
       <View testID={`sidebar-room-recovery-${serverId}:${workspaceId}`}>
-        <SidebarRecoverySummary
-          id={`${serverId}:${workspaceId}`}
-          count={recoveryItems.length + recoveryArchives.length}
-        />
-        {recoveryItems.map((item) => renderRoomRow(item.placement))}
+        {recoveryItems.map(({ placement }) => (
+          <SidebarOwnershipReviewRow key={placement.workspaceKey} id={placement.workspaceKey}>
+            {renderRoomRow(placement, true)}
+          </SidebarOwnershipReviewRow>
+        ))}
         {recoveryArchives
           .filter((item) => !isArchivedUnverifiedTask(item))
           .map(renderRecoveryArchive)}
@@ -323,9 +325,11 @@ function RoomLeadLoadState({
 function RoomWorkspaceRow({
   entry,
   roomWorkspaceId,
+  ownershipUnresolved,
 }: {
   entry: SidebarWorkspaceEntry;
   roomWorkspaceId: string;
+  ownershipUnresolved: boolean;
 }) {
   const { t } = useTranslation();
   const open = useCallback(() => {
@@ -363,13 +367,15 @@ function RoomWorkspaceRow({
         <Text style={styles.name} numberOfLines={1}>
           {entry.name}
         </Text>
-        <Text style={styles.count}>
-          {t(
-            entry.workspacePurpose === "planned" && entry.sessionCount === 0
-              ? "sidebar.workspace.subSessions.notStarted"
-              : "sidebar.workspace.subSessions.needsReview",
-          )}
-        </Text>
+        {!ownershipUnresolved ? (
+          <Text style={styles.count}>
+            {t(
+              entry.workspacePurpose === "planned" && entry.sessionCount === 0
+                ? "sidebar.workspace.subSessions.notStarted"
+                : "sidebar.workspace.subSessions.needsReview",
+            )}
+          </Text>
+        ) : null}
       </PressHighlight>
       {entry.workspacePurpose === "planned" && entry.sessionCount === 0 && deletion.remove ? (
         <ToolbarButton
