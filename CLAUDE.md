@@ -209,10 +209,16 @@ Find the complete daemon logs and traces in the $PASEO_HOME/daemon.log
 
 ## Self-improvement execution boundary
 
-When this checkout has a `.lab-config.json` with role `development-lab`, it is
-the **development lab**, not the running Paseo application. If the config is
-missing, first establish the independent lab; do not assume any checkout is safe.
-Use `node scripts/isolated-lab.mjs check` before work and the wrapper's `build`,
+There are two development paths. A **daemon-managed task worktree** does not
+need a legacy `.lab-config.json`. You can inspect and edit source there without
+waiting for dependencies. Before build, typecheck, tests or running a managed
+script, use `ensure_task_dependencies` and verify the task's own prepared
+receipt with `node scripts/verify-task-dependencies.mjs` as described below.
+If that receipt is missing, do not create a lab config as a substitute.
+
+For a **standalone development lab**, establish an independent checkout and
+its `.lab-config.json` with role `development-lab` before building or launching
+services. Use `node scripts/isolated-lab.mjs check` and the wrapper's `build`,
 `desktop`, `server`, or `app` commands instead of bare root dev scripts.
 The wrapper rejects links into the live checkout, overrides inherited Paseo
 endpoints, and uses separate state and ports. Never point it at live state.
