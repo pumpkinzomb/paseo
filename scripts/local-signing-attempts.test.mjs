@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   createManagedSigningAttempt,
+  localBuilderLaunch,
   inspectOrPruneSigning,
   runManagedSigning,
   reclaimManagedPreSignAttempt,
@@ -535,4 +536,19 @@ test("only an exact reclaimed verification failure can retire an unoffered attem
   await assert.rejects(fs.stat(owned.attempt), { code: "ENOENT" });
   assert.equal((await retire()).state, "retired");
   assert.equal(await fs.readFile(path.join(f.live, "retained"), "utf8"), "not ours");
+});
+
+
+test("pinned pnpm reaches electron-builder through its workspace-aware launcher", () => {
+  const manifest = { packageManager: "pnpm@10.34.9" };
+  const args = ["--mac", "dir", "--publish", "never"];
+  assert.deepEqual(localBuilderLaunch(manifest, "/node", "/builder.js", args, "10.34.9\n"), {
+    program: "pnpm",
+    args: ["exec", "/node", "/builder.js", ...args],
+  });
+  assert.throws(() => localBuilderLaunch(manifest, "/node", "/builder.js", args, "9.10.0"), /Release requires pnpm 10.34.9/);
+  assert.deepEqual(localBuilderLaunch({}, "/node", "/builder.js", args), {
+    program: "/node",
+    args: ["/builder.js", ...args],
+  });
 });

@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { resolvePlan, assertLocalPaths, labEnv } from "./isolated-lab.mjs";
+import { resolvePlan, assertLocalPaths, labEnv, releasePackageManager } from "./isolated-lab.mjs";
 import { processesUsing } from "./stopped-build-dependencies.mjs";
 
 const exec = promisify(execFile);
@@ -218,26 +218,35 @@ async function isDefinitelyUnsigned(executable) {
   }
 }
 
+export function localBuilderLaunch(manifest, node, cli, builderArgs, detectedVersion) {
+  const manager = releasePackageManager(manifest);
+  if (manager === "npm") return { program: node, args: [cli, ...builderArgs] };
+  const expected = manifest.packageManager.slice("pnpm@".length);
+  if (detectedVersion?.trim() !== expected)
+    throw new Error(`Release requires pnpm ${expected}; found ${detectedVersion?.trim() || "none"}`);
+  return { program: "pnpm", args: ["exec", node, cli, ...builderArgs] };
+}
+
 async function builder({ plan, output, buildVersion, log, env }) {
   const desktop = path.join(plan.root, "packages", "desktop");
   const cli = createRequire(path.join(desktop, "package.json")).resolve("electron-builder/cli.js");
   if (!confined(plan.root, await fs.realpath(cli))) throw new Error("Builder escapes lab");
-  const child = spawn(
-    process.execPath,
-    [
-      cli,
-      "--config",
-      "electron-builder.developer-id.cjs",
-      "--mac",
-      "dir",
-      "--arm64",
-      "--publish",
-      "never",
-      `--config.directories.output=${output}`,
-      `--config.buildVersion=${buildVersion}`,
-    ],
-    { cwd: desktop, env, stdio: ["ignore", log.fd, log.fd] },
-  );
+  const manifest = JSON.parse(await fs.readFile(path.join(plan.root, "package.json"), "utf8"));
+  const detected = releasePackageManager(manifest) === "pnpm"
+    ? await exec("pnpm", ["--version"], { cwd: desktop, env, timeout: 10000 })
+    : null;
+  const { program, args } = localBuilderLaunch(manifest, process.execPath, cli, [
+    "--config",
+    "electron-builder.developer-id.cjs",
+    "--mac",
+    "dir",
+    "--arm64",
+    "--publish",
+    "never",
+    `--config.directories.output=${output}`,
+    `--config.buildVersion=${buildVersion}`,
+  ], detected?.stdout);
+  const child = spawn(program, args, { cwd: desktop, env, stdio: ["ignore", log.fd, log.fd] });
   // Stop only this child on an interrupt, and do not mark the result prunable.
   let interrupted = false;
   const interrupt = () => {
