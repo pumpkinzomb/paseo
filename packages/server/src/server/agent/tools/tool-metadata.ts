@@ -149,6 +149,7 @@ export const BUILTIN_TOOL_METADATA = {
   rename_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
   update_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
   create_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  manage_local_workflow: { group: "orchestration", scope: "agent", permission: "workspace.write" },
   send_agent_prompt: {
     runtimeApproval: "daemon_authorized_collaboration",
     group: "orchestration",
@@ -189,9 +190,24 @@ export const BUILTIN_TOOL_METADATA = {
   },
   update_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   set_agent_mode: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  list_management_outcomes: { group: "orchestration", scope: "agent", permission: "workspace.read", runtimeApproval: "scoped_read" },
-  acknowledge_management_outcome: { group: "orchestration", scope: "agent", permission: "workspace.write", runtimeApproval: "scoped_delivery" },
-  list_pending_permissions: { group: "orchestration", scope: "both", permission: "workspace.read", runtimeApproval: "scoped_read" },
+  list_management_outcomes: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+    runtimeApproval: "scoped_read",
+  },
+  acknowledge_management_outcome: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+    runtimeApproval: "scoped_delivery",
+  },
+  list_pending_permissions: {
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.read",
+    runtimeApproval: "scoped_read",
+  },
   respond_to_permission: { group: "orchestration", scope: "both", permission: "workspace.write" },
   review_remote_permission: {
     runtimeApproval: "owner_delegated",
@@ -260,7 +276,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.read",
   },
-  checkpoint_own_context: { ownerLinkedApproval: "caller_bound", group: "orchestration", scope: "agent", permission: "workspace.write" },
+  checkpoint_own_context: {
+    ownerLinkedApproval: "caller_bound",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
   react_to_current_user_message: {
     ownerLinkedApproval: "caller_bound",
     group: "orchestration",
@@ -273,7 +294,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.write",
   },
-  complete_task: { ownerLinkedApproval: "caller_bound", group: "orchestration", scope: "agent", permission: "workspace.manage" },
+  complete_task: {
+    ownerLinkedApproval: "caller_bound",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.manage",
+  },
   list_provider_sessions: {
     runtimeApproval: "daemon_authorized_read",
     group: "orchestration",
@@ -375,9 +401,24 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "automation.manage",
   },
-  pause_heartbeat: { ownerLinkedApproval: "caller_bound", group: "schedules", scope: "agent", permission: "automation.manage" },
-  resume_heartbeat: { ownerLinkedApproval: "caller_bound", group: "schedules", scope: "agent", permission: "automation.manage" },
-  create_heartbeat: { ownerLinkedApproval: "caller_bound", group: "schedules", scope: "agent", permission: "automation.manage" },
+  pause_heartbeat: {
+    ownerLinkedApproval: "caller_bound",
+    group: "schedules",
+    scope: "agent",
+    permission: "automation.manage",
+  },
+  resume_heartbeat: {
+    ownerLinkedApproval: "caller_bound",
+    group: "schedules",
+    scope: "agent",
+    permission: "automation.manage",
+  },
+  create_heartbeat: {
+    ownerLinkedApproval: "caller_bound",
+    group: "schedules",
+    scope: "agent",
+    permission: "automation.manage",
+  },
   delete_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
   list_schedules: {
     runtimeApproval: "daemon_authorized_read",

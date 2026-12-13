@@ -3416,13 +3416,13 @@ test("listDraftControls reports the Fast selection a fresh Cursor draft opens wi
   });
   const manager = new AgentManager({ clients: { acp: client }, registry: storage, logger });
   const controls = [
-    expect.objectContaining({ type: "toggle", key: "auto_accept" }),
+    expect.objectContaining({ type: "select", key: "cursor_approval_mode" }),
     expect.objectContaining({
       type: "select",
       key: "fast",
       choices: [
-        { value: "false", label: "Off" },
-        { value: "true", label: "Fast" },
+        expect.objectContaining({ value: "false", label: "Off" }),
+        expect.objectContaining({ value: "true", label: "Fast" }),
       ],
     }),
   ];
@@ -3430,7 +3430,7 @@ test("listDraftControls reports the Fast selection a fresh Cursor draft opens wi
   // Nobody set Fast, so the draft shows the value the agent opens with.
   await expect(manager.listDraftControls({ provider: "acp", cwd: workdir })).resolves.toEqual({
     controls,
-    options: { fast: "true" },
+    options: { cursor_approval_mode: "auto_review", fast: "true" },
   });
 
   // A set value stands over the probe's reading.
@@ -3440,7 +3440,7 @@ test("listDraftControls reports the Fast selection a fresh Cursor draft opens wi
       cwd: workdir,
       providerOptions: { fast: "false" },
     }),
-  ).resolves.toEqual({ controls, options: { fast: "false" } });
+  ).resolves.toEqual({ controls, options: { cursor_approval_mode: "auto_review", fast: "false" } });
 });
 
 test("createAgent injects daemon append system prompt at runtime only", async () => {
@@ -21026,7 +21026,10 @@ const automaticCompactionCases = [
 
 test.each(
   (["pi", "opencode"] as const).flatMap((provider) =>
-    automaticCompactionCases.map((entry) => [provider, ...entry] as const),
+    automaticCompactionCases.map(
+      ([max, used, enabled, terminal, count]) =>
+        [provider, max, used, enabled, terminal, count] as const,
+    ),
   ),
 )(
   "500k automatic compaction keeps %s native context: %s %s %s %s",
@@ -21251,11 +21254,11 @@ test.each(["claude", "codex"] as const)(
             : null,
         probe: async (profile, scope) => {
           expect(scope.env.TEST_PROFILE).toBe(profile);
+          const primaryAvailability = primaryUnknown ? "unknown" : "exhausted";
           return {
             id: profile,
             identity: profile,
-            availability:
-              profile === "business" ? "ready" : primaryUnknown ? "unknown" : "exhausted",
+            availability: profile === "business" ? "ready" : primaryAvailability,
           };
         },
       },

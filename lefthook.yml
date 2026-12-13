@@ -6,9 +6,12 @@ pre-commit:
       exclude:
         - "package-lock.json"
         - "**/package-lock.json"
-      run: npm run format:check:files -- {staged_files}
+      run: node scripts/task-pnpm.mjs run format:check:files {staged_files}
     - name: lint
       glob: "*.{js,jsx,ts,tsx}"
-      run: npm run lint -- {staged_files}
+      run: node scripts/task-pnpm.mjs run lint {staged_files}
+# Run repository-wide checks at delivery, not for every local edit commit.
+pre-push:
+  jobs:
     - name: typecheck
-      run: npm run typecheck
+      run: node scripts/task-pnpm.mjs run typecheck

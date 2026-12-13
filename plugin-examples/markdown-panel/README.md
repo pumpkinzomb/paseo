@@ -4,7 +4,7 @@ Requires Paseo 0.13.0 or later. Install the editor dependencies, then install th
 
 ```sh
 cd plugin-examples/markdown-panel
-npm install
+pnpm --ignore-workspace install --frozen-lockfile
 paseo plugin install "$PWD"
 ```
 

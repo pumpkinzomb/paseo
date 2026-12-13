@@ -1,9 +1,25 @@
-import type { AcceptedRemoteAssignmentReceipt, RemoteAssignmentReceipt, RemoteManagerAssignmentPin } from "../remote-assignment-receipts.js";
+import {
+  localWorkflowToolSchema,
+  runLocalWorkflowTool,
+} from "../../work-items/local-workflow-tools.js";
+import type {
+  AcceptedRemoteAssignmentReceipt,
+  RemoteAssignmentReceipt,
+  RemoteManagerAssignmentPin,
+} from "../remote-assignment-receipts.js";
 import { dispatchTrackedRemoteWorkspaceTask } from "../remote-workspace-task-dispatch.js";
 import type { ManagementAssignmentPin } from "../finish-subscriptions/index.js";
-import { bindManagementAssignmentTurn, managementAssignmentTurnMatches, pinLinkedLocalManagementAssignment, validateLinkedLocalManagementAssignment } from "../finish-subscriptions/internal/management-admission.js";
+import {
+  bindManagementAssignmentTurn,
+  managementAssignmentTurnMatches,
+  pinLinkedLocalManagementAssignment,
+  validateLinkedLocalManagementAssignment,
+} from "../finish-subscriptions/internal/management-admission.js";
 import { runReviewedMacWorkspaceCommand } from "../providers/workspace-command-review.js";
-import { compileWorkspaceFileAction, workspaceFileActionSchema } from "../providers/workspace-file-actions.js";
+import {
+  compileWorkspaceFileAction,
+  workspaceFileActionSchema,
+} from "../providers/workspace-file-actions.js";
 import { homedir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { startPinnedDelegatedWorkspaceScript } from "./delegated-workspace-script.js";
@@ -87,7 +103,11 @@ import {
   AgentSnapshotPayloadSchema,
   WorkspaceScriptPayloadSchema,
 } from "../../messages.js";
-import { buildStoredAgentPayload, resolveAgentListActivityTime, toAgentPayload } from "../agent-projections.js";
+import {
+  buildStoredAgentPayload,
+  resolveAgentListActivityTime,
+  toAgentPayload,
+} from "../agent-projections.js";
 import {
   AgentDiscoveryItemSchema,
   toAgentMcpListItem,
@@ -219,7 +239,10 @@ export interface PaseoToolHostDependencies {
   delegatedOperationControl?: OwnerDelegatedOperationControl<() => boolean, string>;
   onOriginRemoteAssignmentStaged?: (record: RemoteAssignmentReceipt) => void;
   resolveAcceptedRemoteAssignment?: (id: string) => AcceptedRemoteAssignmentReceipt | null;
-  validateRemoteManagementAssignment?: (pin: RemoteManagerAssignmentPin, workerId?: string) => Promise<boolean>;
+  validateRemoteManagementAssignment?: (
+    pin: RemoteManagerAssignmentPin,
+    workerId?: string,
+  ) => Promise<boolean>;
   projectLeadReports?: () => ProjectLeadReports;
   listLeadUsageReports?: (agentId: string) => Promise<UsageReportEntry[]>;
   ensureTaskDependencies?: (
@@ -1081,10 +1104,10 @@ function createToolCatalog(
               agentId: agent.id,
             },
           },
-          (credential, scope) =>
+          (credential, grantScope) =>
             provider
               ? client.switchDelegatedAgentProvider({
-                  scope,
+                  scope: grantScope,
                   credential,
                   expectedProvider: agent.provider,
                   model,
@@ -1092,7 +1115,7 @@ function createToolCatalog(
                   text: input.handoffPrompt!,
                 })
               : client.setDelegatedAgentModel({
-                  scope,
+                  scope: grantScope,
                   credential,
                   expectedProvider: agent.provider,
                   model,
@@ -1173,34 +1196,80 @@ function createToolCatalog(
               }
             : context;
         try {
-          if (destination !== options.serverId && name === "send_agent_prompt" && input.trackManagementAssignment === true) {
+          if (
+            destination !== options.serverId &&
+            name === "send_agent_prompt" &&
+            input.trackManagementAssignment === true
+          ) {
             const transport = options.hosts?.();
             const control = options.delegatedOperationControl;
-            if (!destination || !options.serverId || !callerAgentId || !options.agentCallerBound ||
-                !transport || !control || !options.paseoHome || input.sessionMode || input.managementAssignmentId ||
-                input.notifyOnFinish === false || (input.activeTurnBehavior && input.activeTurnBehavior !== "queue") ||
-                typeof input.remoteAssignmentRequestId !== "string") {
-              throw new PaseoToolInputError("Use exact linked remote Lead ID, a stable remoteAssignmentRequestId, and queue without a mode change to track remote work.");
+            if (
+              !destination ||
+              !options.serverId ||
+              !callerAgentId ||
+              !options.agentCallerBound ||
+              !transport ||
+              !control ||
+              !options.paseoHome ||
+              input.sessionMode ||
+              input.managementAssignmentId ||
+              input.notifyOnFinish === false ||
+              (input.activeTurnBehavior && input.activeTurnBehavior !== "queue") ||
+              typeof input.remoteAssignmentRequestId !== "string"
+            ) {
+              throw new PaseoToolInputError(
+                "Use exact linked remote Lead ID, a stable remoteAssignmentRequestId, and queue without a mode change to track remote work.",
+              );
             }
             const prompt = z.string().trim().min(1).max(16000).parse(input.prompt);
-            const { receipt, status } = await dispatchTrackedRemoteWorkspaceTask({
-              originServerId: options.serverId, agentStorage, control, hosts: transport,
-              paseoHome: options.paseoHome, signal: context.signal,
-              onOriginRemoteAssignmentStaged: options.onOriginRemoteAssignmentStaged,
-            }, { managerId: callerAgentId, serverId: destination, agentId: input.agentId as string,
-              assignmentId: input.remoteAssignmentRequestId, prompt });
+            const { receipt, status } = await dispatchTrackedRemoteWorkspaceTask(
+              {
+                originServerId: options.serverId,
+                agentStorage,
+                control,
+                hosts: transport,
+                paseoHome: options.paseoHome,
+                signal: context.signal,
+                onOriginRemoteAssignmentStaged: options.onOriginRemoteAssignmentStaged,
+              },
+              {
+                managerId: callerAgentId,
+                serverId: destination,
+                agentId: input.agentId as string,
+                assignmentId: input.remoteAssignmentRequestId,
+                prompt,
+              },
+            );
             if (receipt.state === "rejected" || receipt.state === "outcome_unknown")
-              throw new PaseoToolInputError("The remote assignment was not confirmed. Do not resend it with a new request ID.");
-            return { content: [], structuredContent: ensureValidJson({
-              success: true, status, messageId: receipt.assignmentId, managementAssignmentId: receipt.assignmentId,
-              ...(receipt.state === "queued" ? { deliveryStatus: "queued", activeTurnBehavior: "queue" } : { disposition: "turn_started" }),
-              guidance: receipt.state === "queued" ? "The destination queued this tracked assignment; its provider has not accepted it yet." : "The destination provider accepted this tracked assignment.",
-            }) };
+              throw new PaseoToolInputError(
+                "The remote assignment was not confirmed. Do not resend it with a new request ID.",
+              );
+            return {
+              content: [],
+              structuredContent: ensureValidJson({
+                success: true,
+                status,
+                messageId: receipt.assignmentId,
+                managementAssignmentId: receipt.assignmentId,
+                ...(receipt.state === "queued"
+                  ? { deliveryStatus: "queued", activeTurnBehavior: "queue" }
+                  : { disposition: "turn_started" }),
+                guidance:
+                  receipt.state === "queued"
+                    ? "The destination queued this tracked assignment; its provider has not accepted it yet."
+                    : "The destination provider accepted this tracked assignment.",
+              }),
+            };
           }
-          if (input.remoteAssignmentRequestId !== undefined ||
-              (destination !== options.serverId &&
-                (Object.hasOwn(input, "managementAssignmentId") || Object.hasOwn(input, "trackManagementAssignment"))))
-            throw new PaseoToolInputError("Use a remote assignment request ID only for explicit tracked Lead-to-Lead work.");
+          if (
+            input.remoteAssignmentRequestId !== undefined ||
+            (destination !== options.serverId &&
+              (Object.hasOwn(input, "managementAssignmentId") ||
+                Object.hasOwn(input, "trackManagementAssignment")))
+          )
+            throw new PaseoToolInputError(
+              "Use a remote assignment request ID only for explicit tracked Lead-to-Lead work.",
+            );
           let response: PaseoToolResult;
           if (
             name === "update_agent" &&
@@ -1222,7 +1291,9 @@ function createToolCatalog(
             );
           } else {
             const workspaceMetadataOnly =
-              name === "list_terminals" || name === "list_workspace_scripts" || name === "inspect_workspace";
+              name === "list_terminals" ||
+              name === "list_workspace_scripts" ||
+              name === "inspect_workspace";
             if (
               workspaceMetadataOnly &&
               destination &&
@@ -1763,15 +1834,21 @@ function createToolCatalog(
         "Existing workspace id. Agent-scoped calls default to the caller workspace; top-level calls create a new local workspace when omitted.",
       ),
   };
-  const managementAssignmentIdSchema = z.uuid().optional().describe(
-    "When working on a tracked assignment from a linked managing Lead, use the exact management assignment ID carried by the incoming Paseo message. Never infer or copy a previous ID. Local-only; this routes status, not authority.",
-  );
-  const workerReadTargetSchema = z.strictObject({
-    projectId: z.string().min(1).max(256),
-    workspaceId: z.string().min(1).max(256),
-  }).optional().describe(
-    "Direct read-only worker only: the exact local original workspace the Lead already has owner-granted read access to. The worker reads via inspect_workspace_files without changing its cwd or receiving any write grant.",
-  );
+  const managementAssignmentIdSchema = z
+    .uuid()
+    .optional()
+    .describe(
+      "When working on a tracked assignment from a linked managing Lead, use the exact management assignment ID carried by the incoming Paseo message. Never infer or copy a previous ID. Local-only; this routes status, not authority.",
+    );
+  const workerReadTargetSchema = z
+    .strictObject({
+      projectId: z.string().min(1).max(256),
+      workspaceId: z.string().min(1).max(256),
+    })
+    .optional()
+    .describe(
+      "Direct read-only worker only: the exact local original workspace the Lead already has owner-granted read access to. The worker reads via inspect_workspace_files without changing its cwd or receiving any write grant.",
+    );
   const agentToAgentInputSchema = {
     ...canonicalCreateAgentFields,
     readWorkspace: workerReadTargetSchema,
@@ -1844,12 +1921,18 @@ function createToolCatalog(
   const agentToAgentSendAgentPromptInputSchema = {
     ...commonSendAgentPromptInputSchema,
     managementAssignmentId: managementAssignmentIdSchema,
-    trackManagementAssignment: z.literal(true).optional().describe(
-      "Track this exact assignment for a linked independent Lead; begins only when a new turn is admitted. A remote Lead requires prior owner approval for the exact workspace and remoteAssignmentRequestId.",
-    ),
-    remoteAssignmentRequestId: z.uuid().optional().describe(
-      "New stable request UUID for explicitly tracked remote Lead work. Reuse the same UUID with the same task after an uncertain reply; never replace it to retry.",
-    ),
+    trackManagementAssignment: z
+      .literal(true)
+      .optional()
+      .describe(
+        "Track this exact assignment for a linked independent Lead; begins only when a new turn is admitted. A remote Lead requires prior owner approval for the exact workspace and remoteAssignmentRequestId.",
+      ),
+    remoteAssignmentRequestId: z
+      .uuid()
+      .optional()
+      .describe(
+        "New stable request UUID for explicitly tracked remote Lead work. Reuse the same UUID with the same task after an uncertain reply; never replace it to retry.",
+      ),
     activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional().describe(
       'Default "steer": the message joins the running turn, or waits until the turn ends if the provider cannot steer. "queue": the message waits until the running turn ends. "interrupt": the running turn stops and a new turn starts with the message. A steer or interrupt carries earlier agent-queued messages ahead of it (never human-queued items), in order.',
     ),
@@ -2172,22 +2255,26 @@ function createToolCatalog(
     async ({ command, fileAction, projectTaskId }, context) => {
       if ((command === undefined) === (fileAction === undefined))
         throw new PaseoToolInputError("Provide exactly one of fileAction or command.");
-      const lead = resolveCallerAgent();
-      if (
-        !options.agentCallerBound ||
-        !lead?.workspaceId ||
-        lead.provider !== "cursor" ||
-        lead.currentModeId !== "agent" ||
-        !(await authenticatedProjectLeadForDelegation()) ||
-        !options.workspaceRegistry ||
-        callerContext?.lockedCwd
-      )
-        throw new PaseoToolInputError(
-          "Workspace command review requires a trusted registered Cursor Lead in Agent mode.",
-        );
-      const target = await options.workspaceRegistry.get(lead.workspaceId);
-      if (!target || target.untrustedSource || target.archivedAt || target.background)
-        throw new PaseoToolInputError("This workspace is not authorized for project commands.");
+      const resolveCommandWorkspace = async () => {
+        const lead = resolveCallerAgent();
+        if (
+          !options.agentCallerBound ||
+          !lead?.workspaceId ||
+          lead.provider !== "cursor" ||
+          lead.currentModeId !== "agent" ||
+          !(await authenticatedProjectLeadForDelegation()) ||
+          !options.workspaceRegistry ||
+          callerContext?.lockedCwd
+        )
+          throw new PaseoToolInputError(
+            "Workspace command review requires a trusted registered Cursor Lead in Agent mode.",
+          );
+        const target = await options.workspaceRegistry.get(lead.workspaceId);
+        if (!target || target.untrustedSource || target.archivedAt || target.background)
+          throw new PaseoToolInputError("This workspace is not authorized for project commands.");
+        return { lead, target };
+      };
+      const { lead, target } = await resolveCommandWorkspace();
       const readScope = () => {
         const active = agentManager.getAgent(lead.id);
         return active && "session" in active
@@ -2202,12 +2289,12 @@ function createToolCatalog(
           projectTaskId !== activeScope.projectTaskId)
       )
         throw new PaseoToolInputError("The selected project authorization changed.");
-      const scope = activeScope;
-      const workspaceRoot = scope?.root ?? target.worktreeRoot ?? target.cwd;
+      const commandScope = activeScope;
+      const workspaceRoot = commandScope?.root ?? target.worktreeRoot ?? target.cwd;
       const result = await runReviewedMacWorkspaceCommand({
         workspaceRoot,
-        cwd: scope?.root ?? lead.cwd,
-        ...(scope ? { expectedProjectIdentity: scope.identity } : {}),
+        cwd: commandScope?.root ?? lead.cwd,
+        ...(commandScope ? { expectedProjectIdentity: commandScope.identity } : {}),
         command: fileAction ? compileWorkspaceFileAction(fileAction) : command!,
         signal: context.signal,
         ownerAuthorizedWorkspace: () => {
@@ -2218,7 +2305,9 @@ function createToolCatalog(
             latest.workspaceId === lead.workspaceId &&
             latest.cwd === lead.cwd &&
             latest.currentModeId === "agent" &&
-            (scope ? scope === readScope() && scope.isCurrentOwner() : !readScope()) &&
+            (commandScope
+              ? commandScope === readScope() && commandScope.isCurrentOwner()
+              : !readScope()) &&
             !context.signal?.aborted
           );
         },
@@ -2728,9 +2817,15 @@ function createToolCatalog(
       });
       return {
         content: [],
-        structuredContent: ensureValidJson(boundedDiscoveryPage(
-          "workspaces", result.workspaces.map(toWorkspaceMcpListItem), offset, result.totalCount, result.hasMore,
-        )),
+        structuredContent: ensureValidJson(
+          boundedDiscoveryPage(
+            "workspaces",
+            result.workspaces.map(toWorkspaceMcpListItem),
+            offset,
+            result.totalCount,
+            result.hasMore,
+          ),
+        ),
       };
     },
   );
@@ -2756,10 +2851,13 @@ function createToolCatalog(
     async ({ workspaceId: requestedWorkspaceId }) => {
       const workspaceId = resolveWorkspaceIdForRename(requestedWorkspaceId);
       const caller = resolveCallerAgent();
-      if (callerAgentId && (
-        !options.agentCallerBound || !caller?.workspaceId ||
-        (caller.currentModeId === PROJECT_WORKER_MODE && workspaceId !== caller.workspaceId)
-      )) throw new PaseoToolInputError("This caller cannot inspect the selected workspace.");
+      if (
+        callerAgentId &&
+        (!options.agentCallerBound ||
+          !caller?.workspaceId ||
+          (caller.currentModeId === PROJECT_WORKER_MODE && workspaceId !== caller.workspaceId))
+      )
+        throw new PaseoToolInputError("This caller cannot inspect the selected workspace.");
       const workspace = await getWorkspaceDirectory().getWorkspace(workspaceId);
       if (!workspace) {
         throw new PaseoToolInputError(`Workspace ${workspaceId} not found`);
@@ -2794,30 +2892,45 @@ function createToolCatalog(
       const { delegatedOperationControl: control, projectRegistry, workspaceRegistry } = options;
       const destination = serverId ?? options.serverId;
       if (!destination || !control || !callerAgentId || scope !== "agent")
-        throw new PaseoToolInputError("An authenticated Lead and project read access are required.");
+        throw new PaseoToolInputError(
+          "An authenticated Lead and project read access are required.",
+        );
       const readTarget = { projectId, workspaceId };
-      const inherited = destination === options.serverId && options.agentCallerBound && !options.voiceOnly
-        ? workerWorkspaceReads(agentManager).find(callerAgentId, readTarget)
-        : null;
-      const readerIsCurrent = async () => inherited
-        ? workerReadBindingCurrent(inherited)
-        : authenticatedProjectLeadForDelegation();
+      const inherited =
+        destination === options.serverId && options.agentCallerBound && !options.voiceOnly
+          ? workerWorkspaceReads(agentManager).find(callerAgentId, readTarget)
+          : null;
+      const readerIsCurrent = async () =>
+        inherited ? workerReadBindingCurrent(inherited) : authenticatedProjectLeadForDelegation();
       if (!(await readerIsCurrent()))
         throw new PaseoToolInputError("No current read scope for this Lead or assigned worker.");
       const principal = inherited?.leadId ?? callerAgentId;
 
-      const ensureReply = async (reply: { projectId: string; workspaceId: string;
-        result: z.infer<typeof DelegatedWorkspaceFilesResultSchema> }) => {
-        if (!(await readerIsCurrent()) || context.signal?.aborted ||
-            reply.projectId !== projectId || reply.workspaceId !== workspaceId ||
-            reply.result.kind !== query.kind || reply.result.relativePath !== query.relativePath)
+      const ensureReply = async (reply: {
+        projectId: string;
+        workspaceId: string;
+        result: z.infer<typeof DelegatedWorkspaceFilesResultSchema>;
+      }) => {
+        if (
+          !(await readerIsCurrent()) ||
+          context.signal?.aborted ||
+          reply.projectId !== projectId ||
+          reply.workspaceId !== workspaceId ||
+          reply.result.kind !== query.kind ||
+          reply.result.relativePath !== query.relativePath
+        )
           throw new PaseoToolInputError("The read scope changed during inspection.");
-        return { content: [], structuredContent: ensureValidJson({ serverId: destination, ...reply }) };
+        return {
+          content: [],
+          structuredContent: ensureValidJson({ serverId: destination, ...reply }),
+        };
       };
 
       const hosts = destination !== options.serverId ? options.hosts?.() : undefined;
-      const linked = async () => (await agentManager.listRememberedRemoteProjectLeads(callerAgentId))
-        .filter((lead) => lead.serverId === destination && lead.workspaceId === workspaceId);
+      const linked = async () =>
+        (await agentManager.listRememberedRemoteProjectLeads(callerAgentId)).filter(
+          (lead) => lead.serverId === destination && lead.workspaceId === workspaceId,
+        );
       if (hosts?.useConfidential) {
         const candidates = await linked();
         if (candidates.length === 1 && candidates[0]?.reportBindingId) {
@@ -2825,21 +2938,32 @@ function createToolCatalog(
           const assertCurrentLink = async () => {
             context.signal?.throwIfAborted();
             const current = await linked();
-            if (current.length !== 1 ||
-                current[0]?.agentId !== selected.agentId ||
-                current[0]?.reportBindingId !== selected.reportBindingId ||
-                !(await authenticatedProjectLeadForDelegation()))
+            if (
+              current.length !== 1 ||
+              current[0]?.agentId !== selected.agentId ||
+              current[0]?.reportBindingId !== selected.reportBindingId ||
+              !(await authenticatedProjectLeadForDelegation())
+            )
               throw new PaseoToolInputError("The managed Lead link changed during the read.");
           };
-          const linkedReply = await hosts.useConfidential(destination, async (client) => {
-            if (!client.getLastServerInfoMessage()?.features?.linkedWorkspaceFiles) return undefined;
-            await assertCurrentLink();
-            const { requestId: _requestId, ...value } = await client.inspectLinkedWorkspaceFiles({
-              projectId, workspaceId, leadId: selected.agentId, query,
-            });
-            await assertCurrentLink();
-            return value;
-          }, context.signal, ["workspace.read"]);
+          const linkedReply = await hosts.useConfidential(
+            destination,
+            async (client) => {
+              if (!client.getLastServerInfoMessage()?.features?.linkedWorkspaceFiles)
+                return undefined;
+              await assertCurrentLink();
+              const { requestId: _requestId, ...value } = await client.inspectLinkedWorkspaceFiles({
+                projectId,
+                workspaceId,
+                leadId: selected.agentId,
+                query,
+              });
+              await assertCurrentLink();
+              return value;
+            },
+            context.signal,
+            ["workspace.read"],
+          );
           if (linkedReply) return ensureReply(linkedReply);
         }
       }
@@ -2854,30 +2978,48 @@ function createToolCatalog(
         async (credential, granted) => {
           if (destination === options.serverId) {
             if (!projectRegistry || !workspaceRegistry)
-              throw new PaseoToolInputError("Registered workspace files are unavailable on this host.");
+              throw new PaseoToolInputError(
+                "Registered workspace files are unavailable on this host.",
+              );
             const deadline = AbortSignal.timeout(10_000);
             const signal = context.signal ? AbortSignal.any([context.signal, deadline]) : deadline;
-            const result = await inspectDelegatedWorkspaceFiles({
-              projectRegistry, workspaceRegistry, signal,
-              assertGrant: () => {
-                if (inherited && !workerReadBindingLive(inherited))
-                  throw new PaseoToolInputError("The worker's read assignment is no longer active.");
-                const pin = control.workspaceGrantPin(credential, granted, "workspace.files.read");
-                if (!pin) throw new PaseoToolInputError("A current exact owner read grant is required.");
-                return pin;
+            const result = await inspectDelegatedWorkspaceFiles(
+              {
+                projectRegistry,
+                workspaceRegistry,
+                signal,
+                assertGrant: () => {
+                  if (inherited && !workerReadBindingLive(inherited))
+                    throw new PaseoToolInputError(
+                      "The worker's read assignment is no longer active.",
+                    );
+                  const pin = control.workspaceGrantPin(
+                    credential,
+                    granted,
+                    "workspace.files.read",
+                  );
+                  if (!pin)
+                    throw new PaseoToolInputError("A current exact owner read grant is required.");
+                  return pin;
+                },
               },
-            }, { projectId, workspaceId }, query);
+              { projectId, workspaceId },
+              query,
+            );
             return { projectId, workspaceId, result };
           }
-          const hosts = options.hosts?.();
-          if (!hosts?.useConfidential)
+          const connectedHosts = options.hosts?.();
+          if (!connectedHosts?.useConfidential)
             throw new PaseoToolInputError("Protected connected host access is unavailable.");
-          return hosts.useConfidential(
+          return connectedHosts.useConfidential(
             destination,
             async (client) => {
-              const { requestId: _requestId, ...value } = await client.inspectDelegatedWorkspaceFiles({
-                scope: granted, credential, query,
-              });
+              const { requestId: _requestId, ...value } =
+                await client.inspectDelegatedWorkspaceFiles({
+                  scope: granted,
+                  credential,
+                  query,
+                });
               return value;
             },
             context.signal,
@@ -2905,45 +3047,88 @@ function createToolCatalog(
         serverId: z.string(),
         projectId: z.string(),
         workspaceId: z.string(),
-        script: WorkspaceScriptPayloadSchema.pick({ scriptName: true, lifecycle: true, terminalId: true }),
+        script: WorkspaceScriptPayloadSchema.pick({
+          scriptName: true,
+          lifecycle: true,
+          terminalId: true,
+        }),
       },
     },
     async ({ serverId, projectId, workspaceId, scriptName }, context) => {
       const destination = serverId ?? options.serverId;
       const { delegatedOperationControl: control, projectRegistry, workspaceRegistry } = options;
-      if (!destination || !control || !callerAgentId || scope !== "agent" ||
-          !(await authenticatedProjectLeadForDelegation()))
-        throw new PaseoToolInputError("An authenticated Lead and exact workspace execution grant are required.");
-      const reply = await control.runForBoundAgent(callerAgentId, {
-        action: "workspace.script.start",
-        target: { destinationServerId: destination, projectId, workspaceId, scriptName },
-      }, async (credential, granted) => {
-        if (destination === options.serverId) {
-          if (!projectRegistry || !workspaceRegistry || !workspaceScripts)
-            throw new PaseoToolInputError("Registered workspace scripts are unavailable on this host.");
-          const script = await startPinnedDelegatedWorkspaceScript({
-            projectRegistry, workspaceRegistry, scripts: workspaceScripts,
-            assertGrant: () => {
-              context.signal?.throwIfAborted();
-              const pin = control.workspaceGrantPin(credential, granted, "workspace.script.start");
-              if (!pin) throw new PaseoToolInputError("A current exact owner execution grant is required.");
-              return pin;
+      if (
+        !destination ||
+        !control ||
+        !callerAgentId ||
+        scope !== "agent" ||
+        !(await authenticatedProjectLeadForDelegation())
+      )
+        throw new PaseoToolInputError(
+          "An authenticated Lead and exact workspace execution grant are required.",
+        );
+      const reply = await control.runForBoundAgent(
+        callerAgentId,
+        {
+          action: "workspace.script.start",
+          target: { destinationServerId: destination, projectId, workspaceId, scriptName },
+        },
+        async (credential, granted) => {
+          if (destination === options.serverId) {
+            if (!projectRegistry || !workspaceRegistry || !workspaceScripts)
+              throw new PaseoToolInputError(
+                "Registered workspace scripts are unavailable on this host.",
+              );
+            const script = await startPinnedDelegatedWorkspaceScript(
+              {
+                projectRegistry,
+                workspaceRegistry,
+                scripts: workspaceScripts,
+                assertGrant: () => {
+                  context.signal?.throwIfAborted();
+                  const pin = control.workspaceGrantPin(
+                    credential,
+                    granted,
+                    "workspace.script.start",
+                  );
+                  if (!pin)
+                    throw new PaseoToolInputError(
+                      "A current exact owner execution grant is required.",
+                    );
+                  return pin;
+                },
+              },
+              { projectId, workspaceId, scriptName },
+            );
+            return { projectId, workspaceId, script };
+          }
+          const hosts = options.hosts?.();
+          if (!hosts?.useConfidential)
+            throw new PaseoToolInputError("Protected connected host access is unavailable.");
+          return hosts.useConfidential(
+            destination,
+            async (client) => {
+              const { requestId: _requestId, ...value } =
+                await client.startDelegatedWorkspaceScript({ scope: granted, credential });
+              return value;
             },
-          }, { projectId, workspaceId, scriptName });
-          return { projectId, workspaceId, script };
-        }
-        const hosts = options.hosts?.();
-        if (!hosts?.useConfidential)
-          throw new PaseoToolInputError("Protected connected host access is unavailable.");
-        return hosts.useConfidential(destination, async (client) => {
-          const { requestId: _requestId, ...value } =
-            await client.startDelegatedWorkspaceScript({ scope: granted, credential });
-          return value;
-        }, context.signal, ["workspace.write"]);
-      });
-      if (reply.projectId !== projectId || reply.workspaceId !== workspaceId || reply.script.scriptName !== scriptName)
-        throw new PaseoToolInputError("The destination returned a different script scope. Do not retry.");
-      return { content: [], structuredContent: ensureValidJson({ serverId: destination, ...reply }) };
+            context.signal,
+            ["workspace.write"],
+          );
+        },
+      );
+      if (
+        reply.projectId !== projectId ||
+        reply.workspaceId !== workspaceId ||
+        reply.script.scriptName !== scriptName
+      )
+        throw new PaseoToolInputError(
+          "The destination returned a different script scope. Do not retry.",
+        );
+      return {
+        content: [],
+        structuredContent: ensureValidJson({ serverId: destination, ...reply }),
+      };
     },
   );
 
@@ -2969,41 +3154,87 @@ function createToolCatalog(
     async ({ serverId, projectId, workspaceId, query }, context) => {
       const destination = serverId ?? options.serverId;
       const { delegatedOperationControl: control, projectRegistry, workspaceRegistry } = options;
-      if (!destination || !control || !callerAgentId || scope !== "agent" ||
-          !(await authenticatedProjectLeadForDelegation()))
-        throw new PaseoToolInputError("An authenticated Lead and exact project edit grant are required.");
-      const reply = await control.runForBoundAgent(callerAgentId, {
-        action: "workspace.files.edit",
-        target: { destinationServerId: destination, projectId, workspaceId },
-      }, async (credential, granted) => {
-        if (destination === options.serverId) {
-          if (!projectRegistry || !workspaceRegistry)
-            throw new PaseoToolInputError("Registered workspace files are unavailable on this host.");
-          const deadline = AbortSignal.timeout(15_000);
-          const signal = context.signal ? AbortSignal.any([context.signal, deadline]) : deadline;
-          return { projectId, workspaceId, result: await editDelegatedWorkspaceFile({
-            projectRegistry, workspaceRegistry, signal,
-            assertGrant: () => {
-              const pin = control.workspaceGrantPin(credential, granted, "workspace.files.edit");
-              if (!pin) throw new PaseoToolInputError("A current exact owner edit grant is required.");
-              return pin;
+      if (
+        !destination ||
+        !control ||
+        !callerAgentId ||
+        scope !== "agent" ||
+        !(await authenticatedProjectLeadForDelegation())
+      )
+        throw new PaseoToolInputError(
+          "An authenticated Lead and exact project edit grant are required.",
+        );
+      const reply = await control.runForBoundAgent(
+        callerAgentId,
+        {
+          action: "workspace.files.edit",
+          target: { destinationServerId: destination, projectId, workspaceId },
+        },
+        async (credential, granted) => {
+          if (destination === options.serverId) {
+            if (!projectRegistry || !workspaceRegistry)
+              throw new PaseoToolInputError(
+                "Registered workspace files are unavailable on this host.",
+              );
+            const deadline = AbortSignal.timeout(15_000);
+            const signal = context.signal ? AbortSignal.any([context.signal, deadline]) : deadline;
+            return {
+              projectId,
+              workspaceId,
+              result: await editDelegatedWorkspaceFile(
+                {
+                  projectRegistry,
+                  workspaceRegistry,
+                  signal,
+                  assertGrant: () => {
+                    const pin = control.workspaceGrantPin(
+                      credential,
+                      granted,
+                      "workspace.files.edit",
+                    );
+                    if (!pin)
+                      throw new PaseoToolInputError(
+                        "A current exact owner edit grant is required.",
+                      );
+                    return pin;
+                  },
+                  assertCallerCurrent: authenticatedProjectLeadForDelegation,
+                },
+                { projectId, workspaceId },
+                query,
+              ),
+            };
+          }
+          const hosts = options.hosts?.();
+          if (!hosts?.useConfidential)
+            throw new PaseoToolInputError("Protected connected host access is unavailable.");
+          return hosts.useConfidential(
+            destination,
+            async (client) => {
+              const { requestId: _requestId, ...value } = await client.editDelegatedWorkspaceFile({
+                scope: granted,
+                credential,
+                query,
+              });
+              return value;
             },
-            assertCallerCurrent: authenticatedProjectLeadForDelegation,
-          }, { projectId, workspaceId }, query) };
-        }
-        const hosts = options.hosts?.();
-        if (!hosts?.useConfidential)
-          throw new PaseoToolInputError("Protected connected host access is unavailable.");
-        return hosts.useConfidential(destination, async (client) => {
-          const { requestId: _requestId, ...value } =
-            await client.editDelegatedWorkspaceFile({ scope: granted, credential, query });
-          return value;
-        }, context.signal, ["workspace.write"]);
-      });
-      if (reply.projectId !== projectId || reply.workspaceId !== workspaceId ||
-          reply.result.relativePath !== query.relativePath)
-        throw new PaseoToolInputError("Edit outcome could not be verified; inspect the file before retrying.");
-      return { content: [], structuredContent: ensureValidJson({ serverId: destination, ...reply }) };
+            context.signal,
+            ["workspace.write"],
+          );
+        },
+      );
+      if (
+        reply.projectId !== projectId ||
+        reply.workspaceId !== workspaceId ||
+        reply.result.relativePath !== query.relativePath
+      )
+        throw new PaseoToolInputError(
+          "Edit outcome could not be verified; inspect the file before retrying.",
+        );
+      return {
+        content: [],
+        structuredContent: ensureValidJson({ serverId: destination, ...reply }),
+      };
     },
   );
 
@@ -3151,7 +3382,7 @@ function createToolCatalog(
       },
     },
     async ({ serverId, projectId, sourceWorkspaceId, workspaceId, headSha, baseSha }, context) => {
-      if (serverId && serverId !== options.serverId) {
+      const archiveRemote = async (destinationId: string) => {
         const control = options.delegatedOperationControl;
         const hosts = options.hosts?.();
         const caller = resolveCallerAgent();
@@ -3175,11 +3406,16 @@ function createToolCatalog(
           callerAgentId,
           {
             action: "workspace.conversation.archive",
-            target: { destinationServerId: serverId, projectId, sourceWorkspaceId, workspaceId },
+            target: {
+              destinationServerId: destinationId,
+              projectId,
+              sourceWorkspaceId,
+              workspaceId,
+            },
           },
           (credential, granted) =>
             hosts.useConfidential!(
-              serverId,
+              destinationId,
               (client) =>
                 client.archiveCleanupConversation({
                   ...granted.subject,
@@ -3194,8 +3430,9 @@ function createToolCatalog(
             ),
         );
         return { content: [], structuredContent: ensureValidJson(reply) };
-      }
-      if (projectId || sourceWorkspaceId) {
+      };
+      if (serverId && serverId !== options.serverId) return archiveRemote(serverId);
+      const archiveDelegatedLocal = async () => {
         const {
           delegatedOperationControl: control,
           serverId: ownServerId,
@@ -3229,7 +3466,7 @@ function createToolCatalog(
             action: "workspace.conversation.archive",
             target: { destinationServerId: ownServerId, projectId, sourceWorkspaceId, workspaceId },
           },
-          (credential, scope) =>
+          (credential, grantScope) =>
             archiveVerifiedCleanupConversation({
               registry: {
                 get: workspaceRegistry.get.bind(workspaceRegistry),
@@ -3251,7 +3488,7 @@ function createToolCatalog(
               publishUpdates: emitWorkspaceUpdatesForWorkspaceIds,
               signal: context.signal,
               assertCurrentGrant: () => {
-                if (!control.permits(credential, scope))
+                if (!control.permits(credential, grantScope))
                   throw new PaseoToolInputError(
                     "A current exact destination owner grant is required for cleanup archive.",
                   );
@@ -3259,7 +3496,8 @@ function createToolCatalog(
             }),
         );
         return { content: [], structuredContent: ensureValidJson(reply) };
-      }
+      };
+      if (projectId || sourceWorkspaceId) return archiveDelegatedLocal();
       const { registry, source } = await workspaceCleanupScope();
       const {
         workspaceArchiveOperations,
@@ -3472,8 +3710,23 @@ function createToolCatalog(
         guidance: z.string().optional(),
       },
     },
-    async (args: unknown) => {
+    async (args: unknown, context) => {
       const resolvedArgs = await resolveCreateAgentToolArgs(args);
+      if (context.coordinatorReservedAgentId) {
+        const caller = requireProjectLeadCoordinator();
+        if (
+          resolvedArgs.kind !== "agent-scoped" ||
+          resolvedArgs.detached ||
+          resolvedArgs.workspaceId !== caller.workspaceId ||
+          resolvedArgs.parsedArgs.taskKind !== "read-only" ||
+          resolvedArgs.parsedArgs.replacesAgentId
+        ) {
+          throw new PaseoToolInputError(
+            "A reserved plan worker must use its Lead's existing workspace",
+          );
+        }
+        return createResolvedAgent(resolvedArgs, undefined, context.coordinatorReservedAgentId);
+      }
       const replacesAgentId =
         resolvedArgs.kind === "agent-scoped" ? resolvedArgs.parsedArgs.replacesAgentId : undefined;
       if (replacesAgentId) {
@@ -3507,15 +3760,28 @@ function createToolCatalog(
   }
 
   function workerReadBindingLive(binding: WorkerWorkspaceReadBinding): boolean {
-    if (!options.serverId || workerWorkspaceReads(agentManager).find(binding.workerId, binding) !== binding)
+    if (
+      !options.serverId ||
+      workerWorkspaceReads(agentManager).find(binding.workerId, binding) !== binding
+    )
       return false;
     const lead = agentManager.getAgent(binding.leadId);
     const worker = agentManager.getAgent(binding.workerId);
     const parent = worker && getParentAddressFromLabels(worker.labels, options.serverId);
-    return Boolean(lead && worker && lead.lifecycle !== "closed" && worker.lifecycle !== "closed" &&
-      !lead.owner && !worker.owner && isIndependentLead(lead) && !isIndependentLead(worker) &&
-      lead.workspaceId === binding.leadWorkspaceId && worker.workspaceId === binding.workerWorkspaceId &&
-      parent?.serverId === options.serverId && parent.agentId === lead.id);
+    return Boolean(
+      lead &&
+      worker &&
+      lead.lifecycle !== "closed" &&
+      worker.lifecycle !== "closed" &&
+      !lead.owner &&
+      !worker.owner &&
+      isIndependentLead(lead) &&
+      !isIndependentLead(worker) &&
+      lead.workspaceId === binding.leadWorkspaceId &&
+      worker.workspaceId === binding.workerWorkspaceId &&
+      parent?.serverId === options.serverId &&
+      parent.agentId === lead.id,
+    );
   }
 
   async function workerReadBindingCurrent(binding: WorkerWorkspaceReadBinding): Promise<boolean> {
@@ -3525,10 +3791,19 @@ function createToolCatalog(
       agentStorage.get(binding.leadId),
       agentStorage.get(binding.workerId),
     ]);
-    const leadProject = leadWorkspace ? await options.projectRegistry?.get(leadWorkspace.projectId) : null;
-    return Boolean(!savedLead?.archivedAt && !savedWorker?.archivedAt &&
-      leadWorkspace && leadWorkspace.archivedAt === null && !leadWorkspace.untrustedSource &&
-      leadProject && leadProject.archivedAt === null && workerReadBindingLive(binding));
+    const leadProject = leadWorkspace
+      ? await options.projectRegistry?.get(leadWorkspace.projectId)
+      : null;
+    return Boolean(
+      !savedLead?.archivedAt &&
+      !savedWorker?.archivedAt &&
+      leadWorkspace &&
+      leadWorkspace.archivedAt === null &&
+      !leadWorkspace.untrustedSource &&
+      leadProject &&
+      leadProject.archivedAt === null &&
+      workerReadBindingLive(binding),
+    );
   }
 
   async function ownerProjectWorkerMode(
@@ -3599,8 +3874,14 @@ function createToolCatalog(
       throw new PaseoToolInputError("No exact accepted management assignment.");
     const local = await finishSubscriptions().resolveManagementAssignment(callerAgentId, id);
     if (local) {
-      if (!managementAssignmentTurnMatches(agentManager, callerAgentId, local.id,
-        agentManager.getAgent(callerAgentId)?.activeForegroundTurnId))
+      if (
+        !managementAssignmentTurnMatches(
+          agentManager,
+          callerAgentId,
+          local.id,
+          agentManager.getAgent(callerAgentId)?.activeForegroundTurnId,
+        )
+      )
         throw new PaseoToolInputError("No exact management assignment for this Lead turn.");
       return { local, projectId: local.projectId, serverId: local.serverId };
     }
@@ -3608,13 +3889,19 @@ function createToolCatalog(
     if (accepted) {
       const sameForeground = () => {
         const lead = agentManager.getAgent(callerAgentId);
-        return accepted.proof.leadServerId === options.serverId &&
+        return (
+          accepted.proof.leadServerId === options.serverId &&
           accepted.proof.leadAgentId === callerAgentId &&
           lead?.workspaceId === accepted.proof.leadWorkspaceId &&
-          lead.activeForegroundTurnId === accepted.turnId;
+          lead.activeForegroundTurnId === accepted.turnId
+        );
       };
       const remote = { ...accepted.proof, assignmentId: accepted.assignmentId };
-      if (sameForeground() && await options.validateRemoteManagementAssignment?.(remote) && sameForeground())
+      if (
+        sameForeground() &&
+        (await options.validateRemoteManagementAssignment?.(remote)) &&
+        sameForeground()
+      )
         return { remote, projectId: remote.projectId, serverId: remote.leadServerId };
     }
     throw new PaseoToolInputError("No exact accepted management assignment.");
@@ -3626,47 +3913,80 @@ function createToolCatalog(
   }
   async function assertWorkerProject(workspaceId: string | undefined, projectId: string) {
     const workspace = workspaceId ? await options.workspaceRegistry?.get(workspaceId) : null;
-    if (!workspace || workspace.projectId !== projectId || workspace.archivedAt !== null ||
-        workspace.untrustedSource || workspace.background)
-      throw new PaseoToolInputError("The worker must use a trusted workspace in the assigned project.");
+    if (
+      !workspace ||
+      workspace.projectId !== projectId ||
+      workspace.archivedAt !== null ||
+      workspace.untrustedSource ||
+      workspace.background
+    )
+      throw new PaseoToolInputError(
+        "The worker must use a trusted workspace in the assigned project.",
+      );
   }
 
   async function createResolvedAgent(
     resolvedArgs: ResolvedCreateAgentToolArgs,
     verifyPreviousWorker?: () => Promise<void>,
+    reservedAgentId?: string,
   ) {
     const { parsedArgs } = resolvedArgs;
-    const readWorkspace = resolvedArgs.kind === "agent-scoped"
-      ? resolvedArgs.parsedArgs.readWorkspace : undefined;
+    const readWorkspace =
+      resolvedArgs.kind === "agent-scoped" ? resolvedArgs.parsedArgs.readWorkspace : undefined;
     const leadId = callerAgentId;
     const localServerId = options.serverId;
     const control = options.delegatedOperationControl;
     const validateReadGrant = async () => {
       if (!readWorkspace) return;
-      if (!leadId || !localServerId || !control || resolvedArgs.detached ||
-          parsedArgs.background || parsedArgs.taskKind !== "read-only" ||
-          !(await authenticatedProjectLeadForDelegation()))
-        throw new PaseoToolInputError("Assign existing workspace reads only to a directly owned read-only worker.");
-      await control.runForBoundAgent(leadId, {
-        action: "workspace.files.read",
-        target: { ...readWorkspace, destinationServerId: localServerId },
-      }, async (credential, granted) => {
-        if (!control.workspaceGrantPin(credential, granted, "workspace.files.read"))
-          throw new PaseoToolInputError("The Lead lacks a current owner grant for this exact workspace.");
-      });
+      if (
+        !leadId ||
+        !localServerId ||
+        !control ||
+        resolvedArgs.detached ||
+        parsedArgs.background ||
+        parsedArgs.taskKind !== "read-only" ||
+        !(await authenticatedProjectLeadForDelegation())
+      )
+        throw new PaseoToolInputError(
+          "Assign existing workspace reads only to a directly owned read-only worker.",
+        );
+      await control.runForBoundAgent(
+        leadId,
+        {
+          action: "workspace.files.read",
+          target: { ...readWorkspace, destinationServerId: localServerId },
+        },
+        async (credential, granted) => {
+          if (!control.workspaceGrantPin(credential, granted, "workspace.files.read"))
+            throw new PaseoToolInputError(
+              "The Lead lacks a current owner grant for this exact workspace.",
+            );
+        },
+      );
     };
     await validateReadGrant();
-    const assignmentId = resolvedArgs.kind === "agent-scoped"
-      ? resolvedArgs.parsedArgs.managementAssignmentId : undefined;
-    const assignment = assignmentId ? await trustedWorkerAssignment(assignmentId) : undefined;
-    if (assignment && (resolvedArgs.detached || parsedArgs.background || !parsedArgs.notifyOnFinish))
-      throw new PaseoToolInputError("Tracked work needs a directly owned worker and finish reporting.");
-    if (assignment) await assertWorkerProject(resolvedArgs.workspaceId, assignment.projectId);
-    if (callerAgentId && parsedArgs.labels?.["paseo.role"] === "assistant") {
-      throw new PaseoToolInputError(
-        "Use create_project_lead for an independent lead; create_agent creates a worker.",
-      );
-    }
+    const resolveWorkerAssignment = async () => {
+      const assignmentId =
+        resolvedArgs.kind === "agent-scoped"
+          ? resolvedArgs.parsedArgs.managementAssignmentId
+          : undefined;
+      const assignment = assignmentId ? await trustedWorkerAssignment(assignmentId) : undefined;
+      if (
+        assignment &&
+        (resolvedArgs.detached || parsedArgs.background || !parsedArgs.notifyOnFinish)
+      )
+        throw new PaseoToolInputError(
+          "Tracked work needs a directly owned worker and finish reporting.",
+        );
+      if (assignment) await assertWorkerProject(resolvedArgs.workspaceId, assignment.projectId);
+      if (callerAgentId && parsedArgs.labels?.["paseo.role"] === "assistant") {
+        throw new PaseoToolInputError(
+          "Use create_project_lead for an independent lead; create_agent creates a worker.",
+        );
+      }
+      return assignment;
+    };
+    const assignment = await resolveWorkerAssignment();
     const choice = resolveRequiredProviderModel(parsedArgs.provider);
     const inheritedConfig = resolveCreateAgentConfig(
       choice.provider,
@@ -3685,15 +4005,28 @@ function createToolCatalog(
       Boolean(verifyPreviousWorker),
     );
     await verifyPreviousWorker?.();
-    let notifyOnFinish: boolean;
-    if (resolvedArgs.kind === "agent-scoped") {
-      notifyOnFinish = parsedArgs.notifyOnFinish;
-    } else {
-      notifyOnFinish = resolvedArgs.parsedArgs.notifyOnFinish ?? false;
-    }
+    const workerFinishReporting = () =>
+      resolvedArgs.kind === "agent-scoped"
+        ? parsedArgs.notifyOnFinish
+        : (resolvedArgs.parsedArgs.notifyOnFinish ?? false);
+    const notifyOnFinish = workerFinishReporting();
     const placement = isolated ?? resolvedArgs;
     if (assignment) await assertWorkerProject(placement.workspaceId, assignment.projectId);
     let createdAgentId: string | undefined;
+    const workerPrompt = () => {
+      if (readWorkspace)
+        return (
+          "Use inspect_workspace_files for the original read-only workspace with projectId " +
+          JSON.stringify(readWorkspace.projectId) +
+          " and workspaceId " +
+          JSON.stringify(readWorkspace.workspaceId) +
+          ". Omit serverId. Do not copy or use the native shell for the original files.\n\n" +
+          parsedArgs.initialPrompt
+        );
+      return isolated
+        ? developmentTaskPrompt(isolated, parsedArgs.initialPrompt)
+        : parsedArgs.initialPrompt;
+    };
     const { snapshot, initialPromptStarted } = await createAgentCommand(
       {
         agentManager,
@@ -3711,6 +4044,7 @@ function createToolCatalog(
       },
       {
         kind: "mcp",
+        reservedAgentId,
         onCreated: ({ agentId }) => {
           createdAgentId = agentId;
         },
@@ -3725,7 +4059,11 @@ function createToolCatalog(
             if (!leadWorkspaceId || !workerWorkspaceId)
               throw new PaseoToolInputError("The exact worker workspace is unavailable.");
             workerWorkspaceReads(agentManager).bind({
-              ...readWorkspace, leadId, workerId: createdAgentId, leadWorkspaceId, workerWorkspaceId,
+              ...readWorkspace,
+              leadId,
+              workerId: createdAgentId,
+              leadWorkspaceId,
+              workerWorkspaceId,
             });
           }
           if (assignment && !(await workerAssignmentCurrent(assignment, createdAgentId)))
@@ -3740,14 +4078,7 @@ function createToolCatalog(
         },
         provider: parsedArgs.provider,
         title: parsedArgs.title,
-        initialPrompt: readWorkspace
-          ? "Use inspect_workspace_files for the original read-only workspace with projectId " +
-            JSON.stringify(readWorkspace.projectId) + " and workspaceId " +
-            JSON.stringify(readWorkspace.workspaceId) + ". Omit serverId. Do not copy or use the native shell for the original files.\n\n" +
-            parsedArgs.initialPrompt
-          : isolated
-            ? developmentTaskPrompt(isolated, parsedArgs.initialPrompt)
-            : parsedArgs.initialPrompt,
+        initialPrompt: workerPrompt(),
         config: inheritedConfig,
         cwd: placement.cwd,
         workspaceId: placement.workspaceId,
@@ -3768,7 +4099,8 @@ function createToolCatalog(
         callerContext,
       },
     ).catch((error: unknown) => {
-      if (readWorkspace && createdAgentId) workerWorkspaceReads(agentManager).unbind(createdAgentId);
+      if (readWorkspace && createdAgentId)
+        workerWorkspaceReads(agentManager).unbind(createdAgentId);
       const detail = error instanceof Error ? error.message : String(error);
       if (!isolated) {
         if (!verifyPreviousWorker || !createdAgentId) throw error;
@@ -3784,26 +4116,29 @@ function createToolCatalog(
     if (readWorkspace && createdAgentId && !initialPromptStarted)
       workerWorkspaceReads(agentManager).unbind(createdAgentId);
     // Return immediately for async creation.
-    const currentSnapshot = agentManager.getAgent(snapshot.id) ?? snapshot;
-    const completionGuidance =
-      callerAgentId && notifyOnFinish && initialPromptStarted
-        ? "You will get notified when the created agent finishes, errors, or needs permission. Do not poll for status; continue with other work until the notification arrives."
-        : "Creation acknowledged. Observe completion using get_agent_status/get_agent_activity or SDK/RPC subscriptions and wait APIs.";
-    const guidance = completionGuidance + developmentTaskResultGuidance(isolated);
-    const response = {
-      content: [],
-      structuredContent: ensureValidJson({
-        agentId: currentSnapshot.id,
-        type: snapshot.provider,
-        status: currentSnapshot.lifecycle,
-        cwd: currentSnapshot.cwd,
-        ...(currentSnapshot.workspaceId ? { workspaceId: currentSnapshot.workspaceId } : {}),
-        currentModeId: currentSnapshot.currentModeId,
-        availableModes: currentSnapshot.availableModes,
-        ...(guidance ? { guidance } : {}),
-      }),
+    const creationReceipt = () => {
+      const currentSnapshot = agentManager.getAgent(snapshot.id) ?? snapshot;
+      const completionGuidance =
+        callerAgentId && notifyOnFinish && initialPromptStarted
+          ? "You will get notified when the created agent finishes, errors, or needs permission. Do not poll for status; continue with other work until the notification arrives."
+          : "Creation acknowledged. Observe completion using get_agent_status/get_agent_activity or SDK/RPC subscriptions and wait APIs.";
+      const guidance = completionGuidance + developmentTaskResultGuidance(isolated);
+      const response = {
+        content: [],
+        structuredContent: ensureValidJson({
+          agentId: currentSnapshot.id,
+          type: snapshot.provider,
+          status: currentSnapshot.lifecycle,
+          cwd: currentSnapshot.cwd,
+          ...(currentSnapshot.workspaceId ? { workspaceId: currentSnapshot.workspaceId } : {}),
+          currentModeId: currentSnapshot.currentModeId,
+          availableModes: currentSnapshot.availableModes,
+          ...(guidance ? { guidance } : {}),
+        }),
+      };
+      return response;
     };
-    return response;
+    return creationReceipt();
   }
 
   type ResolvedCreateAgentToolArgs =
@@ -4217,56 +4552,99 @@ function createToolCatalog(
         );
       }
       if (sessionMode !== undefined) {
-        await assertManagedAgentMutation(callerPolicy, { agentId, modeId: sessionMode }, "change the mode of");
+        await assertManagedAgentMutation(
+          callerPolicy,
+          { agentId, modeId: sessionMode },
+          "change the mode of",
+        );
       }
       const notifying = Boolean(callerAgentId && notifyOnFinish);
       // Named before it is queued, so the subscription can follow this message across restarts.
       const messageId = callerAgentId ? randomUUID() : undefined;
       let managerToLead: ManagementAssignmentPin | null = null;
       let leadToWorker: WorkerAssignment | undefined;
-      if (trackManagementAssignment || managementAssignmentId) {
-        if (!notifying || !callerAgentId || !messageId || !options.serverId ||
-            !options.workspaceRegistry || !options.projectRegistry ||
-            trackManagementAssignment && managementAssignmentId ||
-            !(await authenticatedProjectLeadForDelegation()))
-          throw new PaseoToolInputError("An authenticated, exact local Lead assignment needs finish reporting.");
+      const checkDirectWorker = async (projectId: string) => {
+        const worker = await agentStorage.get(agentId);
+        const parent = worker && getParentAddressFromLabels(worker.labels, options.serverId!);
+        if (
+          !worker ||
+          worker.archivedAt ||
+          worker.owner ||
+          worker.internal ||
+          worker.background ||
+          !parent ||
+          parent.agentId !== callerAgentId ||
+          parent.serverId !== options.serverId
+        )
+          throw new PaseoToolInputError("Choose a directly owned local worker for the assignment.");
+        await assertWorkerProject(worker.workspaceId, projectId);
+      };
+      const resolveTrackedAssignment = async () => {
+        if (!trackManagementAssignment && !managementAssignmentId)
+          return { managerToLead, leadToWorker };
+        if (
+          !notifying ||
+          !callerAgentId ||
+          !messageId ||
+          !options.serverId ||
+          !options.workspaceRegistry ||
+          !options.projectRegistry ||
+          (trackManagementAssignment && managementAssignmentId) ||
+          !(await authenticatedProjectLeadForDelegation())
+        )
+          throw new PaseoToolInputError(
+            "An authenticated, exact local Lead assignment needs finish reporting.",
+          );
         if (trackManagementAssignment) {
           if (activeTurnBehavior && activeTurnBehavior !== "queue")
             throw new PaseoToolInputError("Tracked Lead assignments require a fresh queued turn.");
-          managerToLead = await pinLinkedLocalManagementAssignment({
-            serverId: options.serverId,
-            agents: agentStorage,
-            workspace: (id) => options.workspaceRegistry!.get(id),
-            project: (id) => options.projectRegistry!.get(id),
-          }, callerAgentId, agentId, messageId);
+          managerToLead = await pinLinkedLocalManagementAssignment(
+            {
+              serverId: options.serverId,
+              agents: agentStorage,
+              workspace: (id) => options.workspaceRegistry!.get(id),
+              project: (id) => options.projectRegistry!.get(id),
+            },
+            callerAgentId,
+            agentId,
+            messageId,
+          );
           if (!managerToLead)
-            throw new PaseoToolInputError("Only an owner-linked local Lead can receive a tracked assignment.");
+            throw new PaseoToolInputError(
+              "Only an owner-linked local Lead can receive a tracked assignment.",
+            );
         } else {
           leadToWorker = await trustedWorkerAssignment(managementAssignmentId!);
           if (activeTurnBehavior && activeTurnBehavior !== "queue")
             throw new PaseoToolInputError("Tracked worker work requires a fresh queued turn.");
-          const worker = await agentStorage.get(agentId);
-          const parent = worker && getParentAddressFromLabels(worker.labels, options.serverId);
-          if (!worker || worker.archivedAt || worker.owner || worker.internal || worker.background ||
-              parent?.agentId !== callerAgentId || parent.serverId !== options.serverId)
-            throw new PaseoToolInputError("Choose a directly owned local worker for the assignment.");
-          await assertWorkerProject(worker.workspaceId, leadToWorker.projectId);
+          await checkDirectWorker(leadToWorker.projectId);
         }
+        return { managerToLead, leadToWorker };
+      };
+      if (trackManagementAssignment || managementAssignmentId) {
+        ({ managerToLead, leadToWorker } = await resolveTrackedAssignment());
       }
+      const assignmentNotification = () => {
+        if (managerToLead) return { managerToLead };
+        if (leadToWorker?.local) return { leadToWorker: leadToWorker.local };
+        if (leadToWorker?.remote) return { remoteLeadToWorker: leadToWorker.remote };
+        return undefined;
+      };
       const notification =
         notifying && callerAgentId
           ? await (() => {
               if (!options.finishSubscriptions)
                 throw new Error("Finish subscriptions are not configured");
-              return options
-                .finishSubscriptions()
-                .register(
-                  { childAgentId: agentId, callerAgentId, messageId, requireParentOwnership: Boolean(leadToWorker) },
-                  true,
-                  managerToLead ? { managerToLead } :
-                    leadToWorker?.local ? { leadToWorker: leadToWorker.local } :
-                    leadToWorker?.remote ? { remoteLeadToWorker: leadToWorker.remote } : undefined,
-                );
+              return options.finishSubscriptions().register(
+                {
+                  childAgentId: agentId,
+                  callerAgentId,
+                  messageId,
+                  requireParentOwnership: Boolean(leadToWorker),
+                },
+                true,
+                assignmentNotification(),
+              );
             })()
           : undefined;
       function confirmDispatch(disposition: PromptDispatchDisposition): void {
@@ -4312,7 +4690,7 @@ function createToolCatalog(
         };
       }
 
-      if (useQueue) {
+      const enqueueWorkerMessage = async () => {
         const receipt = await agentMessages()
           .enqueue({
             recipientId: agentId,
@@ -4330,28 +4708,50 @@ function createToolCatalog(
                 }
               : undefined,
             sessionMode,
-            activeTurnBehavior: managerToLead || leadToWorker ? "queue" : activeTurnBehavior ?? "steer",
-            ...(managerToLead || leadToWorker ? {
-              // Guarded queue items are dispatched individually rather than aggregated with unrelated work.
-              validateBeforeDispatch: async () => {
-                if (managerToLead && !(await validateLinkedLocalManagementAssignment({
-                  serverId: options.serverId!,
-                  agents: agentStorage,
-                  workspace: (id) => options.workspaceRegistry!.get(id),
-                  project: (id) => options.projectRegistry!.get(id),
-                }, managerToLead))) throw new PaseoToolInputError("The managing Lead link is no longer active.");
-                if (leadToWorker) {
-                  if (!(await workerAssignmentCurrent(leadToWorker, agentId)))
-                    throw new PaseoToolInputError("The management assignment is no longer active.");
-                  const worker = await agentStorage.get(agentId);
-                  const parent = worker && getParentAddressFromLabels(worker.labels, leadToWorker.serverId);
-                  if (!worker || worker.archivedAt || worker.owner || worker.internal || worker.background ||
-                      parent?.agentId !== callerAgentId || parent?.serverId !== leadToWorker.serverId)
-                    throw new PaseoToolInputError("The directly owned worker is no longer available.");
-                  await assertWorkerProject(worker.workspaceId, leadToWorker.projectId);
+            activeTurnBehavior:
+              managerToLead || leadToWorker ? "queue" : (activeTurnBehavior ?? "steer"),
+            ...(managerToLead || leadToWorker
+              ? {
+                  // Guarded queue items are dispatched individually rather than aggregated with unrelated work.
+                  validateBeforeDispatch: async () => {
+                    if (
+                      managerToLead &&
+                      !(await validateLinkedLocalManagementAssignment(
+                        {
+                          serverId: options.serverId!,
+                          agents: agentStorage,
+                          workspace: (id) => options.workspaceRegistry!.get(id),
+                          project: (id) => options.projectRegistry!.get(id),
+                        },
+                        managerToLead,
+                      ))
+                    )
+                      throw new PaseoToolInputError("The managing Lead link is no longer active.");
+                    if (leadToWorker) {
+                      if (!(await workerAssignmentCurrent(leadToWorker, agentId)))
+                        throw new PaseoToolInputError(
+                          "The management assignment is no longer active.",
+                        );
+                      const worker = await agentStorage.get(agentId);
+                      const parent =
+                        worker && getParentAddressFromLabels(worker.labels, leadToWorker.serverId);
+                      if (
+                        !worker ||
+                        worker.archivedAt ||
+                        worker.owner ||
+                        worker.internal ||
+                        worker.background ||
+                        parent?.agentId !== callerAgentId ||
+                        parent?.serverId !== leadToWorker.serverId
+                      )
+                        throw new PaseoToolInputError(
+                          "The directly owned worker is no longer available.",
+                        );
+                      await assertWorkerProject(worker.workspaceId, leadToWorker.projectId);
+                    }
+                  },
                 }
-              },
-            } : {}),
+              : {}),
             onDispatch: confirmDispatch,
           })
           .catch((error) => {
@@ -4359,7 +4759,8 @@ function createToolCatalog(
             throw error;
           });
         return formatQueuedResponse(receipt);
-      }
+      };
+      if (useQueue) return enqueueWorkerMessage();
 
       const dispatch = await sendPromptToAgent({
         agentMessages: agentMessages(),
@@ -4996,10 +5397,12 @@ function createToolCatalog(
         title: "Read reviewed memory for your own project",
         description:
           "Read approved lessons for the authenticated Lead's own project. Omit wiki for the existing short index, choose index for the wiki table of contents, or choose a topic. To check the provenance or replacement status of one approved entry, supply its entryId with the topic. Use existing source access; don't infer current state, permission, or verification from historical notes.",
-        inputSchema: z.object({
-          wiki: z.enum(["index", ...projectWikiTopics]).optional(),
-          entryId: z.uuid().optional(),
-        }).strict(),
+        inputSchema: z
+          .object({
+            wiki: z.enum(["index", ...projectWikiTopics]).optional(),
+            entryId: z.uuid().optional(),
+          })
+          .strict(),
       },
       async ({ wiki, entryId }) => {
         const service = projectRetrospectives();
@@ -5007,9 +5410,9 @@ function createToolCatalog(
           if (!wiki || wiki === "index") throw new Error("A wiki topic is required with entryId");
           return result(await service.readWikiEntry(callerAgentId, wiki, entryId));
         }
-        return result(await (wiki
-          ? service.readWiki(callerAgentId, wiki)
-          : service.readMemory(callerAgentId)));
+        return result(
+          await (wiki ? service.readWiki(callerAgentId, wiki) : service.readMemory(callerAgentId)),
+        );
       },
     );
     registerTool(
@@ -5108,7 +5511,12 @@ function createToolCatalog(
           .default(20)
           .describe("Maximum number of agents to return (default 20, max 100)."),
         offset: z.number().int().min(0).max(100000).optional().default(0),
-        sinceHours: z.number().int().positive().max(24 * 30).optional(),
+        sinceHours: z
+          .number()
+          .int()
+          .positive()
+          .max(24 * 30)
+          .optional(),
       },
       outputSchema: {
         agents: z.array(AgentDiscoveryItemSchema),
@@ -5133,26 +5541,36 @@ function createToolCatalog(
       const directory = getAgentDirectory();
       const callerCwd = callerAgentId ? resolveCallerAgent()?.cwd : undefined;
       const cutoff = Date.now() - sinceHours * 60 * 60_000;
-      const result = await directory.queryAgents({
-        query: query?.trim() || undefined,
-        order: "attention",
-        workspaceId: workspaceId?.trim() || undefined,
-        cwd: cwd?.trim() || callerCwd,
-        statuses,
-        labels,
-        includeArchived,
-        includeBackground,
-        limit,
-        offset,
-      }, async (filter) => (await directory.list(filter)).filter((agent) =>
-        !agent.archivedAt || resolveAgentListActivityTime(agent) >= cutoff,
-      ));
+      const result = await directory.queryAgents(
+        {
+          query: query?.trim() || undefined,
+          order: "attention",
+          workspaceId: workspaceId?.trim() || undefined,
+          cwd: cwd?.trim() || callerCwd,
+          statuses,
+          labels,
+          includeArchived,
+          includeBackground,
+          limit,
+          offset,
+        },
+        async (filter) =>
+          (await directory.list(filter)).filter(
+            (agent) => !agent.archivedAt || resolveAgentListActivityTime(agent) >= cutoff,
+          ),
+      );
 
       return {
         content: [],
-        structuredContent: ensureValidJson(boundedDiscoveryPage(
-          "agents", result.entries.map((entry) => toAgentMcpListItem(entry.agent)), offset, result.totalCount, result.hasMore,
-        )),
+        structuredContent: ensureValidJson(
+          boundedDiscoveryPage(
+            "agents",
+            result.entries.map((entry) => toAgentMcpListItem(entry.agent)),
+            offset,
+            result.totalCount,
+            result.hasMore,
+          ),
+        ),
       };
     },
   );
@@ -6698,14 +7116,26 @@ function createToolCatalog(
     "list_management_outcomes",
     {
       title: "List assigned worker outcomes",
-      description: "Your own still-open worker outcomes for verified management assignments. If nextCursor is present, use it as cursor to see the next page. A handoff is delivery, not action. This tool grants no permission.",
-      inputSchema: { cursor: z.string().regex(/^[a-f0-9]{64}$/u).optional() },
+      description:
+        "Your own still-open worker outcomes for verified management assignments. If nextCursor is present, use it as cursor to see the next page. A handoff is delivery, not action. This tool grants no permission.",
+      inputSchema: {
+        cursor: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/u)
+          .optional(),
+      },
     },
     async ({ cursor }) => {
       if (!callerAgentId || !(await authenticatedProjectLeadForDelegation()))
         throw new PaseoToolInputError("An authenticated managing Lead is required.");
-      const { outcomes, nextCursor } = await finishSubscriptions().listManagementOutcomesPage(callerAgentId, cursor);
-      return { content: [], structuredContent: { outcomes, ...(nextCursor ? { nextCursor } : {}) } };
+      const { outcomes, nextCursor } = await finishSubscriptions().listManagementOutcomesPage(
+        callerAgentId,
+        cursor,
+      );
+      return {
+        content: [],
+        structuredContent: { outcomes, ...(nextCursor ? { nextCursor } : {}) },
+      };
     },
   );
 
@@ -6713,39 +7143,65 @@ function createToolCatalog(
     "acknowledge_management_outcome",
     {
       title: "Mark one addressed worker outcome handled",
-      description: "Acknowledge one outcome from your own addressed inbox after dealing with it. This only dismisses the reminder. It never approves, denies or executes a worker action.",
+      description:
+        "Acknowledge one outcome from your own addressed inbox after dealing with it. This only dismisses the reminder. It never approves, denies or executes a worker action.",
       inputSchema: { outcomeId: z.string().regex(/^[a-f0-9]{64}$/u) },
     },
     async ({ outcomeId }) => {
       if (!callerAgentId || !(await authenticatedProjectLeadForDelegation()))
         throw new PaseoToolInputError("An authenticated managing Lead is required.");
-      const handled = await finishSubscriptions().acknowledgeManagementOutcome(callerAgentId, outcomeId);
+      const handled = await finishSubscriptions().acknowledgeManagementOutcome(
+        callerAgentId,
+        outcomeId,
+      );
       return { content: [], structuredContent: { handled } };
     },
   );
 
   async function linkedToolReviewTarget(agentId: string) {
-    if (!callerAgentId || !options.serverId || !options.workspaceRegistry || !options.projectRegistry ||
-        !(await authenticatedProjectLeadForDelegation())) return null;
+    if (
+      !callerAgentId ||
+      !options.serverId ||
+      !options.workspaceRegistry ||
+      !options.projectRegistry ||
+      !(await authenticatedProjectLeadForDelegation())
+    )
+      return null;
     const caller = agentManager.getAgent(callerAgentId);
     const lead = agentManager.getAgent(agentId);
     if (!caller?.session || !lead?.session || lead.owner || !isIndependentLead(lead)) return null;
     const callerSession = caller.session;
     const callerWorkspaceId = caller.workspaceId;
     const targetSession = lead.session;
-    const pin = await pinLinkedLocalManagementAssignment({
-      serverId: options.serverId,
-      agents: agentStorage,
-      workspace: (id) => options.workspaceRegistry!.get(id),
-      project: (id) => options.projectRegistry!.get(id),
-    }, callerAgentId, agentId, "linked-tool-review");
-    const liveCaller = agentManager.getAgent(callerAgentId);
-    const liveLead = agentManager.getAgent(agentId);
-    if (!pin || !liveCaller || !liveLead || liveCaller.session !== callerSession ||
-        liveCaller.workspaceId !== callerWorkspaceId || liveLead.session !== targetSession ||
-        liveLead.workspaceId !== pin.leadWorkspaceId || !isIndependentLead(liveCaller) ||
-        !isIndependentLead(liveLead)) return null;
-    return liveLead;
+    const pin = await pinLinkedLocalManagementAssignment(
+      {
+        serverId: options.serverId,
+        agents: agentStorage,
+        workspace: (id) => options.workspaceRegistry!.get(id),
+        project: (id) => options.projectRegistry!.get(id),
+      },
+      callerAgentId,
+      agentId,
+      "linked-tool-review",
+    );
+    const currentReviewTarget = () => {
+      const liveCaller = agentManager.getAgent(callerAgentId);
+      const liveLead = agentManager.getAgent(agentId);
+      if (
+        !pin ||
+        !liveCaller ||
+        !liveLead ||
+        liveCaller.session !== callerSession ||
+        liveCaller.workspaceId !== callerWorkspaceId ||
+        liveLead.session !== targetSession ||
+        liveLead.workspaceId !== pin.leadWorkspaceId ||
+        !isIndependentLead(liveCaller) ||
+        !isIndependentLead(liveLead)
+      )
+        return null;
+      return liveLead;
+    };
+    return currentReviewTarget();
   }
 
   registerTool(
@@ -6782,8 +7238,11 @@ function createToolCatalog(
       });
       const visibleIds = new Set(visibleAgents.map((agent) => agent.id));
       for (const candidate of agentManager.listAgents()) {
-        if (visibleIds.has(candidate.id) ||
-            ![...candidate.pendingPermissions.values()].some(linkedLeadToolReview)) continue;
+        if (
+          visibleIds.has(candidate.id) ||
+          ![...candidate.pendingPermissions.values()].some(linkedLeadToolReview)
+        )
+          continue;
         const lead = await linkedToolReviewTarget(candidate.id);
         if (!lead) continue;
         const payload = toAgentPayload(lead);
@@ -6796,7 +7255,9 @@ function createToolCatalog(
               status: payload.status,
               request: sanitizePermissionRequest({
                 ...request,
-                actions: request.actions?.filter((action) => action.id === actions.allow || action.id === actions.deny),
+                actions: request.actions?.filter(
+                  (action) => action.id === actions.allow || action.id === actions.deny,
+                ),
               }),
             });
           }
@@ -6925,7 +7386,9 @@ function createToolCatalog(
           const actions = live === pending ? linkedLeadToolReview(pending) : undefined;
           const selectedActionId = decision === "allow" ? actions?.allow : actions?.deny;
           if (!selectedActionId || !target)
-            throw new PaseoToolInputError("This request is not available for one-time owner-linked Lead review.");
+            throw new PaseoToolInputError(
+              "This request is not available for one-time owner-linked Lead review.",
+            );
           await respondToAgentPermission({
             agentManager,
             agentId,
@@ -7039,6 +7502,126 @@ function createToolCatalog(
       };
     },
   );
+
+  if (scope === "agent" && options.paseoHome) {
+    const paseoHome = options.paseoHome;
+    registerTool(
+      "manage_local_workflow",
+      {
+        title: "Manage a local worker plan",
+        description:
+          "Optional local coordination for multi-step research or review. Plan records steps without starting workers. Advance starts ready steps as existing scoped subagents. Accept requires reviewing the exact worker result and advances its dependents. Ordinary sessions are not part of a plan automatically.",
+        inputSchema: localWorkflowToolSchema,
+      },
+      async ({ request: input }: z.infer<typeof localWorkflowToolSchema>, context) => {
+        if (
+          !options.agentCallerBound ||
+          !callerAgentId ||
+          !options.serverId ||
+          !options.workspaceRegistry
+        ) {
+          throw new PaseoToolInputError("An authenticated local agent workspace is required");
+        }
+        if (
+          (input.action === "advance" || input.action === "accept") &&
+          !tools.has("create_agent")
+        ) {
+          throw new PaseoToolInputError("Worker creation is disabled for the current caller");
+        }
+        const serverId = options.serverId;
+        const registry = options.workspaceRegistry;
+        const caller = requireProjectLeadCoordinator();
+        const workspaceId = caller.workspaceId;
+        if (!workspaceId) throw new PaseoToolInputError("Caller is not in a registered workspace");
+        const workspace = await registry.get(workspaceId);
+        if (!workspace || workspace.archivedAt || workspace.untrustedSource) {
+          throw new PaseoToolInputError("Caller workspace is not active");
+        }
+        const workflowScope = {
+          ownerAgentId: callerAgentId,
+          workspaceId,
+          projectId: workspace.projectId,
+        };
+        const findWorker = async (launchKey: string) => {
+          const record = await agentStorage.get(launchKey);
+          if (!record) return undefined;
+          const parent = getParentAddressFromLabels(record.labels, serverId);
+          if (
+            record.workspaceId !== workspaceId ||
+            parent?.agentId !== callerAgentId ||
+            parent.serverId !== serverId
+          ) {
+            throw new PaseoToolInputError("Reserved worker identity does not match the workflow");
+          }
+          return record;
+        };
+        return runLocalWorkflowTool(
+          {
+            paseoHome,
+            serverId,
+            resolveScope: async () => workflowScope,
+            async launch(worker, launchKey, launchContext) {
+              if (launchContext.signal?.aborted) return { state: "unknown" };
+              // Reuse the normal tool and its configured policy, workspace placement,
+              // permissions and durable finish notifications; never create directly.
+              const workerInput = {
+                title: worker.title,
+                provider: worker.provider,
+                initialPrompt: worker.prompt,
+                taskKind: "read-only",
+                workspaceId,
+                notifyOnFinish: true,
+              };
+              // This resolves and validates arguments only; no provider call or
+              // creation has started, so a rejection here is definitively blocked.
+              try {
+                await resolveCreateAgentToolArgs(workerInput);
+              } catch (error) {
+                const reason = error instanceof Error ? error.message : "Worker arguments rejected";
+                return {
+                  state: "blocked",
+                  reason: reason.slice(0, 4000) || "Worker arguments rejected",
+                };
+              }
+              // The durable launch key is the reserved worker's actual ID. The
+              // same local create handler is used; public callers cannot set it.
+              try {
+                const response = await toCatalog().executeTool("create_agent", workerInput, {
+                  ...launchContext,
+                  coordinatorReservedAgentId: launchKey,
+                });
+                const data = z
+                  .object({ agentId: z.literal(launchKey) })
+                  .safeParse(response.structuredContent);
+                if (!response.isError && data.success) {
+                  return { state: "running", serverId, agentId: launchKey };
+                }
+              } catch {
+                // Registration may have committed before the caller got an answer.
+              }
+              const existing = await findWorker(launchKey);
+              return existing
+                ? { state: "running", serverId, agentId: existing.id }
+                : { state: "unknown" };
+            },
+            async lookup(launchKey) {
+              return (await findWorker(launchKey))?.id ?? null;
+            },
+            async workerState(agentId, launchKey) {
+              const record = await findWorker(launchKey);
+              if (record?.id !== agentId) return "other";
+              if (record.archivedAt) return "failed";
+              const state = agentManager.getAgent(agentId)?.lifecycle ?? record.lastStatus;
+              if (state === "error" || state === "closed") return "failed";
+              return state === "idle" ? "idle" : "other";
+            },
+          },
+          input,
+          context,
+        );
+      },
+    );
+  }
 
   registerPluginTools({
     agentManager,

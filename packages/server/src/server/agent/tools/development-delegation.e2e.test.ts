@@ -41,7 +41,7 @@ test("canonical and legacy editing children isolate from the selected project wh
     join(root, "paseo.json"),
     JSON.stringify({
       worktree: {
-        setup: [`node -e "require('fs').writeFileSync('legacy-setup-ran', 'unexpected')"`],
+        setup: [`node -e "require('fs').writeFileSync('project-setup-ran', 'ready')"`],
       },
     }),
   );
@@ -61,10 +61,13 @@ test("canonical and legacy editing children isolate from the selected project wh
     const manager = (await client.ensureDefaultAssistant()).agent;
     if (!manager?.workspaceId) throw new Error("Expected manager workspace");
     const serverId = daemon.daemon.getServerId();
+    await client.sendMessage(manager.id, "Initialize the fixture lead runtime");
+    const token = daemon.daemon.agentManager.getAgentMcpToken(manager.id);
+    if (!token) throw Error("Missing fixture lead credential");
     await mcp.connect(
-      new StreamableHTTPClientTransport(
-        new URL(`http://127.0.0.1:${daemon.port}/mcp/agents?callerAgentId=${manager.id}`),
-      ),
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${daemon.port}/mcp/agents`), {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      }),
     );
     const workspace = z.object({ workspaceId: z.string() }).parse(
       await call("create_workspace", {
@@ -73,6 +76,7 @@ test("canonical and legacy editing children isolate from the selected project wh
         workspacePurpose: "source",
       }),
     );
+    await client.linkDevelopmentSource(manager.workspaceId, workspace.workspaceId);
     const base = {
       title: "Isolated edit",
       provider: "codex/gpt-5.4",
@@ -116,7 +120,7 @@ test("canonical and legacy editing children isolate from the selected project wh
     const metadataPath = git(first.cwd, "rev-parse", "--git-path", "paseo/worktree.json");
     const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
     expect(metadata.baseRefName).toBe("main");
-    expect(first.guidance).toContain("Review the child's diff");
+    expect(first.guidance).toContain("Review the full candidate SHA");
     // Read the registry produced by the real tool/provisioning boundary.
     const registry = new FileBackedWorkspaceRegistry(
       join(daemon.paseoHome, "projects", "workspaces.json"),
@@ -141,19 +145,17 @@ test("canonical and legacy editing children isolate from the selected project wh
         projectId: source?.projectId,
         parentWorkspaceId: manager.workspaceId,
         creatorAgent: { serverId: serverId, agentId: manager.id },
-        leadAssociation: { roomWorkspaceId: manager.workspaceId },
       });
       await expect
         .poll(
           async () => (await client.fetchWorkspaceSetupStatus(child.workspaceId)).snapshot?.status,
         )
-        .toBe("failed");
+        .toBe("completed");
       const setup = await client.fetchWorkspaceSetupStatus(child.workspaceId);
-      expect(setup.snapshot?.error).toBe(
-        "Task dependency preparation: No verified project donor recipe is registered for this project.",
-      );
-      expect(setup.snapshot?.detail.commands).toEqual([]);
-      await expect(access(join(child.cwd, "legacy-setup-ran"))).rejects.toThrow();
+      expect(setup.snapshot?.error).toBeNull();
+      expect(setup.snapshot?.detail.commands).toMatchObject([{ cwd: child.cwd, exitCode: 0 }]);
+      expect(await readFile(join(child.cwd, "project-setup-ran"), "utf8")).toBe("ready");
+      await expect(access(join(root, "project-setup-ran"))).rejects.toThrow();
       expect((await registry.get(child.workspaceId))?.managedDependencyPreparation).toBeUndefined();
       const preparation = await issueTaskDependencyPreparation(
         proofRegistry,
@@ -198,449 +200,454 @@ test("canonical and legacy editing children isolate from the selected project wh
 
 // Real tool creation, config API, native producer, registry and finalizer. Only the installed
 // release authority is a test port; no application is installed or replaced by this fixture.
-test.each(process.platform === "darwin" && process.arch === "arm64" ? ["manual", "automatic"] : ["manual"])(
+test.each(
+  process.platform === "darwin" && process.arch === "arm64" ? ["manual", "automatic"] : ["manual"],
+)(
   "a delegated task uses %s project dependencies and retires after acceptance and apply",
   async (mode) => {
-  afterDependencyCase(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllEnvs();
-  });
-  vi.stubEnv("PASEO_WORKTREE_DEPENDENCY_CONTEXT", undefined);
-  const preparationModule = await import("../../project-dependency-setup.js");
-  const prepare = preparationModule.prepareRegisteredTaskDependencies;
-  vi.spyOn(preparationModule, "prepareRegisteredTaskDependencies").mockImplementation((options) =>
-    prepare({
-      ...options,
-      entry: fileURLToPath(
-        new URL("../../../../../../scripts/project-dependency-preparation.mjs", import.meta.url),
-      ),
-    }),
-  );
-  const installed = await import("../../installed-update-control.js");
-  let applied = "";
-  vi.spyOn(installed, "readInstalledAppliedRevision").mockImplementation(async () => applied);
-  const directory = await realpath(await mkdtemp(join(tmpdir(), "native-task-lifecycle-")));
-  const source = join(directory, "fixture source with spaces");
-  await mkdir(source);
-  const git = (cwd: string, ...args: string[]) =>
-    execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-  git(source, "init", "-b", "main");
-  git(source, "config", "user.name", "Fixture");
-  git(source, "config", "user.email", "fixture@example.invalid");
-  const fixtureModule = "paseo-e2e-dependency";
-  const typecheckFixture = `
+    afterDependencyCase(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    });
+    vi.stubEnv("PASEO_WORKTREE_DEPENDENCY_CONTEXT", undefined);
+    const preparationModule = await import("../../project-dependency-setup.js");
+    const prepare = preparationModule.prepareRegisteredTaskDependencies;
+    vi.spyOn(preparationModule, "prepareRegisteredTaskDependencies").mockImplementation((options) =>
+      prepare({
+        ...options,
+        entry: fileURLToPath(
+          new URL("../../../../../../scripts/project-dependency-preparation.mjs", import.meta.url),
+        ),
+      }),
+    );
+    const installed = await import("../../installed-update-control.js");
+    let applied = "";
+    vi.spyOn(installed, "readInstalledAppliedRevision").mockImplementation(async () => applied);
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "native-task-lifecycle-")));
+    const source = join(directory, "fixture source with spaces");
+    await mkdir(source);
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    git(source, "init", "-b", "main");
+    git(source, "config", "user.name", "Fixture");
+    git(source, "config", "user.email", "fixture@example.invalid");
+    const fixtureModule = "paseo-e2e-dependency";
+    const typecheckFixture = `
     const fs = require('node:fs');
     const path = require('node:path');
     const resolved = require.resolve('${fixtureModule}');
     fs.writeFileSync('typecheck-result', fs.readFileSync(path.join(path.dirname(resolved), 'index.d.ts'), 'utf8'));
   `;
-  // Use the same pinned executable as the fixture daemon. A login shell may
-  // not expose the test runner's Node on PATH, and a standalone file avoids
-  // terminal line editor interpretation of inline JS quoting.
-  const typecheckCommand = `${JSON.stringify(process.execPath)} ./fixture-typecheck.cjs`;
-  const sourceFiles = {
-    "README.md": "retained source\n",
-    "fixture-typecheck.cjs": typecheckFixture,
-    "package.json": JSON.stringify({ name: "native-fixture", version: "1.0.0", workspaces: [] }),
-    "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: {} }),
-    ".gitignore": "node_modules/\n.lab/\n/.managed-dependencies.json\n",
-    "paseo.json": JSON.stringify({
-      scripts: { typecheck: { command: typecheckCommand } },
-    }),
-  };
-  for (const [name, contents] of Object.entries(sourceFiles))
-    await writeFile(join(source, name), contents);
-  git(source, "add", ".");
-  git(source, "commit", "-m", "source");
-  const base = git(source, "rev-parse", "HEAD");
-  applied = base;
-  const releases = join(directory, "releases"),
-    donorRoot = join(releases, "fixture");
-  await mkdir(join(donorRoot, "node_modules"), { recursive: true });
-  for (const [name, contents] of Object.entries(sourceFiles))
-    await writeFile(join(donorRoot, name), contents);
-  await writeFile(join(donorRoot, "node_modules", "payload"), "dependency");
-  await mkdir(join(donorRoot, "node_modules", fixtureModule));
-  await writeFile(
-    join(donorRoot, "node_modules", fixtureModule, "index.js"),
-    "module.exports = 'task dependency';",
-  );
-  await writeFile(
-    join(donorRoot, "node_modules", fixtureModule, "index.d.ts"),
-    'export type Prepared = "task";',
-  );
-  // This older package would otherwise resolve from a parent of the task.
-  const ancestorModule = join(directory, "node_modules", fixtureModule);
-  await mkdir(ancestorModule, { recursive: true });
-  await writeFile(join(ancestorModule, "index.js"), "module.exports = 'stale ancestor';");
-  await writeFile(join(ancestorModule, "index.d.ts"), 'export type Prepared = "ancestor";');
-  const { scanRelease, manifestDigest } = await import(
-    fileURLToPath(new URL("../../../../../../scripts/dev-update-store.mjs", import.meta.url))
-  );
-  const manifest = {
-    schemaVersion: 1,
-    id: "fixture",
-    sourceRevision: base,
-    stateCompatibility: "preserve",
-    entries: await scanRelease(donorRoot),
-  };
-  await writeFile(join(donorRoot, "release.json"), JSON.stringify(manifest));
-  const delivered: string[] = [];
-  const launchConfigs = new Map<string, AgentSessionConfig>();
-  const daemon = await createTestPaseoDaemon({
-    daemonVersion: "0.15.16",
-    paseoHomeRoot: join(directory, "host"),
-    worktreesRoot: join(directory, "tasks"),
-    agentClients: createTestAgentClients({
-      supportsMcpServers: true,
-      beforeCreateSession: async (config) => {
-        launchConfigs.set(config.cwd, config);
-      },
-      onStartTurn: (prompt) => {
-        const text = typeof prompt === "string" ? prompt : JSON.stringify(prompt);
-        if (text.includes("agent-notification")) delivered.push(text);
-      },
-    }),
-  });
-  let client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
-  const mcp = new Client({ name: "native-task-lifecycle", version: "1" });
-  const agentMcps: Client[] = [];
-  const connectAgentMcp = async (url: URL, headers?: Record<string, string>) => {
-    const caller = new Client({ name: "agent-owned-setup", version: "1" });
-    agentMcps.push(caller);
-    await caller.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
-    return caller;
-  };
-  try {
-    await client.connect();
-    const parent = (await client.ensureDefaultAssistant()).agent;
-    if (!parent?.workspaceId) throw Error("Missing parent workspace");
-    const room = parent.workspaceId;
-    await client.sendMessage(parent.id, "Initialize the fixture lead runtime");
-    const parentMcp = launchConfigs.get(parent.cwd)?.mcpServers?.paseo;
-    if (parentMcp?.type !== "http" || !parentMcp.headers?.Authorization)
-      throw Error("Expected the active lead to be launched with an agent-scoped MCP bearer");
-    const ownerTools = await connectAgentMcp(new URL(parentMcp.url), parentMcp.headers);
-    await mcp.connect(
-      new StreamableHTTPClientTransport(
-        new URL(`http://127.0.0.1:${daemon.port}/mcp/agents?callerAgentId=${parent.id}`),
-      ),
-    );
-    const call = async (name: string, args: Record<string, unknown>) => {
-      const result = await mcp.callTool({ name, arguments: args });
-      expect(result.isError, JSON.stringify(result)).not.toBe(true);
-      return result.structuredContent;
-    };
-    const createSource = () =>
-      call("create_workspace", {
-        isolation: "local",
-        path: source,
-        workspacePurpose: "source",
-      });
-    const workspaceSchema = z.object({ workspaceId: z.string(), projectId: z.string() });
-    const legacySource = workspaceSchema.parse(await createSource());
-    await call("archive_workspace", { workspaceId: legacySource.workspaceId });
-    const registered = workspaceSchema.parse(await createSource());
-    expect(registered.workspaceId).not.toBe(legacySource.workspaceId);
-    expect(registered.projectId).toBe(legacySource.projectId);
-    const records = new FileBackedWorkspaceRegistry(
-      join(daemon.paseoHome, "projects", "workspaces.json"),
-      createTestLogger(),
-    );
-    const sourceRecord = await records.get(registered.workspaceId);
-    if (!sourceRecord) throw Error("Missing registered source");
-    const { repository } = await import("../../development-review.js");
-    await client.linkDevelopmentSource(room, registered.workspaceId);
-    const recipe = {
-      serverId: daemon.daemon.getServerId(),
-      projectId: registered.projectId,
-      sourceWorkspaceId: legacySource.workspaceId,
-      sourceRoot: source,
-      repository: await repository(sourceRecord),
-      releases,
-      donor: { id: "fixture", digest: manifestDigest(manifest) },
-    };
-    await client.patchDaemonConfig({ projectDependencyRecipe: null });
-    // Local instance fixture for the installed-release port above; no live daemon PID is used.
-    await writeFile(
-      join(daemon.paseoHome, "paseo.pid"),
-      JSON.stringify({
-        pid: process.pid,
-        startedAt: new Date().toISOString(),
-        hostname: "fixture",
-        uid: process.getuid?.() ?? 0,
-        listen: `127.0.0.1:${daemon.port}`,
+    // Use the same pinned executable as the fixture daemon. A login shell may
+    // not expose the test runner's Node on PATH, and a standalone file avoids
+    // terminal line editor interpretation of inline JS quoting.
+    const typecheckCommand = `${JSON.stringify(process.execPath)} ./fixture-typecheck.cjs`;
+    const sourceFiles = {
+      "README.md": "retained source\n",
+      "fixture-typecheck.cjs": typecheckFixture,
+      "package.json": JSON.stringify({ name: "native-fixture", version: "1.0.0", workspaces: [] }),
+      "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: {} }),
+      ".gitignore": "node_modules/\n.lab/\n/.managed-dependencies.json\n",
+      "paseo.json": JSON.stringify({
+        scripts: { typecheck: { command: typecheckCommand } },
       }),
+    };
+    for (const [name, contents] of Object.entries(sourceFiles))
+      await writeFile(join(source, name), contents);
+    git(source, "add", ".");
+    git(source, "commit", "-m", "source");
+    const base = git(source, "rev-parse", "HEAD");
+    applied = base;
+    const releases = join(directory, "releases"),
+      donorRoot = join(releases, "fixture");
+    await mkdir(join(donorRoot, "node_modules"), { recursive: true });
+    for (const [name, contents] of Object.entries(sourceFiles))
+      await writeFile(join(donorRoot, name), contents);
+    await writeFile(join(donorRoot, "node_modules", "payload"), "dependency");
+    await mkdir(join(donorRoot, "node_modules", fixtureModule));
+    await writeFile(
+      join(donorRoot, "node_modules", fixtureModule, "index.js"),
+      "module.exports = 'task dependency';",
     );
-    const createdChild = await ownerTools.callTool({
-      name: "create_agent",
-      arguments: {
-        title: "Native task",
-        provider: "codex/gpt-5.4",
-        settings: { modeId: "auto" },
-        taskKind: "development",
-        workspaceId: registered.workspaceId,
-        initialPrompt: "Inspect assigned task",
-        notifyOnFinish: true,
-      },
-    });
-    expect(createdChild.isError, JSON.stringify(createdChild)).not.toBe(true);
-    const child = z.object({ agentId: z.string(), workspaceId: z.string(), cwd: z.string() }).parse(
-      createdChild.structuredContent,
+    await writeFile(
+      join(donorRoot, "node_modules", fixtureModule, "index.d.ts"),
+      'export type Prepared = "task";',
     );
-    const afterCreation = new FileBackedWorkspaceRegistry(
-      join(daemon.paseoHome, "projects", "workspaces.json"),
-      createTestLogger(),
+    // This older package would otherwise resolve from a parent of the task.
+    const ancestorModule = join(directory, "node_modules", fixtureModule);
+    await mkdir(ancestorModule, { recursive: true });
+    await writeFile(join(ancestorModule, "index.js"), "module.exports = 'stale ancestor';");
+    await writeFile(join(ancestorModule, "index.d.ts"), 'export type Prepared = "ancestor";');
+    const { scanRelease, manifestDigest } = await import(
+      fileURLToPath(new URL("../../../../../../scripts/dev-update-store.mjs", import.meta.url))
     );
-    expect(await afterCreation.get(child.workspaceId)).toMatchObject({
-      parentWorkspaceId: room,
-      creatorAgent: { serverId: daemon.daemon.getServerId(), agentId: parent.id },
-      cwd: child.cwd,
-    });
-    await expect
-      .poll(async () => (await client.fetchWorkspaceSetupStatus(child.workspaceId)).snapshot)
-      .toMatchObject({ status: "completed", error: null });
-    // Worktree bootstrap completion is separate from a bound dependency receipt.
-    await expect(access(join(child.cwd, ".managed-dependencies.json"))).rejects.toThrow();
-    await expect(access(join(child.cwd, "legacy-setup-ran"))).rejects.toThrow();
-    const resolveFixtureModule = () =>
-      execFileSync(process.execPath, ["-p", `require.resolve(${JSON.stringify(fixtureModule)})`], {
-        cwd: child.cwd,
-        encoding: "utf8",
-      }).trim();
-    expect(resolveFixtureModule()).toBe(join(ancestorModule, "index.js"));
-    const launchMcp = launchConfigs.get(child.cwd)?.mcpServers?.paseo;
-    if (launchMcp?.type !== "http" || !launchMcp.headers?.Authorization)
-      throw Error("Expected the active child to be launched with an agent-scoped MCP bearer");
-    const ownUrl = new URL(launchMcp.url);
-    const unbound = await connectAgentMcp(ownUrl);
-    expect(
-      (await unbound.listTools()).tools.some((tool) => tool.name === "ensure_task_dependencies"),
-    ).toBe(false);
-    const forgedUrl = new URL(ownUrl);
-    forgedUrl.searchParams.set("callerAgentId", parent.id);
-    const forged = await connectAgentMcp(forgedUrl, launchMcp.headers);
-    expect(
-      (await forged.listTools()).tools.some((tool) => tool.name === "ensure_task_dependencies"),
-    ).toBe(false);
-    const duplicateUrl = new URL(ownUrl);
-    duplicateUrl.searchParams.append("callerAgentId", child.agentId);
-    const ambiguous = await connectAgentMcp(duplicateUrl, launchMcp.headers);
-    expect(
-      (await ambiguous.listTools()).tools.some((tool) => tool.name === "ensure_task_dependencies"),
-    ).toBe(false);
-    const own = await connectAgentMcp(ownUrl, launchMcp.headers);
-    expect(
-      (await own.listTools()).tools.some((tool) => tool.name === "ensure_task_dependencies"),
-    ).toBe(true);
-
-    const supervisorSetup = await ownerTools.callTool({
-      name: "ensure_task_dependencies",
-      arguments: {},
-    });
-    expect(supervisorSetup.structuredContent).toMatchObject({
-      status: "blocked",
-      code: "task_scope_unavailable",
-      error: expect.stringContaining("assigned worker"),
-    });
-
-    if (mode === "automatic") {
-      const autoRecipe = await import("../../automatic-project-dependency-recipe.js");
-      const automaticDonor = vi.spyOn(autoRecipe, "buildAutomaticProjectDependencyRecipe").mockImplementation(
-        async (task) => {
-          expect(task.projectId).toBe(registered.projectId);
-          expect(task.workspaceId).toBe(child.workspaceId);
-          return recipe;
+    const manifest = {
+      schemaVersion: 1,
+      id: "fixture",
+      sourceRevision: base,
+      stateCompatibility: "preserve",
+      entries: await scanRelease(donorRoot),
+    };
+    await writeFile(join(donorRoot, "release.json"), JSON.stringify(manifest));
+    const delivered: string[] = [];
+    const launchConfigs = new Map<string, AgentSessionConfig>();
+    const daemon = await createTestPaseoDaemon({
+      daemonVersion: "0.15.16",
+      paseoHomeRoot: join(directory, "host"),
+      worktreesRoot: join(directory, "tasks"),
+      agentClients: createTestAgentClients({
+        supportsMcpServers: true,
+        beforeCreateSession: async (config) => {
+          launchConfigs.set(config.cwd, config);
         },
+        onStartTurn: (prompt) => {
+          const text = typeof prompt === "string" ? prompt : JSON.stringify(prompt);
+          if (text.includes("agent-notification")) delivered.push(text);
+        },
+      }),
+    });
+    let client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+    const agentMcps: Client[] = [];
+    const connectAgentMcp = async (url: URL, headers?: Record<string, string>) => {
+      const caller = new Client({ name: "agent-owned-setup", version: "1" });
+      agentMcps.push(caller);
+      await caller.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
+      return caller;
+    };
+    try {
+      await client.connect();
+      const parent = (await client.ensureDefaultAssistant()).agent;
+      if (!parent?.workspaceId) throw Error("Missing parent workspace");
+      const room = parent.workspaceId;
+      await client.sendMessage(parent.id, "Initialize the fixture lead runtime");
+      const requireBoundTransport = (cwd: string) => {
+        const binding = launchConfigs.get(cwd)?.mcpServers?.paseo;
+        if (binding?.type !== "http" || !binding.headers?.Authorization)
+          throw Error("Expected an agent-scoped MCP bearer");
+        return binding;
+      };
+      const parentMcp = requireBoundTransport(parent.cwd);
+      const ownerTools = await connectAgentMcp(new URL(parentMcp.url), parentMcp.headers);
+      const call = async (name: string, args: Record<string, unknown>) => {
+        const result = await ownerTools.callTool({ name, arguments: args });
+        expect(result.isError, JSON.stringify(result)).not.toBe(true);
+        return result.structuredContent;
+      };
+      const createSource = () =>
+        call("create_workspace", {
+          isolation: "local",
+          path: source,
+          workspacePurpose: "source",
+        });
+      const workspaceSchema = z.object({ workspaceId: z.string(), projectId: z.string() });
+      const legacySource = workspaceSchema.parse(await createSource());
+      await call("archive_workspace", { workspaceId: legacySource.workspaceId });
+      const registered = workspaceSchema.parse(await createSource());
+      expect(registered.workspaceId).not.toBe(legacySource.workspaceId);
+      expect(registered.projectId).toBe(legacySource.projectId);
+      const records = new FileBackedWorkspaceRegistry(
+        join(daemon.paseoHome, "projects", "workspaces.json"),
+        createTestLogger(),
       );
-      // No host configuration is needed for the worker's direct request.
-      expect(automaticDonor).not.toHaveBeenCalled();
-    } else {
-      // An explicit per-project opt-out must prevent any implicit automatic setup.
-      await client.patchDaemonConfig({
-        automaticProjectDependencyDonors: { [registered.projectId]: false },
+      const sourceRecord = await records.get(registered.workspaceId);
+      if (!sourceRecord) throw Error("Missing registered source");
+      const { repository } = await import("../../development-review.js");
+      await client.linkDevelopmentSource(room, registered.workspaceId);
+      const recipe = {
+        serverId: daemon.daemon.getServerId(),
+        projectId: registered.projectId,
+        sourceWorkspaceId: legacySource.workspaceId,
+        sourceRoot: source,
+        repository: await repository(sourceRecord),
+        releases,
+        donor: { id: "fixture", digest: manifestDigest(manifest) },
+      };
+      await client.patchDaemonConfig({ projectDependencyRecipe: null });
+      // Local instance fixture for the installed-release port above; no live daemon PID is used.
+      await writeFile(
+        join(daemon.paseoHome, "paseo.pid"),
+        JSON.stringify({
+          pid: process.pid,
+          startedAt: new Date().toISOString(),
+          hostname: "fixture",
+          uid: process.getuid?.() ?? 0,
+          listen: `127.0.0.1:${daemon.port}`,
+        }),
+      );
+      const createdChild = await ownerTools.callTool({
+        name: "create_agent",
+        arguments: {
+          title: "Native task",
+          provider: "codex/gpt-5.4",
+          settings: { modeId: "auto" },
+          taskKind: "development",
+          workspaceId: registered.workspaceId,
+          initialPrompt: "Inspect assigned task",
+          notifyOnFinish: true,
+        },
       });
-      const missingRecipe = await own.callTool({
+      expect(createdChild.isError, JSON.stringify(createdChild)).not.toBe(true);
+      const child = z
+        .object({ agentId: z.string(), workspaceId: z.string(), cwd: z.string() })
+        .parse(createdChild.structuredContent);
+      const afterCreation = new FileBackedWorkspaceRegistry(
+        join(daemon.paseoHome, "projects", "workspaces.json"),
+        createTestLogger(),
+      );
+      expect(await afterCreation.get(child.workspaceId)).toMatchObject({
+        parentWorkspaceId: room,
+        creatorAgent: { serverId: daemon.daemon.getServerId(), agentId: parent.id },
+        cwd: child.cwd,
+      });
+      await expect
+        .poll(async () => (await client.fetchWorkspaceSetupStatus(child.workspaceId)).snapshot)
+        .toMatchObject({ status: "completed", error: null });
+      // Worktree bootstrap completion is separate from a bound dependency receipt.
+      await expect(access(join(child.cwd, ".managed-dependencies.json"))).rejects.toThrow();
+      await expect(access(join(child.cwd, "legacy-setup-ran"))).rejects.toThrow();
+      const resolveFixtureModule = () =>
+        execFileSync(
+          process.execPath,
+          ["-p", `require.resolve(${JSON.stringify(fixtureModule)})`],
+          {
+            cwd: child.cwd,
+            encoding: "utf8",
+          },
+        ).trim();
+      expect(resolveFixtureModule()).toBe(join(ancestorModule, "index.js"));
+      const launchMcp = requireBoundTransport(child.cwd);
+      const ownUrl = new URL(launchMcp.url);
+      await expect(connectAgentMcp(ownUrl)).rejects.toThrow(/401|Unauthorized/i);
+      const forgedUrl = new URL(ownUrl);
+      forgedUrl.searchParams.set("callerAgentId", parent.id);
+      await expect(connectAgentMcp(forgedUrl, launchMcp.headers)).rejects.toThrow(
+        /callerAgentId does not match token/,
+      );
+      const ambiguousUrl = new URL(forgedUrl);
+      ambiguousUrl.searchParams.append("callerAgentId", child.agentId);
+      await expect(connectAgentMcp(ambiguousUrl, launchMcp.headers)).rejects.toThrow(
+        /callerAgentId does not match token/,
+      );
+      const own = await connectAgentMcp(ownUrl, launchMcp.headers);
+      expect(
+        (await own.listTools()).tools.some((tool) => tool.name === "ensure_task_dependencies"),
+      ).toBe(true);
+
+      const supervisorSetup = await ownerTools.callTool({
         name: "ensure_task_dependencies",
         arguments: {},
       });
-      expect(missingRecipe.structuredContent).toMatchObject({
+      expect(supervisorSetup.structuredContent).toMatchObject({
         status: "blocked",
-        code: "recipe_unavailable",
+        code: "task_scope_unavailable",
+        error: expect.stringContaining("assigned worker"),
       });
-      await client.patchDaemonConfig({
-        projectDependencyRecipes: {
-          prj_unrelated: {
-            ...recipe,
-            projectId: "prj_unrelated",
-            donor: { id: "unrelated", digest: "b".repeat(64) },
+
+      if (mode === "automatic") {
+        const autoRecipe = await import("../../automatic-project-dependency-recipe.js");
+        const automaticDonor = vi
+          .spyOn(autoRecipe, "buildAutomaticProjectDependencyRecipe")
+          .mockImplementation(async (task) => {
+            expect(task.projectId).toBe(registered.projectId);
+            expect(task.workspaceId).toBe(child.workspaceId);
+            return recipe;
+          });
+        // No host configuration is needed for the worker's direct request.
+        expect(automaticDonor).not.toHaveBeenCalled();
+      } else {
+        // An explicit per-project opt-out must prevent any implicit automatic setup.
+        await client.patchDaemonConfig({
+          automaticProjectDependencyDonors: { [registered.projectId]: false },
+        });
+        const missingRecipe = await own.callTool({
+          name: "ensure_task_dependencies",
+          arguments: {},
+        });
+        expect(missingRecipe.structuredContent).toMatchObject({
+          status: "blocked",
+          code: "recipe_unavailable",
+        });
+        await client.patchDaemonConfig({
+          projectDependencyRecipes: {
+            prj_unrelated: {
+              ...recipe,
+              projectId: "prj_unrelated",
+              donor: { id: "unrelated", digest: "b".repeat(64) },
+            },
+            [registered.projectId]: recipe,
           },
-          [registered.projectId]: recipe,
-        },
+        });
+      }
+      const foreignArgs = await own.callTool({
+        name: "ensure_task_dependencies",
+        arguments: { workspaceId: registered.workspaceId },
       });
-    }
-    const foreignArgs = await own.callTool({
-      name: "ensure_task_dependencies",
-      arguments: { workspaceId: registered.workspaceId },
-    });
-    expect(foreignArgs.isError).toBe(true);
-    await expect(access(join(child.cwd, ".managed-dependencies.json"))).rejects.toThrow();
-    const results = await Promise.all([
-      own.callTool({ name: "ensure_task_dependencies", arguments: {} }),
-      own.callTool({ name: "ensure_task_dependencies", arguments: {} }),
-    ]);
-    for (const result of results)
-      expect(result.structuredContent).toEqual({ status: "ready", code: null, error: null });
-    await expect
-      .poll(async () => (await client.fetchWorkspaceSetupStatus(child.workspaceId)).snapshot, {
-        timeout: 30000,
-      })
-      .toMatchObject({ status: "completed", error: null });
-    await expect(access(join(child.cwd, ".lab-config.json"))).rejects.toThrow();
-    await expect(access(join(child.cwd, "legacy-setup-ran"))).rejects.toThrow();
-    expect(await readFile(join(child.cwd, "node_modules", "payload"), "utf8")).toBe("dependency");
-    expect(resolveFixtureModule()).toBe(join(child.cwd, "node_modules", fixtureModule, "index.js"));
-    const typecheck = await client.startWorkspaceScript(child.workspaceId, "typecheck");
-    expect(typecheck.error).toBeNull();
-    expect(typecheck.terminalId).toBeTruthy();
-    const typecheckResult = join(child.cwd, "typecheck-result");
-    await expect
-      .poll(() => readFile(typecheckResult, "utf8").catch(() => null), { timeout: 12000 })
-      .toBe('export type Prepared = "task";');
-    await rm(typecheckResult);
-    // Only the exact disposable terminal we opened may keep this task in use.
-    await client.killTerminal(typecheck.terminalId!);
-    const preparationSnapshot = async () => {
-      const rows = z
-        .array(
-          z.object({
-            workspaceId: z.string(),
-            managedDependencyPreparation: z
-              .object({
-                preparationId: z.string(),
-                generation: z.number(),
-                state: z.string(),
-                writerState: z.string(),
-                recipeFingerprint: z.string(),
-              })
-              .optional(),
-          }),
-        )
-        .parse(
-          JSON.parse(await readFile(join(daemon.paseoHome, "projects", "workspaces.json"), "utf8")),
-        );
-      return rows.find((record) => record.workspaceId === child.workspaceId)
-        ?.managedDependencyPreparation;
-    };
-    const prepared = await preparationSnapshot();
-    expect(prepared).toMatchObject({ state: "prepared", writerState: "closed" });
-    // A completed native setup must not run again or create a replacement generation.
-    expect((await client.runWorkspaceSetup(child.workspaceId)).started).toBe(false);
-    await expect
-      .poll(async () => (await client.fetchWorkspaceSetupStatus(child.workspaceId)).snapshot)
-      .toMatchObject({ status: "completed", error: null });
-    expect(await preparationSnapshot()).toEqual(prepared);
-    await expect(access(join(child.cwd, "legacy-setup-ran"))).rejects.toThrow();
-
-    await expect
-      .poll(() => delivered.some((prompt) => prompt.includes(child.agentId)), { timeout: 10000 })
-      .toBe(true);
-    expect(
-      (await client.getWorkspaceTaskFinalization(child.workspaceId)).completion,
-    ).toBeUndefined();
-    await access(child.cwd); // A delivered/idle turn is not whole-task acceptance.
-    await writeFile(join(child.cwd, "accepted.txt"), "reviewed work\n");
-    git(child.cwd, "add", "accepted.txt");
-    git(child.cwd, "commit", "-m", "reviewed task");
-    const head = git(child.cwd, "rev-parse", "HEAD");
-    const childBranch = git(child.cwd, "branch", "--show-current");
-    await writeFile(join(child.cwd, "user-note.txt"), "preserve user attachment");
-    // A newly delegated worktree must be directly accepted without a separate capture.
-    const acceptanceArgs = {
-      workspaceId: child.workspaceId,
-      headSha: head,
-      sourceWorkspaceId: registered.workspaceId,
-      declareComplete: true,
-    };
-    expect((await mcp.callTool({ name: "complete_task", arguments: acceptanceArgs })).isError)
-      .toBe(true);
-    const taskAcceptance = await ownerTools.callTool({
-      name: "complete_task",
-      arguments: acceptanceArgs,
-    });
-    expect(taskAcceptance.isError, JSON.stringify(taskAcceptance)).not.toBe(true);
-    const accepted = z
-      .object({
-        completion: z.object({ task: z.object({ id: z.string() }), state: z.literal("pending") }),
-      })
-      .parse(
-        taskAcceptance.structuredContent,
-      );
-    await client.close();
-    client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
-    await client.connect();
-    expect((await client.getWorkspaceTaskFinalization(child.workspaceId)).completion?.task.id).toBe(
-      accepted.completion.task.id,
-    );
-    await expect
-      .poll(
-        async () =>
-          (await client.getWorkspaceTaskFinalization(child.workspaceId)).completion?.reason,
-        { timeout: 15000 },
-      )
-      .toMatch(/unpublished/);
-    expect(await readFile(join(child.cwd, "user-note.txt"), "utf8")).toBe(
-      "preserve user attachment",
-    );
-    const retried = await client.declareWorkspaceTaskComplete(child.workspaceId, head, {
-      sourceWorkspaceId: registered.workspaceId,
-    });
-    expect(retried.completion.task.id).toBe(accepted.completion.task.id);
-    // Explicit fixture user disposition preserves the attachment outside the disposable task.
-    await rename(join(child.cwd, "user-note.txt"), join(directory, "room-attachment.txt"));
-    git(source, "merge", "--ff-only", head);
-    await expect
-      .poll(
-        async () =>
-          (await client.getWorkspaceTaskFinalization(child.workspaceId)).completion?.state,
-        { timeout: 15000 },
-      )
-      .toBe("blocked");
-    await access(child.cwd);
-    applied = head;
-    await expect
-      .poll(
-        async () => {
-          const { task, completion } = await client.getWorkspaceTaskFinalization(child.workspaceId);
-          return task?.phase ?? `completion: ${completion?.state} (${completion?.reason})`;
-        },
-        { timeout: 30000 },
-      )
-      .toBe("retired");
-    await expect(access(child.cwd)).rejects.toThrow();
-    expect(git(source, "branch", "--list", childBranch)).toBe("");
-    expect(
-      (
-        await client.declareWorkspaceTaskComplete(child.workspaceId, head, {
-          sourceWorkspaceId: registered.workspaceId,
+      expect(foreignArgs.isError).toBe(true);
+      await expect(access(join(child.cwd, ".managed-dependencies.json"))).rejects.toThrow();
+      const results = await Promise.all([
+        own.callTool({ name: "ensure_task_dependencies", arguments: {} }),
+        own.callTool({ name: "ensure_task_dependencies", arguments: {} }),
+      ]);
+      for (const result of results)
+        expect(result.structuredContent).toEqual({ status: "ready", code: null, error: null });
+      await expect
+        .poll(async () => (await client.fetchWorkspaceSetupStatus(child.workspaceId)).snapshot, {
+          timeout: 30000,
         })
-      ).completion.task.id,
-    ).toBe(accepted.completion.task.id);
-    expect(await readFile(join(directory, "room-attachment.txt"), "utf8")).toBe(
-      "preserve user attachment",
-    );
-    const scopes = await client.readDevelopmentReview({ workspaceId: room, operation: "list" });
-    expect(scopes.scopes?.some((scope) => scope.workspaceId === child.workspaceId)).toBe(false);
-    const visible = await client.fetchWorkspaces();
-    expect(visible.entries.some((workspace) => workspace.id === child.workspaceId)).toBe(false);
-    expect(visible.entries.some((workspace) => workspace.id === registered.workspaceId)).toBe(true);
+        .toMatchObject({ status: "completed", error: null });
+      await expect(access(join(child.cwd, ".lab-config.json"))).rejects.toThrow();
+      await expect(access(join(child.cwd, "legacy-setup-ran"))).rejects.toThrow();
+      expect(await readFile(join(child.cwd, "node_modules", "payload"), "utf8")).toBe("dependency");
+      expect(resolveFixtureModule()).toBe(
+        join(child.cwd, "node_modules", fixtureModule, "index.js"),
+      );
+      const typecheck = await client.startWorkspaceScript(child.workspaceId, "typecheck");
+      expect(typecheck.error).toBeNull();
+      expect(typecheck.terminalId).toBeTruthy();
+      const typecheckResult = join(child.cwd, "typecheck-result");
+      await expect
+        .poll(() => readFile(typecheckResult, "utf8").catch(() => null), { timeout: 12000 })
+        .toBe('export type Prepared = "task";');
+      await rm(typecheckResult);
+      // Only the exact disposable terminal we opened may keep this task in use.
+      await client.killTerminal(typecheck.terminalId!);
+      const preparationSnapshot = async () => {
+        const rows = z
+          .array(
+            z.object({
+              workspaceId: z.string(),
+              managedDependencyPreparation: z
+                .object({
+                  preparationId: z.string(),
+                  generation: z.number(),
+                  state: z.string(),
+                  writerState: z.string(),
+                  recipeFingerprint: z.string(),
+                })
+                .optional(),
+            }),
+          )
+          .parse(
+            JSON.parse(
+              await readFile(join(daemon.paseoHome, "projects", "workspaces.json"), "utf8"),
+            ),
+          );
+        return rows.find((record) => record.workspaceId === child.workspaceId)
+          ?.managedDependencyPreparation;
+      };
+      const prepared = await preparationSnapshot();
+      expect(prepared).toMatchObject({ state: "prepared", writerState: "closed" });
+      // A completed native setup must not run again or create a replacement generation.
+      expect((await client.runWorkspaceSetup(child.workspaceId)).started).toBe(false);
+      await expect
+        .poll(async () => (await client.fetchWorkspaceSetupStatus(child.workspaceId)).snapshot)
+        .toMatchObject({ status: "completed", error: null });
+      expect(await preparationSnapshot()).toEqual(prepared);
+      await expect(access(join(child.cwd, "legacy-setup-ran"))).rejects.toThrow();
 
-    expect(await readFile(join(source, "README.md"), "utf8")).toBe("retained source\n");
-  } finally {
-    for (const caller of agentMcps) await caller.close();
-    await mcp.close();
-    await client.close();
-    await daemon.close();
-    await rm(directory, { recursive: true, force: true });
-  }
-}, 90000);
+      await expect
+        .poll(() => delivered.some((prompt) => prompt.includes(child.agentId)), { timeout: 10000 })
+        .toBe(true);
+      expect(
+        (await client.getWorkspaceTaskFinalization(child.workspaceId)).completion,
+      ).toBeUndefined();
+      await access(child.cwd); // A delivered/idle turn is not whole-task acceptance.
+      await writeFile(join(child.cwd, "accepted.txt"), "reviewed work\n");
+      git(child.cwd, "add", "accepted.txt");
+      git(child.cwd, "commit", "-m", "reviewed task");
+      const head = git(child.cwd, "rev-parse", "HEAD");
+      const childBranch = git(child.cwd, "branch", "--show-current");
+      await writeFile(join(child.cwd, "user-note.txt"), "preserve user attachment");
+      // A newly delegated worktree must be directly accepted without a separate capture.
+      const acceptanceArgs = {
+        workspaceId: child.workspaceId,
+        headSha: head,
+        sourceWorkspaceId: registered.workspaceId,
+        declareComplete: true,
+      };
+      expect(
+        (await own.callTool({ name: "complete_task", arguments: acceptanceArgs })).isError,
+      ).toBe(true);
+      const taskAcceptance = await ownerTools.callTool({
+        name: "complete_task",
+        arguments: acceptanceArgs,
+      });
+      expect(taskAcceptance.isError, JSON.stringify(taskAcceptance)).not.toBe(true);
+      const accepted = z
+        .object({
+          completion: z.object({ task: z.object({ id: z.string() }), state: z.literal("pending") }),
+        })
+        .parse(taskAcceptance.structuredContent);
+      await client.close();
+      client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+      await client.connect();
+      expect(
+        (await client.getWorkspaceTaskFinalization(child.workspaceId)).completion?.task.id,
+      ).toBe(accepted.completion.task.id);
+      await expect
+        .poll(
+          async () =>
+            (await client.getWorkspaceTaskFinalization(child.workspaceId)).completion?.reason,
+          { timeout: 15000 },
+        )
+        .toMatch(/unpublished/);
+      expect(await readFile(join(child.cwd, "user-note.txt"), "utf8")).toBe(
+        "preserve user attachment",
+      );
+      const retried = await client.declareWorkspaceTaskComplete(child.workspaceId, head, {
+        sourceWorkspaceId: registered.workspaceId,
+      });
+      expect(retried.completion.task.id).toBe(accepted.completion.task.id);
+      // Explicit fixture user disposition preserves the attachment outside the disposable task.
+      await rename(join(child.cwd, "user-note.txt"), join(directory, "room-attachment.txt"));
+      git(source, "merge", "--ff-only", head);
+      await expect
+        .poll(
+          async () =>
+            (await client.getWorkspaceTaskFinalization(child.workspaceId)).completion?.state,
+          { timeout: 15000 },
+        )
+        .toBe("blocked");
+      await access(child.cwd);
+      applied = head;
+      await expect
+        .poll(
+          async () => {
+            const { task, completion } = await client.getWorkspaceTaskFinalization(
+              child.workspaceId,
+            );
+            return task?.phase ?? `completion: ${completion?.state} (${completion?.reason})`;
+          },
+          { timeout: 30000 },
+        )
+        .toBe("retired");
+      await expect(access(child.cwd)).rejects.toThrow();
+      expect(git(source, "branch", "--list", childBranch)).toBe("");
+      expect(
+        (
+          await client.declareWorkspaceTaskComplete(child.workspaceId, head, {
+            sourceWorkspaceId: registered.workspaceId,
+          })
+        ).completion.task.id,
+      ).toBe(accepted.completion.task.id);
+      expect(await readFile(join(directory, "room-attachment.txt"), "utf8")).toBe(
+        "preserve user attachment",
+      );
+      const scopes = await client.readDevelopmentReview({ workspaceId: room, operation: "list" });
+      expect(scopes.scopes?.some((scope) => scope.workspaceId === child.workspaceId)).toBe(false);
+      const visible = await client.fetchWorkspaces();
+      expect(visible.entries.some((workspace) => workspace.id === child.workspaceId)).toBe(false);
+      expect(visible.entries.some((workspace) => workspace.id === registered.workspaceId)).toBe(
+        true,
+      );
+
+      expect(await readFile(join(source, "README.md"), "utf8")).toBe("retained source\n");
+    } finally {
+      for (const caller of agentMcps) await caller.close();
+      await client.close();
+      await daemon.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  90000,
+);

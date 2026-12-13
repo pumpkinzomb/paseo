@@ -50,7 +50,12 @@ import {
   REMOTE_PROJECT_LEADS_KEY,
   type RemoteProjectLead,
 } from "@getpaseo/protocol/project-lead-links";
-import { OWNER_PROJECT_LEAD_LINKS_KEY, planProjectLeadLink, readOwnerProjectLeadLinks, type ProjectLeadLinkChange } from "./project-lead-links.js";
+import {
+  OWNER_PROJECT_LEAD_LINKS_KEY,
+  planProjectLeadLink,
+  readOwnerProjectLeadLinks,
+  type ProjectLeadLinkChange,
+} from "./project-lead-links.js";
 import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import { reachedPaseoCompactionCeiling } from "./context-compaction-policy.js";
 import { LeadCompactionGate } from "./lead-compaction-gate.js";
@@ -112,8 +117,8 @@ import type {
 } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
 import { basename, resolve } from "node:path";
-import { existsSync } from "node:fs";
-import { stat } from "node:fs/promises";
+
+import { access, stat } from "node:fs/promises";
 import {
   AGENT_LIFECYCLE_STATUSES,
   type AgentLifecycleStatus,
@@ -705,6 +710,8 @@ type ProviderEnabledMap = Partial<Record<AgentProvider, ProviderEnabledFlag>>;
 type ProviderClientMap = Partial<Record<AgentProvider, AgentClient>>;
 
 export interface CreateAgentOptions {
+  /** Local workflow reservation must not open over a live or stored identity. */
+  requireUnusedId?: boolean;
   /** Runtime-only intent from an interactive user-session boundary. */
   approveProjectResources?: boolean;
   labels?: Record<string, string>;
@@ -1625,11 +1632,11 @@ export class AgentManager {
     this.timeline = options.timeline ?? new AgentTimeline();
     this.providerSubagents = new ProviderSubagentStore(this.timeline);
     this.idFactory = options.idFactory ?? (() => randomUUID());
-    this.registry = options?.registry;
-    this.onAgentAttention = options?.onAgentAttention;
-    this.onWorkspaceStateMayHaveChanged = options?.onWorkspaceStateMayHaveChanged;
-    this.mcpBaseUrl = options?.mcpBaseUrl ?? null;
-    this.mcpTokenRegistry = options?.mcpTokenRegistry ?? new AgentMcpTokenRegistry();
+    this.registry = options.registry;
+    this.onAgentAttention = options.onAgentAttention;
+    this.onWorkspaceStateMayHaveChanged = options.onWorkspaceStateMayHaveChanged;
+    this.mcpBaseUrl = options.mcpBaseUrl ?? null;
+    this.mcpTokenRegistry = options.mcpTokenRegistry ?? new AgentMcpTokenRegistry();
     this.configurePaseoTools(options);
     this.resolvePaseoToolPolicy = options.resolvePaseoToolPolicy ?? (() => undefined);
     this.resolveWorkspaceProjectResourceApproval = options.resolveWorkspaceProjectResourceApproval;
@@ -2469,13 +2476,12 @@ export class AgentManager {
     sessionId: string,
     model: string | null,
   ): Promise<AgentUsage | undefined> {
-    if (
+    const storedBindingChanged = () =>
       record.persistence?.sessionId !== sessionId ||
       record.persistence.provider !== provider ||
       record.provider !== provider ||
-      (record.config?.model ?? null) !== model
-    )
-      return;
+      (record.config?.model ?? null) !== model;
+    if (storedBindingChanged()) return;
     const binding = { provider, sessionId, model };
     const saved = readStoredSessionContext(record.lastSessionContext, binding);
     if (saved) return saved;
@@ -2501,9 +2507,7 @@ export class AgentManager {
       // Missing or inaccessible native history leaves context unknown, not a session error.
       return;
     }
-    const current = await this.registry?.get(record.id);
-    if (
-      !current ||
+    const contextChanged = (current: typeof record) =>
       current.internal ||
       current.archivedAt ||
       current.lastStatus !== "closed" ||
@@ -2514,9 +2518,9 @@ export class AgentManager {
       current.persistence.sessionId !== sessionId ||
       current.config?.model !== model ||
       this.clients.get(provider) !== client ||
-      this.providerEnabled.get(provider) === false
-    )
-      return;
+      this.providerEnabled.get(provider) === false;
+    const current = await this.registry?.get(record.id);
+    if (!current || contextChanged(current)) return;
     return (
       readStoredSessionContext(current.lastSessionContext, binding) ??
       readStoredSessionContext(captureStoredSessionContext(measured, binding), binding)
@@ -2769,7 +2773,7 @@ export class AgentManager {
       void this.runForegroundMutation(agent.id, async () => {
         // User prompting, closing, changing model or updating wins. This is
         // optional maintenance, not an obstacle to the user's next turn.
-        if (
+        const compactionTargetChanged = () =>
           this.agents.get(agent.id) !== agent ||
           agent.session !== request.session ||
           (agent.session.id ?? agent.session.describePersistence()?.sessionId) !==
@@ -2781,9 +2785,8 @@ export class AgentManager {
           this.runs.hasRun(agent.id) ||
           this.conversationMutations.has(agent.id) ||
           this.cascadeDeletionFences.has(agent.id) ||
-          (requested ? agent.labels["paseo.role"] !== "assistant" : agent.config.internal === true)
-        )
-          return;
+          (requested ? agent.labels["paseo.role"] !== "assistant" : agent.config.internal === true);
+        if (compactionTargetChanged()) return;
         const used = summarizeLeadContext(agent.lastUsage).usedPct;
         if (requested) {
           if (used !== null && used < 70 && !reachedPaseoCompactionCeiling(agent.lastUsage)) return;
@@ -2795,8 +2798,7 @@ export class AgentManager {
             this.automaticCompactionSamples.get(agent.session) === sample
           )
             return;
-          if (
-            !(await request.session.canRunAutomaticCompaction?.()) ||
+          const automaticCompactionInvalidated = () =>
             request.session !== agent.session ||
             agent.lifecycle !== "idle" ||
             agent.activeForegroundTurnId ||
@@ -2806,7 +2808,10 @@ export class AgentManager {
             this.cascadeDeletionFences.has(agent.id) ||
             this.conversationMutations.has(agent.id) ||
             !reachedPaseoCompactionCeiling(agent.lastUsage) ||
-            sample !== agent.lastUsage?.contextWindowUsedTokens
+            sample !== agent.lastUsage?.contextWindowUsedTokens;
+          if (
+            !(await request.session.canRunAutomaticCompaction?.()) ||
+            automaticCompactionInvalidated()
           )
             return;
           this.automaticCompactionSamples.set(agent.session, sample);
@@ -3039,9 +3044,15 @@ export class AgentManager {
     }
     const resolvedAgentId = validateAgentId(agentId ?? this.idFactory(), "createAgent");
     return this.trackAgentRegistrationOperation(() =>
-      this.runLifecycleMutation(resolvedAgentId, () =>
-        this.createAgentInternal(config, resolvedAgentId, options),
-      ),
+      this.runLifecycleMutation(resolvedAgentId, async () => {
+        if (
+          options.requireUnusedId &&
+          (this.agents.has(resolvedAgentId) || (await this.requireRegistry().get(resolvedAgentId)))
+        ) {
+          throw new Error("Reserved worker identity already exists");
+        }
+        return this.createAgentInternal(config, resolvedAgentId, options);
+      }),
     );
   }
 
@@ -3103,6 +3114,29 @@ export class AgentManager {
     );
   }
 
+  private async applyCreatePluginHook(config: AgentSessionConfig, options: CreateAgentOptions) {
+    if (!this.pluginLifecycle || config.internal) return { config, options };
+    const sent = exposeFeatureValuesToHook(config);
+    const request = await this.pluginLifecycle.before("agent.create.before", {
+      config: sent,
+      env: options.env,
+      metadata: options.metadata ?? {},
+      workspaceId: options.workspaceId ?? null,
+    });
+    // COMPAT(featureValues): added in v0.15.0, remove after 2027-05-01. A plugin written
+    // against the previous SDK edits `config.featureValues`.
+    config = {
+      ...foldHookFeatureValues({
+        returned: request.config,
+        sent,
+        convert: (values) => this.convertLegacyOptions(request.config.provider, values),
+      }),
+      internal: config.internal,
+    };
+    options = { ...options, env: request.env, metadata: request.metadata ?? options.metadata };
+    return { config, options };
+  }
+
   private async createAgentSession(
     config: AgentSessionConfig,
     resolvedAgentId: string,
@@ -3114,26 +3148,7 @@ export class AgentManager {
     this.reserveWorkspaceProviderRegistration(options.workspaceId);
     this.assertCascadeDeletionAttachmentAvailable(resolvedAgentId, options.labels);
     config = this.withConvertedOptions(config);
-    if (this.pluginLifecycle && !config.internal) {
-      const sent = exposeFeatureValuesToHook(config);
-      const request = await this.pluginLifecycle.before("agent.create.before", {
-        config: sent,
-        env: options.env,
-        metadata: options.metadata ?? {},
-        workspaceId: options.workspaceId ?? null,
-      });
-      // COMPAT(featureValues): added in v0.15.0, remove after 2027-05-01. A plugin written
-      // against the previous SDK edits `config.featureValues`.
-      config = {
-        ...foldHookFeatureValues({
-          returned: request.config,
-          sent,
-          convert: (values) => this.convertLegacyOptions(request.config.provider, values),
-        }),
-        internal: config.internal,
-      };
-      options = { ...options, env: request.env, metadata: request.metadata ?? options.metadata };
-    }
+    ({ config, options } = await this.applyCreatePluginHook(config, options));
     if (this.selfDevelopmentPolicyConfig && !origin.restoring) {
       await assertSelfDevelopmentCwd(
         await readSelfDevelopmentPolicy(this.selfDevelopmentPolicyConfig),
@@ -3158,7 +3173,7 @@ export class AgentManager {
       client,
       storedConfig.cwd,
       paseoToolPolicy,
-      options?.env,
+      options.env,
       {
         reason: "create",
         purpose: "interactive",
@@ -3172,10 +3187,10 @@ export class AgentManager {
         internal: storedConfig.internal === true,
       },
     );
-    await origin?.verifyContinuation?.(client, launchConfig, launchContext.env);
-    const selectedAccount = origin?.verifyContinuation
+    await origin.verifyContinuation?.(client, launchConfig, launchContext.env);
+    const selectedAccount = origin.verifyContinuation
       ? origin.accountPoolBinding
-      : !origin?.restoring &&
+      : !origin.restoring &&
         isIndependentLead({
           labels: options.labels ?? {},
           workspaceId: options.workspaceId,
@@ -3207,7 +3222,7 @@ export class AgentManager {
       owner: options.owner,
       background: options.background,
       launchEnv: options.env ? { ...options.env } : undefined,
-      accountPoolBinding: selectedAccount || origin?.accountPoolBinding,
+      accountPoolBinding: selectedAccount || origin.accountPoolBinding,
     });
     this.syncAgentMcpTokenAfterLaunch(resolvedAgentId, providerLaunchConfig);
     if (!agent.internal) {
@@ -3311,23 +3326,24 @@ export class AgentManager {
       recheckIfUnavailable: true,
     });
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
+    const resumeOpening = () => ({
+      reason: "resume" as const,
+      purpose,
+      workspaceId,
+      title: record?.title ?? mergedConfig.title ?? null,
+      background: options?.background,
+      ...agentEntityData(record ?? options),
+      providerOptions: storedConfig.providerOptions,
+      approveProjectResources: options?.approveProjectResources === true,
+      internal: (record ?? options)?.internal,
+    });
     const launchContext = await this.buildLaunchContext(
       resolvedAgentId,
       client,
       launchConfig.cwd,
       paseoToolPolicy,
       launchEnv,
-      {
-        reason: "resume",
-        purpose,
-        workspaceId,
-        title: record?.title ?? mergedConfig.title ?? null,
-        background: options?.background,
-        ...agentEntityData(record ?? options),
-        providerOptions: storedConfig.providerOptions,
-        approveProjectResources: options?.approveProjectResources === true,
-        internal: (record ?? options)?.internal,
-      },
+      resumeOpening(),
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
     const launchedOptions = this.launchOptionsFor({ client, own: storedConfig.providerOptions });
@@ -3369,11 +3385,12 @@ export class AgentManager {
     if (launchConfig.detachedLeadProjectCwd)
       this.detachedLeadSessionDirectories.set(session, launchConfig.cwd);
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
-    const effectiveResumeHandle =
+    const resolveResumeHandle = () =>
       replacementHandle ??
       (purpose === "interactive" && session.persistenceUpdatedOnResume
         ? (session.describePersistence() ?? handle)
         : handle);
+    const effectiveResumeHandle = resolveResumeHandle();
     const registered = await this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
       ...options,
@@ -3953,12 +3970,15 @@ export class AgentManager {
 
     const scope: TimelineScope = { agentId };
     const storedRecord = this.registry ? await this.registry.get(agentId) : null;
-    const currentSource = this.agents.get(agentId) ?? storedRecord;
-    if (input.assertSourceCurrent) {
-      if (!currentSource || storedRecord?.archivedAt)
-        throw new Error("Delegated switch target changed");
-      input.assertSourceCurrent(currentSource);
-    }
+    const assertOriginalSwitchSource = () => {
+      const currentSource = this.agents.get(agentId) ?? storedRecord;
+      if (input.assertSourceCurrent) {
+        if (!currentSource || storedRecord?.archivedAt)
+          throw new Error("Delegated switch target changed");
+        input.assertSourceCurrent(currentSource);
+      }
+    };
+    assertOriginalSwitchSource();
     if (input.interruptRunning) await this.interruptRunForSwitch(agentId, input.toProvider);
     const existingLive = await this.ensureSourceAgentReadyForSwitch(agentId, scope, storedRecord);
     const source = await this.extractSwitchSourceContext(agentId, existingLive, storedRecord);
@@ -5450,19 +5470,33 @@ export class AgentManager {
       const lead = this.agents.get(agentId);
       const targetWorkspaceId = lead?.workspaceId;
       const targetSession = lead?.session;
-      if (!lead || !targetWorkspaceId || !targetSession || lead.owner || !isIndependentLead(lead)) return false;
+      if (!lead || !targetWorkspaceId || !targetSession || lead.owner || !isIndependentLead(lead))
+        return false;
       const records = await this.requireRegistry().listAll();
-      const ownerLink = records.find((manager) =>
-        manager.id !== agentId && !manager.owner && isIndependentLead(manager) &&
-        readProjectLeadIds(manager.metadata[PROJECT_LEAD_LINKS_KEY]).includes(agentId) &&
-        Object.hasOwn(readOwnerProjectLeadLinks(manager.metadata[OWNER_PROJECT_LEAD_LINKS_KEY]), agentId),
+      const ownerLink = records.find(
+        (manager) =>
+          manager.id !== agentId &&
+          !manager.owner &&
+          isIndependentLead(manager) &&
+          readProjectLeadIds(manager.metadata[PROJECT_LEAD_LINKS_KEY]).includes(agentId) &&
+          Object.hasOwn(
+            readOwnerProjectLeadLinks(manager.metadata[OWNER_PROJECT_LEAD_LINKS_KEY]),
+            agentId,
+          ),
       );
       const managerWorkspaceId = ownerLink?.workspaceId;
       if (!managerWorkspaceId) return false;
       const allowed = await Promise.all([trusted(targetWorkspaceId), trusted(managerWorkspaceId)]);
       const current = this.agents.get(agentId);
-      return allowed.every(Boolean) && current === lead && current.session === targetSession && current.workspaceId === targetWorkspaceId &&
-        !current.owner && isIndependentLead(current) && stillCurrent();
+      return (
+        allowed.every(Boolean) &&
+        current === lead &&
+        current.session === targetSession &&
+        current.workspaceId === targetWorkspaceId &&
+        !current.owner &&
+        isIndependentLead(current) &&
+        stillCurrent()
+      );
     });
   }
 
@@ -5488,23 +5522,34 @@ export class AgentManager {
         }
         if (!authorized()) throw Error("Owner authorization expired");
         const current = readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]);
-        const ownerLinks = readOwnerProjectLeadLinks(coordinator.metadata[OWNER_PROJECT_LEAD_LINKS_KEY]);
+        const ownerLinks = readOwnerProjectLeadLinks(
+          coordinator.metadata[OWNER_PROJECT_LEAD_LINKS_KEY],
+        );
         let ownerLinkChanged = false;
         if (!change.linked && Object.hasOwn(ownerLinks, change.projectLeadId)) {
           delete ownerLinks[change.projectLeadId];
           ownerLinkChanged = true;
-        } else if (change.linked && origin === "native_owner" &&
-                   !Object.hasOwn(ownerLinks, change.projectLeadId)) {
+        } else if (
+          change.linked &&
+          origin === "native_owner" &&
+          !Object.hasOwn(ownerLinks, change.projectLeadId)
+        ) {
           ownerLinks[change.projectLeadId] = randomUUID();
           ownerLinkChanged = true;
         }
-        if (!ownerLinkChanged && next.length === current.length && next.every((id, i) => id === current[i]))
+        if (
+          !ownerLinkChanged &&
+          next.length === current.length &&
+          next.every((id, i) => id === current[i])
+        )
           return false;
         const live = this.agents.get(coordinatorId);
         const value = next.length > 0 ? next : null;
         const patch = {
           [PROJECT_LEAD_LINKS_KEY]: value,
-          ...(ownerLinkChanged ? { [OWNER_PROJECT_LEAD_LINKS_KEY]: Object.keys(ownerLinks).length ? ownerLinks : null } : {}),
+          ...(ownerLinkChanged
+            ? { [OWNER_PROJECT_LEAD_LINKS_KEY]: Object.keys(ownerLinks).length ? ownerLinks : null }
+            : {}),
         };
         if (!live) {
           const record = await this.writeStoredMetadata(coordinatorId, { metadata: patch });
@@ -5546,7 +5591,9 @@ export class AgentManager {
       const next = linked
         ? [...current, { ...lead, reportBindingId: randomUUID() }]
         : current.filter((entry) => !matches(entry));
-      const patch = { [REMOTE_PROJECT_LEADS_KEY]: next.map((entry) => ({ ...entry })) };
+      const entries: JsonValue[] = [];
+      for (const entry of next) entries.push({ ...entry });
+      const patch = { [REMOTE_PROJECT_LEADS_KEY]: entries };
       if (!live) {
         const record = await this.writeStoredMetadata(coordinatorId, { metadata: patch });
         this.dispatchStoredAgentState(record);
@@ -6357,88 +6404,36 @@ export class AgentManager {
       this.runs.settleForegroundRun(agentId, pendingRun.token);
       return null;
     }
+    const lostAdmission = () => {
+      if (
+        !pendingRun.settled &&
+        this.agents.get(agentId) === agent &&
+        promptStart?.admit?.() !== false
+      )
+        return false;
+      this.runs.settleForegroundRun(agentId, pendingRun.token);
+      return true;
+    };
     let effectivePrompt = prompt;
-    try {
-      // Let the upstream rewind and run lanes remain the only owners of turn admission.
-      await this.settleOpenRewind(agent, { judge: false });
-      const maintenance = this.leadCompactionGate.waitForMaintenance(agentId);
-      if (maintenance) await maintenance;
-      if (
-        pendingRun.settled ||
-        this.agents.get(agentId) !== agent ||
-        promptStart?.admit?.() === false
-      ) {
-        this.runs.settleForegroundRun(agentId, pendingRun.token);
-        return null;
-      }
-      const cwd = this.detachedLeadSessionDirectories.get(agent.session) ?? agent.config.cwd;
-      await assertExternalConversationDirectory(cwd);
-      if (needsManagedDependencyCheck(cwd)) await ensureManagedDependenciesReady(cwd);
-      effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
-      const providerPrompt =
-        options?.clientMessageId || this.avatarPresence.hasObserved(agent.id)
-          ? await this.decorateVisibleConversationPrompt(agent, effectivePrompt)
-          : effectivePrompt;
-      // An admitted queued operation can lose ownership during disk, readiness or avatar awaits.
-      if (
-        pendingRun.settled ||
-        this.agents.get(agentId) !== agent ||
-        promptStart?.admit?.() === false
-      ) {
-        this.runs.settleForegroundRun(agentId, pendingRun.token);
-        return null;
-      }
-      if (promptStart?.beforeProviderHandoff) {
-        await promptStart.beforeProviderHandoff();
-        if (
-          pendingRun.settled ||
-          this.agents.get(agentId) !== agent ||
-          promptStart.admit?.() === false
-        ) {
-          this.runs.settleForegroundRun(agentId, pendingRun.token);
-          return null;
-        }
-      }
-      const providerPromptText = renderProviderPromptText(providerPrompt);
-      this.trackPendingSubmittedPrompt(options, effectivePrompt, providerPromptText);
-      promptStart?.markProviderHandoff?.();
-      const runOptions = toProviderRunOptions(options);
-      // Re-read at dispatch, including queued turns and already-running/resumed Cursor sessions.
-      const cursorLeadPersona =
-        !agent.internal &&
-        !agent.background &&
-        !agent.owner &&
-        !agent.labels[PARENT_AGENT_ID_LABEL] &&
-        agent.labels["paseo.role"] === "assistant" &&
-        this.adapterOf(agent.provider) === "cursor"
-          ? resolveLeadPersona(this.leadPersona)
-          : undefined;
-      const result = await agent.session.startTurn(
-        providerPrompt,
-        cursorLeadPersona === undefined ? runOptions : { ...runOptions, cursorLeadPersona },
+    const recordRejection = async () => {
+      if (!options?.clientMessageId) return;
+      await this.recordSubmittedPrompt(
+        agent,
+        effectivePrompt,
+        options.clientMessageId,
+        "rejected",
+        {
+          messageId: options.clientMessageId,
+          uploadedImages: options.uploadedImages,
+          uploadedImagesByMessageId: options.uploadedImagesByMessageId,
+        },
       );
-      if (pendingRun.settled) {
-        this.clearPendingSubmittedPrompt(options);
-        throw new Error(`Agent ${agentId} run was canceled before its turn started`);
-      }
-      return { turnId: result.turnId, effectivePrompt, providerPromptText };
-    } catch (error) {
+    };
+    const settleStartError = async (error: unknown): Promise<null> => {
       this.clearPendingSubmittedPrompt(options);
       if (error instanceof AgentTurnStartCanceledError) {
         if (!pendingRun.settled) {
-          if (options?.clientMessageId) {
-            await this.recordSubmittedPrompt(
-              agent,
-              effectivePrompt,
-              options.clientMessageId,
-              "rejected",
-              {
-                messageId: options.clientMessageId,
-                uploadedImages: options.uploadedImages,
-                uploadedImagesByMessageId: options.uploadedImagesByMessageId,
-              },
-            );
-          }
+          await recordRejection();
           await this.handleStreamEvent(agent, {
             type: "turn_canceled",
             provider: agent.provider,
@@ -6471,19 +6466,7 @@ export class AgentManager {
       this.runs.settleForegroundStart(pendingRun, { status: "failed", error: errorMsg });
       try {
         // A terminal rejection belongs after the submitted prompt even though no provider turn exists.
-        if (options?.clientMessageId) {
-          await this.recordSubmittedPrompt(
-            agent,
-            effectivePrompt,
-            options.clientMessageId,
-            "rejected",
-            {
-              messageId: options.clientMessageId,
-              uploadedImages: options.uploadedImages,
-              uploadedImagesByMessageId: options.uploadedImagesByMessageId,
-            },
-          );
-        }
+        await recordRejection();
         await this.handleStreamEvent(agent, {
           type: "turn_failed",
           provider: agent.provider,
@@ -6496,22 +6479,76 @@ export class AgentManager {
         this.runs.settleForegroundRun(agentId, pendingRun.token);
       }
       throw error;
+    };
+    try {
+      // Let the upstream rewind and run lanes remain the only owners of turn admission.
+      await this.settleOpenRewind(agent, { judge: false });
+      const maintenance = this.leadCompactionGate.waitForMaintenance(agentId);
+      if (maintenance) await maintenance;
+      if (lostAdmission()) return null;
+      const cwd = this.detachedLeadSessionDirectories.get(agent.session) ?? agent.config.cwd;
+      await assertExternalConversationDirectory(cwd);
+      if (needsManagedDependencyCheck(cwd)) await ensureManagedDependenciesReady(cwd);
+      effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
+      const providerPrompt =
+        options?.clientMessageId || this.avatarPresence.hasObserved(agent.id)
+          ? await this.decorateVisibleConversationPrompt(agent, effectivePrompt)
+          : effectivePrompt;
+      // An admitted queued operation can lose ownership during disk, readiness or avatar awaits.
+      if (lostAdmission()) return null;
+      if (promptStart?.beforeProviderHandoff) {
+        await promptStart.beforeProviderHandoff();
+        if (lostAdmission()) return null;
+      }
+      const providerPromptText = renderProviderPromptText(providerPrompt);
+      this.trackPendingSubmittedPrompt(options, effectivePrompt, providerPromptText);
+      promptStart?.markProviderHandoff?.();
+      const runOptions = toProviderRunOptions(options);
+      // Re-read at dispatch, including queued turns and already-running/resumed Cursor sessions.
+      const cursorLeadPersona = this.cursorPersonaForDispatch(agent);
+      const result = await agent.session.startTurn(
+        providerPrompt,
+        cursorLeadPersona === undefined ? runOptions : { ...runOptions, cursorLeadPersona },
+      );
+      if (pendingRun.settled) {
+        this.clearPendingSubmittedPrompt(options);
+        throw new Error(`Agent ${agentId} run was canceled before its turn started`);
+      }
+      return { turnId: result.turnId, effectivePrompt, providerPromptText };
+    } catch (error) {
+      return settleStartError(error);
     }
   }
 
-  private needsWorkingDirectoryReload(agent: ActiveManagedAgent): boolean {
-    if (
-      !this.paseoHome ||
-      !supportsDetachedConversation(
+  private cursorPersonaForDispatch(agent: ActiveManagedAgent) {
+    return !agent.internal &&
+      !agent.background &&
+      !agent.owner &&
+      !agent.labels[PARENT_AGENT_ID_LABEL] &&
+      agent.labels["paseo.role"] === "assistant" &&
+      this.adapterOf(agent.provider) === "cursor"
+      ? resolveLeadPersona(this.leadPersona)
+      : undefined;
+  }
+
+  private checksDetachedDirectory(agent: ActiveManagedAgent): boolean {
+    return Boolean(
+      this.paseoHome &&
+      supportsDetachedConversation(
         agent.persistence?.provider,
         { ...agent, internal: agent.internal || agent.config.internal },
         agent.config.cwd,
-      )
-    ) {
-      return false;
-    }
+      ),
+    );
+  }
+
+  private async needsWorkingDirectoryReload(agent: ActiveManagedAgent): Promise<boolean> {
+    if (!this.checksDetachedDirectory(agent)) return false;
     const usingFallback = this.detachedLeadSessionDirectories.has(agent.session);
-    const originalExists = existsSync(agent.config.cwd);
+    const originalExists = await access(agent.config.cwd).then(
+      () => true,
+      () => false,
+    );
     if (!usingFallback) return !originalExists;
     // Reopen the same session after its original path comes back, without interrupting a turn.
     return (
@@ -6523,7 +6560,7 @@ export class AgentManager {
 
   private async ensureInteractiveSession(agentId: string): Promise<ActiveManagedAgent> {
     const agent = this.requireSessionAgent(agentId);
-    const reopen = this.needsWorkingDirectoryReload(agent);
+    const reopen = await this.needsWorkingDirectoryReload(agent);
     const cwd = this.detachedLeadSessionDirectories.get(agent.session) ?? agent.config.cwd;
     if (!reopen && needsManagedDependencyCheck(cwd)) await ensureManagedDependenciesReady(cwd);
     if (this.historySessions.has(agent.session) || reopen) {
@@ -6537,7 +6574,7 @@ export class AgentManager {
   /** Inside the agent's lane: a history session is upgraded before anything is applied to it. */
   private async ensureInteractiveSessionUnlocked(agentId: string): Promise<ActiveManagedAgent> {
     const agent = this.requireSessionAgent(agentId);
-    const reopen = this.needsWorkingDirectoryReload(agent);
+    const reopen = await this.needsWorkingDirectoryReload(agent);
     if (
       (this.historySessions.has(agent.session) || reopen) &&
       (await this.registry?.get(agentId))?.archivedAt
@@ -6550,7 +6587,7 @@ export class AgentManager {
   private async upgradeHistorySessionUnlocked(
     agent: ActiveManagedAgent,
   ): Promise<ActiveManagedAgent> {
-    const reopen = this.needsWorkingDirectoryReload(agent);
+    const reopen = await this.needsWorkingDirectoryReload(agent);
     if (!this.historySessions.has(agent.session) && !reopen) return agent;
     if (reopen && this.hasInFlightRun(agent.id))
       throw new Error("Wait for the active conversation before reopening its project directory.");
@@ -6598,8 +6635,8 @@ export class AgentManager {
     options?: AgentPromptSubmissionOptions,
     promptStart?: ForegroundPromptStart,
   ): AsyncGenerator<AgentStreamEvent> {
-    await this.ensureInteractiveSession(agentId);
-    yield* this.streamAgent(agentId, prompt, options, promptStart);
+    const ready = await this.ensureInteractiveSession(agentId);
+    yield* this.streamWithDirectoryCheck(agentId, prompt, options, promptStart, ready);
   }
 
   private async *streamAfterRuntimeCollection(
@@ -6623,6 +6660,16 @@ export class AgentManager {
     options?: AgentPromptSubmissionOptions,
     promptStart?: ForegroundPromptStart,
   ): AsyncGenerator<AgentStreamEvent> {
+    return this.streamWithDirectoryCheck(agentId, prompt, options, promptStart);
+  }
+
+  private streamWithDirectoryCheck(
+    agentId: string,
+    prompt: AgentPromptInput,
+    options?: AgentPromptSubmissionOptions,
+    promptStart?: ForegroundPromptStart,
+    checked?: ActiveManagedAgent,
+  ): AsyncGenerator<AgentStreamEvent> {
     this.updateAdmission.assertOpen();
     this.assertCascadeDeletionAttachmentAvailable(agentId);
     this.assertNoConversationClosing(agentId);
@@ -6632,7 +6679,7 @@ export class AgentManager {
     const existingAgent = this.requireSessionAgent(agentId);
     if (
       this.historySessions.has(existingAgent.session) ||
-      this.needsWorkingDirectoryReload(existingAgent)
+      (existingAgent !== checked && this.checksDetachedDirectory(existingAgent))
     )
       return this.streamAfterHistoryLoad(agentId, prompt, options, promptStart);
     this.logger.trace(
@@ -6771,8 +6818,16 @@ export class AgentManager {
     options: AgentPromptSubmissionOptions | undefined;
     promptStart: ForegroundPromptStart | undefined;
   }): Promise<void> | undefined {
-    const { agent, pendingRun, effectivePrompt, providerPromptText, turnId, turnStartedAt, options, promptStart } =
-      params;
+    const {
+      agent,
+      pendingRun,
+      effectivePrompt,
+      providerPromptText,
+      turnId,
+      turnStartedAt,
+      options,
+      promptStart,
+    } = params;
     const stagedSubmittedPromptEcho = options?.clientMessageId
       ? pendingRun.stagedEvents.find(
           (event): event is Extract<AgentStreamEvent, { type: "timeline" }> =>
@@ -6838,8 +6893,15 @@ export class AgentManager {
     options: AgentPromptSubmissionOptions;
     stagedSubmittedPromptEcho: Extract<AgentStreamEvent, { type: "timeline" }> | undefined;
   }): void {
-    const { agent, effectivePrompt, providerPromptText, clientMessageId, turnId, options, stagedSubmittedPromptEcho } =
-      params;
+    const {
+      agent,
+      effectivePrompt,
+      providerPromptText,
+      clientMessageId,
+      turnId,
+      options,
+      stagedSubmittedPromptEcho,
+    } = params;
     const echoItem =
       stagedSubmittedPromptEcho?.item.type === "user_message"
         ? stagedSubmittedPromptEcho.item
@@ -7386,17 +7448,32 @@ export class AgentManager {
       return { status: "inactive" };
     }
 
+    const checkSteerAdmission = () => {
+      if (promptStart?.admit?.() === false) throw new Error("Queued agent message was withdrawn");
+    };
+    const recordSteer = async (providerMessageId: string | undefined) => {
+      if (!isNotificationOnlyPrompt(prompt)) {
+        this.runs.markHasRealWork(agent.id);
+      }
+      await this.recordAcceptedSteer(
+        agent,
+        prompt,
+        options?.clientMessageId,
+        expectedTurnId,
+        providerMessageId,
+        options?.uploadedImages,
+        options?.uploadedImagesByMessageId,
+      );
+    };
     const result = agent.session.steerActiveTurn
       ? await this.runSteerAdmission(agent, expectedTurnId, async () => {
-          if (promptStart?.admit?.() === false)
-            throw new Error("Queued agent message was withdrawn");
+          checkSteerAdmission();
           const providerPrompt =
             options?.clientMessageId || this.avatarPresence.hasObserved(agentId)
               ? await this.decorateVisibleConversationPrompt(agent, prompt)
               : prompt;
           this.assertSteerAdmissionOwnsTurn(agent, expectedTurnId);
-          if (promptStart?.admit?.() === false)
-            throw new Error("Queued agent message was withdrawn");
+          checkSteerAdmission();
           if (promptStart?.beforeProviderHandoff) {
             await promptStart.beforeProviderHandoff();
             this.assertSteerAdmissionOwnsTurn(agent, expectedTurnId);
@@ -7411,20 +7488,7 @@ export class AgentManager {
             expectedTurnId,
           });
           if (admission.status === "unavailable") promptStart?.clearProviderHandoff?.();
-          if (admission.status === "accepted") {
-            if (!isNotificationOnlyPrompt(prompt)) {
-              this.runs.markHasRealWork(agent.id);
-            }
-            await this.recordAcceptedSteer(
-              agent,
-              prompt,
-              options?.clientMessageId,
-              expectedTurnId,
-              admission.providerMessageId,
-              options?.uploadedImages,
-              options?.uploadedImagesByMessageId,
-            );
-          }
+          if (admission.status === "accepted") await recordSteer(admission.providerMessageId);
           return admission;
         })
       : { status: "unavailable" as const };
@@ -7828,7 +7892,7 @@ export class AgentManager {
           worker.labels["paseo.parent-server-id"] === parentServer &&
           (worker.lifecycle === "idle" || worker.lifecycle === "error") &&
           !this.hasInFlightRun(workerId) &&
-          !Boolean(worker.pendingTurnClaim) &&
+          !worker.pendingTurnClaim &&
           !this.conversationMutations.has(workerId) &&
           !this.cascadeDeletionFences.has(workerId) &&
           !this.collectingRuntimes.has(workerId) &&
@@ -8015,41 +8079,44 @@ export class AgentManager {
       const run = this.runs.getRun(agentId);
       const turnId = this.runs.getTurnId(agentId);
       const nativeTools = new Set<string>();
-      const pending = session.getPendingPermissions();
-      if (
-        pending.length ||
-        agent.pendingPermissions.size ||
-        agent.inFlightPermissionResponses.size
-      ) {
-        const plan = pending[0];
+      const capturePendingNativeTools = () => {
+        const pending = session.getPendingPermissions();
         if (
-          options.allowSyntheticLeadPlan &&
-          plan &&
-          this.hasSyntheticLeadPlanForInstalledUpdate(agentId) &&
-          session.discardLeadPlanForInstalledUpdate?.(plan.id)
+          pending.length ||
+          agent.pendingPermissions.size ||
+          agent.inFlightPermissionResponses.size
         ) {
-          agent.pendingPermissions.delete(plan.id);
-          this.emitState(agent);
-        } else {
+          const plan = pending[0];
           if (
-            agent.provider !== "codex" ||
-            !session.interruptForInstalledUpdate ||
-            !run ||
-            !turnId ||
-            !pending.length ||
-            agent.inFlightPermissionResponses.size ||
-            agent.pendingPermissions.size !== pending.length ||
-            pending.some(
-              (request) =>
-                request.kind !== "tool" ||
-                request.provider !== "codex" ||
-                agent.pendingPermissions.get(request.id)?.kind !== "tool",
+            options.allowSyntheticLeadPlan &&
+            plan &&
+            this.hasSyntheticLeadPlanForInstalledUpdate(agentId) &&
+            session.discardLeadPlanForInstalledUpdate?.(plan.id)
+          ) {
+            agent.pendingPermissions.delete(plan.id);
+            this.emitState(agent);
+          } else {
+            if (
+              agent.provider !== "codex" ||
+              !session.interruptForInstalledUpdate ||
+              !run ||
+              !turnId ||
+              !pending.length ||
+              agent.inFlightPermissionResponses.size ||
+              agent.pendingPermissions.size !== pending.length ||
+              pending.some(
+                (request) =>
+                  request.kind !== "tool" ||
+                  request.provider !== "codex" ||
+                  agent.pendingPermissions.get(request.id)?.kind !== "tool",
+              )
             )
-          )
-            throw pendingMotion();
-          for (const request of pending) nativeTools.add(request.id);
+              throw pendingMotion();
+            for (const request of pending) nativeTools.add(request.id);
+          }
         }
-      }
+      };
+      capturePendingNativeTools();
       const verify = () => {
         validate();
         if (
@@ -8219,7 +8286,7 @@ export class AgentManager {
           )
             return;
         }
-        await new Promise<void>((resolve) => setTimeout(resolve, 40));
+        await new Promise<void>((wake) => setTimeout(wake, 40));
       } while (Date.now() < deadline);
       verify();
       throw stillBusy();
@@ -8257,19 +8324,18 @@ export class AgentManager {
     });
     const canForce =
       explicitStop && typeof this.agents.get(agentId)?.session.forceInterrupt === "function";
-    const stopEntry: ActiveStopCancellation | undefined =
-      explicitStop
-        ? {
-            canForce,
-            startedAt: Date.now(),
-            forceRequested: false,
-            forcePromise: null,
-            forceStarted,
-            notifyForceStarted,
-            startForce: null,
-            resultPromise: Promise.resolve({ status: "settled" }),
-          }
-        : undefined;
+    const stopEntry: ActiveStopCancellation | undefined = explicitStop
+      ? {
+          canForce,
+          startedAt: Date.now(),
+          forceRequested: false,
+          forcePromise: null,
+          forceStarted,
+          notifyForceStarted,
+          startForce: null,
+          resultPromise: Promise.resolve({ status: "settled" }),
+        }
+      : undefined;
 
     const cancellation = this.runForegroundMutation(agentId, () => {
       const target = this.requireSessionAgent(agentId);
@@ -8870,30 +8936,40 @@ export class AgentManager {
           throw new Error("A target session is still changing. Review Delete again.");
         if (this.cascadeDeleteActivity(agent) && !node.active) throw changed();
         if (node.active) {
-          const cancellation = await this.cancelAgentRun(node.id, { allowForce: false });
-          if (cancellation.status === "refused")
-            throw new Error(
-              "A target session could not stop gracefully. No conversation was removed.",
-            );
-          // A provider can leave a pending permission without a tracked turn.
-          // Interrupt the same runtime, never approve its pending request.
-          if (cancellation.status === "not_running" && agent.pendingPermissions.size > 0) {
-            if (agent.inFlightPermissionResponses.size > 0)
+          const stopActiveCascadeWork = async () => {
+            const cancellation = await this.cancelAgentRun(node.id, { allowForce: false });
+            if (cancellation.status === "refused")
               throw new Error(
-                "A target session is still answering an approval. Review Delete again.",
+                "A target session could not stop gracefully. No conversation was removed.",
               );
-            if (!(await this.interruptSession({ session: agent.session, agentId: node.id })))
-              throw new Error("A target session could not cancel its pending approval.");
+            // A provider can leave a pending permission without a tracked turn.
+            // Interrupt the same runtime, never approve its pending request.
+            if (cancellation.status === "not_running" && agent.pendingPermissions.size > 0) {
+              if (agent.inFlightPermissionResponses.size > 0)
+                throw new Error(
+                  "A target session is still answering an approval. Review Delete again.",
+                );
+              if (!(await this.interruptSession({ session: agent.session, agentId: node.id })))
+                throw new Error("A target session could not cancel its pending approval.");
+              await this.drainSessionEvents(node.id);
+              this.resolvePendingPermissionsForAgent(
+                agent,
+                agent.provider,
+                undefined,
+                "Interrupted",
+              );
+            }
             await this.drainSessionEvents(node.id);
-            this.resolvePendingPermissionsForAgent(agent, agent.provider, undefined, "Interrupted");
-          }
-          await this.drainSessionEvents(node.id);
-          for (const item of this.backgroundWork.list(node.id)) {
-            if (!item.canStop || !agent.session.stopBackgroundWork)
-              throw new Error("A target session has background work that cannot be stopped here.");
-            await agent.session.stopBackgroundWork(item.id);
-          }
-          await this.drainSessionEvents(node.id);
+            for (const item of this.backgroundWork.list(node.id)) {
+              if (!item.canStop || !agent.session.stopBackgroundWork)
+                throw new Error(
+                  "A target session has background work that cannot be stopped here.",
+                );
+              await agent.session.stopBackgroundWork(item.id);
+            }
+            await this.drainSessionEvents(node.id);
+          };
+          await stopActiveCascadeWork();
         }
         const runningNative = (await this.providerSubagents.list(node.id)).some(
           (child) => child.status === "running",
@@ -8984,12 +9060,15 @@ export class AgentManager {
       throw new Error(
         "Archive or detach this conversation's subagents first. No conversation was removed.",
       );
-    for (const id of ids) {
-      const record = await registry.get(id);
+    const checkConversationKind = (record: Awaited<ReturnType<typeof registry.get>>) => {
       if (record && assistantOnly && record.labels?.["paseo.role"] !== "assistant")
         throw new Error("Only assistant conversations can use this action.");
       if (record && assistantOnly === false && record.labels?.["paseo.role"] === "assistant")
         throw new Error("Use assistant conversation deletion to preserve linked segments.");
+    };
+    for (const id of ids) {
+      const record = await registry.get(id);
+      checkConversationKind(record);
       const agent = this.agents.get(id);
       if (
         agent?.session &&
@@ -9317,31 +9396,34 @@ export class AgentManager {
             throw new Error("Permanent worker deletion requires the authenticated owning Lead.");
           workerCleanup.assertReady();
         }
-        for (const id of ids) {
-          const record = byId.get(id);
-          if (!record && workerCleanup.kind === "receipted") continue;
-          if (
-            !record ||
-            record.workspaceId !== workspaceId ||
-            !this.isArchivedCleanupWorker(record) ||
-            (workerCleanup.kind === "owned" &&
-              !(await this.ownedArchivedWorkerDepth(
-                lead!,
-                record,
-                workerCleanup.serverId,
-                byId,
-                workerCleanup.sameRegisteredProject,
-              ))) ||
-            (workerCleanup.kind === "receipted" && !this.hasVerifiedWorkerNativeRemoval(record))
-          )
-            throw new Error(
-              "Worker ownership or verified native deletion is missing. No Paseo record was removed.",
-            );
-          if (workerCleanup.kind === "owned") {
-            const blocker = this.archivedWorkerNativeDeletionBlocker(record);
-            if (blocker) throw new Error(blocker);
+        const validateSelectedWorkers = async () => {
+          for (const id of ids) {
+            const record = byId.get(id);
+            if (!record && workerCleanup.kind === "receipted") continue;
+            if (
+              !record ||
+              record.workspaceId !== workspaceId ||
+              !this.isArchivedCleanupWorker(record) ||
+              (workerCleanup.kind === "owned" &&
+                !(await this.ownedArchivedWorkerDepth(
+                  lead!,
+                  record,
+                  workerCleanup.serverId,
+                  byId,
+                  workerCleanup.sameRegisteredProject,
+                ))) ||
+              (workerCleanup.kind === "receipted" && !this.hasVerifiedWorkerNativeRemoval(record))
+            )
+              throw new Error(
+                "Worker ownership or verified native deletion is missing. No Paseo record was removed.",
+              );
+            if (workerCleanup.kind === "owned") {
+              const blocker = this.archivedWorkerNativeDeletionBlocker(record);
+              if (blocker) throw new Error(blocker);
+            }
           }
-        }
+        };
+        await validateSelectedWorkers();
         if (
           inventory.some(
             (r) => !selected.has(r.id) && selected.has(r.labels?.[PARENT_AGENT_ID_LABEL] ?? ""),
@@ -9375,23 +9457,27 @@ export class AgentManager {
       await validateWorkspace();
       await this.validateAssistantConversationMutation(ids, action, assistantOnly);
       // Close every runtime before the first destructive write. Close failure is propagated.
-      for (const id of ids) {
-        const agent = this.agents.get(id);
-        if (!agent) continue;
-        // Work can begin on a later member while an earlier runtime is closing.
-        if (
-          this.backgroundWork.list(id).length > 0 ||
-          (agent.session.canStopRuntime && !(await agent.session.canStopRuntime()))
-        )
-          throw new Error("Conversation still owns background work. Finish it before deleting.");
-        if (
-          !(await this.closeAgentRuntime(
-            id,
-            () => this.runtimeHasNoPendingWork(agent) && this.backgroundWork.list(id).length === 0,
-          ))
-        )
-          throw new Error("Conversation became busy. Please retry after it finishes.");
-      }
+      const closeScopedRuntimes = async () => {
+        for (const id of ids) {
+          const agent = this.agents.get(id);
+          if (!agent) continue;
+          // Work can begin on a later member while an earlier runtime is closing.
+          if (
+            this.backgroundWork.list(id).length > 0 ||
+            (agent.session.canStopRuntime && !(await agent.session.canStopRuntime()))
+          )
+            throw new Error("Conversation still owns background work. Finish it before deleting.");
+          if (
+            !(await this.closeAgentRuntime(
+              id,
+              () =>
+                this.runtimeHasNoPendingWork(agent) && this.backgroundWork.list(id).length === 0,
+            ))
+          )
+            throw new Error("Conversation became busy. Please retry after it finishes.");
+        }
+      };
+      await closeScopedRuntimes();
       await this.flush();
       await validateWorkspace();
       // Only complete confirmed workspace deletion owns its generated outputs.
@@ -9434,36 +9520,41 @@ export class AgentManager {
         };
         const scopes = [] as Array<(typeof targets)[number] & { descendants: string[] }>;
         if (taskNativeCleanup) {
-          for (const target of targets) {
-            const record = inventory.find((r) => r.id === target.agentIds[0])!;
-            const adapter = this.clients.get(target.provider)!;
-            const receipt = record.metadata?.nativeSessionDeletion;
-            // Never require an already deleted native session to still exist.
-            const alreadyHandled =
-              receipt && typeof receipt === "object" && !Array.isArray(receipt);
-            const descendants = alreadyHandled
-              ? []
-              : await adapter.inspectNativeTaskDeletion!(record.persistence!, {
-                  cwd: record.cwd,
-                  env: record.launchEnv,
-                });
-            const scope = { ...target, descendants };
-            assertNativeTaskCascadeOwned(scope, selected, inventory);
-            scopes.push(scope);
-          }
+          const collectOwnedNativeScopes = async () => {
+            for (const target of targets) {
+              const record = inventory.find((r) => r.id === target.agentIds[0])!;
+              const adapter = this.clients.get(target.provider)!;
+              const receipt = record.metadata?.nativeSessionDeletion;
+              // Never require an already deleted native session to still exist.
+              const alreadyHandled =
+                receipt && typeof receipt === "object" && !Array.isArray(receipt);
+              const descendants = alreadyHandled
+                ? []
+                : await adapter.inspectNativeTaskDeletion!(record.persistence!, {
+                    cwd: record.cwd,
+                    env: record.launchEnv,
+                  });
+              const scope = { ...target, descendants };
+              assertNativeTaskCascadeOwned(scope, selected, inventory);
+              scopes.push(scope);
+            }
+          };
+          await collectOwnedNativeScopes();
           // Prevent a concurrent import/resume from taking one of these exact native IDs.
           if (this.agentRegistrationTasks.size > 0)
             throw new Error(
               "Sessions are still registering; native task cleanup was not attempted.",
             );
+          const holdNativeHandle = (provider: AgentProvider, id: string) => {
+            const key = JSON.stringify([provider, id]);
+            if (heldNativeKeys.has(key)) return;
+            this.assertNativeTaskHandleAvailable(provider, id);
+            this.nativeTaskDeletionFences.add(key);
+            heldNativeKeys.add(key);
+          };
           for (const scope of scopes) {
-            for (const id of [scope.sessionId, ...scope.descendants]) {
-              const key = JSON.stringify([scope.provider, id]);
-              if (heldNativeKeys.has(key)) continue;
-              this.assertNativeTaskHandleAvailable(scope.provider, id);
-              this.nativeTaskDeletionFences.add(key);
-              heldNativeKeys.add(key);
-            }
+            for (const id of [scope.sessionId, ...scope.descendants])
+              holdNativeHandle(scope.provider, id);
           }
           await verifyTaskScope();
         }
@@ -9558,25 +9649,28 @@ export class AgentManager {
       await validateWorkspace();
       if (workerCleanup?.kind === "finalized") return;
       for (const owner of artifactOwners) await removeTaskArtifacts(owner);
-      for (const id of ids) {
-        const record = await registry.get(id);
-        if (action === "delete") {
-          // Keep the verified provider receipt until the timeline has been removed as well.
-          if (workerCleanup) await this.deleteAgentState(id);
-          await registry.remove(id, { strict: true });
-          if (!workerCleanup) await this.deleteAgentState(id);
-          if (record) this.notifyAgentRemoved(record);
-        } else if (record) {
-          const nextRecord = {
-            ...record,
-            archivedAt: action === "archive" ? new Date().toISOString() : null,
-            updatedAt: this.nextStoredUpdatedAt(record),
-          };
-          await registry.upsert(nextRecord);
-          this.discardRetainedAgentState(id);
-          this.dispatchStoredAgentState(nextRecord);
+      const applyRecordChanges = async () => {
+        for (const id of ids) {
+          const record = await registry.get(id);
+          if (action === "delete") {
+            // Keep the verified provider receipt until the timeline has been removed as well.
+            if (workerCleanup) await this.deleteAgentState(id);
+            await registry.remove(id, { strict: true });
+            if (!workerCleanup) await this.deleteAgentState(id);
+            if (record) this.notifyAgentRemoved(record);
+          } else if (record) {
+            const nextRecord = {
+              ...record,
+              archivedAt: action === "archive" ? new Date().toISOString() : null,
+              updatedAt: this.nextStoredUpdatedAt(record),
+            };
+            await registry.upsert(nextRecord);
+            this.discardRetainedAgentState(id);
+            this.dispatchStoredAgentState(nextRecord);
+          }
         }
-      }
+      };
+      await applyRecordChanges();
     };
     try {
       await locked(0);
@@ -10218,48 +10312,53 @@ export class AgentManager {
           },
         };
       }
-      const reaction =
+      const reactionMessageId = entry.providerMessageId ?? item.messageId;
+      const reactionForVisibleUserMessage = () =>
         item.type === "user_message" && !item.source && !item.avatarGesture && !item.avatarAction
-          ? reactions.get(entry.providerMessageId ?? item.messageId)
+          ? reactions.get(reactionMessageId)
           : undefined;
+      const reaction = reactionForVisibleUserMessage();
       return reaction && item.type === "user_message"
         ? { ...entry, item: { ...item, leadReaction: reaction } }
         : entry;
     });
-    for (const saved of annotations) {
-      const audit = saved.avatarAction ?? saved.avatarGesture;
-      const callId = saved.voiceCallId ?? saved.messageId;
-      if (seen.has(saved.messageId) || (saved.role === "call" && callIds.has(callId))) continue;
-      seen.add(saved.messageId);
-      if (saved.role === "call") callIds.add(callId);
-      const item: AgentTimelineItem =
-        saved.role === "call"
-          ? {
-              type: "notification",
-              level: "info",
-              message: "Voice call connected",
-              voiceCallId: callId,
-            }
-          : {
-              type: saved.role === "user" ? "user_message" : "assistant_message",
-              source: saved.source ?? (audit ? "avatar_gesture" : "native_voice"),
-              text: saved.text,
-              messageId: saved.messageId,
-              ...(saved.voiceCallId ? { voiceCallId: saved.voiceCallId } : {}),
-              ...(audit && saved.role === "user"
-                ? { ...avatarActionFields(audit), clientMessageId: audit.eventId }
-                : {}),
-            };
-      // Preserve provider order, including entries without timestamps.
-      const next = combined.findIndex(
-        (entry) => entry.timestamp && entry.timestamp > saved.timestamp,
-      );
-      combined.splice(next < 0 ? combined.length : next, 0, {
-        item,
-        timestamp: saved.timestamp,
-        provider,
-      });
-    }
+    const insertUnseenAnnotations = () => {
+      for (const saved of annotations) {
+        const audit = saved.avatarAction ?? saved.avatarGesture;
+        const callId = saved.voiceCallId ?? saved.messageId;
+        if (seen.has(saved.messageId) || (saved.role === "call" && callIds.has(callId))) continue;
+        seen.add(saved.messageId);
+        if (saved.role === "call") callIds.add(callId);
+        const item: AgentTimelineItem =
+          saved.role === "call"
+            ? {
+                type: "notification",
+                level: "info",
+                message: "Voice call connected",
+                voiceCallId: callId,
+              }
+            : {
+                type: saved.role === "user" ? "user_message" : "assistant_message",
+                source: saved.source ?? (audit ? "avatar_gesture" : "native_voice"),
+                text: saved.text,
+                messageId: saved.messageId,
+                ...(saved.voiceCallId ? { voiceCallId: saved.voiceCallId } : {}),
+                ...(audit && saved.role === "user"
+                  ? { ...avatarActionFields(audit), clientMessageId: audit.eventId }
+                  : {}),
+              };
+        // Preserve provider order, including entries without timestamps.
+        const next = combined.findIndex(
+          (entry) => entry.timestamp && entry.timestamp > saved.timestamp,
+        );
+        combined.splice(next < 0 ? combined.length : next, 0, {
+          item,
+          timestamp: saved.timestamp,
+          provider,
+        });
+      }
+    };
+    insertUnseenAnnotations();
     return combined;
   }
 
@@ -11781,7 +11880,11 @@ export class AgentManager {
     agent: ManagedAgent,
     options?: { persist?: boolean; finishedTurnId?: string },
   ): void {
-    if (agent.lifecycle === "closed" || agent.lifecycle === "error" || agent.pendingTurnClaim === "replacement") {
+    if (
+      agent.lifecycle === "closed" ||
+      agent.lifecycle === "error" ||
+      agent.pendingTurnClaim === "replacement"
+    ) {
       this.avatarExpressions.clear(agent, false);
       this.avatarReactionOwners.get(agent.id)?.abort();
     }
@@ -12079,25 +12182,31 @@ export class AgentManager {
     sessionId: string;
     updatedAt: number;
   } | null> {
-    const agent = this.agents.get(agentId);
-    const source = agent?.accountPoolBinding;
-    const workspaceId = agent?.workspaceId;
-    const session = agent?.session;
-    const sessionId = agent?.persistence?.sessionId;
-    const routing = this.leadAccountRouting;
-    if (
-      !agent ||
-      !source ||
-      !workspaceId ||
-      !session ||
-      !sessionId ||
-      !routing ||
-      agent.launchEnv?.[ACCOUNT_PROFILE_ENV] !== source.id ||
-      agent.owner ||
-      !isIndependentLead(agent) ||
-      this.providerEnabled.get(agent.provider) === false
-    )
-      return null;
+    const readRolloverSource = () => {
+      const agent = this.agents.get(agentId);
+      const source = agent?.accountPoolBinding;
+      const workspaceId = agent?.workspaceId;
+      const session = agent?.session;
+      const sessionId = agent?.persistence?.sessionId;
+      const routing = this.leadAccountRouting;
+      if (
+        !agent ||
+        !source ||
+        !workspaceId ||
+        !session ||
+        !sessionId ||
+        !routing ||
+        agent.launchEnv?.[ACCOUNT_PROFILE_ENV] !== source.id ||
+        agent.owner ||
+        !isIndependentLead(agent) ||
+        this.providerEnabled.get(agent.provider) === false
+      )
+        return null;
+      return { agent, source, workspaceId, session, sessionId, routing };
+    };
+    const binding = readRolloverSource();
+    if (!binding) return null;
+    const { agent, source, workspaceId, session, sessionId, routing } = binding;
     const provider = agent.provider;
     const client = this.clients.get(provider);
     const version = agent.updatedAt.getTime();
@@ -12109,7 +12218,7 @@ export class AgentManager {
       (agent.lifecycle === "idle" || agent.lifecycle === "error") &&
       !agent.activeTurnId &&
       !agent.activeForegroundTurnId &&
-      !Boolean(agent.pendingTurnClaim) &&
+      !agent.pendingTurnClaim &&
       !this.runs.hasRun(agentId) &&
       !this.historySessions.has(session) &&
       !agent.pendingPermissions.size &&
@@ -12212,17 +12321,20 @@ export class AgentManager {
         launch: AgentSessionConfig,
         env?: Record<string, string>,
       ) => {
-        if (
-          this.agents.get(sourceId) !== current ||
-          current.updatedAt.getTime() !== plan.updatedAt ||
-          current.persistence?.sessionId !== plan.sessionId ||
-          this.runs.hasRun(sourceId) ||
-          launch.provider !== plan.provider ||
-          launch.cwd !== config.cwd ||
-          launch.model !== config.model ||
-          env?.[ACCOUNT_PROFILE_ENV] !== undefined
-        )
-          throw new Error("The original lead changed during account rollover.");
+        const assertSourceUnchanged = () => {
+          if (
+            this.agents.get(sourceId) !== current ||
+            current.updatedAt.getTime() !== plan.updatedAt ||
+            current.persistence?.sessionId !== plan.sessionId ||
+            this.runs.hasRun(sourceId) ||
+            launch.provider !== plan.provider ||
+            launch.cwd !== config.cwd ||
+            launch.model !== config.model ||
+            env?.[ACCOUNT_PROFILE_ENV] !== undefined
+          )
+            throw new Error("The original lead changed during account rollover.");
+        };
+        assertSourceUnchanged();
         const routing = this.leadAccountRouting;
         const policy = await routing?.resolvePolicy(workspaceId, plan.provider);
         if (
@@ -12466,7 +12578,8 @@ export class AgentManager {
           generalEnabled: this.paseoToolsEnabled && isPaseoToolPolicyEnabled(paseoToolPolicy),
           voiceActive,
           tokens: this.mcpTokenRegistry,
-          ownerLinkedToolApproval: (stillCurrent) => this.approveOwnerLinkedTool(agentId, stillCurrent),
+          ownerLinkedToolApproval: (stillCurrent) =>
+            this.approveOwnerLinkedTool(agentId, stillCurrent),
         }),
         purpose,
       ),
@@ -12614,16 +12727,18 @@ export class AgentManager {
       // launchAgent discards this open when the wrap is refused, so a running session keeps its tools.
       if (wrap) await requireLaunchWrap(client);
     }
-    const context: AgentLaunchContext = {
-      agentId,
-      ...(this.paseoHome && opening?.workspaceId && !opening.internal
+    const imageContext = () =>
+      this.paseoHome && opening?.workspaceId && !opening.internal
         ? {
             images: createProviderImageStore({
               cwd: this.paseoHome,
               workspaceId: opening.workspaceId,
             }),
           }
-        : {}),
+        : {};
+    const context: AgentLaunchContext = {
+      agentId,
+      ...imageContext(),
       wrap,
       ...pluginPromptContext(appendSystemPrompt),
       mcpServers,

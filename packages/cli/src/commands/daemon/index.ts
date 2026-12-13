@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { startCommand, daemonRunCommand } from "./start.js";
+import { projectStorageInspectCommand } from "./project-storage-inspect.js";
 import { daemonStatusCommand } from "./status.js";
 import { daemonStopCommand } from "./stop.js";
 import { daemonRestartCommand } from "./restart.js";
@@ -16,6 +17,7 @@ export function createDaemonCommand(): Command {
     startCommand(),
     daemonRunCommand(),
     daemonStatusCommand(),
+    projectStorageInspectCommand(),
     daemonStopCommand(),
     daemonRestartCommand(),
     daemonReloadCommand(),

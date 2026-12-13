@@ -79,6 +79,7 @@ export interface CreateAgentFromSessionInput {
 
 export interface CreateAgentFromMcpInput {
   kind: "mcp";
+  reservedAgentId?: string;
   provider: string;
   title: string;
   initialPrompt?: string;
@@ -186,7 +187,7 @@ export async function createAgentCommand(
 
   const snapshot = await dependencies.agentManager.createAgent(
     resolved.config,
-    input.kind === "session" ? input.agentId : undefined,
+    input.kind === "session" ? input.agentId : input.reservedAgentId,
     resolved.createOptions,
   );
 
@@ -198,22 +199,7 @@ export async function createAgentCommand(
   if (input.kind === "mcp") {
     input.onCreated?.({ agentId: snapshot.id, createdWorktree: resolved.createdWorktree ?? null });
   }
-  const notification =
-    input.kind === "mcp" &&
-    input.notifyOnFinish &&
-    input.callerAgentId &&
-    resolved.prompt !== undefined
-      ? await requireFinishSubscriptions(dependencies).register(
-          {
-            childAgentId: snapshot.id,
-            callerAgentId: input.callerAgentId,
-            requireParentOwnership: !(input.detached ?? false),
-          },
-          true,
-          input.managementAssignment ? { leadToWorker: input.managementAssignment } :
-            input.remoteManagementAssignment ? { remoteLeadToWorker: input.remoteManagementAssignment } : undefined,
-        )
-      : undefined;
+  const notification = await registerCreateNotification(dependencies, input, resolved, snapshot.id);
 
   if (resolved.prompt !== undefined) {
     const sendResult = await (async () => {
@@ -223,7 +209,11 @@ export async function createAgentCommand(
       await notification?.reject();
       throw error;
     });
-    if (input.kind === "mcp" && (input.managementAssignment || input.remoteManagementAssignment) && !sendResult.started)
+    if (
+      input.kind === "mcp" &&
+      (input.managementAssignment || input.remoteManagementAssignment) &&
+      !sendResult.started
+    )
       await notification?.reject();
     else notification?.accept();
     initialPromptStarted = sendResult.started;
@@ -238,6 +228,33 @@ export async function createAgentCommand(
     initialPromptError,
     ...(resolved.createdWorktree ? { createdWorktree: resolved.createdWorktree } : {}),
   };
+}
+
+async function registerCreateNotification(
+  dependencies: CreateAgentCommandDependencies,
+  input: CreateAgentCommandInput,
+  resolved: ResolvedCreateAgent,
+  agentId: string,
+) {
+  if (
+    input.kind !== "mcp" ||
+    !input.notifyOnFinish ||
+    !input.callerAgentId ||
+    resolved.prompt === undefined
+  )
+    return undefined;
+  const remote = input.remoteManagementAssignment
+    ? { remoteLeadToWorker: input.remoteManagementAssignment }
+    : undefined;
+  return requireFinishSubscriptions(dependencies).register(
+    {
+      childAgentId: agentId,
+      callerAgentId: input.callerAgentId,
+      requireParentOwnership: !(input.detached ?? false),
+    },
+    true,
+    input.managementAssignment ? { leadToWorker: input.managementAssignment } : remote,
+  );
 }
 
 async function resolveSessionCreateAgent(
@@ -369,6 +386,7 @@ async function resolveMcpCreateAgent(
       resolvedProviderOptions: resolvedCreateConfig.providerOptions,
     }),
     createOptions: {
+      requireUnusedId: input.reservedAgentId !== undefined,
       ...(Object.keys(intent.labels).length > 0 ? { labels: intent.labels } : {}),
       workspaceId: intent.workspaceId,
       owner: input.owner,

@@ -151,6 +151,14 @@ export const PASEO_TOOL_CATALOG = {
       outputFields: ["agentId", "status", "currentModeId", "cwd"],
     },
   },
+  manage_local_workflow: {
+    label: "Manage local workflow",
+    completedLabel: "Updated local workflow",
+    detail: {
+      inputOrder: ["request"],
+      outputFields: ["workflowId", "paused", "awaitingConfirmation"],
+    },
+  },
   send_agent_prompt: {
     label: "Send message",
     completedLabel: "Sent message",

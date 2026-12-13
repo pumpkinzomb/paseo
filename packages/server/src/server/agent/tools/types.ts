@@ -18,6 +18,8 @@ export class PaseoToolInputError extends Error {
 }
 
 export interface PaseoToolExecutionContext {
+  /** Daemon-internal, local worker creation only; never read from tool arguments. */
+  coordinatorReservedAgentId?: string;
   signal?: AbortSignal;
   sendUpdate?: (update: PaseoToolResult) => void;
 }

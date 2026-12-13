@@ -42,6 +42,18 @@ Choose different agents for making and judging a change:
 
 The reviewer sees the worker's files in a fresh conversation. Use profiles from different providers when you want another model's judgment.
 
+## Coordinate an opt-in research plan
+
+Use `manage_local_workflow` from a Lead's workspace to plan parallel research
+or review and join the results. Planning never starts workers. Advance the plan
+explicitly; after reviewing a worker's result, accept that exact attempt to
+release dependent steps. A finished turn does not itself accept a step.
+
+Pausing stops new reservations but does not interrupt existing sessions.
+If a launch acknowledgement is lost, the next advance looks for the reserved
+worker rather than starting it again. Normal delegation, approval, and
+session controls stay available outside the plan.
+
 ## Send a prompt to another agent
 
 Agents can prompt each other by **agent ID**, the identifier Paseo uses to address a specific agent. They can communicate across workspaces on the same host, including with agents they did not launch.
