@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   legacyAgentNotificationToolCall,
   buildPaseoToolDisplay,
+  getPaseoToolActionLabel,
   getPaseoToolTargetAgentId,
   MAX_SUMMARY_CHARS,
   PASEO_TOOL_NAMES,
@@ -51,6 +52,28 @@ describe("Paseo tool display", () => {
     ["browser_resize", { width: 800, height: 600 }, "Resize browser", "800×600"],
   ])("presents %s with a fixed label and its context", (tool, input, label, summary) => {
     expect(display(`mcp__paseo__${tool}`, input)).toEqual({ displayName: label, summary });
+  });
+
+  it.each([
+    ["complete_task", "Declare task complete", "Declared task complete"],
+    ["inspect_local_project", "Inspect local project", "Inspected local project"],
+    ["run_reviewed_workspace_command", "Run reviewed command", "Ran reviewed command"],
+    ["post_passive_lead_note", "Post Lead note", "Posted Lead note"],
+    ["list_passive_lead_notes", "List Lead notes", "Listed Lead notes"],
+    [
+      "archive_completed_workspace_checkout",
+      "Archive completed checkout",
+      "Archived completed checkout",
+    ],
+    ["list_provider_sessions", "List provider sessions", "Listed provider sessions"],
+    ["update_delegated_remote_agent", "Update remote agent", "Updated remote agent"],
+    ["list_management_outcomes", "List worker outcomes", "Listed worker outcomes"],
+    ["acknowledge_management_outcome", "Acknowledge worker outcome", "Acknowledged worker outcome"],
+    ["review_remote_permission", "Review worker permission", "Reviewed worker permission"],
+    ["delegate_project_worker", "Delegate project work", "Delegated project work"],
+  ])("labels %s in the timeline and completed action summary", (tool, label, completedLabel) => {
+    expect(display(`mcp__paseo__${tool}`, {})?.displayName).toBe(label);
+    expect(getPaseoToolActionLabel(`paseo_remote.${tool}`)).toBe(completedLabel);
   });
 
   it("omits the summary when a call has no context", () => {

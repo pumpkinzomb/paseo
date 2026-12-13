@@ -184,6 +184,12 @@ export const PASEO_TOOL_CATALOG = {
     context: fieldOrTargetAgent("name"),
     detail: { inputOrder: AGENT_FIELDS },
   },
+  update_delegated_remote_agent: {
+    label: "Update remote agent",
+    completedLabel: "Updated remote agent",
+    context: targetAgent(),
+    detail: { inputOrder: ["agentId", "serverId", "provider", "settings"] },
+  },
   set_agent_mode: {
     label: "Set agent mode",
     completedLabel: "Set agent mode",
@@ -201,6 +207,35 @@ export const PASEO_TOOL_CATALOG = {
     completedLabel: "Archived agent",
     context: targetAgent(),
     detail: { inputOrder: ["agentId"] },
+  },
+  delegate_project_worker: {
+    label: "Delegate project work",
+    completedLabel: "Delegated project work",
+    context: field("title"),
+    detail: {
+      promptField: "initialPrompt",
+      inputOrder: ["title", "serverId", "workspaceId", "provider"],
+      outputFields: ["agentId", "serverId", "currentModeId"],
+    },
+  },
+  post_passive_lead_note: {
+    label: "Post Lead note",
+    completedLabel: "Posted Lead note",
+    detail: { promptField: "text", inputOrder: ["recipientId", "serverId", "noteId"] },
+  },
+  list_passive_lead_notes: {
+    label: "List Lead notes",
+    completedLabel: "Listed Lead notes",
+    detail: { inputOrder: ["offset"] },
+  },
+  list_management_outcomes: {
+    label: "List worker outcomes",
+    completedLabel: "Listed worker outcomes",
+  },
+  acknowledge_management_outcome: {
+    label: "Acknowledge worker outcome",
+    completedLabel: "Acknowledged worker outcome",
+    detail: { inputOrder: ["outcomeId"] },
   },
   list_project_leads: {
     label: "List managed project Leads",
@@ -241,6 +276,13 @@ export const PASEO_TOOL_CATALOG = {
     detail: { inputOrder: ["agentId", "requestId", "response"] },
   },
 
+  review_remote_permission: {
+    label: "Review worker permission",
+    completedLabel: "Reviewed worker permission",
+    context: targetAgent(),
+    detail: { inputOrder: ["agentId", "serverId", "requestId", "decision"] },
+  },
+
   // Workspaces and scripts
   create_workspace: {
     label: "Create workspace",
@@ -261,6 +303,17 @@ export const PASEO_TOOL_CATALOG = {
     completedLabel: "Updated workspace",
     context: field("title", "workspaceId"),
     detail: { inputOrder: ["title", "workspaceId", "metadata"] },
+  },
+  inspect_local_project: {
+    label: "Inspect local project",
+    completedLabel: "Inspected local project",
+    context: field("project"),
+    detail: { inputOrder: ["project", "maxEntries"] },
+  },
+  run_reviewed_workspace_command: {
+    label: "Run reviewed command",
+    completedLabel: "Ran reviewed command",
+    detail: { inputOrder: ["projectTaskId", "command"] },
   },
   edit_delegated_workspace_file: {
     label: "Edit delegated workspace file",
@@ -285,6 +338,30 @@ export const PASEO_TOOL_CATALOG = {
     label: "Inspect cleanup candidates",
     completedLabel: "Inspected cleanup candidates",
     detail: { inputOrder: ["limit", "afterWorkspaceId"], outputFields: ["candidates"] },
+  },
+  complete_task: {
+    label: "Declare task complete",
+    completedLabel: "Declared task complete",
+    context: field("workspaceId"),
+    detail: {
+      inputOrder: ["workspaceId", "headSha", "sourceWorkspaceId", "evidenceId", "reviewedBaseSha"],
+    },
+  },
+  archive_completed_workspace_checkout: {
+    label: "Archive completed checkout",
+    completedLabel: "Archived completed checkout",
+    context: field("workspaceId"),
+    detail: {
+      inputOrder: [
+        "workspaceId",
+        "serverId",
+        "projectId",
+        "sourceWorkspaceId",
+        "headSha",
+        "baseSha",
+      ],
+      outputFields: ["archived", "removedDirectory"],
+    },
   },
   archive_workspace_conversation: {
     label: "Archive workspace conversation",
@@ -459,6 +536,12 @@ export const PASEO_TOOL_CATALOG = {
     completedLabel: "Listed models",
     context: field("provider"),
     detail: { inputOrder: ["provider"] },
+  },
+  list_provider_sessions: {
+    label: "List provider sessions",
+    completedLabel: "Listed provider sessions",
+    context: field("providers"),
+    detail: { inputOrder: ["providers", "cwd", "query", "limit"] },
   },
   list_profiles: { label: "List profiles", completedLabel: "Listed profiles" },
   inspect_provider: {
