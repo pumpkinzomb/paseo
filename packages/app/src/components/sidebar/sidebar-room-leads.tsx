@@ -1,7 +1,4 @@
-import {
-  isArchivedUnverifiedTask,
-  retiredDelegatedTask as isRetiredDelegatedTask,
-} from "@/components/sidebar/task-lifecycle";
+import { retiredDelegatedTask as isRetiredDelegatedTask } from "@/components/sidebar/task-lifecycle";
 import { Trash2 } from "lucide-react-native";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { DensityIcon } from "@/components/ui/density-icon";
@@ -46,11 +43,7 @@ import {
   deriveSidebarStateBucket,
 } from "@/utils/sidebar-agent-state";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
-import {
-  SidebarSubSessionGroup,
-  ArchivedSubSessionRow,
-  SidebarArchivedTaskHistory,
-} from "./sidebar-sub-session-group";
+import { SidebarSubSessionGroup } from "./sidebar-sub-session-group";
 import { useSidebarRoomWork } from "./sidebar-room-work-context";
 import { SidebarOwnershipReviewRow } from "./sidebar-ownership-review-row";
 import { partitionRoomWork, leadCollapseKey } from "./sidebar-sub-sessions";
@@ -177,30 +170,6 @@ export function SidebarRoomLeads({
     workspaceId,
   );
   const recoveryItems = [...partition.unassigned, ...unclassified];
-  const sessionArchives = archivedSubSessions.filter(
-    (item) =>
-      !assistantTree ||
-      (item.workspacePurpose !== "source" && (item.agentId !== null || item.sessionCount !== 0)),
-  );
-  const uncertainArchives = assistantTree
-    ? sessionArchives.filter((item) => item.agentId === null)
-    : [];
-  const archivePartition = partitionRoomWork(
-    serverId,
-    leads,
-    sessionArchives.filter((item) => !uncertainArchives.includes(item)),
-    workspaceId,
-  );
-  const recoveryArchives = [...archivePartition.unassigned, ...uncertainArchives].filter(
-    (item) =>
-      !isRetiredDelegatedTask(
-        item,
-        serverId,
-        item.workspaceId,
-        workspaceId,
-        entries.get(`${serverId}:${item.workspaceId}`),
-      ),
-  );
   const renderRoomRow = useCallback(
     (placement: SidebarWorkspacePlacement, ownershipUnresolved = false) => {
       const entry = entries.get(placement.workspaceKey);
@@ -224,48 +193,32 @@ export function SidebarRoomLeads({
   const retry = useCallback(() => {
     void refetch();
   }, [refetch]);
-  const renderRecoveryArchive = (item: Archived) => (
-    <SidebarOwnershipReviewRow key={item.workspaceId} id={`${serverId}:${item.workspaceId}`}>
-      <ArchivedSubSessionRow
-        serverId={serverId}
-        parentWorkspaceId={workspaceId}
-        subSession={item}
-        historyRecord={!item.agentId}
-        scopedDeletion
-      />
-    </SidebarOwnershipReviewRow>
-  );
-  let recovery: ReactNode = null;
-  if (recoveryItems.length || recoveryArchives.length)
-    recovery = assistantTree ? (
+  // The assistant room sidebar only classifies current work. Archived
+  // records remain in the Archive surface, with their persisted association.
+  // A missing historical worker ID is not evidence of a missing lead.
+  const recovery = assistantTree ? (
+    recoveryItems.length > 0 && (
       <View testID={`sidebar-room-recovery-${serverId}:${workspaceId}`}>
         {recoveryItems.map(({ placement }) => (
           <SidebarOwnershipReviewRow key={placement.workspaceKey} id={placement.workspaceKey}>
             {renderRoomRow(placement, true)}
           </SidebarOwnershipReviewRow>
         ))}
-        {recoveryArchives
-          .filter((item) => !isArchivedUnverifiedTask(item))
-          .map(renderRecoveryArchive)}
-        <SidebarArchivedTaskHistory
-          groupKey={`${serverId}:${workspaceId}:recovery`}
-          archives={recoveryArchives.filter(isArchivedUnverifiedTask)}
-          renderArchive={renderRecoveryArchive}
-        />
       </View>
-    ) : (
-      <SidebarSubSessionGroup
-        serverId={serverId}
-        parentKey={`${serverId}:${workspaceId}`}
-        parentName={parentName}
-        subSessions={partition.unassigned.map((item) => item.placement)}
-        archivedSubSessions={archivePartition.unassigned}
-        workspaceEntriesByKey={entries}
-        renderRow={renderRow}
-        strictWorkspaceScope
-        allowBulkDeletion={false}
-      />
-    );
+    )
+  ) : partition.unassigned.length > 0 || archivedSubSessions.length > 0 ? (
+    <SidebarSubSessionGroup
+      serverId={serverId}
+      parentKey={`${serverId}:${workspaceId}`}
+      parentName={parentName}
+      subSessions={partition.unassigned.map((item) => item.placement)}
+      archivedSubSessions={archivedSubSessions}
+      workspaceEntriesByKey={entries}
+      renderRow={renderRow}
+      strictWorkspaceScope
+      allowBulkDeletion={false}
+    />
+  ) : null;
   return (
     <>
       {query.available ? (
@@ -280,9 +233,7 @@ export function SidebarRoomLeads({
               subSessions={(partition.byLead.get(conversation.logicalId) ?? []).map(
                 (item) => item.placement,
               )}
-              archivedSubSessions={
-                archivePartition.byLead.get(conversation.logicalId) ?? EMPTY_ARCHIVED
-              }
+              archivedSubSessions={archivedSubSessions}
               workspaceEntriesByKey={entries}
               renderRow={renderRoomRow}
             />
@@ -531,9 +482,6 @@ function LeadRow({
       .map((item) => item.workspaceId),
   ]);
   const subSessions = allSubSessions.filter((item) => !retiredWorkspaceIds.has(item.workspaceId));
-  const archivedSubSessions = allArchivedSubSessions.filter(
-    (item) => !retiredWorkspaceIds.has(item.workspaceId),
-  );
   const children = allChildren.filter(
     (agent) => !agent.workspaceId || !retiredWorkspaceIds.has(agent.workspaceId),
   );
@@ -557,10 +505,7 @@ function LeadRow({
   // A task folder and a session are different: a shared folder can contain several named
   // staff, and an individual's task folder can still be useful beside their conversation.
   // Preserve the existing workspace projection, but never let it consume explicit children.
-  const representedWorkspaceIds = new Set([
-    ...subSessions.map((item) => item.workspaceId),
-    ...archivedSubSessions.map((item) => item.workspaceId),
-  ]);
+  const representedWorkspaceIds = new Set(subSessions.map((item) => item.workspaceId));
   const leadAgentIds = new Set(conversation.segments.map((lead) => lead.agentId));
   const namedChildren = new Set(
     children
@@ -595,12 +540,7 @@ function LeadRow({
   ];
   const workBucket = aggregateSidebarStateBuckets(delegatedBuckets);
   const count =
-    direct.length +
-    subSessions.filter((item) => !directWorkspaceIds.has(item.workspaceId)).length +
-    archivedSubSessions.filter(
-      (item) =>
-        !directWorkspaceIds.has(item.workspaceId) && ((item.sessionCount ?? 0) > 0 || item.agentId),
-    ).length;
+    direct.length + subSessions.filter((item) => !directWorkspaceIds.has(item.workspaceId)).length;
   return (
     <>
       <View style={[styles.row, selected && styles.selected]}>
@@ -673,7 +613,6 @@ function LeadRow({
           groupKey={`${serverId}:${workspaceId}:lead:${conversation.logicalId}`}
           parentName={descriptor.label}
           subSessions={subSessions}
-          archivedSubSessions={archivedSubSessions}
           workspaceEntriesByKey={workspaceEntriesByKey}
           renderRow={renderRow}
           activeAgentRows={directRows(false)}

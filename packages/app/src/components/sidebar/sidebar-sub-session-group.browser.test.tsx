@@ -840,11 +840,11 @@ describe("logical lead task hierarchy", () => {
     expect(testElement(lead, "row-env")).toBeTruthy();
     const recovery = testElement(container, "sidebar-room-recovery-host:parent");
     expect(recovery.textContent).not.toContain("need their lead or workspace purpose");
-    expect(testElement(recovery, "sidebar-ownership-review-host:unknown-zero")).toBeTruthy();
+    expect(testElement(recovery, "sidebar-ownership-review-host:recovery-unassigned")).toBeTruthy();
     expect(lead.querySelector('[data-testid^="sidebar-ownership-review-"]')).toBeNull();
   });
 
-  it("removes only verified retired delegated rows counts and actions while blocked cleanup remains", async () => {
+  it("omits archived rows and counts but preserves active blocked work", async () => {
     const { container, records, archive, redraw } = await mountLeads();
     const journal: WorkspaceTaskFinalization = {
       id: "review",
@@ -932,22 +932,20 @@ describe("logical lead task hierarchy", () => {
       container,
       "sidebar-sub-sessions-done-toggle-host:parent:lead:logical-a",
     );
-    expect(done.textContent).toBe("Done (2)");
+    expect(done.textContent).toBe("Done (1)");
     act(() => done.click());
     expect(container.querySelector('[data-testid="row-owned-1"]')).toBeNull();
     expect(
       container.querySelector('[data-testid="sidebar-archived-sub-session-host:retired-history"]'),
     ).toBeNull();
     expect(testElement(container, "row-owned-2")).toBeTruthy();
-    expect(testElement(container, "sidebar-archived-sub-session-host:user-history")).toBeTruthy();
+    for (const id of ["user-history", "blocked-history"]) {
+      expect(
+        container.querySelector(`[data-testid="sidebar-archived-sub-session-host:${id}"]`),
+      ).toBeNull();
+    }
     expect(container.querySelector('[data-testid="task-finalization-retired-history"]')).toBeNull();
-    expect(testElement(container, "task-finalization-blocked-history").textContent).toContain(
-      "Cleanup blocked",
-    );
-    expect(actions.bulkScopes).toHaveBeenLastCalledWith("host", "parent", [
-      "owned-2",
-      "user-history",
-    ]);
+    expect(actions.bulkScopes).toHaveBeenLastCalledWith("host", "parent", ["owned-2"]);
     expect(testElement(container, "sidebar-room-workspace-avatar-source")).toBeTruthy();
     records[0]!.taskFinalization = { ...journal, phase: "blocked" };
     archive.push({
@@ -1203,33 +1201,44 @@ describe("logical lead task hierarchy", () => {
     expect(actions.removeLead).toHaveBeenCalledExactlyOnceWith("host", "lead-a", "parent");
     expect(actions.remove).not.toHaveBeenCalled();
   });
-  it("also collapses archived tasks with unassigned recovery ownership", async () => {
-    const { container, archive, redraw } = await mountLeads(320, false, true);
-    archive.push({
-      workspaceId: "old-recovery-task",
-      name: "Old recovery task",
-      workspacePurpose: "task",
+  it("hides archives without workers even when their room lead is valid or missing", async () => {
+    const { container, archive, redraw } = await mountLeads(320);
+    const archiveFixture = {
+      name: "Previously archived task",
+      workspacePurpose: "task" as const,
       archivedAt: "2026-11-14T00:00:00Z",
-      agentId: "old-recovery-agent",
-      sessionCount: 1,
-    });
+      agentId: null,
+      sessionCount: 0,
+    };
+    const owner = {
+      serverId: "host",
+      roomWorkspaceId: "parent",
+      logicalId: "logical-a",
+      anchorAgentId: "lead-a",
+    };
+    archive.push(
+      { ...archiveFixture, workspaceId: "owned-archive", leadAssociation: owner },
+      { ...archiveFixture, workspaceId: "unassigned-archive" },
+    );
     redraw();
-    const recovery = testElement(container, "sidebar-room-recovery-host:parent");
-    const row = '[data-testid="sidebar-archived-sub-session-host:old-recovery-task"]';
-    expect(recovery.querySelector(row)).toBeNull();
-    const toggle = testElement(
-      recovery,
-      "sidebar-archived-task-history-toggle-host:parent:recovery",
-    );
-    act(() => toggle.click());
-    expect(recovery.querySelector(row)).not.toBeNull();
-    expect(testElement(recovery, "task-finalization-old-recovery-task").textContent).toBe(
-      "Archived · completion not verified",
-    );
-    expect(actions.scopes).toHaveBeenCalledWith("host", "old-recovery-task", {
-      historyScope: { roomWorkspaceId: "parent", leadAssociation: undefined },
-    });
-    expect(actions.remove).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="sidebar-room-recovery-host:parent"]')).toBeNull();
+    for (const id of ["owned-archive", "unassigned-archive"]) {
+      expect(
+        container.querySelector(`[data-testid="sidebar-archived-sub-session-host:${id}"]`),
+      ).toBeNull();
+      expect(
+        container.querySelector(`[data-testid="sidebar-ownership-review-host:${id}"]`),
+      ).toBeNull();
+    }
+    expect(
+      container.querySelector('[data-testid^="sidebar-archived-task-history-toggle-"]'),
+    ).toBeNull();
+    for (const id of ["lead-a", "lead-b"]) {
+      expect(testElement(container, `sidebar-lead-host:${id}`)).toBeTruthy();
+    }
+    expect(
+      archive.find((record) => record.workspaceId === "owned-archive")?.leadAssociation,
+    ).toEqual(owner);
   });
 
   it("keeps each lead's Done toggle and deletion target list independent", async () => {
@@ -1261,10 +1270,14 @@ describe("logical lead task hierarchy", () => {
     expect(testElement(recovery, "sidebar-room-workspace-unknown-zero").textContent).not.toContain(
       "Not started",
     );
-    expect(testElement(recovery, "sidebar-archived-sub-session-host:unknown-history")).toBeTruthy();
-    expect(
-      testElement(recovery, "sidebar-archived-sub-session-host:known-agent-zero"),
-    ).toBeTruthy();
+    for (const id of ["unknown-history", "known-agent-zero"]) {
+      expect(
+        recovery.querySelector(`[data-testid="sidebar-archived-sub-session-host:${id}"]`),
+      ).toBeNull();
+      expect(
+        recovery.querySelector(`[data-testid="sidebar-ownership-review-host:${id}"]`),
+      ).toBeNull();
+    }
     expect(recovery.textContent).not.toContain("Workspace history");
     expect(recovery.textContent).not.toContain("Room workspaces");
     expect(
@@ -1901,19 +1914,18 @@ it("does not surface retired tasks as live Completed work using synthetic direct
   expect(container.querySelector('[data-testid^="sidebar-lead-work-status-"]')).toBeNull();
   for (const helper of archivedDirectory.archivedHelpers)
     expect(container.textContent).not.toContain(helper.title);
-  for (const item of archives)
+  for (const item of archives) {
     expect(
-      testElement(container, `sidebar-archived-sub-session-${serverId}:${item.workspaceId}`),
-    ).toBeTruthy();
-  act(() =>
-    testElement(
-      container,
-      `sidebar-archived-sub-session-${serverId}:${archives[0].workspaceId}`,
-    ).click(),
-  );
-  expect(actions.navigate).toHaveBeenCalledWith({
-    pathname: "/h/[serverId]/history/[agentId]",
-    params: expect.objectContaining({ serverId, agentId: archives[0].agentId, parentWorkspaceId }),
-  });
+      container.querySelector(
+        `[data-testid="sidebar-archived-sub-session-${serverId}:${item.workspaceId}"]`,
+      ),
+    ).toBeNull();
+    expect(
+      container.querySelector(
+        `[data-testid="sidebar-ownership-review-${serverId}:${item.workspaceId}"]`,
+      ),
+    ).toBeNull();
+  }
+  expect(actions.navigate).not.toHaveBeenCalled();
   queryClient.clear();
 });

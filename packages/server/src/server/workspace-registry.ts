@@ -914,6 +914,8 @@ export class FileBackedWorkspaceRegistry
       if (!existing || existing.archivedAt || (canCommit && !canCommit(existing))) return [];
       return [
         {
+          // An archive keeps the original lead association and provenance even
+          // if the archived workspace has no surviving worker conversation.
           ...existing,
           updatedAt: archivedAt,
           archivedAt,

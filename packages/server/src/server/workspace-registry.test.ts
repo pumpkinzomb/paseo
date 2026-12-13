@@ -503,6 +503,46 @@ describe("workspace registries", () => {
     expect(await workspaceRegistry.listAll()).toEqual([]);
   });
 
+  test("retains the exact room lead on an archived task without a worker record", async () => {
+    await workspaceRegistry.initialize();
+    const leadAssociation = {
+      serverId: "owner-host",
+      roomWorkspaceId: "room",
+      logicalId: "lead-conversation",
+      anchorAgentId: "lead-anchor",
+    };
+    const createdAt = "2026-03-01T00:00:00.000Z";
+    const archivedAt = "2026-03-03T00:00:00.000Z";
+    await workspaceRegistry.upsert(
+      createPersistedWorkspaceRecord({
+        workspaceId: "task-workspace",
+        projectId: "project",
+        cwd: "/tmp/task",
+        kind: "local_checkout",
+        displayName: "Task without worker",
+        createdAt,
+        updatedAt: createdAt,
+        parentWorkspaceId: "room",
+        workspacePurpose: "task",
+        creatorAgent: { serverId: "owner-host", agentId: "lead-anchor" },
+        leadAssociation,
+      }),
+    );
+    await workspaceRegistry.archive("task-workspace", archivedAt);
+    const reloaded = new FileBackedWorkspaceRegistry(
+      path.join(tmpDir, "projects", "workspaces.json"),
+      logger,
+    );
+    await reloaded.initialize();
+    expect(await reloaded.listActive()).toEqual([]);
+    expect(await reloaded.get("task-workspace")).toMatchObject({
+      archivedAt,
+      parentWorkspaceId: "room",
+      creatorAgent: { serverId: "owner-host", agentId: "lead-anchor" },
+      leadAssociation,
+    });
+  });
+
   test("preserves the first workspace archive and reports whether a queued archive applied", async () => {
     await workspaceRegistry.initialize();
     await workspaceRegistry.upsert(
