@@ -12,6 +12,7 @@ export interface PaseoToolMetadata {
   /** Only built-in handlers that enforce these effects server-side may set this. */
   readonly runtimeApproval?:
     | "scoped_read"
+    | "session_scoped_read"
     | "scoped_delivery"
     | "sandboxed_workspace"
     | "owner_delegated"
@@ -264,6 +265,7 @@ export const BUILTIN_TOOL_METADATA = {
     permission: "workspace.manage",
   },
   list_project_lead_requests: {
+    runtimeApproval: "session_scoped_read",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.read",
@@ -282,18 +284,26 @@ export const BUILTIN_TOOL_METADATA = {
   unlink_project_lead: { group: "orchestration", scope: "agent", permission: "workspace.manage" },
   report_to_home_lead: { group: "orchestration", scope: "agent", permission: "workspace.write" },
   get_home_lead_report_status: {
+    runtimeApproval: "session_scoped_read",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.read",
   },
   list_linked_lead_reports: {
+    runtimeApproval: "session_scoped_read",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.read",
   },
   report_project_outcome: { group: "orchestration", scope: "agent", permission: "workspace.write" },
-  read_project_memory: { group: "orchestration", scope: "agent", permission: "workspace.read" },
+  read_project_memory: {
+    runtimeApproval: "session_scoped_read",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
   read_project_retrospective: {
+    runtimeApproval: "session_scoped_read",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.read",
@@ -304,6 +314,7 @@ export const BUILTIN_TOOL_METADATA = {
     permission: "workspace.write",
   },
   list_owned_archived_worker_sessions: {
+    runtimeApproval: "session_scoped_read",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.read",
@@ -321,7 +332,12 @@ export const BUILTIN_TOOL_METADATA = {
 
   // Schedules & agent-scoped heartbeats
   create_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
-  list_heartbeats: { group: "schedules", scope: "agent", permission: "automation.manage" },
+  list_heartbeats: {
+    runtimeApproval: "session_scoped_read",
+    group: "schedules",
+    scope: "agent",
+    permission: "automation.manage",
+  },
   pause_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
   resume_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
   create_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },

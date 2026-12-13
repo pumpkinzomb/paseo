@@ -53,6 +53,14 @@ export function runtimePaseoApprovalTools(config: AgentSessionConfig, modeId: st
     const cap = capabilities[tool];
     if (!cap || cap.scope === "top-level") return false;
     if (isReadOnlyDiscovery(tool)) return true;
+    // These direct calls are already filtered to the authenticated session by the
+    // daemon. This does not make them eligible for reviewing another agent's request.
+    if (cap.runtimeApproval === "session_scoped_read")
+      return (
+        cap.scope === "agent" &&
+        ((cap.group === "orchestration" && cap.permission === "workspace.read") ||
+          (cap.group === "schedules" && cap.permission === "automation.manage"))
+      );
     if (cap.runtimeApproval === "project_write_read")
       return modeId === "project-write" && cap.permission === "workspace.read";
     if (cap.runtimeApproval === "sandboxed_workspace")

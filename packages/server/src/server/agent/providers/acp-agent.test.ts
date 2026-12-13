@@ -1752,6 +1752,64 @@ describe("ACPAgentSession Zed parity", () => {
     }
   });
 
+  test.each([
+    ["list_heartbeats", true, true],
+    ["list_linked_lead_reports", true, true],
+    ["delete_heartbeat", true, false],
+    ["list_heartbeats", false, false],
+  ] as const)("handles the Cursor Paseo card for %s with runtime provenance %s", async (tool, bound, automatic) => {
+    const config = withRuntimePaseoMcpServer({
+      config: { provider: "acp", cwd: "/workspace" },
+      agentId: "lead",
+      mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+      mcpAuthToken: bound ? "test-token" : null,
+    });
+    const session = createSessionWithConfig({ usageProvider: "cursor", mcpServers: config.mcpServers });
+    const internals = asInternals<ACPSessionInternals>(session);
+    internals.sessionId = "session-1";
+    internals.activeForegroundTurnId = "turn-1";
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "paseo-tool-1",
+        title: "Paseo built-in tool",
+        kind: "other",
+        status: "pending",
+        rawInput: { providerIdentifier: "paseo", toolName: tool },
+      },
+    });
+    const result = session.requestPermission({
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "paseo-tool-1",
+        title: "Paseo built-in tool",
+        kind: "other",
+        status: "pending",
+      },
+      options: [
+        { optionId: "always", name: "Always", kind: "allow_always" },
+        { optionId: "once", name: "Once", kind: "allow_once" },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    });
+    if (automatic) {
+      await expect(result).resolves.toEqual({ outcome: { outcome: "selected", optionId: "once" } });
+      expect(events.some((event) => event.type === "permission_requested")).toBe(false);
+    } else {
+      const card = await vi.waitFor(() => {
+        const pending = events.find((event) => event.type === "permission_requested");
+        expect(pending).toBeDefined();
+        return pending;
+      });
+      if (card?.type !== "permission_requested") throw new Error("Expected permission request");
+      await session.respondToPermission(card.request.id, { behavior: "deny" });
+      await expect(result).resolves.toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+    }
+  });
+
   test.each(["agent", "plan", "ask"] as const)(
     "uses the live Cursor %s mode for the authenticated workspace runner",
     async (mode) => {

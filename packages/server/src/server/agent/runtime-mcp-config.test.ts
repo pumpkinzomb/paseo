@@ -165,3 +165,47 @@ test.each(["cursor", "claude", "codex"] as const)(
     expect(approved).not.toContain("archive_workspace_conversation");
   },
 );
+
+test.each(["cursor", "claude", "codex", "muse"] as const)(
+  "%s does not prompt for authenticated session-only reads or grant write authority",
+  (provider) => {
+    const config = withRuntimePaseoMcpServer({
+      config: { ...BASE_CONFIG, provider },
+      agentId: "session-reader",
+      mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+      mcpAuthToken: "test-auth",
+    });
+    const tools = runtimePaseoApprovalTools(config, "agent");
+    for (const name of [
+      "list_heartbeats",
+      "list_project_lead_requests",
+      "get_home_lead_report_status",
+      "list_linked_lead_reports",
+      "read_project_memory",
+      "read_project_retrospective",
+      "list_owned_archived_worker_sessions",
+    ]) {
+      expect(tools).toContain(name);
+      expect(isRuntimePaseoDiscoveryTool(config, "paseo", name)).toBe(false);
+    }
+    for (const name of [
+      "list_schedules",
+      "create_heartbeat",
+      "pause_heartbeat",
+      "resume_heartbeat",
+      "delete_heartbeat",
+      "review_project_retrospective",
+      "respond_to_project_lead_request",
+      "delete_owned_worker_session",
+      "send_terminal_keys",
+      "create_terminal",
+      "set_agent_mode",
+      "respond_to_permission",
+      "browser_evaluate",
+    ])
+      expect(tools).not.toContain(name);
+    expect(
+      runtimePaseoApprovalTools(JSON.parse(JSON.stringify(config)), "agent")
+    ).toEqual([]);
+  }
+);
