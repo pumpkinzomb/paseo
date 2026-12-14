@@ -2,8 +2,10 @@ import type { AgentProvider } from "@getpaseo/protocol/agent-types";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { WorkspaceFileTabTarget } from "@/workspace/file-open";
 
+import type { ForkPresentationRole } from "@/hooks/fork-agent-role";
+
 export interface WorkspaceDraftTabSetup {
-  forkRole?: "lead";
+  forkRole?: ForkPresentationRole;
   conversationReplacementReceipt?: string;
   provider: AgentProvider;
   cwd: string;

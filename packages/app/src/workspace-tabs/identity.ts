@@ -94,7 +94,9 @@ export function normalizeWorkspaceDraftTabSetup(
   return {
     provider,
     cwd,
-    ...(record.forkRole === "lead" ? { forkRole: "lead" as const } : {}),
+    ...(record.forkRole === "lead" || record.forkRole === "coordination-lead"
+      ? { forkRole: record.forkRole }
+      : {}),
     ...(typeof record.conversationReplacementReceipt === "string" &&
     /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(record.conversationReplacementReceipt)
       ? { conversationReplacementReceipt: record.conversationReplacementReceipt }

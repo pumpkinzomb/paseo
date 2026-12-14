@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { forkLeadRole, forkRoleLabels } from "./fork-agent-role";
+import { forkLeadRole, forkRoleLabels, forkRoleMetadata } from "./fork-agent-role";
 import {
   normalizeWorkspaceDraftTabSetup,
   workspaceTabTargetsEqual,
@@ -39,4 +39,31 @@ test("only an independent Lead passes exactly its role through a normalized fork
       { kind: "draft", draftId: "same", setup: { ...setup, forkRole: "lead" } },
     ),
   ).toBe(false);
+});
+
+test("a promoted worker's fork keeps its role without copying labels, links, or authority", () => {
+  const promoted = {
+    workspaceId: "docs",
+    labels: { "paseo.parent-agent-id": "lead", "paseo.parent-server-id": "host" },
+    metadata: { "paseo.coordination-role": "lead", "paseo.project-lead-links.v1": ["other"] },
+  };
+  const forkRole = forkLeadRole(promoted);
+  expect(forkRole).toBe("coordination-lead");
+  expect(forkRoleLabels(forkRole)).toEqual({});
+  expect(forkRoleMetadata(forkRole)).toEqual({ metadata: { "paseo.coordination-role": "lead" } });
+  expect(forkRoleMetadata(forkRole, { draft: true })).toEqual({
+    metadata: { draft: true, "paseo.coordination-role": "lead" },
+  });
+  expect(
+    normalizeWorkspaceDraftTabSetup({
+      forkRole,
+      provider: "cursor",
+      cwd: "/docs",
+      providerOptions: {},
+    })?.forkRole,
+  ).toBe("coordination-lead");
+  expect(forkLeadRole({ ...promoted, owner: "parent" })).toBeUndefined();
+  expect(
+    forkLeadRole({ ...promoted, metadata: { "paseo.coordination-role": "worker" } }),
+  ).toBeUndefined();
 });

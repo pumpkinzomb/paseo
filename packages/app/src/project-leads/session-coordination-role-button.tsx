@@ -6,13 +6,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { toErrorMessage } from "@/utils/error-messages";
 
-const roleKey = "paseo.coordination-role";
-
-function isLeadRole(agent: { metadata?: Record<string, unknown>; labels: Record<string, string> }) {
-  const saved = agent.metadata?.[roleKey];
-  if (saved === "lead" || saved === "worker") return saved === "lead";
-  return agent.labels["paseo.role"] === "assistant" && !agent.labels["paseo.parent-agent-id"];
-}
+import { coordinationRoleKey as roleKey, isCoordinationLead } from "@/hooks/fork-agent-role";
 
 export function SessionCoordinationRoleButton({
   serverId,
@@ -27,7 +21,7 @@ export function SessionCoordinationRoleButton({
   const { t } = useTranslation();
   const toast = useToast();
   const [changing, setChanging] = useState(false);
-  const lead = agent ? isLeadRole(agent) : false;
+  const lead = agent ? isCoordinationLead(agent) : false;
   const nextRole = lead ? "worker" : "lead";
   const label = t(lead ? "projectLeads.switchToWorker" : "projectLeads.switchToLead");
   const change = useStableEvent(async () => {

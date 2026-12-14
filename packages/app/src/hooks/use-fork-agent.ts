@@ -8,7 +8,12 @@ import type { WorkspaceComposerAttachment } from "@/attachments/types";
 import type { AssistantForkTarget } from "@/components/assistant-fork-menu";
 import type { ToastApi } from "@/components/toast-host";
 import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
-import { forkLeadRole, forkRoleLabels } from "./fork-agent-role";
+import {
+  forkLeadRole,
+  forkRoleLabels,
+  forkRoleMetadata,
+  type ForkPresentationRole,
+} from "./fork-agent-role";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useHostFeature } from "@/runtime/host-features";
 import { assertUserBranchBoundary } from "@/agent-stream/user-message-branch";
@@ -98,7 +103,7 @@ function buildChatHistoryAttachment(input: {
 
 function buildForkDraftSetup(
   agent: ForkAgentSource,
-  role: "lead" | undefined,
+  role: ForkPresentationRole | undefined,
 ): WorkspaceDraftTabSetup | undefined {
   if (!agent.provider) {
     return undefined;
@@ -108,7 +113,7 @@ function buildForkDraftSetup(
     provider: agent.provider,
     cwd: agent.cwd,
     ...(role ? { forkRole: role } : {}),
-    modeId: role ? null : (agent.currentModeId ?? agent.runtimeInfo?.modeId ?? null),
+    modeId: role === "lead" ? null : (agent.currentModeId ?? agent.runtimeInfo?.modeId ?? null),
     model: agent.model ?? agent.runtimeInfo?.model ?? null,
     thinkingOptionId: agent.thinkingOptionId ?? agent.runtimeInfo?.thinkingOptionId ?? null,
     providerOptions: role ? {} : { ...agent.options },
@@ -139,7 +144,7 @@ async function rerollPlainConversation({
   agentId: string;
   workspaceId?: string;
   draftSetup?: WorkspaceDraftTabSetup;
-  role?: "lead";
+  role?: ForkPresentationRole;
   boundary: ForkAgentRequest["boundary"];
   draftText?: string;
   unavailable: string;
@@ -173,6 +178,7 @@ async function rerollPlainConversation({
     ...(draftSetup.model ? { model: draftSetup.model } : {}),
     workspaceId,
     ...forkRoleLabels(role),
+    ...forkRoleMetadata(role),
     initialPrompt: draftText,
     clientMessageId: generateMessageId(),
     conversationReplacementReceipt: payload.replacementReceipt,

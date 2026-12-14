@@ -1,4 +1,5 @@
 import React, { useSyncExternalStore } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, expect, it, vi } from "vitest";
@@ -18,7 +19,17 @@ const runtime = vi.hoisted(() => ({
   dismissToast: vi.fn(),
 }));
 vi.mock("@/runtime/host-runtime", () => ({
-  getHostRuntimeStore: () => ({ acquireDirectoryDemand: runtime.demands }),
+  useHostRuntimeClient: () => null,
+  useHosts: () => [],
+  useHostRuntimeSnapshot: () => null,
+  useHostRuntimeConnectionStatus: () => "online",
+  useHostRuntimeConnectionStatuses: () => ({}),
+  useHostRuntimeIsDirectoryLoading: () => false,
+  useHostRegistryLoaded: () => true,
+  getHostRuntimeStore: () => ({
+    acquireDirectoryDemand: runtime.demands,
+    subscribeAll: () => () => {},
+  }),
   useHostRuntimeIsConnected: () =>
     useSyncExternalStore(
       (fn) => {
@@ -34,14 +45,17 @@ vi.mock("@/runtime/host-features", () => ({
 }));
 vi.mock("./maintenance-lead-row", () => ({ MaintenanceLeadRow: () => null }));
 vi.mock("./use-remote-roster", () => ({ useRemoteRoster: () => [] }));
-vi.mock("@/contexts/toast-context", () => ({ useToast: () => ({ error: vi.fn(), show: runtime.showToast }) }));
+vi.mock("@/contexts/toast-context", () => ({
+  useToast: () => ({ error: vi.fn(), show: runtime.showToast }),
+}));
 vi.mock("@/utils/navigate-to-agent", () => ({ navigateToAgent: runtime.navigate }));
 vi.mock("react-i18next", async (original) => ({
   ...(await original<typeof import("react-i18next")>()),
   useTranslation: () => ({
     t: (key: string, vars?: { count?: number; lead?: string }) => {
       if (key === "projectLeads.pendingApprovals") return `승인 대기 ${vars?.count}건`;
-      if (key === "projectLeads.linkedApprovalNotice") return `연결된 리드 · 승인 대기 ${vars?.count}건`;
+      if (key === "projectLeads.linkedApprovalNotice")
+        return `연결된 리드 · 승인 대기 ${vars?.count}건`;
       if (key === "projectLeads.title") return "관리 리드";
       if (key === "projectLeads.unlink") return `연결 해제 ${vars?.lead}`;
       return key;
@@ -114,9 +128,11 @@ it("shows the local linked team's count in the real Lead picker without forwardi
   const unrelated = request("unrelated", "다른 리드");
   setRequests(unrelated);
   render(
-    <CoreRegistriesProvider>
-      <ProjectLeadsTrack serverId={host} agentId={supervisor.id} />
-    </CoreRegistriesProvider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <CoreRegistriesProvider>
+        <ProjectLeadsTrack serverId={host} agentId={supervisor.id} />
+      </CoreRegistriesProvider>
+    </QueryClientProvider>,
   );
   const toggle = screen.getByTestId("project-leads-track");
   expect(toggle.getAttribute("aria-label")).not.toContain("승인 대기");
@@ -162,4 +178,35 @@ it("shows the local linked team's count in the real Lead picker without forwardi
   });
   expect(screen.queryByTestId("linked-project-lead:편집 리드")).toBeNull();
   expect(toggle.getAttribute("aria-label")).not.toContain("승인 대기");
+});
+
+it("opens the common Lead panel on a promoted session and lists only its promoted reports", async () => {
+  vi.stubGlobal("React", React);
+  const parent = member("총괄");
+  const promoted = (id: string, parentId: string): Agent => ({
+    ...member(id, parentId),
+    metadata: { "paseo.coordination-role": "lead" },
+  });
+  const manager = promoted("승격 리드", parent.id);
+  const child = promoted("승격 리드의 하위 리드", manager.id);
+  const unrelated = promoted("다른 하위 리드", parent.id);
+  const worker = member("일반 서브", manager.id);
+  const agents = [parent, manager, child, unrelated, worker];
+  const store = useSessionStore.getState();
+  store.initializeSession(host, null);
+  store.setAgents(host, new Map(agents.map((agent) => [agent.id, agent])));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CoreRegistriesProvider>
+        <ProjectLeadsTrack serverId={host} agentId={manager.id} />
+      </CoreRegistriesProvider>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByTestId("project-leads-track"));
+  expect(screen.getByText(/총괄/)).toBeTruthy();
+  await userEvent.click(screen.getByTestId(`coordinated-project-lead:${child.id}`));
+  expect(runtime.navigate).toHaveBeenCalledWith({ serverId: host, agentId: child.id });
+  expect(screen.queryByTestId(`coordinated-project-lead:${unrelated.id}`)).toBeNull();
+  expect(screen.queryByTestId(`coordinated-project-lead:${worker.id}`)).toBeNull();
+  expect(screen.queryByText("projectLeads.link")).toBeNull();
 });

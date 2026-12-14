@@ -1,4 +1,8 @@
-import { forkRoleLabels } from "@/hooks/fork-agent-role";
+import {
+  forkRoleLabels,
+  forkRoleMetadata,
+  type ForkPresentationRole,
+} from "@/hooks/fork-agent-role";
 import type { ComposerOptionControls } from "@/agent-controls/option-controls";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
@@ -138,7 +142,7 @@ function resolveDraftCreateConfig(input: {
 }
 
 async function submitDraftCreateRequest(input: {
-  forkRole?: "lead";
+  forkRole?: ForkPresentationRole;
   conversationReplacementReceipt?: string;
   draftId: string;
   attempt: { clientMessageId: string };
@@ -204,7 +208,7 @@ async function submitDraftCreateRequest(input: {
       : {}),
     initialPrompt: text,
     clientMessageId: attempt.clientMessageId,
-    ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
+    ...forkRoleMetadata(input.forkRole, composerState.metadata),
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
   };

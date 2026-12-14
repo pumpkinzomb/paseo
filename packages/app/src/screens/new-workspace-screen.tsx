@@ -1,4 +1,4 @@
-import { forkRoleLabels } from "@/hooks/fork-agent-role";
+import { forkRoleLabels, forkRoleMetadata } from "@/hooks/fork-agent-role";
 import { useAddHost } from "@/hosts/add-host";
 import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
 import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/messages";
@@ -545,7 +545,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
         ? { systemPrompt: composerState.selectedSystemPrompt }
         : {}),
     },
-    ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
+    ...forkRoleMetadata(input.forkDraftSetup?.setup.forkRole, composerState.metadata),
     initialPrompt: text,
     clientMessageId: `${input.draftId}:initial-message`,
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
