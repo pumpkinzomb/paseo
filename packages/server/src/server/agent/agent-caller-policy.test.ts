@@ -474,6 +474,18 @@ describe("agent MCP caller authorization policy", () => {
       invoke("run_reviewed_workspace_command", { command: "printf harmless" }),
     ).rejects.toThrow();
     await expect(invoke("archive_agent", { agentId: original.id })).rejects.toThrow();
+    const review = { agentId: original.id, requestId: "old-request", decision: "allow" };
+    const mismatch = /Lead role does not carry delegated review access/;
+    await expect(invoke("review_remote_permission", review)).rejects.toThrow(mismatch);
+    await expect(
+      invoke("review_remote_permission", { ...review, agentId: randomUUID() }),
+    ).rejects.toThrow(mismatch);
+    await expect(
+      h
+        .catalogFor(promoted.id, { ...options, agentCallerBound: false })
+        .executeTool("review_remote_permission", review),
+    ).rejects.not.toThrow(mismatch);
+
     await expect(
       h
         .catalogFor(promoted.id, { ...options, agentCallerBound: false })
@@ -701,6 +713,14 @@ describe("agent MCP caller authorization policy", () => {
     ]);
     expect(await list()).toEqual({ permissions: [] });
     await expect(review(nested.id, "nested")).rejects.toThrow();
+    await expect(
+      catalog(lead.id).executeTool("review_remote_permission", {
+        agentId: nested.id,
+        requestId: "nested",
+        decision: "allow",
+      }),
+    ).rejects.toThrow(/request is no longer current/i);
+    expect(nestedSession!.responded).toHaveLength(1);
   });
 
   it("preserves mode-less provider support for unattended callers without widening attended mode ceilings", async () => {

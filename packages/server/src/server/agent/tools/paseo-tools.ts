@@ -7455,9 +7455,26 @@ function createToolCatalog(
     );
   }
 
+  async function assertLocalReviewLead(callerId: string) {
+    if (await authenticatedProjectLeadForDelegation()) return;
+    // Report the caller's own role mismatch only. Do not disclose the worker or request.
+    const self = agentManager.getAgent(callerId);
+    if (
+      options.agentCallerBound &&
+      self?.metadata["paseo.coordination-role"] === "lead" &&
+      !isIndependentLead(self) &&
+      (await authenticatedProjectParticipant())
+    ) {
+      throw new PaseoToolInputError(
+        "Your Lead role does not carry delegated review access. A fork does not inherit the original Lead's worker relationships or approvals.",
+      );
+    }
+    throw unavailableLocalReview();
+  }
+
   async function resolveLocalReviewSubjects(agentId: string) {
-    if (!callerAgentId || !(await authenticatedProjectLeadForDelegation()))
-      throw unavailableLocalReview();
+    if (!callerAgentId) throw unavailableLocalReview();
+    await assertLocalReviewLead(callerAgentId);
     const caller = agentManager.getAgent(callerAgentId);
     const worker = agentManager.getAgent(agentId);
     if (!caller?.workspaceId || !worker?.workspaceId || worker.owner || isIndependentLead(worker))
@@ -7485,6 +7502,7 @@ function createToolCatalog(
     decision: "allow" | "deny",
   ) {
     const { caller, worker, source, target } = await resolveLocalReviewSubjects(agentId);
+    const observedRequest = worker.pendingPermissions.get(requestId);
     const project = await options.projectRegistry?.get(source.projectId);
     await callerPolicy.assertLineage({ agentId }, "descendant", "review permissions for");
     const liveCaller = agentManager.getAgent(caller.id);
@@ -7502,6 +7520,11 @@ function createToolCatalog(
       liveWorker.workspaceId !== target.workspaceId
     )
       throw unavailableLocalReview();
+    if (!observedRequest || liveWorker.pendingPermissions.get(requestId) !== observedRequest) {
+      throw new PaseoToolInputError(
+        "This worker request is no longer current. Use list_pending_permissions to refresh; do not replay the old approval.",
+      );
+    }
     if (!canReviewLocalRequest(liveWorker, requestId, decision)) throw unavailableLocalReview();
     await respondToAgentPermission({
       agentManager,
