@@ -34,7 +34,7 @@ test(
       );
       await expect.poll(async () => (await hosts.list()).hosts[0]?.status).toBe("online");
       const target = parseRemoteProjectCreate(
-        `/remote-project ${serverId} "${remote.workDir}" "Project fixture" claude/claude-test-model`,
+        `/remote-project ${serverId} "${remote.workDir}" "Project fixture" claude/sonnet`,
       );
       const route = createToolHosts(hosts);
       const run = (permissions: ("workspace.manage" | "workspace.write")[]) =>
