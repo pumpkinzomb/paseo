@@ -1,0 +1,11 @@
+--- a/dist/pnpm.cjs
++++ b/dist/pnpm.cjs
+@@ -160204,7 +160204,7 @@
+         if (hoistedLocationsOfDep) {
+           const currentHoistedLocation = path_1.default.relative(opts.lockfileDir, depNode.dir);
+           const nonBuiltHoistedDeps = hoistedLocationsOfDep?.filter((hoistedLocation) => hoistedLocation !== currentHoistedLocation);
+-          await (0, worker_1.hardLinkDir)(depNode.dir, nonBuiltHoistedDeps);
++          await (0, worker_1.hardLinkDir)(depNode.dir, nonBuiltHoistedDeps.map((hoistedLocation) => path_1.default.resolve(opts.lockfileDir, hoistedLocation)));
+         }
+         if (opts.builtHoistedDeps) {
+           opts.builtHoistedDeps[depNode.depPath].resolve();
