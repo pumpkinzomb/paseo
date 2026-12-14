@@ -690,3 +690,25 @@ it("preserves every message in fork history below the character budget", () => {
     `<chat-history-summary>\nChat history from a previous Paseo agent.\n\n[User] ${text}\n</chat-history-summary>`,
   );
 });
+
+it("omits a tool result recorded after the strict user-message cut even if the tool started before it", () => {
+  const result = buildAgentForkContextAttachment({
+    rows: [
+      row(1, { type: "user_message", text: "Retained earlier prompt" }),
+      row(2, toolCallItem({ callId: "split", name: "pre-cut-tool", status: "running" })),
+      row(3, { type: "user_message", clientMessageId: "next", text: "Selected prompt" }),
+      row(4, toolCallItem({
+        callId: "split",
+        name: "POST-CUT-TOOL-MARKER",
+        status: "completed",
+        output: "POST-CUT-OUTPUT-MARKER",
+      })),
+    ],
+    boundaryMode: "before_user_message",
+    cursorBoundary: { timelineEpoch: "epoch", cursor: { epoch: "epoch", seq: 3 } },
+    boundaryMessageId: "next",
+  });
+  expect(result.itemCount).toBe(1);
+  expect(result.attachment.text).toContain("Retained earlier prompt");
+  expect(JSON.stringify(result.attachment)).not.toMatch(/Selected prompt|POST-CUT-|pre-cut-tool/);
+});
