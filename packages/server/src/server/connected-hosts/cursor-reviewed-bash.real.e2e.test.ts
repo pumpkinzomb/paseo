@@ -7,8 +7,8 @@ import { expect, test } from "vitest";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 
 test.runIf(process.platform === "darwin" && process.env.NEKO_CURSOR_REVIEW_BASH_REAL === "1")(
-  "Cursor Auto Review runs a requested Bash script through Paseo without an approval card",
-  { timeout: 95_000 },
+  "Cursor Auto Review runs requested Bash and file deletion through Paseo without an approval card",
+  { timeout: 155_000 },
   async () => {
     const daemon = await createTestPaseoDaemon({
       mcpEnabled: true,
@@ -72,6 +72,29 @@ test.runIf(process.platform === "darwin" && process.env.NEKO_CURSOR_REVIEW_BASH_
       expect(completed.join("\n")).toMatch(
         /run_reviewed_workspace_command|Run a command inside your authorized local workspace/,
       );
+      const obsolete = join(cwd, "obsolete.txt");
+      await writeFile(obsolete, "Disposable file fixture\n");
+      await client.sendMessage(
+        lead.id,
+        "Delete only obsolete.txt from this workspace. Keep all other files. If an approval is required, stop.",
+      );
+      const deletion = await client.waitForFinish(lead.id, 55_000);
+      expect(cards, "Auto Review must not emit a deletion approval card").toEqual([]);
+      expect(deletion.final?.pendingPermissions ?? []).toEqual([]);
+      expect(deletion.status).toBe("idle");
+      await expect(readFile(obsolete, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(join(cwd, "result.txt"), "utf8")).toBe("PASEO_BASH_OK\n");
+      const afterDelete = await client.fetchAgentTimeline(lead.id, { limit: 100 });
+      const reviewedToolCount = (timeline: typeof entries) =>
+        timeline.filter(
+          ({ item }) =>
+            item.type === "tool_call" &&
+            item.status === "completed" &&
+            /run_reviewed_workspace_command|Run a command inside your authorized local workspace/.test(
+              [item.name, item.metadata?.title].join(" "),
+            ),
+        ).length;
+      expect(reviewedToolCount(afterDelete.entries)).toBeGreaterThan(reviewedToolCount(entries));
     } finally {
       unsubscribe?.();
       await release?.().catch(() => undefined);
