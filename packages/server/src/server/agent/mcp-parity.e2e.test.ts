@@ -1346,6 +1346,7 @@ describe("Suite E: Workspace Tools", () => {
     });
 
     let scoped: McpClient | null = null;
+    let unbound: McpClient | null = null;
     const daemonClient = new DaemonClient({ url: `ws://127.0.0.1:${daemonHandle.port}/ws` });
     try {
       const listedBefore = await callToolStructured(topLevelClient, "list_workspaces", {});
@@ -1379,10 +1380,15 @@ describe("Suite E: Workspace Tools", () => {
         provider: "claude/claude-test-model",
         initialPrompt: "Say done.",
       });
-      scoped = await createMcpClient(
-        `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${str(child.agentId)}`,
-        readLocalCredential(daemonHandle.paseoHome)!,
-      );
+      const childId = str(child.agentId);
+      const childUrl = `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${childId}`;
+      const manager = daemonHandle.daemon.agentManager;
+      const token = manager.getAgentMcpToken(childId);
+      if (!token) throw Error("The test worker did not receive its bound MCP credential");
+      unbound = await createMcpClient(childUrl, readLocalCredential(daemonHandle.paseoHome)!);
+      const rejected = await unbound.callTool({ name: "inspect_workspace", args: {} });
+      expect(rejected.isError).toBe(true);
+      scoped = await createMcpClient(childUrl, token);
 
       // Omit workspaceId to update caller's workspace; clear body with null and update issues.
       const patched = await callToolStructured(scoped, "update_workspace", {
@@ -1445,6 +1451,7 @@ describe("Suite E: Workspace Tools", () => {
     } finally {
       await daemonClient.close().catch(() => undefined);
       await scoped?.close().catch(() => undefined);
+      await unbound?.close().catch(() => undefined);
       await topLevelClient
         .callTool({ name: "archive_workspace", args: { workspaceId } })
         .catch(() => undefined);
