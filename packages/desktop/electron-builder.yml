@@ -60,8 +60,6 @@ mac:
 dmg:
   icon: assets/neko-agent/icon.icns
 linux:
-  # Keep the package identifier separate from the branded display name.
-  packageName: paseo
   category: Development
   icon: assets/neko-agent/icon.png
   artifactName: "Paseo-${version}-${arch}.${ext}"
@@ -81,8 +79,10 @@ linux:
     - rpm
     - tar.gz
 deb:
+  packageName: paseo
   afterInstall: scripts/linux-sandbox/after-install.tpl
 rpm:
+  packageName: paseo
   afterInstall: scripts/linux-sandbox/after-install.tpl
   # Electron apps can bundle the same binaries under different install paths.
   fpm:

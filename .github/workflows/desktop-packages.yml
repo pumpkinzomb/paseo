@@ -55,6 +55,11 @@ jobs:
         env:
           LEFTHOOK: "0"
 
+      - name: Validate Linux electron-builder configuration
+        run: |
+          printf '{"extends":"%s/packages/desktop/electron-builder.yml","compression":"store","deb":{"compression":"zst"},"rpm":{"compression":"gzip","fpm":["--rpm-rpmbuild-define=_build_id_links none","--rpm-compression=none"]}}' "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/desktop-smoke-builder.json"
+          node packages/desktop/scripts/validate-linux-builder.cjs "$RUNNER_TEMP/desktop-smoke-builder.json"
+
       - name: Install package smoke dependencies
         run: sudo apt-get update && sudo apt-get install -y xvfb xauth rpm
 
@@ -70,7 +75,6 @@ jobs:
       - name: Build Linux desktop artifacts
         # Smoke package contents and installation without spending minutes on release compression.
         run: |
-          printf '{"extends":"%s/packages/desktop/electron-builder.yml","compression":"store","deb":{"compression":"zst"},"rpm":{"compression":"gzip","fpm":["--rpm-rpmbuild-define=_build_id_links none","--rpm-compression=none"]}}' "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/desktop-smoke-builder.json"
           pnpm run build:desktop --publish never --linux --x64 --config "$RUNNER_TEMP/desktop-smoke-builder.json"
         env:
           EP_GH_IGNORE_TIME: true

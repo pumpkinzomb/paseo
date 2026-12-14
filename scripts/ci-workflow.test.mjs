@@ -459,8 +459,10 @@ test("Docker prepares workspace dependencies without installing source checkout 
 test("Linux desktop packaging separates the native package ID from the branded name", () => {
   const config = readFileSync(new URL("packages/desktop/electron-builder.yml", repoRoot), "utf8");
   assert.match(config, /^productName: Neko Agent$/m);
-  assert.match(config, /^linux:\n(?:  # .+\n)*  packageName: paseo$/m);
+  assert.match(config, /^deb:\n  packageName: paseo$/m);
+  assert.match(config, /^rpm:\n  packageName: paseo$/m);
   const workflow = readFileSync(desktopPackagesWorkflowPath, "utf8");
+  assert.match(workflow, /validate-linux-builder\.cjs/);
   assert.match(workflow, /sudo dpkg --remove paseo/);
 });
 
