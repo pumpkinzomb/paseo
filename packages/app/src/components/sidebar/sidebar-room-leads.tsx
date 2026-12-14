@@ -1,10 +1,17 @@
 import { retiredDelegatedTask as isRetiredDelegatedTask } from "@/components/sidebar/task-lifecycle";
-import { Trash2 } from "lucide-react-native";
+import { Archive, Trash2 } from "lucide-react-native";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { useDeleteWorkspaceSessions } from "@/hooks/use-delete-workspace-sessions";
 import { useDeleteSessionRecord } from "@/hooks/use-delete-session-record";
-import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { usePendingArchiveAgentIds } from "@/hooks/use-archive-agent";
+import { useArchiveSubagent } from "@/subagents";
 import { WorkspaceTabContextMenuContent } from "@/screens/workspace/workspace-tab-context-menu";
 import { useSidebarLeadTabMenu } from "./use-sidebar-lead-tab-menu";
 import { openWorkspaceTargetAtLocation } from "@/workspace-tabs/open-beside";
@@ -657,28 +664,90 @@ function LeadWorkRow({
   completed: boolean;
 }) {
   const { t } = useTranslation();
+  const { id: agentId, workspaceId } = agent;
+  const activeWorkspace = useActiveWorkspaceSelection();
+  const key = workspaceId ? buildWorkspaceTabPersistenceKey({ serverId, workspaceId }) : null;
+  const selected = useWorkspaceLayoutStore((state) => {
+    if (
+      !key ||
+      activeWorkspace?.serverId !== serverId ||
+      activeWorkspace?.workspaceId !== workspaceId
+    )
+      return false;
+    const layout = state.layoutByWorkspace[key];
+    const pane = layout ? findPaneById(layout.root, layout.focusedPaneId) : null;
+    return (
+      pane?.tabs.some(
+        (tab) =>
+          tab.tabId === pane.focusedTabId &&
+          tab.target.kind === "agent" &&
+          tab.target.agentId === agentId,
+      ) ?? false
+    );
+  });
+  const archiveSubagent = useArchiveSubagent();
+  const pendingArchive = usePendingArchiveAgentIds(serverId).has(agentId);
+  const archive = useCallback(
+    () => archiveSubagent({ serverId, agentId }),
+    [archiveSubagent, serverId, agentId],
+  );
   const remove = useDeleteSessionRecord(
     serverId,
-    completed ? agent.id : undefined,
+    completed ? agentId : undefined,
     undefined,
-    agent.workspaceId ?? undefined,
+    workspaceId ?? undefined,
   );
   const open = useCallback(
-    () =>
-      navigateToAgent({ serverId, agentId: agent.id, workspaceId: agent.workspaceId, pin: true }),
-    [serverId, agent.id, agent.workspaceId],
+    () => navigateToAgent({ serverId, agentId, workspaceId, pin: true }),
+    [serverId, agentId, workspaceId],
   );
+  const label = agent.title || agentId;
+  const canArchive = !agent.archivedAt;
+  const deleteLabel = t("sessionRecordDeletion.title");
+  const archiveLabel = t("subagents.archiveAction", { label });
   return (
-    <View style={styles.row}>
-      <PressHighlight
-        onPress={open}
-        style={styles.title}
-        testID={`sidebar-lead-work-${serverId}:${agent.id}`}
-      >
-        <Text style={styles.name} numberOfLines={1}>
-          {agent.title || agent.id}
-        </Text>
-      </PressHighlight>
+    <View style={[styles.row, selected && styles.selected]}>
+      <ContextMenu>
+        <ContextMenuTrigger
+          onPress={open}
+          accessibilityRole="button"
+          accessibilityState={{ selected }}
+          aria-selected={selected}
+          enabled={canArchive || Boolean(remove)}
+          style={styles.title}
+          testID={`sidebar-lead-work-${serverId}:${agentId}`}
+        >
+          <Text style={styles.name} numberOfLines={1}>
+            {label}
+          </Text>
+        </ContextMenuTrigger>
+        <ContextMenuContent testID={`sidebar-lead-work-menu-${serverId}:${agentId}`}>
+          {canArchive ? (
+            <ContextMenuItem disabled={pendingArchive} onSelect={archive}>
+              {t("subagents.archiveTooltip")}
+            </ContextMenuItem>
+          ) : null}
+          {remove ? (
+            <ContextMenuItem
+              destructive
+              onSelect={remove}
+              testID={`sidebar-lead-work-menu-delete-${serverId}:${agentId}`}
+            >
+              {deleteLabel}
+            </ContextMenuItem>
+          ) : null}
+        </ContextMenuContent>
+      </ContextMenu>
+      {canArchive ? (
+        <ToolbarButton
+          label={archiveLabel}
+          disabled={pendingArchive}
+          onPress={archive}
+          testID={`sidebar-lead-work-archive-${serverId}:${agentId}`}
+        >
+          <DensityIcon icon={Archive} size="sm" color="foregroundMuted" />
+        </ToolbarButton>
+      ) : null}
       {remove ? (
         <ToolbarButton
           label={t("sessionRecordDeletion.title")}

@@ -42,6 +42,7 @@ const ignoreTabAction = () => {};
 const actions = vi.hoisted(() => ({
   remove: vi.fn(),
   removeLead: vi.fn(),
+  archiveSubagent: vi.fn(),
   toast: { show: vi.fn(), error: vi.fn(), copied: vi.fn() },
   navigate: vi.fn(),
   scopes: vi.fn(),
@@ -123,6 +124,9 @@ vi.mock("@/utils/navigate-to-agent", () => ({
     });
   },
 }));
+vi.mock("@/subagents", () => ({
+  useArchiveSubagent: () => actions.archiveSubagent,
+}));
 vi.mock("@/hooks/use-delete-session-record", () => ({
   useDeleteSessionRecord: (
     serverId: string,
@@ -166,6 +170,7 @@ vi.mock("@/components/sidebar/sidebar-workspace-row-content", () => ({
 beforeEach(() => {
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  actions.archiveSubagent.mockClear();
   actions.remove.mockClear();
   actions.removeLead.mockClear();
   actions.navigate.mockClear();
@@ -1384,6 +1389,59 @@ describe("logical lead task hierarchy", () => {
       container.querySelector('[data-testid="sidebar-lead-work-status-lead-b:attention"]'),
     ).toBeNull();
   });
+  it("highlights only the focused child in the active room and archives that exact agent", async () => {
+    await mountLeads(420, true);
+    const child = page.getByTestId("sidebar-lead-work-host:shared-child");
+    // Inactive workspace tabs must not select a sidebar child in the visible workspace.
+    await child.click();
+    await expect.element(child).toHaveAttribute("aria-selected", "false");
+    patchLead("shared-child", { workspaceId: "parent" });
+    await child.click();
+    await expect.element(child).toHaveAttribute("aria-selected", "true");
+    await expect
+      .element(page.getByTestId("sidebar-lead-host:lead-a"))
+      .toHaveAttribute("aria-selected", "false");
+
+    await page.getByTestId("sidebar-lead-work-archive-host:shared-child").click();
+    expect(actions.archiveSubagent).toHaveBeenCalledExactlyOnceWith({
+      serverId: "host",
+      agentId: "shared-child",
+    });
+    expect(actions.removeLead).not.toHaveBeenCalled();
+  });
+
+  it("puts Delete in the completed child's context menu, not the running child's", async () => {
+    const { container } = await mountLeads(420, true);
+    const child = page.getByTestId("sidebar-lead-work-host:shared-child");
+    const deletion = page.getByTestId("sidebar-lead-work-menu-delete-host:shared-child");
+    await child.click({ button: "right" });
+    await expect
+      .element(page.getByTestId("sidebar-lead-work-menu-host:shared-child"))
+      .toBeVisible();
+    await expect.element(deletion).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    patchLead("shared-child", {
+      status: "closed",
+      requiresAttention: false,
+      turn: { phase: "idle", cancellationRequestId: null },
+    });
+    act(() =>
+      testElement(container, "sidebar-sub-sessions-done-toggle-host:parent:lead:logical-a").click(),
+    );
+    await child.click({ button: "right" });
+    await expect.element(deletion).toBeVisible();
+    expect(actions.removeLead).not.toHaveBeenCalled();
+    await deletion.click();
+    expect(actions.removeLead).toHaveBeenCalledExactlyOnceWith(
+      "host",
+      "shared-child",
+      "room-source",
+    );
+    expect(actions.navigate).not.toHaveBeenCalled();
+    expect(actions.archiveSubagent).not.toHaveBeenCalled();
+  });
+
   it("offers record deletion on a completed direct child, not a running child or its lead", async () => {
     const { container } = await mountLeads(320, true);
     const id = "sidebar-lead-work-delete-host:shared-child";
