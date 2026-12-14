@@ -12,7 +12,12 @@ import { SearchField } from "@/components/ui/search-field";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostFeature } from "@/runtime/host-features";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  useHostRuntimeClient,
+  useHostRuntimeIsConnected,
+} from "@/runtime/host-runtime";
+import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { toErrorMessage } from "@/utils/error-messages";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { cacheAssistantConversation } from "./conversation";
@@ -73,6 +78,20 @@ export function LeadCreationSheet({
       );
       if (result.error || !result.agent || !result.workspace) {
         throw new Error(result.error ?? t("defaultAssistant.handoffSourceMissing"));
+      }
+      // The sidebar discovers room Leads from the active agent directory,
+      // not from the conversation cache used to open the new tab. The daemon's
+      // creation reply is already a confirmed snapshot; do not wait for an
+      // optional directory delta or for a first task to arrive.
+      const runtime = getHostRuntimeStore();
+      if (runtime.getClient(target.serverId) === client) {
+        runtime.tryAcceptAgentSnapshot(
+          target.serverId,
+          normalizeAgentSnapshot(
+            { ...result.agent, workspaceId: result.agent.workspaceId ?? result.workspace.id },
+            target.serverId,
+          ),
+        );
       }
       return {
         agentId: result.agent.id,

@@ -8,12 +8,20 @@ const mocks = vi.hoisted(() => ({
   ensure: vi.fn(),
   navigate: vi.fn(),
   onClose: vi.fn(),
+  acceptSnapshot: vi.fn(),
 }));
 
-vi.mock("@/runtime/host-runtime", () => ({
-  useHostRuntimeClient: () => ({ ensureDefaultAssistant: mocks.ensure }),
-  useHostRuntimeIsConnected: () => true,
-}));
+vi.mock("@/runtime/host-runtime", () => {
+  const client = { ensureDefaultAssistant: mocks.ensure };
+  return {
+    useHostRuntimeClient: () => client,
+    useHostRuntimeIsConnected: () => true,
+    getHostRuntimeStore: () => ({
+      getClient: () => client,
+      tryAcceptAgentSnapshot: mocks.acceptSnapshot,
+    }),
+  };
+});
 vi.mock("@/runtime/host-features", () => ({ useHostFeature: () => true }));
 vi.mock("@/hooks/use-providers-snapshot", () => ({
   useProvidersSnapshot: () => ({
@@ -61,11 +69,21 @@ vi.mock("expo-crypto", () => ({ randomUUID: () => "lead-request" }));
 
 beforeEach(() => {
   vi.stubGlobal("React", React);
-  mocks.ensure
-    .mockReset()
-    .mockResolvedValue({ agent: { id: "lead" }, workspace: { id: "project" } });
+  mocks.ensure.mockReset().mockResolvedValue({
+    agent: {
+      id: "lead",
+      workspaceId: "project",
+      status: "idle",
+      provider: "cursor",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      labels: { "paseo.role": "assistant" },
+    },
+    workspace: { id: "project" },
+  });
   mocks.navigate.mockReset();
   mocks.onClose.mockReset();
+  mocks.acceptSnapshot.mockReset();
 });
 afterEach(cleanup);
 
@@ -101,6 +119,19 @@ describe("lead creation sheet", () => {
       model: "sol",
       workspaceId: "project",
     });
+    expect(mocks.acceptSnapshot).toHaveBeenCalledExactlyOnceWith(
+      "mini",
+      expect.objectContaining({
+        id: "lead",
+        workspaceId: "project",
+        status: "idle",
+        lastUserMessageAt: null,
+        labels: { "paseo.role": "assistant" },
+      }),
+    );
+    expect(mocks.acceptSnapshot.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.navigate.mock.invocationCallOrder[0]!,
+    );
     expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({
       serverId: "mini",
       agentId: "lead",
