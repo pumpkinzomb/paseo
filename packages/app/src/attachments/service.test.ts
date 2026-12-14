@@ -134,10 +134,10 @@ describe("attachment service", () => {
       mimeType: "image/png",
     });
     try {
-      await vi.waitFor(
-        () => expect(store.savedSources.map(({ id }) => id)).toEqual(["clipboard", "picker"]),
-        { timeout: 300 },
-      );
+      const sourceIds = () => store.savedSources.map(({ id }) => id);
+      await vi.waitFor(() => expect(sourceIds()).toEqual(["clipboard", "picker"]), {
+        timeout: 300,
+      });
       const [pasted, picked] = await Promise.all([paste, pick]);
       expect([pasted.id, picked.id]).toEqual(["clipboard", "picker"]);
     } finally {
@@ -328,6 +328,76 @@ describe("attachment service", () => {
     expect(legacyUploadCalls).toEqual([]);
     expect(legacyResult).toEqual({
       images: [{ data: "img-compat:base64", mimeType: "image/jpeg" }],
+    });
+  });
+
+  describe("an attachment whose file is gone from disk", () => {
+    function createStoreMissingFile(missingId: string): AttachmentStore {
+      const store = createRecordingStore();
+      return {
+        ...store,
+        async readBytes(input) {
+          if (input.attachment.id === missingId) {
+            throw new Error(`ENOENT: no such file or directory, open '${missingId}.png'`);
+          }
+          return await store.readBytes(input);
+        },
+      };
+    }
+
+    function fileNamesOf(attachments: Array<{ fileName: string }> | undefined) {
+      return attachments?.map((attachment) => attachment.fileName);
+    }
+
+    function createUploadClient(uploadedFileNames: string[]) {
+      return {
+        getLastServerInfoMessage: () => ({ features: { uploadedImageAttachments: true } }),
+        uploadFile: async (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => {
+          uploadedFileNames.push(input.fileName);
+          return {
+            requestId: `req-${input.fileName}`,
+            file: {
+              type: "uploaded_file" as const,
+              id: `upload_${input.fileName}`,
+              fileName: input.fileName,
+              mimeType: input.mimeType,
+              size: input.bytes.byteLength,
+              path: `/uploads/${input.fileName}`,
+            },
+            error: null,
+          };
+        },
+      };
+    }
+
+    it("is dropped from an uploaded send while the readable images still upload", async () => {
+      __setAttachmentStoreForTests(createStoreMissingFile("img-gone"));
+      const uploadedFileNames: string[] = [];
+
+      const result = await prepareImageAttachmentsForSend({
+        client: createUploadClient(uploadedFileNames),
+        images: [
+          createAttachment({ id: "img-1", fileName: "one.png" }),
+          createAttachment({ id: "img-gone", fileName: "gone.png" }),
+          createAttachment({ id: "img-2", fileName: "two.png" }),
+        ],
+      });
+
+      expect(uploadedFileNames).toEqual(["one.png", "two.png"]);
+      expect(fileNamesOf(result.attachments)).toEqual(["one.png", "two.png"]);
+    });
+
+    it("leaves an uploaded send with no image payload when every file is gone", async () => {
+      __setAttachmentStoreForTests(createStoreMissingFile("img-gone"));
+      const uploadedFileNames: string[] = [];
+
+      const result = await prepareImageAttachmentsForSend({
+        client: createUploadClient(uploadedFileNames),
+        images: [createAttachment({ id: "img-gone", fileName: "gone.png" })],
+      });
+
+      expect(uploadedFileNames).toEqual([]);
+      expect(result).toEqual({});
     });
   });
 });

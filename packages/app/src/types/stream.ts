@@ -344,6 +344,29 @@ function sameUserMessage(existing: UserMessageItem, merged: UserMessageItem): bo
   );
 }
 
+function mergeUserPresentation(
+  existing: UserMessageItem,
+  incoming: UserMessageItem,
+  presentationPolicy: UserMessagePresentationPolicy,
+): UserMessageItem {
+  const presentation = presentationPolicy === "incoming" ? incoming : existing;
+  const fallback = presentationPolicy === "incoming" ? existing : incoming;
+  return createUserMessage({
+    ...presentation,
+    images: presentation.images?.length ? presentation.images : fallback.images,
+    attachments: presentation.attachments?.length ? presentation.attachments : fallback.attachments,
+    source: incoming.source ?? existing.source,
+    leadReaction: incoming.leadReaction ?? existing.leadReaction,
+    confirmedPlainUserText: incoming.confirmedPlainUserText ?? existing.confirmedPlainUserText,
+    avatarGesture: incoming.avatarGesture ?? existing.avatarGesture,
+    avatarAction: incoming.avatarAction ?? existing.avatarAction,
+    voiceCallId: incoming.voiceCallId ?? existing.voiceCallId,
+    clientMessageId: incoming.clientMessageId ?? existing.clientMessageId,
+    messageId: incoming.messageId ?? existing.messageId,
+    ...advanceTimelinePosition(existing.timelineCursor, incoming.timelineCursor),
+  });
+}
+
 function produceUserMessage(
   items: StreamItem[],
   incoming: UserMessageItem,
@@ -370,22 +393,7 @@ function produceUserMessage(
   if (!existing || existing.kind !== "user_message") {
     throw new Error("User message upsert matched a non-user row");
   }
-  const presentation = presentationPolicy === "incoming" ? incoming : existing;
-  const fallback = presentationPolicy === "incoming" ? existing : incoming;
-  const merged = createUserMessage({
-    ...presentation,
-    images: presentation.images?.length ? presentation.images : fallback.images,
-    attachments: presentation.attachments?.length ? presentation.attachments : fallback.attachments,
-    source: incoming.source ?? existing.source,
-    leadReaction: incoming.leadReaction ?? existing.leadReaction,
-    confirmedPlainUserText: incoming.confirmedPlainUserText ?? existing.confirmedPlainUserText,
-    avatarGesture: incoming.avatarGesture ?? existing.avatarGesture,
-    avatarAction: incoming.avatarAction ?? existing.avatarAction,
-    voiceCallId: incoming.voiceCallId ?? existing.voiceCallId,
-    clientMessageId: incoming.clientMessageId ?? existing.clientMessageId,
-    messageId: incoming.messageId ?? existing.messageId,
-    ...advanceTimelinePosition(existing.timelineCursor, incoming.timelineCursor),
-  });
+  const merged = mergeUserPresentation(existing, incoming, presentationPolicy);
   if (sameUserMessage(existing, merged)) {
     return { items, index, message: existing, matched: true };
   }
@@ -1033,7 +1041,6 @@ export interface TurnSummaryItem {
    */
   hostId: string;
   expanded: boolean;
-  isLive?: boolean;
   tools: OverviewSummary;
 }
 
@@ -1142,52 +1149,46 @@ function mergeAvatarReaction(
 ): StreamItem[] {
   if (!item.text) return rows;
   const index = rows.findIndex(
-    (row) => row.kind === "assistant_message" &&
-      row.source === "avatar_reaction" && row.messageId === item.messageId,
+    (row) =>
+      row.kind === "assistant_message" &&
+      row.source === "avatar_reaction" &&
+      row.messageId === item.messageId,
   );
   const old = rows[index];
   if (old?.kind === "assistant_message") {
     if (
       canonical &&
       (!item.text.startsWith(old.text) ||
-        (cursor && old.timelineCursor?.epoch === cursor.epoch && cursor.seq < old.timelineCursor.seq))
-    ) return rows;
+        (cursor &&
+          old.timelineCursor?.epoch === cursor.epoch &&
+          cursor.seq < old.timelineCursor.seq))
+    )
+      return rows;
     const timeline = advanceTimelinePosition(old.timelineCursor, cursor);
     const text = canonical ? item.text : old.text + item.text;
     if (old.text === text && old.timelineCursor === timeline.timelineCursor) return rows;
-    return [
-      ...rows.slice(0, index),
-      { ...old, text, ...timeline },
-      ...rows.slice(index + 1),
-    ];
+    return [...rows.slice(0, index), { ...old, text, ...timeline }, ...rows.slice(index + 1)];
   }
-  return [...rows, {
-    kind: "assistant_message",
-    id: createUniqueTimelineId(rows, "avatar-reaction", item.messageId, timestamp),
-    source: "avatar_reaction",
-    messageId: item.messageId,
-    text: item.text,
-    timestamp,
-    ...(cursor ? { timelineCursor: cursor } : {}),
-  }];
+  return [
+    ...rows,
+    {
+      kind: "assistant_message",
+      id: createUniqueTimelineId(rows, "avatar-reaction", item.messageId, timestamp),
+      source: "avatar_reaction",
+      messageId: item.messageId,
+      text: item.text,
+      timestamp,
+      ...(cursor ? { timelineCursor: cursor } : {}),
+    },
+  ];
 }
 
-function appendAssistantMessage(
+function assistantAppendIndex(
   state: StreamItem[],
-  text: string,
-  timestamp: Date,
   source: StreamUpdateSource,
   messageId?: string,
-  reservedItemIds?: ReadonlySet<string>,
-  timelineCursor?: TimelinePosition,
   turnId?: string,
-  provenance?: { source?: string; voiceCallId?: string },
-): StreamItem[] {
-  const { chunk, hasContent } = normalizeChunk(text);
-  if (!chunk) {
-    return state;
-  }
-
+): number {
   const lastIndex = state.length - 1;
   const last = state[lastIndex];
   let index = -1;
@@ -1209,6 +1210,26 @@ function appendAssistantMessage(
     }
   }
 
+  return index;
+}
+
+function appendAssistantMessage(
+  state: StreamItem[],
+  text: string,
+  timestamp: Date,
+  source: StreamUpdateSource,
+  messageId?: string,
+  reservedItemIds?: ReadonlySet<string>,
+  timelineCursor?: TimelinePosition,
+  turnId?: string,
+  provenance?: { source?: string; voiceCallId?: string },
+): StreamItem[] {
+  const { chunk, hasContent } = normalizeChunk(text);
+  if (!chunk) {
+    return state;
+  }
+
+  const index = assistantAppendIndex(state, source, messageId, turnId);
   const previous = state[index];
   if (previous?.kind === "assistant_message" && previous.source !== "avatar_reaction") {
     const updated: AssistantMessageItem = {
@@ -1778,9 +1799,12 @@ function reduceTimelineCompaction(
     status: item.status,
     trigger: item.trigger,
     preTokens: item.preTokens,
-    ...(typeof item.operationId === "string" && item.operationId ? { operationId: item.operationId } : {}),
+    ...(typeof item.operationId === "string" && item.operationId
+      ? { operationId: item.operationId }
+      : {}),
     ...(item.outcome === "succeeded" || item.outcome === "failed" || item.outcome === "canceled"
-      ? { outcome: item.outcome } : {}),
+      ? { outcome: item.outcome }
+      : {}),
   };
   return reconcileCompaction(state, compaction) ?? [...state, compaction];
 }
@@ -1881,7 +1905,12 @@ function reduceTimelineEvent(
   switch (item.type) {
     case "user_message": {
       const { canonical, hasContent } = buildCanonicalUserMessage({
-        tail: state, head: [], item, timestamp, timelineCursor, turnId: event.turnId,
+        tail: state,
+        head: [],
+        item,
+        timestamp,
+        timelineCursor,
+        turnId: event.turnId,
       });
       return hasContent ? upsertUserMessage(state, canonical) : state;
     }
@@ -1957,7 +1986,14 @@ export function reduceStreamUpdate(
   options?: StreamUpdateOptions,
 ): StreamItem[] {
   const reaction = asAvatarReaction(event);
-  if (reaction) return mergeAvatarReaction(state, reaction, timestamp, options?.timelineCursor, options?.source === "canonical");
+  if (reaction)
+    return mergeAvatarReaction(
+      state,
+      reaction,
+      timestamp,
+      options?.timelineCursor,
+      options?.source === "canonical",
+    );
   const source = options?.source ?? "live";
   switch (event.type) {
     case "timeline": {
@@ -2384,11 +2420,20 @@ export function applyStreamEvent(params: {
   const { tail, head, event, timestamp } = params;
   const reaction = asAvatarReaction(event);
   if (reaction) {
-    const alreadyInHead = head.some((row) =>
-      row.kind === "assistant_message" && row.source === "avatar_reaction" && row.messageId === reaction.messageId
+    const alreadyInHead = head.some(
+      (row) =>
+        row.kind === "assistant_message" &&
+        row.source === "avatar_reaction" &&
+        row.messageId === reaction.messageId,
     );
     const rows = alreadyInHead ? head : tail;
-    const next = mergeAvatarReaction(rows, reaction, timestamp, params.timelineCursor, params.source === "canonical");
+    const next = mergeAvatarReaction(
+      rows,
+      reaction,
+      timestamp,
+      params.timelineCursor,
+      params.source === "canonical",
+    );
     return alreadyInHead
       ? { tail, head: next, changedTail: false, changedHead: next !== head }
       : { tail: next, head, changedTail: next !== tail, changedHead: false };

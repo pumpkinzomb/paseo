@@ -11,6 +11,7 @@ import {
 } from "@/types/stream";
 import { summarizeToolCalls, type OverviewSummary } from "@/tool-calls/detail-level/overview/model";
 
+/** The turn still running, and the ids of the calls the reader could have opened inside it. */
 export interface LiveTurnInfo {
   hostId: string;
   callIds: readonly string[];
@@ -29,19 +30,17 @@ export interface TurnCollapse {
    * keeps the previous row object for a turn whose work and open state are unchanged.
    */
   summaryRowsByHostId: ReadonlyMap<string, TurnSummaryItem>;
-  /** Currently running turn that has a live turn summary mounted. */
+  /** The latest turn while it is running. Its rows render flat and fold when it ends. */
   liveTurn: LiveTurnInfo | null;
 }
 
 export interface CollapseTurnsInput {
   tail: StreamItem[];
-  /** Streaming head items used to detect whether the tail's trailing reply was superseded. */
-  head?: readonly StreamItem[];
-  /** The latest turn is still producing output; mounts an expanded live turn rail once work starts. */
+  /** The latest turn is still producing output, so it stays unfolded. */
   isLatestTurnOpen: boolean;
   expandedHostIds: ReadonlySet<string>;
-  /** Hosts manually collapsed by the user while the turn is still running. */
-  collapsedLiveHostIds?: ReadonlySet<string>;
+  /** Turns that ended with a tool call or group open; they stay as they ran. */
+  unfoldedHostIds: ReadonlySet<string>;
   /** The calls a tool-call group row stands for; undefined for a single call. */
   getGroupedCalls: (itemId: string) => readonly (ToolCallItem | ThoughtItem)[] | undefined;
   /** The previous fold of the same history, whose unchanged summary rows are reused. */
@@ -92,14 +91,12 @@ function hasSameCounts(a: Record<string, number>, b: Record<string, number>): bo
 function summaryRow(
   host: StreamItem,
   expanded: boolean,
-  isLive: boolean,
   tools: OverviewSummary,
   previous: TurnSummaryItem | undefined,
 ): TurnSummaryItem {
   if (
     previous &&
     previous.expanded === expanded &&
-    Boolean(previous.isLive) === isLive &&
     hasSameWork(previous.tools, tools) &&
     hasSamePosition(previous.timelineCursor, host.timelineCursor)
   ) {
@@ -115,7 +112,6 @@ function summaryRow(
     timestamp: host.timestamp,
     hostId: host.id,
     expanded,
-    ...(isLive ? { isLive: true } : {}),
     tools,
   };
 }
@@ -127,88 +123,28 @@ function getFoldableWork(item: StreamItem): ToolCallItem | ThoughtItem | undefin
   return source.kind === "tool_call" || source.kind === "thought" ? source : undefined;
 }
 
-export function doesHeadSupersedeReply(
-  replyMessageId: string,
-  head: readonly StreamItem[],
-): boolean {
-  return head.some((headItem) => {
-    if (getAssistantReply(headItem)) {
-      return getStreamItemMessageId(headItem) !== replyMessageId;
-    }
-    return (
-      (headItem.kind === "tool_call" && !isTurnTrigger(headItem)) || headItem.kind === "thought"
-    );
-  });
+function collectCallIds(
+  items: readonly StreamItem[],
+  getGroupedCalls: CollapseTurnsInput["getGroupedCalls"],
+): string[] {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (item.kind !== "tool_call" && item.kind !== "thought") continue;
+    if (isTurnTrigger(item)) continue;
+    ids.add(item.id);
+    for (const call of getGroupedCalls(item.id) ?? []) ids.add(call.id);
+  }
+  return [...ids];
 }
 
 /**
- * While a turn is running, we cannot know which assistant message will be final,
- * but everything before a tool call or newer assistant message is guaranteed intermediate work.
- * Keeps a trailing assistant reply outside at the bottom unless superseded by newer work or
- * another assistant message in `head`.
- */
-function findOpenTurnSplitIndex(
-  tail: readonly StreamItem[],
-  start: number,
-  end: number,
-  head: readonly StreamItem[],
-): number {
-  for (let index = end - 1; index >= start; index -= 1) {
-    const item = tail[index]!;
-    if (getAssistantReply(item)) {
-      const messageId = getStreamItemMessageId(item);
-      let replyStart = index;
-      while (replyStart > start) {
-        const previous = tail[replyStart - 1]!;
-        if (!getAssistantReply(previous) || getStreamItemMessageId(previous) !== messageId) break;
-        replyStart -= 1;
-      }
-      return doesHeadSupersedeReply(messageId, head) ? end : replyStart;
-    }
-    if ((item.kind === "tool_call" && !isTurnTrigger(item)) || item.kind === "thought") {
-      return end;
-    }
-  }
-  return end;
-}
-
-function staysVisibleWhenCollapsed(item: StreamItem): boolean {
-  // While live only superseded reply text and actual tool/thought work enter the rail.
-  // Conversation turns, browser previews, and lifecycle cards keep their own rows.
-  return !getAssistantReply(item) && !getFoldableWork(item);
-}
-
-function indexTurnFoldedItems(input: {
-  revealed: readonly StreamItem[];
-  hostId: string;
-  expanded: boolean;
-  isLive: boolean;
-  hostIdByFoldedMessageId: Map<string, string>;
-  nestedItemIds: Set<string>;
-  hostIdByHiddenRowId: Map<string, string>;
-}): string[] {
-  const liveCallIds: string[] = [];
-  for (const item of input.revealed) {
-    if (staysVisibleWhenCollapsed(item)) continue;
-    if (input.isLive && (item.kind === "tool_call" || item.kind === "thought")) {
-      liveCallIds.push(item.id);
-    }
-    input.hostIdByFoldedMessageId.set(getStreamItemMessageId(item), input.hostId);
-    if (input.expanded) input.nestedItemIds.add(item.id);
-    else input.hostIdByHiddenRowId.set(item.id, input.hostId);
-  }
-  return liveCallIds;
-}
-
-/**
- * Completed turns fold only tool/thought work, at the original first action, so replies and
- * conversational/lifecycle cards remain at their original positions. A running turn instead
- * mounts an expanded rail immediately, with intermediate work inside and the trailing reply
- * outside. Any intermediate replies return to the main conversation when the turn settles.
+ * Folds ordinary completed tool work into a summary at the first action. Conversation replies
+ * and browser/lifecycle cards keep their original positions. Work folds only after a reply. The running
+ * turn is not folded; it reports the calls inside it so the view can leave it as it ran when
+ * the reader had one open.
  */
 export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
   const { tail } = input;
-  const head = input.head ?? [];
   const output: StreamItem[] = [];
   const summaryRowsByHostId = new Map<string, TurnSummaryItem>();
   const nestedItemIds = new Set<string>();
@@ -220,89 +156,57 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
   const flushRun = (runEnd: number) => {
     const host = tail[runStart - 1];
     const isClosed = runEnd < tail.length || !input.isLatestTurnOpen;
-    if (!host || (host.kind !== "user_message" && host.kind !== "tool_call")) {
-      output.push(...tail.slice(runStart, runEnd));
-      return;
+    const hasHost = host && (host.kind === "user_message" || host.kind === "tool_call");
+    if (hasHost && !isClosed) {
+      liveTurn = {
+        hostId: host.id,
+        callIds: collectCallIds(tail.slice(runStart, runEnd), input.getGroupedCalls),
+      };
     }
     const items = tail.slice(runStart, runEnd);
-    if (isClosed && !items.some(getAssistantReply)) {
+    if (
+      !hasHost ||
+      !isClosed ||
+      input.unfoldedHostIds.has(host.id) ||
+      !items.some(getAssistantReply)
+    ) {
       output.push(...items);
       return;
     }
-    const splitIndex = isClosed ? runEnd : findOpenTurnSplitIndex(tail, runStart, runEnd, head);
-    if (splitIndex <= runStart) {
+    const folded = items.filter(getFoldableWork);
+    const tools = summarizeTurn(folded, input.getGroupedCalls);
+    if (!hasWork(tools)) {
       output.push(...items);
       return;
     }
-    const folded = isClosed ? items.filter(getFoldableWork) : tail.slice(runStart, splitIndex);
-    const workSources = folded.flatMap((item) => {
-      const source = getFoldableWork(item);
-      return source ? [source] : [];
-    });
-    const tools = summarizeTurn(workSources, input.getGroupedCalls);
-    if (!hasWork(tools) && (isClosed || !folded.some((item) => getAssistantReply(item)))) {
-      output.push(...items);
-      return;
-    }
-    const isLive = !isClosed;
-    const expanded = isLive
-      ? !input.collapsedLiveHostIds?.has(host.id)
-      : input.expandedHostIds.has(host.id);
+    const expanded = input.expandedHostIds.has(host.id);
     const summary = summaryRow(
       host,
       expanded,
-      isLive,
       tools,
       input.previousSummaryRowsByHostId.get(host.id),
     );
     summaryRowsByHostId.set(host.id, summary);
-    if (isClosed) {
-      for (const item of items) {
-        if (!getFoldableWork(item)) {
-          output.push(item);
-          continue;
-        }
-        if (item === folded[0]) output.push(summary);
-        const work =
-          expanded && (item.kind === "tool_call" || item.kind === "thought")
-            ? (input.getGroupedCalls(item.id) ?? [item])
-            : [item];
-        for (const row of work) {
-          hostIdByFoldedMessageId.set(getStreamItemMessageId(row), host.id);
-          if (expanded) {
-            nestedItemIds.add(row.id);
-            output.push(row);
-          } else {
-            hostIdByHiddenRowId.set(row.id, host.id);
-          }
+    for (const item of items) {
+      if (!getFoldableWork(item)) {
+        output.push(item);
+        continue;
+      }
+      if (item === folded[0]) output.push(summary);
+      const work =
+        expanded && (item.kind === "tool_call" || item.kind === "thought")
+          ? (input.getGroupedCalls(item.id) ?? [item])
+          : [item];
+      for (const row of work) {
+        hostIdByFoldedMessageId.set(getStreamItemMessageId(row), host.id);
+        if (expanded) {
+          nestedItemIds.add(row.id);
+          output.push(row);
+        } else {
+          hostIdByHiddenRowId.set(row.id, host.id);
         }
       }
-      return;
     }
-    const revealed = expanded
-      ? folded.flatMap<StreamItem>((item) =>
-          item.kind === "tool_call" || item.kind === "thought"
-            ? [...(input.getGroupedCalls(item.id) ?? [item])]
-            : [item],
-        )
-      : folded;
-    const liveCallIds = indexTurnFoldedItems({
-      revealed,
-      hostId: host.id,
-      expanded,
-      isLive,
-      hostIdByFoldedMessageId,
-      nestedItemIds,
-      hostIdByHiddenRowId,
-    });
-    if (isLive) {
-      liveTurn = { hostId: host.id, callIds: liveCallIds };
-    }
-    output.push(
-      summary,
-      ...(expanded ? revealed : folded.filter((item) => staysVisibleWhenCollapsed(item))),
-    );
-    output.push(...tail.slice(splitIndex, runEnd));
   };
 
   for (let index = 0; index < tail.length; index += 1) {
@@ -324,7 +228,7 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
       hostIdByFoldedMessageId: EMPTY_HOSTS,
       hostIdByHiddenRowId: EMPTY_HOSTS,
       summaryRowsByHostId: EMPTY_ROWS,
-      liveTurn: null,
+      liveTurn,
     };
   }
   return {

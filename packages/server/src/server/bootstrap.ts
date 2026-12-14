@@ -1,6 +1,9 @@
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { createManagementOutcomes } from "./agent/finish-subscriptions/internal/management-outcomes.js";
-import { sameRemoteManagerAssignment, type RemoteManagerAssignmentPin } from "./agent/remote-assignment-receipts.js";
+import {
+  sameRemoteManagerAssignment,
+  type RemoteManagerAssignmentPin,
+} from "./agent/remote-assignment-receipts.js";
 import { validateLinkedLocalManagementAssignment } from "./agent/finish-subscriptions/internal/management-admission.js";
 import { captureDelegatedWorkspaceScriptPin } from "./agent/tools/delegated-workspace-script.js";
 import { captureDelegatedWorkspaceReadPin } from "./agent/tools/delegated-workspace-files.js";
@@ -9,9 +12,16 @@ import { recoverTaskCompletion } from "./workspace-task-finalization.js";
 import { prepareTaskCompletionCancellations } from "./private-files.js";
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
-import { isIndependentLead, readRemoteProjectLeads, REMOTE_PROJECT_LEADS_KEY } from "@getpaseo/protocol/project-lead-links";
+import {
+  isIndependentLead,
+  readRemoteProjectLeads,
+  REMOTE_PROJECT_LEADS_KEY,
+} from "@getpaseo/protocol/project-lead-links";
 import { remoteLeadReportBinding } from "./agent/project-lead-reports.js";
-import { listOriginRemoteAssignments, readOriginRemoteAssignment } from "./agent/remote-assignment-receipts.js";
+import {
+  listOriginRemoteAssignments,
+  readOriginRemoteAssignment,
+} from "./agent/remote-assignment-receipts.js";
 import { RemoteManagementOutcomes } from "./agent/finish-subscriptions/internal/remote-management-outcomes.js";
 import { subscribeRemoteManagementOutcomes } from "./agent/finish-subscriptions/internal/remote-outcome-transport.js";
 import { randomUUID } from "node:crypto";
@@ -366,7 +376,7 @@ export type PaseoOpenAIConfig = OpenAiSpeechProviderConfig;
 export type PaseoLocalSpeechConfig = LocalSpeechProviderConfig;
 
 export interface PaseoSpeechSttLanguages {
-  dictation: string;
+  dictation: string | undefined;
   voice: string;
 }
 
@@ -1291,7 +1301,12 @@ async function assemblePaseoDaemon({
     },
     linkedLeadWorkspaceIsTrusted: async (workspaceId) => {
       const workspace = await workspaceRegistry.get(workspaceId);
-      if (!workspace || workspace.archivedAt !== null || workspace.untrustedSource || workspace.background)
+      if (
+        !workspace ||
+        workspace.archivedAt !== null ||
+        workspace.untrustedSource ||
+        workspace.background
+      )
         return false;
       const project = await projectRegistry.get(workspace.projectId);
       return project?.archivedAt === null;
@@ -1838,21 +1853,73 @@ async function assemblePaseoDaemon({
   );
   logger.info({ elapsed: elapsed() }, "Preparing voice and MCP runtime");
 
-  async function validateRemoteManagementAssignment(pin: RemoteManagerAssignmentPin, workerId?: string): Promise<boolean> {
+  function isAssignableWorker(worker: Awaited<ReturnType<typeof agentStorage.get>>): boolean {
+    return (
+      !!worker && !worker.owner && !worker.internal && !worker.background && !worker.archivedAt
+    );
+  }
+  async function validateRemoteManagementAssignment(
+    pin: RemoteManagerAssignmentPin,
+    workerId?: string,
+  ): Promise<boolean> {
     const server = wsServer;
     const receipt = server?.remoteAssignmentReceipts.readAccepted(pin.assignmentId);
-    if (!server || !receipt || pin.leadServerId !== serverId ||
-        !sameRemoteManagerAssignment(pin, { ...receipt.proof, assignmentId: receipt.assignmentId }) ||
-        !(await server.projectLeadReports.hasCurrentAcceptedTaskLink(receipt.proof)))
+    if (
+      !server ||
+      !receipt ||
+      pin.leadServerId !== serverId ||
+      !sameRemoteManagerAssignment(pin, { ...receipt.proof, assignmentId: receipt.assignmentId }) ||
+      !(await server.projectLeadReports.hasCurrentAcceptedTaskLink(receipt.proof))
+    )
       return false;
     if (!workerId) return true;
     const worker = await agentStorage.get(workerId);
     const parent = worker && getParentAddressFromLabels(worker.labels, serverId);
     const workspace = worker?.workspaceId ? await workspaceRegistry?.get(worker.workspaceId) : null;
-    return !!worker && !worker.owner && !worker.internal && !worker.background && !worker.archivedAt &&
-      parent?.serverId === serverId && parent.agentId === pin.leadAgentId &&
-      !!workspace && workspace.projectId === pin.projectId &&
-      !workspace.untrustedSource && !workspace.background && !workspace.archivedAt;
+    return (
+      isAssignableWorker(worker) &&
+      parent?.serverId === serverId &&
+      parent.agentId === pin.leadAgentId &&
+      !!workspace &&
+      workspace.projectId === pin.projectId &&
+      !workspace.untrustedSource &&
+      !workspace.background &&
+      !workspace.archivedAt
+    );
+  }
+
+  async function verifyWorkerWorkspace(pin: {
+    childWorkspaceId: string;
+    projectId: string;
+    leadWorkspaceId: string;
+    leadAgentId: string;
+  }): Promise<boolean> {
+    const visited = new Set<string>();
+    let id = pin.childWorkspaceId;
+    while (!visited.has(id) && visited.size < 64) {
+      visited.add(id);
+      const workspace = await workspaceRegistry.get(id);
+      if (
+        !workspace ||
+        workspace.projectId !== pin.projectId ||
+        workspace.archivedAt !== null ||
+        workspace.untrustedSource ||
+        workspace.background
+      )
+        return false;
+      if (workspace.workspaceId === pin.leadWorkspaceId) return true;
+      if (
+        workspace.kind !== "worktree" ||
+        workspace.workspacePurpose !== "task" ||
+        !workspace.parentWorkspaceId ||
+        (workspace.creatorAgent &&
+          (workspace.creatorAgent.serverId !== serverId ||
+            workspace.creatorAgent.agentId !== pin.leadAgentId))
+      )
+        return false;
+      id = workspace.parentWorkspaceId;
+    }
+    return false;
   }
 
   const localManagementAssignment = {
@@ -1867,45 +1934,43 @@ async function assemblePaseoDaemon({
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
       return wsServer.agentMessages;
     },
-    verify: (pin) => pin.serverId === serverId
-      ? finishSubscriptions.managementAssignmentCurrent(pin)
-      : remoteManagementOutcomes.verify(pin),
-    verifyInbox: (pin) => pin.serverId === serverId
-      ? validateLinkedLocalManagementAssignment(localManagementAssignment, pin)
-      : remoteManagementOutcomes.verifyInbox(pin),
+    verify: (pin) =>
+      pin.serverId === serverId
+        ? finishSubscriptions.managementAssignmentCurrent(pin)
+        : remoteManagementOutcomes.verify(pin),
+    verifyInbox: (pin) =>
+      pin.serverId === serverId
+        ? validateLinkedLocalManagementAssignment(localManagementAssignment, pin)
+        : remoteManagementOutcomes.verifyInbox(pin),
     verifyWorker: async (outcome) => {
       if (outcome.pin.serverId !== serverId) return remoteManagementOutcomes.verify(outcome.pin);
       const stored = await agentStorage.get(outcome.childAgentId);
-      if (!stored || stored.workspaceId !== outcome.childWorkspaceId || stored.internal || stored.background)
+      if (
+        !stored ||
+        stored.workspaceId !== outcome.childWorkspaceId ||
+        stored.internal ||
+        stored.background
+      )
         return false;
       const parent = getParentAddressFromLabels(stored.labels, serverId);
-      if (parent?.serverId !== serverId || parent.agentId !== outcome.pin.leadAgentId)
-        return false;
-      const visited = new Set<string>();
-      let id = outcome.childWorkspaceId;
-      while (!visited.has(id) && visited.size < 64) {
-        visited.add(id);
-        const workspace = await workspaceRegistry.get(id);
-        if (!workspace || workspace.projectId !== outcome.pin.projectId ||
-          workspace.archivedAt !== null || workspace.untrustedSource || workspace.background)
-          return false;
-        if (workspace.workspaceId === outcome.pin.leadWorkspaceId) return true;
-        if (workspace.kind !== "worktree" || workspace.workspacePurpose !== "task" ||
-          !workspace.parentWorkspaceId || (workspace.creatorAgent &&
-            (workspace.creatorAgent.serverId !== serverId || workspace.creatorAgent.agentId !== outcome.pin.leadAgentId)))
-          return false;
-        id = workspace.parentWorkspaceId;
-      }
-      return false;
+      if (parent?.serverId !== serverId || parent.agentId !== outcome.pin.leadAgentId) return false;
+      return verifyWorkerWorkspace({ ...outcome.pin, childWorkspaceId: outcome.childWorkspaceId });
     },
     isManagerRunning: (agentId) => agentManager.hasInFlightRun(agentId),
-    wasDelivered: (agentId, messageId) => wsServer?.messageReceipts.wasCompleted({
-      agentId, messageId, fingerprint: messageId,
-    }) ?? Promise.resolve(false),
+    wasDelivered: (agentId, messageId) =>
+      wsServer?.messageReceipts.wasCompleted({
+        agentId,
+        messageId,
+        fingerprint: messageId,
+      }) ?? Promise.resolve(false),
     isRemote: (pin) => pin.serverId !== serverId,
-    hasLivePermission: (outcome) => outcome.pin.serverId === serverId
-      ? Boolean(outcome.requestId && agentManager.getAgent(outcome.childAgentId)?.pendingPermissions.has(outcome.requestId))
-      : remoteManagementOutcomes.hasLivePermission(outcome.pin, outcome),
+    hasLivePermission: (outcome) =>
+      outcome.pin.serverId === serverId
+        ? Boolean(
+            outcome.requestId &&
+            agentManager.getAgent(outcome.childAgentId)?.pendingPermissions.has(outcome.requestId),
+          )
+        : remoteManagementOutcomes.hasLivePermission(outcome.pin, outcome),
     onError: (err) => logger.warn({ err }, "Could not offer addressed worker outcome"),
   });
   const remoteManagementOutcomes: RemoteManagementOutcomes = new RemoteManagementOutcomes({
@@ -1919,69 +1984,90 @@ async function assemblePaseoDaemon({
       if (!manager || manager.owner || !manager.workspaceId || !isIndependentLead(manager))
         return false;
       const workspace = await workspaceRegistry?.get(manager.workspaceId);
-      if (!workspace || workspace.archivedAt !== null || workspace.untrustedSource || workspace.background ||
-        (await projectRegistry.get(workspace.projectId))?.archivedAt !== null) return false;
-      return readRemoteProjectLeads(manager.metadata[REMOTE_PROJECT_LEADS_KEY]).some((lead) =>
-        lead.serverId === pin.serverId && lead.agentId === pin.leadAgentId &&
-        lead.workspaceId === pin.leadWorkspaceId && remoteLeadReportBinding(manager.id, lead) === pin.ownerLinkId,
+      if (
+        !workspace ||
+        workspace.archivedAt !== null ||
+        workspace.untrustedSource ||
+        workspace.background ||
+        (await projectRegistry.get(workspace.projectId))?.archivedAt !== null
+      )
+        return false;
+      return readRemoteProjectLeads(manager.metadata[REMOTE_PROJECT_LEADS_KEY]).some(
+        (lead) =>
+          lead.serverId === pin.serverId &&
+          lead.agentId === pin.leadAgentId &&
+          lead.workspaceId === pin.leadWorkspaceId &&
+          remoteLeadReportBinding(manager.id, lead) === pin.ownerLinkId,
       );
     },
     subscribe: (receipt, handler, signal) => {
       if (!wsServer) return Promise.reject(Error("Daemon is not accepting agent messages."));
-      return subscribeRemoteManagementOutcomes({
-        hosts: wsServer.toolHosts(),
-        withCredential: (managerId, target, use) =>
-          delegatedOperationControl.runForBoundAgent(managerId, target, use),
-      }, receipt, handler, signal);
+      return subscribeRemoteManagementOutcomes(
+        {
+          hosts: wsServer.toolHosts(),
+          withCredential: (managerId, target, use) =>
+            delegatedOperationControl.runForBoundAgent(managerId, target, use),
+        },
+        receipt,
+        handler,
+        signal,
+      );
     },
     onError: (err) => logger.warn({ err }, "Protected remote task outcome feed unavailable"),
   });
   let removeRemoteOutcomeHostObserver: (() => void) | undefined;
   const stopManagementOutcomes = agentManager.onStop((agentId) => managementOutcomes.stop(agentId));
-  const unsubscribeManagementOutcomes = agentManager.subscribe((entry) => {
-    if (entry.type === "agent_state" || entry.type === "agent_removed")
-      void remoteManagementOutcomes.ownerChanged(entry.type === "agent_state" ? entry.agent.id : entry.agentId)
-        .catch((err) => logger.warn({ err }, "Could not recheck remote outcome link scope"));
-    if (entry.type !== "agent_stream") return;
-    const event = entry.event;
-    if (event.type === "turn_started") managementOutcomes.resume(entry.agentId);
-    if (event.type === "turn_completed" || event.type === "turn_failed")
-      void managementOutcomes.settled(entry.agentId)
-        .catch((err) => logger.warn({ err }, "Could not reopen an addressed worker outcome"));
-  }, { replayState: false });
-  const finishSubscriptions: ReturnType<typeof createFinishSubscriptions> = createFinishSubscriptions({
-    store: createJsonFinishSubscriptionStore(config.paseoHome),
-    managementOutcomes,
-    remoteOutcomes: () => wsServer?.remoteOutcomePublisher,
-    validateManagementAssignment: (pin) => validateLinkedLocalManagementAssignment(localManagementAssignment, pin),
-    validateRemoteManagementAssignment,
-    serverId,
-    logger,
-    messages: () => {
-      if (!wsServer) throw new Error("Daemon is not accepting agent messages");
-      return wsServer.agentMessages;
+  const unsubscribeManagementOutcomes = agentManager.subscribe(
+    (entry) => {
+      if (entry.type === "agent_state" || entry.type === "agent_removed")
+        void remoteManagementOutcomes
+          .ownerChanged(entry.type === "agent_state" ? entry.agent.id : entry.agentId)
+          .catch((err) => logger.warn({ err }, "Could not recheck remote outcome link scope"));
+      if (entry.type !== "agent_stream") return;
+      const event = entry.event;
+      if (event.type === "turn_started") managementOutcomes.resume(entry.agentId);
+      if (event.type === "turn_completed" || event.type === "turn_failed")
+        void managementOutcomes
+          .settled(entry.agentId)
+          .catch((err) => logger.warn({ err }, "Could not reopen an addressed worker outcome"));
     },
-    callerIsActive: async (agentId) => {
-      const record = await agentStorage.get(agentId);
-      return record ? !record.archivedAt : Boolean(agentManager.getAgent(agentId));
-    },
-    ...createFinishObservation({
-      agentManager,
-      agentStorage,
-      waitForResume: restartRecovery.waitForResume,
+    { replayState: false },
+  );
+  const finishSubscriptions: ReturnType<typeof createFinishSubscriptions> =
+    createFinishSubscriptions({
+      store: createJsonFinishSubscriptionStore(config.paseoHome),
+      managementOutcomes,
+      remoteOutcomes: () => wsServer?.remoteOutcomePublisher,
+      validateManagementAssignment: (pin) =>
+        validateLinkedLocalManagementAssignment(localManagementAssignment, pin),
+      validateRemoteManagementAssignment,
       serverId,
       logger,
-      holdPermissionNotices: () => pluginRuntime.hasHook("agent.permission.before"),
       messages: () => {
         if (!wsServer) throw new Error("Daemon is not accepting agent messages");
         return wsServer.agentMessages;
       },
-      hosts: () => {
-        if (!wsServer) throw new Error("Daemon is not accepting host operations");
-        return wsServer.toolHosts();
+      callerIsActive: async (agentId) => {
+        const record = await agentStorage.get(agentId);
+        return record ? !record.archivedAt : Boolean(agentManager.getAgent(agentId));
       },
-    }),
-  });
+      ...createFinishObservation({
+        agentManager,
+        agentStorage,
+        waitForResume: restartRecovery.waitForResume,
+        serverId,
+        logger,
+        holdPermissionNotices: () => pluginRuntime.hasHook("agent.permission.before"),
+        messages: () => {
+          if (!wsServer) throw new Error("Daemon is not accepting agent messages");
+          return wsServer.agentMessages;
+        },
+        hosts: () => {
+          if (!wsServer) throw new Error("Daemon is not accepting host operations");
+          return wsServer.toolHosts();
+        },
+      }),
+    });
 
   agentManager.setAwaitedAgents(finishSubscriptions);
 
@@ -2061,7 +2147,10 @@ async function assemblePaseoDaemon({
       const deps = { projectRegistry, workspaceRegistry };
       if (action === "workspace.script.start") {
         if (!target.scriptName) throw Error("An exact registered script is required.");
-        return captureDelegatedWorkspaceScriptPin(deps, { ...target, scriptName: target.scriptName });
+        return captureDelegatedWorkspaceScriptPin(deps, {
+          ...target,
+          scriptName: target.scriptName,
+        });
       }
       return captureDelegatedWorkspaceReadPin(deps, target);
     },
@@ -2107,7 +2196,8 @@ async function assemblePaseoDaemon({
       return wsServer.projectLeadReports;
     },
     validateRemoteManagementAssignment,
-    resolveAcceptedRemoteAssignment: (id) => wsServer?.remoteAssignmentReceipts.readAccepted(id) ?? null,
+    resolveAcceptedRemoteAssignment: (id) =>
+      wsServer?.remoteAssignmentReceipts.readAccepted(id) ?? null,
     agentMessages: () => {
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
       return wsServer.agentMessages;
@@ -2401,10 +2491,10 @@ async function assemblePaseoDaemon({
       localCredential = nextLocalCredential;
 
       // Start main HTTP server
-      await new Promise<void>((resolve, reject) => {
+      await new Promise<void>((resolveListening, rejectListening) => {
         const onError = (err: Error) => {
           httpServer.off("listening", onListening);
-          reject(err);
+          rejectListening(err);
         };
         const onListening = () => {
           httpServer.off("error", onError);
@@ -2577,9 +2667,9 @@ async function assemblePaseoDaemon({
             // Queues are restored before anything can prompt an agent or observe it as finished.
             let finishAssignmentReady!: () => void;
             let rejectAssignmentReady!: (error: unknown) => void;
-            const assignmentReady = new Promise<void>((resolve, reject) => {
-              finishAssignmentReady = resolve;
-              rejectAssignmentReady = reject;
+            const assignmentReady = new Promise<void>((resolveAssignment, rejectAssignment) => {
+              finishAssignmentReady = resolveAssignment;
+              rejectAssignmentReady = rejectAssignment;
             });
             // A guarded restored notice can exist before its assignment watcher
             // is loaded, but cannot reach the Lead until that proof is restored.
@@ -2605,13 +2695,22 @@ async function assemblePaseoDaemon({
             const syncTaskOutcomeHosts = async () => {
               if (!wsServer) return;
               const directory = await wsServer.toolHosts().directory();
-              await remoteManagementOutcomes.onlineHosts(new Set(directory.hosts.flatMap((host) =>
-                host.status === "online" && host.serverId && host.enabled ? [host.serverId] : [],
-              )));
+              await remoteManagementOutcomes.onlineHosts(
+                new Set(
+                  directory.hosts.flatMap((host) =>
+                    host.status === "online" && host.serverId && host.enabled
+                      ? [host.serverId]
+                      : [],
+                  ),
+                ),
+              );
             };
-            const updateTaskOutcomeHosts = () => void syncTaskOutcomeHosts()
-              .catch((err) => logger.warn({ err }, "Could not attach protected remote task outcomes"));
-            removeRemoteOutcomeHostObserver = wsServer.observeConnectedHosts(updateTaskOutcomeHosts);
+            const updateTaskOutcomeHosts = () =>
+              void syncTaskOutcomeHosts().catch((err) =>
+                logger.warn({ err }, "Could not attach protected remote task outcomes"),
+              );
+            removeRemoteOutcomeHostObserver =
+              wsServer.observeConnectedHosts(updateTaskOutcomeHosts);
             updateTaskOutcomeHosts();
             // Run the legacy migration after startup, without blocking daemon readiness on old resumes.
             void wsServer
@@ -2655,7 +2754,7 @@ async function assemblePaseoDaemon({
             await hubRelationships.start();
           };
 
-          logAndResolve().then(resolve, reject);
+          logAndResolve().then(resolveListening, rejectListening);
         };
         httpServer.once("error", onError);
         httpServer.once("listening", onListening);

@@ -67,13 +67,14 @@ test("later messages cannot move the preview anchor out of the opening turn", ()
     ],
     isLatestTurnOpen: true,
     expandedHostIds: new Set(),
+    unfoldedHostIds: new Set(),
     getGroupedCalls: () => undefined,
     previousSummaryRowsByHostId: new Map(),
   });
   expect(result.tail.map((row) => row.id)).toEqual([
     "prompt",
-    "turn-summary:prompt",
     "open",
+    "turn-summary:prompt",
     "reply",
     "later",
   ]);

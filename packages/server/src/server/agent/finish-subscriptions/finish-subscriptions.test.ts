@@ -103,7 +103,10 @@ class Delivery implements FinishMessages {
   enqueued: string[] = [];
   acknowledgments: Array<ReturnType<typeof deferred<"steered">>> = [];
   enqueuedListeners = new Set<Parameters<FinishMessages["onEnqueued"]>[0]>();
-  queued = new Map<string, { recipient: string; acknowledgment: ReturnType<typeof deferred<"steered">> }>();
+  queued = new Map<
+    string,
+    { recipient: string; acknowledgment: ReturnType<typeof deferred<"steered">> }
+  >();
   async withdraw(recipient: string, id: string) {
     const item = this.queued.get(id);
     if (!item || item.recipient !== recipient) return { status: "not_found" as const };
@@ -123,7 +126,8 @@ class Delivery implements FinishMessages {
     );
     const acknowledgment = deferred<"steered">();
     this.acknowledgments.push(acknowledgment);
-    if (message.messageId) this.queued.set(message.messageId, {recipient: message.recipientId, acknowledgment});
+    if (message.messageId)
+      this.queued.set(message.messageId, { recipient: message.recipientId, acknowledgment });
     for (const listener of this.enqueuedListeners)
       listener({
         recipientId: message.recipientId,
@@ -634,7 +638,11 @@ test("a resolved child request retracts only its matching queued notice without 
   const result = outcome("running");
   result.status = "permission";
   result.final!.pendingPermissions = ["first", "second"].map((id) => ({
-    id, provider: "codex", name: "Test", kind: "tool" as const, input: {},
+    id,
+    provider: "codex",
+    name: "Test",
+    kind: "tool" as const,
+    input: {},
   }));
   state.observation.waits[0]!.result.resolve(result);
   await until(() => state.delivery.queued.size === 2);
@@ -1621,6 +1629,10 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
       const unawaited = await daemon.startWorker(silent.id, "Worker it does not await", false);
       await until(() => worker.session.turns.length === 1 && unawaited.session.turns.length === 1);
 
+      const finishes: string[] = [];
+      daemon.manager.setAgentAttentionCallback(({ agentId, reason }) => {
+        if (reason === "finished") finishes.push(agentId);
+      });
       notified.session.completeTurn("Delegated");
       silent.session.completeTurn("Delegated");
       await until(
@@ -1633,6 +1645,16 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
       expect(daemon.stateBucket(notified.id)).toBe("waiting");
       expect(daemon.manager.getAgentWaitingOn(silent.id)).toBe(0);
       expect(daemon.stateBucket(silent.id)).not.toBe("waiting");
+      expect(finishes).toEqual([silent.id]);
+
+      worker.session.completeTurn("Result");
+      await until(() => daemon.delivery.hasPending(notified.id));
+      await daemon.tickTimers();
+      await until(() => daemon.notificationsReceived(notified.session) === 1);
+      await until(() => daemon.manager.getAgentWaitingOn(notified.id) === 0);
+      notified.session.completeTurn("Final answer");
+      await until(() => daemon.manager.getAgent(notified.id)?.lifecycle === "idle");
+      expect(finishes).toEqual([silent.id, notified.id]);
     } finally {
       await daemon.close();
     }
@@ -2161,7 +2183,11 @@ test("management attribution is not inferred on restart and an accepted pin is s
     ownerLinkId: randomUUID(),
   });
   const register = (service: FinishSubscriptions, pin: ReturnType<typeof makePin>) =>
-    service.register({ callerAgentId: pin.managerAgentId, childAgentId: pin.leadAgentId, messageId: pin.id }, true, { managerToLead: pin });
+    service.register(
+      { callerAgentId: pin.managerAgentId, childAgentId: pin.leadAgentId, messageId: pin.id },
+      true,
+      { managerToLead: pin },
+    );
   const notAccepted = makePin();
   await register(first.service, notAccepted);
   await first.service.close();
@@ -2169,19 +2195,31 @@ test("management attribution is not inferred on restart and an accepted pin is s
   expect(await second.service.resolveManagementAssignment(leadAgentId, notAccepted.id)).toBeNull();
   const firstAccepted = makePin();
   (await register(second.service, firstAccepted)).accept();
-  await expect.poll(() => second.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toEqual(firstAccepted);
+  await expect
+    .poll(() => second.service.resolveManagementAssignment(leadAgentId, firstAccepted.id))
+    .toEqual(firstAccepted);
   await second.service.close();
   const third = await scenario(first.home, 0, 1, undefined, validate);
-  expect(await third.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toEqual(firstAccepted);
+  expect(await third.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toEqual(
+    firstAccepted,
+  );
   const secondAccepted = makePin();
   const registration = await register(third.service, secondAccepted);
-  expect(await third.service.resolveManagementAssignment(leadAgentId, secondAccepted.id)).toBeNull();
-  expect(await third.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toEqual(firstAccepted);
+  expect(
+    await third.service.resolveManagementAssignment(leadAgentId, secondAccepted.id),
+  ).toBeNull();
+  expect(await third.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toEqual(
+    firstAccepted,
+  );
   registration.accept();
-  await expect.poll(() => third.service.resolveManagementAssignment(leadAgentId, secondAccepted.id)).toEqual(secondAccepted);
+  await expect
+    .poll(() => third.service.resolveManagementAssignment(leadAgentId, secondAccepted.id))
+    .toEqual(secondAccepted);
   expect(await third.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toBeNull();
   linked = false;
-  expect(await third.service.resolveManagementAssignment(leadAgentId, secondAccepted.id)).toBeNull();
+  expect(
+    await third.service.resolveManagementAssignment(leadAgentId, secondAccepted.id),
+  ).toBeNull();
 });
 
 describe("agents a caller awaits", () => {

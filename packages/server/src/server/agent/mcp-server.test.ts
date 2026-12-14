@@ -3383,13 +3383,17 @@ describe("create_agent MCP tool", () => {
     ).rejects.toThrow("workspaceId is required");
 
     const scopedOptions = {
-      agentManager, agentStorage,
+      agentManager,
+      agentStorage,
       providerSnapshotManager: createOpenCodeManager().manager,
-      workspaceRegistry, callerAgentId: "caller-inspect", logger,
+      workspaceRegistry,
+      callerAgentId: "caller-inspect",
+      logger,
     };
     const unbound = await createAgentMcpServer(scopedOptions);
-    await expect(invokeToolWithParsedInput(registeredTool(unbound, "inspect_workspace"), {}))
-      .rejects.toThrow("cannot inspect the selected workspace");
+    await expect(
+      invokeToolWithParsedInput(registeredTool(unbound, "inspect_workspace"), {}),
+    ).rejects.toThrow("cannot inspect the selected workspace");
     const scoped = await createAgentMcpServer({ ...scopedOptions, agentCallerBound: true });
     const implicit = await invokeToolWithParsedInput(
       registeredTool(scoped, "inspect_workspace"),
@@ -8462,6 +8466,49 @@ describe("speak MCP tool", () => {
     );
   });
 
+  it("keeps a client with a 60 s tool timeout waiting while playback blocks the call", async () => {
+    vi.useFakeTimers();
+    try {
+      const { agentManager, agentStorage } = createTestDeps();
+      let finishPlayback!: () => void;
+      const playback = new Promise<void>((resolve) => {
+        finishPlayback = resolve;
+      });
+      const server = await createAgentMcpServer({
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: createOpenCodeManager().manager,
+        callerAgentId: "voice-agent-long",
+        enableVoiceTools: true,
+        resolveSpeakHandler: () => () => playback,
+        logger,
+      });
+      const client = await connectInMemoryMcpClient(server);
+
+      const outcome = client
+        .callTool({ name: "speak", arguments: { text: "A long reply." } }, undefined, {
+          timeout: 60_000,
+          resetTimeoutOnProgress: true,
+          onprogress: () => {},
+        })
+        .then(
+          (result) => ({ result }),
+          (error: unknown) => ({ error }),
+        );
+
+      await vi.advanceTimersByTimeAsync(150_000);
+      finishPlayback();
+      await vi.advanceTimersByTimeAsync(0);
+
+      const settled = await outcome;
+      expect(settled).toEqual({
+        result: expect.objectContaining({ structuredContent: { ok: true } }),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("fails when no speak handler exists", async () => {
     const { agentManager, agentStorage } = createTestDeps();
     const server = await createAgentMcpServer({
@@ -8831,7 +8878,10 @@ describe("agent snapshot MCP serialization", () => {
 
     const outsideDefault = await invokeToolWithParsedInput(tool, { query: "Relay Lead" });
     expect(agentsOf(outsideDefault)).toEqual([]);
-    const byQuery = await invokeToolWithParsedInput(tool, { query: "Relay Lead", cwd: "/tmp/other" });
+    const byQuery = await invokeToolWithParsedInput(tool, {
+      query: "Relay Lead",
+      cwd: "/tmp/other",
+    });
     expect(agentsOf(byQuery)).toEqual([
       expect.objectContaining({
         agentId: "other-cwd",
@@ -8840,7 +8890,10 @@ describe("agent snapshot MCP serialization", () => {
       }),
     ]);
 
-    const byWorkspace = await invokeToolWithParsedInput(tool, { workspaceId: "wks_other", cwd: "/tmp/other" });
+    const byWorkspace = await invokeToolWithParsedInput(tool, {
+      workspaceId: "wks_other",
+      cwd: "/tmp/other",
+    });
     expect(agentsOf(byWorkspace).map((agent) => agent.agentId)).toEqual(["other-cwd"]);
   });
 
@@ -8906,12 +8959,17 @@ describe("agent snapshot MCP serialization", () => {
     const tool = registeredTool(server, "list_agents");
     expect(tool.inputSchema.shape).toHaveProperty("sinceHours");
     const filters = {
-      cwd: TARGET_CWD, includeArchived: true, statuses: ["running", "closed"],
-      labels: { role: "lead" }, limit: 4,
+      cwd: TARGET_CWD,
+      includeArchived: true,
+      statuses: ["running", "closed"],
+      labels: { role: "lead" },
+      limit: 4,
     };
     const recentResults = await invokeToolWithParsedInput(tool, filters);
     expect(agentsOf(recentResults).map((agent) => agent.agentId)).toEqual([
-      "running-target", "old-running-target", "recent-archived",
+      "running-target",
+      "old-running-target",
+      "recent-archived",
     ]);
     const response = await invokeToolWithParsedInput(tool, { ...filters, sinceHours: 96 });
 
@@ -8990,13 +9048,17 @@ describe("agent snapshot MCP serialization", () => {
         limit: 100,
         offset,
       });
-      const result = z.object({
-        totalCount: z.number(),
-        hasMore: z.boolean(),
-        nextOffset: z.number().optional(),
-      }).parse(response.structuredContent);
+      const result = z
+        .object({
+          totalCount: z.number(),
+          hasMore: z.boolean(),
+          nextOffset: z.number().optional(),
+        })
+        .parse(response.structuredContent);
       expect(result.totalCount).toBe(archivedRecords.length);
-      expect(Buffer.byteLength(JSON.stringify(response.structuredContent))).toBeLessThanOrEqual(6144);
+      expect(Buffer.byteLength(JSON.stringify(response.structuredContent))).toBeLessThanOrEqual(
+        6144,
+      );
       const ids = agentsOf(response).map((agent) => agent.agentId);
       expect(ids.length).toBeGreaterThan(0);
       received.push(...ids);

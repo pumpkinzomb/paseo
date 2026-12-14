@@ -22,6 +22,8 @@ export interface PaseoToolExecutionContext {
   coordinatorReservedAgentId?: string;
   signal?: AbortSignal;
   sendUpdate?: (update: PaseoToolResult) => void;
+  /** Tells the caller the tool is still working. Absent when the caller did not ask for progress. */
+  notifyProgress?: () => void;
 }
 
 export interface PaseoToolResult {

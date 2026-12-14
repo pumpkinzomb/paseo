@@ -153,7 +153,11 @@ import {
   dispatchRemoteApprovalReply,
   selectRemoteApprovalReply,
 } from "@/project-leads/approval-reply";
-import { nativeOnceAction, parseNativeOwnerCardReply, selectNativeOwnerCards } from "@/project-leads/native-owner-card-reply";
+import {
+  nativeOnceAction,
+  parseNativeOwnerCardReply,
+  selectNativeOwnerCards,
+} from "@/project-leads/native-owner-card-reply";
 import { selectLinkedRemoteToolApprovals } from "@/project-leads/remote-approvals";
 import {
   isIndependentLead,
@@ -437,7 +441,8 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
     cancelPendingFile,
     labels,
   } = args;
-  if (selectedAttachments.length === 0 && pendingFiles.length === 0 && pendingImages.length === 0) return null;
+  if (selectedAttachments.length === 0 && pendingFiles.length === 0 && pendingImages.length === 0)
+    return null;
   return (
     <View style={styles.attachmentTray} testID="composer-attachment-tray">
       {selectedAttachments.map((attachment, index) =>
@@ -451,34 +456,30 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
           labels,
         }),
       )}
-      {pendingImages.map((entry) => (
-        <AttachmentFrame
-          key={`image-preparing:${entry.id}`}
-          testID="composer-pending-image-attachment"
-          cancel={{
-            onPress: () => cancelPendingImage(entry),
-            accessibilityLabel: labels.cancelUpload,
-          }}
-        >
-          <AttachmentLabel icon={pendingFilePillIcon} title={labels.preparingImage} subtitle="" />
-        </AttachmentFrame>
-      ))}
-      {pendingFiles.map((entry) => (
-        <AttachmentFrame
-          key={entry.id}
-          testID="composer-pending-file-attachment"
-          cancel={{
-            onPress: () => cancelPendingFile(entry),
-            accessibilityLabel: labels.cancelUpload,
-          }}
-        >
-          <AttachmentLabel
-            icon={pendingFilePillIcon}
-            title={entry.file.fileName}
-            subtitle={getFileTypeLabel(entry.file.fileName) ?? ""}
-          />
-        </AttachmentFrame>
-      ))}
+      {pendingImages.map((entry) => {
+        const cancel = attachmentCancel(() => cancelPendingImage(entry), labels.cancelUpload);
+        return (
+          <AttachmentFrame
+            key={`image-preparing:${entry.id}`}
+            testID="composer-pending-image-attachment"
+            cancel={cancel}
+          >
+            <AttachmentLabel icon={pendingFilePillIcon} title={labels.preparingImage} subtitle="" />
+          </AttachmentFrame>
+        );
+      })}
+      {pendingFiles.map((entry) => {
+        const cancel = attachmentCancel(() => cancelPendingFile(entry), labels.cancelUpload);
+        return (
+          <AttachmentFrame key={entry.id} testID="composer-pending-file-attachment" cancel={cancel}>
+            <AttachmentLabel
+              icon={pendingFilePillIcon}
+              title={entry.file.fileName}
+              subtitle={getFileTypeLabel(entry.file.fileName) ?? ""}
+            />
+          </AttachmentFrame>
+        );
+      })}
     </View>
   );
 }
@@ -491,6 +492,21 @@ interface RenderComposerAttachmentPillArgs {
   onOpen: (attachment: ComposerAttachment) => void;
   onRemove: (index: number) => void;
   labels: RenderAttachmentTrayArgs["labels"];
+}
+
+function attachmentCancel(onPress: () => void, accessibilityLabel: string) {
+  return { onPress, accessibilityLabel };
+}
+
+function canInterpretApprovalText(input: {
+  readOnly: boolean;
+  attachmentCount: number;
+  hasExternalContent: boolean;
+  hasCustomSubmit: boolean;
+}): boolean {
+  return (
+    !input.readOnly && !input.attachmentCount && !input.hasExternalContent && !input.hasCustomSubmit
+  );
 }
 
 function renderComposerAttachmentPill(args: RenderComposerAttachmentPillArgs): ReactElement {
@@ -896,6 +912,8 @@ interface ComposerProps {
   submitIcon?: "arrow" | "return";
   /** Externally controlled loading state. When true, disables the submit button. */
   isSubmitLoading?: boolean;
+  /** Disables the submit button without locking the draft, so the text stays editable. */
+  isSubmitBlocked?: boolean;
   /** When true, waits for pasted forge links to resolve before enabling submit. */
   waitForForgeAutoAttachOnSubmit?: boolean;
   submitBehavior?: "clear" | "preserve-and-lock";
@@ -1230,6 +1248,7 @@ function ComposerContentImpl({
   submitButtonTestID,
   submitIcon = "arrow",
   isSubmitLoading = false,
+  isSubmitBlocked = false,
   waitForForgeAutoAttachOnSubmit = false,
   submitBehavior = "clear",
   blurOnSubmit = false,
@@ -1432,7 +1451,7 @@ function ComposerContentImpl({
   }, []);
   const beginImagePaste = useCallback(() => {
     const controller = new AbortController();
-    const entry = {id: nextPendingImageId.current++, controller};
+    const entry = { id: nextPendingImageId.current++, controller };
     pendingImageControllers.current.add(controller);
     setPendingImages((pending) => [...pending, entry]);
     return {
@@ -1891,14 +1910,14 @@ function ComposerContentImpl({
       const sessions = useSessionStore.getState().sessions;
       const origin = sessions[serverId];
       const coordinator = origin?.agents.get(agentId) ?? origin?.agentDetails.get(agentId);
+      const acceptsApprovalReply = canInterpretApprovalText({
+        readOnly,
+        attachmentCount: outgoingAttachments.length,
+        hasExternalContent,
+        hasCustomSubmit: Boolean(onSubmitMessageRef.current),
+      });
       const approvals =
-        !readOnly &&
-        !isAgentRunning &&
-        !outgoingAttachments.length &&
-        !hasExternalContent &&
-        !onSubmitMessageRef.current &&
-        coordinator &&
-        isIndependentLead(coordinator)
+        acceptsApprovalReply && !isAgentRunning && coordinator && isIndependentLead(coordinator)
           ? readRemoteProjectLeads(coordinator.metadata?.[REMOTE_PROJECT_LEADS_KEY]).flatMap(
               (lead) => {
                 const result = selectLinkedRemoteToolApprovals(
@@ -1910,8 +1929,7 @@ function ComposerContentImpl({
               },
             )
           : [];
-      const ownerCardReply = !outgoingAttachments.length && !hasExternalContent &&
-        !onSubmitMessageRef.current && !readOnly
+      const ownerCardReply = acceptsApprovalReply
         ? parseNativeOwnerCardReply(outgoingMessage)
         : null;
       const approval = selectRemoteApprovalReply(
@@ -1941,23 +1959,42 @@ function ComposerContentImpl({
             beginSubmit(submitAttachments);
           }
           if (ownerCardReply) {
-            const matches = selectNativeOwnerCards(serverId, agentId, useSessionStore.getState().sessions)
-              .filter(({ permission }) => permission.request.id === ownerCardReply.requestId);
+            const matches = selectNativeOwnerCards(
+              serverId,
+              agentId,
+              useSessionStore.getState().sessions,
+            ).filter(({ permission }) => permission.request.id === ownerCardReply.requestId);
             const card = matches.length === 1 ? matches[0] : undefined;
             const action = card && nativeOnceAction(card.permission, ownerCardReply.behavior);
-            if (!card || !action) throw new Error("This exact Cursor card is no longer available or is ambiguous.");
-            const key = JSON.stringify([card.serverId, card.workspaceId, card.permission.agentId, card.permission.request.id]);
+            if (!card || !action)
+              throw new Error("This exact Cursor card is no longer available or is ambiguous.");
+            const key = JSON.stringify([
+              card.serverId,
+              card.workspaceId,
+              card.permission.agentId,
+              card.permission.request.id,
+            ]);
             if (activeApprovalReplies.current.has(key)) return;
             activeApprovalReplies.current.add(key);
             try {
               const isRemote = card.serverId !== serverId;
-              const ownerClient = isRemote ? useSessionStore.getState().sessions[serverId]?.client : card.client;
+              const ownerClient = isRemote
+                ? useSessionStore.getState().sessions[serverId]?.client
+                : card.client;
               if (!ownerClient?.isConnected) throw new Error("The owner host is not connected.");
               await ownerClient.respondToPermissionAndWait(
-                card.permission.agentId, card.permission.request.id,
+                card.permission.agentId,
+                card.permission.request.id,
                 { behavior: ownerCardReply.behavior, selectedActionId: action.id },
-                20000, undefined, card.workspaceId,
-                { serverId: card.serverId, managerId: agentId, rootAgentId: card.rootAgentId, rootWorkspaceId: card.rootWorkspaceId },
+                20000,
+                undefined,
+                card.workspaceId,
+                {
+                  serverId: card.serverId,
+                  managerId: agentId,
+                  rootAgentId: card.rootAgentId,
+                  rootWorkspaceId: card.rootWorkspaceId,
+                },
               );
               onMessageSent?.();
             } finally {
@@ -2044,6 +2081,7 @@ function ComposerContentImpl({
         persister: composerImageAttachmentPersister,
       });
       if (!pending.signal.aborted && newImages.length > 0) addImages(newImages);
+      return newImages;
     } catch (error) {
       if (pending.signal.aborted) return;
       // The native dialog has already returned; failures here are in the
@@ -2110,6 +2148,7 @@ function ComposerContentImpl({
       })
         .then((newImages) => {
           if (!pending.signal.aborted && newImages.length > 0) addImages(newImages);
+          return newImages;
         })
         .catch((error) => {
           if (pending.signal.aborted) return;
@@ -2138,12 +2177,12 @@ function ComposerContentImpl({
       for (const { controller } of placeholders) active.add(controller);
       setPendingFiles((pending) => [...pending, ...placeholders]);
       for (const entry of placeholders) {
-        const { controller, file } = entry;
+        const { controller, file: selectedFile } = entry;
         try {
           if (controller.signal.aborted) continue;
           const uploaded = await uploadFileAttachments({
             client,
-            files: [file],
+            files: [selectedFile],
             signal: controller.signal,
           });
           if (!controller.signal.aborted) addFiles(uploaded);
@@ -2668,7 +2707,9 @@ function ComposerContentImpl({
   const isSubmitLoadingVisible =
     isProcessing || isSubmitLoading || isUploadingFile || pendingImages.length > 0;
   const isSubmitDisabled =
-    isSubmitLoadingVisible || (waitForForgeAutoAttachOnSubmit && isForgeResolving);
+    isSubmitBlocked ||
+    isSubmitLoadingVisible ||
+    (waitForForgeAutoAttachOnSubmit && isForgeResolving);
 
   // Disable drops while submitting/uploading: the submit path clears and restores attachments,
   // so a drop in that window would be lost or land on a locked draft. `disabled` hides the

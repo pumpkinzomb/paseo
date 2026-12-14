@@ -5,7 +5,14 @@ import { createHostLogger } from "./host-logger";
 import { createHostChannelTransport } from "@getpaseo/client/internal/hosts";
 import type { OwnedSubscription } from "@getpaseo/client";
 import type { HostDirectory } from "@getpaseo/protocol/hosts";
-import { useSyncExternalStore, useMemo } from "react";
+import {
+  createContext,
+  createElement,
+  useContext,
+  useMemo,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import equal from "fast-deep-equal/es6";
 import {
@@ -2484,7 +2491,10 @@ export class HostRuntimeStore {
     if (!input.delegation || input.delegation.localServerId === result.serverId) return result;
     if (!input.delegation.localServerId) return { ...result, delegationFailed: true };
     const origin = this.getClient(input.delegation.localServerId);
-    if (!origin?.isConnected || !origin.getLastServerInfoMessage()?.features?.connectedHostIdentityPin)
+    if (
+      !origin?.isConnected ||
+      !origin.getLastServerInfoMessage()?.features?.connectedHostIdentityPin
+    )
       return { ...result, delegationFailed: true };
     try {
       const uri = new URL(input.delegation.sshUri);
@@ -3373,8 +3383,24 @@ export function getHostRuntimeConnectionStatusSince(serverId: string): number | 
   return getHostRuntimeStore().getConnectionStatusSince(serverId);
 }
 
+const HostRuntimeStoreContext = createContext<HostRuntimeStore | null>(null);
+
+export function HostRuntimeStoreProvider({
+  store,
+  children,
+}: {
+  store: HostRuntimeStore;
+  children: ReactNode;
+}) {
+  return createElement(HostRuntimeStoreContext.Provider, { value: store }, children);
+}
+
+function useHostRuntimeStore(): HostRuntimeStore {
+  return useContext(HostRuntimeStoreContext) ?? getHostRuntimeStore();
+}
+
 export function useHostRuntimeSnapshot(serverId: string): HostRuntimeSnapshot | null {
-  const store = getHostRuntimeStore();
+  const store = useHostRuntimeStore();
   return useSyncExternalStore(
     (onStoreChange) => store.subscribe(serverId, onStoreChange),
     () => store.getSnapshot(serverId),
@@ -3383,7 +3409,7 @@ export function useHostRuntimeSnapshot(serverId: string): HostRuntimeSnapshot | 
 }
 
 export function useHostRuntimeClient(serverId: string): DaemonClient | null {
-  const store = getHostRuntimeStore();
+  const store = useHostRuntimeStore();
   return useSyncExternalStore(
     (onStoreChange) => store.subscribe(serverId, onStoreChange),
     () => store.getSnapshot(serverId)?.client ?? null,
@@ -3392,7 +3418,7 @@ export function useHostRuntimeClient(serverId: string): DaemonClient | null {
 }
 
 export function useHostRuntimeIsConnected(serverId: string): boolean {
-  const store = getHostRuntimeStore();
+  const store = useHostRuntimeStore();
   return useSyncExternalStore(
     (onStoreChange) => store.subscribe(serverId, onStoreChange),
     () => isHostRuntimeConnected(store.getSnapshot(serverId)),
@@ -3401,7 +3427,7 @@ export function useHostRuntimeIsConnected(serverId: string): boolean {
 }
 
 export function useHostRuntimeConnectionStatus(serverId: string): HostRuntimeConnectionStatus {
-  const store = getHostRuntimeStore();
+  const store = useHostRuntimeStore();
   return useSyncExternalStore(
     (onStoreChange) => store.subscribe(serverId, onStoreChange),
     () => store.getSnapshot(serverId)?.connectionStatus ?? "connecting",

@@ -1,5 +1,8 @@
 import {
+  displayKeysFor,
+  getDisplayPlatform,
   useHardwareKeyboardPresent,
+  useKeybindings,
   useOverlayRegistration,
   type KeyboardInputEvent,
 } from "@/keyboard";
@@ -30,10 +33,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
+import Archive from "lucide-react-native/icons/archive";
 import ArchiveRestore from "lucide-react-native/icons/archive-restore";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
 import X from "lucide-react-native/icons/x";
 import Trash from "lucide-react-native/icons/trash";
 import { DensityIcon } from "@/components/ui/density-icon";
@@ -43,19 +47,25 @@ import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { resolveAgentLabel } from "@/agent-presentation";
 import { buildArchivedAgentRows } from "./archive-agents";
+import { useAgentHistory } from "@/hooks/use-agent-history";
+import { queryClient } from "@/data/query-client";
 import {
-  ARCHIVED_WORKSPACES_LIST_LIMIT,
   openArchivedWorkspace,
-  refreshArchivedWorkspaces,
   toArchiveErrorMessage,
   unarchiveWorkspace,
-  useArchivedWorkspaces,
-  useArchivedWorkspaceSearch,
+  useHoldArchivedWorkspaceHeads,
   useWorkspaceUnarchiving,
   type ArchivedWorkspace,
+  type ArchivedWorkspaceHit,
 } from "@/archived-workspaces";
-import { archivedAgentsQueryKey, useArchivedAgentsCommandCenterList } from "@/archived-agents";
+import {
+  openArchivedAgent,
+  useHoldArchivedAgentHead,
+  type ArchivedAgent,
+  type WorkspaceRef,
+} from "@/archived-agents";
 import { ArchivedBadge } from "@/components/archived-mark";
+import type { PlacedRow } from "@/search";
 import { StatusIcon } from "@/components/status-icon";
 import { useWorkspaceStatus } from "@/workspace-status";
 import { useOptionalToast } from "@/contexts/toast-api-context";
@@ -120,7 +130,6 @@ import {
 import { COMMAND_CENTER_SCOPE, useCommandCenterContributions } from "./provider";
 import { createWorkspaceRanker } from "./workspace-search";
 import {
-  findArchivedAgentsEndOffset,
   joinSubtitleParts,
   moveForArrowKey,
   projectCommandCenterRows,
@@ -129,12 +138,18 @@ import {
   type CommandCenterListDirection,
   type CommandCenterListRow,
   type CommandCenterResult,
+  type CommandCenterShowAllResult,
   type CommandCenterWorkspaceAgent,
   type CommandCenterWorkspaceResult,
 } from "./results";
-import { buildCommandCenterSections } from "./sections";
-import { aggregateSearchSourcesStatus, type CommandCenterSearchSource } from "./search-sources";
-import type { CommandCenterSublist } from "./contributions";
+import {
+  buildCommandCenterSections,
+  listsEveryArchivedAgent,
+  type CommandCenterSectionsInput,
+} from "./sections";
+import { getCommandCenterIcon } from "./icon";
+import { useCommandCenterArchiveSearch, type CommandCenterArchiveSearch } from "./search";
+import type { CommandCenterActionPresentation, CommandCenterSublist } from "./contributions";
 import { resolveCommandCenterSublist } from "./sublist";
 import {
   availableCommandCenterTabs,
@@ -208,77 +223,62 @@ function titledAgents(
 
 interface WorkspaceRows {
   active: CommandCenterWorkspaceResult[];
-  warmArchived: CommandCenterWorkspaceResult[];
-  archived: CommandCenterWorkspaceResult[];
+  /** The row for an archived workspace a search found. The same hit gives the same row. */
+  archivedResult(hit: ArchivedWorkspaceHit): CommandCenterWorkspaceResult;
   /** The workspace list has not loaded yet, so rows are still arriving. */
   loading: boolean;
 }
 
-function mapArchivedWorkspaceRows(input: {
-  archivedWorkspaces: readonly ArchivedWorkspace[];
-  activeIds: ReadonlySet<string>;
-  hosts: readonly { serverId: string; label: string }[];
+function archivedWorkspaceResult(input: {
+  hit: ArchivedWorkspaceHit;
+  hostLabels: ReadonlyMap<string, string>;
   projects: ReturnType<typeof useProjects>["projects"];
   iconDataByProjectViewKey: ReadonlyMap<string, string | null>;
   showHost: boolean;
-}): CommandCenterWorkspaceResult[] {
-  const hostLabels = new Map(input.hosts.map((host) => [host.serverId, host.label]));
-  return input.archivedWorkspaces.flatMap<CommandCenterWorkspaceResult>((workspace) => {
-    const id = `workspace:${workspace.key}`;
-    // A host's archive can trail its workspace list; the active row wins.
-    if (input.activeIds.has(id)) return [];
-    const project = workspace.projectKey
-      ? getProjectSummaryForHostProject(input.projects, workspace.serverId, workspace.projectKey)
-      : undefined;
-    const projectName = project?.projectName ?? workspace.projectName ?? workspace.name;
-    const openAgent = (agentId?: string) => {
-      clearCommandCenterFocusRestoreElement();
-      openArchivedWorkspace(workspace, agentId);
-    };
-    return [
-      {
-        kind: "workspace",
-        id,
-        title: workspace.name,
-        subtitle: joinSubtitleParts([
-          input.showHost ? (hostLabels.get(workspace.serverId) ?? workspace.serverId) : null,
-          projectName,
-          workspace.branch,
-        ]),
-        serverId: workspace.serverId,
-        workspaceId: workspace.workspaceId,
-        project: {
-          viewKey: project?.viewKey ?? `archived:${workspace.key}`,
-          name: projectName,
-          iconDataUri: project
-            ? (input.iconDataByProjectViewKey.get(project.viewKey) ?? null)
-            : null,
-        },
-        changeRequestNumber: null,
-        activityAt: workspace.archivedAt,
-        agents: titledAgents(workspace.agents),
-        matchedAgent: null,
-        archived: true,
-        background: false,
-        run: () => openAgent(),
-        openAgent,
-        unarchive: () => unarchiveWorkspace(workspace),
-      },
-    ];
-  });
+}): CommandCenterWorkspaceResult {
+  const { workspace, matchedAgent } = input.hit;
+  const project = workspace.projectKey
+    ? getProjectSummaryForHostProject(input.projects, workspace.serverId, workspace.projectKey)
+    : undefined;
+  const projectName = project?.projectName ?? workspace.projectName ?? workspace.name;
+  const openAgent = (agentId?: string) => {
+    clearCommandCenterFocusRestoreElement();
+    openArchivedWorkspace(workspace, agentId);
+  };
+  const matched = matchedAgent ? (titledAgents([matchedAgent])[0] ?? null) : null;
+  return {
+    kind: "workspace",
+    id: `workspace:${workspace.key}`,
+    title: workspace.name,
+    subtitle: joinSubtitleParts([
+      input.showHost ? (input.hostLabels.get(workspace.serverId) ?? workspace.serverId) : null,
+      projectName,
+      workspace.branch,
+    ]),
+    serverId: workspace.serverId,
+    workspaceId: workspace.workspaceId,
+    project: {
+      viewKey: project?.viewKey ?? `archived:${workspace.key}`,
+      name: projectName,
+      iconDataUri: project ? (input.iconDataByProjectViewKey.get(project.viewKey) ?? null) : null,
+    },
+    changeRequestNumber: null,
+    activityAt: workspace.archivedAt,
+    agents: titledAgents(workspace.agents),
+    matchedAgent: matched,
+    archived: true,
+    background: false,
+    run: () => openAgent(matched?.id),
+    openAgent,
+    unarchive: () => unarchiveWorkspace(workspace),
+  };
 }
 
 /**
  * Build every workspace row. Deliberately not keyed on `query`: none of this work depends on
  * what was typed. Ordering belongs to the workspace ranker, which ranks on every keystroke.
- * Warm archived rows come from the cached recent-200 slice; remote archived rows are what the
- * hosts sent, so they change with their replies.
  */
-function useWorkspaceRows(
-  open: boolean,
-  warmArchivedWorkspaces: readonly ArchivedWorkspace[],
-  archivedWorkspaces: readonly ArchivedWorkspace[],
-): WorkspaceRows {
+function useWorkspaceRows(open: boolean): WorkspaceRows {
   const previousRows = useRef(new Map<string, CommandCenterWorkspaceResult>());
   const { agents, isInitialLoad: agentsLoading } = useAggregatedAgents({ demand: open });
   const { projects, isLoading: projectsLoading } = useProjects({ enabled: open });
@@ -362,42 +362,30 @@ function useWorkspaceRows(
     return rows;
   }, [agents, iconDataByProjectViewKey, open, projects, showHost]);
 
-  const activeIds = useMemo(() => new Set(active.map((row) => row.id)), [active]);
-
-  const warmArchived = useMemo(
-    () =>
-      mapArchivedWorkspaceRows({
-        archivedWorkspaces: warmArchivedWorkspaces,
-        activeIds,
-        hosts,
-        projects,
-        iconDataByProjectViewKey,
-        showHost,
-      }),
-    [activeIds, hosts, iconDataByProjectViewKey, projects, showHost, warmArchivedWorkspaces],
-  );
-
-  const archived = useMemo(
-    () =>
-      mapArchivedWorkspaceRows({
-        archivedWorkspaces,
-        activeIds,
-        hosts,
-        projects,
-        iconDataByProjectViewKey,
-        showHost,
-      }),
-    [activeIds, archivedWorkspaces, hosts, iconDataByProjectViewKey, projects, showHost],
-  );
+  const archivedResult = useMemo(() => {
+    const hostLabels = new Map(hosts.map((host) => [host.serverId, host.label]));
+    const rows = new WeakMap<ArchivedWorkspaceHit, CommandCenterWorkspaceResult>();
+    return (hit: ArchivedWorkspaceHit) => {
+      let row = rows.get(hit);
+      if (!row) {
+        row = archivedWorkspaceResult({
+          hit,
+          hostLabels,
+          projects,
+          iconDataByProjectViewKey,
+          showHost,
+        });
+        rows.set(hit, row);
+      }
+      return row;
+    };
+  }, [hosts, iconDataByProjectViewKey, projects, showHost]);
 
   // Opening a workspace route loads that workspace before the rest of the directory, so rows
   // are no sign that the list is complete.
   const loading = agentsLoading || projectsLoading || workspacesArriving;
   // A new object would rebuild every section, and every mounted row, on each render.
-  return useMemo(
-    () => ({ active, warmArchived, archived, loading }),
-    [active, archived, loading, warmArchived],
-  );
+  return useMemo(() => ({ active, archivedResult, loading }), [active, archivedResult, loading]);
 }
 
 /**
@@ -436,106 +424,16 @@ interface CommandCenterState {
   searchError: string | null;
   /** Any search or primary hydration is still pending, so an empty list does not mean no matches. */
   searchPending: boolean;
-  /** True while the Archived tab waits for both its lists before showing either. */
+  /** True while the Archived tab has nothing to show yet. */
   showArchivedSkeleton: boolean;
   /** What an empty list says. */
   emptyText: string;
   /** Asks for the next page when the list reaches its end. */
-  loadMore: (() => void) | undefined;
+  loadMore(): void;
   close(): void;
   requestClose(): void;
   select(result: CommandCenterResult): void;
   key(event: { key: string; shiftKey?: boolean }): boolean;
-}
-
-interface CommandCenterArchive {
-  warmWorkspaces: readonly ArchivedWorkspace[];
-  historyAgents: readonly AggregatedAgent[];
-  historyAgentsPending: boolean;
-  historyAgentsMatchedByHost: boolean;
-  historyAgentsError: string | null;
-  loadMore: (() => void) | undefined;
-  workspaces: readonly ArchivedWorkspace[];
-  matchedByHost: boolean;
-  searchPending: boolean;
-  /** The archived list is still on its way. */
-  listPending: boolean;
-  /** Why a host's archived workspaces are missing. */
-  error: string | null;
-  /** Says the archived list was cut, when it was. */
-  footnote: string | undefined;
-}
-
-/**
- * The archived workspaces on offer: what the archived list shows while it is open, and
- * otherwise what the root search found among them.
- */
-function useCommandCenterArchive(input: {
-  query: string;
-  searching: boolean;
-  listing: boolean;
-  showBackground: boolean;
-}): CommandCenterArchive {
-  const { t } = useTranslation();
-  const search = useArchivedWorkspaceSearch(input.query, {
-    enabled: input.searching || input.listing,
-    browseArchive: input.listing,
-    authoritativeListing: input.listing,
-  });
-  const list = useArchivedWorkspaces({
-    limit: ARCHIVED_WORKSPACES_LIST_LIMIT,
-    query: input.query,
-    includeBackground: input.showBackground,
-    enabled: input.listing,
-  });
-  const listingWorkspaces =
-    input.listing && input.query.trim() && !list.matchedByHost && list.workspaces.length === 0
-      ? search.warmWorkspaces
-      : list.workspaces;
-  let footnote: string | undefined;
-  if (input.listing && list.hasMore && !list.pending) {
-    footnote = t(
-      input.query.trim()
-        ? "shell.commandCenter.archivedMatchesCut"
-        : "shell.commandCenter.archivedCut",
-      { count: ARCHIVED_WORKSPACES_LIST_LIMIT },
-    );
-  }
-  const historyAgentsError = search.hostErrors.length
-    ? t("shell.commandCenter.archiveHostsUnavailable", {
-        hosts: search.hostErrors.map((host) => host.serverName).join(", "),
-      })
-    : search.historyError
-      ? t("shell.commandCenter.archiveUnavailable")
-      : null;
-  const workspaces = useMemo(
-    () => input.listing ? [...listingWorkspaces, ...search.workspaces] : search.workspaces,
-    [input.listing, listingWorkspaces, search.workspaces],
-  );
-  return {
-    warmWorkspaces: input.searching ? search.warmWorkspaces : [],
-    historyAgents: search.agents,
-    historyAgentsPending: search.agentsPending,
-    historyAgentsMatchedByHost: search.agentsMatchedByHost,
-    historyAgentsError,
-    loadMore: search.loadMore,
-    workspaces,
-    matchedByHost: input.listing
-      ? list.matchedByHost && (search.workspaces.length === 0 || search.agentsMatchedByHost)
-      : search.matchedByHost,
-    searchPending: search.pending,
-    listPending: input.listing && list.pending,
-    error: input.listing ? list.error : search.error,
-    footnote,
-  };
-}
-
-interface CommandCenterArchivedAgents {
-  results: readonly CommandCenterArchivedAgentResult[];
-  pending: boolean;
-  matchedByHost: boolean;
-  error: string | null;
-  loadMore: (() => void) | undefined;
 }
 
 /** The sub-list's rows come from a host's search, so they are not ready the moment it opens. */
@@ -543,96 +441,25 @@ function sublistSearchesHost(sublist: CommandCenterSublist | null): boolean {
   return sublist !== null && sublist.kind !== "items";
 }
 
-/** The open workspace's archived agents, loaded when the Archived tab is open inside a workspace. */
-function useCommandCenterArchivedAgents(input: {
-  open: boolean;
-  isArchivedTab: boolean;
-  workspace: { serverId: string; workspaceId: string } | null;
-  query: string;
-}): CommandCenterArchivedAgents {
-  const listing = input.open && input.isArchivedTab && input.workspace !== null;
-  const list = useArchivedAgentsCommandCenterList({
-    workspace: input.workspace,
-    query: input.query,
-    enabled: listing,
-  });
-  const results = useMemo(() => list.results.map((row) => ({
-    ...row,
+/** The row for one of the open workspace's archived agents. */
+function archivedAgentResult(
+  agent: ArchivedAgent,
+  fallbackTitle: string,
+): CommandCenterArchivedAgentResult {
+  return {
+    kind: "archived-agent",
+    id: `archived-agent:${agent.serverId}:${agent.id}`,
+    serverId: agent.serverId,
+    workspaceId: agent.workspaceId,
+    agentId: agent.id,
+    provider: agent.provider,
+    title: agent.title || fallbackTitle,
+    activityAt: agent.archivedAt,
     run: () => {
       clearCommandCenterFocusRestoreElement();
-      navigateToAgent({
-        serverId: row.serverId,
-        workspaceId: row.workspaceId,
-        agentId: row.agentId,
-        retainUntilClosed: true,
-      });
+      openArchivedAgent(agent);
     },
-  })), [list.results]);
-  return {
-    results,
-    pending: listing && list.pending,
-    matchedByHost: listing && list.matchedByHost,
-    error: listing ? list.error : null,
-    loadMore: listing ? list.loadMore : undefined,
   };
-}
-
-function buildRemoteSearchSources(input: {
-  open: boolean;
-  isFileSublist: boolean;
-  listsWorkspaces: boolean;
-  isArchivedTab: boolean;
-  query: string;
-  fileSearchLoading: boolean;
-  fileSearchError: string | null;
-  archived: CommandCenterArchive;
-  archivedAgents: CommandCenterArchivedAgents;
-  searchingArchivedLabel: string;
-}): CommandCenterSearchSource[] {
-  if (!input.open) return [];
-  const sources: CommandCenterSearchSource[] = [];
-  if (input.isFileSublist) {
-    sources.push({
-      id: "files",
-      band: "far",
-      order: 0,
-      pending: input.fileSearchLoading,
-      error: input.fileSearchError,
-      sections: [],
-    });
-  }
-  if (input.listsWorkspaces) {
-    sources.push({
-      id: "archived-workspaces",
-      band: "far",
-      order: 10,
-      pending: input.archived.searchPending,
-      pendingLabel: input.searchingArchivedLabel,
-      error: input.archived.error,
-      sections: [],
-    });
-  }
-  if (input.isArchivedTab) {
-    sources.push({
-      id: "archived-agents",
-      band: "far",
-      order: 5,
-      pending: input.archivedAgents.pending,
-      pendingLabel: input.query.trim() ? input.searchingArchivedLabel : undefined,
-      error: input.archivedAgents.error,
-      sections: [],
-    });
-    sources.push({
-      id: "archived-workspaces-list",
-      band: "far",
-      order: 10,
-      pending: input.archived.listPending,
-      pendingLabel: input.query.trim() ? input.searchingArchivedLabel : undefined,
-      error: input.archived.error,
-      sections: [],
-    });
-  }
-  return sources;
 }
 
 function resolveEmptyText(input: {
@@ -713,25 +540,41 @@ function handleCommandCenterKey(input: {
 }
 
 /**
- * The Archived tab's unqueried lists, archived agents and archived workspaces, have not both
- * answered. Only these hold the tab back: rows render from the deferred query, so a search that
- * is still loading must not blank the rows the last query showed.
+ * The Archived tab shows a skeleton until its first rows land, while nothing is typed. A query
+ * leaves the rows it placed for the previous one in view instead.
  */
-function archivedListsArePending(input: {
-  query: string;
-  workspacesPending: boolean;
-  agentsPending: boolean;
-}): boolean {
-  return !input.query.trim() && (input.workspacesPending || input.agentsPending);
+interface SearchStatus {
+  /** Something the list is waiting for: the archive, files, or the active workspaces. */
+  loading: boolean;
+  filesLoading: boolean;
+  archivePending: boolean;
+  error: string | null;
+  /** Archived opened with nothing typed and nothing placed yet. */
+  showArchivedSkeleton: boolean;
 }
 
-/** The Archived tab holds its rows until both its lists answer. */
-function shouldShowArchivedSkeleton(input: {
+function resolveSearchStatus(input: {
+  archive: CommandCenterArchiveSearch;
+  /** The archive search the rows on screen came from. */
+  shownArchive: CommandCenterArchiveSearch;
+  shownQuery: string;
   isArchivedTab: boolean;
-  listsPending: boolean;
-  error: string | null;
-}): boolean {
-  return input.isArchivedTab && input.listsPending && !input.error;
+  files: { searching: boolean; loading: boolean; error: string | null };
+  workspacesLoading: boolean;
+}): SearchStatus {
+  const { archive, shownArchive, files } = input;
+  const archivePending = archive.asked && archive.snapshot.pending;
+  const filesLoading = files.searching && files.loading;
+  const archiveError = archive.asked ? archive.snapshot.errors[0]?.message : undefined;
+  const error = archiveError ?? (files.searching ? files.error : null);
+  return {
+    loading: archivePending || filesLoading || input.workspacesLoading,
+    filesLoading,
+    archivePending,
+    error,
+    showArchivedSkeleton:
+      isArchivedListLanding(shownArchive, input.isArchivedTab, input.shownQuery) && !error,
+  };
 }
 
 function useCommandCenterNavigation(input: {
@@ -802,10 +645,16 @@ function useCommandCenterNavigation(input: {
         enterSublist(result.contribution.sublist.id);
         return;
       }
+      if (result.kind === "show-all") {
+        result.run();
+        // The list changed under the field; typing goes on there.
+        getInputHandle()?.focus();
+        return;
+      }
       setOpen(false);
       void result.run?.();
     },
-    [enterSublist, setOpen],
+    [enterSublist, getInputHandle, setOpen],
   );
 
   const selectTab = useCallback(
@@ -851,6 +700,171 @@ function useCommandCenterNavigation(input: {
   return { exitSublist, close, requestClose, select, selectTab, key };
 }
 
+/** The archived rows the search placed, as Command Center results, and the line under them. */
+function workspaceResultId(workspace: WorkspaceRef | null): string | null {
+  return workspace ? `workspace:${workspace.serverId}:${workspace.workspaceId}` : null;
+}
+
+/**
+ * Archived with nothing typed lists the archive rather than searching it, and lands whole: its
+ * skeleton holds until every list has answered once, then the whole list paints at once. A list
+ * asked again because a host came online stays on screen.
+ */
+function isArchivedListLanding(
+  search: CommandCenterArchiveSearch,
+  archivedTab: boolean,
+  query: string,
+): boolean {
+  return archivedTab && !query.trim() && search.asked && !search.snapshot.landed;
+}
+
+function useArchivedRows(input: {
+  archive: CommandCenterArchiveSearch;
+  archivedTab: boolean;
+  query: string;
+  workspaceResult(hit: ArchivedWorkspaceHit): CommandCenterWorkspaceResult;
+}): readonly PlacedRow<CommandCenterResult>[] {
+  const { t } = useTranslation();
+  const { archive, archivedTab, query, workspaceResult } = input;
+  const fallbackTitle = t("agentList.fallbackTitle");
+  const agentResult = useMemo(() => {
+    const results = new WeakMap<ArchivedAgent, CommandCenterArchivedAgentResult>();
+    return (agent: ArchivedAgent) => {
+      let result = results.get(agent);
+      if (!result) {
+        result = archivedAgentResult(agent, fallbackTitle);
+        results.set(agent, result);
+      }
+      return result;
+    };
+  }, [fallbackTitle]);
+  const landing = isArchivedListLanding(archive, archivedTab, query);
+  return useMemo(() => {
+    if (!archive.asked || landing) return NO_ROWS;
+    return archive.snapshot.rows.map<PlacedRow<CommandCenterResult>>((row) => ({
+      ...row,
+      value:
+        row.value.kind === "archived-workspace"
+          ? workspaceResult(row.value)
+          : agentResult(row.value),
+    }));
+  }, [agentResult, archive, landing, workspaceResult]);
+}
+
+const NO_ROWS: readonly PlacedRow<CommandCenterResult>[] = [];
+
+/** The held archived preview as workspace rows. A workspace keeps its row while it is held. */
+function useArchivedPreviewRows(
+  preview: readonly ArchivedWorkspace[],
+  workspaceResult: (hit: ArchivedWorkspaceHit) => CommandCenterWorkspaceResult,
+): readonly CommandCenterWorkspaceResult[] {
+  const [hits] = useState(() => new WeakMap<ArchivedWorkspace, ArchivedWorkspaceHit>());
+  return useMemo(
+    () =>
+      preview.map((workspace) => {
+        let hit = hits.get(workspace);
+        if (!hit) {
+          hit = { kind: "archived-workspace", workspace, matchedAgent: null };
+          hits.set(workspace, hit);
+        }
+        return workspaceResult(hit);
+      }),
+    [hits, preview, workspaceResult],
+  );
+}
+
+const SHOW_ALL_ARCHIVED_ICON = getCommandCenterIcon(Archive);
+const SHOW_ALL_ARCHIVED_AGENTS_ICON = getCommandCenterIcon(ChevronDown);
+
+function useShowAllRows(): CommandCenterSectionsInput["showAll"] {
+  const { t } = useTranslation();
+  const bindings = useKeybindings();
+  const archivedKeys = useMemo(
+    () =>
+      displayKeysFor(bindings, "paseo/command-center.archived", getDisplayPlatform()) ?? undefined,
+    [bindings],
+  );
+  return useMemo(
+    () => ({
+      archived: {
+        kind: "show-all",
+        id: "show-all-archived",
+        title: t("shell.commandCenter.showAllArchived"),
+        icon: SHOW_ALL_ARCHIVED_ICON,
+        shortcutKeys: archivedKeys,
+        testId: "command-center-show-all-archived",
+        run: () => useKeyboardShortcutsStore.getState().showCommandCenterTab("archived"),
+      },
+      archivedAgents: {
+        kind: "show-all",
+        id: "show-all-archived-agents",
+        title: t("shell.commandCenter.showAllArchivedAgents"),
+        icon: SHOW_ALL_ARCHIVED_AGENTS_ICON,
+        testId: "command-center-show-all-archived-agents",
+        run: () => useKeyboardShortcutsStore.getState().expandCommandCenterArchivedAgents(),
+      },
+    }),
+    [archivedKeys, t],
+  );
+}
+
+function useFleetArchiveRows(
+  showFleet: boolean,
+  activeWorkspace: WorkspaceRef | null,
+  deferredQuery: string,
+  positionedArchivedRows: readonly PlacedRow<CommandCenterResult>[],
+) {
+  const hosts = useHosts();
+  const historyHostIds = useMemo(
+    () =>
+      hosts
+        .filter((host) => host.serverId !== activeWorkspace?.serverId)
+        .map((host) => host.serverId),
+    [activeWorkspace?.serverId, hosts],
+  );
+  const fleetArchive = useAgentHistory({
+    serverIds: historyHostIds,
+    enabled: showFleet && historyHostIds.length > 0,
+    search: deferredQuery.trim(),
+    keepPreviousResults: true,
+    searchableHostsOnly: deferredQuery.trim().length > 0,
+  });
+  const fallbackArchivedTitle = t("agentList.fallbackTitle");
+  return useMemo(() => {
+    if (!showFleet) return positionedArchivedRows;
+    const fleet = buildArchivedAgentRows({
+      agents: fleetArchive.agents,
+      query: deferredQuery,
+      matchedByHost: fleetArchive.isSearchSupported && !fleetArchive.isPreviousResults,
+      fallbackTitle: fallbackArchivedTitle,
+      open: (target) => {
+        clearCommandCenterFocusRestoreElement();
+        navigateToAgent({ ...target, retainUntilClosed: true });
+      },
+    });
+    const known = new Set(positionedArchivedRows.map(({ value }) => value.id));
+    return [
+      ...positionedArchivedRows,
+      ...fleet
+        .filter((row) => !known.has(row.id))
+        .map((value) => ({
+          key: value.id,
+          source: "fleet-archive-history",
+          placed: "later" as const,
+          value,
+        })),
+    ];
+  }, [
+    deferredQuery,
+    fallbackArchivedTitle,
+    fleetArchive.agents,
+    fleetArchive.isPreviousResults,
+    fleetArchive.isSearchSupported,
+    showFleet,
+    positionedArchivedRows,
+  ]);
+}
+
 function useCommandCenterState(
   listMetrics: CommandCenterListMetrics,
   listDirection: CommandCenterListDirection,
@@ -864,13 +878,15 @@ function useCommandCenterState(
   const setOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
   const setTab = useKeyboardShortcutsStore((state) => state.setCommandCenterTab);
   const setSublist = useKeyboardShortcutsStore((state) => state.setCommandCenterSublist);
+  const archivedAgentsExpanded = useKeyboardShortcutsStore(
+    (state) => state.commandCenterArchivedAgentsExpanded,
+  );
   const snapshot = useCommandCenterContributions();
   // Only the query: rows read the active row and hover themselves (see `./row-state`), so moving
   // the active row does not re-render the command center.
   const query = useSyncExternalStore(interaction.subscribe, () => interaction.getSnapshot().query);
   // Decouple ranking/projection from urgent TextInput updates so fast typing stays smooth.
   const deferredQuery = useDeferredValue(query);
-  const isQueryDeferred = deferredQuery !== query;
   const activeWorkspace = useActiveWorkspaceSelection();
   const hasWorkspace = activeWorkspace !== null;
   const tabs = availableCommandCenterTabs();
@@ -887,62 +903,32 @@ function useCommandCenterState(
   const listsWorkspaces = !activeSublist && (tab === "all" || tab === "workspaces");
   const isFileSublist = activeSublist?.kind === "workspace-files";
   const isArchivedTab = !activeSublist && tab === "archived";
-  const workspaceArchivedAgents = useCommandCenterArchivedAgents({
+  const { search: archive, loadMore: loadMoreArchived } = useCommandCenterArchiveSearch({
     open,
-    isArchivedTab,
+    interaction,
     workspace: activeWorkspace,
-    query,
-  });
-  const archived = useCommandCenterArchive({
-    query,
-    searching: open && (listsWorkspaces || (isArchivedTab && Boolean(query.trim()))),
-    listing: open && isArchivedTab,
     showBackground,
   });
-  const archivedAgentTitle = t("agentList.fallbackTitle");
-  const archivedAgents = useMemo<CommandCenterArchivedAgents>(() => {
-    const { results: exactWorkspaceResults } = workspaceArchivedAgents;
-    const rowIds = new Set(exactWorkspaceResults.map((row) => row.id));
-    const historyRows = buildArchivedAgentRows({
-      agents: archived.historyAgents,
-      query: deferredQuery,
-      matchedByHost: deferredQuery === query && archived.historyAgentsMatchedByHost,
-      fallbackTitle: archivedAgentTitle,
-      open: (target) => {
-        clearCommandCenterFocusRestoreElement();
-        navigateToAgent({ ...target, retainUntilClosed: true });
-      },
-    }).filter((row) =>
-      !rowIds.has(row.id) &&
-      (!activeWorkspace || workspaceArchivedAgents.error ||
-        (!workspaceArchivedAgents.pending && !workspaceArchivedAgents.matchedByHost) ||
-        row.serverId !== activeWorkspace.serverId || row.workspaceId !== activeWorkspace.workspaceId),
-    );
-    return {
-      // The dedicated workspace endpoint is authoritative for its own rows. The fleet history
-      // augments it, without putting the same agent in the list twice.
-      results: [...exactWorkspaceResults, ...historyRows],
-      pending: workspaceArchivedAgents.pending || archived.historyAgentsPending,
-      matchedByHost: workspaceArchivedAgents.matchedByHost || historyRows.length > 0,
-      error: workspaceArchivedAgents.error ?? archived.historyAgentsError,
-      loadMore: archived.loadMore || workspaceArchivedAgents.loadMore ? () => {
-        workspaceArchivedAgents.loadMore?.();
-        archived.loadMore?.();
-      } : undefined,
-    };
-  }, [activeWorkspace, archived.historyAgents, archived.historyAgentsError,
-    archived.historyAgentsMatchedByHost, archived.historyAgentsPending, archived.loadMore,
-    archivedAgentTitle, deferredQuery, query, workspaceArchivedAgents]);
-  const archivedListsPending = archivedListsArePending({
-    query,
-    workspacesPending: archived.listPending,
-    agentsPending: archivedAgents.pending,
-  });
-  const workspaceRows = useWorkspaceRows(open, archived.warmWorkspaces, archived.workspaces);
+  // Archived agents cut to the latest few page no further: the list end pages workspaces.
+  const pagesArchivedAgents =
+    !isArchivedTab || listsEveryArchivedAgent({ query: deferredQuery, archivedAgentsExpanded });
+  const loadMore = useCallback(
+    () => loadMoreArchived({ archivedAgents: pagesArchivedAgents }),
+    [loadMoreArchived, pagesArchivedAgents],
+  );
+  // The archived rows render with the workspaces ranked for the same query. While typing runs
+  // ahead of the deferred query, that is the deferred search; otherwise the live one, so opening
+  // Archived paints its skeleton and its rows in the frames they are ready.
+  const deferredArchive = useDeferredValue(archive);
+  const shownArchive = archive.snapshot.query === deferredQuery ? archive : deferredArchive;
+  const isDeferred = deferredQuery !== query || shownArchive !== archive;
+  // Keeps every host's archived workspaces and the open workspace's archived agents in memory,
+  // so a search matches them on the keystroke and Archived opens on them without asking.
+  useHoldArchivedWorkspaceHeads();
+  useHoldArchivedAgentHead(activeWorkspace);
+  const workspaceRows = useWorkspaceRows(open);
   const [rankWorkspaces] = useState(createWorkspaceRanker);
-  const currentWorkspaceId = activeWorkspace
-    ? `workspace:${activeWorkspace.serverId}:${activeWorkspace.workspaceId}`
-    : null;
+  const currentWorkspaceId = workspaceResultId(activeWorkspace);
   const {
     entries: fileSearchEntries,
     loading: fileSearchLoading,
@@ -964,6 +950,20 @@ function useCommandCenterState(
       })),
     [fileSearchEntries, openFile],
   );
+  const archivedPreview = useArchivedPreviewRows(archive.preview, workspaceRows.archivedResult);
+  const showAll = useShowAllRows();
+  const positionedArchivedRows = useArchivedRows({
+    archive: shownArchive,
+    archivedTab: isArchivedTab,
+    query: deferredQuery,
+    workspaceResult: workspaceRows.archivedResult,
+  });
+  const archivedRows = useFleetArchiveRows(
+    open && isArchivedTab,
+    activeWorkspace,
+    deferredQuery,
+    positionedArchivedRows,
+  );
   const sections = useMemo(
     () =>
       open
@@ -973,39 +973,38 @@ function useCommandCenterState(
             query: deferredQuery,
             rankWorkspaces,
             workspaces: workspaceRows.active,
-            warmArchivedWorkspaces: workspaceRows.warmArchived,
-            archivedWorkspaces: workspaceRows.archived,
-            archivedMatchedByHost: archived.matchedByHost,
-            archivedFootnote: archived.footnote,
+            archived: archivedRows,
+            archivedPreview,
+            archivedAgentsExpanded,
+            showAll,
             showBackground,
             currentWorkspaceId,
             contributions: snapshot.contributions,
             files,
-            archivedAgents: archivedAgents.results,
-            archivedAgentsMatchedByHost: archivedAgents.matchedByHost,
-            archivedListsPending,
             titles: {
               recentWorkspaces: t("shell.commandCenter.recentWorkspaces"),
               workspaces: t("shell.commandCenter.workspaces"),
               archived: t("sidebar.archived.title"),
-              files: t("shell.commandCenter.files"),
+              archivedAgents: t("archivedAgents.title"),
               archivedWorkspaces: t("shell.commandCenter.archivedWorkspaces"),
-              archivedAgents: t("shell.commandCenter.archivedAgents"),
+              moreArchivedAgents: t("shell.commandCenter.moreArchivedAgents"),
+              moreArchivedWorkspaces: t("shell.commandCenter.moreArchivedWorkspaces"),
+              recentlyArchived: t("shell.commandCenter.recentlyArchived"),
+              files: t("shell.commandCenter.files"),
             },
           })
         : [],
     [
       activeSublist,
-      archived.footnote,
-      archived.matchedByHost,
-      archivedAgents.matchedByHost,
-      archivedAgents.results,
-      archivedListsPending,
+      archivedAgentsExpanded,
+      archivedPreview,
+      archivedRows,
       currentWorkspaceId,
       deferredQuery,
       files,
       open,
       rankWorkspaces,
+      showAll,
       showBackground,
       snapshot.contributions,
       t,
@@ -1031,41 +1030,16 @@ function useCommandCenterState(
     setTab,
     setSublist,
   });
-  const searchingArchivedLabel = t("shell.commandCenter.searchingArchived");
-  const remoteSources = useMemo<CommandCenterSearchSource[]>(
-    () =>
-      buildRemoteSearchSources({
-        open,
-        isFileSublist,
-        listsWorkspaces,
-        isArchivedTab,
-        query,
-        fileSearchLoading,
-        fileSearchError,
-        archived,
-        archivedAgents,
-        searchingArchivedLabel,
-      }),
-    [
-      archived,
-      archivedAgents,
-      fileSearchError,
-      fileSearchLoading,
-      isArchivedTab,
-      isFileSublist,
-      listsWorkspaces,
-      open,
-      query,
-      searchingArchivedLabel,
-    ],
-  );
-  const remoteStatus = useMemo(() => aggregateSearchSourcesStatus(remoteSources), [remoteSources]);
-  const loading = remoteStatus.pending || (listsWorkspaces && workspaceRows.loading);
-  const showArchivedSkeleton = shouldShowArchivedSkeleton({
+  const status = resolveSearchStatus({
+    archive,
+    shownArchive,
+    shownQuery: deferredQuery,
     isArchivedTab,
-    listsPending: archivedListsPending,
-    error: remoteStatus.error,
+    files: { searching: isFileSublist, loading: fileSearchLoading, error: fileSearchError },
+    workspacesLoading: listsWorkspaces && workspaceRows.loading,
   });
+  const { loading, filesLoading, archivePending, showArchivedSkeleton } = status;
+  const searchingArchivedLabel = t("shell.commandCenter.searchingArchived");
   const emptyText = resolveEmptyText({
     isArchivedTab,
     query,
@@ -1119,16 +1093,16 @@ function useCommandCenterState(
     setQuery: interaction.setQuery,
     rows: projection.rows,
     offsets: projection.offsets,
-    remoteSearchLoading: remoteStatus.pending && !showArchivedSkeleton,
-    remoteSearchLoadingLabel: fileSearchLoading
+    remoteSearchLoading: filesLoading || (archivePending && !showArchivedSkeleton),
+    remoteSearchLoadingLabel: filesLoading
       ? t("shell.commandCenter.searchingFiles")
-      : (remoteStatus.pendingLabel ?? t("shell.commandCenter.searchingArchived")),
-    remoteSearchFooterText: remoteStatus.pendingLabel,
-    searchError: remoteStatus.error,
-    searchPending: loading || isQueryDeferred,
+      : searchingArchivedLabel,
+    remoteSearchFooterText: archivePending && query.trim() ? searchingArchivedLabel : null,
+    searchError: status.error,
+    searchPending: loading || isDeferred,
     showArchivedSkeleton,
     emptyText,
-    loadMore: archivedAgents.loadMore,
+    loadMore,
     close,
     requestClose,
     select,
@@ -1140,17 +1114,15 @@ interface ResultRowProps {
   result: CommandCenterResult;
   height: number;
   onSelect(result: CommandCenterResult): void;
-  showUnarchiveAction?: boolean;
 }
 
 export const CommandCenterResultRow = memo(function ResultRow({
   result,
   height,
   onSelect,
-  showUnarchiveAction = false,
 }: ResultRowProps) {
   recordRenderProfileReasons(`CommandCenterResultRow:${result.id}`, ["render"]);
-  if (showUnarchiveAction && result.kind === "workspace" && result.archived && result.unarchive) {
+  if (result.kind === "workspace" && result.archived && result.unarchive) {
     return (
       <ArchivedWorkspaceResultRow
         result={result}
@@ -1160,13 +1132,13 @@ export const CommandCenterResultRow = memo(function ResultRow({
       />
     );
   }
-  if (showUnarchiveAction && result.kind === "archived-agent") {
+  if (result.kind === "archived-agent") {
     return <ArchivedAgentResultRow result={result} height={height} onSelect={onSelect} />;
   }
   return <PlainResultRow result={result} height={height} onSelect={onSelect} />;
 });
 
-function PlainResultRow({ result, height, onSelect }: Omit<ResultRowProps, "showUnarchiveAction">) {
+function PlainResultRow({ result, height, onSelect }: ResultRowProps) {
   const active = useIsActiveCommandCenterRow(result.id);
   const pointerHoverEnabled = useCommandCenterPointerHover();
   const press = useCallback(() => onSelect(result), [onSelect, result]);
@@ -1196,7 +1168,9 @@ function PlainResultRow({ result, height, onSelect }: Omit<ResultRowProps, "show
     [active, height, pointerHoverEnabled],
   );
   let testID = presentation?.testId;
-  if (result.kind === "file") {
+  if (result.kind === "show-all") {
+    testID = result.testId;
+  } else if (result.kind === "file") {
     testID = `command-center-file-row-${result.filePath}`;
   } else if (result.kind === "archived-agent") {
     testID = `command-center-${result.id}`;
@@ -1353,8 +1327,8 @@ function ArchivedWorkspaceResultRow({
   const key = result.id.slice("workspace:".length);
   const unarchiving = useWorkspaceUnarchiving(key);
   const onDeleted = useCallback(
-    () => refreshArchivedWorkspaces(result.serverId),
-    [result.serverId],
+    () => void queryClient.invalidateQueries({ queryKey: allAgentHistoryQueryRootKey() }),
+    [],
   );
   const deletion = useDeleteWorkspaceSessions(result.serverId, result.workspaceId, onDeleted);
 
@@ -1401,16 +1375,14 @@ function ArchivedAgentResultRow({
 }) {
   const { t } = useTranslation();
   const toast = useOptionalToast();
-  const queryClient = useQueryClient();
   const { unarchive, isUnarchiving } = useUnarchiveAgent({
     serverId: result.serverId,
     agentId: result.agentId,
   });
 
   const onDeleted = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: archivedAgentsQueryKey(result.serverId) });
-    refreshArchivedWorkspaces(result.serverId);
-  }, [queryClient, result.serverId]);
+    void queryClient.invalidateQueries({ queryKey: allAgentHistoryQueryRootKey() });
+  }, []);
   const remove = useDeleteSessionRecord(
     result.serverId,
     result.agentId,
@@ -1430,17 +1402,12 @@ function ArchivedAgentResultRow({
             }
           },
         });
-        if (ok) {
-          void queryClient.invalidateQueries({
-            queryKey: archivedAgentsQueryKey(result.serverId, result.workspaceId ?? undefined),
-          });
-          void queryClient.invalidateQueries({ queryKey: allAgentHistoryQueryRootKey() });
-        }
+        if (ok) onDeleted();
       } catch (error: unknown) {
         toast?.error(toArchiveErrorMessage(error));
       }
     })();
-  }, [queryClient, result.serverId, result.workspaceId, t, toast, unarchive]);
+  }, [onDeleted, t, toast, unarchive]);
 
   const unarchiveLabel = t("agentPanel.archived.unarchive");
 
@@ -1448,9 +1415,11 @@ function ArchivedAgentResultRow({
     <ArchivedRowFrame
       result={result}
       accessibilityLabel={[result.title, result.subtitle].filter(Boolean).join(" ")}
-      rowTestID={result.subtitle
-        ? `command-center-${result.id}`
-        : `command-center-archived-agent-${result.agentId}`}
+      rowTestID={
+        result.subtitle
+          ? `command-center-${result.id}`
+          : `command-center-archived-agent-${result.agentId}`
+      }
       unarchiveLabel={unarchiveLabel}
       unarchiveAriaLabel={`${unarchiveLabel} ${result.title}`}
       unarchiveTestID={`command-center-unarchive-agent-${result.agentId}`}
@@ -1664,7 +1633,9 @@ function ArchivedAgentMain({ result }: { result: CommandCenterArchivedAgentResul
   return (
     <View style={[styles.rowMain, styles.rowMainMultiLine]}>
       <View style={[styles.iconSlot, styles.iconSlotMultiLine]}>
-        {result.provider ? <ArchivedAgentIcon provider={result.provider} serverId={result.serverId} /> : null}
+        {result.provider ? (
+          <ArchivedAgentIcon provider={result.provider} serverId={result.serverId} />
+        ) : null}
       </View>
       <View style={styles.textContent}>
         <QueryHighlightedText
@@ -1705,11 +1676,39 @@ function ActionResultContent({
 }: {
   result: Extract<CommandCenterResult, { kind: "contribution" }>;
 }) {
-  const shortcutsAvailable = useHardwareKeyboardPresent();
   const presentation = result.contribution.presentation;
   if (presentation.kind !== "action") return null;
+  return (
+    <ActionRowContent
+      presentation={presentation}
+      hasSublist={Boolean(result.contribution.sublist)}
+    />
+  );
+}
+
+function ShowAllResultContent({ result }: { result: CommandCenterShowAllResult }) {
+  const presentation = useMemo<CommandCenterActionPresentation>(
+    () => ({
+      kind: "action",
+      title: result.title,
+      icon: result.icon,
+      shortcutKeys: result.shortcutKeys,
+    }),
+    [result],
+  );
+  return <ActionRowContent presentation={presentation} hasSublist={false} />;
+}
+
+/** An action-shaped row: icon, title, optional subtitle, then its value and shortcut. */
+function ActionRowContent({
+  presentation,
+  hasSublist,
+}: {
+  presentation: CommandCenterActionPresentation;
+  hasSublist: boolean;
+}) {
+  const shortcutsAvailable = useHardwareKeyboardPresent();
   const Icon = presentation.icon;
-  const hasSublist = Boolean(result.contribution.sublist);
   const hasSubtitle = Boolean(presentation.subtitle);
   const hasShortcut = Boolean(shortcutsAvailable && presentation.shortcutKeys);
   const hasTrailing = Boolean(presentation.value || hasShortcut);
@@ -1835,6 +1834,9 @@ function ResultContent({
       </View>
     );
   }
+  if (result.kind === "show-all") {
+    return <ShowAllResultContent result={result} />;
+  }
   if (result.contribution.presentation.kind === "action") {
     return <ActionResultContent result={result} />;
   }
@@ -1949,41 +1951,20 @@ export function CommandCenter({
     },
     [interaction],
   );
-  const loadMoreAgents = state.loadMore;
-  const archivedAgentsEndOffset = useMemo(
-    () => findArchivedAgentsEndOffset(state.rows, state.offsets),
-    [state.offsets, state.rows],
-  );
   const handleListScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const offset = event.nativeEvent.contentOffset.y;
-      interaction.scrolled(offset);
-      const viewport = event.nativeEvent.layoutMeasurement.height;
-      if (
-        loadMoreAgents &&
-        archivedAgentsEndOffset !== null &&
-        viewport > 0 &&
-        offset + viewport >= archivedAgentsEndOffset - viewport * 0.5
-      ) {
-        loadMoreAgents();
-      }
+      interaction.scrolled(event.nativeEvent.contentOffset.y);
     },
-    [archivedAgentsEndOffset, interaction, loadMoreAgents],
+    [interaction],
   );
-  const showUnarchiveAction = state.tab === "archived" && !state.activeSublist;
   const renderRow = useCallback(
     (row: CommandCenterListRow) =>
       row.kind === "section" ? (
         <SectionRow title={row.title} divider={row.divider} height={row.height} />
       ) : (
-        <CommandCenterResultRow
-          result={row.result}
-          height={row.height}
-          onSelect={state.select}
-          showUnarchiveAction={showUnarchiveAction}
-        />
+        <CommandCenterResultRow result={row.result} height={row.height} onSelect={state.select} />
       ),
-    [showUnarchiveAction, state.select],
+    [state.select],
   );
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<CommandCenterListRow>) => renderRow(item),
@@ -2016,31 +1997,32 @@ export function CommandCenter({
     state.searchPending,
     state.showArchivedSkeleton,
   ]);
-  const remoteSearchFooter = useMemo(
+  // Below every row, so a note or a host's failure never pushes placed rows down.
+  const listFooter = useMemo(
     () =>
-      state.remoteSearchFooterText ? (
-        <Text
-          style={styles.remoteSearchFooter}
-          accessibilityLiveRegion="polite"
-          testID="command-center-searching-footer"
-        >
-          {state.remoteSearchFooterText}
-        </Text>
+      state.remoteSearchFooterText || state.searchError ? (
+        <>
+          {state.remoteSearchFooterText ? (
+            <Text
+              style={styles.remoteSearchFooter}
+              accessibilityLiveRegion="polite"
+              testID="command-center-searching-footer"
+            >
+              {state.remoteSearchFooterText}
+            </Text>
+          ) : null}
+          {state.searchError ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={styles.errorText}
+              testID="command-center-search-error"
+            >
+              {t("common.errors.error")}: {state.searchError}
+            </Text>
+          ) : null}
+        </>
       ) : null,
-    [state.remoteSearchFooterText],
-  );
-  const searchError = useMemo(
-    () =>
-      state.searchError ? (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={styles.errorText}
-          testID="command-center-search-error"
-        >
-          {t("common.errors.error")}: {state.searchError}
-        </Text>
-      ) : null,
-    [state.searchError, t],
+    [state.remoteSearchFooterText, state.searchError, t],
   );
   const commonListProps = {
     data: state.rows,
@@ -2048,7 +2030,7 @@ export function CommandCenter({
     keyExtractor,
     getItemLayout,
     ListEmptyComponent: empty,
-    ListFooterComponent: remoteSearchFooter,
+    ListFooterComponent: listFooter,
     style: styles.results,
     testID: "command-center-results",
     keyboardShouldPersistTaps: KEYBOARD_SHOULD_PERSIST_TAPS,
@@ -2058,7 +2040,7 @@ export function CommandCenter({
     windowSize: 5,
     onLayout: handleListLayout,
     onScroll: handleListScroll,
-    onEndReached: archivedAgentsEndOffset === null ? state.loadMore : undefined,
+    onEndReached: state.loadMore,
     onEndReachedThreshold: 0.5,
     onScrollBeginDrag: interaction.beginManualScroll,
     onTouchStart: interaction.beginManualScroll,
@@ -2179,22 +2161,19 @@ export function CommandCenter({
             onListScrollBeginDrag={interaction.beginManualScroll}
           >
             {(frame) => (
-              <>
-                {searchError}
-                <CommandCenterRowStateProvider value={interaction}>
-                  <CommandCenterPhoneResults
-                    listRef={setList}
-                    rows={state.rows}
-                    renderRow={renderRow}
-                    empty={empty}
-                    footer={remoteSearchFooter}
-                    frame={frame}
-                    onViewportLength={interaction.layout}
-                    onTouchStart={interaction.beginManualScroll}
-                    onEndReached={state.loadMore}
-                  />
-                </CommandCenterRowStateProvider>
-              </>
+              <CommandCenterRowStateProvider value={interaction}>
+                <CommandCenterPhoneResults
+                  listRef={setList}
+                  rows={state.rows}
+                  renderRow={renderRow}
+                  empty={empty}
+                  footer={listFooter}
+                  frame={frame}
+                  onViewportLength={interaction.layout}
+                  onTouchStart={interaction.beginManualScroll}
+                  onEndReached={state.loadMore}
+                />
+              </CommandCenterRowStateProvider>
             )}
           </CommandCenterFullscreen>
         </ActionScope>
@@ -2230,7 +2209,6 @@ export function CommandCenter({
                 loadingLabel={state.remoteSearchLoadingLabel}
               />
               <View style={styles.tabBar}>{scopeBar}</View>
-              {searchError}
               <CommandCenterRowStateProvider value={interaction}>
                 <FlatList ref={setList} {...commonListProps} />
               </CommandCenterRowStateProvider>
@@ -2525,6 +2503,8 @@ const styles = StyleSheet.create((theme) => ({
   pressRowMain: {
     flex: 1,
     minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
   },
   unarchiveButton: {
     flexShrink: 0,
@@ -2695,8 +2675,6 @@ const styles = StyleSheet.create((theme) => ({
   errorText: {
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[3],
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
     color: theme.colors.statusDanger,
     fontSize: theme.fontSize.base,
   },

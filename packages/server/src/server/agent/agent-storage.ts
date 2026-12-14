@@ -106,7 +106,10 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   lastStatus: AgentStatusSchema.default("closed"),
   resumeOnStartup: z.boolean().optional(),
   resumeOnStartupForUpdate: z.boolean().optional(),
-  resumeOnStartupUpdateDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  resumeOnStartupUpdateDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   lastModeId: z.string().nullable().optional(),
   config: SERIALIZABLE_CONFIG_SCHEMA,
   launchEnv: z.record(z.string(), z.string()).optional(),
@@ -241,7 +244,10 @@ function isUnownedLead(record: StoredAgentRecord) {
   );
 }
 
-function retainsUpdateCheckpoint(existing: StoredAgentRecord | null | undefined, record: StoredAgentRecord) {
+function retainsUpdateCheckpoint(
+  existing: StoredAgentRecord | null | undefined,
+  record: StoredAgentRecord,
+) {
   return (
     existing?.resumeOnStartupUpdateDigest !== undefined &&
     isUnownedLead(record) &&
@@ -252,7 +258,10 @@ function retainsUpdateCheckpoint(existing: StoredAgentRecord | null | undefined,
   );
 }
 
-function inheritRestartIntent(existing: StoredAgentRecord | null | undefined, record: StoredAgentRecord) {
+function inheritRestartIntent(
+  existing: StoredAgentRecord | null | undefined,
+  record: StoredAgentRecord,
+) {
   const updateRecovery = retainsUpdateCheckpoint(existing, record);
   record.resumeOnStartupForUpdate = undefined;
   record.resumeOnStartupUpdateDigest = updateRecovery
@@ -263,6 +272,48 @@ function inheritRestartIntent(existing: StoredAgentRecord | null | undefined, re
     !existing.resumeOnStartupForUpdate &&
     record.lastStatus !== "idle" &&
     record.lastStatus !== "error";
+}
+
+function isSameStoredLaunch(
+  existing: StoredAgentRecord | null | undefined,
+  record: StoredAgentRecord,
+): boolean {
+  return Boolean(
+    existing &&
+    record.persistence?.sessionId &&
+    record.persistence.sessionId === existing.persistence?.sessionId &&
+    record.persistence.provider === existing.persistence?.provider &&
+    record.provider === existing.provider &&
+    record.config?.model === existing.config?.model &&
+    JSON.stringify(record.config?.providerOptions) ===
+      JSON.stringify(existing.config?.providerOptions) &&
+    JSON.stringify(record.launchEnv) === JSON.stringify(existing.launchEnv),
+  );
+}
+
+function inheritLaunchUsage(
+  existing: StoredAgentRecord | null | undefined,
+  record: StoredAgentRecord,
+): void {
+  const prior = existing?.usageAccounts;
+  const sameLaunch = isSameStoredLaunch(existing, record);
+  if (
+    sameLaunch &&
+    prior?.sessionId === record.persistence?.sessionId &&
+    prior?.provider === record.provider
+  )
+    record.usageAccounts = prior;
+  if (
+    sameLaunch &&
+    !record.lastSessionContext &&
+    record.persistence &&
+    readStoredSessionContext(existing?.lastSessionContext, {
+      provider: record.provider,
+      sessionId: record.persistence.sessionId,
+      model: record.config?.model ?? null,
+    })
+  )
+    record.lastSessionContext = existing?.lastSessionContext;
 }
 
 function mergeStoredAgentSnapshot(
@@ -293,30 +344,26 @@ function mergeStoredAgentSnapshot(
     record.previousSessions = previousSessions;
   }
   if (existing?.beforeRewindHistory) record.beforeRewindHistory = existing.beforeRewindHistory;
-  if (existing?.leadContextCheckpoint) record.leadContextCheckpoint = existing.leadContextCheckpoint;
+  if (existing?.leadContextCheckpoint)
+    record.leadContextCheckpoint = existing.leadContextCheckpoint;
   if (existing?.leadMessageReactions) record.leadMessageReactions = existing.leadMessageReactions;
-  const prior = existing?.usageAccounts;
-  const sameLaunch = Boolean(
-    existing && record.persistence?.sessionId &&
-    record.persistence.sessionId === existing.persistence?.sessionId &&
-    record.persistence.provider === existing.persistence?.provider &&
-    record.provider === existing.provider &&
-    record.config?.model === existing.config?.model &&
-    JSON.stringify(record.config?.providerOptions) === JSON.stringify(existing.config?.providerOptions) &&
-    JSON.stringify(record.launchEnv) === JSON.stringify(existing.launchEnv)
-  );
-  if (sameLaunch && prior?.sessionId === record.persistence?.sessionId && prior?.provider === record.provider)
-    record.usageAccounts = prior;
-  if (sameLaunch && !record.lastSessionContext && record.persistence &&
-      readStoredSessionContext(existing?.lastSessionContext, {
-        provider: record.provider, sessionId: record.persistence.sessionId, model: record.config?.model ?? null,
-      })) record.lastSessionContext = existing?.lastSessionContext;
+  inheritLaunchUsage(existing, record);
   inheritRestartIntent(existing, record);
   return record;
 }
 
+export interface AgentRecordChange {
+  /** Null when the record is new. */
+  previous: StoredAgentRecord | null;
+  /** Null when the record was removed. */
+  next: StoredAgentRecord | null;
+}
+
+export type AgentRecordChangeListener = (change: AgentRecordChange) => void;
+
 export class AgentStorage {
   private cache: Map<string, StoredAgentRecord> = new Map();
+  private readonly recordChangeListeners = new Set<AgentRecordChangeListener>();
   private pathById: Map<string, string> = new Map();
   private pathsById: Map<string, Set<string>> = new Map();
   private pendingWrites: Map<string, Promise<void>> = new Map();
@@ -377,6 +424,29 @@ export class AgentStorage {
 
   async initialize(): Promise<void> {
     await this.load();
+  }
+
+  /**
+   * Called after a record is stored or removed, once the cache holds the change. Runs on every
+   * write, including each snapshot of a streaming agent, so a listener must stay cheap. A
+   * listener that throws is logged and does not fail the write.
+   */
+  onRecordChange(listener: AgentRecordChangeListener): () => void {
+    this.recordChangeListeners.add(listener);
+    return () => {
+      this.recordChangeListeners.delete(listener);
+    };
+  }
+
+  private emitRecordChange(change: AgentRecordChange): void {
+    for (const listener of Array.from(this.recordChangeListeners)) {
+      try {
+        listener(change);
+      } catch (error) {
+        const agentId = change.next?.id ?? change.previous?.id;
+        this.logger.error({ err: error, agentId }, "Agent record change listener failed");
+      }
+    }
   }
 
   async listAll(): Promise<StoredAgentRecord[]> {
@@ -586,9 +656,11 @@ export class AgentStorage {
       this.removeIndexedPath(agentId, previousPath);
     }
 
+    const previousRecord = this.cache.get(agentId) ?? null;
     this.cache.set(agentId, record);
     this.indexOwner(record);
     this.pathById.set(agentId, nextPath);
+    this.emitRecordChange({ previous: previousRecord, next: record });
   }
 
   beginDelete(agentId: string): void {
@@ -635,10 +707,12 @@ export class AgentStorage {
       this.idsByWorkspace.get(workspaceId)?.delete(agentId);
       this.refreshPromptTime(workspaceId);
     }
+    const removed = this.cache.get(agentId) ?? null;
     this.cache.delete(agentId);
     this.removeOwnerIndex(agentId);
     this.pathById.delete(agentId);
     this.pathsById.delete(agentId);
+    if (removed) this.emitRecordChange({ previous: removed, next: null });
   }
 
   async applySnapshot(

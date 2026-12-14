@@ -706,16 +706,20 @@ async function mountLeads(
   }
   const missingEntries = new Set<string>();
   const emptyRows = new Set<string>();
+  const renderRoomRow = makeTestRoomRenderer(emptyRows);
   const draw = () => (
     <QueryClientProvider client={queryClient}>
       <SidebarRoomWorkProvider
         parentKey="host:parent"
         subSessions={records.map(placement)}
-        workspaceEntriesByKey={new Map(
-          records.filter((item) => !missingEntries.has(item.workspaceId))
-            .map((item) => [item.workspaceKey, item]),
-        )}
-        renderRow={(item) => emptyRows.has(item.workspaceId) ? null : renderTestRow(item)}
+        workspaceEntriesByKey={
+          new Map(
+            records
+              .filter((item) => !missingEntries.has(item.workspaceId))
+              .map((item) => [item.workspaceKey, item]),
+          )
+        }
+        renderRow={renderRoomRow}
       >
         <SidebarRoomLeads
           serverId="host"
@@ -737,7 +741,12 @@ async function mountLeads(
     ).not.toBeNull(),
   );
   return {
-    container, queryClient, records, archive, missingEntries, emptyRows,
+    container,
+    queryClient,
+    records,
+    archive,
+    missingEntries,
+    emptyRows,
     redraw: () => render(draw(), { container }),
   };
 }
@@ -752,6 +761,11 @@ async function readContextMenuRows(menu: string) {
     }),
   );
 }
+function makeTestRoomRenderer(emptyRows: ReadonlySet<string>) {
+  return (item: SidebarWorkspacePlacement) =>
+    emptyRows.has(item.workspaceId) ? null : renderTestRow(item);
+}
+
 function testElement(container: HTMLElement, id: string) {
   const element = container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   if (!element) throw new Error(`Missing ${id}`);
@@ -768,6 +782,26 @@ function removeActiveSegment() {
   act(() => useSessionStore.getState().setAgents("host", next));
 }
 describe("logical lead task hierarchy", () => {
+  it("puts the same promoted child in the lead list and removes that projection on demotion", async () => {
+    const { container } = await mountLeads(320, true);
+    const promoted = '[data-testid="sidebar-lead-host:shared-child"]';
+    const child = '[data-testid="sidebar-lead-work-host:shared-child"]';
+    expect(container.querySelector(promoted)).toBeNull();
+    patchLead("shared-child", {
+      title: "Shared child",
+      metadata: { "paseo.coordination-role": "lead" },
+    });
+    await waitFor(() =>
+      expect(container.querySelector(promoted)?.textContent).toContain("Shared child"),
+    );
+    expect(container.querySelector(child)).toBeNull();
+    const current = useSessionStore.getState().sessions.host!.agents.get("shared-child");
+    expect(current?.workspaceId).toBe("room-source");
+    expect(current?.labels?.["paseo.parent-agent-id"]).toBe("lead-a");
+    patchLead("shared-child", { metadata: { "paseo.coordination-role": "worker" } });
+    await waitFor(() => expect(container.querySelector(promoted)).toBeNull());
+  });
+
   it("shows named active and idle staff directly beneath their lead, not just the four shared or solo task folders", async () => {
     const { container, records, redraw } = await mountLeads(320);
     const staff = [
@@ -1259,8 +1293,11 @@ describe("logical lead task hierarchy", () => {
   });
 
   it("does not leave ownership badges for missing rows or stale source projections", async () => {
-    const { container, records, missingEntries, emptyRows, redraw } =
-      await mountLeads(320, false, true);
+    const { container, records, missingEntries, emptyRows, redraw } = await mountLeads(
+      320,
+      false,
+      true,
+    );
     // The list can retain an old placement after its corresponding entry left.
     missingEntries.add("unknown-workspace");
     records.push({ ...entry("hidden-by-renderer", "done"), sessionCount: 1 });
@@ -1271,16 +1308,26 @@ describe("logical lead task hierarchy", () => {
     const old = records[index]!;
     records[index] = { ...old, workspacePurpose: undefined, leadAssociation: undefined };
     act(() => {
-      useSessionStore.getState().setWorkspaces("host", new Map([
-        ["room-source", {
-          ...baseWorkspace, id: "room-source", workspacePurpose: "source",
-          leadAssociation: old.leadAssociation,
-        }],
-      ]));
+      useSessionStore.getState().setWorkspaces(
+        "host",
+        new Map([
+          [
+            "room-source",
+            {
+              ...baseWorkspace,
+              id: "room-source",
+              workspacePurpose: "source",
+              leadAssociation: old.leadAssociation,
+            },
+          ],
+        ]),
+      );
       redraw();
     });
     for (const id of ["unknown-workspace", "hidden-by-renderer", "room-source"]) {
-      expect(container.querySelector(`[data-testid="sidebar-ownership-review-host:${id}"]`)).toBeNull();
+      expect(
+        container.querySelector(`[data-testid="sidebar-ownership-review-host:${id}"]`),
+      ).toBeNull();
     }
     expect(testElement(container, "sidebar-ownership-review-host:unknown-zero")).toBeTruthy();
     expect(testElement(container, "sidebar-room-workspace-unknown-zero")).toBeTruthy();

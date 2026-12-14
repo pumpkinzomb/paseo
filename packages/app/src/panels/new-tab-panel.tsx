@@ -1,3 +1,4 @@
+import { SearchField } from "@/components/ui/search-field";
 import { resolveExplicitHostAddress } from "@/desktop/browser/explicit-host-address";
 import { browserPreviewHosts } from "@/desktop/browser/preview-hosts";
 import { useHosts } from "@/runtime/host-runtime";
@@ -11,23 +12,31 @@ import {
   useState,
   type ComponentType,
   type ReactElement,
+  type ReactNode,
 } from "react";
 import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
+  type LayoutChangeEvent,
   type PressableStateCallbackType,
 } from "react-native";
 import { useTranslation } from "react-i18next";
 import File from "lucide-react-native/icons/file";
 import Globe from "lucide-react-native/icons/globe";
-import Search from "lucide-react-native/icons/search";
 import Pencil from "lucide-react-native/icons/pencil";
 import Plus from "lucide-react-native/icons/plus";
-import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useWorkspaceFileSearch } from "@/command-center/workspace-file-search";
+import {
+  openArchivedAgentInTab,
+  showAllArchivedAgents,
+  useArchivedAgentsLauncher,
+  type ArchivedAgent,
+} from "@/archived-agents";
+import { getCommandCenterIcon } from "@/command-center/icon";
+import { useProviderIcon } from "@/components/provider-icons";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
 import { Shortcut } from "@/components/ui/shortcut";
 import { isWeb } from "@/constants/platform";
@@ -45,6 +54,7 @@ import {
   normalizeWorkspaceFileLocation,
 } from "@/workspace/file-open";
 import { ICON_SIZE, SPACING, type Theme } from "@/styles/theme";
+import { formatCompactTimeAgo } from "@/utils/time";
 import {
   useNewTabLauncher,
   useWorkspaceTabLaunchCatalog,
@@ -54,6 +64,8 @@ import {
 
 const ThemedPlus = withUnistyles(Plus);
 const ThemedPencil = withUnistyles(Pencil);
+const ThemedFile = withUnistyles(File);
+const ThemedGlobe = withUnistyles(Globe);
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const extraMutedColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundExtraMuted,
@@ -62,9 +74,12 @@ const extraMutedColorMapping = (theme: Theme) => ({
 const LAUNCHER_ICON_SIZE = ICON_SIZE.md;
 const LAUNCHER_MAX_WIDTH = 380;
 const EXPLORER_TILE_WRAP_WIDTH = 274;
+/** Cap top centering inset so launchers + up to 3 archived agent rows stay visible in an 800px window. */
+const MAX_TOP_SPACER_HEIGHT = SPACING[16];
 const EDIT_PROFILES_HIT_SIZE = ICON_SIZE.xs + SPACING[2];
 const ROW_DATA_SET = { newTabLauncherRow: "true" };
 const ROW_SELECTOR = '[data-new-tab-launcher-row="true"]';
+
 function LauncherIcon({
   Icon,
   color = "",
@@ -127,6 +142,10 @@ function editProfilesStyle({ pressed, hovered }: PressableStateCallbackType) {
   return [styles.editProfiles, (hovered || pressed) && styles.editProfilesHovered];
 }
 
+function showAllStyle({ pressed, hovered }: PressableStateCallbackType) {
+  return [styles.showAll, (hovered || pressed) && styles.showAllHovered];
+}
+
 function EditProfilesButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <Pressable
@@ -143,8 +162,66 @@ function EditProfilesButton({ label, onPress }: { label: string; onPress: () => 
   );
 }
 
+function ShowAllArchivedButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={showAllStyle}
+      testID="workspace-new-tab-archived-show-all"
+    >
+      {({ hovered, pressed }) => (
+        <Text style={[styles.showAllText, (hovered || pressed) && styles.showAllTextHovered]}>
+          {label}
+        </Text>
+      )}
+    </Pressable>
+  );
+}
+
+function NewTabRow({
+  label,
+  leading,
+  trailing,
+  disabled = false,
+  onPress,
+  testID,
+}: {
+  label: string;
+  leading: ReactNode;
+  trailing?: ReactNode;
+  disabled?: boolean;
+  onPress: () => void;
+  testID: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      dataSet={ROW_DATA_SET}
+      disabled={disabled}
+      onPress={onPress}
+      style={rowStyle}
+      tabIndex={-1}
+      testID={testID}
+    >
+      {leading}
+      <Text numberOfLines={1} style={styles.rowLabel}>
+        {label}
+      </Text>
+      {trailing}
+    </Pressable>
+  );
+}
+
 function LauncherRow({ item, tile = false }: { item: WorkspaceTabLaunchItem; tile?: boolean }) {
   const { tabId } = usePaneContext();
+  const tileStyle = (state: PressableStateCallbackType) => [
+    ...rowStyle(state),
+    styles.tile,
+    item.disabled && styles.disabledTile,
+  ];
   const handlePress = useCallback(() => {
     item.launch({ kind: "replace", tabId });
   }, [item, tabId]);
@@ -156,11 +233,7 @@ function LauncherRow({ item, tile = false }: { item: WorkspaceTabLaunchItem; til
       dataSet={ROW_DATA_SET}
       disabled={item.disabled}
       onPress={handlePress}
-      style={
-        tile
-          ? (state) => [...rowStyle(state), styles.tile, item.disabled && styles.disabledTile]
-          : rowStyle
-      }
+      style={tile ? tileStyle : rowStyle}
       tabIndex={tile ? 0 : -1}
       testID={`workspace-new-tab-${item.id}`}
     >
@@ -175,6 +248,39 @@ function LauncherRow({ item, tile = false }: { item: WorkspaceTabLaunchItem; til
         <LauncherShortcut actionId={item.shortcutActionId} />
       ) : null}
     </Pressable>
+  );
+}
+
+function ArchivedAgentRow({ agent, replaceTabId }: { agent: ArchivedAgent; replaceTabId: string }) {
+  const { t } = useTranslation();
+  const title = agent.title || t("agentList.fallbackTitle");
+  const Icon = getCommandCenterIcon(useProviderIcon(agent.provider, agent.serverId));
+  const handlePress = useCallback(() => {
+    openArchivedAgentInTab({
+      serverId: agent.serverId,
+      workspaceId: agent.workspaceId,
+      agentId: agent.id,
+      replaceTabId,
+    });
+  }, [agent.id, agent.serverId, agent.workspaceId, replaceTabId]);
+  const leading = useMemo(() => <Icon size={LAUNCHER_ICON_SIZE} />, [Icon]);
+  const trailing = useMemo(
+    () => (
+      <Text style={styles.archivedTime} numberOfLines={1}>
+        {formatCompactTimeAgo(agent.archivedAt)}
+      </Text>
+    ),
+    [agent.archivedAt],
+  );
+
+  return (
+    <NewTabRow
+      label={title}
+      leading={leading}
+      trailing={trailing}
+      onPress={handlePress}
+      testID={`workspace-new-tab-archived-${agent.id}`}
+    />
   );
 }
 
@@ -204,11 +310,14 @@ function useExplorerPreviewAddress(query: string, browserAvailable: boolean) {
   }, [query, browserAvailable, hosts]);
 }
 
+function bindExplorerFile(launchFile: (path: string) => void, path: string) {
+  return () => launchFile(path);
+}
+
 function ExplorerNewTabLanding({ groups }: { groups: readonly WorkspaceTabLaunchGroup[] }) {
   const { serverId, workspaceId, tabId, retargetCurrentTab } = usePaneContext();
   const { focusPane, isInteractive } = usePaneFocus();
   const launcher = useNewTabLauncher();
-  const { theme } = useUnistyles();
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [width, setWidth] = useState(0);
@@ -228,33 +337,46 @@ function ExplorerNewTabLanding({ groups }: { groups: readonly WorkspaceTabLaunch
     ? t("workspace.tabs.explorerNewTab.placeholder")
     : t("shell.commandCenter.filePlaceholder");
 
-  const launchFile = (path: string) => {
-    const location = normalizeWorkspaceFileLocation({ path });
-    if (!location) return;
-    focusPane();
-    retargetCurrentTab(createWorkspaceFileTabTarget(location));
-  };
-  const launchBrowser = (url: string) => {
-    focusPane();
-    launcher.launch(
-      { kind: "browser", initialUrl: url, ...preview.routing },
-      { kind: "replace", tabId },
-    );
-  };
-  const submit = () => {
+  const launchFile = useCallback(
+    (path: string) => {
+      const location = normalizeWorkspaceFileLocation({ path });
+      if (!location) return;
+      focusPane();
+      retargetCurrentTab(createWorkspaceFileTabTarget(location));
+    },
+    [focusPane, retargetCurrentTab],
+  );
+  const launchBrowser = useCallback(
+    (url: string) => {
+      focusPane();
+      launcher.launch(
+        { kind: "browser", initialUrl: url, ...preview.routing },
+        { kind: "replace", tabId },
+      );
+    },
+    [focusPane, launcher, preview.routing, tabId],
+  );
+  const submit = useCallback(() => {
     // A bare address can also be a file name. Allow the scoped lookup to finish
     // before guessing; explicit URLs do not start a file search.
     if (input.searchQuery && loading) return;
-    const result = selectExplorerLaunchResult(input, readyEntries);
+    const result = selectExplorerLaunchResult(input, entries);
     if (result?.kind === "file") launchFile(result.path);
     if (result?.kind === "browser") launchBrowser(result.url);
-  };
+  }, [entries, input, launchBrowser, launchFile, loading]);
 
   const shortcuts = selectExplorerNewTabShortcuts(
     groups.find((group) => group.id === "tabs")?.items ?? [],
   );
   const twoColumns = width >= EXPLORER_TILE_WRAP_WIDTH;
   const showingResults = Boolean(query.trim());
+  const handleWidth = useCallback(
+    (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width),
+    [],
+  );
+  const openResolvedUrl = useCallback(() => {
+    if (input.url) launchBrowser(input.url);
+  }, [input.url, launchBrowser]);
   let resultsMessage = t("workspace.tabs.explorerNewTab.noFiles");
   if (loading) resultsMessage = t("shell.commandCenter.searchingFiles");
   if (error) resultsMessage = t("workspace.tabs.explorerNewTab.filesFailed");
@@ -265,59 +387,53 @@ function ExplorerNewTabLanding({ groups }: { groups: readonly WorkspaceTabLaunch
     <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
       <View
         style={styles.explorerRail}
-        onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+        onLayout={handleWidth}
         testID="workspace-explorer-new-tab-landing"
       >
-        <View style={styles.omnibox}>
-          <Search size={ICON_SIZE.sm} color={theme.colors.foregroundMuted} />
-          <TextInput
-            accessibilityLabel={placeholder}
-            autoCapitalize="none"
-            autoCorrect={false}
-            value={query}
-            placeholder={placeholder}
-            placeholderTextColor={theme.colors.foregroundMuted}
-            onChangeText={setQuery}
-            onFocus={focusPane}
-            onSubmitEditing={submit}
-            returnKeyType="go"
-            submitBehavior="submit"
-            style={styles.omniboxInput}
-            testID="workspace-explorer-new-tab-input"
-          />
-        </View>
+        <SearchField
+          fullWidth
+          value={query}
+          onChangeText={setQuery}
+          placeholder={placeholder}
+          clearAccessibilityLabel={t("shell.commandCenter.clearSearch")}
+          onSubmitEditing={submit}
+          testID="workspace-explorer-new-tab-input"
+        />
         {showingResults ? (
           <View style={styles.results}>
-            {readyEntries.map(({ path, name, directory }) => (
-              <Pressable
-                key={path}
-                accessibilityRole="button"
-                accessibilityLabel={path}
-                onPress={() => launchFile(path)}
-                style={rowStyle}
-                testID="workspace-explorer-new-tab-file-result"
-              >
-                <File size={LAUNCHER_ICON_SIZE} color={theme.colors.foregroundMuted} />
-                <View style={styles.resultText}>
-                  <Text numberOfLines={1} style={styles.resultTitle}>
-                    {name}
-                  </Text>
-                  {directory ? (
-                    <Text numberOfLines={1} style={styles.resultDescription}>
-                      {directory}
+            {readyEntries.map(({ path, name, directory }) => {
+              const open = bindExplorerFile(launchFile, path);
+              return (
+                <Pressable
+                  key={path}
+                  accessibilityRole="button"
+                  accessibilityLabel={path}
+                  onPress={open}
+                  style={rowStyle}
+                  testID="workspace-explorer-new-tab-file-result"
+                >
+                  <ThemedFile size={LAUNCHER_ICON_SIZE} uniProps={mutedColorMapping} />
+                  <View style={styles.resultText}>
+                    <Text numberOfLines={1} style={styles.resultTitle}>
+                      {name}
                     </Text>
-                  ) : null}
-                </View>
-              </Pressable>
-            ))}
+                    {directory ? (
+                      <Text numberOfLines={1} style={styles.resultDescription}>
+                        {directory}
+                      </Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
             {input.url ? (
               <Pressable
                 accessibilityRole="button"
-                onPress={() => input.url && launchBrowser(input.url)}
+                onPress={openResolvedUrl}
                 style={rowStyle}
                 testID="workspace-explorer-new-tab-url-result"
               >
-                <Globe size={LAUNCHER_ICON_SIZE} color={theme.colors.foregroundMuted} />
+                <ThemedGlobe size={LAUNCHER_ICON_SIZE} uniProps={mutedColorMapping} />
                 <View style={styles.resultText}>
                   <Text style={styles.resultTitle}>
                     {t("workspace.tabs.explorerNewTab.openUrl")}
@@ -369,20 +485,50 @@ function useNewTabDescriptor() {
 }
 
 const NewTabPanel = memo(function NewTabPanel(): ReactElement {
-  const { host, serverId, tabId } = usePaneContext();
+  const { t } = useTranslation();
+  const { host, serverId, workspaceId, tabId } = usePaneContext();
   const { isInteractive, focusPane } = usePaneFocus();
   const containerRef = useRef<View | null>(null);
+  const [scrollViewportHeight, setScrollViewportHeight] = useState<number | null>(null);
+  const [launchersHeight, setLaunchersHeight] = useState<number | null>(null);
   const groups = useWorkspaceTabLaunchCatalog({
     serverId,
     purpose: host === "explorer" ? "supporting" : "primary",
     host,
     surface: "panel",
   });
+  const showArchivedAgents = host === "main";
+  const archivedWorkspace = useMemo(
+    () => (showArchivedAgents && serverId && workspaceId ? { serverId, workspaceId } : null),
+    [serverId, showArchivedAgents, workspaceId],
+  );
+  const archived = useArchivedAgentsLauncher(archivedWorkspace);
+  const showArchivedGroup = showArchivedAgents && archived.agents.length > 0;
   const itemsById = useMemo(
     () => new Map(groups.flatMap((group) => group.items).map((item) => [item.id, item])),
     [groups],
   );
   const handlesWorkspaceShortcuts = isInteractive && host === "main";
+
+  const handleScrollLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = event.nativeEvent.layout.height;
+    setScrollViewportHeight((current) => (current === nextHeight ? current : nextHeight));
+  }, []);
+
+  const handleLaunchersLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = event.nativeEvent.layout.height;
+    setLaunchersHeight((current) => (current === nextHeight ? current : nextHeight));
+  }, []);
+
+  // Lock the space above the launchers to half the remaining viewport (capped at 64px) so
+  // launchers stay pinned and 3 archived rows still clear the bottom edge at 1280x800.
+  const lockedTopHeight =
+    scrollViewportHeight !== null && launchersHeight !== null
+      ? Math.min(
+          MAX_TOP_SPACER_HEIGHT,
+          Math.max(0, (scrollViewportHeight - SPACING[6] * 2 - launchersHeight) / 2),
+        )
+      : null;
 
   useEffect(() => {
     if (!isWeb || !isInteractive || host === "explorer") return;
@@ -453,8 +599,24 @@ const NewTabPanel = memo(function NewTabPanel(): ReactElement {
       {host === "explorer" ? (
         <ExplorerNewTabLanding groups={groups} />
       ) : (
-        <ScrollView contentContainerStyle={styles.scrollContent}>
-          <View style={styles.rail}>
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={styles.scrollContent}
+          onLayout={handleScrollLayout}
+        >
+          <View
+            style={[
+              styles.topSpacer,
+              lockedTopHeight !== null
+                ? { flexGrow: 0, flexShrink: 0, flexBasis: "auto", height: lockedTopHeight }
+                : null,
+            ]}
+          />
+          <View
+            style={styles.rail}
+            onLayout={handleLaunchersLayout}
+            testID="workspace-new-tab-launchers"
+          >
             {groups.map((group) => (
               <View key={group.id} style={styles.group}>
                 {group.label ? (
@@ -474,6 +636,35 @@ const NewTabPanel = memo(function NewTabPanel(): ReactElement {
               </View>
             ))}
           </View>
+          <View
+            style={[
+              styles.rail,
+              styles.bottomSlot,
+              lockedTopHeight !== null
+                ? { flexGrow: 0, flexShrink: 0, flexBasis: "auto", minHeight: lockedTopHeight }
+                : null,
+            ]}
+          >
+            {showArchivedGroup ? (
+              <View
+                style={[styles.group, styles.archivedGroup]}
+                testID="workspace-new-tab-archived-group"
+              >
+                <View style={styles.groupHeader}>
+                  <Text style={styles.groupLabel}>{t("archivedAgents.title")}</Text>
+                  {archived.hasMore ? (
+                    <ShowAllArchivedButton
+                      label={t("archivedAgents.showAll")}
+                      onPress={showAllArchivedAgents}
+                    />
+                  ) : null}
+                </View>
+                {archived.agents.map((agent) => (
+                  <ArchivedAgentRow key={agent.id} agent={agent} replaceTabId={tabId} />
+                ))}
+              </View>
+            ) : null}
+          </View>
         </ScrollView>
       )}
     </View>
@@ -492,8 +683,19 @@ const styles = StyleSheet.create((theme) => ({
   scrollContent: {
     flexGrow: 1,
     alignItems: "center",
-    justifyContent: "center",
     padding: theme.spacing[6],
+  },
+  topSpacer: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
+    maxHeight: MAX_TOP_SPACER_HEIGHT,
+  },
+  bottomSlot: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
+    minHeight: 0,
   },
   rail: {
     width: "100%",
@@ -548,6 +750,9 @@ const styles = StyleSheet.create((theme) => ({
   resultText: { flex: 1, minWidth: 0, paddingVertical: theme.spacing[2] },
   resultTitle: { color: theme.colors.foreground, fontSize: theme.fontSize.base },
   resultDescription: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+  archivedGroup: {
+    paddingTop: theme.spacing[8],
+  },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -565,6 +770,10 @@ const styles = StyleSheet.create((theme) => ({
   rowFocused: { borderColor: theme.colors.borderAccent },
   rowPressed: { opacity: 0.85 },
   rowLabel: { flex: 1, color: theme.colors.foreground },
+  archivedTime: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
+  },
   groupHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -575,7 +784,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundExtraMuted,
     fontSize: theme.fontSize.sm,
     // Without an explicit line height the font's ascent/descent split the text box
-    // unevenly and the label rides above the pencil beside it.
+    // unevenly and the label rides above the accessory beside it.
     lineHeight: EDIT_PROFILES_HIT_SIZE,
   },
   // The box is the hover target; the negative margin cancels its growth on every
@@ -595,5 +804,23 @@ const styles = StyleSheet.create((theme) => ({
   },
   editProfilesHovered: {
     backgroundColor: theme.colors.surface2,
+  },
+  showAll: {
+    paddingHorizontal: theme.spacing[1.5],
+    paddingVertical: 2,
+    marginHorizontal: -theme.spacing[1.5],
+    marginVertical: -2,
+    borderRadius: theme.borderRadius.md,
+  },
+  showAllHovered: {
+    backgroundColor: theme.colors.surface2,
+  },
+  showAllText: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    lineHeight: EDIT_PROFILES_HIT_SIZE,
+  },
+  showAllTextHovered: {
+    color: theme.colors.foreground,
   },
 }));
