@@ -1,3 +1,4 @@
+import { CursorPoolNote } from "./cursor-pool-summary";
 import GripVertical from "lucide-react-native/icons/grip-vertical";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
 import { useMemo, useState } from "react";
@@ -267,6 +268,8 @@ function UsageCardBody({
           ))}
         </View>
       ) : null}
+
+      {entry.sourceId === "cursor" ? <CursorPoolNote /> : null}
 
       {details.length > 0 ? (
         <View style={styles.details}>

@@ -1,3 +1,4 @@
+import { CursorPoolSummary } from "@/usage/cursor-pool-summary";
 import { useCallback, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { FlatList, Text, View } from "react-native";
@@ -375,11 +376,16 @@ export function MobileModelPageView({
   const singleProviderHeader = useMemo(
     () =>
       singleProviderSection?.kind === "provider" ? (
-        <ProviderSectionHeader
-          section={singleProviderSection}
-          serverId={serverId}
-          collapsible={false}
-        />
+        <>
+          <ProviderSectionHeader
+            section={singleProviderSection}
+            serverId={serverId}
+            collapsible={false}
+          />
+          {singleProviderSection.providerId === "cursor" && serverId ? (
+            <CursorPoolSummary serverId={serverId} />
+          ) : null}
+        </>
       ) : undefined,
     [serverId, singleProviderSection],
   );
@@ -593,6 +599,12 @@ function AccordionSectionCard({
           onToggle={handleToggle}
         />
       )}
+      {section.kind === "provider" &&
+      section.expanded &&
+      section.providerId === "cursor" &&
+      serverId ? (
+        <CursorPoolSummary serverId={serverId} />
+      ) : null}
       {section.expanded && body ? (
         <SectionBody
           body={body}

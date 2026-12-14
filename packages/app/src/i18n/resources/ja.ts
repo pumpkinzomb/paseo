@@ -2822,6 +2822,14 @@ export const ja: TranslationResources = {
     },
   },
   providerUsage: {
+    cursorPools: {
+      cursor: "Cursor Models",
+      other: "Other Models",
+      total: "Total",
+      used: "{{pool}} {{value}} used",
+      unavailable: "No Cursor pool data for this host.",
+      note: "These are reported account pools, not limits for the selected model. The picker uses this host's reports, which may differ from an agent's login. See Cursor Dashboard → Usage for actual model usage.",
+    },
     checkUsage: "使用状況を確認",
     checkUsageHint: "すべてのデバイスで {{host}} に適用",
     off: "{{host}} の使用状況確認はオフです。",

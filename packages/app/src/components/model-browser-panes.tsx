@@ -1,3 +1,4 @@
+import { CursorPoolSummary } from "@/usage/cursor-pool-summary";
 import {
   useCallback,
   useEffect,
@@ -795,18 +796,21 @@ function ListPaneHeader({
   }
   if (pane.kind === "search" || pane.kind === "noMatches") return null;
   return (
-    <View style={styles.paneHeader}>
-      <Text style={styles.paneTitle} numberOfLines={1}>
-        {pane.label}
-      </Text>
-      {serverId ? (
-        <CustomizeProviderButton
-          serverId={serverId}
-          providerId={pane.providerId}
-          providerLabel={pane.label}
-        />
-      ) : null}
-    </View>
+    <>
+      <View style={styles.paneHeader}>
+        <Text style={styles.paneTitle} numberOfLines={1}>
+          {pane.label}
+        </Text>
+        {serverId ? (
+          <CustomizeProviderButton
+            serverId={serverId}
+            providerId={pane.providerId}
+            providerLabel={pane.label}
+          />
+        ) : null}
+      </View>
+      {pane.providerId === "cursor" && serverId ? <CursorPoolSummary serverId={serverId} /> : null}
+    </>
   );
 }
 

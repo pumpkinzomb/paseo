@@ -2829,6 +2829,14 @@ export const ptBR: TranslationResources = {
     },
   },
   providerUsage: {
+    cursorPools: {
+      cursor: "Cursor Models",
+      other: "Other Models",
+      total: "Total",
+      used: "{{pool}} {{value}} used",
+      unavailable: "No Cursor pool data for this host.",
+      note: "These are reported account pools, not limits for the selected model. The picker uses this host's reports, which may differ from an agent's login. See Cursor Dashboard → Usage for actual model usage.",
+    },
     checkUsage: "Consultar uso",
     checkUsageHint: "Aplica-se a {{host}} em todos os dispositivos",
     off: "O uso está desativado em {{host}}.",

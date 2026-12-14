@@ -2913,6 +2913,14 @@ export const ko: TranslationResources = {
     },
   },
   providerUsage: {
+    cursorPools: {
+      cursor: "Cursor 모델",
+      other: "기타 모델",
+      total: "전체",
+      used: "{{pool}} {{value}} 사용",
+      unavailable: "이 호스트의 Cursor 사용량을 확인할 수 없어요.",
+      note: "선택한 모델의 한도가 아니라 계정의 사용량 풀이에요. 모델 선택기는 호스트 기준이라 에이전트의 로그인과 다를 수 있어요. 모델별 실제 사용량은 Cursor 대시보드 → Usage에서 확인하세요.",
+    },
     checkUsage: "사용량 확인",
     checkUsageHint: "모든 기기에서 {{host}}에 적용",
     off: "{{host}}의 사용량 확인이 꺼져 있습니다.",
