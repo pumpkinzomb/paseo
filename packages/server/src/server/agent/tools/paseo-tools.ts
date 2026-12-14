@@ -2080,7 +2080,11 @@ function createToolCatalog(
         const usageScope = agentManager.usageSession(callerAgentId)?.sessionKey;
         let account: ReturnType<typeof summarizeLeadAccountUsage> | null = null;
         try {
-          const reports = await options.listLeadUsageReports?.(callerAgentId);
+          const caller = agentManager.getAgent(callerAgentId);
+          const reports =
+            caller && isIndependentLead(caller)
+              ? await options.listLeadUsageReports?.(callerAgentId)
+              : undefined;
           if (reports?.length) account = summarizeLeadAccountUsage(reports);
         } catch {
           // A missing usage backend must not hide the known context window.
@@ -2423,11 +2427,25 @@ function createToolCatalog(
       inputSchema: z.strictObject({ offset: z.number().int().min(0).max(40).default(0) }),
     },
     async ({ offset }) => {
-      if (!callerAgentId || !options.paseoHome || !(await authenticatedProjectLeadForDelegation()))
-        throw new PaseoToolInputError(
-          "A registered independent Lead is required to view its own notes.",
-        );
+      if (!callerAgentId || !options.paseoHome)
+        throw new PaseoToolInputError("A registered Lead is required to view its own notes.");
+      const caller = agentManager.getAgent(callerAgentId);
+      const assertCurrentReader = async () => {
+        const participant = await authenticatedProjectParticipant();
+        const live = agentManager.getAgent(callerAgentId);
+        if (
+          !participant ||
+          !live?.session ||
+          live.session !== caller?.session ||
+          live.workspaceId !== caller?.workspaceId ||
+          (!isIndependentLead(live) && live.metadata["paseo.coordination-role"] !== "lead")
+        ) {
+          throw new PaseoToolInputError("A registered Lead is required to view its own notes.");
+        }
+      };
+      await assertCurrentReader();
       const rows = await listPassiveLeadNotes(options.paseoHome, callerAgentId);
+      await assertCurrentReader();
       const notes = rows.slice(offset, offset + 2);
       return {
         content: [],

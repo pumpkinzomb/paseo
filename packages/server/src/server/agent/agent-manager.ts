@@ -2706,11 +2706,28 @@ export class AgentManager {
     });
   }
 
+  private requireLeadContextReader(agentId: string) {
+    const agent = this.requireSessionAgent(agentId);
+    // Coordination roles may inspect their own active context without granting
+    // management, account-usage or compaction authority.
+    if (
+      agent.metadata["paseo.coordination-role"] === "lead" &&
+      agent.workspaceId &&
+      !agent.internal &&
+      !agent.owner &&
+      !agent.background &&
+      !this.historySessions.has(agent.session)
+    ) {
+      return agent;
+    }
+    return this.requireContextLead(agentId);
+  }
+
   async readOwnLeadContext(agentId: string) {
-    const agent = this.requireContextLead(agentId);
+    const agent = this.requireLeadContextReader(agentId);
     const session = agent.session;
     const record = await this.requireRegistry().get(agentId);
-    if (this.requireContextLead(agentId).session !== session)
+    if (this.requireLeadContextReader(agentId).session !== session)
       throw new Error("The lead session changed. Check its status again.");
     const checkpoint = record?.leadContextCheckpoint;
     const sessionId = session.id ?? session.describePersistence()?.sessionId ?? null;
@@ -2718,7 +2735,10 @@ export class AgentManager {
       provider: agent.provider,
       model: agent.runtimeInfo?.model ?? agent.config.model ?? null,
       context: summarizeLeadContext(agent.lastUsage),
-      canRequestCompaction: this.supportsLeadCompaction(agent),
+      canRequestCompaction:
+        agent.labels["paseo.role"] === "assistant" &&
+        !agent.labels[PARENT_AGENT_ID_LABEL] &&
+        this.supportsLeadCompaction(agent),
       compactionQueued: this.leadCompactionRequests.get(agentId)?.session === session,
       checkpoint:
         checkpoint && checkpoint.sessionId === sessionId

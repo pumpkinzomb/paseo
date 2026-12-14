@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { depositPassiveLeadNote } from "./passive-lead-notes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -419,6 +421,72 @@ const createArgs = (provider: string, settings?: Record<string, unknown>) => ({
 });
 
 describe("agent MCP caller authorization policy", () => {
+  it("lets a promoted fork read its own context and notes without inheriting another Lead's records or tools", async () => {
+    const h = await createHarness();
+    const original = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });
+    const promoted = await h.spawn("claude");
+    await h.agentManager.setSessionCoordinationRole(promoted.id, "lead", () => true);
+    const note = (text: string) => ({
+      noteId: randomUUID(),
+      sourceServerId: "srv_local",
+      sourceAgentId: original.id,
+      text,
+    });
+    await depositPassiveLeadNote({
+      home: h.workdir,
+      recipientId: original.id,
+      note: note("Only the original Lead"),
+      assertAllowed: () => {},
+    });
+    await depositPassiveLeadNote({
+      home: h.workdir,
+      recipientId: promoted.id,
+      note: note("Only this fork"),
+      assertAllowed: () => {},
+    });
+    const accountUsage = vi.fn(async () => []);
+    const workspace = { archivedAt: null, projectId: "doc-project", untrustedSource: false };
+    const options = {
+      agentCallerBound: true,
+      paseoHome: h.workdir,
+      listLeadUsageReports: accountUsage,
+      workspaceRegistry: { get: async () => workspace } as unknown as NonNullable<
+        Parameters<typeof createPaseoToolCatalog>[0]["workspaceRegistry"]
+      >,
+      projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as NonNullable<
+        Parameters<typeof createPaseoToolCatalog>[0]["projectRegistry"]
+      >,
+    };
+    const catalog = h.catalogFor(promoted.id, options);
+    const invoke = (name: string, args: Record<string, unknown> = {}) =>
+      catalog.executeTool(name, args);
+    const context = await invoke("get_own_context_status");
+    expect(context.structuredContent).toMatchObject({
+      provider: "claude",
+      canRequestCompaction: false,
+      account: null,
+    });
+    expect(accountUsage).not.toHaveBeenCalled();
+    const notes = await invoke("list_passive_lead_notes");
+    expect(notes.structuredContent).toMatchObject({ notes: [{ text: "Only this fork" }] });
+    expect(JSON.stringify(notes)).not.toContain("Only the original Lead");
+    await expect(
+      invoke("run_reviewed_workspace_command", { command: "printf harmless" }),
+    ).rejects.toThrow();
+    await expect(invoke("archive_agent", { agentId: original.id })).rejects.toThrow();
+    await expect(
+      h
+        .catalogFor(promoted.id, { ...options, agentCallerBound: false })
+        .executeTool("list_passive_lead_notes", {}),
+    ).rejects.toThrow();
+    workspace.untrustedSource = true;
+    await expect(invoke("list_passive_lead_notes")).rejects.toThrow();
+    workspace.untrustedSource = false;
+    await h.agentManager.setSessionCoordinationRole(promoted.id, "worker", () => true);
+    await expect(invoke("get_own_context_status")).rejects.toThrow();
+    await expect(invoke("list_passive_lead_notes")).rejects.toThrow();
+  });
+
   it("surfaces and resolves only a proven one-time terminal request for a current owner-linked Lead", async () => {
     let trusted = true;
     const h = await createHarness({ trustedLeadWorkspace: async () => trusted });
