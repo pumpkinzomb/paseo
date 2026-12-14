@@ -8,8 +8,17 @@ function helperPath(appOutDir, bundleName = "Paseo") {
 function compileArguments(source, output, arch) {
   const targets = { arm64: "arm64-apple-macos13.0", x64: "x86_64-apple-macos13.0" };
   if (!targets[arch]) throw new Error("Unsupported Google Keychain helper architecture");
-  return ["-O", "-target", targets[arch], source, "-o", output];
+  const sdk = process.env.PASEO_NATIVE_SWIFT_SDK;
+  return ["-O", "-target", targets[arch], ...(sdk ? ["-sdk", sdk] : []), source, "-o", output];
 }
+function nativeSwiftCompiler() {
+  return process.env.PASEO_NATIVE_SWIFTC || "/usr/bin/swiftc";
+}
+
+function nativeLipo() {
+  return process.env.PASEO_NATIVE_LIPO || "/usr/bin/lipo";
+}
+
 function buildGoogleKeychainHelper({ appOutDir, arch, bundleName }) {
   if (process.platform !== "darwin")
     throw new Error("Google Keychain helper requires a macOS build host");
@@ -19,7 +28,8 @@ function buildGoogleKeychainHelper({ appOutDir, arch, bundleName }) {
   );
   const output = helperPath(appOutDir, bundleName);
   fs.mkdirSync(path.dirname(output), { recursive: true });
-  const run = (args) => execFileSync("/usr/bin/swiftc", args, { stdio: "pipe", timeout: 120000 });
+  const run = (args) =>
+    execFileSync(nativeSwiftCompiler(), args, { stdio: "pipe", timeout: 120000 });
   if (arch !== "universal") {
     run(compileArguments(source, output, arch));
   } else {
@@ -29,7 +39,7 @@ function buildGoogleKeychainHelper({ appOutDir, arch, bundleName }) {
       const intel = path.join(temporary, "x64");
       run(compileArguments(source, arm, "arm64"));
       run(compileArguments(source, intel, "x64"));
-      execFileSync("/usr/bin/lipo", ["-create", arm, intel, "-output", output], {
+      execFileSync(nativeLipo(), ["-create", arm, intel, "-output", output], {
         stdio: "pipe",
         timeout: 30000,
       });
@@ -50,6 +60,8 @@ function verifyGoogleKeychainHelper(appOutDir, bundleName) {
 module.exports = {
   helperPath,
   compileArguments,
+  nativeSwiftCompiler,
+  nativeLipo,
   buildGoogleKeychainHelper,
   verifyGoogleKeychainHelper,
 };

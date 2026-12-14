@@ -2,7 +2,7 @@ const path = require("node:path");
 const { mkdir, chmod } = require("node:fs/promises");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
-const { compileArguments } = require("./google-keychain");
+const { compileArguments, nativeSwiftCompiler, nativeLipo } = require("./google-keychain");
 const exec = promisify(execFile);
 async function buildMaintenanceRenameHelper({ appOutDir, arch, bundleName = "Paseo" }) {
   if (process.platform !== "darwin" || !["arm64", "x64"].includes(arch))
@@ -16,7 +16,7 @@ async function buildNativeHelper(appOutDir, arch, bundleName, name) {
   const output = path.join(appOutDir, `${bundleName}.app/Contents/Helpers/paseo-${name}`);
   await mkdir(path.dirname(output), { recursive: true });
   await exec(
-    "/usr/bin/swiftc",
+    nativeSwiftCompiler(),
     [
       ...compileArguments(path.join(__dirname, `../native/${name}.swift`), output, arch),
       "-module-cache-path",
@@ -25,7 +25,7 @@ async function buildNativeHelper(appOutDir, arch, bundleName, name) {
     { timeout: 120000 },
   );
   const architecture = (
-    await exec("/usr/bin/lipo", ["-archs", output], { timeout: 10000 })
+    await exec(nativeLipo(), ["-archs", output], { timeout: 10000 })
   ).stdout.trim();
   if (architecture !== { arm64: "arm64", x64: "x86_64" }[arch])
     throw Error("Unexpected maintenance helper architecture");

@@ -11,6 +11,9 @@
   makeDesktopItem,
   electron,
   libuv,
+  swift,
+  apple-sdk,
+  llvmPackages,
   buildVersion,
   # Share the daemon's fixed-output dependency store.
   paseo,
@@ -81,6 +84,10 @@ stdenv.mkDerivation {
       autoPatchelfHook
       makeWrapper
       copyDesktopItems
+    ]
+    ++ lib.optionals stdenv.hostPlatform.isDarwin [
+      swift
+      apple-sdk
     ];
 
   buildInputs = lib.optionals stdenv.hostPlatform.isLinux [
@@ -140,6 +147,9 @@ stdenv.mkDerivation {
         # disable the hardened runtime that requires a matching signature.
         # Compiling the Icon Composer document needs Xcode, which the build
         # does not have, so use the prebuilt icns.
+        PASEO_NATIVE_SWIFT_SDK="$SDKROOT" \
+        PASEO_NATIVE_SWIFTC="${swift}/bin/swiftc" \
+        PASEO_NATIVE_LIPO="${llvmPackages.llvm}/bin/llvm-lipo" \
         PASEO_NIX_DESKTOP_PREBUILT_ICON=1 \
         CSC_IDENTITY_AUTO_DISCOVERY=false \
           pnpm exec electron-builder \

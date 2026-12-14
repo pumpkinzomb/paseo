@@ -139,6 +139,13 @@ jobs:
 
           app="result-desktop/Applications/Neko Agent.app"
           test -x "$app/Contents/MacOS/Paseo"
+          expected_arch="$(/usr/bin/lipo -archs "$app/Contents/MacOS/Paseo")"
+          test "$expected_arch" = "$(uname -m)"
+          for helper in paseo-google-keychain paseo-maintenance-rename paseo-delegated-workspace-edit; do
+            executable="$app/Contents/Helpers/$helper"
+            test -x "$executable"
+            test "$(/usr/bin/lipo -archs "$executable")" = "$expected_arch"
+          done
           test -L result-desktop/bin/paseo-desktop
           test result-desktop/bin/paseo-desktop -ef "$app/Contents/MacOS/Paseo"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = Paseo
