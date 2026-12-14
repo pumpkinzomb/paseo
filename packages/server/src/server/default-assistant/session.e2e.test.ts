@@ -46,6 +46,9 @@ test("default assistant RPC creates without prompting, restores, and deduplicate
     expect(retry.agent?.id).toBe(fresh.agent?.id);
     expect((await client.ensureDefaultAssistant()).agent?.id).toBe(fresh.agent?.id);
     await client.sendMessage(first.agent.id, "Continue our earlier conversation.");
+    await expect
+      .poll(async () => (await client.fetchAgent(first.agent!.id))?.agent.title)
+      .toBe("Continue our earlier conversation.");
     expect((await client.ensureDefaultAssistant()).agent?.id).toBe(first.agent.id);
     if (!fresh.agent) throw new Error("Expected new assistant");
     await client.sendMessage(fresh.agent.id, "Background completion notice.", {
@@ -142,6 +145,16 @@ test("sidebar project Lead creates a distinct room; in-room Lead reuses the exis
     expect(inRoom.error).toBeNull();
     expect(inRoom.workspace?.id).toBe(id);
     expect(inRoom.agent?.id).not.toBe(original.agent.id);
+    if (!standalone.agent || !inRoom.agent) throw new Error("Expected new project Leads");
+    const standaloneId = standalone.agent.id;
+    const inRoomId = inRoom.agent.id;
+    await client.sendMessage(standaloneId, "프로젝트 내보내기 오류 수정");
+    await expect
+      .poll(async () => (await client.fetchAgent(standaloneId))?.agent.title)
+      .toBe("프로젝트 내보내기 오류 수정");
+    await client.updateAgent(inRoomId, { name: "Lead agent" });
+    await client.sendMessage(inRoomId, "Do not overwrite the name I set");
+    expect((await client.fetchAgent(inRoomId))?.agent.title).toBe("Lead agent");
     const invalid = await client.ensureDefaultAssistant({
       newSession: true,
       requestId: "room-ambiguous",

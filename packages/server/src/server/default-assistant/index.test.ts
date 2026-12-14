@@ -48,6 +48,12 @@ it("only flags an untouched canonical default-assistant scratch slot", () => {
     records: [agent],
   };
   expect(isUnusedDefaultAssistantPlaceholder(input)).toBe(true);
+  expect(
+    isUnusedDefaultAssistantPlaceholder({ ...input, records: [{ ...agent, title: null }] }),
+  ).toBe(true);
+  expect(
+    isUnusedDefaultAssistantPlaceholder({ ...input, records: [{ ...agent, title: "Named task" }] }),
+  ).toBe(false);
   expect(isUnusedDefaultAssistantPlaceholder({ ...input, directory: "/repo/user" })).toBe(false);
   expect(isUnusedDefaultAssistantPlaceholder({ ...input, workspaceTitle: "Custom Lead" })).toBe(
     false,
