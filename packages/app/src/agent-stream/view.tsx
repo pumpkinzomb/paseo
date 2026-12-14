@@ -173,7 +173,7 @@ function BottomOverlayInset({ height }: { height: number }) {
 
 function renderAllApprovalCards(input: {
   client: DaemonClient | null;
-  ownerCards: ReturnType<typeof selectNativeOwnerCards>;
+  ownerCards: ReturnType<typeof selectNativeOwnerCards<DaemonClient>>;
   pendingPermissionItems: PendingPermission[];
   remoteApprovals: ReturnType<typeof useLinkedRemoteApprovals>;
   t: ReturnType<typeof useTranslation>["t"];
@@ -244,7 +244,7 @@ function renderAllApprovalCards(input: {
 }
 function bindBranchAction<T>(
   boundary: T | null | undefined,
-  action: (boundary: T, draftText?: string) => void,
+  action: (boundary: T, draftText?: string) => Promise<void>,
 ) {
   return boundary ? (draftText?: string) => action(boundary, draftText) : undefined;
 }
