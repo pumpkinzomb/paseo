@@ -814,6 +814,7 @@ function useFleetArchiveRows(
   deferredQuery: string,
   positionedArchivedRows: readonly PlacedRow<CommandCenterResult>[],
 ) {
+  const { t } = useTranslation();
   const hosts = useHosts();
   const historyHostIds = useMemo(
     () =>
