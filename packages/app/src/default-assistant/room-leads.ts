@@ -41,6 +41,43 @@ export function selectRoomLeadAgentIds(
     .sort();
 }
 
+type CoordinationSidebarAgent = Pick<
+  Agent,
+  "id" | "workspaceId" | "labels" | "metadata" | "archivedAt" | "background"
+>;
+
+// This is a presentation overlay, not a rewrite of the canonical parent/role.
+// Locate the existing room by following only same-host parent identities.
+export function selectRoomPromotedLeads<T extends CoordinationSidebarAgent>(
+  agents: readonly T[],
+  serverId: string,
+  workspaceId: string,
+): T[] {
+  const byId = new Map(agents.map((agent) => [agent.id, agent]));
+  return agents.filter((agent) => {
+    if (
+      !agent.workspaceId ||
+      agent.archivedAt ||
+      agent.background ||
+      agent.metadata?.["paseo.coordination-role"] !== "lead"
+    )
+      return false;
+    if (agent.labels["paseo.role"] === "assistant" && !getParentAgentIdFromLabels(agent.labels))
+      return false; // Already rendered via the canonical room-Lead query.
+    const visited = new Set<string>();
+    let current: T | undefined = agent;
+    while (current) {
+      if (visited.has(current.id) || current.archivedAt || current.background) return false;
+      visited.add(current.id);
+      const parent = getParentAddressFromLabels(current.labels, serverId);
+      if (!parent) return current.workspaceId === workspaceId;
+      if (parent.serverId !== serverId) return false;
+      current = byId.get(parent.agentId);
+    }
+    return false;
+  });
+}
+
 export function selectLeadWork<
   T extends Pick<Agent, "id" | "labels" | "archivedAt" | "background"> & { workspaceId?: string },
 >(

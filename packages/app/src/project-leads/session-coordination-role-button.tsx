@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Pill } from "@/components/ui/pill";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
@@ -51,15 +51,13 @@ export function SessionCoordinationRoleButton({
   )
     return null;
   return (
-    <Button
-      variant="outline"
-      size="sm"
+    <Pill
+      accessibilityRole="button"
+      label={label}
       accessibilityLabel={label}
       disabled={changing}
       testID="session-coordination-role-switch"
       onPress={change}
-    >
-      {label}
-    </Button>
+    />
   );
 }
