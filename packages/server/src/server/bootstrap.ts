@@ -1888,17 +1888,20 @@ async function assemblePaseoDaemon({
     );
   }
 
-  async function verifyWorkerWorkspace(pin: {
-    childWorkspaceId: string;
-    projectId: string;
-    leadWorkspaceId: string;
-    leadAgentId: string;
-  }): Promise<boolean> {
+  async function verifyWorkerWorkspace(
+    registry: NonNullable<typeof workspaceRegistry>,
+    pin: {
+      childWorkspaceId: string;
+      projectId: string;
+      leadWorkspaceId: string;
+      leadAgentId: string;
+    },
+  ): Promise<boolean> {
     const visited = new Set<string>();
     let id = pin.childWorkspaceId;
     while (!visited.has(id) && visited.size < 64) {
       visited.add(id);
-      const workspace = await workspaceRegistry.get(id);
+      const workspace = await registry.get(id);
       if (
         !workspace ||
         workspace.projectId !== pin.projectId ||
@@ -1954,7 +1957,10 @@ async function assemblePaseoDaemon({
         return false;
       const parent = getParentAddressFromLabels(stored.labels, serverId);
       if (parent?.serverId !== serverId || parent.agentId !== outcome.pin.leadAgentId) return false;
-      return verifyWorkerWorkspace({ ...outcome.pin, childWorkspaceId: outcome.childWorkspaceId });
+      return verifyWorkerWorkspace(workspaceRegistry, {
+        ...outcome.pin,
+        childWorkspaceId: outcome.childWorkspaceId,
+      });
     },
     isManagerRunning: (agentId) => agentManager.hasInFlightRun(agentId),
     wasDelivered: (agentId, messageId) =>
