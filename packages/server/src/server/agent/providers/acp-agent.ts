@@ -17,6 +17,7 @@ import {
   readCursorNativeWorkspaceRead,
   resolveCursorApprovalMode,
   reviewCursorApproval,
+  type CursorReviewDecision,
 } from "./cursor-approval-review.js";
 import {
   approveOwnerLinkedTool,
@@ -3428,47 +3429,95 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       !hasRegisteredRuntimeMcpGrant(this.config, registered, server, tool)
     )
       return;
-    return reviewCursorApproval({
+    const decision = reviewCursorApproval({
       mode: this.cursorApprovalMode(),
-      exactAuthorizedMcpCall: true,
+      evidence: { kind: "registered_mcp" },
       options: params.options,
     });
+    return decision.kind === "approve" ? decision.option : undefined;
   }
 
-  private reviewExactCursorNativeRead(
+  private cursorNativeReadScope(params: RequestPermissionRequest): boolean {
+    return (
+      process.platform === "darwin" &&
+      !this.closed &&
+      Boolean(this.activeForegroundTurnId) &&
+      params.sessionId === this.sessionId &&
+      this.currentMode === "agent" &&
+      params.toolCall.status === "pending" &&
+      !this.currentReviewedOwnerProjectEdit() &&
+      isRuntimePaseoApprovalTool(this.config, "paseo", "run_reviewed_workspace_command", "agent")
+    );
+  }
+
+  private currentCursorShellObservation(toolCallId: string) {
+    const call = this.toolCalls.get(toolCallId);
+    if (
+      call?.kind === "execute" &&
+      call.status === "pending" &&
+      this.currentTurnToolInputs.has(toolCallId)
+    )
+      return call.rawInput;
+  }
+
+  private reviewCursorNativeShell(
     params: RequestPermissionRequest,
-  ): RequestPermissionResponse | undefined {
+  ):
+    | CursorReviewDecision
+    | { kind: "cancelled" }
+    | Promise<CursorReviewDecision | { kind: "cancelled" }> {
     const call = params.toolCall;
-    if (
-      process.platform !== "darwin" ||
-      this.usageProvider !== "cursor" ||
-      this.closed ||
-      this.cursorApprovalMode() !== "auto_review" ||
-      !this.activeForegroundTurnId ||
-      params.sessionId !== this.sessionId ||
-      this.currentMode !== "agent" ||
-      call.kind !== "execute" ||
-      call.status !== "pending" ||
-      this.currentReviewedOwnerProjectEdit() ||
-      !isRuntimePaseoApprovalTool(this.config, "paseo", "run_reviewed_workspace_command", "agent")
-    )
-      return;
-    if (this.reviewedNativeShellIds.has(call.toolCallId))
-      return { outcome: { outcome: "cancelled" } };
-    const observed = this.toolCalls.get(call.toolCallId);
-    if (
-      observed?.kind !== "execute" ||
-      observed.status !== "pending" ||
-      !this.currentTurnToolInputs.has(call.toolCallId)
-    )
-      return;
-    const command = readCursorNativeWorkspaceRead(observed.rawInput, this.config.cwd);
-    if (!command || command !== readCursorNativeWorkspaceRead(call.rawInput, this.config.cwd))
-      return;
-    const allowOnce = params.options.find(({ kind }) => kind === "allow_once");
-    if (!allowOnce) return;
-    this.reviewedNativeShellIds.add(call.toolCallId);
-    return { outcome: { outcome: "selected", optionId: allowOnce.optionId } };
+    const decide = (verified: boolean) =>
+      reviewCursorApproval({
+        mode: this.cursorApprovalMode(),
+        evidence: {
+          kind: "native_shell",
+          outcome: verified ? "verified_read" : "unbound_execution",
+        },
+        options: params.options,
+      });
+    if (this.cursorApprovalMode() !== "auto_review" || !this.cursorNativeReadScope(params))
+      return decide(false);
+    if (this.reviewedNativeShellIds.has(call.toolCallId)) return { kind: "cancelled" };
+
+    const requested = readCursorNativeWorkspaceRead(call.rawInput, this.config.cwd);
+    if (!requested) return decide(false);
+    const settle = (observed: unknown) => {
+      const decision = decide(
+        requested === readCursorNativeWorkspaceRead(observed, this.config.cwd),
+      );
+      if (decision.kind === "approve") this.reviewedNativeShellIds.add(call.toolCallId);
+      return decision;
+    };
+    const observed = this.currentCursorShellObservation(call.toolCallId);
+    if (observed !== undefined) return settle(observed);
+    return this.awaitCursorNativeShellObservation(params, settle);
+  }
+
+  private async awaitCursorNativeShellObservation(
+    params: RequestPermissionRequest,
+    settle: (observed: unknown) => CursorReviewDecision,
+  ): Promise<CursorReviewDecision | { kind: "cancelled" }> {
+    const turnId = this.activeForegroundTurnId;
+    const { toolCallId } = params.toolCall;
+    // Both frames may arrive in either order. Wait only when the permission
+    // frame already contains a potentially eligible command.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      if (
+        this.closed ||
+        turnId !== this.activeForegroundTurnId ||
+        params.sessionId !== this.sessionId ||
+        this.reviewedNativeShellIds.has(toolCallId) ||
+        this.isTerminalCursorShellPermission(params, false)
+      )
+        return { kind: "cancelled" };
+      if (this.cursorApprovalMode() !== "auto_review" || !this.cursorNativeReadScope(params))
+        return settle(undefined);
+      const observed = this.currentCursorShellObservation(toolCallId);
+      if (observed !== undefined) return settle(observed);
+    }
+    return settle(undefined);
   }
 
   private cursorApprovalMode() {
@@ -3635,9 +3684,23 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const isChooser = isACPChooserRequest(params.options);
     if (this.isTerminalCursorShellPermission(params, isChooser))
       return { outcome: { outcome: "cancelled" } };
-    const nativeRead = isChooser ? undefined : this.reviewExactCursorNativeRead(params);
-    if (nativeRead) return nativeRead;
+    const shellDecision =
+      !isChooser && this.usageProvider === "cursor" && params.toolCall.kind === "execute"
+        ? this.reviewCursorNativeShell(params)
+        : undefined;
+    const nativeReview = shellDecision instanceof Promise ? await shellDecision : shellDecision;
+    if (nativeReview?.kind === "cancelled") return { outcome: { outcome: "cancelled" } };
+    if (nativeReview?.kind === "approve")
+      return { outcome: { outcome: "selected", optionId: nativeReview.option.optionId } };
 
+    return this.finishAcpPermissionReview(params, isChooser, nativeReview?.reason);
+  }
+
+  private async finishAcpPermissionReview(
+    params: RequestPermissionRequest,
+    isChooser: boolean,
+    nativeReviewReason?: Extract<CursorReviewDecision, { kind: "manual" }>["reason"],
+  ): Promise<RequestPermissionResponse> {
     const initialExact = isChooser ? undefined : this.exactCursorMcpPermission(params);
     const candidate = !initialExact && !isChooser && this.canAwaitCursorMcpIdentity(params);
     const startedTurn = this.activeForegroundTurnId;
@@ -3662,6 +3725,10 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       }),
     );
     const request = mapPermissionRequest(this.provider, requestId, params, toolSnapshot);
+    if (nativeReviewReason) {
+      request.metadata = { ...request.metadata, cursorNativeReview: nativeReviewReason };
+    }
+
     this.markObservedCursorMcpReview(params, request, startedTurn, isChooser);
     const allowLinkedOnce = linkedLeadToolReview(request)?.allow;
     if (allowLinkedOnce && this.cursorApprovalMode() === "auto_review") {

@@ -28,16 +28,28 @@ export function cursorEffectiveApprovalOptions(options: Record<string, unknown> 
   return { ...rest, [CURSOR_APPROVAL_MODE]: resolveCursorApprovalMode(rest[CURSOR_APPROVAL_MODE]) };
 }
 
-/** This adapter can be replaced by a native Cursor review capability when one is exposed. */
+export type CursorReviewEvidence =
+  | { kind: "registered_mcp" }
+  | { kind: "native_shell"; outcome: "verified_read" | "unbound_execution" };
+
+export type CursorReviewDecision =
+  | { kind: "approve"; option: PermissionOption }
+  | { kind: "manual"; reason: "manual_mode" | "unbound_execution" | "missing_single_use_option" };
+
+/** Both ACP sources pass through the same decision. Never select persistent approval. */
 export function reviewCursorApproval(input: {
   mode: CursorApprovalMode;
-  exactAuthorizedMcpCall: boolean;
+  evidence: CursorReviewEvidence;
   options: readonly PermissionOption[];
-}): PermissionOption | undefined {
-  // Native tools with incomplete or unenforced targets stay manual. An approval
-  // title or a tool's presentation category is not proof of scope.
-  if (input.mode !== "auto_review" || !input.exactAuthorizedMcpCall) return;
-  return input.options.find(({ kind }) => kind === "allow_once");
+}): CursorReviewDecision {
+  if (input.mode !== "auto_review") return { kind: "manual", reason: "manual_mode" };
+  if (input.evidence.kind === "native_shell" && input.evidence.outcome !== "verified_read") {
+    return { kind: "manual", reason: "unbound_execution" };
+  }
+  const option = input.options.find(({ kind }) => kind === "allow_once");
+  return option
+    ? { kind: "approve", option }
+    : { kind: "manual", reason: "missing_single_use_option" };
 }
 
 /**

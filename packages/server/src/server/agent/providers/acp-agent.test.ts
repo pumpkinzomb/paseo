@@ -1818,6 +1818,49 @@ describe("ACPAgentSession Zed parity", () => {
     });
   });
 
+  test.skipIf(process.platform !== "darwin").each(["same-turn", "new-turn"] as const)(
+    "uses a late Cursor shell observation only in the same turn (%s)",
+    async (scenario) => {
+      const cwd = "/tmp/paseo-acp-test";
+      const config = withRuntimePaseoMcpServer({
+        config: { provider: "acp", cwd },
+        agentId: "test-lead",
+        mcpBaseUrl: "http://localhost:6768/mcp/agents",
+        mcpAuthToken: "fixture-token",
+      });
+      const session = createSessionWithConfig({ ...config, usageProvider: "cursor" });
+      const internals = asInternals<ACPSessionInternals>(session);
+      internals.sessionId = "session-1";
+      internals.activeForegroundTurnId = "original";
+      asInternals<ACPConfiguredOverrideInternals>(session).currentMode = "agent";
+      const rawInput = { command: "/bin/pwd", args: [], cwd };
+      const toolCall = {
+        toolCallId: "late-native",
+        kind: "execute",
+        status: "pending",
+        rawInput,
+      } as const;
+      const pending = session.requestPermission({
+        sessionId: "session-1",
+        toolCall,
+        options: [{ optionId: "once", name: "Once", kind: "allow_once" }],
+      });
+      if (scenario === "new-turn") internals.activeForegroundTurnId = "different";
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: { sessionUpdate: "tool_call", ...toolCall },
+      });
+      expect(session.getPendingPermissions()).toHaveLength(0);
+      await expect(pending).resolves.toEqual({
+        outcome:
+          scenario === "same-turn"
+            ? { outcome: "selected", optionId: "once" }
+            : { outcome: "cancelled" },
+      });
+      expect(session.getPendingPermissions()).toHaveLength(0);
+    },
+  );
+
   test.each([
     "allowed",
     "ungranted",

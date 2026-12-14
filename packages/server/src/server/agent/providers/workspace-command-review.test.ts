@@ -133,3 +133,25 @@ test.skipIf(process.platform !== "darwin")(
     }
   },
 );
+
+test.skipIf(process.platform !== "darwin")(
+  "reviewed workspace execution runs an ordinary Bash script without a command-name exception",
+  async () => {
+    const temp = await mkdtemp(join(tmpdir(), "paseo-reviewed-bash-"));
+    try {
+      const project = join(await realpath(temp), "docs");
+      await mkdir(project);
+      await writeFile(join(project, "check.sh"), "printf '%s\n' 'docs checked' > check.txt\n");
+      const result = await runReviewedMacWorkspaceCommand({
+        workspaceRoot: project,
+        cwd: project,
+        command: "/bin/bash ./check.sh",
+        ownerAuthorizedWorkspace: () => true,
+      });
+      expect(result).toMatchObject({ exitCode: 0, boundary: "workspace" });
+      expect(await readFile(join(project, "check.txt"), "utf8")).toBe("docs checked\n");
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  },
+);
