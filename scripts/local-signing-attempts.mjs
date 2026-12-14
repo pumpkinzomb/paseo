@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { resolvePlan, assertLocalPaths, labEnv, releasePackageManager } from "./isolated-lab.mjs";
 import { processesUsing } from "./stopped-build-dependencies.mjs";
+import { withPinnedReleasePnpm } from "./release-pnpm.mjs";
 
 const exec = promisify(execFile);
 const repoRoot = fileURLToPath(new URL("../", import.meta.url)).replace(/\/$/, "");
@@ -223,7 +224,9 @@ export function localBuilderLaunch(manifest, node, cli, builderArgs, detectedVer
   if (manager === "npm") return { program: node, args: [cli, ...builderArgs] };
   const expected = manifest.packageManager.slice("pnpm@".length);
   if (detectedVersion?.trim() !== expected)
-    throw new Error(`Release requires pnpm ${expected}; found ${detectedVersion?.trim() || "none"}`);
+    throw new Error(
+      `Release requires pnpm ${expected}; found ${detectedVersion?.trim() || "none"}`,
+    );
   return { program: "pnpm", args: ["exec", node, cli, ...builderArgs] };
 }
 
@@ -232,20 +235,27 @@ async function builder({ plan, output, buildVersion, log, env }) {
   const cli = createRequire(path.join(desktop, "package.json")).resolve("electron-builder/cli.js");
   if (!confined(plan.root, await fs.realpath(cli))) throw new Error("Builder escapes lab");
   const manifest = JSON.parse(await fs.readFile(path.join(plan.root, "package.json"), "utf8"));
-  const detected = releasePackageManager(manifest) === "pnpm"
-    ? await exec("pnpm", ["--version"], { cwd: desktop, env, timeout: 10000 })
-    : null;
-  const { program, args } = localBuilderLaunch(manifest, process.execPath, cli, [
-    "--config",
-    "electron-builder.developer-id.cjs",
-    "--mac",
-    "dir",
-    "--arm64",
-    "--publish",
-    "never",
-    `--config.directories.output=${output}`,
-    `--config.buildVersion=${buildVersion}`,
-  ], detected?.stdout);
+  const detected =
+    releasePackageManager(manifest) === "pnpm"
+      ? await exec("pnpm", ["--version"], { cwd: desktop, env, timeout: 10000 })
+      : null;
+  const { program, args } = localBuilderLaunch(
+    manifest,
+    process.execPath,
+    cli,
+    [
+      "--config",
+      "electron-builder.developer-id.cjs",
+      "--mac",
+      "dir",
+      "--arm64",
+      "--publish",
+      "never",
+      `--config.directories.output=${output}`,
+      `--config.buildVersion=${buildVersion}`,
+    ],
+    detected?.stdout,
+  );
   const child = spawn(program, args, { cwd: desktop, env, stdio: ["ignore", log.fd, log.fd] });
   // Stop only this child on an interrupt, and do not mark the result prunable.
   let interrupted = false;
@@ -567,7 +577,12 @@ export async function runManagedSigning(
   };
   let result;
   try {
-    result = await run({ plan, output, log, env, buildVersion });
+    const manifest = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
+    const invoke = (launchEnv) => run({ plan, output, log, env: launchEnv, buildVersion });
+    result =
+      releasePackageManager(manifest) === "pnpm"
+        ? await withPinnedReleasePnpm({ root, tempDirectory: signingTemp, env }, invoke)
+        : await invoke(env);
     await log.sync();
   } finally {
     await log.close();
@@ -577,11 +592,19 @@ export async function runManagedSigning(
   // The normal producer may retire this private attempt immediately after a
   // terminal builder failure. Keep a bounded diagnostic in the supervisor log.
   try {
-    const detail = await fs.open(path.join(attempt, "builder.log"), constants.O_RDONLY | constants.O_NOFOLLOW);
+    const detail = await fs.open(
+      path.join(attempt, "builder.log"),
+      constants.O_RDONLY | constants.O_NOFOLLOW,
+    );
     try {
       const { size } = await detail.stat();
       const tail = Buffer.alloc(Math.min(size, 8192));
-      const { bytesRead } = await detail.read(tail, 0, tail.length, Math.max(0, size - tail.length));
+      const { bytesRead } = await detail.read(
+        tail,
+        0,
+        tail.length,
+        Math.max(0, size - tail.length),
+      );
       if (bytesRead > 0) console.error(tail.subarray(0, bytesRead).toString("utf8"));
     } finally {
       await detail.close();

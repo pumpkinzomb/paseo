@@ -22,6 +22,10 @@ async function fixture(t) {
   const root = path.join(temp, "lab");
   const live = path.join(temp, "protected");
   await fs.mkdir(root, { mode: 0o700 });
+  await fs.writeFile(
+    path.join(root, "package.json"),
+    JSON.stringify({ packageManager: "npm@10.9.2" }),
+  );
   await fs.mkdir(live);
   await fs.writeFile(path.join(live, "retained"), "not ours");
   await fs.writeFile(
@@ -538,7 +542,6 @@ test("only an exact reclaimed verification failure can retire an unoffered attem
   assert.equal(await fs.readFile(path.join(f.live, "retained"), "utf8"), "not ours");
 });
 
-
 test("pinned pnpm reaches electron-builder through its workspace-aware launcher", () => {
   const manifest = { packageManager: "pnpm@10.34.9" };
   const args = ["--mac", "dir", "--publish", "never"];
@@ -546,7 +549,10 @@ test("pinned pnpm reaches electron-builder through its workspace-aware launcher"
     program: "pnpm",
     args: ["exec", "/node", "/builder.js", ...args],
   });
-  assert.throws(() => localBuilderLaunch(manifest, "/node", "/builder.js", args, "9.10.0"), /Release requires pnpm 10.34.9/);
+  assert.throws(
+    () => localBuilderLaunch(manifest, "/node", "/builder.js", args, "9.10.0"),
+    /Release requires pnpm 10.34.9/,
+  );
   assert.deepEqual(localBuilderLaunch({}, "/node", "/builder.js", args), {
     program: "/node",
     args: ["/builder.js", ...args],

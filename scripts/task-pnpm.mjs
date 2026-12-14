@@ -19,7 +19,7 @@ export function selectPinnedPnpm(version, probe) {
   );
 }
 
-export async function configuredTaskPnpm(root, cwd = root, env = process.env) {
+export async function resolveTaskPnpmConfig(root, env = process.env) {
   const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   const match = /^pnpm@(\d+\.\d+\.\d+)$/u.exec(manifest.packageManager ?? "");
   if (!match) throw new Error("The task checkout must pin a pnpm version.");
@@ -39,12 +39,20 @@ export async function configuredTaskPnpm(root, cwd = root, env = process.env) {
     });
     return result.status === 0 ? result.stdout.trim() : undefined;
   });
-  return (args, options) => {
-    const executionEnv = {
+  return {
+    command,
+    prefix,
+    env: {
       ...trustedEnv,
       COREPACK_ENABLE_NETWORK: "0",
       npm_config_manage_package_manager_versions: "false",
-    };
+    },
+  };
+}
+
+export async function configuredTaskPnpm(root, cwd = root, env = process.env) {
+  const { command, prefix, env: executionEnv } = await resolveTaskPnpmConfig(root, env);
+  return (args, options) => {
     if (options)
       return execute(command, [...prefix, ...args], {
         cwd,

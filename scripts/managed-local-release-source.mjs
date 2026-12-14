@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { verifyLocalSigningLab, verifyManagedSigningAttempt } from "./local-signing-attempts.mjs";
 import { syncLocalReleaseVersion } from "./sync-local-release-version.mjs";
 import { releasePackageManager } from "./isolated-lab.mjs";
+import { withPinnedReleasePnpm } from "./release-pnpm.mjs";
 
 const require = createRequire(import.meta.url);
 const isRootPnpmLock = (file) => file === "pnpm-lock.yaml";
@@ -126,11 +127,17 @@ export async function verifyLocalElectronDist(root) {
     const binary = await fs.realpath(path.join(dist, "Electron.app/Contents/MacOS/Electron"));
     const inRoot = (candidate) => {
       const relative = path.relative(root, candidate);
-      return relative !== "" && relative !== ".." &&
-        !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+      return (
+        relative !== "" &&
+        relative !== ".." &&
+        !relative.startsWith(".." + path.sep) &&
+        !path.isAbsolute(relative)
+      );
     };
     const installed = JSON.parse(await fs.readFile(manifest, "utf8")).version;
-    const version = (await fs.readFile(path.join(dist, "version"), "utf8")).trim().replace(/^v/, "");
+    const version = (await fs.readFile(path.join(dist, "version"), "utf8"))
+      .trim()
+      .replace(/^v/, "");
     if (![manifest, dist, binary].every(inRoot) || installed !== wanted || version !== wanted)
       throw Error("Electron dependency escapes the lab or has the wrong version");
     const info = await fs.stat(binary);
@@ -138,7 +145,10 @@ export async function verifyLocalElectronDist(root) {
     await fs.access(binary, constants.X_OK);
     return { version, binary };
   } catch (cause) {
-    throw Error("Pinned macOS Electron executable is missing or invalid in this lab. Initialize the pinned Electron dependency before building.", { cause });
+    throw Error(
+      "Pinned macOS Electron executable is missing or invalid in this lab. Initialize the pinned Electron dependency before building.",
+      { cause },
+    );
   }
 }
 
@@ -173,10 +183,13 @@ export async function buildManagedProductionInputs({ root, plan, approvalToken, 
     npm_config_audit: "false",
     npm_config_fund: "false",
   };
-  const manager = releasePackageManager(JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8")));
-  const desktopMain = manager === "pnpm"
-    ? ["--filter", "@getpaseo/desktop", "run", "build:main"]
-    : ["run", "build:main", "--workspace=@getpaseo/desktop"];
+  const manager = releasePackageManager(
+    JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8")),
+  );
+  const desktopMain =
+    manager === "pnpm"
+      ? ["--filter", "@getpaseo/desktop", "run", "build:main"]
+      : ["run", "build:main", "--workspace=@getpaseo/desktop"];
   const steps = [
     [process.execPath, [path.join(root, "scripts/isolated-lab.mjs"), "build"], root, {}, "daemon"],
     [manager, ["run", "build:app-deps"], root, {}, "app-deps"],
@@ -189,11 +202,15 @@ export async function buildManagedProductionInputs({ root, plan, approvalToken, 
     ],
     [manager, desktopMain, root, {}, "desktop-main"],
   ];
-  for (const [program, args, cwd, extraEnv, stage] of steps)
-    await command(program, args, {
-      cwd,
-      env: { ...env, ...extraEnv },
-      logFile: path.join(logDir, `${stage}.log`),
-    });
+  const build = async (launchEnv) => {
+    for (const [program, args, cwd, extraEnv, stage] of steps)
+      await command(program, args, {
+        cwd,
+        env: { ...launchEnv, ...extraEnv },
+        logFile: path.join(logDir, `${stage}.log`),
+      });
+  };
+  if (manager === "pnpm") await withPinnedReleasePnpm({ root, tempDirectory: temp, env }, build);
+  else await build(env);
   return { logDir };
 }
