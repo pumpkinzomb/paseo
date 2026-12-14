@@ -12,7 +12,7 @@ import { Session, type SessionOptions } from "./session.js";
 import { TunnelManager } from "./tunnels/index.js";
 import { OWNER_PERMISSIONS } from "./authorization/index.js";
 import { asInternals, createStub } from "./test-utils/class-mocks.js";
-import { createProviderSnapshotManagerStub } from "./test-utils/session-stubs.js";
+import { asAgentManager, createProviderSnapshotManagerStub } from "./test-utils/session-stubs.js";
 import { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-store.js";
 import type {
   WorkspaceGitListener,
@@ -200,7 +200,7 @@ function createSessionForWorkspaceGitWatchTests(options?: {
     downloadTokenStore: createStub<SessionOptions["downloadTokenStore"]>({}),
     pushNotifications: createStub<SessionOptions["pushNotifications"]>({}),
     paseoHome: "/tmp/paseo-test",
-    agentManager: createStub<SessionOptions["agentManager"]>({
+    agentManager: asAgentManager({
       subscribe: () => () => {},
       listAgents: () => [],
       listProviderSubagentActivity: () => [],

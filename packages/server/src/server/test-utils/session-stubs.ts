@@ -30,6 +30,7 @@ import {
 import type { SessionOptions } from "../session.js";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { asInternals, createStub } from "./class-mocks.js";
+import { UpdateAdmissionFence } from "../update-quiescence.js";
 
 // ---------------------------------------------------------------------------
 // Typed stub wrappers — unsafe cast is in createStub (class-mocks.ts), never
@@ -47,6 +48,7 @@ export function asAgentManager(stub: {
   [K in keyof SessionOptions["agentManager"]]?: unknown;
 }): SessionOptions["agentManager"] {
   return createStub<SessionOptions["agentManager"]>({
+    updateAdmission: new UpdateAdmissionFence(),
     listProviderSubagentActivity: () => [],
     getRetiredInternalAgent: () => null,
     effectiveOptionsFor: (_provider: string, own?: Record<string, unknown>) => own ?? {},
