@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Build/output separation, not an OS or agent security sandbox.
+import { withPinnedReleasePnpm } from "./release-pnpm.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import net from "node:net";
@@ -565,21 +566,35 @@ async function main() {
   if (action === "server") await freePort(plan.daemonPort);
   if (action === "app") await freePort(plan.metroPort);
   fs.mkdirSync(plan.state, { recursive: true });
-  const command = releasePackageManager(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")));
+  const command = releasePackageManager(
+    JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")),
+  );
   const args = commands[action];
-  const child = spawn(command, args, {
-    cwd: root,
-    env: labEnv(plan, process.env),
-    stdio: "inherit",
-  });
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
-  child.on("error", (e) => {
-    console.error(e.message);
-    process.exitCode = 1;
-  });
-  child.on("exit", (code) => {
-    process.exitCode = code ?? 1;
-  });
+  const env = labEnv(plan, process.env);
+  const run = (launchEnv) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(command, args, { cwd: root, env: launchEnv, stdio: "inherit" });
+      const interrupt = () => child.kill("SIGINT");
+      const terminate = () => child.kill("SIGTERM");
+      process.on("SIGINT", interrupt);
+      process.on("SIGTERM", terminate);
+      const cleanup = () => {
+        process.off("SIGINT", interrupt);
+        process.off("SIGTERM", terminate);
+      };
+      child.once("error", (error) => {
+        cleanup();
+        reject(error);
+      });
+      child.once("close", (status) => {
+        cleanup();
+        resolve(status ?? 1);
+      });
+    });
+  process.exitCode =
+    command === "pnpm"
+      ? await withPinnedReleasePnpm({ root, tempDirectory: plan.state, env }, run)
+      : await run(env);
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
   main().catch((e) => {
