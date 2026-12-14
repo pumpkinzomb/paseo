@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { relative as relativePath } from "node:path";
 import test from "node:test";
@@ -187,19 +188,23 @@ test("published npm packages declare and ship the repository license", () => {
   assert.match(rootManifest.scripts["release:publish"], /scripts\/publish-release-packages\.mjs/);
   assert.match(rootManifest.scripts["release:ship"], /^npm run release:push$/);
   assert.match(rootManifest.scripts["release:ship:beta"], /^npm run release:push$/);
-  const workspaceArgs = PUBLISH_WORKSPACES.map((workspace) => `--workspace=${workspace}`);
-  const packed = JSON.parse(
-    execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json", ...workspaceArgs], {
-      cwd: repoRoot,
-      encoding: "utf8",
+  // npm is the target registry. Dry-run the npm tarball inventory per explicit
+  // local directory, without relying on npm workspace discovery.
+  const manifests = new Map(
+    PUBLISH_WORKSPACES.map((name) => {
+      const directory = new URL(`packages/${name.slice("@getpaseo/".length)}/`, repoRoot);
+      const manifest = JSON.parse(readFileSync(new URL("package.json", directory), "utf8"));
+      assert.equal(manifest.name, name);
+      return [name, { directory, manifest }];
     }),
   );
-  const manifests = new Map(
-    rootManifest.workspaces.map((workspace) => {
-      const directory = new URL(`${workspace}/`, repoRoot);
-      const manifest = JSON.parse(readFileSync(new URL("package.json", directory), "utf8"));
-      return [manifest.name, { directory, manifest }];
-    }),
+  const packed = PUBLISH_WORKSPACES.flatMap((name) =>
+    JSON.parse(
+      execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], {
+        cwd: manifests.get(name).directory,
+        encoding: "utf8",
+      }),
+    ),
   );
   const licenses = packed.map(({ name, files }) => ({
     name,
@@ -228,15 +233,15 @@ test("focused contracts stay inside existing required checks", () => {
   const desktop = jobs.get("desktop-tests-ubuntu")?.join("\n") ?? "";
 
   assert.match(changes, /scripts\/daemon-launch-contract\.test\.mjs/);
-  assert.doesNotMatch(changes, /Install dependencies|npm run build/);
+  assert.doesNotMatch(changes, /Install dependencies|pnpm run build/);
 
   assert.match(server, /test:hub-cli-contract/);
-  assert.match(server, /npm run test --workspace=@getpaseo\/server/);
+  assert.match(server, /pnpm --filter @getpaseo\/server run test/);
   assert.ok(!jobs.has("hub-cli-contract"));
 
   assert.match(desktop, /test:e2e:renderer/);
   assert.match(desktop, /test:e2e:browser-tabs/);
-  assert.match(desktop, /npm run test --workspace=@getpaseo\/desktop/);
+  assert.match(desktop, /pnpm --filter @getpaseo\/desktop run test/);
   assert.ok(!jobs.has("desktop-browser-bridge"));
   assert.ok(!jobs.has("playwright-desktop"));
 });
@@ -244,8 +249,8 @@ test("focused contracts stay inside existing required checks", () => {
 test("ordinary CI keeps app tests without prebuilding Android modules", () => {
   const source = readFileSync(ciWorkflowPath, "utf8");
   const app = jobBlocks(source).get("app-tests").join("\n");
-  assert.match(app, /npm run build:app-deps/);
-  assert.match(app, /npm run test --workspace=@getpaseo\/app/);
+  assert.match(app, /pnpm run build:app-deps/);
+  assert.match(app, /pnpm --filter @getpaseo\/app run test/);
   assert.doesNotMatch(source, /test:android|expo prebuild|gradlew|actions\/setup-java/);
 });
 
@@ -265,6 +270,9 @@ test("PR routing declares stable behavior ownership", () => {
       "package.json",
       "package-lock.json",
       "patches/**",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "patches-pnpm/**",
       "scripts/**",
       "tsconfig.json",
       "tsconfig.base.json",
@@ -305,10 +313,15 @@ test("PR routing declares stable behavior ownership", () => {
       "packages/workflows/**",
     ],
     nix_hash: [
-      "package-lock.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "patches-pnpm/**",
+      "package.json",
+      "packages/*/package.json",
+      "plugins/package.json",
       "nix/**",
+      "flake.nix",
       "flake.lock",
-      "scripts/fix-lockfile.mjs",
       "scripts/update-nix.sh",
     ],
     browser: [
@@ -431,9 +444,19 @@ test("Docker image installs the daemon closure traced from the lockfile tree", (
   const stages = dockerfile.split(/^FROM /m).slice(1);
   const finalStage = stages.at(-1);
 
-  assert.doesNotMatch(dockerfile, /npm install\b/, "no install resolves dependencies afresh");
+  assert.doesNotMatch(
+    dockerfile,
+    /\bnpm install\b|\bpnpm install(?! --frozen-lockfile)/,
+    "no install resolves dependencies afresh",
+  );
   assert.doesNotMatch(dockerfile, /npm pack\b|paseo-packs/, "no workspace tarballs");
-  assert.match(dockerfile, /^RUN .*\bnpm ci\b/m, "dependencies come from package-lock.json");
+  assert.match(dockerfile, /pnpm install --frozen-lockfile/);
+  assert.match(dockerfile, /install --frozen-lockfile --ignore-scripts/);
+  assert.match(
+    dockerfile,
+    /ln -s \.\.\/\.\.\/\.\.\/cli packages\/server\/node_modules\/@getpaseo\/cli[\s\S]*node scripts\/trace-daemon\.mjs/,
+  );
+  assert.doesNotMatch(dockerfile, /package-lock\.json|\bnpm ci\b/);
   assert.match(
     dockerfile,
     /scripts\/trace-daemon\.mjs/,
@@ -484,12 +507,12 @@ test("Docker packaging runs on main while Nix verifies packaging PRs on Linux", 
   for (const expectedPath of [
     "nix/**",
     "package.json",
-    "package-lock.json",
-    "patches/**",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "patches-pnpm/**",
     "packages/server/**",
     "packages/cli/**",
     "packages/desktop/**",
-    "scripts/postinstall-patches.mjs",
     "scripts/trace-daemon.mjs",
     "scripts/is-main-module.mjs",
     ".github/workflows/nix.yml",
@@ -588,7 +611,7 @@ test("iOS App Store review queue EAS workflows and Fastlane lanes stay wired and
     [
       "-ryaml",
       "-e",
-      'ARGV.each { |p| data = YAML.safe_load_file(p); raise "Invalid YAML: #{p}" unless data.is_a?(Hash) && data["jobs"].is_a?(Hash) }',
+      'ARGV.each { |p| data = YAML.safe_load(File.read(p)); raise "Invalid YAML: #{p}" unless data.is_a?(Hash) && data["jobs"].is_a?(Hash) }',
       "packages/app/.eas/workflows/release-mobile.yml",
       "packages/app/.eas/workflows/resubmit-ios-review.yml",
       "packages/app/.eas/workflows/ios-review-status.yml",
@@ -623,10 +646,10 @@ test("website tests run in their own website-gated job without blocking typechec
   assert.doesNotMatch(typecheck, /playwright|website-browser-debs|packages\/website/);
 
   assert.match(website, /^    runs-on: ubuntu-24\.04$/m);
-  assert.match(website, /run: npm run build:protocol$/m);
-  assert.match(website, /run: npx vitest run packages\/website\/src --bail=1$/m);
-  assert.match(website, /npx playwright install --with-deps chromium webkit/);
-  assert.match(website, /run: npm run test:e2e --workspace=@getpaseo\/website$/m);
+  assert.match(website, /run: pnpm run build:protocol$/m);
+  assert.match(website, /run: pnpm exec vitest run packages\/website\/src --bail=1$/m);
+  assert.match(website, /pnpm exec playwright install --with-deps chromium webkit/);
+  assert.match(website, /run: pnpm --filter @getpaseo\/website run test:e2e$/m);
   assert.match(website, /name: website-playwright-results/);
 });
 
@@ -638,7 +661,7 @@ test("eight Playwright shards share two-worker coverage", () => {
   assert.match(webBundle, /^    needs: changes$/m);
   assert.match(
     webBundle,
-    /cd packages\/app && PASEO_WEB_PROFILING=1 npx expo export --platform web/,
+    /cd packages\/app && PASEO_WEB_PROFILING=1 pnpm exec expo export --platform web/,
   );
   assert.match(webBundle, /name: e2e-build-outputs/);
   for (let shard = 1; shard <= 8; shard++) {
@@ -663,7 +686,7 @@ test("eight Playwright shards share two-worker coverage", () => {
   const weights = /PWTEST_SHARD_WEIGHTS: "([\d:]+)"/.exec(shared)[1].split(":").map(Number);
   assert.equal(weights.length, 8);
   assert.ok(weights.every((weight) => weight > 0));
-  assert.match(shared, /npm run test:e2e --workspace=@getpaseo\/app -- --shard=/);
+  assert.match(shared, /pnpm --filter @getpaseo\/app run test:e2e --shard=/);
 
   // No fan-in result job: a gate needs its own runner and under contention it
   // queued 8m08s behind the last shard. Required checks name the shards directly.
@@ -675,23 +698,23 @@ test("quality preserves commands and routes each domain independently after fail
   const quality = jobs.get("quality").join("\n");
   assert.doesNotMatch(quality, /^\s+continue-on-error:/m);
   const commands = {
-    format: ["npm run format:check"],
+    format: ["pnpm run format:check"],
     quality: [
-      "npm exec --no -- lockfile-lint --path package-lock.json --type npm --allowed-hosts npm --validate-https --validate-integrity",
-      "npm run lint",
+      'node --test --test-name-pattern="pnpm lock entries pin" scripts/ci-workflow.test.mjs',
+      "pnpm run lint",
       "node --test scripts/oxlint/paseo-plugin.test.mjs",
     ],
-    relay: ["npm run build:relay", "npm run test --workspace=@getpaseo/relay"],
+    relay: ["pnpm run build:relay", "pnpm --filter @getpaseo/relay run test"],
     sdk: [
-      "npm run build:relay && npm run build:client",
-      "npm run build:plugin",
-      "npm run test --workspace=@getpaseo/plugin",
-      "npm run test --workspace=@getpaseo/protocol",
-      "npm run test --workspace=@getpaseo/client",
-      "npm run test --workspace=@getpaseo/highlight",
-      "npm run build:workflows",
-      "npm run test --workspace=@getpaseo/workflows",
-      "npm run typecheck:examples --workspace=@getpaseo/client",
+      "pnpm run build:relay && pnpm run build:client",
+      "pnpm run build:plugin",
+      "pnpm --filter @getpaseo/plugin run test",
+      "pnpm --filter @getpaseo/protocol run test",
+      "pnpm --filter @getpaseo/client run test",
+      "pnpm --filter @getpaseo/highlight run test",
+      "pnpm run build:workflows",
+      "pnpm --filter @getpaseo/workflows run test",
+      "pnpm --filter @getpaseo/client run typecheck:examples",
     ],
     nix_hash: ["./scripts/update-nix.sh --check"],
   };
@@ -701,11 +724,16 @@ test("quality preserves commands and routes each domain independently after fail
     Object.values(commands).flat(),
   );
   const domains = Object.keys(commands);
-  function accepts(expression, outputs, { cancelled = false, installed = true } = {}) {
+  function accepts(
+    expression,
+    outputs,
+    { cancelled = false, installed = true, event = "pull_request" } = {},
+  ) {
     // Prior checks have failed: success() is false. Explicit !cancelled() must
     // override Actions' default success condition so later domains still run.
     assert.match(expression, /!cancelled\(\)/);
     return runInNewContext(expression, {
+      github: { event_name: event },
       needs: { changes: { outputs } },
       steps: { install: { outcome: installed ? "success" : "failure" } },
       cancelled: () => cancelled,
@@ -722,8 +750,13 @@ test("quality preserves commands and routes each domain independently after fail
       assert.equal(accepts(expression, outputs), commands[selected].includes(command), command);
     }
   }
-  for (const [, expression] of checks) {
-    assert.equal(accepts(expression, { ...disabled, full: "true" }), true);
+  for (const [, expression, command] of checks) {
+    const isNixHash = commands.nix_hash.includes(command);
+    assert.equal(accepts(expression, { ...disabled, full: "true" }), !isNixHash);
+    assert.equal(
+      accepts(expression, { ...disabled, full: "true" }, { event: "workflow_dispatch" }),
+      true,
+    );
     assert.equal(accepts(expression, {}), true, "missing routing outputs fail open");
     assert.equal(accepts(expression, {}, { cancelled: true }), false);
     assert.equal(accepts(expression, {}, { installed: false }), false);
@@ -734,7 +767,7 @@ test("quality preserves commands and routes each domain independently after fail
 test("plugin SDK tests run on real Windows", () => {
   const sdk = jobBlocks(readFileSync(ciWorkflowPath, "utf8")).get("sdk-tests-windows").join("\n");
   assert.match(sdk, /^    runs-on: windows-latest$/m);
-  assert.match(sdk, /run: npm run test --workspace=@getpaseo\/plugin$/m);
+  assert.match(sdk, /run: pnpm --filter @getpaseo\/plugin run test$/m);
   assert.doesNotMatch(sdk, /continue-on-error/);
 });
 
@@ -744,11 +777,11 @@ test("Windows units and integration run independently with complete routed cover
   const ubuntu = jobs.get("server-tests-ubuntu").join("\n");
   const windows = jobs.get("server-tests-windows").join("\n");
   const integration = jobs.get("server-integration-windows").join("\n");
-  assert.match(ubuntu, /run: npm run test --workspace=@getpaseo\/server/);
-  assert.match(windows, /run: npm run test:unit --workspace=@getpaseo\/server -- --shard=2\/2/);
-  assert.doesNotMatch(windows, /run: npm run test(?: |:integration)/);
-  assert.match(integration, /run: npm run test:unit --workspace=@getpaseo\/server -- --shard=1\/2/);
-  assert.match(integration, /run: npm run test:integration --workspace=@getpaseo\/server/);
+  assert.match(ubuntu, /run: pnpm --filter @getpaseo\/server run test/);
+  assert.match(windows, /run: pnpm --filter @getpaseo\/server run test:unit --shard=2\/2/);
+  assert.doesNotMatch(windows, /run: pnpm --filter @getpaseo\/server run test(?: |:integration)/);
+  assert.match(integration, /run: pnpm --filter @getpaseo\/server run test:unit --shard=1\/2/);
+  assert.match(integration, /run: pnpm --filter @getpaseo\/server run test:integration/);
   assert.doesNotMatch(integration, /server_plugin_tests|server_hub_contract/);
   for (const job of [windows, integration]) {
     assert.match(job, /^    needs: changes$/m, "both phases become eligible independently");
@@ -770,8 +803,8 @@ test("Windows units and integration run independently with complete routed cover
   }
   assert.match(windows, /- \*server_plugin_tests/);
   assert.match(windows, /- \*server_hub_contract/);
-  assert.match(ubuntu, /run: npm run test --workspace=@getpaseo\/builtin-plugins/);
-  assert.match(ubuntu, /run: npm run test:hub-cli-contract --workspace=@getpaseo\/server/);
+  assert.match(ubuntu, /run: pnpm --filter @getpaseo\/builtin-plugins run test/);
+  assert.match(ubuntu, /run: pnpm --filter @getpaseo\/server run test:hub-cli-contract/);
 
   const scripts = JSON.parse(
     readFileSync(new URL("packages/server/package.json", repoRoot), "utf8"),
@@ -1166,6 +1199,36 @@ test("macOS jobs use latest runners while preserving release architectures", () 
   assert.match(release, /runner: macos-26-intel\n\s+electron_arch: x64/);
 });
 
+test("Nix Darwin uses the prebuilt product icon and checks the real executable", async () => {
+  const packaging = readFileSync(new URL("nix/desktop-package.nix", repoRoot), "utf8");
+  const workflow = readFileSync(nixWorkflowPath, "utf8");
+  const hook = readFileSync(new URL("packages/desktop/scripts/after-pack.js", repoRoot), "utf8");
+  assert.match(packaging, /PASEO_NIX_DESKTOP_PREBUILT_ICON=1/);
+  assert.match(packaging, /--config\.mac\.icon=assets\/neko-agent\/icon\.icns/);
+  assert.match(packaging, /Applications\/Neko Agent\.app\/Contents\/MacOS\/Paseo/);
+  assert.match(workflow, /CFBundleExecutable[^\n]+ = Paseo/);
+  assert.match(hook, /usePrebuilt: process\.env\.PASEO_NIX_DESKTOP_PREBUILT_ICON === "1"/);
+
+  const require = createRequire(import.meta.url);
+  const { buildMacIconCatalog } = require("../packages/desktop/scripts/mac-icon-catalog.js");
+  const dir = mkdtempSync(join(tmpdir(), "nix-desktop-icon-"));
+  try {
+    const resources = join(dir, "Neko Agent.app", "Contents", "Resources");
+    mkdirSync(resources, { recursive: true });
+    const iconPath = join(resources, "icon.icns");
+    const icon = readFileSync(new URL("packages/desktop/assets/neko-agent/icon.icns", repoRoot));
+    const options = { appOutDir: dir, bundleName: "Neko Agent", usePrebuilt: true };
+    writeFileSync(iconPath, icon);
+    await buildMacIconCatalog(options);
+    assert.deepEqual(readFileSync(iconPath), icon);
+    assert.equal(existsSync(join(resources, "Assets.car")), false);
+    writeFileSync(iconPath, Buffer.from("not-an-icon"));
+    await assert.rejects(buildMacIconCatalog(options), /Expected a valid prebuilt macOS/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Nix desktop packaging resolves the workspace-local builder", () => {
   const source = readFileSync(new URL("nix/desktop-package.nix", repoRoot), "utf8");
   const invocation = source.match(/^\s+([^\n]*electron-builder) \\\n/m)?.[1];
@@ -1396,7 +1459,7 @@ test("no Nix workflow can write to the repository or self-heal the hash", () => 
   assert.doesNotMatch(nixWorkflow, /update-nix\.sh|fix-lockfile\.mjs|actions\/setup-node/);
 });
 
-test("ci.yml verifies nix/npm-deps.hash when Nix inputs change", () => {
+test("ci.yml verifies nix/pnpm-deps.hash when Nix inputs change", () => {
   const ci = readFileSync(ciWorkflowPath, "utf8");
   const quality = jobBlocks(ci).get("quality").join("\n");
   assert.match(quality, /uses: cachix\/install-nix-action@[0-9a-f]{40}/);
@@ -1408,64 +1471,111 @@ test("ci.yml verifies nix/npm-deps.hash when Nix inputs change", () => {
   assert.match(nixInstallStep[1], /needs\.changes\.outputs\.nix_hash != 'false'/);
 });
 
-test("every installable lockfile entry can be fetched by Nix", () => {
-  const lockfile = JSON.parse(readFileSync(new URL("package-lock.json", repoRoot), "utf8"));
-  const incomplete = [];
-  for (const [key, entry] of Object.entries(lockfile.packages ?? {})) {
-    if (!key.includes("node_modules/") || entry.link || entry.inBundle) continue;
-    const hasHttpUrl = typeof entry.resolved === "string" && /^https?:\/\//.test(entry.resolved);
-    const hasIntegrity = typeof entry.integrity === "string" && entry.integrity.length > 0;
-    if (!hasHttpUrl || !hasIntegrity) {
-      incomplete.push(key);
-    }
-  }
-  assert.equal(
-    incomplete.length,
-    0,
-    `package-lock.json entries cannot be fetched by Nix (${incomplete.join(", ")}). Run: node scripts/fix-lockfile.mjs`,
+test("website verification runs on forks but Cloudflare deploy requires opt-in", () => {
+  const workflow = readFileSync(new URL(".github/workflows/deploy-website.yml", repoRoot), "utf8");
+  assert.match(
+    workflow,
+    /- name: Typecheck\n\s+run: pnpm --filter @getpaseo\/website run typecheck/,
+  );
+  assert.match(
+    workflow,
+    /- name: Deploy to Cloudflare Workers\n\s+if:.*github\.repository == 'getpaseo\/paseo' \|\| vars\.PASEO_WEBSITE_DEPLOY == 'true'/,
   );
 });
 
-test("update-nix.sh --check reports the exact expected hash when stale without mutating the lockfile", () => {
+test("workspace setup selects the packageManager pin and performs a frozen install", () => {
+  const action = readFileSync(
+    new URL(".github/actions/install-workspace/action.yml", repoRoot),
+    "utf8",
+  );
+  const manifest = JSON.parse(readFileSync(new URL("package.json", repoRoot), "utf8"));
+  assert.match(manifest.packageManager, /^pnpm@\d+\.\d+\.\d+$/);
+  assert.match(action, /require\("\.\/package\.json"\)\.packageManager/);
+  assert.match(action, /corepack enable/);
+  assert.match(action, /test "\$\(pnpm --version\)" = "\$expected"/);
+  assert.match(action, /key: pnpm-workspace-.*pnpm-lock\.yaml.*pnpm-workspace\.yaml.*patches-pnpm/);
+  assert.match(action, /run: pnpm install --frozen-lockfile/);
+  assert.doesNotMatch(action, /\bnpm ci\b|cache: ["']?npm/);
+});
+
+test("pnpm lock entries pin npm registry packages by content integrity", () => {
+  const lock = JSON.parse(
+    execFileSync(
+      "ruby",
+      [
+        "-ryaml",
+        "-rjson",
+        "-e",
+        "puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0))))",
+        new URL("pnpm-lock.yaml", repoRoot).pathname,
+      ],
+      { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 },
+    ),
+  );
+  const entries = Object.entries(lock.packages ?? {});
+  assert.ok(entries.length > 0);
+  for (const [name, entry] of entries) {
+    const { integrity, tarball, ...extra } = entry.resolution ?? {};
+    assert.match(integrity, /^sha(?:1|256|384|512)-[A-Za-z0-9+/]+=*$/, name);
+    assert.deepEqual(extra, {}, name);
+    if (tarball !== undefined) {
+      const url = new URL(tarball);
+      assert.equal(url.origin, "https://registry.npmjs.org", name);
+      assert.equal(url.username + url.password, "", name);
+    }
+  }
+});
+
+test("update-nix confirms and updates the pnpm checksum without mutating the lockfile", () => {
   const scriptSource = readFileSync(new URL("scripts/update-nix.sh", repoRoot), "utf8");
   const directory = mkdtempSync(join(tmpdir(), "update-nix-check-"));
+  const expected = "sha256-" + "A".repeat(43) + "=";
+  const staleHash = "sha256-" + "B".repeat(43) + "=";
   try {
-    mkdirSync(join(directory, "scripts"), { recursive: true });
-    mkdirSync(join(directory, "nix"), { recursive: true });
-    mkdirSync(join(directory, "bin"), { recursive: true });
-
-    writeFileSync(join(directory, "scripts/update-nix.sh"), scriptSource, { mode: 0o755 });
-    writeFileSync(
-      join(directory, "scripts/fix-lockfile.mjs"),
-      'throw new Error("fix-lockfile.mjs must not run in --check mode");\n',
-    );
-    writeFileSync(
-      join(directory, "flake.lock"),
-      JSON.stringify({
-        nodes: { nixpkgs: { locked: { owner: "NixOS", repo: "nixpkgs", rev: "abc" } } },
-      }),
-    );
-    const lockContent = JSON.stringify({ lockfileVersion: 3, packages: {} }) + "\n";
-    writeFileSync(join(directory, "package-lock.json"), lockContent);
-    writeFileSync(join(directory, "bin/nix"), '#!/bin/sh\nprintf "sha256-expectedHash123=\\n"\n', {
-      mode: 0o755,
-    });
-
-    const env = { ...process.env, PATH: `${join(directory, "bin")}:${process.env.PATH}` };
+    for (const name of ["scripts", "nix", "bin"]) mkdirSync(join(directory, name));
     const scriptPath = join(directory, "scripts/update-nix.sh");
+    writeFileSync(scriptPath, scriptSource, { mode: 0o755 });
+    const lockPath = join(directory, "pnpm-lock.yaml");
+    const hashPath = join(directory, "nix/pnpm-deps.hash");
+    const lockContent = "lockfileVersion: '9.0'\n";
+    writeFileSync(lockPath, lockContent);
+    writeFileSync(
+      join(directory, "bin/nix"),
+      [
+        "#!/bin/sh",
+        'case "$*" in "build --no-link --option max-silent-time 420 --option timeout 1800 path:"*"#pnpm-deps-prefetch") ;; *) exit 88 ;; esac',
+        'if [ "$NIX_TEST_FAILURE" = yes ]; then echo "network failure" >&2; exit 1; fi',
+        `printf "  got:  %s\\n" "${expected}" >&2`,
+        "exit 1",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const env = { ...process.env, PATH: `${join(directory, "bin")}:${process.env.PATH}` };
 
-    writeFileSync(join(directory, "nix/npm-deps.hash"), "sha256-staleHash000=\n");
+    writeFileSync(hashPath, staleHash + "\n");
     const stale = spawnSync("bash", [scriptPath, "--check"], { encoding: "utf8", env });
-    assert.notEqual(stale.status, 0);
-    assert.match(stale.stdout + stale.stderr, /sha256-staleHash000=/);
-    assert.match(stale.stdout + stale.stderr, /sha256-expectedHash123=/);
-    assert.match(stale.stdout + stale.stderr, /\.\/scripts\/update-nix\.sh/);
-    assert.equal(readFileSync(join(directory, "package-lock.json"), "utf8"), lockContent);
+    assert.equal(stale.status, 1);
+    assert.ok(stale.stderr.includes(staleHash));
+    assert.ok(stale.stderr.includes(expected));
+    assert.match(stale.stderr, /\.\/scripts\/update-nix\.sh/);
+    assert.equal(readFileSync(hashPath, "utf8"), staleHash + "\n");
 
-    writeFileSync(join(directory, "nix/npm-deps.hash"), "sha256-expectedHash123=\n");
+    const failed = spawnSync("bash", [scriptPath], {
+      encoding: "utf8",
+      env: { ...env, NIX_TEST_FAILURE: "yes" },
+    });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /network failure/);
+    assert.equal(readFileSync(hashPath, "utf8"), staleHash + "\n");
+
+    const updated = spawnSync("bash", [scriptPath], { encoding: "utf8", env });
+    assert.equal(updated.status, 0, updated.stdout + updated.stderr);
+    assert.equal(readFileSync(hashPath, "utf8"), expected + "\n");
+
     const fresh = spawnSync("bash", [scriptPath, "--check"], { encoding: "utf8", env });
     assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr);
-    assert.equal(readFileSync(join(directory, "package-lock.json"), "utf8"), lockContent);
+    assert.equal(readFileSync(lockPath, "utf8"), lockContent);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -1479,7 +1589,7 @@ test("gpui-experimental is manual-only and publishes timestamped prereleases via
         "-ryaml",
         "-rjson",
         "-e",
-        'data = YAML.safe_load_file(".github/workflows/gpui-nightly.yml"); puts JSON.generate(data)',
+        'data = YAML.safe_load(File.read(".github/workflows/gpui-nightly.yml")); puts JSON.generate(data)',
       ],
       { cwd: repoRoot, encoding: "utf8" },
     ),

@@ -483,6 +483,38 @@ test("canary stamping leaves private app versions intact and updates published d
   }
 });
 
+test("canary stamps pnpm workspace pins without changing private package metadata", () => {
+  mkdirSync(path.join(process.cwd(), ".artifacts"), { recursive: true });
+  const dir = mkdtempSync(path.join(process.cwd(), ".artifacts", "pnpm-canary-"));
+  try {
+    const write = (file, value) => {
+      const target = path.join(dir, file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, JSON.stringify(value));
+    };
+    write("package.json", { version: "0.21.2", packageManager: "pnpm@10.34.9" });
+    for (const name of ["highlight", "relay", "protocol", "client", "plugin", "server", "cli"]) {
+      write("packages/" + name + "/package.json", {
+        name: "@getpaseo/" + name,
+        version: "0.21.2",
+        ...(name === "client"
+          ? { dependencies: { "@getpaseo/protocol": "workspace:0.21.2" } }
+          : {}),
+      });
+    }
+    const app = { name: "@getpaseo/app", private: true, version: "0.21.2" };
+    write("packages/app/package.json", app);
+    prepareCanary("canary.123", "all", dir);
+    const read = (file) => JSON.parse(readFileSync(path.join(dir, file), "utf8"));
+    const client = read("packages/client/package.json");
+    assert.equal(client.version, "0.21.2-canary.123");
+    assert.equal(client.dependencies["@getpaseo/protocol"], "workspace:0.21.2-canary.123");
+    assert.deepEqual(read("packages/app/package.json"), app);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("canary rejects an existing version rather than reporting a successful publish", async () => {
   await assert.rejects(
     () =>

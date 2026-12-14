@@ -47,7 +47,11 @@ jobs:
       - name: Install npm with trusted publishing support
         run: npm install --global npm@11.21.0
       - name: Install dependencies
-        run: npm ci
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+        env:
+          LEFTHOOK: "0"
       - name: Stamp canary versions
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -55,7 +59,7 @@ jobs:
           PACKAGE: ${{ inputs.package }}
         run: node scripts/publish-release-packages.mjs --prepare-canary --canary-suffix "${CANARY_SUFFIX:-canary.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT}" --package "$PACKAGE"
       - name: Build packages
-        run: npm run build:server
+        run: pnpm run build:server
       - name: Publish canary packages
         if: github.event_name == 'workflow_dispatch'
         env:

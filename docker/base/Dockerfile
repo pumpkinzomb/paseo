@@ -7,7 +7,7 @@ FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
 
 ARG PASEO_VERSION
 
-ENV ONNXRUNTIME_NODE_INSTALL=skip
+ENV ONNXRUNTIME_NODE_INSTALL=skip LEFTHOOK=0
 
 WORKDIR /tmp/paseo-src
 COPY . .
@@ -16,29 +16,28 @@ RUN set -eux; \
     if [ -n "${PASEO_VERSION:-}" ]; then \
       test "$(node -p "require('./package.json').version")" = "${PASEO_VERSION}"; \
     fi; \
-    node -e 'const fs=require("node:fs"); const pkg=JSON.parse(fs.readFileSync("package.json","utf8")); delete pkg.scripts.prepare; fs.writeFileSync("package.json", `${JSON.stringify(pkg)}\n`);'; \
-    npm ci
+    corepack enable; \
+    pnpm install --frozen-lockfile
 
 RUN set -eux; \
-    npm run build:server; \
-    npm run build:daemon-web-ui
+    pnpm run build:server; \
+    pnpm run build:daemon-web-ui
 
 # Assemble the daemon's runtime closure on the target platform, from the root
-# package-lock.json, root overrides and root patches/, the way the Nix package does.
+# pnpm lock, overrides and patches, the way the Nix package does.
 # Only the daemon workspaces are installed, so native packages (node-pty, the sherpa
 # speech runtime) resolve for the architecture the image runs on.
 FROM ${NODE_IMAGE} AS closure
 
-ENV ONNXRUNTIME_NODE_INSTALL=skip
+ENV ONNXRUNTIME_NODE_INSTALL=skip LEFTHOOK=0
 
 WORKDIR /tmp/paseo-src
 COPY . .
 
 RUN set -eux; \
-    npm ci --ignore-scripts --include-workspace-root \
-      --workspace=@getpaseo/server \
-      --workspace=@getpaseo/cli; \
-    PATH="$PWD/node_modules/.bin:$PATH" node scripts/postinstall-patches.mjs
+    corepack enable; \
+    pnpm --filter paseo --filter '@getpaseo/server...' --filter '@getpaseo/cli...' \
+      install --frozen-lockfile --ignore-scripts
 
 COPY --from=build /tmp/paseo-src/packages/highlight/dist packages/highlight/dist
 COPY --from=build /tmp/paseo-src/packages/relay/dist packages/relay/dist
@@ -49,7 +48,10 @@ COPY --from=build /tmp/paseo-src/packages/server/dist packages/server/dist
 COPY --from=build /tmp/paseo-src/packages/cli/dist packages/cli/dist
 
 RUN set -eux; \
-    mkdir -p /opt/paseo; \
+    mkdir -p /opt/paseo packages/server/node_modules/@getpaseo; \
+    if [ ! -e packages/server/node_modules/@getpaseo/cli ]; then \
+      ln -s ../../../cli packages/server/node_modules/@getpaseo/cli; \
+    fi; \
     node scripts/trace-daemon.mjs > daemon-files.txt; \
     grep -v '^$' daemon-files.txt | tar --no-recursion -T - -cf - | tar -xf - -C /opt/paseo; \
     cp package.json /opt/paseo/; \

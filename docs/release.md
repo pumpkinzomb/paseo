@@ -4,6 +4,28 @@ All workspaces share one version and release together.
 
 For Neko updates touching tool approvals, provider routing, or Lead delegation, run the [tool approval and delegation checklist](neko-tool-approval-release-checklist.md) before reporting the build ready.
 
+## Neko fork: after merging upstream
+
+These checks apply to the fork's pnpm workspace. The public upstream release steps below
+describe Paseo's npm workflow; they do not authorize publishing the fork.
+
+- Reconcile upstream manifests, dependency overrides, and patches with the fork's pnpm
+  configuration. Keep pnpm pinned in `package.json`; regenerate `pnpm-lock.yaml` with that
+  version when dependency inputs change. Do not use the upstream npm lock as the fork's
+  resolved dependency graph.
+- Verify a fresh `pnpm install --frozen-lockfile` in the isolated build workspace. Confirm
+  first-party packages resolve to the intended local workspaces, then run the affected tests.
+- Package once from that checkout. Check the target CI and Nix paths independently; a Mac
+  package or valid workflow YAML does not prove either Linux CI or Nix. Never guess a Nix hash.
+- Recompute the Nix dependency checksum only when Nix or its dependency inputs change
+  (or during an explicit verification run). The two Nix packages share one fixed-output
+  pnpm store. A warm Nix store can reuse those bytes; an empty store still fetches them.
+  Ordinary private macOS updates use their existing isolated signing pipeline, not the
+  multi-platform Nix dependency prefetch.
+- Before installing, verify normal signing and an isolated app, daemon, and terminal smoke
+  test. Record the exact source revision and which checks actually ran. Retire verified
+  disposable outputs without touching active workspaces, sessions, or installed apps.
+
 ## Two steps
 
 A release has two steps. The agent runs Preparation before approval, and the user authorizes Ship.
@@ -684,6 +706,8 @@ The GitHub Release body is populated automatically by the `Release Notes Sync` w
 - The public `/changelog` page renders `CHANGELOG.md` as-is, so the in-flight `-beta.N` entry shows there once it lands on `main` — that's intended, it's where beta users check what's coming. Only the **default download target** stays pinned to the latest stable; the download links read GitHub's releases API, not the changelog, so a `-beta.N` heading on top never affects them.
 - The download page's "What's new" link deep-links the **minor group** anchor (`/changelog#release-0.3`), not the exact entry: the beta entry is renamed on each beta and on promotion, so the minor group remains the durable target. A version with no entry in the bundled changelog — a tag whose changelog commit hasn't redeployed the site yet — links the plain `/changelog` instead of a dead anchor.
 - The website itself is deployed by `Deploy Website` (Cloudflare Workers), which redeploys on the `release: published` event emitted when a stable draft is published and on pushes to `main` that touch `CHANGELOG.md` or `packages/website/**`. Its job condition excludes beta prereleases.
+  Forks run the same build and typecheck, but must explicitly set the repository variable
+  `PASEO_WEBSITE_DEPLOY=true` and configure their own Cloudflare credentials to deploy.
 
 ## Fixing a failed release build
 

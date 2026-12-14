@@ -9,7 +9,6 @@ const { writePackagedGoogleOAuth } = require("./google-oauth-package");
 const { buildMaintenanceRenameHelper } = require("./maintenance-rename");
 const { buildMacIconCatalog } = require("./mac-icon-catalog");
 
-
 // electron-builder arch enum → Node.js arch string
 const ARCH_MAP = { 0: "ia32", 1: "x64", 2: "armv7l", 3: "arm64", 4: "universal" };
 
@@ -122,8 +121,16 @@ exports.default = async function afterPack(context) {
   pruneNativeModules(context.appOutDir, platform, arch, bundleName);
 
   if (platform === "darwin") {
-    await buildMacIconCatalog({ appOutDir: context.appOutDir, bundleName });
-    writePackagedGoogleOAuth(context.appOutDir, process.env.PASEO_GOOGLE_DESKTOP_OAUTH_FILE, bundleName);
+    await buildMacIconCatalog({
+      appOutDir: context.appOutDir,
+      bundleName,
+      usePrebuilt: process.env.PASEO_NIX_DESKTOP_PREBUILT_ICON === "1",
+    });
+    writePackagedGoogleOAuth(
+      context.appOutDir,
+      process.env.PASEO_GOOGLE_DESKTOP_OAUTH_FILE,
+      bundleName,
+    );
     buildGoogleKeychainHelper({ appOutDir: context.appOutDir, arch, bundleName });
     await buildMaintenanceRenameHelper({ appOutDir: context.appOutDir, arch, bundleName });
   }

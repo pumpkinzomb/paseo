@@ -48,7 +48,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-          cache: "npm"
 
       - name: Setup Rust toolchain
         run: |
@@ -73,16 +72,17 @@ jobs:
       - name: Install macOS build tools
         run: command -v ninja >/dev/null || brew install ninja
 
-      - name: Install JS dependencies and build app dependencies
-        run: |
-          node scripts/npm-retry.mjs ci
-          npm run build:app-deps
+      - name: Install JS dependencies
+        uses: ./.github/actions/install-workspace
+
+      - name: Build app dependencies
+        run: pnpm run build:app-deps
 
       - name: Install GPUI dependencies and verify V8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npm run gpui:install
+          pnpm run gpui:install
           node packages/app/gpui/node_modules/@react-native-gpui/v8/scripts/fetch-binaries.mjs --verify
 
       - name: Build macOS GPUI app bundle
@@ -248,7 +248,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-          cache: "npm"
 
       - name: Setup Rust toolchain
         run: |
@@ -293,16 +292,17 @@ jobs:
             libxkbcommon-dev \
             libxkbcommon-x11-dev
 
-      - name: Install JS dependencies and build app dependencies
-        run: |
-          node scripts/npm-retry.mjs ci
-          npm run build:app-deps
+      - name: Install JS dependencies
+        uses: ./.github/actions/install-workspace
+
+      - name: Build app dependencies
+        run: pnpm run build:app-deps
 
       - name: Install GPUI dependencies and verify V8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npm run gpui:install
+          pnpm run gpui:install
           node packages/app/gpui/node_modules/@react-native-gpui/v8/scripts/fetch-binaries.mjs --verify
 
       - name: Verify icon packaging helpers

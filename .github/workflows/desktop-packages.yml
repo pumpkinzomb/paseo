@@ -9,6 +9,10 @@ on:
     paths:
       - "packages/desktop/**"
       - "plugins/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "patches-pnpm/**"
       - ".github/workflows/desktop-packages.yml"
   workflow_dispatch:
 
@@ -34,10 +38,22 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-          cache: "npm"
+      - name: Select pinned pnpm and locate its store
+        id: pnpm
+        run: |
+          corepack enable
+          echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore pinned dependencies from the pnpm store
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: pnpm-desktop-${{ runner.os }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches-pnpm/**') }}
 
       - name: Install dependencies
-        run: node scripts/npm-retry.mjs ci
+        run: pnpm install --frozen-lockfile
+        env:
+          LEFTHOOK: "0"
 
       - name: Install package smoke dependencies
         run: sudo apt-get update && sudo apt-get install -y xvfb xauth rpm
@@ -46,16 +62,16 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: /tmp/metro-cache
-          key: metro-cache-desktop-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-${{ github.sha }}
+          key: metro-cache-desktop-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches-pnpm/**', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-${{ github.sha }}
           restore-keys: |
-            metro-cache-desktop-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-
+            metro-cache-desktop-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches-pnpm/**', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-
             metro-cache-desktop-${{ runner.os }}-
 
       - name: Build Linux desktop artifacts
         # Smoke package contents and installation without spending minutes on release compression.
         run: |
           printf '{"extends":"%s/packages/desktop/electron-builder.yml","compression":"store","deb":{"compression":"zst"},"rpm":{"compression":"gzip","fpm":["--rpm-rpmbuild-define=_build_id_links none","--rpm-compression=none"]}}' "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/desktop-smoke-builder.json"
-          npm run build:desktop -- --publish never --linux --x64 --config "$RUNNER_TEMP/desktop-smoke-builder.json"
+          pnpm run build:desktop --publish never --linux --x64 --config "$RUNNER_TEMP/desktop-smoke-builder.json"
         env:
           EP_GH_IGNORE_TIME: true
           PASEO_PRECOMPRESS_BROTLI_QUALITY: "1"

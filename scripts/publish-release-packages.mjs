@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -77,25 +78,62 @@ export function getNpmStdio({
   return ["ignore", "pipe", "pipe"];
 }
 
+function publishedWorkspace(name, directory) {
+  if (!PUBLISH_WORKSPACES.includes(name)) throw new Error("Unknown published workspace: " + name);
+  const relative = "packages/" + name.split("/")[1];
+  const manifest = JSON.parse(readFileSync(path.join(directory, relative, "package.json"), "utf8"));
+  if (manifest.name !== name || manifest.private)
+    throw new Error("Invalid public package: " + name);
+  return relative;
+}
+
 function defaultRunNpm(args, options = {}) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
-  const result = spawnSync(command, args, {
-    cwd: rootDir,
-    encoding: "utf8",
-    shell: process.platform === "win32",
-    stdio: getNpmStdio(options),
-    timeout: options.timeout,
-  });
-
-  if (result.error) {
-    return { status: 1, stdout: "", stderr: result.error.message };
+  const workspace = args[0] === "publish" && args.find((arg) => arg.startsWith("--workspace="));
+  let staging;
+  try {
+    if (workspace && existsSync(path.join(rootDir, "pnpm-lock.yaml"))) {
+      const relative = publishedWorkspace(workspace.slice("--workspace=".length), rootDir);
+      staging = mkdtempSync(path.join(tmpdir(), "paseo-npm-pack-"));
+      // pnpm resolves workspace: pins when packing. Keep npm for trusted publishing and OTP.
+      const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+      const packed = spawnSync(pnpm, ["pack", "--pack-destination", staging], {
+        cwd: path.join(rootDir, relative),
+        encoding: "utf8",
+        shell: process.platform === "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      if (packed.status !== 0) {
+        return {
+          status: 1,
+          stdout: packed.stdout ?? "",
+          stderr: packed.error?.message ?? packed.stderr ?? "",
+        };
+      }
+      const tarballs = readdirSync(staging, { withFileTypes: true }).filter(
+        (entry) => entry.isFile() && entry.name.endsWith(".tgz"),
+      );
+      if (tarballs.length !== 1) throw new Error("Expected exactly one pnpm package tarball.");
+      args = [
+        "publish",
+        path.join(staging, tarballs[0].name),
+        ...args.slice(1).filter((arg) => arg !== workspace),
+      ];
+    }
+    const result = spawnSync(command, args, {
+      cwd: rootDir,
+      encoding: "utf8",
+      shell: process.platform === "win32",
+      stdio: getNpmStdio(options),
+      timeout: options.timeout,
+    });
+    if (result.error) {
+      return { status: 1, stdout: "", stderr: result.error.message };
+    }
+    return { status: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+  } finally {
+    if (staging) rmSync(staging, { recursive: true, force: true });
   }
-
-  return {
-    status: result.status ?? 1,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-  };
 }
 
 function defaultSleep(delayMs) {
@@ -375,7 +413,10 @@ export function prepareCanary(suffix, target, directory = rootDir) {
   const version = `${base}-${suffix}`;
   rootPackage.version = version;
   writeFileSync(packagePath, `${JSON.stringify(rootPackage, null, 2)}\n`);
-  for (const workspace of rootPackage.workspaces) {
+  const workspaces = Array.isArray(rootPackage.workspaces)
+    ? rootPackage.workspaces
+    : PUBLISH_WORKSPACES.map((name) => publishedWorkspace(name, directory));
+  for (const workspace of workspaces) {
     const workspacePath = path.join(directory, workspace, "package.json");
     const pkg = JSON.parse(readFileSync(workspacePath, "utf8"));
     if (!PUBLISH_WORKSPACES.includes(pkg.name)) continue;
@@ -387,7 +428,11 @@ export function prepareCanary(suffix, target, directory = rootDir) {
       "optionalDependencies",
     ]) {
       for (const name of Object.keys(pkg[section] ?? {})) {
-        if (PUBLISH_WORKSPACES.includes(name)) pkg[section][name] = version;
+        if (PUBLISH_WORKSPACES.includes(name)) {
+          pkg[section][name] = pkg[section][name].startsWith("workspace:")
+            ? "workspace:" + version
+            : version;
+        }
       }
     }
     writeFileSync(workspacePath, `${JSON.stringify(pkg, null, 2)}\n`);

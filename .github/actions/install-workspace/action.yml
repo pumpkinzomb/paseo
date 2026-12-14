@@ -1,0 +1,27 @@
+name: Install locked workspace
+description: Use the repository-pinned pnpm and frozen dependency lockfile
+runs:
+  using: composite
+  steps:
+    - name: Select pinned pnpm
+      id: pnpm
+      shell: bash
+      run: |
+        set -euo pipefail
+        expected="$(node -p 'require("./package.json").packageManager' | sed -nE 's/^pnpm@([0-9]+\.[0-9]+\.[0-9]+)$/\1/p')"
+        test -n "$expected"
+        corepack enable
+        test "$(pnpm --version)" = "$expected"
+        echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+    - name: Cache pnpm store
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.pnpm.outputs.store }}
+        key: pnpm-workspace-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches-pnpm/**') }}
+
+    - name: Install frozen dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
+      env:
+        LEFTHOOK: "0"

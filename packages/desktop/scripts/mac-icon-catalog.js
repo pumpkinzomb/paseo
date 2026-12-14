@@ -53,12 +53,25 @@ async function buildMacIconCatalog({
   bundleName,
   master = path.join(__dirname, "../assets/neko-agent/master.png"),
   minimum = "13.0",
+  usePrebuilt = false,
 }) {
+  if (usePrebuilt) {
+    // Nix doesn't provide Xcode actool. Retain electron-builder's verified
+    // fallback contract without changing the signed release's default path.
+    const icon = path.join(appOutDir, bundleName + ".app", "Contents", "Resources", "icon.icns");
+    const bytes = await fs.readFile(icon);
+    if (
+      bytes.length <= 8 ||
+      bytes.toString("ascii", 0, 4) !== "icns" ||
+      bytes.readUInt32BE(4) !== bytes.length
+    ) {
+      throw new Error("Expected a valid prebuilt macOS .icns icon");
+    }
+    return;
+  }
   if (!/^[0-9]+(?:\.[0-9]+){1,2}$/.test(minimum))
     throw new Error("Invalid macOS icon deployment target");
-  const tmp = await fs.mkdtemp(
-    path.join(os.tmpdir(), "neko-mac-icon-catalog-")
-  );
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "neko-mac-icon-catalog-"));
   try {
     const source = path.join(tmp, "Neko.xcassets");
     const output = path.join(tmp, "compiled");
@@ -83,24 +96,19 @@ async function buildMacIconCatalog({
         "mac",
         source,
       ],
-      { timeout: 60000, stdio: ["ignore", "pipe", "pipe"] }
+      { timeout: 60000, stdio: ["ignore", "pipe", "pipe"] },
     );
     const assetName = execFileSync(
       "/usr/libexec/PlistBuddy",
       ["-c", "Print :CFBundleIconName", partialPlist],
-      { encoding: "utf8" }
+      { encoding: "utf8" },
     ).trim();
-    if (assetName !== ICON_NAME)
-      throw new Error("Unexpected compiled macOS icon");
+    if (assetName !== ICON_NAME) throw new Error("Unexpected compiled macOS icon");
     const contents = path.join(appOutDir, `${bundleName}.app`, "Contents");
     const resources = path.join(contents, "Resources");
     const plist = path.join(contents, "Info.plist");
     const dest = path.join(resources, "Assets.car");
-    await fs.copyFile(
-      path.join(output, "Assets.car"),
-      dest,
-      fs.constants.COPYFILE_EXCL
-    );
+    await fs.copyFile(path.join(output, "Assets.car"), dest, fs.constants.COPYFILE_EXCL);
     execFileSync("/usr/libexec/PlistBuddy", [
       "-c",
       `Add :CFBundleIconName string ${ICON_NAME}`,
@@ -111,10 +119,12 @@ async function buildMacIconCatalog({
     await fs.copyFile(
       path.join(resources, "icon.icns"),
       path.join(resources, FALLBACK_ICON),
-      fs.constants.COPYFILE_EXCL
+      fs.constants.COPYFILE_EXCL,
     );
     execFileSync("/usr/libexec/PlistBuddy", [
-      "-c", `Set :CFBundleIconFile ${FALLBACK_ICON}`, plist,
+      "-c",
+      `Set :CFBundleIconFile ${FALLBACK_ICON}`,
+      plist,
     ]);
     await fs.unlink(path.join(resources, "icon.icns"));
 
@@ -127,7 +137,7 @@ async function buildMacIconCatalog({
         await fs.writeFile(
           path.join(folder, "InfoPlist.strings"),
           '"CFBundleDisplayName" = "Neko Agent";\n',
-          { flag: "wx" }
+          { flag: "wx" },
         );
       }
     }

@@ -9,9 +9,11 @@ on:
       - "packages/website/**"
       - "packages/protocol/**"
       - "package.json"
-      - "package-lock.json"
-      - "patches/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "patches-pnpm/**"
       - ".github/workflows/deploy-website.yml"
+      - ".github/actions/install-workspace/**"
   release:
     types: [published]
   workflow_dispatch:
@@ -27,18 +29,18 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-          cache: "npm"
 
       - name: Install dependencies
-        run: node scripts/npm-retry.mjs ci --workspace=@getpaseo/website --workspace=@getpaseo/protocol --include-workspace-root
+        uses: ./.github/actions/install-workspace
 
       - name: Build protocol
-        run: npm run build:protocol
+        run: pnpm run build:protocol
 
       - name: Typecheck
-        run: npm run typecheck --workspace=@getpaseo/website
+        run: pnpm --filter @getpaseo/website run typecheck
 
       - name: Deploy to Cloudflare Workers
-        run: npm run deploy --workspace=@getpaseo/website
+        if: ${{ github.repository == 'getpaseo/paseo' || vars.PASEO_WEBSITE_DEPLOY == 'true' }}
+        run: pnpm --filter @getpaseo/website run deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

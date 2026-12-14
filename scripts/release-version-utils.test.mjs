@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,6 +83,33 @@ test("exact versions reject ranges and accept prerelease and build metadata", ()
   }
 });
 
+const workspaceDirs = JSON.parse(
+  execFileSync(
+    "ruby",
+    [
+      "-ryaml",
+      "-rjson",
+      "-e",
+      'puts JSON.generate(YAML.safe_load(File.read("pnpm-workspace.yaml")).fetch("packages"))',
+    ],
+    { cwd: repoRoot, encoding: "utf8" },
+  ),
+);
+const workspacePackagesByName = new Map(
+  workspaceDirs.map((workspaceDir) => {
+    const directory = path.join(repoRoot, workspaceDir);
+    const manifest = JSON.parse(readFileSync(path.join(directory, "package.json"), "utf8"));
+    return [manifest.name, { directory, version: manifest.version }];
+  }),
+);
+
+function publishedPin(dependency, specifier) {
+  if (!specifier.startsWith("workspace:")) return specifier;
+  const version = specifier.slice("workspace:".length);
+  assert.equal(version, workspacePackagesByName.get(dependency)?.version, dependency);
+  return version;
+}
+
 const publishedManifests = PUBLISH_WORKSPACES.map((packageName) => {
   const workspace = packageName.replace("@getpaseo/", "");
   const manifest = JSON.parse(
@@ -94,7 +122,11 @@ test("published runtime dependencies use exact versions", () => {
   for (const { workspace, manifest } of publishedManifests) {
     for (const section of ["dependencies", "optionalDependencies"]) {
       for (const [name, version] of Object.entries(manifest[section] ?? {})) {
-        assert.match(version, exactVersion, `${workspace} ${section}: ${name}@${version}`);
+        assert.match(
+          publishedPin(name, version),
+          exactVersion,
+          `${workspace} ${section}: ${name}@${version}`,
+        );
       }
     }
   }
@@ -111,7 +143,10 @@ test("published workspaces agree on each shared dependency version", () => {
     for (const section of ["dependencies", "optionalDependencies", "peerDependencies"]) {
       for (const [name, version] of Object.entries(manifest[section] ?? {})) {
         if (separateVersions.has(name)) continue;
-        declarations.set(name, [...(declarations.get(name) ?? []), { workspace, version }]);
+        declarations.set(name, [
+          ...(declarations.get(name) ?? []),
+          { workspace, version: publishedPin(name, version) },
+        ]);
       }
     }
   }
@@ -154,31 +189,29 @@ function findPackageManifests(dir, results = []) {
   return results;
 }
 
-function isAllowedDependencySpec({
-  relativePath,
-  manifest,
-  name,
-  version,
-  workspacePackagesByName,
-}) {
+function isAllowedDependencySpec({ relativePath, manifest, name, version }) {
   if (exactVersion.test(version)) {
     return true;
   }
 
-  // Unpublished internal workspaces reference sibling workspace packages via "*".
-  // Published @getpaseo/* packages must keep exact versions for standalone npm install.
+  const workspace = workspacePackagesByName.get(name);
   const isPublished = PUBLISH_WORKSPACES.includes(manifest.name);
-  if (!isPublished && manifest.private === true && workspacePackagesByName.has(name)) {
-    if (version === "*") {
-      return true;
-    }
+  if (version.startsWith("workspace:")) {
+    if (!workspace) return false;
+    const pin = version.slice("workspace:".length);
+    if (pin === "*") return !isPublished && manifest.private === true;
+    return pin === workspace.version && exactVersion.test(pin);
+  }
+
+  if (!isPublished && manifest.private === true && workspace) {
+    if (version === "*") return true;
     if (relativePath.startsWith("plugin-examples/") && version.startsWith("file:")) {
       const targetDir = path.resolve(
         repoRoot,
         path.dirname(relativePath),
         version.slice("file:".length),
       );
-      return targetDir === workspacePackagesByName.get(name);
+      return targetDir === workspace.directory;
     }
   }
 
@@ -213,15 +246,6 @@ test("repo .npmrc enforces save-exact=true", () => {
 });
 
 test("all root, workspace, and package dependencies use exact pinned versions", () => {
-  const rootManifest = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  const workspaceDirs = Array.isArray(rootManifest.workspaces) ? rootManifest.workspaces : [];
-  const workspacePackagesByName = new Map();
-  for (const workspaceDir of workspaceDirs) {
-    const manifestPath = path.join(repoRoot, workspaceDir, "package.json");
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    workspacePackagesByName.set(manifest.name, path.join(repoRoot, workspaceDir));
-  }
-
   const manifestPaths = findPackageManifests(repoRoot).sort();
   const relativePaths = new Set(
     manifestPaths.map((manifestPath) =>
@@ -249,7 +273,6 @@ test("all root, workspace, and package dependencies use exact pinned versions", 
             manifest,
             name,
             version,
-            workspacePackagesByName,
           })
         ) {
           violations.push(`${relativePath} ${section}: ${name}@${version}`);
@@ -267,21 +290,12 @@ test("all root, workspace, and package dependencies use exact pinned versions", 
 });
 
 test("exact pin policy rejects floating ranges and external wildcards while allowing internal workspace links", () => {
-  const workspacePackagesByName = new Map([
-    ["@getpaseo/plugin", path.join(repoRoot, "packages/plugin")],
-    [
-      "react-native-enriched-markdown",
-      path.join(repoRoot, "packages/react-native-enriched-markdown"),
-    ],
-  ]);
-
   assert.equal(
     isAllowedDependencySpec({
       relativePath: "packages/app/package.json",
       manifest: { name: "@getpaseo/app", private: true },
       name: "@getpaseo/plugin",
-      version: "*",
-      workspacePackagesByName,
+      version: "workspace:*",
     }),
     true,
   );
@@ -290,8 +304,7 @@ test("exact pin policy rejects floating ranges and external wildcards while allo
       relativePath: "packages/app/package.json",
       manifest: { name: "@getpaseo/app", private: true },
       name: "react-native-enriched-markdown",
-      version: "*",
-      workspacePackagesByName,
+      version: "workspace:*",
     }),
     true,
   );
@@ -300,11 +313,26 @@ test("exact pin policy rejects floating ranges and external wildcards while allo
       relativePath: "packages/server/package.json",
       manifest: { name: "@getpaseo/server" },
       name: "@getpaseo/plugin",
-      version: "*",
-      workspacePackagesByName,
+      version: "workspace:*",
     }),
     false,
   );
+  const actualVersion = workspacePackagesByName.get("@getpaseo/plugin").version;
+  for (const [version, allowed] of [
+    [actualVersion, true],
+    ["999.0.0", false],
+    ["^" + actualVersion, false],
+  ]) {
+    assert.equal(
+      isAllowedDependencySpec({
+        relativePath: "packages/server/package.json",
+        manifest: { name: "@getpaseo/server" },
+        name: "@getpaseo/plugin",
+        version: "workspace:" + version,
+      }),
+      allowed,
+    );
+  }
   for (const badVersion of ["^1.2.3", "~1.2.3", "*", ">=1.2.3", "latest", "github:foo/bar#main"]) {
     assert.equal(
       isAllowedDependencySpec({
@@ -312,7 +340,6 @@ test("exact pin policy rejects floating ranges and external wildcards while allo
         manifest: { name: "@getpaseo/app", private: true },
         name: "zod",
         version: badVersion,
-        workspacePackagesByName,
       }),
       false,
       badVersion,

@@ -140,6 +140,7 @@ stdenv.mkDerivation {
         # disable the hardened runtime that requires a matching signature.
         # Compiling the Icon Composer document needs Xcode, which the build
         # does not have, so use the prebuilt icns.
+        PASEO_NIX_DESKTOP_PREBUILT_ICON=1 \
         CSC_IDENTITY_AUTO_DISCOVERY=false \
           pnpm exec electron-builder \
             --config electron-builder.yml \
@@ -151,7 +152,7 @@ stdenv.mkDerivation {
             --config.mac.identity=null \
             --config.mac.hardenedRuntime=false \
             --config.mac.notarize=false \
-            --config.mac.icon=assets/icon.icns
+            --config.mac.icon=assets/neko-agent/icon.icns
       )
     ''}
 
@@ -229,7 +230,9 @@ stdenv.mkDerivation {
       fi
       mkdir -p "$out/Applications"
       cp -R "$app" "$out/Applications/Neko Agent.app"
-      ln -s '../Applications/Neko Agent.app/Contents/MacOS/Neko Agent' "$out/bin/paseo-desktop"
+      # The display name is Neko Agent but electron-builder's executableName is Paseo.
+      test -x "$app/Contents/MacOS/Paseo"
+      ln -s '../Applications/Neko Agent.app/Contents/MacOS/Paseo' "$out/bin/paseo-desktop"
     ''}
 
     runHook postInstall

@@ -10,6 +10,9 @@ workspace:
   - "package.json"
   - "package-lock.json"
   - "patches/**"
+  - "pnpm-lock.yaml"
+  - "pnpm-workspace.yaml"
+  - "patches-pnpm/**"
   - "scripts/**"
   - "tsconfig.json"
   - "tsconfig.base.json"
@@ -63,10 +66,15 @@ sdk:
   - "packages/workflows/**"
 
 nix_hash:
-  - "package-lock.json"
+  - "pnpm-lock.yaml"
+  - "pnpm-workspace.yaml"
+  - "patches-pnpm/**"
+  - "package.json"
+  - "packages/*/package.json"
+  - "plugins/package.json"
   - "nix/**"
+  - "flake.nix"
   - "flake.lock"
-  - "scripts/fix-lockfile.mjs"
   - "scripts/update-nix.sh"
 
 browser:
