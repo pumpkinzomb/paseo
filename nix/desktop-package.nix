@@ -233,16 +233,9 @@ stdenv.mkDerivation {
     ''}
 
     ${lib.optionalString stdenv.hostPlatform.isDarwin ''
-      app="$(find packages/desktop/release -maxdepth 3 -type d -name 'Neko Agent.app' -print -quit)"
-      if [ -z "$app" ]; then
-        echo "electron-builder did not produce Neko Agent.app" >&2
-        exit 1
-      fi
-      mkdir -p "$out/Applications"
-      cp -R "$app" "$out/Applications/Neko Agent.app"
-      # The display name is Neko Agent but electron-builder's executableName is Paseo.
-      test -x "$app/Contents/MacOS/Paseo"
-      ln -s '../Applications/Neko Agent.app/Contents/MacOS/Paseo' "$out/bin/paseo-desktop"
+      python3 nix/install-darwin-bundle.py packages/desktop/release "$out" \
+        ${if stdenv.hostPlatform.isAarch64 then "arm64" else "x86_64"} \
+        ${llvmPackages.llvm}/bin/llvm-lipo
     ''}
 
     runHook postInstall
