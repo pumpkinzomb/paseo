@@ -54,7 +54,7 @@ function keyboard(present: boolean) {
 }
 
 afterEach(cleanup);
-const render: typeof renderRaw = (ui, options) =>
+const render = (ui: React.ReactNode, options?: import("@testing-library/react").RenderOptions) =>
   renderRaw(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>{ui}</ToastProvider>
