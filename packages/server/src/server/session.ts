@@ -128,6 +128,7 @@ import {
   createExactRemoteProjectLead,
   isRemoteProjectCreateCommand,
   parseRemoteProjectCreate,
+  resolveRemoteProjectHost,
 } from "./owner-chat-delegation/remote-project-create.js";
 import { parseOwnerChatDelegationIntent } from "./owner-chat-delegation/intent.js";
 import { grantConnectedOwnerChat } from "./owner-chat-delegation/connected.js";
@@ -14285,6 +14286,7 @@ export class Session {
         !msg.attachments?.length &&
         !msg.sessionMode &&
         !memoryCommand &&
+        !remoteProjectCommand &&
         !chatDelegation &&
         !heartbeatIntent &&
         msg.activeTurnBehavior !== "steer" &&
@@ -14409,9 +14411,18 @@ export class Session {
           )
             throw Error("리드 채팅에서 명령을 직접 보내 줘.");
           assertCurrent();
-          const intent = parseRemoteProjectCreate(msg.text);
-          if (!this.serverId || intent.serverId === this.serverId || !this.connectedLeadHosts)
-            throw Error("연결된 다른 호스트의 정확한 ID를 지정해 줘.");
+          const requestedProject = parseRemoteProjectCreate(msg.text);
+          if (!this.serverId || !this.connectedLeadHosts)
+            throw Error("연결된 다른 호스트를 지정해 줘.");
+          const directory = await this.connectedLeadHosts.list();
+          const intent = {
+            ...requestedProject,
+            serverId: resolveRemoteProjectHost(
+              requestedProject.serverId,
+              directory.hosts,
+              this.serverId,
+            ),
+          };
           const hosts = createToolHosts(this.connectedLeadHosts);
           if (!hosts.useConfidential) throw Error("보호된 호스트 연결이 필요해.");
           const messageId = msg.messageId;

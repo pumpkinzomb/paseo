@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { createProjectDirectory } from "../project-directory-service.js";
-import { createExactRemoteProjectLead, parseRemoteProjectCreate } from "./remote-project-create.js";
+import {
+  createExactRemoteProjectLead,
+  parseRemoteProjectCreate,
+  resolveRemoteProjectHost,
+} from "./remote-project-create.js";
 
 test("explicit owner request creates folder, project, workspace and independent Lead without Git", async () => {
   const parent = await realpath(await mkdtemp(join(tmpdir(), "paseo-project-path-")));
@@ -117,4 +121,17 @@ test("after a confirmed creation, revocation stops subsequent writes and reports
   ).rejects.toThrow(/\/projects\/new.*project.*revoked/);
   expect(client.createWorkspace).not.toHaveBeenCalled();
   expect(client.createAgent).not.toHaveBeenCalled();
+});
+
+test("accepts an exact connected host label but never guesses between two Minis", () => {
+  const intent = parseRemoteProjectCreate(
+    '"맥 미니" 호스트에서 "/Volumes/Work" 아래 "새 폴더" 새 프로젝트와 독립 리드를 만들어줘 (codex/gpt-5.4)',
+  );
+  const mini = { label: "맥 미니", serverId: "mini-id" };
+  expect(resolveRemoteProjectHost(intent.serverId, [mini], "book")).toBe("mini-id");
+  expect(resolveRemoteProjectHost("mini-id", [mini], "book")).toBe("mini-id");
+  expect(() =>
+    resolveRemoteProjectHost(intent.serverId, [mini, { ...mini, serverId: "mini-2" }], "book"),
+  ).toThrow("여러 개");
+  expect(() => resolveRemoteProjectHost("book", [], "book")).toThrow("연결 호스트");
 });
