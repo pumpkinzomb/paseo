@@ -257,6 +257,7 @@ function selectForkContextRows(input: {
   rows: readonly AgentTimelineRow[];
   cursorBoundary?: ForkCursorBoundary | null;
   boundaryMessageId?: string | null;
+  boundaryMode?: "before_user_message";
 }): {
   items: AgentTimelineItem[];
   boundaryCursor: { epoch: string; seq: number } | null;
@@ -265,6 +266,21 @@ function selectForkContextRows(input: {
   const projectedRows = projectTimelineRows({ rows: input.rows, mode: "projected" });
   const boundaryCursor = input.cursorBoundary?.cursor ?? null;
   const boundaryMessageId = input.boundaryMessageId?.trim() || null;
+  if (input.boundaryMode === "before_user_message") {
+    if (!boundaryCursor || !boundaryMessageId ||
+        boundaryCursor.epoch !== input.cursorBoundary?.timelineEpoch)
+      throw new Error("Select an exact current user prompt to fork before it.");
+    const target = projectedRows.find((row) => row.seqEnd === boundaryCursor.seq);
+    if (target?.item.type !== "user_message" ||
+        (target.item.clientMessageId !== boundaryMessageId && target.item.messageId !== boundaryMessageId))
+      throw new Error("Selected user prompt is no longer available.");
+    return {
+      // Omit projected rows with updates crossing the cut: their latest payload can be post-cut.
+      items: projectedRows.filter((row) => row.seqEnd < target.seqStart).map((row) => row.item),
+      boundaryCursor,
+      boundaryMessageId,
+    };
+  }
   if (!boundaryCursor && !boundaryMessageId) {
     return {
       items: projectedRows.map((entry) => entry.item),
@@ -363,6 +379,7 @@ export function buildAgentForkContextAttachment(input: {
   rows: readonly AgentTimelineRow[];
   cursorBoundary?: ForkCursorBoundary | null;
   boundaryMessageId?: string | null;
+  boundaryMode?: "before_user_message";
   agentTitle?: string | null;
   cwd?: string | null;
 }): {
@@ -375,6 +392,7 @@ export function buildAgentForkContextAttachment(input: {
     rows: input.rows,
     cursorBoundary: input.cursorBoundary,
     boundaryMessageId: input.boundaryMessageId,
+    boundaryMode: input.boundaryMode,
   });
   const entries = curateProjectedActivityEntries(selected.items, {
     maxItems: 0,

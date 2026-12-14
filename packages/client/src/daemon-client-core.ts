@@ -1113,6 +1113,7 @@ function normalizeListCommandsOptions(
   return { agentId: input, ...legacyOptions };
 }
 export interface AgentForkContextOptions {
+  boundaryMode?: "before_user_message";
   boundaryCursor?: FetchAgentTimelineCursor;
   boundaryMessageId?: string;
   requestId?: string;
@@ -4974,9 +4975,16 @@ export class DaemonClientCore {
     agentId: string,
     options: AgentForkContextOptions = {},
   ): Promise<AgentForkContextPayload> {
+    if (options.boundaryMode === "before_user_message") {
+      if (!this.lastServerInfoMessage?.features?.agentForkContextBeforeUserMessage)
+        throw new Error("This host does not support forking before a selected user prompt.");
+      if (!options.boundaryCursor || !options.boundaryMessageId?.trim())
+        throw new Error("Select an exact user prompt to fork before it.");
+    }
     const resolvedRequestId = this.createRequestId(options.requestId);
     const message = this.codec.parseInbound({
       type: "agent.fork_context.request",
+      ...(options.boundaryMode ? { boundaryMode: options.boundaryMode } : {}),
       agentId,
       requestId: resolvedRequestId,
       ...(options.boundaryCursor ? { boundaryCursor: options.boundaryCursor } : {}),

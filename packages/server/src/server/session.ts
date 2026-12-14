@@ -13762,6 +13762,7 @@ export class Session {
             }
           : null,
         boundaryMessageId: msg.boundaryMessageId,
+        boundaryMode: msg.boundaryMode,
         agentTitle: agentPayload.title,
         cwd: agentPayload.cwd,
       });
