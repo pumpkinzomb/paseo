@@ -400,7 +400,10 @@ export function buildAgentForkContextAttachment(input: {
     includeKinds: FORK_CONTEXT_KINDS,
     includeExternalToolInput: false,
   });
-  const metadata = { agentTitle: input.agentTitle, cwd: input.cwd };
+  // Current title may be auto-generated from the very prompt being excluded.
+  const metadata = input.boundaryMode === "before_user_message"
+    ? {}
+    : { agentTitle: input.agentTitle, cwd: input.cwd };
   const budget = MAX_FORK_CONTEXT_CHARS - buildForkContextText({ body: "", ...metadata }).length;
   const body =
     entries.length > 0 ? fitForkContextEntries(entries, budget) : "No chat history to display.";
