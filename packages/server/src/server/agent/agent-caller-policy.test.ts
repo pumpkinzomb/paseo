@@ -421,6 +421,48 @@ const createArgs = (provider: string, settings?: Record<string, unknown>) => ({
 });
 
 describe("agent MCP caller authorization policy", () => {
+  it("moves ordinary worker lineage under owner handoff without copying mode or pending approval", async () => {
+    const h = await createHarness();
+    const from = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });
+    const to = await h.spawn("claude");
+    await h.agentManager.setSessionCoordinationRole(to.id, "lead", () => true);
+    const worker = await h.spawn("claude", { parentId: from.id, modeId: "default" });
+    const session = h.clients.claude.sessions[2]!;
+    const request = {
+      serverId: "srv_local",
+      workerId: worker.id,
+      previousLeadId: from.id,
+      nextLeadId: to.id,
+      authorize: () => true,
+      sameActiveProject: async () => true,
+    };
+    const policy = (callerAgentId: string) =>
+      createAgentCallerPolicy({
+        callerAgentId,
+        serverId: request.serverId,
+        agentManager: h.agentManager,
+        agentStorage: h.agentStorage,
+        providerSnapshotManager: h.providerSnapshotManager,
+      });
+    const target = { agentId: worker.id };
+    expect(await policy(from.id).isDescendant(target)).toBe(true);
+    expect(await policy(to.id).isDescendant(target)).toBe(false);
+    session.requestPermission("fixture-pending");
+    await expect(h.agentManager.handoffLocalWorker(request)).rejects.toThrow(/pending approval/);
+    expect(await policy(from.id).isDescendant(target)).toBe(true);
+    await session.respondToPermission("fixture-pending", { behavior: "deny" });
+    await expect(h.agentManager.handoffLocalWorker(request)).resolves.toMatchObject({
+      changed: true,
+    });
+    expect(await policy(from.id).isDescendant(target)).toBe(false);
+    expect(await policy(to.id).isDescendant(target)).toBe(true);
+    expect(h.agentManager.getAgent(worker.id)).toMatchObject({ session, currentModeId: "default" });
+    expect(h.agentManager.hasPendingPermissions(worker.id)).toBe(false);
+    expect(session.responded).toEqual([
+      { requestId: "fixture-pending", response: { behavior: "deny" } },
+    ]);
+  });
+
   it("lets a promoted fork read its own context and notes without inheriting another Lead's records or tools", async () => {
     const h = await createHarness();
     const original = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });

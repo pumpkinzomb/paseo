@@ -131,6 +131,7 @@ import {
   parseRemoteProjectCreate,
   resolveRemoteProjectHost,
 } from "./owner-chat-delegation/remote-project-create.js";
+import { parseOwnerWorkerHandoff } from "./owner-chat-delegation/worker-handoff.js";
 import { parseOwnerChatDelegationIntent } from "./owner-chat-delegation/intent.js";
 import { grantConnectedOwnerChat } from "./owner-chat-delegation/connected.js";
 import {
@@ -14564,6 +14565,23 @@ export class Session {
     return isPersonalMemoryLead(this.paseoHome, agent) && this.nativeMemoryOwner(source);
   }
 
+  private async checkWorkerHandoffProject(workspaceIds: readonly string[]): Promise<boolean> {
+    const workspaces = await Promise.all(workspaceIds.map((id) => this.workspaceRegistry.get(id)));
+    const projectId = workspaces[0]?.projectId;
+    if (
+      !projectId ||
+      workspaces.some(
+        (workspace) =>
+          !workspace ||
+          workspace.archivedAt !== null ||
+          workspace.untrustedSource ||
+          workspace.projectId !== projectId,
+      )
+    )
+      return false;
+    return (await this.projectRegistry.get(projectId))?.archivedAt === null;
+  }
+
   // One operation owns admission, idempotency, rollback, and the send result.
   // oxlint-disable-next-line complexity
   private async handleSendAgentMessageRequest(
@@ -14590,6 +14608,7 @@ export class Session {
       const requestSignal = this.delivery.requestSignal;
       requestSignal.throwIfAborted();
       const remoteProjectCommand = isRemoteProjectCreateCommand(msg.text);
+      const workerHandoffCommand = /^\/handoff-worker(?:\s|$)/iu.test(msg.text.trimStart());
       const chatDelegation =
         !msg.sourceAgentId &&
         !msg.sourceAgentServerId &&
@@ -14717,6 +14736,58 @@ export class Session {
           handoffJournaled = true;
           assertSendPermission();
         };
+        if (workerHandoffCommand) {
+          if (
+            msg.sourceAgentId ||
+            msg.sourceAgentServerId ||
+            msg.images?.length ||
+            msg.attachments?.length ||
+            msg.sessionMode ||
+            !msg.messageId
+          ) {
+            throw Error("Send /handoff-worker directly from the receiving Lead's owner chat.");
+          }
+          const authorize = () =>
+            Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) &&
+            !this.isCleanedUp &&
+            this.authorization.allowsPermission("workspace.manage") &&
+            this.authorization.allowsPermission("access.manage") &&
+            this.authorization.allowsInbound(msg);
+          if (!authorize() || !this.serverId)
+            throw Error("Only the owner can hand off a local worker.");
+          const { workerId, previousLeadId } = parseOwnerWorkerHandoff(msg.text);
+          await guardedBeforeDispatch();
+          const result = await this.agentManager.handoffLocalWorker({
+            workerId,
+            previousLeadId,
+            nextLeadId: agentId,
+            serverId: this.serverId,
+            authorize,
+            sameActiveProject: (workspaceIds) => this.checkWorkerHandoffProject(workspaceIds),
+          });
+          const affected = await Promise.all([
+            this.resolveDelegationRootWorkspaceId(previousLeadId),
+            this.resolveDelegationRootWorkspaceId(agentId),
+          ]);
+          await this.emitWorkspaceUpdatesForWorkspaceIds(
+            new Set(
+              [...affected, result.record.workspaceId].filter((id): id is string => Boolean(id)),
+            ),
+          );
+          await this.agentManager.appendTimelineItem(agentId, {
+            type: "user_message",
+            text: msg.text,
+            clientMessageId: msg.messageId,
+            confirmedPlainUserText: true,
+          });
+          await this.agentManager.appendTimelineItem(agentId, {
+            type: "assistant_message",
+            text: result.changed
+              ? `서브 ${workerId}의 담당 리드를 변경했어. 기존 세션과 기록은 유지했어.`
+              : `서브 ${workerId}는 이미 이 리드에 연결돼 있어.`,
+          });
+          return;
+        }
         if (remoteProjectCommand) {
           const assertCurrent = () => {
             const lead = this.agentManager.getAgent(agentId);

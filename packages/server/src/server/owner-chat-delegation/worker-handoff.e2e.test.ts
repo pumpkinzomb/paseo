@@ -1,0 +1,83 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createHostClient } from "@getpaseo/client/node";
+import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { expect, test } from "vitest";
+import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+
+test(
+  "owner chat hands off an existing worker without recreating it or accepting a stale assignment",
+  { timeout: 60_000 },
+  async () => {
+    const host = await createTestPaseoDaemon();
+    const address = `127.0.0.1:${host.port}`;
+    const source = createHostClient(address, { clientId: "handoff-ordinary-connection" });
+    const owner = new DaemonClient({
+      url: `ws://${address}/ws`,
+      clientId: "handoff-native-owner",
+      localCredential: async () =>
+        (await readFile(join(host.paseoHome, "local-credential"), "utf8")).trim(),
+    });
+    try {
+      await Promise.all([source.connect(), owner.connect()]);
+      const makeWorkspace = async (name: string) => {
+        const cwd = join(host.workDir, name);
+        await mkdir(cwd);
+        const result = await owner.createWorkspace({ source: { kind: "directory", path: cwd } });
+        return { cwd, workspaceId: result.workspace!.id, provider: "claude" as const };
+      };
+      const fixture = await makeWorkspace("Documentation");
+      const otherProject = await makeWorkspace("Schedules");
+      const leadLabels = { "paseo.role": "assistant" };
+      const original = await owner.createAgent({ ...fixture, labels: leadLabels });
+      const next = await owner.createAgent({ ...fixture });
+      const other = await owner.createAgent({ ...otherProject, labels: leadLabels });
+      await owner.setAgentMetadata(next.id, { "paseo.coordination-role": "lead" });
+      const worker = await owner.createAgent({
+        ...fixture,
+        labels: { "paseo.parent-agent-id": original.id, feature: "docs-preview" },
+      });
+      await host.daemon.agentManager.appendTimelineItem(worker.id, {
+        type: "assistant_message",
+        text: "Existing documentation task",
+      });
+      const command = `/handoff-worker ${worker.id} ${original.id}`;
+      const send = (connection: DaemonClient | typeof source, leadId: string, text = command) =>
+        connection.sendAgentMessage(leadId, text, { messageId: randomUUID() });
+      await expect(send(source, next.id)).rejects.toThrow(/only the owner/i);
+      await expect(send(owner, other.id)).rejects.toThrow(/same active project/i);
+      await expect(
+        send(owner, next.id, `/handoff-worker ${worker.id} ${randomUUID()}`),
+      ).rejects.toThrow(/expected lead|two distinct leads/i);
+      expect((await owner.fetchAgent(worker.id))?.agent.labels["paseo.parent-agent-id"]).toBe(
+        original.id,
+      );
+      const messageId = randomUUID();
+      await owner.sendAgentMessage(next.id, command, { messageId });
+      await owner.sendAgentMessage(next.id, command, { messageId });
+      const moved = (await owner.fetchAgent(worker.id))?.agent;
+      expect(moved).toMatchObject({
+        id: worker.id,
+        workspaceId: fixture.workspaceId,
+        labels: { "paseo.parent-agent-id": next.id, feature: "docs-preview" },
+      });
+      expect((await owner.fetchAgentTimeline(worker.id, { storedOnly: true })).entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            item: expect.objectContaining({ text: "Existing documentation task" }),
+          }),
+        ]),
+      );
+      await expect(
+        send(owner, original.id, `/handoff-worker ${worker.id} ${other.id}`),
+      ).rejects.toThrow(/expected lead|two distinct leads/i);
+      expect((await owner.fetchAgent(worker.id))?.agent.labels["paseo.parent-agent-id"]).toBe(
+        next.id,
+      );
+    } finally {
+      await Promise.allSettled([source.close(), owner.close()]);
+      await host.close();
+    }
+  },
+);

@@ -1331,6 +1331,23 @@ function shouldDetachFromArchivedParent(
   return isCrossWorkspace || hasOpenAgentTab(child.labels);
 }
 
+function isEligibleHandoffRecord(
+  record: StoredAgentRecord | undefined,
+): record is StoredAgentRecord & { workspaceId: string } {
+  return Boolean(
+    record?.workspaceId &&
+    !record.owner &&
+    !record.internal &&
+    !record.background &&
+    !record.archivedAt,
+  );
+}
+
+function hasHandoffLeadRole(record: StoredAgentRecord) {
+  const role = record.metadata["paseo.coordination-role"];
+  return role === "lead" || (role !== "worker" && isIndependentLead(record));
+}
+
 function detachedAgentLabelPatch(labels: Record<string, string>): AgentLabelPatch {
   const patch: AgentLabelPatch = { [PARENT_AGENT_ID_LABEL]: null };
   for (const label of Object.keys(labels)) {
@@ -5969,6 +5986,113 @@ export class AgentManager {
     };
     await registry.upsert(nextRecord);
     return nextRecord;
+  }
+
+  /** Owner-directed reassignment of one existing idle worker. Never moves permission requests. */
+  async handoffLocalWorker(input: {
+    workerId: string;
+    previousLeadId: string;
+    nextLeadId: string;
+    serverId: string;
+    authorize: () => boolean;
+    sameActiveProject: (workspaceIds: readonly string[]) => Promise<boolean>;
+  }): Promise<{ record: StoredAgentRecord; changed: boolean }> {
+    return this.withProjectLeadLinkSnapshot(() =>
+      this.runLifecycleMutation(input.workerId, () => this.handoffLocalWorkerUnlocked(input)),
+    );
+  }
+
+  private async handoffLocalWorkerUnlocked(
+    input: Parameters<AgentManager["handoffLocalWorker"]>[0],
+  ): Promise<{ record: StoredAgentRecord; changed: boolean }> {
+    if (!input.authorize()) throw Error("Only the project owner can hand off an existing worker.");
+    const snapshot = await this.resolveLocalWorkerHandoff(input);
+    if (!(await input.sameActiveProject(snapshot.workspaceIds))) {
+      throw Error("The worker and both Leads must belong to the same active project.");
+    }
+    const current = await this.resolveLocalWorkerHandoff(input);
+    if (JSON.stringify(current.workspaceIds) !== JSON.stringify(snapshot.workspaceIds)) {
+      throw Error("The worker or Lead workspace changed. Check the current assignment.");
+    }
+    if (!input.authorize()) throw Error("Owner authorization expired before worker handoff.");
+    if (current.parentId === input.nextLeadId) return { record: current.worker, changed: false };
+    const live = this.agents.get(input.workerId);
+    if (
+      this.hasInFlightRun(input.workerId) ||
+      this.hasPendingPermissions(input.workerId) ||
+      (live && getParentAgentIdFromLabels(live.labels) !== input.previousLeadId)
+    ) {
+      throw Error(
+        "The worker has active work or pending approval. Handoff requires an idle worker.",
+      );
+    }
+    this.assertCascadeDeletionAttachmentAvailable(input.previousLeadId);
+    const result = await this.writeLabels(input.workerId, {
+      [PARENT_AGENT_ID_LABEL]: input.nextLeadId,
+      [PARENT_SERVER_ID_LABEL]: input.serverId,
+    });
+    if (!result.record) throw Error("Worker record unavailable after handoff.");
+    if (!result.live) this.dispatchStoredAgentState(result.record);
+    return { record: result.record, changed: true };
+  }
+
+  private async resolveLocalWorkerHandoff(
+    input: Parameters<AgentManager["handoffLocalWorker"]>[0],
+  ) {
+    const records = await this.requireRegistry().listAll();
+    const byId = new Map(records.map((record) => [record.id, record]));
+    const [worker, previous, next] = [input.workerId, input.previousLeadId, input.nextLeadId].map(
+      (id) => byId.get(id),
+    );
+    if (
+      !isEligibleHandoffRecord(worker) ||
+      !isEligibleHandoffRecord(previous) ||
+      !isEligibleHandoffRecord(next) ||
+      worker.id === previous.id ||
+      worker.id === next.id ||
+      previous.id === next.id ||
+      !hasHandoffLeadRole(next) ||
+      hasHandoffLeadRole(worker)
+    ) {
+      throw Error("Choose an active worker and two distinct Leads on the current host.");
+    }
+    const parentId = getParentAgentIdFromLabels(worker.labels);
+    const parentHost = worker.labels[PARENT_SERVER_ID_LABEL];
+    if (
+      (parentId !== previous.id && parentId !== next.id) ||
+      (parentHost && parentHost !== input.serverId)
+    ) {
+      throw Error("The worker is no longer assigned to the expected Lead on this host.");
+    }
+    if (
+      records.some(
+        (record) =>
+          getParentAgentIdFromLabels(record.labels) === worker.id &&
+          (!record.labels[PARENT_SERVER_ID_LABEL] ||
+            record.labels[PARENT_SERVER_ID_LABEL] === input.serverId),
+      )
+    ) {
+      throw Error(
+        "Choose a worker without attached sessions; a handoff never moves a whole subtree.",
+      );
+    }
+    const seen = new Set([worker.id]);
+    for (let ancestor: StoredAgentRecord | undefined = next; ancestor; ) {
+      if (seen.has(ancestor.id)) throw Error("A worker handoff cannot create a cycle.");
+      seen.add(ancestor.id);
+      const ancestorHost = ancestor.labels[PARENT_SERVER_ID_LABEL];
+      const parent = getParentAgentIdFromLabels(ancestor.labels);
+      if (!parent) break;
+      if (ancestorHost && ancestorHost !== input.serverId)
+        throw Error("Only same-host worker handoff is supported.");
+      ancestor = byId.get(parent);
+      if (!ancestor) throw Error("The receiving Lead's parent is unavailable.");
+    }
+    return {
+      worker,
+      parentId,
+      workspaceIds: [worker.workspaceId, previous.workspaceId, next.workspaceId],
+    };
   }
 
   async detachAgent(agentId: string): Promise<{
