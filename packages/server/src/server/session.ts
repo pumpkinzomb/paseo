@@ -124,10 +124,21 @@ import {
   looksLikeOwnerProjectEdit,
   parseOwnerProjectEditIntent,
 } from "./owner-chat-delegation/project-edit-intent.js";
+import {
+  createExactRemoteProjectLead,
+  isRemoteProjectCreateCommand,
+  parseRemoteProjectCreate,
+} from "./owner-chat-delegation/remote-project-create.js";
 import { parseOwnerChatDelegationIntent } from "./owner-chat-delegation/intent.js";
 import { grantConnectedOwnerChat } from "./owner-chat-delegation/connected.js";
-import { readRemoteProjectLeads as linkedRemoteTaskLeads, REMOTE_PROJECT_LEADS_KEY as REMOTE_TASK_ROSTER_KEY } from "@getpaseo/protocol/project-lead-links";
-import { grantLocalWorkspaceActionFromChat, isLocalWorkspaceActionIntent } from "./owner-chat-delegation/local-read.js";
+import {
+  readRemoteProjectLeads as linkedRemoteTaskLeads,
+  REMOTE_PROJECT_LEADS_KEY as REMOTE_TASK_ROSTER_KEY,
+} from "@getpaseo/protocol/project-lead-links";
+import {
+  grantLocalWorkspaceActionFromChat,
+  isLocalWorkspaceActionIntent,
+} from "./owner-chat-delegation/local-read.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
 import {
   createWorkspaceBaseBranchService,
@@ -4538,7 +4549,10 @@ export class Session {
     this.emitForSource(
       {
         type: "set_daemon_config_response",
-        payload: { requestId: msg.requestId, config: this.daemonConfigStore.profileWireConfig(config) },
+        payload: {
+          requestId: msg.requestId,
+          config: this.daemonConfigStore.profileWireConfig(config),
+        },
       },
       route !== undefined ? source : undefined,
     );
@@ -4748,22 +4762,37 @@ export class Session {
     const signal = this.delivery.requestSignal;
     const assertGrant = () => {
       signal.throwIfAborted();
-      const pin = this.delegatedOperationControl?.workspaceGrantPin(credential, scope, "workspace.script.start");
-      if (!source || this.isCleanedUp || !this.authorization.allowsPermission("workspace.write") || !pin)
+      const pin = this.delegatedOperationControl?.workspaceGrantPin(
+        credential,
+        scope,
+        "workspace.script.start",
+      );
+      if (
+        !source ||
+        this.isCleanedUp ||
+        !this.authorization.allowsPermission("workspace.write") ||
+        !pin
+      )
         throw Error("A current exact owner execution grant is required.");
       return pin;
     };
     if (!scriptName) throw Error("An exact registered script name is required.");
-    const script = await startPinnedDelegatedWorkspaceScript({
-      projectRegistry: this.projectRegistry,
-      workspaceRegistry: this.workspaceRegistry,
-      scripts: this.workspaceScripts,
-      assertGrant,
-    }, { projectId, workspaceId, scriptName });
-    this.emitForSource({
-      type: "workspace.delegated.script.start.response",
-      payload: { requestId: request.requestId, projectId, workspaceId, script },
-    }, source);
+    const script = await startPinnedDelegatedWorkspaceScript(
+      {
+        projectRegistry: this.projectRegistry,
+        workspaceRegistry: this.workspaceRegistry,
+        scripts: this.workspaceScripts,
+        assertGrant,
+      },
+      { projectId, workspaceId, scriptName },
+    );
+    this.emitForSource(
+      {
+        type: "workspace.delegated.script.start.response",
+        payload: { requestId: request.requestId, projectId, workspaceId, script },
+      },
+      source,
+    );
   }
 
   private async handleDelegatedWorkspaceEdit(
@@ -4772,22 +4801,37 @@ export class Session {
   ): Promise<void> {
     const { scope, credential, query } = request;
     const { projectId, workspaceId } = scope.target;
-    const result = await editDelegatedWorkspaceFile({
-      projectRegistry: this.projectRegistry,
-      workspaceRegistry: this.workspaceRegistry,
-      signal: AbortSignal.timeout(15_000),
-      assertGrant: () => {
-        if (!source || this.isCleanedUp || !this.authorization.allowsPermission("workspace.write"))
-          throw Error("A current, write-capable destination connection is required.");
-        const pin = this.delegatedOperationControl?.workspaceGrantPin(credential, scope, "workspace.files.edit");
-        if (!pin) throw Error("A current exact destination owner edit grant is required.");
-        return pin;
+    const result = await editDelegatedWorkspaceFile(
+      {
+        projectRegistry: this.projectRegistry,
+        workspaceRegistry: this.workspaceRegistry,
+        signal: AbortSignal.timeout(15_000),
+        assertGrant: () => {
+          if (
+            !source ||
+            this.isCleanedUp ||
+            !this.authorization.allowsPermission("workspace.write")
+          )
+            throw Error("A current, write-capable destination connection is required.");
+          const pin = this.delegatedOperationControl?.workspaceGrantPin(
+            credential,
+            scope,
+            "workspace.files.edit",
+          );
+          if (!pin) throw Error("A current exact destination owner edit grant is required.");
+          return pin;
+        },
       },
-    }, { projectId, workspaceId }, query);
-    this.emitForSource({
-      type: "workspace.delegated.files.edit.response",
-      payload: { requestId: request.requestId, projectId, workspaceId, result },
-    }, source);
+      { projectId, workspaceId },
+      query,
+    );
+    this.emitForSource(
+      {
+        type: "workspace.delegated.files.edit.response",
+        payload: { requestId: request.requestId, projectId, workspaceId, result },
+      },
+      source,
+    );
   }
 
   private async handleDelegatedWorkspaceFiles(
@@ -4797,22 +4841,38 @@ export class Session {
     const { scope, credential, query } = request;
     const { projectId, workspaceId } = scope.target;
     const assertGrant = () => {
-      const pin = this.delegatedOperationControl?.workspaceGrantPin(credential, scope, "workspace.files.read");
-      if (!source || this.isCleanedUp || !this.authorization.allowsPermission("workspace.read") || !pin)
+      const pin = this.delegatedOperationControl?.workspaceGrantPin(
+        credential,
+        scope,
+        "workspace.files.read",
+      );
+      if (
+        !source ||
+        this.isCleanedUp ||
+        !this.authorization.allowsPermission("workspace.read") ||
+        !pin
+      )
         throw Error("A current exact destination owner read grant is required.");
       return pin;
     };
-    const result = await inspectDelegatedWorkspaceFiles({
-      projectRegistry: this.projectRegistry,
-      workspaceRegistry: this.workspaceRegistry,
-      assertGrant,
-      signal: AbortSignal.timeout(10_000),
-    }, { projectId, workspaceId }, query);
+    const result = await inspectDelegatedWorkspaceFiles(
+      {
+        projectRegistry: this.projectRegistry,
+        workspaceRegistry: this.workspaceRegistry,
+        assertGrant,
+        signal: AbortSignal.timeout(10_000),
+      },
+      { projectId, workspaceId },
+      query,
+    );
     assertGrant();
-    this.emitForSource({
-      type: "workspace.delegated.files.response",
-      payload: { requestId: request.requestId, projectId, workspaceId, result },
-    }, source);
+    this.emitForSource(
+      {
+        type: "workspace.delegated.files.response",
+        payload: { requestId: request.requestId, projectId, workspaceId, result },
+      },
+      source,
+    );
   }
 
   private async handleDelegatedAgentModel(
@@ -4926,9 +4986,14 @@ export class Session {
           result = { removed: control.forget(owner, op.grantId) };
           break;
         case "native_card":
-          await this.resolveNativeOwnerCard(op.agentId, op.requestId,
+          await this.resolveNativeOwnerCard(
+            op.agentId,
+            op.requestId,
             { behavior: op.behavior, selectedActionId: op.actionId },
-            op.workspaceId, source, { agentId: op.rootAgentId, workspaceId: op.rootWorkspaceId });
+            op.workspaceId,
+            source,
+            { agentId: op.rootAgentId, workspaceId: op.rootWorkspaceId },
+          );
           result = { cardResolved: true };
           break;
       }
@@ -5823,7 +5888,12 @@ export class Session {
             );
           }
         } else {
-          await this.agentManager.changeProjectLeadLink(agentId, projectLeadLink, isAuthorized, "native_owner");
+          await this.agentManager.changeProjectLeadLink(
+            agentId,
+            projectLeadLink,
+            isAuthorized,
+            "native_owner",
+          );
         }
         this.emitForSource(
           {
@@ -9174,27 +9244,43 @@ export class Session {
    * Handle agent permission response from user
    */
   private async resolveNativeOwnerCard(
-    agentId: string, requestId: string, response: AgentPermissionResponse,
-    workspaceId: string, source?: object, linkedRoot?: { agentId: string; workspaceId: string },
+    agentId: string,
+    requestId: string,
+    response: AgentPermissionResponse,
+    workspaceId: string,
+    source?: object,
+    linkedRoot?: { agentId: string; workspaceId: string },
   ): Promise<void> {
     const authorized = () =>
       this.nativeMemoryOwner(source) && this.authorization.allowsPermission("workspace.write");
-    if (!authorized()) throw new Error("An authenticated owner is required for a Cursor card reply.");
+    if (!authorized())
+      throw new Error("An authenticated owner is required for a Cursor card reply.");
     const original = this.agentManager.getAgent(agentId);
     const pending = original?.pendingPermissions.get(requestId);
     const workspace = await this.workspaceRegistry.get(workspaceId);
-    const project = workspace && await this.projectRegistry.get(workspace.projectId);
+    const project = workspace && (await this.projectRegistry.get(workspace.projectId));
     const record = await this.agentStorage.get(agentId);
     // A workspace is equivalent to the linked root only if native task provisioning
     // recorded a parent chain to the exact root in the same registered project.
     if (linkedRoot) {
       const root = await this.agentStorage.get(linkedRoot.agentId);
-      if (!root || !isIndependentLead(root) || root.workspaceId !== linkedRoot.workspaceId || !this.serverId || !workspace)
+      if (
+        !root ||
+        !isIndependentLead(root) ||
+        root.workspaceId !== linkedRoot.workspaceId ||
+        !this.serverId ||
+        !workspace
+      )
         throw Error("The linked project Lead is no longer active.");
       const activeWorkspace = async (id: string) => {
         const record = await this.workspaceRegistry.get(id);
-        if (!record || record.archivedAt !== null || record.untrustedSource || record.background ||
-            record.projectId !== workspace.projectId)
+        if (
+          !record ||
+          record.archivedAt !== null ||
+          record.untrustedSource ||
+          record.background ||
+          record.projectId !== workspace.projectId
+        )
           throw Error("The card is not in the linked Lead's trusted project.");
         return record;
       };
@@ -9218,13 +9304,21 @@ export class Session {
         const visited = new Set<string>();
         let cursor = start;
         while (cursor !== linkedRoot.workspaceId) {
-          if (visited.has(cursor) || visited.size >= 64) throw Error("Invalid linked task workspace lineage.");
+          if (visited.has(cursor) || visited.size >= 64)
+            throw Error("Invalid linked task workspace lineage.");
           visited.add(cursor);
           const record = await activeWorkspace(cursor);
-          if (record.kind !== "worktree" || record.workspacePurpose !== "task" || !record.parentWorkspaceId)
+          if (
+            record.kind !== "worktree" ||
+            record.workspacePurpose !== "task" ||
+            !record.parentWorkspaceId
+          )
             throw Error("The card is not in the linked Lead's registered task workspace.");
-          if (record.creatorAgent &&
-            (record.creatorAgent.serverId !== this.serverId || !ancestors.has(record.creatorAgent.agentId)))
+          if (
+            record.creatorAgent &&
+            (record.creatorAgent.serverId !== this.serverId ||
+              !ancestors.has(record.creatorAgent.agentId))
+          )
             throw Error("The task workspace has a different creator.");
           cursor = record.parentWorkspaceId;
         }
@@ -9233,23 +9327,47 @@ export class Session {
     const current = this.agentManager.getAgent(agentId);
     const options = pending?.metadata?.options;
     const expectedKind = response.behavior === "allow" ? "allow_once" : "reject_once";
-    const exact = Array.isArray(options) && options.filter((option) =>
-      option && typeof option === "object" && option.kind === expectedKind &&
-      typeof option.optionId === "string",
-    );
+    const exact =
+      Array.isArray(options) &&
+      options.filter(
+        (option) =>
+          option &&
+          typeof option === "object" &&
+          option.kind === expectedKind &&
+          typeof option.optionId === "string",
+      );
     if (
-      !authorized() || !workspace || workspace.archivedAt !== null || workspace.untrustedSource ||
-      !project || project.archivedAt !== null || !record || record.archivedAt || !current?.session ||
-      !original?.session || current.session !== original.session || current.workspaceId !== workspaceId ||
-      current.internal || current.background || current.provider !== "cursor" ||
-      !pending || current.pendingPermissions.get(requestId) !== pending ||
+      !authorized() ||
+      !workspace ||
+      workspace.archivedAt !== null ||
+      workspace.untrustedSource ||
+      !project ||
+      project.archivedAt !== null ||
+      !record ||
+      record.archivedAt ||
+      !current?.session ||
+      !original?.session ||
+      current.session !== original.session ||
+      current.workspaceId !== workspaceId ||
+      current.internal ||
+      current.background ||
+      current.provider !== "cursor" ||
+      !pending ||
+      current.pendingPermissions.get(requestId) !== pending ||
       pending.kind !== "tool" ||
-      !((pending.name === "edit" && pending.detail?.type === "edit") ||
-        (pending.name === "execute" && pending.detail?.type === "shell")) ||
-      !exact || exact.length !== 1 || exact[0].optionId !== response.selectedActionId
-    ) throw new Error("This exact one-time Cursor card is no longer available.");
+      !(
+        (pending.name === "edit" && pending.detail?.type === "edit") ||
+        (pending.name === "execute" && pending.detail?.type === "shell")
+      ) ||
+      !exact ||
+      exact.length !== 1 ||
+      exact[0].optionId !== response.selectedActionId
+    )
+      throw new Error("This exact one-time Cursor card is no longer available.");
     await respondToAgentPermission({
-      agentManager: this.agentManager, agentId, requestId,
+      agentManager: this.agentManager,
+      agentId,
+      requestId,
       response: { behavior: response.behavior, selectedActionId: response.selectedActionId },
       logger: this.sessionLogger,
     });
@@ -9261,13 +9379,23 @@ export class Session {
     response: AgentPermissionResponse,
     delegatedReview?: { leadId: string; serverId: string },
     ownerChatApprovalWorkspace?: string,
-    ownerChatLink?: { serverId: string; managerId: string; rootAgentId: string; rootWorkspaceId: string },
+    ownerChatLink?: {
+      serverId: string;
+      managerId: string;
+      rootAgentId: string;
+      rootWorkspaceId: string;
+    },
     source?: object,
   ): Promise<void> {
     try {
       if (ownerChatApprovalWorkspace || ownerChatLink) {
-        if (delegatedReview || !ownerChatApprovalWorkspace || !this.nativeMemoryOwner(source) ||
-          !this.authorization.allowsPermission("workspace.write") || !response.selectedActionId)
+        if (
+          delegatedReview ||
+          !ownerChatApprovalWorkspace ||
+          !this.nativeMemoryOwner(source) ||
+          !this.authorization.allowsPermission("workspace.write") ||
+          !response.selectedActionId
+        )
           throw new Error("An authenticated owner exact card decision is required.");
         const actionId = response.selectedActionId;
         response = { behavior: response.behavior, selectedActionId: actionId };
@@ -9275,33 +9403,78 @@ export class Session {
           const { serverId, managerId, rootAgentId, rootWorkspaceId } = ownerChatLink;
           const hosts = this.connectedLeadHosts;
           const stillOwner = () =>
-            this.nativeMemoryOwner(source) && this.authorization.allowsPermission("workspace.write");
+            this.nativeMemoryOwner(source) &&
+            this.authorization.allowsPermission("workspace.write");
           const manager = await this.agentStorage.get(managerId);
-          const sourceWorkspace = manager?.workspaceId && await this.workspaceRegistry.get(manager.workspaceId);
-          if (!manager || !isIndependentLead(manager) || !sourceWorkspace ||
-            sourceWorkspace.archivedAt !== null || sourceWorkspace.untrustedSource || !stillOwner())
+          const sourceWorkspace =
+            manager?.workspaceId && (await this.workspaceRegistry.get(manager.workspaceId));
+          if (
+            !manager ||
+            !isIndependentLead(manager) ||
+            !sourceWorkspace ||
+            sourceWorkspace.archivedAt !== null ||
+            sourceWorkspace.untrustedSource ||
+            !stillOwner()
+          )
             throw Error("The managing Lead is no longer active.");
           if (serverId === this.serverId) {
             const linked = await this.agentManager.listLinkedProjectLeads(managerId);
-            if (!stillOwner() || (rootAgentId === managerId
-              ? rootWorkspaceId !== manager.workspaceId
-              : !linked.some((lead) => lead.agentId === rootAgentId && lead.workspaceId === rootWorkspaceId)))
+            if (
+              !stillOwner() ||
+              (rootAgentId === managerId
+                ? rootWorkspaceId !== manager.workspaceId
+                : !linked.some(
+                    (lead) => lead.agentId === rootAgentId && lead.workspaceId === rootWorkspaceId,
+                  ))
+            )
               throw Error("This Cursor card is not in an active owner-linked project.");
-            await this.resolveNativeOwnerCard(agentId, requestId, response, ownerChatApprovalWorkspace,
-              source, { agentId: rootAgentId, workspaceId: rootWorkspaceId });
+            await this.resolveNativeOwnerCard(
+              agentId,
+              requestId,
+              response,
+              ownerChatApprovalWorkspace,
+              source,
+              { agentId: rootAgentId, workspaceId: rootWorkspaceId },
+            );
           } else {
             const linked = await this.agentManager.listRememberedRemoteProjectLeads(managerId);
-            if (!hosts || !stillOwner() || !linked.some((lead) =>
-              lead.serverId === serverId && lead.agentId === rootAgentId && lead.workspaceId === rootWorkspaceId,
-            )) throw Error("This Cursor card is not in an active owner-linked project.");
-            const result = await exchangeOwnerDelegation(hosts, serverId, {
-              kind: "native_card", agentId, requestId, workspaceId: ownerChatApprovalWorkspace,
-              rootAgentId, rootWorkspaceId, behavior: response.behavior, actionId,
-            }, stillOwner);
-            if (!("cardResolved" in result)) throw Error("The destination did not confirm this Cursor card.");
+            if (
+              !hosts ||
+              !stillOwner() ||
+              !linked.some(
+                (lead) =>
+                  lead.serverId === serverId &&
+                  lead.agentId === rootAgentId &&
+                  lead.workspaceId === rootWorkspaceId,
+              )
+            )
+              throw Error("This Cursor card is not in an active owner-linked project.");
+            const result = await exchangeOwnerDelegation(
+              hosts,
+              serverId,
+              {
+                kind: "native_card",
+                agentId,
+                requestId,
+                workspaceId: ownerChatApprovalWorkspace,
+                rootAgentId,
+                rootWorkspaceId,
+                behavior: response.behavior,
+                actionId,
+              },
+              stillOwner,
+            );
+            if (!("cardResolved" in result))
+              throw Error("The destination did not confirm this Cursor card.");
           }
         } else {
-          await this.resolveNativeOwnerCard(agentId, requestId, response, ownerChatApprovalWorkspace, source);
+          await this.resolveNativeOwnerCard(
+            agentId,
+            requestId,
+            response,
+            ownerChatApprovalWorkspace,
+            source,
+          );
         }
         this.delivery.reply({
           type: "agent_permission_resolved",
@@ -14033,12 +14206,19 @@ export class Session {
           ? err.message
           : "Could not manage personal memory. Check the input and reload.";
     }
-    const lastChangedAt = memory && authorize() && operation.kind !== "proactive-read"
-      ? await this.ownerMemory?.lastChangedAt() : undefined;
+    const lastChangedAt =
+      memory && authorize() && operation.kind !== "proactive-read"
+        ? await this.ownerMemory?.lastChangedAt()
+        : undefined;
     // Never broadcast private contents, even if the originating attachment disappeared.
     this.delivery.reply({
       type: "owner.memory.manage.response",
-      payload: { requestId: msg.requestId, memory: authorize() ? memory : null, error, lastChangedAt: authorize() ? lastChangedAt : undefined },
+      payload: {
+        requestId: msg.requestId,
+        memory: authorize() ? memory : null,
+        error,
+        lastChangedAt: authorize() ? lastChangedAt : undefined,
+      },
     });
   }
 
@@ -14074,6 +14254,7 @@ export class Session {
       let destinationAgentId = agentId;
       const requestSignal = this.delivery.requestSignal;
       requestSignal.throwIfAborted();
+      const remoteProjectCommand = isRemoteProjectCreateCommand(msg.text);
       const chatDelegation =
         !msg.sourceAgentId &&
         !msg.sourceAgentServerId &&
@@ -14200,6 +14381,87 @@ export class Session {
           handoffJournaled = true;
           assertSendPermission();
         };
+        if (remoteProjectCommand) {
+          const assertCurrent = () => {
+            const lead = this.agentManager.getAgent(agentId);
+            if (
+              !source ||
+              !this.isOwnerTaskSourceCurrent?.(source) ||
+              this.isCleanedUp ||
+              !this.authorization.allowsPermission("access.manage") ||
+              !this.authorization.allowsPermission("daemon.manage") ||
+              !this.authorization.allowsPermission("workspace.manage") ||
+              !this.authorization.allowsInbound(msg) ||
+              !lead ||
+              lead.internal ||
+              lead.owner ||
+              !isIndependentLead(lead)
+            )
+              throw Error("소유자가 연결된 독립 리드 채팅에서만 원격 프로젝트를 만들 수 있어.");
+          };
+          if (
+            msg.sourceAgentId ||
+            msg.sourceAgentServerId ||
+            msg.images?.length ||
+            msg.attachments?.length ||
+            msg.sessionMode ||
+            !msg.messageId
+          )
+            throw Error("리드 채팅에서 명령을 직접 보내 줘.");
+          assertCurrent();
+          const intent = parseRemoteProjectCreate(msg.text);
+          if (!this.serverId || intent.serverId === this.serverId || !this.connectedLeadHosts)
+            throw Error("연결된 다른 호스트의 정확한 ID를 지정해 줘.");
+          const hosts = createToolHosts(this.connectedLeadHosts);
+          if (!hosts.useConfidential) throw Error("보호된 호스트 연결이 필요해.");
+          const messageId = msg.messageId;
+          await guardedBeforeDispatch();
+          const created = await hosts.useConfidential(
+            intent.serverId,
+            (client) => {
+              const features = client.getLastServerInfoMessage()?.features;
+              if (!features?.independentProjectLeadCreation || !features.backgroundWorkspaces)
+                throw Error("대상 호스트가 독립 리드와 작업공간 생성 기능을 지원하지 않아.");
+              return createExactRemoteProjectLead(client, intent, {
+                assertCurrent,
+                requestIdentity: JSON.stringify([this.serverId, agentId, messageId, intent]),
+              });
+            },
+            requestSignal,
+            ["workspace.manage", "workspace.write"],
+          );
+          try {
+            await this.agentManager.rememberRemoteProjectLead(
+              agentId,
+              {
+                agentId: created.agentId,
+                workspaceId: created.workspaceId,
+                title: created.title,
+                serverId: intent.serverId,
+              },
+              () => {
+                assertCurrent();
+                return true;
+              },
+            );
+          } catch (error) {
+            throw Error(
+              `원격 리드 ${created.agentId}는 만들어졌지만 관리 목록에 연결하지 못했어. 작업공간: ${created.workspaceId}`,
+              { cause: error },
+            );
+          }
+          await this.agentManager.appendTimelineItem(agentId, {
+            type: "user_message",
+            text: msg.text,
+            clientMessageId: messageId,
+            confirmedPlainUserText: true,
+          });
+          await this.agentManager.appendTimelineItem(agentId, {
+            type: "assistant_message",
+            text: `${intent.serverId}의 ${created.directoryPath}에 프로젝트와 독립 리드를 만들고 연결했어. 작업공간: ${created.workspaceId} · 리드: ${created.agentId}`,
+          });
+          return;
+        }
         if (heartbeatIntent) {
           const assertOwner = () => {
             if (
@@ -14244,7 +14506,8 @@ export class Session {
             this.authorization.allowsPermission("workspace.manage");
           const control = this.delegatedOperationControl;
           const hosts = this.connectedLeadHosts;
-          const localWorkspaceAction = this.serverId && isLocalWorkspaceActionIntent(chatDelegation, this.serverId);
+          const localWorkspaceAction =
+            this.serverId && isLocalWorkspaceActionIntent(chatDelegation, this.serverId);
           const lead =
             this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId));
           if (
@@ -14273,13 +14536,23 @@ export class Session {
                 workspaceRegistry: this.workspaceRegistry,
               })
             : await grantConnectedOwnerChat({
-                ...input, hosts: hosts!,
+                ...input,
+                hosts: hosts!,
                 mayTrackExactWorkspace: async (_projectId, workspaceId, destinationServerId) => {
                   const current = await this.agentStorage.get(agentId);
-                  return owner() && Boolean(current && !current.owner && isIndependentLead(current) &&
-                    linkedRemoteTaskLeads(current.metadata[REMOTE_TASK_ROSTER_KEY]).filter(
-                      (entry) => entry.serverId === destinationServerId && entry.workspaceId === workspaceId,
-                    ).length === 1);
+                  return (
+                    owner() &&
+                    Boolean(
+                      current &&
+                      !current.owner &&
+                      isIndependentLead(current) &&
+                      linkedRemoteTaskLeads(current.metadata[REMOTE_TASK_ROSTER_KEY]).filter(
+                        (entry) =>
+                          entry.serverId === destinationServerId &&
+                          entry.workspaceId === workspaceId,
+                      ).length === 1,
+                    )
+                  );
                 },
               });
           if (!result) throw Error("채팅에서 위임할 대상을 확인하지 못했어.");
@@ -14587,7 +14860,12 @@ export class Session {
           }
         }
       };
-      if (!chatDelegation && !heartbeatIntent && (msg.sourceAgentId || requested === "queue")) {
+      if (
+        !remoteProjectCommand &&
+        !chatDelegation &&
+        !heartbeatIntent &&
+        (msg.sourceAgentId || requested === "queue")
+      ) {
         // The queue owns the message until it is delivered, so a retry is answered at once.
         if (msg.messageId)
           await this.messageReceipts.accept({
