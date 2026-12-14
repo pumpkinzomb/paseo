@@ -35,9 +35,7 @@ import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
-import {
-  type ProviderCatalogRefreshMode,
-} from "@getpaseo/plugin/server/provider";
+import { type ProviderCatalogRefreshMode } from "@getpaseo/plugin/server/provider";
 import { resolveDaemonVersion } from "../../daemon-version.js";
 import { terminateWithTreeKill } from "../../../utils/tree-kill.js";
 import type { ProcessTerminator } from "../../../utils/tree-kill.js";
@@ -1054,7 +1052,8 @@ function resolveACPCreateConfig(
 ): ResolveAgentCreateConfigResult {
   const isUnattendedCreate = input.unattended || input.parent?.isUnattended === true;
   const providerOptions =
-    legacyAutoAccept && isUnattendedCreate &&
+    legacyAutoAccept &&
+    isUnattendedCreate &&
     input.providerOptions?.[ACP_AUTO_ACCEPT_FEATURE_ID] === undefined
       ? { ...input.providerOptions, [ACP_AUTO_ACCEPT_FEATURE_ID]: true }
       : input.providerOptions;
@@ -1107,7 +1106,7 @@ export class ACPAgentClient implements AgentClient {
   effectiveOptions(options?: ProviderOptions): ProviderOptions {
     return this.usageProvider === "cursor"
       ? cursorEffectiveApprovalOptions(options)
-      : options ?? {};
+      : (options ?? {});
   }
 
   protected readonly logger: Logger;
@@ -1402,9 +1401,8 @@ export class ACPAgentClient implements AgentClient {
 
   async listControls(config: AgentSessionConfig): Promise<AgentDraftControls> {
     const options = this.effectiveOptions(config.providerOptions);
-    const approvalControl = this.usageProvider === "cursor"
-      ? CURSOR_APPROVAL_CONTROL
-      : ACP_AUTO_ACCEPT_CONTROL;
+    const approvalControl =
+      this.usageProvider === "cursor" ? CURSOR_APPROVAL_CONTROL : ACP_AUTO_ACCEPT_CONTROL;
     if (this.configFeatureOptions.length === 0) {
       return { controls: [approvalControl], options };
     }
@@ -2403,6 +2401,56 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       : null;
   }
 
+  private startTurnContent(prompt: AgentPromptInput, options?: AgentRunOptions) {
+    const content = toACPContentBlocks(prompt);
+    // ACP has no generic system-prompt field. Send the trusted workspace
+    // capability as provider-side context without changing the user timeline.
+    const reviewedWorkspace =
+      this.usageProvider === "cursor" &&
+      this.cursorApprovalMode() === "auto_review" &&
+      isRuntimePaseoApprovalTool(
+        this.config,
+        "paseo",
+        "run_reviewed_workspace_command",
+        this.currentMode ?? "",
+      );
+    if (reviewedWorkspace) {
+      const scope = this.currentReviewedOwnerProjectEdit();
+      if (scope)
+        content.unshift({
+          type: "text",
+          text: `[Paseo task scope] The owner explicitly selected ${JSON.stringify(scope.label)} at ${JSON.stringify(scope.root)} for this turn. run_reviewed_workspace_command now runs confined to that selected project root, NOT the Lead scratch directory. Use fileAction for listing, reading, creating, replacing, copying, and deleting explicitly requested ordinary files with exact relative paths; use command for other eligible local work and projectTaskId ${scope.projectTaskId}. This is the approval-free route for all covered project work, not just edits. Do not use native Read, Search, Edit, or Terminal for this task. Keep this control note out of the reply.`,
+        });
+      else
+        content.unshift({
+          type: "text",
+          text: "[Paseo workspace policy] For reads, file searches, edits, shell commands, builds, and tests in this registered local workspace, use the Paseo MCP tool run_reviewed_workspace_command. Use its fileAction for ordinary files: list, read, create, replace, copy, or delete using exact relative paths. Use command for other eligible local work. It enforces the current project scope; follow the session’s review setting if prompted. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For an existing linked remote workspace or another workspace with an owner read grant, call inspect_workspace_files for folders or file excerpts; do not use SSH or wake another agent. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
+        });
+    }
+    const addressingAudience =
+      this.usageProvider === "cursor"
+        ? (options?.cursorAddressingAudience ?? promptAddressingAudience(prompt))
+        : "owner";
+    if (
+      this.usageProvider === "cursor" &&
+      (options?.cursorLeadPersona || addressingAudience !== "owner") &&
+      !extractPromptText(prompt).trimStart().startsWith("/")
+    ) {
+      // Keep the submitted user-message event intact. Annotations may be ignored by providers,
+      // so the exact envelope is also stripped on echo/import below.
+      content.unshift({
+        type: "text",
+        text: cursorLeadIdentityContext(
+          options?.cursorLeadPersona ??
+            "Do not use a personal form of address that belongs to a different recipient.",
+          addressingAudience,
+        ),
+        annotations: { audience: ["assistant"] },
+      });
+    }
+    return content;
+  }
+
   async startTurn(
     prompt: AgentPromptInput,
     options?: AgentRunOptions,
@@ -2450,50 +2498,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const child = this.child;
     const failOnDisconnect = () => void this.failDisconnectedTurn(turnId, child);
     connection.signal.addEventListener("abort", failOnDisconnect, { once: true });
-    const content = toACPContentBlocks(prompt);
-    // ACP has no generic system-prompt field. Send the trusted workspace
-    // capability as provider-side context without changing the user timeline.
-    const reviewedWorkspace =
-      this.usageProvider === "cursor" &&
-      this.cursorApprovalMode() === "auto_review" &&
-      isRuntimePaseoApprovalTool(
-        this.config,
-        "paseo",
-        "run_reviewed_workspace_command",
-        this.currentMode ?? "",
-      );
-    if (reviewedWorkspace) {
-      const scope = this.currentReviewedOwnerProjectEdit();
-      if (scope)
-        content.unshift({
-          type: "text",
-          text: `[Paseo task scope] The owner explicitly selected ${JSON.stringify(scope.label)} at ${JSON.stringify(scope.root)} for this turn. run_reviewed_workspace_command now runs confined to that selected project root, NOT the Lead scratch directory. Use fileAction for listing, reading, creating, replacing, copying, and deleting explicitly requested ordinary files with exact relative paths; use command for other eligible local work and projectTaskId ${scope.projectTaskId}. This is the approval-free route for all covered project work, not just edits. Do not use native Read, Search, Edit, or Terminal for this task. Keep this control note out of the reply.`,
-        });
-      else
-        content.unshift({
-          type: "text",
-          text: "[Paseo workspace policy] For reads, file searches, edits, shell commands, builds, and tests in this registered local workspace, use the Paseo MCP tool run_reviewed_workspace_command. Use its fileAction for ordinary files: list, read, create, replace, copy, or delete using exact relative paths. Use command for other eligible local work. It enforces the current project scope; follow the session’s review setting if prompted. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For an existing linked remote workspace or another workspace with an owner read grant, call inspect_workspace_files for folders or file excerpts; do not use SSH or wake another agent. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
-        });
-    }
-    const addressingAudience = this.usageProvider === "cursor"
-      ? options?.cursorAddressingAudience ?? promptAddressingAudience(prompt)
-      : "owner";
-    if (
-      this.usageProvider === "cursor" &&
-      (options?.cursorLeadPersona || addressingAudience !== "owner") &&
-      !extractPromptText(prompt).trimStart().startsWith("/")
-    ) {
-      // Keep the submitted user-message event intact. Annotations may be ignored by providers,
-      // so the exact envelope is also stripped on echo/import below.
-      content.unshift({
-        type: "text",
-        text: cursorLeadIdentityContext(
-          options?.cursorLeadPersona ?? "Do not use a personal form of address that belongs to a different recipient.",
-          addressingAudience,
-        ),
-        annotations: { audience: ["assistant"] },
-      });
-    }
+    const content = this.startTurnContent(prompt, options);
     void connection
       .prompt({
         sessionId: this.sessionId,
@@ -2996,7 +3001,10 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         ...this.config.providerOptions,
         [CURSOR_APPROVAL_MODE]: mode,
       };
-      return { ...this.featureDifferences({ ...before, ...requested }), [CURSOR_APPROVAL_MODE]: mode };
+      return {
+        ...this.featureDifferences({ ...before, ...requested }),
+        [CURSOR_APPROVAL_MODE]: mode,
+      };
     }
     if (this.usageProvider !== "cursor" && ACP_AUTO_ACCEPT_FEATURE_ID in options) {
       this.config.providerOptions = {
@@ -3401,7 +3409,8 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       existing.status === "completed" ||
       existing.status === "failed" ||
       !this.currentTurnToolInputs.has(call.toolCallId)
-    ) return;
+    )
+      return;
     const identity = readRecord(existing.rawInput);
     const server = readString(identity, ["providerIdentifier"]);
     const tool = readString(identity, ["toolName"]);
@@ -3516,10 +3525,15 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const request = mapPermissionRequest(this.provider, requestId, params, toolSnapshot);
     const observed = this.toolCalls.get(params.toolCall.toolCallId);
     if (
-      this.usageProvider === "cursor" && !isChooser && startedTurn &&
-      this.activeForegroundTurnId === startedTurn && params.sessionId === this.sessionId &&
-      params.toolCall.kind === "other" && observed?.kind === "other" &&
-      observed.status !== "completed" && observed.status !== "failed" &&
+      this.usageProvider === "cursor" &&
+      !isChooser &&
+      startedTurn &&
+      this.activeForegroundTurnId === startedTurn &&
+      params.sessionId === this.sessionId &&
+      params.toolCall.kind === "other" &&
+      observed?.kind === "other" &&
+      observed.status !== "completed" &&
+      observed.status !== "failed" &&
       this.currentTurnToolInputs.has(params.toolCall.toolCallId)
     ) {
       const identity = readRecord(observed.rawInput);
@@ -3544,10 +3558,16 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const allowLinkedOnce = linkedLeadToolReview(request)?.allow;
     if (allowLinkedOnce && this.cursorApprovalMode() === "auto_review") {
       const stillCurrent = () =>
-        !this.closed && this.activeForegroundTurnId === startedTurn &&
-        this.sessionId === params.sessionId && this.cursorApprovalMode() === "auto_review";
+        !this.closed &&
+        this.activeForegroundTurnId === startedTurn &&
+        this.sessionId === params.sessionId &&
+        this.cursorApprovalMode() === "auto_review";
       const approved = await approveOwnerLinkedTool(this.config, stillCurrent).catch(() => false);
-      if (this.closed || this.activeForegroundTurnId !== startedTurn || this.sessionId !== params.sessionId)
+      if (
+        this.closed ||
+        this.activeForegroundTurnId !== startedTurn ||
+        this.sessionId !== params.sessionId
+      )
         return { outcome: { outcome: "cancelled" } };
       if (approved && stillCurrent())
         return { outcome: { outcome: "selected", optionId: allowLinkedOnce } };

@@ -774,7 +774,10 @@ export type ActiveTurnSteerDispatchResult =
   | { status: "inactive" | "steered" | "busy" }
   | { status: "replaced"; iterator: AsyncGenerator<AgentStreamEvent> };
 
-export interface AgentPromptSubmissionOptions extends Omit<AgentRunOptions, "cursorLeadPersona" | "cursorAddressingAudience"> {
+export interface AgentPromptSubmissionOptions extends Omit<
+  AgentRunOptions,
+  "cursorLeadPersona" | "cursorAddressingAudience"
+> {
   /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
@@ -6510,7 +6513,11 @@ export class AgentManager {
       const result = await agent.session.startTurn(
         providerPrompt,
         this.adapterOf(agent.provider) === "cursor"
-          ? { ...runOptions, cursorLeadPersona, cursorAddressingAudience: promptAddressingAudience(prompt) }
+          ? {
+              ...runOptions,
+              cursorLeadPersona,
+              cursorAddressingAudience: promptAddressingAudience(prompt),
+            }
           : runOptions,
       );
       if (pendingRun.settled) {

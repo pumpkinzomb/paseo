@@ -1,4 +1,7 @@
-import { stripCursorLeadIdentityContext, type AddressingAudience } from "../cursor-lead-identity.js";
+import {
+  stripCursorLeadIdentityContext,
+  type AddressingAudience,
+} from "../cursor-lead-identity.js";
 import { stripAvatarContext } from "../avatar-context.js";
 import { stripOwnerMemory } from "../owner-memory.js";
 import { stripLeadObjective } from "../lead-objective.js";
@@ -120,9 +123,12 @@ function addressingAudience(source: MarkedSource | null): Exclude<AddressingAudi
 }
 
 export function promptAddressingAudience(prompt: AgentPromptInput): AddressingAudience {
-  const text = typeof prompt === "string"
-    ? prompt
-    : prompt.flatMap((block) => block.type === "text" && !("mimeType" in block) ? [block.text] : []).join("\n");
+  const text =
+    typeof prompt === "string"
+      ? prompt
+      : prompt
+          .flatMap((block) => (block.type === "text" && !("mimeType" in block) ? [block.text] : []))
+          .join("\n");
   // Lead objectives and avatar context wrap the entire queue batch, not an individual message.
   const messages = parseAgentMessages(stripInjectedContext(text));
   if (!messages?.length) return "owner";
@@ -351,7 +357,7 @@ export function projectAgentMessages(
 ): AgentTimelineItem[] {
   if (item.type !== "user_message") return [item];
   // A provider may report its native message ID, not author a Neko reaction.
-  const { leadReaction, ...withoutReaction } = item;
+  const { leadReaction: _leadReaction, ...withoutReaction } = item;
   const userMessage = {
     ...(options?.providerInput ? withoutReaction : item),
     text: stripInjectedContext(item.text),

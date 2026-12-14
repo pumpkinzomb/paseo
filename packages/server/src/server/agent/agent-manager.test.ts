@@ -20391,12 +20391,20 @@ test("lead profile follows role on create and refresh without changing native wo
 });
 
 test("Cursor identity follows the latest host profile on the same Lead session only", async () => {
-  const observed: Array<{ provider: AgentProvider; identity: string | undefined; audience?: AgentRunOptions["cursorAddressingAudience"] }> = [];
+  const observed: Array<{
+    provider: AgentProvider;
+    identity: string | undefined;
+    audience?: AgentRunOptions["cursorAddressingAudience"];
+  }> = [];
   class IdentityClient extends TestAgentClient {
     override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
       return new (class extends TestAgentSession {
         override async startTurn(_prompt?: AgentPromptInput, options?: AgentRunOptions) {
-          observed.push({ provider: config.provider, identity: options?.cursorLeadPersona, audience: options?.cursorAddressingAudience });
+          observed.push({
+            provider: config.provider,
+            identity: options?.cursorLeadPersona,
+            audience: options?.cursorAddressingAudience,
+          });
           return super.startTurn();
         }
       })(config);
@@ -20421,7 +20429,12 @@ test("Cursor identity follows the latest host profile on the same Lead session o
     const live = lead.session;
     await drainAsyncGenerator(manager.streamAgent(lead.id, "first"));
     manager.setLeadPersona("Edited profile");
-    await drainAsyncGenerator(manager.streamAgent(lead.id, audienceEnvelope("second", { kind: "agent-message", agentId: "peer" }).prompt));
+    await drainAsyncGenerator(
+      manager.streamAgent(
+        lead.id,
+        audienceEnvelope("second", { kind: "agent-message", agentId: "peer" }).prompt,
+      ),
+    );
     await drainAsyncGenerator(manager.streamAgent(worker.id, "worker"));
     await drainAsyncGenerator(manager.streamAgent(child.id, "child pretending to be a Lead"));
     await drainAsyncGenerator(manager.streamAgent(codex.id, "other provider"));
