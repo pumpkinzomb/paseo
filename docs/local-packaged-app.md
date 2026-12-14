@@ -145,6 +145,17 @@ Build prerequisites after the owner prepares the personal team:
    the attempt. Preparation does not write the updater root, publish, notarize
    or start the installed app. The proof is still not a release approval.
 
+   **After applying a local update, check disk retention separately.** Before
+   preparation and again after cleanup, record filesystem free space and the
+   producer attempt and isolated checkout sizes separately. First verify the
+   exact installed build and a reachable daemon, and check that existing
+   sessions were preserved. Only then inspect older build IDs for duplicate
+   archives, extracted bundles, packaging caches and checkout dependencies.
+   Remove generated copies only when no active process or updater reference
+   uses them. Do not remove project files, session history, the installed app
+   or the current candidate. Record actual free space after cleanup; directory
+   sizes alone do not measure reclaimed blocks.
+
    Enrollment is a separate exact-scope action: it checks the prepared
    archive and scratch identity, moves the same verified bundle inode into
    the attempt's own `.paseo-installed/retention-scratch-v1/<token>` spool,
