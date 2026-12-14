@@ -24,26 +24,49 @@ const BASE_CONFIG: AgentSessionConfig = {
 test("owner-linked review reuses daemon scope policy across the built-in catalog", () => {
   const bound = withRuntimePaseoMcpServer({
     config: BASE_CONFIG,
-    mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents", mcpAuthToken: "bound-token",
+    mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+    mcpAuthToken: "bound-token",
   });
   for (const mode of ["agent", "project-write", "plan"]) {
     for (const tool of runtimePaseoApprovalTools(bound, mode)) {
       expect(isOwnerLinkedPaseoTool(bound, "paseo", tool, mode), tool).toBe(true);
     }
   }
-  for (const tool of ["list_terminals", "create_heartbeat", "pause_heartbeat", "resume_heartbeat",
-    "checkpoint_own_context", "ensure_task_dependencies", "complete_task",
-    "edit_delegated_workspace_file", "start_delegated_workspace_script",
-  ]) expect(isOwnerLinkedPaseoTool(bound, "paseo", tool, "agent"), tool).toBe(true);
-  for (const tool of ["send_terminal_keys", "kill_terminal", "delete_heartbeat",
-    "browser_upload", "respond_to_permission", "set_agent_mode", "__proto__",
-  ]) expect(isOwnerLinkedPaseoTool(bound, "paseo", tool, "agent"), tool).toBe(false);
+  for (const tool of [
+    "list_terminals",
+    "create_heartbeat",
+    "pause_heartbeat",
+    "resume_heartbeat",
+    "checkpoint_own_context",
+    "ensure_task_dependencies",
+    "complete_task",
+    "edit_delegated_workspace_file",
+    "start_delegated_workspace_script",
+  ])
+    expect(isOwnerLinkedPaseoTool(bound, "paseo", tool, "agent"), tool).toBe(true);
+  for (const tool of [
+    "send_terminal_keys",
+    "kill_terminal",
+    "delete_heartbeat",
+    "browser_upload",
+    "respond_to_permission",
+    "set_agent_mode",
+    "__proto__",
+  ])
+    expect(isOwnerLinkedPaseoTool(bound, "paseo", tool, "agent"), tool).toBe(false);
   expect(isOwnerLinkedPaseoTool(bound, "external", "list_terminals", "agent")).toBe(false);
   expect(isOwnerLinkedPaseoTool(BASE_CONFIG, "paseo", "list_terminals", "agent")).toBe(false);
-  expect(isOwnerLinkedPaseoTool({
-    ...bound,
-    toolPolicy: { preapproved: [{ kind: "mcp", server: "paseo", tool: "list_hosts" }] },
-  }, "paseo", "list_terminals", "agent")).toBe(false);
+  expect(
+    isOwnerLinkedPaseoTool(
+      {
+        ...bound,
+        toolPolicy: { preapproved: [{ kind: "mcp", server: "paseo", tool: "list_hosts" }] },
+      },
+      "paseo",
+      "list_terminals",
+      "agent",
+    ),
+  ).toBe(false);
 });
 
 test("owner-linked review honors exact connected MCP grants without inheriting connector access", () => {
@@ -53,7 +76,8 @@ test("owner-linked review honors exact connected MCP grants without inheriting c
       mcpServers: { notes: { type: "stdio", command: "notes" } },
       toolPolicy: { preapproved: [{ kind: "mcp", server: "notes", tool: "find" }] },
     },
-    mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents", mcpAuthToken: "token",
+    mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+    mcpAuthToken: "token",
   });
   const servers = ["paseo", "notes"];
   expect(isOwnerLinkedToolReviewable(config, servers, "notes", "find")).toBe(true);
@@ -295,10 +319,8 @@ test.each(["cursor", "claude", "codex", "muse"] as const)(
       "browser_evaluate",
     ])
       expect(tools).not.toContain(name);
-    expect(
-      runtimePaseoApprovalTools(JSON.parse(JSON.stringify(config)), "agent")
-    ).toEqual([]);
-  }
+    expect(runtimePaseoApprovalTools(JSON.parse(JSON.stringify(config)), "agent")).toEqual([]);
+  },
 );
 
 // Explicit expected entry-point behavior. Adding a built-in requires assigning it a route here.
@@ -348,12 +370,8 @@ const BUILTIN_APPROVAL_MATRIX = {
     "start_delegated_workspace_script",
     "update_delegated_remote_agent",
   ],
-  workspaceSandbox: [
-    "run_reviewed_workspace_command",
-  ],
-  projectWrite: [
-    "list_terminals",
-  ],
+  workspaceSandbox: ["run_reviewed_workspace_command"],
+  projectWrite: ["list_terminals"],
   existingControl: [
     "archive_workspace",
     "archive_workspace_conversation",
@@ -394,8 +412,10 @@ const BUILTIN_APPROVAL_MATRIX = {
     "delete_owned_worker_session",
     "delete_schedule",
     "ensure_task_dependencies",
+    "inspect_workspace",
     "kill_agent",
     "kill_terminal",
+    "manage_local_workflow",
     "pause_heartbeat",
     "pause_schedule",
     "react_to_current_user_message",
@@ -410,6 +430,7 @@ const BUILTIN_APPROVAL_MATRIX = {
     "run_schedule_once",
     "send_terminal_keys",
     "set_agent_mode",
+    "set_session_coordination_role",
     "speak",
     "start_workspace_script",
     "stop_workspace_script",
@@ -444,9 +465,12 @@ test.each(["cursor", "claude", "codex", "muse"] as const)(
     expect(runtimePaseoApprovalTools(config, "project-write").sort()).toEqual(
       [...matrix.direct, ...matrix.projectWrite].sort(),
     );
-    const narrowed = { ...config, toolPolicy: {
-      preapproved: [{ kind: "mcp" as const, server: "paseo", tool: "get_agent_activity" }],
-    }};
+    const narrowed = {
+      ...config,
+      toolPolicy: {
+        preapproved: [{ kind: "mcp" as const, server: "paseo", tool: "get_agent_activity" }],
+      },
+    };
     expect(runtimePaseoApprovalTools(narrowed, "agent")).toEqual(["get_agent_activity"]);
   },
 );
