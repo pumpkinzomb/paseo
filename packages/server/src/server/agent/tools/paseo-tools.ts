@@ -7455,8 +7455,14 @@ function createToolCatalog(
     );
   }
 
-  async function assertLocalReviewLead(callerId: string) {
-    if (await authenticatedProjectLeadForDelegation()) return;
+  async function assertLocalReviewLead(callerId: string, workerId: string) {
+    if (await authenticatedProjectLeadForDelegation()) return "regular";
+    if (
+      options.serverId &&
+      (await authenticatedProjectParticipant()) &&
+      agentManager.hasOwnerHandoffReadReview(workerId, callerId, options.serverId)
+    )
+      return "handoff-read";
     // Report the caller's own role mismatch only. Do not disclose the worker or request.
     const self = agentManager.getAgent(callerId);
     if (
@@ -7474,7 +7480,7 @@ function createToolCatalog(
 
   async function resolveLocalReviewSubjects(agentId: string) {
     if (!callerAgentId) throw unavailableLocalReview();
-    await assertLocalReviewLead(callerAgentId);
+    const reviewKind = await assertLocalReviewLead(callerAgentId, agentId);
     const caller = agentManager.getAgent(callerAgentId);
     const worker = agentManager.getAgent(agentId);
     if (!caller?.workspaceId || !worker?.workspaceId || worker.owner || isIndependentLead(worker))
@@ -7493,7 +7499,7 @@ function createToolCatalog(
       source.projectId !== target.projectId
     )
       throw unavailableLocalReview();
-    return { caller, worker, source, target };
+    return { caller, worker, source, target, reviewKind };
   }
 
   async function assertLocalDelegatedReview(
@@ -7501,22 +7507,28 @@ function createToolCatalog(
     requestId: string,
     decision: "allow" | "deny",
   ) {
-    const { caller, worker, source, target } = await resolveLocalReviewSubjects(agentId);
+    const { caller, worker, source, target, reviewKind } =
+      await resolveLocalReviewSubjects(agentId);
     const observedRequest = worker.pendingPermissions.get(requestId);
     const project = await options.projectRegistry?.get(source.projectId);
     await callerPolicy.assertLineage({ agentId }, "descendant", "review permissions for");
     const liveCaller = agentManager.getAgent(caller.id);
     const liveWorker = agentManager.getAgent(agentId);
+    const stillAuthorized = () =>
+      reviewKind === "regular"
+        ? Boolean(liveCaller && isIndependentLead(liveCaller))
+        : Boolean(
+            options.serverId &&
+            agentManager.hasOwnerHandoffReadReview(agentId, caller.id, options.serverId),
+          );
     if (
       !project ||
       project.archivedAt !== null ||
       !allowsProjectWorker(daemonConfigStore?.get().projectWorkerDelegation, source.projectId) ||
-      !liveCaller?.session ||
-      liveCaller.session !== caller.session ||
+      !sameReviewSession(caller, liveCaller) ||
       liveCaller.workspaceId !== source.workspaceId ||
-      !isIndependentLead(liveCaller) ||
-      !liveWorker?.session ||
-      liveWorker.session !== worker.session ||
+      !stillAuthorized() ||
+      !sameReviewSession(worker, liveWorker) ||
       liveWorker.workspaceId !== target.workspaceId
     )
       throw unavailableLocalReview();
@@ -7525,6 +7537,11 @@ function createToolCatalog(
         "This worker request is no longer current. Use list_pending_permissions to refresh; do not replay the old approval.",
       );
     }
+    if (
+      reviewKind === "handoff-read" &&
+      (observedRequest.kind !== "tool" || !isRuntimePaseoDelegablePermission(observedRequest))
+    )
+      throw unavailableLocalReview();
     if (!canReviewLocalRequest(liveWorker, requestId, decision)) throw unavailableLocalReview();
     await respondToAgentPermission({
       agentManager,
@@ -7637,6 +7654,86 @@ function createToolCatalog(
         await assertLocalDelegatedReview(agentId, requestId, decision);
       }
       return { content: [], structuredContent: { success: true } };
+    },
+  );
+
+  registerTool(
+    "get_worker_handoff_offer",
+    {
+      title: "Read the owner's current worker handoff offer",
+      description:
+        "Read the one exact worker handoff offered to your current Lead session, if any. Does not change the assignment.",
+      inputSchema: z.strictObject({}),
+      outputSchema: {
+        offer: z.object({ workerId: z.uuid(), expiresAt: z.iso.datetime() }).nullable(),
+      },
+    },
+    async () => {
+      const offer =
+        callerAgentId && options.serverId && (await authenticatedProjectParticipant())
+          ? agentManager.readLocalWorkerHandoffOffer(callerAgentId, options.serverId)
+          : null;
+      return { content: [], structuredContent: { offer } };
+    },
+  );
+
+  registerTool(
+    "accept_worker_handoff",
+    {
+      title: "Accept an exact owner-issued worker handoff",
+      description:
+        "Accept an unexpired handoff offer issued by the owner to this Lead for the exact existing worker. No approval cards or permissions are carried across; no agent is started.",
+      inputSchema: z.strictObject({ workerId: z.uuid() }),
+      outputSchema: { changed: z.boolean() },
+    },
+    async ({ workerId }) => {
+      if (!callerAgentId || !options.serverId || !(await authenticatedProjectParticipant()))
+        throw new PaseoToolInputError(
+          "An authenticated Lead with an owner handoff offer is required.",
+        );
+      const serverId = options.serverId;
+      const directoryId = agentManager.getAgent(callerAgentId)?.workspaceId;
+      const result = await agentManager.acceptLocalWorkerHandoff({
+        workerId,
+        leadId: callerAgentId,
+        serverId,
+        callerCurrent: () =>
+          options.agentCallerBound === true &&
+          agentManager.getAgent(callerAgentId)?.workspaceId === directoryId,
+        sameActiveProject: async (workspaceIds) => {
+          const workspaces = await Promise.all(
+            workspaceIds.map((id) => options.workspaceRegistry?.get(id)),
+          );
+          const projectId = workspaces[0]?.projectId;
+          if (
+            !projectId ||
+            workspaces.some(
+              (workspace) =>
+                !workspace ||
+                workspace.archivedAt !== null ||
+                workspace.untrustedSource ||
+                workspace.projectId !== projectId,
+            )
+          )
+            return false;
+          return (await options.projectRegistry?.get(projectId))?.archivedAt === null;
+        },
+      });
+      if (result.changed && options.emitWorkspaceUpdatesForWorkspaceIds) {
+        try {
+          const previous = await agentStorage.get(result.previousLeadId);
+          const workspaceIds = [result.record.workspaceId, directoryId, previous?.workspaceId];
+          await options.emitWorkspaceUpdatesForWorkspaceIds(
+            new Set(workspaceIds.filter((id): id is string => Boolean(id))),
+          );
+        } catch (error) {
+          childLogger.warn(
+            { err: error },
+            "Could not refresh workspace lists after worker handoff",
+          );
+        }
+      }
+      return { content: [], structuredContent: { changed: result.changed } };
     },
   );
 

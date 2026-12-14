@@ -328,6 +328,18 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.manage",
   },
+  get_worker_handoff_offer: {
+    runtimeApproval: "session_scoped_read",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
+  accept_worker_handoff: {
+    runtimeApproval: "owner_delegated",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.manage",
+  },
   set_session_coordination_role: {
     group: "orchestration",
     scope: "agent",

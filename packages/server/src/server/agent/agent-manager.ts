@@ -5988,6 +5988,124 @@ export class AgentManager {
     return nextRecord;
   }
 
+  private ownerWorkerHandoffOffers = new WeakMap<
+    AgentSession,
+    {
+      workerId: string;
+      previousLeadId: string;
+      nextLeadId: string;
+      serverId: string;
+      expiresAt: number;
+    }
+  >();
+
+  async offerLocalWorkerHandoff(input: Parameters<AgentManager["handoffLocalWorker"]>[0]) {
+    if (!input.authorize()) throw Error("Only the owner can offer a worker handoff.");
+    const current = await this.resolveLocalWorkerHandoff(input);
+    if (
+      current.parentId !== input.previousLeadId ||
+      !(await input.sameActiveProject(current.workspaceIds))
+    )
+      throw Error("The worker and both Leads must belong to the same active project.");
+    const session = this.agents.get(input.nextLeadId)?.session;
+    if (!session || !input.authorize())
+      throw Error("Open the receiving Lead before offering a handoff.");
+    const { workerId, previousLeadId, nextLeadId, serverId } = input;
+    const expiresAt = Date.now() + 15 * 60_000;
+    this.ownerWorkerHandoffOffers.set(session, {
+      workerId,
+      previousLeadId,
+      nextLeadId,
+      serverId,
+      expiresAt,
+    });
+    return { expiresAt };
+  }
+
+  readLocalWorkerHandoffOffer(leadId: string, serverId: string) {
+    const session = this.agents.get(leadId)?.session;
+    const offer = session && this.ownerWorkerHandoffOffers.get(session);
+    return offer?.serverId === serverId &&
+      offer.nextLeadId === leadId &&
+      offer.expiresAt > Date.now()
+      ? { workerId: offer.workerId, expiresAt: new Date(offer.expiresAt).toISOString() }
+      : null;
+  }
+
+  async acceptLocalWorkerHandoff(input: {
+    workerId: string;
+    leadId: string;
+    serverId: string;
+    callerCurrent: () => boolean;
+    sameActiveProject: Parameters<AgentManager["handoffLocalWorker"]>[0]["sameActiveProject"];
+  }) {
+    const session = this.agents.get(input.leadId)?.session;
+    const offer = session && this.ownerWorkerHandoffOffers.get(session);
+    if (
+      !session ||
+      !offer ||
+      offer.workerId !== input.workerId ||
+      offer.serverId !== input.serverId
+    )
+      throw Error("There is no owner handoff offer for this worker in your current session.");
+    const authorize = () =>
+      input.callerCurrent() &&
+      this.agents.get(input.leadId)?.session === session &&
+      this.ownerWorkerHandoffOffers.get(session) === offer &&
+      Date.now() < offer.expiresAt;
+    const result = await this.handoffLocalWorker({
+      ...offer,
+      authorize,
+      sameActiveProject: input.sameActiveProject,
+    });
+    if (this.ownerWorkerHandoffOffers.get(session) === offer)
+      this.ownerWorkerHandoffOffers.delete(session);
+    return { ...result, previousLeadId: offer.previousLeadId };
+  }
+
+  // This proof deliberately never survives replacement of either provider session.
+  private workerHandoffReview = new WeakMap<
+    AgentSession,
+    {
+      leadSession: AgentSession;
+      leadId: string;
+      workerWorkspaceId: string;
+      leadWorkspaceId: string;
+      serverId: string;
+    }
+  >();
+
+  hasOwnerHandoffReadReview(workerId: string, leadId: string, serverId: string): boolean {
+    const worker = this.agents.get(workerId);
+    const lead = this.agents.get(leadId);
+    if (!worker?.session || !lead?.session || lead.metadata["paseo.coordination-role"] !== "lead")
+      return false;
+    const proof = this.workerHandoffReview.get(worker.session);
+    return Boolean(
+      proof &&
+      proof.leadId === leadId &&
+      proof.leadSession === lead.session &&
+      proof.serverId === serverId &&
+      proof.workerWorkspaceId === worker.workspaceId &&
+      proof.leadWorkspaceId === lead.workspaceId &&
+      getParentAgentIdFromLabels(worker.labels) === leadId &&
+      worker.labels[PARENT_SERVER_ID_LABEL] === serverId,
+    );
+  }
+
+  private rememberOwnerHandoffReadReview(input: Parameters<AgentManager["handoffLocalWorker"]>[0]) {
+    const worker = this.agents.get(input.workerId);
+    const lead = this.agents.get(input.nextLeadId);
+    if (!worker?.session || !lead?.session || !worker.workspaceId || !lead.workspaceId) return;
+    this.workerHandoffReview.set(worker.session, {
+      leadSession: lead.session,
+      leadId: input.nextLeadId,
+      workerWorkspaceId: worker.workspaceId,
+      leadWorkspaceId: lead.workspaceId,
+      serverId: input.serverId,
+    });
+  }
+
   /** Owner-directed reassignment of one existing idle worker. Never moves permission requests. */
   async handoffLocalWorker(input: {
     workerId: string;
@@ -5998,7 +6116,15 @@ export class AgentManager {
     sameActiveProject: (workspaceIds: readonly string[]) => Promise<boolean>;
   }): Promise<{ record: StoredAgentRecord; changed: boolean }> {
     return this.withProjectLeadLinkSnapshot(() =>
-      this.runLifecycleMutation(input.workerId, () => this.handoffLocalWorkerUnlocked(input)),
+      this.runLifecycleMutation(input.workerId, async () => {
+        this.assertNoWorkerHandoff(input.workerId);
+        this.workerHandoffs.add(input.workerId);
+        try {
+          return await this.handoffLocalWorkerUnlocked(input);
+        } finally {
+          this.workerHandoffs.delete(input.workerId);
+        }
+      }),
     );
   }
 
@@ -6020,6 +6146,7 @@ export class AgentManager {
     if (
       this.hasInFlightRun(input.workerId) ||
       this.hasPendingPermissions(input.workerId) ||
+      (live?.inFlightPermissionResponses.size ?? 0) > 0 ||
       (live && getParentAgentIdFromLabels(live.labels) !== input.previousLeadId)
     ) {
       throw Error(
@@ -6033,6 +6160,7 @@ export class AgentManager {
     });
     if (!result.record) throw Error("Worker record unavailable after handoff.");
     if (!result.live) this.dispatchStoredAgentState(result.record);
+    this.rememberOwnerHandoffReadReview(input);
     return { record: result.record, changed: true };
   }
 

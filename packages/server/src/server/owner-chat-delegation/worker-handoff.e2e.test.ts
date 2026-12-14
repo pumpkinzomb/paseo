@@ -75,6 +75,27 @@ test(
       expect((await owner.fetchAgent(worker.id))?.agent.labels["paseo.parent-agent-id"]).toBe(
         next.id,
       );
+      const offer = `/offer-worker-handoff ${worker.id} ${next.id}`;
+      await expect(
+        source.sendAgentMessage(original.id, offer, {
+          messageId: randomUUID(),
+          activeTurnBehavior: "queue",
+        }),
+      ).rejects.toThrow(/only the owner/i);
+      await owner.sendAgentMessage(original.id, "Summarize the documentation fixture.", {
+        messageId: randomUUID(),
+      });
+      await owner.waitForFinish(original.id, 15_000);
+      await send(owner, original.id, offer);
+      const serverId = owner.getLastServerInfoMessage()!.serverId;
+      const manager = host.daemon.agentManager;
+      expect(manager.readLocalWorkerHandoffOffer(original.id, serverId)).toMatchObject({
+        workerId: worker.id,
+      });
+      expect(manager.readLocalWorkerHandoffOffer(next.id, serverId)).toBeNull();
+      expect((await owner.fetchAgent(worker.id))?.agent.labels["paseo.parent-agent-id"]).toBe(
+        next.id,
+      );
     } finally {
       await Promise.allSettled([source.close(), owner.close()]);
       await host.close();

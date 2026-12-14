@@ -326,6 +326,7 @@ test.each(["cursor", "claude", "codex", "muse"] as const)(
 // Explicit expected entry-point behavior. Adding a built-in requires assigning it a route here.
 const BUILTIN_APPROVAL_MATRIX = {
   direct: [
+    "accept_worker_handoff",
     "acknowledge_management_outcome",
     "archive_agent",
     "archive_completed_workspace_checkout",
@@ -336,6 +337,7 @@ const BUILTIN_APPROVAL_MATRIX = {
     "get_agent_status",
     "get_home_lead_report_status",
     "get_own_context_status",
+    "get_worker_handoff_offer",
     "inspect_local_project",
     "inspect_provider",
     "inspect_schedule",

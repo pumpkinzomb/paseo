@@ -421,8 +421,166 @@ const createArgs = (provider: string, settings?: Record<string, unknown>) => ({
 });
 
 describe("agent MCP caller authorization policy", () => {
-  it("moves ordinary worker lineage under owner handoff without copying mode or pending approval", async () => {
+  it("adds a second managed Lead without unlinking the first", async () => {
     const h = await createHarness();
+    const labels = { "paseo.role": "assistant" };
+    const a = await h.spawn("claude", { labels });
+    const b = await h.spawn("claude", { labels });
+    const c = await h.spawn("claude", { labels });
+    for (const target of [b, c]) {
+      await h.agentManager.changeProjectLeadLink(
+        a.id,
+        { projectLeadId: target.id, linked: true },
+        () => true,
+        "native_owner",
+      );
+    }
+    expect(await h.agentManager.listLinkedProjectLeads(a.id)).toHaveLength(2);
+    await h.agentManager.changeProjectLeadLink(
+      a.id,
+      { projectLeadId: c.id, linked: false },
+      () => true,
+      "native_owner",
+    );
+    expect(await h.agentManager.listLinkedProjectLeads(a.id)).toHaveLength(1);
+    expect(await h.agentManager.listLinkedProjectLeads(a.id)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ agentId: b.id })]),
+    );
+  });
+
+  it("retains an explicitly owner-linked former Lead as a co-manager after ordinary handoff", async () => {
+    const h = await createHarness({ trustedLeadWorkspace: async () => true });
+    const labels = { "paseo.role": "assistant" };
+    const former = await h.spawn("claude", { labels });
+    const next = await h.spawn("claude", { labels });
+    const worker = await h.spawn("claude", { parentId: former.id });
+    const session = h.clients.claude.sessions[2]!;
+    await h.agentManager.changeProjectLeadLink(
+      former.id,
+      { projectLeadId: next.id, linked: true },
+      () => true,
+      "native_owner",
+    );
+    await h.agentManager.handoffLocalWorker({
+      workerId: worker.id,
+      previousLeadId: former.id,
+      nextLeadId: next.id,
+      serverId: "srv_local",
+      authorize: () => true,
+      sameActiveProject: async () => true,
+    });
+    type Options = Parameters<typeof createPaseoToolCatalog>[0];
+    const catalog = (agentId: string) =>
+      h.catalogFor(agentId, {
+        agentCallerBound: true,
+        serverId: "srv_local",
+        workspaceRegistry: {
+          get: async (workspaceId: string) => ({
+            workspaceId,
+            projectId: "docs",
+            archivedAt: null,
+          }),
+        } as unknown as NonNullable<Options["workspaceRegistry"]>,
+        projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as NonNullable<
+          Options["projectRegistry"]
+        >,
+        daemonConfigStore: {
+          get: () => ({ projectWorkerDelegation: { docs: true } }),
+        } as NonNullable<Options["daemonConfigStore"]>,
+      });
+    for (const [manager, requestId] of [
+      [former, "linked-read"],
+      [next, "direct-read"],
+    ] as const) {
+      session.requestPermission(requestId, (permission) => {
+        markRuntimePaseoDelegablePermission(permission, session.config, "paseo", "list_workspaces");
+      });
+      await expect(
+        catalog(manager.id).executeTool("review_remote_permission", {
+          agentId: worker.id,
+          requestId,
+          decision: "allow",
+        }),
+      ).resolves.toMatchObject({ structuredContent: { success: true } });
+    }
+    session.requestPermission("shared-read", (permission) => {
+      markRuntimePaseoDelegablePermission(permission, session.config, "paseo", "list_workspaces");
+    });
+    const results = await Promise.allSettled(
+      [former, next].map((manager) =>
+        catalog(manager.id).executeTool("review_remote_permission", {
+          agentId: worker.id,
+          requestId: "shared-read",
+          decision: "allow",
+        }),
+      ),
+    );
+    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+    expect(session.responded.map(({ requestId }) => requestId)).toEqual([
+      "linked-read",
+      "direct-read",
+      "shared-read",
+    ]);
+  });
+
+  it("lets only the offered Lead accept an exact owner worker handoff once", async () => {
+    const h = await createHarness();
+    const from = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });
+    const to = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });
+    const unrelated = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });
+    const worker = await h.spawn("claude", { parentId: from.id });
+    const request = {
+      serverId: "srv_local",
+      workerId: worker.id,
+      previousLeadId: from.id,
+      nextLeadId: to.id,
+      authorize: () => true,
+      sameActiveProject: async () => true,
+    };
+    type Options = Parameters<typeof createPaseoToolCatalog>[0];
+    const catalog = (agentId: string, bound = true) =>
+      h.catalogFor(agentId, {
+        agentCallerBound: bound,
+        serverId: request.serverId,
+        workspaceRegistry: {
+          get: async (workspaceId: string) => ({
+            workspaceId,
+            projectId: "docs",
+            archivedAt: null,
+          }),
+        } as unknown as NonNullable<Options["workspaceRegistry"]>,
+        projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as NonNullable<
+          Options["projectRegistry"]
+        >,
+      });
+    const accept = (leadId: string, workerId = worker.id, bound = true) =>
+      catalog(leadId, bound).executeTool("accept_worker_handoff", { workerId });
+    await expect(accept(to.id)).rejects.toThrow(/no owner handoff offer/i);
+    await expect(h.agentManager.offerLocalWorkerHandoff(request)).resolves.toHaveProperty(
+      "expiresAt",
+    );
+    await expect(catalog(to.id).executeTool("get_worker_handoff_offer", {})).resolves.toMatchObject(
+      {
+        structuredContent: { offer: { workerId: worker.id } },
+      },
+    );
+    await expect(
+      catalog(unrelated.id).executeTool("get_worker_handoff_offer", {}),
+    ).resolves.toMatchObject({
+      structuredContent: { offer: null },
+    });
+    await expect(accept(unrelated.id)).rejects.toThrow();
+    await expect(accept(to.id, randomUUID())).rejects.toThrow();
+    await expect(accept(to.id, worker.id, false)).rejects.toThrow();
+    expect(h.agentManager.getAgent(worker.id)?.labels[PARENT_AGENT_ID_LABEL]).toBe(from.id);
+    await expect(accept(to.id)).resolves.toMatchObject({ structuredContent: { changed: true } });
+    expect(h.agentManager.getAgent(worker.id)?.labels[PARENT_AGENT_ID_LABEL]).toBe(to.id);
+    await expect(accept(to.id)).rejects.toThrow(/no owner handoff offer/i);
+    expect(h.enqueued).toEqual([]);
+  });
+
+  it("moves ordinary worker lineage under owner handoff without copying mode or pending approval", async () => {
+    const h = await createHarness({ trustedLeadWorkspace: async () => true });
     const from = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });
     const to = await h.spawn("claude");
     await h.agentManager.setSessionCoordinationRole(to.id, "lead", () => true);
@@ -460,6 +618,46 @@ describe("agent MCP caller authorization policy", () => {
     expect(h.agentManager.hasPendingPermissions(worker.id)).toBe(false);
     expect(session.responded).toEqual([
       { requestId: "fixture-pending", response: { behavior: "deny" } },
+    ]);
+    type Options = Parameters<typeof createPaseoToolCatalog>[0];
+    const catalog = (agentId: string, authorizedProject = true) =>
+      h.catalogFor(agentId, {
+        agentCallerBound: true,
+        serverId: request.serverId,
+        workspaceRegistry: {
+          get: async (workspaceId: string) => ({
+            workspaceId,
+            projectId: "docs",
+            archivedAt: null,
+          }),
+        } as unknown as NonNullable<Options["workspaceRegistry"]>,
+        projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as NonNullable<
+          Options["projectRegistry"]
+        >,
+        daemonConfigStore: {
+          get: () => ({ projectWorkerDelegation: { docs: authorizedProject } }),
+        } as NonNullable<Options["daemonConfigStore"]>,
+      });
+    session.requestPermission("new-read", (permission) => {
+      markRuntimePaseoDelegablePermission(permission, session.config, "paseo", "list_workspaces");
+    });
+    session.requestPermission("native-shell");
+    const review = (id: string, requestId: string, authorizedProject = true) =>
+      catalog(id, authorizedProject).executeTool("review_remote_permission", {
+        agentId: worker.id,
+        requestId,
+        decision: "allow",
+      });
+    await expect(review(from.id, "new-read")).rejects.toThrow();
+    await expect(review(to.id, "new-read", false)).rejects.toThrow();
+    await expect(review(to.id, "native-shell")).rejects.toThrow();
+    await expect(review(to.id, "new-read")).resolves.toMatchObject({
+      structuredContent: { success: true },
+    });
+    await expect(review(to.id, "new-read")).rejects.toThrow(/no longer current/i);
+    expect(session.responded.map(({ requestId }) => requestId)).toEqual([
+      "fixture-pending",
+      "new-read",
     ]);
   });
 

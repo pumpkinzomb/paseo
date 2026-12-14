@@ -131,7 +131,10 @@ import {
   parseRemoteProjectCreate,
   resolveRemoteProjectHost,
 } from "./owner-chat-delegation/remote-project-create.js";
-import { parseOwnerWorkerHandoff } from "./owner-chat-delegation/worker-handoff.js";
+import {
+  isOwnerWorkerHandoffCommand,
+  parseOwnerWorkerHandoff,
+} from "./owner-chat-delegation/worker-handoff.js";
 import { parseOwnerChatDelegationIntent } from "./owner-chat-delegation/intent.js";
 import { grantConnectedOwnerChat } from "./owner-chat-delegation/connected.js";
 import {
@@ -14608,7 +14611,7 @@ export class Session {
       const requestSignal = this.delivery.requestSignal;
       requestSignal.throwIfAborted();
       const remoteProjectCommand = isRemoteProjectCreateCommand(msg.text);
-      const workerHandoffCommand = /^\/handoff-worker(?:\s|$)/iu.test(msg.text.trimStart());
+      const workerHandoffCommand = isOwnerWorkerHandoffCommand(msg.text);
       const chatDelegation =
         !msg.sourceAgentId &&
         !msg.sourceAgentServerId &&
@@ -14755,16 +14758,32 @@ export class Session {
             this.authorization.allowsInbound(msg);
           if (!authorize() || !this.serverId)
             throw Error("Only the owner can hand off a local worker.");
-          const { workerId, previousLeadId } = parseOwnerWorkerHandoff(msg.text);
+          const { workerId, previousLeadId, offer } = parseOwnerWorkerHandoff(msg.text);
           await guardedBeforeDispatch();
-          const result = await this.agentManager.handoffLocalWorker({
+          const handoff = {
             workerId,
             previousLeadId,
             nextLeadId: agentId,
             serverId: this.serverId,
             authorize,
-            sameActiveProject: (workspaceIds) => this.checkWorkerHandoffProject(workspaceIds),
-          });
+            sameActiveProject: (workspaceIds: readonly string[]) =>
+              this.checkWorkerHandoffProject(workspaceIds),
+          };
+          if (offer) {
+            await this.agentManager.offerLocalWorkerHandoff(handoff);
+            await this.agentManager.appendTimelineItem(agentId, {
+              type: "user_message",
+              text: msg.text,
+              clientMessageId: msg.messageId,
+              confirmedPlainUserText: true,
+            });
+            await this.agentManager.appendTimelineItem(agentId, {
+              type: "assistant_message",
+              text: `이 리드가 서브 ${workerId}를 인계받도록 15분 동안 허용했어. 준비되면 accept_worker_handoff로 받을 수 있어. 아직 담당은 바뀌지 않았어.`,
+            });
+            return;
+          }
+          const result = await this.agentManager.handoffLocalWorker(handoff);
           const affected = await Promise.all([
             this.resolveDelegationRootWorkspaceId(previousLeadId),
             this.resolveDelegationRootWorkspaceId(agentId),
@@ -15293,6 +15312,7 @@ export class Session {
       };
       if (
         !remoteProjectCommand &&
+        !workerHandoffCommand &&
         !chatDelegation &&
         !heartbeatIntent &&
         (msg.sourceAgentId || requested === "queue")
