@@ -7571,6 +7571,75 @@ test("reopening a closed agent keeps metadata saved while the loader was reading
   expect((await storage.get(agentId))?.metadata).toEqual({ first: 1, second: 2 });
 });
 
+test("archiveReplacedConversation requires exact verified replacement and preserves children", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-replacement-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    logger,
+  });
+  const create = (title: string, labels?: Record<string, string>) =>
+    manager.createAgent({ provider: "codex", cwd: workdir, title }, undefined, {
+      workspaceId: "replacement-workspace",
+      labels,
+    });
+  const source = await create("Source");
+  const replacement = await create("Replacement");
+  const child = await create("Child", { [PARENT_AGENT_ID_LABEL]: source.id });
+  const sourceRecord = await storage.get(source.id);
+  expect(sourceRecord).toBeTruthy();
+  const proof = {
+    sourceAgentId: source.id,
+    replacementAgentId: replacement.id,
+    sourceUpdatedAt: sourceRecord!.updatedAt,
+    workspaceId: "replacement-workspace",
+  };
+  await expect(manager.archiveReplacedConversation(source.id, async () => null)).rejects.toThrow(
+    "No verified conversation replacement",
+  );
+  await expect(
+    manager.archiveReplacedConversation(source.id, async () => ({
+      ...proof,
+      sourceUpdatedAt: "2000-01-01T00:00:00.000Z",
+    })),
+  ).rejects.toThrow("changed");
+  await expect(
+    manager.archiveReplacedConversation(source.id, async () => ({
+      ...proof,
+      replacementAgentId: source.id,
+    })),
+  ).rejects.toThrow("No verified conversation replacement");
+  const head = await manager.fetchTimeline(source.id, { direction: "tail", limit: 0 });
+  const sourceHead = {
+    epoch: head.epoch,
+    endSeq: head.endSeq,
+    retirementCount: head.retirementCount,
+  };
+  await expect(
+    manager.archiveReplacedConversation(source.id, async () => ({
+      ...proof,
+      sourceHead: { ...sourceHead, epoch: "previous-epoch" },
+    })),
+  ).rejects.toThrow("history changed");
+  manager.setQueuedFollowUpHook({
+    hasReadyFollowUp: () => true,
+    onForegroundTurnFinalized: () => {},
+  });
+  await expect(manager.archiveReplacedConversation(source.id, async () => proof)).rejects.toThrow(
+    "active work",
+  );
+  manager.setQueuedFollowUpHook(null);
+  expect((await storage.get(source.id))?.archivedAt).toBeFalsy();
+  const result = await manager.archiveReplacedConversation(source.id, async () => ({
+    ...proof,
+    sourceHead,
+  }));
+  expect((await storage.get(source.id))?.archivedAt).toBe(result.archivedAt);
+  expect((await storage.get(child.id))?.archivedAt).toBeFalsy();
+  expect((await storage.get(replacement.id))?.archivedAt).toBeFalsy();
+});
+
 test("detachAgent removes relationship lifecycle labels from a live agent and emits state", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-detach-live-"));
   const storagePath = join(workdir, "agents");

@@ -139,6 +139,7 @@ function resolveDraftCreateConfig(input: {
 
 async function submitDraftCreateRequest(input: {
   forkRole?: "lead";
+  conversationReplacementReceipt?: string;
   draftId: string;
   attempt: { clientMessageId: string };
   text: string;
@@ -198,6 +199,9 @@ async function submitDraftCreateRequest(input: {
     config,
     workspaceId,
     ...forkRoleLabels(input.forkRole),
+    ...(input.conversationReplacementReceipt
+      ? { conversationReplacementReceipt: input.conversationReplacementReceipt }
+      : {}),
     initialPrompt: text,
     clientMessageId: attempt.clientMessageId,
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
@@ -472,6 +476,7 @@ export function WorkspaceDraftComposer({
         return submitDraftCreateRequest({
           draftId,
           forkRole: draftSetup?.forkRole,
+          conversationReplacementReceipt: draftSetup?.conversationReplacementReceipt,
           attempt,
           text,
           images,

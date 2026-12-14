@@ -72,6 +72,17 @@ import { buildStringCommandShellInvocation } from "../../../utils/string-command
 import { asInternals } from "../../test-utils/class-mocks.js";
 import * as spawnUtils from "../../../utils/spawn.js";
 
+function waitForPermissionCard<T extends { type: string }>(events: T[]) {
+  return vi.waitFor(() => {
+    const pending = events.find(
+      (event): event is Extract<T, { type: "permission_requested" }> =>
+        event.type === "permission_requested",
+    );
+    expect(pending).toBeDefined();
+    return pending;
+  });
+}
+
 describe("buildACPClientCapabilities", () => {
   test("enables terminal execution on the host while keeping filesystem operations with the agent by default", () => {
     expect(buildACPClientCapabilities()).toEqual({
@@ -1676,6 +1687,54 @@ describe("ACPAgentSession Zed parity", () => {
     });
   });
 
+  test.each(["completed", "failed"] as const)(
+    "does not recreate an approval for an exact Cursor shell call that is already %s",
+    async (status) => {
+      const session = createSessionWithConfig({ usageProvider: "cursor" });
+      const internals = asInternals<ACPSessionInternals>(session);
+      internals.sessionId = "session-1";
+      internals.activeForegroundTurnId = "turn-1";
+      const options = [
+        { optionId: "once", name: "Allow once", kind: "allow_once" },
+        { optionId: "reject", name: "Reject", kind: "reject_once" },
+      ] as const;
+      const tool = {
+        toolCallId: "tool-1",
+        title: "Copy fixture",
+        kind: "execute",
+      } as const;
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          ...tool,
+          status,
+          rawInput: { command: "cp notes.txt copy.txt" },
+        },
+      });
+      const request = (toolCallId: string) =>
+        session.requestPermission({
+          sessionId: "session-1",
+          toolCall: { ...tool, toolCallId, status: "pending" },
+          options: [...options],
+        });
+      const late = request("tool-1");
+      const pending = session.getPendingPermissions();
+      // Clean up if this test runs against code without the cancellation.
+      if (pending[0]) await session.respondToPermission(pending[0].id, { behavior: "deny" });
+      expect(pending).toHaveLength(0);
+      await expect(late).resolves.toEqual({ outcome: { outcome: "cancelled" } });
+
+      const newCall = request("tool-2");
+      const [card] = session.getPendingPermissions();
+      expect(card).toBeDefined();
+      await session.respondToPermission(card!.id, { behavior: "deny" });
+      await expect(newCall).resolves.toEqual({
+        outcome: { outcome: "selected", optionId: "reject" },
+      });
+    },
+  );
+
   test.each([
     "allowed",
     "ungranted",
@@ -1748,11 +1807,7 @@ describe("ACPAgentSession Zed parity", () => {
       });
       expect(events.some((event) => event.type === "permission_requested")).toBe(false);
     } else {
-      const card = await vi.waitFor(() => {
-        const pending = events.find((event) => event.type === "permission_requested");
-        expect(pending).toBeDefined();
-        return pending;
-      });
+      const card = await waitForPermissionCard(events);
       if (!card) throw new Error("Expected permission card");
       await session.respondToPermission(card.request.id, { behavior: "deny" });
       await expect(response).resolves.toEqual({
@@ -1951,11 +2006,7 @@ describe("ACPAgentSession Zed parity", () => {
         expect(linkedLeadToolReview(session.getPendingPermissions()[0]!)).toEqual(
           bound && tool === "list_terminals" ? { allow: "once", deny: "deny" } : undefined,
         );
-        const card = await vi.waitFor(() => {
-          const pending = events.find((event) => event.type === "permission_requested");
-          expect(pending).toBeDefined();
-          return pending;
-        });
+        const card = await waitForPermissionCard(events);
         if (card?.type !== "permission_requested") throw new Error("Expected permission request");
         await session.respondToPermission(card.request.id, { behavior: "deny" });
         await expect(result).resolves.toEqual({

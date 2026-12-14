@@ -1,5 +1,6 @@
 import { retiredDelegatedTask as isRetiredDelegatedTask } from "@/components/sidebar/task-lifecycle";
-import { Archive, Trash2 } from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
+import Trash2 from "lucide-react-native/icons/trash-2";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { useDeleteWorkspaceSessions } from "@/hooks/use-delete-workspace-sessions";
@@ -16,7 +17,7 @@ import { WorkspaceTabContextMenuContent } from "@/screens/workspace/workspace-ta
 import { useSidebarLeadTabMenu } from "./use-sidebar-lead-tab-menu";
 import { openWorkspaceTargetAtLocation } from "@/workspace-tabs/open-beside";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
-import { useCallback, useMemo, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useMemo, type ComponentProps } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -140,8 +141,8 @@ export function SidebarRoomLeads({
       if (!assistantTree) return [];
       const workspaces = state.sessions[serverId]?.workspaces;
       return placements
-        .filter(({ workspaceId }) => workspaces?.get(workspaceId)?.workspacePurpose === "source")
-        .map(({ workspaceId }) => workspaceId);
+        .filter((item) => workspaces?.get(item.workspaceId)?.workspacePurpose === "source")
+        .map((item) => item.workspaceId);
     }),
   );
   const workspaceWork = placements
@@ -229,23 +230,25 @@ export function SidebarRoomLeads({
         );
       })
     : [];
-  const recovery = assistantTree ? (
-    recoveryRows.length > 0 && (
-      <View testID={`sidebar-room-recovery-${serverId}:${workspaceId}`}>{recoveryRows}</View>
-    )
-  ) : partition.unassigned.length > 0 || archivedSubSessions.length > 0 ? (
-    <SidebarSubSessionGroup
-      serverId={serverId}
-      parentKey={`${serverId}:${workspaceId}`}
-      parentName={parentName}
-      subSessions={partition.unassigned.map((item) => item.placement)}
-      archivedSubSessions={archivedSubSessions}
-      workspaceEntriesByKey={entries}
-      renderRow={renderRow}
-      strictWorkspaceScope
-      allowBulkDeletion={false}
-    />
-  ) : null;
+  const legacyRecovery =
+    partition.unassigned.length > 0 || archivedSubSessions.length > 0 ? (
+      <SidebarSubSessionGroup
+        serverId={serverId}
+        parentKey={`${serverId}:${workspaceId}`}
+        parentName={parentName}
+        subSessions={partition.unassigned.map((item) => item.placement)}
+        archivedSubSessions={archivedSubSessions}
+        workspaceEntriesByKey={entries}
+        renderRow={renderRow}
+        strictWorkspaceScope
+        allowBulkDeletion={false}
+      />
+    ) : null;
+  const recovery = assistantTree
+    ? recoveryRows.length > 0 && (
+        <View testID={`sidebar-room-recovery-${serverId}:${workspaceId}`}>{recoveryRows}</View>
+      )
+    : legacyRecovery;
   return (
     <>
       {query.available ? (
@@ -676,13 +679,11 @@ function LeadWorkRow({
       return false;
     const layout = state.layoutByWorkspace[key];
     const pane = layout ? findPaneById(layout.root, layout.focusedPaneId) : null;
-    return (
-      pane?.tabs.some(
-        (tab) =>
-          tab.tabId === pane.focusedTabId &&
-          tab.target.kind === "agent" &&
-          tab.target.agentId === agentId,
-      ) ?? false
+    return (layout ? collectAllTabs(layout.root) : []).some(
+      (tab) =>
+        tab.tabId === pane?.focusedTabId &&
+        tab.target.kind === "agent" &&
+        tab.target.agentId === agentId,
     );
   });
   const archiveSubagent = useArchiveSubagent();
@@ -705,13 +706,14 @@ function LeadWorkRow({
   const canArchive = !agent.archivedAt;
   const deleteLabel = t("sessionRecordDeletion.title");
   const archiveLabel = t("subagents.archiveAction", { label });
+  const accessibilityState = useMemo(() => ({ selected }), [selected]);
   return (
     <View style={[styles.row, selected && styles.selected]}>
       <ContextMenu>
         <ContextMenuTrigger
           onPress={open}
           accessibilityRole="button"
-          accessibilityState={{ selected }}
+          accessibilityState={accessibilityState}
           aria-selected={selected}
           enabled={canArchive || Boolean(remove)}
           style={styles.title}

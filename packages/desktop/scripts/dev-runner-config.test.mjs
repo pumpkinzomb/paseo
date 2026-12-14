@@ -14,7 +14,9 @@ describe("desktop dev process ownership", () => {
     const devScript = readFileSync(new URL("./dev.sh", import.meta.url), "utf8");
 
     expect(paseoConfig.scripts.desktop.command).toContain("exec ./packages/desktop/scripts/dev.sh");
-    expect(devScript).toContain('npm --prefix "$DESKTOP_DIR" run build:main');
+    expect(devScript).toContain(
+      'node "$ROOT_DIR/scripts/task-pnpm.mjs" --dir "$DESKTOP_DIR" run build:main',
+    );
     expect(devScript).toContain('exec node "$SCRIPT_DIR/dev-runner.mjs"');
   });
 

@@ -2900,8 +2900,14 @@ function createToolCatalog(
         destination === options.serverId && options.agentCallerBound && !options.voiceOnly
           ? workerWorkspaceReads(agentManager).find(callerAgentId, readTarget)
           : null;
-      const readerIsCurrent = async () =>
-        inherited ? workerReadBindingCurrent(inherited) : authenticatedProjectLeadForDelegation();
+      const readerIsCurrent = async () => {
+        if (inherited) return workerReadBindingCurrent(inherited);
+        // The exact local owner grant belongs to the bound session, not its
+        // current coordination role. Remote link authority is unchanged.
+        return destination === options.serverId
+          ? authenticatedProjectParticipant()
+          : authenticatedProjectLeadForDelegation();
+      };
       if (!(await readerIsCurrent()))
         throw new PaseoToolInputError("No current read scope for this Lead or assigned worker.");
       const principal = inherited?.leadId ?? callerAgentId;
@@ -3062,10 +3068,12 @@ function createToolCatalog(
         !control ||
         !callerAgentId ||
         scope !== "agent" ||
-        !(await authenticatedProjectLeadForDelegation())
+        !(await (destination === options.serverId
+          ? authenticatedProjectParticipant()
+          : authenticatedProjectLeadForDelegation()))
       )
         throw new PaseoToolInputError(
-          "An authenticated Lead and exact workspace execution grant are required.",
+          "An authenticated session and exact workspace execution grant are required.",
         );
       const reply = await control.runForBoundAgent(
         callerAgentId,
@@ -3075,6 +3083,8 @@ function createToolCatalog(
         },
         async (credential, granted) => {
           if (destination === options.serverId) {
+            if (!(await authenticatedProjectParticipant()))
+              throw new PaseoToolInputError("The bound session is no longer current.");
             if (!projectRegistry || !workspaceRegistry || !workspaceScripts)
               throw new PaseoToolInputError(
                 "Registered workspace scripts are unavailable on this host.",
@@ -3154,15 +3164,19 @@ function createToolCatalog(
     async ({ serverId, projectId, workspaceId, query }, context) => {
       const destination = serverId ?? options.serverId;
       const { delegatedOperationControl: control, projectRegistry, workspaceRegistry } = options;
+      const callerIsCurrent =
+        destination === options.serverId
+          ? authenticatedProjectParticipant
+          : authenticatedProjectLeadForDelegation;
       if (
         !destination ||
         !control ||
         !callerAgentId ||
         scope !== "agent" ||
-        !(await authenticatedProjectLeadForDelegation())
+        !(await callerIsCurrent())
       )
         throw new PaseoToolInputError(
-          "An authenticated Lead and exact project edit grant are required.",
+          "An authenticated session and exact project edit grant are required.",
         );
       const reply = await control.runForBoundAgent(
         callerAgentId,
@@ -3198,7 +3212,7 @@ function createToolCatalog(
                       );
                     return pin;
                   },
-                  assertCallerCurrent: authenticatedProjectLeadForDelegation,
+                  assertCallerCurrent: callerIsCurrent,
                 },
                 { projectId, workspaceId },
                 query,
@@ -3743,6 +3757,13 @@ function createToolCatalog(
   );
 
   async function authenticatedProjectLeadForDelegation(): Promise<boolean> {
+    const caller = callerAgentId && agentManager.getAgent(callerAgentId);
+    return Boolean(
+      caller && isIndependentLead(caller) && (await authenticatedProjectParticipant()),
+    );
+  }
+
+  async function authenticatedProjectParticipant(): Promise<boolean> {
     if (
       !options.agentCallerBound ||
       !callerAgentId ||
@@ -3752,7 +3773,14 @@ function createToolCatalog(
     )
       return false;
     const caller = agentManager.getAgent(callerAgentId);
-    if (!caller?.workspaceId || caller.owner || !isIndependentLead(caller)) return false;
+    if (
+      !caller?.workspaceId ||
+      caller.owner ||
+      caller.internal ||
+      caller.background ||
+      caller.lifecycle === "closed"
+    )
+      return false;
     const workspace = await options.workspaceRegistry?.get(caller.workspaceId);
     if (!workspace || workspace.archivedAt !== null || workspace.untrustedSource) return false;
     const project = await options.projectRegistry?.get(workspace.projectId);
@@ -5187,12 +5215,41 @@ function createToolCatalog(
     );
   }
 
+  if (scope === "agent" && callerAgentId && options.agentCallerBound) {
+    registerTool(
+      "set_session_coordination_role",
+      {
+        title: "Change your current session's coordination role",
+        description:
+          "When your assigned objective calls for it, change this same session to Lead or Worker. The conversation, parent relationship, work and authorizations stay unchanged. This cannot change another session or grant any permission.",
+        inputSchema: z.object({ role: z.enum(["lead", "worker"]) }).strict(),
+        outputSchema: { agentId: z.string(), coordinationRole: z.enum(["lead", "worker"]) },
+      },
+      async ({ role }, context) => {
+        const self = agentManager.getAgent(callerAgentId);
+        if (!self?.session || context.signal?.aborted || !(await authenticatedProjectParticipant()))
+          throw new PaseoToolInputError("An active authenticated project session is required.");
+        const updated = await agentManager.setSessionCoordinationRole(callerAgentId, role, () => {
+          const current = agentManager.getAgent(callerAgentId);
+          return (
+            !context.signal?.aborted &&
+            current?.session === self.session &&
+            current?.workspaceId === self.workspaceId
+          );
+        });
+        return { content: [], structuredContent: { agentId: updated.id, coordinationRole: role } };
+      },
+    );
+  } else {
+    builtinNames.add("set_session_coordination_role");
+  }
+
   registerTool(
     "list_project_leads",
     {
       title: "List managed project leads",
       description:
-        "List independent project leads linked to you, whether you created them or the owner linked them. Use their agentId and, for remote leads, their serverId with send_agent_prompt to delegate a project objective; each lead manages its own workers. These links do not grant new access or approvals.",
+        "List project Leads linked to you, including local children promoted to Lead without changing sessions. For ordinary assignments use the listed agentId with send_agent_prompt and notifyOnFinish; for remote Leads include serverId. A promoted role alone does not create an owner link or grant access.",
       inputSchema: {},
       outputSchema: {
         leads: z.array(
@@ -5209,7 +5266,10 @@ function createToolCatalog(
     async (_args, context) => {
       if (!callerAgentId)
         throw new PaseoToolInputError("This tool requires an agent-scoped session.");
-      const local = await agentManager.listLinkedProjectLeads(callerAgentId);
+      const local = await agentManager.listCoordinationProjectLeads(
+        callerAgentId,
+        options.serverId,
+      );
       const saved = options.agentCallerBound
         ? await agentManager.listRememberedRemoteProjectLeads(callerAgentId)
         : [];

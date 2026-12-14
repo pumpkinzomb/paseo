@@ -1,7 +1,10 @@
+import { useRef, useState } from "react";
 import { View } from "react-native";
-import { Pencil, RotateCw } from "lucide-react-native";
+import Pencil from "lucide-react-native/icons/pencil";
+import RotateCw from "lucide-react-native/icons/rotate-cw";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { DensityIcon } from "@/components/ui/density-icon";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -34,6 +37,7 @@ interface Props {
   editSupported: boolean;
   omitSupported: boolean;
   rerollSupported: boolean;
+  branchReroll?: () => Promise<void>;
 }
 
 const ignoreUnavailableAction = () => {};
@@ -92,12 +96,13 @@ function supportedActions(props: Props) {
   const canEdit =
     postTool || Boolean(props.editSupported && capabilities?.supportsOmitLatestAssistantResponse);
   const canReroll = Boolean(
-    props.rerollSupported &&
-    capabilities?.supportsSampleLatestAssistantAlternative &&
-    (capabilities.supportsOmitLatestAssistantResponse ||
-      capabilities.supportsAdoptNativeAssistantAlternative) &&
-    props.provider &&
-    (props.runtimeModel ?? props.model),
+    props.branchReroll ||
+    (props.rerollSupported &&
+      capabilities?.supportsSampleLatestAssistantAlternative &&
+      (capabilities.supportsOmitLatestAssistantResponse ||
+        capabilities.supportsAdoptNativeAssistantAlternative) &&
+      props.provider &&
+      (props.runtimeModel ?? props.model)),
   );
   return { canEdit, canReroll, canOmit, postTool };
 }
@@ -195,7 +200,8 @@ function ReadyAnswerActions(
             allowPostTool={postTool ? true : undefined}
           />
         ) : null}
-        {target ? (
+        {props.branchReroll ? <BranchRerollButton reroll={props.branchReroll} /> : null}
+        {!props.branchReroll && target ? (
           <LatestAssistantRerollButton
             key={target.identity}
             client={client}
@@ -227,6 +233,33 @@ function ReadyAnswerActions(
         ) : null}
       </View>
     </View>
+  );
+}
+
+function BranchRerollButton({ reroll }: { reroll: () => Promise<void> }) {
+  const { t } = useTranslation();
+  const running = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const press = useStableEvent(async () => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    try {
+      await reroll();
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  });
+  return (
+    <ToolbarButton
+      label={t("rewind.actions.reroll")}
+      disabled={busy}
+      onPress={press}
+      testID="branch-reroll-answer"
+    >
+      <DensityIcon icon={RotateCw} size="sm" color="foregroundMuted" />
+    </ToolbarButton>
   );
 }
 

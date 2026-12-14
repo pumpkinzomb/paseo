@@ -2476,15 +2476,17 @@ export const RemoteWorkspaceTaskProofRequestSchema = z.strictObject({
   bindingId: z.string().regex(/^[a-f0-9-]{32,64}$/u),
   leadAgentId: z.uuid(),
 });
-export const RemoteWorkspaceTaskDispatchRequestSchema = RemoteWorkspaceTaskProofRequestSchema.extend({
-  type: z.literal("workspace.task.observe.dispatch.request"),
-  assignmentId: z.uuid(),
-  prompt: z.string().trim().min(1).max(16000),
-});
-export const RemoteWorkspaceTaskOutcomesSubscribeRequestSchema = RemoteWorkspaceTaskProofRequestSchema.extend({
-  type: z.literal("workspace.task.observe.outcomes.subscribe.request"),
-  assignmentId: z.uuid(),
-});
+export const RemoteWorkspaceTaskDispatchRequestSchema =
+  RemoteWorkspaceTaskProofRequestSchema.extend({
+    type: z.literal("workspace.task.observe.dispatch.request"),
+    assignmentId: z.uuid(),
+    prompt: z.string().trim().min(1).max(16000),
+  });
+export const RemoteWorkspaceTaskOutcomesSubscribeRequestSchema =
+  RemoteWorkspaceTaskProofRequestSchema.extend({
+    type: z.literal("workspace.task.observe.outcomes.subscribe.request"),
+    assignmentId: z.uuid(),
+  });
 export const RemoteWorkspaceTaskOutcomesSubscribeResponseSchema = z.strictObject({
   type: z.literal("workspace.task.observe.outcomes.subscribe.response"),
   payload: z.strictObject({
@@ -2568,10 +2570,14 @@ export const DelegatedWorkspaceFilesResultSchema = z.discriminatedUnion("kind", 
   z.strictObject({
     kind: z.literal("list"),
     relativePath: z.string(),
-    entries: z.array(z.strictObject({
-      name: z.string(),
-      kind: z.enum(["directory", "file"]),
-    })).max(24),
+    entries: z
+      .array(
+        z.strictObject({
+          name: z.string(),
+          kind: z.enum(["directory", "file"]),
+        }),
+      )
+      .max(24),
     nextOffset: z.number().int().nullable(),
   }),
   z.strictObject({
@@ -2634,16 +2640,18 @@ export const DelegatedAgentProviderSwitchRequestSchema = z
     text: z.string().trim().min(1).max(12000),
   })
   .strict();
-export const OwnerChatNativeCardSchema = z.object({
-  kind: z.literal("native_card"),
-  agentId: z.string().uuid(),
-  requestId: z.string().uuid(),
-  workspaceId: z.string().min(1).max(128),
-  rootAgentId: z.string().uuid(),
-  rootWorkspaceId: z.string().min(1).max(128),
-  actionId: z.string().min(1).max(256),
-  behavior: z.enum(["allow", "deny"]),
-}).strict();
+export const OwnerChatNativeCardSchema = z
+  .object({
+    kind: z.literal("native_card"),
+    agentId: z.string().uuid(),
+    requestId: z.string().uuid(),
+    workspaceId: z.string().min(1).max(128),
+    rootAgentId: z.string().uuid(),
+    rootWorkspaceId: z.string().min(1).max(128),
+    actionId: z.string().min(1).max(256),
+    behavior: z.enum(["allow", "deny"]),
+  })
+  .strict();
 export const DelegatedOperationControlRequestSchema = z
   .object({
     type: z.literal("delegated.operation.control.request"),
@@ -2809,6 +2817,7 @@ export const CreateAgentRequestMessageSchema = z.object({
 export const AgentCreateRequestSchema = CreateAgentRequestMessageSchema.extend({
   type: z.literal("agent.create.request"),
   independentProjectLead: z.literal(true).optional(),
+  conversationReplacementReceipt: z.uuid().optional(),
   delegationProjectId: z
     .string()
     .regex(/^prj_[a-zA-Z0-9_-]{1,156}$/)
@@ -3126,6 +3135,7 @@ export const AgentForkContextRequestMessageSchema = z.object({
   boundaryCursor: AgentTimelineCursorSchema.optional(),
   boundaryMessageId: z.string().optional(),
   boundaryMode: z.literal("before_user_message").optional(),
+  replaceOriginal: z.union([z.literal(true), z.literal("after_reply")]).optional(),
   requestId: z.string(),
 });
 
@@ -3526,12 +3536,15 @@ export const AgentPermissionResponseMessageSchema = z.object({
   requestId: z.string(),
   response: AgentPermissionResponseSchema,
   ownerChatApprovalWorkspace: z.string().min(1).optional(),
-  ownerChatLink: z.object({
-    serverId: z.string().min(1).max(128),
-    managerId: z.string().uuid(),
-    rootAgentId: z.string().uuid(),
-    rootWorkspaceId: z.string().min(1).max(128),
-  }).strict().optional(),
+  ownerChatLink: z
+    .object({
+      serverId: z.string().min(1).max(128),
+      managerId: z.string().uuid(),
+      rootAgentId: z.string().uuid(),
+      rootWorkspaceId: z.string().min(1).max(128),
+    })
+    .strict()
+    .optional(),
   delegatedReview: z.object({ leadId: z.string().uuid(), serverId: z.string().min(1) }).optional(),
 });
 
@@ -5979,6 +5992,8 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(agentForkContextCursor): added in v0.1.108, remove gate after 2027-01-14.
         agentForkContextCursor: z.boolean().optional(),
         agentForkContextBeforeUserMessage: z.boolean().optional(),
+        conversationReplacement: z.boolean().optional(),
+        agentBranchReroll: z.boolean().optional(),
         // COMPAT(providerSubagents): added in v0.1.107, remove gate after 2027-01-12.
         providerSubagents: z.boolean().optional(),
         // COMPAT(agentBackgroundWork): added after v0.11.0-beta.5, remove gate after 2027-04-06.
@@ -7056,7 +7071,11 @@ export const DelegatedWorkspaceScriptStartResponseMessageSchema = z.strictObject
     requestId: z.string(),
     projectId: delegatedOperationAtom,
     workspaceId: delegatedOperationAtom,
-    script: WorkspaceScriptPayloadSchema.pick({ scriptName: true, lifecycle: true, terminalId: true }),
+    script: WorkspaceScriptPayloadSchema.pick({
+      scriptName: true,
+      lifecycle: true,
+      terminalId: true,
+    }),
   }),
 });
 export const WorkspaceScriptStartResponseMessageSchema = z.object({
@@ -7460,6 +7479,7 @@ export const AgentForkContextResponseMessageSchema = z.object({
     requestId: z.string(),
     agentId: z.string(),
     attachment: TextAttachmentSchema.nullable(),
+    replacementReceipt: z.uuid().optional(),
     itemCount: z.number().int().nonnegative(),
     boundaryMessageId: z.string().nullable(),
     boundaryCursor: AgentTimelineCursorSchema.nullable().optional(),

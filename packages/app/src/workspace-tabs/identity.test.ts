@@ -2,6 +2,7 @@ import { describe, expect, it, test } from "vitest";
 import {
   buildDeterministicWorkspaceTabId,
   normalizeWorkspaceTabTarget,
+  normalizeWorkspaceDraftTabSetup,
   workspaceTabTargetsEqual,
 } from "./identity";
 
@@ -251,4 +252,19 @@ describe("plugin panel tab identity", () => {
       pr1b && buildDeterministicWorkspaceTabId(pr1b),
     );
   });
+});
+
+test("keeps an explicit conversation replacement receipt distinct from an ordinary fork draft", () => {
+  const setup = { provider: "codex", cwd: "/workspace" };
+  const id = "a2317ac9-dbc0-459c-a20f-d76ecdd49664";
+  const receipt = normalizeWorkspaceDraftTabSetup({ ...setup, conversationReplacementReceipt: id });
+  const plain = normalizeWorkspaceDraftTabSetup(setup);
+  expect(receipt?.conversationReplacementReceipt).toBe(id);
+  expect(plain?.conversationReplacementReceipt).toBeUndefined();
+  expect(
+    workspaceTabTargetsEqual(
+      { kind: "draft", draftId: "draft-id", setup: receipt },
+      { kind: "draft", draftId: "draft-id", setup: plain },
+    ),
+  ).toBe(false);
 });

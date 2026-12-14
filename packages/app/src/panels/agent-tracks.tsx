@@ -1,6 +1,7 @@
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { ProjectLeadsTrack } from "@/project-leads/track";
+import { SessionCoordinationRoleButton } from "@/project-leads/session-coordination-role-button";
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { isAgentBusy, isAgentTurnRunning } from "@getpaseo/protocol/agent-state-bucket";
 import { memo, useCallback, useMemo, useRef, type ReactElement } from "react";
@@ -115,13 +116,8 @@ export function AgentSubagentsTrack({
       onDetachSubagent={!readOnly && canDetachSubagents ? detachSubagent : undefined}
     />
   );
-  return readOnly ? (
-    subagentRows.length > 0 ? (
-      <View style={styles.previewRoster}>{roster}</View>
-    ) : null
-  ) : (
-    roster
-  );
+  if (!readOnly) return roster;
+  return subagentRows.length > 0 ? <View style={styles.previewRoster}>{roster}</View> : null;
 }
 
 /** The active pane's context as a row of pills above the composer. */
@@ -178,6 +174,7 @@ export const AgentTracks = memo(function AgentTracks({
       <AgentHeartbeatsTrack serverId={serverId} agentId={agentId} />
       {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
       <ProjectLeadsTrack serverId={serverId} agentId={agentId} />
+      <SessionCoordinationRoleButton serverId={serverId} agentId={agentId} />
       <AgentTaskList tasks={tasks} />
       <AgentSubagentsTrack serverId={serverId} workspaceId={workspaceId} agentId={agentId} />
       <PluginComposerPillItems

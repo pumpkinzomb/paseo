@@ -4193,6 +4193,8 @@ export const es: TranslationResources = {
       "Elige un líder con un espacio de desarrollo de Neko Agent aislado. Recibirá informes de fallos sin datos sensibles de otros líderes.",
     title: "Líderes de proyecto",
     supervisor: "Coordinador",
+    switchToLead: "Cambiar a líder",
+    switchToWorker: "Cambiar a subagente",
     unavailable: "Líder de proyecto no disponible",
     remoteOffline: "{{lead}} · Host sin conexión",
     remoteChecking: "{{lead}} · Comprobando vínculo",

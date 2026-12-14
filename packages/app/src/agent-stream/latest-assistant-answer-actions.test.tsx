@@ -17,6 +17,8 @@ vi.mock("react-native", () => {
 });
 vi.mock("react-native-unistyles", () => ({ StyleSheet: { create: () => ({}) } }));
 vi.mock("lucide-react-native", () => ({ Pencil: () => null, RotateCw: () => null }));
+vi.mock("lucide-react-native/icons/pencil", () => ({ default: () => null }));
+vi.mock("lucide-react-native/icons/rotate-cw", () => ({ default: () => null }));
 vi.mock("@/components/ui/density-icon", () => ({ DensityIcon: () => null }));
 vi.mock("@/components/ui/pane-content-toolbar", () => ({
   ToolbarButton: ({
@@ -272,6 +274,8 @@ test("post-tool edit preserves the tool row and never enables reroll or ordinary
   expect(screen.getByTestId("tool-result").textContent).toBe("tool result");
 });
 
+const rerollCapabilities = { ...postToolCapabilities, supportsSampleLatestPostToolAnswer: true };
+
 test("uses the normal preview button for verified retained context only on an opted-in daemon", () => {
   const { rerender } = render(
     <LatestAssistantAnswerActions
@@ -285,7 +289,7 @@ test("uses the normal preview button for verified retained context only on an op
     <LatestAssistantAnswerActions
       {...props}
       plainTurnIssue="retainedContext"
-      capabilities={{ ...postToolCapabilities, supportsSampleLatestPostToolAnswer: true }}
+      capabilities={rerollCapabilities}
     />,
   );
   expect(screen.getByText("reroll-action")).toBeTruthy();
@@ -449,3 +453,28 @@ test.each([
     expect(fakes.edit).not.toHaveBeenCalled();
   },
 );
+
+test("starts a plain branch reroll without native provider capability and suppresses duplicate clicks", async () => {
+  let finish!: () => void;
+  const reroll = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  render(
+    <LatestAssistantAnswerActions
+      {...props}
+      branchReroll={reroll}
+      capabilities={undefined}
+      rerollSupported={false}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "rewind.actions.reroll" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(reroll).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("reroll-action")).toBeNull();
+  finish();
+  await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("false"));
+});

@@ -4204,6 +4204,8 @@ export const fr: TranslationResources = {
       "Choisissez un responsable disposant d’un espace de développement Neko Agent isolé. Il recevra les rapports d’incident expurgés envoyés par les autres responsables.",
     title: "Responsables de projet",
     supervisor: "Coordinateur",
+    switchToLead: "Passer au rôle de responsable",
+    switchToWorker: "Passer au rôle de sous-agent",
     unavailable: "Responsable de projet indisponible",
     remoteOffline: "{{lead}} · Hôte hors ligne",
     remoteChecking: "{{lead}} · Vérification du lien",

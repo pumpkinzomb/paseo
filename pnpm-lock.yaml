@@ -593,6 +593,9 @@ importers:
       '@types/mime-types':
         specifier: 3.0.1
         version: 3.0.1
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
       '@types/ws':
         specifier: 8.18.1
         version: 8.18.1

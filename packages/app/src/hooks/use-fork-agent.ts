@@ -8,7 +8,7 @@ import type { WorkspaceComposerAttachment } from "@/attachments/types";
 import type { AssistantForkTarget } from "@/components/assistant-fork-menu";
 import type { ToastApi } from "@/components/toast-host";
 import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
-import { forkLeadRole } from "./fork-agent-role";
+import { forkLeadRole, forkRoleLabels } from "./fork-agent-role";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useHostFeature } from "@/runtime/host-features";
 import { assertUserBranchBoundary } from "@/agent-stream/user-message-branch";
@@ -21,6 +21,7 @@ import {
   useWorkspaceAttachmentsStore,
 } from "@/attachments/workspace-attachments-store";
 import { useWorkspaceDraftSubmissionStore } from "@/stores/workspace-draft-submission-store";
+import { generateMessageId } from "@/types/stream";
 import { toErrorMessage } from "@/utils/error-messages";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
@@ -61,6 +62,7 @@ export interface ForkAgentRequest {
   target: AssistantForkTarget;
   boundary?: ForkAgentBoundary & { boundaryMode?: "before_user_message" };
   draftText?: string;
+  reroll?: true;
 }
 
 export interface UseForkAgentInput {
@@ -94,7 +96,10 @@ function buildChatHistoryAttachment(input: {
   };
 }
 
-function buildForkDraftSetup(agent: ForkAgentSource, role: "lead" | undefined): WorkspaceDraftTabSetup | undefined {
+function buildForkDraftSetup(
+  agent: ForkAgentSource,
+  role: "lead" | undefined,
+): WorkspaceDraftTabSetup | undefined {
   if (!agent.provider) {
     return undefined;
   }
@@ -117,6 +122,187 @@ function buildForkDraftTabTarget(
   return setup ? { kind: "draft", draftId, setup } : { kind: "draft", draftId };
 }
 
+async function rerollPlainConversation({
+  client,
+  serverId,
+  agentId,
+  workspaceId,
+  draftSetup,
+  role,
+  boundary,
+  draftText,
+  unavailable,
+  failed,
+}: {
+  client: DaemonClient;
+  serverId: string;
+  agentId: string;
+  workspaceId?: string;
+  draftSetup?: WorkspaceDraftTabSetup;
+  role?: "lead";
+  boundary: ForkAgentRequest["boundary"];
+  draftText?: string;
+  unavailable: string;
+  failed: string;
+}) {
+  if (
+    !workspaceId ||
+    !draftSetup ||
+    boundary?.boundaryMode !== "before_user_message" ||
+    !boundary?.boundaryMessageId ||
+    !boundary.boundaryCursor ||
+    !draftText?.trim() ||
+    client.getLastServerInfoMessage()?.features?.agentBranchReroll !== true
+  )
+    throw new Error(unavailable);
+  const payload = await client.buildAgentForkContext(agentId, {
+    ...boundary,
+    replaceOriginal: "after_reply",
+  });
+  assertUserBranchBoundary(
+    {
+      boundaryMessageId: boundary.boundaryMessageId,
+      boundaryCursor: boundary.boundaryCursor,
+    },
+    payload,
+  );
+  if (!payload.replacementReceipt) throw new Error(failed);
+  const successor = await client.createAgent({
+    provider: draftSetup.provider,
+    cwd: draftSetup.cwd,
+    ...(draftSetup.model ? { model: draftSetup.model } : {}),
+    workspaceId,
+    ...forkRoleLabels(role),
+    initialPrompt: draftText,
+    clientMessageId: generateMessageId(),
+    conversationReplacementReceipt: payload.replacementReceipt,
+    ...(payload.attachment ? { attachments: [payload.attachment] } : {}),
+  });
+  navigateToWorkspace({
+    serverId,
+    workspaceId,
+    target: { kind: "agent", agentId: successor.id },
+  });
+}
+
+async function prepareConversationForkDraft(input: {
+  agentId: string;
+  serverId: string;
+  client: DaemonClient;
+  boundary: ForkAgentRequest["boundary"];
+  strictBoundary: boolean;
+  supportsReplacement: boolean;
+  failed: string;
+}) {
+  const { agentId, serverId, client, boundary, strictBoundary, supportsReplacement, failed } =
+    input;
+  const draftId = generateDraftId();
+  const replaceOriginal =
+    strictBoundary &&
+    supportsReplacement &&
+    client.getLastServerInfoMessage()?.localCredentialAuth === true;
+  const payload = await client.buildAgentForkContext(agentId, {
+    ...boundary,
+    ...(replaceOriginal ? { replaceOriginal: true } : {}),
+  });
+  if (strictBoundary && boundary?.boundaryMessageId && boundary.boundaryCursor) {
+    assertUserBranchBoundary(
+      {
+        boundaryMessageId: boundary.boundaryMessageId,
+        boundaryCursor: boundary.boundaryCursor,
+      },
+      payload,
+    );
+  }
+  const emptyStrictPrefix = strictBoundary && payload.itemCount === 0;
+  const attachment = emptyStrictPrefix
+    ? null
+    : buildChatHistoryAttachment({
+        draftId,
+        serverId,
+        agentId,
+        payload,
+        missingAttachmentMessage: failed,
+      });
+  if (attachment)
+    useWorkspaceAttachmentsStore.getState().setWorkspaceAttachments({
+      scopeKey: buildDraftWorkspaceAttachmentScopeKey(draftId),
+      attachments: [attachment],
+    });
+  return { draftId, replacementReceipt: payload.replacementReceipt };
+}
+
+async function openForkTabDraft(input: {
+  workspaceId: ForkAgentRequest["workspaceId"];
+  prepareForkDraft: () => ReturnType<typeof prepareConversationForkDraft>;
+  draftSetup: ReturnType<typeof buildForkDraftSetup>;
+  strictBoundary: boolean;
+  draftText?: string;
+  serverId: string;
+  agentId: string;
+  missingWorkspace: string;
+}) {
+  const {
+    workspaceId,
+    prepareForkDraft,
+    draftSetup,
+    strictBoundary,
+    draftText,
+    serverId,
+    agentId,
+    missingWorkspace,
+  } = input;
+  if (!workspaceId) {
+    throw new Error(missingWorkspace);
+  }
+  const { draftId, replacementReceipt } = await prepareForkDraft();
+  if (strictBoundary && draftText !== undefined) {
+    useDraftStore.getState().editDraftText({
+      draftKey: buildDraftStoreKey({ serverId, agentId, draftId }),
+      text: draftText,
+    });
+  }
+  navigateToWorkspace({
+    serverId,
+    workspaceId,
+    target: buildForkDraftTabTarget(
+      draftSetup && replacementReceipt
+        ? { ...draftSetup, conversationReplacementReceipt: replacementReceipt }
+        : draftSetup,
+      draftId,
+    ),
+  });
+}
+
+async function openForkWorkspaceDraft(input: {
+  prepareForkDraft: () => ReturnType<typeof prepareConversationForkDraft>;
+  draftSetup: ReturnType<typeof buildForkDraftSetup>;
+  agent: ForkAgentRequest["agent"];
+  serverId: string;
+  push: ReturnType<typeof useRouter>["push"];
+}) {
+  const { prepareForkDraft, draftSetup, agent, serverId, push } = input;
+  const { draftId } = await prepareForkDraft();
+  const sourceDirectory =
+    agent.projectPlacement?.checkout?.cwd?.trim() || agent.cwd.trim() || undefined;
+  if (draftSetup) {
+    useWorkspaceDraftSubmissionStore.getState().setDraftSetup({
+      draftId,
+      setup: draftSetup,
+      sourceDirectory,
+    });
+  }
+  push(
+    buildNewWorkspaceRoute({
+      serverId,
+      sourceDirectory,
+      displayName: agent.projectPlacement?.projectName,
+      projectId: agent.projectPlacement?.projectKey,
+      draftId,
+    }),
+  );
+}
+
 /**
  * Shared fork driver behind both turn-footer fork affordances: the completed
  * turn's footer (which supplies a boundary pinned to that turn) and the
@@ -132,98 +318,81 @@ export function useForkAgent(
   const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
   const supportsAgentForkContext = useHostFeature(serverId, "agentForkContext") && !readOnly;
 
+  const supportsReplacement = useHostFeature(serverId, "conversationReplacement");
   const supportsUserBranch = useHostFeature(serverId, "agentForkContextBeforeUserMessage");
-  return useStableEvent(async ({ agentId, agent, workspaceId, target, boundary, draftText }) => {
-    try {
-      if (!supportsAgentForkContext) {
-        toast?.error(t("message.actions.forkUnavailable"));
-        return;
-      }
-      if (!client) {
-        throw new Error(t("workspace.terminal.hostDisconnected"));
-      }
-      const strictBoundary = boundary?.boundaryMode === "before_user_message";
-      if (
-        strictBoundary &&
-        (!supportsUserBranch ||
-          target !== "tab" ||
-          !boundary.boundaryMessageId ||
-          !boundary.boundaryCursor)
-      ) {
-        throw new Error(t("message.actions.forkUnavailable"));
-      }
-      const source = (await client.fetchAgent(agentId))?.agent;
-      const draftSetup = buildForkDraftSetup(agent, forkLeadRole(source));
-      const prepareForkDraft = async () => {
-        const draftId = generateDraftId();
-        const payload = await client.buildAgentForkContext(agentId, boundary);
-        if (strictBoundary && boundary?.boundaryMessageId && boundary.boundaryCursor) {
-          assertUserBranchBoundary(
-            {
-              boundaryMessageId: boundary.boundaryMessageId,
-              boundaryCursor: boundary.boundaryCursor,
-            },
-            payload,
-          );
+  return useStableEvent(
+    async ({ agentId, agent, workspaceId, target, boundary, draftText, reroll }) => {
+      try {
+        if (!supportsAgentForkContext) {
+          toast?.error(t("message.actions.forkUnavailable"));
+          return;
         }
-        const emptyStrictPrefix = strictBoundary && payload.itemCount === 0;
-        const attachment = emptyStrictPrefix
-          ? null
-          : buildChatHistoryAttachment({
-              draftId,
-              serverId,
-              agentId,
-              payload,
-              missingAttachmentMessage: t("message.actions.forkFailed"),
-            });
-        if (attachment)
-          useWorkspaceAttachmentsStore.getState().setWorkspaceAttachments({
-            scopeKey: buildDraftWorkspaceAttachmentScopeKey(draftId),
-            attachments: [attachment],
+        if (!client) {
+          throw new Error(t("workspace.terminal.hostDisconnected"));
+        }
+        const strictBoundary = boundary?.boundaryMode === "before_user_message";
+        if (
+          strictBoundary &&
+          (!supportsUserBranch ||
+            target !== "tab" ||
+            !boundary.boundaryMessageId ||
+            !boundary.boundaryCursor)
+        ) {
+          throw new Error(t("message.actions.forkUnavailable"));
+        }
+        const source = (await client.fetchAgent(agentId))?.agent;
+        const role = forkLeadRole(source);
+        const draftSetup = buildForkDraftSetup(agent, role);
+        if (reroll) {
+          await rerollPlainConversation({
+            client,
+            serverId,
+            agentId,
+            workspaceId,
+            draftSetup,
+            role,
+            boundary,
+            draftText,
+            unavailable: t("message.actions.forkUnavailable"),
+            failed: t("message.actions.forkFailed"),
           });
-        return draftId;
-      };
-
-      if (target === "tab") {
-        if (!workspaceId) {
-          throw new Error(t("message.actions.forkMissingWorkspace"));
+          return;
         }
-        const draftId = await prepareForkDraft();
-        if (strictBoundary && draftText !== undefined) {
-          useDraftStore.getState().editDraftText({
-            draftKey: buildDraftStoreKey({ serverId, agentId, draftId }),
-            text: draftText,
+        const prepareForkDraft = () =>
+          prepareConversationForkDraft({
+            agentId,
+            serverId,
+            client,
+            boundary,
+            strictBoundary,
+            supportsReplacement,
+            failed: t("message.actions.forkFailed"),
           });
-        }
-        navigateToWorkspace({
-          serverId,
-          workspaceId,
-          target: buildForkDraftTabTarget(draftSetup, draftId),
-        });
-        return;
-      }
 
-      const draftId = await prepareForkDraft();
-      const sourceDirectory =
-        agent.projectPlacement?.checkout?.cwd?.trim() || agent.cwd.trim() || undefined;
-      if (draftSetup) {
-        useWorkspaceDraftSubmissionStore.getState().setDraftSetup({
-          draftId,
-          setup: draftSetup,
-          sourceDirectory,
-        });
-      }
-      router.push(
-        buildNewWorkspaceRoute({
+        if (target === "tab") {
+          await openForkTabDraft({
+            workspaceId,
+            prepareForkDraft,
+            draftSetup,
+            strictBoundary,
+            draftText,
+            serverId,
+            agentId,
+            missingWorkspace: t("message.actions.forkMissingWorkspace"),
+          });
+          return;
+        }
+
+        await openForkWorkspaceDraft({
+          prepareForkDraft,
+          draftSetup,
+          agent,
           serverId,
-          sourceDirectory,
-          displayName: agent.projectPlacement?.projectName,
-          projectId: agent.projectPlacement?.projectKey,
-          draftId,
-        }),
-      );
-    } catch (error) {
-      toast?.error(toErrorMessage(error) || t("message.actions.forkFailed"));
-    }
-  });
+          push: router.push,
+        });
+      } catch (error) {
+        toast?.error(toErrorMessage(error) || t("message.actions.forkFailed"));
+      }
+    },
+  );
 }

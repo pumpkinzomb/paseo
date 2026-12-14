@@ -4,6 +4,7 @@ import { LatestAssistantAnswerActions } from "./latest-assistant-answer-actions"
 import { getLaterAnswerContext } from "./later-answer-context";
 import { getPlainAssistantTurnIssue } from "./plain-assistant-turn";
 import { nativeOnceAction, selectNativeOwnerCards } from "@/project-leads/native-owner-card-reply";
+import { dedupeLinkedApprovalGroups } from "@/project-leads/remote-approvals";
 import { useLinkedRemoteApprovals } from "@/project-leads/use-linked-remote-approvals";
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
 import { permissionRequestTitle } from "@/agent-stream/permission-title";
@@ -147,11 +148,7 @@ function renderLiveAuxiliaryNode(input: {
   turnFooter: ReactNode;
   bottomOverlayInset: number;
 }): ReactNode {
-  if (
-    !input.pendingPermissions &&
-    !input.turnFooter &&
-    input.bottomOverlayInset === 0
-  ) {
+  if (!input.pendingPermissions && !input.turnFooter && input.bottomOverlayInset === 0) {
     return null;
   }
   return (
@@ -172,6 +169,93 @@ function renderLiveAuxiliaryNode(input: {
 function BottomOverlayInset({ height }: { height: number }) {
   const style = useMemo(() => ({ height }), [height]);
   return <View style={style} />;
+}
+
+function renderAllApprovalCards(input: {
+  client: DaemonClient | null;
+  ownerCards: ReturnType<typeof selectNativeOwnerCards>;
+  pendingPermissionItems: PendingPermission[];
+  remoteApprovals: ReturnType<typeof useLinkedRemoteApprovals>;
+  t: ReturnType<typeof useTranslation>["t"];
+}) {
+  const { client, ownerCards, pendingPermissionItems, remoteApprovals, t } = input;
+  const local = renderPendingPermissionsNode({
+    pendingPermissions: pendingPermissionItems,
+    client,
+  });
+  const remoteGroups = dedupeLinkedApprovalGroups(remoteApprovals, ownerCards);
+  if (remoteGroups.length === 0 && ownerCards.length === 0) return local;
+  return (
+    <>
+      {local}
+      {ownerCards.map(({ serverId, workspaceId, permission, title, client: destination }) => (
+        <View
+          key={JSON.stringify([serverId, workspaceId, permission.key])}
+          style={stylesheet.permissionsContainer}
+        >
+          <Text style={permissionStyles.question}>
+            {t("projectLeads.reviewRemoteApproval", {
+              lead: [destination.getLastServerInfoMessage()?.hostname, title]
+                .filter(Boolean)
+                .join(" · "),
+            })}
+          </Text>
+          <PermissionRequestCard permission={permission} client={destination} />
+          {client?.getLastServerInfoMessage()?.localCredentialAuth &&
+            (["allow", "deny"] as const)
+              .filter((behavior) => nativeOnceAction(permission, behavior))
+              .map((behavior) => (
+                <Text key={behavior} selectable style={permissionStyles.question}>
+                  {t(
+                    behavior === "allow"
+                      ? "projectLeads.nativeChatApprove"
+                      : "projectLeads.nativeChatDeny",
+                    {
+                      id: permission.request.id,
+                    },
+                  )}
+                </Text>
+              ))}
+        </View>
+      ))}
+      {remoteGroups.map(({ lead, client: destination, permissions }) => (
+        <View
+          key={JSON.stringify([lead.serverId, lead.agentId])}
+          style={stylesheet.permissionsContainer}
+        >
+          <Text style={permissionStyles.question}>
+            {t("projectLeads.reviewRemoteApproval", {
+              lead: [destination.getLastServerInfoMessage()?.hostname, lead.title]
+                .filter(Boolean)
+                .join(" · "),
+            })}
+          </Text>
+          {permissions.map((permission) => (
+            <PermissionRequestCard
+              key={permission.key}
+              permission={permission}
+              client={destination}
+            />
+          ))}
+        </View>
+      ))}
+    </>
+  );
+}
+function bindBranchAction<T>(
+  boundary: T | null | undefined,
+  action: (boundary: T, draftText?: string) => void,
+) {
+  return boundary ? (draftText?: string) => action(boundary, draftText) : undefined;
+}
+function resolveStreamHost(serverId: string | undefined, context: AgentScreenAgent) {
+  return serverId ?? context.serverId ?? "";
+}
+function streamWorkspaceRoot(context: AgentScreenAgent) {
+  return context.cwd?.trim() || "";
+}
+function previewWorkspaceKey(serverId: string, workspaceId: AgentScreenAgent["workspaceId"]) {
+  return workspaceId ? buildWorkspaceTabPersistenceKey({ serverId, workspaceId }) : null;
 }
 
 function renderPendingPermissionsNode(input: {
@@ -522,13 +606,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const userMessageExpansion = useAgentUserMessageExpansion(agentId);
     const expandedToolCallGroups = useExpandedToolCallGroups(toolCallExpansion);
     // Get serverId (fallback to agent's serverId if not provided)
-    const resolvedServerId = serverId ?? context.serverId ?? "";
-    const browserPreviewWorkspaceKey = context.workspaceId
-      ? buildWorkspaceTabPersistenceKey({
-          serverId: resolvedServerId,
-          workspaceId: context.workspaceId,
-        })
-      : null;
+    const resolvedServerId = resolveStreamHost(serverId, context);
+    const browserPreviewWorkspaceKey = previewWorkspaceKey(resolvedServerId, context.workspaceId);
     const transformTimelineItem = useInstalledTimelineTransform(resolvedServerId);
 
     const client = useSessionStore((state) => state.sessions[resolvedServerId]?.client ?? null);
@@ -552,7 +631,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       (state) => state.sessions[resolvedServerId]?.agentTimelineHasNewer.get(agentId) === true,
     );
 
-    const workspaceRoot = context.cwd?.trim() || "";
+    const workspaceRoot = streamWorkspaceRoot(context);
     const { revealDirectory } = useFileExplorerActions({
       serverId: resolvedServerId,
       workspaceId: context.workspaceId,
@@ -664,7 +743,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const isTurnActive = effectiveTurnPresentation.isActive;
     const effectiveReportSenderKeys = useRetainedValue(internalReportSenderKeys, isActive);
     const isVisibleChatItem = useCallback(
-      (item: StreamItem) => isVisibleTaskChatItem(item, resolvedServerId, effectiveReportSenderKeys),
+      (item: StreamItem) =>
+        isVisibleTaskChatItem(item, resolvedServerId, effectiveReportSenderKeys),
       [resolvedServerId, effectiveReportSenderKeys],
     );
     const turnCollapse = useTurnCollapseControl({
@@ -867,17 +947,34 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         0,
     );
 
-    const supportsUserBranch = useHostFeature(resolvedServerId, "agentForkContextBeforeUserMessage");
-    const branchFromUserMessage = useStableEvent(async (boundary: NonNullable<ReturnType<typeof getUserBranchBoundary>>, draftText?: string) => {
-      if (!isActive || readOnly) return;
-      await forkAgent({ agentId, agent: context, workspaceId: context.workspaceId, target: "tab", boundary, draftText });
-    });
+    const supportsUserBranch = useHostFeature(
+      resolvedServerId,
+      "agentForkContextBeforeUserMessage",
+    );
+    const branchFromUserMessage = useStableEvent(
+      async (
+        boundary: NonNullable<ReturnType<typeof getUserBranchBoundary>>,
+        draftText?: string,
+      ) => {
+        if (!isActive || readOnly) return;
+        await forkAgent({
+          agentId,
+          agent: context,
+          workspaceId: context.workspaceId,
+          target: "tab",
+          boundary,
+          draftText,
+        });
+      },
+    );
     const renderUserMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "user_message" }>) => {
-        const isPending = item.clientMessageId !== undefined && pendingClientMessageIds.has(item.clientMessageId);
-        const boundary = supportsUserBranch && !readOnly && !isPending && context.workspaceId
-          ? getUserBranchBoundary(item, timelineEpoch)
-          : undefined;
+        const isPending =
+          item.clientMessageId !== undefined && pendingClientMessageIds.has(item.clientMessageId);
+        const boundary =
+          supportsUserBranch && !readOnly && !isPending && context.workspaceId
+            ? getUserBranchBoundary(item, timelineEpoch)
+            : undefined;
         return (
           <UserMessage
             itemId={item.id}
@@ -890,7 +987,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             images={item.images}
             attachments={item.attachments}
             timestamp={item.timestamp.getTime()}
-            onBranch={boundary ? (draftText) => branchFromUserMessage(boundary, draftText) : undefined}
+            onBranch={bindBranchAction(boundary, branchFromUserMessage)}
             client={client}
             isFirstInGroup={layoutItem.isFirstInUserGroup}
             isLastInGroup={layoutItem.isLastInUserGroup}
@@ -914,21 +1011,62 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const editSupported = useHostFeature(resolvedServerId, "agentLatestAssistantEdit");
     const rerollSupported = useHostFeature(resolvedServerId, "agentNativeAnswerReroll");
     const omitSupported = useHostFeature(resolvedServerId, "agentAssistantOmitBound");
+    const branchRerollSupported =
+      useHostFeature(resolvedServerId, "agentBranchReroll") &&
+      client?.getLastServerInfoMessage()?.localCredentialAuth === true;
+    const rerollPlainAnswer = useStableEvent(
+      async (
+        boundary: NonNullable<ReturnType<typeof getUserBranchBoundary>>,
+        draftText: string,
+      ) => {
+        if (!isActive || readOnly) return;
+        await forkAgent({
+          agentId,
+          agent: context,
+          workspaceId: context.workspaceId,
+          target: "tab",
+          boundary,
+          draftText,
+          reroll: true,
+        });
+      },
+    );
     const latestAnswer = useMemo(() => {
-      if (!editSupported && !rerollSupported && !omitSupported) return null;
+      if (!editSupported && !rerollSupported && !omitSupported && !branchRerollSupported)
+        return null;
       const item = effectiveStreamItems.findLast((entry) => entry.kind === "assistant_message");
-      if (!item?.timelineCursor || item.timelineCursor.epoch !== timelineEpoch ||
-          !isPromptInActiveSegment(item.timelineCursor, activeSegmentStartSeq)) return null;
+      if (
+        !item?.timelineCursor ||
+        item.timelineCursor.epoch !== timelineEpoch ||
+        !isPromptInActiveSegment(item.timelineCursor, activeSegmentStartSeq)
+      )
+        return null;
       const prompt = effectiveStreamItems.findLast((entry) => entry.kind === "user_message");
       const tail = item.id === effectiveStreamItems.at(-1)?.id;
+      const plainTurnIssue = getPlainAssistantTurnIssue(item, prompt, effectiveStreamItems);
+      const boundary =
+        branchRerollSupported && context.workspaceId && prompt && !plainTurnIssue && tail
+          ? getUserBranchBoundary(prompt, timelineEpoch)
+          : undefined;
       return {
         item,
         tail,
         laterContext: tail ? null : getLaterAnswerContext(item, effectiveStreamItems),
-        plainTurnIssue: getPlainAssistantTurnIssue(item, prompt, effectiveStreamItems),
+        plainTurnIssue,
+        branchReroll:
+          boundary && prompt ? () => rerollPlainAnswer(boundary, prompt.text) : undefined,
       };
-    }, [editSupported, omitSupported, rerollSupported, effectiveStreamItems, timelineEpoch,
-        activeSegmentStartSeq]);
+    }, [
+      editSupported,
+      omitSupported,
+      rerollSupported,
+      branchRerollSupported,
+      context.workspaceId,
+      rerollPlainAnswer,
+      effectiveStreamItems,
+      timelineEpoch,
+      activeSegmentStartSeq,
+    ]);
 
     const renderAssistantMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "assistant_message" }>) => {
@@ -1255,56 +1393,26 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const remoteApprovals = useLinkedRemoteApprovals(resolvedServerId, agentId, Boolean(readOnly));
     const approvalSessions = useSessionStore((state) => state.sessions);
     const ownerCards = useMemo(
-      () => readOnly ? [] : selectNativeOwnerCards(resolvedServerId, agentId, approvalSessions),
+      () => (readOnly ? [] : selectNativeOwnerCards(resolvedServerId, agentId, approvalSessions)),
       [resolvedServerId, agentId, approvalSessions, readOnly],
     );
-    const pendingPermissionsNode = useMemo(() => {
-      const local = renderPendingPermissionsNode({ pendingPermissions: pendingPermissionItems, client });
-      if (remoteApprovals.length === 0 && ownerCards.length === 0) return local;
-      return (
-        <>
-          {local}
-          {ownerCards.map(({ serverId, workspaceId, permission, title, client: destination }) => (
-            <View key={JSON.stringify([serverId, workspaceId, permission.key])} style={stylesheet.permissionsContainer}>
-              <Text style={permissionStyles.question}>
-                {t("projectLeads.reviewRemoteApproval", {
-                  lead: [destination.getLastServerInfoMessage()?.hostname, title].filter(Boolean).join(" · "),
-                })}
-              </Text>
-              <PermissionRequestCard permission={permission} client={destination} />
-              {client?.getLastServerInfoMessage()?.localCredentialAuth &&
-                (["allow", "deny"] as const).filter((behavior) => nativeOnceAction(permission, behavior)).map((behavior) => (
-                <Text key={behavior} selectable style={permissionStyles.question}>
-                  {t(behavior === "allow" ? "projectLeads.nativeChatApprove" : "projectLeads.nativeChatDeny", {
-                    id: permission.request.id,
-                  })}
-                </Text>
-              ))}
-            </View>
-          ))}
-          {remoteApprovals.map(({ lead, client: destination, permissions }) => (
-            <View key={JSON.stringify([lead.serverId, lead.agentId])} style={stylesheet.permissionsContainer}>
-              <Text style={permissionStyles.question}>
-                {t("projectLeads.reviewRemoteApproval", {
-                  lead: [destination.getLastServerInfoMessage()?.hostname, lead.title].filter(Boolean).join(" · "),
-                })}
-              </Text>
-              {permissions.filter((permission) => !ownerCards.some((card) =>
-                card.serverId === lead.serverId && card.permission.agentId === permission.agentId &&
-                card.permission.request.id === permission.request.id
-              )).map((permission) => (
-                <PermissionRequestCard key={permission.key} permission={permission} client={destination} />
-              ))}
-            </View>
-          ))}
-        </>
-      );
-    }, [client, ownerCards, pendingPermissionItems, remoteApprovals, t]);
+    const pendingPermissionsNode = useMemo(
+      () =>
+        renderAllApprovalCards({ client, ownerCards, pendingPermissionItems, remoteApprovals, t }),
+      [client, ownerCards, pendingPermissionItems, remoteApprovals, t],
+    );
     const firstResponseStatus = useMemo(
-      () => isTurnActive && pendingPermissionItems.length === 0 && remoteApprovals.length === 0
-        ? getFirstResponseStatus(effectiveTurnPresentation.turnId, effectiveStreamItems)
-        : null,
-      [effectiveStreamItems, effectiveTurnPresentation.turnId, isTurnActive, pendingPermissionItems.length, remoteApprovals.length],
+      () =>
+        isTurnActive && pendingPermissionItems.length === 0 && remoteApprovals.length === 0
+          ? getFirstResponseStatus(effectiveTurnPresentation.turnId, effectiveStreamItems)
+          : null,
+      [
+        effectiveStreamItems,
+        effectiveTurnPresentation.turnId,
+        isTurnActive,
+        pendingPermissionItems.length,
+        remoteApprovals.length,
+      ],
     );
     const turnFooterNode = useMemo(
       () =>
@@ -1435,11 +1543,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         turnFooter: auxiliary.turnFooter,
         bottomOverlayInset,
       });
-    }, [
-      auxiliary.pendingPermissions,
-      auxiliary.turnFooter,
-      bottomOverlayTailClearance,
-    ]);
+    }, [auxiliary.pendingPermissions, auxiliary.turnFooter, bottomOverlayTailClearance]);
 
     const renderers = useMemo<StreamSegmentRenderers>(
       () => ({
@@ -1653,7 +1757,8 @@ function agentStreamViewPropsEqual(
   if (left.agentId !== right.agentId) reasons.push("agentId");
   if (left.serverId !== right.serverId) reasons.push("serverId");
   reasons.push(...collectAgentScreenAgentDiffs(left.context, right.context));
-  if (left.internalReportSenderKeys !== right.internalReportSenderKeys) reasons.push("internalReportSenderKeys");
+  if (left.internalReportSenderKeys !== right.internalReportSenderKeys)
+    reasons.push("internalReportSenderKeys");
   if (left.streamItems !== right.streamItems) reasons.push("streamItems");
   if (left.streamHead !== right.streamHead) reasons.push("streamHead");
   if (left.pendingPermissions !== right.pendingPermissions) reasons.push("pendingPermissions");
@@ -1980,12 +2085,12 @@ function PermissionRequestCard({
     [permission.agentId, permission.request.id],
   );
 
+  const responseFailed =
+    permissionMutation.isError &&
+    permissionMutation.variables?.agentId === permission.agentId &&
+    permissionMutation.variables?.requestId === permission.request.id;
+  const responseError = responseFailed ? t("message.question.responseFailed") : null;
   if (request.kind === "question") {
-    const responseFailed =
-      permissionMutation.isError &&
-      permissionMutation.variables?.agentId === permission.agentId &&
-      permissionMutation.variables?.requestId === permission.request.id;
-    const responseError = responseFailed ? t("message.question.responseFailed") : null;
     return (
       <MarkdownOccurrenceContext.Provider value={occurrenceContext}>
         <QuestionFormCard
@@ -2003,6 +2108,15 @@ function PermissionRequestCard({
       <Text testID="permission-request-question" style={permissionStyles.question}>
         {t("agentStream.permission.question")}
       </Text>
+      {responseError ? (
+        <Text
+          accessibilityRole="alert"
+          testID="permission-response-error"
+          style={permissionStyles.question}
+        >
+          {responseError}
+        </Text>
+      ) : null}
 
       <View style={optionsContainerStyle}>
         {resolvedActions.map((action) => {

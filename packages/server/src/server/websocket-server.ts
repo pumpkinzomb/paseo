@@ -1,4 +1,7 @@
-import { RemoteWorkspaceTaskOutcomes, verifyRemoteOutcomeWorker } from "./agent/remote-workspace-task-outcomes.js";
+import {
+  RemoteWorkspaceTaskOutcomes,
+  verifyRemoteOutcomeWorker,
+} from "./agent/remote-workspace-task-outcomes.js";
 import {
   createProtectedRemoteOutcomeFeed,
   matchesRemoteAssignmentReceipt,
@@ -665,6 +668,30 @@ const OWNER_SESSION_ADMISSION: SessionAdmission = {
   permissions: OWNER_PERMISSIONS,
 };
 
+function requireDaemonVersion(version: string | undefined): string {
+  if (typeof version !== "string" || version.trim().length === 0) {
+    throw new MissingDaemonVersionError();
+  }
+  return version.trim();
+}
+
+type SocketSessionMessage = Extract<WSInboundMessage, { type: "session" }>["message"];
+function isTaskObservationMessage(message: SocketSessionMessage): message is Extract<
+  SocketSessionMessage,
+  {
+    type:
+      | "workspace.task.observe.prove.request"
+      | "workspace.task.observe.dispatch.request"
+      | "workspace.task.observe.outcomes.subscribe.request";
+  }
+> {
+  return (
+    message.type === "workspace.task.observe.prove.request" ||
+    message.type === "workspace.task.observe.dispatch.request" ||
+    message.type === "workspace.task.observe.outcomes.subscribe.request"
+  );
+}
+
 export class MissingDaemonVersionError extends Error {
   constructor() {
     super("VoiceAssistantWebSocketServer requires a non-empty daemonVersion.");
@@ -970,10 +997,7 @@ export class VoiceAssistantWebSocketServer {
     this.monotonicNow = wsConfig.monotonicNow ?? (() => performance.now());
     this.suspendGapDetector = resolveSuspendGapDetector(wsConfig, this.monotonicNow);
     this.serverId = serverId;
-    if (typeof daemonVersion !== "string" || daemonVersion.trim().length === 0) {
-      throw new MissingDaemonVersionError();
-    }
-    this.daemonVersion = daemonVersion.trim();
+    this.daemonVersion = requireDaemonVersion(daemonVersion);
     this.credentialSource = auth;
     this.daemonRuntimeConfig = daemonRuntimeConfig;
     this.browserToolsBroker = browserToolsBroker ?? null;
@@ -1169,16 +1193,24 @@ export class VoiceAssistantWebSocketServer {
     this.workspaceAutoName = workspaceAutoName;
     this.downloadTokenStore = downloadTokenStore;
     this.paseoHome = paseoHome;
-    this.remoteAssignmentReceipts = new RemoteAssignmentReceipts(join(paseoHome, "remote-assignment-receipts"));
+    this.remoteAssignmentReceipts = new RemoteAssignmentReceipts(
+      join(paseoHome, "remote-assignment-receipts"),
+    );
     this.remoteOutcomePublisher = new RemoteWorkspaceTaskOutcomes({
       directory: join(paseoHome, "remote-workspace-task-outcomes"),
       receipts: this.remoteAssignmentReceipts,
       hasLivePermission: (childAgentId, requestId) =>
         agentManager.getAgent(childAgentId)?.pendingPermissions.has(requestId) ?? false,
-      verifyWorker: (receipt, input) => verifyRemoteOutcomeWorker(
-        { agents: agentStorage, workspaces: this.workspaceRegistry, localServerId: this.serverId },
-        receipt, input,
-      ),
+      verifyWorker: (receipt, input) =>
+        verifyRemoteOutcomeWorker(
+          {
+            agents: agentStorage,
+            workspaces: this.workspaceRegistry,
+            localServerId: this.serverId,
+          },
+          receipt,
+          input,
+        ),
     });
     this.remoteWorkspaceTaskOutcomes = this.remoteOutcomePublisher;
     this.connectedHosts = new ConnectedHosts(paseoHome, {
@@ -3147,6 +3179,8 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(agentForkContextCursor): added in v0.1.108, remove gate after 2027-01-14.
         agentForkContextCursor: true,
         agentForkContextBeforeUserMessage: true,
+        conversationReplacement: true,
+        agentBranchReroll: true,
         // COMPAT(providerSubagents): added in v0.1.107, remove gate after 2027-01-12.
         providerSubagents: true,
         // COMPAT(agentBackgroundWork): added after v0.11.0-beta.5, remove gate after 2027-04-06.
@@ -3984,44 +4018,79 @@ export class VoiceAssistantWebSocketServer {
       const conduit = session.getHostSourceId();
       const parts = conduit.split(":");
       await session.delivery.request(ws, request, async () => {
-        const failure = () => void session.delivery.reply({
-          type: "rpc_error",
-          payload: { requestId: request.requestId, requestType: request.type,
-            code: "permission_denied", error: "Current protected workspace read access and an active managed Lead are required." },
-        });
+        const failure = () =>
+          void session.delivery.reply({
+            type: "rpc_error",
+            payload: {
+              requestId: request.requestId,
+              requestType: request.type,
+              code: "permission_denied",
+              error:
+                "Current protected workspace read access and an active managed Lead are required.",
+            },
+          });
         const assertRoute = () => {
           const parent = this.hostChannelParents.get(ws);
           const transport = parent && this.socketIdentities.get(parent);
-          const protectedTransport = transport &&
-            (transport.securityMode === "protected" || transport.tls === true ||
+          const protectedTransport =
+            transport &&
+            (transport.securityMode === "protected" ||
+              transport.tls === true ||
               (transport.transport === "direct" && transport.peer !== "external"));
-          if (!parent || parent.readyState !== 1 || !protectedTransport ||
-              this.connectionLifecycle !== "accepting" ||
-              !(ws instanceof VirtualHostSocket) || ws.readyState !== 1 ||
-              this.sessions.get(ws) !== activeConnection || !session.isRouted() ||
-              session.getHostSourceId() !== conduit || !session.allowsInbound(request) ||
-              parts.length !== 4 || parts[0] !== "route" || parts[3] !== "mcp")
+          if (
+            !parent ||
+            parent.readyState !== 1 ||
+            !protectedTransport ||
+            this.connectionLifecycle !== "accepting" ||
+            !(ws instanceof VirtualHostSocket) ||
+            ws.readyState !== 1 ||
+            this.sessions.get(ws) !== activeConnection ||
+            !session.isRouted() ||
+            session.getHostSourceId() !== conduit ||
+            !session.allowsInbound(request) ||
+            parts.length !== 4 ||
+            parts[0] !== "route" ||
+            parts[3] !== "mcp"
+          )
             throw Error("Protected admitted read route required");
         };
         const assertLead = async () => {
           const stored = await this.agentStorage.get(request.leadId);
           const lead = this.agentManager.getAgent(request.leadId) ?? stored;
-          if (!stored || stored.archivedAt || !lead || lead.owner ||
-              !isIndependentLead(lead) || lead.workspaceId !== request.workspaceId)
+          if (
+            !stored ||
+            stored.archivedAt ||
+            !lead ||
+            lead.owner ||
+            !isIndependentLead(lead) ||
+            lead.workspaceId !== request.workspaceId
+          )
             throw Error("The exact active destination Lead is required");
           assertRoute();
         };
         try {
           assertRoute();
           await assertLead();
-          const regs = { projectRegistry: this.projectRegistry, workspaceRegistry: this.workspaceRegistry };
+          const regs = {
+            projectRegistry: this.projectRegistry,
+            workspaceRegistry: this.workspaceRegistry,
+          };
           const { projectId, workspaceId } = request;
           const scope = { projectId, workspaceId };
           const signal = AbortSignal.timeout(10_000);
           const pin = await captureDelegatedWorkspaceReadPin(regs, scope);
-          const result = await inspectDelegatedWorkspaceFiles({
-            ...regs, signal, assertGrant: () => { assertRoute(); return pin; },
-          }, scope, request.query);
+          const result = await inspectDelegatedWorkspaceFiles(
+            {
+              ...regs,
+              signal,
+              assertGrant: () => {
+                assertRoute();
+                return pin;
+              },
+            },
+            scope,
+            request.query,
+          );
           await assertLead();
           void session.delivery.reply({
             type: "workspace.linked.files.response",
@@ -4033,11 +4102,7 @@ export class VoiceAssistantWebSocketServer {
       });
       return;
     }
-    if (
-      message.message.type === "workspace.task.observe.prove.request" ||
-      message.message.type === "workspace.task.observe.dispatch.request" ||
-      message.message.type === "workspace.task.observe.outcomes.subscribe.request"
-    ) {
+    if (isTaskObservationMessage(message.message)) {
       const request = message.message;
       const { session } = activeConnection;
       await session.delivery.request(ws, request, async () => {
@@ -4046,11 +4111,15 @@ export class VoiceAssistantWebSocketServer {
         const assertProtectedRouteCurrent = () => {
           const parent = this.hostChannelParents.get(ws);
           const transport = parent && this.socketIdentities.get(parent);
-          const protectedTransport = transport &&
-            (transport.securityMode === "protected" || transport.tls === true ||
+          const protectedTransport =
+            transport &&
+            (transport.securityMode === "protected" ||
+              transport.tls === true ||
               (transport.transport === "direct" && transport.peer !== "external"));
           if (
-            !parent || parent.readyState !== 1 || !protectedTransport ||
+            !parent ||
+            parent.readyState !== 1 ||
+            !protectedTransport ||
             this.connectionLifecycle !== "accepting" ||
             !(ws instanceof VirtualHostSocket) ||
             ws.readyState !== 1 ||
@@ -4061,20 +4130,25 @@ export class VoiceAssistantWebSocketServer {
             parts.length !== 4 ||
             parts[0] !== "route" ||
             parts[3] !== "mcp"
-          ) throw Error("Protected management task route required");
+          )
+            throw Error("Protected management task route required");
         };
         let releaseOutcomeFeed: (() => Promise<void>) | undefined;
         try {
           assertProtectedRouteCurrent();
           const control = this.delegatedOperationControl;
           if (!control) throw Error("Task proof service unavailable");
-          const verify = (guard: () => void) => verifyRemoteWorkspaceTaskProof({
-            localServerId: this.serverId,
-            connection: { serverId: decodeURIComponent(parts[2]!), conduit },
-            assertProtectedRouteCurrent: guard,
-            reports: this.projectLeadReports,
-            verifyRemoteWorkspaceTask: (...args) => control.verifyRemoteWorkspaceTask(...args),
-          }, request);
+          const verify = (guard: () => void) =>
+            verifyRemoteWorkspaceTaskProof(
+              {
+                localServerId: this.serverId,
+                connection: { serverId: decodeURIComponent(parts[2]!), conduit },
+                assertProtectedRouteCurrent: guard,
+                reports: this.projectLeadReports,
+                verifyRemoteWorkspaceTask: (...args) => control.verifyRemoteWorkspaceTask(...args),
+              },
+              request,
+            );
           const proof = await verify(assertProtectedRouteCurrent);
           if (request.type === "workspace.task.observe.prove.request") {
             void session.delivery.reply({
@@ -4108,20 +4182,24 @@ export class VoiceAssistantWebSocketServer {
                   return { state: "accepted", acceptedAt: receipt.acceptedAt };
                 throw Error("No current queued or accepted task receipt");
               },
-              sendSnapshot: (events) => subscription.emitAndWait({
-                type: "workspace.task.observe.outcomes.subscribe.response",
-                payload: {
-                  requestId: request.requestId,
-                  subscriptionId: subscription.responseId,
-                  assignmentId,
-                  events,
-                },
-              }),
-              sendUpdate: (event) => subscription.emitAndWait({
-                type: "workspace.task.observe.outcomes.update",
-                payload: { subscriptionId: subscription.responseId, assignmentId, event },
-              }),
-              onFailure: () => { void subscription.release().catch(() => undefined); },
+              sendSnapshot: (events) =>
+                subscription.emitAndWait({
+                  type: "workspace.task.observe.outcomes.subscribe.response",
+                  payload: {
+                    requestId: request.requestId,
+                    subscriptionId: subscription.responseId,
+                    assignmentId,
+                    events,
+                  },
+                }),
+              sendUpdate: (event) =>
+                subscription.emitAndWait({
+                  type: "workspace.task.observe.outcomes.update",
+                  payload: { subscriptionId: subscription.responseId, assignmentId, event },
+                }),
+              onFailure: () => {
+                void subscription.release().catch(() => undefined);
+              },
             });
             await feed.start();
             return;
@@ -4134,7 +4212,8 @@ export class VoiceAssistantWebSocketServer {
             const staged = journal.stage(proof, assignmentId, prompt);
             if (!staged.existing) {
               const assertQueuedGrantCurrent = () => {
-                if (this.connectionLifecycle !== "accepting") throw Error("Daemon is not accepting tasks");
+                if (this.connectionLifecycle !== "accepting")
+                  throw Error("Daemon is not accepting tasks");
               };
               // The native closure never goes into queue persistence. Recovered unaccepted
               // guarded work cannot run without fresh authorization.
@@ -4144,11 +4223,17 @@ export class VoiceAssistantWebSocketServer {
                 text: `${prompt}
 
 [Paseo assignment ${assignmentId}] When starting or reusing a local worker specifically for this assignment, include managementAssignmentId "${assignmentId}" in create_agent or send_agent_prompt. For unrelated work omit it. This does not grant permissions.`,
-                source: { kind: "agent-message", agentId: proof.managerAgentId, serverId: proof.managerServerId },
+                source: {
+                  kind: "agent-message",
+                  agentId: proof.managerAgentId,
+                  serverId: proof.managerServerId,
+                },
                 activeTurnBehavior: "queue",
                 clearPendingPermissions: false,
                 unarchive: false,
-                validateBeforeDispatch: async () => { await verify(assertQueuedGrantCurrent); },
+                validateBeforeDispatch: async () => {
+                  await verify(assertQueuedGrantCurrent);
+                },
                 onDispatch: (disposition) => {
                   const turnId = this.agentManager.getAgent(leadAgentId)?.activeForegroundTurnId;
                   if (disposition !== "turn_started") journal.update(assignmentId, "rejected");
@@ -4156,7 +4241,9 @@ export class VoiceAssistantWebSocketServer {
                   else journal.markUncertain(assignmentId);
                 },
               });
-              void queued.dispatched.catch(() => journal.update(assignmentId, "rejected")).catch(() => {});
+              void queued.dispatched
+                .catch(() => journal.update(assignmentId, "rejected"))
+                .catch(() => {});
               journal.update(assignmentId, "queued");
             }
             const state = journal.read(assignmentId)?.state ?? "outcome_unknown";
@@ -4171,8 +4258,12 @@ export class VoiceAssistantWebSocketServer {
           await releaseOutcomeFeed?.().catch(() => undefined);
           void session.delivery.reply({
             type: "rpc_error",
-            payload: { requestId: request.requestId, requestType: request.type,
-              code: "permission_denied", error: "Current exact remote management task proof required." },
+            payload: {
+              requestId: request.requestId,
+              requestType: request.type,
+              code: "permission_denied",
+              error: "Current exact remote management task proof required.",
+            },
           });
         }
       });

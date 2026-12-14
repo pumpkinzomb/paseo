@@ -4,6 +4,7 @@ import type { WorkspaceFileTabTarget } from "@/workspace/file-open";
 
 export interface WorkspaceDraftTabSetup {
   forkRole?: "lead";
+  conversationReplacementReceipt?: string;
   provider: AgentProvider;
   cwd: string;
   modeId: string | null;

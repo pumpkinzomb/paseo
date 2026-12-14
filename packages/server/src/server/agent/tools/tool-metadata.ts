@@ -328,6 +328,11 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.manage",
   },
+  set_session_coordination_role: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
   list_project_leads: {
     runtimeApproval: "scoped_read",
     group: "orchestration",

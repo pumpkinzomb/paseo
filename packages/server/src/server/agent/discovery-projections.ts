@@ -62,6 +62,7 @@ export const AgentDiscoveryItemSchema = z.object({
   status: AgentStatusEnum,
   waitingOn: z.number().int().positive().optional(),
   provider: z.string(),
+  coordinationRole: z.enum(["lead", "worker"]).optional(),
   workspaceId: z.string().optional(),
   cwd: z.string(),
   updatedAt: z.string(),
@@ -123,6 +124,8 @@ export function toWorkspaceMcpInspectPayload(
 
 export function toAgentMcpListItem(agent: AgentSnapshotPayload): AgentDiscoveryItem {
   const model = agent.runtimeInfo?.model ?? agent.model;
+  const savedRole = agent.metadata?.["paseo.coordination-role"];
+  const coordinationRole = savedRole === "lead" || savedRole === "worker" ? savedRole : undefined;
   const visibleLabels = Object.fromEntries(
     Object.entries(agent.labels ?? {}).filter(([key]) => !isOpenAgentTabLabel(key)),
   );
@@ -132,6 +135,7 @@ export function toAgentMcpListItem(agent: AgentSnapshotPayload): AgentDiscoveryI
     status: agent.status,
     ...(agent.waitingOn ? { waitingOn: agent.waitingOn } : {}),
     provider: model ? `${agent.provider}/${model}` : agent.provider,
+    ...(coordinationRole ? { coordinationRole } : {}),
     ...(agent.workspaceId ? { workspaceId: agent.workspaceId } : {}),
     cwd: agent.cwd,
     updatedAt: agent.updatedAt,

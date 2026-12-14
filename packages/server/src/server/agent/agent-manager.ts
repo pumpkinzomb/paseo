@@ -310,6 +310,23 @@ interface ActiveStopCancellation {
   resultPromise: Promise<AgentRunCancellationResult>;
 }
 
+function submittedPlainText(prompt: AgentPromptInput): string | null {
+  if (typeof prompt === "string") return prompt;
+  if (prompt.length !== 1) return null;
+  const block = prompt[0];
+  return block?.type === "text" && !("mimeType" in block) ? block.text : null;
+}
+
+function isExactPlainSubmittedItem(
+  item: AgentTimelineItem,
+  confirmedPlain: boolean,
+  plainPrompt: string | null,
+): item is Extract<AgentTimelineItem, { type: "user_message" }> {
+  return (
+    confirmedPlain && item.type === "user_message" && !item.source && plainPrompt === item.text
+  );
+}
+
 function submittedPromptText(prompt: AgentPromptInput): string {
   if (typeof prompt === "string") {
     return prompt;
@@ -4792,6 +4809,90 @@ export class AgentManager {
     });
   }
 
+  /**
+   * Soft-archive the source of a conversation replacement, without stopping work
+   * or touching child records. Only a server-owned accepted-replacement lookup
+   * may supply the proof; do not forward request payloads or attachment metadata.
+   */
+  async archiveReplacedConversation(
+    sourceAgentId: string,
+    verifyAcceptedReplacement: () => Promise<{
+      sourceAgentId: string;
+      replacementAgentId: string;
+      sourceUpdatedAt: string;
+      sourceHead?: { epoch: string; endSeq: number | null; retirementCount: number };
+      workspaceId: string;
+    } | null>,
+  ): Promise<{ archivedAt: string }> {
+    return this.runLifecycleMutation(sourceAgentId, async () => {
+      const proof = await verifyAcceptedReplacement();
+      if (
+        !proof ||
+        proof.sourceAgentId !== sourceAgentId ||
+        proof.replacementAgentId === sourceAgentId
+      )
+        throw new Error("No verified conversation replacement");
+
+      const registry = this.requireRegistry();
+      const [source, replacement] = await Promise.all([
+        registry.get(sourceAgentId),
+        registry.get(proof.replacementAgentId),
+      ]);
+      if (
+        !source ||
+        source.internal ||
+        source.archivedAt ||
+        source.workspaceId !== proof.workspaceId
+      )
+        throw new Error("The source conversation changed");
+      await this.assertConversationReplacementHead(
+        sourceAgentId,
+        proof.sourceHead,
+        source.updatedAt,
+        proof.sourceUpdatedAt,
+      );
+      // A real, accepted replacement may still be persisting its first
+      // turn. Require the exact live or durable workspace identity.
+      const replacementAgent = this.getAgent(proof.replacementAgentId) ?? replacement;
+      if (
+        !replacementAgent ||
+        replacementAgent.internal ||
+        replacement?.archivedAt ||
+        replacementAgent.workspaceId !== proof.workspaceId
+      )
+        throw new Error("The replacement conversation changed");
+
+      const live = this.getAgent(sourceAgentId);
+      if (
+        this.hasInFlightRun(sourceAgentId) ||
+        live?.pendingPermissions.size ||
+        this.queuedFollowUpHook?.hasReadyFollowUp(sourceAgentId)
+      )
+        throw new Error("The source conversation still has active work");
+
+      return this.archiveAgentUnlocked(sourceAgentId, undefined, false);
+    });
+  }
+
+  private async assertConversationReplacementHead(
+    agentId: string,
+    expected: { epoch: string; endSeq: number | null; retirementCount: number } | undefined,
+    actualTimestamp: string,
+    expectedTimestamp: string,
+  ) {
+    if (!expected) {
+      if (actualTimestamp !== expectedTimestamp) throw new Error("The source conversation changed");
+      return;
+    }
+    const head = await this.fetchTimeline(agentId, { direction: "tail", limit: 0 });
+    if (
+      head.epoch !== expected.epoch ||
+      head.endSeq !== expected.endSeq ||
+      head.retirementCount !== expected.retirementCount
+    )
+      throw new Error("The source conversation history changed");
+  }
+
   private async runAgentArchive(
     agentId: string,
     requestedArchivedAt: string | undefined,
@@ -5667,6 +5768,95 @@ export class AgentManager {
     });
   }
 
+  /** Ordinary work discovery; never use this roster to authenticate a grant or cleanup. */
+  async listCoordinationProjectLeads(coordinatorId: string, serverId: string | undefined) {
+    const registry = this.requireRegistry();
+    const coordinator = await registry.get(coordinatorId);
+    if (
+      !coordinator?.workspaceId ||
+      coordinator.owner ||
+      coordinator.internal ||
+      coordinator.background ||
+      coordinator.archivedAt
+    )
+      return [];
+    const roleOf = (record: StoredAgentRecord) =>
+      record.metadata["paseo.coordination-role"] ?? (isIndependentLead(record) ? "lead" : "worker");
+    if (roleOf(coordinator) !== "lead") return [];
+    const linkedIds = new Set(readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]));
+    const records = await registry.listActive({ includeArchived: false });
+    return records.flatMap((record) => {
+      if (
+        record.id === coordinatorId ||
+        !record.workspaceId ||
+        record.owner ||
+        record.internal ||
+        record.background ||
+        record.archivedAt ||
+        roleOf(record) !== "lead"
+      )
+        return [];
+      // Coordination discovery uses existing links and direct same-host children.
+      // This is not an access or tracked-assignment binding.
+      const parentServerId = record.labels[PARENT_SERVER_ID_LABEL];
+      const directLocal =
+        getParentAgentIdFromLabels(record.labels) === coordinatorId &&
+        (parentServerId === undefined || parentServerId === serverId);
+      if (!linkedIds.has(record.id) && !directLocal) return [];
+      const live = this.agents.get(record.id);
+      return [
+        {
+          agentId: record.id,
+          title: live?.config.title ?? record.title ?? "Lead agent",
+          workspaceId: record.workspaceId!,
+          status: live?.lifecycle ?? record.lastStatus,
+        },
+      ];
+    });
+  }
+
+  /** Changes the session's coordination designation without changing access or its relationship labels. */
+  async setSessionCoordinationRole(
+    agentId: string,
+    role: "lead" | "worker",
+    authorize: () => boolean,
+  ): Promise<StoredAgentRecord> {
+    return this.runLifecycleMutation(agentId, async () => {
+      if (!authorize())
+        throw Error("Owner authorization is required to change the coordination role.");
+      const current = await this.requireRegistry().get(agentId);
+      const live = this.agents.get(agentId);
+      if (
+        !current?.workspaceId ||
+        current.archivedAt ||
+        current.internal ||
+        current.background ||
+        current.owner
+      )
+        throw Error("Choose an active project session.");
+      if (!authorize()) throw Error("Owner authorization to change the coordination role expired.");
+      if (current.metadata["paseo.coordination-role"] === role) return current;
+      const patch = { "paseo.coordination-role": role };
+      if (!live) {
+        const updated = await this.writeStoredMetadata(agentId, { metadata: patch });
+        this.dispatchStoredAgentState(updated);
+        return updated;
+      }
+      const previous = live.metadata;
+      live.metadata = applyRecordPatch<JsonValue>(previous, patch);
+      try {
+        await this.persistSnapshot(live);
+      } catch (error) {
+        live.metadata = previous;
+        throw error;
+      }
+      this.emitState(live, { persist: false });
+      const updated = await this.requireRegistry().get(agentId);
+      if (!updated) throw Error("The session disappeared while saving its coordination role.");
+      return updated;
+    });
+  }
+
   /** Applies a plugin-metadata patch (null removes a key) and returns the stored result. */
   async setMetadata(
     agentId: string,
@@ -5678,6 +5868,8 @@ export class AgentManager {
       Object.hasOwn(patch, OWNER_PROJECT_LEAD_LINKS_KEY)
     )
       throw new Error("Use owner project lead controls to change supervision links.");
+    if (Object.hasOwn(patch, "paseo.coordination-role"))
+      throw new Error("Use owner controls to change a session's coordination role.");
     if (Object.hasOwn(patch, LEAD_OBJECTIVE_KEY))
       throw new Error("Use the lead objective command to update the agreed objective.");
     if (Object.hasOwn(patch, "nativeSessionDeletion"))
@@ -11764,12 +11956,21 @@ export class AgentManager {
       ...(images.length > 0 && !perMessageImages ? { images } : {}),
     });
     const providerPromptText = options?.providerPromptText ?? renderProviderPromptText(prompt);
+    const plainPrompt = submittedPlainText(prompt);
+    const confirmedPlain =
+      outcome === "accepted" &&
+      !images.length &&
+      !perMessageImages?.size &&
+      plainPrompt !== null &&
+      providerPromptText === plainPrompt;
     const writes: Promise<void>[] = [];
     for (const item of items) {
       // Human attempts stay in history on rejection; delivery notifications require acceptance.
       if (outcome === "rejected" && item.type !== "user_message") continue;
       const submittedItem = formatSubmittedTimelineItem({
-        item,
+        item: isExactPlainSubmittedItem(item, confirmedPlain, plainPrompt)
+          ? { ...item, confirmedPlainUserText: true }
+          : item,
         clientMessageId,
         messageId: options?.messageId,
         perMessageImages,

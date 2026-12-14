@@ -41,6 +41,7 @@ import {
 } from "./autonomous-task-dependencies.js";
 import { buildWorktreeSetupDetail } from "./worktree-bootstrap.js";
 import { createHash, randomBytes } from "node:crypto";
+import { plainBranchRerollPrompt, watchBranchRerollCompletion } from "./agent/branch-reroll.js";
 import { isDeepStrictEqual } from "node:util";
 import { CascadeDeletePartialError, type CascadeDeleteScope } from "./agent/cascade-delete.js";
 import { validateAvatarPresenceTarget } from "./agent/avatar-presence.js";
@@ -323,6 +324,7 @@ import {
 } from "./agent/agent-timeline-content.js";
 import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
+import { ConversationReplacementReceipts } from "./agent/conversation-replacement-receipts.js";
 import {
   buildAgentPrompt,
   resolveAgentPrompt,
@@ -1215,6 +1217,7 @@ export class Session {
   private readonly getSourceLocalEndpoint?: (source: object) => string | undefined;
   private readonly hubExecutionController: HubExecutionController | null;
   private readonly workspaceScripts: WorkspaceScriptsService;
+  private readonly conversationReplacementReceipts = new ConversationReplacementReceipts();
   private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
   private readonly agentMessages: AgentMessageDelivery;
   private readonly agentQueue: AgentQueueBackend;
@@ -3598,7 +3601,7 @@ export class Session {
       this.dispatchAgentLifecycleMessage(msg, source) ??
       this.dispatchConfigMessage(msg, source) ??
       this.dispatchCheckoutMessage(msg) ??
-      this.dispatchWorkspaceLifecycleMessage(msg) ??
+      this.dispatchWorkspaceLifecycleMessage(msg, source) ??
       this.dispatchWorkspaceFileMessage(msg, source) ??
       this.dispatchProviderMessage(msg) ??
       this.dispatchOrchestrationSkillsMessage(msg) ??
@@ -3652,20 +3655,26 @@ export class Session {
     );
   }
 
-  private dispatchWorkspaceLifecycleMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+  private dispatchWorkspaceLifecycleMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
     return (
       this.dispatchWorkspaceStateMessage(msg) ??
       this.dispatchWorkspaceLabelMessage(msg) ??
       this.dispatchWorkspaceSetupMessage(msg) ??
-      this.dispatchMetadataMessage(msg) ??
+      this.dispatchMetadataMessage(msg, source) ??
       this.dispatchWorkspaceAndProjectMessage(msg)
     );
   }
 
-  private dispatchMetadataMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+  private dispatchMetadataMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
     switch (msg.type) {
       case "agent.metadata.update.request":
-        return this.handleAgentMetadataUpdateRequest(msg);
+        return this.handleAgentMetadataUpdateRequest(msg, source);
       case "workspace.folder.reassign.request":
         return this.handleWorkspaceFolderReassignRequest(msg);
       case "workspace.metadata.update.request":
@@ -4331,7 +4340,7 @@ export class Session {
       case "agent.timeline.set_subscription.request":
         return this.handleAgentTimelineSubscription(msg, source);
       case "agent.fork_context.request":
-        return this.handleAgentForkContextRequest(msg);
+        return this.handleAgentForkContextRequest(msg, source);
       default:
         return undefined;
     }
@@ -4369,6 +4378,16 @@ export class Session {
         return this.handleDelegatedWorkspaceCheckoutArchive(msg, source);
       case "workspace.cleanup.preview.request":
         return this.handleWorkspaceCleanupPreview(msg, source);
+      default:
+        return this.dispatchCreationLifecycleMessage(msg, source);
+    }
+  }
+
+  private dispatchCreationLifecycleMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    switch (msg.type) {
       case "workspace.taskFinalization.inspect.request":
       case "workspace.taskFinalization.apply.request":
       case "workspace.taskFinalization.status.request":
@@ -6270,11 +6289,25 @@ export class Session {
 
   private async handleAgentMetadataUpdateRequest(
     request: Extract<SessionInboundMessage, { type: "agent.metadata.update.request" }>,
+    source?: object,
   ): Promise<void> {
     const { agentId, patch, requestId } = request;
     this.sessionLogger.info({ agentId, requestId }, "session: agent.metadata.update.request");
     try {
-      const metadata = await this.agentManager.setMetadata(agentId, patch);
+      const roleKey = "paseo.coordination-role";
+      const changesRole = Object.hasOwn(patch, roleKey);
+      const setRole = async () => {
+        const role = patch[roleKey];
+        if (Object.keys(patch).length !== 1 || (role !== "lead" && role !== "worker"))
+          throw Error("Change the coordination role separately.");
+        const currentOwner = () =>
+          this.nativeMemoryOwner(source) && this.authorization.allowsPermission("workspace.write");
+        return (await this.agentManager.setSessionCoordinationRole(agentId, role, currentOwner))
+          .metadata;
+      };
+      const metadata = changesRole
+        ? await setRole()
+        : await this.agentManager.setMetadata(agentId, patch);
       this.emit({
         type: "agent.metadata.update.response",
         payload: { requestId, agentId, accepted: true, metadata, error: null },
@@ -6696,9 +6729,97 @@ export class Session {
     }
   }
 
+  private async createConversationReplacement(
+    request: AgentCreateRequest,
+    agentId: string,
+    create: () => Promise<{ agent: AgentSnapshotPayload; initialPromptStarted: boolean }>,
+    source?: object,
+  ) {
+    const receipt = request.conversationReplacementReceipt;
+    if (!receipt || !source || !this.nativeMemoryOwner(source)) return create();
+    const terminal = watchBranchRerollCompletion(this.agentManager, agentId);
+    try {
+      const result = await create();
+      try {
+        await this.finalizeConversationReplacement(receipt, request, result, source, terminal);
+      } catch (error) {
+        this.sessionLogger.info({ err: error }, "Conversation replacement kept the original");
+      }
+      return result;
+    } finally {
+      terminal.close();
+    }
+  }
+
+  private async finalizeConversationReplacement(
+    receipt: string,
+    request: AgentCreateRequest,
+    result: { agent: AgentSnapshotPayload; initialPromptStarted: boolean },
+    source: object,
+    terminal: ReturnType<typeof watchBranchRerollCompletion>,
+  ) {
+    const canArchive = () =>
+      this.nativeMemoryOwner(source) && this.authorization.allowsPermission("workspace.write");
+    if (!canArchive() || !result.agent.workspaceId) return;
+    const contexts = (request.attachments ?? []).filter(
+      (attachment) => "contextKind" in attachment && attachment.contextKind === "chat_history",
+    );
+    const context = contexts[0];
+    if (contexts.length > 1 || (context && !("text" in context))) return;
+    const proof = this.conversationReplacementReceipts.consumeAccepted(receipt, source, {
+      agentId: result.agent.id,
+      workspaceId: result.agent.workspaceId,
+      initialPromptAccepted: result.initialPromptStarted,
+      promptDigest:
+        typeof request.initialPrompt === "string"
+          ? createHash("sha256").update(request.initialPrompt).digest("hex")
+          : undefined,
+      contextDigest:
+        context && "text" in context
+          ? createHash("sha256").update(context.text).digest("hex")
+          : null,
+    });
+    if (!proof) return;
+    if (
+      proof.rerollPromptDigest &&
+      (!(await terminal.completed) ||
+        !(await this.hasCompletedPlainReroll(result.agent.id, proof.rerollPromptDigest)))
+    )
+      return;
+    await this.agentManager.archiveReplacedConversation(proof.sourceAgentId, async () =>
+      canArchive() ? proof : null,
+    );
+    await this.emitWorkspaceUpdateForWorkspaceId(proof.workspaceId);
+  }
+
+  private async hasCompletedPlainReroll(agentId: string, promptDigest: string) {
+    const outcome = await this.agentManager.waitForAgentEvent(agentId, {
+      signal: AbortSignal.timeout(180_000),
+    });
+    if (outcome.status !== "idle" || outcome.permission || !outcome.lastMessage?.trim())
+      return false;
+    const { rows } = await this.agentManager.fetchTimeline(agentId, {
+      direction: "tail",
+      limit: 0,
+    });
+    const prompts = rows.filter(({ item }) => item.type === "user_message");
+    const first = prompts[0];
+    const final = rows.findLast(({ item }) => item.type === "assistant_message");
+    return (
+      first?.item.type === "user_message" &&
+      !first.rejected &&
+      prompts.length === 1 &&
+      createHash("sha256").update(first.item.text).digest("hex") === promptDigest &&
+      final?.item.type === "assistant_message" &&
+      !!final.item.text.trim() &&
+      !rows.some(({ item }) => item.type === "tool_call" || item.type === "error")
+    );
+  }
+
   private createRequestedAgent(
     request: AgentCreateRequest,
     observer?: (snapshot: CreationSnapshot) => void,
+    source?: object,
   ): Promise<CreationSnapshot> {
     const { requestId, type: _type, subscribe: _subscribe, idempotencyKey, ...intent } = request;
     return this.creationService.create(
@@ -6716,7 +6837,12 @@ export class Session {
           return record ? this.buildStoredAgentPayload(record) : null;
         },
         createAgent: async (id, _workspace, onReady) => {
-          const { independentProjectLead, delegationProjectId, ...input } = request;
+          const {
+            independentProjectLead,
+            delegationProjectId,
+            conversationReplacementReceipt: _conversationReplacementReceipt,
+            ...input
+          } = request;
           await this.assertProjectWorkerAdmission(request, delegationProjectId);
           const create = (config = input.config) =>
             this.createSessionAgent(
@@ -6724,7 +6850,9 @@ export class Session {
               id,
               onReady,
             );
-          if (!independentProjectLead) return await create();
+          if (!independentProjectLead) {
+            return this.createConversationReplacement(request, id, create, source);
+          }
           if (
             !this.authorization.allowsPermission("workspace.write") ||
             request.callerAgentId ||
@@ -6807,6 +6935,7 @@ export class Session {
       const creation = await this.createRequestedAgent(
         request,
         progress ? (snapshot) => progress.emit(this.creationUpdate(snapshot)) : undefined,
+        source,
       );
       this.emitForSource(
         {
@@ -9182,6 +9311,15 @@ export class Session {
     ) {
       throw new Error("Delegated worker archive is not authorized on this host.");
     }
+    this.assertInactiveManagedWorker(target, live);
+  }
+
+  private assertInactiveManagedWorker(
+    target: NonNullable<
+      ReturnType<AgentManager["getAgent"]> | Awaited<ReturnType<typeof this.agentStorage.get>>
+    >,
+    live: ReturnType<AgentManager["getAgent"]>,
+  ): void {
     if (
       target.internal ||
       target.background ||
@@ -9242,9 +9380,141 @@ export class Session {
     return { behavior: response.behavior };
   }
 
+  // A workspace is equivalent to the linked root only if native task provisioning
+  // recorded a parent chain to the exact root in the same registered project.
+  private async assertCardLeadLineage(
+    agentId: string,
+    workspaceId: string,
+    workspace: Awaited<ReturnType<WorkspaceRegistry["get"]>>,
+    linkedRoot: { agentId: string; workspaceId: string },
+  ): Promise<void> {
+    const root = await this.agentStorage.get(linkedRoot.agentId);
+    if (
+      !root ||
+      !isIndependentLead(root) ||
+      root.workspaceId !== linkedRoot.workspaceId ||
+      !this.serverId ||
+      !workspace
+    )
+      throw Error("The linked project Lead is no longer active.");
+    const activeWorkspace = async (id: string) => {
+      const lineageWorkspace = await this.workspaceRegistry.get(id);
+      if (
+        !lineageWorkspace ||
+        lineageWorkspace.archivedAt !== null ||
+        lineageWorkspace.untrustedSource ||
+        lineageWorkspace.background ||
+        lineageWorkspace.projectId !== workspace.projectId
+      )
+        throw Error("The card is not in the linked Lead's trusted project.");
+      return lineageWorkspace;
+    };
+    await activeWorkspace(linkedRoot.workspaceId);
+    const ancestors = new Set<string>([linkedRoot.agentId]);
+    const spaces = new Set<string>([workspaceId]);
+    let at = agentId;
+    while (at !== linkedRoot.agentId) {
+      if (ancestors.has(at) || ancestors.size >= 64) throw Error("Invalid linked Lead lineage.");
+      const node = await this.agentStorage.get(at);
+      if (!node?.workspaceId || node.archivedAt || node.internal || node.background)
+        throw Error("The card is not in the linked project Lead's lineage.");
+      ancestors.add(at);
+      spaces.add(node.workspaceId);
+      const parent = getParentAddressFromLabels(node.labels, this.serverId);
+      if (!parent || parent.serverId !== this.serverId)
+        throw Error("The card is not in the linked project Lead's lineage.");
+      at = parent.agentId;
+    }
+    await this.assertCardWorkspaceLineage(
+      spaces,
+      ancestors,
+      linkedRoot.workspaceId,
+      activeWorkspace,
+    );
+  }
+
+  private async assertCardWorkspaceLineage(
+    spaces: Set<string>,
+    ancestors: Set<string>,
+    rootWorkspaceId: string,
+    activeWorkspace: (
+      id: string,
+    ) => Promise<NonNullable<Awaited<ReturnType<WorkspaceRegistry["get"]>>>>,
+  ): Promise<void> {
+    for (const start of spaces) {
+      const visited = new Set<string>();
+      let cursor = start;
+      while (cursor !== rootWorkspaceId) {
+        if (visited.has(cursor) || visited.size >= 64)
+          throw Error("Invalid linked task workspace lineage.");
+        visited.add(cursor);
+        const lineageWorkspace = await activeWorkspace(cursor);
+        if (
+          lineageWorkspace.kind !== "worktree" ||
+          lineageWorkspace.workspacePurpose !== "task" ||
+          !lineageWorkspace.parentWorkspaceId
+        )
+          throw Error("The card is not in the linked Lead's registered task workspace.");
+        if (
+          lineageWorkspace.creatorAgent &&
+          (lineageWorkspace.creatorAgent.serverId !== this.serverId ||
+            !ancestors.has(lineageWorkspace.creatorAgent.agentId))
+        )
+          throw Error("The task workspace has a different creator.");
+        cursor = lineageWorkspace.parentWorkspaceId;
+      }
+    }
+  }
+
+  private matchesNativeOwnerDecision(
+    current: unknown,
+    pending: ReturnType<
+      NonNullable<ReturnType<AgentManager["getAgent"]>>["pendingPermissions"]["get"]
+    >,
+    response: AgentPermissionResponse,
+  ): boolean {
+    const options = pending?.metadata?.options;
+    const expectedKind = response.behavior === "allow" ? "allow_once" : "reject_once";
+    const exact =
+      Array.isArray(options) &&
+      options.filter(
+        (option) =>
+          option &&
+          typeof option === "object" &&
+          option.kind === expectedKind &&
+          typeof option.optionId === "string",
+      );
+    return Boolean(
+      pending &&
+      current === pending &&
+      pending.kind === "tool" &&
+      ((pending.name === "edit" && pending.detail?.type === "edit") ||
+        (pending.name === "execute" && pending.detail?.type === "shell")) &&
+      exact &&
+      exact.length === 1 &&
+      exact[0].optionId === response.selectedActionId,
+    );
+  }
+
   /**
    * Handle agent permission response from user
    */
+  private isTrustedNativeCardWorkspace(
+    workspace: Awaited<ReturnType<WorkspaceRegistry["get"]>>,
+    project: Awaited<ReturnType<typeof this.projectRegistry.get>> | null | undefined,
+    record: Awaited<ReturnType<typeof this.agentStorage.get>>,
+  ): boolean {
+    return Boolean(
+      workspace &&
+      workspace.archivedAt === null &&
+      !workspace.untrustedSource &&
+      project &&
+      project.archivedAt === null &&
+      record &&
+      !record.archivedAt,
+    );
+  }
+
   private async resolveNativeOwnerCard(
     agentId: string,
     requestId: string,
@@ -9262,91 +9532,12 @@ export class Session {
     const workspace = await this.workspaceRegistry.get(workspaceId);
     const project = workspace && (await this.projectRegistry.get(workspace.projectId));
     const record = await this.agentStorage.get(agentId);
-    // A workspace is equivalent to the linked root only if native task provisioning
-    // recorded a parent chain to the exact root in the same registered project.
-    if (linkedRoot) {
-      const root = await this.agentStorage.get(linkedRoot.agentId);
-      if (
-        !root ||
-        !isIndependentLead(root) ||
-        root.workspaceId !== linkedRoot.workspaceId ||
-        !this.serverId ||
-        !workspace
-      )
-        throw Error("The linked project Lead is no longer active.");
-      const activeWorkspace = async (id: string) => {
-        const record = await this.workspaceRegistry.get(id);
-        if (
-          !record ||
-          record.archivedAt !== null ||
-          record.untrustedSource ||
-          record.background ||
-          record.projectId !== workspace.projectId
-        )
-          throw Error("The card is not in the linked Lead's trusted project.");
-        return record;
-      };
-      await activeWorkspace(linkedRoot.workspaceId);
-      const ancestors = new Set<string>([linkedRoot.agentId]);
-      const spaces = new Set<string>([workspaceId]);
-      let at = agentId;
-      while (at !== linkedRoot.agentId) {
-        if (ancestors.has(at) || ancestors.size >= 64) throw Error("Invalid linked Lead lineage.");
-        const node = await this.agentStorage.get(at);
-        if (!node?.workspaceId || node.archivedAt || node.internal || node.background)
-          throw Error("The card is not in the linked project Lead's lineage.");
-        ancestors.add(at);
-        spaces.add(node.workspaceId);
-        const parent = getParentAddressFromLabels(node.labels, this.serverId);
-        if (!parent || parent.serverId !== this.serverId)
-          throw Error("The card is not in the linked project Lead's lineage.");
-        at = parent.agentId;
-      }
-      for (const start of spaces) {
-        const visited = new Set<string>();
-        let cursor = start;
-        while (cursor !== linkedRoot.workspaceId) {
-          if (visited.has(cursor) || visited.size >= 64)
-            throw Error("Invalid linked task workspace lineage.");
-          visited.add(cursor);
-          const record = await activeWorkspace(cursor);
-          if (
-            record.kind !== "worktree" ||
-            record.workspacePurpose !== "task" ||
-            !record.parentWorkspaceId
-          )
-            throw Error("The card is not in the linked Lead's registered task workspace.");
-          if (
-            record.creatorAgent &&
-            (record.creatorAgent.serverId !== this.serverId ||
-              !ancestors.has(record.creatorAgent.agentId))
-          )
-            throw Error("The task workspace has a different creator.");
-          cursor = record.parentWorkspaceId;
-        }
-      }
-    }
+    if (linkedRoot) await this.assertCardLeadLineage(agentId, workspaceId, workspace, linkedRoot);
     const current = this.agentManager.getAgent(agentId);
-    const options = pending?.metadata?.options;
-    const expectedKind = response.behavior === "allow" ? "allow_once" : "reject_once";
-    const exact =
-      Array.isArray(options) &&
-      options.filter(
-        (option) =>
-          option &&
-          typeof option === "object" &&
-          option.kind === expectedKind &&
-          typeof option.optionId === "string",
-      );
+    const trustedWorkspace = this.isTrustedNativeCardWorkspace(workspace, project, record);
     if (
       !authorized() ||
-      !workspace ||
-      workspace.archivedAt !== null ||
-      workspace.untrustedSource ||
-      !project ||
-      project.archivedAt !== null ||
-      !record ||
-      record.archivedAt ||
+      !trustedWorkspace ||
       !current?.session ||
       !original?.session ||
       current.session !== original.session ||
@@ -9354,16 +9545,7 @@ export class Session {
       current.internal ||
       current.background ||
       current.provider !== "cursor" ||
-      !pending ||
-      current.pendingPermissions.get(requestId) !== pending ||
-      pending.kind !== "tool" ||
-      !(
-        (pending.name === "edit" && pending.detail?.type === "edit") ||
-        (pending.name === "execute" && pending.detail?.type === "shell")
-      ) ||
-      !exact ||
-      exact.length !== 1 ||
-      exact[0].optionId !== response.selectedActionId
+      !this.matchesNativeOwnerDecision(current.pendingPermissions.get(requestId), pending, response)
     )
       throw new Error("This exact one-time Cursor card is no longer available.");
     await respondToAgentPermission({
@@ -9373,6 +9555,95 @@ export class Session {
       response: { behavior: response.behavior, selectedActionId: response.selectedActionId },
       logger: this.sessionLogger,
     });
+  }
+
+  private async applyOwnerChatCardDecision(
+    agentId: string,
+    requestId: string,
+    response: AgentPermissionResponse,
+    ownerChatApprovalWorkspace: string,
+    ownerChatLink:
+      | { serverId: string; managerId: string; rootAgentId: string; rootWorkspaceId: string }
+      | undefined,
+    actionId: string,
+    source?: object,
+  ): Promise<void> {
+    if (ownerChatLink) {
+      const { serverId, managerId, rootAgentId, rootWorkspaceId } = ownerChatLink;
+      const hosts = this.connectedLeadHosts;
+      const stillOwner = () =>
+        this.nativeMemoryOwner(source) && this.authorization.allowsPermission("workspace.write");
+      const manager = await this.agentStorage.get(managerId);
+      const sourceWorkspace =
+        manager?.workspaceId && (await this.workspaceRegistry.get(manager.workspaceId));
+      if (
+        !manager ||
+        !isIndependentLead(manager) ||
+        !sourceWorkspace ||
+        sourceWorkspace.archivedAt !== null ||
+        sourceWorkspace.untrustedSource ||
+        !stillOwner()
+      )
+        throw Error("The managing Lead is no longer active.");
+      if (serverId === this.serverId) {
+        const linked = await this.agentManager.listLinkedProjectLeads(managerId);
+        if (
+          !stillOwner() ||
+          (rootAgentId === managerId
+            ? rootWorkspaceId !== manager.workspaceId
+            : !linked.some(
+                (lead) => lead.agentId === rootAgentId && lead.workspaceId === rootWorkspaceId,
+              ))
+        )
+          throw Error("This Cursor card is not in an active owner-linked project.");
+        await this.resolveNativeOwnerCard(
+          agentId,
+          requestId,
+          response,
+          ownerChatApprovalWorkspace,
+          source,
+          { agentId: rootAgentId, workspaceId: rootWorkspaceId },
+        );
+      } else {
+        const linked = await this.agentManager.listRememberedRemoteProjectLeads(managerId);
+        if (
+          !hosts ||
+          !stillOwner() ||
+          !linked.some(
+            (lead) =>
+              lead.serverId === serverId &&
+              lead.agentId === rootAgentId &&
+              lead.workspaceId === rootWorkspaceId,
+          )
+        )
+          throw Error("This Cursor card is not in an active owner-linked project.");
+        const result = await exchangeOwnerDelegation(
+          hosts,
+          serverId,
+          {
+            kind: "native_card",
+            agentId,
+            requestId,
+            workspaceId: ownerChatApprovalWorkspace,
+            rootAgentId,
+            rootWorkspaceId,
+            behavior: response.behavior,
+            actionId,
+          },
+          stillOwner,
+        );
+        if (!("cardResolved" in result))
+          throw Error("The destination did not confirm this Cursor card.");
+      }
+    } else {
+      await this.resolveNativeOwnerCard(
+        agentId,
+        requestId,
+        response,
+        ownerChatApprovalWorkspace,
+        source,
+      );
+    }
   }
 
   private async handleAgentPermissionResponse(
@@ -9401,83 +9672,15 @@ export class Session {
           throw new Error("An authenticated owner exact card decision is required.");
         const actionId = response.selectedActionId;
         response = { behavior: response.behavior, selectedActionId: actionId };
-        if (ownerChatLink) {
-          const { serverId, managerId, rootAgentId, rootWorkspaceId } = ownerChatLink;
-          const hosts = this.connectedLeadHosts;
-          const stillOwner = () =>
-            this.nativeMemoryOwner(source) &&
-            this.authorization.allowsPermission("workspace.write");
-          const manager = await this.agentStorage.get(managerId);
-          const sourceWorkspace =
-            manager?.workspaceId && (await this.workspaceRegistry.get(manager.workspaceId));
-          if (
-            !manager ||
-            !isIndependentLead(manager) ||
-            !sourceWorkspace ||
-            sourceWorkspace.archivedAt !== null ||
-            sourceWorkspace.untrustedSource ||
-            !stillOwner()
-          )
-            throw Error("The managing Lead is no longer active.");
-          if (serverId === this.serverId) {
-            const linked = await this.agentManager.listLinkedProjectLeads(managerId);
-            if (
-              !stillOwner() ||
-              (rootAgentId === managerId
-                ? rootWorkspaceId !== manager.workspaceId
-                : !linked.some(
-                    (lead) => lead.agentId === rootAgentId && lead.workspaceId === rootWorkspaceId,
-                  ))
-            )
-              throw Error("This Cursor card is not in an active owner-linked project.");
-            await this.resolveNativeOwnerCard(
-              agentId,
-              requestId,
-              response,
-              ownerChatApprovalWorkspace,
-              source,
-              { agentId: rootAgentId, workspaceId: rootWorkspaceId },
-            );
-          } else {
-            const linked = await this.agentManager.listRememberedRemoteProjectLeads(managerId);
-            if (
-              !hosts ||
-              !stillOwner() ||
-              !linked.some(
-                (lead) =>
-                  lead.serverId === serverId &&
-                  lead.agentId === rootAgentId &&
-                  lead.workspaceId === rootWorkspaceId,
-              )
-            )
-              throw Error("This Cursor card is not in an active owner-linked project.");
-            const result = await exchangeOwnerDelegation(
-              hosts,
-              serverId,
-              {
-                kind: "native_card",
-                agentId,
-                requestId,
-                workspaceId: ownerChatApprovalWorkspace,
-                rootAgentId,
-                rootWorkspaceId,
-                behavior: response.behavior,
-                actionId,
-              },
-              stillOwner,
-            );
-            if (!("cardResolved" in result))
-              throw Error("The destination did not confirm this Cursor card.");
-          }
-        } else {
-          await this.resolveNativeOwnerCard(
-            agentId,
-            requestId,
-            response,
-            ownerChatApprovalWorkspace,
-            source,
-          );
-        }
+        await this.applyOwnerChatCardDecision(
+          agentId,
+          requestId,
+          response,
+          ownerChatApprovalWorkspace,
+          ownerChatLink,
+          actionId,
+          source,
+        );
         this.delivery.reply({
           type: "agent_permission_resolved",
           payload: { agentId, requestId, resolution: response },
@@ -13744,11 +13947,72 @@ export class Session {
     }
   }
 
+  private async issueConversationReplacement(
+    msg: Extract<SessionInboundMessage, { type: "agent.fork_context.request" }>,
+    source: object | undefined,
+    replacementSource: Awaited<ReturnType<Session["agentStorage"]["get"]>>,
+    timeline: Awaited<ReturnType<Session["agentManager"]["fetchTimeline"]>>,
+    forkContext: ReturnType<typeof buildAgentForkContextAttachment>,
+  ) {
+    const current = await this.agentStorage.get(msg.agentId);
+    if (
+      !source ||
+      !this.nativeMemoryOwner(source) ||
+      !this.authorization.allowsPermission("workspace.write") ||
+      msg.boundaryMode !== "before_user_message" ||
+      !msg.boundaryMessageId ||
+      !msg.boundaryCursor ||
+      !replacementSource?.workspaceId ||
+      replacementSource.internal ||
+      replacementSource.archivedAt ||
+      current?.updatedAt !== replacementSource.updatedAt
+    )
+      throw Error(
+        "Conversation replacement requires an exact current source on the owner connection.",
+      );
+    const rerollPrompt =
+      msg.replaceOriginal === "after_reply"
+        ? plainBranchRerollPrompt(timeline.rows, msg.boundaryCursor.seq)
+        : null;
+    if (
+      msg.replaceOriginal === "after_reply" &&
+      (!rerollPrompt || this.agentManager.hasInFlightRun(msg.agentId))
+    )
+      throw Error(
+        "Only the latest completed plain-text answer can be rerolled in a new conversation.",
+      );
+    return this.conversationReplacementReceipts.issue(source, {
+      ...(rerollPrompt === null
+        ? {}
+        : {
+            rerollPromptDigest: createHash("sha256").update(rerollPrompt).digest("hex"),
+          }),
+      sourceAgentId: msg.agentId,
+      sourceUpdatedAt: replacementSource.updatedAt,
+      sourceHead: {
+        epoch: timeline.epoch,
+        endSeq: timeline.endSeq,
+        retirementCount: timeline.retirementCount,
+      },
+      workspaceId: replacementSource.workspaceId,
+      boundaryMessageId: msg.boundaryMessageId,
+      boundaryEpoch: msg.boundaryCursor.epoch,
+      boundarySeq: msg.boundaryCursor.seq,
+      contextDigest: forkContext.attachment
+        ? createHash("sha256").update(forkContext.attachment.text).digest("hex")
+        : null,
+    });
+  }
+
   private async handleAgentForkContextRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.fork_context.request" }>,
+    source?: object,
   ): Promise<void> {
     try {
       const agentPayload = await this.loadAgentHistoryPayload(msg.agentId);
+      const replacementSource = msg.replaceOriginal
+        ? await this.agentStorage.get(msg.agentId)
+        : null;
       const timeline = await this.agentManager.fetchTimeline(msg.agentId, {
         direction: "tail",
         limit: 0,
@@ -13767,18 +14031,31 @@ export class Session {
         cwd: agentPayload.cwd,
       });
 
-      this.emit({
-        type: "agent.fork_context.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          attachment: forkContext.attachment,
-          itemCount: forkContext.itemCount,
-          boundaryCursor: forkContext.boundaryCursor,
-          boundaryMessageId: forkContext.boundaryMessageId,
-          error: null,
+      const replacementReceipt = msg.replaceOriginal
+        ? await this.issueConversationReplacement(
+            msg,
+            source,
+            replacementSource,
+            timeline,
+            forkContext,
+          )
+        : undefined;
+      this.emitForSource(
+        {
+          type: "agent.fork_context.response",
+          payload: {
+            requestId: msg.requestId,
+            agentId: msg.agentId,
+            attachment: forkContext.attachment,
+            ...(replacementReceipt ? { replacementReceipt } : {}),
+            itemCount: forkContext.itemCount,
+            boundaryCursor: forkContext.boundaryCursor,
+            boundaryMessageId: forkContext.boundaryMessageId,
+            error: null,
+          },
         },
-      });
+        source,
+      );
     } catch (error) {
       this.sessionLogger.error(
         { err: error, agentId: msg.agentId },
@@ -14578,9 +14855,24 @@ export class Session {
               clientMessageId: msg.messageId,
               confirmedPlainUserText: true,
             });
+            const scriptLabel = `등록 스크립트 "${chatDelegation.scriptName}" 실행`;
+            const labels: Record<string, string> = {
+              "agent.model.update": "모델 변경",
+              "agent.provider.switch": "프로바이더 변경",
+              "workspace.checkout.archive": "작업폴더 정리",
+              "workspace.files.read": "파일 읽기",
+              "workspace.files.edit": "파일 수정",
+              "workspace.script.start": scriptLabel,
+            };
+            let actionLabel = labels[chatDelegation.action] ?? "대화 보관";
+            if (chatDelegation.workspaceTask) {
+              actionLabel = chatDelegation.scriptName
+                ? `파일 읽기·수정과 ${scriptLabel}`
+                : "파일 읽기·수정";
+            }
             await this.agentManager.appendTimelineItem(agentId, {
               type: "assistant_message",
-              text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${chatDelegation.workspaceTask ? `파일 읽기·수정${chatDelegation.scriptName ? `과 등록 스크립트 "${chatDelegation.scriptName}" 실행` : ""}` : chatDelegation.action === "agent.model.update" ? "모델 변경" : chatDelegation.action === "agent.provider.switch" ? "프로바이더 변경" : chatDelegation.action === "workspace.checkout.archive" ? "작업폴더 정리" : chatDelegation.action === "workspace.files.read" ? "파일 읽기" : chatDelegation.action === "workspace.files.edit" ? "파일 수정" : chatDelegation.action === "workspace.script.start" ? `등록 스크립트 "${chatDelegation.scriptName}" 실행` : "대화 보관"} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
+              text: `이 리드에 ${chatDelegation.host} · ${chatDelegation.project} · ${chatDelegation.target}의 ${actionLabel} 권한을 1시간 위임했어. 아직 대상은 변경하지 않았어.`,
             });
             return;
           }

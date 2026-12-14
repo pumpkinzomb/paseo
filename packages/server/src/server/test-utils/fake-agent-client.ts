@@ -114,7 +114,7 @@ interface FakeAgentSessionOptions {
   memoryMarker?: string | null;
   closeSession?: () => Promise<void>;
   onStartTurn?: (prompt: AgentPromptInput, config: AgentSessionConfig) => void;
-  beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void>;
+  beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void | false>;
   steerActiveTurn?: AgentSession["steerActiveTurn"];
   onInterrupt?: () => void;
   beforeSetMode?: (modeId: string) => Promise<void>;
@@ -126,7 +126,7 @@ export interface TestAgentClientOptions {
   beforeResumeSession?: (handle: AgentPersistenceHandle) => Promise<void>;
   closeSession?: () => Promise<void>;
   onStartTurn?: (prompt: AgentPromptInput, config: AgentSessionConfig) => void;
-  beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void>;
+  beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void | false>;
   steerActiveTurn?: AgentSession["steerActiveTurn"];
   onInterrupt?: () => void;
   beforeSetMode?: (modeId: string) => Promise<void>;
@@ -408,7 +408,9 @@ class FakeAgentSession implements AgentSession {
   private readonly beforeSetMode: ((modeId: string) => Promise<void>) | undefined;
   private readonly closeSession: (() => Promise<void>) | undefined;
   private readonly onStartTurn: TestAgentClientOptions["onStartTurn"];
-  private readonly beforeTurnComplete: ((prompt: AgentPromptInput) => Promise<void>) | undefined;
+  private readonly beforeTurnComplete:
+    | ((prompt: AgentPromptInput) => Promise<void | false>)
+    | undefined;
   private readonly historyEvents: readonly AgentStreamEvent[] | undefined;
 
   constructor(options: FakeAgentSessionOptions) {
@@ -930,7 +932,16 @@ class FakeAgentSession implements AgentSession {
         }
       }
 
-      await this.beforeTurnComplete?.(prompt);
+      if ((await this.beforeTurnComplete?.(prompt)) === false) {
+        const failed: AgentStreamEvent = {
+          type: "turn_failed",
+          provider: this.providerName,
+          error: "Fixture turn failed after partial text",
+        };
+        await this.appendHistoryEvent(failed);
+        this.notifySubscribers(failed);
+        return;
+      }
       const completed: AgentStreamEvent = {
         type: "turn_completed",
         provider: this.providerName,

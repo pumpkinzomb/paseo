@@ -95,6 +95,10 @@ export function normalizeWorkspaceDraftTabSetup(
     provider,
     cwd,
     ...(record.forkRole === "lead" ? { forkRole: "lead" as const } : {}),
+    ...(typeof record.conversationReplacementReceipt === "string" &&
+    /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(record.conversationReplacementReceipt)
+      ? { conversationReplacementReceipt: record.conversationReplacementReceipt }
+      : {}),
     modeId: trimOptionalString(typeof record.modeId === "string" ? record.modeId : null),
     model: trimOptionalString(typeof record.model === "string" ? record.model : null),
     thinkingOptionId: trimOptionalString(
@@ -193,6 +197,7 @@ function workspaceDraftTabSetupsEqual(
     left.provider === right.provider &&
     left.cwd === right.cwd &&
     left.forkRole === right.forkRole &&
+    left.conversationReplacementReceipt === right.conversationReplacementReceipt &&
     left.modeId === right.modeId &&
     left.model === right.model &&
     left.thinkingOptionId === right.thinkingOptionId &&

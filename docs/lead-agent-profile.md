@@ -25,6 +25,25 @@ and replaced, not repeatedly appended. Native worker profiles remain unchanged.
 Daemon/self-development instructions remain in
 the composed prompt; this profile does not bypass permissions or managed policy.
 
+## Coordination role and task access
+
+A Lead coordinates assignments and receives outcomes; a worker carries out an
+assignment. Changing that relationship should keep the original session,
+conversation history, and the access already granted to that session. The role
+name, prompt text, and saved memory do not themselves grant additional access.
+
+For local workspace reads, bounded snippet edits, and named registered scripts,
+a live authenticated session may use its existing exact owner grant after a role
+change. Each grant still binds the host, project, workspace, and action. A read
+grant cannot also authorize an edit, a script, or another session. Edits still
+require the expected file hash and a unique match. Script names and definitions
+must match the existing grant. Tracked worker assignments, native shell approval,
+and remote links retain their own validation.
+
+This does not implement a same-session role-switch button or merge Cursor's
+native shell approvals with Paseo MCP approvals. A separately received approval
+request is not proof that it represents an earlier execution.
+
 ## Agreed objective
 
 A lead conversation can save its current objective separately from provider
@@ -107,7 +126,6 @@ use the existing owner evidence path. Existing calls with no
 arguments still return the short lesson list. Untagged legacy entries remain
 there; there is no automatic migration. No second job, external store, or
 personal memory access is added. See the [Paseo project wiki pilot](project-knowledge/index.md).
-
 
 ## Claude
 
@@ -277,3 +295,7 @@ Focused adapter tests verify launch options and native-worker behavior; manager
 coverage verifies role-based selection survives reload and is not persisted into
 worker config. These are not a real logged-in provider roundtrip or a guarantee
 that a running app has been updated. Restart/deployment is a separate step.
+
+### In-place coordination changes
+
+The Lead/Worker control changes which role a current session plays, not its identity, home folder, parent link, or permissions. The session can also change its own coordination role using `set_session_coordination_role`; it cannot change another session with that tool. A directly attached local child promoted to Lead appears in its coordinating Lead's `list_project_leads`. Use the same session ID with ordinary `send_agent_prompt` and `notifyOnFinish` to route completion back to the caller. Demotion removes it from the Lead list without canceling queued work or erasing its original relationship. A role change alone does not create an owner-authorized link, an access grant, or a privileged tracked assignment.

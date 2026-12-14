@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -51,6 +52,19 @@ test("the native daemon and embedded Electron worker resolve the same outer sign
   expect(editorPathForBundledExecutable(bundle + "/../Contents/MacOS/Paseo")).toBeNull();
 });
 
+function findEditGrant(
+  grants: Array<{
+    grant: { expiresAt: number | string; scope: { action: string }; grantId: string };
+  }>,
+) {
+  expect(new Set(grants.map(({ grant }) => grant.expiresAt)).size).toBe(1);
+  return grants.find(({ grant }) => grant.scope.action === "workspace.files.edit")!.grant.grantId;
+}
+
+function readTaskResult(directory: string) {
+  return readFile(join(directory, "task-result.txt"), "utf8").catch(() => null);
+}
+
 describe.skipIf(process.platform !== "darwin")("owner delegated bounded source edits", () => {
   let scratch: string;
   beforeAll(async () => {
@@ -61,8 +75,9 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
       [
         "-o",
         native.executable,
-        new URL("../../../../desktop/native/delegated-workspace-edit.swift", import.meta.url)
-          .pathname,
+        fileURLToPath(
+          new URL("../../../../desktop/native/delegated-workspace-edit.swift", import.meta.url),
+        ),
       ],
       { timeout: 50_000 },
     );
@@ -120,12 +135,7 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
               throw Error("Synthetic target owner refused the grant");
             if ("grant" in result.result) grantId = result.result.grant.grantId;
             if ("grants" in result.result) {
-              expect(new Set(result.result.grants.map(({ grant }) => grant.expiresAt)).size).toBe(
-                1,
-              );
-              grantId = result.result.grants.find(
-                ({ grant }) => grant.scope.action === "workspace.files.edit",
-              )!.grant.grantId;
+              grantId = findEditGrant(result.result.grants);
             }
             return result.result;
           });
@@ -263,6 +273,13 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
           ).isError,
         ).toBe(true);
         expect(await readFile(exact(fixture.directory), "utf8")).toBe(original);
+        // The same authenticated local session retains its exact grant, not
+        // access to a sibling workspace or a stale version of the file.
+        if (route === "local") {
+          await manager.setLabels(lead.id, { "paseo.role": "worker" });
+          expect((await call(query, sibling)).isError).toBe(true);
+          expect((await call({ ...query, expectedSha256: digest("stale") })).isError).toBe(true);
+        }
         const result = await call();
         expect(result.isError, JSON.stringify(result)).not.toBe(true);
         expect(result.structuredContent).toMatchObject({
@@ -272,14 +289,12 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
         });
         expect(await readFile(exact(fixture.directory), "utf8")).toBe(updated);
         expect(await readFile(exact(sibling.directory), "utf8")).toBe(original);
+        if (route === "local") await manager.setLabels(lead.id, { "paseo.role": "assistant" });
         if (taskBundle) {
-          const result = await start("test");
-          expect(result.isError, JSON.stringify(result)).not.toBe(true);
+          const taskResult = await start("test");
+          expect(taskResult.isError, JSON.stringify(taskResult)).not.toBe(true);
           await expect
-            .poll(
-              () => readFile(join(fixture.directory, "task-result.txt"), "utf8").catch(() => null),
-              { timeout: 10_000 },
-            )
+            .poll(() => readTaskResult(fixture.directory), { timeout: 10_000 })
             .toBe("done");
         }
         if (route === "remote") {

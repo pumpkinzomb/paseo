@@ -93,6 +93,34 @@ it("does not approve a stale, unrelated, changed, negative or two-part question"
   for (const transcript of cases) expect(choose("응", [notice(), ...transcript])).toBeNull();
 });
 
+it("does not let a decorative avatar event discard approval of the exact file copy", () => {
+  const copy = "cp notes.txt notes-copy.txt";
+  const target = {
+    ...mini,
+    permissions: [
+      {
+        ...tool,
+        request: { ...tool.request, name: "Copy notes", input: { command: copy } },
+      },
+    ],
+  };
+  const avatar: StreamItem = {
+    id: "avatar-reaction",
+    kind: "assistant_message",
+    source: "avatar_reaction",
+    text: "🐾",
+    timestamp: new Date(150),
+  };
+  const question = ask("`Trader Lead`에서 `cp notes.txt notes-copy.txt` 실행할까요?");
+  expect(choose("응, 해도 돼", [notice(), avatar, question], [target])?.permission.request.id).toBe(
+    "p",
+  );
+  expect(
+    choose("응, 해도 돼", [notice(), ask("다른 이야기"), avatar, question], [target]),
+  ).toBeNull();
+  expect(choose("응, 해도 돼", [notice("other"), avatar, question], [target])).toBeNull();
+});
+
 it("preserves the exact host and request when matching commands are pending elsewhere", () => {
   const other = { ...mini, lead: { ...mini.lead, serverId: "other" } };
   expect(choose("응", anchored, [mini, other])?.destination.lead.serverId).toBe("mini");

@@ -3471,13 +3471,27 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     return;
   }
 
-  async requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
-    const isChooser = isACPChooserRequest(params.options);
-    const initialExact = isChooser ? undefined : this.exactCursorMcpPermission(params);
-    const seenIdentity = readRecord(this.toolCalls.get(params.toolCall.toolCallId)?.rawInput);
-    const candidate =
-      !initialExact &&
+  // Ignore a late callback once the exact current-turn shell call is terminal.
+  private isTerminalCursorShellPermission(
+    params: RequestPermissionRequest,
+    isChooser: boolean,
+  ): boolean {
+    const observedTool = this.toolCalls.get(params.toolCall.toolCallId);
+    return (
+      this.usageProvider === "cursor" &&
       !isChooser &&
+      Boolean(this.activeForegroundTurnId) &&
+      params.sessionId === this.sessionId &&
+      params.toolCall.kind === "execute" &&
+      this.currentTurnToolInputs.has(params.toolCall.toolCallId) &&
+      observedTool?.kind === "execute" &&
+      (observedTool.status === "completed" || observedTool.status === "failed")
+    );
+  }
+
+  private canAwaitCursorMcpIdentity(params: RequestPermissionRequest): boolean {
+    const seenIdentity = readRecord(this.toolCalls.get(params.toolCall.toolCallId)?.rawInput);
+    return Boolean(
       this.usageProvider === "cursor" &&
       this.cursorApprovalMode() === "auto_review" &&
       params.toolCall.kind === "other" &&
@@ -3485,44 +3499,16 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       this.activeForegroundTurnId &&
       this.acpMcpServers().length > 0 &&
       (!readString(seenIdentity, ["providerIdentifier"]) ||
-        !readString(seenIdentity, ["toolName"]));
-    const startedTurn = this.activeForegroundTurnId;
-    const exact =
-      initialExact ?? (candidate ? await this.awaitCursorMcpIdentity(params) : undefined);
-    if (candidate && (this.closed || this.activeForegroundTurnId !== startedTurn))
-      return { outcome: { outcome: "cancelled" } };
-    if (exact) return { outcome: { outcome: "selected", optionId: exact.optionId } };
-    const canAutoAccept =
-      this.usageProvider !== "cursor" &&
-      !this.config.toolPolicy?.preapproved.length &&
-      isACPAutoAcceptEnabled(this.config) &&
-      !isChooser;
-    if (canAutoAccept) {
-      const allowOption = selectPermissionOption(params.options, { behavior: "allow" });
-      if (allowOption) {
-        this.logger.info(
-          { toolCallId: params.toolCall.toolCallId, optionId: allowOption.optionId },
-          "Auto-accepting ACP permission request",
-        );
-        return {
-          outcome: { outcome: "selected", optionId: allowOption.optionId },
-        };
-      }
-    }
-
-    // Match Zed acp.rs:3189-3220 when Paseo is not handling the request locally.
-    const requestId = randomUUID();
-    // Cursor may put the actual diff only in the approval frame. Merge it for
-    // display; exact auto-review still uses the previously observed tool event.
-    const toolSnapshot = this.transformToolSnapshot(
-      mergeToolSnapshot({
-        toolCallId: params.toolCall.toolCallId,
-        update: params.toolCall,
-        previous: this.toolCalls.get(params.toolCall.toolCallId),
-        mcpServerNames: this.mcpServerNames(),
-      }),
+        !readString(seenIdentity, ["toolName"])),
     );
-    const request = mapPermissionRequest(this.provider, requestId, params, toolSnapshot);
+  }
+
+  private markObservedCursorMcpReview(
+    params: RequestPermissionRequest,
+    request: ReturnType<typeof mapPermissionRequest>,
+    startedTurn: typeof this.activeForegroundTurnId,
+    isChooser: boolean,
+  ): void {
     const observed = this.toolCalls.get(params.toolCall.toolCallId);
     if (
       this.usageProvider === "cursor" &&
@@ -3554,23 +3540,92 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         );
       }
     }
+  }
 
+  private async reviewLinkedCursorPermission(
+    params: RequestPermissionRequest,
+    startedTurn: typeof this.activeForegroundTurnId,
+    allowLinkedOnce: string,
+  ): Promise<RequestPermissionResponse | undefined> {
+    const stillCurrent = () =>
+      !this.closed &&
+      this.activeForegroundTurnId === startedTurn &&
+      this.sessionId === params.sessionId &&
+      this.cursorApprovalMode() === "auto_review";
+    const approved = await approveOwnerLinkedTool(this.config, stillCurrent).catch(() => false);
+    if (
+      this.closed ||
+      this.activeForegroundTurnId !== startedTurn ||
+      this.sessionId !== params.sessionId
+    )
+      return { outcome: { outcome: "cancelled" } };
+    if (approved && stillCurrent())
+      return { outcome: { outcome: "selected", optionId: allowLinkedOnce } };
+    return undefined;
+  }
+
+  private tryAutoAcceptPermission(
+    params: RequestPermissionRequest,
+    isChooser: boolean,
+  ): RequestPermissionResponse | undefined {
+    const canAutoAccept =
+      this.usageProvider !== "cursor" &&
+      !this.config.toolPolicy?.preapproved.length &&
+      isACPAutoAcceptEnabled(this.config) &&
+      !isChooser;
+    if (canAutoAccept) {
+      const allowOption = selectPermissionOption(params.options, { behavior: "allow" });
+      if (allowOption) {
+        this.logger.info(
+          { toolCallId: params.toolCall.toolCallId, optionId: allowOption.optionId },
+          "Auto-accepting ACP permission request",
+        );
+        return {
+          outcome: { outcome: "selected", optionId: allowOption.optionId },
+        };
+      }
+    }
+
+    return undefined;
+  }
+
+  async requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+    const isChooser = isACPChooserRequest(params.options);
+    if (this.isTerminalCursorShellPermission(params, isChooser))
+      return { outcome: { outcome: "cancelled" } };
+    const initialExact = isChooser ? undefined : this.exactCursorMcpPermission(params);
+    const candidate = !initialExact && !isChooser && this.canAwaitCursorMcpIdentity(params);
+    const startedTurn = this.activeForegroundTurnId;
+    const exact =
+      initialExact ?? (candidate ? await this.awaitCursorMcpIdentity(params) : undefined);
+    if (candidate && (this.closed || this.activeForegroundTurnId !== startedTurn))
+      return { outcome: { outcome: "cancelled" } };
+    if (exact) return { outcome: { outcome: "selected", optionId: exact.optionId } };
+    const automatic = this.tryAutoAcceptPermission(params, isChooser);
+    if (automatic) return automatic;
+
+    // Match Zed acp.rs:3189-3220 when Paseo is not handling the request locally.
+    const requestId = randomUUID();
+    // Cursor may put the actual diff only in the approval frame. Merge it for
+    // display; exact auto-review still uses the previously observed tool event.
+    const toolSnapshot = this.transformToolSnapshot(
+      mergeToolSnapshot({
+        toolCallId: params.toolCall.toolCallId,
+        update: params.toolCall,
+        previous: this.toolCalls.get(params.toolCall.toolCallId),
+        mcpServerNames: this.mcpServerNames(),
+      }),
+    );
+    const request = mapPermissionRequest(this.provider, requestId, params, toolSnapshot);
+    this.markObservedCursorMcpReview(params, request, startedTurn, isChooser);
     const allowLinkedOnce = linkedLeadToolReview(request)?.allow;
     if (allowLinkedOnce && this.cursorApprovalMode() === "auto_review") {
-      const stillCurrent = () =>
-        !this.closed &&
-        this.activeForegroundTurnId === startedTurn &&
-        this.sessionId === params.sessionId &&
-        this.cursorApprovalMode() === "auto_review";
-      const approved = await approveOwnerLinkedTool(this.config, stillCurrent).catch(() => false);
-      if (
-        this.closed ||
-        this.activeForegroundTurnId !== startedTurn ||
-        this.sessionId !== params.sessionId
-      )
-        return { outcome: { outcome: "cancelled" } };
-      if (approved && stillCurrent())
-        return { outcome: { outcome: "selected", optionId: allowLinkedOnce } };
+      const resolution = await this.reviewLinkedCursorPermission(
+        params,
+        startedTurn,
+        allowLinkedOnce,
+      );
+      if (resolution) return resolution;
     }
     const promise = new Promise<RequestPermissionResponse>((resolve, reject) => {
       this.pendingPermissions.set(requestId, {

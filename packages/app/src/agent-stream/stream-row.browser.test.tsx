@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AgentStreamMessageSchema } from "@getpaseo/protocol/messages";
 import { useSessionStore } from "@/stores/session-store";
 import { createTimelineReplica, createViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
-import { AgentStreamView } from "./view";
+import { ActionRegistryProvider, createActionRegistry, createActionScopeStore } from "@/actions";
+import { AgentStreamView as StreamView } from "./view";
 import { page } from "vitest/browser";
 import React, { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -55,6 +56,18 @@ const wireHistoryPagination = {
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+function AgentStreamView(props: React.ComponentProps<typeof StreamView>) {
+  const [{ actions, scopes }] = React.useState(() => {
+    const actionScopes = createActionScopeStore();
+    return { scopes: actionScopes, actions: createActionRegistry({ scopes: actionScopes }) };
+  });
+  return (
+    <ActionRegistryProvider actions={actions} scopes={scopes}>
+      <StreamView {...props} />
+    </ActionRegistryProvider>
+  );
+}
+
 let root: Root;
 let host: HTMLDivElement;
 
@@ -93,26 +106,48 @@ const turnHostLayout: StreamLayoutItem = {
   phase: "complete",
 };
 
-it("approves the linked lead's tool from the coordinator conversation through the destination client", async () => {
+it("shows a failed linked approval and lets the owner retry that exact request", async () => {
   useSessionStore.getState().initializeSession(wirePaneContext.serverId, null);
   const query = new QueryClient();
-  const respond = vi.fn().mockResolvedValue(undefined);
-  remoteApprovalProbe.select.mockReturnValue([{
-    lead: { serverId: "mini", workspaceId: "trader", agentId: "trader-lead", title: "Trader Lead" },
-    client: { getLastServerInfoMessage: () => ({ hostname: "Mac mini" }), respondToPermissionAndWait: respond },
-    permissions: [{
-      key: "remote-request",
-      agentId: "trader-lead",
-      request: { id: "remote-request", kind: "tool", name: "Install Node 22", provider: "codex" },
-    }],
-  }]);
+  const respond = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("connection interrupted"))
+    .mockResolvedValue(undefined);
+  remoteApprovalProbe.select.mockReturnValue([
+    {
+      lead: {
+        serverId: "mini",
+        workspaceId: "trader",
+        agentId: "trader-lead",
+        title: "Trader Lead",
+      },
+      client: {
+        getLastServerInfoMessage: () => ({ hostname: "Mac mini" }),
+        respondToPermissionAndWait: respond,
+      },
+      permissions: [
+        {
+          key: "remote-request",
+          agentId: "trader-lead",
+          request: {
+            id: "remote-request",
+            kind: "tool",
+            name: "Install Node 22",
+            provider: "codex",
+          },
+        },
+      ],
+    },
+  ]);
   try {
     host.style.cssText = "display:flex;flex-direction:column;width:600px;height:500px";
     await act(async () => {
       root.render(
         <QueryClientProvider client={query}>
           <ToastProvider>
-            <PaneFocusProvider value={createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true })}>
+            <PaneFocusProvider
+              value={createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true })}
+            >
               <AgentStreamView
                 agentId={wirePaneContext.id}
                 serverId={wirePaneContext.serverId}
@@ -132,8 +167,24 @@ it("approves the linked lead's tool from the coordinator conversation through th
     await act(async () => {
       await page.getByTestId("permission-request-accept").click();
     });
+    await expect.element(page.getByTestId("permission-response-error")).toBeVisible();
     expect(respond).toHaveBeenCalledExactlyOnceWith(
-      "trader-lead", "remote-request", { behavior: "allow", selectedActionId: "accept" }, 15000,
+      "trader-lead",
+      "remote-request",
+      { behavior: "allow", selectedActionId: "accept" },
+      15000,
+    );
+    await act(async () => {
+      await page.getByTestId("permission-request-accept").click();
+    });
+    await expect.element(page.getByTestId("permission-response-error")).not.toBeInTheDocument();
+    expect(respond).toHaveBeenCalledTimes(2);
+    expect(respond).toHaveBeenNthCalledWith(
+      2,
+      "trader-lead",
+      "remote-request",
+      { behavior: "allow", selectedActionId: "accept" },
+      15000,
     );
   } finally {
     query.clear();
@@ -255,16 +306,22 @@ it("keeps a contextual avatar reply inside the followed viewport below a tall co
     });
     renderPane();
     await settle();
-    const reply = host.querySelector<HTMLElement>('[data-message-id="touch-reply"]');
+    // DOM navigation keys use the row ID, not the provider's messageId.
+    const replyRow = [...state.tail, ...state.head].find(
+      (item) => item.kind === "assistant_message" && item.messageId === "touch-reply",
+    );
+    if (!replyRow) throw new Error("Expected admitted avatar reply in timeline");
+    const replySelector = `[data-message-id="${CSS.escape(replyRow.id)}"]`;
+    const reply = host.querySelector<HTMLElement>(replySelector);
     if (!reply) throw new Error("Expected admitted avatar reply in actual chat DOM");
     const assertReplyVisible = () => {
-      const element = host.querySelector<HTMLElement>('[data-message-id="touch-reply"]');
+      const element = host.querySelector<HTMLElement>(replySelector);
       if (!element) throw new Error("Expected stable avatar reply row");
       const viewport = scroll.getBoundingClientRect(),
         bounds = element.getBoundingClientRect();
       expect(bounds.bottom).toBeGreaterThan(viewport.top);
       expect(bounds.top).toBeLessThan(viewport.bottom);
-      expect(host.querySelectorAll('[data-message-id="touch-reply"]')).toHaveLength(1);
+      expect(host.querySelectorAll(replySelector)).toHaveLength(1);
     };
     assertReplyVisible();
     state = applyStreamEvent({
@@ -370,12 +427,12 @@ it("keeps a contextual avatar reply inside the followed viewport below a tall co
     renderPane();
     await settle();
     const replayScroll = host.querySelector<HTMLElement>('[data-testid="agent-chat-scroll"]');
-    const replayReply = host.querySelector<HTMLElement>('[data-message-id="touch-reply"]');
+    const replayReply = host.querySelector<HTMLElement>(replySelector);
     if (!replayScroll || !replayReply) throw new Error("Expected cold restored chat and reply");
     expect(replayReply.getBoundingClientRect().bottom).toBeGreaterThan(
       replayScroll.getBoundingClientRect().top,
     );
-    expect(host.querySelectorAll('[data-message-id="touch-reply"]')).toHaveLength(1);
+    expect(host.querySelectorAll(replySelector)).toHaveLength(1);
   } finally {
     query.clear();
   }
@@ -636,6 +693,7 @@ it("shows a Lead reaction inside exactly one user bubble without an assistant re
     });
   }
   host.style.cssText = "display:flex;flex-direction:column;width:600px;height:400px";
+  const reactionContext = buildReactionPaneContext(agentId, serverId);
   try {
     act(() =>
       root.render(
@@ -647,7 +705,7 @@ it("shows a Lead reaction inside exactly one user bubble without an assistant re
               <AgentStreamView
                 agentId={agentId}
                 serverId={serverId}
-                context={{ ...wirePaneContext, id: agentId, serverId }}
+                context={reactionContext}
                 streamItems={state.tail}
                 streamHead={state.head}
                 pendingPermissions={new Map()}
@@ -762,3 +820,7 @@ it("keeps both chat replies visible when the Send message action is opened and c
     useSessionStore.getState().clearSession(wirePaneContext.serverId);
   }
 });
+
+function buildReactionPaneContext(agentId: string, serverId: string) {
+  return { ...wirePaneContext, id: agentId, serverId };
+}

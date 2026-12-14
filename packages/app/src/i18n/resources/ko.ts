@@ -4724,6 +4724,8 @@ export const ko: TranslationResources = {
       "격리된 Neko Agent 개발 작업공간을 쓰는 리드에만 지정해. 다른 리드가 올린 민감 정보 없는 버그 신고가 이 리드에게 전달돼.",
     title: "프로젝트 리드",
     supervisor: "총괄 리드",
+    switchToLead: "리드로 전환",
+    switchToWorker: "서브로 전환",
     pendingApprovals: "승인 대기 {{count}}건",
     linkedApprovalNotice: "연결된 리드 · 승인 대기 {{count}}건",
     nativeChatApprove: "승인 {{id}}",

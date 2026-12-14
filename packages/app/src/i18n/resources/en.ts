@@ -4815,6 +4815,8 @@ export const en = {
       "Choose this Lead only if it has an isolated Neko Agent development workspace. The host will send it redacted defect reports from other Leads.",
     title: "Project leads",
     supervisor: "Coordinator",
+    switchToLead: "Switch to lead",
+    switchToWorker: "Switch to subagent",
     unavailable: "Unavailable project lead",
     remoteOffline: "{{lead}} · Host offline",
     remoteChecking: "{{lead}} · Checking link",

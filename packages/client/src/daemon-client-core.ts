@@ -794,6 +794,7 @@ export interface CreateAgentRequestOptions extends AgentConfigOverrides {
   /** Ask the destination to recheck its owner-approved worker policy at creation. */
   delegationProjectId?: string;
   independentProjectLead?: true;
+  conversationReplacementReceipt?: string;
   agentId?: string;
   onEvent?: (snapshot: CreationSnapshot) => void;
   config?: AgentSessionConfig;
@@ -1113,6 +1114,7 @@ function normalizeListCommandsOptions(
   return { agentId: input, ...legacyOptions };
 }
 export interface AgentForkContextOptions {
+  replaceOriginal?: true | "after_reply";
   boundaryMode?: "before_user_message";
   boundaryCursor?: FetchAgentTimelineCursor;
   boundaryMessageId?: string;
@@ -4985,6 +4987,7 @@ export class DaemonClientCore {
     const message = this.codec.parseInbound({
       type: "agent.fork_context.request",
       ...(options.boundaryMode ? { boundaryMode: options.boundaryMode } : {}),
+      ...(options.replaceOriginal ? { replaceOriginal: options.replaceOriginal } : {}),
       agentId,
       requestId: resolvedRequestId,
       ...(options.boundaryCursor ? { boundaryCursor: options.boundaryCursor } : {}),
@@ -8151,12 +8154,20 @@ export class DaemonClientCore {
     timeout = 15000,
     delegatedReview?: { leadId: string; serverId: string },
     ownerChatApprovalWorkspace?: string,
-    ownerChatLink?: { serverId: string; managerId: string; rootAgentId: string; rootWorkspaceId: string },
+    ownerChatLink?: {
+      serverId: string;
+      managerId: string;
+      rootAgentId: string;
+      rootWorkspaceId: string;
+    },
   ): Promise<AgentPermissionResolvedPayload> {
     if (delegatedReview && !this.getLastServerInfoMessage()?.features?.delegatedPermissionReview) {
       throw new Error("Update the destination host to support scoped Lead review.");
     }
-    if (ownerChatApprovalWorkspace && !this.getLastServerInfoMessage()?.features?.ownerChatNativeApproval) {
+    if (
+      ownerChatApprovalWorkspace &&
+      !this.getLastServerInfoMessage()?.features?.ownerChatNativeApproval
+    ) {
       throw new Error("Update the destination host to support Cursor card replies.");
     }
     const message = this.codec.parseInbound({
@@ -9697,7 +9708,9 @@ export class DaemonClientCore {
       "type" | "requestId"
     >,
     options?: { signal?: AbortSignal },
-  ): OwnedSubscription<CorrelatedResponsePayload<"workspace.task.observe.outcomes.subscribe.response">> {
+  ): OwnedSubscription<
+    CorrelatedResponsePayload<"workspace.task.observe.outcomes.subscribe.response">
+  > {
     if (this.lastServerInfoMessage?.features?.remoteWorkspaceTaskOutcomes !== true)
       throw Error("Update the linked daemon to observe tracked task outcomes.");
     const handle = this.observe(
@@ -9706,23 +9719,29 @@ export class DaemonClientCore {
       {
         signal: options?.signal,
         validateSnapshot: (payload) => {
-          if (payload.assignmentId !== input.assignmentId ||
-            payload.events.some((event) => event.assignmentId !== input.assignmentId))
+          if (
+            payload.assignmentId !== input.assignmentId ||
+            payload.events.some((event) => event.assignmentId !== input.assignmentId)
+          )
             throw Error("The remote task outcome snapshot belongs to another assignment.");
         },
       },
     );
     return {
-      get subscriptionId() { return handle.subscriptionId; },
+      get subscriptionId() {
+        return handle.subscriptionId;
+      },
       ready: handle.ready,
       release: () => handle.release(),
       subscribe(observer) {
         return handle.subscribe({
           ...observer,
           update(message) {
-            if (message.type !== "workspace.task.observe.outcomes.update" ||
+            if (
+              message.type !== "workspace.task.observe.outcomes.update" ||
               message.payload.assignmentId !== input.assignmentId ||
-              message.payload.event.assignmentId !== input.assignmentId) {
+              message.payload.event.assignmentId !== input.assignmentId
+            ) {
               observer.error?.(Error("Remote task outcome update belongs to another assignment."));
               void handle.release().catch(() => undefined);
               return;
@@ -9832,7 +9851,10 @@ export class DaemonClientCore {
 
   /** Authenticated host-to-host only. The scoped bearer stays in the daemon. */
   async inspectDelegatedWorkspaceFiles(
-    input: Omit<Extract<SessionInboundMessage, { type: "workspace.delegated.files.request" }>, "type" | "requestId">,
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "workspace.delegated.files.request" }>,
+      "type" | "requestId"
+    >,
   ) {
     if (!this.lastServerInfoMessage?.features?.delegatedWorkspaceFiles)
       throw new Error("Connected host does not support delegated file reading; update that host.");
@@ -9843,10 +9865,15 @@ export class DaemonClientCore {
   }
 
   async inspectLinkedWorkspaceFiles(
-    input: Omit<Extract<SessionInboundMessage, { type: "workspace.linked.files.request" }>, "type" | "requestId">,
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "workspace.linked.files.request" }>,
+      "type" | "requestId"
+    >,
   ) {
     if (!this.lastServerInfoMessage?.features?.linkedWorkspaceFiles)
-      throw new Error("Connected host does not support linked workspace file reading; update that host.");
+      throw new Error(
+        "Connected host does not support linked workspace file reading; update that host.",
+      );
     return this.sendNamespacedCorrelatedSessionRequest<"workspace.linked.files.response">({
       message: { type: "workspace.linked.files.request", ...input },
       timeout: 15_000,
@@ -9854,7 +9881,10 @@ export class DaemonClientCore {
   }
 
   async editDelegatedWorkspaceFile(
-    input: Omit<Extract<SessionInboundMessage, { type: "workspace.delegated.files.edit.request" }>, "type" | "requestId">,
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "workspace.delegated.files.edit.request" }>,
+      "type" | "requestId"
+    >,
   ) {
     if (!this.lastServerInfoMessage?.features?.delegatedWorkspaceEdit)
       throw new Error("Connected host does not support delegated file edits; update that host.");
@@ -9865,14 +9895,19 @@ export class DaemonClientCore {
   }
 
   async startDelegatedWorkspaceScript(
-    input: Omit<Extract<SessionInboundMessage, { type: "workspace.delegated.script.start.request" }>, "type" | "requestId">,
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "workspace.delegated.script.start.request" }>,
+      "type" | "requestId"
+    >,
   ) {
     if (!this.lastServerInfoMessage?.features?.delegatedWorkspaceScriptStart)
       throw new Error("Connected host does not support delegated script starts; update that host.");
-    return this.sendNamespacedCorrelatedSessionRequest<"workspace.delegated.script.start.response">({
-      message: { type: "workspace.delegated.script.start.request", ...input },
-      timeout: 25_000,
-    });
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.delegated.script.start.response">(
+      {
+        message: { type: "workspace.delegated.script.start.request", ...input },
+        timeout: 25_000,
+      },
+    );
   }
 
   async previewWorkspaceCleanup(
@@ -10269,13 +10304,17 @@ export class DaemonClientCore {
 
   async manageOwnerMemory(
     operation: import("@getpaseo/protocol/messages").OwnerMemoryOperation,
-  ): Promise<import("@getpaseo/protocol/messages").OwnerMemorySnapshot & { lastChangedAt?: string }> {
+  ): Promise<
+    import("@getpaseo/protocol/messages").OwnerMemorySnapshot & { lastChangedAt?: string }
+  > {
     const reply = await this.sendCorrelatedSessionRequest({
       message: { type: "owner.memory.manage.request", operation },
       responseType: "owner.memory.manage.response",
     });
     if (!reply.memory) throw new Error(reply.error ?? "Personal memory is unavailable.");
-    return reply.lastChangedAt ? { ...reply.memory, lastChangedAt: reply.lastChangedAt } : reply.memory;
+    return reply.lastChangedAt
+      ? { ...reply.memory, lastChangedAt: reply.lastChangedAt }
+      : reply.memory;
   }
 
   async getHostMetrics(): Promise<DaemonHostMetrics> {

@@ -6,7 +6,11 @@ import { isAgentToolCallItem, type StreamItem } from "@/types/stream";
 import type { PendingPermission } from "@/types/shared";
 import type { RemoteProjectLead } from "@getpaseo/protocol/project-lead-links";
 
-type Destination<T> = { lead: RemoteProjectLead; client: T; permissions: PendingPermission[] };
+interface Destination<T> {
+  lead: RemoteProjectLead;
+  client: T;
+  permissions: PendingPermission[];
+}
 
 export function isAffirmativeApprovalReply(text: string): boolean {
   const reply = text
@@ -78,6 +82,8 @@ export function selectRemoteApprovalReply<T>(
   const anchors = new Map<string, { host: string; agent: string; request: string }>();
   for (let i = questionIndex - 1; i >= 0; i--) {
     const item = transcript[i]!;
+    // Avatar reactions are decorative, not a conversation boundary.
+    if (item.kind === "assistant_message" && item.source === "avatar_reaction") continue;
     if (item.kind === "user_message" || item.kind === "assistant_message") break;
     if (!isAgentToolCallItem(item)) continue;
     const notice = item.payload.data.agentMessage;
