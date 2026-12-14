@@ -3,6 +3,7 @@ import { WebSocket } from "ws";
 import net from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
+import { existsSync, readFileSync } from "node:fs";
 import { Buffer } from "node:buffer";
 import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,31 @@ import {
 
 const nodeMajor = Number((process.versions.node ?? "0").split(".")[0] ?? "0");
 const shouldRunRelayE2e = process.env.FORCE_RELAY_E2E === "1" || nodeMajor < 25;
-const wranglerCliPath = createRequire(import.meta.url).resolve("wrangler/bin/wrangler.js");
+// Wrangler exports its public module, but not its CLI subpath. Resolve the
+// installed package and use the CLI it declares for npm/pnpm.
+function resolveWranglerCli(): string {
+  let dir = dirname(createRequire(import.meta.url).resolve("wrangler"));
+  for (;;) {
+    const manifestPath = resolvePath(dir, "package.json");
+    if (existsSync(manifestPath)) {
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+        name?: string;
+        bin?: { wrangler?: string } | string;
+      };
+      if (manifest.name === "wrangler") {
+        const bin = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.wrangler;
+        if (bin) return resolvePath(dir, bin);
+        break;
+      }
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  throw new Error("The installed Wrangler package does not declare a CLI");
+}
+
+const wranglerCliPath = resolveWranglerCli();
 const relayPackageRoot = resolvePath(dirname(fileURLToPath(import.meta.url)), "..");
 const STARTUP_HOOK_TIMEOUT_MS = 90_000;
 const SHUTDOWN_TIMEOUT_MS = 10_000;
