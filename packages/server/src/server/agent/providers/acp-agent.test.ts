@@ -1737,6 +1737,88 @@ describe("ACPAgentSession Zed parity", () => {
   );
 
   test.each([
+    "verified-pwd",
+    "verified-ls",
+    "manual",
+    "plan",
+    "untrusted",
+    "changed-cwd",
+    "changed-command",
+    "extra-env",
+    "arguments",
+    "compound",
+    "missing-request",
+    "no-allow-once",
+    "wrong-session",
+    "stale-turn",
+  ] as const)("reviews only exact inert native shell reads in Cursor: %s", async (scenario) => {
+    const cwd = "/tmp/paseo-acp-test";
+    const config = withRuntimePaseoMcpServer({
+      config: { provider: "acp", cwd },
+      agentId: "test-lead",
+      mcpBaseUrl: "http://localhost:6768/mcp/agents",
+      mcpAuthToken: "fixture-token",
+    });
+    const session = createSessionWithConfig({
+      ...config,
+      ...(scenario === "untrusted" ? { mcpServers: undefined } : {}),
+      usageProvider: "cursor",
+      providerOptions: { cursor_approval_mode: scenario === "manual" ? "manual" : "auto_review" },
+    });
+    const internals = asInternals<ACPSessionInternals>(session);
+    internals.sessionId = "session-1";
+    internals.activeForegroundTurnId = scenario === "stale-turn" ? null : "turn-1";
+    asInternals<ACPConfiguredOverrideInternals>(session).currentMode =
+      scenario === "plan" ? "plan" : "agent";
+    const observation = {
+      command: scenario === "verified-ls" ? "/bin/ls" : "/bin/pwd",
+      args: [],
+      cwd,
+    };
+    const call = { toolCallId: "native-read", kind: "execute", status: "pending" } as const;
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: { sessionUpdate: "tool_call", ...call, rawInput: observation },
+    });
+    const requested = {
+      ...observation,
+      ...(scenario === "changed-cwd" ? { cwd: "/another-project" } : {}),
+      ...(scenario === "changed-command" ? { command: "/bin/ls" } : {}),
+      ...(scenario === "arguments" ? { args: ["/another-project"] } : {}),
+      ...(scenario === "compound" ? { command: "/bin/pwd; printf sample" } : {}),
+      ...(scenario === "extra-env" ? { env: { TEST: "sample" } } : {}),
+    };
+    const request: RequestPermissionRequest = {
+      sessionId: scenario === "wrong-session" ? "other-session" : "session-1",
+      toolCall: { ...call, rawInput: scenario === "missing-request" ? undefined : requested },
+      options: [
+        { optionId: "always", name: "Allow always", kind: "allow_always" },
+        ...(scenario === "no-allow-once"
+          ? []
+          : [{ optionId: "once", name: "Allow once", kind: "allow_once" as const }]),
+        { optionId: "reject", name: "Reject", kind: "reject_once" },
+      ],
+    };
+    const automatic =
+      process.platform === "darwin" && ["verified-pwd", "verified-ls"].includes(scenario);
+    const response = session.requestPermission(request);
+    const [card] = session.getPendingPermissions();
+    if (!automatic) {
+      expect(card).toBeDefined();
+      await session.respondToPermission(card!.id, { behavior: "deny" });
+      await expect(response).resolves.toEqual({
+        outcome: { outcome: "selected", optionId: "reject" },
+      });
+      return;
+    }
+    expect(card).toBeUndefined();
+    await expect(response).resolves.toEqual({ outcome: { outcome: "selected", optionId: "once" } });
+    await expect(session.requestPermission(request)).resolves.toEqual({
+      outcome: { outcome: "cancelled" },
+    });
+  });
+
+  test.each([
     "allowed",
     "ungranted",
     "shell",

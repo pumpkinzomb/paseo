@@ -14,6 +14,7 @@ import {
   CURSOR_APPROVAL_CONTROL,
   CURSOR_APPROVAL_MODE,
   cursorEffectiveApprovalOptions,
+  readCursorNativeWorkspaceRead,
   resolveCursorApprovalMode,
   reviewCursorApproval,
 } from "./cursor-approval-review.js";
@@ -2167,6 +2168,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private currentTurnUsage: AgentUsage | undefined;
   private activeForegroundTurnId: string | null = null;
   private readonly currentTurnToolInputs = new Set<string>();
+  private readonly reviewedNativeShellIds = new Set<string>();
   private activeTurn: {
     turnId: string;
     settled: Promise<void>;
@@ -2482,6 +2484,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const turnId = randomUUID();
     const messageId = options?.clientMessageId ?? randomUUID();
     this.currentTurnToolInputs.clear();
+    this.reviewedNativeShellIds.clear();
     this.activeForegroundTurnId = turnId;
     const editScope = options?.reviewedOwnerProjectEdit;
     this.reviewedOwnerProjectEdit =
@@ -3432,6 +3435,42 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     });
   }
 
+  private reviewExactCursorNativeRead(
+    params: RequestPermissionRequest,
+  ): RequestPermissionResponse | undefined {
+    const call = params.toolCall;
+    if (
+      process.platform !== "darwin" ||
+      this.usageProvider !== "cursor" ||
+      this.closed ||
+      this.cursorApprovalMode() !== "auto_review" ||
+      !this.activeForegroundTurnId ||
+      params.sessionId !== this.sessionId ||
+      this.currentMode !== "agent" ||
+      call.kind !== "execute" ||
+      call.status !== "pending" ||
+      this.currentReviewedOwnerProjectEdit() ||
+      !isRuntimePaseoApprovalTool(this.config, "paseo", "run_reviewed_workspace_command", "agent")
+    )
+      return;
+    if (this.reviewedNativeShellIds.has(call.toolCallId))
+      return { outcome: { outcome: "cancelled" } };
+    const observed = this.toolCalls.get(call.toolCallId);
+    if (
+      observed?.kind !== "execute" ||
+      observed.status !== "pending" ||
+      !this.currentTurnToolInputs.has(call.toolCallId)
+    )
+      return;
+    const command = readCursorNativeWorkspaceRead(observed.rawInput, this.config.cwd);
+    if (!command || command !== readCursorNativeWorkspaceRead(call.rawInput, this.config.cwd))
+      return;
+    const allowOnce = params.options.find(({ kind }) => kind === "allow_once");
+    if (!allowOnce) return;
+    this.reviewedNativeShellIds.add(call.toolCallId);
+    return { outcome: { outcome: "selected", optionId: allowOnce.optionId } };
+  }
+
   private cursorApprovalMode() {
     return resolveCursorApprovalMode(this.config.providerOptions?.[CURSOR_APPROVAL_MODE]);
   }
@@ -3596,6 +3635,9 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const isChooser = isACPChooserRequest(params.options);
     if (this.isTerminalCursorShellPermission(params, isChooser))
       return { outcome: { outcome: "cancelled" } };
+    const nativeRead = isChooser ? undefined : this.reviewExactCursorNativeRead(params);
+    if (nativeRead) return nativeRead;
+
     const initialExact = isChooser ? undefined : this.exactCursorMcpPermission(params);
     const candidate = !initialExact && !isChooser && this.canAwaitCursorMcpIdentity(params);
     const startedTurn = this.activeForegroundTurnId;
