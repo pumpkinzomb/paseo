@@ -280,6 +280,15 @@ function renderPendingPermissionsNode(input: {
  */
 type TurnIndent = "none" | "openedHost" | "nested" | "lastNested";
 
+function hasAnswerTurnFooter(layout: import("./layout").StreamLayout, itemId: string | undefined) {
+  return Boolean(
+    itemId &&
+    (layout.auxiliaryTurnFooter?.itemId === itemId ||
+      layout.history.some((row) => row.completedFooter?.itemId === itemId) ||
+      layout.liveHead.some((row) => row.completedFooter?.itemId === itemId)),
+  );
+}
+
 function renderStreamItemWithTurnFooter(input: {
   content: ReactNode;
   layoutItem: StreamLayoutItem;
@@ -287,6 +296,7 @@ function renderStreamItemWithTurnFooter(input: {
   strategy: TurnContentStrategy;
   supportsTimelineCursor: boolean;
   onForkAssistantTurn?: AssistantTurnForkHandler;
+  leadingActions?: ReactNode;
 }): ReactNode {
   if (!input.content) {
     return null;
@@ -302,6 +312,7 @@ function renderStreamItemWithTurnFooter(input: {
       turnMetrics={footerHost.turnMetrics}
       supportsTimelineCursor={input.supportsTimelineCursor}
       onForkAssistantTurn={input.onForkAssistantTurn}
+      leadingActions={input.leadingActions}
     />
   ) : null;
   const content = (
@@ -1030,6 +1041,52 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       activeSegmentStartSeq,
     ]);
 
+    const latestAnswerId = latestAnswer?.item.id;
+    const latestAnswerUsesFooter = hasAnswerTurnFooter(streamLayout, latestAnswerId);
+    const latestAnswerActions = useMemo(
+      () =>
+        latestAnswer && !isTimelineDetached ? (
+          <LatestAssistantAnswerActions
+            {...latestAnswer}
+            active={isActive}
+            latest
+            writable={!readOnly}
+            ready={isAuthoritativeHistoryReady}
+            waiting={isTurnActive || context.status !== "idle" || pendingPermissions.size > 0}
+            client={client}
+            serverId={resolvedServerId}
+            agentId={agentId}
+            capabilities={context.capabilities}
+            provider={context.provider}
+            model={context.model}
+            runtimeModel={context.runtimeInfo?.model}
+            editSupported={editSupported}
+            omitSupported={omitSupported}
+            rerollSupported={rerollSupported}
+          />
+        ) : null,
+      [
+        latestAnswer,
+        isTimelineDetached,
+        isActive,
+        readOnly,
+        isAuthoritativeHistoryReady,
+        isTurnActive,
+        context.status,
+        pendingPermissions.size,
+        client,
+        resolvedServerId,
+        agentId,
+        context.capabilities,
+        context.provider,
+        context.model,
+        context.runtimeInfo?.model,
+        editSupported,
+        omitSupported,
+        rerollSupported,
+      ],
+    );
+
     const renderAssistantMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "assistant_message" }>) => {
         return (
@@ -1056,26 +1113,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                 />
               )}
             </ChatFindExpansion>
-            {latestAnswer?.item.id === item.id && !isTimelineDetached ? (
-              <LatestAssistantAnswerActions
-                {...latestAnswer}
-                active={isActive}
-                latest
-                writable={!readOnly}
-                ready={isAuthoritativeHistoryReady}
-                waiting={isTurnActive || context.status !== "idle" || pendingPermissions.size > 0}
-                client={client}
-                serverId={resolvedServerId}
-                agentId={agentId}
-                capabilities={context.capabilities}
-                provider={context.provider}
-                model={context.model}
-                runtimeModel={context.runtimeInfo?.model}
-                editSupported={editSupported}
-                omitSupported={omitSupported}
-                rerollSupported={rerollSupported}
-              />
-            ) : null}
+            {latestAnswer?.item.id === item.id && !latestAnswerUsesFooter
+              ? latestAnswerActions
+              : null}
           </AssistantFileLinkResolverProvider>
         );
       },
@@ -1083,21 +1123,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         agentId,
         client,
         context.workspaceId,
-        context.capabilities,
-        context.provider,
-        context.model,
-        context.runtimeInfo?.model,
-        context.status,
-        editSupported,
-        isActive,
-        isAuthoritativeHistoryReady,
-        isTimelineDetached,
-        isTurnActive,
         latestAnswer,
-        omitSupported,
-        pendingPermissions.size,
-        readOnly,
-        rerollSupported,
+        latestAnswerUsesFooter,
+        latestAnswerActions,
         handleInlinePathPress,
         resolvedServerId,
         toast,
@@ -1334,11 +1362,15 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           turnIndent: getTurnIndent(layoutItem),
           strategy: streamRenderStrategy,
           supportsTimelineCursor: supportsAgentForkContextCursor,
+          leadingActions:
+            layoutItem.completedFooter?.itemId === latestAnswerId ? latestAnswerActions : null,
           onForkAssistantTurn: readOnly ? undefined : handleForkAssistantTurn,
         });
       },
       [
         getTurnIndent,
+        latestAnswerId,
+        latestAnswerActions,
         handleForkAssistantTurn,
         readOnly,
         renderStreamItemContent,
@@ -1384,6 +1416,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             inFlightTurnStartedAt={baseRenderModel.turnTiming.runningStartedAt}
             firstResponseStatus={firstResponseStatus}
             host={bottomTurnFooterHost}
+            leadingActions={
+              bottomTurnFooterHost?.itemId === latestAnswerId ? latestAnswerActions : null
+            }
             strategy={streamRenderStrategy}
             supportsTimelineCursor={supportsAgentForkContextCursor}
             onForkAssistantTurn={readOnly ? undefined : handleForkAssistantTurn}
@@ -1398,6 +1433,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         baseRenderModel.turnTiming.runningStartedAt,
         firstResponseStatus,
         bottomTurnFooterHost,
+        latestAnswerId,
+        latestAnswerActions,
         streamRenderStrategy,
         supportsAgentForkContextCursor,
       ],

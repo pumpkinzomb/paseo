@@ -200,6 +200,15 @@ function ReadyAnswerActions(
             allowPostTool={postTool ? true : undefined}
           />
         ) : null}
+        {canOmit ? (
+          <LatestAssistantOmitButton
+            client={client}
+            agentId={agentId}
+            serverId={serverId}
+            messageId={messageId}
+            boundary={boundary}
+          />
+        ) : null}
         {props.branchReroll ? <BranchRerollButton reroll={props.branchReroll} /> : null}
         {!props.branchReroll && target ? (
           <LatestAssistantRerollButton
@@ -220,15 +229,6 @@ function ReadyAnswerActions(
                 ? "rewind.answerActions.unsupportedContext"
                 : "rewind.answerActions.toolActivity",
             )}
-          />
-        ) : null}
-        {canOmit ? (
-          <LatestAssistantOmitButton
-            client={client}
-            agentId={agentId}
-            serverId={serverId}
-            messageId={messageId}
-            boundary={boundary}
           />
         ) : null}
       </View>

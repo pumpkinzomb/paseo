@@ -451,6 +451,49 @@ function UserMessageImagePill({
   );
 }
 
+function UserBranchActions({
+  available,
+  textOnly,
+  branching,
+  openBranch,
+  message,
+}: {
+  available: boolean;
+  textOnly: boolean;
+  branching: boolean;
+  openBranch: (text?: string) => Promise<void>;
+  message: string;
+}) {
+  const { t } = useTranslation();
+  const rewind = useCallback(() => void openBranch(), [openBranch]);
+  const edit = useCallback(() => void openBranch(message), [openBranch, message]);
+  if (!available) return null;
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={branching}
+        onPress={rewind}
+        testID="user-message-branch-rewind"
+      >
+        {t("message.actions.branchBeforePrompt")}
+      </Button>
+      {textOnly ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={branching}
+          onPress={edit}
+          testID="user-message-branch-edit"
+        >
+          {t("message.actions.branchEditRetry")}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 const MESSAGE_TEXT_DATASET = { messageText: "true" };
 
 export const UserMessage = memo(function UserMessage({
@@ -469,7 +512,6 @@ export const UserMessage = memo(function UserMessage({
   isLastInGroup = true,
   isPending = false,
   leadReaction,
-  canEditLatest = false,
   onBranch,
   disableOuterSpacing,
 }: UserMessageProps) {
@@ -478,17 +520,20 @@ export const UserMessage = memo(function UserMessage({
   const [isHovered, setIsHovered] = useState(false);
   const branchBusy = useRef(false);
   const [isBranching, setIsBranching] = useState(false);
-  const openBranch = useCallback(async (text?: string) => {
-    if (!onBranch || branchBusy.current) return;
-    branchBusy.current = true;
-    setIsBranching(true);
-    try {
-      await onBranch(text);
-    } finally {
-      branchBusy.current = false;
-      setIsBranching(false);
-    }
-  }, [onBranch]);
+  const openBranch = useCallback(
+    async (text?: string) => {
+      if (!onBranch || branchBusy.current) return;
+      branchBusy.current = true;
+      setIsBranching(true);
+      try {
+        await onBranch(text);
+      } finally {
+        branchBusy.current = false;
+        setIsBranching(false);
+      }
+    },
+    [onBranch],
+  );
   const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
   const handleLightboxClose = useCallback(() => setLightboxMetadata(null), []);
   const lightboxSource = useMemo<ImageLightboxSource | null>(
@@ -618,20 +663,13 @@ export const UserMessage = memo(function UserMessage({
             <Text style={userMessageStylesheet.timestampText} testID="user-message-timestamp">
               {formattedTimestamp}
             </Text>
-            {onBranch && !isPending ? (
-              <>
-                <Button variant="ghost" size="sm" disabled={isBranching}
-                  onPress={() => void openBranch()} testID="user-message-branch-rewind">
-                  {t("message.actions.branchBeforePrompt")}
-                </Button>
-                {!hasImages && !hasAttachments ? (
-                  <Button variant="ghost" size="sm" disabled={isBranching}
-                    onPress={() => void openBranch(message)} testID="user-message-branch-edit">
-                    {t("message.actions.branchEditRetry")}
-                  </Button>
-                ) : null}
-              </>
-            ) : null}
+            <UserBranchActions
+              available={Boolean(onBranch) && !isPending}
+              textOnly={!hasImages && !hasAttachments}
+              branching={isBranching}
+              openBranch={openBranch}
+              message={message}
+            />
             {capabilities && isRewindableMessage(messageId, message) ? (
               <RewindMenu
                 capabilities={capabilities}
@@ -655,6 +693,7 @@ export const UserMessage = memo(function UserMessage({
 
 interface AssistantTurnFooterProps {
   getContent?: () => string;
+  leadingActions?: ReactNode;
   completedAt?: Date;
   durationMs?: number | null;
   onFork?: (target: AssistantForkTarget) => Promise<void> | void;
@@ -716,6 +755,7 @@ const TIMESTAMP_REVEAL_MS = 3000;
  */
 export const AssistantTurnFooter = memo(function AssistantTurnFooter({
   getContent,
+  leadingActions,
   completedAt,
   durationMs,
   onFork,
@@ -774,8 +814,9 @@ export const AssistantTurnFooter = memo(function AssistantTurnFooter({
 
   return (
     <View style={assistantTurnFooterStylesheet.container}>
-      {getContent || canFork || hasMetrics ? (
+      {[leadingActions, getContent, canFork, hasMetrics].some(Boolean) ? (
         <View style={assistantTurnFooterStylesheet.actions}>
+          {leadingActions}
           {getContent ? (
             <TurnCopyButton
               getContent={getContent}

@@ -11,6 +11,7 @@ import type { TurnTiming } from "@/timeline/turn-time";
 import type { StreamItem } from "@/types/stream";
 import { createNativeStreamStrategy } from "./strategy-native";
 import { CompletedTurnFooterRow } from "./turn-footer";
+import { LatestAssistantAnswerActions } from "./latest-assistant-answer-actions";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -191,4 +192,60 @@ it("renders copy, fork, and duration for a plugin-projected assistant reply", ()
   expect(host.querySelector('[aria-label="Copy turn"]')).not.toBeNull();
   expect(host.querySelector('[aria-label="Fork chat from here"]')).not.toBeNull();
   expect(host.textContent).toContain("Worked for 26s");
+});
+
+const rerollFixtureAnswer = {
+  ...reply,
+  messageId: "reply",
+  timelineCursor: { epoch: "fixture", seq: 2 },
+} as Extract<StreamItem, { kind: "assistant_message" }>;
+const rerollFixtureClient = {} as NonNullable<
+  React.ComponentProps<typeof LatestAssistantAnswerActions>["client"]
+>;
+
+it("places the actual reroll button to the left of copy on the same footer row", async () => {
+  await i18n.changeLanguage("en");
+  host.style.width = "320px";
+  const reroll = vi.fn(async () => {});
+  const items = [rerollFixtureAnswer];
+  const leadingActions = React.createElement(LatestAssistantAnswerActions, {
+    active: true,
+    latest: true,
+    tail: true,
+    writable: true,
+    ready: true,
+    waiting: false,
+    item: rerollFixtureAnswer,
+    plainTurnIssue: null,
+    client: rerollFixtureClient,
+    serverId: "fixture",
+    agentId: "fixture",
+    editSupported: false,
+    omitSupported: false,
+    rerollSupported: false,
+    branchReroll: reroll,
+  });
+  act(() =>
+    root.render(
+      <CompletedTurnFooterRow
+        strategy={createNativeStreamStrategy()}
+        items={items}
+        timing={COMPLETED_TIMING}
+        startIndex={0}
+        supportsTimelineCursor={false}
+        leadingActions={leadingActions}
+      />,
+    ),
+  );
+  const rerollButton = host.querySelector('[data-testid="branch-reroll-answer"]')!;
+  const copyButton = host.querySelector('[aria-label="Copy turn"]')!;
+  expect(host.querySelectorAll('[data-testid="branch-reroll-answer"]')).toHaveLength(1);
+  const roll = rerollButton.getBoundingClientRect();
+  const copy = copyButton.getBoundingClientRect();
+  expect(roll.right).toBeLessThanOrEqual(copy.left + 1);
+  expect(Math.abs(roll.top + roll.height / 2 - (copy.top + copy.height / 2))).toBeLessThanOrEqual(
+    2,
+  );
+  await act(async () => (rerollButton as HTMLElement).click());
+  expect(reroll).toHaveBeenCalledTimes(1);
 });

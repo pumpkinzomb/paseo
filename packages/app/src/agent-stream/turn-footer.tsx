@@ -56,6 +56,7 @@ export const TurnFooter = memo(function TurnFooter({
   strategy,
   supportsTimelineCursor,
   onForkAssistantTurn,
+  leadingActions,
   onForkInFlightTurn,
 }: {
   isRunning: boolean;
@@ -65,6 +66,7 @@ export const TurnFooter = memo(function TurnFooter({
   strategy: TurnContentStrategy;
   supportsTimelineCursor: boolean;
   onForkAssistantTurn?: AssistantTurnForkHandler;
+  leadingActions?: ReactNode;
   onForkInFlightTurn?: InFlightTurnForkHandler;
 }) {
   if (isRunning) {
@@ -90,6 +92,7 @@ export const TurnFooter = memo(function TurnFooter({
       turnMetrics={host.turnMetrics}
       supportsTimelineCursor={supportsTimelineCursor}
       onForkAssistantTurn={onForkAssistantTurn}
+      leadingActions={leadingActions}
     />
   );
 });
@@ -102,6 +105,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
   turnMetrics,
   supportsTimelineCursor,
   onForkAssistantTurn,
+  leadingActions,
 }: {
   strategy: TurnContentStrategy;
   items: StreamItem[];
@@ -110,6 +114,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
   turnMetrics?: AgentMetric[];
   supportsTimelineCursor: boolean;
   onForkAssistantTurn?: AssistantTurnForkHandler;
+  leadingActions?: ReactNode;
 }) {
   return (
     <TurnFooterRow>
@@ -121,6 +126,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
         turnMetrics={turnMetrics}
         supportsTimelineCursor={supportsTimelineCursor}
         onForkAssistantTurn={onForkAssistantTurn}
+        leadingActions={leadingActions}
       />
     </TurnFooterRow>
   );
@@ -163,7 +169,11 @@ const WorkingIndicator = memo(function WorkingIndicator({
       ) : null}
       {active && firstResponseStatus && startMs !== undefined && notedStartMs === startMs ? (
         <Text numberOfLines={1} style={stylesheet.workingElapsed} testID="turn-first-response-wait">
-          {t(firstResponseStatus === "checking" ? "agentStream.firstResponseChecking" : "agentStream.firstResponseWait")}
+          {t(
+            firstResponseStatus === "checking"
+              ? "agentStream.firstResponseChecking"
+              : "agentStream.firstResponseWait",
+          )}
         </Text>
       ) : null}
     </View>
@@ -198,6 +208,7 @@ function CompletedTurnFooter({
   turnMetrics,
   supportsTimelineCursor,
   onForkAssistantTurn,
+  leadingActions,
 }: {
   strategy: TurnContentStrategy;
   items: StreamItem[];
@@ -206,6 +217,7 @@ function CompletedTurnFooter({
   turnMetrics?: AgentMetric[];
   supportsTimelineCursor: boolean;
   onForkAssistantTurn?: AssistantTurnForkHandler;
+  leadingActions?: ReactNode;
 }) {
   const getContent = useCallback(
     () =>
@@ -235,6 +247,7 @@ function CompletedTurnFooter({
       <AssistantTurnFooter
         getContent={getAssistantReply(items[startIndex]) ? getContent : undefined}
         completedAt={timing?.completedAt}
+        leadingActions={leadingActions}
         durationMs={timing?.durationMs}
         onFork={boundary && onForkAssistantTurn ? handleFork : undefined}
         metrics={turnMetrics}
