@@ -78,12 +78,17 @@ export function selectRoomPromotedLeads<T extends CoordinationSidebarAgent>(
   });
 }
 
+export interface LeadWorkIdentity {
+  logicalId: string;
+  segments: readonly { agentId: string }[];
+}
+
 export function selectLeadWork<
   T extends Pick<Agent, "id" | "labels" | "archivedAt" | "background"> & { workspaceId?: string },
 >(
   agents: Iterable<T>,
   serverId: string,
-  conversation: AssistantConversation,
+  conversation: LeadWorkIdentity,
   scope?: {
     roomWorkspaceId: string;
     associations: ReadonlyMap<string, WorkspaceLeadAssociation>;
@@ -122,7 +127,7 @@ function matchesLeadAssociation(
   owner: {
     serverId: string;
     roomWorkspaceId: string | undefined;
-    conversation: AssistantConversation;
+    conversation: LeadWorkIdentity;
   },
 ) {
   return (

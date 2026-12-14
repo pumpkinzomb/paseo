@@ -31,6 +31,7 @@ import {
   useCachedAssistantConversation,
 } from "@/default-assistant/conversation";
 import { RetainedPanelActivity } from "@/components/retained-panel";
+import { ParentAgentPill, useParentAgentId } from "@/subagents/parent";
 
 function render(node: React.ReactNode, options?: Parameters<typeof renderWithDefaults>[1]) {
   return renderWithDefaults(node, { wrapper: CoreRegistriesProvider, ...options });
@@ -781,7 +782,64 @@ function removeActiveSegment() {
   next.delete("a-continuation");
   act(() => useSessionStore.getState().setAgents("host", next));
 }
+function TestChildParentLink({ agentId }: { agentId: string }) {
+  const parentAgentId = useParentAgentId("host", agentId);
+  return parentAgentId ? <ParentAgentPill serverId="host" parentAgentId={parentAgentId} /> : null;
+}
+
 describe("logical lead task hierarchy", () => {
+  it("uses the same disclosure and keeps newly created children linked to the promoted lead", async () => {
+    const { container } = await mountLeads(320, true);
+    patchLead("shared-child", {
+      title: "Promoted lead",
+      metadata: { "paseo.coordination-role": "lead" },
+    });
+    const toggle = await page.getByTestId("sidebar-lead-toggle-host:shared-child").element();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const promotedGroup = "sidebar-sub-sessions-host:parent:lead:promoted:shared-child";
+    expect(testElement(container, promotedGroup)).toBeTruthy();
+
+    const id = "new-child-of-promoted";
+    const updated = new Map(useSessionStore.getState().sessions.host!.agents);
+    updated.set(id, {
+      ...baseAgent,
+      id,
+      title: "Newly delegated child",
+      serverId: "host",
+      workspaceId: "room-source",
+      parentAgentId: "shared-child",
+      labels: { "paseo.parent-agent-id": "shared-child", "paseo.parent-server-id": "host" },
+      status: "running",
+    });
+    act(() => useSessionStore.getState().setAgents("host", updated));
+    const row = `[data-testid="sidebar-lead-work-host:${id}"]`;
+    await waitFor(() =>
+      expect(testElement(container, promotedGroup).querySelector(row)).toBeTruthy(),
+    );
+    expect(container.querySelectorAll(row)).toHaveLength(1);
+    expect(
+      container.querySelector(
+        `[data-testid="sidebar-sub-sessions-host:parent:lead:logical-a"] ${row}`,
+      ),
+    ).toBeNull();
+    await page.getByTestId("sidebar-lead-toggle-host:shared-child").click();
+    expect(container.querySelector(row)).toBeNull();
+    await page.getByTestId("sidebar-lead-toggle-host:shared-child").click();
+    expect(testElement(container, promotedGroup).querySelector(row)).toBeTruthy();
+
+    const header = render(<TestChildParentLink agentId={id} />);
+    const parentLink = header.getByTestId("composer-parent-agent-pill");
+    expect(parentLink.textContent).toContain("Promoted lead");
+    await userEvent.click(parentLink);
+    expect(actions.navigate).toHaveBeenLastCalledWith({
+      serverId: "host",
+      agentId: "shared-child",
+    });
+    expect(useSessionStore.getState().sessions.host!.agents.get(id)?.parentAgentId).toBe(
+      "shared-child",
+    );
+  });
+
   it("puts the same promoted child in the lead list and removes that projection on demotion", async () => {
     const { container } = await mountLeads(320, true);
     const promoted = '[data-testid="sidebar-lead-host:shared-child"]';
