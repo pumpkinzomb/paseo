@@ -236,6 +236,7 @@ stdenv.mkDerivation {
       python3 nix/install-darwin-bundle.py packages/desktop/release "$out" \
         ${if stdenv.hostPlatform.isAarch64 then "arm64" else "x86_64"} \
         ${llvmPackages.llvm}/bin/llvm-lipo
+      test -x "$out/Applications/Neko Agent.app/Contents/MacOS/Paseo"
     ''}
 
     runHook postInstall
