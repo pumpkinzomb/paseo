@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { relative as relativePath } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 
 import { PUBLISH_WORKSPACES } from "./publish-release-packages.mjs";
@@ -437,6 +438,30 @@ test("browser and desktop tests have exclusive, directory-owned suites", () => {
     "packages/app/package.json",
     "packages/react-native-enriched-markdown/**",
   ]);
+});
+
+test("Docker prepares workspace dependencies without installing source checkout hooks", () => {
+  const dockerfile = readFileSync(dockerfilePath, "utf8");
+  const buildStage = dockerfile.split(/^FROM /m)[1];
+  assert.match(buildStage, /^ENV .* LEFTHOOK=0$/m);
+  assert.match(buildStage, /^    pnpm install --frozen-lockfile$/m);
+
+  const root = JSON.parse(readFileSync(new URL("package.json", repoRoot), "utf8"));
+  assert.equal(root.scripts.prepare, "node scripts/install-git-hooks.mjs");
+  const hookInstaller = new URL("scripts/install-git-hooks.mjs", repoRoot);
+  const skipped = spawnSync(process.execPath, [fileURLToPath(hookInstaller)], {
+    env: { ...process.env, LEFTHOOK: "0", PATH: "" },
+    encoding: "utf8",
+  });
+  assert.equal(skipped.status, 0, skipped.stderr);
+});
+
+test("Linux desktop packaging separates the native package ID from the branded name", () => {
+  const config = readFileSync(new URL("packages/desktop/electron-builder.yml", repoRoot), "utf8");
+  assert.match(config, /^productName: Neko Agent$/m);
+  assert.match(config, /^linux:\n(?:  # .+\n)*  packageName: paseo$/m);
+  const workflow = readFileSync(desktopPackagesWorkflowPath, "utf8");
+  assert.match(workflow, /sudo dpkg --remove paseo/);
 });
 
 test("Docker image installs the daemon closure traced from the lockfile tree", () => {

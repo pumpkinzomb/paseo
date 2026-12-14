@@ -32,7 +32,7 @@
     "test:e2e:mobile": "./scripts/test-mobile-agent-device.sh",
     "test:e2e:composer-keyboard:android": "./packages/app/e2e/mobile/composer-keyboard/android.sh",
     "dev:website": "npm run dev --workspace=@getpaseo/website",
-    "prepare": "lefthook install --force",
+    "prepare": "node scripts/install-git-hooks.mjs",
     "build": "pnpm -r run --if-present build",
     "build:apk": "node scripts/build-apk.mjs",
     "build:apk:arm64": "node scripts/build-apk.mjs arm64",

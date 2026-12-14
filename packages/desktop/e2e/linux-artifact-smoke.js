@@ -20,7 +20,12 @@ async function main() {
   };
   try {
     if (installedOnly) {
-      const rpmFiles = execFileSync("rpm", ["-qpl", findArtifact(".rpm")], { encoding: "utf8" });
+      const rpm = findArtifact(".rpm");
+      const rpmName = execFileSync("rpm", ["-qp", "--queryformat", "%{NAME}", rpm], {
+        encoding: "utf8",
+      });
+      if (rpmName !== "paseo") throw new Error(`Unexpected RPM package name: ${rpmName}`);
+      const rpmFiles = execFileSync("rpm", ["-qpl", rpm], { encoding: "utf8" });
       if (/^\/usr\/lib\/\.build-id\//m.test(rpmFiles)) {
         throw new Error("The Paseo RPM claims build-ID paths shared by other Electron packages");
       }
@@ -28,11 +33,12 @@ async function main() {
 
     if (!portableOnly) {
       process.env.PASEO_DESKTOP_SMOKE_ARTIFACT_DIR = path.join(artifactRoot, "installed");
-      const helper = fs.statSync("/opt/Paseo/chrome-sandbox");
+      const appPath = "/opt/Neko Agent";
+      const helper = fs.statSync(path.join(appPath, "chrome-sandbox"));
       if (helper.uid !== 0 || (helper.mode & 0o7777) !== 0o4755) {
         throw new Error("Installed native package did not provide a root-owned 4755 helper");
       }
-      await smokePackagedDesktopApp({ appPath: "/opt/Paseo", expectedSandbox: true });
+      await smokePackagedDesktopApp({ appPath, expectedSandbox: true });
       if (installedOnly) return;
     }
 

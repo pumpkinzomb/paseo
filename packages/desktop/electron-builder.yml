@@ -60,6 +60,8 @@ mac:
 dmg:
   icon: assets/neko-agent/icon.icns
 linux:
+  # Keep the package identifier separate from the branded display name.
+  packageName: paseo
   category: Development
   icon: assets/neko-agent/icon.png
   artifactName: "Paseo-${version}-${arch}.${ext}"
