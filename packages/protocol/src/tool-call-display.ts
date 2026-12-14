@@ -179,6 +179,7 @@ export function buildToolCallDisplayModel(input: ToolCallDisplayInput): ToolCall
     canonicalDisplay.displayName ??
     buildPaseoToolDisplay({
       toolName: input.name,
+      mcp: input.mcp,
       detail: { type: "unknown", input: null, output: null },
     })?.displayName ??
     buildToolName(input.name, input.mcp);
