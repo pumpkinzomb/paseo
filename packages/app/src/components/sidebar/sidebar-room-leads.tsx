@@ -1,6 +1,6 @@
 import { retiredDelegatedTask as isRetiredDelegatedTask } from "@/components/sidebar/task-lifecycle";
 import Archive from "lucide-react-native/icons/archive";
-import Trash2 from "lucide-react-native/icons/trash-2";
+import Trash2 from "lucide-react-native/icons/trash";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { useDeleteWorkspaceSessions } from "@/hooks/use-delete-workspace-sessions";
