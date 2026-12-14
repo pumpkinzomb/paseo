@@ -10,7 +10,9 @@ import type { ToastApi } from "@/components/toast-host";
 import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useHostFeature } from "@/runtime/host-features";
-import { generateDraftId } from "@/stores/draft-keys";
+import { assertUserBranchBoundary } from "@/agent-stream/user-message-branch";
+import { useDraftStore } from "@/stores/draft-store";
+import { buildDraftStoreKey, generateDraftId } from "@/stores/draft-keys";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
 import {
@@ -56,7 +58,8 @@ export interface ForkAgentRequest {
   agent: ForkAgentSource;
   workspaceId?: string;
   target: AssistantForkTarget;
-  boundary?: ForkAgentBoundary;
+  boundary?: ForkAgentBoundary & { boundaryMode?: "before_user_message" };
+  draftText?: string;
 }
 
 export interface UseForkAgentInput {
@@ -127,7 +130,8 @@ export function useForkAgent(
   const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
   const supportsAgentForkContext = useHostFeature(serverId, "agentForkContext") && !readOnly;
 
-  return useStableEvent(async ({ agentId, agent, workspaceId, target, boundary }) => {
+  const supportsUserBranch = useHostFeature(serverId, "agentForkContextBeforeUserMessage");
+  return useStableEvent(async ({ agentId, agent, workspaceId, target, boundary, draftText }) => {
     try {
       if (!supportsAgentForkContext) {
         toast?.error(t("message.actions.forkUnavailable"));
@@ -136,21 +140,44 @@ export function useForkAgent(
       if (!client) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
+      const strictBoundary = boundary?.boundaryMode === "before_user_message";
+      if (
+        strictBoundary &&
+        (!supportsUserBranch ||
+          target !== "tab" ||
+          !boundary.boundaryMessageId ||
+          !boundary.boundaryCursor)
+      ) {
+        throw new Error(t("message.actions.forkUnavailable"));
+      }
       const draftSetup = buildForkDraftSetup(agent);
       const prepareForkDraft = async () => {
         const draftId = generateDraftId();
         const payload = await client.buildAgentForkContext(agentId, boundary);
-        const attachment = buildChatHistoryAttachment({
-          draftId,
-          serverId,
-          agentId,
-          payload,
-          missingAttachmentMessage: t("message.actions.forkFailed"),
-        });
-        useWorkspaceAttachmentsStore.getState().setWorkspaceAttachments({
-          scopeKey: buildDraftWorkspaceAttachmentScopeKey(draftId),
-          attachments: [attachment],
-        });
+        if (strictBoundary && boundary?.boundaryMessageId && boundary.boundaryCursor) {
+          assertUserBranchBoundary(
+            {
+              boundaryMessageId: boundary.boundaryMessageId,
+              boundaryCursor: boundary.boundaryCursor,
+            },
+            payload,
+          );
+        }
+        const emptyStrictPrefix = strictBoundary && payload.itemCount === 0;
+        const attachment = emptyStrictPrefix
+          ? null
+          : buildChatHistoryAttachment({
+              draftId,
+              serverId,
+              agentId,
+              payload,
+              missingAttachmentMessage: t("message.actions.forkFailed"),
+            });
+        if (attachment)
+          useWorkspaceAttachmentsStore.getState().setWorkspaceAttachments({
+            scopeKey: buildDraftWorkspaceAttachmentScopeKey(draftId),
+            attachments: [attachment],
+          });
         return draftId;
       };
 
@@ -159,6 +186,12 @@ export function useForkAgent(
           throw new Error(t("message.actions.forkMissingWorkspace"));
         }
         const draftId = await prepareForkDraft();
+        if (strictBoundary && draftText !== undefined) {
+          useDraftStore.getState().editDraftText({
+            draftKey: buildDraftStoreKey({ serverId, agentId, draftId }),
+            text: draftText,
+          });
+        }
         navigateToWorkspace({
           serverId,
           workspaceId,

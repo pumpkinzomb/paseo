@@ -389,6 +389,8 @@ export const ko: TranslationResources = {
       turnStats: "턴 통계",
       forkInNewTab: "새 탭으로 분기",
       forkInNewWorkspace: "새 워크스페이스로 분기",
+      branchBeforePrompt: "이 질문 전에서 새 탭 열기",
+      branchEditRetry: "새 탭에서 질문 수정·재시도",
       forkUnavailable: "이를 사용하려면 호스트를 업데이트하세요.",
       forkMissingWorkspace: "이 에이전트는 워크스페이스에 속해 있지 않습니다.",
       forkFailed: "채팅을 분기하지 못했습니다.",

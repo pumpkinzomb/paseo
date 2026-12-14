@@ -393,6 +393,8 @@ export const ja: TranslationResources = {
       turnStats: "ターンの統計",
       forkInNewTab: "新しいタブにフォーク",
       forkInNewWorkspace: "新しいワークスペースにフォーク",
+      branchBeforePrompt: "New tab before this prompt",
+      branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "これを使用するにはホストを更新してください。",
       forkMissingWorkspace: "このエージェントはワークスペース内にありません。",
       forkFailed: "チャットのフォークに失敗しました",

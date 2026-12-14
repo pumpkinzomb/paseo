@@ -393,6 +393,8 @@ export const fr: TranslationResources = {
       turnStats: "Statistiques de l’échange",
       forkInNewTab: "Forker dans un nouvel onglet",
       forkInNewWorkspace: "Forker dans un nouvel espace de travail",
+      branchBeforePrompt: "New tab before this prompt",
+      branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "Mettez à jour l’hôte pour utiliser cette fonction.",
       forkMissingWorkspace: "Cet agent n’est dans aucun espace de travail.",
       forkFailed: "Impossible de forker la conversation",

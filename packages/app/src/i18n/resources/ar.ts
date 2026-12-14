@@ -388,6 +388,8 @@ export const ar: TranslationResources = {
       turnStats: "إحصاءات الدور",
       forkInNewTab: "تفريع في تبويب جديد",
       forkInNewWorkspace: "تفريع في مساحة عمل جديدة",
+      branchBeforePrompt: "New tab before this prompt",
+      branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "حدّث المضيف لاستخدام هذا.",
       forkMissingWorkspace: "هذا الوكيل ليس في مساحة عمل.",
       forkFailed: "فشل تفريع المحادثة",

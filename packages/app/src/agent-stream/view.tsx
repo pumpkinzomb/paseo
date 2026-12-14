@@ -1,3 +1,4 @@
+import { getUserBranchBoundary } from "./user-message-branch";
 import { useHostFeature } from "@/runtime/host-features";
 import { LatestAssistantAnswerActions } from "./latest-assistant-answer-actions";
 import { getLaterAnswerContext } from "./later-answer-context";
@@ -866,9 +867,17 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         0,
     );
 
+    const supportsUserBranch = useHostFeature(resolvedServerId, "agentForkContextBeforeUserMessage");
+    const branchFromUserMessage = useStableEvent(async (boundary: NonNullable<ReturnType<typeof getUserBranchBoundary>>, draftText?: string) => {
+      if (!isActive || readOnly) return;
+      await forkAgent({ agentId, agent: context, workspaceId: context.workspaceId, target: "tab", boundary, draftText });
+    });
     const renderUserMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "user_message" }>) => {
-        const canRewindPrompt = isPromptInActiveSegment(item.timelineCursor, activeSegmentStartSeq);
+        const isPending = item.clientMessageId !== undefined && pendingClientMessageIds.has(item.clientMessageId);
+        const boundary = supportsUserBranch && !readOnly && !isPending && context.workspaceId
+          ? getUserBranchBoundary(item, timelineEpoch)
+          : undefined;
         return (
           <UserMessage
             itemId={item.id}
@@ -881,24 +890,24 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             images={item.images}
             attachments={item.attachments}
             timestamp={item.timestamp.getTime()}
-            capabilities={canRewindPrompt ? context.capabilities : undefined}
+            onBranch={boundary ? (draftText) => branchFromUserMessage(boundary, draftText) : undefined}
             client={client}
             isFirstInGroup={layoutItem.isFirstInUserGroup}
             isLastInGroup={layoutItem.isLastInUserGroup}
-            isPending={
-              item.clientMessageId !== undefined &&
-              pendingClientMessageIds.has(item.clientMessageId)
-            }
+            isPending={isPending}
           />
         );
       },
       [
-        activeSegmentStartSeq,
-        context.capabilities,
         agentId,
+        branchFromUserMessage,
         client,
+        context.workspaceId,
         pendingClientMessageIds,
+        readOnly,
         resolvedServerId,
+        supportsUserBranch,
+        timelineEpoch,
       ],
     );
 

@@ -393,6 +393,8 @@ export const es: TranslationResources = {
       turnStats: "Estadísticas del turno",
       forkInNewTab: "Bifurcar en una pestaña nueva",
       forkInNewWorkspace: "Bifurcar en un espacio de trabajo nuevo",
+      branchBeforePrompt: "New tab before this prompt",
+      branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "Actualiza el host para usar esto.",
       forkMissingWorkspace: "Este agente no está en un espacio de trabajo.",
       forkFailed: "No se pudo bifurcar el chat",

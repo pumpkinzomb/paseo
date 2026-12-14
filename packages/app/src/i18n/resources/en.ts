@@ -388,6 +388,8 @@ export const en = {
       turnStats: "Turn stats",
       forkInNewTab: "Fork in a new tab",
       forkInNewWorkspace: "Fork in a new workspace",
+      branchBeforePrompt: "New tab before this prompt",
+      branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "Update the host to use this.",
       forkMissingWorkspace: "This agent is not in a workspace.",
       forkFailed: "Failed to fork chat",

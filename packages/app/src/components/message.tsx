@@ -124,6 +124,7 @@ interface UserMessageProps {
   isPending?: boolean;
   leadReaction?: LeadMessageReaction;
   canEditLatest?: boolean;
+  onBranch?: (draftText?: string) => Promise<void>;
   disableOuterSpacing?: boolean;
 }
 
@@ -469,11 +470,25 @@ export const UserMessage = memo(function UserMessage({
   isPending = false,
   leadReaction,
   canEditLatest = false,
+  onBranch,
   disableOuterSpacing,
 }: UserMessageProps) {
   const revealsWithoutHover = useRevealsWithoutHover();
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
+  const branchBusy = useRef(false);
+  const [isBranching, setIsBranching] = useState(false);
+  const openBranch = useCallback(async (text?: string) => {
+    if (!onBranch || branchBusy.current) return;
+    branchBusy.current = true;
+    setIsBranching(true);
+    try {
+      await onBranch(text);
+    } finally {
+      branchBusy.current = false;
+      setIsBranching(false);
+    }
+  }, [onBranch]);
   const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
   const handleLightboxClose = useCallback(() => setLightboxMetadata(null), []);
   const lightboxSource = useMemo<ImageLightboxSource | null>(
@@ -603,6 +618,20 @@ export const UserMessage = memo(function UserMessage({
             <Text style={userMessageStylesheet.timestampText} testID="user-message-timestamp">
               {formattedTimestamp}
             </Text>
+            {onBranch && !isPending ? (
+              <>
+                <Button variant="ghost" size="sm" disabled={isBranching}
+                  onPress={() => void openBranch()} testID="user-message-branch-rewind">
+                  {t("message.actions.branchBeforePrompt")}
+                </Button>
+                {!hasImages && !hasAttachments ? (
+                  <Button variant="ghost" size="sm" disabled={isBranching}
+                    onPress={() => void openBranch(message)} testID="user-message-branch-edit">
+                    {t("message.actions.branchEditRetry")}
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
             {capabilities && isRewindableMessage(messageId, message) ? (
               <RewindMenu
                 capabilities={capabilities}
