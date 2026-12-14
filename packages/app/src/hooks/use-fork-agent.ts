@@ -8,6 +8,7 @@ import type { WorkspaceComposerAttachment } from "@/attachments/types";
 import type { AssistantForkTarget } from "@/components/assistant-fork-menu";
 import type { ToastApi } from "@/components/toast-host";
 import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
+import { forkLeadRole } from "./fork-agent-role";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useHostFeature } from "@/runtime/host-features";
 import { assertUserBranchBoundary } from "@/agent-stream/user-message-branch";
@@ -93,7 +94,7 @@ function buildChatHistoryAttachment(input: {
   };
 }
 
-function buildForkDraftSetup(agent: ForkAgentSource): WorkspaceDraftTabSetup | undefined {
+function buildForkDraftSetup(agent: ForkAgentSource, role: "lead" | undefined): WorkspaceDraftTabSetup | undefined {
   if (!agent.provider) {
     return undefined;
   }
@@ -101,10 +102,11 @@ function buildForkDraftSetup(agent: ForkAgentSource): WorkspaceDraftTabSetup | u
   return {
     provider: agent.provider,
     cwd: agent.cwd,
-    modeId: agent.currentModeId ?? agent.runtimeInfo?.modeId ?? null,
+    ...(role ? { forkRole: role } : {}),
+    modeId: role ? null : (agent.currentModeId ?? agent.runtimeInfo?.modeId ?? null),
     model: agent.model ?? agent.runtimeInfo?.model ?? null,
     thinkingOptionId: agent.thinkingOptionId ?? agent.runtimeInfo?.thinkingOptionId ?? null,
-    providerOptions: { ...agent.options },
+    providerOptions: role ? {} : { ...agent.options },
   };
 }
 
@@ -150,7 +152,8 @@ export function useForkAgent(
       ) {
         throw new Error(t("message.actions.forkUnavailable"));
       }
-      const draftSetup = buildForkDraftSetup(agent);
+      const source = (await client.fetchAgent(agentId))?.agent;
+      const draftSetup = buildForkDraftSetup(agent, forkLeadRole(source));
       const prepareForkDraft = async () => {
         const draftId = generateDraftId();
         const payload = await client.buildAgentForkContext(agentId, boundary);

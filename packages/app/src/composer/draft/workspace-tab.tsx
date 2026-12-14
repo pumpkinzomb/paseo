@@ -1,3 +1,4 @@
+import { forkRoleLabels } from "@/hooks/fork-agent-role";
 import type { ComposerOptionControls } from "@/agent-controls/option-controls";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
@@ -137,6 +138,7 @@ function resolveDraftCreateConfig(input: {
 }
 
 async function submitDraftCreateRequest(input: {
+  forkRole?: "lead";
   draftId: string;
   attempt: { clientMessageId: string };
   text: string;
@@ -195,6 +197,7 @@ async function submitDraftCreateRequest(input: {
   const request = {
     config,
     workspaceId,
+    ...forkRoleLabels(input.forkRole),
     initialPrompt: text,
     clientMessageId: attempt.clientMessageId,
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
@@ -468,6 +471,7 @@ export function WorkspaceDraftComposer({
         }
         return submitDraftCreateRequest({
           draftId,
+          forkRole: draftSetup?.forkRole,
           attempt,
           text,
           images,

@@ -1,3 +1,4 @@
+import { forkRoleLabels } from "@/hooks/fork-agent-role";
 import { useAddHost } from "@/hosts/add-host";
 import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
 import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/messages";
@@ -461,7 +462,7 @@ function buildWorkspaceDraftSetupForCreatedWorkspace(input: {
   if (!input.forkDraftSetup) {
     return undefined;
   }
-  return buildWorkspaceDraftSetupFromComposer({
+  const setup = buildWorkspaceDraftSetupFromComposer({
     cwd: remapDraftCwdToWorkspace({
       cwd: input.forkDraftSetup.setup.cwd,
       sourceDirectory: input.forkDraftSetup.sourceDirectory,
@@ -470,6 +471,7 @@ function buildWorkspaceDraftSetupForCreatedWorkspace(input: {
     provider: input.provider,
     composerState: input.composerState,
   });
+  return { ...setup, forkRole: input.forkDraftSetup.setup.forkRole };
 }
 
 function buildComposerInitialValues(input: {
@@ -533,6 +535,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
   let navigated = false;
   const delivery: { outcome: SubmitOutcome } = { outcome: "background" };
   const initialAgent: NonNullable<CreateWorkspaceRequestOptions["agent"]> = {
+    ...forkRoleLabels(input.forkDraftSetup?.setup.forkRole),
     config: {
       provider,
       cwd,

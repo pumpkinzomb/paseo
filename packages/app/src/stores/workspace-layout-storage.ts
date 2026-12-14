@@ -13,6 +13,7 @@ const WorkspaceDraftTabSetupStorageSchema = z.preprocess(
   renameLegacyFeatureValues,
   z.strictObject({
     provider: z.string(),
+    forkRole: z.literal("lead").optional(),
     cwd: z.string(),
     modeId: z.string().nullable(),
     model: z.string().nullable(),
