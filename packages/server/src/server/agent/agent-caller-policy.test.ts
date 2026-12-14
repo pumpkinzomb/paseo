@@ -21,7 +21,11 @@ import type {
 } from "./agent-sdk-types.js";
 import { resolveAgentMcpCaller } from "../auth.js";
 import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
-import { approveOwnerLinkedTool, markLinkedLeadToolReview } from "./runtime-mcp-config.js";
+import {
+  approveOwnerLinkedTool,
+  markLinkedLeadToolReview,
+  markRuntimePaseoDelegablePermission,
+} from "./runtime-mcp-config.js";
 import { AgentStorage } from "./agent-storage.js";
 import { createHostResolver } from "./host-operations/index.js";
 import { ProviderSnapshotManager } from "./provider-snapshot-manager.js";
@@ -193,13 +197,17 @@ async function createHarness(
   const realOpenCode = new OpenCodeAgentClient(logger);
   const clients = {
     // Built-in runtime modes omit static metadata to exercise ProviderSnapshotManager enrichment.
-    claude: new StubClient("claude", [
-      { id: "plan", label: "Plan" },
-      { id: "default", label: "Default" },
-      { id: "acceptEdits", label: "Accept Edits" },
-      { id: "auto", label: "Auto" },
-      { id: "bypassPermissions", label: "Bypass" },
-    ], { supportsMcpServers: options.trustedLeadWorkspace !== undefined }),
+    claude: new StubClient(
+      "claude",
+      [
+        { id: "plan", label: "Plan" },
+        { id: "default", label: "Default" },
+        { id: "acceptEdits", label: "Accept Edits" },
+        { id: "auto", label: "Auto" },
+        { id: "bypassPermissions", label: "Bypass" },
+      ],
+      { supportsMcpServers: options.trustedLeadWorkspace !== undefined },
+    ),
     codex: new StubClient("codex", [
       { id: "auto", label: "Auto" },
       { id: "auto-review", label: "Auto-review" },
@@ -228,12 +236,16 @@ async function createHarness(
     pi: new StubClient("pi", []),
   };
   const agentManager = new AgentManager({
-    clients, registry: agentStorage, logger,
-    ...(options.trustedLeadWorkspace ? {
-      mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
-      mcpTokenRegistry: mcpTokens,
-      linkedLeadWorkspaceIsTrusted: options.trustedLeadWorkspace,
-    } : {}),
+    clients,
+    registry: agentStorage,
+    logger,
+    ...(options.trustedLeadWorkspace
+      ? {
+          mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+          mcpTokenRegistry: mcpTokens,
+          linkedLeadWorkspaceIsTrusted: options.trustedLeadWorkspace,
+        }
+      : {}),
   });
   const realSnapshots = new ProviderSnapshotManager({
     logger,
@@ -280,6 +292,7 @@ async function createHarness(
     opts: {
       modeId?: string;
       parentId?: string;
+      workspaceId?: string;
       labels?: Record<string, string>;
       providerOptions?: ProviderOptions;
     } = {},
@@ -293,7 +306,7 @@ async function createHarness(
       },
       undefined,
       {
-        workspaceId: "wks_1",
+        workspaceId: opts.workspaceId ?? "wks_1",
         labels: {
           ...(opts.parentId ? { [PARENT_AGENT_ID_LABEL]: opts.parentId } : {}),
           ...opts.labels,
@@ -416,16 +429,25 @@ describe("agent MCP caller authorization policy", () => {
     const [, targetSession] = h.clients.claude.sessions;
     const link = (linked: boolean, origin?: "native_owner") =>
       h.agentManager.changeProjectLeadLink(
-        manager.id, { projectLeadId: target.id, linked }, () => true, origin,
+        manager.id,
+        { projectLeadId: target.id, linked },
+        () => true,
+        origin,
       );
     await link(true);
     const catalog = (callerAgentId: string, bound = true) =>
       h.catalogFor(callerAgentId, {
         agentCallerBound: bound,
         serverId: "srv_local",
-        workspaceRegistry: { get: async () => ({
-          workspaceId: "wks_1", projectId: "project_1", archivedAt: null,
-        }) } as unknown as NonNullable<Parameters<typeof createPaseoToolCatalog>[0]["workspaceRegistry"]>,
+        workspaceRegistry: {
+          get: async () => ({
+            workspaceId: "wks_1",
+            projectId: "project_1",
+            archivedAt: null,
+          }),
+        } as unknown as NonNullable<
+          Parameters<typeof createPaseoToolCatalog>[0]["workspaceRegistry"]
+        >,
         projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as NonNullable<
           Parameters<typeof createPaseoToolCatalog>[0]["projectRegistry"]
         >,
@@ -459,7 +481,9 @@ describe("agent MCP caller authorization policy", () => {
       (await catalog(id, bound).executeTool("list_pending_permissions", {})).structuredContent;
     const resolve = (id: string, nextId = requestId, bound = true) =>
       catalog(id, bound).executeTool("review_remote_permission", {
-        agentId: target.id, requestId: nextId, decision: "allow",
+        agentId: target.id,
+        requestId: nextId,
+        decision: "allow",
       });
 
     const auto = (current = true) => approveOwnerLinkedTool(targetSession!.config, () => current);
@@ -495,14 +519,133 @@ describe("agent MCP caller authorization policy", () => {
     expect(await resolveCaller()).toEqual({ kind: "unauthorized" });
   });
 
+  it("uses the same delegation for listing and resolving a linked Lead's local workers", async () => {
+    const h = await createHarness({ trustedLeadWorkspace: async () => true });
+    const asLead = { labels: { "paseo.role": "assistant" } };
+    const manager = await h.spawn("claude", { ...asLead, workspaceId: "manager" });
+    const lead = await h.spawn("claude", { ...asLead, workspaceId: "lead" });
+    const worker = await h.spawn("claude", { parentId: lead.id, workspaceId: "worker" });
+    const nested = await h.spawn("claude", { parentId: worker.id, workspaceId: "worker" });
+    const other = await h.spawn("claude", { parentId: lead.id, workspaceId: "other" });
+    const outsider = await h.spawn("claude", { ...asLead, workspaceId: "other" });
+    const [, , workerSession, nestedSession, otherSession] = h.clients.claude.sessions;
+    const mark = (session: NonNullable<typeof workerSession>, id: string) =>
+      session.requestPermission(id, (req) =>
+        markRuntimePaseoDelegablePermission(req, session.config, "paseo", "list_workspaces"),
+      );
+    workerSession!.requestPermission("worker", (req) =>
+      markLinkedLeadToolReview(req, workerSession!.config, "paseo", "list_terminals", {
+        allow: "once",
+      }),
+    );
+    mark(nestedSession!, "nested");
+    mark(otherSession!, "different-project");
+    workerSession!.requestPermission("unproven");
+    await h.agentManager.flush();
+    let grants: Record<string, boolean> = { delegated: true, other: true };
+    type Opt = Parameters<typeof createPaseoToolCatalog>[0];
+    const catalog = (id = manager.id, bound = true) =>
+      h.catalogFor(id, {
+        agentCallerBound: bound,
+        serverId: "srv_local",
+        daemonConfigStore: {
+          get: () => ({
+            projectWorkerDelegation: grants,
+          }),
+        } as NonNullable<Opt["daemonConfigStore"]>,
+        workspaceRegistry: {
+          get: async (workspaceId: string) => ({
+            workspaceId,
+            projectId:
+              workspaceId === "lead" || workspaceId === "worker" ? "delegated" : workspaceId,
+            archivedAt: null,
+          }),
+        } as unknown as NonNullable<Opt["workspaceRegistry"]>,
+        projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as NonNullable<
+          Opt["projectRegistry"]
+        >,
+      });
+    const list = async (id = manager.id, bound = true) =>
+      (await catalog(id, bound).executeTool("list_pending_permissions", {})).structuredContent;
+    const review = (agentId: string, requestId: string) =>
+      catalog().executeTool("review_remote_permission", { agentId, requestId, decision: "allow" });
+    const generic = (agentId: string, requestId: string) =>
+      catalog().executeTool("respond_to_permission", {
+        agentId,
+        requestId,
+        response: { behavior: "allow" },
+      });
+    const link = (linked: boolean) =>
+      h.agentManager.changeProjectLeadLink(
+        manager.id,
+        { projectLeadId: lead.id, linked },
+        () => true,
+        "native_owner",
+      );
+
+    expect(await list()).toEqual({ permissions: [] });
+    await expect(review(worker.id, "worker")).rejects.toThrow();
+    await link(true);
+    expect(await list(outsider.id)).toEqual({ permissions: [] });
+    expect(await list(manager.id, false)).toEqual({ permissions: [] });
+    expect(await list()).toEqual({
+      permissions: expect.arrayContaining([
+        expect.objectContaining({
+          agentId: worker.id,
+          request: expect.objectContaining({ id: "worker" }),
+        }),
+        expect.objectContaining({
+          agentId: nested.id,
+          request: expect.objectContaining({ id: "nested" }),
+        }),
+      ]),
+    });
+    expect(((await list()) as { permissions: unknown[] }).permissions).toHaveLength(2);
+    await expect(generic(worker.id, "unproven")).rejects.toThrow();
+    await expect(
+      catalog(manager.id, false).executeTool("review_remote_permission", {
+        agentId: worker.id,
+        requestId: "worker",
+        decision: "allow",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      catalog().executeTool("respond_to_permission", {
+        agentId: worker.id,
+        requestId: "worker",
+        response: { behavior: "allow", selectedActionId: "unproven-action" },
+      }),
+    ).rejects.toThrow();
+    await expect(review(other.id, "different-project")).rejects.toThrow();
+    grants = { other: true };
+    await expect(review(worker.id, "worker")).rejects.toThrow();
+    grants = { delegated: true, other: true };
+    await link(false);
+    await expect(generic(worker.id, "worker")).rejects.toThrow();
+    await link(true);
+    expect((await generic(worker.id, "worker")).structuredContent).toEqual({ success: true });
+    expect((await review(nested.id, "nested")).structuredContent).toEqual({ success: true });
+    expect(workerSession!.responded).toEqual([
+      { requestId: "worker", response: { behavior: "allow", selectedActionId: "once" } },
+    ]);
+    expect(nestedSession!.responded).toEqual([
+      { requestId: "nested", response: { behavior: "allow" } },
+    ]);
+    expect(await list()).toEqual({ permissions: [] });
+    await expect(review(nested.id, "nested")).rejects.toThrow();
+  });
+
   it("preserves mode-less provider support for unattended callers without widening attended mode ceilings", async () => {
     const h = await createHarness();
     const attended = await h.spawn("claude", { modeId: "plan" });
     const unattended = await h.spawn("claude", { modeId: "bypassPermissions" });
-    await expect(h.catalogFor(attended.id).executeTool("create_agent", createArgs("pi/default")))
-      .rejects.toThrow(/mode|ceiling/i);
+    await expect(
+      h.catalogFor(attended.id).executeTool("create_agent", createArgs("pi/default")),
+    ).rejects.toThrow(/mode|ceiling/i);
 
-    const created = await h.catalogFor(unattended.id).executeTool("create_agent", createArgs("pi/default"));
+    const created = await h
+      .catalogFor(unattended.id)
+      .executeTool("create_agent", createArgs("pi/default"));
     expect(created.structuredContent).toMatchObject({ type: "pi" });
     const childId = (created.structuredContent as { agentId: string }).agentId;
     expect(h.agentManager.getAgent(childId)?.labels).toMatchObject({
@@ -520,8 +663,9 @@ describe("agent MCP caller authorization policy", () => {
       ["custom-acp/default", { modeId: "yolo" }],
       ["opencode/model", { modeId: "plan", features: { auto_accept: true } }],
     ] as const) {
-      await expect(catalog.executeTool("create_agent", createArgs(provider, settings)))
-        .rejects.toThrow(/unattended|permissive|unclassified/i);
+      await expect(
+        catalog.executeTool("create_agent", createArgs(provider, settings)),
+      ).rejects.toThrow(/unattended|permissive|unclassified/i);
     }
     await expect(
       catalog.executeTool("create_agent", createArgs("claude/sonnet", { modeId: "plan" })),
@@ -534,18 +678,27 @@ describe("agent MCP caller authorization policy", () => {
     const child = await h.spawn("claude", { modeId: "plan", parentId: planCaller.id });
     const catalog = h.catalogFor(planCaller.id);
 
-    await expect(catalog.executeTool("send_agent_prompt", { agentId: child.id, prompt: "go" }))
-      .resolves.toMatchObject({ structuredContent: { success: true } });
+    await expect(
+      catalog.executeTool("send_agent_prompt", { agentId: child.id, prompt: "go" }),
+    ).resolves.toMatchObject({ structuredContent: { success: true } });
     expect(h.enqueued).toEqual([{ recipientId: child.id, sessionMode: undefined }]);
     expect(h.agentManager.getAgent(child.id)?.currentModeId).toBe("plan");
 
-    const remote = remoteResolverFor(h, planCaller.id, new Map([[
-      "remote-unrelated",
-      { id: "remote-unrelated", provider: "claude", cwd: "/r", status: "idle", labels: {} },
-    ]]));
-    await expect(remote.resolver.use("srv_remote", (host) =>
-      host.sendPrompt({ agentId: "remote-unrelated", prompt: "go" }, {}),
-    )).resolves.toMatchObject({ structuredContent: { success: true } });
+    const remote = remoteResolverFor(
+      h,
+      planCaller.id,
+      new Map([
+        [
+          "remote-unrelated",
+          { id: "remote-unrelated", provider: "claude", cwd: "/r", status: "idle", labels: {} },
+        ],
+      ]),
+    );
+    await expect(
+      remote.resolver.use("srv_remote", (host) =>
+        host.sendPrompt({ agentId: "remote-unrelated", prompt: "go" }, {}),
+      ),
+    ).resolves.toMatchObject({ structuredContent: { success: true } });
     expect(remote.sendMessage).toHaveBeenCalledTimes(1);
   });
 

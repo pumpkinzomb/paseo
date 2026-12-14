@@ -7201,7 +7201,68 @@ function createToolCatalog(
         return null;
       return liveLead;
     };
-    return currentReviewTarget();
+    const live = currentReviewTarget();
+    return live && pin ? { lead: live, projectId: pin.projectId } : null;
+  }
+
+  // Follow only daemon-owned, same-host creation edges to the worker's own
+  // independent Lead. A link between Leads is not a blanket project grant.
+  function localWorkerLead(worker: ManagedAgent): ManagedAgent | null {
+    const serverId = options.serverId;
+    if (!serverId || worker.owner || worker.internal || isIndependentLead(worker)) return null;
+    const visited = new Set<string>([worker.id]);
+    let current = worker;
+    for (;;) {
+      const parent = getParentAddressFromLabels(current.labels, serverId);
+      if (!parent || parent.serverId !== serverId || visited.has(parent.agentId)) return null;
+      const live = agentManager.getAgent(parent.agentId);
+      if (!live || live.owner || live.internal) return null;
+      if (isIndependentLead(live)) return live;
+      visited.add(live.id);
+      current = live;
+    }
+  }
+
+  function sameReviewSession(
+    previous: ManagedAgent,
+    current: ManagedAgent | null,
+  ): current is ManagedAgent {
+    return Boolean(
+      current &&
+      previous.session &&
+      current.id === previous.id &&
+      current.session === previous.session &&
+      current.workspaceId === previous.workspaceId,
+    );
+  }
+
+  async function linkedWorkerReviewTarget(agentId: string) {
+    const worker = agentManager.getAgent(agentId);
+    const workspaceId = worker?.workspaceId;
+    if (!worker || !workspaceId || !worker.session) return null;
+    const lead = localWorkerLead(worker);
+    if (!lead) return null;
+    const [reviewScope, workspace] = await Promise.all([
+      linkedToolReviewTarget(lead.id),
+      options.workspaceRegistry?.get(workspaceId),
+    ]);
+    const live = agentManager.getAgent(agentId);
+    if (
+      !reviewScope ||
+      !workspace ||
+      workspace.workspaceId !== workspaceId ||
+      workspace.projectId !== reviewScope.projectId ||
+      workspace.archivedAt !== null ||
+      workspace.untrustedSource ||
+      !allowsProjectWorker(
+        daemonConfigStore?.get().projectWorkerDelegation,
+        reviewScope.projectId,
+      ) ||
+      !sameReviewSession(worker, live) ||
+      !sameReviewSession(reviewScope.lead, localWorkerLead(live))
+    )
+      return null;
+    return live;
   }
 
   registerTool(
@@ -7209,7 +7270,7 @@ function createToolCatalog(
     {
       title: "List pending permissions",
       description:
-        "List pending requests for your descendants and reviewable tool requests already in scope for owner-linked local Leads.",
+        "List pending requests for your descendants and reviewable requests from owner-linked local Leads and their project workers.",
       inputSchema: {},
       outputSchema: {
         permissions: z.array(
@@ -7243,8 +7304,9 @@ function createToolCatalog(
           ![...candidate.pendingPermissions.values()].some(linkedLeadToolReview)
         )
           continue;
-        const lead = await linkedToolReviewTarget(candidate.id);
-        if (!lead) continue;
+        const reviewScope = await linkedToolReviewTarget(candidate.id);
+        if (!reviewScope) continue;
+        const lead = reviewScope.lead;
         const payload = toAgentPayload(lead);
         for (const request of payload.pendingPermissions) {
           const live = lead.pendingPermissions.get(request.id);
@@ -7261,6 +7323,30 @@ function createToolCatalog(
               }),
             });
           }
+        }
+      }
+
+      for (const candidate of agentManager.listAgents()) {
+        if (visibleIds.has(candidate.id) || candidate.pendingPermissions.size === 0) continue;
+        const worker = await linkedWorkerReviewTarget(candidate.id);
+        if (!worker) continue;
+        const payload = toAgentPayload(worker);
+        for (const request of payload.pendingPermissions) {
+          const live = worker.pendingPermissions.get(request.id);
+          const actions = live && linkedLeadToolReview(live);
+          if (!linkedWorkerReviewResponse(worker, request.id, "allow")) continue;
+          permissions.push({
+            agentId: worker.id,
+            status: payload.status,
+            request: sanitizePermissionRequest({
+              ...request,
+              actions: actions
+                ? request.actions?.filter(
+                    (action) => action.id === actions.allow || action.id === actions.deny,
+                  )
+                : request.actions,
+            }),
+          });
         }
       }
 
@@ -7350,12 +7436,69 @@ function createToolCatalog(
     );
   }
 
+  function linkedWorkerReviewResponse(
+    worker: ManagedAgent,
+    requestId: string,
+    decision: "allow" | "deny",
+  ): { behavior: "allow" | "deny"; selectedActionId?: string } | undefined {
+    const pending = worker.pendingPermissions.get(requestId);
+    const actions = pending && linkedLeadToolReview(pending);
+    if (actions) {
+      const selectedActionId = actions[decision];
+      return selectedActionId ? { behavior: decision, selectedActionId } : undefined;
+    }
+    return canReviewLocalRequest(worker, requestId, decision) ? { behavior: decision } : undefined;
+  }
+
+  async function resolveLinkedPermission(
+    agentId: string,
+    requestId: string,
+    decision: "allow" | "deny",
+  ): Promise<boolean> {
+    const candidate = agentManager.getAgent(agentId);
+    const pending = candidate?.pendingPermissions.get(requestId);
+    if (!options.agentCallerBound || !callerAgentId || !candidate || !pending) return false;
+    const lead = isIndependentLead(candidate) ? candidate : localWorkerLead(candidate);
+    if (!lead || lead.id === callerAgentId) return false;
+    return agentManager.withProjectLeadLinkSnapshot(async () => {
+      if (isIndependentLead(candidate)) {
+        if (!linkedLeadToolReview(pending)) return false;
+        const reviewScope = await linkedToolReviewTarget(agentId);
+        const target = reviewScope?.lead;
+        const live = target?.pendingPermissions.get(requestId);
+        const actions = live === pending ? linkedLeadToolReview(pending) : undefined;
+        const selectedActionId = decision === "allow" ? actions?.allow : actions?.deny;
+        if (!selectedActionId || !target) return false;
+        await respondToAgentPermission({
+          agentManager,
+          agentId,
+          requestId,
+          response: { behavior: decision, selectedActionId },
+          logger: childLogger,
+        });
+        return true;
+      }
+      const worker = await linkedWorkerReviewTarget(agentId);
+      if (!worker || worker.pendingPermissions.get(requestId) !== pending) return false;
+      const response = linkedWorkerReviewResponse(worker, requestId, decision);
+      if (!response) return false;
+      await respondToAgentPermission({
+        agentManager,
+        agentId,
+        requestId,
+        response,
+        logger: childLogger,
+      });
+      return true;
+    });
+  }
+
   registerTool(
     "review_remote_permission",
     {
       title: "Review a delegated permission request",
       description:
-        "Resolve one live request for a worker you manage within the owner's project delegation, or an already authorized tool request from a Lead the owner linked to you on this host. Use list_pending_permissions for exact IDs. Omit serverId for this host. Never changes mode or input.",
+        "Resolve one live request within the owner's project delegation, including workers created by a local owner-linked Lead, or an already authorized request from that Lead. Use list_pending_permissions for exact IDs. Omit serverId for this host. Never changes mode or input.",
       inputSchema: z
         .object({
           serverId: z.string().min(1).optional(),
@@ -7377,27 +7520,7 @@ function createToolCatalog(
           );
         });
       }
-      const candidate = agentManager.getAgent(agentId);
-      const pending = candidate?.pendingPermissions.get(requestId);
-      if (candidate && isIndependentLead(candidate) && pending && linkedLeadToolReview(pending)) {
-        await agentManager.withProjectLeadLinkSnapshot(async () => {
-          const target = await linkedToolReviewTarget(agentId);
-          const live = target?.pendingPermissions.get(requestId);
-          const actions = live === pending ? linkedLeadToolReview(pending) : undefined;
-          const selectedActionId = decision === "allow" ? actions?.allow : actions?.deny;
-          if (!selectedActionId || !target)
-            throw new PaseoToolInputError(
-              "This request is not available for one-time owner-linked Lead review.",
-            );
-          await respondToAgentPermission({
-            agentManager,
-            agentId,
-            requestId,
-            response: { behavior: decision, selectedActionId },
-            logger: childLogger,
-          });
-        });
-      } else {
+      if (!(await resolveLinkedPermission(agentId, requestId, decision))) {
         await assertLocalDelegatedReview(agentId, requestId, decision);
       }
       return { content: [], structuredContent: { success: true } };
@@ -7488,6 +7611,13 @@ function createToolCatalog(
         });
       }
       const agentId = await resolveToolAgentId(requestedAgentId);
+      if (
+        Object.keys(response).every((key) => key === "behavior") &&
+        (response.behavior === "allow" || response.behavior === "deny") &&
+        (await resolveLinkedPermission(agentId, requestId, response.behavior))
+      ) {
+        return { content: [], structuredContent: { success: true } };
+      }
       await callerPolicy.assertDescendant({ agentId }, "respond to permissions for");
       await respondToAgentPermission({
         agentManager,
