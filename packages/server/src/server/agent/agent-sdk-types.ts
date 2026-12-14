@@ -1,3 +1,4 @@
+import type { AddressingAudience } from "./cursor-lead-identity.js";
 import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import type { AvatarGestureAudit, AvatarActionAudit } from "@getpaseo/protocol/avatar-gesture";
 import type { NativeVoiceConnection, NativeVoiceEvent } from "./native-voice.js";
@@ -252,6 +253,8 @@ export type ReviewedOwnerProjectEditScope = Readonly<{
 export interface AgentRunOptions {
   /** In-process, current host identity for a managed Cursor Lead only. */
   cursorLeadPersona?: string;
+  /** Host-derived before adding avatar, goal, or provider handoff decorations. */
+  cursorAddressingAudience?: AddressingAudience;
   /** In-process only; stamped by the native owner chat ingress, never by a tool. */
   reviewedOwnerProjectEdit?: ReviewedOwnerProjectEditScope;
   outputSchema?: unknown;

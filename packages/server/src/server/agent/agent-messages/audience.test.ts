@@ -1,3 +1,5 @@
+import { withAvatarContext, withAvatarDialogue } from "../avatar-context.js";
+import { withLeadObjective } from "../lead-objective.js";
 import { expect, it } from "vitest";
 import { envelopeMessage, prepareAgentMessage, promptAddressingAudience, parseAgentMessage } from "./envelope.js";
 import { cursorLeadIdentityContext, stripCursorLeadIdentityContext } from "../cursor-lead-identity.js";
@@ -31,4 +33,26 @@ it("keeps the original Soul but places audience rules outside it, including for 
   expect(prefix).toContain("not the human owner");
   expect(prefix).toContain("colleague's title or neutral wording");
   expect(stripCursorLeadIdentityContext(prefix + "incoming")).toBe("incoming");
+});
+
+it("preserves provenance inside the host's goal and avatar decorations", () => {
+  const peer = envelopeMessage("작업 결과", {
+    kind: "agent-message", agentId: "lead", serverId: "remote",
+  }).prompt as string;
+  const worker = envelopeMessage("검토 완료", {
+    kind: "agent-notification", agentId: "worker", event: "finished",
+  }).prompt as string;
+  const owner = envelopeMessage("써니야", null).prompt as string;
+  const decorate = (text: string) => withLeadObjective(
+    withAvatarContext(withAvatarDialogue(text, [
+      { text: "오빠", timestamp: "2026-12-14T02:00:00Z" },
+    ]), true),
+    { revision: 1, objective: "검토" },
+  );
+  expect(promptAddressingAudience(decorate(peer))).toBe("colleague");
+  expect(promptAddressingAudience(decorate(worker))).toBe("colleague");
+  expect(promptAddressingAudience(decorate(peer + "\n\n" + owner))).toBe("mixed");
+  expect(promptAddressingAudience(decorate(owner))).toBe("owner");
+  expect(promptAddressingAudience([{ type: "text", text: decorate(peer) as string }])).toBe("colleague");
+  expect(promptAddressingAudience(decorate(prepareAgentMessage(peer).prompt as string))).toBe("owner");
 });

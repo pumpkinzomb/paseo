@@ -1,3 +1,4 @@
+import { promptAddressingAudience } from "./agent-messages/envelope.js";
 import { createProviderImageStore } from "./providers/provider-image-output.js";
 import {
   CascadeDeletePartialError,
@@ -773,7 +774,7 @@ export type ActiveTurnSteerDispatchResult =
   | { status: "inactive" | "steered" | "busy" }
   | { status: "replaced"; iterator: AsyncGenerator<AgentStreamEvent> };
 
-export interface AgentPromptSubmissionOptions extends Omit<AgentRunOptions, "cursorLeadPersona"> {
+export interface AgentPromptSubmissionOptions extends Omit<AgentRunOptions, "cursorLeadPersona" | "cursorAddressingAudience"> {
   /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
@@ -6508,7 +6509,9 @@ export class AgentManager {
       const cursorLeadPersona = this.cursorPersonaForDispatch(agent);
       const result = await agent.session.startTurn(
         providerPrompt,
-        cursorLeadPersona === undefined ? runOptions : { ...runOptions, cursorLeadPersona },
+        this.adapterOf(agent.provider) === "cursor"
+          ? { ...runOptions, cursorLeadPersona, cursorAddressingAudience: promptAddressingAudience(prompt) }
+          : runOptions,
       );
       if (pendingRun.settled) {
         this.clearPendingSubmittedPrompt(options);

@@ -123,7 +123,8 @@ export function promptAddressingAudience(prompt: AgentPromptInput): AddressingAu
   const text = typeof prompt === "string"
     ? prompt
     : prompt.flatMap((block) => block.type === "text" && !("mimeType" in block) ? [block.text] : []).join("\n");
-  const messages = parseAgentMessages(text);
+  // Lead objectives and avatar context wrap the entire queue batch, not an individual message.
+  const messages = parseAgentMessages(stripInjectedContext(text));
   if (!messages?.length) return "owner";
   const audiences = new Set(messages.map(({ source }) => addressingAudience(source)));
   return audiences.size > 1 ? "mixed" : audiences.values().next().value!;

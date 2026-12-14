@@ -2475,16 +2475,22 @@ export class ACPAgentSession implements AgentSession, ACPClient {
           text: "[Paseo workspace policy] For reads, file searches, edits, shell commands, builds, and tests in this registered local workspace, use the Paseo MCP tool run_reviewed_workspace_command. Use its fileAction for ordinary files: list, read, create, replace, copy, or delete using exact relative paths. Use command for other eligible local work. It enforces the current project scope; follow the session’s review setting if prompted. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For an existing linked remote workspace or another workspace with an owner read grant, call inspect_workspace_files for folders or file excerpts; do not use SSH or wake another agent. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
         });
     }
+    const addressingAudience = this.usageProvider === "cursor"
+      ? options?.cursorAddressingAudience ?? promptAddressingAudience(prompt)
+      : "owner";
     if (
       this.usageProvider === "cursor" &&
-      options?.cursorLeadPersona &&
+      (options?.cursorLeadPersona || addressingAudience !== "owner") &&
       !extractPromptText(prompt).trimStart().startsWith("/")
     ) {
       // Keep the submitted user-message event intact. Annotations may be ignored by providers,
       // so the exact envelope is also stripped on echo/import below.
       content.unshift({
         type: "text",
-        text: cursorLeadIdentityContext(options.cursorLeadPersona, promptAddressingAudience(prompt)),
+        text: cursorLeadIdentityContext(
+          options?.cursorLeadPersona ?? "Do not use a personal form of address that belongs to a different recipient.",
+          addressingAudience,
+        ),
         annotations: { audience: ["assistant"] },
       });
     }

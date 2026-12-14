@@ -1,3 +1,4 @@
+import { envelopeMessage as audienceEnvelope } from "./agent-messages/envelope.js";
 import { PASEO_OPERATION_RECOVERY } from "./operation-recovery.js";
 import { wrapSpokenInput } from "../voice-config.js";
 import { access, readFile, symlink } from "node:fs/promises";
@@ -20390,12 +20391,12 @@ test("lead profile follows role on create and refresh without changing native wo
 });
 
 test("Cursor identity follows the latest host profile on the same Lead session only", async () => {
-  const observed: Array<{ provider: AgentProvider; identity: string | undefined }> = [];
+  const observed: Array<{ provider: AgentProvider; identity: string | undefined; audience?: AgentRunOptions["cursorAddressingAudience"] }> = [];
   class IdentityClient extends TestAgentClient {
     override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
       return new (class extends TestAgentSession {
         override async startTurn(_prompt?: AgentPromptInput, options?: AgentRunOptions) {
-          observed.push({ provider: config.provider, identity: options?.cursorLeadPersona });
+          observed.push({ provider: config.provider, identity: options?.cursorLeadPersona, audience: options?.cursorAddressingAudience });
           return super.startTurn();
         }
       })(config);
@@ -20420,16 +20421,16 @@ test("Cursor identity follows the latest host profile on the same Lead session o
     const live = lead.session;
     await drainAsyncGenerator(manager.streamAgent(lead.id, "first"));
     manager.setLeadPersona("Edited profile");
-    await drainAsyncGenerator(manager.streamAgent(lead.id, "second"));
+    await drainAsyncGenerator(manager.streamAgent(lead.id, audienceEnvelope("second", { kind: "agent-message", agentId: "peer" }).prompt));
     await drainAsyncGenerator(manager.streamAgent(worker.id, "worker"));
     await drainAsyncGenerator(manager.streamAgent(child.id, "child pretending to be a Lead"));
     await drainAsyncGenerator(manager.streamAgent(codex.id, "other provider"));
     expect(manager.getAgent(lead.id)?.session).toBe(live);
     expect(observed).toEqual([
-      { provider: "cursor", identity: "First profile" },
-      { provider: "cursor", identity: "Edited profile" },
-      { provider: "cursor", identity: undefined },
-      { provider: "cursor", identity: undefined },
+      { provider: "cursor", identity: "First profile", audience: "owner" },
+      { provider: "cursor", identity: "Edited profile", audience: "colleague" },
+      { provider: "cursor", identity: undefined, audience: "owner" },
+      { provider: "cursor", identity: undefined, audience: "owner" },
       { provider: "codex", identity: undefined },
     ]);
   } finally {

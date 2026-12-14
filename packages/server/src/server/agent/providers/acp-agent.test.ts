@@ -1,3 +1,5 @@
+import { withAvatarContext } from "../avatar-context.js";
+import { withLeadObjective } from "../lead-objective.js";
 import { envelopeMessage } from "../agent-messages/envelope.js";
 import { linkedLeadToolReview, withRuntimePaseoMcpServer } from "../runtime-mcp-config.js";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -4691,11 +4693,20 @@ describe("ACPAgentSession", () => {
     expect(first.prompt[0]?.text).toContain("This is a human conversation");
     await vi.waitFor(() => expect(internals.activeForegroundTurnId).toBeNull());
     const peer = envelopeMessage("검토 끝났어", { kind: "agent-message", agentId: "review" }).prompt;
-    await session.startTurn(peer, profile);
+    const decoratedPeer = withLeadObjective(withAvatarContext(peer, true), {
+      revision: 1,
+      objective: "Review the work",
+    });
+    await session.startTurn(decoratedPeer, profile);
     const second = rpc.mock.lastCall![0] as { prompt: Array<{ text: string }> };
     expect(second.prompt[0]?.text).toContain("from a Lead or worker, not the human owner");
     expect(second.prompt[1]?.text).toContain('addressing-audience="colleague"');
     expect(second.prompt[0]?.text).toContain(JSON.stringify(profile.cursorLeadPersona));
+    await vi.waitFor(() => expect(internals.activeForegroundTurnId).toBeNull());
+    await session.startTurn(decoratedPeer);
+    const worker = rpc.mock.lastCall![0] as { prompt: Array<{ text: string }> };
+    expect(worker.prompt[0]?.text).toContain("from a Lead or worker, not the human owner");
+    expect(worker.prompt[0]?.text).not.toContain("오빠");
     await vi.waitFor(() => expect(internals.activeForegroundTurnId).toBeNull());
   });
 
