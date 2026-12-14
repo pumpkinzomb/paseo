@@ -121,6 +121,9 @@
     "test:pdf-viewer": "pnpm run build:pdf-runtime && node packages/app/scripts/test-pdf-viewer.mjs"
   },
   "devDependencies": {
+    "@getpaseo/client": "workspace:0.21.2",
+    "@getpaseo/plugin": "workspace:0.21.2",
+    "@getpaseo/protocol": "workspace:0.21.2",
     "@types/ws": "8.18.1",
     "@typescript/native-preview": "7.0.0-dev.20260423.1",
     "@vercel/nft": "1.5.0",

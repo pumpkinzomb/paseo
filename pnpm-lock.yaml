@@ -81,6 +81,15 @@ importers:
 
   .:
     devDependencies:
+      '@getpaseo/client':
+        specifier: workspace:0.21.2
+        version: link:packages/client
+      '@getpaseo/plugin':
+        specifier: workspace:0.21.2
+        version: link:packages/plugin
+      '@getpaseo/protocol':
+        specifier: workspace:0.21.2
+        version: link:packages/protocol
       '@types/ws':
         specifier: 8.18.1
         version: 8.18.1

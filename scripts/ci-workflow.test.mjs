@@ -1301,6 +1301,20 @@ test("Nix desktop packaging resolves the workspace-local builder", () => {
   }
 });
 
+test("SDK examples resolve compiled workspace packages without transitive hoisting", () => {
+  const manifest = JSON.parse(readFileSync(new URL("package.json", repoRoot), "utf8"));
+  for (const name of ["client", "plugin", "protocol"]) {
+    const pkg = JSON.parse(
+      readFileSync(new URL(`packages/${name}/package.json`, repoRoot), "utf8"),
+    );
+    assert.equal(
+      manifest.devDependencies[pkg.name],
+      `workspace:${pkg.version}`,
+      `${pkg.name} is imported by examples or CLI scaffold tests outside the SDK workspace`,
+    );
+  }
+});
+
 test("GitHub Actions are pinned to full commit SHAs", () => {
   for (const path of filesUnder(".github/workflows", (candidate) => candidate.endsWith(".yml"))) {
     const source = readFileSync(new URL(path, repoRoot), "utf8");
