@@ -4958,12 +4958,18 @@ describe("ACPAgentSession", () => {
       internals.sessionId = "file-test";
       internals.connection = openPromptConnection(rpc);
       asInternals<ACPConfiguredOverrideInternals>(session).currentMode = "agent";
-      await session.startTurn("Read notes.txt");
+      const request = "Run bash ./check.sh";
+      await session.startTurn(request);
       const { prompt } = rpc.mock.lastCall![0] as { prompt: Array<{ text: string }> };
-      expect(prompt.some(({ text }) => text?.startsWith("[Paseo workspace policy]"))).toBe(
-        approvalMode === "auto_review",
-      );
-      expect(prompt.at(-1)?.text).toBe("Read notes.txt");
+      const guidance = prompt.find(({ text }) => text?.startsWith("[Paseo workspace policy]"));
+      if (approvalMode === "auto_review") {
+        expect(guidance?.text).toContain("run_reviewed_workspace_command");
+        expect(guidance?.text).toContain("including Bash scripts");
+        expect(guidance?.text).toContain("command field");
+      } else {
+        expect(guidance).toBeUndefined();
+      }
+      expect(prompt.at(-1)?.text).toBe(request);
       await vi.waitFor(() => expect(internals.activeForegroundTurnId).toBeNull());
     },
   );

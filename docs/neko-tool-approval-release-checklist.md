@@ -59,6 +59,12 @@ MCP 요청과 네이티브 셸 요청은 단일 승인 결정 함수를 사용�
 
 이 항목의 회귀 테스트는 모의 ACP 이벤트를 검증한다. 실제 Cursor가 동일한 입력을 양쪽에 보내는지와 설치본의 카드 동작은 따로 검증한다. 모의 테스트만 통과한 경우 네이티브 셸 전체 지원으로 기록하지 않는다.
 
+### Cursor에서 요청한 Bash를 기존 Paseo 실행기로 검증
+
+Auto Review의 실행 안내는 사용자가 Bash나 스크립트를 직접 언급해도 명령을 그대로 `run_reviewed_workspace_command`의 `command`에 전달하도록 명시한다. 수동 검토에는 이 안내를 보내지 않는다. 실제 Cursor와 임시 데몬을 쓰는 `cursor-reviewed-bash.real.e2e.test.ts`는 검토 카드 이벤트 0건, 실행기가 반환한 완료 기록, 임시 스크립트의 파일 출력까지 확인한다. `NEKO_CURSOR_REVIEW_BASH_REAL=1`로 실행한다.
+
+이는 Paseo 실행기 경로의 검증이다. ACP의 `terminal/create` 지원 여부와 Cursor가 네이티브 셸의 실행을 실제로 여기에 맡기는지는 별개다. 네이티브 실행을 자동으로 승인하려면 검토한 요청과 실행 사이의 연결이 실제 Cursor에서 확인되어야 한다. [ACP 터미널 명세](https://agentclientprotocol.com/protocol/v1/terminals).
+
 ## 빌드 산출물 정리와 배포 종료 기준
 
 - 소스, 의존성, 출력, 로그와 서명 작업을 **이번 릴리스 전용 폴더 하나**에 둔다. 이전 작업 트리·사용자 작업·현재 데몬 홈 안으로 임시 출력을 흘리지 않는다. 여러 맥에는 다시 빌드하지 않고 동일한 검증 패키지를 전달한다.
