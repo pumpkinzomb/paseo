@@ -1271,10 +1271,12 @@ test("Nix desktop packaging resolves the workspace-local builder", () => {
         bin: { "electron-builder": "../.bin/electron-builder" },
       }),
     );
+    const { packageManager } = JSON.parse(readFileSync(new URL("package.json", repoRoot), "utf8"));
     writeFileSync(
       join(directory, "package.json"),
-      JSON.stringify({ private: true, workspaces: ["packages/desktop"] }),
+      JSON.stringify({ private: true, packageManager }),
     );
+    writeFileSync(join(directory, "pnpm-workspace.yaml"), 'packages: ["packages/desktop"]\n');
     writeFileSync(
       join(desktop, "package.json"),
       JSON.stringify({
