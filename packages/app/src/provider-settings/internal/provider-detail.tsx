@@ -25,7 +25,7 @@ import {
 } from "./detail-sections";
 import { DiagnosticSheet } from "./diagnostic-sheet";
 import { isMuseConnectAvailable } from "./provider-login";
-import { ProviderLoginButton } from "./provider-login-button";
+import { OpenCodeLoginButtons, ProviderLoginButton } from "./provider-login-button";
 import { useProviderConfigActions, type ProviderEntry } from "./provider-config";
 import { ProviderModels } from "./provider-models";
 import { ProviderNotice } from "./provider-notice";
@@ -130,6 +130,9 @@ export function ProviderDetail({
         </ProviderErrorAlert>
       ) : null}
       <EnabledCard serverId={serverId} entry={entry} />
+      {provider === "opencode" && entry.enabled ? (
+        <OpenCodeLoginButtons key={serverId} serverId={serverId} onRefresh={handleRefresh} />
+      ) : null}
       <ProviderInstallationSection
         state={shownInstallation}
         updates={installation.updates}

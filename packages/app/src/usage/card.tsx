@@ -20,7 +20,10 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
-import { ProviderLoginButton } from "@/provider-settings/internal/provider-login-button";
+import {
+  OpenCodeLoginButtons,
+  ProviderLoginButton,
+} from "@/provider-settings/internal/provider-login-button";
 import { canConnectMuseFromUsage } from "@/provider-settings/internal/provider-login";
 import type { TFunction } from "i18next";
 import { useCallback } from "react";
@@ -84,6 +87,10 @@ export function UsageCard({
   const isCompact = useIsCompactFormFactor();
   const revealsWithoutHover = useRevealsWithoutHover();
   const { refresh, refreshState, refreshAfterLogin } = useReportRefresh(serverId, entry, agentId);
+  const [showConnections, setShowConnections] = useState(false);
+  const toggleConnections = useCallback(() => setShowConnections((shown) => !shown), []);
+  const hostSource = agentId === undefined ? entry.sourceId : null;
+  const openCodeCard = hostSource === "opencode-go";
   const [accountError, setAccountError] = useState<string | null>(null);
   // Where there is no hover the freshness is printed on the card; elsewhere the Refresh tooltip.
   const showsFreshnessInline = revealsWithoutHover || !refreshable;
@@ -134,7 +141,7 @@ export function UsageCard({
             <Text style={styles.statusLabel}>{status}</Text>
           </View>
         ) : null}
-        {agentId === undefined && entry.sourceId === "muse" ? (
+        {hostSource === "muse" ? (
           <UsageMuseAccountAction
             key={serverId}
             serverId={serverId}
@@ -143,7 +150,20 @@ export function UsageCard({
             reportError={setAccountError}
           />
         ) : null}
-        {agentId === undefined && needsUsageReconnect(entry) ? (
+        {openCodeCard ? (
+          <ToolbarButton
+            label={t("providerUsage.reconnect") + " OpenCode / OpenRouter"}
+            testID="usage-reconnect"
+            compact={isCompact}
+            onPress={toggleConnections}
+          >
+            <ThemedPlug
+              size={paneContentToolbarIconSize(isCompact)}
+              uniProps={extraMutedIconColorMapping}
+            />
+          </ToolbarButton>
+        ) : null}
+        {needsUsageReconnect(entry, agentId) ? (
           <UsageReconnectButton
             key={JSON.stringify([serverId, entry.id])}
             serverId={serverId}
@@ -167,6 +187,14 @@ export function UsageCard({
         ) : null}
       </View>
 
+      {openCodeCard && showConnections ? (
+        <UsageOpenCodeConnections
+          key={serverId}
+          serverId={serverId}
+          onLogin={refreshAfterLogin}
+          reportError={setAccountError}
+        />
+      ) : null}
       {accountError ? (
         <Text style={styles.error} accessibilityRole="alert">
           {accountError}
@@ -185,14 +213,33 @@ export function UsageCard({
   );
 }
 
-function needsUsageReconnect(entry: UsageReportEntry) {
+function UsageOpenCodeConnections({
+  serverId,
+  onLogin,
+  reportError,
+}: {
+  serverId: string;
+  onLogin: () => Promise<void>;
+  reportError: (message: string | null) => void;
+}) {
+  const { t } = useTranslation();
+  const { refresh } = useProvidersSnapshot(serverId);
+  const done = useCallback(() => {
+    reportError(null);
+    void refresh(["opencode"])
+      .then(onLogin, onLogin)
+      .catch(() => reportError(t("providerUsage.refreshFailed")));
+  }, [refresh, onLogin, reportError, t]);
+  return <OpenCodeLoginButtons serverId={serverId} onRefresh={done} />;
+}
+
+function needsUsageReconnect(entry: UsageReportEntry, agentId?: string) {
+  if (agentId !== undefined) return false;
   const failed = (report: UsageReport) =>
     report.status === "unavailable" &&
-    (report.problem.kind === "expired" ||
-      report.problem.kind === "rejected" ||
-      (entry.sourceId === "opencode-go" && report.problem.kind === "no_quota"));
+    (report.problem.kind === "expired" || report.problem.kind === "rejected");
   return (
-    ["claude", "codex", "cursor", "grok", "opencode-go"].includes(entry.sourceId) &&
+    ["claude", "codex", "cursor", "grok"].includes(entry.sourceId) &&
     (failed(entry.report) || entry.loginErrors?.some(({ report }) => failed(report)))
   );
 }
@@ -213,10 +260,6 @@ function UsageReconnectButton({
   reportError: (message: string | null) => void;
 }) {
   const { t } = useTranslation();
-  const toolbar = useMemo(() => ({ compact, onError: reportError }), [compact, reportError]);
-  const refreshFromTerminal = useCallback(() => {
-    void onLogin().catch(() => reportError(t("providerUsage.refreshFailed")));
-  }, [onLogin, reportError, t]);
   const local = useIsLocalDaemon(serverId);
   const auth = local ? getElectronHost()?.usageAuth : undefined;
   const [pending, setPending] = useState(false);
@@ -240,17 +283,6 @@ function UsageReconnectButton({
       setPending(false);
     }
   }, [auth, onLogin, pending, reportError, sourceId, t]);
-  if (sourceId === "opencode-go") {
-    return (
-      <ProviderLoginButton
-        provider="opencode-go"
-        serverId={serverId}
-        onRefresh={refreshFromTerminal}
-        buttonTestID="usage-reconnect"
-        toolbar={toolbar}
-      />
-    );
-  }
   const Icon = pending ? ThemedLoadingSpinner : ThemedPlug;
   return (
     <ToolbarButton

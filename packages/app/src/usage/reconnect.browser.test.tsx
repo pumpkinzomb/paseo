@@ -9,12 +9,16 @@ import type { UsageReportEntry } from "./types";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const terminal = vi.hoisted(() => ({
+  refresh: vi.fn(async () => {}),
   fetchWorkspaces: vi.fn(),
   createTerminal: vi.fn(),
   killTerminal: vi.fn(),
   exit: vi.fn() as () => void,
 }));
 import { HostRuntimeStoreProvider, type HostRuntimeStore } from "@/runtime/host-runtime";
+vi.mock("@/hooks/use-providers-snapshot", () => ({
+  useProvidersSnapshot: () => ({ refresh: terminal.refresh }),
+}));
 const snapshot = { client: terminal };
 const store = {
   subscribe: () => () => {},
@@ -143,37 +147,44 @@ it("keeps the plug for empty Go status without claiming login rejection", async 
   expect(container.textContent).not.toContain("로그인이 거부");
 });
 
-it("opens a rejected OpenCode Go account on the displayed host and refreshes on exit", async () => {
-  await i18n.changeLanguage("ko");
-  state.isLocal = false;
-  entry.sourceId = "opencode-go";
-  entry.sourceLabel = "OpenCode Go";
-  vi.mocked(AdaptiveModalSheet).mockImplementation(({ children }) => <div>{children}</div>);
-  terminal.fetchWorkspaces.mockResolvedValue({
-    entries: [{ id: "target", workspaceDirectory: "/project" }],
-  });
-  terminal.createTerminal.mockResolvedValue({ terminal: { id: "go", cwd: "/" } });
-  terminal.killTerminal.mockResolvedValue(undefined);
-  render();
-  expect(container.querySelector('[data-testid="usage-refresh"]')).not.toBeNull();
-  expect(button()).not.toBeNull();
-  expect(terminal.createTerminal).not.toHaveBeenCalled();
-  await act(async () => button()!.click());
-  expect(state.login).not.toHaveBeenCalled();
-  expect(terminal.createTerminal).toHaveBeenCalledExactlyOnceWith(
-    "/",
-    "OpenCode Console",
-    undefined,
-    {
+it.each([
+  ["opencode-go", "OpenCode Console", "opencode", "device"],
+  ["openrouter", "OpenRouter", "openrouter", "key"],
+])(
+  "opens %s on the displayed host and refreshes on exit",
+  async (target, title, integration, method) => {
+    terminal.createTerminal.mockClear();
+    terminal.refresh.mockClear();
+    await i18n.changeLanguage("ko");
+    state.isLocal = false;
+    entry.sourceId = "opencode-go";
+    entry.sourceLabel = "OpenCode Go";
+    vi.mocked(AdaptiveModalSheet).mockImplementation(({ children }) => <div>{children}</div>);
+    terminal.fetchWorkspaces.mockResolvedValue({
+      entries: [{ id: "target", workspaceDirectory: "/project" }],
+    });
+    terminal.createTerminal.mockResolvedValue({ terminal: { id: "go", cwd: "/" } });
+    terminal.killTerminal.mockResolvedValue(undefined);
+    render();
+    expect(container.querySelector('[data-testid="usage-refresh"]')).not.toBeNull();
+    expect(button()).not.toBeNull();
+    expect(terminal.createTerminal).not.toHaveBeenCalled();
+    await act(async () => button()!.click());
+    expect(state.login).not.toHaveBeenCalled();
+    expect(terminal.createTerminal).not.toHaveBeenCalled();
+    const choice = container.querySelector<HTMLElement>('[data-testid="connect-' + target + '"]');
+    await act(async () => choice!.click());
+    expect(terminal.createTerminal).toHaveBeenCalledExactlyOnceWith("/", title, undefined, {
       workspaceId: "target",
       command: "opencode",
-      args: ["auth", "login", "opencode", "--method", "device"],
-    },
-  );
-  expect(client.fetchQuery).not.toHaveBeenCalled();
-  await act(async () => {
-    terminal.exit();
-  });
-  expect(client.fetchQuery).toHaveBeenCalledOnce();
-  expect(terminal.killTerminal).not.toHaveBeenCalled();
-});
+      args: ["auth", "login", integration, "--method", method],
+    });
+    expect(client.fetchQuery).not.toHaveBeenCalled();
+    await act(async () => {
+      terminal.exit();
+    });
+    expect(client.fetchQuery).toHaveBeenCalledOnce();
+    expect(terminal.refresh).toHaveBeenCalledExactlyOnceWith(["opencode"]);
+    expect(terminal.killTerminal).not.toHaveBeenCalled();
+  },
+);

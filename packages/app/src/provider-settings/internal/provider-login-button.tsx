@@ -18,14 +18,44 @@ const ignore = () => {};
 const snapPoints = ["70%"];
 const connectStyle = { alignItems: "flex-start", gap: 8 } as const;
 
-function useLoginLabels(isGo: boolean) {
+const row = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
+export function OpenCodeLoginButtons({
+  serverId,
+  onRefresh,
+}: {
+  serverId: string;
+  onRefresh: () => void;
+}) {
+  return (
+    <View style={row}>
+      <ProviderLoginButton
+        provider="opencode-go"
+        serverId={serverId}
+        onRefresh={onRefresh}
+        buttonTestID="connect-opencode-go"
+      />
+      <ProviderLoginButton
+        provider="openrouter"
+        serverId={serverId}
+        onRefresh={onRefresh}
+        buttonTestID="connect-openrouter"
+      />
+    </View>
+  );
+}
+
+function useLoginLabels(provider: TerminalLoginProvider) {
   const { t } = useTranslation();
-  return isGo
+  const router = provider === "openrouter";
+  const name = router ? "OpenRouter" : "OpenCode Go";
+  return provider !== "muse"
     ? {
         failed: t("providerUsage.reconnectFailed"),
-        noWorkspace: t("providerUsage.reconnectManual") + " (opencode auth login opencode)",
-        title: "OpenCode Console",
-        label: t("providerUsage.reconnect") + " OpenCode Go",
+        noWorkspace:
+          t("providerUsage.reconnectManual") +
+          (router ? " (opencode auth login openrouter)" : " (opencode auth login opencode)"),
+        title: router ? "OpenRouter · API Key" : "OpenCode Console",
+        label: name + " · " + (router ? "API Key" : "Console"),
       }
     : {
         failed: t("settings.providers.detail.museLoginFailed"),
@@ -67,8 +97,8 @@ export function ProviderLoginButton({
     };
   }, []);
 
-  const isGo = provider === "opencode-go";
-  const { failed, noWorkspace, title, label } = useLoginLabels(isGo);
+  const isMuse = provider === "muse";
+  const { failed, noWorkspace, title, label } = useLoginLabels(provider);
   const connect = useCallback(async () => {
     const token = owner.current;
     if (!client || !token || launching.current || owned.current) return;
@@ -151,7 +181,7 @@ export function ProviderLoginButton({
           visible
           header={header}
           onClose={close}
-          testID={isGo ? "provider-opencode-login" : "provider-muse-login"}
+          testID={isMuse ? "provider-muse-login" : "provider-opencode-login"}
           snapPoints={snapPoints}
           desktopHeight={420}
           scrollable={false}
@@ -164,7 +194,7 @@ export function ProviderLoginButton({
             isPaneFocused
             onOpenFileExplorer={ignore}
             onOpenWorkspaceFile={ignore}
-            onTerminalExit={isGo ? exited : onRefresh}
+            onTerminalExit={isMuse ? onRefresh : exited}
           />
         </AdaptiveModalSheet>
       ) : null}

@@ -35,6 +35,11 @@ function loginDirectory(path: string): string | null {
 }
 
 const logins = {
+  openrouter: {
+    title: "OpenRouter",
+    command: "opencode",
+    args: ["auth", "login", "openrouter", "--method", "key"],
+  },
   muse: { title: "Muse Code login", command: "muse", args: ["login"] },
   "opencode-go": {
     title: "OpenCode Console",
