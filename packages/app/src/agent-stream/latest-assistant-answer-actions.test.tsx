@@ -399,6 +399,29 @@ test("hides only the unsupported operation when the other is supported", () => {
   expect(screen.queryByRole("button", { name: "rewind.actions.reroll" })).toBeNull();
 });
 
+test("recognizes explicitly attributed user prompts and rejects automation", () => {
+  const user = { ...prompt, source: "user" };
+  expect(getPlainAssistantTurnIssue(assistant, user, [user, assistant])).toBeNull();
+  const automated = { ...prompt, source: "automation" };
+  expect(getPlainAssistantTurnIssue(assistant, automated, [automated, assistant])).toBe(
+    "unsupportedContext",
+  );
+});
+
+test("explains a blocked branch when the provider cannot resample", () => {
+  render(
+    <LatestAssistantAnswerActions
+      {...props}
+      capabilities={undefined}
+      branchRerollSupported
+      localOwner={false}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "rewind.actions.reroll" });
+  expect(button.getAttribute("title")).toContain("rewind.answerActions.rerollLocal");
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+});
+
 test("the client never mistakes an action-bearing or unproven turn for a plain answer", () => {
   expect(getPlainAssistantTurnIssue(assistant, prompt, [prompt, assistant])).toBeNull();
   const thought = {
@@ -454,6 +477,7 @@ test.each([
   },
 );
 
+const answerWithoutId = { ...assistant, messageId: undefined };
 test("starts a plain branch reroll without native provider capability and suppresses duplicate clicks", async () => {
   let finish!: () => void;
   const reroll = vi.fn(
@@ -465,6 +489,7 @@ test("starts a plain branch reroll without native provider capability and suppre
   render(
     <LatestAssistantAnswerActions
       {...props}
+      item={answerWithoutId}
       branchReroll={reroll}
       capabilities={undefined}
       rerollSupported={false}

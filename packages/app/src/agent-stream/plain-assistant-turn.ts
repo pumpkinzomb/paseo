@@ -12,7 +12,12 @@ export function getPlainAssistantTurnIssue(
   if (answer.source || answer.voiceCallId || !prompt) return "unsupportedContext";
   if (prompt.turnId !== answer.turnId || prompt.confirmedPlainUserText !== true)
     return "unsupportedContext";
-  if (prompt.source || prompt.voiceCallId || prompt.attachments?.length || prompt.images?.length)
+  if (
+    (prompt.source && prompt.source !== "user") ||
+    prompt.voiceCallId ||
+    prompt.attachments?.length ||
+    prompt.images?.length
+  )
     return "unsupportedContext";
   const middle = items.filter((item) => inTurn(item) && item !== answer && item !== prompt);
   const additionalInputs = middle.filter((item) => item.kind === "user_message");

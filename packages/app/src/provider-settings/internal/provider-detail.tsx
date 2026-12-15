@@ -24,8 +24,8 @@ import {
   type DetailPresence,
 } from "./detail-sections";
 import { DiagnosticSheet } from "./diagnostic-sheet";
-import { isMuseConnectAvailable } from "./muse-connect";
-import { MuseConnectButton } from "./muse-connect-button";
+import { isMuseConnectAvailable } from "./provider-login";
+import { ProviderLoginButton } from "./provider-login-button";
 import { useProviderConfigActions, type ProviderEntry } from "./provider-config";
 import { ProviderModels } from "./provider-models";
 import { ProviderNotice } from "./provider-notice";
@@ -125,7 +125,7 @@ export function ProviderDetail({
       {sections.error !== null ? (
         <ProviderErrorAlert label={label} error={sections.error}>
           {isMuseConnectAvailable(provider, sections.error) ? (
-            <MuseConnectButton key={serverId} serverId={serverId} onRefresh={handleRefresh} />
+            <ProviderLoginButton key={serverId} serverId={serverId} onRefresh={handleRefresh} />
           ) : null}
         </ProviderErrorAlert>
       ) : null}

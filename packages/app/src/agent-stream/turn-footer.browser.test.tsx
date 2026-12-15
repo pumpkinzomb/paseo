@@ -1,3 +1,8 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ToastProvider } from "@/contexts/toast-context";
+import { createUserMessageExpansion } from "@/components/user-message/expansion";
+import { UserMessageExpansionContext } from "@/components/user-message/expansion-context";
+import { UserMessage } from "@/components/message";
 import React, { act } from "react";
 import type { Root } from "react-dom/client";
 import { createRegistriesRoot } from "@/core-actions/testing";
@@ -37,6 +42,41 @@ afterEach(async () => {
   vi.useRealTimers();
   await i18n.changeLanguage("en");
   vi.unstubAllGlobals();
+});
+
+it("keeps prompt actions inside the footer on hover", async () => {
+  const expansion = createUserMessageExpansion();
+  const onBranch = vi.fn(async () => {});
+  const client = new QueryClient();
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <UserMessageExpansionContext.Provider value={expansion}>
+            <UserMessage
+              itemId="prompt"
+              message="Test prompt"
+              timestamp={NOW.getTime()}
+              onBranch={onBranch}
+            />
+          </UserMessageExpansionContext.Provider>
+        </ToastProvider>
+      </QueryClientProvider>,
+    ),
+  );
+  await page.getByText("Test prompt").hover();
+  for (const name of ["rewind", "edit"]) {
+    const id = "user-message-branch-" + name;
+    const button = host.querySelector('[data-testid="' + id + '"]')!;
+    const before = button.getBoundingClientRect();
+    await page.getByTestId(id).hover();
+    const after = button.getBoundingClientRect();
+    expect(after.width).toBe(before.width);
+    expect(after.height).toBe(before.height);
+    expect(after.height).toBeLessThanOrEqual(24);
+    expect(after.width).toBeLessThanOrEqual(24);
+  }
+  client.clear();
 });
 
 const reply: StreamItem = {

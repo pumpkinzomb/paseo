@@ -20,8 +20,8 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
-import { MuseConnectButton } from "@/provider-settings/internal/muse-connect-button";
-import { canConnectMuseFromUsage } from "@/provider-settings/internal/muse-connect";
+import { ProviderLoginButton } from "@/provider-settings/internal/provider-login-button";
+import { canConnectMuseFromUsage } from "@/provider-settings/internal/provider-login";
 import type { TFunction } from "i18next";
 import { useCallback } from "react";
 import { UsageBalanceBar } from "./balance-bar";
@@ -190,7 +190,7 @@ function needsUsageReconnect(entry: UsageReportEntry) {
     report.status === "unavailable" &&
     (report.problem.kind === "expired" || report.problem.kind === "rejected");
   return (
-    ["claude", "codex", "cursor", "grok"].includes(entry.sourceId) &&
+    ["claude", "codex", "cursor", "grok", "opencode-go"].includes(entry.sourceId) &&
     (failed(entry.report) || entry.loginErrors?.some(({ report }) => failed(report)))
   );
 }
@@ -211,6 +211,10 @@ function UsageReconnectButton({
   reportError: (message: string | null) => void;
 }) {
   const { t } = useTranslation();
+  const toolbar = useMemo(() => ({ compact, onError: reportError }), [compact, reportError]);
+  const refreshFromTerminal = useCallback(() => {
+    void onLogin().catch(() => reportError(t("providerUsage.refreshFailed")));
+  }, [onLogin, reportError, t]);
   const local = useIsLocalDaemon(serverId);
   const auth = local ? getElectronHost()?.usageAuth : undefined;
   const [pending, setPending] = useState(false);
@@ -234,6 +238,17 @@ function UsageReconnectButton({
       setPending(false);
     }
   }, [auth, onLogin, pending, reportError, sourceId, t]);
+  if (sourceId === "opencode-go") {
+    return (
+      <ProviderLoginButton
+        provider="opencode-go"
+        serverId={serverId}
+        onRefresh={refreshFromTerminal}
+        buttonTestID="usage-reconnect"
+        toolbar={toolbar}
+      />
+    );
+  }
   const Icon = pending ? ThemedLoadingSpinner : ThemedPlug;
   return (
     <ToolbarButton
@@ -269,7 +284,7 @@ function UsageMuseAccountAction({
     void refresh(["muse"]).then(refreshUsage, refreshUsage);
   }, [refresh, refreshUsage]);
   return (
-    <MuseConnectButton
+    <ProviderLoginButton
       serverId={serverId}
       onRefresh={refreshAfterLogin}
       visible={canConnectMuseFromUsage("muse", muse)}

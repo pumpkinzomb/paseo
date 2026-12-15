@@ -2695,6 +2695,7 @@ export const ko: TranslationResources = {
     editAnswerBody: "이 대화의 답변 텍스트만 바꿉니다. 모델이나 도구를 다시 실행하지 않아요.",
     saveAnswer: "답변 저장",
     answerActions: {
+      rerollLocal: "이 호스트에서 Neko Agent 데스크톱 앱을 열면 답변을 다시 생성할 수 있어요.",
       childResult: "이 답변 뒤에 하위 에이전트의 결과가 전달됐어요.",
       childResultAdded: "이 답변 뒤에 하위 에이전트 결과가 추가됐어요.",
       childPermission: "이 답변 뒤에 하위 에이전트의 권한 요청이 추가됐어요.",

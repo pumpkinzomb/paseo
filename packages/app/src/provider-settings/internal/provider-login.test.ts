@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { canConnectMuseFromUsage, isMuseConnectAvailable, startMuseLogin } from "./muse-connect";
+import {
+  canConnectMuseFromUsage,
+  isMuseConnectAvailable,
+  startProviderLogin,
+} from "./provider-login";
 
 const notice = "Run `muse login` or set META_API_KEY";
 
@@ -21,7 +25,7 @@ describe("Muse Code connect", () => {
     });
     const createTerminal = vi.fn().mockResolvedValue({ terminal: { id: "auth", cwd: "/" } });
     await expect(
-      startMuseLogin({ fetchWorkspaces, createTerminal }, "empty", "failed"),
+      startProviderLogin("muse", { fetchWorkspaces, createTerminal }, "empty", "failed"),
     ).resolves.toEqual({ id: "auth", cwd: "/" });
     expect(createTerminal).toHaveBeenCalledExactlyOnceWith("/", "Muse Code login", undefined, {
       workspaceId: "on-selected-host",
@@ -39,7 +43,7 @@ describe("Muse Code connect", () => {
     });
     const createTerminal = vi.fn();
     await expect(
-      startMuseLogin({ fetchWorkspaces, createTerminal }, "empty", "failed"),
+      startProviderLogin("muse", { fetchWorkspaces, createTerminal }, "empty", "failed"),
     ).rejects.toThrow("empty");
     expect(createTerminal).not.toHaveBeenCalled();
   });
@@ -62,5 +66,18 @@ describe("Muse usage card connection action", () => {
     expect(canConnectMuseFromUsage("muse", { ...offline, status: "ready" })).toBe(false);
     expect(canConnectMuseFromUsage("muse", { ...offline, enabled: false })).toBe(false);
     expect(canConnectMuseFromUsage("codex", offline)).toBe(false);
+  });
+});
+
+it("opens the OpenCode Console device flow on the selected host without using a project cwd", async () => {
+  const fetchWorkspaces = vi
+    .fn()
+    .mockResolvedValue({ entries: [{ id: "selected", workspaceDirectory: "/project" }] });
+  const createTerminal = vi.fn().mockResolvedValue({ terminal: { id: "auth", cwd: "/" } });
+  await startProviderLogin("opencode-go", { fetchWorkspaces, createTerminal }, "empty", "failed");
+  expect(createTerminal).toHaveBeenCalledExactlyOnceWith("/", "OpenCode Console", undefined, {
+    workspaceId: "selected",
+    command: "opencode",
+    args: ["auth", "login", "opencode", "--method", "device"],
   });
 });

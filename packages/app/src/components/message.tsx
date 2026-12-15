@@ -338,6 +338,10 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     height: 48,
     backgroundColor: theme.colors.surface1,
   },
+  branchButton: {
+    width: ICON_SIZE.sm + 2 * theme.spacing[1],
+    height: ICON_SIZE.sm + 2 * theme.spacing[1],
+  },
   copyButton: {
     alignSelf: "center",
     padding: theme.spacing[1],
@@ -476,7 +480,8 @@ function UserBranchActions({
   return (
     <>
       <ToolbarButton
-        compact
+        style={userMessageStylesheet.branchButton}
+        tooltipSide="top"
         label={t("message.actions.branchBeforePrompt")}
         disabled={branching}
         onPress={rewind}
@@ -486,7 +491,8 @@ function UserBranchActions({
       </ToolbarButton>
       {textOnly ? (
         <ToolbarButton
-          compact
+          style={userMessageStylesheet.branchButton}
+          tooltipSide="top"
           label={t("message.actions.branchEditRetry")}
           disabled={branching}
           onPress={edit}

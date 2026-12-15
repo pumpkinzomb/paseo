@@ -37,6 +37,8 @@ interface Props {
   editSupported: boolean;
   omitSupported: boolean;
   rerollSupported: boolean;
+  branchRerollSupported?: boolean;
+  localOwner?: boolean;
   branchReroll?: () => Promise<void>;
 }
 
@@ -58,6 +60,7 @@ function BlockedAnswerActions({
     <View style={styles.actions} testID="latest-assistant-answer-actions">
       {edit ? (
         <ToolbarButton
+          style={styles.inlineButton}
           label={editLabel}
           tooltip={`${editLabel}: ${reason}`}
           accessibilityHint={reason}
@@ -71,6 +74,7 @@ function BlockedAnswerActions({
       ) : null}
       {reroll ? (
         <ToolbarButton
+          style={styles.inlineButton}
           label={rerollLabel}
           tooltip={`${rerollLabel}: ${reason}`}
           accessibilityHint={reason}
@@ -127,15 +131,18 @@ export function LatestAssistantAnswerActions(props: Props) {
   const { client, item } = props;
   const { messageId, timelineCursor: boundary } = item;
   const { canEdit, canReroll, canOmit, postTool } = supportedActions(props);
-  if (!canEdit && !canReroll && !canOmit) return null;
+  const showReroll = canReroll || props.branchRerollSupported;
+  if (!canEdit && !showReroll && !canOmit) return null;
 
   const unavailable = answerActionUnavailableReason(props, postTool);
+  if (!messageId && props.branchReroll && !unavailable && boundary)
+    return <BranchRerollButton reroll={props.branchReroll} />;
   if (unavailable || !client || !messageId || !boundary)
-    return canEdit || canReroll ? (
+    return canEdit || showReroll ? (
       <BlockedAnswerActions
         edit={canEdit}
-        reroll={canReroll}
-        reason={t(unavailable ?? "rewind.answerActions.unsupportedContext")}
+        reroll={Boolean(showReroll)}
+        reason={t(unavailable ?? branchReason(props))}
       />
     ) : null;
 
@@ -151,6 +158,12 @@ export function LatestAssistantAnswerActions(props: Props) {
       postTool={postTool}
     />
   );
+}
+
+function branchReason(props: Props) {
+  return props.branchRerollSupported && !props.localOwner
+    ? "rewind.answerActions.rerollLocal"
+    : "rewind.answerActions.unsupportedContext";
 }
 
 function ReadyAnswerActions(
@@ -220,6 +233,9 @@ function ReadyAnswerActions(
             preservesToolActions={postTool}
           />
         ) : null}
+        {!canReroll && props.branchRerollSupported ? (
+          <BlockedAnswerActions edit={false} reroll reason={t(branchReason(props))} />
+        ) : null}
         {postTool && canReroll && !target ? (
           <BlockedAnswerActions
             edit={false}
@@ -253,6 +269,7 @@ function BranchRerollButton({ reroll }: { reroll: () => Promise<void> }) {
   });
   return (
     <ToolbarButton
+      style={styles.inlineButton}
       label={t("rewind.actions.reroll")}
       disabled={busy}
       onPress={press}
@@ -264,6 +281,7 @@ function BranchRerollButton({ reroll }: { reroll: () => Promise<void> }) {
 }
 
 const styles = StyleSheet.create(() => ({
+  inlineButton: { width: 22, height: 22 },
   block: { alignItems: "flex-start", gap: 2 },
   actions: { flexDirection: "row", alignItems: "center", gap: 4 },
 }));

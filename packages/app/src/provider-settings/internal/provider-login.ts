@@ -34,16 +34,33 @@ function loginDirectory(path: string): string | null {
   return /^[a-z]:[\\/]/i.exec(path)?.[0] ?? null;
 }
 
-export async function startMuseLogin(client: LoginClient, noWorkspace: string, failed: string) {
+const logins = {
+  muse: { title: "Muse Code login", command: "muse", args: ["login"] },
+  "opencode-go": {
+    title: "OpenCode Console",
+    command: "opencode",
+    args: ["auth", "login", "opencode", "--method", "device"],
+  },
+} as const;
+
+export type TerminalLoginProvider = keyof typeof logins;
+
+export async function startProviderLogin(
+  provider: TerminalLoginProvider,
+  client: LoginClient,
+  noWorkspace: string,
+  failed: string,
+) {
+  const login = logins[provider];
   const { entries } = await client.fetchWorkspaces({ page: { limit: 30 } });
   for (const workspace of entries) {
     if (workspace.internal || workspace.background || workspace.archivingAt) continue;
     const cwd = loginDirectory(workspace.workspaceDirectory ?? workspace.projectRootPath);
     if (!cwd) continue;
-    const { terminal, error } = await client.createTerminal(cwd, "Muse Code login", undefined, {
+    const { terminal, error } = await client.createTerminal(cwd, login.title, undefined, {
       workspaceId: workspace.id,
-      command: "muse",
-      args: ["login"],
+      command: login.command,
+      args: [...login.args],
     });
     if (!terminal) throw new Error(error ?? failed);
     return { id: terminal.id, cwd: terminal.cwd };

@@ -10,7 +10,7 @@ import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { TerminalPane } from "@/components/terminal-pane";
 import { Button } from "@/components/ui/button";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
-import { startMuseLogin } from "./muse-connect";
+import { startProviderLogin, type TerminalLoginProvider } from "./provider-login";
 
 const ThemedPlug = withUnistyles(Plug);
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
@@ -18,20 +18,38 @@ const ignore = () => {};
 const snapPoints = ["70%"];
 const connectStyle = { alignItems: "flex-start", gap: 8 } as const;
 
-export function MuseConnectButton({
+function useLoginLabels(isGo: boolean) {
+  const { t } = useTranslation();
+  return isGo
+    ? {
+        failed: t("providerUsage.reconnectFailed"),
+        noWorkspace: t("providerUsage.reconnectManual") + " (opencode auth login opencode)",
+        title: "OpenCode Console",
+        label: t("providerUsage.reconnect") + " OpenCode Go",
+      }
+    : {
+        failed: t("settings.providers.detail.museLoginFailed"),
+        noWorkspace: t("settings.providers.detail.museNoWorkspace"),
+        title: t("settings.providers.detail.museLoginTitle"),
+        label: t("settings.providers.detail.museConnect"),
+      };
+}
+
+export function ProviderLoginButton({
+  provider = "muse",
   serverId,
   onRefresh,
   visible = true,
   buttonTestID = "provider-muse-connect",
   toolbar,
 }: {
+  provider?: TerminalLoginProvider;
   serverId: string;
   onRefresh: () => void;
   visible?: boolean;
   buttonTestID?: string;
   toolbar?: { compact: boolean; onError: (message: string | null) => void };
 }) {
-  const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +67,8 @@ export function MuseConnectButton({
     };
   }, []);
 
+  const isGo = provider === "opencode-go";
+  const { failed, noWorkspace, title, label } = useLoginLabels(isGo);
   const connect = useCallback(async () => {
     const token = owner.current;
     if (!client || !token || launching.current || owned.current) return;
@@ -57,11 +77,7 @@ export function MuseConnectButton({
     setError(null);
     reportToolbarError?.(null);
     try {
-      const created = await startMuseLogin(
-        client,
-        t("settings.providers.detail.museNoWorkspace"),
-        t("settings.providers.detail.museLoginFailed"),
-      );
+      const created = await startProviderLogin(provider, client, noWorkspace, failed);
       const stop = () => void client.killTerminal(created.id).catch(() => {});
       if (owner.current !== token) {
         stop();
@@ -71,8 +87,7 @@ export function MuseConnectButton({
       setTerminal(created);
     } catch (err) {
       if (owner.current === token) {
-        const message =
-          err instanceof Error ? err.message : t("settings.providers.detail.museLoginFailed");
+        const message = err instanceof Error ? err.message : failed;
         if (reportToolbarError) reportToolbarError(message);
         else setError(message);
       }
@@ -80,17 +95,24 @@ export function MuseConnectButton({
       launching.current = false;
       if (owner.current === token) setPending(false);
     }
-  }, [client, reportToolbarError, t]);
+  }, [client, reportToolbarError, provider, noWorkspace, failed]);
 
   const close = useCallback(() => {
-    owned.current?.stop();
+    if (!owned.current) return;
+    const current = owned.current;
+    owned.current = null;
+    current.stop();
+    setTerminal(null);
+    onRefresh();
+  }, [onRefresh]);
+  const exited = useCallback(() => {
+    if (!owned.current) return;
     owned.current = null;
     setTerminal(null);
     onRefresh();
   }, [onRefresh]);
-  const header = useMemo(() => ({ title: t("settings.providers.detail.museLoginTitle") }), [t]);
+  const header = useMemo(() => ({ title }), [title]);
 
-  const label = t("settings.providers.detail.museConnect");
   const iconSize = paneContentToolbarIconSize(toolbar?.compact ?? false);
   return (
     <>
@@ -119,7 +141,7 @@ export function MuseConnectButton({
             testID={buttonTestID}
             onPress={connect}
           >
-            {t("settings.providers.detail.museConnect")}
+            {label}
           </Button>
           {error ? <Text accessibilityRole="alert">{error}</Text> : null}
         </View>
@@ -129,7 +151,7 @@ export function MuseConnectButton({
           visible
           header={header}
           onClose={close}
-          testID="provider-muse-login"
+          testID={isGo ? "provider-opencode-login" : "provider-muse-login"}
           snapPoints={snapPoints}
           desktopHeight={420}
           scrollable={false}
@@ -142,7 +164,7 @@ export function MuseConnectButton({
             isPaneFocused
             onOpenFileExplorer={ignore}
             onOpenWorkspaceFile={ignore}
-            onTerminalExit={onRefresh}
+            onTerminalExit={isGo ? exited : onRefresh}
           />
         </AdaptiveModalSheet>
       ) : null}

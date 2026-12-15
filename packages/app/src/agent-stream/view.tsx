@@ -984,9 +984,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const editSupported = useHostFeature(resolvedServerId, "agentLatestAssistantEdit");
     const rerollSupported = useHostFeature(resolvedServerId, "agentNativeAnswerReroll");
     const omitSupported = useHostFeature(resolvedServerId, "agentAssistantOmitBound");
-    const branchRerollSupported =
-      useHostFeature(resolvedServerId, "agentBranchReroll") &&
-      client?.getLastServerInfoMessage()?.localCredentialAuth === true;
+    const branchRerollSupported = useHostFeature(resolvedServerId, "agentBranchReroll");
+    const localOwner = useSessionStore(
+      (state) => state.sessions[resolvedServerId]?.serverInfo?.localCredentialAuth === true,
+    );
     const rerollPlainAnswer = useStableEvent(
       async (
         boundary: NonNullable<ReturnType<typeof getUserBranchBoundary>>,
@@ -1018,7 +1019,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       const tail = item.id === effectiveStreamItems.at(-1)?.id;
       const plainTurnIssue = getPlainAssistantTurnIssue(item, prompt, effectiveStreamItems);
       const boundary =
-        branchRerollSupported && context.workspaceId && prompt && !plainTurnIssue && tail
+        branchRerollSupported &&
+        localOwner &&
+        context.workspaceId &&
+        prompt &&
+        !plainTurnIssue &&
+        tail
           ? getUserBranchBoundary(prompt, timelineEpoch)
           : undefined;
       return {
@@ -1026,6 +1032,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         tail,
         laterContext: tail ? null : getLaterAnswerContext(item, effectiveStreamItems),
         plainTurnIssue,
+        branchRerollSupported,
+        localOwner,
         branchReroll:
           boundary && prompt ? () => rerollPlainAnswer(boundary, prompt.text) : undefined,
       };
@@ -1034,6 +1042,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       omitSupported,
       rerollSupported,
       branchRerollSupported,
+      localOwner,
       context.workspaceId,
       rerollPlainAnswer,
       effectiveStreamItems,
