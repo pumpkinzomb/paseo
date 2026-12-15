@@ -129,12 +129,24 @@ export function normalizeSelectedModelId(modelId: string | null | undefined): st
   return typeof modelId === "string" ? modelId.trim() : "";
 }
 
+export const OPENROUTER_GLM_53 = "openrouter/z-ai/glm-5.3";
+
+export function resolveOpenCodeRetryModel(selected: string, available: readonly { id: string }[]) {
+  if (
+    selected === "opencode/glm-5.3" &&
+    !available.some((m) => m.id === selected) &&
+    available.some((m) => m.id === OPENROUTER_GLM_53)
+  )
+    return OPENROUTER_GLM_53;
+  return selected;
+}
+
 export function resolveDefaultModel(
   availableModels: AgentModelDefinition[] | null,
 ): AgentModelDefinition | null {
   if (!availableModels || availableModels.length === 0) return null;
   const router = availableModels.find(
-    (model) => model.provider === "opencode" && model.id === "openrouter/openrouter/free",
+    (model) => model.provider === "opencode" && model.id === OPENROUTER_GLM_53,
   );
   return router ?? availableModels.find((model) => model.isDefault) ?? availableModels[0] ?? null;
 }

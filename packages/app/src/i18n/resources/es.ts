@@ -400,6 +400,7 @@ export const es: TranslationResources = {
       branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "Actualiza el host para usar esto.",
       forkMissingWorkspace: "Este agente no está en un espacio de trabajo.",
+      historyAttached: "Se adjuntó el contexto anterior a la pregunta.",
       forkFailed: "No se pudo bifurcar el chat",
       openFile: "Abrir archivo",
       copied: "Copiado",

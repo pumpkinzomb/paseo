@@ -721,7 +721,6 @@ const assistantTurnFooterStylesheet = StyleSheet.create((theme) => ({
     padding: theme.spacing[1],
     paddingTop: theme.spacing[1],
     marginTop: 0,
-    marginLeft: -theme.spacing[1],
   },
   labelButton: {
     flex: 1,

@@ -253,6 +253,10 @@ interface ForkCursorBoundary {
   cursor: { epoch: string; seq: number };
 }
 
+function matchesUserBoundary(item: AgentTimelineItem | undefined, id: string) {
+  return item?.type === "user_message" && (item.clientMessageId === id || item.messageId === id);
+}
+
 function selectForkContextRows(input: {
   rows: readonly AgentTimelineRow[];
   cursorBoundary?: ForkCursorBoundary | null;
@@ -267,12 +271,14 @@ function selectForkContextRows(input: {
   const boundaryCursor = input.cursorBoundary?.cursor ?? null;
   const boundaryMessageId = input.boundaryMessageId?.trim() || null;
   if (input.boundaryMode === "before_user_message") {
-    if (!boundaryCursor || !boundaryMessageId ||
-        boundaryCursor.epoch !== input.cursorBoundary?.timelineEpoch)
+    if (
+      !boundaryCursor ||
+      !boundaryMessageId ||
+      boundaryCursor.epoch !== input.cursorBoundary?.timelineEpoch
+    )
       throw new Error("Select an exact current user prompt to fork before it.");
     const target = projectedRows.find((row) => row.seqEnd === boundaryCursor.seq);
-    if (target?.item.type !== "user_message" ||
-        (target.item.clientMessageId !== boundaryMessageId && target.item.messageId !== boundaryMessageId))
+    if (!target || !matchesUserBoundary(target.item, boundaryMessageId))
       throw new Error("Selected user prompt is no longer available.");
     return {
       // Omit projected rows with updates crossing the cut: their latest payload can be post-cut.
@@ -375,6 +381,28 @@ function fitForkContextEntries(entries: ActivityEntry[], budget: number): string
   return FORK_HISTORY_OMITTED + selected.toReversed().join("\n");
 }
 
+/** Only a fork summary at the start of the first visible prompt is inherited.
+ * Never forward the provider prompt itself, handoff instructions or trailing attachments.
+ */
+function inheritedForkEntries(rows: readonly AgentTimelineRow[], cut?: number): ActivityEntry[] {
+  const first = rows.find((row) => row.item.type === "user_message");
+  if (!first || first.item.type !== "user_message" || (cut !== undefined && first.seq > cut))
+    return [];
+  const rendered = first.providerPromptText;
+  const prefix = "<chat-history-summary>\nChat history from a previous Paseo agent.\n\n";
+  const suffix = "\n</chat-history-summary>\n\n" + first.item.text.trim();
+  if (!rendered?.startsWith(prefix) || !rendered.endsWith(suffix)) return [];
+  const body = rendered.slice(prefix.length, -suffix.length);
+  if (
+    !body ||
+    body === "No chat history to display." ||
+    body.length > MAX_FORK_CONTEXT_CHARS ||
+    body.includes("</chat-history-summary>")
+  )
+    return [];
+  return body.split(/\n(?=\[(?:User|Assistant|Tool)\] )/).map(activityEntry);
+}
+
 export function buildAgentForkContextAttachment(input: {
   rows: readonly AgentTimelineRow[];
   cursorBoundary?: ForkCursorBoundary | null;
@@ -400,13 +428,17 @@ export function buildAgentForkContextAttachment(input: {
     includeKinds: FORK_CONTEXT_KINDS,
     includeExternalToolInput: false,
   });
+  const inherited = inheritedForkEntries(input.rows, selected.boundaryCursor?.seq);
   // Current title may be auto-generated from the very prompt being excluded.
-  const metadata = input.boundaryMode === "before_user_message"
-    ? {}
-    : { agentTitle: input.agentTitle, cwd: input.cwd };
+  const metadata =
+    input.boundaryMode === "before_user_message"
+      ? {}
+      : { agentTitle: input.agentTitle, cwd: input.cwd };
   const budget = MAX_FORK_CONTEXT_CHARS - buildForkContextText({ body: "", ...metadata }).length;
   const body =
-    entries.length > 0 ? fitForkContextEntries(entries, budget) : "No chat history to display.";
+    entries.length || inherited.length
+      ? fitForkContextEntries([...inherited, ...entries], budget)
+      : "No chat history to display.";
   return {
     attachment: {
       type: "text",
@@ -415,7 +447,7 @@ export function buildAgentForkContextAttachment(input: {
       title: "Chat history",
       text: buildForkContextText({ body, ...metadata }),
     },
-    itemCount: selected.items.length,
+    itemCount: selected.items.length + inherited.length,
     boundaryCursor: selected.boundaryCursor,
     boundaryMessageId: selected.boundaryMessageId,
   };

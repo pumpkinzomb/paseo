@@ -26,6 +26,7 @@ import {
   useWorkspaceAttachmentsStore,
 } from "@/attachments/workspace-attachments-store";
 import { useWorkspaceDraftSubmissionStore } from "@/stores/workspace-draft-submission-store";
+import { resolveOpenCodeRetryModel } from "@/provider-selection/resolve-agent-form";
 import { generateMessageId } from "@/types/stream";
 import { toErrorMessage } from "@/utils/error-messages";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
@@ -127,6 +128,19 @@ function buildForkDraftTabTarget(
   return setup ? { kind: "draft", draftId, setup } : { kind: "draft", draftId };
 }
 
+async function resolveRetrySetup(
+  client: DaemonClient,
+  setup: WorkspaceDraftTabSetup | undefined,
+  latestModel?: string | null,
+) {
+  if (!setup || setup.provider !== "opencode") return setup;
+  const model = latestModel?.trim() || setup.model;
+  if (model !== "opencode/glm-5.3") return { ...setup, model };
+  const catalog = await client.listProviderModels("opencode");
+  if (catalog.error) throw new Error(catalog.error);
+  return { ...setup, model: resolveOpenCodeRetryModel(model, catalog.models ?? []) };
+}
+
 async function rerollPlainConversation({
   client,
   serverId,
@@ -189,6 +203,7 @@ async function rerollPlainConversation({
     workspaceId,
     target: { kind: "agent", agentId: successor.id },
   });
+  return payload.itemCount > 0;
 }
 
 async function prepareConversationForkDraft(input: {
@@ -350,18 +365,19 @@ export function useForkAgent(
         const role = forkLeadRole(source);
         const draftSetup = buildForkDraftSetup(agent, role);
         if (reroll) {
-          await rerollPlainConversation({
+          const inherited = await rerollPlainConversation({
             client,
             serverId,
             agentId,
             workspaceId,
-            draftSetup,
+            draftSetup: await resolveRetrySetup(client, draftSetup, source?.model),
             role,
             boundary,
             draftText,
             unavailable: t("message.actions.forkUnavailable"),
             failed: t("message.actions.forkFailed"),
           });
+          if (inherited) toast?.show(t("message.actions.historyAttached"));
           return;
         }
         const prepareForkDraft = () =>

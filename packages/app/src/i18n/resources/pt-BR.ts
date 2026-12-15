@@ -399,6 +399,7 @@ export const ptBR: TranslationResources = {
       branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "Atualize o host para usar isto.",
       forkMissingWorkspace: "Este agente não está em um workspace.",
+      historyAttached: "O contexto anterior à pergunta foi anexado.",
       forkFailed: "Falha ao bifurcar o chat",
       openFile: "Abrir arquivo",
       copied: "Copiado",

@@ -396,6 +396,7 @@ export const ko: TranslationResources = {
       branchEditRetry: "새 탭에서 질문 수정·재시도",
       forkUnavailable: "이를 사용하려면 호스트를 업데이트하세요.",
       forkMissingWorkspace: "이 에이전트는 워크스페이스에 속해 있지 않습니다.",
+      historyAttached: "질문 직전까지의 대화 맥락을 새 대화에 첨부했어요.",
       forkFailed: "채팅을 분기하지 못했습니다.",
       openFile: "파일 열기",
       copied: "복사됨",

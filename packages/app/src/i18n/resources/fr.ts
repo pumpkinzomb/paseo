@@ -400,6 +400,7 @@ export const fr: TranslationResources = {
       branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "Mettez à jour l’hôte pour utiliser cette fonction.",
       forkMissingWorkspace: "Cet agent n’est dans aucun espace de travail.",
+      historyAttached: "Le contexte précédant la question a été joint.",
       forkFailed: "Impossible de forker la conversation",
       openFile: "Ouvrir le fichier",
       copied: "Copié",

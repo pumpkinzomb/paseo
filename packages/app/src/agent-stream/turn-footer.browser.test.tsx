@@ -44,6 +44,10 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+const capabilities = { supportsRewindConversation: true } as React.ComponentProps<
+  typeof UserMessage
+>["capabilities"];
+
 it("keeps prompt actions inside the footer on hover", async () => {
   const expansion = createUserMessageExpansion();
   const onBranch = vi.fn(async () => {});
@@ -55,6 +59,8 @@ it("keeps prompt actions inside the footer on hover", async () => {
           <UserMessageExpansionContext.Provider value={expansion}>
             <UserMessage
               itemId="prompt"
+              messageId="confirmed"
+              capabilities={capabilities}
               message="Test prompt"
               timestamp={NOW.getTime()}
               onBranch={onBranch}
@@ -65,6 +71,7 @@ it("keeps prompt actions inside the footer on hover", async () => {
     ),
   );
   await page.getByText("Test prompt").hover();
+  expect(host.querySelector('[data-testid="rewind-menu-trigger"]')).not.toBeNull();
   for (const name of ["rewind", "edit"]) {
     const id = "user-message-branch-" + name;
     const button = host.querySelector('[data-testid="' + id + '"]')!;
@@ -249,6 +256,7 @@ it("places the actual reroll button to the left of copy on the same footer row",
   host.style.width = "320px";
   const reroll = vi.fn(async () => {});
   const items = [rerollFixtureAnswer];
+  const onFork = vi.fn();
   const leadingActions = React.createElement(LatestAssistantAnswerActions, {
     active: true,
     latest: true,
@@ -273,7 +281,8 @@ it("places the actual reroll button to the left of copy on the same footer row",
         items={items}
         timing={COMPLETED_TIMING}
         startIndex={0}
-        supportsTimelineCursor={false}
+        supportsTimelineCursor={true}
+        onForkAssistantTurn={onFork}
         leadingActions={leadingActions}
       />,
     ),
@@ -283,7 +292,9 @@ it("places the actual reroll button to the left of copy on the same footer row",
   expect(host.querySelectorAll('[data-testid="branch-reroll-answer"]')).toHaveLength(1);
   const roll = rerollButton.getBoundingClientRect();
   const copy = copyButton.getBoundingClientRect();
-  expect(roll.right).toBeLessThanOrEqual(copy.left + 1);
+  const fork = host.querySelector('[aria-label="Fork chat from here"]')!.getBoundingClientRect();
+  expect(copy.left - roll.right).toBeGreaterThan(0);
+  expect(Math.abs(copy.left - roll.right - (fork.left - copy.right))).toBeLessThanOrEqual(1);
   expect(Math.abs(roll.top + roll.height / 2 - (copy.top + copy.height / 2))).toBeLessThanOrEqual(
     2,
   );

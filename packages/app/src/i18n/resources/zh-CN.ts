@@ -395,6 +395,7 @@ export const zhCN: TranslationResources = {
       branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "请更新主机以使用此功能。",
       forkMissingWorkspace: "此 Agent 不在工作区中。",
+      historyAttached: "已附加提问前的对话上下文。",
       forkFailed: "分叉聊天失败",
       openFile: "打开文件",
       copied: "已复制",

@@ -400,6 +400,7 @@ export const ja: TranslationResources = {
       branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "これを使用するにはホストを更新してください。",
       forkMissingWorkspace: "このエージェントはワークスペース内にありません。",
+      historyAttached: "質問の直前までの会話を添付しました。",
       forkFailed: "チャットのフォークに失敗しました",
       openFile: "ファイルを開く",
       copied: "コピーしました",

@@ -395,6 +395,7 @@ export const en = {
       branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "Update the host to use this.",
       forkMissingWorkspace: "This agent is not in a workspace.",
+      historyAttached: "Attached conversation context from before the question.",
       forkFailed: "Failed to fork chat",
       openFile: "Open file",
       copied: "Copied",

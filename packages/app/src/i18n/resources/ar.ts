@@ -395,6 +395,7 @@ export const ar: TranslationResources = {
       branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "حدّث المضيف لاستخدام هذا.",
       forkMissingWorkspace: "هذا الوكيل ليس في مساحة عمل.",
+      historyAttached: "تم إرفاق سياق المحادثة قبل السؤال.",
       forkFailed: "فشل تفريع المحادثة",
       openFile: "افتح الملف",
       copied: "منقول",

@@ -4,6 +4,7 @@ import { Text, View } from "react-native";
 import FileText from "lucide-react-native/icons/file-text";
 import Layers from "lucide-react-native/icons/layers";
 import MessageSquare from "lucide-react-native/icons/message-square";
+import { ICON_SIZE } from "@/styles/theme";
 import Undo2 from "lucide-react-native/icons/undo-2";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import {
@@ -106,7 +107,7 @@ export const RewindMenu = memo(function RewindMenu({
             >
               {({ hovered, open }) => (
                 <Undo2
-                  size={16}
+                  size={ICON_SIZE.sm}
                   color={hovered || open ? theme.colors.foreground : theme.colors.foregroundMuted}
                 />
               )}

@@ -399,6 +399,7 @@ export const ru: TranslationResources = {
       branchEditRetry: "Edit or retry in a new tab",
       forkUnavailable: "Обновите хост, чтобы использовать эту функцию.",
       forkMissingWorkspace: "Этот агент не связан с рабочим пространством.",
+      historyAttached: "Добавлен контекст беседы до вопроса.",
       forkFailed: "Не удалось создать форк чата",
       openFile: "Открыть файл",
       copied: "Скопировано",

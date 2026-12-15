@@ -940,6 +940,14 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         });
       },
     );
+    const rewindCapabilities = ![
+      readOnly,
+      isTurnActive,
+      isTimelineDetached,
+      !isAuthoritativeHistoryReady,
+    ].some(Boolean)
+      ? context.capabilities
+      : undefined;
     const renderUserMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "user_message" }>) => {
         const isPending =
@@ -960,6 +968,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             images={item.images}
             attachments={item.attachments}
             timestamp={item.timestamp.getTime()}
+            capabilities={
+              !isPending && isPromptInActiveSegment(item.timelineCursor, activeSegmentStartSeq)
+                ? rewindCapabilities
+                : undefined
+            }
             onBranch={bindBranchAction(boundary, branchFromUserMessage)}
             client={client}
             isFirstInGroup={layoutItem.isFirstInUserGroup}
@@ -971,6 +984,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [
         agentId,
         branchFromUserMessage,
+        rewindCapabilities,
+        activeSegmentStartSeq,
         client,
         context.workspaceId,
         pendingClientMessageIds,

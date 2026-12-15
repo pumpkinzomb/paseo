@@ -8,6 +8,7 @@ import {
   buildProviderDefinitionMap,
   buildProviderDefinitionMapForStatuses,
   resolveDefaultModel,
+  resolveOpenCodeRetryModel,
   INITIAL_USER_MODIFIED,
   PENDING_AGENT_FORM_RESOLUTION,
   type AgentFormReducerState,
@@ -110,14 +111,22 @@ function makeProviderModelsByProvider(
 }
 
 describe("resolveDefaultModel", () => {
-  it("prefers the connected free OpenRouter route over Go for new OpenCode selections", () => {
+  it("prefers standard GLM 5.3 over free routes for new OpenCode selections", () => {
     const go = { provider: "opencode", id: "opencode-go/test", label: "Go" } as const;
     const free = {
       provider: "opencode",
       id: "openrouter/openrouter/free",
       label: "Router",
     } as const;
-    expect(resolveDefaultModel([go, free])).toBe(free);
+    const standard = { ...go, id: "openrouter/z-ai/glm-5.3" };
+    const legacy = { ...go, id: "opencode/glm-5.3" };
+    expect(resolveDefaultModel([go, free, standard])).toBe(standard);
+    expect(resolveOpenCodeRetryModel(legacy.id, [standard, free])).toBe(standard.id);
+    expect(resolveOpenCodeRetryModel(legacy.id, [legacy, standard])).toBe(legacy.id);
+    expect(resolveOpenCodeRetryModel(free.id, [standard, free])).toBe(free.id);
+    expect(resolveOpenCodeRetryModel("openrouter/z-ai/glm-5.4", [standard, free])).toBe(
+      "openrouter/z-ai/glm-5.4",
+    );
     expect(resolveDefaultModel([go])).toBe(go);
   });
   it("returns null for empty or null input", () => {
