@@ -959,9 +959,7 @@ it.each(["dev", "ino"] as const)(
   "handles archived update %s changes without granting write authority",
   async (field) => {
     const f = await completedStartupFixture(true);
-    // The valid initial finalization queues an asynchronous sweep. Join that
-    // fixture pass before mutating its evidence or resetting the spies.
-    await vi.waitFor(() => expect(state.retireOlderByVersion).toHaveBeenCalledTimes(1));
+    expect(state.retireOlderByVersion).not.toHaveBeenCalled();
     const proof = path.join(path.dirname(f.receiptPath), "finalization-v1.json");
     const archived = JSON.parse(await fs.readFile(proof, "utf8"));
     delete archived.volumeUuid; // old releases had only the transient device identity
