@@ -195,7 +195,7 @@ export function usageReportsOn(
   preferences: UsagePreferences,
 ): UsageReportEntry[] {
   return arrangeUsageReports(reports, preferences).filter((entry) =>
-    isUsageCardOn(preferences, entry),
+    isUsageCardOn(preferences, entry, reports),
   );
 }
 
@@ -232,9 +232,20 @@ export function arrangeUsageCards(
 export function isUsageCardOn(
   preferences: UsagePreferences,
   entry: Pick<UsageReportEntry, "id" | "defaultEnabled">,
+  reports: readonly UsageReportEntry[] = [],
 ): boolean {
   const explicit = preferences.cardVisibility[entry.id];
   if (explicit !== undefined) return explicit;
+  if (
+    entry.id.startsWith("opencode-go:") &&
+    reports.some(
+      (r) =>
+        r.sourceId === "opencode-openrouter" &&
+        r.defaultEnabled !== false &&
+        preferences.cardVisibility[r.id] !== false,
+    )
+  )
+    return false;
   return entry.defaultEnabled !== false;
 }
 

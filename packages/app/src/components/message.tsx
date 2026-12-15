@@ -23,7 +23,7 @@ import {
 } from "@/components/rewind";
 import { TaskListRow } from "@/components/task-list-row";
 import { Button } from "@/components/ui/button";
-import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
+import { TurnActionButton } from "@/components/turn-action-button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
@@ -152,8 +152,6 @@ function useDisableOuterSpacing(disableOuterSpacing: boolean | undefined) {
   return disableOuterSpacing ?? contextValue;
 }
 
-const ThemedSplit = withUnistyles(Split);
-const ThemedSquarePen = withUnistyles(SquarePen);
 const ThemedMicVocal = withUnistyles(MicVocal);
 const ThemedFileSymlinkIcon = withUnistyles(FileSymlink);
 const ThemedTriangleAlertIcon = withUnistyles(TriangleAlertIcon);
@@ -338,10 +336,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     height: 48,
     backgroundColor: theme.colors.surface1,
   },
-  branchButton: {
-    width: ICON_SIZE.sm + 2 * theme.spacing[1],
-    height: ICON_SIZE.sm + 2 * theme.spacing[1],
-  },
+
   copyButton: {
     alignSelf: "center",
     padding: theme.spacing[1],
@@ -479,27 +474,21 @@ function UserBranchActions({
   if (!available) return null;
   return (
     <>
-      <ToolbarButton
-        style={userMessageStylesheet.branchButton}
-        tooltipSide="top"
+      <TurnActionButton
+        icon={Split}
         label={t("message.actions.branchBeforePrompt")}
         disabled={branching}
         onPress={rewind}
         testID="user-message-branch-rewind"
-      >
-        <ThemedSplit size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
-      </ToolbarButton>
+      />
       {textOnly ? (
-        <ToolbarButton
-          style={userMessageStylesheet.branchButton}
-          tooltipSide="top"
+        <TurnActionButton
+          icon={SquarePen}
           label={t("message.actions.branchEditRetry")}
           disabled={branching}
           onPress={edit}
           testID="user-message-branch-edit"
-        >
-          <ThemedSquarePen size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
-        </ToolbarButton>
+        />
       ) : null}
     </>
   );

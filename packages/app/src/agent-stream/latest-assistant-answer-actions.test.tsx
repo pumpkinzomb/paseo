@@ -41,6 +41,27 @@ vi.mock("@/components/ui/pane-content-toolbar", () => ({
     />
   ),
 }));
+vi.mock("@/components/turn-action-button", () => ({
+  TurnActionButton: ({
+    label,
+    onPress,
+    disabled,
+    tooltip,
+  }: {
+    label: string;
+    onPress(): void;
+    disabled?: boolean;
+    tooltip?: string;
+  }) => (
+    <button
+      type="button"
+      aria-label={label}
+      aria-disabled={disabled}
+      title={tooltip}
+      onClick={disabled ? undefined : onPress}
+    />
+  ),
+}));
 vi.mock("@/components/ui/button", () => ({
   Button: ({
     children,
@@ -474,6 +495,28 @@ test.each([
     expect(row.container.textContent).toBe("");
     expect(screen.queryByText("reroll-action")).toBeNull();
     expect(fakes.edit).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["toolActivity", "unsupportedContext"] as const)(
+  "branches %s without changing native edit checks",
+  (issue) => {
+    const reroll = vi.fn(async () => {});
+    const row = render(
+      <LatestAssistantAnswerActions
+        {...props}
+        plainTurnIssue={issue}
+        branchReroll={reroll}
+        waiting
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "rewind.actions.reroll" }));
+    expect(reroll).not.toHaveBeenCalled();
+    row.rerender(
+      <LatestAssistantAnswerActions {...props} plainTurnIssue={issue} branchReroll={reroll} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "rewind.actions.reroll" }));
+    expect(reroll).toHaveBeenCalledOnce();
   },
 );
 

@@ -2701,6 +2701,8 @@ export const en = {
       "Change the text of this answer in the current conversation. No model request or tools will run.",
     saveAnswer: "Save answer",
     answerActions: {
+      retryBranch:
+        "Restart from the original question. Tools may run again. The old conversation is archived after a successful reply.",
       rerollLocal: "Open Neko Agent on this host to regenerate the answer.",
       childResult: "A child agent’s result was delivered after this answer.",
       childResultAdded: "A child agent’s result was added after this answer.",

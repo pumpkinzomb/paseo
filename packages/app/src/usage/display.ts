@@ -72,7 +72,7 @@ export function useUsageDisplay(reports: readonly UsageReportEntry[]): UsagePref
       togglePin,
       arrange: (shown) => arrangeUsageReports(shown, preferences),
       arrangeCards,
-      isCardOn: (entry) => isUsageCardOn(preferences, entry),
+      isCardOn: (entry) => isUsageCardOn(preferences, entry, reports),
       setCardOn,
     }),
     [arrangeCards, preferences, reports, setCardOn, setDisplayAs, togglePin],

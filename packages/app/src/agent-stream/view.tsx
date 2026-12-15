@@ -1,4 +1,4 @@
-import { getUserBranchBoundary } from "./user-message-branch";
+import { getUserBranchBoundary, getRerollBoundary } from "./user-message-branch";
 import { useHostFeature } from "@/runtime/host-features";
 import { LatestAssistantAnswerActions } from "./latest-assistant-answer-actions";
 import { getLaterAnswerContext } from "./later-answer-context";
@@ -1019,13 +1019,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       const tail = item.id === effectiveStreamItems.at(-1)?.id;
       const plainTurnIssue = getPlainAssistantTurnIssue(item, prompt, effectiveStreamItems);
       const boundary =
-        branchRerollSupported &&
-        localOwner &&
-        context.workspaceId &&
-        prompt &&
-        !plainTurnIssue &&
-        tail
-          ? getUserBranchBoundary(prompt, timelineEpoch)
+        branchRerollSupported && localOwner && context.workspaceId && prompt && tail
+          ? getRerollBoundary(prompt, timelineEpoch)
           : undefined;
       return {
         item,

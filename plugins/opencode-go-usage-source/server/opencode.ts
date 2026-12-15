@@ -95,6 +95,17 @@ export async function readLogins(install: OpenCodeInstall, store: Input["store"]
   };
 }
 
+/** Only the selected OpenRouter integration may supply its own usage meter. */
+export async function activeRouterKey(install: OpenCodeInstall) {
+  if ((await loginStore(install)) !== "credentials") return null;
+  const entry = (await exportCredentials(install)).find(
+    (item) => item.integrationID === "openrouter" && item.active,
+  );
+  const parsed = credentialSchema.safeParse(entry?.value);
+  if (!parsed.success || parsed.data.type !== "key" || parsed.data.metadata?.server) return null;
+  return parsed.data.key;
+}
+
 /** Runs OpenCode for plain output. OpenCode 2 colors it when the environment forces colors. */
 function run(
   install: OpenCodeInstall,

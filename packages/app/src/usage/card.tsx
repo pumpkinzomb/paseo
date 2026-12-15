@@ -90,7 +90,7 @@ export function UsageCard({
   const [showConnections, setShowConnections] = useState(false);
   const toggleConnections = useCallback(() => setShowConnections((shown) => !shown), []);
   const hostSource = agentId === undefined ? entry.sourceId : null;
-  const openCodeCard = hostSource === "opencode-go";
+  const openCodeCard = isOpenCodeSource(hostSource);
   const [accountError, setAccountError] = useState<string | null>(null);
   // Where there is no hover the freshness is printed on the card; elsewhere the Refresh tooltip.
   const showsFreshnessInline = revealsWithoutHover || !refreshable;
@@ -231,6 +231,10 @@ function UsageOpenCodeConnections({
       .catch(() => reportError(t("providerUsage.refreshFailed")));
   }, [refresh, onLogin, reportError, t]);
   return <OpenCodeLoginButtons serverId={serverId} onRefresh={done} />;
+}
+
+function isOpenCodeSource(source: string | null) {
+  return source === "opencode-go" || source === "opencode-openrouter";
 }
 
 function needsUsageReconnect(entry: UsageReportEntry, agentId?: string) {

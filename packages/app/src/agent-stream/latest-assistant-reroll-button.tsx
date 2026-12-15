@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal, ScrollView, Text, View } from "react-native";
-import { RotateCw } from "lucide-react-native";
+import RotateCw from "lucide-react-native/icons/rotate-cw";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
-import { DensityIcon } from "@/components/ui/density-icon";
+import { TurnActionButton } from "@/components/turn-action-button";
+
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -99,15 +99,13 @@ export function LatestAssistantRerollButton(props: RerollButtonProps) {
   });
   return (
     <>
-      <ToolbarButton
-        tooltipSide="top"
+      <TurnActionButton
+        icon={RotateCw}
         label={t("rewind.actions.reroll")}
         testID="reroll-latest-assistant-response"
         disabled={pending || !props.client}
         onPress={generate}
-      >
-        <DensityIcon icon={RotateCw} size="sm" color="foregroundMuted" />
-      </ToolbarButton>
+      />
       {draft ? (
         <Modal transparent animationType="fade" visible onRequestClose={cancel}>
           <View style={styles.overlay}>

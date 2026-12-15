@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { discoverRouter, fetchRouterUsage } from "./router.js";
 import { inputSchema } from "../shared/input.js";
 import { installedOpenCode, type OpenCodeInstall } from "./opencode.js";
 import { discover, discoverSession, fetchUsage } from "./usage.js";
@@ -736,4 +737,27 @@ test("session discovery carries custom XDG_DATA_HOME so fetchUsage reads the ses
     return Response.json(upstreamResponse);
   });
   expect(report.status).toBe("available");
+});
+
+test("OpenRouter uses only its selected account, never exposes it and never follows redirects", async () => {
+  await openCode2([
+    consoleSignIn(),
+    { integrationID: "openrouter", value: { type: "key", key: "fixture" } },
+  ]);
+  expect(await discoverRouter({ kind: "global" }, install)).toEqual([
+    { key: "default", label: "OpenCode", input: {} },
+  ]);
+  const report = await fetchRouterUsage(
+    {},
+    async (url, init) => {
+      expect(url).toBe("https://openrouter.ai/api/v1/key");
+      expect(init?.redirect).toBe("error");
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture");
+      return Response.json({ data: { usage_daily: 1, usage_weekly: 2, usage_monthly: 3 } });
+    },
+    install,
+  );
+  expect(report.status === "available" && report.balances?.map((x) => x.used)).toEqual([1, 2, 3]);
+  await openCode2([consoleSignIn()]);
+  expect(await discoverRouter({ kind: "global" }, install)).toEqual([]);
 });

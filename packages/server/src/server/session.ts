@@ -41,7 +41,11 @@ import {
 } from "./autonomous-task-dependencies.js";
 import { buildWorktreeSetupDetail } from "./worktree-bootstrap.js";
 import { createHash, randomBytes } from "node:crypto";
-import { plainBranchRerollPrompt, watchBranchRerollCompletion } from "./agent/branch-reroll.js";
+import {
+  branchRerollPrompt,
+  successfulBranchAnswer,
+  watchBranchRerollCompletion,
+} from "./agent/branch-reroll.js";
 import { isDeepStrictEqual } from "node:util";
 import { CascadeDeletePartialError, type CascadeDeleteScope } from "./agent/cascade-delete.js";
 import { validateAvatarPresenceTarget } from "./agent/avatar-presence.js";
@@ -6822,7 +6826,7 @@ export class Session {
     if (
       proof.rerollPromptDigest &&
       (!(await terminal.completed) ||
-        !(await this.hasCompletedPlainReroll(result.agent.id, proof.rerollPromptDigest)))
+        !(await this.hasCompletedBranchReroll(result.agent.id, proof.rerollPromptDigest)))
     )
       return;
     await this.agentManager.archiveReplacedConversation(proof.sourceAgentId, async () =>
@@ -6831,7 +6835,7 @@ export class Session {
     await this.emitWorkspaceUpdateForWorkspaceId(proof.workspaceId);
   }
 
-  private async hasCompletedPlainReroll(agentId: string, promptDigest: string) {
+  private async hasCompletedBranchReroll(agentId: string, promptDigest: string) {
     const outcome = await this.agentManager.waitForAgentEvent(agentId, {
       signal: AbortSignal.timeout(180_000),
     });
@@ -6843,15 +6847,12 @@ export class Session {
     });
     const prompts = rows.filter(({ item }) => item.type === "user_message");
     const first = prompts[0];
-    const final = rows.findLast(({ item }) => item.type === "assistant_message");
     return (
       first?.item.type === "user_message" &&
       !first.rejected &&
       prompts.length === 1 &&
       createHash("sha256").update(first.item.text).digest("hex") === promptDigest &&
-      final?.item.type === "assistant_message" &&
-      !!final.item.text.trim() &&
-      !rows.some(({ item }) => item.type === "tool_call" || item.type === "error")
+      successfulBranchAnswer(rows)
     );
   }
 
@@ -14045,15 +14046,13 @@ export class Session {
       );
     const rerollPrompt =
       msg.replaceOriginal === "after_reply"
-        ? plainBranchRerollPrompt(timeline.rows, msg.boundaryCursor.seq)
+        ? branchRerollPrompt(timeline.rows, msg.boundaryCursor.seq)
         : null;
     if (
       msg.replaceOriginal === "after_reply" &&
       (!rerollPrompt || this.agentManager.hasInFlightRun(msg.agentId))
     )
-      throw Error(
-        "Only the latest completed plain-text answer can be rerolled in a new conversation.",
-      );
+      throw Error("Select the latest settled answer and its original user question to retry.");
     return this.conversationReplacementReceipts.issue(source, {
       ...(rerollPrompt === null
         ? {}

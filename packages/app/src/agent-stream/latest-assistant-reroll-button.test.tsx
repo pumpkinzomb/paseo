@@ -18,10 +18,17 @@ vi.mock("react-native", () => {
   return { Modal: Container, ScrollView: Container, Text: Container, View: Container };
 });
 vi.mock("react-native-unistyles", () => ({ StyleSheet: { create: () => ({}) } }));
-vi.mock("lucide-react-native", () => ({ RotateCw: () => null }));
+vi.mock("lucide-react-native/icons/rotate-cw", () => ({ default: () => null }));
 vi.mock("@/components/ui/density-icon", () => ({ DensityIcon: () => null }));
 vi.mock("@/components/ui/pane-content-toolbar", () => ({
   ToolbarButton: ({ label, onPress }: { label: string; onPress(): void }) => (
+    <button type="button" onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
+vi.mock("@/components/turn-action-button", () => ({
+  TurnActionButton: ({ label, onPress }: { label: string; onPress(): void }) => (
     <button type="button" onClick={onPress}>
       {label}
     </button>
@@ -73,11 +80,13 @@ test("shows the retained tool notice only in the post-tool reroll confirmation",
   render(<LatestAssistantRerollButton {...props} preservesToolActions />);
   expect(screen.queryByText("rewind.answerActions.preserveActions")).toBeNull();
   clickReroll();
-  await waitFor(() => expect(fakes.confirm).toHaveBeenCalledWith(
-    expect.objectContaining({
-      message: expect.stringContaining("rewind.answerActions.preserveActions"),
-    }),
-  ));
+  await waitFor(() =>
+    expect(fakes.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining("rewind.answerActions.preserveActions"),
+      }),
+    ),
+  );
   expect(fakes.generate).not.toHaveBeenCalled();
 });
 

@@ -71,6 +71,7 @@ it("keeps prompt actions inside the footer on hover", async () => {
     const before = button.getBoundingClientRect();
     await page.getByTestId(id).hover();
     const after = button.getBoundingClientRect();
+    expect(getComputedStyle(button).backgroundColor).toBe("rgba(0, 0, 0, 0)");
     expect(after.width).toBe(before.width);
     expect(after.height).toBe(before.height);
     expect(after.height).toBeLessThanOrEqual(24);

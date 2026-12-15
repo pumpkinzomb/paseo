@@ -110,6 +110,16 @@ function makeProviderModelsByProvider(
 }
 
 describe("resolveDefaultModel", () => {
+  it("prefers the connected free OpenRouter route over Go for new OpenCode selections", () => {
+    const go = { provider: "opencode", id: "opencode-go/test", label: "Go" } as const;
+    const free = {
+      provider: "opencode",
+      id: "openrouter/openrouter/free",
+      label: "Router",
+    } as const;
+    expect(resolveDefaultModel([go, free])).toBe(free);
+    expect(resolveDefaultModel([go])).toBe(go);
+  });
   it("returns null for empty or null input", () => {
     expect(resolveDefaultModel(null)).toBeNull();
     expect(resolveDefaultModel([])).toBeNull();

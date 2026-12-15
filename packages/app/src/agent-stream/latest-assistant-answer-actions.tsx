@@ -2,8 +2,8 @@ import { useRef, useState } from "react";
 import { View } from "react-native";
 import Pencil from "lucide-react-native/icons/pencil";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
-import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
-import { DensityIcon } from "@/components/ui/density-icon";
+import { TurnActionButton } from "@/components/turn-action-button";
+
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -59,32 +59,22 @@ function BlockedAnswerActions({
   return (
     <View style={styles.actions} testID="latest-assistant-answer-actions">
       {edit ? (
-        <ToolbarButton
-          style={styles.inlineButton}
+        <TurnActionButton
+          icon={Pencil}
           label={editLabel}
           tooltip={`${editLabel}: ${reason}`}
-          accessibilityHint={reason}
-          tooltipSide="top"
           onPress={ignoreUnavailableAction}
           disabled
-          focusableDisabled
-        >
-          <DensityIcon icon={Pencil} size="sm" color="foregroundMuted" />
-        </ToolbarButton>
+        />
       ) : null}
       {reroll ? (
-        <ToolbarButton
-          style={styles.inlineButton}
+        <TurnActionButton
+          icon={RotateCw}
           label={rerollLabel}
           tooltip={`${rerollLabel}: ${reason}`}
-          accessibilityHint={reason}
-          tooltipSide="top"
           onPress={ignoreUnavailableAction}
           disabled
-          focusableDisabled
-        >
-          <DensityIcon icon={RotateCw} size="sm" color="foregroundMuted" />
-        </ToolbarButton>
+        />
       ) : null}
     </View>
   );
@@ -135,8 +125,7 @@ export function LatestAssistantAnswerActions(props: Props) {
   if (!canEdit && !showReroll && !canOmit) return null;
 
   const unavailable = answerActionUnavailableReason(props, postTool);
-  if (!messageId && props.branchReroll && !unavailable && boundary)
-    return <BranchRerollButton reroll={props.branchReroll} />;
+  if (canUseSeparateBranch(props)) return <BranchRerollButton reroll={props.branchReroll} />;
   if (unavailable || !client || !messageId || !boundary)
     return canEdit || showReroll ? (
       <BlockedAnswerActions
@@ -157,6 +146,20 @@ export function LatestAssistantAnswerActions(props: Props) {
       canOmit={canOmit}
       postTool={postTool}
     />
+  );
+}
+
+function canUseSeparateBranch(
+  props: Props,
+): props is Props & { branchReroll: () => Promise<void> } {
+  return (
+    !!props.branchReroll &&
+    props.tail &&
+    props.ready &&
+    !props.waiting &&
+    !!props.client &&
+    !!props.item.timelineCursor &&
+    (!props.item.messageId || !!props.plainTurnIssue)
   );
 }
 
@@ -268,20 +271,18 @@ function BranchRerollButton({ reroll }: { reroll: () => Promise<void> }) {
     }
   });
   return (
-    <ToolbarButton
-      style={styles.inlineButton}
+    <TurnActionButton
+      icon={RotateCw}
       label={t("rewind.actions.reroll")}
       disabled={busy}
       onPress={press}
+      tooltip={t("rewind.answerActions.retryBranch")}
       testID="branch-reroll-answer"
-    >
-      <DensityIcon icon={RotateCw} size="sm" color="foregroundMuted" />
-    </ToolbarButton>
+    />
   );
 }
 
 const styles = StyleSheet.create(() => ({
-  inlineButton: { width: 22, height: 22 },
   block: { alignItems: "flex-start", gap: 2 },
   actions: { flexDirection: "row", alignItems: "center", gap: 4 },
 }));

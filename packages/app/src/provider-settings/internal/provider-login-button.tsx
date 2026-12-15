@@ -29,16 +29,16 @@ export function OpenCodeLoginButtons({
   return (
     <View style={row}>
       <ProviderLoginButton
-        provider="opencode-go"
-        serverId={serverId}
-        onRefresh={onRefresh}
-        buttonTestID="connect-opencode-go"
-      />
-      <ProviderLoginButton
         provider="openrouter"
         serverId={serverId}
         onRefresh={onRefresh}
         buttonTestID="connect-openrouter"
+      />
+      <ProviderLoginButton
+        provider="opencode-go"
+        serverId={serverId}
+        onRefresh={onRefresh}
+        buttonTestID="connect-opencode-go"
       />
     </View>
   );

@@ -1,30 +1,59 @@
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
 
-/** A replayable answer must follow one regular prompt and no tool activity. */
-export function plainBranchRerollPrompt(rows: readonly AgentTimelineRow[], promptSeq: number) {
-  const prompt = rows.find((row) => row.seq === promptSeq);
+/** The fork runs from the original user boundary, not an in-place provider edit. */
+export function branchRerollPrompt(rows: readonly AgentTimelineRow[], promptSeq: number) {
+  const index = rows.findIndex((row) => row.seq === promptSeq);
+  const prompt = rows[index]?.item;
   if (
-    !prompt ||
-    prompt.rejected ||
-    prompt.item.type !== "user_message" ||
-    prompt.item.confirmedPlainUserText !== true ||
-    !prompt.item.text.trim() ||
-    prompt.item.voiceCallId ||
-    prompt.item.avatarAction ||
-    prompt.item.avatarGesture ||
-    (prompt.item.source && prompt.item.source !== "user")
+    prompt?.type !== "user_message" ||
+    !prompt.text.trim() ||
+    prompt.voiceCallId ||
+    prompt.avatarAction ||
+    prompt.avatarGesture ||
+    (prompt.source && prompt.source !== "user")
   )
     return null;
-  const after = rows.filter((row) => row.seq > promptSeq);
-  if (after.some(({ item }) => item.type !== "assistant_message" && item.type !== "reasoning"))
-    return null;
+  const after = rows.slice(index + 1);
   const answer = after.at(-1)?.item;
-  return answer?.type === "assistant_message" &&
-    !answer.source &&
-    !answer.voiceCallId &&
-    answer.text.trim()
-    ? prompt.item.text
-    : null;
+  if (
+    answer?.type !== "assistant_message" ||
+    answer.source ||
+    answer.voiceCallId ||
+    !answer.text.trim()
+  )
+    return null;
+  if (after.some(({ item }) => !canReplayAcross(item))) return null;
+  return prompt.text;
+}
+
+function canReplayAcross(item: AgentTimelineRow["item"]) {
+  switch (item.type) {
+    case "tool_call":
+      return !item.agentMessage;
+    case "assistant_message":
+      return !item.source && !item.voiceCallId;
+    case "reasoning":
+    case "todo":
+    case "error":
+      return true;
+    default:
+      return false;
+  }
+}
+
+export function successfulBranchAnswer(rows: readonly AgentTimelineRow[]) {
+  const last = rows.findLast(
+    ({ item }) =>
+      item.type === "assistant_message" || item.type === "tool_call" || item.type === "error",
+  )?.item;
+  return (
+    last?.type === "assistant_message" &&
+    !!last.text.trim() &&
+    !last.text.trimStart().startsWith("[System Error]") &&
+    !rows.some(
+      ({ item }) => item.type === "error" || (item.type === "tool_call" && item.agentMessage),
+    )
+  );
 }
 
 // Register before creation so even a fast first turn's terminal event is observed.

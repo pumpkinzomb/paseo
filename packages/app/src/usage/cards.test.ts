@@ -194,3 +194,17 @@ describe("stored card preferences", () => {
     ).toEqual(DEFAULT_USAGE_PREFERENCES);
   });
 });
+
+it("shows OpenRouter before Go unless the user opts into both or hides Router", () => {
+  const go = report("opencode-go", "OpenCode Go");
+  const router = report("opencode-openrouter", "OpenRouter");
+  const reports = [go, router];
+  expect(usageReportsOn(reports, DEFAULT_USAGE_PREFERENCES)).toEqual([router]);
+  expect(usageReportsOn(reports, setUsageCardOn(DEFAULT_USAGE_PREFERENCES, go.id, true))).toContain(
+    go,
+  );
+  expect(
+    usageReportsOn(reports, setUsageCardOn(DEFAULT_USAGE_PREFERENCES, router.id, false)),
+  ).toEqual([go]);
+  expect(usageReportsOn([go], DEFAULT_USAGE_PREFERENCES)).toEqual([go]);
+});

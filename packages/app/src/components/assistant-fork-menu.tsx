@@ -1,15 +1,15 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
+
 import Split from "lucide-react-native/icons/split";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { withUnistyles } from "react-native-unistyles";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { TurnActionTooltip, turnActionStyles as styles } from "./turn-action-button";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 
 export type AssistantForkTarget = "tab" | "workspace";
@@ -60,15 +60,6 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
     [isLocked],
   );
 
-  const tooltipContent = useMemo(
-    () => (
-      <TooltipContent side="top" align="center" offset={8}>
-        <Text style={styles.tooltipText}>{t("message.actions.forkMenu")}</Text>
-      </TooltipContent>
-    ),
-    [t],
-  );
-
   const forkIcon = useMemo(
     () => <ThemedSplit size={ICON_SIZE.sm} uniProps={foregroundColorMapping} />,
     [],
@@ -76,27 +67,22 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
 
   return (
     <DropdownMenu open={isOpen} onOpenChange={handleOpenChange}>
-      <Tooltip delayDuration={250} enabledOnDesktop enabledOnMobile={false}>
-        <TooltipTrigger asChild>
-          <View style={styles.triggerSlot} collapsable={false}>
-            <DropdownMenuTrigger
-              accessibilityLabel={t("message.actions.forkMenu")}
-              accessibilityRole="button"
-              disabled={isLocked}
-              style={triggerStyle}
-              testID={`${testID}-trigger`}
-            >
-              {({ hovered, open }) => (
-                <ThemedSplit
-                  size={ICON_SIZE.sm}
-                  uniProps={hovered || open ? foregroundColorMapping : foregroundMutedColorMapping}
-                />
-              )}
-            </DropdownMenuTrigger>
-          </View>
-        </TooltipTrigger>
-        {tooltipContent}
-      </Tooltip>
+      <TurnActionTooltip text={t("message.actions.forkMenu")}>
+        <DropdownMenuTrigger
+          accessibilityLabel={t("message.actions.forkMenu")}
+          accessibilityRole="button"
+          disabled={isLocked}
+          style={triggerStyle}
+          testID={`${testID}-trigger`}
+        >
+          {({ hovered, open }) => (
+            <ThemedSplit
+              size={ICON_SIZE.sm}
+              uniProps={hovered || open ? foregroundColorMapping : foregroundMutedColorMapping}
+            />
+          )}
+        </DropdownMenuTrigger>
+      </TurnActionTooltip>
       <DropdownMenuContent align="start" minWidth={220} side="bottom" testID={`${testID}-content`}>
         <DropdownMenuItem
           closeOnSelect={false}
@@ -122,22 +108,3 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
     </DropdownMenu>
   );
 });
-
-const styles = StyleSheet.create((theme) => ({
-  trigger: {
-    padding: theme.spacing[1],
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "transparent",
-  },
-  triggerDisabled: {
-    opacity: theme.opacity[50],
-  },
-  triggerSlot: {
-    alignSelf: "center",
-  },
-  tooltipText: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.sm,
-  },
-}));

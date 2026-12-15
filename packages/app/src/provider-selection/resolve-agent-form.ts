@@ -133,7 +133,10 @@ export function resolveDefaultModel(
   availableModels: AgentModelDefinition[] | null,
 ): AgentModelDefinition | null {
   if (!availableModels || availableModels.length === 0) return null;
-  return availableModels.find((model) => model.isDefault) ?? availableModels[0] ?? null;
+  const router = availableModels.find(
+    (model) => model.provider === "opencode" && model.id === "openrouter/openrouter/free",
+  );
+  return router ?? availableModels.find((model) => model.isDefault) ?? availableModels[0] ?? null;
 }
 
 export function resolveDefaultModelId(availableModels: AgentModelDefinition[] | null): string {

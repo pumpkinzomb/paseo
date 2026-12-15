@@ -24,6 +24,12 @@ export function getUserBranchBoundary(item: UserMessageItem, epoch: string | nul
   } as const;
 }
 
+/** Replay the visible prompt, even if the failed reply never received a turn ID. */
+export function getRerollBoundary(prompt: UserMessageItem, epoch: string | null) {
+  if (!prompt.text.trim() || prompt.images?.length || prompt.attachments?.length) return undefined;
+  return getUserBranchBoundary(prompt, epoch);
+}
+
 export function assertUserBranchBoundary(
   boundary: { boundaryMessageId: string; boundaryCursor: { epoch: string; seq: number } },
   payload: {
