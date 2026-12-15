@@ -1269,6 +1269,14 @@ async function openSmokeWorkspace({ appPath, env, page, daemonHome }) {
   await page.evaluate(() =>
     localStorage.setItem("@paseo:onboarding", JSON.stringify({ completedAt: "1970-01-01" })),
   );
+  // A fresh smoke profile may prompt for client-side plugin execution on
+  // reload. Keep the real workspace click and decline only this optional prompt.
+  await page.addLocatorHandler(
+    page.getByTestId("plugin-execution-approval-decline"),
+    async (decline) => {
+      await decline.click();
+    },
+  );
   await page.reload();
   await page.getByRole("button", { name: "Sandbox smoke workspace", exact: true }).click();
   await page.waitForURL((url) => url.pathname.endsWith(`/workspace/${workspace.workspaceId}`));
