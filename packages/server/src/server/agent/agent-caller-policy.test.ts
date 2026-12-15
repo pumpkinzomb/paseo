@@ -661,6 +661,33 @@ describe("agent MCP caller authorization policy", () => {
     ]);
   });
 
+  it("archives inactive descendants without depending on the caller's coordination role", async () => {
+    const h = await createHarness();
+    const caller = await h.spawn("claude");
+    const first = await h.spawn("claude", { parentId: caller.id });
+    const second = await h.spawn("claude", { parentId: caller.id });
+    const unrelated = await h.spawn("claude");
+    await h.agentManager.setSessionCoordinationRole(caller.id, "lead", () => true);
+    const catalog = h.catalogFor(caller.id, {
+      agentCallerBound: true,
+      workspaceRegistry: {
+        get: async () => ({ archivedAt: null, projectId: "docs", untrustedSource: false }),
+      } as unknown as NonNullable<Parameters<typeof createPaseoToolCatalog>[0]["workspaceRegistry"]>,
+      projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as NonNullable<
+        Parameters<typeof createPaseoToolCatalog>[0]["projectRegistry"]
+      >,
+    });
+    const archive = (agentId: string) => catalog.executeTool("archive_agent", { agentId });
+    await expect(archive(unrelated.id)).rejects.toThrow();
+    await expect(archive(first.id)).resolves.toMatchObject({ structuredContent: { success: true } });
+    await h.agentManager.setSessionCoordinationRole(caller.id, "worker", () => true);
+    await expect(archive(unrelated.id)).rejects.toThrow();
+    await expect(archive(second.id)).resolves.toMatchObject({ structuredContent: { success: true } });
+    expect((await h.agentStorage.get(first.id))?.archivedAt).toBeTruthy();
+    expect((await h.agentStorage.get(second.id))?.archivedAt).toBeTruthy();
+    expect((await h.agentStorage.get(unrelated.id))?.archivedAt).toBeFalsy();
+  });
+
   it("lets a promoted fork read its own context and notes without inheriting another Lead's records or tools", async () => {
     const h = await createHarness();
     const original = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });

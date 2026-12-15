@@ -5741,7 +5741,7 @@ function createToolCatalog(
     {
       title: "Archive agent",
       description:
-        "Archive one session without deleting its history. A Lead can archive its inactive worker locally or on its exact connected host (use the full agent ID and serverId for remote). Never use this to stop work.",
+        "Archive one session without deleting its history. For a local agent, use the full ID of its inactive descendant; the caller's coordination role does not matter. For a connected host, pass its exact serverId and agent ID. Never use this to stop work.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
         serverId: z
@@ -5769,8 +5769,8 @@ function createToolCatalog(
         );
       } else if (scope === "agent" && options.agentCallerBound) {
         await agentManager.archiveIdleAgentForClient(agentId, async () => {
-          if (!callerAgentId || !(await authenticatedProjectLeadForDelegation())) {
-            throw new PaseoToolInputError("Archiving requires the authenticated managing Lead.");
+          if (!callerAgentId || !(await authenticatedProjectParticipant())) {
+            throw new PaseoToolInputError("Archiving requires an authenticated project session.");
           }
           await requireInactiveProjectArchiveTarget(callerAgentId, agentId);
           const target = agentManager.getAgent(agentId) ?? (await agentStorage.get(agentId));
