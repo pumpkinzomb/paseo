@@ -355,7 +355,8 @@ export async function finalizeManagedLocalApplyWithRetry(
 ) {
   // Publication may race the installed app's own post-Apply retirement pass.
   // Never retry Apply, steal a lock or reuse a previous authority check.
-  const deadline = now() + 180_000;
+  const start = now();
+  let deadline = start + 180_000;
   let backoff = 1500;
   for (;;) {
     try {
@@ -369,6 +370,9 @@ export async function finalizeManagedLocalApplyWithRetry(
           error?.constructor?.name,
         ) || error?.message === "Installed finalization requires explicit resumeDigest recovery";
       if (!(error instanceof ApplyReadbackPending) && !busy) throw error;
+      // Large archive histories can keep the desktop sweeping for several
+      // minutes. Extend only for observed contention, never for a bad proof.
+      if (busy) deadline = start + 900_000;
       if (now() >= deadline) throw error;
       if (busy) backoff = Math.min(10_000, backoff * 2);
     }

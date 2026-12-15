@@ -63,7 +63,7 @@ test("keeps retrying transient post-Apply contention past three attempts, never 
     finalize: async (input) => {
       assert.equal(input, scope);
       ++runs;
-      if (time < 60000) throw new InstalledUpdateFinalizationBusy();
+      if (time < 240000) throw new InstalledUpdateFinalizationBusy();
       return { state: "published-scratch-retired" };
     },
   });
@@ -99,7 +99,7 @@ test("waits for desktop finalization and leaves a stranded intent for explicit r
     });
     if (interrupted) {
       await assert.rejects(result, (error) => error === busy);
-      assert.equal(time, 180000);
+      assert.equal(time, 900000);
     } else {
       assert.equal((await result).state, "published-scratch-retired");
     }
