@@ -1511,6 +1511,7 @@ export const fr: TranslationResources = {
       github: "Créer un ticket GitHub",
       whatsNew: "Nouveautés",
       appName: "Neko Agent",
+      upstreamVersion: "Projet amont {{version}}",
     },
     sections: {
       search: "Recherche",
@@ -1540,7 +1541,7 @@ export const fr: TranslationResources = {
         ...en.sidebar.project.confirmations,
         removeTitle: "Retirer le projet ?",
         removeMessage:
-          "Retirer « {{projectName}} » ?\n\nCela retirera le projet de Paseo. Les fichiers sur le disque ne seront pas modifiés.",
+          "Retirer « {{projectName}} » ?\n\nCela retirera le projet de Neko Agent. Les fichiers sur le disque ne seront pas modifiés.",
         removeMessageWithWorkspaces:
           "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}} et fermera les terminaux. Les fichiers sur le disque ne seront pas modifiés.",
         removeMessageWithAgents:
@@ -2390,10 +2391,10 @@ export const fr: TranslationResources = {
       description: "Le mot de passe enregistré a été refusé par cet hôte.",
     },
     updateRequired: {
-      title: "Mettez à jour Paseo pour vous connecter",
-      incompatibleDescription: "Cet hôte nécessite une version plus récente de Paseo.",
+      title: "Mettez à jour Neko Agent pour vous connecter",
+      incompatibleDescription: "Cet hôte nécessite une version plus récente de Neko Agent.",
       unsupportedAuthDescription:
-        "Cet hôte nécessite une méthode de connexion non prise en charge par cette version de Paseo.",
+        "Cet hôte nécessite une méthode de connexion non prise en charge par cette version de Neko Agent.",
     },
     pairingRequired: {
       title: "Appairage requis",
@@ -4170,7 +4171,7 @@ export const fr: TranslationResources = {
         cancel: "Annuler",
       },
       dangerZone: "Zone de danger",
-      removeHint: "Retire ce projet de Paseo sans supprimer les fichiers sur le disque",
+      removeHint: "Retire ce projet de Neko Agent sans supprimer les fichiers sur le disque",
     },
   },
   avatar: avatarTranslations["fr"],

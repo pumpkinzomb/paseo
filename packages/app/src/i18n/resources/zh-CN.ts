@@ -1475,6 +1475,7 @@ export const zhCN: TranslationResources = {
       github: "创建 GitHub Issue",
       whatsNew: "新功能",
       appName: "Neko Agent",
+      upstreamVersion: "上游项目 {{version}}",
     },
     sections: {
       search: "搜索",
@@ -1503,7 +1504,7 @@ export const zhCN: TranslationResources = {
         ...en.sidebar.project.confirmations,
         removeTitle: "移除 project？",
         removeMessage:
-          "移除「{{projectName}}」？\n\n这将从 Paseo 中移除该 project。磁盘上的文件不会被更改。",
+          "移除「{{projectName}}」？\n\n这将从 Neko Agent 中移除该 project。磁盘上的文件不会被更改。",
         removeMessageWithWorkspaces:
           "移除「{{projectName}}」？\n\n这将归档 {{workspaces}}并关闭终端。磁盘上的文件不会被更改。",
         removeMessageWithAgents:
@@ -2319,9 +2320,9 @@ export const zhCN: TranslationResources = {
       description: "已保存的密码被此主机拒绝。",
     },
     updateRequired: {
-      title: "更新 Paseo 以连接",
-      incompatibleDescription: "此主机需要更新版本的 Paseo。",
-      unsupportedAuthDescription: "此主机需要当前版本的 Paseo 不支持的登录方式。",
+      title: "更新 Neko Agent 以连接",
+      incompatibleDescription: "此主机需要更新版本的 Neko Agent。",
+      unsupportedAuthDescription: "此主机需要当前版本的 Neko Agent 不支持的登录方式。",
     },
     pairingRequired: {
       title: "需要配对",
@@ -4035,7 +4036,7 @@ export const zhCN: TranslationResources = {
         cancel: "取消",
       },
       dangerZone: "危险操作",
-      removeHint: "从 Paseo 移除此 project，不会删除磁盘上的文件",
+      removeHint: "从 Neko Agent 移除此 project，不会删除磁盘上的文件",
     },
   },
   avatar: avatarTranslations["zh-CN"],

@@ -1544,6 +1544,7 @@ export const en = {
       github: "Create GitHub issue",
       whatsNew: "What's new",
       appName: "Neko Agent",
+      upstreamVersion: "Upstream {{version}}",
     },
     sections: {
       search: "Search",
@@ -1572,7 +1573,7 @@ export const en = {
       confirmations: {
         removeTitle: "Remove project?",
         removeMessage:
-          'Remove "{{projectName}}"?\n\nThis will remove the project from Paseo. Files on disk will not be changed.',
+          'Remove "{{projectName}}"?\n\nThis will remove the project from Neko Agent. Files on disk will not be changed.',
         removeMessageWithWorkspaces:
           'Remove "{{projectName}}"?\n\nThis will archive {{workspaces}} and close terminals. Files on disk will not be changed.',
         removeMessageWithAgents:
@@ -2451,10 +2452,10 @@ export const en = {
       description: "The saved password was rejected by this host.",
     },
     updateRequired: {
-      title: "Update Paseo to connect",
-      incompatibleDescription: "This host requires a newer version of Paseo.",
+      title: "Update Neko Agent to connect",
+      incompatibleDescription: "This host requires a newer version of Neko Agent.",
       unsupportedAuthDescription:
-        "This host requires a sign-in method this version of Paseo does not support.",
+        "This host requires a sign-in method this version of Neko Agent does not support.",
     },
     pairingRequired: {
       title: "Pairing required",
@@ -4350,7 +4351,7 @@ export const en = {
         cancel: "Cancel",
       },
       dangerZone: "Danger zone",
-      removeHint: "Removes this project from Paseo without deleting files on disk",
+      removeHint: "Removes this project from Neko Agent without deleting files on disk",
     },
   },
   avatar: avatarTranslations["en"],

@@ -526,7 +526,7 @@ describe("mounted plugin UI surfaces stay mounted across C1 -> null -> C2", () =
     });
 
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain(`Paseo host is disconnected: ${SERVER_ID}`);
+      expect(document.body.textContent).toContain(`Neko Agent host is disconnected: ${SERVER_ID}`);
     });
 
     act(() => {

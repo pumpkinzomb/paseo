@@ -1505,6 +1505,7 @@ export const ru: TranslationResources = {
       github: "Создать issue на GitHub",
       whatsNew: "Что нового",
       appName: "Neko Agent",
+      upstreamVersion: "Исходный проект {{version}}",
     },
     sections: {
       search: "Поиск",
@@ -1534,7 +1535,7 @@ export const ru: TranslationResources = {
         ...en.sidebar.project.confirmations,
         removeTitle: "Удалить проект?",
         removeMessage:
-          "Удалить проект «{{projectName}}»?\n\nПроект будет удалён из Paseo. Файлы на диске не будут изменены.",
+          "Удалить проект «{{projectName}}»?\n\nПроект будет удалён из Neko Agent. Файлы на диске не будут изменены.",
         removeMessageWithWorkspaces:
           "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}} и закрыты терминалы. Файлы на диске не будут изменены.",
         removeMessageWithAgents:
@@ -2384,10 +2385,10 @@ export const ru: TranslationResources = {
       description: "Сохранённый пароль был отклонён этим хостом.",
     },
     updateRequired: {
-      title: "Обновите Paseo для подключения",
-      incompatibleDescription: "Для этого хоста требуется более новая версия Paseo.",
+      title: "Обновите Neko Agent для подключения",
+      incompatibleDescription: "Для этого хоста требуется более новая версия Neko Agent.",
       unsupportedAuthDescription:
-        "Этот хост требует способ входа, который не поддерживается этой версией Paseo.",
+        "Этот хост требует способ входа, который не поддерживается этой версией Neko Agent.",
     },
     pairingRequired: {
       title: "Требуется сопряжение",
@@ -4162,7 +4163,7 @@ export const ru: TranslationResources = {
         cancel: "Отмена",
       },
       dangerZone: "Опасная зона",
-      removeHint: "Удаляет проект из Paseo, не затрагивая файлы на диске",
+      removeHint: "Удаляет проект из Neko Agent, не затрагивая файлы на диске",
     },
   },
   avatar: avatarTranslations["ru"],

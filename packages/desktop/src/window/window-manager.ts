@@ -1,3 +1,4 @@
+import { PRODUCT_DISPLAY_NAME } from "../product-brand.js";
 import {
   app,
   BrowserWindow,
@@ -328,7 +329,7 @@ export interface StandardContextMenuOptions {
 
 function getContextMenuOpenLinkLabel(kind: "web" | "external-protocol" | "internal"): string {
   if (kind === "internal") {
-    return "Open Link in Paseo";
+    return `Open Link in ${PRODUCT_DISPLAY_NAME}`;
   }
   if (kind === "external-protocol") {
     return "Open Link in External App";

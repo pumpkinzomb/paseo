@@ -1489,6 +1489,7 @@ export const ar: TranslationResources = {
       github: "إنشاء مشكلة على GitHub",
       whatsNew: "ما الجديد",
       appName: "Neko Agent",
+      upstreamVersion: "المشروع الأصلي {{version}}",
     },
     sections: {
       search: "بحث",
@@ -1518,7 +1519,7 @@ export const ar: TranslationResources = {
         ...en.sidebar.project.confirmations,
         removeTitle: "هل تريد إزالة المشروع؟",
         removeMessage:
-          'هل تريد إزالة "{{projectName}}"؟\n\nسيؤدي هذا إلى إزالة المشروع من Paseo. لن يتم تغيير الملفات الموجودة على القرص.',
+          'هل تريد إزالة "{{projectName}}"؟\n\nسيؤدي هذا إلى إزالة المشروع من Neko Agent. لن يتم تغيير الملفات الموجودة على القرص.',
         removeMessageWithWorkspaces:
           'هل تريد إزالة "{{projectName}}"؟\n\nسيؤدي هذا إلى أرشفة {{workspaces}} وإغلاق الطرفيات. لن يتم تغيير الملفات الموجودة على القرص.',
         removeMessageWithAgents:
@@ -2357,9 +2358,10 @@ export const ar: TranslationResources = {
       description: "رفض هذا المضيف كلمة المرور المحفوظة.",
     },
     updateRequired: {
-      title: "حدّث Paseo للاتصال",
-      incompatibleDescription: "يتطلب هذا المضيف إصدارًا أحدث من Paseo.",
-      unsupportedAuthDescription: "يتطلب هذا المضيف طريقة تسجيل دخول لا يدعمها هذا الإصدار من Paseo.",
+      title: "حدّث Neko Agent للاتصال",
+      incompatibleDescription: "يتطلب هذا المضيف إصدارًا أحدث من Neko Agent.",
+      unsupportedAuthDescription:
+        "يتطلب هذا المضيف طريقة تسجيل دخول لا يدعمها هذا الإصدار من Neko Agent.",
     },
     pairingRequired: {
       title: "الإقران مطلوب",
@@ -4136,7 +4138,7 @@ export const ar: TranslationResources = {
         cancel: "يلغي",
       },
       dangerZone: "منطقة الخطر",
-      removeHint: "يزيل هذا المشروع من Paseo دون حذف الملفات على القرص",
+      removeHint: "يزيل هذا المشروع من Neko Agent دون حذف الملفات على القرص",
     },
   },
   avatar: avatarTranslations["ar"],

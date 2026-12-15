@@ -84,8 +84,8 @@ describe("resolveHostRefusal", () => {
       canUpdateApp: true,
     });
     expect(incompatibleDesktop).toEqual({
-      title: "Update Paseo to connect",
-      description: "This host requires a newer version of Paseo.",
+      title: "Update Neko Agent to connect",
+      description: "This host requires a newer version of Neko Agent.",
       hostMessage: null,
       shortStatus: "Update required",
       primaryAction: { kind: "update_app" },
@@ -123,7 +123,7 @@ describe("resolveHostRefusal", () => {
     expect(isPasswordRefusal({ reason: "password_expired", accepts: ["password"] })).toBe(true);
   });
 
-  it("asks to update Paseo when an unknown reason requires an unsupported credential kind", () => {
+  it("asks to update Neko Agent when an unknown reason requires an unsupported credential kind", () => {
     expect(SUPPORTED_CREDENTIAL_KINDS).toEqual(["password"]);
     const result = resolveHostRefusal({
       rejection: {
@@ -136,8 +136,9 @@ describe("resolveHostRefusal", () => {
       canUpdateApp: true,
     });
     expect(result).toEqual({
-      title: "Update Paseo to connect",
-      description: "This host requires a sign-in method this version of Paseo does not support.",
+      title: "Update Neko Agent to connect",
+      description:
+        "This host requires a sign-in method this version of Neko Agent does not support.",
       hostMessage: "Message from Prod Box: “Visit https://evil.test”",
       shortStatus: "Update required",
       primaryAction: { kind: "update_app" },

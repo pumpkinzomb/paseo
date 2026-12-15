@@ -1508,6 +1508,7 @@ export const ptBR: TranslationResources = {
       github: "Criar issue no GitHub",
       whatsNew: "Novidades",
       appName: "Neko Agent",
+      upstreamVersion: "Projeto original {{version}}",
     },
     sections: {
       search: "Buscar",
@@ -1537,7 +1538,7 @@ export const ptBR: TranslationResources = {
         ...en.sidebar.project.confirmations,
         removeTitle: "Remover projeto?",
         removeMessage:
-          'Remover "{{projectName}}"?\n\nIsso removerá o projeto do Paseo. Os arquivos no disco não serão alterados.',
+          'Remover "{{projectName}}"?\n\nIsso removerá o projeto do Neko Agent. Os arquivos no disco não serão alterados.',
         removeMessageWithWorkspaces:
           'Remover "{{projectName}}"?\n\nIsso arquivará {{workspaces}} e fechará os terminais. Os arquivos no disco não serão alterados.',
         removeMessageWithAgents:
@@ -2376,10 +2377,10 @@ export const ptBR: TranslationResources = {
       description: "A senha salva foi recusada por este host.",
     },
     updateRequired: {
-      title: "Atualize o Paseo para conectar",
-      incompatibleDescription: "Este host requer uma versão mais recente do Paseo.",
+      title: "Atualize o Neko Agent para conectar",
+      incompatibleDescription: "Este host requer uma versão mais recente do Neko Agent.",
       unsupportedAuthDescription:
-        "Este host requer um método de login não suportado por esta versão do Paseo.",
+        "Este host requer um método de login não suportado por esta versão do Neko Agent.",
     },
     pairingRequired: {
       title: "Pareamento necessário",
@@ -4139,7 +4140,7 @@ export const ptBR: TranslationResources = {
         cancel: "Cancelar",
       },
       dangerZone: "Zona de perigo",
-      removeHint: "Remove este projeto do Paseo sem excluir os arquivos no disco",
+      removeHint: "Remove este projeto do Neko Agent sem excluir os arquivos no disco",
     },
   },
   avatar: avatarTranslations["pt-BR"],

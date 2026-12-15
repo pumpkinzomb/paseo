@@ -147,7 +147,9 @@ export function SidebarHelpMenu() {
         label={t("sidebar.help.trigger")}
         menuOpen={open}
         testID="sidebar-help"
-        noticeLabel={upstream ? `Paseo v${upstream.version}` : undefined}
+        noticeLabel={
+          upstream ? t("sidebar.help.upstreamVersion", { version: upstream.version }) : undefined
+        }
       />
       <DropdownMenuContent side="top" align="end" offset={8} width={280} testID="sidebar-help-menu">
         <SidebarHelpMenuItems />
@@ -265,7 +267,7 @@ export function SidebarHelpMenuItems() {
           leading={githubLeadingIcon}
           onSelect={openUpstreamRelease}
         >
-          {`Paseo v${upstream.version}`}
+          {t("sidebar.help.upstreamVersion", { version: upstream.version })}
         </DropdownMenuItem>
       ) : null}
       <View style={styles.versionList}>

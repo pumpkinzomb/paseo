@@ -45,6 +45,6 @@ export async function getNewPaseoRelease(signal: AbortSignal, baseline: string |
     headers: { Accept: "application/vnd.github+json" },
     signal,
   });
-  if (!response.ok) throw new Error("Unable to check the upstream Paseo release");
+  if (!response.ok) throw new Error("Unable to check the upstream release");
   return selectNewPaseoRelease(await response.json(), baseline);
 }

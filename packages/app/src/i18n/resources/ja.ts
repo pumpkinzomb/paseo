@@ -1499,6 +1499,7 @@ export const ja: TranslationResources = {
       github: "GitHub Issueを作成",
       whatsNew: "新着情報",
       appName: "Neko Agent",
+      upstreamVersion: "上流プロジェクト {{version}}",
     },
     sections: {
       search: "検索",
@@ -1528,7 +1529,7 @@ export const ja: TranslationResources = {
         ...en.sidebar.project.confirmations,
         removeTitle: "プロジェクトを削除しますか？",
         removeMessage:
-          '"{{projectName}}"を削除しますか？\n\nプロジェクトが Paseo から削除されます。ディスク上のファイルは変更されません。',
+          '"{{projectName}}"を削除しますか？\n\nプロジェクトが Neko Agent から削除されます。ディスク上のファイルは変更されません。',
         removeMessageWithWorkspaces:
           '"{{projectName}}"を削除しますか？\n\n{{workspaces}}をアーカイブし、ターミナルを閉じます。ディスク上のファイルは変更されません。',
         removeMessageWithAgents:
@@ -2367,10 +2368,10 @@ export const ja: TranslationResources = {
       description: "保存されたパスワードがこのホストによって拒否されました。",
     },
     updateRequired: {
-      title: "接続するにはPaseoを更新してください",
-      incompatibleDescription: "このホストには新しいバージョンのPaseoが必要です。",
+      title: "接続するにはNeko Agentを更新してください",
+      incompatibleDescription: "このホストには新しいバージョンのNeko Agentが必要です。",
       unsupportedAuthDescription:
-        "このホストには、このバージョンのPaseoでサポートされていないサインイン方法が必要です。",
+        "このホストには、このバージョンのNeko Agentでサポートされていないサインイン方法が必要です。",
     },
     pairingRequired: {
       title: "ペアリングが必要です",
@@ -4126,7 +4127,7 @@ export const ja: TranslationResources = {
         cancel: "キャンセル",
       },
       dangerZone: "危険な操作",
-      removeHint: "ディスク上のファイルを削除せずに Paseo からこのプロジェクトを削除します",
+      removeHint: "ディスク上のファイルを削除せずに Neko Agent からこのプロジェクトを削除します",
     },
   },
   avatar: avatarTranslations["ja"],
