@@ -386,7 +386,7 @@ export function useReportRefresh(
   serverId: string,
   entry: UsageReportEntry,
   agentId?: string,
-): { refresh: () => void; refreshState: UsageRefresh } {
+): { refresh: () => void; refreshAfterLogin: () => Promise<void>; refreshState: UsageRefresh } {
   const queryClient = useQueryClient();
   const usageScopeKey = useAgentUsageScopeKey(serverId, agentId);
   const queryKey =
@@ -406,5 +406,10 @@ export function useReportRefresh(
   });
   const { mutate } = mutation;
   const refresh = useCallback(() => mutate(entry), [mutate, entry]);
-  return { refresh, refreshState: resolveUsageRefresh(mutation) };
+  // Re-authentication may replace the account ID. Discover the host list again.
+  const refreshAfterLogin = useCallback(async () => {
+    await queryClient.cancelQueries({ queryKey: usageReportsQueryKey(serverId), exact: true });
+    await refreshReports(queryClient, serverId);
+  }, [queryClient, serverId]);
+  return { refresh, refreshAfterLogin, refreshState: resolveUsageRefresh(mutation) };
 }

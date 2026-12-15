@@ -1,3 +1,6 @@
+import { getElectronHost } from "@/desktop/electron/host";
+import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
+import Plug from "lucide-react-native/icons/plug";
 import { CursorPoolNote } from "./cursor-pool-summary";
 import GripVertical from "lucide-react-native/icons/grip-vertical";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
@@ -44,6 +47,7 @@ function statusText(report: UsageReport, t: TFunction): string | null {
     : t("providerUsage.status.unavailable");
 }
 
+const ThemedPlug = withUnistyles(Plug);
 const ThemedRotateCw = withUnistyles(RotateCw);
 const ThemedGripVertical = withUnistyles(GripVertical);
 
@@ -79,8 +83,8 @@ export function UsageCard({
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const revealsWithoutHover = useRevealsWithoutHover();
-  const { refresh, refreshState } = useReportRefresh(serverId, entry, agentId);
-  const [museError, setMuseError] = useState<string | null>(null);
+  const { refresh, refreshState, refreshAfterLogin } = useReportRefresh(serverId, entry, agentId);
+  const [accountError, setAccountError] = useState<string | null>(null);
   // Where there is no hover the freshness is printed on the card; elsewhere the Refresh tooltip.
   const showsFreshnessInline = revealsWithoutHover || !refreshable;
   const usage = entry.report;
@@ -136,7 +140,18 @@ export function UsageCard({
             serverId={serverId}
             refreshUsage={refresh}
             compact={isCompact}
-            reportError={setMuseError}
+            reportError={setAccountError}
+          />
+        ) : null}
+        {agentId === undefined && needsUsageReconnect(entry) ? (
+          <UsageReconnectButton
+            key={JSON.stringify([serverId, entry.id])}
+            serverId={serverId}
+            sourceId={entry.sourceId}
+            sourceLabel={entry.sourceLabel}
+            compact={isCompact}
+            onLogin={refreshAfterLogin}
+            reportError={setAccountError}
           />
         ) : null}
         {refreshable ? (
@@ -152,9 +167,9 @@ export function UsageCard({
         ) : null}
       </View>
 
-      {museError ? (
+      {accountError ? (
         <Text style={styles.error} accessibilityRole="alert">
-          {museError}
+          {accountError}
         </Text>
       ) : null}
 
@@ -167,6 +182,71 @@ export function UsageCard({
         refreshState={refreshState}
       />
     </View>
+  );
+}
+
+function needsUsageReconnect(entry: UsageReportEntry) {
+  const failed = (report: UsageReport) =>
+    report.status === "unavailable" &&
+    (report.problem.kind === "expired" || report.problem.kind === "rejected");
+  return (
+    ["claude", "codex", "cursor", "grok"].includes(entry.sourceId) &&
+    (failed(entry.report) || entry.loginErrors?.some(({ report }) => failed(report)))
+  );
+}
+
+function UsageReconnectButton({
+  serverId,
+  sourceId,
+  sourceLabel,
+  compact,
+  onLogin,
+  reportError,
+}: {
+  serverId: string;
+  sourceId: string;
+  sourceLabel: string;
+  compact: boolean;
+  onLogin: () => Promise<void>;
+  reportError: (message: string | null) => void;
+}) {
+  const { t } = useTranslation();
+  const local = useIsLocalDaemon(serverId);
+  const auth = local ? getElectronHost()?.usageAuth : undefined;
+  const [pending, setPending] = useState(false);
+  const hint = t(auth ? "providerUsage.reconnectHint" : "providerUsage.reconnectManual");
+  const reconnect = useCallback(async () => {
+    if (pending) return;
+    if (!auth) {
+      reportError(t("providerUsage.reconnectManual"));
+      return;
+    }
+    reportError(null);
+    setPending(true);
+    let signedIn = false;
+    try {
+      await auth.start(sourceId);
+      signedIn = true;
+      await onLogin();
+    } catch {
+      reportError(t(signedIn ? "providerUsage.refreshFailed" : "providerUsage.reconnectFailed"));
+    } finally {
+      setPending(false);
+    }
+  }, [auth, onLogin, pending, reportError, sourceId, t]);
+  const Icon = pending ? ThemedLoadingSpinner : ThemedPlug;
+  return (
+    <ToolbarButton
+      label={`${t("providerUsage.reconnect")} ${sourceLabel}`}
+      tooltip={hint}
+      tooltipSide="top"
+      compact={compact}
+      disabled={pending}
+      onPress={reconnect}
+      testID="usage-reconnect"
+    >
+      <Icon size={paneContentToolbarIconSize(compact)} uniProps={extraMutedIconColorMapping} />
+    </ToolbarButton>
   );
 }
 
