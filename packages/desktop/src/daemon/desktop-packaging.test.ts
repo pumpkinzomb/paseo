@@ -592,3 +592,25 @@ it("installs the Linux helper as root-owned 4755 regardless of root's namespace 
   expect(installer).toContain("chmod 4755 '/opt/${sanitizedProductName}/chrome-sandbox'");
   expect(installer).not.toContain("chmod 0755");
 });
+
+it("checks the Linux runtime icon against the builder's desktop icon", () => {
+  const { assertLinuxDesktopIcon } = requireFromTest(
+    join(packageRoot, "e2e/packaged-app-smoke.js"),
+  );
+  const { linux } = requireFromTest("js-yaml").load(
+    readFileSync(join(packageRoot, "electron-builder.yml"), "utf8"),
+  );
+  const runtimeIcon = linux.extraResources.find((entry: { to: string }) => entry.to === "icon.png");
+  expect(runtimeIcon.from).toBe(linux.icon);
+  const root = mkdtempSync(join(tmpdir(), "neko-linux-icon-"));
+  try {
+    mkdirSync(join(root, "resources"));
+    const icon = join(root, "resources/icon.png");
+    copyFileSync(join(packageRoot, runtimeIcon.from), icon);
+    assertLinuxDesktopIcon(root);
+    writeFileSync(icon, "wrong icon");
+    expect(() => assertLinuxDesktopIcon(root)).toThrow("resources/icon.png differs");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

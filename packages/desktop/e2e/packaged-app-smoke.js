@@ -1312,13 +1312,23 @@ async function assertSandboxState({ browser, page, expectedSandbox, stdout, stde
   }
 }
 
+function assertLinuxDesktopIcon(appPath) {
+  const desktop = path.resolve(__dirname, "..");
+  const config = require("js-yaml").load(
+    fs.readFileSync(path.join(desktop, "electron-builder.yml"), "utf8"),
+  );
+  const expected = fs.readFileSync(path.resolve(desktop, config.linux.icon));
+  const actual = fs.readFileSync(path.join(appPath, "resources", "icon.png"));
+  // Avoid formatting hundreds of thousands of bytes as a failing assertion diff.
+  assert.ok(
+    actual.equals(expected),
+    `Packaged Linux resources/icon.png differs from ${config.linux.icon}`,
+  );
+}
+
 function assertLinuxDesktopIdentity(appPath) {
   if (process.platform === "linux") {
-    assert.deepEqual(
-      fs.readFileSync(path.join(appPath, "resources", "icon.png")),
-      fs.readFileSync(path.join(__dirname, "..", "assets", "icon.png")),
-      "Packaged Linux windows must have the Paseo icon at their runtime lookup path",
-    );
+    assertLinuxDesktopIcon(appPath);
     const metadata = JSON.parse(
       extractFile(path.join(appPath, "resources", "app.asar"), "package.json").toString(),
     );
@@ -1750,6 +1760,7 @@ async function smokePackagedDesktopApp({
 }
 
 module.exports = {
+  assertLinuxDesktopIcon,
   smokePhysicalAsarHash,
   smokeMaintenanceExclusiveRename,
   assertDarwinSigningAndLibraryValidation,
