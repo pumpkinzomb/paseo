@@ -447,7 +447,7 @@ describe("agent MCP caller authorization policy", () => {
   });
 
   it("retains an explicitly owner-linked former Lead as a co-manager after ordinary handoff", async () => {
-    const h = await createHarness({ trustedLeadWorkspace: async () => true });
+    const h = await createHarness({ enableMcp: true });
     const labels = { "paseo.role": "assistant" };
     const former = await h.spawn("claude", { labels });
     const next = await h.spawn("claude", { labels });
@@ -578,7 +578,7 @@ describe("agent MCP caller authorization policy", () => {
   });
 
   it("moves ordinary worker lineage under owner handoff without copying mode or pending approval", async () => {
-    const h = await createHarness({ trustedLeadWorkspace: async () => true });
+    const h = await createHarness({ enableMcp: true });
     const from = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });
     const to = await h.spawn("claude");
     await h.agentManager.setSessionCoordinationRole(to.id, "lead", () => true);
@@ -646,13 +646,13 @@ describe("agent MCP caller authorization policy", () => {
         requestId,
         decision: "allow",
       });
-    await expect(review(from.id, "new-read")).rejects.toThrow();
+    await expect(review(from.id, "new-read", false)).rejects.toThrow();
     await expect(review(to.id, "new-read", false)).rejects.toThrow();
     await expect(review(to.id, "native-shell")).rejects.toThrow();
     await expect(review(to.id, "new-read")).resolves.toMatchObject({
       structuredContent: { success: true },
     });
-    await expect(review(to.id, "new-read")).rejects.toThrow(/no longer current/i);
+    await expect(review(to.id, "new-read")).rejects.toThrow(/not available/i);
     expect(session.responded.map(({ requestId }) => requestId)).toEqual([
       "fixture-pending",
       "new-read",
@@ -664,7 +664,7 @@ describe("agent MCP caller authorization policy", () => {
     const caller = await h.spawn("claude");
     const first = await h.spawn("claude", { parentId: caller.id });
     const second = await h.spawn("claude", { parentId: caller.id });
-    const unrelated = await h.spawn("claude");
+    const unrelated = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });
     await h.agentManager.setSessionCoordinationRole(caller.id, "lead", () => true);
     const catalog = h.catalogFor(caller.id, {
       agentCallerBound: true,
@@ -740,7 +740,7 @@ describe("agent MCP caller authorization policy", () => {
     ).rejects.toThrow();
     await expect(invoke("archive_agent", { agentId: original.id })).rejects.toThrow();
     const review = { agentId: original.id, requestId: "old-request", decision: "allow" };
-    const mismatch = /Lead role does not carry delegated review access/;
+    const mismatch = /not available for delegated review/;
     await expect(invoke("review_remote_permission", review)).rejects.toThrow(mismatch);
     await expect(
       invoke("review_remote_permission", { ...review, agentId: randomUUID() }),
@@ -749,7 +749,7 @@ describe("agent MCP caller authorization policy", () => {
       h
         .catalogFor(promoted.id, { ...options, agentCallerBound: false })
         .executeTool("review_remote_permission", review),
-    ).rejects.not.toThrow(mismatch);
+    ).rejects.toThrow(mismatch);
 
     await expect(
       h
@@ -760,8 +760,8 @@ describe("agent MCP caller authorization policy", () => {
     await expect(invoke("list_passive_lead_notes")).rejects.toThrow();
     workspace.untrustedSource = false;
     await h.agentManager.setSessionCoordinationRole(promoted.id, "worker", () => true);
-    await expect(invoke("get_own_context_status")).rejects.toThrow();
-    await expect(invoke("list_passive_lead_notes")).rejects.toThrow();
+    await expect(invoke("get_own_context_status")).resolves.toMatchObject({ structuredContent: { provider: "claude" } });
+    await expect(invoke("list_passive_lead_notes")).resolves.toMatchObject({ structuredContent: { notes: [{ text: "Only this fork" }] } });
   });
 
   it("switches project roles in place and clears obsolete parent routing", async () => {
