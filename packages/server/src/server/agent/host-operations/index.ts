@@ -501,6 +501,7 @@ export function createHostResolver(input: {
   hosts: () => ToolHosts;
   callerAgentId?: string;
   hasAuthenticatedProjectLead?: () => Promise<boolean>;
+  hasAuthenticatedArchiveCaller?: () => Promise<boolean>;
   /** The destination can't see the caller, so its background and mode defaults resolve before routing. */
   caller: () => (BackgroundCaller & { provider: string; currentModeId: string | null }) | null;
   callerPolicy: Pick<
@@ -566,10 +567,8 @@ export function createHostResolver(input: {
       return use(async (client) =>
         action({
           async archiveAgent(args) {
-            if (!input.callerAgentId || !(await input.hasAuthenticatedProjectLead?.())) {
-              throw new PaseoToolInputError(
-                "Remote archiving requires the authenticated managing Lead.",
-              );
+            if (!input.callerAgentId || !(await input.hasAuthenticatedArchiveCaller?.())) {
+              throw new PaseoToolInputError("Remote archiving requires an authenticated project session.");
             }
             const agentId = z.string().uuid().parse(args.agentId);
             await client.archiveAgent(agentId, {

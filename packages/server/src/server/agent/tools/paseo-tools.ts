@@ -1027,6 +1027,7 @@ function createToolCatalog(
     caller: () => resolveCallerAgent(),
     callerPolicy,
     hasAuthenticatedProjectLead: () => authenticatedProjectLeadForDelegation(),
+    hasAuthenticatedArchiveCaller: () => authenticatedProjectParticipant(),
     lockedCwd: callerContext?.lockedCwd,
     hosts: () => {
       if (!options.hosts) throw new Error("Connected hosts are not configured");
@@ -5741,7 +5742,7 @@ function createToolCatalog(
     {
       title: "Archive agent",
       description:
-        "Archive one session without deleting its history. For a local agent, use the full ID of its inactive descendant; the caller's coordination role does not matter. For a connected host, pass its exact serverId and agent ID. Never use this to stop work.",
+        "Archive one session without deleting its history. Use the full ID of the caller's inactive worker; the caller's coordination role does not matter. For a connected host, also pass its exact serverId. Never use this to stop work.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
         serverId: z

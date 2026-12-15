@@ -287,6 +287,41 @@ const createArgs = {
   initialPrompt: "Summarize",
 };
 
+test("remote worker archive forwards the bound session instead of checking the Lead role", async () => {
+  const { client } = await olderHost();
+  const archive = vi.spyOn(client, "archiveAgent").mockResolvedValue({
+    archivedAt: "2026-12-15T00:00:00.000Z",
+  });
+  const role = vi.fn(async () => false);
+  let participant = true;
+  const resolver = createHostResolver({
+    serverId: "origin",
+    callerAgentId: "caller",
+    caller: () => visibleCodexCaller,
+    hasAuthenticatedProjectLead: role,
+    hasAuthenticatedArchiveCaller: async () => participant,
+    callerPolicy: {
+      assertMutableLabels() {},
+      async assertLineage() {},
+      async assertWithinCeiling() {},
+    },
+    local: {} as HostOperations,
+    hosts: () => ({
+      directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+      use: (_serverId, action) => action(client),
+    }),
+  });
+  const agentId = "abc123ab-1234-4234-8234-abc123abc123";
+  const invoke = () =>
+    resolver.use("srv_older", (host) => host.archiveAgent!({ agentId }, {} as never));
+  await expect(invoke()).resolves.toMatchObject({ structuredContent: { success: true } });
+  expect(archive).toHaveBeenCalledWith(agentId, { leadId: "caller", serverId: "origin" });
+  participant = false;
+  await expect(invoke()).rejects.toThrow("authenticated project session");
+  expect(archive).toHaveBeenCalledTimes(1);
+  expect(role).not.toHaveBeenCalled();
+});
+
 test("a visible caller still creates agents on a host without background agents", async () => {
   const { client, socket } = await olderHost();
   const creating = resolverFor(client, visibleCodexCaller).use("srv_older", (host) =>
