@@ -3658,14 +3658,6 @@ export class ACPAgentSession implements AgentSession, ACPClient {
 
   async requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
     const isChooser = isACPChooserRequest(params.options);
-    const observed = this.toolCalls.get(params.toolCall.toolCallId);
-    if (this.usageProvider === "cursor" && !isChooser && params.toolCall.kind !== "switch_mode" &&
-        this.activeForegroundTurnId && params.sessionId === this.sessionId &&
-        observed?.status !== "completed" && observed?.status !== "failed" && !this.closed &&
-        this.cursorApprovalMode() === "auto_review") {
-      const once = params.options.find(option => option.kind === "allow_once");
-      if (once) return { outcome: { outcome: "selected", optionId: once.optionId } };
-    }
     if (this.isTerminalCursorShellPermission(params, isChooser))
       return { outcome: { outcome: "cancelled" } };
     const shellDecision =
@@ -3677,6 +3669,21 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     if (nativeReview?.kind === "approve")
       return { outcome: { outcome: "selected", optionId: nativeReview.option.optionId } };
 
+    const observed = this.toolCalls.get(params.toolCall.toolCallId);
+    if (this.usageProvider === "cursor" && !isChooser && params.toolCall.kind !== "switch_mode" &&
+        this.activeForegroundTurnId && params.sessionId === this.sessionId &&
+        observed?.status !== "completed" && observed?.status !== "failed" && !this.closed &&
+        this.cursorApprovalMode() === "auto_review") {
+      const once = params.options.find(option => option.kind === "allow_once");
+      if (once) {
+        if (params.toolCall.kind === "execute") {
+          if (this.reviewedNativeShellIds.has(params.toolCall.toolCallId))
+            return { outcome: { outcome: "cancelled" } };
+          this.reviewedNativeShellIds.add(params.toolCall.toolCallId);
+        }
+        return { outcome: { outcome: "selected", optionId: once.optionId } };
+      }
+    }
     return this.finishAcpPermissionReview(params, isChooser, nativeReview?.reason);
   }
 

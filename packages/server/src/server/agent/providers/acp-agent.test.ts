@@ -1726,12 +1726,8 @@ describe("ACPAgentSession Zed parity", () => {
       expect(pending).toHaveLength(0);
       await expect(late).resolves.toEqual({ outcome: { outcome: "cancelled" } });
 
-      const newCall = request("tool-2");
-      const [card] = session.getPendingPermissions();
-      expect(card).toBeDefined();
-      await session.respondToPermission(card!.id, { behavior: "deny" });
-      await expect(newCall).resolves.toEqual({
-        outcome: { outcome: "selected", optionId: "reject" },
+      await expect(request("tool-2")).resolves.toEqual({
+        outcome: { outcome: "selected", optionId: "once" },
       });
     },
   );
@@ -1751,7 +1747,7 @@ describe("ACPAgentSession Zed parity", () => {
     "no-allow-once",
     "wrong-session",
     "stale-turn",
-  ] as const)("reviews only exact inert native shell reads in Cursor: %s", async (scenario) => {
+  ] as const)("uses only single-use Cursor approval in the current session: %s", async (scenario) => {
     const cwd = "/tmp/paseo-acp-test";
     const config = withRuntimePaseoMcpServer({
       config: { provider: "acp", cwd },
@@ -1800,7 +1796,7 @@ describe("ACPAgentSession Zed parity", () => {
       ],
     };
     const automatic =
-      process.platform === "darwin" && ["verified-pwd", "verified-ls"].includes(scenario);
+      !["manual", "no-allow-once", "wrong-session", "stale-turn"].includes(scenario);
     const response = session.requestPermission(request);
     const [card] = session.getPendingPermissions();
     if (!automatic) {
