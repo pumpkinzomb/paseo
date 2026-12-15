@@ -177,16 +177,28 @@ export async function resolveRegisteredReadRoot(
 const readPin = (root: string, physical: string, stat: FileStat) =>
   JSON.stringify([root, physical, stat.dev, stat.ino]);
 
+export async function resolvePinnedWorkspace(
+  deps: Parameters<typeof resolveRegisteredReadRoot>[0],
+  scope: Parameters<typeof resolveRegisteredReadRoot>[1],
+) {
+  const root = await resolveRegisteredReadRoot(deps, scope);
+  const chain = await pathChain(root, []);
+  if ((await resolveRegisteredReadRoot(deps, scope)) !== root)
+    throw Error("The delegated workspace changed during approval.");
+  const { dev, ino } = chain.info;
+  return {
+    root: chain.path,
+    identity: { dev: Number(dev), ino: Number(ino) },
+    pin: readPin(root, chain.path, chain.info),
+  };
+}
+
 export async function captureDelegatedWorkspaceReadPin(
   deps: Parameters<typeof resolveRegisteredReadRoot>[0],
   scope: Parameters<typeof resolveRegisteredReadRoot>[1],
 ): Promise<string> {
   try {
-    const root = await resolveRegisteredReadRoot(deps, scope);
-    const chain = await pathChain(root, []);
-    if ((await resolveRegisteredReadRoot(deps, scope)) !== root)
-      throw Error("The delegated workspace changed during approval.");
-    return readPin(root, chain.path, chain.info);
+    return (await resolvePinnedWorkspace(deps, scope)).pin;
   } catch (error) {
     sanitizeFsError(error);
   }

@@ -812,8 +812,8 @@ export class AgentStorage {
     const checkpoint = LeadContextCheckpointSchema.parse(input);
     await this.queueRecordMutation(agentId, (record) => {
       assertCurrent();
-      if (!record || !isUnownedLead(record) || record.archivedAt)
-        throw new Error("Lead conversation is not available.");
+      if (!record || record.internal || record.owner || record.background || record.archivedAt)
+        throw new Error("Conversation is not available.");
       return { ...record, leadContextCheckpoint: checkpoint };
     });
     if (this.cache.get(agentId)?.leadContextCheckpoint?.savedAt !== checkpoint.savedAt)

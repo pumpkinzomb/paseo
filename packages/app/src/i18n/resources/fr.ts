@@ -1569,9 +1569,9 @@ export const fr: TranslationResources = {
       },
       workerDelegation: {
         title: "Délégation des tâches",
-        info: "Autorise les responsables de projet authentifiés sur des hôtes connectés à lancer des agents Codex avec un droit d’écriture dans ce projet.",
-        toggle: "Autoriser Codex à modifier le projet",
-        hint: "Limité à l’espace de travail sélectionné. L’accès au réseau ou à un périmètre plus large nécessite une approbation. La désactivation empêche les nouvelles autorisations.",
+        info: "Les agents connectés peuvent lancer des agents Codex, examiner les demandes déléguées et archiver les agents inactifs.",
+        toggle: "Autoriser la délégation et la modification de fichiers",
+        hint: "Les agents disposant du droit d’écriture peuvent exécuter des commandes shell, modifier des fichiers et supprimer des dossiers avec leur contenu dans ce projet sur ce Mac.",
         saveError: "Impossible d’enregistrer l’autorisation de l’agent du projet.",
       },
       accountRollover: {

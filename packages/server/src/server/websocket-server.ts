@@ -37,9 +37,12 @@ import { ensureAgentLoaded, loadAgentHistory } from "./agent/agent-loading.js";
 import { writeUploadedImage } from "./file-upload/index.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import {
-  captureDelegatedWorkspaceReadPin,
   inspectDelegatedWorkspaceFiles,
+  resolvePinnedWorkspace,
 } from "./agent/tools/delegated-workspace-files.js";
+import { runReviewedMacWorkspaceCommand } from "./agent/providers/workspace-command-review.js";
+import { applyProjectFileAction } from "./agent/tools/delegated-workspace-edit.js";
+import { allowsProjectWorker } from "./agent/project-worker-delegation.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { ProjectLeadReports } from "./agent/project-lead-reports.js";
 import { isPersonalMemoryLead, OwnerMemory } from "./agent/owner-memory.js";
@@ -2997,6 +3000,10 @@ export class VoiceAssistantWebSocketServer {
         workspaceCleanupPreview: true,
         delegatedWorkspaceFiles: true,
         linkedWorkspaceFiles: true,
+        roleIndependentWorkspaceRead: true,
+        projectWorkspaceEdit: process.platform === "darwin",
+        projectWorkspaceCommand: process.platform === "darwin",
+        agentWorkRole: true,
         delegatedWorkspaceEdit: process.platform === "darwin",
         delegatedWorkspaceScriptStart: true,
         workspaceTaskCompletion: true,
@@ -4025,23 +4032,34 @@ export class VoiceAssistantWebSocketServer {
     activeConnection: SessionConnection,
     message: Extract<WSInboundMessage, { type: "session" }>,
   ): Promise<void> {
-    if (message.message.type === "workspace.linked.files.request") {
+    if (message.message.type === "workspace.linked.files.request" ||
+        message.message.type === "workspace.linked.command.request" ||
+        message.message.type === "workspace.linked.files.edit.request") {
       const request = message.message;
       const { session } = activeConnection;
       const conduit = session.getHostSourceId();
       const parts = conduit.split(":");
       await session.delivery.request(ws, request, async () => {
-        const failure = () =>
+        const denied = new Error("Protected workspace access is required.");
+        const failure = (reason: unknown) => {
+          const editing = request.type !== "workspace.linked.files.request";
+          const running = request.type === "workspace.linked.command.request";
+          const conflict = reason instanceof Error &&
+            /SHA-256 does not match|changed before commit|without overwriting/.test(reason.message);
+          const code = reason === denied ? "permission_denied"
+            : running ? "workspace_command_error"
+            : conflict ? "file_conflict" : "workspace_file_error";
+          const error = code === "permission_denied"
+            ? (editing ? "The connected host needs write access and active project delegation."
+              : "Current protected workspace read access is required.")
+            : running ? "Command outcome unavailable. Inspect the destination workspace before retrying."
+            : conflict ? "File changed or already exists. Read the current version before editing."
+            : "Check the registered workspace, relative path and file state before retrying.";
           void session.delivery.reply({
             type: "rpc_error",
-            payload: {
-              requestId: request.requestId,
-              requestType: request.type,
-              code: "permission_denied",
-              error:
-                "Current protected workspace read access and an active managed Lead are required.",
-            },
+            payload: { requestId: request.requestId, requestType: request.type, code, error },
           });
+        };
         const assertRoute = () => {
           const parent = this.hostChannelParents.get(ws);
           const transport = parent && this.socketIdentities.get(parent);
@@ -4050,35 +4068,22 @@ export class VoiceAssistantWebSocketServer {
             (transport.securityMode === "protected" ||
               transport.tls === true ||
               (transport.transport === "direct" && transport.peer !== "external"));
-          if (
-            !parent ||
-            parent.readyState !== 1 ||
-            !protectedTransport ||
-            this.connectionLifecycle !== "accepting" ||
-            !(ws instanceof VirtualHostSocket) ||
-            ws.readyState !== 1 ||
-            this.sessions.get(ws) !== activeConnection ||
-            !session.isRouted() ||
-            session.getHostSourceId() !== conduit ||
-            !session.allowsInbound(request) ||
-            parts.length !== 4 ||
-            parts[0] !== "route" ||
-            parts[3] !== "mcp"
-          )
-            throw Error("Protected admitted read route required");
+          if (!parent || parent.readyState !== 1 || !protectedTransport ||
+              this.connectionLifecycle !== "accepting" ||
+              !(ws instanceof VirtualHostSocket) || ws.readyState !== 1 ||
+              this.sessions.get(ws) !== activeConnection || !session.isRouted() ||
+              session.getHostSourceId() !== conduit || !session.allowsInbound(request) ||
+              parts.length !== 4 || parts[0] !== "route" || parts[3] !== "mcp")
+            throw denied;
         };
         const assertLead = async () => {
+          // Old callers still pin their read to a specific Lead. New ones use the route permission.
+          if (!("leadId" in request) || !request.leadId) return assertRoute();
           const stored = await this.agentStorage.get(request.leadId);
           const lead = this.agentManager.getAgent(request.leadId) ?? stored;
-          if (
-            !stored ||
-            stored.archivedAt ||
-            !lead ||
-            lead.owner ||
-            !isIndependentLead(lead) ||
-            lead.workspaceId !== request.workspaceId
-          )
-            throw Error("The exact active destination Lead is required");
+          if (!stored || stored.archivedAt || !lead || lead.owner ||
+              !isIndependentLead(lead) || lead.workspaceId !== request.workspaceId)
+            throw denied;
           assertRoute();
         };
         try {
@@ -4090,27 +4095,62 @@ export class VoiceAssistantWebSocketServer {
           };
           const { projectId, workspaceId } = request;
           const scope = { projectId, workspaceId };
+          const assertProjectWrite = () => {
+            assertRoute();
+            if (!allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId))
+              throw denied;
+          };
+          if (request.type !== "workspace.linked.files.request") assertProjectWrite();
+          const { root, identity, pin } = await resolvePinnedWorkspace(regs, scope);
+          if (request.type === "workspace.linked.command.request") {
+            assertProjectWrite();
+            const result = await runReviewedMacWorkspaceCommand({
+              workspaceRoot: root,
+              cwd: root,
+              expectedProjectIdentity: identity,
+              command: request.command,
+              ownerAuthorizedWorkspace: () => {
+                try {
+                  assertProjectWrite();
+                  return true;
+                } catch {
+                  return false;
+                }
+              },
+            });
+            assertProjectWrite();
+            void session.delivery.reply({
+              type: "workspace.linked.command.response",
+              payload: { requestId: request.requestId, ...scope, result },
+            });
+            return;
+          }
           const signal = AbortSignal.timeout(10_000);
-          const pin = await captureDelegatedWorkspaceReadPin(regs, scope);
-          const result = await inspectDelegatedWorkspaceFiles(
-            {
+          if (request.type === "workspace.linked.files.edit.request") {
+            const result = await applyProjectFileAction({
               ...regs,
               signal,
               assertGrant: () => {
-                assertRoute();
+                assertProjectWrite();
                 return pin;
               },
-            },
-            scope,
-            request.query,
-          );
+            }, scope, request.query);
+            void session.delivery.reply({
+              type: "workspace.linked.files.edit.response",
+              payload: { requestId: request.requestId, ...scope, result },
+            });
+            return;
+          }
+          const result = await inspectDelegatedWorkspaceFiles({
+            ...regs, signal, assertGrant: () => { assertRoute(); return pin; },
+          }, scope, request.query);
           await assertLead();
           void session.delivery.reply({
             type: "workspace.linked.files.response",
             payload: { requestId: request.requestId, ...scope, result },
           });
-        } catch {
-          failure();
+        } catch (error) {
+          failure(error);
         }
       });
       return;

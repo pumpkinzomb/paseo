@@ -1532,9 +1532,9 @@ export const zhCN: TranslationResources = {
       },
       workerDelegation: {
         title: "工作委派",
-        info: "允许已认证的项目负责人从已连接的主机启动可写入此项目的 Codex 工作代理。",
-        toggle: "允许 Codex 编辑项目",
-        hint: "仅限所选工作区。访问网络或更大范围仍需审批。关闭后不再授予新的权限。",
+        info: "已连接的代理可以启动 Codex 工作代理、审核委派的请求并归档空闲的工作代理。",
+        toggle: "允许项目委派和文件更改",
+        hint: "有写入权限的代理可在此 Mac 的项目工作区中运行 Shell 命令、修改文件并删除文件夹及其内容。",
         saveError: "无法保存项目工作代理权限。",
       },
       accountRollover: {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useShallow } from "zustand/shallow";
 import {
-  isIndependentLead,
+  isActiveProjectAgent,
   readRemoteProjectLeads,
   REMOTE_PROJECT_LEADS_KEY,
 } from "@getpaseo/protocol/project-lead-links";
@@ -14,7 +14,7 @@ export function useLinkedRemoteApprovals(serverId: string, agentId: string, read
     if (readOnly) return undefined;
     const session = state.sessions[serverId];
     const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
-    return agent && isIndependentLead(agent)
+    return agent && isActiveProjectAgent(agent)
       ? agent.metadata?.[REMOTE_PROJECT_LEADS_KEY]
       : undefined;
   });

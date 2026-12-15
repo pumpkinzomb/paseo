@@ -1607,9 +1607,9 @@ export const en = {
       },
       workerDelegation: {
         title: "Worker delegation",
-        info: "Allows authenticated project leads on connected hosts to start Codex workers with project write access.",
-        toggle: "Allow Codex project edits",
-        hint: "Only the selected workspace. Network and broader access still require approval. Switching off stops new grants.",
+        info: "Connected project agents can start Codex workers, review delegated requests and archive inactive workers.",
+        toggle: "Allow project delegation and file changes",
+        hint: "Agents with write access can run shell commands, change files and delete folders with their contents in this project’s workspaces on this Mac.",
         saveError: "Could not save the project worker permission.",
       },
       accountRollover: {

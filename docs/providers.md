@@ -137,26 +137,14 @@ model; it does not override the model list returned by a resolver.
 
 ### Paseo review for Cursor
 
-Cursor ACP sessions default to Paseo's **Auto review** approval control. Use
-**Manual review** on the session to surface Cursor's permission requests.
-Auto review uses a current, exact tool identity and the effective task policy,
-including existing exact grants for connected MCP tools. A same-host project Lead
-linked by the owner uses automatic admission by default for eligible Paseo built-ins
-and existing exact connector grants. This does not grant a new file, write, execution,
-or connector capability. Unlinking removes the linked-Lead admission, and Manual
-review remains available. If an eligible request is still pending, its linked manager
-can list and resolve that exact request without changing its input or saving a Cursor
-“Always allow” grant.
-
-For ordinary already-authorized local file work in Auto review, use the guarded
-workspace tool with `fileAction`: list, read, create, replace, copy, or delete.
-This reuses the active project authorization instead of asking Cursor to run a
-native shell command. Manual review does not inject this automatic routing.
-In-scope searches, builds, and other eligible actions can use its existing
-command input rather than accepting opaque provider-native calls. Vendor-native actions without
-verified targets or enforced execution boundaries, unknown tools, user choices and mode
-changes are not auto-accepted. This does not extend permissions to another host or provider.
-Cursor's legacy blanket Auto Accept setting is not used by this review path.
+Cursor ACP sessions default to **Auto approve** (`auto_review`). A live turn
+selects **Allow once** for native tools and MCP calls without waiting for a
+separate tool identity or a Lead link. This includes shell commands, edits and
+external connectors. It does not save **Always allow**. Mode switches, questions,
+and requests without a one-time option remain interactive. **Manual review**
+keeps the per-call prompt. Explicit unattended deny policies and destination
+host permissions still apply. The selected provider mode determines which
+tools Cursor offers.
 
 ### Permanent native history removal
 

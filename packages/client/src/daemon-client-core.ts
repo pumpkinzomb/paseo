@@ -4257,10 +4257,14 @@ export class DaemonClientCore {
     updates: {
       name?: string;
       labels?: Record<string, string>;
+      workRole?: { kind: "lead" } | { kind: "worker"; parentAgentId: string };
       projectLeadLink?: { projectLeadId: string; serverId?: string; linked: boolean };
     },
   ): Promise<void> {
     const features = this.lastServerInfoMessage?.features;
+    if (
+      updates.workRole && !features?.agentWorkRole
+    ) throw new Error("Update the destination host to change agent roles.");
     if (
       updates.projectLeadLink &&
       (features?.projectLeadLinks !== true ||
@@ -4270,6 +4274,7 @@ export class DaemonClientCore {
     const requestId = this.createRequestId();
     const message = this.codec.parseInbound({
       type: "update_agent_request",
+      ...(updates.workRole ? { workRole: updates.workRole } : {}),
       ...(updates.projectLeadLink ? { projectLeadLink: updates.projectLeadLink } : {}),
       agentId,
       ...(updates.name !== undefined ? { name: updates.name } : {}),
@@ -9883,6 +9888,28 @@ export class DaemonClientCore {
     return this.sendNamespacedCorrelatedSessionRequest<"workspace.linked.files.response">({
       message: { type: "workspace.linked.files.request", ...input },
       timeout: 15_000,
+    });
+  }
+
+  async runLinkedWorkspaceCommand(
+    input: Omit<Extract<SessionInboundMessage, { type: "workspace.linked.command.request" }>, "type" | "requestId">,
+  ) {
+    if (!this.lastServerInfoMessage?.features?.projectWorkspaceCommand)
+      throw new Error("The destination requires a Mac with project command support.");
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.linked.command.response">({
+      message: { type: "workspace.linked.command.request", ...input },
+      timeout: 45_000,
+    });
+  }
+
+  async editLinkedWorkspaceFile(
+    input: Omit<Extract<SessionInboundMessage, { type: "workspace.linked.files.edit.request" }>, "type" | "requestId">,
+  ) {
+    if (!this.lastServerInfoMessage?.features?.projectWorkspaceEdit)
+      throw new Error("Update the connected host to support shared project edits.");
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.linked.files.edit.response">({
+      message: { type: "workspace.linked.files.edit.request", ...input },
+      timeout: 25_000,
     });
   }
 

@@ -30,6 +30,18 @@ export function readProjectLeadIds(value: unknown): string[] {
     : [];
 }
 
+/** Work assignment never changes whether a project conversation can coordinate work. */
+export function isActiveProjectAgent(record: {
+  workspaceId?: string;
+  archivedAt?: string | Date | null;
+  internal?: boolean;
+  background?: boolean;
+  owner?: unknown;
+}): boolean {
+  return Boolean(record.workspaceId && !record.owner && !record.internal &&
+    !record.background && !record.archivedAt);
+}
+
 export function isIndependentLead(record: {
   labels: Record<string, string>;
   archivedAt?: string | Date | null;

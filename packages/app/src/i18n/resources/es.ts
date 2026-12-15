@@ -1576,9 +1576,9 @@ export const es: TranslationResources = {
       },
       workerDelegation: {
         title: "Delegación de tareas",
-        info: "Permite que responsables de proyecto autenticados en equipos conectados inicien agentes de Codex con permiso de escritura en este proyecto.",
-        toggle: "Permitir que Codex edite el proyecto",
-        hint: "Solo en el espacio de trabajo seleccionado. La red y el acceso más amplio requieren aprobación. Al desactivar esta opción no se conceden nuevos permisos.",
+        info: "Los agentes conectados pueden iniciar agentes de Codex, revisar solicitudes delegadas y archivar agentes inactivos.",
+        toggle: "Permitir delegación y cambios de archivos",
+        hint: "Los agentes con permiso de escritura pueden ejecutar comandos de shell, cambiar archivos y eliminar carpetas con su contenido en este proyecto del Mac.",
         saveError: "No se pudo guardar el permiso del agente del proyecto.",
       },
       accountRollover: {

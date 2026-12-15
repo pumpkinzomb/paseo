@@ -3,6 +3,8 @@ import CryptoKit
 import Darwin
 
 struct Request: Decodable {
+  let action: String?
+  let destination: [String]?
   let root: String
   let rootDev: String
   let rootIno: String
@@ -75,7 +77,7 @@ func edit(_ q: Request) throws -> String {
   guard q.root.hasPrefix("/"), q.root.range(of: "[\\u{0}]", options: .literal) == nil,
     q.parts.count > 0, q.parts.count <= 48, q.parts.allSatisfy(valid),
     q.expectedSha256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-    !q.before.isEmpty, q.before != q.after, q.before.utf8.count <= maxSnippet, q.after.utf8.count <= maxSnippet,
+    (q.action != nil || (!q.before.isEmpty && q.before != q.after)), q.before.utf8.count <= maxSnippet, q.after.utf8.count <= maxSnippet,
     text(Data(q.before.utf8)), text(Data(q.after.utf8)) else { throw EditError("Invalid exact edit request") }
   var descriptors: [Int32] = []
   defer { for fd in descriptors.reversed() { close(fd) } }
@@ -93,6 +95,45 @@ func edit(_ q: Request) throws -> String {
     parent = next
   }
   let name = q.parts.last!
+  func recheckPath() throws {
+    guard same(root, try named(AT_FDCWD, q.root)) else { throw EditError("Project changed") }
+    for (index, piece) in q.parts.dropLast().enumerated() {
+      guard same(try named(descriptors[index], piece), try stamp(descriptors[index + 1])) else {
+        throw EditError("The workspace path changed")
+      }
+    }
+  }
+  func admit() throws {
+    print("ready")
+    fflush(stdout)
+    guard readLine() == "commit" else { throw EditError("Authorization ended before commit") }
+    try recheckPath()
+  }
+  func create(_ data: Data, _ parts: [String]) throws -> String {
+    guard !parts.isEmpty, parts.count <= 48, parts.allSatisfy(valid) else { throw EditError("Invalid destination") }
+    var dir = rootFD
+    for piece in parts.dropLast() {
+      let next = openat(dir, piece, O_RDONLY | O_DIRECTORY | flags)
+      guard next >= 0 else { throw EditError("Invalid destination folder") }
+      descriptors.append(next)
+      guard try stamp(next).st_dev == root.st_dev else { throw EditError("Destination mount changed") }
+      dir = next
+    }
+    let temp = ".paseo-create-" + UUID().uuidString
+    let fd = openat(dir, temp, O_WRONLY | O_CREAT | O_EXCL | flags, 0o600)
+    guard fd >= 0 else { throw EditError("Cannot stage new file") }
+    defer { close(fd); _ = unlinkat(dir, temp, 0) }
+    try writeAll(fd, data)
+    guard fsync(fd) == 0, same(try stamp(fd), try named(dir, temp)),
+      renameatx_np(dir, temp, dir, parts.last!, UInt32(RENAME_EXCL)) == 0 else {
+      throw EditError("Cannot create file without overwriting an existing path")
+    }
+    return hash(data)
+  }
+  if q.action == "create" {
+    try admit()
+    return try create(Data(q.after.utf8), q.parts)
+  }
   let oldFD = openat(parent, name, O_RDONLY | O_NONBLOCK | flags)
   guard oldFD >= 0 else { throw EditError("Edit requires an existing regular file, not a link") }
   descriptors.append(oldFD)
@@ -100,13 +141,40 @@ func edit(_ q: Request) throws -> String {
   guard old.st_mode & 0o200 != 0 else { throw EditError("The source file is not writable") }
   let original = try contents(oldFD, old, root)
   guard hash(original) == q.expectedSha256 else { throw EditError("Expected file SHA-256 does not match; read the current file first") }
-  let needle = Data(q.before.utf8)
-  guard let match = original.range(of: needle), original.range(of: needle, in: (match.lowerBound + 1)..<original.count) == nil else {
-    throw EditError("The source snippet must match exactly once")
-  }
   var replacement = original
-  replacement.replaceSubrange(match, with: q.after.utf8)
-  guard !replacement.isEmpty, replacement.count <= maxFile else { throw EditError("Edited source text would be empty or exceed the size limit") }
+  switch q.action {
+  case "copy", "delete":
+    try admit()
+    guard sameContentStamp(old, try named(parent, name)), hash(try contents(oldFD, old, root)) == q.expectedSha256 else {
+      throw EditError("File changed before commit")
+    }
+    if q.action == "copy" { return try create(original, q.destination ?? []) }
+    let tomb = ".paseo-delete-" + UUID().uuidString
+    guard renameatx_np(parent, name, parent, tomb, UInt32(RENAME_EXCL)) == 0 else {
+      throw EditError("Cannot stage deletion")
+    }
+    do {
+      guard sameContentStamp(old, try named(parent, tomb)),
+        hash(try contents(oldFD, old, root)) == q.expectedSha256,
+        unlinkat(parent, tomb, 0) == 0 else { throw EditError("Changed during deletion") }
+    } catch {
+      if renameatx_np(parent, tomb, parent, name, UInt32(RENAME_EXCL)) != 0 {
+        throw EditError("Inspect retained file " + tomb)
+      }
+      throw error
+    }
+    return q.expectedSha256
+  case "replace":
+    replacement = Data(q.after.utf8)
+  case nil:
+    let needle = Data(q.before.utf8)
+    guard let match = original.range(of: needle), original.range(of: needle, in: (match.lowerBound + 1)..<original.count) == nil else {
+      throw EditError("The source snippet must match exactly once")
+    }
+    replacement.replaceSubrange(match, with: q.after.utf8)
+    guard !replacement.isEmpty, replacement.count <= maxFile else { throw EditError("Edited source text would be empty or exceed the size limit") }
+  default: throw EditError("Unknown file action")
+  }
   let scratchName = ".paseo-edit-" + UUID().uuidString.lowercased()
   guard mkdirat(parent, scratchName, 0o700) == 0 else { throw EditError("Could not allocate private edit staging") }
   var shouldKeepScratch = false

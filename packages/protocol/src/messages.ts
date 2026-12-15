@@ -1328,6 +1328,10 @@ export const UpdateAgentRequestMessageSchema = z.object({
   agentId: z.string(),
   name: z.string().optional(),
   labels: z.record(z.string(), z.string()).optional(),
+  workRole: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("lead") }),
+    z.strictObject({ kind: z.literal("worker"), parentAgentId: z.string().trim().min(1) }),
+  ]).optional(),
   projectLeadLink: z
     .object({
       projectLeadId: z.string().min(1).max(160),
@@ -2561,6 +2565,52 @@ export const DelegatedWorkspaceEditResponseSchema = z.strictObject({
     result: DelegatedWorkspaceEditResultSchema,
   }),
 });
+export const LinkedWorkspaceCommandRequestSchema = z.strictObject({
+  type: z.literal("workspace.linked.command.request"),
+  requestId: z.string().min(1).max(256),
+  projectId: delegatedOperationAtom,
+  workspaceId: delegatedOperationAtom,
+  command: z.string().trim().min(1).max(8192),
+});
+export const LinkedWorkspaceCommandResponseSchema = z.strictObject({
+  type: z.literal("workspace.linked.command.response"),
+  payload: z.strictObject({
+    requestId: z.string(),
+    projectId: delegatedOperationAtom,
+    workspaceId: delegatedOperationAtom,
+    result: z.strictObject({
+      output: z.string().max(8400),
+      exitCode: z.number().int().nullable(),
+      truncated: z.boolean(),
+      boundary: z.literal("workspace"),
+    }),
+  }),
+});
+export const LinkedWorkspaceEditRequestSchema = z.strictObject({
+  type: z.literal("workspace.linked.files.edit.request"),
+  requestId: z.string().min(1).max(256),
+  projectId: delegatedOperationAtom,
+  workspaceId: delegatedOperationAtom,
+  query: z.discriminatedUnion("action", [
+    z.strictObject({ action: z.literal("create"), path: z.string().min(1).max(512), text: z.string().max(4096) }),
+    z.strictObject({ action: z.literal("replace"), path: z.string().min(1).max(512), text: z.string().max(4096), expectedSha256: z.string().regex(/^[a-f0-9]{64}$/) }),
+    z.strictObject({ action: z.literal("copy"), path: z.string().min(1).max(512), destination: z.string().min(1).max(512), expectedSha256: z.string().regex(/^[a-f0-9]{64}$/) }),
+    z.strictObject({ action: z.literal("delete"), path: z.string().min(1).max(512), expectedSha256: z.string().regex(/^[a-f0-9]{64}$/) }),
+  ]),
+});
+export const LinkedWorkspaceEditResponseSchema = z.strictObject({
+  type: z.literal("workspace.linked.files.edit.response"),
+  payload: z.strictObject({
+    requestId: z.string(),
+    projectId: delegatedOperationAtom,
+    workspaceId: delegatedOperationAtom,
+    result: z.strictObject({
+      action: z.enum(["create", "replace", "copy", "delete"]),
+      path: z.string(),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    }),
+  }),
+});
 export const DelegatedWorkspaceFilesQuerySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("list"),
@@ -2609,7 +2659,7 @@ export const LinkedWorkspaceFilesRequestSchema = z.strictObject({
   requestId: z.string().min(1).max(256),
   projectId: delegatedOperationAtom,
   workspaceId: delegatedOperationAtom,
-  leadId: z.uuid(),
+  leadId: z.uuid().optional(),
   query: DelegatedWorkspaceFilesQuerySchema,
 });
 export const DelegatedWorkspaceFilesResponseSchema = z.strictObject({
@@ -5378,6 +5428,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCleanupPreviewRequestSchema,
   DelegatedWorkspaceFilesRequestSchema,
   LinkedWorkspaceFilesRequestSchema,
+  LinkedWorkspaceEditRequestSchema,
+  LinkedWorkspaceCommandRequestSchema,
   RemoteWorkspaceTaskProofRequestSchema,
   RemoteWorkspaceTaskDispatchRequestSchema,
   RemoteWorkspaceTaskOutcomesSubscribeRequestSchema,
@@ -6157,6 +6209,10 @@ export const ServerInfoStatusPayloadSchema = z
         delegatedWorkspaceFiles: z.boolean().optional(),
         remoteWorkspaceTaskProof: z.boolean().optional(),
         linkedWorkspaceFiles: z.boolean().optional(),
+        roleIndependentWorkspaceRead: z.boolean().optional(),
+        projectWorkspaceEdit: z.boolean().optional(),
+        projectWorkspaceCommand: z.boolean().optional(),
+        agentWorkRole: z.boolean().optional(),
         remoteWorkspaceTaskOutcomes: z.boolean().optional(),
         delegatedWorkspaceEdit: z.boolean().optional(),
         delegatedWorkspaceScriptStart: z.boolean().optional(),
@@ -10130,6 +10186,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCleanupPreviewResponseSchema,
   DelegatedWorkspaceFilesResponseSchema,
   LinkedWorkspaceFilesResponseSchema,
+  LinkedWorkspaceEditResponseSchema,
+  LinkedWorkspaceCommandResponseSchema,
   RemoteWorkspaceTaskProofResponseSchema,
   RemoteWorkspaceTaskDispatchResponseSchema,
   RemoteWorkspaceTaskOutcomesSubscribeResponseSchema,

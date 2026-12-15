@@ -33,6 +33,7 @@ test("linking allows deeper independent leads but prevents multiple parents and 
   };
   const records = [a, b, c, worker];
   const link = (projectLeadId: string) => ({ projectLeadId, linked: true });
+  expect(planProjectLeadLink(worker, records, link("c"))).toEqual(["c"]);
   expect(planProjectLeadLink(a, records, link("c"))).toEqual(["b", "c"]);
   expect(planProjectLeadLink(a, records, link("b"))).toEqual(["b"]);
   expect(() => planProjectLeadLink(a, records, link("worker"))).toThrow("independent");

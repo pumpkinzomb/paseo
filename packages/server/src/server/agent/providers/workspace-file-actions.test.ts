@@ -31,6 +31,16 @@ test.skipIf(process.platform !== "darwin")("runs six ordinary file operations th
     expect((await run({ action: "delete", path: "b.txt" })).exitCode).toBe(0);
     await expect(fs.access(path.join(root, "b.txt"))).rejects.toMatchObject({code:"ENOENT"});
     await expect(fs.access(path.join(root, "never-created"))).rejects.toMatchObject({code:"ENOENT"});
+    for (const path of [".", "./", "/", "../x", "safe/..", ".git", "safe/.ssh", "a//b"])
+      expect(() => compileWorkspaceFileAction({ action: "deleteDirectory", path, recursive: true })).toThrow();
+    await fs.mkdir(path.join(root, "parent/keep"), { recursive: true });
+    await fs.symlink("parent", path.join(root, "alias"));
+    expect((await run({ action: "deleteDirectory", path: "alias/keep", recursive: true })).exitCode).not.toBe(0);
+    expect((await run({ action: "deleteDirectory", path: "parent/keep" })).exitCode).toBe(0);
+    const odd = "parent/it's $(touch never-created)";
+    await fs.mkdir(path.join(root, odd));
+    expect((await run({ action: "deleteDirectory", path: odd, recursive: true })).exitCode).toBe(0);
+    await expect(fs.access(path.join(root, "never-created"))).rejects.toMatchObject({code:"ENOENT"});
     authorized = false;
     await expect(run({ action: "delete", path: "a.txt" })).rejects.toThrow("not currently authorized");
     expect(await fs.readFile(path.join(root, "a.txt"), "utf8")).toBe("updated");

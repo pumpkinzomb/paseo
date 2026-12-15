@@ -1,0 +1,56 @@
+import { expect, test } from "vitest";
+import type { AgentPermissionRequest } from "../agent-sdk-types.js";
+import { markBoundedCodexProjectPlan } from "../runtime-mcp-config.js";
+import { createProjectToolAccess, delegatedToolDecision } from "./project-tool-access.js";
+
+function fixture() {
+  const agent = { lifecycle: "idle", id: "a", workspaceId: "w", session: {}, labels: {} as Record<string, string> };
+  const grants = { p: true };
+  const deps = {
+    callerAgentId: agent.id,
+    agentCallerBound: true,
+    agentManager: { getAgent: () => ({ ...agent }) },
+    workspaceRegistry: { get: async (id: string) => ({
+      projectId: id === "other" ? "q" : "p", archivedAt: null, untrustedSource: id === "unsafe",
+    }) },
+    projectRegistry: { get: async () => ({ archivedAt: null }) },
+    daemonConfigStore: { get: () => ({ projectWorkerDelegation: grants }) },
+  };
+  const access = createProjectToolAccess(deps as unknown as Parameters<typeof createProjectToolAccess>[0], null);
+  return { agent, access, grants };
+}
+
+const target = { id: "b", workspaceId: "second" };
+
+test("changing work roles in a live catalog does not change project access", async () => {
+  const { agent, access, grants } = fixture();
+  for (const parent of ["remote", "", "local"]) {
+    agent.labels = parent ? { "paseo.parent-agent-id": parent } : { "paseo.role": "assistant" };
+    expect(await access.canManage(target, "archive")).toBe(true);
+    expect(await access.canManage(target, "review")).toBe(true);
+  }
+  grants.p = false;
+  expect(await access.canManage(target, "review")).toBe(false);
+  expect(await access.canManage(target, "archive")).toBe(true);
+});
+
+test("self, untrusted, unrelated and stale requests are excluded", async () => {
+  const { agent, access } = fixture();
+  expect(await access.canManage(agent, "review")).toBe(false);
+  for (const workspaceId of ["unsafe", "other"]) {
+    expect(await access.canManage({ ...target, workspaceId }, "archive")).toBe(false);
+  }
+  const pending = access.canManage(target, "review");
+  agent.session = {};
+  expect(await pending).toBe(false);
+  agent.lifecycle = "closed";
+  expect(await access.isCurrent()).toBe(false);
+});
+
+test("delegation follows the original bounded request and mode", () => {
+  const plan = { kind: "plan", name: "CodexPlanApproval" } as AgentPermissionRequest;
+  markBoundedCodexProjectPlan(plan, "project-write");
+  expect(delegatedToolDecision(plan, "project-write", "allow")).toEqual({ behavior: "allow" });
+  expect(delegatedToolDecision({ ...plan }, "project-write", "allow")).toBeUndefined();
+  expect(delegatedToolDecision(plan, "agent", "allow")).toBeUndefined();
+});

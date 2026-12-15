@@ -27,6 +27,10 @@ vi.mock("../agent/tools/delegated-workspace-edit.js", async (importOriginal) => 
     await importOriginal<typeof import("../agent/tools/delegated-workspace-edit.js")>();
   return {
     ...actual,
+    applyProjectFileAction: ((deps, scope, query) =>
+      actual.applyProjectFileAction(
+        { ...deps, nativeEdit: actual.nativeWorkspaceFileEditor(native.executable) }, scope, query,
+      )) as typeof actual.applyProjectFileAction,
     editDelegatedWorkspaceFile: ((deps, scope, query) =>
       actual.editDelegatedWorkspaceFile(
         {
@@ -218,6 +222,91 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
             name: "inspect_workspace_files",
             arguments: { ...scoped, query: { kind: "read", relativePath: "file.ts" } },
           });
+        if (route === "remote" && !taskBundle) {
+          const file = (action: string, path: string, extra = {}, expectedSha256?: string) =>
+            mcp.callTool({
+              name: "run_reviewed_workspace_command",
+              arguments: { ...scoped, fileAction: { action, path, ...extra }, expectedSha256 },
+            });
+          const ok = async (reply: ReturnType<typeof file>) => {
+            const result = await reply;
+            expect(result.isError, JSON.stringify(result)).not.toBe(true);
+            return result.structuredContent;
+          };
+          const remote = await target.createAgent({
+            provider: "claude", cwd: fixture.directory, workspaceId: fixture.workspaceId,
+            labels: { "paseo.role": "assistant" },
+          });
+          const other = await target.createAgent({
+            provider: "claude", cwd: fixture.directory, workspaceId: fixture.workspaceId,
+            labels: { "paseo.role": "assistant" },
+          });
+          const role = (workRole: object) => ok(mcp.callTool({
+            name: "update_agent", arguments: { serverId, agentId: remote.id, workRole },
+          }));
+          const localParent = await source.createAgent({
+            provider: "claude", cwd: leadWs.directory, workspaceId: leadWs.workspaceId,
+            labels: { "paseo.role": "assistant" },
+          });
+          await source.updateAgent(lead.id, { workRole: { kind: "worker", parentAgentId: localParent.id } });
+          await role({ kind: "worker", parentAgentId: other.id });
+          expect((await target.fetchAgent(remote.id))?.agent.labels?.["paseo.parent-agent-id"]).toBe(other.id);
+          await role({ kind: "lead" });
+          expect((await target.fetchAgent(remote.id))?.agent.labels?.["paseo.role"]).toBe("assistant");
+          await ok(mcp.callTool({
+            name: "send_agent_prompt",
+            arguments: { serverId, agentId: remote.id, prompt: "Report project status.", notifyOnFinish: false },
+          }));
+          await expect(target.waitForFinish(remote.id, 7000)).resolves.toMatchObject({ status: "idle" });
+          const path = "shared.ts";
+          const create = () => file("create", path, { text: original });
+          const shell = (command: string, overrides = {}) => mcp.callTool({
+            name: "run_reviewed_workspace_command",
+            arguments: { ...scoped, command, ...overrides },
+          });
+          expect((await shell("pwd")).isError).toBe(true);
+          expect((await create()).isError).toBe(true);
+          await target.patchDaemonConfig({ projectWorkerDelegation: { [fixture.projectId]: true } });
+          expect(await ok(shell("mkdir -p build/cache && printf once >> build/cache/log && cat build/cache/log")))
+            .toMatchObject({ exitCode: 0, output: "once", boundary: "workspace" });
+          expect(await readFile(exact(fixture.directory, "build/cache/log"), "utf8")).toBe("once");
+          await expect(readFile(exact(leadWs.directory, "build/cache/log"))).rejects.toMatchObject({ code: "ENOENT" });
+          expect((await shell("pwd", { projectId: sibling.projectId })).isError).toBe(true);
+          expect((await shell("pwd", { workspaceId: sibling.workspaceId })).isError).toBe(true);
+          expect((await shell("pwd", { serverId: "wrong-host" })).isError).toBe(true);
+          expect(await ok(shell("printf outside > ../SiblingFixture/other"))).toMatchObject({ exitCode: expect.any(Number) });
+          await expect(readFile(exact(sibling.directory, "other"))).rejects.toMatchObject({ code: "ENOENT" });
+          expect((await file("deleteDirectory", ".", { recursive: true })).isError).toBe(true);
+          expect((await file("deleteDirectory", "../SiblingFixture", { recursive: true })).isError).toBe(true);
+          expect(await ok(file("deleteDirectory", "build"))).not.toMatchObject({ exitCode: 0 });
+          expect(await readFile(exact(fixture.directory, "build/cache/log"), "utf8")).toBe("once");
+          await ok(create());
+          expect((await create()).isError).toBe(true);
+          expect(await ok(file("list", "."))).toMatchObject({ result: { kind: "list" } });
+          expect(await ok(file("read", path))).toMatchObject({ result: { text: original, sha256: digest(original) } });
+          await source.updateAgent(lead.id, { workRole: { kind: "lead" } });
+          expect(await ok(shell("cat build/cache/log"))).toMatchObject({ exitCode: 0, output: "once" });
+          expect(await ok(file("deleteDirectory", "build", { recursive: true }))).toMatchObject({ exitCode: 0 });
+          await expect(readFile(exact(fixture.directory, "build/cache/log"))).rejects.toMatchObject({ code: "ENOENT" });
+          await ok(file("replace", path, { text: updated }, digest(original)));
+          const stale = await file("delete", path, {}, digest(original));
+          expect(stale.isError).toBe(true);
+          expect(JSON.stringify(stale.content)).toContain("Read the current version");
+          expect(await readFile(exact(fixture.directory, path), "utf8")).toBe(updated);
+          await ok(file("copy", path, { destination: "copy.ts" }, digest(updated)));
+          expect(await readFile(exact(fixture.directory, "copy.ts"), "utf8")).toBe(updated);
+          expect((await file("delete", "link.ts", {}, digest(original))).isError).toBe(true);
+          await ok(file("delete", "copy.ts", {}, digest(updated)));
+          await expect(readFile(exact(fixture.directory, "copy.ts"))).rejects.toMatchObject({ code: "ENOENT" });
+          const running = shell("printf started > started && sleep 3 && printf late > after-revoke");
+          await expect.poll(() => readFile(exact(fixture.directory, "started"), "utf8").catch(() => "")).toBe("started");
+          await target.patchDaemonConfig({ projectWorkerDelegation: { [fixture.projectId]: false } });
+          expect((await running).isError).toBe(true);
+          expect((await shell("pwd")).isError).toBe(true);
+          await expect(readFile(exact(fixture.directory, "after-revoke"))).rejects.toMatchObject({ code: "ENOENT" });
+          expect((await file("delete", path, {}, digest(updated))).isError).toBe(true);
+          expect(await readFile(exact(fixture.directory, path), "utf8")).toBe(updated);
+        }
         const start = (scriptName: string) =>
           mcp.callTool({
             name: "start_delegated_workspace_script",
@@ -227,7 +316,11 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
         await expect(source.sendAgentMessage(lead.id, command)).rejects.toThrow("소유자");
         if (taskBundle) {
           await expect(bookOwner.sendAgentMessage(lead.id, command)).rejects.toThrow();
-          expect((await inspect()).isError).toBe(true);
+          if (route === "remote") {
+            expect((await inspect()).structuredContent).toMatchObject({ result: { text: original } });
+          } else {
+            expect((await inspect()).isError).toBe(true);
+          }
           expect((await call()).isError).toBe(true);
           expect((await start("test")).isError).toBe(true);
           await writeFile(

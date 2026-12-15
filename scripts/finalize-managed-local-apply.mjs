@@ -172,10 +172,38 @@ export function managedApplyBundle({ token, digest, attemptId }) {
 }
 
 export async function finalizeManagedLocalApply(request) {
+  const root = await fs.realpath(source);
+  return withLocalReleaseProducer((producer) => finalizeUnderLease(request, producer, root));
+}
+
+// Only a previously sealed producer for the exact applied token can resume.
+// No installation, download, launch or Apply takes place on this path.
+export async function resumePublishedBuild(producer, root, row) {
+  const { token, build, head } = row;
+  if (!/^[a-f0-9]{32}$/.test(token)) return;
+  const deployment = path.join(await fs.realpath(os.userInfo().homedir), ".paseo-installed");
+  const pointer = path.join(deployment, "applied-handoff-v1.json");
+  if (!(await exists(pointer)) || (await smallRecord(pointer)).value.token !== token) return;
+  const matches = (await producer.listSealedJobs()).filter(
+    (entry) =>
+      entry.producer.owned.root === root &&
+      entry.producer.owned.binding.approvalToken === token &&
+      entry.job.build === build &&
+      entry.job.revision === head,
+  );
+  if (matches.length !== 1) return;
+  const plan = await smallRecord(
+    path.join(deployment, "maintenance-transactions-v1", token, "approved-plan.json"),
+  );
+  const attemptId = matches[0].producer.owned.id;
+  await producer.assertHeld();
+  return finalizeUnderLease({ token, digest: plan.id.sha256, attemptId }, producer, root);
+}
+
+async function finalizeUnderLease(request, producer, root) {
   const { token, digest, attemptId } = managedApplyBundle(request);
   if (process.platform !== "darwin") throw Error("Native macOS maintenance required");
-  const home = await fs.realpath(os.userInfo().homedir),
-    root = await fs.realpath(source);
+  const home = await fs.realpath(os.userInfo().homedir);
   const deploymentRoot = path.join(home, ".paseo-installed");
   const installed = path.join(home, "Documents/Paseo/Paseo.app");
   const attempt = path.join(root, ".lab/developer-id-attempts", attemptId);
@@ -184,148 +212,140 @@ export async function finalizeManagedLocalApply(request) {
   const referenceFile = path.join(deploymentRoot, "version-references-v1", token + ".json");
   const legacyZip = path.join(deploymentRoot, "candidates", token, "candidate.zip");
   const savedFile = path.join(deploymentRoot, "completed-producer-records-v1", token + ".json");
-  return withLocalReleaseProducer(async (producer) => {
-    if (await producer.readActive()) throw Error("Another release producer is active");
-    const approval = await smallRecord(path.join(deploymentRoot, "approved-update.json"));
-    const record = await smallRecord((await exists(proof)) ? proof : savedFile);
-    const prepared = record.value.proof ?? record.value;
-    if (
-      prepared.id !== attemptId ||
-      prepared.signed !== true ||
-      prepared.artifact?.token !== token ||
-      approval.value.capability?.token !== token
-    )
-      throw Error("Wrong completed local release");
-    const artifact = installedVersionEntry({
-      token,
-      revision: prepared.request.nextRevision,
-      version: prepared.request.nextVersion,
-      build: prepared.request.buildVersion,
-      ...prepared.archive,
-    });
-    const applied = await smallRecord(path.join(deploymentRoot, "applied-handoff-v1.json"));
-    if (applied.value.token !== token)
-      throw new ApplyReadbackPending("Awaiting finalized applied token");
-    const readLive = nativeProbe(installed, approval.value.capability);
-    const { build: _build, bytes: _bytes, ...expected } = artifact;
-    await signed(installed);
-    const installedAsar = path.join(installed, "Contents/Resources/app.asar");
-    const h = await fs.open(installedAsar, constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      const hash = createHash("sha256");
-      for await (const chunk of h.createReadStream({ autoClose: false })) hash.update(chunk);
-      if (hash.digest("hex") !== prepared.original.asarSha256)
-        throw Error("Installed signed archive differs from the prepared release");
-    } finally {
-      await h.close();
-    }
-    const sealed = await readReleasedDirectMaintenanceArchiveAuthority(home, expected, readLive);
-    if (
-      sealed.planSha256 !== digest ||
-      sealed.candidate.asarSha256 !== prepared.original.asarSha256
-    )
-      throw Error("Installed Apply does not match the prepared release");
-    const assertCurrent = async () => {
-      await producer.assertHeld();
-      if (
-        !equal(
-          await readReleasedDirectMaintenanceArchiveAuthority(home, expected, readLive),
-          sealed,
-        )
-      )
-        throw Error("Released installation authority changed");
-      return true;
-    };
-    const scope = { deploymentRoot, operation: { kind: "publish", token } };
-    return withInstalledVersionArchiveLease(
-      { ...scope, deploymentIdentity: sealed.deploymentIdentity, assertCurrent },
-      async (lease) => {
-        const authorize = () => assertInstalledVersionArchiveLease(lease, scope);
-        if (await exists(legacyZip))
-          throw Error(
-            "Legacy installer ZIP already enrolled; retain it rather than create a duplicate",
-          );
-        const args = { root, updaterRoot: verificationRoot, attemptId, expectedToken: token };
-        const verify = () => managedReviewInputs(args);
-        if (!(await exists(referenceFile))) {
-          if (!(await exists(verificationRoot)))
-            await enrollManagedVerificationExtract({ root, attemptId, expectedToken: token });
-          const input = await verify();
-          await authorize();
-          await promoteInstalledVersionArchive({
-            ...scope,
-            deploymentIdentity: sealed.deploymentIdentity,
-            artifact,
-            sourceFile: input.zipPath,
-            sourceIdentity: input.zipIdentity,
-          });
-          await putOnce(
-            referenceFile,
-            { schemaVersion: 1, kind: "installed-version-reference", artifact },
-            authorize,
-          );
-        }
-        const archive = await resolveInstalledVersionArchive({
-          updaterRoot: deploymentRoot,
-          deploymentIdentity: sealed.deploymentIdentity,
-          expected: artifact,
-        });
-        if (archive.storage !== "versioned" || !equal(archive.artifact, artifact))
-          throw Error("Exact canonical archive readback failed");
-        const reference = (await smallRecord(referenceFile)).id;
-        if (await exists(proof)) {
-          const ownership = (await smallRecord(path.join(attempt, "producer-ownership.json")))
-            .value;
-          await putOnce(savedFile, { schemaVersion: 1, ownership, proof: prepared }, authorize);
-        }
-        const archiveFile = path.join(archive.directory, "candidate.zip");
-        const archiveStat = await fs.lstat(archiveFile, { bigint: true });
-        if (!archiveStat.isFile() || !equal(identity(archiveStat), archive.archiveIdentity))
-          throw Error("Canonical archive path changed before producer cleanup");
-        const published = {
-          artifact,
-          canonicalPath: archiveFile,
-          review: digest,
-          deploymentIdentity: sealed.deploymentIdentity,
-          archiveIdentity: archive.archiveIdentity,
-          reference,
-        };
-        return retirePublishedReleaseScratch(
-          {
-            producerRoot: root,
-            verificationRoot,
-            attemptId,
-            artifact,
-            deploymentRoot,
-          },
-          {
-            withLease: (run) => run(),
-            assertPublished: async () => {
-              await authorize();
-              await archive.assertReferenceUnchanged();
-              const observed = await fs.lstat(archiveFile, { bigint: true });
-              if (
-                !observed.isFile() ||
-                !equal(identity(observed), published.archiveIdentity) ||
-                observed.ctimeNs !== archiveStat.ctimeNs ||
-                observed.size !== archiveStat.size
-              )
-                throw Error("Canonical archive changed during producer cleanup");
-              return published;
-            },
-            verifyProducer: async () => {
-              const input = await verify();
-              await Promise.all([signed(input.signedApp), signed(input.extractedApp)]);
-              return [input.extractedApp, input.signedApp, input.zipPath];
-            },
-            inUse: attemptInUse,
-            sealRetirement: (witness) =>
-              sealPublishedReleaseScratchRetirement(deploymentRoot, witness),
-          },
-        );
-      },
-    );
+  await producer.assertHeld();
+  if (await producer.readActive()) throw Error("Another release producer is active");
+  const approval = await smallRecord(path.join(deploymentRoot, "approved-update.json"));
+  const record = await smallRecord((await exists(proof)) ? proof : savedFile);
+  const prepared = record.value.proof ?? record.value;
+  if (
+    prepared.id !== attemptId ||
+    prepared.signed !== true ||
+    prepared.artifact?.token !== token ||
+    approval.value.capability?.token !== token
+  )
+    throw Error("Wrong completed local release");
+  const artifact = installedVersionEntry({
+    token,
+    revision: prepared.request.nextRevision,
+    version: prepared.request.nextVersion,
+    build: prepared.request.buildVersion,
+    ...prepared.archive,
   });
+  const applied = await smallRecord(path.join(deploymentRoot, "applied-handoff-v1.json"));
+  if (applied.value.token !== token)
+    throw new ApplyReadbackPending("Awaiting finalized applied token");
+  const readLive = nativeProbe(installed, approval.value.capability);
+  const { build: _build, bytes: _bytes, ...expected } = artifact;
+  await signed(installed);
+  const installedAsar = path.join(installed, "Contents/Resources/app.asar");
+  const h = await fs.open(installedAsar, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const hash = createHash("sha256");
+    for await (const chunk of h.createReadStream({ autoClose: false })) hash.update(chunk);
+    if (hash.digest("hex") !== prepared.original.asarSha256)
+      throw Error("Installed signed archive differs from the prepared release");
+  } finally {
+    await h.close();
+  }
+  const sealed = await readReleasedDirectMaintenanceArchiveAuthority(home, expected, readLive);
+  if (sealed.planSha256 !== digest || sealed.candidate.asarSha256 !== prepared.original.asarSha256)
+    throw Error("Installed Apply does not match the prepared release");
+  const assertCurrent = async () => {
+    await producer.assertHeld();
+    if (
+      !equal(await readReleasedDirectMaintenanceArchiveAuthority(home, expected, readLive), sealed)
+    )
+      throw Error("Released installation authority changed");
+    return true;
+  };
+  const scope = { deploymentRoot, operation: { kind: "publish", token } };
+  return withInstalledVersionArchiveLease(
+    { ...scope, deploymentIdentity: sealed.deploymentIdentity, assertCurrent },
+    async (lease) => {
+      const authorize = () => assertInstalledVersionArchiveLease(lease, scope);
+      if (await exists(legacyZip))
+        throw Error(
+          "Legacy installer ZIP already enrolled; retain it rather than create a duplicate",
+        );
+      const args = { root, updaterRoot: verificationRoot, attemptId, expectedToken: token };
+      const verify = () => managedReviewInputs(args);
+      if (!(await exists(referenceFile))) {
+        if (!(await exists(verificationRoot)))
+          await enrollManagedVerificationExtract({ root, attemptId, expectedToken: token });
+        const input = await verify();
+        await authorize();
+        await promoteInstalledVersionArchive({
+          ...scope,
+          deploymentIdentity: sealed.deploymentIdentity,
+          artifact,
+          sourceFile: input.zipPath,
+          sourceIdentity: input.zipIdentity,
+        });
+        await putOnce(
+          referenceFile,
+          { schemaVersion: 1, kind: "installed-version-reference", artifact },
+          authorize,
+        );
+      }
+      const archive = await resolveInstalledVersionArchive({
+        updaterRoot: deploymentRoot,
+        deploymentIdentity: sealed.deploymentIdentity,
+        expected: artifact,
+      });
+      if (archive.storage !== "versioned" || !equal(archive.artifact, artifact))
+        throw Error("Exact canonical archive readback failed");
+      const reference = (await smallRecord(referenceFile)).id;
+      if (await exists(proof)) {
+        const ownership = (await smallRecord(path.join(attempt, "producer-ownership.json"))).value;
+        await putOnce(savedFile, { schemaVersion: 1, ownership, proof: prepared }, authorize);
+      }
+      const archiveFile = path.join(archive.directory, "candidate.zip");
+      const archiveStat = await fs.lstat(archiveFile, { bigint: true });
+      if (!archiveStat.isFile() || !equal(identity(archiveStat), archive.archiveIdentity))
+        throw Error("Canonical archive path changed before producer cleanup");
+      const published = {
+        artifact,
+        canonicalPath: archiveFile,
+        review: digest,
+        deploymentIdentity: sealed.deploymentIdentity,
+        archiveIdentity: archive.archiveIdentity,
+        reference,
+      };
+      return retirePublishedReleaseScratch(
+        {
+          producerRoot: root,
+          verificationRoot,
+          attemptId,
+          artifact,
+          deploymentRoot,
+        },
+        {
+          withLease: (run) => run(),
+          assertPublished: async () => {
+            await authorize();
+            await archive.assertReferenceUnchanged();
+            const observed = await fs.lstat(archiveFile, { bigint: true });
+            if (
+              !observed.isFile() ||
+              !equal(identity(observed), published.archiveIdentity) ||
+              observed.ctimeNs !== archiveStat.ctimeNs ||
+              observed.size !== archiveStat.size
+            )
+              throw Error("Canonical archive changed during producer cleanup");
+            return published;
+          },
+          verifyProducer: async () => {
+            const input = await verify();
+            await Promise.all([signed(input.signedApp), signed(input.extractedApp)]);
+            return [input.extractedApp, input.signedApp, input.zipPath];
+          },
+          inUse: attemptInUse,
+          sealRetirement: (witness) =>
+            sealPublishedReleaseScratchRetirement(deploymentRoot, witness),
+        },
+      );
+    },
+  );
 }
 
 // Retrying publication is separate from Apply. No staged app is reopened.
@@ -333,20 +353,23 @@ export async function finalizeManagedLocalApplyWithRetry(
   scope,
   { finalize = finalizeManagedLocalApply, now = Date.now, pause = delay } = {},
 ) {
-  const deadline = now() + 45000;
-  let attempts = 0;
+  // Publication may race the installed app's own post-Apply retirement pass.
+  // Never retry Apply, steal a lock or reuse a previous authority check.
+  const deadline = now() + 180_000;
+  let backoff = 1500;
   for (;;) {
     try {
       const result = await finalize(scope);
-      if (result.state !== "retained-in-use" || ++attempts >= 3) return result;
+      if (result.state !== "retained-in-use" || now() >= deadline) return result;
     } catch (error) {
       const busy = ["InstalledUpdateFinalizationBusy", "InstalledVersionArchiveBusy"].includes(
-        error.constructor.name,
+        error?.constructor?.name,
       );
-      if (!(error instanceof ApplyReadbackPending) && (!busy || ++attempts >= 3)) throw error;
+      if (!(error instanceof ApplyReadbackPending) && !busy) throw error;
       if (now() >= deadline) throw error;
+      if (busy) backoff = Math.min(10_000, backoff * 2);
     }
-    await pause(1500);
+    await pause(Math.max(0, Math.min(backoff, deadline - now())));
   }
 }
 

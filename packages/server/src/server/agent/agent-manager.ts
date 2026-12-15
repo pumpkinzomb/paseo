@@ -44,7 +44,7 @@ import {
   type AccountRouteProfile,
 } from "./account-profile-router.js";
 import {
-  isIndependentLead,
+  isActiveProjectAgent, isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
   readProjectLeadIds,
   readRemoteProjectLeads,
@@ -755,7 +755,6 @@ export interface AgentManagerOptions {
   idFactory?: () => string;
   registry?: AgentStorage;
   workspaceIsActive?: (workspaceId: string) => Promise<boolean>;
-  linkedLeadWorkspaceIsTrusted?: (workspaceId: string) => Promise<boolean>;
   leadAccountRouting?: {
     resolvePolicy(workspaceId: string, provider: AgentProvider): Promise<AccountRoutePolicy | null>;
     probe(
@@ -1328,7 +1327,7 @@ function shouldDetachFromArchivedParent(
     parent.workspaceId !== undefined &&
     child.workspaceId !== undefined &&
     parent.workspaceId !== child.workspaceId;
-  return isCrossWorkspace || hasOpenAgentTab(child.labels);
+  return child.labels["paseo.work-assignment"] === "true" || isCrossWorkspace || hasOpenAgentTab(child.labels);
 }
 
 function isEligibleHandoffRecord(
@@ -1349,7 +1348,7 @@ function hasHandoffLeadRole(record: StoredAgentRecord) {
 }
 
 function detachedAgentLabelPatch(labels: Record<string, string>): AgentLabelPatch {
-  const patch: AgentLabelPatch = { [PARENT_AGENT_ID_LABEL]: null };
+  const patch: AgentLabelPatch = { [PARENT_AGENT_ID_LABEL]: null, [PARENT_SERVER_ID_LABEL]: null, "paseo.work-assignment": null };
   for (const label of Object.keys(labels)) {
     if (isOpenAgentTabLabel(label)) {
       patch[label] = null;
@@ -1649,7 +1648,6 @@ export class AgentManager {
     | undefined;
   private acceptingAgentRegistrations = true;
   private readonly workspaceIsActive?: AgentManagerOptions["workspaceIsActive"];
-  private readonly linkedLeadWorkspaceIsTrusted?: AgentManagerOptions["linkedLeadWorkspaceIsTrusted"];
   private readonly leadAccountRouting?: AgentManagerOptions["leadAccountRouting"];
 
   readonly taskFinalizationGate = new WorkspaceTaskFinalizationGate();
@@ -1661,7 +1659,6 @@ export class AgentManager {
         resolve(this.paseoHome, "project-lead-link-requests.json"),
       );
     this.workspaceIsActive = options.workspaceIsActive;
-    this.linkedLeadWorkspaceIsTrusted = options.linkedLeadWorkspaceIsTrusted;
     this.leadAccountRouting = options.leadAccountRouting;
     this.updateAdmission = options.updateAdmission ?? new UpdateAdmissionFence();
     this.leadPersona = options.leadPersona;
@@ -2641,23 +2638,22 @@ export class AgentManager {
     return agent ? { ...agent } : null;
   }
 
-  private requireContextLead(agentId: string) {
+  private requireContextAgent(agentId: string) {
     const agent = this.requireSessionAgent(agentId);
     if (
       agent.internal ||
       agent.owner ||
-      agent.labels["paseo.role"] !== "assistant" ||
-      agent.labels[PARENT_AGENT_ID_LABEL] ||
+      agent.background ||
       this.historySessions.has(agent.session)
     ) {
-      throw new Error("This tool is only available within your active lead conversation.");
+      throw new Error("This tool requires an active conversation.");
     }
     return agent;
   }
 
   async reactToOwnCurrentMessage(agentId: string, emoji: LeadMessageReaction) {
     return this.runLifecycleMutation(agentId, async () => {
-      const agent = this.requireContextLead(agentId);
+      const agent = this.requireContextAgent(agentId);
       const session = agent.session;
       const sessionId = session.id ?? session.describePersistence()?.sessionId;
       const turnId = agent.activeForegroundTurnId;
@@ -2723,28 +2719,11 @@ export class AgentManager {
     });
   }
 
-  private requireLeadContextReader(agentId: string) {
-    const agent = this.requireSessionAgent(agentId);
-    // Coordination roles may inspect their own active context without granting
-    // management, account-usage or compaction authority.
-    if (
-      agent.metadata["paseo.coordination-role"] === "lead" &&
-      agent.workspaceId &&
-      !agent.internal &&
-      !agent.owner &&
-      !agent.background &&
-      !this.historySessions.has(agent.session)
-    ) {
-      return agent;
-    }
-    return this.requireContextLead(agentId);
-  }
-
   async readOwnLeadContext(agentId: string) {
-    const agent = this.requireLeadContextReader(agentId);
+    const agent = this.requireContextAgent(agentId);
     const session = agent.session;
     const record = await this.requireRegistry().get(agentId);
-    if (this.requireLeadContextReader(agentId).session !== session)
+    if (this.requireContextAgent(agentId).session !== session)
       throw new Error("The lead session changed. Check its status again.");
     const checkpoint = record?.leadContextCheckpoint;
     const sessionId = session.id ?? session.describePersistence()?.sessionId ?? null;
@@ -2770,7 +2749,7 @@ export class AgentManager {
 
   async saveOwnLeadContext(agentId: string, note: LeadContextNote, requestCompaction: boolean) {
     return this.runLifecycleMutation(agentId, async () => {
-      const agent = this.requireContextLead(agentId);
+      const agent = this.requireContextAgent(agentId);
       const session = agent.session;
       const sessionId = session.id ?? session.describePersistence()?.sessionId;
       if (!sessionId) throw new Error("The provider has not established a native session yet.");
@@ -2779,7 +2758,7 @@ export class AgentManager {
         this.assertCascadeDeletionAttachmentAvailable(agentId);
         if (
           this.conversationMutations.has(agentId) ||
-          this.requireContextLead(agentId).session !== session ||
+          this.requireContextAgent(agentId).session !== session ||
           agent.activeForegroundTurnId !== turnId
         ) {
           throw new Error("The lead session changed before the checkpoint could be saved.");
@@ -2843,7 +2822,7 @@ export class AgentManager {
           this.runs.hasRun(agent.id) ||
           this.conversationMutations.has(agent.id) ||
           this.cascadeDeletionFences.has(agent.id) ||
-          (requested ? agent.labels["paseo.role"] !== "assistant" : agent.config.internal === true);
+          (requested ? Boolean(agent.internal || agent.owner || agent.background) : agent.config.internal === true);
         if (compactionTargetChanged()) return;
         const used = summarizeLeadContext(agent.lastUsage).usedPct;
         if (requested) {
@@ -5605,43 +5584,6 @@ export class AgentManager {
     return operation;
   }
 
-  private async approveOwnerLinkedTool(agentId: string, stillCurrent: () => boolean) {
-    const trusted = this.linkedLeadWorkspaceIsTrusted;
-    if (!trusted || !this.registry) return false;
-    return this.withProjectLeadLinkSnapshot(async () => {
-      const lead = this.agents.get(agentId);
-      const targetWorkspaceId = lead?.workspaceId;
-      const targetSession = lead?.session;
-      if (!lead || !targetWorkspaceId || !targetSession || lead.owner || !isIndependentLead(lead))
-        return false;
-      const records = await this.requireRegistry().listAll();
-      const ownerLink = records.find(
-        (manager) =>
-          manager.id !== agentId &&
-          !manager.owner &&
-          isIndependentLead(manager) &&
-          readProjectLeadIds(manager.metadata[PROJECT_LEAD_LINKS_KEY]).includes(agentId) &&
-          Object.hasOwn(
-            readOwnerProjectLeadLinks(manager.metadata[OWNER_PROJECT_LEAD_LINKS_KEY]),
-            agentId,
-          ),
-      );
-      const managerWorkspaceId = ownerLink?.workspaceId;
-      if (!managerWorkspaceId) return false;
-      const allowed = await Promise.all([trusted(targetWorkspaceId), trusted(managerWorkspaceId)]);
-      const current = this.agents.get(agentId);
-      return (
-        allowed.every(Boolean) &&
-        current === lead &&
-        current.session === targetSession &&
-        current.workspaceId === targetWorkspaceId &&
-        !current.owner &&
-        isIndependentLead(current) &&
-        stillCurrent()
-      );
-    });
-  }
-
   async changeProjectLeadLink(
     coordinatorId: string,
     change: ProjectLeadLinkChange,
@@ -5653,8 +5595,8 @@ export class AgentManager {
       this.runLifecycleMutation(coordinatorId, async () => {
         const records = await this.requireRegistry().listAll();
         const coordinator = records.find((record) => record.id === coordinatorId);
-        if (!coordinator || !isIndependentLead(coordinator))
-          throw Error("Coordinator must be an independent lead");
+        if (!coordinator || !isActiveProjectAgent(coordinator))
+          throw Error("Coordinator must be an active project agent");
         const next = planProjectLeadLink(coordinator, records, change);
         if (change.linked) {
           await this.assertProjectLeadWorkspaceActive(coordinator.workspaceId);
@@ -5722,8 +5664,8 @@ export class AgentManager {
   ): Promise<boolean> {
     return this.runLifecycleMutation(coordinatorId, async () => {
       const coordinator = await this.requireRegistry().get(coordinatorId);
-      if (!coordinator || coordinator.owner || !isIndependentLead(coordinator) || !authorized())
-        throw Error("The coordinator is no longer an authorized independent lead.");
+      if (!coordinator || coordinator.owner || !isActiveProjectAgent(coordinator) || !authorized())
+        throw Error("The coordinator is no longer an active project agent.");
       const live = this.agents.get(coordinatorId);
       const metadata = live?.metadata ?? coordinator.metadata;
       const current = readRemoteProjectLeads(metadata[REMOTE_PROJECT_LEADS_KEY]);
@@ -5760,8 +5702,8 @@ export class AgentManager {
   ): Promise<T> {
     return this.runLifecycleMutation(coordinatorId, async () => {
       const record = await this.requireRegistry().get(coordinatorId);
-      if (!record || record.owner || !isIndependentLead(record))
-        throw Error("Report recipient is not an active independent Lead");
+      if (!record || !isActiveProjectAgent(record))
+        throw Error("Report recipient is not an active project agent");
       await this.assertProjectLeadWorkspaceActive(record.workspaceId);
       const allowed = readRemoteProjectLeads(record.metadata[REMOTE_PROJECT_LEADS_KEY]).some(
         (entry) =>
@@ -5777,7 +5719,7 @@ export class AgentManager {
 
   async listRememberedRemoteProjectLeads(coordinatorId: string): Promise<RemoteProjectLead[]> {
     const coordinator = await this.requireRegistry().get(coordinatorId);
-    return coordinator && isIndependentLead(coordinator)
+    return coordinator && isActiveProjectAgent(coordinator)
       ? readRemoteProjectLeads(coordinator.metadata[REMOTE_PROJECT_LEADS_KEY])
       : [];
   }
@@ -5785,7 +5727,7 @@ export class AgentManager {
   async listLinkedProjectLeads(coordinatorId: string) {
     const registry = this.requireRegistry();
     const coordinator = await registry.get(coordinatorId);
-    if (!coordinator || !isIndependentLead(coordinator)) return [];
+    if (!coordinator || !isActiveProjectAgent(coordinator)) return [];
     const records = await Promise.all(
       readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]).map((id) =>
         registry.get(id),
@@ -6221,6 +6163,32 @@ export class AgentManager {
       parentId,
       workspaceIds: [worker.workspaceId, previous.workspaceId, next.workspaceId],
     };
+  }
+
+  /** Serialize reassignment with other Lead graph changes, including simultaneous swaps. */
+  async changeWorkRole(
+    agentId: string,
+    role: { kind: "lead" } | { kind: "worker"; parentAgentId: string },
+  ): Promise<void> {
+    await this.withProjectLeadLinkSnapshot(() => this.runLifecycleMutation(agentId, async () => {
+      const registry = this.requireRegistry();
+      const target = await registry.get(agentId);
+      if (!target?.workspaceId || target.archivedAt || target.internal || target.background || target.owner)
+        throw Error("Select an active project agent.");
+      if (role.kind === "worker") {
+        const parent = await registry.get(role.parentAgentId);
+        if (!parent || parent.id === agentId || parent.owner || !isIndependentLead(parent))
+          throw Error("Choose a different active Lead on the target host.");
+      }
+      // The parent lives on the target host. Clear stale remote routing on both transitions.
+      const result = await this.writeLabels(agentId, {
+        "paseo.role": role.kind === "lead" ? "assistant" : null,
+        "paseo.work-assignment": role.kind === "worker" ? "true" : null,
+        [PARENT_AGENT_ID_LABEL]: role.kind === "worker" ? role.parentAgentId : null,
+        [PARENT_SERVER_ID_LABEL]: null,
+      });
+      if (!result.live && result.record) this.dispatchStoredAgentState(result.record);
+    }));
   }
 
   async detachAgent(agentId: string): Promise<{
@@ -9609,6 +9577,7 @@ export class AgentManager {
       record.archivedAt &&
       !record.internal &&
       record.labels?.["paseo.role"] !== "assistant" &&
+      record.labels?.["paseo.work-assignment"] !== "true" &&
       record.labels?.[PARENT_AGENT_ID_LABEL],
     );
   }
@@ -13067,8 +13036,6 @@ export class AgentManager {
           generalEnabled: this.paseoToolsEnabled && isPaseoToolPolicyEnabled(paseoToolPolicy),
           voiceActive,
           tokens: this.mcpTokenRegistry,
-          ownerLinkedToolApproval: (stillCurrent) =>
-            this.approveOwnerLinkedTool(agentId, stillCurrent),
         }),
         purpose,
       ),
@@ -13280,6 +13247,8 @@ export class AgentManager {
       // Building the catalog checks the plugin tools against Paseo's own names.
       const catalog = await this.paseoToolCatalogFactory({
         callerAgentId: agentId,
+        // The daemon binds native tools to the launch, with no HTTP transport.
+        ...(useNativeTools && generalEnabled ? { agentCallerBound: true } : {}),
         paseoToolPolicy,
         ...(useNativeTools && voiceActive && !generalEnabled ? { voiceOnly: true } : {}),
       });

@@ -1,4 +1,6 @@
 import { app } from "electron";
+import { retireRendererArtifacts } from "./renderer-artifact-retirement.js";
+import { macBundleInUse } from "./mac-bundle-in-use.js";
 import { lstat, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -161,7 +163,25 @@ export async function openInstalledRendererUpdates({
       ...selected,
       async markReady() {
         const promoted = await selected.markReady();
-        if (promoted) readyForRequests = true;
+        if (promoted) {
+          readyForRequests = true;
+          // Do not delay renderer readiness or its rollback timer on signature checks.
+          const previous = selected.previous;
+          if (previous && selected.directory) {
+            const booted = path.basename(path.resolve(selected.directory, "../../../.."));
+            void retireRendererArtifacts(artifactRoot, previous, {
+              verify: verifyRenderer,
+              inUse: macBundleInUse,
+              async protectedIds() {
+                const ids = await store.protectedRenderers();
+                const pending = await offer();
+                if (pending) ids.add(pending.renderer);
+                ids.add(booted);
+                return ids;
+              },
+            }).catch(error => console.warn("Renderer cleanup deferred", error));
+          }
+        }
         return promoted;
       },
     },

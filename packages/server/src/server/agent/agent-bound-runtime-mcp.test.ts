@@ -1,6 +1,6 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
-import { approveOwnerLinkedTool, hasRegisteredRuntimeMcpGrant, withBoundAgentRuntimeMcp } from "./runtime-mcp-config.js";
+import { hasRegisteredRuntimeMcpGrant, withBoundAgentRuntimeMcp } from "./runtime-mcp-config.js";
 import type { AgentSessionConfig } from "./agent-sdk-types.js";
 
 function fixture() {
@@ -49,19 +49,14 @@ describe("bound runtime MCP launch", () => {
     expect(withBoundAgentRuntimeMcp({ ...input, config: authored })).toBe(authored);
     expect(tokens.get("lead-a")).toBeNull();
   });
-  test("voice-only does not acquire management approval and revoked launches cannot authorize", async () => {
+  test("revoking a launch invalidates its bound identity across role changes", () => {
     const { input, tokens } = fixture();
-    const approval = vi.fn(async (upToDate: () => boolean) => upToDate());
-    const voice = withBoundAgentRuntimeMcp({
-      ...input, generalEnabled: false, voiceActive: true, ownerLinkedToolApproval: approval,
-    });
-    await expect(approveOwnerLinkedTool(voice, () => true)).resolves.toBe(false);
-    expect(approval).not.toHaveBeenCalled();
-    const live = withBoundAgentRuntimeMcp({ ...input, ownerLinkedToolApproval: approval });
-    await expect(approveOwnerLinkedTool(live, () => true)).resolves.toBe(true);
+    withBoundAgentRuntimeMcp({ ...input, generalEnabled: false, voiceActive: true });
+    const old = tokens.get("lead-a")!;
+    expect(tokens.resolve(old)).toBe("lead-a");
     tokens.revoke("lead-a");
-    tokens.issue("lead-a");
-    await expect(approveOwnerLinkedTool(live, () => true)).resolves.toBe(false);
-    expect(approval).toHaveBeenCalledTimes(1);
+    withBoundAgentRuntimeMcp(input);
+    expect(tokens.resolve(old)).toBeNull();
+    expect(tokens.resolve(tokens.get("lead-a")!)).toBe("lead-a");
   });
 });

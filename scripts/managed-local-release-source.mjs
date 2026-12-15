@@ -154,7 +154,7 @@ export async function verifyLocalElectronDist(root) {
 
 // A prepared dependency tree is required. These are fixed production build
 // launches, no npm install, new dependency acquisition or runtime start.
-export async function buildManagedProductionInputs({ root, plan, approvalToken, ownedAttempt }) {
+export async function buildManagedProductionInputs({ root, plan, approvalToken, ownedAttempt, diagnostics }) {
   if (!/^[a-f0-9]{32}$/.test(approvalToken) || plan.root !== root)
     throw Error("Production build requires the exact isolated lab plan");
   const lab = await verifyManagedSigningAttempt(root, ownedAttempt);
@@ -207,7 +207,7 @@ export async function buildManagedProductionInputs({ root, plan, approvalToken, 
       await command(program, args, {
         cwd,
         env: { ...launchEnv, ...extraEnv },
-        logFile: path.join(logDir, `${stage}.log`),
+        logFile: path.join(diagnostics ?? logDir, `${stage}.log`),
       });
   };
   if (manager === "pnpm") await withPinnedReleasePnpm({ root, tempDirectory: temp, env }, build);

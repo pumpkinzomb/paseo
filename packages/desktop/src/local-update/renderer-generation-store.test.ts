@@ -1,4 +1,5 @@
-import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { retireRendererArtifacts } from "./renderer-artifact-retirement.js";
+import { mkdir, readdir, writeFile, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -62,4 +63,40 @@ it("does not hash the installed runtime on a fresh UI store", async () => {
   expect((await (await f.open()).selectForBoot(readRuntime)).directory).toBeNull();
   expect(readRuntime).not.toHaveBeenCalled();
   expect(f.verifyRenderer).not.toHaveBeenCalled();
+});
+
+it("retains booted, trial, offered, rollback and busy bundles while retiring old verified UI copies", async () => {
+  const { root } = await fixture();
+  const ids = "1234567".split("").map((s) => s.repeat(64));
+  const [old, busy, offer, previous, booted, trial, newer] = ids;
+  for (const renderer of ids) {
+    const dir = path.join(root, renderer);
+    await mkdir(dir, { mode: 0o700 });
+    await mkdir(path.join(dir, "Paseo.app"));
+    await writeFile(path.join(dir, "approval.json"), "{}");
+    if (renderer === offer) await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const count = await retireRendererArtifacts(
+    root,
+    { baseRuntime, renderer: previous! },
+    {
+      protectedIds: async () => new Set([offer!, booted!, trial!]),
+      inUse: async (file) => path.basename(file) === busy,
+      verify: async (item) =>
+        path.join(root, item.renderer, "Paseo.app/Contents/Resources/app-dist"),
+    },
+  );
+  expect(count).toBe(1);
+  expect((await readdir(root)).sort()).toEqual([busy, offer, previous, booted, trial, newer]);
+  expect(await readdir(root)).not.toContain(old);
+});
+
+it("protects both sides of a staged renderer change", async () => {
+  const f = await fixture();
+  const store = await f.open();
+  await store.stage(first, baseRuntime);
+  await (await store.selectForBoot(async () => baseRuntime)).markReady();
+  await store.stage(second, baseRuntime);
+  expect(await store.protectedRenderers()).toEqual(new Set([first.renderer, second.renderer]));
+  expect((await store.selectForBoot(async () => baseRuntime)).previous).toEqual(first);
 });

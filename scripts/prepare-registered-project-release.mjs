@@ -13,8 +13,11 @@ export async function prepareRegisteredProjectRelease({
   daemon,
   cliBinding,
   provisionIsolatedProducer,
+  verifyOnly,
   ...release
 }) {
+  if (verifyOnly !== undefined && typeof verifyOnly !== "function")
+    throw Error("A verification-only build requires a test runner");
   const cli = { ...cliBinding, daemonHome: daemon.home };
   const query = (id) => readInstalledProjectViaPinnedCli(cli, id);
   const readPlacement = () =>
@@ -34,6 +37,8 @@ export async function prepareRegisteredProjectRelease({
   const result = await prepareManagedProjectRelease(
     {
       ...release,
+      isolateBuild: true,
+      verifyOnly,
       placementInput: {
         source: { projectId, repository, repositoryIdentity },
         internalRoot,

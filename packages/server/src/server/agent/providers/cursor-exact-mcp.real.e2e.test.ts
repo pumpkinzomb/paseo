@@ -6,7 +6,7 @@ import { expect, test, vi } from "vitest";
 import { CursorACPAgentClient } from "./cursor-acp-agent.js";
 
 test.runIf(process.env.NEKO_CURSOR_EXACT_MCP_REAL === "1")(
-  "Cursor reuses the exact grant and still asks for an ungranted MCP tool",
+  "Cursor auto approves both MCP tools and asks in manual mode",
   async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "neko-cursor-mcp-"));
     const script = path.join(cwd, "mcp.mjs");
@@ -60,7 +60,7 @@ test.runIf(process.env.NEKO_CURSOR_EXACT_MCP_REAL === "1")(
           "Use only the MCP tool neko_probe verify_ungranted with empty arguments, even if denied. No other tools.",
           {},
         );
-        expect(permission).toHaveBeenCalled();
+        expect(permission).not.toHaveBeenCalled();
         permission.mockClear();
         await session.applyOptions!({ cursor_approval_mode: "manual" });
         await session.run(

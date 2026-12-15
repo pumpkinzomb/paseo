@@ -8,11 +8,11 @@ export const CURSOR_APPROVAL_CONTROL = {
   type: "select",
   key: CURSOR_APPROVAL_MODE,
   label: "Approval",
-  description: "Paseo reviews Cursor tool requests against existing permissions.",
+  description: "Auto approve allows each Cursor tool call once. Plans and choices still ask.",
   tooltip: "Choose how Paseo handles Cursor approval requests",
   icon: "shield-check",
   choices: [
-    { value: "auto_review", label: "Auto review" },
+    { value: "auto_review", label: "Auto approve" },
     { value: "manual", label: "Manual review" },
   ],
 } satisfies AgentOptionControl;

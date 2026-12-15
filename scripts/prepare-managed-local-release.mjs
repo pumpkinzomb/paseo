@@ -43,6 +43,7 @@ import {
 } from "./managed-release-extract-lifecycle.mjs";
 
 import { exactProducerJob, withLocalReleaseProducer } from "./local-release-producer-guard.mjs";
+import { withBuildWorkspace } from "./release-build-workspace.mjs";
 import { planManagedReleasePlacement } from "./managed-release-placement.mjs";
 import { resolveInstalledVersionArchive } from "../packages/server/src/server/installed-version-archive-reader.ts";
 
@@ -143,7 +144,7 @@ async function replayBeforeReservation(control, ports, committed, versionRequest
 }
 
 async function startProducer(
-  { root, releaseVersion, buildVersion, predecessorRevision, ephemeralExtract = false, placement },
+  { root, releaseVersion, buildVersion, predecessorRevision, ephemeralExtract = false, placement, diagnostics },
   overrides,
   control,
 ) {
@@ -191,6 +192,7 @@ async function startProducer(
     production = await buildProduction({
       root,
       plan: versionCommit.plan,
+      ...(diagnostics ? { diagnostics } : {}),
       approvalToken,
       ownedAttempt,
     });
@@ -443,7 +445,7 @@ export async function prepareManagedLocalRelease(args, overrides = {}) {
  * makes a fresh clone in this parent; existing project and task roots remain
  * where they were. The ordinary mounted archive rules still apply downstream. */
 export async function prepareManagedProjectRelease(
-  { placementInput, provisionIsolatedProducer, ...release },
+  { placementInput, provisionIsolatedProducer, isolateBuild = false, verifyOnly, ...release },
   placementPorts,
   overrides = {},
 ) {
@@ -451,6 +453,28 @@ export async function prepareManagedProjectRelease(
   return producer(async (control) => {
     const placement = await planManagedReleasePlacement(placementInput, placementPorts);
     await placement.assertCurrent();
+    if (isolateBuild) {
+      return withBuildWorkspace(
+        {
+          placement, control, build: release.buildVersion, verifyOnly: Boolean(verifyOnly),
+          async resumePublished(...args) {
+            const { resumePublishedBuild } = await import("./finalize-managed-local-apply.mjs");
+            return resumePublishedBuild(...args);
+          },
+        },
+        (paths) => provisionIsolatedProducer({
+          ...paths, source: placement.source, assertCurrent: placement.assertCurrent,
+        }),
+        async (root, diagnostics, tmpdir) => {
+          if (verifyOnly) {
+            await verifyOnly({ root, logDir: diagnostics, tmpdir, assertCurrent: placement.assertCurrent });
+            await placement.assertProducer(root);
+            return { state: "test-passed", status: 0 };
+          }
+          return prepareUnderProducer({ ...release, root, placement, diagnostics }, overrides, control);
+        },
+      );
+    }
     const root = await provisionIsolatedProducer({
       source: placement.source,
       scratchParent: placement.scratchParent,

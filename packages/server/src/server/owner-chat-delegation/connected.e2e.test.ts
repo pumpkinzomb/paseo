@@ -208,9 +208,9 @@ test(
 );
 
 test(
-  "a management Lead reads an exact remote workspace with an existing management link or a separate owner grant",
+  "agents read by protected route permission regardless of role and retain legacy grant support",
   { timeout: 90_000 },
-  async () => {
+  async (t) => {
     const [book, mini] = await Promise.all([createTestPaseoDaemon(), createTestPaseoDaemon()]);
     const host = (port: number) => `127.0.0.1:${port}`;
     const source = createHostClient(host(book.port), { clientId: "files-book" });
@@ -315,7 +315,15 @@ test(
           arguments: { ...ids, query, ...overrides },
         });
       const read = { kind: "read", relativePath: "src/test.ts" };
-      expect((await call(bound, read)).isError).toBe(true);
+      for (const client of [bound, workerMcp]) {
+        const initial = await call(client, read);
+        expect(initial.structuredContent, JSON.stringify(initial)).toMatchObject({
+          ...ids, result: { text: expected },
+        });
+        expect((await call(client, { kind: "list" }, {
+          projectId: otherTarget.projectId, workspaceId: other.id,
+        })).isError).not.toBe(true);
+      }
       const subordinate = await destination.createAgent({
         provider: "claude",
         model: "sonnet",
@@ -330,7 +338,7 @@ test(
       expect(linked.isError, JSON.stringify(linked)).not.toBe(true);
       expect(linked.structuredContent).toMatchObject({ ...ids, result: { text: expected } });
       expect((await call(bound, { kind: "list" })).isError).not.toBe(true);
-      expect((await call(workerMcp, read)).isError).toBe(true);
+      expect((await call(workerMcp, read)).isError).not.toBe(true);
       expect((await call(bound, read, { projectId: otherTarget.projectId })).isError).toBe(true);
       expect(
         (await call(bound, read, { projectId: otherTarget.projectId, workspaceId: other.id }))
@@ -348,6 +356,18 @@ test(
       await expect(miniOwner.inspectLinkedWorkspaceFiles(directRead)).rejects.toThrow();
       expect(endpoint).not.toHaveBeenCalled();
       await bookOwner.updateAgent(lead.id, { projectLeadLink: { ...linkUpdates, linked: false } });
+      expect((await call(bound, read)).isError).not.toBe(true);
+      await expect(denied.inspectLinkedWorkspaceFiles({ ...directRead, leadId: undefined })).rejects.toThrow();
+      // Simulate the legacy host for the exact-grant and revocation checks below.
+      const info = DaemonClient.prototype.getLastServerInfoMessage;
+      const legacy = vi.spyOn(DaemonClient.prototype, "getLastServerInfoMessage")
+        .mockImplementation(function (this: DaemonClient) {
+          const value = info.call(this);
+          return value?.serverId === serverId
+            ? { ...value, features: { ...value.features, roleIndependentWorkspaceRead: false } }
+            : value;
+        });
+      t.onTestFinished(() => { legacy.mockRestore(); });
       expect((await call(bound, read)).isError).toBe(true);
 
       let captured: Awaited<ReturnType<typeof miniOwner.manageDelegatedOperation>>["result"];
@@ -506,6 +526,7 @@ test(
         action: "workspace.script.start",
       });
       expect((await call(bound, read)).isError).toBe(true);
+      legacy.mockRestore();
       expect((await start(bound, "other-probe")).isError).toBe(true);
       expect((await start(workerMcp)).isError).toBe(true);
       expect((await start(bound, "review-probe", { command: "not allowed" })).isError).toBe(true);

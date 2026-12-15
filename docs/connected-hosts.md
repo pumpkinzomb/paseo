@@ -48,13 +48,36 @@ Lead list stores the destination server and agent IDs even when the host is
 offline; it grants no additional permissions or global reassignment rights. The authenticated owner may also add an existing independent Lead to this list or unlink it without changing the destination Lead or its workers. Send assignments with `send_agent_prompt` and the same `serverId`
 to receive results.
 
-For an exact linked workspace, an authenticated management Lead may use
-`inspect_workspace_files` without a separate chat grant if the destination's
-protected connection already admits `workspace.read`. The destination verifies
-the active Lead, project, and registered workspace and uses the same bounded
-relative-path reader as explicit read grants. The origin rechecks the link
-before and after the read. The link does not add host permissions and cannot
-authorize edits, execution, or reads of unlinked workspaces.
+On hosts advertising `roleIndependentWorkspaceRead`, bound project agents use
+`inspect_workspace_files` through a protected `workspace.read` route for any
+active trusted registered workspace. The destination pins the directory and
+checks relative paths. Legacy hosts retain linked and delegated reads.
+For connected Mac projects, pass `serverId`, `projectId`, `workspaceId` and
+`fileAction` to `run_reviewed_workspace_command`. Listing and reading use the
+protected read route. Creation, replacement, copying and deletion additionally
+require `projectWorkspaceEdit`, `workspace.write` and active destination
+`projectWorkerDelegation` for the project. Pass the most recent read hash as
+`expectedSha256` for replace, copy and delete. Inspect again on conflict.
+The destination uses the bundled file helper for ordinary UTF-8 files.
+
+On Macs advertising `projectWorkspaceCommand`, the same tool accepts a
+`command` instead of a file action. The destination verifies the protected MCP
+route and project write delegation, pins the registered directory, and runs
+the command there using the macOS workspace sandbox. A command has 30 seconds,
+no network and no inherited credentials. The connection is the transport.
+No SSH session is opened. Losing the route or revoking delegation interrupts
+the running process group. Check `exitCode` and `truncated`. Inspect changes
+after an interruption or lost reply before issuing another request.
+
+Use `fileAction: { action: "deleteDirectory", path: "build" }` for an empty
+directory. Include `recursive: true` only to delete a specific tree and its
+contents. This uses the same command capability. Root paths, parent traversal
+and symbolic link components are rejected. File-only hashes do not apply.
+
+With `workspace.write`, `update_agent` supports remote name and model changes.
+Hosts advertising `agentWorkRole` also accept a separate `workRole` change.
+Promote the new Lead first, then assign workers to that Lead on the target host.
+Reassigned workers detach when their parent is archived and are excluded from archived-worker cleanup.
 
 The parent’s Subagents track shows qualified children across connected hosts. Opening a child uses
 the ordinary conversation on the destination's session. The runtime selects among that host's

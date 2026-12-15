@@ -160,7 +160,7 @@ import {
 } from "@/project-leads/native-owner-card-reply";
 import { selectLinkedRemoteToolApprovals } from "@/project-leads/remote-approvals";
 import {
-  isIndependentLead,
+  isActiveProjectAgent,
   readRemoteProjectLeads,
   REMOTE_PROJECT_LEADS_KEY,
 } from "@getpaseo/protocol/project-lead-links";
@@ -1917,7 +1917,7 @@ function ComposerContentImpl({
         hasCustomSubmit: Boolean(onSubmitMessageRef.current),
       });
       const approvals =
-        acceptsApprovalReply && !isAgentRunning && coordinator && isIndependentLead(coordinator)
+        acceptsApprovalReply && !isAgentRunning && coordinator && isActiveProjectAgent(coordinator)
           ? readRemoteProjectLeads(coordinator.metadata?.[REMOTE_PROJECT_LEADS_KEY]).flatMap(
               (lead) => {
                 const result = selectLinkedRemoteToolApprovals(

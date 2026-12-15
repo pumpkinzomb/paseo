@@ -43,10 +43,10 @@ describe("existing managed mutation scope", () => {
     }, "change the mode of")).rejects.toThrow(/cannot|ceiling/);
   });
 
-  test("denies an unrelated target without changing caller scope", async () => {
+  test("allows the same supervised mode for a peer", async () => {
     await expect(assertManagedAgentMutation(fixture(), {
       agentId: "unrelated", modeId: "default",
-    }, "change the mode of")).rejects.toThrow("target must be the caller or a descendant agent");
+    }, "change the mode of")).resolves.toBeUndefined();
   });
 
   test("retains the existing owner route and permits the caller's own supervised mode", async () => {

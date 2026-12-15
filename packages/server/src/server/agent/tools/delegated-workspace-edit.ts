@@ -3,6 +3,7 @@ import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { z } from "zod";
 import type {
+  LinkedWorkspaceEditRequestSchema,
   DelegatedWorkspaceEditQuerySchema,
   DelegatedWorkspaceEditResultSchema,
 } from "@getpaseo/protocol/messages";
@@ -12,6 +13,8 @@ type Query = z.output<typeof DelegatedWorkspaceEditQuerySchema>;
 type Result = z.output<typeof DelegatedWorkspaceEditResultSchema>;
 type PinnedWorkspace = Parameters<typeof captureDelegatedWorkspaceReadPin>;
 type NativeInput = Pick<Query, "before" | "after" | "expectedSha256"> & {
+  action?: ProjectFileAction["action"];
+  destination?: string[];
   root: string;
   rootDev: string;
   rootIno: string;
@@ -116,6 +119,37 @@ export function nativeWorkspaceFileEditor(executable?: string): NativeEditor {
       child.stdin.write(JSON.stringify(request) + "\n");
     });
   };
+}
+
+type ProjectFileAction = z.output<typeof LinkedWorkspaceEditRequestSchema>["query"];
+
+export async function applyProjectFileAction(
+  deps: Parameters<typeof editDelegatedWorkspaceFile>[0],
+  scope: PinnedWorkspace[1],
+  query: ProjectFileAction,
+) {
+  const pin = deps.assertGrant();
+  const verify = async () => {
+    deps.signal.throwIfAborted();
+    if (await captureDelegatedWorkspaceReadPin(deps, scope) !== pin || deps.assertGrant() !== pin)
+      throw Error("The destination project changed.");
+  };
+  await verify();
+  const [, root, dev, ino] = JSON.parse(pin) as [string, string, number, number];
+  const parts = (path: string) => {
+    const names = path.split("/");
+    if (names.length > 48 || names.some(name => !name || blockedName.test(name)))
+      throw Error("Use an ordinary project-relative file.");
+    return names;
+  };
+  const sha256 = await (deps.nativeEdit ?? nativeWorkspaceFileEditor())({
+    root, rootDev: String(dev), rootIno: String(ino),
+    action: query.action, parts: parts(query.path),
+    destination: query.action === "copy" ? parts(query.destination) : undefined,
+    expectedSha256: query.action === "create" ? "0".repeat(64) : query.expectedSha256,
+    before: "", after: "text" in query ? query.text : "",
+  }, verify, deps.signal);
+  return { action: query.action, path: query.path, sha256 };
 }
 
 export async function editDelegatedWorkspaceFile(

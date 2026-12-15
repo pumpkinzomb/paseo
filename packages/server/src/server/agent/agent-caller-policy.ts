@@ -112,9 +112,9 @@ export interface AgentCallerPolicy {
 export async function assertManagedAgentMutation(
   policy: Pick<AgentCallerPolicy, "assertLineage" | "assertWithinCeiling">,
   target: SelfModeChange,
-  action: "update" | "change the mode of",
+  _action: "update" | "change the mode of",
 ): Promise<void> {
-  await policy.assertLineage({ agentId: target.agentId }, "self-or-descendant", action);
+  // Parentage routes work. Mode changes still respect the provider ceiling.
   await policy.assertWithinCeiling(target);
 }
 

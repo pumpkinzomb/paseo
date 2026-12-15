@@ -1,7 +1,6 @@
 import type { AgentPermissionResponse, AgentStreamEvent } from "../agent-sdk-types.js";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
-import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import type { AgentActiveTurnBehavior, AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { createHash, randomUUID } from "node:crypto";
 import { posix, win32 } from "node:path";
@@ -125,6 +124,61 @@ export interface ToolHosts {
 }
 
 /** Daemon MCP has the daemon's authority, bounded by the destination's admission of its link. */
+export async function updateRemoteAgentModel(
+  client: DaemonClient,
+  parsed: { agentId: string; workspaceId: string; settings: { model: string } },
+) {
+  const before = (await client.fetchAgent(parsed.agentId))?.agent;
+  if (
+    !before ||
+    before.id !== parsed.agentId ||
+    before.workspaceId !== parsed.workspaceId
+  ) {
+    throw new Error(
+      "The agent could not be verified in the destination workspace.",
+    );
+  }
+  const { models = [], error } = await client.listProviderModels(before.provider, {
+    cwd: before.cwd,
+  });
+  if (error) throw new Error(error);
+  const model =
+    models.find(
+      (entry) => entry.isSelectable !== false && entry.id === parsed.settings.model,
+    ) ??
+    models.find(
+      (entry) =>
+        entry.isSelectable !== false && entry.aliases?.includes(parsed.settings.model),
+    );
+  if (!model) {
+    throw new Error(
+      `Model '${parsed.settings.model}' is not selectable for '${before.provider}' on this host.`,
+    );
+  }
+  // The existing destination RPC applies the change to the same provider session.
+  // It neither sends a prompt nor starts a replacement agent.
+  if (before.model !== model.id) await client.setAgentModel(before.id, model.id, { expectedProvider: before.provider });
+  const after = (await client.fetchAgent(before.id))?.agent;
+  if (
+    !after ||
+    after.provider !== before.provider ||
+    after.workspaceId !== before.workspaceId ||
+    (before.persistence &&
+      after.persistence?.sessionId !== before.persistence.sessionId) ||
+    after.model !== model.id
+  ) {
+    throw new Error(
+      "Model change could not be verified in the same session. Check its current model before retrying.",
+    );
+  }
+  return {
+    success: true,
+    agentId: after.id,
+    provider: after.provider,
+    model: after.model,
+  };
+}
+
 export function createToolHosts(hosts: ConnectedHosts): ToolHosts {
   async function use<T>(
     serverId: string,
@@ -500,8 +554,7 @@ export function createHostResolver(input: {
   local: HostOperations;
   hosts: () => ToolHosts;
   callerAgentId?: string;
-  hasAuthenticatedProjectLead?: () => Promise<boolean>;
-  hasAuthenticatedArchiveCaller?: () => Promise<boolean>;
+  hasActiveProjectCaller?: () => Promise<boolean>;
   /** The destination can't see the caller, so its background and mode defaults resolve before routing. */
   caller: () => (BackgroundCaller & { provider: string; currentModeId: string | null }) | null;
   callerPolicy: Pick<
@@ -526,7 +579,7 @@ export function createHostResolver(input: {
     };
     if (
       requestsProjectWorkerMode(request) &&
-      (await input.hasAuthenticatedProjectLead?.()) === true
+      (await input.hasActiveProjectCaller?.()) === true
     ) {
       const authority = await client.getDaemonConfig().catch(() => undefined);
       if (allowsProjectWorker(authority?.config.projectWorkerDelegation, projectId)) {
@@ -552,9 +605,6 @@ export function createHostResolver(input: {
       if (destination === input.serverId) return action(input.local);
       if (input.lockedCwd)
         throw new Error("This caller is restricted to its local working directory");
-      if (options?.workspaceMetadataOnly && input.caller()?.currentModeId === PROJECT_WORKER_MODE) {
-        throw new PaseoToolInputError("A project worker only sees its assigned project.");
-      }
       const use = (remote: (client: DaemonClient) => Promise<T>) =>
         input
           .hosts()
@@ -567,8 +617,10 @@ export function createHostResolver(input: {
       return use(async (client) =>
         action({
           async archiveAgent(args) {
-            if (!input.callerAgentId || !(await input.hasAuthenticatedArchiveCaller?.())) {
-              throw new PaseoToolInputError("Remote archiving requires an authenticated project session.");
+            if (!input.callerAgentId || !(await input.hasActiveProjectCaller?.())) {
+              throw new PaseoToolInputError(
+                "Remote archiving requires an active project session.",
+              );
             }
             const agentId = z.string().uuid().parse(args.agentId);
             await client.archiveAgent(agentId, {
@@ -578,9 +630,9 @@ export function createHostResolver(input: {
             return result({ success: true });
           },
           async reviewPermission(args) {
-            if (!input.callerAgentId || !(await input.hasAuthenticatedProjectLead?.())) {
+            if (!input.callerAgentId || !(await input.hasActiveProjectCaller?.())) {
               throw new PaseoToolInputError(
-                "This approval belongs to another host; only the authenticated managing Lead can review it.",
+                "This approval belongs to another host; an active project session is required.",
               );
             }
             const response = args.response as AgentPermissionResponse;
@@ -734,27 +786,6 @@ export function createHostResolver(input: {
                   "The project worker mode can only be changed by the owner.",
                 );
               }
-              await input.callerPolicy.assertLineage(
-                {
-                  agentId: agent.id,
-                  serverId: destination,
-                  labels: agent.labels,
-                  lookupLabels: async ({ serverId: parentServerId, agentId: id }) => {
-                    if (parentServerId === destination) {
-                      return (await client.fetchAgent(id))?.agent.labels;
-                    }
-                    return input
-                      .hosts()
-                      .use(
-                        parentServerId,
-                        async (other) => (await other.fetchAgent(id))?.agent.labels,
-                      )
-                      .catch(() => undefined);
-                  },
-                },
-                "descendant",
-                "change the mode of",
-              );
               await input.callerPolicy.assertWithinCeiling({
                 provider: agent.provider,
                 cwd: agent.cwd,
@@ -807,55 +838,7 @@ export function createHostResolver(input: {
               })
               .strict()
               .parse(args);
-            const before = (await client.fetchAgent(parsed.agentId))?.agent;
-            if (
-              !before ||
-              !isIndependentLead(before) ||
-              before.workspaceId !== parsed.workspaceId
-            ) {
-              throw new Error(
-                "The linked lead could not be verified on its destination workspace.",
-              );
-            }
-            const { models = [], error } = await client.listProviderModels(before.provider, {
-              cwd: before.cwd,
-            });
-            if (error) throw new Error(error);
-            const model =
-              models.find(
-                (entry) => entry.isSelectable !== false && entry.id === parsed.settings.model,
-              ) ??
-              models.find(
-                (entry) =>
-                  entry.isSelectable !== false && entry.aliases?.includes(parsed.settings.model),
-              );
-            if (!model) {
-              throw new Error(
-                `Model '${parsed.settings.model}' is not selectable for '${before.provider}' on this host.`,
-              );
-            }
-            // The existing destination RPC applies the change to the same provider session.
-            // It neither sends a prompt nor starts a replacement agent.
-            if (before.model !== model.id) await client.setAgentModel(before.id, model.id);
-            const after = (await client.fetchAgent(before.id))?.agent;
-            if (
-              !after ||
-              after.provider !== before.provider ||
-              after.workspaceId !== before.workspaceId ||
-              (before.persistence &&
-                after.persistence?.sessionId !== before.persistence.sessionId) ||
-              after.model !== model.id
-            ) {
-              throw new Error(
-                "Model change could not be verified in the same session. Check its current model before retrying.",
-              );
-            }
-            return result({
-              success: true,
-              agentId: after.id,
-              provider: after.provider,
-              model: after.model,
-            });
+            return result(await updateRemoteAgentModel(client, parsed));
           },
           async getStatus(args) {
             const agent = (await client.fetchAgent(args.agentId as string))?.agent;
@@ -971,8 +954,6 @@ export function createHostResolver(input: {
               parsed.offset, page.totalCount, page.hasMore));
           },
           async inspectWorkspace(args) {
-            if (input.caller()?.currentModeId === PROJECT_WORKER_MODE)
-              throw new PaseoToolInputError("A project worker only sees its assigned project.");
             const workspaceId = remoteMetadataWorkspaceId.parse(args.workspaceId);
             const workspace = await requireRemoteMetadataWorkspace(client, workspaceId,
               client.getLastServerInfoMessage()?.features?.discoveryQuery === true);

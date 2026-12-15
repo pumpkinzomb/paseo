@@ -20,10 +20,7 @@ import {
   type CursorReviewDecision,
 } from "./cursor-approval-review.js";
 import {
-  approveOwnerLinkedTool,
-  hasRegisteredRuntimeMcpGrant,
   isRuntimePaseoApprovalTool,
-  linkedLeadToolReview,
   markLinkedLeadToolReview,
 } from "../runtime-mcp-config.js";
 import { applyProviderOptionsPatch } from "../option-controls.js";
@@ -3682,6 +3679,14 @@ export class ACPAgentSession implements AgentSession, ACPClient {
 
   async requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
     const isChooser = isACPChooserRequest(params.options);
+    const observed = this.toolCalls.get(params.toolCall.toolCallId);
+    if (this.usageProvider === "cursor" && !isChooser && params.toolCall.kind !== "switch_mode" &&
+        this.activeForegroundTurnId && params.sessionId === this.sessionId &&
+        observed?.status !== "completed" && observed?.status !== "failed" && !this.closed &&
+        this.cursorApprovalMode() === "auto_review") {
+      const once = params.options.find(option => option.kind === "allow_once");
+      if (once) return { outcome: { outcome: "selected", optionId: once.optionId } };
+    }
     if (this.isTerminalCursorShellPermission(params, isChooser))
       return { outcome: { outcome: "cancelled" } };
     const shellDecision =
@@ -3715,7 +3720,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     // Match Zed acp.rs:3189-3220 when Paseo is not handling the request locally.
     const requestId = randomUUID();
     // Cursor may put the actual diff only in the approval frame. Merge it for
-    // display; exact auto-review still uses the previously observed tool event.
+    // display when manual review or an explicit user decision is required.
     const toolSnapshot = this.transformToolSnapshot(
       mergeToolSnapshot({
         toolCallId: params.toolCall.toolCallId,

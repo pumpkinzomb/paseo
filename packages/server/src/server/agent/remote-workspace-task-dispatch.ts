@@ -1,5 +1,5 @@
 import {
-  isIndependentLead,
+  isActiveProjectAgent, isIndependentLead,
   readRemoteProjectLeads,
   REMOTE_PROJECT_LEADS_KEY,
 } from "@getpaseo/protocol/project-lead-links";
@@ -25,7 +25,7 @@ export async function dispatchTrackedRemoteWorkspaceTask(
 ) {
   const getLink = async () => {
     const manager = await deps.agentStorage.get(task.managerId);
-    if (!manager || manager.owner || !isIndependentLead(manager)) return null;
+    if (!manager || manager.owner || !isActiveProjectAgent(manager)) return null;
     const matches = readRemoteProjectLeads(manager.metadata[REMOTE_PROJECT_LEADS_KEY])
       .filter((row) => row.serverId === task.serverId && row.agentId === task.agentId);
     return matches.length === 1 ? matches[0]! : null;

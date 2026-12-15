@@ -12,11 +12,7 @@ import { recoverTaskCompletion } from "./workspace-task-finalization.js";
 import { prepareTaskCompletionCancellations } from "./private-files.js";
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
-import {
-  isIndependentLead,
-  readRemoteProjectLeads,
-  REMOTE_PROJECT_LEADS_KEY,
-} from "@getpaseo/protocol/project-lead-links";
+import { isActiveProjectAgent, isIndependentLead, readRemoteProjectLeads, REMOTE_PROJECT_LEADS_KEY } from "@getpaseo/protocol/project-lead-links";
 import { remoteLeadReportBinding } from "./agent/project-lead-reports.js";
 import {
   listOriginRemoteAssignments,
@@ -1987,7 +1983,7 @@ async function assemblePaseoDaemon({
     ownerLinkCurrent: async (pin) => {
       if (pin.serverId === serverId) return false;
       const manager = await agentStorage.get(pin.managerAgentId);
-      if (!manager || manager.owner || !manager.workspaceId || !isIndependentLead(manager))
+      if (!manager || manager.owner || !manager.workspaceId || !isActiveProjectAgent(manager))
         return false;
       const workspace = await workspaceRegistry?.get(manager.workspaceId);
       if (
@@ -2168,12 +2164,12 @@ async function assemblePaseoDaemon({
         !lead.owner &&
         !lead.internal &&
         !record?.archivedAt &&
-        isIndependentLead(lead),
+        isActiveProjectAgent(lead),
       );
     },
   });
   const createAgentToolHostDependencies = (
-    runtime: PaseoToolRuntimeContext & { agentCallerBound?: boolean },
+    runtime: PaseoToolRuntimeContext,
   ): PaseoToolHostDependencies => ({
     delegatedOperationControl,
     agentCallerBound: runtime.agentCallerBound === true,

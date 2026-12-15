@@ -1,5 +1,5 @@
 import {
-  isIndependentLead,
+  isActiveProjectAgent, isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
   readProjectLeadIds,
   reachesProjectLead,
@@ -30,15 +30,15 @@ export function planProjectLeadLink(
   // Unlink also works for deleted/archived leads; it never mutates the target.
   if (!linked) return current.filter((id) => id !== projectLeadId);
 
-  if (coordinator.owner || !isIndependentLead(coordinator))
-    throw Error("Coordinator must be an independent lead");
+  if (coordinator.owner || !isActiveProjectAgent(coordinator))
+    throw Error("Coordinator must be an active project agent");
   if (coordinator.id === projectLeadId) throw Error("A lead cannot supervise itself");
   const target = records.find((record) => record.id === projectLeadId);
   if (!target || target.owner || !isIndependentLead(target))
     throw Error("Choose an independent project lead");
 
   const otherCoordinators = records.filter(
-    (record) => record.id !== coordinator.id && isIndependentLead(record),
+    (record) => record.id !== coordinator.id && isActiveProjectAgent(record),
   );
   const byId = new Map(records.map((record) => [record.id, record]));
   if (

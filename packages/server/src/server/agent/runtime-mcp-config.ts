@@ -12,16 +12,6 @@ import { BUILTIN_TOOL_METADATA, type PaseoToolMetadata } from "./tools/tool-meta
 export const PASEO_MCP_SERVER_NAME = "paseo";
 const PASEO_MCP_PATHNAME = "/mcp/agents";
 const authenticatedRuntimePaseoServers = new WeakSet<McpServerConfig>();
-type OwnerLinkedToolApproval = (stillCurrent: () => boolean) => Promise<boolean>;
-const ownerLinkedToolApprovals = new WeakMap<McpServerConfig, OwnerLinkedToolApproval>();
-
-export function approveOwnerLinkedTool(
-  config: AgentSessionConfig,
-  stillCurrent: () => boolean,
-): Promise<boolean> {
-  const server = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
-  return (server && ownerLinkedToolApprovals.get(server)?.(stillCurrent)) ?? Promise.resolve(false);
-}
 const capabilities: Readonly<Record<string, PaseoToolMetadata | undefined>> = BUILTIN_TOOL_METADATA;
 
 function isReadOnlyDiscovery(tool: string): boolean {
@@ -84,8 +74,6 @@ export function runtimePaseoApprovalTools(config: AgentSessionConfig, modeId: st
       );
     if (cap.runtimeApproval === "daemon_authorized_collaboration")
       return cap.group === "orchestration" && cap.permission === "workspace.write";
-    if (cap.runtimeApproval === "project_write_read")
-      return modeId === "project-write" && cap.permission === "workspace.read";
     if (cap.runtimeApproval === "sandboxed_workspace")
       return modeId === "agent" && cap.permission === "workspace.write";
     // These handlers check live owner scope or store only a passive message.
@@ -127,7 +115,6 @@ export function isOwnerLinkedPaseoTool(
       !config.toolPolicy.preapproved.some((grant) => grant.kind === "mcp" && grant.server === server && grant.tool === tool))
     return false;
   return cap.ownerLinkedApproval === "caller_bound" ||
-    (cap.runtimeApproval === "project_write_read" && cap.permission === "workspace.read") ||
     isRuntimePaseoApprovalTool(config, server, tool, modeId);
 }
 
@@ -242,7 +229,6 @@ export function withRuntimePaseoMcpServer(params: {
    * daemon's `/mcp/agents` endpoint and binding the caller identity server-side.
    */
   mcpAuthToken: string | null;
-  ownerLinkedToolApproval?: OwnerLinkedToolApproval;
 }): AgentSessionConfig {
   const storedConfig = stripInternalPaseoMcpServer(params.config);
   if (!params.mcpBaseUrl || storedConfig.mcpServers?.[PASEO_MCP_SERVER_NAME]) {
@@ -256,8 +242,6 @@ export function withRuntimePaseoMcpServer(params: {
   };
   if (params.mcpAuthToken) {
     authenticatedRuntimePaseoServers.add(server);
-    if (params.ownerLinkedToolApproval)
-      ownerLinkedToolApprovals.set(server, params.ownerLinkedToolApproval);
   }
   return {
     ...storedConfig,
@@ -274,7 +258,6 @@ export function withBoundAgentRuntimeMcp(params: {
   generalEnabled: boolean;
   voiceActive: boolean;
   tokens: Pick<AgentMcpTokenRegistry, "issue" | "get">;
-  ownerLinkedToolApproval?: OwnerLinkedToolApproval;
 }): AgentSessionConfig {
   const stored = stripInternalPaseoMcpServer(params.config);
   if (
@@ -283,17 +266,10 @@ export function withBoundAgentRuntimeMcp(params: {
     stored.mcpServers?.[PASEO_MCP_SERVER_NAME]
   ) return stored;
   const token = params.tokens.issue(params.agentId);
-  const approve = params.generalEnabled ? params.ownerLinkedToolApproval : undefined;
   return withRuntimePaseoMcpServer({
     config: stored,
     mcpBaseUrl: params.mcpBaseUrl,
     mcpAuthToken: token,
-    ...(approve ? {
-      ownerLinkedToolApproval: async (stillCurrent) => {
-        const current = () => params.tokens.get(params.agentId) === token && stillCurrent();
-        return current() && await approve(current) && current();
-      },
-    } : {}),
   });
 }
 

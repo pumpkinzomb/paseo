@@ -1,6 +1,6 @@
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import {
-  isIndependentLead,
+  isActiveProjectAgent, isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
   readProjectLeadIds,
   readRemoteProjectLeads,
@@ -59,7 +59,7 @@ export function selectNativeOwnerCards<T extends { isConnected: boolean }>(
   const lookup = (session: Session<T> | undefined, id: string) =>
     session?.agents.get(id) ?? session?.agentDetails?.get(id);
   const manager = lookup(origin, managerId);
-  if (!manager || !isIndependentLead(manager)) return [];
+  if (!manager || !isActiveProjectAgent(manager)) return [];
   const roots = [
     { serverId: sourceHost, agentId: managerId, workspaceId: manager.workspaceId, title: manager.title },
     ...readProjectLeadIds(manager.metadata?.[PROJECT_LEAD_LINKS_KEY]).map((agentId) => {

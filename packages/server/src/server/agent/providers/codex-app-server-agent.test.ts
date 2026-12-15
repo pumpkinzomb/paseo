@@ -2147,7 +2147,7 @@ describe("Codex app-server provider", () => {
       expect(tools.list_hosts).toEqual({ approval_mode: "approve" });
       expect(tools.list_workspaces).toEqual({ approval_mode: "approve" });
       expect(tools.archive_agent).toEqual({ approval_mode: "approve" });
-      expect(Boolean(tools.list_terminals)).toBe(modeId === "project-write");
+      expect(tools.list_terminals).toEqual({ approval_mode: "approve" });
       expect(tools.review_remote_permission).toEqual({ approval_mode: "approve" });
       expect(tools.delegate_project_worker).toEqual({ approval_mode: "approve" });
       expect(tools).not.toHaveProperty("respond_to_permission");

@@ -50,3 +50,36 @@ test("mismatched installed authority never retries", async () => {
     /Exact installed/,
   );
 });
+
+test("keeps retrying transient post-Apply contention past three attempts, never Apply", async () => {
+  class InstalledUpdateFinalizationBusy extends Error {}
+  let time = 0,
+    runs = 0;
+  const result = await finalizeManagedLocalApplyWithRetry(scope, {
+    now: () => time,
+    pause: async (ms) => {
+      time += ms;
+    },
+    finalize: async (input) => {
+      assert.equal(input, scope);
+      ++runs;
+      if (time < 60000) throw new InstalledUpdateFinalizationBusy();
+      return { state: "published-scratch-retired" };
+    },
+  });
+  assert.ok(runs > 3);
+  assert.equal(result.state, "published-scratch-retired");
+});
+
+test("permanently busy releases have a bounded retry window", async () => {
+  let time = 0;
+  const result = await finalizeManagedLocalApplyWithRetry(scope, {
+    now: () => time,
+    pause: async (ms) => {
+      time += ms;
+    },
+    finalize: async () => ({ state: "retained-in-use" }),
+  });
+  assert.equal(time, 180000);
+  assert.equal(result.state, "retained-in-use");
+});

@@ -1,4 +1,4 @@
-import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { isActiveProjectAgent, isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import type { MaintenanceLeadRoute } from "@getpaseo/protocol/messages";
 import type { Logger } from "pino";
 import { z } from "zod";
@@ -72,7 +72,7 @@ export function registerPaseoProductGapTool(deps: Dependencies): void {
     return Boolean(
       caller &&
       !caller.owner &&
-      isIndependentLead(caller) &&
+      isActiveProjectAgent(caller) &&
       !callerContext?.lockedCwd &&
       callerContext?.allowCustomCwd !== false,
     );

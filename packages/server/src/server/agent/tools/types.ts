@@ -59,6 +59,8 @@ export interface PaseoToolCatalog {
 }
 
 export interface PaseoToolRuntimeContext {
+  /** Set by a daemon-owned interactive launch or authenticated MCP transport only. */
+  agentCallerBound?: boolean;
   callerAgentId?: string;
   paseoToolPolicy?: ProviderPaseoToolsPolicy;
   enableVoiceTools?: boolean;

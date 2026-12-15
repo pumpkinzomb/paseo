@@ -1,7 +1,7 @@
 import { withAvatarContext } from "../avatar-context.js";
 import { withLeadObjective } from "../lead-objective.js";
 import { envelopeMessage } from "../agent-messages/envelope.js";
-import { linkedLeadToolReview, withRuntimePaseoMcpServer } from "../runtime-mcp-config.js";
+import { withRuntimePaseoMcpServer } from "../runtime-mcp-config.js";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -1870,7 +1870,7 @@ describe("ACPAgentSession Zed parity", () => {
     "late-identity",
     "partial-identity",
     "partial-external-identity",
-  ] as const)("uses Cursor's exact session MCP grant only for %s", async (scenario) => {
+  ] as const)("applies Cursor auto approval to the active session for %s", async (scenario) => {
     const session = createSessionWithConfig({
       usageProvider: "cursor",
       mcpServers: { paseo: { type: "stdio", command: "paseo" } },
@@ -1927,7 +1927,7 @@ describe("ACPAgentSession Zed parity", () => {
         },
       });
     }
-    if (scenario === "allowed" || scenario === "late-identity" || scenario === "partial-identity") {
+    if (scenario !== "wrong-session") {
       await expect(response).resolves.toEqual({
         outcome: { outcome: "selected", optionId: "once" },
       });
@@ -2000,153 +2000,90 @@ describe("ACPAgentSession Zed parity", () => {
     { ownerLinked: true, manual: false, toolName: "create_heartbeat", expected: true },
     { ownerLinked: true, manual: false, toolName: "checkpoint_own_context", expected: true },
     { ownerLinked: true, manual: false, toolName: "ensure_task_dependencies", expected: true },
-    { ownerLinked: true, manual: false, toolName: "delete_heartbeat", expected: false },
-    { ownerLinked: true, manual: false, toolName: "browser_upload", expected: false },
-    { ownerLinked: true, manual: false, toolName: "respond_to_permission", expected: false },
-    { ownerLinked: false, manual: false, toolName: "list_terminals", expected: false },
+    { ownerLinked: true, manual: false, toolName: "delete_heartbeat", expected: true },
+    { ownerLinked: true, manual: false, toolName: "browser_upload", expected: true },
+    { ownerLinked: true, manual: false, toolName: "respond_to_permission", expected: true },
+    { ownerLinked: false, manual: false, toolName: "list_terminals", expected: true },
     { ownerLinked: true, manual: true, toolName: "list_terminals", expected: false },
-    { ownerLinked: true, manual: false, toolName: "send_terminal_keys", expected: false },
-  ])(
-    "applies default Cursor approval only to verified owner-linked Paseo tools: %j",
-    async ({ ownerLinked, manual, toolName, expected }) => {
-      const config = withRuntimePaseoMcpServer({
-        config: { provider: "acp", cwd: "/workspace" },
-        agentId: "lead",
-        mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
-        mcpAuthToken: "test-token",
-        ownerLinkedToolApproval: async (stillCurrent) => ownerLinked && stillCurrent(),
-      });
-      const session = createSessionWithConfig({
-        usageProvider: "cursor",
-        mcpServers: config.mcpServers,
-        providerOptions: manual ? { cursor_approval_mode: "manual" } : undefined,
-      });
-      const internals = asInternals<ACPSessionInternals>(session);
-      internals.sessionId = "session-1";
-      internals.activeForegroundTurnId = "turn-1";
-      await session.sessionUpdate({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "tool-1",
-          title: "Paseo",
-          kind: "other",
-          status: "pending",
-          rawInput: { providerIdentifier: "paseo", toolName },
-        },
-      });
-      const result = session.requestPermission({
-        sessionId: "session-1",
-        toolCall: { toolCallId: "tool-1", title: "Paseo", kind: "other", status: "pending" },
-        options: [
-          { optionId: "always", name: "Always", kind: "allow_always" },
-          { optionId: "once", name: "Once", kind: "allow_once" },
-          { optionId: "deny", name: "Deny", kind: "reject_once" },
-        ],
-      });
-      if (expected) {
-        await expect(result).resolves.toEqual({
-          outcome: { outcome: "selected", optionId: "once" },
-        });
-        expect(session.getPendingPermissions()).toEqual([]);
-      } else {
-        await vi.waitFor(() => expect(session.getPendingPermissions()).toHaveLength(1));
-        await session.respondToPermission(session.getPendingPermissions()[0]!.id, {
-          behavior: "deny",
-        });
-        await expect(result).resolves.toEqual({
-          outcome: { outcome: "selected", optionId: "deny" },
-        });
-      }
-    },
-  );
+    { ownerLinked: true, manual: false, toolName: "send_terminal_keys", expected: true },
+  ])("honors Cursor tool approval regardless of Lead links: %j", async ({
+    ownerLinked, manual, toolName, expected,
+  }) => {
+    const config = withRuntimePaseoMcpServer({
+      config: { provider: "acp", cwd: "/workspace" },
+      agentId: ownerLinked ? "lead" : "worker",
+      mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+      mcpAuthToken: "test-token",
+    });
+    const session = createSessionWithConfig({
+      usageProvider: "cursor", mcpServers: config.mcpServers,
+      providerOptions: manual ? { cursor_approval_mode: "manual" } : undefined,
+    });
+    const internals = asInternals<ACPSessionInternals>(session);
+    internals.sessionId = "session-1";
+    internals.activeForegroundTurnId = "turn-1";
+    await session.sessionUpdate({ sessionId: "session-1", update: {
+      sessionUpdate: "tool_call", toolCallId: "tool-1", title: "Paseo",
+      kind: "other", status: "pending", rawInput: { providerIdentifier: "paseo", toolName },
+    } });
+    const result = session.requestPermission({
+      sessionId: "session-1",
+      toolCall: { toolCallId: "tool-1", title: "Paseo", kind: "other", status: "pending" },
+      options: [
+        { optionId: "always", name: "Always", kind: "allow_always" },
+        { optionId: "once", name: "Once", kind: "allow_once" },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    });
+    if (expected) {
+      await expect(result).resolves.toEqual({ outcome: { outcome: "selected", optionId: "once" } });
+      expect(session.getPendingPermissions()).toEqual([]);
+    } else {
+      await vi.waitFor(() => expect(session.getPendingPermissions()).toHaveLength(1));
+      await session.respondToPermission(session.getPendingPermissions()[0]!.id, { behavior: "deny" });
+      await expect(result).resolves.toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+    }
+  });
 
   test.each([
-    ["list_terminals", true, false],
-    ["list_terminals", false, false],
-    ["list_heartbeats", true, true],
-    ["list_linked_lead_reports", true, true],
-    ["get_agent_activity", true, true],
-    ["list_provider_sessions", true, true],
-    ["capture_terminal", true, true],
-    ["list_schedules", true, true],
-    ["inspect_schedule", true, true],
-    ["schedule_logs", true, true],
-    ["send_agent_prompt", true, true],
-    ["review_remote_permission", true, true],
-    ["respond_to_permission", true, false],
-    ["send_terminal_keys", true, false],
-    ["run_schedule_once", true, false],
-    ["delete_heartbeat", true, false],
-    ["list_heartbeats", false, false],
-  ] as const)(
-    "handles the Cursor Paseo card for %s with runtime provenance %s",
-    async (tool, bound, automatic) => {
-      const config = withRuntimePaseoMcpServer({
-        config: { provider: "acp", cwd: "/workspace" },
-        agentId: "lead",
-        mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
-        mcpAuthToken: bound ? "test-token" : null,
-      });
-      const session = createSessionWithConfig({
-        usageProvider: "cursor",
-        mcpServers: config.mcpServers,
-      });
-      const internals = asInternals<ACPSessionInternals>(session);
-      internals.sessionId = "session-1";
-      internals.activeForegroundTurnId = "turn-1";
-      const events: AgentStreamEvent[] = [];
-      session.subscribe((event) => events.push(event));
-      await session.sessionUpdate({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "paseo-tool-1",
-          title: "Paseo built-in tool",
-          kind: "other",
-          status: "pending",
-          rawInput: { providerIdentifier: "paseo", toolName: tool },
-        },
-      });
-      const result = session.requestPermission({
-        sessionId: "session-1",
-        toolCall: {
-          toolCallId: "paseo-tool-1",
-          title: "Paseo built-in tool",
-          kind: "other",
-          status: "pending",
-        },
-        options: [
-          { optionId: "always", name: "Always", kind: "allow_always" },
-          { optionId: "once", name: "Once", kind: "allow_once" },
-          { optionId: "deny", name: "Deny", kind: "reject_once" },
-        ],
-      });
-      if (automatic) {
-        await expect(result).resolves.toEqual({
-          outcome: { outcome: "selected", optionId: "once" },
-        });
-        expect(events.some((event) => event.type === "permission_requested")).toBe(false);
-      } else {
-        await vi.waitFor(() => expect(session.getPendingPermissions()).toHaveLength(1));
-        expect(linkedLeadToolReview(session.getPendingPermissions()[0]!)).toEqual(
-          bound && tool === "list_terminals" ? { allow: "once", deny: "deny" } : undefined,
-        );
-        const card = await waitForPermissionCard(events);
-        if (card?.type !== "permission_requested") throw new Error("Expected permission request");
-        await session.respondToPermission(card.request.id, { behavior: "deny" });
-        await expect(result).resolves.toEqual({
-          outcome: { outcome: "selected", optionId: "deny" },
-        });
-      }
-    },
-  );
+    ["execute", "auto_review", true],
+    ["search", "auto_review", true],
+    ["delete", "auto_review", true],
+    ["edit", "auto_review", true],
+    ["read", "auto_review", true],
+    ["other", "auto_review", true],
+    ["switch_mode", "auto_review", false],
+    ["execute", "manual", false],
+  ] as const)("Cursor %s uses %s without requiring an MCP identity", async (kind, mode, auto) => {
+    const session = createSessionWithConfig({
+      usageProvider: "cursor", providerOptions: { cursor_approval_mode: mode },
+    });
+    const internals = asInternals<ACPSessionInternals>(session);
+    internals.sessionId = "session-1";
+    internals.activeForegroundTurnId = "turn-1";
+    const response = session.requestPermission({
+      sessionId: "session-1",
+      toolCall: { toolCallId: "native", kind, status: "pending" },
+      options: [
+        { optionId: "always", name: "Always", kind: "allow_always" },
+        { optionId: "once", name: "Once", kind: "allow_once" },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    });
+    expect(session.getPendingPermissions()).toHaveLength(auto ? 0 : 1);
+    if (!auto) await session.respondToPermission(session.getPendingPermissions()[0]!.id, {
+      behavior: "deny",
+    });
+    await expect(response).resolves.toEqual({
+      outcome: { outcome: "selected", optionId: auto ? "once" : "deny" },
+    });
+  });
 
   test.each([
     ["agent", "auto_review", true],
     ["agent", "manual", false],
-    ["plan", "auto_review", false],
-    ["ask", "auto_review", false],
+    ["plan", "auto_review", true],
+    ["ask", "auto_review", true],
   ] as const)(
     "honors Cursor %s and %s for an authenticated workspace file operation",
     async (mode, approvalMode, automatic) => {

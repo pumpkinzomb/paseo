@@ -24,6 +24,7 @@ export interface RendererBootSelection {
   /** Already verified candidate assets, never a path from the pointer file. */
   directory: string | null;
   isTrial: boolean;
+  previous?: RendererGeneration | null;
   markReady(): Promise<boolean>;
 }
 
@@ -129,6 +130,11 @@ export async function createRendererGenerationStore(root: string, ports: Rendere
   }
 
   return {
+    async protectedRenderers() {
+      const state = await read();
+      if (!state.active) throw Error("No healthy renderer selected");
+      return new Set([state.active.renderer, ...(state.trial ? [state.trial.candidate.renderer] : [])]);
+    },
     async stage(input: RendererGeneration, currentRuntime: string): Promise<boolean> {
       const candidate = generation.parse(input);
       if (candidate.baseRuntime !== currentRuntime) return false;
@@ -176,6 +182,7 @@ export async function createRendererGenerationStore(root: string, ports: Rendere
         return {
           directory,
           isTrial: true,
+          previous: state.active,
           markReady: () =>
             serialized(async () => {
               const latest = await read();

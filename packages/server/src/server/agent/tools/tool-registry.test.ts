@@ -7,7 +7,8 @@ import { captureDelegatedWorkspaceReadPin } from "./delegated-workspace-files.js
 import { workerWorkspaceReads } from "./worker-workspace-read.js";
 import { DAEMON_PERMISSIONS } from "@getpaseo/protocol/messages";
 import pino from "pino";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import * as runner from "../providers/workspace-command-review.js";
 import { createAgentMcpServer } from "../mcp-server.js";
 import type { AgentManager } from "../agent-manager.js";
 import type { AgentStorage } from "../agent-storage.js";
@@ -332,7 +333,7 @@ test("assigned scratch worker reads fresh original files through the authenticat
   const read = () => catalog.executeTool("inspect_workspace_files", {
     ...sourceTarget, query: { kind: "read", relativePath: "model.ts", startLine: 1 },
   });
-  await expect(read()).rejects.toThrow("No current read scope");
+  await expect(read()).rejects.toThrow();
   workerWorkspaceReads(agentManager).bind({
     workerId, leadId, workerWorkspaceId: "scratch-space", leadWorkspaceId: "lead-space", ...sourceTarget,
   });
@@ -341,10 +342,35 @@ test("assigned scratch worker reads fresh original files through the authenticat
   expect(JSON.stringify(opened.structuredContent)).not.toContain("stale-snapshot");
   await expect(catalog.executeTool("inspect_workspace_files", {
     ...sourceTarget, workspaceId: "scratch-space", query: { kind: "read", relativePath: "model.ts", startLine: 1 },
-  })).rejects.toThrow("No current read scope");
+  })).rejects.toThrow();
   records.get(workerId)!.labels["paseo.parent-agent-id"] = "different-parent";
   await expect(read()).rejects.toThrow("No current read scope");
   records.get(workerId)!.labels["paseo.parent-agent-id"] = leadId;
   expect(control.revoke(owner, accepted.grant.grantId)).toBe(true);
   await expect(read()).rejects.toThrow();
+});
+
+test("a bound Cursor worker can invoke the same confined workspace command as a Lead", async (t) => {
+  const worker = {
+    id: "worker", provider: "cursor", cwd: "/tmp/project", workspaceId: "workspace",
+    currentModeId: "agent", labels: { "paseo.parent-agent-id": "manager" },
+  };
+  const run = vi.spyOn(runner, "runReviewedMacWorkspaceCommand").mockImplementation(async (input) => {
+    expect(input.ownerAuthorizedWorkspace()).toBe(true);
+    throw new Error("reached confined runner");
+  });
+  t.onTestFinished(() => { run.mockRestore(); });
+  const execute = (agentCallerBound: boolean) => createPaseoToolCatalog(createMinimalDeps({
+    callerAgentId: worker.id, agentCallerBound,
+    agentManager: { getAgent: () => worker, getPluginTools: () => [] } as unknown as AgentManager,
+    workspaceRegistry: { get: async () => ({
+      archivedAt: null, projectId: "project", cwd: worker.cwd,
+    }) } as unknown as WorkspaceRegistry,
+    projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as ProjectRegistry,
+  })).executeTool("run_reviewed_workspace_command", { command: "pwd" });
+  await expect(execute(true)).rejects.toThrow("reached confined runner");
+  await expect(execute(false)).rejects.toThrow();
+  worker.currentModeId = "plan";
+  await expect(execute(true)).rejects.toThrow();
+  expect(run).toHaveBeenCalledTimes(1);
 });

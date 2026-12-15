@@ -24,7 +24,6 @@ import type {
 import { resolveAgentMcpCaller } from "../auth.js";
 import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
 import {
-  approveOwnerLinkedTool,
   markLinkedLeadToolReview,
   markRuntimePaseoDelegablePermission,
 } from "./runtime-mcp-config.js";
@@ -189,7 +188,7 @@ async function createHarness(
     openCodeDefaults?: ProviderOptions;
     openCodeModes?: AgentMode[];
     customAcpModes?: AgentMode[];
-    trustedLeadWorkspace?: (workspaceId: string) => Promise<boolean>;
+    enableMcp?: boolean;
   } = {},
 ) {
   const logger = createTestLogger();
@@ -208,7 +207,7 @@ async function createHarness(
         { id: "auto", label: "Auto" },
         { id: "bypassPermissions", label: "Bypass" },
       ],
-      { supportsMcpServers: options.trustedLeadWorkspace !== undefined },
+      { supportsMcpServers: options.enableMcp === true },
     ),
     codex: new StubClient("codex", [
       { id: "auto", label: "Auto" },
@@ -241,11 +240,10 @@ async function createHarness(
     clients,
     registry: agentStorage,
     logger,
-    ...(options.trustedLeadWorkspace
+    ...(options.enableMcp
       ? {
           mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
           mcpTokenRegistry: mcpTokens,
-          linkedLeadWorkspaceIsTrusted: options.trustedLeadWorkspace,
         }
       : {}),
   });
@@ -766,9 +764,28 @@ describe("agent MCP caller authorization policy", () => {
     await expect(invoke("list_passive_lead_notes")).rejects.toThrow();
   });
 
+  it("switches project roles in place and clears obsolete parent routing", async () => {
+    const h = await createHarness();
+    const first = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });
+    const next = await h.spawn("claude", {
+      parentId: first.id, labels: { "paseo.parent-server-id": "old-host" },
+    });
+    const session = h.agentManager.getAgent(next.id)?.session;
+    await h.agentManager.changeWorkRole(next.id, { kind: "lead" });
+    const promoted = h.agentManager.getAgent(next.id);
+    expect(promoted?.session).toBe(session);
+    expect(promoted?.labels["paseo.role"]).toBe("assistant");
+    expect(promoted?.labels[PARENT_AGENT_ID_LABEL]).toBeUndefined();
+    expect(promoted?.labels["paseo.parent-server-id"]).toBeUndefined();
+    await h.agentManager.changeWorkRole(first.id, { kind: "worker", parentAgentId: next.id });
+    expect(h.agentManager.getAgent(first.id)?.labels[PARENT_AGENT_ID_LABEL]).toBe(next.id);
+    await expect(h.agentManager.changeWorkRole(next.id, {
+      kind: "worker", parentAgentId: next.id,
+    })).rejects.toThrow();
+  });
+
   it("surfaces and resolves only a proven one-time terminal request for a current owner-linked Lead", async () => {
-    let trusted = true;
-    const h = await createHarness({ trustedLeadWorkspace: async () => trusted });
+    const h = await createHarness({ enableMcp: true });
     const asLead = { labels: { "paseo.role": "assistant" } };
     const manager = await h.spawn("claude", asLead);
     const target = await h.spawn("claude", asLead);
@@ -833,16 +850,9 @@ describe("agent MCP caller authorization policy", () => {
         decision: "allow",
       });
 
-    const auto = (current = true) => approveOwnerLinkedTool(targetSession!.config, () => current);
-    expect(await auto()).toBe(false);
     expect(await list(manager.id)).toEqual({ permissions: [] }); // Agent-negotiated link only.
     await expect(resolve(manager.id)).rejects.toThrow();
     await link(true, "native_owner");
-    expect(await auto()).toBe(true);
-    expect(await auto(false)).toBe(false);
-    trusted = false;
-    expect(await auto()).toBe(false);
-    trusted = true;
     expect(await list(unrelated.id)).toEqual({ permissions: [] });
     expect(await list(manager.id, false)).toEqual({ permissions: [] });
     await expect(resolve(unrelated.id)).rejects.toThrow();
@@ -853,7 +863,6 @@ describe("agent MCP caller authorization policy", () => {
       permissions: [{ agentId: target.id, request: { id: requestId } }],
     });
     await link(false, "native_owner"); // An already listed request cannot be redeemed after unlinking.
-    expect(await auto()).toBe(false);
     await expect(resolve(manager.id)).rejects.toThrow();
     await link(true, "native_owner");
     expect((await resolve(manager.id)).structuredContent).toEqual({ success: true });
@@ -867,7 +876,7 @@ describe("agent MCP caller authorization policy", () => {
   });
 
   it("uses the same delegation for listing and resolving a linked Lead's local workers", async () => {
-    const h = await createHarness({ trustedLeadWorkspace: async () => true });
+    const h = await createHarness({ enableMcp: true });
     const asLead = { labels: { "paseo.role": "assistant" } };
     const manager = await h.spawn("claude", { ...asLead, workspaceId: "manager" });
     const lead = await h.spawn("claude", { ...asLead, workspaceId: "lead" });
@@ -933,7 +942,9 @@ describe("agent MCP caller authorization policy", () => {
     expect(await list()).toEqual({ permissions: [] });
     await expect(review(worker.id, "worker")).rejects.toThrow();
     await link(true);
-    expect(await list(outsider.id)).toEqual({ permissions: [] });
+    expect(await list(outsider.id)).toMatchObject({
+      permissions: [{ agentId: other.id, request: { id: "different-project" } }],
+    });
     expect(await list(manager.id, false)).toEqual({ permissions: [] });
     expect(await list()).toEqual({
       permissions: expect.arrayContaining([

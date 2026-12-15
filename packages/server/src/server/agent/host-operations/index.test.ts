@@ -701,7 +701,7 @@ test("remote script metadata returns status but does not return proxy credential
   });
 });
 
-test("metadata route requests workspace.read only and cannot inspect for a restricted worker", async () => {
+test("metadata route uses the same workspace.read permission for workers and Leads", async () => {
   const use = vi.fn(async (_serverId, action) =>
     action({
       findWorkspace: async () => workspace,
@@ -730,7 +730,9 @@ test("metadata route requests workspace.read only and cannot inspect for a restr
   const list = (host: HostOperations) => host.listTerminals({ workspaceId: workspace.id }, {});
   await expect(
     resolver("project-write").use("srv_older", list, { workspaceMetadataOnly: true }),
-  ).rejects.toThrow("assigned project");
+  ).rejects.toThrow("Workspace read permission denied");
+  expect(use).toHaveBeenCalledExactlyOnceWith("srv_older", expect.any(Function), undefined, ["workspace.read"]);
+  use.mockClear();
   await expect(
     resolver("auto", "/repo/this").use("srv_older", list, { workspaceMetadataOnly: true }),
   ).rejects.toThrow("local working directory");

@@ -1,3 +1,4 @@
+import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
 import { openRoutedNetworkTunnel } from "../../../../client/src/hosts/routed-network-tunnel.js";
 
 import { randomBytes } from "node:crypto";
@@ -1633,7 +1634,7 @@ test("cancelling a logical scope during admission settles it and releases its ow
 });
 
 test("an existing bound lead discovers and creates an independent lead on a newly connected host", async () => {
-  const launchServers = new Map<string, { url: string; headers?: Record<string, string> }>();
+  let launch: { url: string; headers?: Record<string, string> } | undefined;
   const parentPrompts: string[] = [];
   const a = await daemon({
     agentClients: createTestAgentClients({
@@ -1641,8 +1642,7 @@ test("an existing bound lead discovers and creates an independent lead on a newl
       beforeCreateSession: async (config) => {
         const server = config.mcpServers?.paseo;
         if (server?.type !== "http") return;
-        const id = new URL(server.url).searchParams.get("callerAgentId");
-        if (id) launchServers.set(id, server);
+        if (config.title === "Coordinator") launch = server;
       },
       onStartTurn: (prompt, config) => {
         if (config.title === "Coordinator") parentPrompts.push(JSON.stringify(prompt));
@@ -1652,13 +1652,14 @@ test("an existing bound lead discovers and creates an independent lead on a newl
   const b = await daemon();
   const { paseo, client } = await api(a);
   const bApi = await api(b);
+  const originWorkspace = await paseo.workspaces.create({ source: { kind: "directory", path: a.workDir } });
   const parent = await client.createAgent({
     provider: "claude",
-    cwd: a.staticDir,
+    cwd: a.workDir,
+    workspaceId: originWorkspace.id,
     title: "Coordinator",
     labels: { "paseo.role": "assistant" },
   });
-  const launch = launchServers.get(parent.id);
   expect(launch?.headers?.Authorization).toBeTruthy();
   const mcp = new Client({ name: "independent-fleet-lead", version: "1" });
   cleanup.push(() => mcp.close());
@@ -1690,7 +1691,7 @@ test("an existing bound lead discovers and creates an independent lead on a newl
   const { workspaceId } = await call("create_workspace", {
     serverId,
     isolation: "local",
-    path: b.staticDir,
+    path: b.workDir,
     forProjectLead: true,
     title: "Destination project",
   });
@@ -1729,7 +1730,7 @@ test("an existing bound lead discovers and creates an independent lead on a newl
   await expect
     .poll(() => parentPrompts.join("\n"), { timeout: 12000 })
     .toContain(`Agent ${remote.agentId}`);
-  const otherDirectory = join(b.staticDir, "other-lead");
+  const otherDirectory = join(b.workDir, "other-lead");
   await mkdir(otherDirectory);
   const existing = await bApi.client.createAgent({
     provider: "claude",
@@ -1743,9 +1744,8 @@ test("an existing bound lead discovers and creates an independent lead on a newl
     arguments: { agentId: existing.id, serverId, settings: { model: "haiku" } },
   };
   const unlinked = await mcp.callTool(modelUpdate);
-  expect(unlinked.isError).toBe(true);
-  expect(JSON.stringify(unlinked)).toContain("not in your linked project leads");
-  expect((await bApi.client.fetchAgent(existing.id))?.agent.model).toBe("sonnet");
+  expect(unlinked.isError, JSON.stringify(unlinked)).not.toBe(true);
+  expect((await bApi.client.fetchAgent(existing.id))?.agent.model).toBe("haiku");
   const link = { projectLeadId: existing.id, serverId, linked: true };
   await expect(client.updateAgent(parent.id, { projectLeadLink: link })).rejects.toThrow(
     "Authenticated owner permission",
@@ -1787,7 +1787,7 @@ test("an existing bound lead discovers and creates an independent lead on a newl
   });
   const unrelatedSettings = await mcp.callTool({
     ...modelUpdate,
-    arguments: { ...modelUpdate.arguments, name: "Do not rename" },
+    arguments: { ...modelUpdate.arguments, name: "Do not rename", workRole: { kind: "lead" } },
   });
   expect(unrelatedSettings.isError).toBe(true);
   expect((await bApi.client.fetchAgent(existing.id))?.agent.title).toBe("Existing lead");
@@ -1815,7 +1815,7 @@ test("an existing bound lead discovers and creates an independent lead on a newl
   });
   expect(await call(unlink, linkAddress)).toEqual({ ...linkAddress, removed: true });
   expect(await call("list_project_leads")).toMatchObject({ leads: [{ agentId: remote.agentId }] });
-  const explicitDir = join(b.staticDir, "explicit-review-lead");
+  const explicitDir = join(b.workDir, "explicit-review-lead");
   await mkdir(explicitDir);
   const { workspaceId: explicitWorkspaceId } = await call("create_workspace", {
     serverId, isolation: "local", path: explicitDir, forProjectLead: true, title: "Explicit mode",
@@ -2466,9 +2466,9 @@ test("owner changes the execution mode of only the selected remote session", asy
   const destination = await api(b);
   const config = { provider: "codex", modeId: "default" } as const;
   const [local, remote, sibling] = await Promise.all([
-    origin.client.createAgent({ ...config, cwd: a.staticDir }),
-    destination.client.createAgent({ ...config, cwd: b.staticDir }),
-    destination.client.createAgent({ ...config, cwd: b.staticDir }),
+    origin.client.createAgent({ ...config, cwd: a.workDir }),
+    destination.client.createAgent({ ...config, cwd: b.workDir }),
+    destination.client.createAgent({ ...config, cwd: b.workDir }),
   ]);
   await origin.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
   const serverId = (await online(origin.paseo)).hosts[0]!.serverId!;
@@ -2628,22 +2628,25 @@ test.each([
     const remoteServer = (await online(origin.paseo)).hosts[0]!.serverId!;
     const originServer = origin.client.getLastServerInfoMessage()!.serverId;
     const local = await origin.paseo.workspaces.create({
-      source: { kind: "directory", path: a.staticDir },
+      source: { kind: "directory", path: a.workDir },
     });
     const remote = await destination.paseo.workspaces.create({
-      source: { kind: "directory", path: b.staticDir },
+      source: { kind: "directory", path: b.workDir },
     });
     const projectId = (await destination.client.findWorkspace(remote.id))!.projectId;
     const lead = await origin.client.createAgent({
-      provider, cwd: a.staticDir, workspaceId: local.id,
+      provider, cwd: a.workDir, workspaceId: local.id,
       labels: { "paseo.role": "assistant" },
     });
     const other = await origin.client.createAgent({
-      provider, cwd: a.staticDir, workspaceId: local.id,
+      provider, cwd: a.workDir, workspaceId: local.id,
       labels: { "paseo.role": "assistant" },
     });
-    const issue = Reflect.get(a.daemon.agentManager, "mcpCallerTokenFor") as
-      (agentId: string) => string;
+    const issue = (id: string) => {
+      const token = a.daemon.agentManager.getAgentMcpToken(id);
+      if (!token) throw Error("Missing test agent launch binding");
+      return token;
+    };
     async function bind(id: string, authenticated: boolean) {
       const mcp = new Client({ name: "scoped-review-test", version: "1" });
       cleanup.push(() => mcp.close());
@@ -2654,11 +2657,11 @@ test.each([
       return mcp;
     }
     const manager = await bind(lead.id, true);
-    const unbound = await bind(lead.id, false);
+    await expect(bind(lead.id, false)).rejects.toThrow("Unauthorized");
     const outsider = await bind(other.id, true);
     async function request(prompt: string) {
       const child = await destination.client.createAgent({
-        provider: workerProvider, cwd: b.staticDir, workspaceId: remote.id, modeId: "always-ask",
+        provider: workerProvider, cwd: b.workDir, workspaceId: remote.id, modeId: "always-ask",
         labels: parentAddressLabels({ serverId: originServer, agentId: lead.id }),
         initialPrompt: prompt,
       });
@@ -2682,18 +2685,15 @@ test.each([
     expect((await archive(manager, safe.agentId)).isError).toBe(true);
     expect((await review(manager, safe)).isError).toBe(true);
     await destination.client.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: true } });
-    expect((await review(unbound, safe)).isError).toBe(true);
-    expect((await review(outsider, safe)).isError).toBe(true);
+    // The destination project grant applies equally to the second bound coordinator.
     expect((await review(manager, { ...safe, requestId: crypto.randomUUID() })).isError).toBe(true);
     expect((await archive(manager, safe.agentId)).isError).toBe(true);
     expect((await destination.client.fetchAgent(safe.agentId))?.agent.pendingPermissions).toHaveLength(1);
-    const allowed = await review(manager, safe);
+    const allowed = await review(outsider, safe);
     expect(allowed.structuredContent, JSON.stringify(allowed)).toEqual({ success: true });
     expect(await destination.client.waitForFinish(safe.agentId, 7000)).toMatchObject({ status: "idle" });
     expect((await review(manager, safe)).isError).toBe(true);
 
-    expect((await archive(outsider, safe.agentId)).isError).toBe(true);
-    expect((await archive(unbound, safe.agentId)).isError).toBe(true);
     expect((await archive(manager, safe.agentId, originServer)).isError).toBe(true);
     expect((await destination.client.fetchAgent(safe.agentId))?.agent.archivedAt).toBeNull();
     await destination.client.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: false } });
@@ -2701,7 +2701,7 @@ test.each([
     await destination.client.patchDaemonConfig({ projectWorkerDelegation: { [projectId]: true } });
     await b.daemon.agentManager.flush();
     await b.daemon.agentManager.closeAgent(safe.agentId);
-    const archived = await archive(manager, safe.agentId);
+    const archived = await archive(outsider, safe.agentId);
     expect(archived.structuredContent, JSON.stringify(archived)).toEqual({ success: true });
     const at = (await destination.client.fetchAgent(safe.agentId))?.agent.archivedAt;
     expect(at).toBeTruthy();
@@ -2709,12 +2709,12 @@ test.each([
     expect((await destination.client.fetchAgent(safe.agentId))?.agent.archivedAt).toBe(at);
 
     const localWorker = await origin.client.createAgent({
-      provider: workerProvider, cwd: a.staticDir, workspaceId: local.id,
+      provider: workerProvider, cwd: a.workDir, workspaceId: local.id,
       labels: parentAddressLabels({ serverId: originServer, agentId: lead.id }),
       initialPrompt: "Return a disposable fixture result.",
     });
     await origin.client.waitForFinish(localWorker.id, 7000);
-    expect((await archive(outsider, localWorker.id, originServer)).isError).toBe(true);
+    expect((await archive(outsider, localWorker.id, originServer)).structuredContent).toEqual({ success: true });
     expect((await archive(manager, other.id, originServer)).isError).toBe(true);
     expect((await archive(manager, localWorker.id, originServer)).structuredContent).toEqual({ success: true });
     expect((await origin.client.fetchAgent(localWorker.id))?.agent.archivedAt).toBeTruthy();

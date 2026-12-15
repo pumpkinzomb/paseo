@@ -3,7 +3,7 @@ import {
   readOwnerProjectLeadLinks,
 } from "../../project-lead-links.js";
 import {
-  isIndependentLead,
+  isActiveProjectAgent, isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
   readProjectLeadIds,
 } from "@getpaseo/protocol/project-lead-links";
@@ -40,7 +40,7 @@ export async function pinLinkedLocalManagementAssignment(
     !lead ||
     manager.owner ||
     lead.owner ||
-    !isIndependentLead(manager) ||
+    !isActiveProjectAgent(manager) ||
     !isIndependentLead(lead) ||
     !manager.workspaceId ||
     !lead.workspaceId ||

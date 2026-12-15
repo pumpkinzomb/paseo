@@ -19,8 +19,7 @@ export interface PaseoToolMetadata {
     | "daemon_authorized_collaboration"
     | "scoped_delivery"
     | "sandboxed_workspace"
-    | "owner_delegated"
-    | "project_write_read";
+    | "owner_delegated";
 }
 
 const BUILTIN_TOOL_GROUP_SET: ReadonlySet<string> = new Set(BUILTIN_TOOL_GROUPS);
@@ -188,7 +187,7 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.write",
   },
-  update_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  update_agent: { runtimeApproval: "daemon_authorized_collaboration", group: "orchestration", scope: "both", permission: "workspace.write" },
   set_agent_mode: { group: "orchestration", scope: "both", permission: "workspace.write" },
   list_management_outcomes: {
     group: "orchestration",
@@ -254,7 +253,7 @@ export const BUILTIN_TOOL_METADATA = {
   start_workspace_script: { group: "orchestration", scope: "both", permission: "workspace.write" },
   stop_workspace_script: { group: "orchestration", scope: "both", permission: "workspace.write" },
   list_terminals: {
-    runtimeApproval: "project_write_read",
+    runtimeApproval: "daemon_authorized_read",
     group: "orchestration",
     scope: "both",
     permission: "workspace.read",

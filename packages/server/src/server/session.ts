@@ -8,7 +8,7 @@ import {
   withOwnerMemory,
   type OwnerMemory,
 } from "./agent/owner-memory.js";
-import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { isActiveProjectAgent, isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { serializeProjectLeadCreation } from "./agent/project-lead-links.js";
 import { readHostResources } from "./host-resources.js";
@@ -18,7 +18,7 @@ import {
   type ProjectRetrospectives,
 } from "./agent/project-retrospectives.js";
 import { isRegisteredMaintenanceLead } from "./agent/tools/paseo-product-gap.js";
-import { isRuntimePaseoDelegablePermission } from "./agent/runtime-mcp-config.js";
+import { delegatedToolDecision } from "./agent/tools/project-tool-access.js";
 import { allowsProjectWorker, PROJECT_WORKER_MODE } from "./agent/project-worker-delegation.js";
 import { verifyTaskFailedDependencyScratch } from "./workspace-managed-dependencies.js";
 import {
@@ -5885,6 +5885,16 @@ export class Session {
     );
 
     try {
+      if (msg.workRole) {
+        if (projectLeadLink || name !== undefined || labels !== undefined)
+          throw new Error("Change the work role separately from other settings.");
+        await this.agentManager.changeWorkRole(agentId, msg.workRole);
+        this.emitForSource({
+          type: "update_agent_response",
+          payload: { requestId, agentId, accepted: true, error: null },
+        }, source);
+        return;
+      }
       if (projectLeadLink) {
         if (name !== undefined || labels !== undefined)
           throw new Error("Change project lead links separately from other settings");
@@ -9299,13 +9309,12 @@ export class Session {
     }
   }
 
-  private isRemoteManagingLead(
+  private isRemoteProjectWorker(
     agent: ReturnType<AgentManager["getAgent"]>,
-    lead: { leadId: string; serverId: string },
+    caller: { leadId: string; serverId: string },
   ): boolean {
-    if (!agent?.workspaceId || agent.internal || lead.serverId === this.serverId) return false;
-    const parent = getParentAddressFromLabels(agent.labels, this.serverId ?? "");
-    return parent?.agentId === lead.leadId && parent.serverId === lead.serverId;
+    return Boolean(agent && caller.serverId !== this.serverId && agent.id !== caller.leadId &&
+      isActiveProjectAgent(agent) && !isIndependentLead(agent));
   }
 
   private async assertDelegatedWorkerArchive(
@@ -9318,15 +9327,12 @@ export class Session {
     const stored = await this.agentStorage.get(agentId);
     const live = this.agentManager.getAgent(agentId);
     const target = live ?? stored;
-    const parent = target && getParentAddressFromLabels(target.labels, this.serverId ?? "");
     if (
       agentId === lead.leadId ||
       lead.serverId === this.serverId ||
-      parent?.agentId !== lead.leadId ||
-      parent.serverId !== lead.serverId ||
       target?.workspaceId !== initial.workspaceId
     ) {
-      throw new Error("This worker does not belong to this managing Lead.");
+      throw new Error("The remote worker or its workspace changed.");
     }
     if (
       !this.authorization.allowsPermission("access.manage") ||
@@ -9379,8 +9385,8 @@ export class Session {
     response: AgentPermissionResponse,
     lead: { leadId: string; serverId: string },
   ): AgentPermissionResponse {
-    if (!this.isRemoteManagingLead(previous, lead))
-      throw new Error("This remote request does not belong to this managing Lead.");
+    if (!this.isRemoteProjectWorker(previous, lead))
+      throw new Error("Select a live remote project worker.");
     // Read the live request after the final await; stored copies cannot
     // provide authority or supply replacement tool arguments.
     const current = this.agentManager.getAgent(agentId);
@@ -9389,7 +9395,7 @@ export class Session {
       !current ||
       current.session !== previous.session ||
       current.workspaceId !== previous.workspaceId ||
-      !this.isRemoteManagingLead(current, lead) ||
+      !this.isRemoteProjectWorker(current, lead) ||
       !this.authorization.allowsPermission("access.manage") ||
       !this.authorization.allowsPermission("workspace.write") ||
       !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId) ||
@@ -9397,11 +9403,9 @@ export class Session {
       !["tool", "plan"].includes(pending.kind)
     )
       throw new Error("This exact request is no longer available for delegated review.");
-    if (pending.kind === "plan" && current.currentModeId !== PROJECT_WORKER_MODE)
-      throw new Error("A Lead cannot change a worker's review mode.");
-    if (response.behavior === "allow" && !isRuntimePaseoDelegablePermission(pending))
-      throw new Error("This action is outside the project's delegated review scope.");
-    return { behavior: response.behavior };
+    const decision = delegatedToolDecision(pending, current.currentModeId, response.behavior);
+    if (!decision) throw new Error("This action is outside the project's delegated review scope.");
+    return decision;
   }
 
   // A workspace is equivalent to the linked root only if native task provisioning
@@ -14954,9 +14958,9 @@ export class Session {
             !lead ||
             lead.internal ||
             lead.owner ||
-            !isIndependentLead(lead)
+            !isActiveProjectAgent(lead)
           )
-            throw Error("소유자 계정으로 연결된 리드의 채팅에서 위임해 줘.");
+            throw Error("소유자 계정으로 연결된 프로젝트 채팅에서 위임해 줘.");
           await guardedBeforeDispatch();
           const input = {
             control,
@@ -14975,19 +14979,10 @@ export class Session {
                 hosts: hosts!,
                 mayTrackExactWorkspace: async (_projectId, workspaceId, destinationServerId) => {
                   const current = await this.agentStorage.get(agentId);
-                  return (
-                    owner() &&
-                    Boolean(
-                      current &&
-                      !current.owner &&
-                      isIndependentLead(current) &&
-                      linkedRemoteTaskLeads(current.metadata[REMOTE_TASK_ROSTER_KEY]).filter(
-                        (entry) =>
-                          entry.serverId === destinationServerId &&
-                          entry.workspaceId === workspaceId,
-                      ).length === 1,
-                    )
-                  );
+                  return owner() && Boolean(current && isActiveProjectAgent(current) &&
+                    linkedRemoteTaskLeads(current.metadata[REMOTE_TASK_ROSTER_KEY]).filter(
+                      (entry) => entry.serverId === destinationServerId && entry.workspaceId === workspaceId,
+                    ).length === 1);
                 },
               });
           if (!result) throw Error("채팅에서 위임할 대상을 확인하지 못했어.");

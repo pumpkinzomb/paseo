@@ -1,5 +1,5 @@
 import {
-  isIndependentLead,
+  isActiveProjectAgent, isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
   readProjectLeadIds,
   readRemoteProjectLeads,
@@ -46,7 +46,7 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
       return session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
     }),
   );
-  const canManage = feature && coordinator && isIndependentLead(coordinator);
+  const canManage = feature && coordinator && isActiveProjectAgent(coordinator);
   const remote = canManage
     ? readRemoteProjectLeads(coordinator.metadata?.[REMOTE_PROJECT_LEADS_KEY])
     : [];
@@ -59,8 +59,8 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
     return () => releases.forEach((release) => release());
   }, [remoteHostsKey]);
   const remoteRoster = useRemoteRoster(remote, sessions);
-  if (!feature || !coordinator || !isCoordinationLead(coordinator)) return null;
-  const canEditProjectLinks = isIndependentLead(coordinator);
+  if (!feature || !coordinator || !isActiveProjectAgent(coordinator)) return null;
+  const canEditProjectLinks = isActiveProjectAgent(coordinator);
   const { parentRecord: localParent, promotedRecords: promotedChildren } =
     readCoordinationLinks(coordinator);
   const currentWorkspaceId = coordinator.workspaceId!;
