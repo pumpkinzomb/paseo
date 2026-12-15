@@ -437,7 +437,11 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     });
   }
 
-  setLeadMessageReaction(scope: TimelineScope, seq: number, reaction: TimelineLeadReaction): TimelineHead | null {
+  setLeadMessageReaction(
+    scope: TimelineScope,
+    seq: number,
+    reaction: TimelineLeadReaction,
+  ): TimelineHead | null {
     return this.database.write((sql) => {
       const current = requireScope(sql, scope);
       const head = describe(current);
@@ -452,7 +456,7 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
       const row = parseRow(record);
       if (row.item.type !== "user_message" || row.rejected) return null;
       if (row.item.leadReaction === reaction) return head;
-      saveRow(sql, current.id, {...row, item: {...row.item, leadReaction: reaction}});
+      saveRow(sql, current.id, { ...row, item: { ...row.item, leadReaction: reaction } });
       const epoch = randomUUID();
       sql.run("UPDATE timeline_scopes SET epoch = ? WHERE id = ?", epoch, current.id);
       return { ...head, epoch };
@@ -995,18 +999,17 @@ function findIdentityRow(sql: ReadSql, scopeId: number, identity: string): RowRe
   );
 }
 
+export const FIND_SUBMITTED_PROMPT_RECORD_SQL =
+  "SELECT seq_start, item_type, row FROM timeline_rows INDEXED BY timeline_rows_client_message " +
+  "WHERE scope_id = ? AND client_message_id = ? AND retired_by IS NULL " +
+  "ORDER BY seq_start LIMIT 1";
+
 function findSubmittedPromptRecord(
   sql: ReadSql,
   scopeId: number,
   clientMessageId: string,
 ): RowRecord | undefined {
-  return sql.get<RowRecord>(
-    "SELECT seq_start, item_type, row FROM timeline_rows " +
-      "WHERE scope_id = ? AND client_message_id = ? AND retired_by IS NULL " +
-      "ORDER BY seq_start LIMIT 1",
-    scopeId,
-    clientMessageId,
-  );
+  return sql.get<RowRecord>(FIND_SUBMITTED_PROMPT_RECORD_SQL, scopeId, clientMessageId);
 }
 
 function hasActiveTurn(

@@ -981,9 +981,11 @@ describe("session authorization permissions", () => {
     const owner = {};
     const otherSource = {};
     const targetedMessages: Array<{ source: object; message: SessionOutboundMessage }> = [];
-    const changeProjectLeadLink = vi.fn(async (_id: string, _change: unknown, authorized: () => boolean) => {
-      expect(authorized()).toBe(true);
-    });
+    const changeProjectLeadLink = vi.fn(
+      async (_id: string, _change: unknown, authorized: () => boolean) => {
+        expect(authorized()).toBe(true);
+      },
+    );
     const session = createSessionForTest({
       targetedMessages,
       isOwnerTaskSourceCurrent: (source) => source === owner,
@@ -998,13 +1000,19 @@ describe("session authorization permissions", () => {
       message: {
         type: "update_agent_response",
         payload: {
-          requestId: "remote", agentId: "coordinator", accepted: false,
+          requestId: "remote",
+          agentId: "coordinator",
+          accepted: false,
           error: "Authenticated owner permission required to manage project leads",
         },
       },
     });
     await session.handleMessage({ ...msg, requestId: "owner" }, owner);
-    expect(changeProjectLeadLink).toHaveBeenCalledExactlyOnceWith("coordinator", projectLeadLink, expect.any(Function));
+    expect(changeProjectLeadLink).toHaveBeenCalledExactlyOnceWith(
+      "coordinator",
+      projectLeadLink,
+      expect.any(Function),
+    );
     expect(targetedMessages).toContainEqual({
       source: owner,
       message: {
@@ -7626,7 +7634,7 @@ describe("agent.queue RPCs and live updates in Session", () => {
       );
 
       // Clearing the queue (archive/delete) pushes tombstones for every item.
-      await agentMessages.clearRecipient("agent-1");
+      await agentMessages.clearRecipient("agent-1", "archived");
       await expect.poll(() => queueUpdates().length).toBe(3);
       expect(queueUpdates()[2]).toMatchObject({
         prevSeq: 4,

@@ -77,6 +77,16 @@ export function resolveEffectiveThinkingOptionId(options: {
   return normalizeThinkingOptionId(options.configuredThinkingOptionId);
 }
 
+function sessionContextIdentity(
+  provider: AgentProvider,
+  persistence: { provider: string; sessionId: string } | null | undefined,
+  model?: string | null,
+) {
+  return persistence?.provider === provider && persistence.sessionId
+    ? { provider, sessionId: persistence.sessionId, model: model ?? null }
+    : null;
+}
+
 export function toStoredAgentRecord(
   agent: ManagedAgent,
   options?: ProjectionOptions,
@@ -108,9 +118,7 @@ export function toStoredAgentRecord(
     persistence,
     lastSessionContext: captureStoredSessionContext(
       agent.lastUsage,
-      persistence?.provider === agent.provider && persistence.sessionId
-        ? { provider: agent.provider, sessionId: persistence.sessionId, model: config?.model ?? null }
-        : null,
+      sessionContextIdentity(agent.provider, persistence, config?.model),
     ),
     ...projectSessionMetrics(agent.sessionMetrics),
     lastError: agent.lastError ?? undefined,
@@ -370,9 +378,7 @@ export function buildStoredAgentPayload(
     ...(typeof record.lastError === "string" ? { lastError: record.lastError } : {}),
     lastUsage: readStoredSessionContext(
       record.lastSessionContext,
-      record.persistence?.provider === record.provider && record.persistence.sessionId
-        ? { provider: record.provider, sessionId: record.persistence.sessionId, model: record.config?.model ?? null }
-        : null,
+      sessionContextIdentity(record.provider, record.persistence, record.config?.model),
     ),
     ...projectSessionMetrics(record.sessionMetrics),
     ...(providerAvailable ? {} : { providerUnavailable: true }),
@@ -574,6 +580,7 @@ function projectPersistenceHandleForWire(
   delete projected.metadata.pluginAppendSystemPrompt;
   delete projected.metadata.daemonAppendSystemPrompt;
   delete projected.metadata.paseoInstructionReceipt;
+  delete projected.metadata.claudePromptSnapshot;
   if (Object.keys(projected.metadata).length === 0) {
     delete projected.metadata;
   }

@@ -1023,9 +1023,16 @@ export class VoiceAssistantWebSocketServer {
       paseoHome,
       recipientStatus: async (agentId) => {
         const record = await agentStorage.get(agentId);
-        if (!record) return "deleted";
-        return record.archivedAt ? "archived" : "active";
+        if (!record) return { status: "deleted" };
+        return {
+          status: record.archivedAt ? "archived" : "active",
+          ...(record.archivedQueueIds?.length
+            ? { clearedMessageIds: record.archivedQueueIds }
+            : {}),
+        };
       },
+      onClearedMessageIdsPurged: (agentId, purgedIds) =>
+        agentManager.removeArchivedQueueIds(agentId, purgedIds),
       readHistory: async (agentId) => {
         // Saved history is read without opening the provider, so it also reads when the
         // provider cannot be opened.
@@ -4032,9 +4039,11 @@ export class VoiceAssistantWebSocketServer {
     activeConnection: SessionConnection,
     message: Extract<WSInboundMessage, { type: "session" }>,
   ): Promise<void> {
-    if (message.message.type === "workspace.linked.files.request" ||
-        message.message.type === "workspace.linked.command.request" ||
-        message.message.type === "workspace.linked.files.edit.request") {
+    const isLinkedWorkspaceRequest = (request: typeof message.message) =>
+      request.type === "workspace.linked.files.request" ||
+      request.type === "workspace.linked.command.request" ||
+      request.type === "workspace.linked.files.edit.request";
+    if (isLinkedWorkspaceRequest(message.message)) {
       const request = message.message;
       const { session } = activeConnection;
       const conduit = session.getHostSourceId();
@@ -4044,17 +4053,35 @@ export class VoiceAssistantWebSocketServer {
         const failure = (reason: unknown) => {
           const editing = request.type !== "workspace.linked.files.request";
           const running = request.type === "workspace.linked.command.request";
-          const conflict = reason instanceof Error &&
+          const conflict =
+            reason instanceof Error &&
             /SHA-256 does not match|changed before commit|without overwriting/.test(reason.message);
-          const code = reason === denied ? "permission_denied"
-            : running ? "workspace_command_error"
-            : conflict ? "file_conflict" : "workspace_file_error";
-          const error = code === "permission_denied"
-            ? (editing ? "The connected host needs write access and active project delegation."
-              : "Current protected workspace read access is required.")
-            : running ? "Command outcome unavailable. Inspect the destination workspace before retrying."
-            : conflict ? "File changed or already exists. Read the current version before editing."
-            : "Check the registered workspace, relative path and file state before retrying.";
+          const describeFailure = () => {
+            if (reason === denied)
+              return {
+                code: "permission_denied",
+                error: editing
+                  ? "The connected host needs write access and active project delegation."
+                  : "Current protected workspace read access is required.",
+              } as const;
+            if (running)
+              return {
+                code: "workspace_command_error",
+                error:
+                  "Command outcome unavailable. Inspect the destination workspace before retrying.",
+              } as const;
+            if (conflict)
+              return {
+                code: "file_conflict",
+                error: "File changed or already exists. Read the current version before editing.",
+              } as const;
+            return {
+              code: "workspace_file_error",
+              error:
+                "Check the registered workspace, relative path and file state before retrying.",
+            } as const;
+          };
+          const { code, error } = describeFailure();
           void session.delivery.reply({
             type: "rpc_error",
             payload: { requestId: request.requestId, requestType: request.type, code, error },
@@ -4068,12 +4095,21 @@ export class VoiceAssistantWebSocketServer {
             (transport.securityMode === "protected" ||
               transport.tls === true ||
               (transport.transport === "direct" && transport.peer !== "external"));
-          if (!parent || parent.readyState !== 1 || !protectedTransport ||
-              this.connectionLifecycle !== "accepting" ||
-              !(ws instanceof VirtualHostSocket) || ws.readyState !== 1 ||
-              this.sessions.get(ws) !== activeConnection || !session.isRouted() ||
-              session.getHostSourceId() !== conduit || !session.allowsInbound(request) ||
-              parts.length !== 4 || parts[0] !== "route" || parts[3] !== "mcp")
+          if (
+            !parent ||
+            parent.readyState !== 1 ||
+            !protectedTransport ||
+            this.connectionLifecycle !== "accepting" ||
+            !(ws instanceof VirtualHostSocket) ||
+            ws.readyState !== 1 ||
+            this.sessions.get(ws) !== activeConnection ||
+            !session.isRouted() ||
+            session.getHostSourceId() !== conduit ||
+            !session.allowsInbound(request) ||
+            parts.length !== 4 ||
+            parts[0] !== "route" ||
+            parts[3] !== "mcp"
+          )
             throw denied;
         };
         const assertLead = async () => {
@@ -4081,8 +4117,14 @@ export class VoiceAssistantWebSocketServer {
           if (!("leadId" in request) || !request.leadId) return assertRoute();
           const stored = await this.agentStorage.get(request.leadId);
           const lead = this.agentManager.getAgent(request.leadId) ?? stored;
-          if (!stored || stored.archivedAt || !lead || lead.owner ||
-              !isIndependentLead(lead) || lead.workspaceId !== request.workspaceId)
+          if (
+            !stored ||
+            stored.archivedAt ||
+            !lead ||
+            lead.owner ||
+            !isIndependentLead(lead) ||
+            lead.workspaceId !== request.workspaceId
+          )
             throw denied;
           assertRoute();
         };
@@ -4097,7 +4139,9 @@ export class VoiceAssistantWebSocketServer {
           const scope = { projectId, workspaceId };
           const assertProjectWrite = () => {
             assertRoute();
-            if (!allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId))
+            if (
+              !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId)
+            )
               throw denied;
           };
           if (request.type !== "workspace.linked.files.request") assertProjectWrite();
@@ -4127,23 +4171,36 @@ export class VoiceAssistantWebSocketServer {
           }
           const signal = AbortSignal.timeout(10_000);
           if (request.type === "workspace.linked.files.edit.request") {
-            const result = await applyProjectFileAction({
-              ...regs,
-              signal,
-              assertGrant: () => {
-                assertProjectWrite();
-                return pin;
+            const result = await applyProjectFileAction(
+              {
+                ...regs,
+                signal,
+                assertGrant: () => {
+                  assertProjectWrite();
+                  return pin;
+                },
               },
-            }, scope, request.query);
+              scope,
+              request.query,
+            );
             void session.delivery.reply({
               type: "workspace.linked.files.edit.response",
               payload: { requestId: request.requestId, ...scope, result },
             });
             return;
           }
-          const result = await inspectDelegatedWorkspaceFiles({
-            ...regs, signal, assertGrant: () => { assertRoute(); return pin; },
-          }, scope, request.query);
+          const result = await inspectDelegatedWorkspaceFiles(
+            {
+              ...regs,
+              signal,
+              assertGrant: () => {
+                assertRoute();
+                return pin;
+              },
+            },
+            scope,
+            request.query,
+          );
           await assertLead();
           void session.delivery.reply({
             type: "workspace.linked.files.response",

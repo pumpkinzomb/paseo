@@ -1,6 +1,9 @@
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
-import { getStagedProviderSwitch, isStagedProviderSwitchInFlight } from "@/composer/provider-switch/store";
-import { EditingTextInput as TextInput } from "@/components/ui/text-input";
+import {
+  captureStagedProviderSwitch,
+  isStagedProviderSwitchInFlight,
+} from "@/composer/provider-switch/store";
+import { SearchField } from "@/components/ui/search-field";
 import type { AgentModelDefinition } from "@getpaseo/protocol/agent-types";
 import { AssistantModelPriceLabel } from "./model-price-label";
 import { AssistantHandoffSource } from "./handoff-source";
@@ -76,7 +79,7 @@ export function AssistantComposerModelSwitch({
         return;
       }
       if (
-        getStagedProviderSwitch(serverId, agentId) ||
+        captureStagedProviderSwitch(serverId, agentId) ||
         isStagedProviderSwitchInFlight(serverId, agentId)
       ) {
         toast.error(t("defaultAssistant.handoffPendingProviderSwitch"));
@@ -117,6 +120,8 @@ export function AssistantComposerModelSwitch({
     },
     [agentId, client, serverId, supportsHandoff, t, toast],
   );
+  const openModelMenu = useCallback(() => setModelMenuOpen(true), []);
+  const menuHeader = useMemo(() => ({ title: t("defaultAssistant.handoffModelMenu") }), [t]);
   const migrate = useCallback(() => {
     const source = useSessionStore.getState().sessions[serverId]?.agents.get(agentId);
     const model = source?.model ?? source?.runtimeInfo?.model;
@@ -142,7 +147,7 @@ export function AssistantComposerModelSwitch({
         </View>
       ) : null}
       {value && supportsHandoff ? (
-        <Button variant="ghost" onPress={() => setModelMenuOpen(true)} testID="assistant-open-model-handoff">
+        <Button variant="ghost" onPress={openModelMenu} testID="assistant-open-model-handoff">
           {t("defaultAssistant.handoffModelMenu")}
         </Button>
       ) : null}
@@ -151,7 +156,7 @@ export function AssistantComposerModelSwitch({
         <AdaptiveModalSheet
           visible
           onClose={closeModelMenu}
-          header={{ title: t("defaultAssistant.handoffModelMenu") }}
+          header={menuHeader}
           testID="assistant-model-handoff-menu"
         >
           <AssistantModelMenu onClose={closeModelMenu} />
@@ -232,14 +237,17 @@ function ConnectedAssistantModelMenu({
     <View style={styles.container} testID="composer-assistant-model-menu">
       <Text style={styles.notice}>{t("defaultAssistant.managerModelNotice")}</Text>
       <Text style={styles.catalogNotice}>{t("defaultAssistant.modelShortlistNotice")}</Text>
-      <TextInput
-        initialValue=""
-        onChangeText={setSearch}
-        accessibilityLabel={t("defaultAssistant.searchModels")}
-        placeholder={t("defaultAssistant.searchModels")}
-        style={styles.search}
-        testID="composer-assistant-model-search"
-      />
+      <View style={styles.search}>
+        <SearchField
+          fullWidth
+          value={search}
+          clearAccessibilityLabel={t("providerCatalog.clearSearch")}
+          onChangeText={setSearch}
+          accessibilityLabel={t("defaultAssistant.searchModels")}
+          placeholder={t("defaultAssistant.searchModels")}
+          testID="composer-assistant-model-search"
+        />
+      </View>
       <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
         {groups.map((group) => (
           <View key={group.provider}>
@@ -273,14 +281,7 @@ function ConnectedAssistantModelMenu({
 
 const styles = StyleSheet.create((theme) => ({
   container: { flex: 1, minHeight: 0 },
-  search: {
-    color: theme.colors.foreground,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.md,
-    margin: theme.spacing[2],
-    padding: theme.spacing[2],
-  },
+  search: { margin: theme.spacing[2] },
   catalogNotice: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,

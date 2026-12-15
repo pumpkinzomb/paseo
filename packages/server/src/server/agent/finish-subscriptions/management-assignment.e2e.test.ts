@@ -21,14 +21,13 @@ const openOwner = (daemon: TestPaseoDaemon) =>
       (await readFile(join(daemon.paseoHome, "local-credential"), "utf8")).trim(),
   });
 async function openMcp(daemon: TestPaseoDaemon, id: string) {
-  const sign = Reflect.get(daemon.daemon.agentManager, "mcpCallerTokenFor") as (
-    id: string,
-  ) => string;
+  const token = daemon.daemon.agentManager.getAgentMcpToken(id);
+  if (!token) throw new Error("Missing test agent MCP registration");
   const client = new Client({ name: "management-assignment-fixture", version: "1" });
   await client.connect(
     new StreamableHTTPClientTransport(
       new URL(`http://${address(daemon)}/mcp/agents?callerAgentId=${id}`),
-      { requestInit: { headers: { Authorization: "Bearer " + sign(id) } } },
+      { requestInit: { headers: { Authorization: "Bearer " + token } } },
     ),
   );
   return client;
@@ -78,7 +77,7 @@ test(
     try {
       await Promise.all([owner.connect(), client.connect(), peerClient.connect()]);
       const register = async (name: string, daemon = host, boot = client) => {
-        const cwd = join(daemon.staticDir, name);
+        const cwd = join(daemon.workDir, name);
         await mkdir(cwd);
         const workspaceId = (
           await boot.createWorkspace({ source: { kind: "directory", path: cwd } })
@@ -281,73 +280,136 @@ test(
   },
 );
 
-test("a busy manager can read and acknowledge its exact addressed worker outcome without approving the original request", { timeout: 60_000 }, async () => {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  const turns: string[] = [];
-  const host = await createTestPaseoDaemon({
-    agentClients: { claude: createTestAgentClient("claude", {
-      onStartTurn: (prompt) => turns.push(contents(prompt)),
-      beforeTurnComplete: async (prompt) => {
-        if (contents(prompt).includes("hold-assigned-lead") || contents(prompt).includes("manager-busy")) await gate;
+test(
+  "a busy manager can read and acknowledge its exact addressed worker outcome without approving the original request",
+  { timeout: 60_000 },
+  async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const turns: string[] = [];
+    const host = await createTestPaseoDaemon({
+      agentClients: {
+        claude: createTestAgentClient("claude", {
+          onStartTurn: (prompt) => turns.push(contents(prompt)),
+          beforeTurnComplete: async (prompt) => {
+            if (
+              contents(prompt).includes("hold-assigned-lead") ||
+              contents(prompt).includes("manager-busy")
+            )
+              await gate;
+          },
+        }),
       },
-    }) },
-  });
-  const owner = openOwner(host);
-  const mcps: Client[] = [];
-  try {
-    await owner.connect();
-    const lead = async (name: string) => {
-      const cwd = join(host.staticDir, name);
-      await mkdir(cwd);
-      const workspaceId = (await owner.createWorkspace({ source: { kind: "directory", path: cwd } })).workspace!.id;
-      return (await owner.createAgent({ provider: "claude", cwd, workspaceId, labels: { "paseo.role": "assistant" } })).id;
-    };
-    const [managerId, leadId, unrelatedId] = await Promise.all([lead("manager"), lead("project"), lead("unrelated")]);
-    const [manager, project, unrelated] = await Promise.all([openMcp(host, managerId), openMcp(host, leadId), openMcp(host, unrelatedId)]);
-    mcps.push(manager, project, unrelated);
-    await owner.updateAgent(managerId, { projectLeadLink: { projectLeadId: leadId, linked: true } });
-    const assign = await manager.callTool({
-      name: "send_agent_prompt",
-      arguments: { agentId: leadId, prompt: "hold-assigned-lead", trackManagementAssignment: true },
     });
-    expect(assign.isError, JSON.stringify(assign)).not.toBe(true);
-    const assignmentId = (assign.structuredContent as { messageId: string }).messageId;
-    await expect.poll(async () => {
-      const data: FinishSubscription[] = JSON.parse(await readFile(join(host.paseoHome, "finish-subscriptions.json"), "utf8"));
-      return data.some((record) => record.acceptedManagementAssignment?.id === assignmentId);
-    }, { timeout: 10_000 }).toBe(true);
-    await owner.sendAgentMessage(managerId, "manager-busy");
-    await expect.poll(() => turns.some((text) => text.includes("manager-busy"))).toBe(true);
-    const work = await project.callTool({
-      name: "create_agent",
-      arguments: { provider: "claude/haiku", title: "worker permission fixture", initialPrompt: "edit the disposable fixture.txt", settings: { modeId: "default" }, managementAssignmentId: assignmentId },
-    });
-    expect(work.isError, JSON.stringify(work)).not.toBe(true);
-    const workerId = (work.structuredContent as { agentId: string }).agentId;
-    const pending = async () => (await owner.fetchAgent(workerId))?.agent.pendingPermissions ?? [];
-    await expect.poll(async () => (await pending()).length).toBe(1);
-    const requestId = (await pending())[0]!.id;
-    const list = async (mcp: Client) => (await mcp.callTool({
-      name: "list_management_outcomes", arguments: {},
-    })).structuredContent as { outcomes: { id: string; requestId?: string; event: string }[] };
-    await expect.poll(async () => (await list(manager)).outcomes, { timeout: 10_000 }).toMatchObject([
-      { requestId, event: "permission-required" },
-    ]);
-    const id = (await list(manager)).outcomes[0]!.id;
-    expect((await list(unrelated)).outcomes).toEqual([]);
-    expect((await unrelated.callTool({
-      name: "acknowledge_management_outcome", arguments: { outcomeId: id },
-    })).structuredContent).toEqual({ handled: false });
-    expect(turns.some((text) => text.includes("Outcome ID:"))).toBe(false);
-    expect((await manager.callTool({
-      name: "acknowledge_management_outcome", arguments: { outcomeId: id },
-    })).structuredContent).toEqual({ handled: true });
-    expect((await pending()).map((request) => request.id)).toEqual([requestId]);
-    expect((await list(manager)).outcomes).toEqual([]);
-  } finally {
-    release();
-    await Promise.allSettled([...mcps.map((mcp) => mcp.close()), owner.close()]);
-    await host.close();
-  }
-});
+    const owner = openOwner(host);
+    const mcps: Client[] = [];
+    try {
+      await owner.connect();
+      const lead = async (name: string) => {
+        const cwd = join(host.workDir, name);
+        await mkdir(cwd);
+        const workspaceId = (
+          await owner.createWorkspace({ source: { kind: "directory", path: cwd } })
+        ).workspace!.id;
+        return (
+          await owner.createAgent({
+            provider: "claude",
+            cwd,
+            workspaceId,
+            labels: { "paseo.role": "assistant" },
+          })
+        ).id;
+      };
+      const [managerId, leadId, unrelatedId] = await Promise.all([
+        lead("manager"),
+        lead("project"),
+        lead("unrelated"),
+      ]);
+      const [manager, project, unrelated] = await Promise.all([
+        openMcp(host, managerId),
+        openMcp(host, leadId),
+        openMcp(host, unrelatedId),
+      ]);
+      mcps.push(manager, project, unrelated);
+      await owner.updateAgent(managerId, {
+        projectLeadLink: { projectLeadId: leadId, linked: true },
+      });
+      const assign = await manager.callTool({
+        name: "send_agent_prompt",
+        arguments: {
+          agentId: leadId,
+          prompt: "hold-assigned-lead",
+          trackManagementAssignment: true,
+        },
+      });
+      expect(assign.isError, JSON.stringify(assign)).not.toBe(true);
+      const assignmentId = (assign.structuredContent as { messageId: string }).messageId;
+      await expect
+        .poll(
+          async () => {
+            const data: FinishSubscription[] = JSON.parse(
+              await readFile(join(host.paseoHome, "finish-subscriptions.json"), "utf8"),
+            );
+            return data.some((record) => record.acceptedManagementAssignment?.id === assignmentId);
+          },
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+      await owner.sendAgentMessage(managerId, "manager-busy");
+      await expect.poll(() => turns.some((text) => text.includes("manager-busy"))).toBe(true);
+      const work = await project.callTool({
+        name: "create_agent",
+        arguments: {
+          provider: "claude/haiku",
+          title: "worker permission fixture",
+          initialPrompt: "edit the disposable fixture.txt",
+          settings: { modeId: "default" },
+          managementAssignmentId: assignmentId,
+        },
+      });
+      expect(work.isError, JSON.stringify(work)).not.toBe(true);
+      const workerId = (work.structuredContent as { agentId: string }).agentId;
+      const pending = async () =>
+        (await owner.fetchAgent(workerId))?.agent.pendingPermissions ?? [];
+      await expect.poll(async () => (await pending()).length).toBe(1);
+      const requestId = (await pending())[0]!.id;
+      const list = async (mcp: Client) =>
+        (
+          await mcp.callTool({
+            name: "list_management_outcomes",
+            arguments: {},
+          })
+        ).structuredContent as { outcomes: { id: string; requestId?: string; event: string }[] };
+      await expect
+        .poll(async () => (await list(manager)).outcomes, { timeout: 10_000 })
+        .toMatchObject([{ requestId, event: "permission-required" }]);
+      const id = (await list(manager)).outcomes[0]!.id;
+      expect((await list(unrelated)).outcomes).toEqual([]);
+      expect(
+        (
+          await unrelated.callTool({
+            name: "acknowledge_management_outcome",
+            arguments: { outcomeId: id },
+          })
+        ).structuredContent,
+      ).toEqual({ handled: false });
+      expect(turns.some((text) => text.includes("Outcome ID:"))).toBe(false);
+      expect(
+        (
+          await manager.callTool({
+            name: "acknowledge_management_outcome",
+            arguments: { outcomeId: id },
+          })
+        ).structuredContent,
+      ).toEqual({ handled: true });
+      expect((await pending()).map((request) => request.id)).toEqual([requestId]);
+      expect((await list(manager)).outcomes).toEqual([]);
+    } finally {
+      release();
+      await Promise.allSettled([...mcps.map((mcp) => mcp.close()), owner.close()]);
+      await host.close();
+    }
+  },
+);

@@ -238,6 +238,7 @@ import {
   isStoredAgentProviderAvailable,
   resolveStoredAgentUpdatedAt,
   toAgentPersistenceHandle,
+  withStoredClaudePromptSnapshot,
 } from "./persistence-hooks.js";
 import {
   AgentNotFoundError,
@@ -5874,6 +5875,7 @@ export class Session {
     source?: object,
   ): Promise<void> {
     const { agentId, name, labels, projectLeadLink, requestId } = msg;
+    const hasOtherSettings = name !== undefined || labels !== undefined;
     this.sessionLogger.info(
       {
         agentId,
@@ -5886,17 +5888,20 @@ export class Session {
 
     try {
       if (msg.workRole) {
-        if (projectLeadLink || name !== undefined || labels !== undefined)
+        if (projectLeadLink || hasOtherSettings)
           throw new Error("Change the work role separately from other settings.");
         await this.agentManager.changeWorkRole(agentId, msg.workRole);
-        this.emitForSource({
-          type: "update_agent_response",
-          payload: { requestId, agentId, accepted: true, error: null },
-        }, source);
+        this.emitForSource(
+          {
+            type: "update_agent_response",
+            payload: { requestId, agentId, accepted: true, error: null },
+          },
+          source,
+        );
         return;
       }
       if (projectLeadLink) {
-        if (name !== undefined || labels !== undefined)
+        if (hasOtherSettings)
           throw new Error("Change project lead links separately from other settings");
         const isAuthorized = () =>
           Boolean(source && this.isOwnerTaskSourceCurrent?.(source)) &&
@@ -8661,7 +8666,7 @@ export class Session {
       let snapshot: ManagedAgent;
       try {
         snapshot = await this.agentManager.resumeAgentFromPersistence(
-          handle,
+          withStoredClaudePromptSnapshot(handle, matched?.record.persistence),
           effectiveOverrides,
           undefined,
           {
@@ -9313,8 +9318,13 @@ export class Session {
     agent: ReturnType<AgentManager["getAgent"]>,
     caller: { leadId: string; serverId: string },
   ): boolean {
-    return Boolean(agent && caller.serverId !== this.serverId && agent.id !== caller.leadId &&
-      isActiveProjectAgent(agent) && !isIndependentLead(agent));
+    return Boolean(
+      agent &&
+      caller.serverId !== this.serverId &&
+      agent.id !== caller.leadId &&
+      isActiveProjectAgent(agent) &&
+      !isIndependentLead(agent),
+    );
   }
 
   private async assertDelegatedWorkerArchive(
@@ -14979,10 +14989,18 @@ export class Session {
                 hosts: hosts!,
                 mayTrackExactWorkspace: async (_projectId, workspaceId, destinationServerId) => {
                   const current = await this.agentStorage.get(agentId);
-                  return owner() && Boolean(current && isActiveProjectAgent(current) &&
-                    linkedRemoteTaskLeads(current.metadata[REMOTE_TASK_ROSTER_KEY]).filter(
-                      (entry) => entry.serverId === destinationServerId && entry.workspaceId === workspaceId,
-                    ).length === 1);
+                  return (
+                    owner() &&
+                    Boolean(
+                      current &&
+                      isActiveProjectAgent(current) &&
+                      linkedRemoteTaskLeads(current.metadata[REMOTE_TASK_ROSTER_KEY]).filter(
+                        (entry) =>
+                          entry.serverId === destinationServerId &&
+                          entry.workspaceId === workspaceId,
+                      ).length === 1,
+                    )
+                  );
                 },
               });
           if (!result) throw Error("채팅에서 위임할 대상을 확인하지 못했어.");

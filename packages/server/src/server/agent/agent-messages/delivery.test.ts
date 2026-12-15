@@ -3868,11 +3868,15 @@ test("finish notices under a waiting human message still honor the 10-second col
   await delivery.close();
 });
 
-
 test("waits for a scoped dispatch check before sending and refuses a revoked target", async () => {
   const clock = createClock();
   let rejectCheck!: (error: Error) => void;
-  const check = vi.fn(() => new Promise<void>((_, reject) => { rejectCheck = reject; }));
+  const check = vi.fn(
+    () =>
+      new Promise<void>((_, reject) => {
+        rejectCheck = reject;
+      }),
+  );
   const dispatch = vi.fn(async () => "turn_started" as const);
   const delivery = createAgentMessageDelivery({
     store: createMemoryAgentMessageQueueStore(),
@@ -3894,7 +3898,6 @@ test("waits for a scoped dispatch check before sending and refuses a revoked tar
   await delivery.close();
 });
 
-
 test("does not attach a direct-only continuation receipt to a prior destination queue entry", async () => {
   const clock = createClock();
   const dispatch = vi.fn(async () => "turn_started" as const);
@@ -3913,13 +3916,18 @@ test("does not attach a direct-only continuation receipt to a prior destination 
       text: "original queued message",
     });
     void existing.dispatched.catch(() => undefined);
-    await expect(delivery.sendDirect({
-      recipientId: "successor",
-      messageId: "m1",
-      fingerprint: "same",
-      prompt: "original queued message",
-      directOnly: true,
-    }, send)).rejects.toThrow("already has this message queued");
+    await expect(
+      delivery.sendDirect(
+        {
+          recipientId: "successor",
+          messageId: "m1",
+          fingerprint: "same",
+          prompt: "original queued message",
+          directOnly: true,
+        },
+        send,
+      ),
+    ).rejects.toThrow("already has this message queued");
     expect(send).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
     expect((await delivery.list("successor")).items.map((item) => item.id)).toEqual(["m1"]);
@@ -3957,54 +3965,66 @@ test.each([
   { first: "persistent", attempts: 2, delivered: false },
   { first: "handed-off", attempts: 1, delivered: false },
   { first: "user-stop", attempts: 1, delivered: false },
-] as const)("daemon child outcome with $first failure respects handoff, Stop and retry limit", async ({ first, attempts, delivered }) => {
-  const clock = createClock();
-  let count = 0;
-  const sent: string[] = [];
-  const store = createMemoryAgentMessageQueueStore();
-  let announceStop: ((recipientId: string) => void) | undefined;
-  const delivery = createAgentMessageDelivery({
-    store,
-    schedule: clock.schedule,
-    onStop: (listener) => {
-      announceStop = listener;
-      return () => { announceStop = undefined; };
-    },
-    dispatch: async (request) => {
-      count++;
-      if (count === 1 || first === "persistent") {
-        if (first === "handed-off") request.markProviderHandoff();
-        if (first === "user-stop") announceStop?.("lead");
-        throw Error("disposable provider failure");
-      }
-      expect(request.admit()).toBe(true);
-      request.markProviderHandoff();
-      sent.push(...request.messageIds);
-      return "turn_started";
-    },
-    onError: () => {},
-  });
-  try {
-    const receipt = await delivery.enqueue({
-      recipientId: "lead",
-      messageId: "child-outcome",
-      text: "Worker has a live permission request",
-      source: { kind: "agent-notification", event: "permission-required", agentId: "child", permissionRequestId: "card" },
-      activeTurnBehavior: "steer",
+] as const)(
+  "daemon child outcome with $first failure respects handoff, Stop and retry limit",
+  async ({ first, attempts, delivered }) => {
+    const clock = createClock();
+    let count = 0;
+    const sent: string[] = [];
+    const store = createMemoryAgentMessageQueueStore();
+    let announceStop: ((recipientId: string) => void) | undefined;
+    const delivery = createAgentMessageDelivery({
+      store,
+      schedule: clock.schedule,
+      onStop: (listener) => {
+        announceStop = listener;
+        return () => {
+          announceStop = undefined;
+        };
+      },
+      dispatch: async (request) => {
+        count++;
+        if (count === 1 || first === "persistent") {
+          if (first === "handed-off") request.markProviderHandoff();
+          if (first === "user-stop") announceStop?.("lead");
+          throw Error("disposable provider failure");
+        }
+        expect(request.admit()).toBe(true);
+        request.markProviderHandoff();
+        sent.push(...request.messageIds);
+        return "turn_started";
+      },
+      onError: () => {},
     });
-    clock.advance(2000);
-    const settled = delivery.waitForDispatch("lead", new AbortController().signal);
-    if (first === "handed-off") await expect(settled).rejects.toThrow("agent_request_outcome_unknown");
-    else await settled;
-    expect(count).toBe(attempts);
-    expect(sent).toEqual(delivered ? ["child-outcome"] : []);
-    if (delivered) await expect(receipt.dispatched).resolves.toBe("turn_started");
-    else if (first === "handed-off") await expect(receipt.dispatched).rejects.toThrow("agent_request_outcome_unknown");
-    else expect((await delivery.list("lead")).held).toBe(true);
-  } finally {
-    await delivery.close();
-  }
-});
+    try {
+      const receipt = await delivery.enqueue({
+        recipientId: "lead",
+        messageId: "child-outcome",
+        text: "Worker has a live permission request",
+        source: {
+          kind: "agent-notification",
+          event: "permission-required",
+          agentId: "child",
+          permissionRequestId: "card",
+        },
+        activeTurnBehavior: "steer",
+      });
+      clock.advance(2000);
+      const settled = delivery.waitForDispatch("lead", new AbortController().signal);
+      if (first === "handed-off")
+        await expect(settled).rejects.toThrow("agent_request_outcome_unknown");
+      else await settled;
+      expect(count).toBe(attempts);
+      expect(sent).toEqual(delivered ? ["child-outcome"] : []);
+      if (delivered) await expect(receipt.dispatched).resolves.toBe("turn_started");
+      else if (first === "handed-off")
+        await expect(receipt.dispatched).rejects.toThrow("agent_request_outcome_unknown");
+      else expect((await delivery.list("lead")).held).toBe(true);
+    } finally {
+      await delivery.close();
+    }
+  },
+);
 
 test("a busy non-steering Lead gets one fresh worker-outcome turn after settling, even if preflight fails once", async () => {
   const clock = createClock();
@@ -4018,7 +4038,9 @@ test("a busy non-steering Lead gets one fresh worker-outcome turn after settling
     canSteer: () => false,
     subscribe: (listener) => {
       didSettle = listener;
-      return () => { didSettle = undefined; };
+      return () => {
+        didSettle = undefined;
+      };
     },
     dispatch: async (request) => {
       expect(running).toBe(false);
@@ -4039,10 +4061,12 @@ test("a busy non-steering Lead gets one fresh worker-outcome turn after settling
       activeTurnBehavior: "steer",
     });
     clock.advance(2000);
-    await vi.waitFor(async () => expect(await delivery.list("lead")).toMatchObject({
-      held: false,
-      items: [{ id: "settled-worker", urgency: null }],
-    }));
+    await vi.waitFor(async () =>
+      expect(await delivery.list("lead")).toMatchObject({
+        held: false,
+        items: [{ id: "settled-worker", urgency: null }],
+      }),
+    );
     expect(attempts).toBe(0);
     running = false;
     didSettle?.("lead");
@@ -4334,7 +4358,7 @@ test("hasReadyFollowUp ignores collecting notifications, notifyTurnEnded preserv
   });
   expect(delivery.hasReadyFollowUp("clear-agent")).toBe(true);
   cleared.length = 0;
-  await delivery.clearRecipient("clear-agent");
+  await delivery.clearRecipient("clear-agent", "archived");
   expect(delivery.hasReadyFollowUp("clear-agent")).toBe(false);
   expect(cleared).toContain("clear-agent");
 
@@ -4490,4 +4514,68 @@ test("promote resolves dispatched: [] and holds the row queued when Stop or fail
   });
   expect(errors.length).toBeGreaterThanOrEqual(1);
   await failDelivery.close();
+});
+
+test("clearRecipient still announces in-memory removals without stale replay when storage fails, and withdrawPending emits withdrawn", async () => {
+  const baseStore = createMemoryAgentMessageQueueStore();
+  let failClear = false;
+  const store: AgentMessageQueueStore = {
+    ...baseStore,
+    async clearRecipient(recipientId) {
+      if (failClear) throw new Error("SQLITE_BUSY");
+      return baseStore.clearRecipient(recipientId);
+    },
+  };
+  let running = true;
+  const dispatched: string[][] = [];
+  const delivery = createAgentMessageDelivery({
+    store,
+    isRunning: () => running,
+    dispatch: async (request) => {
+      if (!request.admit()) throw new Error("not admitted");
+      dispatched.push([...request.messageIds]);
+      return "turn_started";
+    },
+    onError: () => {},
+  });
+  const events: Array<{ recipientId: string; id: string; reason: string }> = [];
+  delivery.onWithdrawn((event) => {
+    events.push(event);
+  });
+
+  await delivery.enqueue({
+    recipientId: "agent-a",
+    messageId: "m-pending",
+    source: { kind: "agent-message", agentId: "sender" },
+    text: "Pending filter",
+    activeTurnBehavior: "queue",
+  });
+  expect(
+    delivery.withdrawPending(
+      "agent-a",
+      (source) => source.kind === "agent-message" && source.agentId === "sender",
+    ),
+  ).toBe(1);
+
+  const clearedReceipt = await delivery.enqueue({
+    recipientId: "agent-a",
+    messageId: "m-clear-fail",
+    source: { kind: "agent-message", agentId: "sender" },
+    text: "Must not replay after failed clear",
+    activeTurnBehavior: "queue",
+  });
+  failClear = true;
+  await expect(delivery.clearRecipient("agent-a", "archived")).rejects.toThrow("SQLITE_BUSY");
+  await expect(clearedReceipt.dispatched).rejects.toMatchObject({ name: "AbortError" });
+  expect(events).toEqual([
+    { recipientId: "agent-a", id: "m-pending", reason: "withdrawn" },
+    { recipientId: "agent-a", id: "m-clear-fail", reason: "archived" },
+  ]);
+
+  // Even after the turn settles, the cleared in-memory message is never replayed.
+  running = false;
+  delivery.notifyTurnEnded("agent-a");
+  expect(delivery.hasPending("agent-a")).toBe(false);
+  expect(dispatched).toEqual([]);
+  await delivery.close();
 });

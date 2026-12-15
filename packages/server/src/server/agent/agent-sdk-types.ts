@@ -1180,6 +1180,9 @@ export interface AgentClient {
     handle: AgentPersistenceHandle,
     options: { allowSourceRoot: boolean },
   ): Promise<import("./providers/codex/original-thread-history.js").OriginalCodexHistory>;
+  /** Internal identity of a native session store shared across provider profiles. */
+  nativeSessionStoreKey?(): string;
+
   resolveUsageLaunch?(): Promise<
     import("@getpaseo/plugin/server/provider").ProviderLaunch | undefined
   >;

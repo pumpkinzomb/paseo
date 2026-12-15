@@ -21,7 +21,8 @@ vi.mock("@/runtime/host-features", () => ({ useHostFeature: () => mocks.supporte
 vi.mock("@/contexts/toast-context", () => ({ useToast: () => ({ error: mocks.error }) }));
 vi.mock("@/hooks/use-providers-snapshot", () => ({ useProvidersSnapshot: () => ({}) }));
 vi.mock("@/composer/provider-switch/store", () => ({
-  getStagedProviderSwitch: () => mocks.stagedSwitch ? { provider: "opencode" } : null,
+  captureStagedProviderSwitch: () =>
+    mocks.stagedSwitch ? { snapshot: { provider: "opencode" } } : null,
   isStagedProviderSwitchInFlight: () => false,
 }));
 vi.mock("./handoff-source", () => ({ AssistantHandoffSource: () => null }));

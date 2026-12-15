@@ -25,7 +25,7 @@ vi.mock("@/runtime/host-runtime", () => ({
 }));
 vi.mock("@/runtime/host-features", () => ({ useHostFeature: () => true }));
 vi.mock("@/composer/provider-switch/store", () => ({
-  getStagedProviderSwitch: () => null,
+  captureStagedProviderSwitch: () => null,
   isStagedProviderSwitchInFlight: () => false,
 }));
 vi.mock("@/components/adaptive-modal-sheet", () => ({
@@ -43,7 +43,7 @@ vi.mock("@/components/ui/button", () => ({
     disabled?: boolean;
     testID?: string;
   }) => (
-    <button disabled={disabled} onClick={onPress} data-testid={testID}>
+    <button type="button" disabled={disabled} onClick={onPress} data-testid={testID}>
       {children}
     </button>
   ),
@@ -57,9 +57,13 @@ vi.mock("@/components/settings-textarea", () => ({
     value: string;
     onChangeText: (value: string) => void;
     testID: string;
-  }) => (
-    <textarea data-testid={testID} value={value} onChange={(e) => onChangeText(e.target.value)} />
-  ),
+  }) => {
+    const change = React.useCallback(
+      (e: React.ChangeEvent<HTMLTextAreaElement>) => onChangeText(e.target.value),
+      [onChangeText],
+    );
+    return <textarea data-testid={testID} value={value} onChange={change} />;
+  },
 }));
 vi.mock("@/stores/draft-store", () => ({
   useDraftStore: {
@@ -84,14 +88,17 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+const selection = { provider: "codex", model: "gpt-target" } as const;
+
 function showPreview(purpose?: "isolation") {
+  const onClose = vi.fn();
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <AssistantHandoffPreview
         serverId="mini"
         sourceAgentId="old-claude-lead"
-        selection={{ provider: "codex", model: "gpt-target" }}
-        onClose={() => {}}
+        selection={selection}
+        onClose={onClose}
         purpose={purpose}
       />
     </QueryClientProvider>,

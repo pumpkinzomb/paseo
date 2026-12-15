@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeJsonFileAtomic } from "../../../atomic-file.js";
+import { RECIPIENT_CLOSURE_REASONS } from "../../agent-messages/index.js";
 import type { FinishSubscription, FinishSubscriptionStore } from "../index.js";
 
 const managementPin = z.strictObject({
@@ -26,6 +27,7 @@ const recordsSchema = z.array(
     acceptedManagementAssignment: managementPin.optional(),
     managementAssignment: managementPin.optional(),
     remoteManagementAssignment: remoteManagerAssignmentPinSchema.optional(),
+    undeliveredReason: z.enum(RECIPIENT_CLOSURE_REASONS).optional(),
   }),
 );
 

@@ -1,5 +1,5 @@
 import {
-  getStagedProviderSwitch,
+  captureStagedProviderSwitch,
   isStagedProviderSwitchInFlight,
 } from "@/composer/provider-switch/store";
 import { navigateAssistantConversation } from "./conversation-navigation";
@@ -79,22 +79,71 @@ export function AssistantHandoffPreview(props: HandoffPreviewProps) {
     dataShape: "value",
     gcTime: 0,
   });
-  const header = useMemo(
-    () => ({
+  const openSeparateLead = useCallback(() => setSeparateLead(true), []);
+  const header = useMemo(() => {
+    if (separateLead) return { title: t("defaultAssistant.handoffSeparate") };
+    return {
       title: t(
-        separateLead
-          ? "defaultAssistant.handoffSeparate"
-          : props.purpose === "isolation"
-            ? "defaultAssistant.isolationTitle"
-            : "defaultAssistant.handoffTitle",
+        props.purpose === "isolation"
+          ? "defaultAssistant.isolationTitle"
+          : "defaultAssistant.handoffTitle",
       ),
-    }),
-    [props.purpose, separateLead, t],
-  );
+    };
+  }, [props.purpose, separateLead, t]);
   const { refetch } = query;
   const retry = useCallback(() => {
     void refetch();
   }, [refetch]);
+  function renderBody() {
+    if (separateLead)
+      return (
+        <HandoffEditor
+          {...props}
+          onPendingChange={setSubmitting}
+          requestId={requestId}
+          draftOnly
+          initialText=""
+        />
+      );
+    if (query.data)
+      return (
+        <>
+          <Text style={styles.notice}>
+            {t("defaultAssistant.handoffCounts", {
+              included: query.data.draft.includedMessages,
+              omitted: query.data.draft.omittedMessages,
+              sensitive: query.data.draft.sensitiveMessages,
+              truncated: query.data.draft.truncated
+                ? t("defaultAssistant.handoffOmittedYes")
+                : t("defaultAssistant.handoffOmittedNo"),
+            })}
+          </Text>
+          <HandoffEditor
+            {...props}
+            onPendingChange={setSubmitting}
+            requestId={requestId}
+            sourceUpdatedAt={query.data.sourceUpdatedAt}
+            initialText={query.data.draft.text}
+          />
+        </>
+      );
+    return (
+      <View style={styles.actions}>
+        <Text style={styles.notice}>
+          {query.error ? toErrorMessage(query.error) : t("defaultAssistant.handoffLoading")}
+        </Text>
+        <Button variant="outline" onPress={props.onClose}>
+          {t("common.actions.cancel")}
+        </Button>
+        {query.error ? <Button onPress={retry}>{t("common.actions.retry")}</Button> : null}
+        {query.error && client && props.purpose !== "isolation" ? (
+          <Button variant="outline" onPress={openSeparateLead} testID="assistant-handoff-separate">
+            {t("defaultAssistant.handoffSeparate")}
+          </Button>
+        ) : null}
+      </View>
+    );
+  }
   return (
     <AdaptiveModalSheet
       visible
@@ -117,56 +166,7 @@ export function AssistantHandoffPreview(props: HandoffPreviewProps) {
       {props.purpose === "isolation" ? (
         <Text style={styles.notice}>{t("defaultAssistant.isolationPreviewNotice")}</Text>
       ) : null}
-      {separateLead ? (
-        <>
-          <HandoffEditor
-            {...props}
-            onPendingChange={setSubmitting}
-            requestId={requestId}
-            draftOnly
-            initialText=""
-          />
-        </>
-      ) : query.data ? (
-        <>
-          <Text style={styles.notice}>
-            {t("defaultAssistant.handoffCounts", {
-              included: query.data.draft.includedMessages,
-              omitted: query.data.draft.omittedMessages,
-              sensitive: query.data.draft.sensitiveMessages,
-              truncated: query.data.draft.truncated
-                ? t("defaultAssistant.handoffOmittedYes")
-                : t("defaultAssistant.handoffOmittedNo"),
-            })}
-          </Text>
-          <HandoffEditor
-            {...props}
-            onPendingChange={setSubmitting}
-            requestId={requestId}
-            sourceUpdatedAt={query.data.sourceUpdatedAt}
-            initialText={query.data.draft.text}
-          />
-        </>
-      ) : (
-        <View style={styles.actions}>
-          <Text style={styles.notice}>
-            {query.error ? toErrorMessage(query.error) : t("defaultAssistant.handoffLoading")}
-          </Text>
-          <Button variant="outline" onPress={props.onClose}>
-            {t("common.actions.cancel")}
-          </Button>
-          {query.error ? <Button onPress={retry}>{t("common.actions.retry")}</Button> : null}
-          {query.error && client && props.purpose !== "isolation" ? (
-            <Button
-              variant="outline"
-              onPress={() => setSeparateLead(true)}
-              testID="assistant-handoff-separate"
-            >
-              {t("defaultAssistant.handoffSeparate")}
-            </Button>
-          ) : null}
-        </View>
-      )}
+      {renderBody()}
     </AdaptiveModalSheet>
   );
 }
@@ -208,7 +208,7 @@ function HandoffEditor({
       if (!client) throw new Error(t("defaultAssistant.handoffDisconnected"));
       if (
         !draftOnly &&
-        (getStagedProviderSwitch(serverId, sourceAgentId) ||
+        (captureStagedProviderSwitch(serverId, sourceAgentId) ||
           isStagedProviderSwitchInFlight(serverId, sourceAgentId))
       ) {
         throw new Error(t("defaultAssistant.handoffPendingProviderSwitch"));

@@ -192,13 +192,19 @@ interface JoinedPrompt {
 }
 /** The messages an error concerns. */
 type ErrorContext = Pick<DispatchRequest, "recipientId" | "messageIds">;
+export type RecipientStartupStatus =
+  | { status: "deleted" }
+  | { status: "active" | "archived"; clearedMessageIds?: readonly string[] };
+
 interface Dependencies {
   /** Holds every admitted message until the provider takes it. */
   store: AgentMessageQueueStore;
   /** Where uploaded image attachments are read from at dispatch. */
   paseoHome?: string;
   /** What startup recovery may do with a recipient's saved messages. Absent: active. */
-  recipientStatus?: (recipientId: string) => Promise<"active" | "archived" | "deleted">;
+  recipientStatus?: (recipientId: string) => Promise<RecipientStartupStatus>;
+  /** Called after startup recovery confirms durable removal of `clearedMessageIds` rows. */
+  onClearedMessageIdsPurged?: (recipientId: string, ids: readonly string[]) => Promise<void> | void;
   /** The recipient's history, to tell which interrupted dispatches already reached it. */
   readHistory?: (recipientId: string) => Promise<readonly AgentTimelineItem[]>;
   /** A message reached its recipient. Resolves before the message leaves the store. */
@@ -228,6 +234,19 @@ interface Dependencies {
   /** Return a cancellation function. Production uses the daemon's event loop. */
   schedule?: (delayMs: number, callback: () => void) => () => void;
 }
+export const RECIPIENT_CLOSURE_REASONS = ["archived", "deleted"] as const;
+export type RecipientClosureReason = (typeof RECIPIENT_CLOSURE_REASONS)[number];
+export type AgentMessageRemovalReason = "withdrawn" | RecipientClosureReason;
+
+export class AgentMessageWithdrawnError extends DOMException {
+  readonly reason: AgentMessageRemovalReason;
+
+  constructor(reason: AgentMessageRemovalReason) {
+    super("Agent message withdrawn", "AbortError");
+    this.reason = reason;
+  }
+}
+
 export interface AgentMessageDelivery {
   /**
    * Restore the queues saved before the daemon stopped. Call before finish subscriptions,
@@ -271,7 +290,11 @@ export interface AgentMessageDelivery {
     | { status: "not_found" | "already_dispatching" }
   >;
   /** Drop the recipient's queue because the recipient is archived or deleted. */
-  clearRecipient(recipientId: string): Promise<void>;
+  clearRecipient(recipientId: string, reason: RecipientClosureReason): Promise<void>;
+  /** Message IDs currently queued in memory or awaiting startup purge after a failed clear. */
+  pendingMessageIds(recipientId: string): string[];
+  /** Message IDs whose durable clear failed and still require startup purge. */
+  unclearedMessageIds(recipientId: string): string[];
   /** Remove matching messages that the queue still owns before dispatcher handoff. */
   withdrawPending(recipientId: string, matches: (source: AgentPromptSource) => boolean): number;
   /** The recipient's saved queue changed. */
@@ -286,7 +309,11 @@ export interface AgentMessageDelivery {
   ): () => void;
   /** A message left the queue without being delivered. */
   onWithdrawn(
-    listener: (message: { recipientId: string; id: string }) => void | Promise<void>,
+    listener: (message: {
+      recipientId: string;
+      id: string;
+      reason: AgentMessageRemovalReason;
+    }) => void | Promise<void>,
   ): () => void;
   /**
    * Messages and dispatches that will proceed without a new prompt. Held messages do not count.
@@ -377,7 +404,10 @@ interface DispatchBoundary {
 }
 
 function travelsAlone(entry: DispatchBoundary): boolean {
-  return Boolean(entry.providerSwitch || entry.recoveredBinding || entry.requiresDispatchGuard) || (!entry.source && isCommand(entry.prompt));
+  return (
+    Boolean(entry.providerSwitch || entry.recoveredBinding || entry.requiresDispatchGuard) ||
+    (!entry.source && isCommand(entry.prompt))
+  );
 }
 
 function hasConflictingSessionMode(input: {
@@ -519,6 +549,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     if (messageId && withheldRecovery.get(recipientId)?.has(messageId))
       throw new RecoveredMessageScopeError();
   }
+  const unclearedIds = new Map<string, Set<string>>();
   const releasing = new Map<string, Promise<void>>();
   /** Store writes that no caller awaits. Shutdown waits for them. */
   const writes = new Set<Promise<void>>();
@@ -533,6 +564,12 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   const canSteer = (recipientId: string): boolean =>
     dependencies.canSteer ? dependencies.canSteer(recipientId) : true;
   const isHeld = (recipientId: string): boolean => inboxes.get(recipientId)?.phase === "held";
+
+  function noteUnclearedIds(recipientId: string, ids: Iterable<string>): void {
+    const existing = unclearedIds.get(recipientId) ?? new Set<string>();
+    for (const id of ids) existing.add(id);
+    if (existing.size) unclearedIds.set(recipientId, existing);
+  }
 
   function report(error: unknown, recipientId: string, messageIds: readonly string[] = []): void {
     dependencies.onError(error, { recipientId, messageIds });
@@ -555,10 +592,14 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       }
   }
 
-  async function announceWithdrawn(recipientId: string, id: string): Promise<void> {
+  async function announceWithdrawn(
+    recipientId: string,
+    id: string,
+    reason: AgentMessageRemovalReason,
+  ): Promise<void> {
     for (const listener of withdrawnListeners)
       try {
-        await listener({ recipientId, id });
+        await listener({ recipientId, id, reason });
       } catch (error) {
         report(error, recipientId, [id]);
       }
@@ -604,9 +645,13 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     return {
       recipientId,
       idleOnly,
-      markProviderHandoff: () => { providerHandoff = true; },
+      markProviderHandoff: () => {
+        providerHandoff = true;
+      },
       hasProviderHandoff: () => providerHandoff,
-      clearProviderHandoff: () => { providerHandoff = false; },
+      clearProviderHandoff: () => {
+        providerHandoff = false;
+      },
       recoveredBinding: messages[0]?.recoveredBinding,
       admit() {
         if (messages.some(isWithdrawn) || stopped()) return false;
@@ -667,9 +712,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     message.reject(error);
   }
 
-  function withdrawFromInbox(message: Admitted): void {
+  function withdrawFromInbox(message: Admitted, reason: AgentMessageRemovalReason): void {
     settle(message, "withdrawn");
-    message.reject(new DOMException("Agent message withdrawn", "AbortError"));
+    message.reject(new AgentMessageWithdrawnError(reason));
   }
 
   /** The provider may receive these from here on. Returns the ones that are still saved. */
@@ -814,8 +859,11 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     stopped: () => boolean;
   }): Promise<"retry" | "done"> {
     const { error, recipientId, messages, request, stopped } = input;
-    if (error instanceof RecoveredMessageScopeError && messages.length === 1 &&
-        messages[0]?.recoveredBinding) {
+    if (
+      error instanceof RecoveredMessageScopeError &&
+      messages.length === 1 &&
+      messages[0]?.recoveredBinding
+    ) {
       await handBack(recipientId, messages);
       // Keep its durable copy withdrawable without letting it hold unrelated sends.
       const withheld = withheldRecovery.get(recipientId) ?? new Set<string>();
@@ -861,8 +909,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     // no Stop and no regular user/agent messages mixed in. Unknown outcomes
     // above remain withheld; persistent failures below still hold the inbox.
     if (
-      messages.length > 0 && messages.every((message) =>
-        message.source?.kind === "agent-notification" && !message.callbackRetryUsed,
+      messages.length > 0 &&
+      messages.every(
+        (message) => message.source?.kind === "agent-notification" && !message.callbackRetryUsed,
       )
     ) {
       for (const message of messages) message.callbackRetryUsed = true;
@@ -879,6 +928,19 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   }
 
   /** Dispatch one batch. A batch that finds the recipient stopped, or busy when idle-only, stays queued. */
+  async function validateDispatch(recipientId: string, message: Admitted): Promise<boolean> {
+    try {
+      if (!message.validateBeforeDispatch)
+        throw new Error("Queued agent message needs fresh authorization after restart");
+      await message.validateBeforeDispatch();
+    } catch (error) {
+      // This was never handed to the provider. Settle it as an explicit refusal,
+      // without holding unrelated messages or retrying stale authorization.
+      await discard(recipientId, [message], error);
+      return false;
+    }
+    return true;
+  }
   async function deliver(
     recipientId: string,
     batch: Admitted[],
@@ -904,21 +966,12 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       const request = requestFor(recipientId, dispatching, stopped, options);
       try {
         for (const message of messages) {
-          if (message.requiresDispatchGuard) {
-            try {
-              if (!message.validateBeforeDispatch)
-                throw new Error("Queued agent message needs fresh authorization after restart");
-              await message.validateBeforeDispatch();
-            } catch (error) {
-              // This was never handed to the provider. Settle it as an explicit refusal,
-              // without holding unrelated messages or retrying stale authorization.
-              await discard(recipientId, [message], error);
-              return;
-            }
-          }
+          if (message.requiresDispatchGuard && !(await validateDispatch(recipientId, message)))
+            return;
           message.beforeDispatch?.();
         }
-        if (stopped() || closed || messages.some(isWithdrawn)) return handBack(recipientId, messages);
+        if (stopped() || closed || messages.some(isWithdrawn))
+          return handBack(recipientId, messages);
         const disposition = await dependencies.dispatch(request);
         await complete(recipientId, messages, disposition);
         options.onDispatched?.(idsOf(messages));
@@ -1274,6 +1327,11 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       if (result.status === "full")
         throw new Error(`Agent ${recipientId} already has ${result.limit} queued messages`);
       item.persisted = true;
+      if (isWithdrawn(item)) {
+        // Withdrawn while an async store.enqueue was in flight; clean up so it cannot replay.
+        void write(store.remove(recipientId, [id]), recipientId, [id]);
+        return;
+      }
       // A dispatch the store never saw removed already reached the recipient.
       if (result.status === "duplicate" && result.record.state === "dispatching")
         claim(item, "turn_started");
@@ -1338,7 +1396,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
 
   function withholdUnknown(recipientId: string, messages: Admitted[], cause?: unknown): void {
     trackUncertain(recipientId, messages);
-    const error = new Error("agent_request_outcome_unknown", {cause});
+    const error = new Error("agent_request_outcome_unknown", { cause });
     for (const message of messages) fail(message, error);
     report(error, recipientId, idsOf(messages));
     changed(recipientId);
@@ -1379,26 +1437,26 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     recipientId: string,
     records: PersistedQueuedMessage[],
     waitForResume: ((recipientId: string) => Promise<void>) | undefined,
-    restoreGuard: ((record: PersistedQueuedMessage) => (() => Promise<void>) | undefined) | undefined,
+    restoreGuard:
+      | ((record: PersistedQueuedMessage) => (() => Promise<void>) | undefined)
+      | undefined,
   ): void {
     const existing = inboxes.get(recipientId);
     const admitted = new Set(existing?.messages.map((message) => message.id));
     const saved = records.filter((record) => !admitted.has(record.id));
     if (!saved.length) return;
-    const restored = saved.map(
-      (source) => {
-        const { seq: _seq, state, dispatchAttemptedAt: _at, ...record } = source;
-        const item = createAdmitted(
-          record,
-          { urgency: record.urgency, held: record.held },
-          receiptFor(recipientId, record.urgency ?? "queue", record.source),
-        );
-        item.persisted = true;
-        if (state === "queued" && item.requiresDispatchGuard)
-          item.validateBeforeDispatch = restoreGuard?.(source);
-        return item;
-      },
-    );
+    const restored = saved.map((source) => {
+      const { seq: _seq, state, dispatchAttemptedAt: _at, ...record } = source;
+      const item = createAdmitted(
+        record,
+        { urgency: record.urgency, held: record.held },
+        receiptFor(recipientId, record.urgency ?? "queue", record.source),
+      );
+      item.persisted = true;
+      if (state === "queued" && item.requiresDispatchGuard)
+        item.validateBeforeDispatch = restoreGuard?.(source);
+      return item;
+    });
     const inbox = existing ?? emptyInbox();
     if (!existing && saved.every((record) => record.held)) inbox.phase = "held";
     inbox.messages.unshift(...restored);
@@ -1433,6 +1491,13 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     await Promise.all(writes);
   }
 
+  function matchesQueuedMessage(queued: Admitted, message: Message) {
+    return (
+      queued.fingerprint === message.fingerprint &&
+      Boolean(queued.requiresDispatchGuard) === Boolean(message.validateBeforeDispatch) &&
+      sameRecoveredQueueBinding(queued.recoveredBinding, message.recoveredBinding)
+    );
+  }
   async function enqueueMessage(
     message: Message,
     options: {
@@ -1451,8 +1516,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     const id = message.messageId ?? randomUUID();
     const queued = inboxes.get(recipientId)?.messages.find((entry) => entry.id === id);
     if (queued) {
-      if (queued.fingerprint !== fingerprint || Boolean(queued.requiresDispatchGuard) !== Boolean(message.validateBeforeDispatch) || !sameRecoveredQueueBinding(queued.recoveredBinding, message.recoveredBinding))
-        throw new Error("agent_request_key_conflict");
+      if (!matchesQueuedMessage(queued, message)) throw new Error("agent_request_key_conflict");
       await queued.saved;
       return queued.receipt;
     }
@@ -1527,16 +1591,30 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         queues.set(record.recipientId, queue);
       }
       for (const [recipientId, records] of queues) {
-        const status = (await dependencies.recipientStatus?.(recipientId)) ?? "active";
+        const recipient = (await dependencies.recipientStatus?.(recipientId)) ?? {
+          status: "active" as const,
+        };
+        const clearedIds =
+          recipient.status === "deleted" || !recipient.clearedMessageIds?.length
+            ? null
+            : new Set(recipient.clearedMessageIds);
         const purged = records.filter(
-          (record) => status === "deleted" || (status === "archived" && !record.unarchive),
+          (record) =>
+            recipient.status === "deleted" ||
+            (clearedIds !== null && clearedIds.has(record.id)) ||
+            (recipient.status === "archived" && !record.unarchive),
         );
         if (purged.length) {
-          await store.remove(
-            recipientId,
-            purged.map((record) => record.id),
-          );
-          for (const record of purged) await announceWithdrawn(recipientId, record.id);
+          const purgedIds = purged.map((record) => record.id);
+          await store.remove(recipientId, purgedIds);
+          if (clearedIds !== null) {
+            const removedClearedIds = purgedIds.filter((id) => clearedIds.has(id));
+            if (removedClearedIds.length) {
+              await dependencies.onClearedMessageIdsPurged?.(recipientId, removedClearedIds);
+            }
+          }
+          const reason = recipient.status === "deleted" ? "deleted" : "archived";
+          for (const record of purged) await announceWithdrawn(recipientId, record.id, reason);
         }
         restore(
           recipientId,
@@ -1596,7 +1674,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           try {
             const deferredBoundary = queuedBehindCurrentProvider();
             if (deferredBoundary) {
-              if (direct.directOnly) throw new Error("The destination has a pending provider change");
+              if (direct.directOnly)
+                throw new Error("The destination has a pending provider change");
               const receipt = await enqueueDirect({
                 direct,
                 insertBeforeId: deferredBoundary.insertBeforeId,
@@ -1625,10 +1704,18 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       });
     },
     async list(recipientId) {
-      const items = await store.listByRecipient(recipientId);
-      return { held: isHeld(recipientId), items: items.map((item) =>
-        withheldRecovery.get(recipientId)?.has(item.id) ? { ...item, held: true } : item,
-      ) };
+      const stale = unclearedIds.get(recipientId);
+      const items = (await store.listByRecipient(recipientId)).filter(
+        (item) => !stale?.has(item.id),
+      );
+      return {
+        held: isHeld(recipientId),
+        items: items.map((item) =>
+          withheldRecovery.get(recipientId)?.has(item.id)
+            ? Object.assign({}, item, { held: true })
+            : item,
+        ),
+      };
     },
     dispatchOf(recipientId, messageId) {
       return inboxes.get(recipientId)?.messages.find((message) => message.id === messageId)?.receipt
@@ -1639,11 +1726,12 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       const message = inboxes.get(recipientId)?.messages.find((entry) => entry.id === messageId);
       if (result.status === "withdrawn") {
         const withheld = withheldRecovery.get(recipientId);
-        if (withheld?.delete(messageId) && withheld.size === 0) withheldRecovery.delete(recipientId);
-        if (message) withdrawFromInbox(message);
+        if (withheld?.delete(messageId) && withheld.size === 0)
+          withheldRecovery.delete(recipientId);
+        if (message) withdrawFromInbox(message, "withdrawn");
         holdIfNothingReopensIt(recipientId);
         changed(recipientId);
-        await announceWithdrawn(recipientId, messageId);
+        await announceWithdrawn(recipientId, messageId, "withdrawn");
       }
       // The provider admitted it and the store already let it go.
       if (result.status === "not_found" && message?.state === "claimed")
@@ -1691,26 +1779,52 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       });
       return { status: "promoted", dispatched };
     },
-    async clearRecipient(recipientId) {
+    async clearRecipient(recipientId, reason) {
       // A copy: withdrawing takes the message out of the inbox.
-      for (const message of inboxes.get(recipientId)?.messages.slice() ?? [])
-        withdrawFromInbox(message);
-      const removed = await store.clearRecipient(recipientId);
-      uncertain.delete(recipientId);
-      withheldRecovery.delete(recipientId);
-      if (!removed.length) return;
-      changed(recipientId);
-      for (const record of removed) await announceWithdrawn(recipientId, record.id);
+      const inboxMessages = inboxes.get(recipientId)?.messages.slice() ?? [];
+      for (const message of inboxMessages) withdrawFromInbox(message, reason);
+      let removed: PersistedQueuedMessage[] = [];
+      let clearFailed = false;
+      try {
+        removed = await store.clearRecipient(recipientId);
+        uncertain.delete(recipientId);
+        withheldRecovery.delete(recipientId);
+      } catch (error) {
+        clearFailed = true;
+        throw error;
+      } finally {
+        const removedIds = new Set<string>([
+          ...inboxMessages.map((message) => message.id),
+          ...removed.map((record) => record.id),
+        ]);
+        if (clearFailed) {
+          if (removedIds.size) noteUnclearedIds(recipientId, removedIds);
+        } else {
+          unclearedIds.delete(recipientId);
+        }
+        if (removedIds.size) {
+          changed(recipientId);
+          for (const id of removedIds) await announceWithdrawn(recipientId, id, reason);
+        }
+      }
+    },
+    pendingMessageIds(recipientId) {
+      const ids = new Set<string>(unclearedIds.get(recipientId));
+      for (const message of inboxes.get(recipientId)?.messages ?? []) ids.add(message.id);
+      return Array.from(ids);
+    },
+    unclearedMessageIds(recipientId) {
+      return Array.from(unclearedIds.get(recipientId) ?? []);
     },
     withdrawPending(recipientId, matches) {
       const withdrawn = (inboxes.get(recipientId)?.messages ?? []).filter(
         (message) => isQueued(message) && message.source !== null && matches(message.source),
       );
       if (!withdrawn.length) return 0;
-      for (const message of withdrawn) withdrawFromInbox(message);
+      for (const message of withdrawn) withdrawFromInbox(message, "withdrawn");
       const ids = idsOf(withdrawn);
       void write(store.remove(recipientId, ids), recipientId, ids);
-      for (const id of ids) void announceWithdrawn(recipientId, id);
+      for (const id of ids) void announceWithdrawn(recipientId, id, "withdrawn");
       holdIfNothingReopensIt(recipientId);
       return withdrawn.length;
     },

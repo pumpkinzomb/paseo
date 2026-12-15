@@ -427,6 +427,27 @@ function mergeModelAdditions(
 // Every session member must cross this boundary, including optional capabilities.
 type ForwardedAgentSession = { [K in keyof Required<AgentSession>]: AgentSession[K] };
 
+function bindRuntimeControls(inner: AgentSession) {
+  return {
+    interruptForInstalledUpdate: inner.interruptForInstalledUpdate?.bind(inner),
+    drainBackgroundForInstalledUpdate: inner.drainBackgroundForInstalledUpdate?.bind(inner),
+    waitForInstalledUpdateInterrupt: inner.waitForInstalledUpdateInterrupt?.bind(inner),
+    discardLeadPlanForInstalledUpdate: inner.discardLeadPlanForInstalledUpdate?.bind(inner),
+    peekLeadPlanForInstalledUpdate: inner.peekLeadPlanForInstalledUpdate?.bind(inner),
+    getInstalledUpdateRestartablePermissionIds:
+      inner.getInstalledUpdateRestartablePermissionIds?.bind(inner),
+    probeRuntimeStop: inner.probeRuntimeStop?.bind(inner),
+    forceInterrupt: inner.forceInterrupt?.bind(inner),
+    stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
+    close: () => inner.close(),
+    canStopRuntime: inner.canStopRuntime?.bind(inner),
+    runManagedCompaction: inner.runManagedCompaction?.bind(inner),
+    canRunAutomaticCompaction: inner.canRunAutomaticCompaction?.bind(inner),
+    hasPendingWakeup: inner.hasPendingWakeup?.bind(inner),
+    listCommands: inner.listCommands?.bind(inner),
+  };
+}
+
 export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession): AgentSession {
   return {
     provider,
@@ -472,22 +493,7 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     respondToPermission: (requestId, response) => inner.respondToPermission(requestId, response),
     describePersistence: () => mapPersistenceHandle(provider, inner.describePersistence()),
     interrupt: () => inner.interrupt(),
-    interruptForInstalledUpdate: inner.interruptForInstalledUpdate?.bind(inner),
-    drainBackgroundForInstalledUpdate: inner.drainBackgroundForInstalledUpdate?.bind(inner),
-    waitForInstalledUpdateInterrupt: inner.waitForInstalledUpdateInterrupt?.bind(inner),
-    discardLeadPlanForInstalledUpdate: inner.discardLeadPlanForInstalledUpdate?.bind(inner),
-    peekLeadPlanForInstalledUpdate: inner.peekLeadPlanForInstalledUpdate?.bind(inner),
-    getInstalledUpdateRestartablePermissionIds:
-      inner.getInstalledUpdateRestartablePermissionIds?.bind(inner),
-    probeRuntimeStop: inner.probeRuntimeStop?.bind(inner),
-    forceInterrupt: inner.forceInterrupt?.bind(inner),
-    stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
-    close: () => inner.close(),
-    canStopRuntime: inner.canStopRuntime?.bind(inner),
-    runManagedCompaction: inner.runManagedCompaction?.bind(inner),
-    canRunAutomaticCompaction: inner.canRunAutomaticCompaction?.bind(inner),
-    hasPendingWakeup: inner.hasPendingWakeup?.bind(inner),
-    listCommands: inner.listCommands?.bind(inner),
+    ...bindRuntimeControls(inner),
     setModel: inner.setModel?.bind(inner),
     setThinkingOption: inner.setThinkingOption?.bind(inner),
     applyOptions: inner.applyOptions?.bind(inner),
@@ -559,6 +565,7 @@ function wrapClientProvider(
     get capabilities() {
       return inner.capabilities;
     },
+    nativeSessionStoreKey: inner.nativeSessionStoreKey?.bind(inner),
     catalogRefresh: inner.catalogRefresh,
     supportsLaunchWrap,
     hasExplicitAccountProfile: hasNamedAccount,

@@ -40,6 +40,9 @@ patchedDependencies:
   '@opencode-ai/sdk@1.14.46':
     hash: 17b1bfa6f17f099e1ca2612e28a88aea5fd97ed8f7c2c5df46fb58cd190962aa
     path: patches-pnpm/@opencode-ai+sdk+1.14.46.patch
+  app-builder-lib@26.18.0:
+    hash: dabe32f414acfdaf49caebb3b8acc0f51696f014df2cea43551879cd2b96d443
+    path: patches-pnpm/app-builder-lib+26.18.0.patch
   expo-modules-core@57.0.23:
     hash: c8ad3f0ed8927e8115030c7862e6afdfad39329fbec2ed1f0f84abfb8e50b6ec
     path: patches-pnpm/expo-modules-core+57.0.23.patch
@@ -82,13 +85,13 @@ importers:
   .:
     devDependencies:
       '@getpaseo/client':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:packages/client
       '@getpaseo/plugin':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:packages/plugin
       '@getpaseo/protocol':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:packages/protocol
       '@types/ws':
         specifier: 8.18.1
@@ -560,13 +563,13 @@ importers:
         specifier: 1.1.0
         version: 1.1.0
       '@getpaseo/client':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../client
       '@getpaseo/protocol':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../protocol
       '@getpaseo/server':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../server
       chalk:
         specifier: 5.6.2
@@ -590,6 +593,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@tanstack/react-query':
+        specifier: 5.90.21
+        version: 5.90.21(react@19.2.3)
       '@types/mime-types':
         specifier: 3.0.1
         version: 3.0.1
@@ -607,7 +613,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.13.3)(@vitest/browser-playwright@4.1.12)(@vitest/ui@4.1.12)(jsdom@20.0.3)(vite@7.3.3(@types/node@24.13.3)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.1))
+        version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@22.20.5)(@vitest/browser-playwright@4.1.12)(@vitest/ui@4.1.12)(jsdom@20.0.3)(vite@7.3.3(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.1))
       zx:
         specifier: 8.8.5
         version: 8.8.5
@@ -615,10 +621,10 @@ importers:
   packages/client:
     dependencies:
       '@getpaseo/protocol':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../protocol
       '@getpaseo/relay':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../relay
       ws:
         specifier: 8.23.2
@@ -791,11 +797,14 @@ importers:
         version: 1.6.0(react@19.2.3)
     devDependencies:
       '@getpaseo/client':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../client
       '@getpaseo/protocol':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../protocol
+      '@tanstack/react-query':
+        specifier: 5.90.21
+        version: 5.90.21(react@19.2.3)
       '@types/node':
         specifier: 20.19.37
         version: 20.19.37
@@ -901,19 +910,19 @@ importers:
         specifier: 0.104.2
         version: 0.104.2(zod@4.6.7)
       '@getpaseo/client':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../client
       '@getpaseo/highlight':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../highlight
       '@getpaseo/plugin':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../plugin
       '@getpaseo/protocol':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../protocol
       '@getpaseo/relay':
-        specifier: workspace:0.21.3
+        specifier: workspace:0.21.4
         version: link:../relay
       '@isaacs/ttlcache':
         specifier: 2.1.4
@@ -1078,6 +1087,9 @@ importers:
       vitest:
         specifier: 4.1.12
         version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@22.20.5)(@vitest/browser-playwright@4.1.12)(@vitest/ui@4.1.12)(jsdom@20.0.3)(vite@7.3.3(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.1))
+      wrangler:
+        specifier: 4.90.0
+        version: 4.90.0(@cloudflare/workers-types@4.20260627.1)
 
   packages/website:
     dependencies:
@@ -1213,6 +1225,9 @@ importers:
       '@types/node':
         specifier: 20.19.37
         version: 20.19.37
+      react-i18next:
+        specifier: 17.0.8
+        version: 17.0.8(i18next@26.3.0(typescript@5.9.3))(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)(typescript@5.9.3)
       vitest:
         specifier: 4.1.12
         version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@20.19.37)(@vitest/browser-playwright@4.1.12)(@vitest/ui@4.1.12)(jsdom@20.0.3)(vite@7.3.3(@types/node@20.19.37)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.1))
@@ -12432,6 +12447,16 @@ packages:
       '@cloudflare/workers-types':
         optional: true
 
+  wrangler@4.90.0:
+    resolution: {integrity: sha512-bmNIykl59TfCUn5xQgU7IWylSsPx3LQaPLMSAq2VQHt89CBrcj9qXQ0eYfjBCWA5XTBVgten391evt7xxtXwcA==}
+    engines: {node: '>=22.0.0'}
+    hasBin: true
+    peerDependencies:
+      '@cloudflare/workers-types': ^4.20260507.1
+    peerDependenciesMeta:
+      '@cloudflare/workers-types':
+        optional: true
+
   wrap-ansi@6.2.0:
     resolution: {integrity: sha512-r6lPcBGxZXlIcymEu7InxDMhdW0KDxpLgoFLcguasxCaJ/SOIZwINatK9KY/tf+ZrlywOKU0UDj3ATXUBfxJXA==}
     engines: {node: '>=8'}
@@ -13672,6 +13697,12 @@ snapshots:
 
   '@cloudflare/kv-asset-handler@0.5.0': {}
 
+  '@cloudflare/unenv-preset@2.16.1(unenv@2.0.0-rc.24)(workerd@1.20260507.1)':
+    dependencies:
+      unenv: 2.0.0-rc.24
+    optionalDependencies:
+      workerd: 1.20260507.1
+
   '@cloudflare/unenv-preset@2.16.1(unenv@2.0.0-rc.24)(workerd@1.20260625.1)':
     dependencies:
       unenv: 2.0.0-rc.24
@@ -14336,7 +14367,7 @@ snapshots:
       ws: 8.23.2
       zod: 3.25.76
     optionalDependencies:
-      expo-router: 57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(0cff59bbe7bb0081e6e39123c15bdee1)
+      expo-router: 57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(f10525afa4613f96e63096626e1bafcb)
       react-native: 0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3)
     transitivePeerDependencies:
       - '@expo/dom-webview'
@@ -14909,7 +14940,7 @@ snapshots:
       react: 19.2.3
     optionalDependencies:
       '@expo/metro-runtime': 57.0.17(@expo/log-box@57.0.4)(expo@57.0.30)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      expo-router: 57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(0cff59bbe7bb0081e6e39123c15bdee1)
+      expo-router: 57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(f10525afa4613f96e63096626e1bafcb)
       react-dom: 19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3)
     transitivePeerDependencies:
       - supports-color
@@ -18220,7 +18251,7 @@ snapshots:
       sirv: 3.0.2
       tinyglobby: 0.2.17
       tinyrainbow: 3.1.0
-      vitest: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.6.0)(@vitest/browser-playwright@4.1.12)(@vitest/ui@4.1.12)(jsdom@20.0.3)(vite@7.3.3(@types/node@24.6.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.1))
+      vitest: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@22.19.21)(@vitest/browser-playwright@4.1.12)(@vitest/ui@4.1.12)(jsdom@20.0.3)(vite@7.3.3(@types/node@22.19.21)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.46.0)(tsx@4.21.0)(yaml@2.8.4))
 
   '@vitest/utils@4.1.12':
     dependencies:
@@ -18409,7 +18440,7 @@ snapshots:
       normalize-path: 3.0.0
       picomatch: 2.3.1
 
-  app-builder-lib@26.18.0(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0):
+  app-builder-lib@26.18.0(patch_hash=dabe32f414acfdaf49caebb3b8acc0f51696f014df2cea43551879cd2b96d443)(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0):
     dependencies:
       '@electron/asar': 3.4.1
       '@electron/fuses': 1.8.0
@@ -19768,7 +19799,7 @@ snapshots:
 
   dmg-builder@26.18.0(electron-builder-squirrel-windows@26.18.0):
     dependencies:
-      app-builder-lib: 26.18.0(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
+      app-builder-lib: 26.18.0(patch_hash=dabe32f414acfdaf49caebb3b8acc0f51696f014df2cea43551879cd2b96d443)(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
       builder-util: 26.16.0
       fs-extra: 10.1.0
       js-yaml: 4.3.2
@@ -19974,7 +20005,7 @@ snapshots:
 
   electron-builder-squirrel-windows@26.18.0(dmg-builder@26.18.0):
     dependencies:
-      app-builder-lib: 26.18.0(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
+      app-builder-lib: 26.18.0(patch_hash=dabe32f414acfdaf49caebb3b8acc0f51696f014df2cea43551879cd2b96d443)(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
       builder-util: 26.16.0
       electron-winstaller: 5.4.0
     transitivePeerDependencies:
@@ -19983,7 +20014,7 @@ snapshots:
 
   electron-builder@26.18.0(electron-builder-squirrel-windows@26.18.0):
     dependencies:
-      app-builder-lib: 26.18.0(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
+      app-builder-lib: 26.18.0(patch_hash=dabe32f414acfdaf49caebb3b8acc0f51696f014df2cea43551879cd2b96d443)(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
       builder-util: 26.16.0
       builder-util-runtime: 9.7.0
       chalk: 4.1.2
@@ -20960,56 +20991,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
       - typescript
-
-  expo-router@57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(0cff59bbe7bb0081e6e39123c15bdee1):
-    dependencies:
-      '@expo/log-box': 57.0.4(@expo/dom-webview@57.0.1)(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      '@expo/metro-runtime': 57.0.17(@expo/log-box@57.0.4)(expo@57.0.30)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      '@expo/schema-utils': 57.0.2
-      '@expo/ui': 57.0.25(@babel/core@7.29.17)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(expo@57.0.30)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react-native-worklets@0.10.4(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      '@radix-ui/react-slot': 1.2.3(@types/react@19.2.14)(react@19.2.3)
-      '@radix-ui/react-tabs': 1.1.13(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react@19.2.3)
-      '@react-native-masked-view/masked-view': 0.3.2(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      client-only: 0.0.1
-      color: 4.2.3
-      debug: 4.4.3(supports-color@8.1.1)
-      escape-string-regexp: 4.0.0
-      expo: 57.0.30(9bd794bcfac7a4a1b545e242250e1ea8)
-      expo-constants: 57.0.22(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))
-      expo-glass-effect: 57.0.4(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      expo-linking: 57.0.13(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      expo-server: 57.0.3
-      expo-symbols: 57.0.3(expo-font@57.0.4)(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      fast-deep-equal: 3.1.3
-      invariant: 2.2.4
-      nanoid: 3.3.20
-      query-string: 7.1.3
-      react: 19.2.3
-      react-fast-compare: 3.2.2
-      react-is: 19.3.1
-      react-native: 0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3)
-      react-native-drawer-layout: 4.2.12(5f11716b7d0b68b98c5666b3e747014a)
-      react-native-safe-area-context: 5.7.0(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      react-native-screens: 4.26.2(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      server-only: 0.0.1
-      sf-symbols-typescript: 2.2.0
-      shallowequal: 1.1.0
-      standard-navigation: 0.0.5
-      vaul: 1.1.2(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react@19.2.3)
-    optionalDependencies:
-      '@testing-library/react-native': 13.3.3(jest@29.7.0(@types/node@24.13.3)(ts-node@10.9.2(@types/node@24.13.3)(typescript@5.9.3)))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react-test-renderer@19.1.0(react@19.2.3))(react@19.2.3)
-      react-dom: 19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3)
-      react-native-gesture-handler: 2.32.0(patch_hash=ca7ed1b606059808aabe8e9e2dd8cce53c6c9583fa19b7e91f7453d663667442)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      react-native-reanimated: 4.5.5(patch_hash=debf7b99244a63f8ce726e2dfe2a1e7258a5afa0fc25a2020a3f9883a26779dc)(react-native-worklets@0.10.4(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      react-native-web: 0.21.2(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react@19.2.3)
-    transitivePeerDependencies:
-      - '@babel/core'
-      - '@types/react'
-      - '@types/react-dom'
-      - expo-font
-      - react-native-worklets
-      - supports-color
-    optional: true
 
   expo-router@57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(b28d6117bef1b543ba1c4c349452d8ff):
     dependencies:
@@ -27490,6 +27471,23 @@ snapshots:
       path-to-regexp: 6.3.0
       unenv: 2.0.0-rc.24
       workerd: 1.20260625.1
+    optionalDependencies:
+      '@cloudflare/workers-types': 4.20260627.1
+      fsevents: 2.3.3
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
+  wrangler@4.90.0(@cloudflare/workers-types@4.20260627.1):
+    dependencies:
+      '@cloudflare/kv-asset-handler': 0.5.0
+      '@cloudflare/unenv-preset': 2.16.1(unenv@2.0.0-rc.24)(workerd@1.20260507.1)
+      blake3-wasm: 2.1.5
+      esbuild: 0.27.3
+      miniflare: 4.20260507.1
+      path-to-regexp: 6.3.0
+      unenv: 2.0.0-rc.24
+      workerd: 1.20260507.1
     optionalDependencies:
       '@cloudflare/workers-types': 4.20260627.1
       fsevents: 2.3.3

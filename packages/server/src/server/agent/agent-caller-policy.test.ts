@@ -342,7 +342,13 @@ async function createHarness(
       serverId: extra?.serverId,
       scheduleService: extra?.scheduleService,
       finishSubscriptions: () =>
-        ({ register: async () => ({ accept: () => {}, reject: async () => {} }) }) as never,
+        ({
+          register: async () => ({
+            accept: () => {},
+            reject: async () => {},
+            followDispatch: () => {},
+          }),
+        }) as never,
       agentMessages: () => agentMessages as never,
       ensureWorkspaceForCreate: async () => "wks_created",
       logger,
@@ -670,17 +676,23 @@ describe("agent MCP caller authorization policy", () => {
       agentCallerBound: true,
       workspaceRegistry: {
         get: async () => ({ archivedAt: null, projectId: "docs", untrustedSource: false }),
-      } as unknown as NonNullable<Parameters<typeof createPaseoToolCatalog>[0]["workspaceRegistry"]>,
+      } as unknown as NonNullable<
+        Parameters<typeof createPaseoToolCatalog>[0]["workspaceRegistry"]
+      >,
       projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as NonNullable<
         Parameters<typeof createPaseoToolCatalog>[0]["projectRegistry"]
       >,
     });
     const archive = (agentId: string) => catalog.executeTool("archive_agent", { agentId });
     await expect(archive(unrelated.id)).rejects.toThrow();
-    await expect(archive(first.id)).resolves.toMatchObject({ structuredContent: { success: true } });
+    await expect(archive(first.id)).resolves.toMatchObject({
+      structuredContent: { success: true },
+    });
     await h.agentManager.setSessionCoordinationRole(caller.id, "worker", () => true);
     await expect(archive(unrelated.id)).rejects.toThrow();
-    await expect(archive(second.id)).resolves.toMatchObject({ structuredContent: { success: true } });
+    await expect(archive(second.id)).resolves.toMatchObject({
+      structuredContent: { success: true },
+    });
     expect((await h.agentStorage.get(first.id))?.archivedAt).toBeTruthy();
     expect((await h.agentStorage.get(second.id))?.archivedAt).toBeTruthy();
     expect((await h.agentStorage.get(unrelated.id))?.archivedAt).toBeFalsy();
@@ -760,15 +772,20 @@ describe("agent MCP caller authorization policy", () => {
     await expect(invoke("list_passive_lead_notes")).rejects.toThrow();
     workspace.untrustedSource = false;
     await h.agentManager.setSessionCoordinationRole(promoted.id, "worker", () => true);
-    await expect(invoke("get_own_context_status")).resolves.toMatchObject({ structuredContent: { provider: "claude" } });
-    await expect(invoke("list_passive_lead_notes")).resolves.toMatchObject({ structuredContent: { notes: [{ text: "Only this fork" }] } });
+    await expect(invoke("get_own_context_status")).resolves.toMatchObject({
+      structuredContent: { provider: "claude" },
+    });
+    await expect(invoke("list_passive_lead_notes")).resolves.toMatchObject({
+      structuredContent: { notes: [{ text: "Only this fork" }] },
+    });
   });
 
   it("switches project roles in place and clears obsolete parent routing", async () => {
     const h = await createHarness();
     const first = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });
     const next = await h.spawn("claude", {
-      parentId: first.id, labels: { "paseo.parent-server-id": "old-host" },
+      parentId: first.id,
+      labels: { "paseo.parent-server-id": "old-host" },
     });
     const session = h.agentManager.getAgent(next.id)?.session;
     await h.agentManager.changeWorkRole(next.id, { kind: "lead" });
@@ -779,9 +796,12 @@ describe("agent MCP caller authorization policy", () => {
     expect(promoted?.labels["paseo.parent-server-id"]).toBeUndefined();
     await h.agentManager.changeWorkRole(first.id, { kind: "worker", parentAgentId: next.id });
     expect(h.agentManager.getAgent(first.id)?.labels[PARENT_AGENT_ID_LABEL]).toBe(next.id);
-    await expect(h.agentManager.changeWorkRole(next.id, {
-      kind: "worker", parentAgentId: next.id,
-    })).rejects.toThrow();
+    await expect(
+      h.agentManager.changeWorkRole(next.id, {
+        kind: "worker",
+        parentAgentId: next.id,
+      }),
+    ).rejects.toThrow();
   });
 
   it("surfaces and resolves only a proven one-time terminal request for a current owner-linked Lead", async () => {
