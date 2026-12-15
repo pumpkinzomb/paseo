@@ -80,21 +80,22 @@ describe("OpenCode v2 session lifecycle", () => {
     }
   });
 
-  test.each(["enabled", "disabled", "unknown", "already compacted"] as const)(
+  test.each(["enabled", "disabled", "empty", "unset", "unavailable", "already compacted"] as const)(
     "managed automatic compaction respects native OpenCode v2 setting and history (%s)",
     async (state) => {
       const harness = new V2Harness();
       harness.api.config = {
         get: async () =>
-          state === "unknown"
+          state === "empty"
             ? []
             : [
-                { type: "document", info: { compaction: { auto: true } } },
+                { type: "document", info: state === "unset" ? {} : { compaction: { auto: true } } },
                 ...(state === "disabled"
                   ? [{ type: "document" as const, info: { compaction: { auto: false } } }]
                   : []),
               ],
       };
+      if (state === "unavailable") delete harness.api.config;
       const model = { providerID: "test", id: "model" };
       harness.info.model = model;
       harness.history.push({
@@ -106,7 +107,7 @@ describe("OpenCode v2 session lifecycle", () => {
         time: { created: 1 },
       });
       if (state === "already compacted")
-        harness.history.unshift({
+        harness.history.push({
           id: "latest-compaction",
           type: "compaction",
           status: "completed",
@@ -121,7 +122,9 @@ describe("OpenCode v2 session lifecycle", () => {
       });
       const session = await client.createSession({ provider: "opencode", cwd: "/tmp/project" });
       try {
-        await expect(session.canRunAutomaticCompaction!()).resolves.toBe(state === "enabled");
+        await expect(session.canRunAutomaticCompaction!()).resolves.toBe(
+          ["enabled", "empty", "unset"].includes(state),
+        );
         expect(harness.prompts).toEqual([]);
       } finally {
         await session.close();

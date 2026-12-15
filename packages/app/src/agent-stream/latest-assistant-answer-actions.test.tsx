@@ -429,6 +429,14 @@ test("recognizes explicitly attributed user prompts and rejects automation", () 
   );
 });
 
+test("hides standalone actions during output and restores reroll after completion", () => {
+  const branch = { ...props, branchRerollSupported: true, branchReroll: vi.fn() };
+  const row = render(<LatestAssistantAnswerActions {...branch} turnActive waiting />);
+  expect(row.container.childElementCount).toBe(0);
+  row.rerender(<LatestAssistantAnswerActions {...branch} turnActive={false} />);
+  expect(screen.getByRole("button", { name: "rewind.actions.reroll" })).toBeTruthy();
+});
+
 test("explains a blocked branch when the provider cannot resample", () => {
   render(
     <LatestAssistantAnswerActions

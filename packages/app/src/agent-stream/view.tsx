@@ -1071,7 +1071,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             latest
             writable={!readOnly}
             ready={isAuthoritativeHistoryReady}
-            waiting={isTurnActive || context.status !== "idle" || pendingPermissions.size > 0}
+            turnActive={isTurnActive || context.status === "running"}
+            waiting={context.status !== "idle" || pendingPermissions.size > 0}
             client={client}
             serverId={resolvedServerId}
             agentId={agentId}

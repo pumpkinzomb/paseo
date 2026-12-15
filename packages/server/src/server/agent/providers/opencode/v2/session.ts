@@ -587,8 +587,9 @@ export class OpenCodeV2Session implements AgentSession {
         entry.type === "document" ? [entry.info.compaction?.auto] : [],
       );
       // The v2 API returns layered config documents, not one merged policy.
-      // Explicit conflict/absence falls back to the provider's own compaction.
-      if (!settings?.includes(true) || settings.includes(false)) return false;
+      // OpenCode defaults to auto when no document sets it. Respect every
+      // explicit opt-out and defer to OpenCode if config cannot be read.
+      if (!settings || settings.includes(false)) return false;
       await this.assertNoUnconfirmedCompaction(client, signal);
       const { data } = await client.message.list(
         { sessionID: this.id, order: "desc", limit: 20 },

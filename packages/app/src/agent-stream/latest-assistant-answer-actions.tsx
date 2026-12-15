@@ -24,6 +24,7 @@ interface Props {
   laterContext?: LaterAnswerContext | null;
   writable: boolean;
   ready: boolean;
+  turnActive?: boolean;
   waiting: boolean;
   plainTurnIssue: PlainAssistantTurnIssue | null;
   item: AssistantMessageItem;
@@ -117,7 +118,7 @@ function answerActionUnavailableReason(props: Props, postTool: boolean) {
 
 export function LatestAssistantAnswerActions(props: Props) {
   const { t } = useTranslation();
-  if (!props.active || !props.latest || !props.writable) return null;
+  if (props.turnActive || !props.active || !props.latest || !props.writable) return null;
   const { client, item } = props;
   const { messageId, timelineCursor: boundary } = item;
   const { canEdit, canReroll, canOmit, postTool } = supportedActions(props);
