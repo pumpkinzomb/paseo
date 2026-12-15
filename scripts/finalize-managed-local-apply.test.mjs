@@ -83,3 +83,25 @@ test("permanently busy releases have a bounded retry window", async () => {
   assert.equal(time, 180000);
   assert.equal(result.state, "retained-in-use");
 });
+
+test("waits for desktop finalization and leaves a stranded intent for explicit recovery", async () => {
+  for (const interrupted of [false, true]) {
+    let time = 0;
+    const busy = Error("Installed finalization requires explicit resumeDigest recovery");
+    const result = finalizeManagedLocalApplyWithRetry(scope, {
+      now: () => time,
+      pause: async (delay) => { time += delay; },
+      finalize: async (request) => {
+        assert.equal(request, scope);
+        if (interrupted || time < 5000) throw busy;
+        return { state: "published-scratch-retired" };
+      },
+    });
+    if (interrupted) {
+      await assert.rejects(result, (error) => error === busy);
+      assert.equal(time, 180000);
+    } else {
+      assert.equal((await result).state, "published-scratch-retired");
+    }
+  }
+});

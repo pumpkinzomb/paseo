@@ -362,9 +362,12 @@ export async function finalizeManagedLocalApplyWithRetry(
       const result = await finalize(scope);
       if (result.state !== "retained-in-use" || now() >= deadline) return result;
     } catch (error) {
-      const busy = ["InstalledUpdateFinalizationBusy", "InstalledVersionArchiveBusy"].includes(
-        error?.constructor?.name,
-      );
+      // The newly opened desktop can still be writing its own finalization
+      // intent. Wait for it to finish without claiming or resuming that intent.
+      const busy =
+        ["InstalledUpdateFinalizationBusy", "InstalledVersionArchiveBusy"].includes(
+          error?.constructor?.name,
+        ) || error?.message === "Installed finalization requires explicit resumeDigest recovery";
       if (!(error instanceof ApplyReadbackPending) && !busy) throw error;
       if (now() >= deadline) throw error;
       if (busy) backoff = Math.min(10_000, backoff * 2);

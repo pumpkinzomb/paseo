@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertPublishedMain, finishQueuedMaintenance, updateBlocker } from "./queue-signed-maintenance.mjs";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { runSubmittedOnce, assertPublishedMain, finishQueuedMaintenance, updateBlocker } from "./queue-signed-maintenance.mjs";
 
 const idle = { agents: [{ id: "lead", status: "idle" }], permits: [], terminals: [] };
 const ready = { state: "complete", revision: "exact" };
@@ -90,4 +93,21 @@ test("require the verified candidate on canonical local and remote main before q
   await assert.rejects(check(sha, other), /Publish/);
   await assert.rejects(check(other, sha), /Publish/);
   await assert.rejects(check(sha, sha, "/tmp/lab"), /canonical/);
+});
+
+test("a failed or concurrent launchd restart cannot recheck bundles or repeat Apply", async (t) => {
+  const job = await fs.mkdtemp(path.join(os.tmpdir(), "maintenance-once-"));
+  t.after(() => fs.rm(job, { recursive: true, force: true }));
+  let calls = 0;
+  const execute = async () => {
+    calls++;
+    throw Error("interrupted after shutdown");
+  };
+  const attempts = await Promise.allSettled([
+    runSubmittedOnce(job, execute),
+    runSubmittedOnce(job, execute),
+  ]);
+  assert.equal(attempts.filter((a) => a.status === "rejected").length, 1);
+  await runSubmittedOnce(job, execute);
+  assert.equal(calls, 1);
 });

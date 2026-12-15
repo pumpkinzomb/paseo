@@ -194,6 +194,19 @@ async function queue(token, digest) {
   report({ state: "queued", statusFile: stdout });
 }
 
+// launchctl submit can restart a failed process. Claim each job once before
+// even inspecting the bundles: repeated codesign processes block later swaps.
+// A crash leaves the claim in place for explicit journal-based recovery.
+export async function runSubmittedOnce(job, execute) {
+  try {
+    await fs.mkdir(path.join(job, "started"), { mode: 0o700 });
+  } catch (error) {
+    if (error.code === "EEXIST") return;
+    throw error;
+  }
+  return execute();
+}
+
 async function run(token, digest) {
   const { home, root, control, plan, original } = await exactPlan(token, digest);
   const app = path.join(home, "Documents", "Paseo", "Paseo.app");
@@ -317,7 +330,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === source) {
     const [mode, token, digest] = process.argv.slice(2);
     if (process.argv.length !== 5 || !["queue", "run"].includes(mode))
       throw Error("Usage: queue-signed-maintenance.mjs queue TOKEN PLAN_SHA256");
-    await (mode === "queue" ? queue(token, digest) : run(token, digest));
+    if (mode === "queue") await queue(token, digest);
+    else {
+      validateArguments(token, digest);
+      const job = path.join(await fs.realpath(os.homedir()), ".paseo-installed",
+        "self-update-jobs-v1", token + "-" + digest.slice(0, 12));
+      if (path.dirname(source) !== job) throw Error("Run only the exact queued maintenance job");
+      await privateDir(job);
+      await runSubmittedOnce(job, () => run(token, digest));
+    }
   } catch (error) {
     report({ state: "failed", message: error instanceof Error ? error.message : "Unconfirmed" });
     process.exitCode = 1;
