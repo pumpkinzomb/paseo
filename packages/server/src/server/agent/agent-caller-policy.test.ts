@@ -997,7 +997,7 @@ describe("agent MCP caller authorization policy", () => {
         requestId: "nested",
         decision: "allow",
       }),
-    ).rejects.toThrow(/request is no longer current/i);
+    ).rejects.toThrow(/not available for delegated review/i);
     expect(nestedSession!.responded).toHaveLength(1);
   });
 
