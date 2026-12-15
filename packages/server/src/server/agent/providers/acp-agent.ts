@@ -21,6 +21,7 @@ import {
 } from "./cursor-approval-review.js";
 import {
   isRuntimePaseoApprovalTool,
+  hasRegisteredRuntimeMcpGrant,
   markLinkedLeadToolReview,
 } from "../runtime-mcp-config.js";
 import { applyProviderOptionsPatch } from "../option-controls.js";
@@ -3630,28 +3631,6 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     }
   }
 
-  private async reviewLinkedCursorPermission(
-    params: RequestPermissionRequest,
-    startedTurn: typeof this.activeForegroundTurnId,
-    allowLinkedOnce: string,
-  ): Promise<RequestPermissionResponse | undefined> {
-    const stillCurrent = () =>
-      !this.closed &&
-      this.activeForegroundTurnId === startedTurn &&
-      this.sessionId === params.sessionId &&
-      this.cursorApprovalMode() === "auto_review";
-    const approved = await approveOwnerLinkedTool(this.config, stillCurrent).catch(() => false);
-    if (
-      this.closed ||
-      this.activeForegroundTurnId !== startedTurn ||
-      this.sessionId !== params.sessionId
-    )
-      return { outcome: { outcome: "cancelled" } };
-    if (approved && stillCurrent())
-      return { outcome: { outcome: "selected", optionId: allowLinkedOnce } };
-    return undefined;
-  }
-
   private tryAutoAcceptPermission(
     params: RequestPermissionRequest,
     isChooser: boolean,
@@ -3735,15 +3714,6 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     }
 
     this.markObservedCursorMcpReview(params, request, startedTurn, isChooser);
-    const allowLinkedOnce = linkedLeadToolReview(request)?.allow;
-    if (allowLinkedOnce && this.cursorApprovalMode() === "auto_review") {
-      const resolution = await this.reviewLinkedCursorPermission(
-        params,
-        startedTurn,
-        allowLinkedOnce,
-      );
-      if (resolution) return resolution;
-    }
     const promise = new Promise<RequestPermissionResponse>((resolve, reject) => {
       this.pendingPermissions.set(requestId, {
         request,

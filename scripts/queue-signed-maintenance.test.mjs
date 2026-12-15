@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { finishQueuedMaintenance, updateBlocker } from "./queue-signed-maintenance.mjs";
+import { assertPublishedMain, finishQueuedMaintenance, updateBlocker } from "./queue-signed-maintenance.mjs";
 
 const idle = { agents: [{ id: "lead", status: "idle" }], permits: [], terminals: [] };
 const ready = { state: "complete", revision: "exact" };
@@ -76,4 +76,18 @@ test("an ambiguous native result is not retried, reopened, or reported as comple
   };
   await assert.rejects(() => finishQueuedMaintenance(f.port), /Inspect journal/);
   assert.deepEqual(f.calls, ["assert", "quit", "stop", "apply"]);
+});
+
+test("require the verified candidate on canonical local and remote main before queueing", async () => {
+  const sha = "a".repeat(40);
+  const other = "b".repeat(40);
+  const check = (local, remote, url = "https://github.com/pumpkinzomb/paseo.git") =>
+    assertPublishedMain(sha, "/repo", async (_, args) => ({
+      stdout: args[2] === "remote" ? url :
+        args[2] === "rev-parse" ? local : remote + "\trefs/heads/main\n",
+    }));
+  await check(sha, sha);
+  await assert.rejects(check(sha, other), /Publish/);
+  await assert.rejects(check(other, sha), /Publish/);
+  await assert.rejects(check(sha, sha, "/tmp/lab"), /canonical/);
 });

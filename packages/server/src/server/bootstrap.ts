@@ -1295,18 +1295,6 @@ async function assemblePaseoDaemon({
       const workspace = await workspaceRegistry.get(workspaceId);
       return Boolean(workspace && !workspace.archivedAt);
     },
-    linkedLeadWorkspaceIsTrusted: async (workspaceId) => {
-      const workspace = await workspaceRegistry.get(workspaceId);
-      if (
-        !workspace ||
-        workspace.archivedAt !== null ||
-        workspace.untrustedSource ||
-        workspace.background
-      )
-        return false;
-      const project = await projectRegistry.get(workspace.projectId);
-      return project?.archivedAt === null;
-    },
     leadAccountRouting: {
       resolvePolicy: async (workspaceId, provider) => {
         const workspace = await workspaceRegistry?.get(workspaceId);

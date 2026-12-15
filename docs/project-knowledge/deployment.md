@@ -15,6 +15,9 @@
 
 ## 배포용 빌드와 origin/main 동기화
 
+배포 큐에 등록하기 전 `queue-signed-maintenance.mjs`가 후보의 커밋과 원본 저장소의 로컬 main, GitHub 포크의 원격 main이 일치하는지 검사한다. 기본 원본 경로는 `~/workspaces/paseo`이며 다른 위치라면 `PASEO_RELEASE_REPOSITORY`에 지정한다. 임시 빌드 저장소의 origin은 배포 기준으로 사용하지 않는다. 빌드 전에도 원본에서 `git fetch origin main`을 실행하고 설치본의 커밋이 통합할 이력에 있는지 확인한다.
+
+
 1. 실험용 빌드와 구분한다. 실제 배포 후보의 빌드·필수 검증이 통과하면 검증한 소스 SHA를 기록하고, 그 SHA가 로컬 `main`에 반영됐는지 확인한다.
 2. `origin`이 팀이 관리하는 포크인지 확인한다. 최신 `origin/main`을 기준으로 새로 올라갈 커밋 이력에 민감정보나 비공개 파일이 없는지 점검한다. 원격과 로컬 이력이 갈라졌거나 검토가 끝나지 않았으면 푸시하지 않는다. 원격 커밋을 보존해서 통합하고 다시 검증하며, 강제 푸시로 덮지 않는다.
 3. 검증한 커밋을 일반 푸시로 `origin/main`에 올린 뒤, `git ls-remote origin refs/heads/main`으로 원격 SHA가 검증한 SHA와 같은지 확인하고 배포 기록에 남긴다. 원격 푸시가 막혀 있으면 빌드나 설치 성공과 분리해 보고한다. 포크의 메이저·마이너 버전이 바뀌면 [Neko source release](../../.github/workflows/neko-source-release.yml)가 같은 원격 SHA로 `neko-vX.Y.Z` GitHub Release를 만든다. 패치·실험 빌드, 설치 파일 및 npm 배포는 자동 발행에 포함하지 않는다. GitHub에서 Latest와 태그 SHA를 확인한다.

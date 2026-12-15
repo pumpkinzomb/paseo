@@ -128,8 +128,30 @@ function report(value) {
   process.stdout.write(JSON.stringify(value) + "\n");
 }
 
+// A producer may be a detached clone with a temporary origin. Check the
+// canonical checkout and the actual fork before creating any maintenance job.
+export async function assertPublishedMain(revision, repository, run = exec) {
+  const git = async (...args) =>
+    (await run("/usr/bin/git", ["-C", repository, ...args], {
+      timeout: 30000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    })).stdout.trim();
+  const allowed = ["https://github.com/pumpkinzomb/paseo.git", "git@github.com:pumpkinzomb/paseo.git"];
+  for (const flags of [[], ["--push"]]) {
+    if (!allowed.includes(await git("remote", "get-url", ...flags, "--all", "origin")))
+      throw Error("Use the canonical Paseo fork checkout for release publication");
+  }
+  const ref = "refs/heads/main";
+  if (!/^[0-9a-f]{40}$/.test(revision) ||
+      await git("rev-parse", "--verify", ref) !== revision ||
+      await git("ls-remote", "--exit-code", "origin", ref) !== revision + "\t" + ref)
+    throw Error("Publish the verified candidate on local and remote main before deployment");
+}
+
 async function queue(token, digest) {
-  const { root } = await exactPlan(token, digest);
+  const { root, home, plan } = await exactPlan(token, digest);
+  await assertPublishedMain(plan.candidate.revision,
+    process.env.PASEO_RELEASE_REPOSITORY ?? path.join(home, "workspaces", "paseo"));
   const jobs = path.join(root, "self-update-jobs-v1");
   await privateDir(jobs, true);
   const handle = `${token}-${digest.slice(0, 12)}`;
