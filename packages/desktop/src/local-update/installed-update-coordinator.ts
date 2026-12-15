@@ -333,9 +333,12 @@ export async function createInstalledUpdateCoordinator({
       },
     };
   }
+  // Publishing the current build already retires its own scratch. Walking
+  // historical releases takes the same locks, so only do it on explicit launch.
+  const cleanupHistory = app.commandLine.hasSwitch("paseo-cleanup-history");
   let retirementStarted = false;
   function scheduleRetirement(retry = true) {
-    if (retirementStarted || revision !== c.nextRevision) return;
+    if (!cleanupHistory || retirementStarted || revision !== c.nextRevision) return;
     retirementStarted = true;
     const input = finalizationInput(false);
     // Retry a failed sweep once, without requiring another status call or relaunch.

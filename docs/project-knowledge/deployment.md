@@ -23,3 +23,9 @@
 3. 검증한 커밋을 일반 푸시로 `origin/main`에 올린 뒤, `git ls-remote origin refs/heads/main`으로 원격 SHA가 검증한 SHA와 같은지 확인하고 배포 기록에 남긴다. 원격 푸시가 막혀 있으면 빌드나 설치 성공과 분리해 보고한다. 포크의 메이저·마이너 버전이 바뀌면 [Neko source release](../../.github/workflows/neko-source-release.yml)가 같은 원격 SHA로 `neko-vX.Y.Z` GitHub Release를 만든다. 패치·실험 빌드, 설치 파일 및 npm 배포는 자동 발행에 포함하지 않는다. GitHub에서 Latest와 태그 SHA를 확인한다.
 
 원본: [설치 업데이트 조정 구현](../../packages/desktop/src/local-update/installed-update-coordinator.ts), [로컬 서명·유지보수 실행 진입점](../../scripts/launch-signed-maintenance-in-login-session.mjs). 실제 호스트의 현재 설치 여부는 이 문서가 아닌 해당 업데이트 기록과 실행 상태로 판단한다.
+
+## 이전 배포 보관본 정리
+
+일반 시작과 서버 재연결은 현재 설치 영수증과 복구 상태만 확인한다. 이번 빌드의 ZIP 등록과 검증용 사본 정리는 배포 도구가 담당한다. 과거 설치 이력 전체를 읽는 정리는 별도 유지보수 작업이다.
+
+이전 보관본을 정리할 때는 진행 중인 배포가 없는지 확인하고 앱을 정상 종료한 후 해당 설치본을 명시적으로 실행한다. 맥북에서는 `open "$HOME/Documents/Paseo/Paseo.app" --args --paseo-cleanup-history`를 사용한다. 시작 옵션을 지정한 실행에서만 기존 서명, 소유권, 롤백, 사용 여부 검사를 거쳐 삭제 가능한 과거 산출물을 정리한다. 일반 배포 절차에는 이 옵션을 넣지 않는다.

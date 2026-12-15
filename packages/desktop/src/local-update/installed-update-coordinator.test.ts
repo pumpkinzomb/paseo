@@ -21,6 +21,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 const state = vi.hoisted(() => ({
+  cleanupHistory: false,
   home: "",
   appPath: "",
   version: "1.0.0",
@@ -53,7 +54,14 @@ const state = vi.hoisted(() => ({
 vi.mock("../profile/registered-port-vacancy.js", () => ({ assertRegisteredPortVacant: state.verifyOfflinePort }));
 vi.mock("electron-log/main", () => ({ default: { warn: state.warn, info: state.info } }));
 vi.mock("electron", () => ({
-  app: { isPackaged: true, getAppPath: () => state.appPath, getVersion: () => state.version },
+  app: {
+    isPackaged: true,
+    getAppPath: () => state.appPath,
+    getVersion: () => state.version,
+    commandLine: {
+      hasSwitch: (key: string) => key === "paseo-cleanup-history" && state.cleanupHistory,
+    },
+  },
   autoUpdater: {},
 }));
 vi.mock("node:os", async (original) => {
@@ -148,6 +156,7 @@ import {
 let approval: Record<string, unknown>;
 beforeEach(async () => {
   vi.clearAllMocks();
+  state.cleanupHistory = false;
   state.retireBackups.mockReset().mockResolvedValue(undefined);
   state.retention.mockResolvedValue(null);
   state.candidates.mockResolvedValue([]);
@@ -423,6 +432,7 @@ it("reports a foreign update-control descriptor distinctly before sending any ma
 });
 
 it("A to B to C offers successive signed updates only after proven completion, and applies only on click", async () => {
+  state.cleanupHistory = true;
   const root = path.join(state.home, ".paseo-installed"),
     transaction = path.join(root, "daemon-update-v1");
   const record = ({ uid: _uid, ...fields }: ExactDaemonUpdate["original"]) => ({
@@ -667,7 +677,26 @@ async function completedStartupFixture(archived: boolean) {
   };
 }
 
+it("finalizes an ordinary launch without scheduling history work on startup or reconnect", async () => {
+  const f = await completedStartupFixture(false);
+  const coordinator = (await createLiveInstalledUpdateCoordinator())!;
+  await coordinator.resumeIfPending();
+  coordinator.onServerConnected?.();
+  coordinator.onServerConnected?.();
+  await coordinator.driver.readStatus();
+  expect(await fs.readFile(path.join(f.root, "applied-handoff-v1.json"), "utf8")).toBe(
+    JSON.stringify(f.receipt),
+  );
+  expect(await fs.readdir(f.active)).toEqual([]);
+  expect(state.retireBackups).not.toHaveBeenCalled();
+  expect(state.candidates).not.toHaveBeenCalled();
+  expect(state.legacyBatch).not.toHaveBeenCalled();
+  expect(state.retireArchive).not.toHaveBeenCalled();
+  expect(state.retireOlderByVersion).not.toHaveBeenCalled();
+});
+
 it("finalizes the exact first startup receipt and queues retention without status polling", async () => {
+  state.cleanupHistory = true;
   const f = await completedStartupFixture(false);
   const paths = maintenancePaths(state.home, f.c.token);
   await fs.mkdir(paths.installed, { recursive: true });
@@ -774,6 +803,7 @@ it("finalizes the exact first startup receipt and queues retention without statu
 });
 
 it("re-reads the exact receipt produced by stopped handoff recovery before queuing retention", async () => {
+  state.cleanupHistory = true;
   const f = await completedStartupFixture(false);
   await fs.unlink(f.receiptPath);
   state.resume.mockImplementationOnce(async () => {
@@ -790,6 +820,7 @@ it("re-reads the exact receipt produced by stopped handoff recovery before queui
 });
 
 it("keeps the pending receipt and never starts retention when exact finalization fails", async () => {
+  state.cleanupHistory = true;
   const f = await completedStartupFixture(false);
   await fs.writeFile(
     path.join(f.root, "daemon.json"),
@@ -809,6 +840,7 @@ it("keeps the pending receipt and never starts retention when exact finalization
 });
 
 it("official cold startup sends a verified offline native handoff through finalization before retention", async () => {
+  state.cleanupHistory = true;
   const f = await completedStartupFixture(false);
   const dir = path.join(state.home, "Documents", "Paseo");
   await fs.mkdir(dir, { recursive: true });
@@ -836,6 +868,7 @@ it("official cold startup sends a verified offline native handoff through finali
 });
 
 it("does not start historical cleanup until the installed update's ZIP exists", async () => {
+  state.cleanupHistory = true;
   const f = await completedStartupFixture(false);
   const zip = path.join(f.root, "candidates", f.c.token, "candidate.zip");
   const contents = await fs.readFile(zip);
@@ -855,6 +888,7 @@ it("does not start historical cleanup until the installed update's ZIP exists", 
 });
 
 it("logs failed scratch discovery and retries once without another startup check", async () => {
+  state.cleanupHistory = true;
   await completedStartupFixture(false);
   state.candidates.mockRejectedValueOnce(Error("disposable fixture discovery failed"));
   const coordinator = (await createLiveInstalledUpdateCoordinator())!;
