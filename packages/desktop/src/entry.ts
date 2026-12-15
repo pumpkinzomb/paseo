@@ -23,7 +23,26 @@ try {
 } catch (error) {
   fail(error);
 }
-if (maintenance) {
+if (process.argv.includes("--paseo-start-installed-daemon")) {
+  if (process.platform === "darwin") app.setActivationPolicy("prohibited");
+  if (process.platform !== "darwin" || !app.isPackaged || process.argv.length !== 2) {
+    app.exit(1);
+  } else {
+    const profile = path.join(app.getPath("appData"), "Paseo", "installed-launcher");
+    mkdirSync(profile, { recursive: true, mode: 0o700 });
+    app.setPath("userData", profile);
+    app.setPath("sessionData", profile);
+    void app
+      .whenReady()
+      .then(async () => {
+        const { runInstalledDaemonLauncher } =
+          await import("./local-update/installed-daemon-launch.js");
+        await runInstalledDaemonLauncher();
+        return app.exit(0);
+      })
+      .catch(fail);
+  }
+} else if (maintenance) {
   if (maintenance.operation === "inspect" || maintenance.operation === "review-stranded") {
     const output = mkdtempSync(path.join(realpathSync(os.tmpdir()), "paseo-maintenance-inspect-"));
     const profile = path.join(output, "profile");

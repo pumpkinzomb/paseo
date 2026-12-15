@@ -1,4 +1,4 @@
-import { installedDaemonEnv } from "./installed-daemon-env.js";
+import { startFromInstalledApp } from "./installed-daemon-launch.js";
 import { app } from "electron";
 import { promises as physicalFs } from "original-fs";
 import { lstat, mkdtemp, readdir, realpath, rename, rmdir } from "node:fs/promises";
@@ -19,14 +19,9 @@ import {
   readDaemonInstance,
   releasePidLock,
   startPidLockHeartbeat,
-  startDaemonInstance,
   readLocalCredentialForTarget,
   waitForDaemonReady,
 } from "@getpaseo/server/daemon-control";
-import {
-  createNodeEntrypointInvocation,
-  resolveDaemonRunnerEntrypoint,
-} from "../daemon/runtime-paths.js";
 import { runExternalCliJsonCommand } from "../daemon/cli/external.js";
 import {
   refreshInstalledRegistration,
@@ -515,12 +510,15 @@ async function claimGuiOrWaitForShutdown(
   if (!app.requestSingleInstanceLock()) throw Error("Another GUI or maintenance owner is active");
   app.on("second-instance", () => {});
 }
+function isPackagedMac() {
+  return app.isPackaged && process.platform === "darwin";
+}
+
 export async function runInstalledMaintenanceElectron(
   mode: StandardInstalledMaintenanceMode,
   stranded?: StrandedNativeContext,
 ) {
-  if (!app.isPackaged || process.platform !== "darwin")
-    throw Error("Signed macOS packaged maintenance helper required");
+  if (!isPackagedMac()) throw Error("Signed macOS packaged maintenance helper required");
   const home = os.homedir(),
     root = path.join(home, ".paseo-installed");
   await maintenancePrivateDirectory(root);
@@ -536,8 +534,10 @@ export async function runInstalledMaintenanceElectron(
         // fixed private candidate path, never this caller-selected source location.
         verifyBundle: (bundle, team) =>
           verifySignedInstalledBundle(bundle === installed ? installed : candidateOrigin, team),
-        assertOriginal: mode.precommit || mode.legacyFinalizedControl
-          ? assertOriginal : (original) => inspectOfflineOrLiveOriginal(root, original),
+        assertOriginal:
+          mode.precommit || mode.legacyFinalizedControl
+            ? assertOriginal
+            : (original) => inspectOfflineOrLiveOriginal(root, original),
         legacyFinalizedControl: mode.legacyFinalizedControl,
         useAtomicAppExchange: true,
       },
@@ -770,6 +770,10 @@ export async function runInstalledMaintenanceElectron(
       generation = grant.generation;
       generationState = await beginMaintenanceGeneration(home, plan, generation, assertAbsent);
       await publishPhase(control, "installed", mode.digest, generation);
+      if (
+        !equal(await verifySignedInstalledBundle(p.installed, plan.approval.teamId), plan.candidate)
+      )
+        throw Error("Installed launcher changed before startup");
       process.env.PASEO_INSTALLED_MAINTENANCE_GRANT = grant.encoded;
       if (reservation) {
         stopHeartbeat?.();
@@ -781,52 +785,15 @@ export async function runInstalledMaintenanceElectron(
         reservation = null;
       }
       await publishPhase(control, "starting", mode.digest, generation);
-      const invocation = createNodeEntrypointInvocation({
-        entrypoint: resolveDaemonRunnerEntrypoint(),
-        argvMode: "node-script",
-        args: [],
-        baseEnv: installedDaemonEnv({ ...process.env, PASEO_INSTALLED_UPDATE_CONTROL: "1" }),
-      });
-      let acquiredWrite: Promise<void> | undefined;
-      let result;
-      try {
-        result = await startDaemonInstance({
-          ...invocation,
-          home: original.home,
-          mode: "managed",
-          desktopManaged: false,
-          timeoutMs: 60000,
-          onAcquired: (instance) => {
-            acquiredWrite = generationState!.replace("acquired", JSON.stringify(instance), () =>
-              owner!.assert(),
-            );
-          },
-        });
-      } finally {
-        await acquiredWrite;
-      }
-      if (
-        !result.spawned ||
-        !result.instance.listen ||
-        result.instance.serverId !== original.serverId ||
-        result.instance.listen !== original.listen ||
-        !acquiredWrite
-      )
+      const instance = await startFromInstalledApp(
+        p.installed,
+        original.home,
+        grant.encoded,
+        (lock) => generationState!.replace("acquired", JSON.stringify(lock), () => owner!.assert()),
+      );
+      if (instance.serverId !== original.serverId || instance.listen !== original.listen)
         throw Error("Maintenance refuses unexpected daemon adoption");
-      receipt = {
-        schemaVersion: 1,
-        token: plan.approval.capability.token,
-        revision: plan.candidate.revision,
-        instance: {
-          uid: result.instance.uid,
-          home: original.home,
-          serverId: original.serverId,
-          pid: result.instance.pid,
-          startedAt: result.instance.startedAt,
-          listen: original.listen,
-          version: plan.candidate.version,
-        },
-      };
+      receipt = receiptForInstance(plan, instance);
       await generationState.replace("receipt", JSON.stringify(receipt), () => owner!.assert());
       await publishPhase(control, "started", mode.digest, generation);
     },
@@ -888,7 +855,11 @@ export async function runInstalledMaintenanceElectron(
 const strandedReviewSchema = z
   .object({
     schemaVersion: z.literal(1),
-    purpose: z.enum(["review-stranded-corrected-0.16.15", "review-stranded-corrected-0.16.33", "review-stranded-corrected-0.19.3"]),
+    purpose: z.enum([
+      "review-stranded-corrected-0.16.15",
+      "review-stranded-corrected-0.16.33",
+      "review-stranded-corrected-0.19.3",
+    ]),
     rewind: installedOfflineRollbackPlanSchema,
     corrected: approvedMaintenanceCandidateSchema,
     continuedBundle: maintenanceBundleSchema.optional(),
@@ -899,13 +870,24 @@ type StrandedReview = z.infer<typeof strandedReviewSchema>;
 function reviewBundle(review: StrandedReview) {
   return review.continuedBundle ?? review.rewind.recoveryBundle;
 }
-function makeStrandedReview(rewind: StrandedReview["rewind"], input: unknown, continuedBundle?: StrandedReview["continuedBundle"]): StrandedReview {
+function makeStrandedReview(
+  rewind: StrandedReview["rewind"],
+  input: unknown,
+  continuedBundle?: StrandedReview["continuedBundle"],
+): StrandedReview {
   const corrected = approvedMaintenanceCandidateSchema.parse(input);
   const c = corrected.capability;
   const old = rewind.interrupted.approval.capability;
   const finalized = rewind.interrupted.precommit?.finalized === true;
-  const atomic = isAtomicInterrupted0193Scope({ interruptedToken: rewind.token, interruptedDigest: rewind.interruptedDigest });
-  const correctedVersion = atomic ? "0.19.3" : finalized ? finalized32StrandedRecovery.correctedVersion : "0.16.15";
+  const atomic = isAtomicInterrupted0193Scope({
+    interruptedToken: rewind.token,
+    interruptedDigest: rewind.interruptedDigest,
+  });
+  const previousVersion = finalized ? finalized32StrandedRecovery.correctedVersion : "0.16.15";
+  const correctedVersion = atomic ? "0.19.3" : previousVersion;
+  const previousPurpose = finalized
+    ? "review-stranded-corrected-0.16.33"
+    : "review-stranded-corrected-0.16.15";
   const target = continuedBundle ?? rewind.recoveryBundle;
   if (continuedBundle && (!atomic || continuedBundle.revision === rewind.recoveryBundle.revision))
     throw Error("Resumed installation requires a distinct exact atomic correction");
@@ -925,7 +907,7 @@ function makeStrandedReview(rewind: StrandedReview["rewind"], input: unknown, co
     );
   return strandedReviewSchema.parse({
     schemaVersion: 1,
-    purpose: atomic ? "review-stranded-corrected-0.19.3" : finalized ? "review-stranded-corrected-0.16.33" : "review-stranded-corrected-0.16.15",
+    purpose: atomic ? "review-stranded-corrected-0.19.3" : previousPurpose,
     rewind,
     corrected,
     ...(continuedBundle && { continuedBundle }),
@@ -1046,32 +1028,58 @@ async function reviewStrandedMaintenance(
   ownBundle: string,
   mode: Extract<InstalledStrandedMode, { operation: "review-stranded" }>,
 ) {
-  const scope = { interruptedToken: mode.interruptedToken, interruptedDigest: mode.interruptedDigest };
+  const scope = {
+    interruptedToken: mode.interruptedToken,
+    interruptedDigest: mode.interruptedDigest,
+  };
   const rewindPath = offlineRollbackPaths(home, mode.interruptedToken);
-  if (isAtomicInterrupted0193Scope(scope) &&
-      !(await absent(path.join(rewindPath.control, "journal", "07-rewound-held.json")))) {
+  if (
+    isAtomicInterrupted0193Scope(scope) &&
+    !(await absent(path.join(rewindPath.control, "journal", "07-rewound-held.json")))
+  ) {
     const record = await maintenanceRecord(path.join(rewindPath.control, "approved-plan.json"));
     const previous = strandedReviewSchema.parse(JSON.parse(record.bytes));
     const rewind = previous.rewind;
-    if (previous.continuedBundle || rewind.token !== mode.interruptedToken ||
-        rewind.interruptedDigest !== mode.interruptedDigest ||
-        !(await absent(path.join(rewindPath.control, "successor-plan.json"))) ||
-        !(await absent(path.join(rewindPath.control, "activation-switch-intent.json"))))
+    if (
+      previous.continuedBundle ||
+      rewind.token !== mode.interruptedToken ||
+      rewind.interruptedDigest !== mode.interruptedDigest ||
+      !(await absent(path.join(rewindPath.control, "successor-plan.json"))) ||
+      !(await absent(path.join(rewindPath.control, "activation-switch-intent.json")))
+    )
       throw Error("Atomic recovery has already begun successor ownership");
-    const evidence = { verifyBundle: verifySignedInstalledBundle, assertOffline: assertStrandedOriginalAbsent };
+    const evidence = {
+      verifyBundle: verifySignedInstalledBundle,
+      assertOffline: assertStrandedOriginalAbsent,
+    };
     await assertRewoundOfflineRollback(home, rewind, offlineRollbackDigest(rewind), evidence);
     const original = rewind.interrupted.approval.capability.original;
-    if (!equal(await maintenanceRecord(path.join(original.home, ".home-activation-lease-v1")), rewind.activation) ||
-        !equal(await maintenanceRecord(path.join(rewindPath.p.root, "daemon.json")), rewind.interrupted.registration) ||
-        (await readdir(rewindPath.p.transaction)).length ||
-        (await maintenanceRecord(path.join(rewindPath.p.root, "approved-update.json"))).bytes !== rewind.interrupted.previousOffer.bytes)
+    if (
+      !equal(
+        await maintenanceRecord(path.join(original.home, ".home-activation-lease-v1")),
+        rewind.activation,
+      ) ||
+      !equal(
+        await maintenanceRecord(path.join(rewindPath.p.root, "daemon.json")),
+        rewind.interrupted.registration,
+      ) ||
+      (await readdir(rewindPath.p.transaction)).length ||
+      (await maintenanceRecord(path.join(rewindPath.p.root, "approved-update.json"))).bytes !==
+        rewind.interrupted.previousOffer.bytes
+    )
       throw Error("Atomic rewind predecessor evidence changed");
     const archivedOwner = JSON.parse(rewind.owner.bytes);
     for (const pid of new Set<number>([archivedOwner.executor.pid, archivedOwner.marker.owner.pid]))
       await assertStrandedOriginalAbsent(rewind.interrupted, pid);
     const corrected = await inputJson();
-    const review = makeStrandedReview(rewind, corrected, await verifySignedInstalledBundle(ownBundle, rewind.interrupted.approval.teamId));
-    process.stdout.write(`${JSON.stringify({ operation: mode.operation, review, digest: strandedReviewDigest(review) })}\n`);
+    const review = makeStrandedReview(
+      rewind,
+      corrected,
+      await verifySignedInstalledBundle(ownBundle, rewind.interrupted.approval.teamId),
+    );
+    process.stdout.write(
+      `${JSON.stringify({ operation: mode.operation, review, digest: strandedReviewDigest(review) })}\n`,
+    );
     return;
   }
   const rewind = await inspectInstalledOfflineRollback(
@@ -1100,10 +1108,15 @@ async function readAuthorizedStrandedReview(
   await maintenancePrivateDirectory(rewindPath.catalog);
   await maintenancePrivateDirectory(rewindPath.control);
   const { file: authorizedReviewPath, snapshot: raw } = await readReviewedStrandedFile(
-    rewindPath.control, isAtomicInterrupted0193Scope(scope),
+    rewindPath.control,
+    isAtomicInterrupted0193Scope(scope),
   );
   const approvedReview = strandedReviewSchema.parse(JSON.parse(raw.bytes));
-  const review = makeStrandedReview(approvedReview.rewind, approvedReview.corrected, approvedReview.continuedBundle);
+  const review = makeStrandedReview(
+    approvedReview.rewind,
+    approvedReview.corrected,
+    approvedReview.continuedBundle,
+  );
   if (
     scope.reviewedRecovery !== strandedReviewDigest(review) ||
     raw.bytes !== JSON.stringify(review) ||
@@ -1144,8 +1157,7 @@ async function shouldRewindStrandedState(
  * the corrected signed candidate can authenticate the new maintenance challenge.
  */
 export async function runStrandedMaintenanceElectron(mode: InstalledStrandedMode) {
-  if (!app.isPackaged || process.platform !== "darwin")
-    throw Error("Signed packaged Mac stranded-update helper required");
+  if (!isPackagedMac()) throw Error("Signed packaged Mac stranded-update helper required");
   const home = os.homedir();
   const ownBundle = path.resolve(app.getAppPath(), "../../..");
   if ((await realpath(ownBundle)) !== ownBundle) throw Error("Aliased stranded operator bundle");
@@ -1204,13 +1216,14 @@ export async function runStrandedMaintenanceElectron(mode: InstalledStrandedMode
         },
       });
       await verifyReservation();
-      if (!review.continuedBundle) await runInstalledOfflineRollback(
-        home,
-        review.rewind,
-        offlineRollbackDigest(review.rewind),
-        ownBundle,
-        evidence,
-      );
+      if (!review.continuedBundle)
+        await runInstalledOfflineRollback(
+          home,
+          review.rewind,
+          offlineRollbackDigest(review.rewind),
+          ownBundle,
+          evidence,
+        );
     }
     await assertRewoundOfflineRollback(
       home,
