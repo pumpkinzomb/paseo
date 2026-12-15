@@ -23,6 +23,7 @@ import {
 } from "@/components/rewind";
 import { TaskListRow } from "@/components/task-list-row";
 import { Button } from "@/components/ui/button";
+import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
@@ -71,6 +72,8 @@ import Info from "lucide-react-native/icons/info";
 import MicVocal from "lucide-react-native/icons/mic-vocal";
 import Plus from "lucide-react-native/icons/plus";
 import Scissors from "lucide-react-native/icons/scissors";
+import Split from "lucide-react-native/icons/split";
+import SquarePen from "lucide-react-native/icons/square-pen";
 import TriangleAlertIcon from "lucide-react-native/icons/triangle-alert";
 import XCircle from "lucide-react-native/icons/circle-x";
 import type { ComponentType, ReactNode } from "react";
@@ -149,6 +152,8 @@ function useDisableOuterSpacing(disableOuterSpacing: boolean | undefined) {
   return disableOuterSpacing ?? contextValue;
 }
 
+const ThemedSplit = withUnistyles(Split);
+const ThemedSquarePen = withUnistyles(SquarePen);
 const ThemedMicVocal = withUnistyles(MicVocal);
 const ThemedFileSymlinkIcon = withUnistyles(FileSymlink);
 const ThemedTriangleAlertIcon = withUnistyles(TriangleAlertIcon);
@@ -470,25 +475,25 @@ function UserBranchActions({
   if (!available) return null;
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
+      <ToolbarButton
+        compact
+        label={t("message.actions.branchBeforePrompt")}
         disabled={branching}
         onPress={rewind}
         testID="user-message-branch-rewind"
       >
-        {t("message.actions.branchBeforePrompt")}
-      </Button>
+        <ThemedSplit size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
+      </ToolbarButton>
       {textOnly ? (
-        <Button
-          variant="ghost"
-          size="sm"
+        <ToolbarButton
+          compact
+          label={t("message.actions.branchEditRetry")}
           disabled={branching}
           onPress={edit}
           testID="user-message-branch-edit"
         >
-          {t("message.actions.branchEditRetry")}
-        </Button>
+          <ThemedSquarePen size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
+        </ToolbarButton>
       ) : null}
     </>
   );
