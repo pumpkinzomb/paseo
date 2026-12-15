@@ -188,7 +188,9 @@ export function UsageCard({
 function needsUsageReconnect(entry: UsageReportEntry) {
   const failed = (report: UsageReport) =>
     report.status === "unavailable" &&
-    (report.problem.kind === "expired" || report.problem.kind === "rejected");
+    (report.problem.kind === "expired" ||
+      report.problem.kind === "rejected" ||
+      (entry.sourceId === "opencode-go" && report.problem.kind === "no_quota"));
   return (
     ["claude", "codex", "cursor", "grok", "opencode-go"].includes(entry.sourceId) &&
     (failed(entry.report) || entry.loginErrors?.some(({ report }) => failed(report)))

@@ -2862,6 +2862,8 @@ export const zhCN: TranslationResources = {
     cachedReports: en.providerUsage.cachedReports,
     reconnect: "重新连接",
     reconnectHint: en.providerUsage.reconnectHint,
+    goStatusUnavailable: en.providerUsage.goStatusUnavailable,
+    goSubscriptionMissing: en.providerUsage.goSubscriptionMissing,
     reconnectManual: en.providerUsage.reconnectManual,
     reconnectFailed: en.providerUsage.reconnectFailed,
     loginRefreshAvailable: "Claude Code 尚未刷新访问权限。请打开 Claude Code，然后在此刷新用量。",

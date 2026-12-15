@@ -15,6 +15,12 @@ export const NO_SUBSCRIPTION = unavailable({
   detail: "No active OpenCode Go subscription",
 });
 
+// The Console may return HTTP 200 with a literal null instead of workspace meters.
+export const NO_GO_STATUS = unavailable({
+  kind: "no_quota",
+  detail: "OpenCode Go usage is unavailable for this workspace",
+});
+
 const amount = z.union([z.string(), z.number()]).transform(Number);
 const meterSchema = z.object({
   limitMicroCents: amount,
@@ -63,7 +69,9 @@ export async function readConsoleGo(
   if (response.status === 401 || response.status === 403)
     return unavailable({ kind: "rejected", status: response.status, refreshedBy: "opencode" });
   if (!response.ok) throw new Error(`OpenCode Console Go status returned ${response.status}`);
-  const status = statusSchema.parse(await response.json());
+  const body: unknown = await response.json();
+  if (body === null) return NO_GO_STATUS;
+  const status = statusSchema.parse(body);
   if (!status.product || !GO_PRODUCTS.has(status.product) || !status.access) return NO_SUBSCRIPTION;
   const windows = METERS.flatMap(([meter, id, label, shortLabel]): UsageWindow[] => {
     const parsed = meterSchema.safeParse(status.access?.meters[meter]);

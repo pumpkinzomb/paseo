@@ -3024,6 +3024,9 @@ export const en = {
     reconnect: "Reconnect",
     reconnectHint:
       "Start the provider’s native CLI sign-in. Complete the browser login to rediscover usage accounts. Other tools’ credentials are not changed.",
+    goStatusUnavailable:
+      "Go usage is unavailable for this workspace. Refresh or connect another account.",
+    goSubscriptionMissing: "This workspace has no active Go subscription.",
     reconnectManual:
       "Automatic sign-in is not supported for this provider/host yet. Sign in on that host, then use Refresh.",
     reconnectFailed:

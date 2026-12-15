@@ -2924,6 +2924,8 @@ export const ja: TranslationResources = {
     cachedReports: en.providerUsage.cachedReports,
     reconnect: "再接続",
     reconnectHint: en.providerUsage.reconnectHint,
+    goStatusUnavailable: en.providerUsage.goStatusUnavailable,
+    goSubscriptionMissing: en.providerUsage.goSubscriptionMissing,
     reconnectManual: en.providerUsage.reconnectManual,
     reconnectFailed: en.providerUsage.reconnectFailed,
     loginRefreshAvailable:

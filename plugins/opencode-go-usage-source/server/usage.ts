@@ -10,7 +10,7 @@ import {
   type UsageReport,
 } from "@getpaseo/plugin/server/usage";
 import type { Input } from "../shared/input.js";
-import { NO_SUBSCRIPTION, readConsoleGo } from "./console.js";
+import { NO_GO_STATUS, NO_SUBSCRIPTION, readConsoleGo } from "./console.js";
 import {
   installedOpenCode,
   loginStore,
@@ -156,7 +156,9 @@ async function readKey(
   if (response.status === 401 || response.status === 403)
     return unavailable({ kind: "rejected", status: response.status, refreshedBy: "opencode" });
   if (!response.ok) throw new Error(`OpenCode Go usage API returned ${response.status}`);
-  const data = responseSchema.parse(await response.json());
+  const body: unknown = await response.json();
+  if (body === null) return NO_GO_STATUS;
+  const data = responseSchema.parse(body);
   const windows = (
     [
       // The rolling window's length is not reported, so its percent stands without a name.

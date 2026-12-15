@@ -129,6 +129,20 @@ it("checks nested login failures without prompting for a network failure", () =>
   expect(button()).not.toBeNull();
 });
 
+it("keeps the plug for empty Go status without claiming login rejection", async () => {
+  await i18n.changeLanguage("ko");
+  entry.sourceId = "opencode-go";
+  entry.sourceLabel = "OpenCode Go";
+  entry.report = {
+    status: "unavailable",
+    problem: { kind: "no_quota", detail: "OpenCode Go usage is unavailable for this workspace" },
+  };
+  render();
+  expect(button()).not.toBeNull();
+  expect(container.textContent).toContain("Go 사용량을 확인할 수 없어요");
+  expect(container.textContent).not.toContain("로그인이 거부");
+});
+
 it("opens a rejected OpenCode Go account on the displayed host and refreshes on exit", async () => {
   await i18n.changeLanguage("ko");
   state.isLocal = false;

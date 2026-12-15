@@ -3017,6 +3017,9 @@ export const ko: TranslationResources = {
     reconnect: "다시 연결",
     reconnectHint:
       "공급자의 기본 CLI 로그인을 시작합니다. 브라우저에서 완료하면 사용량 계정을 다시 찾습니다. 다른 도구의 인증은 변경하지 않습니다.",
+    goStatusUnavailable:
+      "이 워크스페이스의 Go 사용량을 확인할 수 없어요. 새로고침하거나 다른 계정으로 연결해 주세요.",
+    goSubscriptionMissing: "이 워크스페이스에 활성 Go 구독이 없어요.",
     reconnectManual:
       "이 공급자/호스트의 로그인 시작은 아직 지원하지 않습니다. 해당 호스트에서 로그인한 뒤 새로고침하세요.",
     reconnectFailed:

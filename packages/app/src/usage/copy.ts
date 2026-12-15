@@ -6,7 +6,13 @@ import { formatAgo } from "./format";
 // Messages for usage failures outside the UI. Rendered copy uses useTranslation.
 export const usageCopy = {
   problem: (problem: UsageProblem, now: Date = new Date(), t: TFunction = i18n.t): string => {
-    if (problem.kind === "no_quota") return problem.detail;
+    if (problem.kind === "no_quota") {
+      if (problem.detail === "OpenCode Go usage is unavailable for this workspace")
+        return t("providerUsage.goStatusUnavailable");
+      if (problem.detail === "No active OpenCode Go subscription")
+        return t("providerUsage.goSubscriptionMissing");
+      return problem.detail;
+    }
     const remedy = problem.refreshedBy
       ? t("providerUsage.runToRefresh", { command: problem.refreshedBy })
       : t("providerUsage.signInAgain");

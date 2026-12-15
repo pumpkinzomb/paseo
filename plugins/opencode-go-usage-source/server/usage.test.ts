@@ -511,6 +511,7 @@ test("discovers a Console sign-in on its own, including one saved for the retire
 });
 
 test.each([
+  ["no status", null],
   ["another product", { product: "zen", access: null }],
   ["an ended subscription", goStatus(null)],
 ])("falls back to the opencode-go key when the sign-in's workspace has %s", async (_, body) => {
@@ -523,6 +524,17 @@ test.each([
   expect(report.status === "available" && report.windows.map((w) => w.usedPct)).toEqual([
     21, 42, 100,
   ]);
+});
+
+test("treats empty Console and key responses as unavailable without claiming login failure", async () => {
+  const empty = async () => Response.json(null);
+  const expected = {
+    status: "unavailable",
+    problem: { kind: "no_quota", detail: "OpenCode Go usage is unavailable for this workspace" },
+  };
+  expect(await fetchUsage({ store: "file" }, empty, install)).toEqual(expected);
+  const input = await storeWith([consoleSignIn()]);
+  expect(await fetchUsage(input, empty, install)).toEqual(expected);
 });
 
 test("reports the absent subscription for a Console sign-in without Go", async () => {
