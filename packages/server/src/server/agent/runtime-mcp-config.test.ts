@@ -379,8 +379,6 @@ const BUILTIN_APPROVAL_MATRIX = {
   ],
   projectWrite: [],
   existingControl: [
-    "inspect_workspace",
-    "manage_local_workflow",
     "archive_workspace",
     "archive_workspace_conversation",
     "browser_back",
