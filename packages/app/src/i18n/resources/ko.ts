@@ -4742,6 +4742,8 @@ export const ko: TranslationResources = {
     supervisor: "총괄 리드",
     switchToLead: "리드로 전환",
     switchToWorker: "서브로 전환",
+    runningTeams: "{{count}}팀 작업 중",
+    teamRunning: "팀 작업 중",
     pendingApprovals: "승인 대기 {{count}}건",
     linkedApprovalNotice: "연결된 리드 · 승인 대기 {{count}}건",
     nativeChatApprove: "승인 {{id}}",

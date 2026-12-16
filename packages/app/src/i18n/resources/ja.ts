@@ -4161,6 +4161,8 @@ export const ja: TranslationResources = {
   },
   voiceSetup: en.voiceSetup,
   projectLeads: {
+    runningTeams: "{{count}}チームが作業中",
+    teamRunning: "チームが作業中",
     pendingApprovals: "承認待ち：{{count}} 件",
     linkedApprovalNotice: "接続済みリード · 承認待ち：{{count}} 件",
     nativeChatApprove: "approve {{id}}",

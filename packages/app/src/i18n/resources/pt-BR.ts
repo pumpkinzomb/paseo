@@ -4174,6 +4174,8 @@ export const ptBR: TranslationResources = {
   },
   voiceSetup: en.voiceSetup,
   projectLeads: {
+    runningTeams: "Equipes ativas · {{count}}",
+    teamRunning: "Equipe ativa",
     pendingApprovals: "Aguardando aprovação: {{count}}",
     linkedApprovalNotice: "Líderes vinculados · Aguardando aprovação: {{count}}",
     nativeChatApprove: "approve {{id}}",

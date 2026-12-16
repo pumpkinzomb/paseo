@@ -4194,6 +4194,8 @@ export const es: TranslationResources = {
   },
   voiceSetup: en.voiceSetup,
   projectLeads: {
+    runningTeams: "Equipos activos · {{count}}",
+    teamRunning: "Equipo activo",
     pendingApprovals: "Pendientes de aprobación: {{count}}",
     linkedApprovalNotice: "Líderes vinculados · Pendientes de aprobación: {{count}}",
     nativeChatApprove: "approve {{id}}",

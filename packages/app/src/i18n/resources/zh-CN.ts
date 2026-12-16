@@ -4070,6 +4070,8 @@ export const zhCN: TranslationResources = {
   },
   voiceSetup: en.voiceSetup,
   projectLeads: {
+    runningTeams: "{{count}} 个团队运行中",
+    teamRunning: "团队运行中",
     pendingApprovals: "待审批：{{count}} 项",
     linkedApprovalNotice: "已连接的负责人 · 待审批：{{count}} 项",
     nativeChatApprove: "approve {{id}}",

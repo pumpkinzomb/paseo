@@ -4172,6 +4172,8 @@ export const ar: TranslationResources = {
   },
   voiceSetup: en.voiceSetup,
   projectLeads: {
+    runningTeams: "فرق نشطة · {{count}}",
+    teamRunning: "الفريق يعمل",
     pendingApprovals: "بانتظار الموافقة: {{count}}",
     linkedApprovalNotice: "القادة المرتبطون · بانتظار الموافقة: {{count}}",
     nativeChatApprove: "approve {{id}}",

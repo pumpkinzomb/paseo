@@ -1,5 +1,6 @@
 import {
-  isActiveProjectAgent, isIndependentLead,
+  isActiveProjectAgent,
+  isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
   readProjectLeadIds,
   readRemoteProjectLeads,
@@ -13,7 +14,8 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/shallow";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { isCoordinationLead } from "@/hooks/fork-agent-role";
-import { ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
+import { linkedLeadActivity } from "./linked-activity";
+import { ComposerTrackMark, ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
 import { useToast } from "@/contexts/toast-context";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useEnclosingPaneFocus } from "@/panels/pane-context";
@@ -78,6 +80,14 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
     Array.from(localPending.values()).reduce((sum, count) => sum + count, 0),
   );
   const promotedChildIds = promotedChildren.map(({ id }) => id).filter((id) => !ids.includes(id));
+  const activity = linkedLeadActivity({
+    sessions,
+    serverId,
+    agentId,
+    localConnected,
+    localIds: [...ids, ...promotedChildIds],
+    remoteRoster,
+  });
   const managedCount = ids.length + promotedChildIds.length + actionable.length;
   const otherLeads = [...(directory?.values() ?? [])].filter(
     (candidate) => candidate.id !== agentId && isIndependentLead(candidate),
@@ -180,6 +190,14 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
         <ComposerTrackPill
           segments={[
             { bucket: null, text: managedCount ? `${title} ${managedCount}` : title },
+            ...(activity.count
+              ? [
+                  {
+                    bucket: "running" as const,
+                    text: t("projectLeads.runningTeams", { count: activity.count }),
+                  },
+                ]
+              : []),
             ...(pendingCount
               ? [
                   {
@@ -205,7 +223,7 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
               testID={`coordinated-project-lead:${id}`}
               onPress={openLead(id)}
             >
-              <Text style={styles.label}>{label(id)}</Text>
+              <LeadLabel title={label(id)} running={activity.local.has(id)} />
             </ComposerTrackRow>
           ))}
           {supervisor && (
@@ -219,6 +237,7 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
               link={link}
               state={state}
               title={leadTitle}
+              running={activity.remote[index] === true}
               hasPending={Boolean(pendingByLead[index])}
             />
           ))}
@@ -231,9 +250,7 @@ export function ProjectLeadsTrack({ serverId, agentId }: { serverId: string; age
                   onPress={directory?.has(id) ? openLead(id) : undefined}
                 >
                   <View style={styles.linkedRow}>
-                    <Text style={[styles.label, styles.linkedLabel]} numberOfLines={1}>
-                      {label(id)}
-                    </Text>
+                    <LeadLabel title={label(id)} running={activity.local.has(id)} />
                     {!!localPending.get(id) && (
                       <Text style={styles.pending} testID="linked-lead-approval-status">
                         {t("projectLeads.pendingApprovals", { count: localPending.get(id) })}
@@ -350,7 +367,24 @@ function LinkedLeadApprovalNotice({ count }: { count: number }) {
   return null;
 }
 
+function LeadLabel({ title, running }: { title: string; running: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.team}>
+      {running && (
+        <View testID="linked-lead-running" accessibilityLabel={t("projectLeads.teamRunning")}>
+          <ComposerTrackMark bucket="running" />
+        </View>
+      )}
+      <Text style={[styles.label, styles.linkedLabel]} numberOfLines={1}>
+        {title}
+      </Text>
+    </View>
+  );
+}
+
 function RemoteLeadOpenRow({
+  running,
   link,
   state,
   title,
@@ -359,6 +393,7 @@ function RemoteLeadOpenRow({
   link: RemoteProjectLead;
   state: "ready" | "missing" | "offline" | "checking";
   title: string;
+  running: boolean;
   hasPending: boolean;
 }) {
   const { t } = useTranslation();
@@ -378,13 +413,14 @@ function RemoteLeadOpenRow({
       disabled={state !== "ready"}
       onPress={state === "ready" ? handleOpen : undefined}
     >
-      <Text style={styles.label}>{label}</Text>
+      <LeadLabel title={label} running={running} />
     </ComposerTrackRow>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
   label: { color: theme.colors.foreground, fontSize: 13 },
+  team: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 },
   linkedRow: {
     flex: 1,
     minWidth: 0,

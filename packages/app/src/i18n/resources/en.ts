@@ -4820,6 +4820,8 @@ export const en = {
     enableFailed: "Voice could not be enabled. Check the host settings override.",
   },
   projectLeads: {
+    runningTeams: "Teams running · {{count}}",
+    teamRunning: "Team running",
     pendingApprovals: "Awaiting approval: {{count}}",
     linkedApprovalNotice: "Linked Leads · Awaiting approval: {{count}}",
     nativeChatApprove: "approve {{id}}",

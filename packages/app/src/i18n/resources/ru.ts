@@ -4197,6 +4197,8 @@ export const ru: TranslationResources = {
   },
   voiceSetup: en.voiceSetup,
   projectLeads: {
+    runningTeams: "Команд в работе · {{count}}",
+    teamRunning: "Команда работает",
     pendingApprovals: "Ожидают одобрения: {{count}}",
     linkedApprovalNotice: "Связанные лиды · Ожидают одобрения: {{count}}",
     nativeChatApprove: "approve {{id}}",

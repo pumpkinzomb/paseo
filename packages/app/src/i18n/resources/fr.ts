@@ -4205,6 +4205,8 @@ export const fr: TranslationResources = {
   },
   voiceSetup: en.voiceSetup,
   projectLeads: {
+    runningTeams: "Équipes actives · {{count}}",
+    teamRunning: "Équipe active",
     pendingApprovals: "Approbations en attente : {{count}}",
     linkedApprovalNotice: "Leads liés · Approbations en attente : {{count}}",
     nativeChatApprove: "approve {{id}}",
