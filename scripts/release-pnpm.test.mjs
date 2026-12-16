@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { withPinnedReleasePnpm } from "./release-pnpm.mjs";
-import { selectPinnedPnpm } from "./task-pnpm.mjs";
+import { configuredTaskPnpm, selectPinnedPnpm } from "./task-pnpm.mjs";
 
 test("release child scripts use the pinned pnpm even if an older global binary is first in PATH", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-pnpm-quote'-"));
@@ -57,3 +57,34 @@ test("release does not start a child if no exact pinned manager can be resolved"
   );
   assert.equal(ran, false);
 });
+
+test(
+  "task runner pins nested pnpm calls and cleans up after a failed script",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "neko-task-pin-"));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    await fs.writeFile(path.join(root, "pnpm"), "#!/bin/sh\\necho 9.10.0\\n", { mode: 0o700 });
+    await fs.writeFile(
+      path.join(root, "corepack"),
+      `#!/bin/sh
+test "$1" = pnpm@10.34.9 || exit 11
+case "$2" in
+--version) echo 10.34.9 ;;
+run) command -v pnpm > resolved; pnpm --version > version; exit 17 ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    const env = { ...process.env, PATH: root + path.delimiter + "/usr/bin:/bin" };
+    const run = await configuredTaskPnpm(root, root, env, async () => ({
+      command: "corepack",
+      prefix: ["pnpm@10.34.9"],
+      env,
+    }));
+    await assert.rejects(run(["run", "nested"]), /exit 17/);
+    assert.equal((await fs.readFile(path.join(root, "version"), "utf8")).trim(), "10.34.9");
+    const shim = (await fs.readFile(path.join(root, "resolved"), "utf8")).trim();
+    await assert.rejects(fs.stat(shim), { code: "ENOENT" });
+  },
+);

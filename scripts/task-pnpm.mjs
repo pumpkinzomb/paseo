@@ -1,3 +1,5 @@
+import os from "node:os";
+import { withPinnedPnpmPath } from "./pinned-pnpm-path.mjs";
 import { readFile } from "node:fs/promises";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
@@ -50,31 +52,41 @@ export async function resolveTaskPnpmConfig(root, env = process.env) {
   };
 }
 
-export async function configuredTaskPnpm(root, cwd = root, env = process.env) {
-  const { command, prefix, env: executionEnv } = await resolveTaskPnpmConfig(root, env);
-  return (args, options) => {
-    if (options)
-      return execute(command, [...prefix, ...args], {
+export async function configuredTaskPnpm(
+  root,
+  cwd = root,
+  env = process.env,
+  resolve = resolveTaskPnpmConfig,
+) {
+  const pinned = await resolve(root, env);
+  const { command, prefix } = pinned;
+  return async (args, options) => {
+    const invoke = (executionEnv) => {
+      if (options)
+        return execute(command, [...prefix, ...args], {
+          cwd,
+          env: executionEnv,
+          timeout: 180_000,
+          signal: options.signal,
+          maxBuffer: 4 * 1024 * 1024,
+        });
+      const result = spawnSync(command, [...prefix, ...args], {
         cwd,
         env: executionEnv,
-        timeout: 180_000,
-        signal: options.signal,
-        maxBuffer: 4 * 1024 * 1024,
+        stdio: "inherit",
       });
-    const result = spawnSync(command, [...prefix, ...args], {
-      cwd,
-      env: executionEnv,
-      stdio: "inherit",
-    });
-    if (result.error || result.status !== 0)
-      throw new Error(
-        `Task pnpm ${args[0] ?? "command"} failed (exit ${result.status ?? "unavailable"}).`,
-      );
+      if (result.error || result.status !== 0)
+        throw new Error(
+          `Task pnpm ${args[0] ?? "command"} failed (exit ${result.status ?? "unavailable"}).`,
+        );
+    };
+    if (!prefix.length || process.platform === "win32") return invoke(pinned.env);
+    return withPinnedPnpmPath(pinned, os.tmpdir(), invoke);
   };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const run = await configuredTaskPnpm(root, process.cwd());
-  run(process.argv.slice(2));
+  await run(process.argv.slice(2));
 }
