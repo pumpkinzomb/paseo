@@ -5,7 +5,7 @@ import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-quer
 import { useToast } from "@/contexts/toast-context";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { RewindMode } from "./use-rewind-capabilities";
-import { useRewindComposerRestore } from "./composer-restore";
+import { restoreRewoundPrompt, useRewindComposerRestore } from "./composer-restore";
 import { useSessionStore } from "@/stores/session-store";
 import { shouldRestoreComposerForRewindMode } from "./rewind-mode";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -29,7 +29,7 @@ export function useRewindAgentMutation(input: UseRewindAgentMutationInput): {
 } {
   const toast = useToast();
   const { t } = useTranslation();
-  const composerRestore = useRewindComposerRestore();
+  const onRewindComplete = useRewindComposerRestore();
   const queryClient = useQueryClient();
   const mutationKey = useMemo(
     () => ["agent-rewind", input.serverId, input.agentId],
@@ -38,38 +38,30 @@ export function useRewindAgentMutation(input: UseRewindAgentMutationInput): {
   const isPending = useIsMutating({ mutationKey, exact: true }) > 0;
   const { mutateAsync } = useMutation({
     mutationKey,
-    mutationFn: async ({ mode }: RewindAgentInput) => {
-      if (!input.client || !input.agentId || !input.messageId) {
+    mutationFn: async ({ mode, rewoundText }: RewindAgentInput) => {
+      if (!input.serverId || !input.client || !input.agentId || !input.messageId) {
         throw new Error(t("common.errors.daemonClientUnavailable"));
       }
       await input.client.rewindAgent(input.agentId, input.messageId, mode);
+      const restore = shouldRestoreComposerForRewindMode(mode);
+      const restored = restore && restoreRewoundPrompt(input.serverId, input.agentId, rewoundText);
       // COMPAT(timelineRewindOperations): added in v0.18.0, remove after 2027-05-25. A daemon with
       // the feature delivers the rewind on the live timeline; an older one replaced the timeline
       // and this client has to read it again.
-      const appliesLive =
-        input.serverId !== undefined &&
-        hostSupportsFeature(
-          useSessionStore.getState().sessions[input.serverId]?.serverInfo,
-          "timelineRewindOperations",
-        );
+      const appliesLive = hostSupportsFeature(
+        useSessionStore.getState().sessions[input.serverId]?.serverInfo,
+        "timelineRewindOperations",
+      );
       if (mode !== "files" && !appliesLive) {
-        const cursor = input.serverId
-          ? useSessionStore
-              .getState()
-              .sessions[input.serverId]?.agentTimelineCursor.get(input.agentId)
-          : undefined;
-        if (!input.serverId) throw new Error(t("common.errors.daemonClientUnavailable"));
+        const cursor = useSessionStore
+          .getState()
+          .sessions[input.serverId]?.agentTimelineCursor.get(input.agentId);
         await getHostRuntimeStore().fetchAgentTimeline(input.serverId, input.agentId, {
           ...planTimelineTailFetch(),
           ...(cursor ? { cursor: { epoch: cursor.epoch, seq: cursor.endSeq } } : {}),
         });
       }
-    },
-    onSuccess: (_data, variables) => {
-      if (!shouldRestoreComposerForRewindMode(variables.mode)) {
-        return;
-      }
-      composerRestore?.completeRewind(variables.rewoundText);
+      if (restore) onRewindComplete?.(restored);
     },
     onError: (error) => {
       toast.error(error instanceof Error ? error.message : t("rewind.errors.failed"));

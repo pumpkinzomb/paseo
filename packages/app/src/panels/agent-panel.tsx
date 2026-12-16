@@ -1195,6 +1195,10 @@ function ChatAgentContent({
   );
 }
 
+function showSheetSubagents(surface: ConversationSurface, isDraft: boolean, isArchived: boolean) {
+  return surface.kind === "pane" && surface.host === "sheet" && !isDraft && !isArchived;
+}
+
 const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   serverId,
   workspaceId,
@@ -1388,10 +1392,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       onStartShouldSetResponderCapture={handleAttentionInteraction}
     >
       {showsComposer ? null : <SheetAgentFacts serverId={serverId} agentId={agentId} />}
-      {surface.kind === "pane" &&
-      surface.host === "sheet" &&
-      !draft &&
-      agentState.archivedAt === null ? (
+      {showSheetSubagents(surface, Boolean(draft), agentState.archivedAt !== null) ? (
         <AgentSubagentsTrack
           serverId={serverId}
           workspaceId={workspaceId}
@@ -1465,11 +1466,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   );
 
   const content = (
-    <RewindComposerRestoreProvider
-      textSource={agentInputDraft.textSource}
-      setText={agentInputDraft.replaceText}
-      onRewindComplete={handleRewindComplete}
-    >
+    <RewindComposerRestoreProvider onRewindComplete={handleRewindComplete}>
       {hasAgentComposer ? (
         <RewindCommandCenterRegistration
           serverId={serverId}

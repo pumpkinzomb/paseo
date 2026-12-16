@@ -1,60 +1,39 @@
-import type { ComposerTextSource } from "@/composer/text-source";
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
 
-interface RewindComposerRestoreContextValue {
-  completeRewind: (text: string) => void;
-}
+type RewindComplete = (restoredComposerText: boolean) => void;
 
-interface RewindComposerRestoreProviderProps {
-  textSource: ComposerTextSource;
-  setText: (text: string) => void;
-  onRewindComplete: (restoredComposerText: boolean) => void;
-  children: ReactNode;
-}
+const RewindComposerRestoreContext = createContext<RewindComplete | null>(null);
 
-const RewindComposerRestoreContext = createContext<RewindComposerRestoreContextValue | null>(null);
-
-export function restoreComposerTextIfEmpty(input: {
-  currentText: string;
-  rewoundText: string;
-}): string {
-  if (input.currentText.length > 0) {
-    return input.currentText;
+// The timeline can remove the original message and remount its editor before
+// the daemon responds. Publish to the initiating conversation's draft.
+export function restoreRewoundPrompt(serverId: string, agentId: string, text: string): boolean {
+  const draftKey = buildDraftStoreKey({ serverId, agentId });
+  const store = useDraftStore.getState();
+  store.flushDraftText(draftKey);
+  const draft = useDraftStore.getState().drafts[draftKey];
+  if (draft?.lifecycle === "active" && draft.input.text.trim() && draft.input.text !== text) {
+    return false;
   }
-  return input.rewoundText;
+  store.replaceDraftText({ draftKey, text });
+  return true;
 }
 
 export function RewindComposerRestoreProvider({
-  textSource,
-  setText,
   onRewindComplete,
   children,
-}: RewindComposerRestoreProviderProps) {
-  const completeRewind = useCallback(
-    (rewoundText: string) => {
-      const currentText = textSource.getSnapshot();
-      const nextText = restoreComposerTextIfEmpty({
-        currentText: currentText,
-        rewoundText,
-      });
-      const restoredComposerText = nextText !== currentText;
-      if (restoredComposerText) {
-        setText(nextText);
-      }
-      onRewindComplete(restoredComposerText);
-    },
-    [onRewindComplete, setText, textSource],
-  );
-
-  const value = useMemo(() => ({ completeRewind }), [completeRewind]);
-
+}: {
+  onRewindComplete: RewindComplete;
+  children: ReactNode;
+}) {
   return (
-    <RewindComposerRestoreContext.Provider value={value}>
+    <RewindComposerRestoreContext.Provider value={onRewindComplete}>
       {children}
     </RewindComposerRestoreContext.Provider>
   );
 }
 
-export function useRewindComposerRestore(): RewindComposerRestoreContextValue | null {
+export function useRewindComposerRestore(): RewindComplete | null {
   return useContext(RewindComposerRestoreContext);
 }
