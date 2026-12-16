@@ -20317,6 +20317,23 @@ test("assistant lifecycle refuses running/permission work and leaves every segme
   await f.manager.flush();
 });
 
+test("assistant lifecycle archives only the promoted worker in a shared workspace", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create("shared");
+  const promoted = await f.create("shared");
+  const sibling = await f.create("shared");
+  await f.manager.setLabels(promoted.id, {
+    "paseo.role": "worker",
+    [PARENT_AGENT_ID_LABEL]: parent.id,
+  });
+  await f.manager.setSessionCoordinationRole(promoted.id, "lead", () => true);
+  await f.manager.flush();
+  await f.manager.mutateAssistantConversationRecords([promoted.id], "archive", false);
+  expect((await f.storage.get(promoted.id))?.archivedAt).toBeTruthy();
+  expect((await f.storage.get(parent.id))?.archivedAt).toBeFalsy();
+  expect((await f.storage.get(sibling.id))?.archivedAt).toBeFalsy();
+});
+
 test("assistant lifecycle refuses active children and non-assistant records", async () => {
   const f = await conversationLifecycleFixture();
   const parent = await f.create();

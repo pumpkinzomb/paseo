@@ -47,6 +47,7 @@ export type WorkspaceTabMenuEntry =
         | "arrow-right-to-line"
         | "copy-x"
         | "pencil"
+        | "archive"
         | "trash"
         | "x";
       hint?: string;
@@ -80,6 +81,7 @@ interface BuildWorkspaceTabMenuEntriesInput {
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
+  onArchiveAgent?: () => Promise<void> | void;
   onDeleteAgent?: (agentId: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onRenameTab: (tab: WorkspaceTabDescriptor) => void;
@@ -97,6 +99,7 @@ interface BuildWorkspaceDesktopTabActionsInput {
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
+  onArchiveAgent?: () => Promise<void> | void;
   onDeleteAgent?: (agentId: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onRenameTab: (tab: WorkspaceTabDescriptor) => void;
@@ -182,6 +185,7 @@ interface LeadSessionFallbackMenuInput {
   onCopyResumeCommand: BuildWorkspaceTabMenuEntriesInput["onCopyResumeCommand"];
   onCopyAgentId: BuildWorkspaceTabMenuEntriesInput["onCopyAgentId"];
   onReloadAgent: BuildWorkspaceTabMenuEntriesInput["onReloadAgent"];
+  onArchiveAgent?: () => Promise<void> | void;
   onDeleteAgent?: (agentId: string) => Promise<void> | void;
 }
 
@@ -349,6 +353,17 @@ function buildWorkspaceMenuEntries(input: WorkspaceMenuInput): WorkspaceTabMenuE
       },
     });
   }
+  if (input.onArchiveAgent && agentId) {
+    const archive = input.onArchiveAgent;
+    entries.push({
+      kind: "item",
+      key: "archive-agent",
+      label: i18n.t("assistantLifecycle.archive"),
+      icon: "archive",
+      testID: menuTestIDBase + "-archive-agent",
+      onSelect: () => void archive(),
+    });
+  }
   if (input.onDeleteAgent && agentId) {
     const remove = input.onDeleteAgent;
     entries.push({
@@ -393,6 +408,7 @@ export function buildWorkspaceDesktopTabActions(
       onCopyResumeCommand: input.onCopyResumeCommand,
       onCopyAgentId: input.onCopyAgentId,
       onCopyTerminalId: input.onCopyTerminalId,
+      onArchiveAgent: input.onArchiveAgent,
       onDeleteAgent: input.onDeleteAgent,
       onReloadAgent: input.onReloadAgent,
       onRenameTab: input.onRenameTab,

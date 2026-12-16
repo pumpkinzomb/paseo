@@ -1,3 +1,4 @@
+import { useArchiveLead } from "@/hooks/use-archive-lead";
 import { useRef } from "react";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
@@ -32,6 +33,7 @@ export function useSidebarLeadTabMenu({
   );
   const connected = useHostRuntimeIsConnected(serverId);
   const client = useHostRuntimeClient(serverId);
+  const archiveLead = useArchiveLead(serverId, agentId, workspaceId);
   const labels = useWorkspaceTabMenuLabels();
   const session = useWorkspaceAgentSessionActions(serverId, client, connected);
   const isActiveWorkspace = () =>
@@ -52,6 +54,7 @@ export function useSidebarLeadTabMenu({
       onCopyResumeCommand: session.handleCopyResumeCommand,
       onCopyAgentId: session.handleCopyAgentId,
       onReloadAgent: session.handleReloadAgent,
+      onArchiveAgent: archiveLead,
       onDeleteAgent: removeSession,
     });
   return {

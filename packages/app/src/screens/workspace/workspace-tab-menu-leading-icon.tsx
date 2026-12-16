@@ -5,6 +5,7 @@ import ArrowLeftToLine from "lucide-react-native/icons/arrow-left-to-line";
 import ArrowRightToLine from "lucide-react-native/icons/arrow-right-to-line";
 import CopyX from "lucide-react-native/icons/copy-x";
 import Pencil from "lucide-react-native/icons/pencil";
+import Archive from "lucide-react-native/icons/archive";
 import Trash from "lucide-react-native/icons/trash";
 import X from "lucide-react-native/icons/x";
 import { withUnistyles } from "react-native-unistyles";
@@ -20,6 +21,7 @@ const icons = {
   "arrow-right-to-line": withUnistyles(ArrowRightToLine),
   "copy-x": withUnistyles(CopyX),
   pencil: withUnistyles(Pencil),
+  archive: withUnistyles(Archive),
   trash: withUnistyles(Trash),
   x: withUnistyles(X),
 };

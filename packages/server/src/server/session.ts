@@ -7794,20 +7794,36 @@ export class Session {
     }
   }
 
+  private async applyLeadLifecycle(agentId: string, action: "archive" | "restore" | "delete") {
+    // A promoted worker keeps its provider session and has no assistant segment chain.
+    if (action === "archive") {
+      const record = await this.agentStorage.get(agentId);
+      if (
+        record?.metadata?.["paseo.coordination-role"] === "lead" &&
+        record.labels?.["paseo.role"] !== "assistant" &&
+        !record.internal &&
+        !record.background &&
+        !record.owner &&
+        record.workspaceId
+      ) {
+        await this.agentManager.mutateAssistantConversationRecords([agentId], action, false);
+        return [agentId];
+      }
+    }
+    return defaultAssistantSelection(this.agentManager, this.paseoHome).mutateConversation({
+      agentId,
+      action,
+      find: (id) => this.findAssistantConversationAgent(id),
+      apply: (ids, change) => this.agentManager.mutateAssistantConversationRecords(ids, change),
+    });
+  }
+
   private async handleAssistantConversationLifecycle(
     request: Extract<SessionInboundMessage, { type: "assistant.conversation.lifecycle.request" }>,
     source?: object,
   ): Promise<void> {
     try {
-      const agentIds = await defaultAssistantSelection(
-        this.agentManager,
-        this.paseoHome,
-      ).mutateConversation({
-        agentId: request.agentId,
-        action: request.action,
-        find: (id) => this.findAssistantConversationAgent(id),
-        apply: (ids, action) => this.agentManager.mutateAssistantConversationRecords(ids, action),
-      });
+      const agentIds = await this.applyLeadLifecycle(request.agentId, request.action);
       this.emitForSource(
         {
           type: "assistant.conversation.lifecycle.response",
@@ -8871,6 +8887,16 @@ export class Session {
     snapshot: ManagedAgent;
     reconciled: Awaited<ReturnType<AgentManager["reconcileProviderHistory"]>> | null;
   }> {
+    const stored = await this.agentStorage.get(agentId);
+    if (stored?.archivedAt && stored.labels?.["paseo.role"] === "assistant") {
+      await defaultAssistantSelection(this.agentManager, this.paseoHome).mutateConversation({
+        agentId,
+        action: "restore",
+        restoreOnlyIfArchived: true,
+        find: (id) => this.findAssistantConversationAgent(id),
+        apply: (ids, change) => this.agentManager.mutateAssistantConversationRecords(ids, change),
+      });
+    }
     await unarchiveAgentState(this.agentStorage, this.agentManager, agentId);
     // Without stored history, loading the agent imports the provider's; with it, Reload agent
     // keeps the history and brings in what the provider added.

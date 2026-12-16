@@ -4678,6 +4678,7 @@ export const en = {
     done: "Session deleted from Neko Agent.",
   },
   assistantLifecycle: {
+    archiveChildren: "Archive or detach this conversation’s direct subagents first.",
     completedRefreshFailed:
       "The action completed, but refreshing the view failed. Reload the view; do not repeat the action.",
     close: "Close view",

@@ -317,6 +317,7 @@ export class DefaultAssistantSelection {
 
   /** Serialize lifecycle changes with handoff/selection. Callback must be idempotent. */
   mutateConversation(input: {
+    restoreOnlyIfArchived?: boolean;
     agentId: string;
     action: "archive" | "restore" | "delete";
     find: (agentId: string) => Promise<AssistantSession | null>;
@@ -325,6 +326,8 @@ export class DefaultAssistantSelection {
     return this.enqueue(async () => {
       const state = await this.read();
       let conversation = state.conversations[state.agentConversationIds[input.agentId] ?? ""];
+      if (input.action === "restore" && input.restoreOnlyIfArchived && !conversation?.archivedAt)
+        return [];
       if (!conversation) {
         const session = await input.find(input.agentId);
         if (!session) {

@@ -489,6 +489,16 @@ describe("assistant conversation lifecycle", () => {
     await expect(
       f.selection.ensure({ ...f.deps, requestId: "handoff", newSession: true }),
     ).rejects.toThrow("archived or removed");
+    const restoreFromHistory = () =>
+      f.selection.mutateConversation({
+        agentId: first.agent.id,
+        action: "restore",
+        restoreOnlyIfArchived: true,
+        find: f.deps.find,
+        apply,
+      });
+    expect(await restoreFromHistory()).toEqual([first.agent.id, second.agent.id]);
+    expect(await restoreFromHistory()).toEqual([]);
     await f.selection.mutateConversation({
       agentId: first.agent.id,
       action: "restore",
@@ -703,14 +713,14 @@ describe("automatic account continuation", () => {
 });
 
 it("reuses the durable continuation and original receipt owner after a lost reply", async () => {
-  const { home, selection } = await fixture();
+  const { home, selection: initialSelection } = await fixture();
   const source = {
     agent: { id: "source", provider: "codex", model: "same", workspaceId: "project" },
   };
   const successor = { agent: { ...source.agent, id: "successor" } };
   const agents = new Map([[source.agent.id, source]]);
   const find = async (id: string) => agents.get(id) ?? null;
-  await selection.ensure({
+  await initialSelection.ensure({
     newSession: true,
     requestId: "original",
     find,

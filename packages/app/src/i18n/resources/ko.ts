@@ -4595,6 +4595,8 @@ export const ko: TranslationResources = {
     done: "Neko Agent 세션을 삭제했습니다.",
   },
   assistantLifecycle: {
+    archiveChildren:
+      "직속 서브에이전트가 남아 있어요. 먼저 해당 서브를 보관하거나 연결을 해제해 주세요.",
     completedRefreshFailed:
       "작업은 완료됐지만 화면 갱신에 실패했습니다. 같은 작업을 다시 실행하지 말고 화면을 새로고침하세요.",
     close: "화면 닫기",

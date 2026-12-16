@@ -43,6 +43,8 @@ const ignoreTabAction = () => {};
 const actions = vi.hoisted(() => ({
   remove: vi.fn(),
   removeLead: vi.fn(),
+  confirmArchive: vi.fn(),
+  archiveLead: vi.fn(),
   archiveSubagent: vi.fn(),
   toast: { show: vi.fn(), error: vi.fn(), copied: vi.fn() },
   navigate: vi.fn(),
@@ -55,7 +57,9 @@ const actions = vi.hoisted(() => ({
   refreshAgent: vi.fn(),
   listeners: new Set<(event: unknown) => void>(),
 }));
+vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: actions.confirmArchive }));
 const leadClient = {
+  mutateAssistantConversation: actions.archiveLead,
   getDefaultAssistantConversation: actions.getConversation,
   on: (_type: string, listener: (event: unknown) => void) => {
     actions.listeners.add(listener);
@@ -69,6 +73,7 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeIsConnected: () => true,
   useHostRuntimeConnectionStatus: () => "online",
   getHostRuntimeStore: () => ({
+    refreshDirectories: vi.fn(),
     prepareAgentTimeline: actions.prepareTimeline,
     fetchAgentTimeline: actions.fetchTimeline,
     refreshAgent: actions.refreshAgent,
@@ -1256,25 +1261,26 @@ describe("logical lead task hierarchy", () => {
       "오른쪽 탭 닫기",
       "다른 탭 닫기",
       "에이전트 다시 로드",
+      testI18n.t("assistantLifecycle.archive"),
       testI18n.t("sessionRecordDeletion.title"),
       "닫기",
     ]);
     expect(expected[3].disabled).toBe(true);
     expect(expected[4].disabled).toBe(false);
-    expect(expected[7].icon).toBe("Trash");
-    const deletionItem = testElement(document.body, topMenu).querySelectorAll("[role=menuitem]")[7];
+    expect(expected[8].icon).toBe("Trash");
+    const deletionItem = testElement(document.body, topMenu).querySelectorAll("[role=menuitem]")[8];
     const label = Array.from(deletionItem.querySelectorAll<HTMLElement>("*")).find(
-      (node) => node.children.length === 0 && node.textContent?.trim() === expected[7].label,
+      (node) => node.children.length === 0 && node.textContent?.trim() === expected[8].label,
     );
     expect(label).toBeDefined();
-    expect(expected[7].iconColor).toBeTruthy();
+    expect(expected[8].iconColor).toBeTruthy();
     const normalize = document.createElement("span");
-    normalize.style.color = expected[7].iconColor!;
+    normalize.style.color = expected[8].iconColor!;
     document.body.append(normalize);
     expect(getComputedStyle(normalize).color).toBe(getComputedStyle(label!).color);
     normalize.remove();
-    expect(expected[7].iconColor).not.toBe(expected[8].iconColor);
-    expect(expected[8].icon).toBe("X");
+    expect(expected[8].iconColor).not.toBe(expected[9].iconColor);
+    expect(expected[9].icon).toBe("X");
     await userEvent.keyboard("{Escape}");
     await sidebar.click({ button: "right" });
     expect(await readContextMenuRows(leadMenu)).toEqual(expected);
@@ -1303,9 +1309,25 @@ describe("logical lead task hierarchy", () => {
     await sidebar.click({ button: "right" });
     const fallback = await readContextMenuRows(leadMenu);
     expect(fallback.map((item) => item.label)).toEqual(expected.map((item) => item.label));
-    for (const index of [2, 3, 4, 5, 8]) expect(fallback[index].disabled).toBe(true);
+    for (const index of [2, 3, 4, 5, 9]) expect(fallback[index].disabled).toBe(true);
     expect(fallback[0].disabled).toBe(false);
-    expect(fallback[7].icon).toBe("Trash");
+    expect(fallback[8].icon).toBe("Trash");
+    expect(fallback[7].icon).toBe("Archive");
+    actions.confirmArchive.mockResolvedValueOnce(false);
+    await page.getByTestId(leadMenu + "-archive-agent").click();
+    expect(actions.archiveLead).not.toHaveBeenCalled();
+    await sidebar.click({ button: "right" });
+    actions.confirmArchive.mockResolvedValueOnce(true);
+    actions.archiveLead.mockResolvedValueOnce({
+      agentIds: ["lead-a", "a-continuation"],
+      error: null,
+    });
+    await page.getByTestId(leadMenu + "-archive-agent").click();
+    await vi.waitFor(() =>
+      expect(actions.archiveLead).toHaveBeenCalledExactlyOnceWith("lead-a", "archive"),
+    );
+    expect(actions.removeLead).not.toHaveBeenCalled();
+    await sidebar.click({ button: "right" });
     await page.getByTestId("sidebar-lead-delete-session-host:lead-a").click();
     expect(actions.removeLead).toHaveBeenCalledExactlyOnceWith("host", "lead-a", "parent");
     expect(actions.remove).not.toHaveBeenCalled();
