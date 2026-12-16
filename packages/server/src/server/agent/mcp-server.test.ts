@@ -3836,49 +3836,60 @@ describe("create_agent MCP tool", () => {
     );
   });
 
-  it("notifies the caller when a created child finishes its initial turn before the turn start returns", async () => {
-    const workdir = await mkdtemp(join(tmpdir(), "mcp-create-fast-child-"));
-    const storage = new AgentStorage(join(workdir, "agents"), logger);
-    const parentClient = new HeldTurnAgentClient("claude", false);
-    const childClient = new HeldTurnAgentClient("codex", false, { finishTurnsDuringStart: true });
-    const agentManager = new AgentManager({
-      clients: { claude: parentClient, codex: childClient },
-      registry: storage,
-      logger,
-    });
-
-    try {
-      const parent = await agentManager.createAgent(
-        { provider: "claude", cwd: existingCwd, modeId: "bypassPermissions" },
-        undefined,
-        { workspaceId: "wks_parent" },
-      );
-      const server = await createAgentMcpServer({
-        agentManager,
-        agentStorage: storage,
-        callerAgentId: parent.id,
-        providerSnapshotManager: createOpenCodeManager().manager,
+  it.each(["lead", undefined] as const)(
+    "notifies the caller when a created child finishes its initial turn before the turn start returns (%s)",
+    async (coordinationRole) => {
+      const workdir = await mkdtemp(join(tmpdir(), "mcp-create-fast-child-"));
+      const storage = new AgentStorage(join(workdir, "agents"), logger);
+      const parentClient = new HeldTurnAgentClient("claude", false);
+      const childClient = new HeldTurnAgentClient("codex", false, { finishTurnsDuringStart: true });
+      const agentManager = new AgentManager({
+        clients: { claude: parentClient, codex: childClient },
+        registry: storage,
         logger,
       });
 
-      const response = await invokeToolWithParsedInput(registeredTool(server, "create_agent"), {
-        ...subagentCurrentWorkspace(),
-        title: "Fast Child",
-        provider: "codex/gpt-5.4",
-        initialPrompt: "Finish immediately",
-      });
-      const childId = z.object({ agentId: z.string() }).parse(response.structuredContent).agentId;
+      try {
+        const parent = await agentManager.createAgent(
+          { provider: "claude", cwd: existingCwd, modeId: "bypassPermissions" },
+          undefined,
+          { workspaceId: "wks_parent" },
+        );
+        const server = await createAgentMcpServer({
+          agentManager,
+          agentStorage: storage,
+          callerAgentId: parent.id,
+          providerSnapshotManager: createOpenCodeManager().manager,
+          logger,
+        });
 
-      await vi.waitFor(() => {
-        const parentPrompts = parentClient.sessions[0]!.prompts;
-        expect(parentPrompts).toHaveLength(1);
-        expect(parentPrompts[0]).toContain(childId);
-        expect(parentPrompts[0]).toContain("finished");
-      });
-    } finally {
-      await removeAgentStateDir(agentManager, storage, workdir);
-    }
-  });
+        const response = await invokeToolWithParsedInput(registeredTool(server, "create_agent"), {
+          ...(coordinationRole
+            ? { coordinationRole, taskKind: "read-only" }
+            : subagentCurrentWorkspace()),
+          title: "Fast Child",
+          provider: "codex/gpt-5.4",
+          initialPrompt: "Finish immediately",
+        });
+        const childId = z.object({ agentId: z.string() }).parse(response.structuredContent).agentId;
+
+        const child = agentManager.getAgent(childId);
+        expect(child?.labels[PARENT_AGENT_ID_LABEL]).toBe(parent.id);
+        expect(child?.metadata?.["paseo.coordination-role"]).toBe(coordinationRole);
+        expect(response.structuredContent).toMatchObject({
+          coordinationRole: coordinationRole ?? "worker",
+        });
+        await vi.waitFor(() => {
+          const parentPrompts = parentClient.sessions[0]!.prompts;
+          expect(parentPrompts).toHaveLength(1);
+          expect(parentPrompts[0]).toContain(childId);
+          expect(parentPrompts[0]).toContain("finished");
+        });
+      } finally {
+        await removeAgentStateDir(agentManager, storage, workdir);
+      }
+    },
+  );
 
   it("creates detached caller agents without a parent label", async () => {
     const { agentManager, agentStorage, spies } = createTestDeps();
@@ -3921,6 +3932,17 @@ describe("create_agent MCP tool", () => {
       }),
     ).rejects.toThrow(/reserved Paseo labels/);
 
+    await expect(
+      tool.handler({
+        ...detachedCurrentWorkspace(),
+        coordinationRole: "lead",
+        title: "Detached",
+        provider: "codex/gpt-5.4",
+        initialPrompt: "Take over",
+      }),
+    ).rejects.toThrow("coordinationRole requires an attached session");
+    expect(spies.agentManager.createAgent).not.toHaveBeenCalled();
+
     await tool.handler({
       ...detachedCurrentWorkspace(),
       title: "Detached",
@@ -3941,6 +3963,7 @@ describe("create_agent MCP tool", () => {
           source: "handoff",
         },
         workspaceId: "wks_parent",
+        requireUnusedId: false,
         background: false,
       },
     );

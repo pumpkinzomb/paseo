@@ -4174,6 +4174,8 @@ export const ja: TranslationResources = {
       "Neko Agent の分離された開発ワークスペースを持つリードのみを選択してください。他のリードから機密情報を除いた不具合報告が届きます。",
     title: "プロジェクトリード",
     supervisor: "統括リード",
+    currentLead: "現在の役割：リード",
+    currentWorker: "現在の役割：サブ",
     switchToLead: "リードに切り替え",
     switchToWorker: "サブエージェントに切り替え",
     unavailable: "利用できないプロジェクトリード",

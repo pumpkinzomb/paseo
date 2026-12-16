@@ -46,6 +46,7 @@ describe("lead instruction profile", () => {
       expect(first.systemPrompt).toContain(JSON.stringify(savedPersona));
       expect(first.systemPrompt).not.toContain(DEFAULT_LEAD_PERSONA);
       expect(first.systemPrompt).toContain("Reviewed project context");
+      expect(first.systemPrompt).toContain('coordinationRole: "lead"');
       expect(applyLeadInstructionProfile(first, labels, savedPersona)).toEqual(first);
     },
   );

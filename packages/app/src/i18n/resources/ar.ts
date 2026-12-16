@@ -4185,6 +4185,8 @@ export const ar: TranslationResources = {
       "اختر قائدًا لديه مساحة تطوير Neko Agent معزولة. سيتلقى تقارير الأعطال المنقحة من القادة الآخرين.",
     title: "قادة المشاريع",
     supervisor: "المنسق",
+    currentLead: "الدور الحالي: قائد",
+    currentWorker: "الدور الحالي: وكيل فرعي",
     switchToLead: "التبديل إلى قائد",
     switchToWorker: "التبديل إلى وكيل فرعي",
     unavailable: "قائد المشروع غير متاح",

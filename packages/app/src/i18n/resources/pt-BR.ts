@@ -4187,6 +4187,8 @@ export const ptBR: TranslationResources = {
       "Escolha um líder com um espaço de desenvolvimento isolado do Neko Agent. Ele receberá relatórios de falhas sem dados sensíveis enviados por outros líderes.",
     title: "Líderes de projeto",
     supervisor: "Coordenador",
+    currentLead: "Função atual: Líder",
+    currentWorker: "Função atual: Agente auxiliar",
     switchToLead: "Mudar para líder",
     switchToWorker: "Mudar para subagente",
     unavailable: "Líder de projeto indisponível",

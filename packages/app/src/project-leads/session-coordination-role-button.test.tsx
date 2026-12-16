@@ -39,14 +39,20 @@ it("changes both ways on the same session and waits for daemon state", async () 
   mock.save.mockResolvedValue({});
   mock.session = context();
   const view = render(renderButton());
-  fireEvent.click(screen.getByRole("button", { name: "projectLeads.switchToLead" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "projectLeads.currentWorker · projectLeads.switchToLead" }),
+  );
   await waitFor(() =>
     expect(mock.save).toHaveBeenCalledWith("same-session", { "paseo.coordination-role": "lead" }),
   );
-  expect(screen.getByRole("button", { name: "projectLeads.switchToLead" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "projectLeads.currentWorker · projectLeads.switchToLead" }),
+  ).toBeTruthy();
   mock.session = context("lead");
   view.rerender(renderButton());
-  fireEvent.click(screen.getByRole("button", { name: "projectLeads.switchToWorker" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "projectLeads.currentLead · projectLeads.switchToWorker" }),
+  );
   await waitFor(() =>
     expect(mock.save).toHaveBeenCalledWith("same-session", { "paseo.coordination-role": "worker" }),
   );
@@ -55,5 +61,6 @@ it("changes both ways on the same session and waits for daemon state", async () 
 it("does not offer the switch on a non-owner connection", () => {
   mock.session = context("worker", false);
   render(renderButton());
+  expect(screen.getByText("projectLeads.currentWorker")).toBeTruthy();
   expect(screen.queryByTestId("session-coordination-role-switch")).toBeNull();
 });

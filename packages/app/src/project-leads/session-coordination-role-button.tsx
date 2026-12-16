@@ -23,7 +23,8 @@ export function SessionCoordinationRoleButton({
   const [changing, setChanging] = useState(false);
   const lead = agent ? isCoordinationLead(agent) : false;
   const nextRole = lead ? "worker" : "lead";
-  const label = t(lead ? "projectLeads.switchToWorker" : "projectLeads.switchToLead");
+  const current = t(lead ? "projectLeads.currentLead" : "projectLeads.currentWorker");
+  const action = t(lead ? "projectLeads.switchToWorker" : "projectLeads.switchToLead");
   const change = useStableEvent(async () => {
     if (changing || !client?.isConnected || !agent?.workspaceId) return;
     setChanging(true);
@@ -35,15 +36,19 @@ export function SessionCoordinationRoleButton({
       setChanging(false);
     }
   });
-  if (
-    !client?.isConnected ||
-    !session.serverInfo?.localCredentialAuth ||
-    !session.serverInfo.features?.entityMetadata ||
-    !agent?.workspaceId ||
-    agent.archivedAt ||
-    agent.background
-  )
+  if (!client?.isConnected || !agent?.workspaceId || agent.archivedAt || agent.background)
     return null;
+  if (!session.serverInfo?.localCredentialAuth || !session.serverInfo.features?.entityMetadata) {
+    return (
+      <Pill
+        disabled
+        label={current}
+        accessibilityLabel={current}
+        testID="session-coordination-role-current"
+      />
+    );
+  }
+  const label = `${current} · ${action}`;
   return (
     <Pill
       accessibilityRole="button"

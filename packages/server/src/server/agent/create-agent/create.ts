@@ -79,6 +79,7 @@ export interface CreateAgentFromSessionInput {
 
 export interface CreateAgentFromMcpInput {
   kind: "mcp";
+  coordinationRole?: "lead" | "worker";
   reservedAgentId?: string;
   provider: string;
   title: string;
@@ -387,6 +388,9 @@ async function resolveMcpCreateAgent(
     }),
     createOptions: {
       requireUnusedId: input.reservedAgentId !== undefined,
+      ...(input.coordinationRole === "lead"
+        ? { metadata: { "paseo.coordination-role": "lead" } }
+        : {}),
       ...(Object.keys(intent.labels).length > 0 ? { labels: intent.labels } : {}),
       workspaceId: intent.workspaceId,
       owner: input.owner,

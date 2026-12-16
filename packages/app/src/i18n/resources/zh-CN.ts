@@ -4083,6 +4083,8 @@ export const zhCN: TranslationResources = {
       "仅选择具有独立 Neko Agent 开发工作区的负责人。其他负责人提交的脱敏故障报告将转发给此负责人。",
     title: "项目负责人",
     supervisor: "总负责人",
+    currentLead: "当前角色：负责人",
+    currentWorker: "当前角色：子代理",
     switchToLead: "切换为负责人",
     switchToWorker: "切换为子代理",
     unavailable: "项目负责人不可用",

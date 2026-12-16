@@ -132,7 +132,7 @@ import {
   type ArchiveDependencies,
 } from "../../workspace-archive-service.js";
 import { createAgentCommand } from "../create-agent/create.js";
-import { inheritWorkspaceBackground } from "../create-agent/intent.js";
+import { inheritAgentBackground, inheritWorkspaceBackground } from "../create-agent/intent.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js";
 import type { FirstAgentContext } from "../../messages.js";
 import { everyMsToFiveFieldCron } from "@getpaseo/protocol/schedule/cadence";
@@ -1918,6 +1918,12 @@ function createToolCatalog(
       "Direct read-only worker only: the exact local original workspace the Lead already has owner-granted read access to. The worker reads via inspect_workspace_files without changing its cwd or receiving any write grant.",
     );
   const agentToAgentInputSchema = {
+    coordinationRole: z
+      .enum(["lead", "worker"])
+      .optional()
+      .describe(
+        "Use lead for a new attached Lead reporting to you. Omit for an ordinary worker. This role does not change permissions.",
+      ),
     ...canonicalCreateAgentFields,
     readWorkspace: workerReadTargetSchema,
     managementAssignmentId: managementAssignmentIdSchema,
@@ -1946,6 +1952,7 @@ function createToolCatalog(
       ),
   };
   const legacyAgentToAgentInputSchema = {
+    coordinationRole: agentToAgentInputSchema.coordinationRole,
     ...commonCreateAgentFields,
     ...legacyCreateAgentPlacementFields,
     readWorkspace: workerReadTargetSchema,
@@ -3815,12 +3822,13 @@ function createToolCatalog(
     {
       title: "Create agent",
       description:
-        "Create an agent. Agent-scoped creation defaults to your workspace and creates your subagent. Top-level creation without workspaceId creates a new local workspace. Requires provider/model (for example codex/gpt-5.4) and an initial prompt. For a different provider, omit settings.modeId unless the user needs a specific mode; known providers use a compatible supervised worker mode when possible. An explicit mode must stay within the caller's ceiling. Do not try shell or SSH for a denied create. Use list_providers and list_models if uncertain.",
+        "Create an agent. Agent-scoped creation defaults to a worker in your workspace. For a new subordinate Lead, set coordinationRole to lead and include handoff context in initialPrompt. For an existing Lead use list_project_leads and send_agent_prompt. To change your own role use set_session_coordination_role. For a new independent Lead use create_project_lead. Top-level creation without workspaceId creates a new local workspace. Requires provider/model (for example codex/gpt-5.4) and an initial prompt. For a different provider, omit settings.modeId unless the user needs a specific mode; known providers use a compatible supervised worker mode when possible. An explicit mode must stay within the caller's ceiling. Do not try shell or SSH for a denied create. Use list_providers and list_models if uncertain.",
       inputSchema: createAgentInputSchema,
       outputSchema: {
         agentId: z.string(),
         type: AgentProviderEnum,
         status: AgentStatusEnum,
+        coordinationRole: z.enum(["lead", "worker"]).optional(),
         cwd: z.string(),
         workspaceId: z.string().optional(),
         currentModeId: z.string().nullable(),
@@ -4026,12 +4034,31 @@ function createToolCatalog(
       );
   }
 
+  function resolveCreationRole(
+    resolvedArgs: ResolvedCreateAgentToolArgs,
+    reservedAgentId?: string,
+  ) {
+    const coordinationRole =
+      resolvedArgs.kind === "agent-scoped" ? resolvedArgs.parsedArgs.coordinationRole : undefined;
+    if (
+      coordinationRole === "lead" &&
+      (reservedAgentId ||
+        inheritAgentBackground(resolvedArgs.parsedArgs.background, resolveCallerAgent()))
+    ) {
+      throw new PaseoToolInputError(
+        "An attached Lead requires a foreground session outside a reserved worker plan.",
+      );
+    }
+    return coordinationRole;
+  }
+
   async function createResolvedAgent(
     resolvedArgs: ResolvedCreateAgentToolArgs,
     verifyPreviousWorker?: () => Promise<void>,
     reservedAgentId?: string,
   ) {
     const { parsedArgs } = resolvedArgs;
+    const coordinationRole = resolveCreationRole(resolvedArgs, reservedAgentId);
     const readWorkspace =
       resolvedArgs.kind === "agent-scoped" ? resolvedArgs.parsedArgs.readWorkspace : undefined;
     const leadId = callerAgentId;
@@ -4082,7 +4109,7 @@ function createToolCatalog(
       if (assignment) await assertWorkerProject(resolvedArgs.workspaceId, assignment.projectId);
       if (callerAgentId && parsedArgs.labels?.["paseo.role"] === "assistant") {
         throw new PaseoToolInputError(
-          "Use create_project_lead for an independent lead; create_agent creates a worker.",
+          "Use create_project_lead for an independent lead; use coordinationRole lead for an attached lead.",
         );
       }
       return assignment;
@@ -4145,6 +4172,7 @@ function createToolCatalog(
       },
       {
         kind: "mcp",
+        coordinationRole,
         reservedAgentId,
         onCreated: ({ agentId }) => {
           createdAgentId = agentId;
@@ -4230,6 +4258,14 @@ function createToolCatalog(
           agentId: currentSnapshot.id,
           type: snapshot.provider,
           status: currentSnapshot.lifecycle,
+          ...(callerAgentId && !resolvedArgs.detached
+            ? {
+                coordinationRole:
+                  currentSnapshot.metadata?.["paseo.coordination-role"] === "lead"
+                    ? "lead"
+                    : "worker",
+              }
+            : {}),
           cwd: currentSnapshot.cwd,
           ...(currentSnapshot.workspaceId ? { workspaceId: currentSnapshot.workspaceId } : {}),
           currentModeId: currentSnapshot.currentModeId,
@@ -4375,6 +4411,11 @@ function createToolCatalog(
         // COMPAT(nestedCreateAgentPlacement): accept the old relationship/workspace shape without
         // advertising it to models. Added in v0.2.0; remove after 2027-01-17.
         const parsed = parseToolArguments(legacyAgentToAgentCreateAgentArgsSchema, args);
+        if (parsed.coordinationRole && parsed.relationship.kind === "detached") {
+          throw new PaseoToolInputError(
+            "coordinationRole requires an attached session. Use create_project_lead for an independent Lead.",
+          );
+        }
         if (
           parsed.replacesAgentId &&
           (parsed.workspace.kind === "create" || parsed.relationship.kind === "detached")
