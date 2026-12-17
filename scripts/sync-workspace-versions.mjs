@@ -1,3 +1,4 @@
+import { load } from "js-yaml";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +9,9 @@ const rootPackagePath = path.join(rootDir, "package.json");
 
 const rootPackage = JSON.parse(readFileSync(rootPackagePath, "utf8"));
 const rootVersion = rootPackage.version;
-const workspacePaths = Array.isArray(rootPackage.workspaces) ? rootPackage.workspaces : [];
+const { packages: workspacePaths } = load(
+  readFileSync(path.join(rootDir, "pnpm-workspace.yaml"), "utf8"),
+);
 const sharedMetadata = {
   homepage: rootPackage.homepage,
   repository: rootPackage.repository,
@@ -61,10 +64,8 @@ for (const workspacePath of workspacePaths) {
     }
   }
 
-  // Private workspaces (app, desktop) keep "*" for internal deps so npm always
-  // resolves the local sibling, never a registry artifact. Publishable workspaces
-  // get the root version so their published tarballs reference real npm versions.
-  const internalDepRange = pkg.private === true ? "*" : rootVersion;
+  // pnpm resolves workspace pins when packing publishable packages.
+  const internalDepRange = "workspace:" + (pkg.private === true ? "*" : rootVersion);
 
   for (const section of dependencySections) {
     const deps = pkg[section];
@@ -73,7 +74,7 @@ for (const workspacePath of workspacePaths) {
     }
 
     for (const name of Object.keys(deps)) {
-      if (!name.startsWith("@getpaseo/")) {
+      if (!name.startsWith("@getpaseo/") || !deps[name].startsWith("workspace:")) {
         continue;
       }
       if (name === pkg.name) {

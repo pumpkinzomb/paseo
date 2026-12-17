@@ -21,7 +21,7 @@ registerRootComponent(MarkdownFormattingRegression);
 Start Metro in `packages/app`:
 
 ```sh
-APP_VARIANT=development npx expo start --localhost --port 8096
+APP_VARIANT=development pnpm exec expo start --localhost --port 8096
 ```
 
 With one Android emulator running, open that bundle:
@@ -52,7 +52,7 @@ The vendored library (`packages/react-native-enriched-markdown`) contains
 `InlineCodeFormattingTest`, which exercises actual Android spans in Robolectric
 native graphics mode, covering draw and measurement, span order, code inside
 paragraph/heading sizes, bold/italic composition, and links preserving code and
-emphasized prose fonts. It runs in `npm run test:android`; CI does not run it.
+emphasized prose fonts. It runs in `pnpm run test:android`; CI does not run it.
 To run only this regression locally, from `packages/app/android` after Expo
 prebuild:
 

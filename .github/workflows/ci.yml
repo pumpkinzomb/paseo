@@ -310,7 +310,12 @@ jobs:
       - &server_agent_clis
         name: Install agent CLIs for provider tests
         if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai
+        shell: bash
+        run: |
+          tools="$(mktemp -d)"
+          echo '{"private":true}' > "$tools/package.json"
+          node scripts/pnpm-retry.mjs --dir "$tools" --ignore-workspace add @anthropic-ai/claude-code opencode-ai
+          echo "$tools/node_modules/.bin" >> "$GITHUB_PATH"
 
       - &server_build
         name: Build server dependencies
@@ -674,7 +679,12 @@ jobs:
         run: pnpm exec playwright install chromium
 
       - name: Install agent CLIs for provider tests
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
+        shell: bash
+        run: |
+          tools="$(mktemp -d)"
+          echo '{"private":true}' > "$tools/package.json"
+          node scripts/pnpm-retry.mjs --dir "$tools" --ignore-workspace add @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
+          echo "$tools/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Run Playwright E2E tests
         run: pnpm --filter @getpaseo/app run test:e2e --shard=${{ env.PLAYWRIGHT_SHARD }}
@@ -786,7 +796,12 @@ jobs:
       - *server_install
 
       - name: Install agent CLIs for provider tests
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
+        shell: bash
+        run: |
+          tools="$(mktemp -d)"
+          echo '{"private":true}' > "$tools/package.json"
+          node scripts/pnpm-retry.mjs --dir "$tools" --ignore-workspace add @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
+          echo "$tools/node_modules/.bin" >> "$GITHUB_PATH"
 
       # The local runner builds its dependencies and shards its own E2E files.
       - name: Run CLI E2E tests

@@ -75,7 +75,7 @@ Create a child image for the providers you want available:
 FROM ghcr.io/getpaseo/paseo:latest
 
 USER root
-RUN npm install -g @openai/codex @anthropic-ai/claude-code opencode-ai
+RUN pnpm add -g @openai/codex @anthropic-ai/claude-code opencode-ai
 ```
 
 Build it:

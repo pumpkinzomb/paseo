@@ -17,7 +17,7 @@ You need [Paseo installed and running](/docs), Node.js, and a Slack workspace wh
 Run Hub locally:
 
 ```sh
-npx @getpaseo/hub
+pnpm dlx @getpaseo/hub
 ```
 
 Open the printed address, normally <http://localhost:3000>, and create the operator account. The first run needs no external database, Docker, or environment variables. Hub creates an embedded database and your organization automatically.

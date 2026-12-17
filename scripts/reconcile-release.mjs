@@ -148,13 +148,20 @@ function defaultReadRefFile(ref, filePath, cwd) {
   });
 }
 
-function defaultRunNpm(args, cwd) {
-  const command = process.platform === "win32" ? "npm.cmd" : "npm";
+function defaultRunPnpm(args, cwd) {
+  const command = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
   execFileSync(command, args, {
     cwd,
     stdio: "inherit",
     shell: process.platform === "win32",
   });
+}
+
+function syncWorkspace(runPnpm, rootPackage) {
+  runPnpm(["run", "version:sync-internal"]);
+  if (rootPackage.packageManager?.startsWith("pnpm@"))
+    runPnpm(["install", "--lockfile-only", "--no-frozen-lockfile"]);
+  runPnpm(["run", "release:prepare"]);
 }
 
 function lockfileMatchesVersion(cwd, rootPackage, version) {
@@ -187,7 +194,7 @@ export function reconcileRelease(options, deps = {}) {
   const verifyRef = deps.verifyRef ?? ((target) => defaultVerifyRef(target, cwd));
   const readRefFile =
     deps.readRefFile ?? ((target, filePath) => defaultReadRefFile(target, filePath, cwd));
-  const runNpm = deps.runNpm ?? ((args) => defaultRunNpm(args, cwd));
+  const runPnpm = deps.runPnpm ?? deps.runNpm ?? ((args) => defaultRunPnpm(args, cwd));
   const getFdroidVersionCodes = deps.getFdroidVersionCodes ?? defaultGetFdroidVersionCodes;
 
   verifyRef(ref);
@@ -236,8 +243,7 @@ export function reconcileRelease(options, deps = {}) {
       rootPackage.version = version;
       writeFileSync(rootPackagePath, `${JSON.stringify(rootPackage, null, 2)}\n`);
     }
-    runNpm(["run", "version:sync-internal"]);
-    runNpm(["run", "release:prepare"]);
+    syncWorkspace(runPnpm, rootPackage);
     versionUpdated = true;
     console.log(
       `Updated workspace versions and lockfile from ${currentMainVersion} to ${version}.`,

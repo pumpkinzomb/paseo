@@ -143,7 +143,7 @@ The source commit is frozen in a new staging directory before validation. When
 all tracked dependency manifests, lockfiles, install configuration, patches and
 the reviewed install hook match the verified donor, staging independently
 copy-on-write clones its dependency payload, including Electron. It does not run
-`npm ci` or download Electron again. Nested workspace dependencies are included;
+`pnpm install --frozen-lockfile` or download Electron again. Nested workspace dependencies are included;
 throwaway dependency caches are not. Hardlinks and shared dependency directories
 are never used. Unsupported CoW, collisions or insufficient disk reserve stop the
 stage rather than falling back to a full copy or reinstall. The exact donor commit

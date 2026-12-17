@@ -187,10 +187,9 @@ test("superseded CI and packaging runs cancel everywhere except main", () => {
 test("published npm packages declare and ship the repository license", () => {
   const rootManifest = JSON.parse(readFileSync(new URL("package.json", repoRoot), "utf8"));
   assert.match(rootManifest.scripts["release:publish"], /scripts\/publish-release-packages\.mjs/);
-  assert.match(rootManifest.scripts["release:ship"], /^npm run release:push$/);
-  assert.match(rootManifest.scripts["release:ship:beta"], /^npm run release:push$/);
-  // npm is the target registry. Dry-run the npm tarball inventory per explicit
-  // local directory, without relying on npm workspace discovery.
+  assert.match(rootManifest.scripts["release:ship"], /^pnpm run release:push$/);
+  assert.match(rootManifest.scripts["release:ship:beta"], /^pnpm run release:push$/);
+  // Check the same workspace-aware packer used to create the published archive.
   const manifests = new Map(
     PUBLISH_WORKSPACES.map((name) => {
       const directory = new URL(`packages/${name.slice("@getpaseo/".length)}/`, repoRoot);
@@ -201,7 +200,8 @@ test("published npm packages declare and ship the repository license", () => {
   );
   const packed = PUBLISH_WORKSPACES.flatMap((name) =>
     JSON.parse(
-      execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], {
+      execFileSync("pnpm", ["pack", "--dry-run", "--json"], {
+        env: { ...process.env, npm_config_ignore_scripts: "true" },
         cwd: manifests.get(name).directory,
         encoding: "utf8",
       }),
@@ -271,7 +271,6 @@ test("PR routing declares stable behavior ownership", () => {
       ".mise.toml",
       ".tool-versions",
       "package.json",
-      "package-lock.json",
       "patches/**",
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
@@ -861,7 +860,7 @@ test("Windows units and integration run independently with complete routed cover
   const scripts = JSON.parse(
     readFileSync(new URL("packages/server/package.json", repoRoot), "utf8"),
   ).scripts;
-  assert.equal(scripts.test, "npm run test:unit && npm run test:integration");
+  assert.equal(scripts.test, "pnpm run test:unit && pnpm run test:integration");
   assert.equal(scripts["test:unit"], 'vitest run --fileParallelism --exclude "**/*.e2e.test.ts"');
   const invocations = scripts["test:integration"].split(" && ");
   // Each vitest start costs about half a minute on Windows, so the

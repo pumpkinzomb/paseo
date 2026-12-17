@@ -8,7 +8,6 @@ workspace:
   - ".mise.toml"
   - ".tool-versions"
   - "package.json"
-  - "package-lock.json"
   - "patches/**"
   - "pnpm-lock.yaml"
   - "pnpm-workspace.yaml"

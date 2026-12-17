@@ -15,7 +15,7 @@ Check out our [examples/](./examples) to see the module in action.
 ## Installation
 
 ```
-npm i @speechmatics/expo-two-way-audio
+pnpm add @speechmatics/expo-two-way-audio
 ```
 
 ## Usage
@@ -47,7 +47,7 @@ Please check out our [examples/](./examples) to get full sample code.
 
    > [!NOTE]
    > The sample below uses the `buffer` module:
-   > `npm install buffer`
+   > `pnpm add buffer`
 
    ```JSX
     import { Buffer } from "buffer";
@@ -82,10 +82,10 @@ Some audio features of expo-two-way-audio like Acoustic Echo Cancelling, noise r
 
 ```bash
 # iOS
-npx expo run:ios --device --configuration Release
+pnpm exec expo run:ios --device --configuration Release
 
 # Android
-npx expo run:android --device --variant release
+pnpm exec expo run:android --device --variant release
 ```
 
 For Android, the following permissions are needed: `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`. In Expo apps they can be added in your `app.json` file:

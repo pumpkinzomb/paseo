@@ -7,7 +7,7 @@ $RootDir = (Resolve-Path "$DesktopDir\..\..").Path
 $env:PATH = "$RootDir\node_modules\.bin;$env:PATH"
 
 # Build the Electron main process
-npm run build:main
+pnpm run build:main
 
 # Prefer Metro's stable default port so dev browser storage keeps the same
 # localhost origin across restarts. Fall back only when earlier ports are busy.
@@ -16,7 +16,7 @@ $PreviousForceColor = $env:FORCE_COLOR
 try {
     $env:NO_COLOR = "1"
     $env:FORCE_COLOR = "0"
-    $env:EXPO_PORT = (npx get-port-cli 8081 8082 8083 8084 8085).Trim()
+    $env:EXPO_PORT = (pnpm exec get-port 8081 8082 8083 8084 8085).Trim()
 } finally {
     if ($null -eq $PreviousNoColor) {
         Remove-Item Env:\NO_COLOR -ErrorAction SilentlyContinue
@@ -46,7 +46,7 @@ Remove-Item Env:\PASEO_DEV_RUNTIME_FALLBACK_ROOT -ErrorAction SilentlyContinue
 # the daemon binds to localhost and this script is never used for production.
 $env:PASEO_CORS_ORIGINS = "*"
 
-# Fully isolate the dev instance from a production Paseo install so `npm run dev`
+# Fully isolate the dev instance from a production Paseo install so `pnpm run dev`
 # works while the installed app is open. Without this the dev build loses the
 # Electron single-instance lock to the installed app and quits, and ends up
 # pointed at the production daemon, whose CORS allowlist rejects the Metro origin.
@@ -115,5 +115,5 @@ concurrently `
     --kill-others `
     --names "metro,electron" `
     --prefix-colors "magenta,cyan" `
-    "cd `"$AppDir`" && cross-env PASEO_WEB_PLATFORM=electron npx expo start --port $($env:EXPO_PORT)" `
-    "npx wait-on tcp:$($env:EXPO_PORT) && npx electron `"$DesktopDir`""
+    "cd `"$AppDir`" && cross-env PASEO_WEB_PLATFORM=electron pnpm exec expo start --port $($env:EXPO_PORT)" `
+    "pnpm exec wait-on tcp:$($env:EXPO_PORT) && pnpm exec electron `"$DesktopDir`""

@@ -105,7 +105,7 @@ function parseCliOptions(args: string[]): CliOptions {
 }
 
 function printHelp(): void {
-  process.stdout.write(`Usage: npm run measure:agent-tools -- [options]
+  process.stdout.write(`Usage: pnpm run measure:agent-tools [options]
 
 Measures the MCP tools/list payload for Paseo agent tools.
 

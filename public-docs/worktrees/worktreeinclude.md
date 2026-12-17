@@ -56,7 +56,7 @@ Use `.worktreeinclude` for files that already exist locally. Use a [setup hook](
 ```json
 {
   "worktree": {
-    "setup": "npm ci"
+    "setup": "pnpm install --frozen-lockfile"
   }
 }
 ```

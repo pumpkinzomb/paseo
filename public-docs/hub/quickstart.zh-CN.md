@@ -15,7 +15,7 @@ nav: 快速开始
 在本地运行 Hub：
 
 ```sh
-npx @getpaseo/hub
+pnpm dlx @getpaseo/hub
 ```
 
 打开输出的地址（通常为 <http://localhost:3000>）并创建管理员账号。首次运行不需要外部数据库、Docker 或环境变量。Hub 会自动创建内嵌数据库和你的组织。

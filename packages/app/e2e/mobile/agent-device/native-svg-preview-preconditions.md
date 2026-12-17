@@ -15,7 +15,7 @@ agent-device test packages/app/e2e/mobile/agent-device/native-svg-preview.androi
 Run it again with `native-preview-viewbox.svg` open to cover SVG dimensions
 inferred from `viewBox`, then with the PNG open to check raster images. Close and
 reopen the SVG and rerun to cover cached file previews. Use English app language
-for the zoom button selectors. The scripts are discovered by `npm run test:e2e:mobile`; the iOS counterpart is
+for the zoom button selectors. The scripts are discovered by `pnpm run test:e2e:mobile`; the iOS counterpart is
 `native-svg-preview.ios.ad`. They reopen the installed app with its current
 preview and leave the daemon connection unchanged.
 

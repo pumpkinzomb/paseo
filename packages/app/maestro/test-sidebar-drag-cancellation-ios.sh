@@ -32,7 +32,7 @@ require_command xcrun
 
 if [ ! -f "$CLIENT_EXPORTS" ] || [ ! -f "$RELAY_EXPORTS" ]; then
   echo "Missing client or relay build artifacts." >&2
-  echo "Run: npm run build:server" >&2
+  echo "Run: pnpm run build:server" >&2
   exit 1
 fi
 

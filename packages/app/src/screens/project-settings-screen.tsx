@@ -999,7 +999,7 @@ function ProjectConfigForm({
               accessibilityLabel={t("settings.project.worktree.setupAccessibility")}
               initialValue={draft.setupText}
               onChangeText={handleSetupChange}
-              placeholder="npm install"
+              placeholder="pnpm install"
             />
           </SettingsCard>
         </SettingsSection>
@@ -1357,7 +1357,7 @@ function ScriptEditModal({ script, onChange, onCancel, onSave }: ScriptEditModal
           initialValue={script.commandText}
           onChangeText={handleCommandChange}
           onBlur={handleCommandBlur}
-          placeholder="npm run dev"
+          placeholder="pnpm run dev"
           invalid={Boolean(showCommandError)}
         />
       </Field>

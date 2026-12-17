@@ -38,5 +38,6 @@
     "@react-native/babel-preset": "0.87.1",
     "@react-native/metro-config": "0.87.1",
     "typescript": "5.9.3"
-  }
+  },
+  "packageManager": "pnpm@10.34.9"
 }

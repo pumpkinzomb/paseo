@@ -11,7 +11,7 @@ category: Operations
 The shortest path to a local Hub is one command:
 
 ```sh
-npx @getpaseo/hub
+pnpm dlx @getpaseo/hub
 ```
 
 Open <http://localhost:3000>. A fresh Hub creates its embedded database and authentication secret, then guides you through creating the operator account and setting up the GitHub, Linear, Slack, or Discord apps you need.
@@ -25,7 +25,7 @@ Without `DATABASE_URL`, Hub stores an embedded PGlite database and its generated
 Set a custom directory with `PASEO_HUB_DATA_DIR`:
 
 ```sh
-PASEO_HUB_DATA_DIR=/path/to/paseo-hub-data npx @getpaseo/hub
+PASEO_HUB_DATA_DIR=/path/to/paseo-hub-data pnpm dlx @getpaseo/hub
 ```
 
 Embedded mode supports one Hub process per data directory and fits a personal or single-process Hub. Back up the whole data directory before upgrading or moving it.
@@ -45,7 +45,7 @@ A public HTTPS address is required for:
 Set your public HTTPS origin before starting Hub:
 
 ```sh
-PASEO_HUB_APP_URL=https://hub.example.com npx @getpaseo/hub
+PASEO_HUB_APP_URL=https://hub.example.com pnpm dlx @getpaseo/hub
 ```
 
 If you change the public origin later, update callback and webhook URLs in your provider apps. The **Apps** page generates URLs for the origin Hub is currently using.
@@ -56,7 +56,7 @@ Set `DATABASE_URL` to use PostgreSQL instead of the embedded database:
 
 ```sh
 DATABASE_URL=postgres://paseo:password@localhost:5432/paseo_hub \
-  npx @getpaseo/hub
+  pnpm dlx @getpaseo/hub
 ```
 
 Use PostgreSQL for a durable server deployment, multiple Hub processes, or standard database backups. Migrations run automatically at startup, and Hub refuses to listen if a migration fails.

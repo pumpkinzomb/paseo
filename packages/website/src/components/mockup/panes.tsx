@@ -56,7 +56,7 @@ export function RemoteTerminalPane() {
     <div className="min-h-0 flex-1 overflow-hidden whitespace-pre bg-mock-surface0 px-[16px] py-[12px] font-mono text-[12px] leading-[18.5px] text-mock-fg">
       <div>
         <ShellPrompt />
-        npm run dev
+        pnpm run dev
       </div>
       <div> </div>
       <div className="text-mock-fg-muted">&gt; @getpaseo/website dev</div>

@@ -38,19 +38,19 @@ Preparation is reversible and runs on the release branch before the user authori
 2. Classify the diff from the previous stable release to the release source as patch or minor, then show the target version and rationale to the user.
 3. Draft `CHANGELOG.md` and `CHANGELOG.zh-CN.md`, show the draft to the user, and wait for approval.
 4. Run the [pre-release sanity check](#pre-release-sanity-check) for stable releases, and report any findings to the user.
-5. Commit the approved changelog and any requested ACP update, then run `npm run format`, `npm run lint`, and `npm run typecheck`.
-6. Run `npm run release:prep:<mode>` to create the `chore(release): cut <version>` commit without a tag.
+5. Commit the approved changelog and any requested ACP update, then run `pnpm run format`, `pnpm run lint`, and `pnpm run typecheck`.
+6. Run `pnpm run release:prep:<mode>` to create the `chore(release): cut <version>` commit without a tag.
 7. Push `release/vX.Y.Z` or `release/vX.Y.Z-beta.N`.
 8. Right after the push, open the unmerged [reconcile `main`](#reconcile-main) PR from `reconcile/vX.Y.Z` or `reconcile/vX.Y.Z-beta.N`, so its CI runs in parallel with the release branch's `CI` and `Desktop Packages`. Do not merge it during Preparation.
-9. Wait for `CI` and `Desktop Packages` on the release branch to pass (never wait on `main` CI), and run the [pre-release dependency checks](#pre-release-dependency-checks) on the release commit. Because `release:prep:<mode>` updates `package-lock.json`, `CI`'s `quality` job verifies `nix/npm-deps.hash` on `release/**` branches and prints the exact `printf '%s\n' '<hash>' > nix/npm-deps.hash` command if stale.
+9. Wait for `CI` and `Desktop Packages` on the release branch to pass (never wait on `main` CI), and run the [pre-release dependency checks](#pre-release-dependency-checks) on the release commit. Because `release:prep:<mode>` updates `pnpm-lock.yaml`, `CI`'s `quality` job verifies `nix/npm-deps.hash` on `release/**` branches and prints the exact `printf '%s\n' '<hash>' > nix/npm-deps.hash` command if stale.
 
 ### Ship
 
 Ship starts after the user says "go ahead". All tag-triggered GitHub Actions workflows and EAS workflows build from the checked-out tag commit with local workspace packages, so none of them install `@getpaseo/*` from the public npm registry.
 
-1. Run `npm run release:push` first to verify the clean release branch and push `vX.Y.Z` or `vX.Y.Z-beta.N`. Pushing the tag takes a few seconds and starts `NPM Release`, `Desktop Release`, `Android APK Release`, `Docker`, `Release Notes Sync`, and (for stable tags) `Deploy App` on GitHub Actions, plus `Release Mobile` (stable) or `Release iOS Beta` (beta) on EAS. (`Deploy Website` runs later on the `release: published` event when `Desktop Release` publishes the stable GitHub Release.)
+1. Run `pnpm run release:push` first to verify the clean release branch and push `vX.Y.Z` or `vX.Y.Z-beta.N`. Pushing the tag takes a few seconds and starts `NPM Release`, `Desktop Release`, `Android APK Release`, `Docker`, `Release Notes Sync`, and (for stable tags) `Deploy App` on GitHub Actions, plus `Release Mobile` (stable) or `Release iOS Beta` (beta) on EAS. (`Deploy Website` runs later on the `release: published` event when `Desktop Release` publishes the stable GitHub Release.)
 2. Watch `NPM Release`. It publishes the seven `@getpaseo/*` packages through Trusted Publishing and checks npm visibility after publishing all packages.
-3. Check the green [reconcile `main`](#reconcile-main) PR against the pushed tag, then merge it right after `npm run release:push` finishes, in parallel with npm publication and the release builds. Wait for its checks only if the tag check produced changes.
+3. Check the green [reconcile `main`](#reconcile-main) PR against the pushed tag, then merge it right after `pnpm run release:push` finishes, in parallel with npm publication and the release builds. Wait for its checks only if the tag check produced changes.
 4. Create the release heartbeat immediately with `create_heartbeat` to track every ship step to completion.
 
 ### Sync gates
@@ -160,9 +160,9 @@ An explicit user instruction can select another base.
    Resolve conflicts within the approved changes and report how. A resolution that needs new
    behavior is a scope addition: surface it for selection.
 4. Commit the approved `CHANGELOG.md`, `CHANGELOG.zh-CN.md`, and any explicitly requested ACP
-   catalog update on the release branch. Run `npm run format`, `npm run lint`, and
-   `npm run typecheck`, then run `npm run release:prep:<mode>`. This checks the packages, bumps all
-   workspace versions, generates stable F-Droid changelogs, updates `package-lock.json`, and creates
+   catalog update on the release branch. Run `pnpm run format`, `pnpm run lint`, and
+   `pnpm run typecheck`, then run `pnpm run release:prep:<mode>`. This checks the packages, bumps all
+   workspace versions, generates stable F-Droid changelogs, updates `pnpm-lock.yaml`, and creates
    `chore(release): cut <version>` without a tag.
 5. Push the release branch (`git push -u origin HEAD`). Pushing any `release/**` branch triggers
    `CI` (all 21 jobs) and `Desktop Packages` (Linux user-namespace smoke) in their own concurrency
@@ -172,10 +172,10 @@ An explicit user instruction can select another base.
    Wait for both runs on the release branch commit to pass before shipping.
    Complete the [pre-release dependency checks](#pre-release-dependency-checks) on that commit.
    Pushing a `release/**` branch without a `v*` tag triggers no publish workflows.
-6. After go-ahead, push the tag first with `npm run release:push` so remote builds start right away.
+6. After go-ahead, push the tag first with `pnpm run release:push` so remote builds start right away.
    Because the release branch is already pushed at `HEAD`, no second branch CI run starts, and only
    the tag release workflows run.
-7. After `npm run release:push` finishes, merge the green [reconcile `main`](#reconcile-main) PR and create the release heartbeat. Watch `NPM Release` alongside the other release workflows.
+7. After `pnpm run release:push` finishes, merge the green [reconcile `main`](#reconcile-main) PR and create the release heartbeat. Watch `NPM Release` alongside the other release workflows.
 
 When a release starts from an older tag, check for the npm workflow before pushing the release tag:
 
@@ -188,11 +188,11 @@ If the check fails, cherry-pick the release publishing tooling from `main` onto 
 A stable hotfix can take the version a patch beta line would promote to, such as `0.13.3`
 shipping while `0.13.3-beta.2` soaks. Never republish or reuse a shipped version. Continue the line
 as the next unused patch beta, `0.13.4-beta.1`, from the tested beta tag. No `version:all:*` mode
-computes that from a prerelease, so run `npm run release:check`, bump with
+computes that from a prerelease, so run `pnpm run release:check`, bump with
 `npm version 0.13.4-beta.1 --include-workspace-root --no-git-tag-version && git commit -m "chore(release): cut 0.13.4-beta.1"`,
 push the release branch for `CI` and `Desktop Packages`, and complete the
 [pre-release dependency checks](#pre-release-dependency-checks) before shipping with
-`npm run release:push`.
+`pnpm run release:push`.
 Record the tested beta tag as its source so its soak still counts for the unchanged content.
 
 ## Release inventory
@@ -226,7 +226,7 @@ Open the reconcile PR during Preparation, right after pushing `release/vX.Y.Z` o
 ```bash
 git fetch origin
 git checkout -b reconcile/vX.Y.Z origin/main
-npm run release:reconcile -- --ref origin/release/vX.Y.Z
+pnpm run release:reconcile --ref origin/release/vX.Y.Z
 ```
 
 Use `release/vX.Y.Z-beta.N` and `reconcile/vX.Y.Z-beta.N` for a beta. `--tag vX.Y.Z` reads a published tag instead, for a release that is already tagged.
@@ -238,7 +238,7 @@ hunks from the release base:
   entry replaces the series beta entry on `main`. A stable hotfix on an older line is placed below
   any newer entries.
 - Copies the generated F-Droid changelog files from the release branch for stable releases.
-- Updates every `package.json` version and regenerates `package-lock.json` on top of current `main`
+- Updates every `package.json` version and regenerates `pnpm-lock.yaml` on top of current `main`
   only when the shipped version is newer than `main`'s version.
 - Leaves unshipped work on `main` untouched and makes no claims about unshipped work in the
   changelog entry.
@@ -246,8 +246,8 @@ hunks from the release base:
 Commit and open the PR into `main`, but do not merge it during Preparation:
 
 - If the release is cancelled, close the PR. `main` is untouched.
-- If the release branch changes during Preparation, re-run `npm run release:reconcile -- --ref origin/release/vX.Y.Z` on the same branch and push to the same PR.
-- At Ship, right after `npm run release:push` pushes the tag, run `npm run release:reconcile -- --tag vX.Y.Z` on the reconcile branch. A clean `git status` means the PR already matches the tag, so merge it in parallel with `NPM Release` and the tag builds. If it shows changes, push them and wait for the PR checks before merging.
+- If the release branch changes during Preparation, re-run `pnpm run release:reconcile --ref origin/release/vX.Y.Z` on the same branch and push to the same PR.
+- At Ship, right after `pnpm run release:push` pushes the tag, run `pnpm run release:reconcile --tag vX.Y.Z` on the reconcile branch. A clean `git status` means the PR already matches the tag, so merge it in parallel with `NPM Release` and the tag builds. If it shows changes, push them and wait for the PR checks before merging.
 
 Delete the remote release branch
 (`git push origin --delete release/vX.Y.Z` or `release/vX.Y.Z-beta.N`) only after the reconcile PR
@@ -258,10 +258,10 @@ Paseo maintains no release track besides `main`.
 
 ACP catalog work enters a release through an explicit user request:
 
-- **Check ACP drift** — run `npm run acp:version-drift:check`. When drift exists,
-  run `npm run acp:version-drift:update`, verify the catalog, and include the
+- **Check ACP drift** — run `pnpm run acp:version-drift:check`. When drift exists,
+  run `pnpm run acp:version-drift:update`, verify the catalog, and include the
   update in the local release-preparation commits.
-- **Update ACP** — run `npm run acp:version-drift:update`, verify the catalog, and
+- **Update ACP** — run `pnpm run acp:version-drift:update`, verify the catalog, and
   include the update in the local release-preparation commits.
 
 The release authorization covers the requested ACP commit. It ships in the same
@@ -295,22 +295,22 @@ as described in **Fixing a failed release build**.
 Before preparing a stable release on `release/vX.Y.Z`:
 
 - Commit the approved `CHANGELOG.md`, `CHANGELOG.zh-CN.md`, and any requested ACP update.
-- Run `npm run format`, `npm run lint`, and `npm run typecheck`, commit any resulting changes, and
+- Run `pnpm run format`, `pnpm run lint`, and `pnpm run typecheck`, commit any resulting changes, and
   confirm the working tree is clean.
 - Do not use a release command as a substitute for checking whether the current commit is ready.
 
 ```bash
 # 1. Preparation (reversible): run checks and commit the version bump without tagging.
-npm run release:prep:patch
+pnpm run release:prep:patch
 # or:
-npm run release:prep:minor
+pnpm run release:prep:minor
 
 # 2. Push the release branch, then open the reconcile/vX.Y.Z PR into main (do not merge it).
 git push -u origin HEAD
 # Wait for CI + Desktop Packages on this commit and complete the pre-release dependency checks.
 
 # 3. After go-ahead and green release-branch checks: push the tag first to start builds.
-npm run release:push
+pnpm run release:push
 
 # 4. Merge the green reconcile/vX.Y.Z PR and create the release heartbeat.
 # Watch NPM Release and the other tag workflows.
@@ -341,16 +341,16 @@ The production relay is the Elixir service in [getpaseo/paseo-relay](https://git
 ## Manual step-by-step
 
 ```bash
-npm run typecheck            # Verify the exact commit you intend to release
-npm run release:check        # Typecheck, build, dry-run pack
+pnpm run typecheck            # Verify the exact commit you intend to release
+pnpm run release:check        # Typecheck, build, dry-run pack
 # Run exactly one approved version command (commits without tagging):
-npm run version:all:patch
-npm run version:all:minor
+pnpm run version:all:patch
+pnpm run version:all:minor
 git push -u origin HEAD      # Trigger CI + Desktop Packages on release/vX.Y.Z
 # Open the reconcile/vX.Y.Z PR into main now (do not merge it).
 # Wait for CI and Desktop Packages and complete the pre-release dependency checks.
 # After go-ahead:
-npm run release:push         # Create tag vX.Y.Z on HEAD and push (starts release builds)
+pnpm run release:push         # Create tag vX.Y.Z on HEAD and push (starts release builds)
 # In parallel right after release:push:
 # Merge the green reconcile/vX.Y.Z PR and create the release heartbeat.
 ```
@@ -359,31 +359,31 @@ npm run release:push         # Create tag vX.Y.Z on HEAD and push (starts releas
 
 ```bash
 # 1. Preparation (reversible) on release/vX.Y.Z-beta.N:
-npm run release:prep:beta:patch  # Start the next patch beta line
+pnpm run release:prep:beta:patch  # Start the next patch beta line
 # or:
-npm run release:prep:beta:minor  # Start the next minor beta line
+pnpm run release:prep:beta:minor  # Start the next minor beta line
 # or for follow-up betas:
-npm run release:prep:beta:next   # Cut X.Y.Z-beta.2, beta.3, ...
+pnpm run release:prep:beta:next   # Cut X.Y.Z-beta.2, beta.3, ...
 
 # 2. Push the release branch and open the reconcile/vX.Y.Z-beta.N PR into main (do not merge it):
 git push -u origin HEAD
 # Wait for CI + Desktop Packages to pass and complete the pre-release dependency checks.
 
 # 3. After go-ahead, push the tag, merge the reconcile PR, and create the heartbeat:
-npm run release:push
+pnpm run release:push
 
 # Later, after soak, promote on release/vX.Y.Z:
-npm run release:prep:promote
+pnpm run release:prep:promote
 git push -u origin HEAD
 # Open the reconcile/vX.Y.Z PR into main (do not merge it).
 # Wait for CI + Desktop Packages and complete the pre-release dependency checks.
 # After go-ahead:
-npm run release:push
+pnpm run release:push
 # Merge the green reconcile/vX.Y.Z PR and create the release heartbeat in parallel.
 ```
 
 - Beta tags are published GitHub prereleases like `v0.1.41-beta.1`
-- Betas publish npm packages with `--tag beta`, so `npm install @getpaseo/cli@beta` opts in while plain `npm install @getpaseo/cli` stays on `latest`
+- Betas publish npm packages with `--tag beta`, so `pnpm add @getpaseo/cli@beta` opts in while plain `pnpm add @getpaseo/cli` stays on `latest`
 - The user-facing beta instructions, including the public TestFlight join link for the `Paseo Beta` group, live in `public-docs/updates.md` and its `zh-CN` pair. Update them when a beta path is added or removed.
 - Betas publish desktop assets and APKs for testing. They also build iOS, upload it to TestFlight, add it to the `Paseo Beta` external group, and submit it for Beta App Review. They do not submit mobile builds to the production stores.
 - `release:prep:promote` + `release:ship` creates a fresh stable tag like `v0.1.41`; the final release never reuses the beta tag
@@ -597,38 +597,38 @@ Use the EAS CLI from `packages/app/`:
 cd packages/app
 
 # Recent builds (newest first). Pipe to jq for status only.
-npx eas build:list --limit 8 --non-interactive --json | jq '.[] | {platform, status, appVersion, gitCommitHash}'
+pnpm exec eas build:list --limit 8 --non-interactive --json | jq '.[] | {platform, status, appVersion, gitCommitHash}'
 
 # Recent EAS workflow runs. This is the source of truth for submit/review jobs.
-npx eas workflow:runs --json | jq '.[] | {status, workflowName, trigger, gitCommitHash, startedAt, finishedAt}'
+pnpm exec eas workflow:runs --json | jq '.[] | {status, workflowName, trigger, gitCommitHash, startedAt, finishedAt}'
 
 # Filter by platform.
-npx eas build:list --platform ios --limit 5 --non-interactive --json
-npx eas build:list --platform android --limit 5 --non-interactive --json
+pnpm exec eas build:list --platform ios --limit 5 --non-interactive --json
+pnpm exec eas build:list --platform android --limit 5 --non-interactive --json
 
 # Inspect a specific build.
-npx eas build:view <build-id>
+pnpm exec eas build:view <build-id>
 
 # Inspect the full release workflow, including distribute_ios, submit_android,
 # and submit_ios_for_review.
-npx eas workflow:view <workflow-run-id> --json
+pnpm exec eas workflow:view <workflow-run-id> --json
 
 # Read submit/review job logs (also check for IOS_REVIEW_SKIPPED on green runs).
-npx eas workflow:logs <workflow-job-id> --all-steps --non-interactive
+pnpm exec eas workflow:logs <workflow-job-id> --all-steps --non-interactive
 
 # Stream logs for a build.
-npx eas build:view <build-id> --json | jq '.logFiles[]'
+pnpm exec eas build:view <build-id> --json | jq '.logFiles[]'
 
 # Check live App Store Connect review state + top 5 recent iOS TestFlight builds.
-npx eas workflow:run ios-review-status.yml
+pnpm exec eas workflow:run ios-review-status.yml
 
 # Submit a waiting TestFlight build once the review slot is free (default replace_in_review=false skips if still active).
-npx eas workflow:run resubmit-ios-review.yml
+pnpm exec eas workflow:run resubmit-ios-review.yml
 # Or force-replace an in-flight review for an urgent iOS hotfix:
-npx eas workflow:run resubmit-ios-review.yml -F app_version=0.18.1 -F app_build_version=18001999 -F replace_in_review=true
+pnpm exec eas workflow:run resubmit-ios-review.yml -F app_version=0.18.1 -F app_build_version=18001999 -F replace_in_review=true
 
 # Cancel an active in-flight iOS App Store review (pass expected_version to guard against version drift).
-npx eas workflow:run cancel-ios-review.yml -F expected_version=0.18.0
+pnpm exec eas workflow:run cancel-ios-review.yml -F expected_version=0.18.0
 ```
 
 A build's `gitCommitHash` must match the release tag commit. `status` walks through `NEW` → `IN_QUEUE` → `IN_PROGRESS` → `FINISHED` (or `ERRORED`/`CANCELED`). The EAS workflow run's `gitCommitHash` and `trigger` must also match the release tag.
@@ -644,9 +644,9 @@ For the `Release Mobile` EAS workflow, these jobs must pass:
 - `submit_android` — Android binary submitted to the Play Store
 - `upload_android_screenshots` — Google Play screenshots replaced from the repo
 
-Do not treat `build_ios: SUCCESS` or `distribute_ios: SUCCESS` as a completed iOS release. `submit_ios_for_review: FAILURE` means the iOS release is blocked even if the build is visible in TestFlight. Even when `submit_ios_for_review` passes, inspect its log with `npx eas workflow:logs <workflow-job-id> --all-steps --non-interactive` for `IOS_REVIEW_SKIPPED`. If App Store submission was skipped because an earlier version is already in flight, explicitly notify the maintainer with both the in-review version/state and the waiting TestFlight version/build so they can either let the current review finish and run `npx eas workflow:run resubmit-ios-review.yml` later, or replace it with `replace_in_review=true`.
+Do not treat `build_ios: SUCCESS` or `distribute_ios: SUCCESS` as a completed iOS release. `submit_ios_for_review: FAILURE` means the iOS release is blocked even if the build is visible in TestFlight. Even when `submit_ios_for_review` passes, inspect its log with `pnpm exec eas workflow:logs <workflow-job-id> --all-steps --non-interactive` for `IOS_REVIEW_SKIPPED`. If App Store submission was skipped because an earlier version is already in flight, explicitly notify the maintainer with both the in-review version/state and the waiting TestFlight version/build so they can either let the current review finish and run `pnpm exec eas workflow:run resubmit-ios-review.yml` later, or replace it with `replace_in_review=true`.
 
-To confirm the submission landed, inspect the EAS workflow with `npx eas workflow:view <workflow-run-id> --json`. App Store Connect (review state for the matching version/build) and the Play Console track are the final ground truth.
+To confirm the submission landed, inspect the EAS workflow with `pnpm exec eas workflow:view <workflow-run-id> --json`. App Store Connect (review state for the matching version/build) and the Play Console track are the final ground truth.
 
 ## Release completion and heartbeat
 
@@ -713,7 +713,7 @@ The GitHub Release body is populated automatically by the `Release Notes Sync` w
 
 **NEVER bump the version to fix a build problem.** New versions are reserved for meaningful product changes (features, fixes, improvements). Build/CI failures are fixed on the current version.
 
-If `NPM Release` fails after `npm run release:push` pushed the tag, fix the cause and rerun the failed workflow on the same tag. Do not move or force-push the `v*` tag, because `scripts/publish-release-packages.mjs` skips packages already visible on npm and resumes from the remaining packages. If a newer beta is already published, the script refuses an older beta retry to protect the `beta` dist-tag.
+If `NPM Release` fails after `pnpm run release:push` pushed the tag, fix the cause and rerun the failed workflow on the same tag. Do not move or force-push the `v*` tag, because `scripts/publish-release-packages.mjs` skips packages already visible on npm and resumes from the remaining packages. If a newer beta is already published, the script refuses an older beta retry to protect the `beta` dist-tag.
 
 For a manual Desktop or Android rebuild, dispatch the workflow from the release tag. The workflow and checked-out commit must match the tag. A code fix on `main` does not change the tagged source.
 
@@ -793,9 +793,9 @@ intentionally unavailable to desktop updater clients.
   commits `chore(release): cut <version>` without creating a tag. `release:push` creates and pushes
   the tag atomically after release-branch CI passes.
 - `release:push` refuses `main` and any branch outside `release/*`.
-- The npm `version` lifecycle regenerates F-Droid changelog files from `CHANGELOG.md` for stable releases only (`npm run fdroid:changelogs`) and stages them, so the release commit and tag carry them. Betas are a no-op. A stable run **aborts the release** if `CHANGELOG.md` has no entry for the version being cut — commit the changelog entry first. See [docs/android.md](android.md) for why these files are generated per ABI.
+- The `pnpm run version` script regenerates F-Droid changelog files from `CHANGELOG.md` for stable releases only (`pnpm run fdroid:changelogs`) and stages them, so the release commit and tag carry them. Betas are a no-op. A stable run **aborts the release** if `CHANGELOG.md` has no entry for the version being cut — commit the changelog entry first. See [docs/android.md](android.md) for why these files are generated per ABI.
 - `release:prepare` refreshes workspace `node_modules` links to prevent stale types.
-- `npm run dev:desktop` and `npm run build:desktop` target the Electron desktop package in `packages/desktop`.
+- `pnpm run dev:desktop` and `pnpm run build:desktop` target the Electron desktop package in `packages/desktop`.
 - `NPM Release` runs `scripts/publish-release-packages.mjs` for the pushed tag. It skips versions already visible on npm, retries transient registry errors, and waits for registry propagation. `release:ship` and `release:ship:beta` run `release:push`.
 - The website uses GitHub's latest published release API for download links, so published beta prereleases do not replace the stable download target.
 
@@ -1024,8 +1024,8 @@ Bullets within each section (Added, Changed, Fixed) follow this order:
 Run these checks from the repository root on the release commit before shipping a beta or stable release.
 Use Linux x64 so the audit includes the platform-specific dependencies that the CI job checked.
 
-1. Review changes to dependency versions, download URLs, and integrity hashes in `git diff <previous-release-tag> HEAD -- package-lock.json`.
-2. Install the exact dependencies from the release lockfile with `npm ci`.
+1. Review changes to dependency versions, download URLs, and integrity hashes in `git diff <previous-release-tag> HEAD -- pnpm-lock.yaml`.
+2. Install the exact dependencies from the release lockfile with `pnpm install --frozen-lockfile`.
 3. Run `npm audit signatures`. Investigate failures before shipping. See [Dependency signature audit](development.md#dependency-signature-audit) for help.
 
 Checking signatures and reviewing the lockfile diff reduce the risk of shipping compromised dependencies.
@@ -1057,9 +1057,9 @@ Every entry covers `previous stable release → release source`: first beta, lat
 - [ ] Every PR in the release range has been opened, and its full description and every linked issue have been read before drafting the changelog
 - [ ] Fold this beta into the series' single `CHANGELOG.md` entry (heading `## X.Y.Z-beta.N - YYYY-MM-DD`, previous stable → release source), review it against the changelog policy, get approval, and commit it with its [`CHANGELOG.zh-CN.md` translation](#changelog-translations) before running `release:prep:*`
 - [ ] The diff from the previous stable to the resolved release source is classified as patch or minor, with the target version and rationale approved
-- [ ] `npm run release:prep:beta:patch`, `release:prep:beta:minor`, or `release:prep:beta:next` created the version commit on `release/vX.Y.Z-beta.N` without a tag, and the pushed branch passed `CI` and `Desktop Packages` before shipping (never relying on `main` CI), with the unmerged reconcile PR opened right after the branch push
+- [ ] `pnpm run release:prep:beta:patch`, `release:prep:beta:minor`, or `release:prep:beta:next` created the version commit on `release/vX.Y.Z-beta.N` without a tag, and the pushed branch passed `CI` and `Desktop Packages` before shipping (never relying on `main` CI), with the unmerged reconcile PR opened right after the branch push
 - [ ] Complete the [pre-release dependency checks](#pre-release-dependency-checks) on the release commit
-- [ ] After go-ahead, `npm run release:push` pushed the `vX.Y.Z-beta.N` tag without triggering a second CI run, while `NPM Release`, the merge of the green `reconcile/vX.Y.Z-beta.N` PR, and the release heartbeat started in parallel
+- [ ] After go-ahead, `pnpm run release:push` pushed the `vX.Y.Z-beta.N` tag without triggering a second CI run, while `NPM Release`, the merge of the green `reconcile/vX.Y.Z-beta.N` PR, and the release heartbeat started in parallel
 - [ ] All seven `@getpaseo/*` npm packages show the version under the `beta` dist-tag, not `latest`
 - [ ] The GitHub prerelease was published only after the three beta manifests were uploaded, and it has the changelog body and every expected macOS, Linux, Windows, and Android APK asset
 - [ ] GitHub `Desktop Release` workflow for the `v*-beta.N` tag is green
@@ -1081,9 +1081,9 @@ Every entry covers `previous stable release → release source`: first beta, lat
 - [ ] Update `CHANGELOG.md` with user-facing release notes (features, fixes, not refactors). Promotion renames the series' `## X.Y.Z-beta.N` entry to `## X.Y.Z - YYYY-MM-DD` and re-checks it covers the full release. Commit the matching [`CHANGELOG.zh-CN.md` entry](#changelog-translations) with it
 - [ ] Verify the changelog heading follows strict `## X.Y.Z - YYYY-MM-DD` format
 - [ ] Ensure local format, lint, and typecheck pass and the working tree is clean before running `release:prep:*`
-- [ ] `npm run release:prep:patch`, `release:prep:minor`, or `release:prep:promote` created the version commit on `release/vX.Y.Z` without a tag, and the pushed branch passed `CI` and `Desktop Packages` before shipping (never relying on `main` CI), with the unmerged reconcile PR opened right after the branch push
+- [ ] `pnpm run release:prep:patch`, `release:prep:minor`, or `release:prep:promote` created the version commit on `release/vX.Y.Z` without a tag, and the pushed branch passed `CI` and `Desktop Packages` before shipping (never relying on `main` CI), with the unmerged reconcile PR opened right after the branch push
 - [ ] Complete the [pre-release dependency checks](#pre-release-dependency-checks) on the release commit
-- [ ] After go-ahead, `npm run release:push` pushed the `vX.Y.Z` tag without triggering a second CI run, while `NPM Release`, the merge of the green `reconcile/vX.Y.Z` PR, and the release heartbeat started in parallel
+- [ ] After go-ahead, `pnpm run release:push` pushed the `vX.Y.Z` tag without triggering a second CI run, while `NPM Release`, the merge of the green `reconcile/vX.Y.Z` PR, and the release heartbeat started in parallel
 - [ ] All seven `@getpaseo/*` npm packages show `latest` at the new stable, and `beta` at the new stable too unless an active newer beta holds `beta`
 - [ ] The GitHub Release was published only after the three stable manifests were uploaded, and it has the changelog body and every expected macOS, Linux, Windows, and Android APK asset
 - [ ] GitHub `Desktop Release` workflow for the `v*` tag is green

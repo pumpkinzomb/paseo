@@ -22,11 +22,11 @@ interface CliOptions {
 
 function usage(): string {
   return [
-    "Usage: npm run speech:transcribe:local -- <wavPath> [--out <outPath>] [--model <modelId>] [--models-dir <dir>]",
+    "Usage: pnpm run speech:transcribe:local <wavPath> [--out <outPath>] [--model <modelId>] [--models-dir <dir>]",
     "",
     "Examples:",
-    "  npm run speech:transcribe:local -- ./sample.wav",
-    "  npm run speech:transcribe:local -- ./sample.wav --out ./tmp/sample.transcript.txt",
+    "  pnpm run speech:transcribe:local ./sample.wav",
+    "  pnpm run speech:transcribe:local ./sample.wav --out ./tmp/sample.transcript.txt",
     "",
     "Env fallbacks:",
     "  PASEO_LOCAL_MODELS_DIR",
@@ -145,7 +145,7 @@ async function main(): Promise<void> {
   try {
     if (!runtime.sttService) {
       throw new Error(
-        "Local STT service is unavailable. Check model files or run `npm run speech:download -- --model " +
+        "Local STT service is unavailable. Check model files or run `pnpm run speech:download --model " +
           options.model +
           "`.",
       );

@@ -110,12 +110,12 @@ paseo workspace create --isolation local --path ~/dev/my-app-feature
 ```json
 {
   "worktree": {
-    "setup": "npm ci",
+    "setup": "pnpm install --frozen-lockfile",
     "teardown": "rm -rf .cache"
   },
   "scripts": {
     "test": { "command": "npm test" },
-    "web": { "command": "npm run dev", "type": "service", "port": 3000 }
+    "web": { "command": "pnpm run dev", "type": "service", "port": 3000 }
   }
 }
 ```
@@ -129,8 +129,8 @@ paseo workspace create --isolation local --path ~/dev/my-app-feature
 ```json
 {
   "worktree": {
-    "setup": "npm ci\nnpm run db:migrate",
-    "teardown": "npm run db:drop || true"
+    "setup": "pnpm install --frozen-lockfile\nnpm run db:migrate",
+    "teardown": "pnpm run db:drop || true"
   }
 }
 ```
@@ -164,8 +164,8 @@ teardown 的所有命令共用一分钟的时限。用 `teardownTimeoutMs` 修�
 {
   "scripts": {
     "test": { "command": "npm test" },
-    "lint": { "command": "npm run lint" },
-    "generate": { "command": "npm run codegen" }
+    "lint": { "command": "pnpm run lint" },
+    "generate": { "command": "pnpm run codegen" }
   }
 }
 ```
@@ -177,12 +177,12 @@ teardown 的所有命令共用一分钟的时限。用 `teardownTimeoutMs` 修�
   "scripts": {
     "web": {
       "type": "service",
-      "command": "npm run dev -- --port $PASEO_PORT",
+      "command": "pnpm run dev --port $PASEO_PORT",
       "port": 3000
     },
     "api": {
       "type": "service",
-      "command": "npm run api -- --port $PASEO_PORT"
+      "command": "pnpm run api --port $PASEO_PORT"
     }
   }
 }

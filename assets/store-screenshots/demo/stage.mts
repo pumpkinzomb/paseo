@@ -1,6 +1,6 @@
 // Stages the demo host used for store screenshots.
 //
-//   npx tsx assets/store-screenshots/demo/stage.mts
+//   pnpm exec tsx assets/store-screenshots/demo/stage.mts
 //
 // Starts an in-process daemon on DEMO_PORT (default 7791) with scripted Claude
 // Code and Codex clients, adds a local clone of this repository as the `paseo`
@@ -39,7 +39,7 @@ function run(cwd: string, command: string): string {
 
 async function prepareRepos(): Promise<void> {
   // A fresh clone each run: worktrees from an earlier run stay registered in it.
-  // Worktree setup (npm ci, builds) is dropped so new worktrees open instantly.
+  // Worktree setup (pnpm install --frozen-lockfile, builds) is dropped so new worktrees open instantly.
   const paseo = path.join(codeRoot, "paseo");
   await rm(paseo, { recursive: true, force: true });
   await mkdir(codeRoot, { recursive: true });
@@ -142,7 +142,7 @@ async function main(): Promise<void> {
           name: "shell",
           detail: {
             type: "shell",
-            command: "npm run release:beta",
+            command: "pnpm run release:beta",
             output: "Tagged v0.14.0-beta.1\n",
             exitCode: 0,
           },
@@ -233,7 +233,7 @@ async function main(): Promise<void> {
         {
           kind: "running-tool",
           name: "shell",
-          detail: { type: "shell", command: "npx vitest run packages/app/src/keyboard" },
+          detail: { type: "shell", command: "pnpm exec vitest run packages/app/src/keyboard" },
         },
       ],
     },
@@ -305,7 +305,7 @@ async function main(): Promise<void> {
           name: "Bash",
           detail: {
             type: "shell",
-            command: "npm run test --workspace=@getpaseo/app -- i18n",
+            command: "pnpm --filter @getpaseo/app run test i18n",
             output: "Test Files  3 passed (3)\n     Tests  41 passed (41)\n",
             exitCode: 0,
           },
@@ -410,7 +410,7 @@ async function main(): Promise<void> {
   const clientDiff = git(cwd, "diff", "--", "packages/client/src/daemon-client.ts");
   const vitest = run(
     cwd,
-    "npx vitest run packages/client/src/connection/reconnect-delay.test.ts",
+    "pnpm exec vitest run packages/client/src/connection/reconnect-delay.test.ts",
   ).replace(/^ RUN .*\n/m, "");
   const readExcerpt = run(cwd, "sed -n '7067,7086p' packages/client/src/daemon-client.ts");
   await agent({
@@ -483,7 +483,7 @@ async function main(): Promise<void> {
           name: "Bash",
           detail: {
             type: "shell",
-            command: "npx vitest run packages/client/src/connection/reconnect-delay.test.ts",
+            command: "pnpm exec vitest run packages/client/src/connection/reconnect-delay.test.ts",
             output: vitest,
             exitCode: 0,
           },
@@ -524,7 +524,7 @@ async function main(): Promise<void> {
     for (const line of [
       "git status --short",
       "cd packages/client",
-      "npx vitest run reconnect --reporter=tree",
+      "pnpm exec vitest run reconnect --reporter=tree",
     ]) {
       client.sendTerminalInput(terminalId, { type: "input", data: `${line}\r` });
       await pause(4000);

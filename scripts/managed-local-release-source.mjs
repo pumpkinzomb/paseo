@@ -153,8 +153,14 @@ export async function verifyLocalElectronDist(root) {
 }
 
 // A prepared dependency tree is required. These are fixed production build
-// launches, no npm install, new dependency acquisition or runtime start.
-export async function buildManagedProductionInputs({ root, plan, approvalToken, ownedAttempt, diagnostics }) {
+// launches, no dependency installation, new dependency acquisition or runtime start.
+export async function buildManagedProductionInputs({
+  root,
+  plan,
+  approvalToken,
+  ownedAttempt,
+  diagnostics,
+}) {
   if (!/^[a-f0-9]{32}$/.test(approvalToken) || plan.root !== root)
     throw Error("Production build requires the exact isolated lab plan");
   const lab = await verifyManagedSigningAttempt(root, ownedAttempt);

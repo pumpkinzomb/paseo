@@ -19,7 +19,7 @@ Paseo 是一个 Agent 开发环境，用于运行编程 Agent、编辑文件、�
 适用于无界面的机器、开发机，或任何你想在没有桌面界面的情况下运行 daemon 的场景：
 
 ```bash
-npm install -g @getpaseo/cli
+pnpm add -g @getpaseo/cli
 paseo
 ```
 

@@ -3,7 +3,7 @@
 TypeScript SDK for building integrations on top of a Paseo daemon.
 
 ```bash
-npm install @getpaseo/client
+pnpm add @getpaseo/client
 ```
 
 ```ts

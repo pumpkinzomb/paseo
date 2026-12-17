@@ -1,5 +1,5 @@
 // Regenerate from the repo root after upgrading lucide-react-native:
-//   npm run generate:lucide-icon-names --workspace=@getpaseo/app
+//   pnpm --filter @getpaseo/app run generate:lucide-icon-names
 import { writeFileSync } from "node:fs";
 import { lucideBaseNames, readLucideBarrel } from "./lucide-icon-names.mjs";
 

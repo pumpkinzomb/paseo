@@ -17,7 +17,7 @@ OpenCode is built into Paseo and enabled by default.
 1. Install [OpenCode](https://opencode.ai/) on your daemon host:
 
    ```bash
-   npm install -g opencode-ai
+   pnpm add -g opencode-ai
    ```
 
 2. Connect OpenCode to a model provider, and make sure that `opencode` runs in a terminal.

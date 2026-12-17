@@ -872,7 +872,7 @@
       "free": "免费",
       "openSource": "/ Apache 2.0",
       "getStarted": "开始使用",
-      "operateHub": "通过 <code>npx @getpaseo/hub</code> 或 Docker Compose 运行",
+      "operateHub": "通过 <code>pnpm dlx @getpaseo/hub</code> 或 Docker Compose 运行",
       "allSources": "GitHub、Linear、Slack、Discord、定时任务与 webhook",
       "managedSources": "GitHub、Linear、Slack、Discord、定时任务与 webhook",
       "ownApps": "由你创建和控制的 Provider 应用",
@@ -896,7 +896,7 @@
       "separateAnswer1": "daemon 保持为单台机器上的单一进程。Hub 通过与应用和 CLI 相同的 RPC 与 daemon 通信，所以任何人都可以基于 Paseo 构建自己的服务。",
       "separateAnswer2": "Hub 的职责也不同。它接收公网 webhook、管理团队访问并以多租户方式运行，这些都不属于单机 daemon。",
       "selfHostQuestion": "我可以自己运行吗？",
-      "selfHostAnswer": "可以。运行 <code>npx @getpaseo/hub</code> 或使用 Docker Compose 启动，然后在浏览器中完成设置。Apache 2.0 源代码在 <github>GitHub</github> 上，生产部署请参阅<guide>自托管指南</guide>。",
+      "selfHostAnswer": "可以。运行 <code>pnpm dlx @getpaseo/hub</code> 或使用 Docker Compose 启动，然后在浏览器中完成设置。Apache 2.0 源代码在 <github>GitHub</github> 上，生产部署请参阅<guide>自托管指南</guide>。",
       "needQuestion": "运行它需要什么？",
       "needAnswer": "需要 Node.js 或 Docker，以及一个正在运行的 Paseo daemon。Hub 会引导你连接 daemon 和 Provider 应用。",
       "hostedQuestion": "有托管版本吗？",
@@ -913,7 +913,7 @@
       "plannedSharing": "在团队内共享设置和技能",
       "plannedIntegrations": "更多 Provider 集成",
       "accessQuestion": "如何开始使用？",
-      "accessAnswer": "运行 <code>npx @getpaseo/hub</code> 自托管 Hub，或<hosted>登录托管版 Hub</hosted> 获取免费账户。需要更多运行次数或席位时，可在 Hub 内的账单页面升级。"
+      "accessAnswer": "运行 <code>pnpm dlx @getpaseo/hub</code> 自托管 Hub，或<hosted>登录托管版 Hub</hosted> 获取免费账户。需要更多运行次数或席位时，可在 Hub 内的账单页面升级。"
     }
   },
   "changelog": {

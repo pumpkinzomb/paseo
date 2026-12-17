@@ -36,7 +36,7 @@ The package keeps the npm tarball's layout, including its build output:
 - Upstream's Gradle, CMake and CocoaPods scripts detect upstream's own monorepo by the paths `packages/core` and a root `vendor/`. Do not add either path to this repository.
 - `postinstall.mjs` downloads the tree-sitter grammars into the ignored `cpp/highlight/vendor/grammars` and `vendor/tree-sitter`, and downloads RaTeX into `ios/vendor` when `enableMath` is true (unless `PASEO_FDROID_BUILD=1`). The `enriched-markdown` block in `packages/app/package.json` chooses the languages and enables native math.
 
-CI does not build native code or run the fork's Robolectric suites. Run `npm run test:android --workspace=@getpaseo/app` for Android changes. Native changes require a client rebuild; JavaScript refresh cannot enable compiled grammars.
+CI does not build native code or run the fork's Robolectric suites. Run `pnpm --filter @getpaseo/app run test:android` for Android changes. Native changes require a client rebuild; JavaScript refresh cannot enable compiled grammars.
 
 Some fork changes are backports. A sync past the upstream version drops them in favour of upstream's code:
 

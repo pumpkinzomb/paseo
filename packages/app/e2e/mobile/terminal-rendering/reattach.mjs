@@ -49,7 +49,7 @@ function ad(...args) {
 }
 
 function paseo(...args) {
-  return execFileSync("npm", ["run", "-s", "cli", "--", ...args, "--host", host], {
+  return execFileSync("pnpm", ["--silent", "run", "cli", ...args, "--host", host], {
     cwd: resolve(import.meta.dirname, "../../../../.."),
     encoding: "utf8",
   });

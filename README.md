@@ -109,7 +109,7 @@ To connect from your phone, open **Settings → your host → Pair Device**.
 For a server, a VM, or any machine without the desktop app. Install the CLI and start the daemon:
 
 ```bash
-npm install -g @getpaseo/cli
+pnpm add -g @getpaseo/cli
 paseo
 ```
 
@@ -183,7 +183,7 @@ See the [SDK quickstart](https://paseo.sh/docs/sdk/quickstart), [recipes](https:
 Skills teach your agent to use Paseo to orchestrate other agents.
 
 ```bash
-npx skills add getpaseo/paseo
+pnpm dlx skills add getpaseo/paseo
 ```
 
 Then use them in any agent conversation:
@@ -207,19 +207,19 @@ Common commands:
 
 ```bash
 # run all local dev services
-npm run dev
+pnpm run dev
 
 # run individual surfaces
-npm run dev:server
-npm run dev:app
-npm run dev:desktop
-npm run dev:website
+pnpm run dev:server
+pnpm run dev:app
+pnpm run dev:desktop
+pnpm run dev:website
 
 # build the server stack
-npm run build:server
+pnpm run build:server
 
 # repo-wide checks
-npm run typecheck
+pnpm run typecheck
 ```
 
 ## Support Paseo

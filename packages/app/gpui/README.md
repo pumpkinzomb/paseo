@@ -11,10 +11,10 @@ Start from the repository's [development setup](../../../docs/development.md).
 A fresh checkout needs the root dependencies and workspace build outputs:
 
 ```sh
-npm ci
-npm run build:server
-npm run gpui:install
-EXPO_PUBLIC_LOCAL_DAEMON=localhost:6768 npm run dev:gpui
+pnpm install --frozen-lockfile
+pnpm run build:server
+pnpm run gpui:install
+EXPO_PUBLIC_LOCAL_DAEMON=localhost:6768 pnpm run dev:gpui
 ```
 
 Use an already-running compatible daemon and replace `localhost:6768` with its
@@ -39,7 +39,7 @@ were included.
 ## Build a macOS test DMG
 
 On an Apple Silicon Mac, install the dependencies above plus Xcode, CMake, and
-Ninja. From the repository root, after `npm run gpui:install`:
+Ninja. From the repository root, after `pnpm run gpui:install`:
 
 ```sh
 gpui_repo_root="$PWD"
@@ -116,7 +116,7 @@ Existing Paseo RootApp + Expo Router + state/client/plugin code
 Existing Paseo client <-- WebSocket --> separately running Node daemon
 ```
 
-The separate npm project is deliberate: the selected runtime uses RN 0.87.1,
+The separate pnpm project is deliberate: the selected runtime uses RN 0.87.1,
 while Paseo's mobile app uses RN 0.86.3. Metro redirects native dependencies to
 that installation and resolves the rest from the app. This avoids changing the
 mobile dependency baseline just to try another renderer. It also creates a
@@ -138,7 +138,7 @@ controlled CPU, memory, startup, or frame-time results against these alternative
 
 | Area                                                                   | Why it is here                                                                                                                                                                                                                                                                                                                                      |
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/app/gpui/package.json` and `package-lock.json`               | Pinned tarballs from a [getpaseo/react-native-gpui](https://github.com/getpaseo/react-native-gpui/releases) release (`paseo-*`) for `@react-native-gpui/{cli,codegen,core,driver,hermes,v8}` and the seven `@react-native-gpui/*` modules (Hermes stays installed for `@react-native-gpui/worklets` headers while V8 14.6 is the active JS engine). |
+| `packages/app/gpui/package.json` and `pnpm-lock.yaml`                  | Pinned tarballs from a [getpaseo/react-native-gpui](https://github.com/getpaseo/react-native-gpui/releases) release (`paseo-*`) for `@react-native-gpui/{cli,codegen,core,driver,hermes,v8}` and the seven `@react-native-gpui/*` modules (Hermes stays installed for `@react-native-gpui/worklets` headers while V8 14.6 is the active JS engine). |
 | `packages/app/gpui/desktop/Cargo.lock`                                 | Pins Rust crates for the desktop shell (`../node_modules/@react-native-gpui/core/ReactGpui/...` path dependencies).                                                                                                                                                                                                                                 |
 | `desktop/`, `index.js`, `routes.js`, Metro/Babel config, root launcher | Register the full app, select the native runtime, compile native services, and bundle the actual route graph. The explicit route context prevents an apparently successful build with no app routes.                                                                                                                                                |
 | `adapters/`                                                            | Desktop implementations of npm packages used by the app, plus explicit unavailable-capability implementations for mobile packages. Limited ports, not complete replacements for Expo/Unistyles. App-module overrides live next to the shared files as `.gpui.ts` / `.gpui.tsx`.                                                                     |
@@ -150,11 +150,11 @@ controlled CPU, memory, startup, or frame-time results against these alternative
 To build Paseo against a local checkout of `getpaseo/react-native-gpui` instead of the pinned release:
 
 ```sh
-npm run gpui:install -- --local /path/to/react-native-gpui
+pnpm run gpui:install --local /path/to/react-native-gpui
 ```
 
-You can also pass the path via `PASEO_GPUI_LOCAL=/path/to/react-native-gpui npm run gpui:install`.
-This installs locked dependencies and the seven `@react-native-gpui/*` modules from the release, then packs `@react-native-gpui/{cli,codegen,core,hermes,v8}` from the local checkout into `packages/app/gpui/node_modules/@react-native-gpui/` without modifying `package.json` or `package-lock.json`. Re-run the same command after editing the fork, then rebuild (`npm run build:gpui` or `npm run dev:gpui`). Run `npm run gpui:install` without `--local` to restore the release packages.
+You can also pass the path via `PASEO_GPUI_LOCAL=/path/to/react-native-gpui pnpm run gpui:install`.
+This installs locked dependencies and the seven `@react-native-gpui/*` modules from the release, then packs `@react-native-gpui/{cli,codegen,core,hermes,v8}` from the local checkout into `packages/app/gpui/node_modules/@react-native-gpui/` without modifying `package.json` or `pnpm-lock.yaml`. Re-run the same command after editing the fork, then rebuild (`pnpm run build:gpui` or `pnpm run dev:gpui`). Run `pnpm run gpui:install` without `--local` to restore the release packages.
 
 GPUI remains a pinned Cargo git dependency. Prebuilt V8 binaries (`libv8.so` / `libv8.dylib` and headers) are fetched and SHA-256 verified by `@react-native-gpui/v8/scripts/fetch-binaries.mjs`, and the C++ runtime is built or fetched when needed.
 
@@ -231,9 +231,9 @@ and `lint`, while `packages/app/gpui/adapters/` is excluded from the mobile
 TypeScript project.
 
 ```sh
-npm run typecheck
-npm run lint
-npm run format:check
+pnpm run typecheck
+pnpm run lint
+pnpm run format:check
 ```
 
 For the native UI regression, use a daemon with an existing workspace and build
@@ -241,7 +241,7 @@ with the driver. Run the native app on an isolated display when testing on a
 machine in use:
 
 ```sh
-EXPO_PUBLIC_LOCAL_DAEMON=localhost:6768 npm run build:gpui -- --features test-driver,visual-capture
+EXPO_PUBLIC_LOCAL_DAEMON=localhost:6768 pnpm run build:gpui --features test-driver,visual-capture
 RN_GPUI_TEST_DRIVER=1 RN_GPUI_TEST_DRIVER_TOKEN=local-test \
 RN_GPUI_DEV_MODE=0 RN_GPUI_BUNDLE="$PWD/.artifacts/gpui/paseo.bundle" \
 RN_GPUI_ASSETS_DIR="$PWD/.artifacts/gpui/assets/assets" \
@@ -253,7 +253,7 @@ Use the printed `RN_GPUI_TEST_DRIVER_PORT` in another shell:
 
 ```sh
 PASEO_GPUI_TEST_URL=ws://127.0.0.1:PORT PASEO_GPUI_TEST_TOKEN=local-test \
-npx vitest run packages/app/gpui/native.test.ts --bail=1
+pnpm exec vitest run packages/app/gpui/native.test.ts --bail=1
 ```
 
 Without a driver URL the test is skipped. The default suite restores drafts and
@@ -270,7 +270,7 @@ private workspace contents as QA.
 inside `xvfb-run` and drive the UI by `@eN` ref or `#testID`:
 
 ```sh
-AGENT_GPUI="npx --prefix packages/app/gpui agent-gpui --session paseo-qa"
+AGENT_GPUI="pnpm --dir packages/app/gpui exec agent-gpui --session paseo-qa"
 xvfb-run -a -s '-screen 0 2560x1600x24' sh -c "
   set -e
   trap '$AGENT_GPUI close >/dev/null 2>&1 || true' EXIT
@@ -330,7 +330,7 @@ On macOS, test WebSocket cleanup against a compiled native executable:
 
 ```sh
 PASEO_GPUI_TEST_BINARY="/absolute/path/to/react-native-gpui-paseo-gpui" \
-npx vitest run packages/app/gpui/websocket.native.test.ts --bail=1
+pnpm exec vitest run packages/app/gpui/websocket.native.test.ts --bail=1
 ```
 
 This opens an isolated native window and uses a loopback peer for 128 rejected
@@ -358,7 +358,7 @@ WebSocket test, and no daemon:
 
 ```sh
 PASEO_GPUI_TEST_BINARY="/absolute/path/to/react-native-gpui-paseo-gpui" \
-npx vitest run packages/app/gpui/relay.native.test.ts --bail=1
+pnpm exec vitest run packages/app/gpui/relay.native.test.ts --bail=1
 ```
 
 The first run bundles the whole app and takes several minutes. In tests in this

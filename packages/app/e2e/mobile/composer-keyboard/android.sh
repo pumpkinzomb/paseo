@@ -158,7 +158,7 @@ cleanup
 mkdir -p "${STATE_DIR}" "${ARTIFACTS_DIR}"
 
 workspaces_json="$(env -u PASEO_CALLER_AGENT_ID -u PASEO_AGENT_ID -u PASEO_WORKSPACE_ID \
-  npm run --silent cli -- workspace ls --json --host "${DAEMON_HOST}")"
+  pnpm --silent run cli workspace ls --json --host "${DAEMON_HOST}")"
 workspace_id="$(node -e '
   const workspaces = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
   const cwd = process.argv[1];
@@ -183,7 +183,7 @@ ad wait 'id="message-input-root"' 90000
 # The compact header names the workspace, not the agent, so the chat waits below find
 # the fixture by its prompt bubble.
 run_json="$(env -u PASEO_CALLER_AGENT_ID -u PASEO_AGENT_ID -u PASEO_WORKSPACE_ID \
-  npm run --silent cli -- run "${AGENT_TITLE}" \
+  pnpm --silent run cli run "${AGENT_TITLE}" \
   --background \
   --title "${AGENT_TITLE}" \
   --provider mock \

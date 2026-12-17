@@ -42,8 +42,8 @@ This is the section I read most carefully. I need to see that *you* tested this,
 
 - [ ] Plugin changes follow the [SDK import boundaries](../docs/plugins.md#sdk-import-boundaries) (if applicable)
 - [ ] One focused change
-- [ ] `npm run typecheck` passes
-- [ ] `npm run lint` passes
-- [ ] `npm run format` passes
+- [ ] `pnpm run typecheck` passes
+- [ ] `pnpm run lint` passes
+- [ ] `pnpm run format` passes
 - [ ] QA evidence
 - [ ] Tests added or updated where it made sense

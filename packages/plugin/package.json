@@ -77,7 +77,7 @@
     "clean": "node ../../scripts/clean-package-dist.mjs",
     "build": "tsc -p tsconfig.json --incremental false",
     "build:clean": "pnpm run clean && pnpm run build",
-    "prepack": "npm run build:clean",
+    "prepack": "pnpm run build:clean",
     "typecheck": "tsgo --noEmit && pnpm run typecheck:examples",
     "test": "vitest run",
     "typecheck:examples": "pnpm --dir ../../plugin-examples/markdown-panel --ignore-workspace install --frozen-lockfile --ignore-scripts && tsgo -p tsconfig.examples.json --noEmit"

@@ -25,7 +25,7 @@ The session-open callback also runs when an agent resumes or reloads. After chan
 agent's labels, call `paseo.agents.ref(id).reload()` to apply the selection immediately. This
 interrupts a running turn. `refresh()` reads the agent snapshot without reopening its session.
 
-From the repository root, `npm run typecheck` includes this example. Outside this repository,
+From the repository root, `pnpm run typecheck` includes this example. Outside this repository,
 use `paseo plugin init` to create the package and TypeScript setup, then copy `index.server.ts`
 and the manifest into that project.
 

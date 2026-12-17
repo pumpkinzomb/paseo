@@ -170,20 +170,14 @@ export async function startIsolatedHostDaemon(
       `${JSON.stringify({ private: true })}\n`,
     );
     try {
-      const npmCli = process.env.npm_execpath;
-      if (!npmCli || path.basename(npmCli).toLowerCase() !== "npm-cli.js") {
-        throw new Error(
-          "Published-version E2E requires npm_execpath from npm. Start it through `npm run test:e2e`.",
-        );
-      }
+      const pnpmCli = path.resolve(__dirname, "../../../../../scripts/task-pnpm.mjs");
       execFileSync(
         process.execPath,
         [
-          npmCli,
-          "install",
-          "--no-audit",
-          "--no-fund",
-          "--no-package-lock",
+          pnpmCli,
+          "--ignore-workspace",
+          "add",
+          "--config.node-linker=hoisted",
           `@getpaseo/server@${options.publishedVersion}`,
         ],
         { cwd: publishedPackageRoot, stdio: "ignore" },

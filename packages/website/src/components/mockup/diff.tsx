@@ -418,7 +418,7 @@ export const REVIEW_DIFF_ROWS: DiffRow[] = [
   {
     kind: "line",
     n: "95",
-    text: '  { id: "terminal", label: "npm run dev", icon: <SquareTerminal /> },',
+    text: '  { id: "terminal", label: "pnpm run dev", icon: <SquareTerminal /> },',
     mark: "add",
   },
   {

@@ -52,12 +52,12 @@ v0.1.92-beta.3
 
 ### 如何加入测试版渠道 {#how-to-join-the-beta-channel}
 
-| 平台          | 获取测试版的方式                                                                                 |
-| ------------- | ------------------------------------------------------------------------------------------------ |
-| iOS 和 iPadOS | 加入 [Paseo TestFlight 测试版](https://testflight.apple.com/join/Y5HpSQjJ)。                     |
-| Android       | 从 [GitHub releases 页面](https://github.com/getpaseo/paseo/releases)的预发布版本下载 APK。      |
-| 桌面端        | 打开 **设置 → 关于**，在 **发布通道** 下选择 **Beta**。                                          |
-| CLI           | 运行 `npm install -g @getpaseo/cli@beta`。直接运行 `npm install -g @getpaseo/cli` 仍使用稳定版。 |
+| 平台          | 获取测试版的方式                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------- |
+| iOS 和 iPadOS | 加入 [Paseo TestFlight 测试版](https://testflight.apple.com/join/Y5HpSQjJ)。                |
+| Android       | 从 [GitHub releases 页面](https://github.com/getpaseo/paseo/releases)的预发布版本下载 APK。 |
+| 桌面端        | 打开 **设置 → 关于**，在 **发布通道** 下选择 **Beta**。                                     |
+| CLI           | 运行 `pnpm add -g @getpaseo/cli@beta`。直接运行 `pnpm add -g @getpaseo/cli` 仍使用稳定版。  |
 
 在桌面应用中选择 **Beta** 后，应用就会检查测试版更新。
 

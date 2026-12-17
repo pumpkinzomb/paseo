@@ -56,7 +56,7 @@ import {
 } from "@/utils/host-routes";
 import { getServerId } from "../support/helpers/server-id";
 
-const updatedSetup = ["npm install", "npm run build"];
+const updatedSetup = ["pnpm install", "pnpm run build"];
 
 // Smallest valid square PNG the daemon will accept as a custom project icon.
 const PNG_1X1 = Buffer.from([
@@ -82,7 +82,7 @@ const initialPaseoConfig = {
   },
   scripts: {
     dev: {
-      command: "npm run dev",
+      command: "pnpm run dev",
       type: "server",
       port: 3000,
       customScriptField: "preserved",

@@ -56,7 +56,7 @@
     "build": "pnpm --filter @getpaseo/protocol run build && pnpm --filter @getpaseo/relay run build && pnpm run build:only",
     "build:only": "tsc -p tsconfig.json --incremental false",
     "build:clean": "pnpm run clean && pnpm run build",
-    "prepack": "npm run build:clean",
+    "prepack": "pnpm run build:clean",
     "typecheck": "tsgo --noEmit",
     "typecheck:examples": "tsgo -p tsconfig.examples.json --noEmit",
     "test": "vitest run",

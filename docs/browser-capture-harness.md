@@ -26,27 +26,27 @@ It validates the compositor behavior that unit tests cannot see:
 Run it with the repo Electron:
 
 ```bash
-npm run capture-harness --workspace=@getpaseo/desktop
+pnpm --filter @getpaseo/desktop run capture-harness
 ```
 
 Build the desktop main process before the automation group so its production guest
 preload is available:
 
 ```bash
-npm run build:main --workspace=@getpaseo/desktop
-PASEO_CAPTURE_HARNESS_GROUP=automation npm run capture-harness --workspace=@getpaseo/desktop
+pnpm --filter @getpaseo/desktop run build:main
+PASEO_CAPTURE_HARNESS_GROUP=automation pnpm --filter @getpaseo/desktop run capture-harness
 ```
 
 Run the persistent browser profile fixture with:
 
 ```bash
-PASEO_CAPTURE_HARNESS_GROUP=browser-profile npm run capture-harness --workspace=@getpaseo/desktop
+PASEO_CAPTURE_HARNESS_GROUP=browser-profile pnpm --filter @getpaseo/desktop run capture-harness
 ```
 
 On macOS, test native titlebar dragging after scrolling with:
 
 ```bash
-PASEO_CAPTURE_HARNESS_GROUP=titlebar-drag npm run capture-harness --workspace=@getpaseo/desktop
+PASEO_CAPTURE_HARNESS_GROUP=titlebar-drag pnpm --filter @getpaseo/desktop run capture-harness
 ```
 
 This group needs Xcode Command Line Tools and Accessibility permission for the
@@ -90,7 +90,7 @@ including fresh, settled, 75-second soak, multi-tab, viewport, and full-page che
 PNG sizes may be device-pixel scaled; on a Retina display the 1280x800 logical viewport
 is usually saved as 2560x1600.
 
-The existing `npm run test:e2e:browser-tabs --workspace=@getpaseo/desktop` journey
+The existing `pnpm --filter @getpaseo/desktop run test:e2e:browser-tabs` journey
 verifies that a hidden window stops guest animation, captures fresh viewport pixels,
 and resumes animation after restoring the window. Its artifacts include the screenshot
 and animation measurements. Full-page content correctness remains separately tracked in

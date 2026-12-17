@@ -2229,7 +2229,7 @@ function createToolCatalog(
       {
         title: "Ensure dependencies for this task",
         description:
-          "Prepare or verify your own registered task checkout, not a task supervised from another session. Joins in-flight setup, then makes at most one native retry using the verified project donor or the supported offline npm or pinned pnpm path. If preparing, do source-only work or check once after progress; if blocked, preserve the files, report the specific reason once, and do not retry in a loop or ask another agent to reopen the same task.",
+          "Prepare or verify your own registered task checkout, not a task supervised from another session. Joins in-flight setup, then makes at most one native retry using the verified project donor or the pinned pnpm path or another supported offline recipe. If preparing, do source-only work or check once after progress; if blocked, preserve the files, report the specific reason once, and do not retry in a loop or ask another agent to reopen the same task.",
         inputSchema: z.object({}).strict(),
         outputSchema: {
           status: z.enum(["ready", "preparing", "blocked"]),

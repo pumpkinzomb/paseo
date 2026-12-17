@@ -10,7 +10,7 @@
  * that stream agent updates over the same socket the benchmark client uses.
  *
  * Run:
- *   npx tsx scripts/benchmark-terminal-latency.ts
+ *   pnpm exec tsx scripts/benchmark-terminal-latency.ts
  *
  * Optional:
  *   BENCH_INCLUDE_L3=1   include the L3 level (L2 + a second noisy terminal)
@@ -18,7 +18,7 @@
  * Output: pretty table to stdout + JSON to /tmp/paseo-terminal-bench/<ts>.json
  *
  * Requires built client/protocol dist (packages/client/dist). Build with:
- *   npm run build:client
+ *   pnpm run build:client
  */
 
 import { spawn, execSync, type ChildProcess } from "node:child_process";

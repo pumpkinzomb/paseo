@@ -30,7 +30,7 @@
     "clean": "node ../../scripts/clean-package-dist.mjs",
     "build": "tsc -p tsconfig.json --incremental false",
     "build:clean": "pnpm run clean && pnpm run build",
-    "prepack": "npm run build:clean",
+    "prepack": "pnpm run build:clean",
     "test": "vitest run",
     "typecheck": "tsgo --noEmit"
   },

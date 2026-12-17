@@ -62,7 +62,7 @@ jobs:
             ~/.cargo/git
             .artifacts/gpui/macos/target
             .artifacts/gpui/macos/native-deps
-          key: gpui-nightly-cargo-v2-macos26-arm64-${{ hashFiles('packages/app/gpui/desktop/Cargo.lock', 'packages/app/gpui/package-lock.json') }}
+          key: gpui-nightly-cargo-v2-macos26-arm64-${{ hashFiles('packages/app/gpui/desktop/Cargo.lock', 'packages/app/gpui/pnpm-lock.yaml') }}
           restore-keys: |
             gpui-nightly-cargo-v2-macos26-arm64-
 
@@ -262,7 +262,7 @@ jobs:
             ~/.cargo/git
             .artifacts/gpui/linux/target
             .artifacts/gpui/linux/native-deps
-          key: gpui-nightly-cargo-v2-linux-x64-${{ hashFiles('packages/app/gpui/desktop/Cargo.lock', 'packages/app/gpui/package-lock.json') }}
+          key: gpui-nightly-cargo-v2-linux-x64-${{ hashFiles('packages/app/gpui/desktop/Cargo.lock', 'packages/app/gpui/pnpm-lock.yaml') }}
           restore-keys: |
             gpui-nightly-cargo-v2-linux-x64-
 

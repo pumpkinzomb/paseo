@@ -25,7 +25,7 @@ import { CodexIcon } from "../icons";
 const TOOL_ROWS = [
   "sed -n '321,680p' docs/release.md",
   '"for p in highlight relay protocol client plu…',
-  "npx eas workflow:view 01a0493d-01cd-77…",
+  "pnpm exec eas workflow:view 01a0493d-01cd-77…",
   "gh release view v0.7.0-beta.2 --json name…",
   "gh run list --commit 4e60c2880b4c9ebd…",
   "docker buildx imagetools inspect ghcr.io/g…",

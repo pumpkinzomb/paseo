@@ -297,7 +297,9 @@ async function standardBuildOutput(
     if (!producer.includes(file.replace("packages/protocol/", "")))
       throw Error("Protocol generator output provenance changed");
   if (
-    pkg.scripts?.prebuild !== "npm run generate:validators" ||
+    !["pnpm run generate:validators", "npm run generate:validators"].includes(
+      pkg.scripts?.prebuild,
+    ) ||
     !pkg.scripts?.["generate:validators"]?.includes("scripts/generate-validation-aot.mjs")
   )
     throw Error("Protocol generator lifecycle changed");
@@ -1124,10 +1126,16 @@ export class WorkspaceTaskFinalizer {
     let error: string | undefined;
     try {
       const inventory = await this.deps.agents(workspaceId);
-      await this.deps.assertIdle(record, ids.filter((id) => inventory.ids.includes(id)));
+      await this.deps.assertIdle(
+        record,
+        ids.filter((id) => inventory.ids.includes(id)),
+      );
       await this.deps.purgeWorkerRecords(workspaceId, ids);
     } catch (failure) {
-      error = failure instanceof Error ? failure.message || failure.name : String(failure) || "Cleanup failed";
+      error =
+        failure instanceof Error
+          ? failure.message || failure.name
+          : String(failure) || "Cleanup failed";
     }
     const updated = await this.deps.registry.update(workspaceId, (current) => {
       if (
@@ -1166,7 +1174,9 @@ export class WorkspaceTaskFinalizer {
           relevantWorkspaces.has(record.workspaceId))
       ) {
         await this.deps
-          .exclusive(record.workspaceId, () => this.purgeRetiredWorkerRecords(record.workspaceId, retired.id))
+          .exclusive(record.workspaceId, () =>
+            this.purgeRetiredWorkerRecords(record.workspaceId, retired.id),
+          )
           .catch(() => {
             // The durable marker remains, including if the lock or registry is unavailable.
           });
@@ -1561,7 +1571,8 @@ export class WorkspaceTaskFinalizer {
           throw new Error("Task branch remains");
         await checkpoint();
         const nativeCleaned = await this.deps.cleanNativeWorkerSessions?.(
-          task.workspaceId, preview.agents.ids,
+          task.workspaceId,
+          preview.agents.ids,
         );
         const retired = await write("retired", undefined, nativeCleaned);
         // Record the exact list before the first local deletion. A crash here (or

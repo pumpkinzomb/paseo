@@ -94,7 +94,7 @@ const WORKSPACE_TABS: Tab[] = [
   { id: "claude", label: "Claude Code", icon: <ClaudeIcon size={11} /> },
   {
     id: "terminal",
-    label: "npm run dev",
+    label: "pnpm run dev",
     icon: <SquareTerminal size={11} />,
   },
   {

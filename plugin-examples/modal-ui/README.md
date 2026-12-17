@@ -29,7 +29,7 @@ The browser regression installs this exact example in an isolated daemon:
 
 ```sh
 cd packages/app
-npx playwright test e2e/browser/plugin-modal-body.spec.ts --project=browser --workers=1
+pnpm exec playwright test e2e/browser/plugin-modal-body.spec.ts --project=browser --workers=1
 ```
 
 On Android, open each example and drag up on its content to expand the sheet, then scroll the list.

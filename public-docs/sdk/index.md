@@ -22,7 +22,7 @@ Use it to:
 ## Start a daemon
 
 ```bash
-npx @getpaseo/cli
+pnpm dlx @getpaseo/cli
 ```
 
 It listens on `ws://127.0.0.1:6767/ws`.

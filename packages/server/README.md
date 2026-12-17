@@ -6,14 +6,14 @@ A voice-controlled terminal assistant that runs as a single local service.
 
 ```bash
 # Install dependencies
-npm install
+pnpm install
 
 # Copy environment variables
 cp .env.example .env
 # Edit .env and add your API keys (OpenAI, Deepgram)
 
 # Run development servers
-npm run dev
+pnpm run dev
 
 # Open browser to http://localhost:5173
 ```
@@ -30,17 +30,17 @@ npm run dev
 
 ```bash
 # Run both servers (recommended)
-npm run dev
+pnpm run dev
 
 # Or run separately:
-npm run dev:server  # Express on port 3000
-npm run dev:ui      # Vite on port 5173
+pnpm run dev:server  # Express on port 3000
+pnpm run dev:ui      # Vite on port 5173
 
 # Type checking
-npm run typecheck
+pnpm run typecheck
 
 # Build for production
-npm run build
+pnpm run build
 
 # Start production server
 npm start
@@ -85,7 +85,7 @@ PASEO_LISTEN=127.0.0.1:6767  # Listen address (host:port or /path/to/socket)
 `PASEO_HOME` defaults to `~/.paseo` and isolates runtime artifacts like `agents/`. `PASEO_LISTEN` controls the daemon listen address. For blue/green testing you can run a parallel server without touching production state:
 
 ```bash
-PASEO_HOME=~/.paseo-blue PASEO_LISTEN=127.0.0.1:7777 npm run dev
+PASEO_HOME=~/.paseo-blue PASEO_LISTEN=127.0.0.1:7777 pnpm run dev
 ```
 
 ## Tech Stack
@@ -99,7 +99,7 @@ PASEO_HOME=~/.paseo-blue PASEO_LISTEN=127.0.0.1:7777 npm run dev
 
 Currently manual testing via:
 
-1. Start servers: `npm run dev`
+1. Start servers: `pnpm run dev`
 2. Open http://localhost:5173
 3. Test WebSocket connection (green status indicator)
 4. Click "Send Ping" button to test communication

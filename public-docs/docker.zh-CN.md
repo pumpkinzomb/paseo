@@ -73,7 +73,7 @@ docker compose up -d
 FROM ghcr.io/getpaseo/paseo:latest
 
 USER root
-RUN npm install -g @openai/codex @anthropic-ai/claude-code opencode-ai
+RUN pnpm add -g @openai/codex @anthropic-ai/claude-code opencode-ai
 ```
 
 构建：

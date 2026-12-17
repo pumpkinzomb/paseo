@@ -5,7 +5,7 @@
 Run:
 
 ```bash
-npm run generate:validators --workspace=@getpaseo/protocol
+pnpm --filter @getpaseo/protocol run generate:validators
 ```
 
 The generated TypeScript is intentionally gitignored. zod-aot is exact-pinned because this is a young solo-maintainer project; keep the generated validator behind protocol regression tests when upgrading it.

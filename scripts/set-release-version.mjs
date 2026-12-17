@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeNextReleaseVersion } from "./release-version-utils.mjs";
@@ -71,7 +71,9 @@ if (dirty) {
 
 // Keep tagging atomic at `release:push` so `release:prep:*` can push the
 // release branch for CI verification without creating a local tag early.
-execFileSync("npm", ["version", nextVersion, "--include-workspace-root", "--no-git-tag-version"], {
+rootPackage.version = nextVersion;
+writeFileSync(rootPackagePath, JSON.stringify(rootPackage, null, 2) + "\n");
+execFileSync(process.execPath, ["scripts/task-pnpm.mjs", "run", "version"], {
   cwd: rootDir,
   stdio: "inherit",
 });

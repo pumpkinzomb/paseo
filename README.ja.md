@@ -89,7 +89,7 @@ Paseo はコーディングエージェントを管理するローカルサー�
 CLI をインストールして Paseo を起動します。
 
 ```bash
-npm install -g @getpaseo/cli
+pnpm add -g @getpaseo/cli
 paseo
 ```
 
@@ -123,7 +123,7 @@ paseo --host workstation.local:6767 run "run the full test suite"
 スキルはエージェントに Paseo を使って他のエージェントをオーケストレーションする方法を教えます。
 
 ```bash
-npx skills add getpaseo/paseo
+pnpm dlx skills add getpaseo/paseo
 ```
 
 どのエージェントとの会話でも使用できます。
@@ -147,19 +147,19 @@ npx skills add getpaseo/paseo
 
 ```bash
 # すべてのローカル開発サービスを起動
-npm run dev
+pnpm run dev
 
 # 個別のサービスを起動
-npm run dev:server
-npm run dev:app
-npm run dev:desktop
-npm run dev:website
+pnpm run dev:server
+pnpm run dev:app
+pnpm run dev:desktop
+pnpm run dev:website
 
 # サーバースタックをビルド
-npm run build:server
+pnpm run build:server
 
 # リポジトリ全体のチェック
-npm run typecheck
+pnpm run typecheck
 ```
 
 ## Paseo を支援する

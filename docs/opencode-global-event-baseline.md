@@ -16,7 +16,7 @@ Replace the OpenCode provider's per-directory `/event` stream with OpenCode's `/
 Each OpenCode test file was run independently with:
 
 ```bash
-/opt/homebrew/bin/timeout 420s npx vitest run <file> --maxWorkers=1
+/opt/homebrew/bin/timeout 420s pnpm exec vitest run <file> --maxWorkers=1
 ```
 
 ## Baseline
@@ -41,9 +41,9 @@ One live reasoning-dedup matrix run returned no reasoning content; an immediate 
 
 ## Focused Verification
 
-- `npm run typecheck`
-- `npm run lint`
+- `pnpm run typecheck`
+- `pnpm run lint`
 - `git diff --check`
-- `npx vitest run packages/server/src/server/agent/providers/opencode-agent.test.ts --maxWorkers=1`
-- `npx vitest run packages/server/src/server/agent/providers/opencode-agent.error-handling.real.e2e.test.ts --maxWorkers=1`
-- `npx vitest run packages/server/src/server/daemon-e2e/opencode-initial-prompt-wait.real.e2e.test.ts --maxWorkers=1`
+- `pnpm exec vitest run packages/server/src/server/agent/providers/opencode-agent.test.ts --maxWorkers=1`
+- `pnpm exec vitest run packages/server/src/server/agent/providers/opencode-agent.error-handling.real.e2e.test.ts --maxWorkers=1`
+- `pnpm exec vitest run packages/server/src/server/daemon-e2e/opencode-initial-prompt-wait.real.e2e.test.ts --maxWorkers=1`

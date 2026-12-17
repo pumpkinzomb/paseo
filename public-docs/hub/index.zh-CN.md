@@ -56,4 +56,4 @@ Hub 为你的团队提供四项能力：
 
 [托管 Hub](/docs/hub/hosted) 为你运维服务器和 Provider 应用。前往 [hub.paseo.sh](https://hub.paseo.sh) 创建免费账号，无需绑卡，也不会过期。
 
-如果要在自己的机器或服务器上运行 Hub，可以先运行 `npx @getpaseo/hub` 使用内嵌数据库，按需再切换到 PostgreSQL 或公开 HTTPS 部署。参见[自托管](/docs/hub/self-hosting)。
+如果要在自己的机器或服务器上运行 Hub，可以先运行 `pnpm dlx @getpaseo/hub` 使用内嵌数据库，按需再切换到 PostgreSQL 或公开 HTTPS 部署。参见[自托管](/docs/hub/self-hosting)。

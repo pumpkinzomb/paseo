@@ -136,7 +136,7 @@ function stopAll(signal) {
 
 registerDevRunnerShutdownSignals({ signalSource: process, stop: stopAll });
 
-spawnChild("metro", "npx", ["expo", "start", "--port", String(expoPort)], {
+spawnChild("metro", "pnpm", ["exec", "expo", "start", "--port", String(expoPort)], {
   cwd: appDir,
   detached: true,
   env: {

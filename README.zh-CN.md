@@ -89,7 +89,7 @@ Paseo 会运行一个名为 daemon 的本地服务，用来管理你的 coding a
 安装 CLI 并启动 Paseo：
 
 ```bash
-npm install -g @getpaseo/cli
+pnpm add -g @getpaseo/cli
 paseo
 ```
 
@@ -123,7 +123,7 @@ paseo --host workstation.local:6767 run "run the full test suite"
 Skills 会教你的 agent 使用 Paseo 来编排其他 agents。
 
 ```bash
-npx skills add getpaseo/paseo
+pnpm dlx skills add getpaseo/paseo
 ```
 
 然后在任意 agent 对话中使用：
@@ -147,19 +147,19 @@ Monorepo 包结构速览：
 
 ```bash
 # 运行所有本地开发服务
-npm run dev
+pnpm run dev
 
 # 单独运行某个界面
-npm run dev:server
-npm run dev:app
-npm run dev:desktop
-npm run dev:website
+pnpm run dev:server
+pnpm run dev:app
+pnpm run dev:desktop
+pnpm run dev:website
 
 # 构建 server stack
-npm run build:server
+pnpm run build:server
 
 # 全仓库检查
-npm run typecheck
+pnpm run typecheck
 ```
 
 ## 支持 Paseo

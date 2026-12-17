@@ -31,7 +31,7 @@ function numberFromEnv(name, fallback) {
 }
 
 function resolvePaseoWorkspaceId() {
-  const output = execFileSync("npm", ["run", "cli", "--", "workspace", "ls", "--json"], {
+  const output = execFileSync("pnpm", ["run", "cli", "workspace", "ls", "--json"], {
     cwd: repoRoot,
     encoding: "utf8",
     env: { ...process.env, FORCE_COLOR: "0" },

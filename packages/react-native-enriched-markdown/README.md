@@ -104,7 +104,7 @@ We can help you build your next dream product –
 No steps beyond having `react-native-web` configured. For LaTeX math, install the optional peer dependency:
 
 ```sh
-npm install katex
+pnpm add katex
 # or
 yarn add katex
 ```
@@ -162,7 +162,7 @@ what to **download** into `node_modules`, and the native build (iOS podspec / An
 `build.gradle`) reads it directly to decide what to **compile and link** — no Podfile ENV
 vars or `gradle.properties` edits needed. Changing a value takes effect on your next
 `pod install` / native rebuild; **enabling** a feature that was off also needs a reinstall
-(`npm install` / `npm rebuild react-native-enriched-markdown`) so its assets get downloaded.
+(`pnpm install` / `npm rebuild react-native-enriched-markdown`) so its assets get downloaded.
 
 > [!IMPORTANT]
 > **iOS applies config at `pod install`, not at build time.** After editing the `enriched-markdown`
@@ -202,7 +202,7 @@ cd macos && bundle install && bundle exec pod install
 #### 1. Install the library
 
 ```sh
-npx expo install react-native-enriched-markdown
+pnpm exec expo install react-native-enriched-markdown
 ```
 
 #### 2. Run prebuild
@@ -210,14 +210,14 @@ npx expo install react-native-enriched-markdown
 The library includes native code so you will need to re-build the native app.
 
 ```sh
-npx expo prebuild
+pnpm exec expo prebuild
 ```
 
 > [!NOTE]
 > The library won't work in Expo Go as it needs native changes.
 
 > [!NOTE]
-> `npx expo install` runs the same `postinstall` asset download described under
+> `pnpm exec expo install` runs the same `postinstall` asset download described under
 > [Native assets](../../docs-md/NATIVE_ASSETS.md); it needs network access and does not work with Yarn PnP.
 
 > [!IMPORTANT]

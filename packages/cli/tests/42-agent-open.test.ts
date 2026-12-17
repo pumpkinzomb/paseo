@@ -1,4 +1,4 @@
-#!/usr/bin/env npx tsx
+#!/usr/bin/env -S pnpm exec tsx
 
 import assert from "node:assert";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";

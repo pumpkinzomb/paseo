@@ -15,9 +15,9 @@ Build only in a configured independent lab, from committed source:
 
 1. `node scripts/isolated-lab.mjs check`
 2. `node scripts/isolated-lab.mjs build`
-3. `npm run build:app-deps`
+3. `pnpm run build:app-deps`
 4. In `packages/app`: `PASEO_WEB_PLATFORM=electron npm exec -- expo export --platform web`
-5. `npm run build:main --workspace=@getpaseo/desktop`
+5. `pnpm --filter @getpaseo/desktop run build:main`
 6. `npm exec --workspace=@getpaseo/desktop -- electron-builder --config electron-builder.local.cjs --dir --mac --publish never`
 
 Output is `.lab/packaged`, not Applications or the active runtime. Do not install

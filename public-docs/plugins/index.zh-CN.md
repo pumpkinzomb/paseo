@@ -25,10 +25,10 @@ paseo plugin add owner/slug
 ```bash
 paseo plugin init /absolute/path/to/workspace-plugin
 cd /absolute/path/to/workspace-plugin
-npm install
+pnpm install
 ```
 
-`init` 会写入一个严格模式的 TypeScript 项目，但不会运行包管理器。`npm install` 只添加用于类型检查和测试的开发依赖；插件 SDK、React、React Native、TanStack Query 和 Zod 由 Paseo 在运行时提供。
+`init` 会写入一个严格模式的 TypeScript 项目，但不会运行包管理器。`pnpm install` 只添加用于类型检查和测试的开发依赖；插件 SDK、React、React Native、TanStack Query 和 Zod 由 Paseo 在运行时提供。
 
 生成的脚手架就是一个可用的插件：一个从侧边栏打开的界面，其中有一个按钮，通过 RPC 向 daemon 请求一句问候。
 
@@ -95,7 +95,7 @@ export default function contribute(server: PluginServerContext) {
 然后进行类型检查并安装：
 
 ```bash
-npm run typecheck
+pnpm run typecheck
 paseo plugin install /absolute/path/to/workspace-plugin
 paseo plugin ls
 ```
@@ -187,7 +187,7 @@ client.addCommandCenterItem({
 只有在重新加载插件后，源码改动才会生效：
 
 ```bash
-npm run typecheck
+pnpm run typecheck
 paseo plugin reload workspace-plugin
 ```
 

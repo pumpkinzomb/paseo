@@ -64,7 +64,7 @@ await rm(workDir, { recursive: true, force: true });
 Run with:
 
 ```bash
-npx tsx packages/server/src/server/your-script.ts
+pnpm exec tsx packages/server/src/server/your-script.ts
 ```
 
 ## Using the test helper

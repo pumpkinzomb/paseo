@@ -48,7 +48,7 @@ async function main() {
   hideNativeSimulatorApp();
   bootSimulator(simulatorUdid);
   hideNativeSimulatorApp();
-  run("npx", ["serve-sim", "--detach", "-q", simulatorUdid], { cwd: rootDir });
+  run("pnpm", ["exec", "serve-sim", "--detach", "-q", simulatorUdid], { cwd: rootDir });
   hideNativeSimulatorApp();
 
   metro = startMetro();
@@ -57,9 +57,9 @@ async function main() {
 
   console.log("Building app dependencies...");
   try {
-    run("npm", ["--prefix", rootDir, "run", "build:client"], { cwd: rootDir });
+    run("pnpm", ["--dir", rootDir, "run", "build:client"], { cwd: rootDir });
     console.log("Generating iOS project...");
-    run("npx", ["expo", "prebuild", "--platform", "ios", "--non-interactive"], {
+    run("pnpm", ["exec", "expo", "prebuild", "--platform", "ios", "--non-interactive"], {
       cwd: appDir,
     });
 
@@ -115,7 +115,7 @@ function launchApp() {
 }
 
 function startMetro() {
-  const child = spawn("npx", ["expo", "start", "--port", paseoPort, "--localhost"], {
+  const child = spawn("pnpm", ["exec", "expo", "start", "--port", paseoPort, "--localhost"], {
     cwd: appDir,
     env: {
       ...env,
@@ -231,7 +231,7 @@ async function cleanup() {
     metro.kill("SIGTERM");
   }
   if (simulatorUdid) {
-    spawnSync("npx", ["serve-sim", "--kill", simulatorUdid], {
+    spawnSync("pnpm", ["exec", "serve-sim", "--kill", simulatorUdid], {
       cwd: rootDir,
       stdio: "ignore",
       env,

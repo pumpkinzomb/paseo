@@ -18,12 +18,12 @@ const watchers = args.includes("--watch-dependencies")
   ? concurrently(
       [
         {
-          command: "npm run watch:protocol",
+          command: "pnpm run watch:protocol",
           name: "protocol",
           prefixColor: "yellow",
         },
         {
-          command: "npm run watch:client",
+          command: "pnpm run watch:client",
           name: "client",
           prefixColor: "blue",
         },
@@ -96,7 +96,7 @@ async function finish(exitCode: number): Promise<void> {
 }
 
 // The supervisor handles SIGINT/SIGTERM itself and needs time to drain the
-// worker gracefully. Keep this wrapper alive until the supervisor exits so npm
+// worker gracefully. Keep this wrapper alive until the supervisor exits so pnpm
 // does not release the shell while the daemon is still logging final shutdown.
 process.on("SIGINT", () => forwardSignal("SIGINT"));
 process.on("SIGTERM", () => forwardSignal("SIGTERM"));

@@ -56,7 +56,7 @@ config/*.local.json
 ```json
 {
   "worktree": {
-    "setup": "npm ci"
+    "setup": "pnpm install --frozen-lockfile"
   }
 }
 ```

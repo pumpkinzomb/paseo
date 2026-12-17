@@ -30,8 +30,8 @@ function run(command, args, cwd) {
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
-run("npm", ["run", "build:app-deps"], root);
-run("npx", ["expo", "prebuild", "--platform", "android", "--no-install"], app);
+run("pnpm", ["run", "build:app-deps"], root);
+run("pnpm", ["exec", "expo", "prebuild", "--platform", "android", "--no-install"], app);
 // Gradle does not track Metro's environment flags. Always regenerate the JS artifact
 // so a previous ordinary release cannot silently bypass the profiling renderer.
 rmSync(path.join(app, "android/app/build/generated/assets"), { recursive: true, force: true });

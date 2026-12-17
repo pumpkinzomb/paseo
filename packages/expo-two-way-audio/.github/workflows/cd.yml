@@ -18,10 +18,9 @@ jobs:
         uses: actions/setup-node@v3
         with:
           node-version: "${{ steps.node_version.outputs.NVMRC }}"
-          cache: npm
 
       - name: 📦 Install Dependencies
-        run: npm ci
+        run: corepack enable && pnpm install --frozen-lockfile
 
       - name: ⬆️ Publish
         run: npm config set '//registry.npmjs.org/:_authToken' "${NODE_AUTH_TOKEN}" && npm publish --access public

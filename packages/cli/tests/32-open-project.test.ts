@@ -1,4 +1,4 @@
-#!/usr/bin/env npx zx
+#!/usr/bin/env -S pnpm exec zx
 
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp } from "node:fs/promises";

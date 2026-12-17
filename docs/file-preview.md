@@ -24,7 +24,7 @@ sandboxed frame. The native adapter is unchanged; mobile device QA is not claime
   Full Acrobat editing, annotation actions and PDF form scripting are not provided.
 
 PDF.js core, matching parser Worker, CMaps, fonts and image-decoder WASM assets are bundled locally by
-`npm run build:pdf-runtime`, included in app dependency builds. No runtime CDN, cloud upload, OAuth
+`pnpm run build:pdf-runtime`, included in app dependency builds. No runtime CDN, cloud upload, OAuth
 transfer or browser account login is involved. Worker parsing is retained; drawing occurs within the
 isolated viewer frame, with library cooperative rendering. The optional new renderer-worker API is
 explicitly disabled. Native canvas dependencies are not used by this browser runtime.
@@ -41,7 +41,7 @@ Bundled third-party code retains its Apache-2.0 licensing notices.
 
 ## Verification
 
-`npm run test:pdf-viewer` generates the engine and runs an isolated localhost Playwright harness with
+`pnpm run test:pdf-viewer` generates the engine and runs an isolated localhost Playwright harness with
 synthetic PDF files. It checks real page/text rendering, resizing, keyboard control, collapse,
 restoration, mixed page orientation, damaged file recovery, rapid source changes, lazy rendering of an
 80-page document, offscreen bitmap disposal, no external requests and non-execution of a PDF OpenAction.

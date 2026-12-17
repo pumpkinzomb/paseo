@@ -34,7 +34,7 @@ describe("supervision parity", () => {
     expect(devRunner).toContain('supervisor.on("exit"');
   });
 
-  test("npm dev script runs dev-runner as the signal-handling node process", () => {
+  test("pnpm dev script runs dev-runner as the signal-handling node process", () => {
     const packageJson = JSON.parse(
       readFileSync(new URL("../package.json", import.meta.url), "utf8"),
     ) as { scripts?: Record<string, string> };

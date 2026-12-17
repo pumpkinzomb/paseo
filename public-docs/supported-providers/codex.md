@@ -17,7 +17,7 @@ Codex is built into Paseo and enabled by default.
 1. Install the [Codex CLI](https://developers.openai.com/codex/cli) on your daemon host:
 
    ```bash
-   npm install -g @openai/codex
+   pnpm add -g @openai/codex
    ```
 
 2. Sign in with ChatGPT for subscription access:

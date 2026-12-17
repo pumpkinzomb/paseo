@@ -177,7 +177,7 @@ npm shrinkwrap
 在检查包之前生成所有需要的文件；dry run 会跳过打包脚本。
 
 ```bash
-npm run typecheck
+pnpm run typecheck
 npm pack --dry-run --ignore-scripts
 ```
 

@@ -9,7 +9,7 @@ category: Getting started
 # SDK quickstart
 
 ```bash
-npm install @getpaseo/client
+pnpm add @getpaseo/client
 ```
 
 Requires Node.js 22 or newer.

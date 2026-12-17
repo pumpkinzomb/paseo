@@ -56,8 +56,8 @@ function runGenerate() {
   }
 
   generateInFlight = true;
-  const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
-  const child = spawn(npmCommand, ["run", "generate:validators"], {
+  const pnpmCommand = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+  const child = spawn(pnpmCommand, ["run", "generate:validators"], {
     cwd: packageRoot,
     stdio: "inherit",
   });

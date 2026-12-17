@@ -1,4 +1,4 @@
-#!/usr/bin/env npx tsx
+#!/usr/bin/env -S pnpm exec tsx
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -55,7 +55,7 @@ async function waitFor<T>(read: () => Promise<T | undefined>, message: string, t
 
 async function startSupervisor() {
   const child = spawn(
-    watchDependencies ? "npm" : process.execPath,
+    watchDependencies ? "pnpm" : process.execPath,
     watchDependencies
       ? ["run", "dev:server:watch"]
       : ["--import", "tsx", "../server/scripts/supervisor-entrypoint.ts", "--dev"],
@@ -158,7 +158,7 @@ async function interruptForeground(daemon: Awaited<ReturnType<typeof startSuperv
   await daemon.client.close();
   process.kill(process.platform === "win32" ? pid : -pid, "SIGINT");
   const exit = await Promise.race([daemon.exited, delay(30_000, "timed out", { ref: false })]);
-  // npm re-raises SIGINT when its shell exits on the same foreground signal.
+  // The package manager re-raises SIGINT when its shell exits on the same foreground signal.
   if (!watchDependencies || !Array.isArray(exit) || exit[1] !== "SIGINT") {
     assert.deepEqual(exit, [0, null], daemon.output());
   }

@@ -243,7 +243,7 @@ export function syncFdroidChangelogs(argv = process.argv.slice(2), deps = {}) {
   if (args.check) {
     if (stale.length > 0) {
       throw new Error(
-        `F-Droid changelogs are out of date for ${version}. Run "npm run fdroid:changelogs".\n${stale
+        `F-Droid changelogs are out of date for ${version}. Run "pnpm run fdroid:changelogs".\n${stale
           .map((item) => `- ${item}`)
           .join("\n")}`,
       );

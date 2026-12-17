@@ -96,7 +96,7 @@ Use an absolute path on the daemon machine. `init` writes files but does not ins
 paseo plugin init /absolute/path/to/my-plugin
 # Or add --server-only for a daemon-only plugin without client UI or React dependencies.
 cd /absolute/path/to/my-plugin
-npm install
+pnpm install
 ```
 
 The generated project contains:
@@ -685,7 +685,7 @@ To develop a plugin that is installed from Git, npm, or the registry:
 Typecheck the plugin before each install or reload:
 
 ```bash
-npm run typecheck
+pnpm run typecheck
 paseo plugin install /absolute/path/to/plugin
 paseo plugin install /absolute/path/to/plugin --id another-runtime-id
 paseo plugin install acme/review
@@ -720,7 +720,7 @@ To maintain the listing page yourself, put `OVERVIEW.md` beside `paseo-plugin.js
 3. Setup: settings, accounts, tokens, external tools, and supported operating systems and Paseo versions.
 4. Capabilities, settings, the data it reads and where it sends that data, permissions, and limits.
 
-Use plain facts and sentence case. Do not include installation commands. The validator rejects `paseo plugin add`, `npm install`, and `npm i` anywhere in the overview. Also leave out badges, changelogs, and marketing.
+Use plain facts and sentence case. Do not include installation commands. The validator rejects `paseo plugin add`, `pnpm install`, and `npm i` anywhere in the overview. Also leave out badges, changelogs, and marketing.
 
 When preparing screenshots for `paseo-plugin.json`, capture default `media` in English (`Settings -> Language -> English`). Put localized screenshots in `translations.<locale>.media` using the same package-relative paths or HTTPS URLs, and include any local asset folders in `package.json` `files`. English visitors always see default `media`. Non-English visitors match the exact language tag, then the base tag, then default `media`. Card thumbnails fall back to default `media` when localized `media` is empty or video-only.
 
@@ -757,7 +757,7 @@ After (English default with localized screenshots):
 
 After each change:
 
-1. Run `npm run typecheck`.
+1. Run `pnpm run typecheck`.
 2. Install or reload the exact runtime ID.
 3. Run `paseo plugin ls` and make sure that the plugin is `running` with no error.
 4. Find the contribution on the intended host. Open the Command Center with Cmd+K on macOS or Ctrl+K on Windows and Linux. Type `/` in the composer to see slash commands. For a sidebar view, select it in Settings > Sidebar.

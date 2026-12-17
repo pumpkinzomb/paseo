@@ -25,7 +25,7 @@ async function main(): Promise<void> {
   if (!audioPath) {
     // eslint-disable-next-line no-console
     console.error(
-      "Usage: npx tsx packages/server/scripts/dictation-generate-baseline.ts <audioPath> [outPath]\n" +
+      "Usage: pnpm exec tsx packages/server/scripts/dictation-generate-baseline.ts <audioPath> [outPath]\n" +
         "  Or set DICTATION_AUDIO_PATH / DICTATION_OUT_PATH.\n",
     );
     process.exit(2);

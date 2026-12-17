@@ -238,7 +238,7 @@ if your plugin installs a separate tree.
 Generate any required files before checking the package; the dry run skips packing scripts.
 
 ```bash
-npm run typecheck
+pnpm run typecheck
 npm pack --dry-run --ignore-scripts
 ```
 

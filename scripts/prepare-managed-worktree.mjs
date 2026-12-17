@@ -29,7 +29,7 @@ async function common(root) {
 async function validateManagedTarget(env) {
   if (!env.PASEO_WORKTREE_DEPENDENCY_CONTEXT || !env.PASEO_WORKTREE_PATH)
     throw new Error(
-      "Managed dependency context is required. Use Paseo's current managed runtime; automatic npm installation is disabled.",
+      "Managed dependency context is required. Use Paseo's current managed runtime; automatic dependency installation is disabled.",
     );
   const context = JSON.parse(env.PASEO_WORKTREE_DEPENDENCY_CONTEXT);
   const root = path.resolve(env.PASEO_WORKTREE_PATH);

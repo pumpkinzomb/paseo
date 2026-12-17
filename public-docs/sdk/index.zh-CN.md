@@ -20,7 +20,7 @@ nav: 概览
 ## 启动 daemon {#start-a-daemon}
 
 ```bash
-npx @getpaseo/cli
+pnpm dlx @getpaseo/cli
 ```
 
 它监听 `ws://127.0.0.1:6767/ws`。

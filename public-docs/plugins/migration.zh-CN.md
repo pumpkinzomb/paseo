@@ -110,7 +110,7 @@ my-plugin/
 
 ### Composer 标签 {#composer-pills}
 
-更新插件项目的 `@getpaseo/plugin` 依赖，然后运行 `npm run typecheck`。旧的贡献缺少必需的 `button` 字段，`PluginComposerPillProps` 不再导出，并且把新的注册当作函数调用会产生 TypeScript 错误。固定在旧 SDK 上的项目仍然按旧的契约检查；安装或重新加载插件并不会运行 TypeScript 的类型检查器。
+更新插件项目的 `@getpaseo/plugin` 依赖，然后运行 `pnpm run typecheck`。旧的贡献缺少必需的 `button` 字段，`PluginComposerPillProps` 不再导出，并且把新的注册当作函数调用会产生 TypeScript 错误。固定在旧 SDK 上的项目仍然按旧的契约检查；安装或重新加载插件并不会运行 TypeScript 的类型检查器。
 
 把标签的 `Component` 替换为 `button.icon` 和 `button.label`，把 `title` 移入 `button`，把 `onPress` 移入 `button.behavior`。清理方式从调用返回的函数改为调用它的 `.remove()` 方法。
 
@@ -345,7 +345,7 @@ export default function contribute(server: PluginServerContext) {
 运行：
 
 ```bash
-npm run typecheck
+pnpm run typecheck
 paseo plugin reload <plugin-id>
 paseo plugin ls
 ```

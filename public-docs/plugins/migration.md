@@ -122,7 +122,7 @@ outright. Declare `requirements.paseo` as `>=0.13.0` when adopting the new API.
 
 ### Composer pills
 
-Update the plugin project's `@getpaseo/plugin` dependency, then run `npm run typecheck`.
+Update the plugin project's `@getpaseo/plugin` dependency, then run `pnpm run typecheck`.
 The old contribution is missing the required `button` field, `PluginComposerPillProps` is no longer
 exported, and calling the new registration as a function is a TypeScript error. A project pinned
 to the old SDK still checks against the old contract; installing or reloading a plugin does not
@@ -390,7 +390,7 @@ See [requirements](reference#requirements) for range and prerelease semantics.
 Run:
 
 ```bash
-npm run typecheck
+pnpm run typecheck
 paseo plugin reload <plugin-id>
 paseo plugin ls
 ```

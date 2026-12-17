@@ -129,7 +129,7 @@ export async function resolveConfiguredAppIcon(projectRoot = project, platform =
   );
   if (!existsSync(cliConfigPath)) {
     throw new Error(
-      `Missing @react-native-gpui/cli desktop-config loader at ${cliConfigPath}; run npm run gpui:install first`,
+      `Missing @react-native-gpui/cli desktop-config loader at ${cliConfigPath}; run pnpm run gpui:install first`,
     );
   }
   const { loadDesktopConfig } = await import(pathToFileURL(cliConfigPath).href);
@@ -229,24 +229,22 @@ function installLocalRuntime(localRepo) {
   try {
     for (const name of localRuntimePackages) {
       const pkgDir = path.join(localRepo, "packages", name);
-      const output = execFileSync("npm", ["pack", "--json", "--pack-destination", stage], {
+      const tarball = path.join(stage, name + ".tgz");
+      execFileSync("pnpm", ["pack", "--out", tarball], {
         cwd: pkgDir,
         encoding: "utf8",
         shell: process.platform === "win32",
         stdio: ["ignore", "pipe", "pipe"],
       });
-      const [packed] = JSON.parse(output);
-      if (!packed?.filename) {
-        throw new Error(`npm pack produced no tarball for local package ${name}`);
+      if (!existsSync(tarball)) {
+        throw new Error(`pnpm pack produced no tarball for local package ${name}`);
       }
       const destDir = path.join(project, "node_modules", "@react-native-gpui", name);
       rmSync(destDir, { recursive: true, force: true });
       mkdirSync(destDir, { recursive: true });
-      execFileSync(
-        "tar",
-        ["-xzf", path.join(stage, packed.filename), "--strip-components=1", "-C", destDir],
-        { stdio: "inherit" },
-      );
+      execFileSync("tar", ["-xzf", tarball, "--strip-components=1", "-C", destDir], {
+        stdio: "inherit",
+      });
       process.stdout.write(`Installed local @react-native-gpui/${name} from ${pkgDir}\n`);
     }
   } finally {
@@ -751,7 +749,7 @@ async function main() {
 
   if (action === "install") {
     const localRepo = parseLocalInstallArg(extra);
-    run("npm", ["ci", "--workspaces=false"]);
+    run("pnpm", ["--ignore-workspace", "install", "--frozen-lockfile"]);
     if (localRepo) installLocalRuntime(localRepo);
     ensureV8Binaries();
   } else if (action === "bundle") {

@@ -59,7 +59,7 @@ Betas are the best way to get fixes and features early. If you hit a bug, report
 | iOS and iPadOS | Join the [Paseo TestFlight beta](https://testflight.apple.com/join/Y5HpSQjJ).                                 |
 | Android        | Download the APK from a prerelease on the [GitHub releases page](https://github.com/getpaseo/paseo/releases). |
 | Desktop        | Open **Settings → About** and select **Beta** under **Release channel**.                                      |
-| CLI            | Run `npm install -g @getpaseo/cli@beta`. Plain `npm install -g @getpaseo/cli` stays on stable.                |
+| CLI            | Run `pnpm add -g @getpaseo/cli@beta`. Plain `pnpm add -g @getpaseo/cli` stays on stable.                      |
 
 The desktop app checks for beta updates from the moment you select **Beta**.
 

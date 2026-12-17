@@ -204,11 +204,11 @@ function Download() {
         </div>
 
         <div className="divide-y divide-border">
-          <PlatformRow icon={TerminalIcon} label="npm">
+          <PlatformRow icon={TerminalIcon} label="pnpm">
             <CodeBlock size="sm">
               {onBeta
-                ? "npm install -g @getpaseo/cli@beta && paseo"
-                : "npm install -g @getpaseo/cli && paseo"}
+                ? "pnpm add -g @getpaseo/cli@beta && paseo"
+                : "pnpm add -g @getpaseo/cli && paseo"}
             </CodeBlock>
           </PlatformRow>
 

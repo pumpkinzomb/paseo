@@ -43,10 +43,10 @@ Use an absolute path on the daemon machine:
 ```bash
 paseo plugin init /absolute/path/to/workspace-plugin
 cd /absolute/path/to/workspace-plugin
-npm install
+pnpm install
 ```
 
-`init` writes a strict TypeScript project and does not run the package manager. `npm install` adds
+`init` writes a strict TypeScript project and does not run the package manager. `pnpm install` adds
 development dependencies for typechecking and tests only; Paseo supplies the plugin SDK, React,
 React Native, TanStack Query, and Zod at runtime.
 
@@ -129,7 +129,7 @@ tool must read the current value and get your explicit permission before turning
 Then typecheck and install:
 
 ```bash
-npm run typecheck
+pnpm run typecheck
 paseo plugin install /absolute/path/to/workspace-plugin
 paseo plugin ls
 ```
@@ -233,7 +233,7 @@ client.addCommandCenterItem({
 Source changes take effect only when you reload the plugin:
 
 ```bash
-npm run typecheck
+pnpm run typecheck
 paseo plugin reload workspace-plugin
 ```
 

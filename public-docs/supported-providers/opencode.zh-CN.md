@@ -15,7 +15,7 @@ OpenCode 内置于 Paseo 且默认启用。
 1. 在 daemon 主机上安装 [OpenCode](https://opencode.ai/)：
 
    ```bash
-   npm install -g opencode-ai
+   pnpm add -g opencode-ai
    ```
 
 2. 为 OpenCode 配置模型 Provider，并确认 `opencode` 可以在终端中运行。

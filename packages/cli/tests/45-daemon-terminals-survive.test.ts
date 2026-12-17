@@ -1,4 +1,4 @@
-#!/usr/bin/env npx tsx
+#!/usr/bin/env -S pnpm exec tsx
 
 /**
  * Terminals survive `paseo daemon restart` and `stop --keep-terminals`; `restart

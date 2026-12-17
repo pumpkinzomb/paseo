@@ -110,7 +110,7 @@ test("GPUI desktop config resolves canonical Paseo icons on macOS and Linux via 
   );
   assert.ok(
     existsSync(cliConfigModule),
-    `Missing ${cliConfigModule}; run npm run gpui:install before running GPUI packaging tests`,
+    `Missing ${cliConfigModule}; run pnpm run gpui:install before running GPUI packaging tests`,
   );
 
   const { loadDesktopConfig } = await import(pathToFileURL(cliConfigModule).href);
@@ -196,7 +196,7 @@ test("verifyMacosAppIcon accepts canonical Paseo .icns (with and without Assets.
 test("verifyMacosAppIcon rejects missing icons, mismatched icons, wrong catalog names, and default-icon fallback", () => {
   assert.ok(
     existsSync(DEFAULT_CLI_ICON_PNG_PATH),
-    `Missing ${DEFAULT_CLI_ICON_PNG_PATH}; run npm run gpui:install before running GPUI packaging tests`,
+    `Missing ${DEFAULT_CLI_ICON_PNG_PATH}; run pnpm run gpui:install before running GPUI packaging tests`,
   );
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "paseo-gpui-mac-icon-bad-"));
   try {

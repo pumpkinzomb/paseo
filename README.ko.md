@@ -83,7 +83,7 @@ Paseo는 코딩 에이전트를 관리하는 로컬 서버인 데몬을 실행�
 CLI를 설치하고 Paseo를 시작하세요.
 
 ```bash
-npm install -g @getpaseo/cli
+pnpm add -g @getpaseo/cli
 paseo
 ```
 
@@ -133,7 +133,7 @@ paseo --host workstation.local:6767 run "run the full test suite"
 스킬은 에이전트가 Paseo를 통해 다른 에이전트를 오케스트레이션하는 방법을 알려 줍니다.
 
 ```bash
-npx skills add getpaseo/paseo
+pnpm dlx skills add getpaseo/paseo
 ```
 
 그런 다음 어떤 에이전트 대화에서든 아래 명령을 사용할 수 있습니다.
@@ -157,19 +157,19 @@ npx skills add getpaseo/paseo
 
 ```bash
 # 모든 로컬 개발 서비스 실행
-npm run dev
+pnpm run dev
 
 # 개별 환경 실행
-npm run dev:server
-npm run dev:app
-npm run dev:desktop
-npm run dev:website
+pnpm run dev:server
+pnpm run dev:app
+pnpm run dev:desktop
+pnpm run dev:website
 
 # 서버 스택 빌드
-npm run build:server
+pnpm run build:server
 
 # 레포 전체 검사 실행
-npm run typecheck
+pnpm run typecheck
 ```
 
 ## Paseo 후원하기

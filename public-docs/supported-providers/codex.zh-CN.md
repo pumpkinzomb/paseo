@@ -15,7 +15,7 @@ Codex 内置于 Paseo 且默认启用。
 1. 在 daemon 主机上安装 [Codex CLI](https://developers.openai.com/codex/cli)：
 
    ```bash
-   npm install -g @openai/codex
+   pnpm add -g @openai/codex
    ```
 
 2. 用 ChatGPT 登录以使用订阅额度：

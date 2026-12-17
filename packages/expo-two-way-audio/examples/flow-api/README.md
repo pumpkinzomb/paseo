@@ -33,17 +33,17 @@ In the `examples/flow-api` directory:
 1. Install dependencies:
 
    ```sh
-   npm install
+   pnpm install
    ```
 
 2. Run the app:
 
    ```sh
    # Run iOS
-   npm run ios
+   pnpm run ios
 
    # Run Android
-   npm run android
+   pnpm run android
    ```
 
 ## Notes
@@ -52,8 +52,8 @@ Some audio features of expo-two-way-audio like Acoustic Echo Cancelling, noise r
 
 ```bash
 # iOS
-npx expo run:ios --device --configuration Release
+pnpm exec expo run:ios --device --configuration Release
 
 # Android
-npx expo run:android --device --variant release
+pnpm exec expo run:android --device --variant release
 ```

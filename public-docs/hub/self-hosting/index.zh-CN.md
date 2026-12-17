@@ -9,7 +9,7 @@ nav: 自托管
 本地运行 Hub 最快只需一条命令：
 
 ```sh
-npx @getpaseo/hub
+pnpm dlx @getpaseo/hub
 ```
 
 打开 <http://localhost:3000>。全新的 Hub 会创建内嵌数据库和认证密钥，然后引导你创建管理员账号，并配置所需的 GitHub、Linear、Slack 或 Discord 应用。
@@ -23,7 +23,7 @@ npx @getpaseo/hub
 通过 `PASEO_HUB_DATA_DIR` 指定自定义目录：
 
 ```sh
-PASEO_HUB_DATA_DIR=/path/to/paseo-hub-data npx @getpaseo/hub
+PASEO_HUB_DATA_DIR=/path/to/paseo-hub-data pnpm dlx @getpaseo/hub
 ```
 
 内嵌模式每个数据目录只支持一个 Hub 进程，适合个人或单进程 Hub。升级或迁移前，请备份整个数据目录。
@@ -43,7 +43,7 @@ Hub 默认监听 `http://localhost:3000`。对于控制台、daemon、Slack Sock
 在启动 Hub 前设置你的公开 HTTPS 地址：
 
 ```sh
-PASEO_HUB_APP_URL=https://hub.example.com npx @getpaseo/hub
+PASEO_HUB_APP_URL=https://hub.example.com pnpm dlx @getpaseo/hub
 ```
 
 之后如果修改了公开地址，请同步更新各 Provider 应用中的回调和 webhook URL。**Apps** 页面会为 Hub 当前使用的地址生成这些 URL。
@@ -54,7 +54,7 @@ PASEO_HUB_APP_URL=https://hub.example.com npx @getpaseo/hub
 
 ```sh
 DATABASE_URL=postgres://paseo:password@localhost:5432/paseo_hub \
-  npx @getpaseo/hub
+  pnpm dlx @getpaseo/hub
 ```
 
 对于持久的服务器部署、多个 Hub 进程或标准数据库备份，请使用 PostgreSQL。数据库迁移会在启动时自动运行，迁移失败时 Hub 不会开始监听。

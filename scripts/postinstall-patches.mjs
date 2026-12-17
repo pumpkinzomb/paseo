@@ -212,7 +212,7 @@ for (const [index, { nodeModulesPath, patchPrefix, cwd = "." }] of installedPack
   rmSync(nodeModulesPath, { recursive: true, force: true });
   console.error(
     `postinstall-patches: removed ${nodeModulesPath} because its patch did not apply. ` +
-      "Run npm install again to reinstall it with the current patch. " +
+      "Run the project install command again to reinstall it with the current patch. " +
       "If it fails again on the clean package, the patch is out of date and must be regenerated.",
   );
 }

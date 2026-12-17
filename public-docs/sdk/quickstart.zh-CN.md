@@ -7,7 +7,7 @@ nav: 快速开始
 # SDK 快速开始 {#sdk-quickstart}
 
 ```bash
-npm install @getpaseo/client
+pnpm add @getpaseo/client
 ```
 
 需要 Node.js 22 或更高版本。

@@ -24,7 +24,7 @@ and saves evidence under `.dev/lifecycle-proof/`.
 Run it from `packages/server` on Linux with Claude configured:
 
 ```bash
-npx vitest run src/server/plugins/lifecycle.real.e2e.test.ts --bail=1
+pnpm exec vitest run src/server/plugins/lifecycle.real.e2e.test.ts --bail=1
 ```
 
 The test uses real provider calls and a temporary daemon home. Its failure check uses Linux `/proc`

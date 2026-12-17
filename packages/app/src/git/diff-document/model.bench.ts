@@ -22,7 +22,7 @@ import type { BuildDiffDocumentModelInput, TextMeasurer } from "./types";
 // toggled, without a browser or Skia. Counts are the backend-independent cost
 // owners (how many strings a shaper has to see), timings are the JS overhead
 // around them:
-//   npx vitest bench --project unit src/git/diff-document/model.bench.ts
+//   pnpm exec vitest bench --project unit src/git/diff-document/model.bench.ts
 
 const DESKTOP_VIEWPORT = { width: 1400, height: 900 };
 const PHONE_VIEWPORT = { width: 390, height: 800 };

@@ -24,13 +24,13 @@
     "clean": "node ../../scripts/clean-package-dist.mjs",
     "build": "node scripts/build.mjs",
     "build:clean": "pnpm run clean && pnpm run build",
-    "prepack": "npm run build:clean",
+    "prepack": "pnpm run build:clean",
     "typecheck": "tsgo --noEmit",
-    "test": "npm run test:unit && npm run test:local",
+    "test": "pnpm run test:unit && pnpm run test:local",
     "test:unit": "vitest run src",
     "test:local": "tsx tests/run-all.ts",
-    "test:e2e": "npm run test:local",
-    "test:e2e:lifecycle": "npx tsx tests/e2e/agent-lifecycle.test.ts"
+    "test:e2e": "pnpm run test:local",
+    "test:e2e:lifecycle": "pnpm exec tsx tests/e2e/agent-lifecycle.test.ts"
   },
   "dependencies": {
     "@clack/prompts": "1.1.0",

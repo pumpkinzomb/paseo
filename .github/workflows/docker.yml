@@ -115,7 +115,7 @@ jobs:
   build:
     needs: setup
     if: needs.setup.outputs.publish != 'true'
-    # npm ci and tracing the daemon closure run on the target architecture.
+    # pnpm install --frozen-lockfile and tracing the daemon closure run on the target architecture.
     # Check each target natively. Only publishing needs a multi-platform manifest.
     strategy:
       fail-fast: false

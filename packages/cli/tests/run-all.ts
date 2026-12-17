@@ -1,4 +1,4 @@
-#!/usr/bin/env npx zx
+#!/usr/bin/env -S pnpm exec zx
 
 /**
  * Test runner for Paseo CLI E2E tests
@@ -18,8 +18,8 @@ import { fileURLToPath } from "url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, "..", "..", "..");
 
-// npm workspace scripts only add the local node_modules/.bin to PATH; hoisted
-// packages live in the root. Prepend it so `npx paseo` resolves locally.
+// The test runner uses a temporary HOME. Hoisted
+// packages live in the root. Prepend it so `paseo` resolves locally.
 const rootNodeModulesBin = join(repoRoot, "node_modules", ".bin");
 const args = process.argv.slice(2);
 const testEnvDefaults = {
@@ -104,7 +104,7 @@ async function writeJsonSummary({
     JSON.stringify(
       {
         suite: "cli-local",
-        command: "npm run test:local --workspace=@getpaseo/cli",
+        command: "pnpm --filter @getpaseo/cli run test:local",
         counts: {
           passed,
           failed,
@@ -182,7 +182,7 @@ const failures: Failure[] = [];
 
 await runCommand(
   "Building server stack",
-  `npm --prefix ${JSON.stringify(repoRoot)} run build:server`,
+  `pnpm --dir ${JSON.stringify(repoRoot)} run build:server`,
 );
 
 type TestOutcome =
@@ -198,12 +198,11 @@ async function runSingleTest(testFile: string): Promise<TestOutcome> {
   const testPath = join(__dirname, testFile);
   const testName = testFile.replace(/\.test\.ts$/, "");
   const startedAt = Date.now();
-  const npmCache = await mkdtemp(join(tmpdir(), "paseo-cli-test-npm-cache-"));
   const osHome = await mkdtemp(join(tmpdir(), "paseo-cli-test-os-home-"));
 
   try {
     return await new Promise<TestOutcome>((resolve) => {
-      const proc = spawn("npx", ["tsx", testPath], {
+      const proc = spawn(process.execPath, ["--import", "tsx", testPath], {
         env: {
           ...Object.fromEntries(
             Object.entries(process.env).filter(([key]) => !key.startsWith("PASEO_")),
@@ -211,7 +210,6 @@ async function runSingleTest(testFile: string): Promise<TestOutcome> {
           HOME: osHome,
           USERPROFILE: osHome,
           PATH: [rootNodeModulesBin, process.env.PATH].filter(Boolean).join(delimiter),
-          npm_config_cache: npmCache,
           PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: testEnvDefaults.PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD,
           PASEO_DICTATION_ENABLED: testEnvDefaults.PASEO_DICTATION_ENABLED,
           PASEO_VOICE_MODE_ENABLED: testEnvDefaults.PASEO_VOICE_MODE_ENABLED,
@@ -256,7 +254,6 @@ async function runSingleTest(testFile: string): Promise<TestOutcome> {
       });
     });
   } finally {
-    await rm(npmCache, { recursive: true, force: true });
     await rm(osHome, { recursive: true, force: true });
   }
 }

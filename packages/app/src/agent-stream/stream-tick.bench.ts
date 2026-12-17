@@ -11,7 +11,7 @@ import { resolveStreamRenderStrategy } from "./strategy-resolver";
 
 // One coalesced delta replaces the stream head. This is the pure work AgentStreamView
 // does per delta on a long timeline, without React:
-//   npx vitest bench --project unit src/agent-stream/stream-tick.bench.ts
+//   pnpm exec vitest bench --project unit src/agent-stream/stream-tick.bench.ts
 
 const TIMELINE_ITEMS = 2_000;
 const TICKS = 200;

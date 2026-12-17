@@ -89,7 +89,7 @@ class argument above with
 `-Pandroid.testInstrumentationRunnerArguments.class=com.horcrux.svg.SvgPathTest`. Remove the hunk when
 the installed `react-native-svg` ignores malformed path data.
 
-The locked `expo-modules-core@57.0.23` needs the patch installed by `npm install`.
+The locked `expo-modules-core@57.0.23` needs the patch installed by `pnpm install`.
 It backports
 [Expo's Activity-result launcher fix](https://github.com/expo/expo/pull/49634): changing
 font size or another unhandled configuration can otherwise disable image selection
@@ -108,10 +108,10 @@ Run its native regression tests from `packages/app/android` after prebuild:
 From repo root:
 
 ```bash
-npm run build:apk       # Universal dogfood APK: 32/64-bit ARM and x86
-npm run build:apk:arm64 # Smaller dogfood APK for ARM64 phones
-npm run dev:android     # Build/install the debug app and start development
-npm run dev:ios         # Build/install the iOS development app
+pnpm run build:apk       # Universal dogfood APK: 32/64-bit ARM and x86
+pnpm run build:apk:arm64 # Smaller dogfood APK for ARM64 phones
+pnpm run dev:android     # Build/install the debug app and start development
+pnpm run dev:ios         # Build/install the iOS development app
 ```
 
 `build:apk` writes `artifacts/paseo-dogfood-universal.apk`; `build:apk:arm64` writes
@@ -126,7 +126,7 @@ The older `android`, `android:development`, and `ios` commands remain aliases fo
 `android:production` still builds and installs a release through Expo; use `build:apk` when you
 need an artifact. `android:clear` removes the generated Android project.
 
-Run `npm run test:android --workspace=@getpaseo/app` explicitly with a local Android toolchain to prebuild Android and run native module unit tests. Ordinary CI does not prebuild Android or run these tests.
+Run `pnpm --filter @getpaseo/app run test:android` explicitly with a local Android toolchain to prebuild Android and run native module unit tests. Ordinary CI does not prebuild Android or run these tests.
 
 With an emulator or device connected, run the hardware keyboard's window-dispatch regression tests
 from `packages/app/android`:
@@ -192,7 +192,7 @@ of activity. Storage failure stops recording rather than blocking the app.
 For an ordinary release APK with system trace markers only:
 
 ```bash
-PASEO_PROFILE_BUILD=1 npm run android:production
+PASEO_PROFILE_BUILD=1 pnpm run android:production
 ```
 
 Those markers emit only while a system trace records `sh.paseo` (`perfetto -a sh.paseo ...`);
@@ -200,16 +200,16 @@ they do not produce Downloads files.
 
 ## Running on an emulator against a worktree daemon
 
-`npm run android` builds and installs the dev client, but two connections have to reach your Mac from inside the emulator — Metro (the JS bundle) and the Paseo daemon — and **the emulator does not share the host's loopback**: `localhost` inside the emulator is the emulator itself. Reach the host at `10.0.2.2` (the standard AVD's host alias) for both:
+`pnpm run android` builds and installs the dev client, but two connections have to reach your Mac from inside the emulator — Metro (the JS bundle) and the Paseo daemon — and **the emulator does not share the host's loopback**: `localhost` inside the emulator is the emulator itself. Reach the host at `10.0.2.2` (the standard AVD's host alias) for both:
 
 ```bash
 REACT_NATIVE_PACKAGER_HOSTNAME=10.0.2.2 \
   EXPO_PUBLIC_LOCAL_DAEMON=10.0.2.2:$PASEO_SERVICE_DAEMON_PORT \
-  npm run android
+  pnpm run android
 ```
 
 - **`REACT_NATIVE_PACKAGER_HOSTNAME=10.0.2.2`** — without it, Expo bakes your Mac's LAN IP into the dev client's Metro URL, which the emulator can't route to, and the app dies with `Failed to connect to /<lan-ip>:8081` before any JS loads.
-- **`EXPO_PUBLIC_LOCAL_DAEMON=10.0.2.2:<port>`** — the client's daemon endpoint (`packages/app/src/runtime/host-runtime.ts`); when unset it defaults to `localhost:6767`, the production daemon. Use `$PASEO_SERVICE_DAEMON_PORT` for a worktree daemon running as a Paseo service, or `6768` for a standalone `npm run dev:server`. It is inlined into the JS bundle at Metro bundle time, so set it on the build command and clear the Metro cache (`npx expo start -c`) if a change doesn't take.
+- **`EXPO_PUBLIC_LOCAL_DAEMON=10.0.2.2:<port>`** — the client's daemon endpoint (`packages/app/src/runtime/host-runtime.ts`); when unset it defaults to `localhost:6767`, the production daemon. Use `$PASEO_SERVICE_DAEMON_PORT` for a worktree daemon running as a Paseo service, or `6768` for a standalone `pnpm run dev:server`. It is inlined into the JS bundle at Metro bundle time, so set it on the build command and clear the Metro cache (`pnpm exec expo start -c`) if a change doesn't take.
 
 **Alternative — `adb reverse` + `localhost`** (if `10.0.2.2` misbehaves):
 
@@ -218,7 +218,7 @@ adb reverse tcp:8081 tcp:8081
 adb reverse tcp:$PASEO_SERVICE_DAEMON_PORT tcp:$PASEO_SERVICE_DAEMON_PORT
 REACT_NATIVE_PACKAGER_HOSTNAME=localhost \
   EXPO_PUBLIC_LOCAL_DAEMON=localhost:$PASEO_SERVICE_DAEMON_PORT \
-  npm run android
+  pnpm run android
 ```
 
 This is the Android counterpart of the iOS local-simulator flow in [development.md](development.md): on iOS the simulator shares the Mac's loopback so `localhost:<port>` works directly; on Android you need `10.0.2.2` or `adb reverse`.
@@ -267,16 +267,16 @@ F-Droid prebuild edits `packages/app/package.json` in place to add `expo.autolin
 
 Run local F-Droid builds in a disposable copy of the repository so your working checkout stays clean even if the build fails mid-way (F-Droid's build server already uses a fresh checkout per build). `git clone --local --no-hardlinks` copies only committed files. When testing uncommitted tracked edits, apply them to the clone with `git diff HEAD | git -C "$BUILD_DIR" apply` (and copy any untracked files), or commit them on a temporary branch before cloning.
 
-Set `PASEO_FDROID_BUILD=1` for `npm ci` (or `npm install`), Expo prebuild, and Gradle:
+Set `PASEO_FDROID_BUILD=1` for `pnpm install --frozen-lockfile` (or `pnpm install`), Expo prebuild, and Gradle:
 
 ```bash
 BUILD_DIR="$(mktemp -d)"
 git clone --local --no-hardlinks . "$BUILD_DIR"
 cd "$BUILD_DIR"
-PASEO_FDROID_BUILD=1 npm ci
-npm run build:app-deps
+PASEO_FDROID_BUILD=1 pnpm install --frozen-lockfile
+pnpm run build:app-deps
 cd packages/app
-PASEO_FDROID_BUILD=1 APP_VARIANT=production npx expo prebuild --platform android --clean --non-interactive
+PASEO_FDROID_BUILD=1 APP_VARIANT=production pnpm exec expo prebuild --platform android --clean --non-interactive
 cd android
 PASEO_FDROID_BUILD=1 ./gradlew assembleRelease --no-daemon --max-workers=1 -Dorg.gradle.parallel=false
 ```
@@ -321,7 +321,7 @@ Locale directories generally match `packages/app/src/i18n/locales.ts`, but note 
 
 Google Play reads its screenshots from the same folders; see [Store screenshots](release.md#store-screenshots).
 
-F-Droid changelogs are generated from `CHANGELOG.md`. Run `npm run fdroid:changelogs`; `npm run fdroid:changelogs:check` verifies without writing. It is wired into the npm `version` lifecycle, so a release picks it up automatically and `git add -A` stages the result.
+F-Droid changelogs are generated from `CHANGELOG.md`. Run `pnpm run fdroid:changelogs`; `pnpm run fdroid:changelogs:check` verifies without writing. It is wired into the npm `version` lifecycle, so a release picks it up automatically and `git add -A` stages the result.
 
 One changelog must be generated per-ABI-split, so each version will create **four** identical version-coded entries. F-Droid caps changelogs at 500 characters, so the generator strips some content and adds a link to the full notes.
 
@@ -360,11 +360,11 @@ Beta tags like `v0.1.1-beta.1` trigger the GitHub APK workflow and EAS `Release 
 cd packages/app
 
 # Recent builds
-npx eas build:list --limit 10 --non-interactive --json | jq '.[] | {platform, status, appVersion, gitCommitHash}'
+pnpm exec eas build:list --limit 10 --non-interactive --json | jq '.[] | {platform, status, appVersion, gitCommitHash}'
 
 # Inspect a build (the printed `Logs` URL opens the build's Expo dashboard page,
 # which has a Submissions section showing the auto-submit to the Play Store).
-npx eas build:view <build-id>
+pnpm exec eas build:view <build-id>
 ```
 
 The Play Console (Internal testing → Production tracks) is the final confirmation that the binary reached the store.

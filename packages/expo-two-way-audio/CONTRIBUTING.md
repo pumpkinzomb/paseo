@@ -49,6 +49,6 @@ We use Biome for linting and formatting: https://www.npmjs.com/package/@biomejs/
 You can run linting and formatting using the scripts:
 
 ```
-npm run lint
-npm run format
+pnpm run lint
+pnpm run format
 ```

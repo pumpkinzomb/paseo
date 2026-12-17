@@ -8,7 +8,7 @@ const execFileAsync = promisify(execFile);
 
 const CATALOG_PATH = new URL("../packages/app/src/data/acp-provider-catalog.ts", import.meta.url);
 const EXACT_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:[-+].*)?$/;
-const HELP_TEXT = `Usage: npm run acp:version-drift [-- --json] [-- --fail-on-drift] [-- --no-network] [-- --update]
+const HELP_TEXT = `Usage: pnpm run acp:version-drift [-- --json] [-- --fail-on-drift] [-- --no-network] [-- --update]
 
 Checks package-runner ACP catalog entries for exact latest registry pins.
 
@@ -251,7 +251,7 @@ function getPinnedVersion(selector) {
 }
 
 async function getLatestNpmVersion(packageName) {
-  const { stdout } = await execFileAsync("npm", ["view", packageName, "version"], {
+  const { stdout } = await execFileAsync("pnpm", ["view", packageName, "version"], {
     encoding: "utf8",
     timeout: 30_000,
     maxBuffer: 1024 * 1024,
