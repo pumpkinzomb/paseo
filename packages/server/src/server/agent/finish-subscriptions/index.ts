@@ -153,6 +153,7 @@ export interface FinishSubscriptions {
   close(): Promise<void>;
 }
 interface Watch {
+  notifiedPermissions: Set<string>;
   records: FinishSubscription[];
   controller: AbortController;
   decision: Promise<boolean>;
@@ -246,6 +247,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       decide = resolve;
     });
     const watch: Watch = {
+      notifiedPermissions: new Set(),
       records,
       controller: new AbortController(),
       pending,
@@ -344,7 +346,11 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       if (!watch.pending || closed || watch.controller.signal.aborted) return;
       watch.pending = false;
       const superseded = predecessors.filter((prior) => !isUndelivered(prior));
-      for (const prior of superseded) stop(prior, group);
+      for (const prior of superseded) {
+        // A follow-up replaces the observation, not the worker's pending card.
+        for (const id of prior.notifiedPermissions) watch.notifiedPermissions.add(id);
+        stop(prior, group);
+      }
       watch.decide(true);
       void serialize(async () => {
         for (const prior of superseded) await remove(prior);
@@ -733,7 +739,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           reasonFor,
         });
     watch.recheck = following?.recheck;
-    const permissions = new Set<string>();
+    const permissions = watch.notifiedPermissions;
     const resolved = new Set<string>();
     const onPermissionResolved = (requestId: string) => {
       if (signal.aborted || resolved.has(requestId)) return;

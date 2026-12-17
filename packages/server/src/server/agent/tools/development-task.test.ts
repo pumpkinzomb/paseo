@@ -125,7 +125,7 @@ test("dependency guidance takes the project-native route only when the task need
   expect(prompt).toContain("lockfile-preserving install once");
   expect(prompt).toContain("let Cargo handle its dependencies");
   expect(prompt).toContain("do not fetch or build ahead of time");
-  expect(prompt).toContain("supported standalone npm fallback");
+  expect(prompt).toContain("supported offline npm or pinned pnpm fallback");
   expect(prompt).toContain(
     "does not require a managed receipt, use the documented project-native path",
   );

@@ -4130,6 +4130,7 @@ function createToolCatalog(
       resolvedArgs,
       choice,
       inheritedConfig,
+      workerMode,
       Boolean(verifyPreviousWorker),
     );
     await verifyPreviousWorker?.();
@@ -4298,6 +4299,7 @@ function createToolCatalog(
     resolvedArgs: ResolvedCreateAgentToolArgs,
     choice: { provider: string; model: string },
     inheritedConfig: Partial<AgentSessionConfig> | undefined,
+    workerMode: string | undefined,
     replacing: boolean,
   ) {
     const { parsedArgs } = resolvedArgs;
@@ -4326,7 +4328,7 @@ function createToolCatalog(
             await providerSnapshotManager.resolveCreateConfig({
               cwd: source.cwd,
               provider: choice.provider,
-              requestedMode: parsedArgs.settings?.modeId ?? inheritedConfig?.modeId,
+              requestedMode: workerMode ?? inheritedConfig?.modeId,
               providerOptions: {
                 ...inheritedConfig?.providerOptions,
                 ...parsedArgs.settings?.features,

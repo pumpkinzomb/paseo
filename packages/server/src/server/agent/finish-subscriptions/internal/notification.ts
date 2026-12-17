@@ -50,6 +50,14 @@ interface FinishNotificationBodyInput {
   undeliveredMessageId?: string;
 }
 
+function permissionGuidance(request: AgentPermissionRequest, remote?: boolean) {
+  if (request.provider === "claude")
+    return "Claude requires an owner decision on the original permission card. This request is not delegated. Do not try to approve it or resend the task. Explain the pending action once and wait for the owner.";
+  if (remote)
+    return "This approval belongs to the destination host. The managing Lead should handle owner-delegated work with review_remote_permission using the exact serverId, agentId and requestId; use only allow or deny. Do not call the local `respond_to_permission` path. The destination validates project scope and the live request. If it refuses because the action exceeds that scope, explain exactly what requires an owner decision. The owner can approve or deny from this device. Do not retry the same rejected request or ask twice.";
+  return "Check list_pending_permissions first. Only if it lists this exact agentId and requestId, use review_remote_permission (omit serverId for this host). An absent request is not available for delegated review. Use only allow or deny; the daemon verifies current project scope, worker ownership and the original request. If it is outside scope, point the owner to the original permission card once. Do not call the generic responder from this notification or retry a rejected review.";
+}
+
 export function formatFinishNotificationBody(params: FinishNotificationBodyInput): string {
   if (params.reason === "was archived" || params.reason === "was deleted") {
     const messageRef = params.undeliveredMessageId ? ` (${params.undeliveredMessageId})` : "";
@@ -79,9 +87,7 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
     );
   if (params.reason === "needs permission" && params.permissionRequest) {
     sections.push(
-      params.remote
-        ? "This approval belongs to the destination host. The managing Lead should handle owner-delegated work with review_remote_permission using the exact serverId, agentId and requestId; use only allow or deny. Do not call the local `respond_to_permission` path. The destination validates project scope and the live request. If it refuses because the action exceeds that scope, explain exactly what requires an owner decision. The owner can approve or deny from this device. Do not retry the same rejected request or ask twice."
-        : "For owner-delegated work this managing Lead can review the exact live request using review_remote_permission (omit serverId for this host). Use only allow or deny; the daemon verifies current project scope, worker ownership and the original request. If it is outside scope, point the owner to the original permission card once. Do not call the generic responder from this notification or retry a rejected review.",
+      permissionGuidance(params.permissionRequest, params.remote),
       `<permission-request>\n${JSON.stringify(
         {
           agentId: params.childAgentId,

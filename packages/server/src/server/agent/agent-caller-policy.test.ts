@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { depositPassiveLeadNote } from "./passive-lead-notes.js";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1252,6 +1252,49 @@ describe("agent MCP caller authorization policy", () => {
     await expect(setOwnMode(acpCaller.id, "legacy-safe")).resolves.toMatchObject({
       structuredContent: { success: true, newMode: "legacy-safe" },
     });
+  });
+
+  it.each([
+    [undefined, "auto"],
+    ["default", "default"],
+    ["plan", "plan"],
+  ] as const)(
+    "maps Codex auto-review to supervised Claude unless explicitly set to %s",
+    async (modeId, expected) => {
+      const h = await createHarness();
+      const parent = await h.spawn("codex", { modeId: "auto-review" });
+      await expect(
+        h.catalogFor(parent.id).executeTool("create_agent", {
+          provider: "claude/sonnet",
+          title: "Cross-provider worker",
+          initialPrompt: "Inspect the project.",
+          taskKind: "read-only",
+          ...(modeId ? { settings: { modeId } } : {}),
+        }),
+      ).resolves.toMatchObject({ structuredContent: { currentModeId: expected } });
+    },
+  );
+
+  it("preflights the selected Claude review mode before creating a development checkout", async () => {
+    const h = await createHarness();
+    const parent = await h.spawn("codex", { modeId: "auto-review" });
+    await mkdir(join(h.workdir, ".git"));
+    vi.mocked(h.providerSnapshotManager.listModels).mockResolvedValue([
+      { provider: "claude", id: "sonnet", label: "Sonnet" },
+    ]);
+    const resolve = vi.mocked(h.providerSnapshotManager.resolveCreateConfig);
+    resolve.mockRejectedValueOnce(new Error("stop before checkout"));
+    await expect(
+      h.catalogFor(parent.id).executeTool("create_agent", {
+        provider: "claude/sonnet",
+        title: "Development",
+        initialPrompt: "Inspect the project.",
+        taskKind: "development",
+      }),
+    ).rejects.toThrow("stop before checkout");
+    expect(resolve).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "claude", requestedMode: "auto" }),
+    );
   });
 
   it("selects a compatible local worker without making the caller name the destination mode", async () => {

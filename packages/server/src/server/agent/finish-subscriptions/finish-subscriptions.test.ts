@@ -341,6 +341,39 @@ test("archived parent suppresses delivery and removes obsolete intent", async ()
   expect(state.delivery.prompts).toHaveLength(0);
 });
 
+test("a dispatched follow-up does not repeat the same Claude approval or hide a new one", async () => {
+  const state = await scenario();
+  await state.service.register(intent);
+  await until(() => state.observation.waits.length === 1);
+  const pending = (...ids: string[]) => {
+    const result = outcome("running");
+    result.status = "permission";
+    result.final!.pendingPermissions = ids.map(
+      (id) =>
+        ({
+          id,
+          provider: "claude",
+          name: "Bash",
+          kind: "tool",
+          input: { command: "pwd" },
+        }) as NonNullable<typeof result.final>["pendingPermissions"][number],
+    );
+    return result;
+  };
+  state.observation.waits[0]!.result.resolve(pending("first"));
+  await until(() => state.delivery.prompts.length === 1);
+  expect(state.delivery.prompts[0]).toContain("owner decision");
+  expect(state.delivery.prompts[0]).not.toContain("review_remote_permission");
+  state.delivery.acknowledgments[0]!.resolve("steered");
+  await until(() => state.observation.waits.length === 2);
+  await state.service.register(intent);
+  await until(() => state.observation.waits.length === 3);
+  state.observation.waits[2]!.result.resolve(pending("first", "second"));
+  await until(() => state.delivery.prompts.length >= 2);
+  expect(state.delivery.prompts).toHaveLength(2);
+  expect(state.delivery.prompts[1]).toContain('"requestId": "second"');
+});
+
 test("permission checkpoint retains intent and completion reports after permission clears", async () => {
   const state = await scenario();
   await state.service.register(intent);

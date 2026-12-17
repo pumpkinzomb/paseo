@@ -98,7 +98,6 @@ export interface AgentCallerPolicy {
   /** Upstream entry point: only validate mode changes directed at this session. */
   assertSelfWithinCeiling(change: SelfModeChange): Promise<void>;
 
-
   /** Selects a safe cross-provider worker mode only when the caller did not request a mode. */
   resolveWorkerMode(
     target: Extract<CeilingTarget, { provider: AgentProvider }>,
@@ -327,7 +326,13 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
     if (caller.rank === null || !Object.hasOwn(COOPERATIVE_WORKER_MODES, target.provider)) {
       return undefined;
     }
-    for (const modeId of COOPERATIVE_WORKER_MODES[target.provider] ?? []) {
+    const modes = COOPERATIVE_WORKER_MODES[target.provider] ?? [];
+    // Codex default ("auto") still asks. Only its review mode maps to Claude's classifier.
+    const preferReview =
+      caller.provider === "codex" &&
+      caller.modeId === "auto-review" &&
+      target.provider === "claude";
+    for (const modeId of preferReview ? ["auto", ...modes] : modes) {
       const candidate = providerSnapshotManager.classifyMode({ ...target, modeId });
       if (
         candidate.rank !== null &&
