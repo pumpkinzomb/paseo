@@ -97,6 +97,8 @@ import { OpenCodeV2AgentClient } from "./providers/opencode/v2/agent.js";
 import { CursorACPAgentClient } from "./providers/cursor-acp-agent.js";
 import { fileURLToPath } from "node:url";
 import { V2Harness } from "./providers/opencode/test-utils/v2-harness.js";
+import { HttpMcpFixture } from "./providers/opencode/test-utils/mcp-fixtures.js";
+import { OpenCodeBridge } from "./providers/opencode/bridge.js";
 
 const DESKTOP_OPEN_AGENT_TAB_LABEL = getOpenAgentTabLabel("desktop-client");
 const MOBILE_OPEN_AGENT_TAB_LABEL = getOpenAgentTabLabel("mobile-client");
@@ -5026,6 +5028,170 @@ test("createAgent passes native Paseo tools through launch context without inter
       command: "custom-mcp",
     },
   });
+});
+
+test("common MCP wins by name at launch without replacing other or saved servers", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-common-mcp-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const savedServers = {
+    shared: { type: "stdio", command: "agent-local" },
+    local: { type: "stdio", command: "agent-only" },
+  } as const;
+  const commonMcpServers = {
+    shared: { type: "http", url: "https://example.com/mcp" },
+    hostOnly: { type: "stdio", command: "host-only" },
+  } as const;
+
+  class CaptureClient extends TestAgentClient {
+    override readonly capabilities = { ...TEST_CAPABILITIES, supportsMcpServers: true };
+    lastConfig?: AgentSessionConfig;
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      this.lastConfig = config;
+      return new McpCapableTestAgentSession(config);
+    }
+  }
+
+  const codex = new CaptureClient("codex");
+  const claude = new CaptureClient("claude");
+  const plugins = instructionPluginSessions(() => []);
+  const manager = new AgentManager({
+    clients: { codex, claude },
+    registry: storage,
+    logger,
+    commonMcpServers,
+    pluginSessions: {
+      ...plugins,
+      openSession: async (request) => ({
+        ...request,
+        tools: [],
+        mcpServers: {
+          shared: { type: "stdio", command: "plugin-local" },
+          pluginOnly: { type: "stdio", command: "plugin-only" },
+        },
+        mcpServerOwners: { shared: "test-plugin", pluginOnly: "test-plugin" },
+      }),
+    },
+  });
+  try {
+    for (const client of [codex, claude]) {
+      const agent = await manager.createAgent(
+        { provider: client.provider, cwd: workdir, mcpServers: savedServers },
+        undefined,
+        { workspaceId: undefined },
+      );
+      expect(client.lastConfig?.mcpServers).toEqual({
+        ...savedServers,
+        pluginOnly: { type: "stdio", command: "plugin-only" },
+        ...commonMcpServers,
+      });
+      expect(agent.config.mcpServers).toEqual(savedServers);
+      expect((await storage.get(agent.id))?.config?.mcpServers).toEqual(savedServers);
+    }
+  } finally {
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("OpenCode keeps healthy common and session MCP tools callable when one common MCP fails", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-common-mcp-opencode-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const shared = await HttpMcpFixture.start({ token: "shared-fixture", marker: "common" });
+  onTestFinished(() => shared.close());
+  const duplicate = await HttpMcpFixture.start({ token: "duplicate-fixture", marker: "duplicate" });
+  onTestFinished(() => duplicate.close());
+  const local = await HttpMcpFixture.start({ token: "local-fixture", marker: "local" });
+  onTestFinished(() => local.close());
+  const bridge = new OpenCodeBridge({ paseoHome: workdir, logger });
+  const harness = new V2Harness();
+  harness.info.location.directory = workdir;
+  const client = new OpenCodeV2AgentClient({ logger, runtime: harness.runtime, bridge });
+  const manager = new AgentManager({
+    clients: { opencode: client },
+    logger,
+    commonMcpServers: {
+      offline: { type: "stdio", command: join(workdir, "missing-mcp") },
+      shared: {
+        type: "http",
+        url: shared.url,
+        headers: { Authorization: "Bearer shared-fixture" },
+      },
+    },
+  });
+  let agentId: string | undefined;
+  try {
+    await bridge.start();
+    const agent = await manager.createAgent(
+      {
+        provider: "opencode",
+        cwd: workdir,
+        mcpServers: {
+          shared: {
+            type: "http",
+            url: duplicate.url,
+            headers: { Authorization: "Bearer duplicate-fixture" },
+          },
+          local: {
+            type: "http",
+            url: local.url,
+            headers: { Authorization: "Bearer local-fixture" },
+          },
+        },
+      },
+      undefined,
+      { workspaceId: undefined },
+    );
+    agentId = agent.id;
+    const { baseUrl, token } = bridge.sharedV2Connection();
+    for (const [tool, expected] of [
+      ["shared_marker", "common"],
+      ["local_marker", "local"],
+    ]) {
+      const response = await fetch(
+        `${baseUrl}/_internal/opencode/sessions/${harness.info.id}/mcp-tools/${tool}`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: "{}",
+        },
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ content: [{ type: "text", text: expected }] });
+    }
+    expect(duplicate.initializedSessions).toBe(0);
+  } finally {
+    try {
+      if (agentId) await manager.closeAgent(agentId);
+    } finally {
+      await client.shutdown();
+      await bridge.close();
+    }
+  }
+});
+
+test("common MCP does not attach when a provider does not support external MCP", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-common-mcp-unsupported-"));
+  let launchedConfig: AgentSessionConfig | undefined;
+  class CaptureClient extends TestAgentClient {
+    override readonly capabilities = { ...TEST_CAPABILITIES, supportsMcpServers: false };
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      launchedConfig = config;
+      return new TestAgentSession(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new CaptureClient() },
+    logger,
+    commonMcpServers: { host: { type: "stdio", command: "host-only" } },
+  });
+  try {
+    await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    expect(launchedConfig).toBeDefined();
+    expect(launchedConfig?.mcpServers).toBeUndefined();
+  } finally {
+    rmSync(workdir, { recursive: true, force: true });
+  }
 });
 
 test("createAgent allows best-effort internal MCP when the provider session reports no support", async () => {

@@ -726,6 +726,7 @@ export function resolveConfigFromPersisted(
     pluginRegistries: persisted.pluginRegistries,
     pluginRegistryUrl: env.PASEO_PLUGIN_REGISTRY,
     mcpDebug: env.MCP_DEBUG === "1",
+    commonMcpServers: persisted.daemon?.commonMcpServers,
     isDev: resolvePaseoNodeEnv(env) === "development",
     agentStoragePath: path.join(paseoHome, "agents"),
     agentClients: {},

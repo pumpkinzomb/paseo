@@ -18,6 +18,7 @@ test("editors accept the daemon's browser, profile, plugin and metadata configur
     version: 1,
     daemon: {
       browserTools: { enabled: true },
+      commonMcpServers: { shared: { type: "http", url: "https://example.com/mcp" } },
       terminalProfiles: [],
       agentProfiles: [],
     },
@@ -70,6 +71,9 @@ test("editors retain trustedProxies help and mark deprecated serviceProxy fields
 });
 
 test.each([
+  { daemon: { commonMcpServers: { paseo: { type: "stdio", command: "not-paseo" } } } },
+  { daemon: { commonMcpServers: { docs: { type: "http", url: "file:///tmp/mcp" } } } },
+  { daemon: { commonMcpServers: { docs: { type: "stdio", command: "" } } } },
   { daemon: { browserTools: { enabled: "yes" } } },
   { daemon: { terminalProfiles: "default" } },
   { daemon: { agentProfiles: "default" } },

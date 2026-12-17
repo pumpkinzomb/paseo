@@ -220,7 +220,7 @@ import { admitSecuredRelaySocket } from "./websocket/secure-relay-ingress.js";
 import type { PushNotifications, PushNotificationSender } from "./push/index.js";
 import { getOrCreateServerId } from "./server-id.js";
 import { resolveDaemonVersion } from "./daemon-version.js";
-import type { AgentClient, AgentProvider } from "./agent/agent-sdk-types.js";
+import type { AgentClient, AgentProvider, McpServerConfig } from "./agent/agent-sdk-types.js";
 import type {
   AgentProfile,
   AgentSkillSelection,
@@ -447,6 +447,7 @@ export interface PaseoDaemonConfig {
   pluginRegistries?: PluginRegistries;
   pluginRegistryUrl?: string;
   mcpDebug: boolean;
+  commonMcpServers?: Record<string, McpServerConfig>;
   isDev?: boolean;
   agentClients: Partial<Record<AgentProvider, AgentClient>>;
   agentStoragePath: string;
@@ -1315,6 +1316,7 @@ async function assemblePaseoDaemon({
       workspaceGitService.onWorkspaceStateMayHaveChanged(cwd);
     },
     mcpTokenRegistry: agentMcpTokens,
+    commonMcpServers: config.commonMcpServers,
     hasActiveVoiceTools,
     resolvePaseoToolPolicy: (provider) =>
       resolvePaseoToolPolicy(provider, daemonConfigStore.get().providers),

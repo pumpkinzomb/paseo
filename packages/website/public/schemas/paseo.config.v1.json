@@ -70,6 +70,104 @@
           },
           "additionalProperties": {}
         },
+        "commonMcpServers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?!paseo$)[a-zA-Z0-9_-]+$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "stdio"
+                  },
+                  "command": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "env": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "alwaysLoad": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["type", "command"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "http"
+                  },
+                  "url": {
+                    "type": "string",
+                    "pattern": "^https?:\\/\\/"
+                  },
+                  "headers": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "alwaysLoad": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["type", "url"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "sse"
+                  },
+                  "url": {
+                    "type": "string",
+                    "pattern": "^https?:\\/\\/"
+                  },
+                  "headers": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "alwaysLoad": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["type", "url"],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
         "tools": {
           "type": "object",
           "properties": {
@@ -129,6 +227,223 @@
             }
           },
           "additionalProperties": false
+        },
+        "projectDependencyRecipe": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "serverId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "projectId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sourceWorkspaceId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sourceRoot": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repository": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "releases": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "donor": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "required": ["id", "digest"]
+                },
+                "metadataEquivalentDependencies": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "serverId",
+                "projectId",
+                "sourceWorkspaceId",
+                "sourceRoot",
+                "repository",
+                "releases",
+                "donor"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectDependencyRecipes": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{1,128}$"
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "serverId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "projectId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sourceWorkspaceId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sourceRoot": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "repository": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "releases": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "donor": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      }
+                    },
+                    "required": ["id", "digest"]
+                  },
+                  "metadataEquivalentDependencies": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "serverId",
+                  "projectId",
+                  "sourceWorkspaceId",
+                  "sourceRoot",
+                  "repository",
+                  "releases",
+                  "donor"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "leadAccountPools": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^prj_[a-zA-Z0-9_-]{1,64}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "order": {
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+                      }
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["order"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "projectWorkerDelegation": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^prj_[a-zA-Z0-9_-]{1,156}$"
+          },
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "leadPersona": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "maintenanceLeadRoute": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "agentId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "workspaceId": {
+                  "type": "string",
+                  "pattern": "^wks_[a-zA-Z0-9_-]{1,128}$"
+                }
+              },
+              "required": ["agentId", "workspaceId"],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "automaticProjectDependencyDonors": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9_-]{1,128}$"
+          },
+          "additionalProperties": {
+            "type": "boolean"
+          }
         },
         "autoArchiveAfterMerge": {
           "type": "boolean"

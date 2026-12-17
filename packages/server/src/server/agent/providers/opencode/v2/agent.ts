@@ -225,6 +225,12 @@ export class OpenCodeV2AgentClient implements AgentClient {
       throw new Error("OpenCode MCP servers require the Paseo tool bridge, which is not running");
     const mcp = await SessionMcp.connect({
       servers,
+      commonServerNames: launch?.commonMcpServerNames,
+      onCommonFailure: (name) =>
+        this.options.logger.warn(
+          { serverName: name },
+          "Skipping unavailable common MCP server for this OpenCode session",
+        ),
       cwd: config.cwd,
       env: harnessEnvironment,
       wrap: launch?.wrap,

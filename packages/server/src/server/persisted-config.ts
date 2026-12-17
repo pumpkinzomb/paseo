@@ -274,6 +274,39 @@ function normalizeAgentProviders(value: unknown): unknown {
   };
 }
 
+const CommonMcpServerUrlSchema = z.url().regex(/^https?:\/\//, "Expected an HTTP(S) MCP URL");
+const CommonMcpServerHeadersSchema = z.record(z.string(), z.string()).optional();
+const CommonMcpServersSchema = z.record(
+  z.string().regex(/^(?!paseo$)[a-zA-Z0-9_-]+$/, "Expected an MCP name other than paseo"),
+  z.discriminatedUnion("type", [
+    z
+      .object({
+        type: z.literal("stdio"),
+        command: z.string().trim().min(1),
+        args: z.array(z.string()).optional(),
+        env: z.record(z.string(), z.string()).optional(),
+        alwaysLoad: z.boolean().optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("http"),
+        url: CommonMcpServerUrlSchema,
+        headers: CommonMcpServerHeadersSchema,
+        alwaysLoad: z.boolean().optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("sse"),
+        url: CommonMcpServerUrlSchema,
+        headers: CommonMcpServerHeadersSchema,
+        alwaysLoad: z.boolean().optional(),
+      })
+      .strict(),
+  ]),
+);
+
 export const PersistedConfigSchema = z
   .object({
     $schema: z.string().optional(),
@@ -301,6 +334,7 @@ export const PersistedConfigSchema = z
           })
           .passthrough()
           .optional(),
+        commonMcpServers: CommonMcpServersSchema.optional(),
         tools: z
           .object({
             enabled: z.boolean().optional(),

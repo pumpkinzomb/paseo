@@ -42,6 +42,15 @@ describe("daemon.tools config resolution and backward compatibility", () => {
     expect(config.browserToolsEnabled).toBe(false);
   });
 
+  test("loads common MCP connections for daemon startup without exposing them to runtime settings", async () => {
+    const commonMcpServers = { docs: { type: "http", url: "https://example.com/mcp" } };
+    const home = await createPaseoHome({ version: 1, daemon: { commonMcpServers } });
+    expect(loadConfig(home, { env: {} }).commonMcpServers).toEqual(commonMcpServers);
+    expect(resolveReloadableConfig(loadPersistedConfig(home), { env: {} })).not.toHaveProperty(
+      "commonMcpServers",
+    );
+  });
+
   test("reads explicit daemon.tools config including individual group overrides", async () => {
     const home = await createPaseoHome({
       version: 1,

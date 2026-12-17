@@ -97,6 +97,27 @@ Agent providers, both the first-class ones Paseo ships with and custom entries y
 
 See [Providers](/docs/providers) for the mental model and [Supported providers](/docs/supported-providers) for the full list of agents Paseo can launch. For pointing Claude at Anthropic-compatible endpoints (Z.AI, Alibaba/Qwen), multiple profiles, custom binaries, ACP agents, and the `additionalModels` merge behavior, see [Custom providers](/docs/custom-providers). The full field reference lives on GitHub at [docs/custom-providers.md](https://github.com/getpaseo/paseo/blob/main/docs/custom-providers.md).
 
+## Shared MCP connections
+
+Set `daemon.commonMcpServers` on the daemon host to attach the same MCP servers to interactive agents whose provider supports external MCP. Leave it unset to keep existing behavior.
+
+```json
+{
+  "version": 1,
+  "daemon": {
+    "commonMcpServers": {
+      "team-docs": { "type": "http", "url": "https://example.com/mcp" }
+    }
+  }
+}
+```
+
+Restart the daemon, then open a new session or reload an existing one. Shared connections win over an agent or plugin connection with the same server name. Unrelated provider-native MCP entries still work. Providers differ in their handling of native MCP collisions; for example, the OpenCode v2 bridge takes precedence for matching tool names in the attached session. Keep provider-specific entries under distinct names if you need both.
+
+If a shared server fails to connect, OpenCode v2 logs its name and continues with the available servers. Reload the session to retry. A failed session-specific connection still stops startup.
+
+The catalog supports HTTP, SSE and stdio connections. This setting does not perform an OAuth login or manage token refresh. Avoid putting administrative MCPs here if they should be available only in a specific session, and do not commit secret headers or environment values. This is separate from the daemon's outward-facing **MCP Server** setting.
+
 ## Idle runtimes
 
 Paseo releases resumable idle agent processes after one hour when its daemon baseline allows

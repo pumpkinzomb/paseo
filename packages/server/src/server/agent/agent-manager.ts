@@ -778,6 +778,7 @@ export interface AgentManagerOptions {
   terminalManager?: TerminalManager | null;
   mcpBaseUrl?: string;
   mcpTokenRegistry?: AgentMcpTokenRegistry;
+  commonMcpServers?: NonNullable<AgentSessionConfig["mcpServers"]>;
   paseoHome?: string;
   pluginSessions?: PluginSessionsRuntime;
   paseoToolsEnabled?: boolean;
@@ -1669,6 +1670,7 @@ export class AgentManager {
   private acceptingAgentRegistrations = true;
   private readonly workspaceIsActive?: AgentManagerOptions["workspaceIsActive"];
   private readonly leadAccountRouting?: AgentManagerOptions["leadAccountRouting"];
+  private readonly commonMcpServers: NonNullable<AgentManagerOptions["commonMcpServers"]>;
 
   readonly taskFinalizationGate = new WorkspaceTaskFinalizationGate();
 
@@ -1680,6 +1682,7 @@ export class AgentManager {
       );
     this.workspaceIsActive = options.workspaceIsActive;
     this.leadAccountRouting = options.leadAccountRouting;
+    this.commonMcpServers = { ...options.commonMcpServers };
     this.updateAdmission = options.updateAdmission ?? new UpdateAdmissionFence();
     this.leadPersona = options.leadPersona;
     this.pluginLifecycle = options.pluginLifecycle;
@@ -13230,6 +13233,12 @@ export class AgentManager {
       : next;
   }
 
+  private commonMcpContext(supported: boolean, internal?: boolean) {
+    if (!supported || internal) return {};
+    const names = Object.keys(this.commonMcpServers);
+    return names.length ? { commonMcpServerNames: names } : {};
+  }
+
   private async buildLaunchContext(
     agentId: string,
     client: AgentClient,
@@ -13309,6 +13318,7 @@ export class AgentManager {
       ...pluginPromptContext(appendSystemPrompt),
       mcpServers,
       mcpServerOwners,
+      ...this.commonMcpContext(toolSupport.capabilities.mcpServers, opening?.internal),
       env: {
         ...env,
         ...agentIdentityEnv({ agentId, cwd, opening }),
@@ -13373,9 +13383,13 @@ export class AgentManager {
     const savedServerNames = new Set(
       Object.keys(stripInternalPaseoMcpServer(launchConfig).mcpServers ?? {}),
     );
+    const commonServers = launchContext.commonMcpServerNames?.length ? this.commonMcpServers : {};
     for (const name of Object.keys(launchContext.mcpServers ?? {})) {
       const owner = launchContext.mcpServerOwners?.[name];
-      if (name === PASEO_MCP_SERVER_NAME || savedServerNames.has(name)) {
+      if (
+        name === PASEO_MCP_SERVER_NAME ||
+        (savedServerNames.has(name) && !Object.hasOwn(commonServers, name))
+      ) {
         const existingOwner = savedServerNames.has(name)
           ? "agent saved configuration"
           : "Paseo internal MCP server";
@@ -13384,10 +13398,15 @@ export class AgentManager {
     }
     launchConfig = { ...launchConfig, pluginAppendSystemPrompt: launchContext.appendSystemPrompt };
     const merged =
-      Object.keys(launchContext.mcpServers ?? {}).length > 0
+      Object.keys(launchContext.mcpServers ?? {}).length > 0 ||
+      Object.keys(commonServers).length > 0
         ? {
             ...launchConfig,
-            mcpServers: { ...launchConfig.mcpServers, ...launchContext.mcpServers },
+            mcpServers: {
+              ...launchConfig.mcpServers,
+              ...launchContext.mcpServers,
+              ...commonServers,
+            },
           }
         : launchConfig;
     return launchContext.paseoTools ? stripInternalPaseoMcpServer(merged) : merged;

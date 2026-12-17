@@ -20,6 +20,8 @@ interface SessionMcpTool extends OpenCodeBridgeMcpTool {
 }
 
 interface ConnectSessionMcpInput {
+  commonServerNames?: readonly string[];
+  onCommonFailure?: (name: string) => void;
   servers: Record<string, McpServerConfig>;
   cwd: string;
   /** The agent's complete launch environment, which stdio servers inherit. */
@@ -53,6 +55,10 @@ export class SessionMcp {
           });
           return { name, connection };
         } catch (error) {
+          if (input.commonServerNames?.includes(name)) {
+            input.onCommonFailure?.(name);
+            return null;
+          }
           throw new Error(
             `OpenCode MCP server ${name} failed to connect: ${error instanceof Error ? error.message : String(error)}`,
             { cause: error },
@@ -61,7 +67,7 @@ export class SessionMcp {
       }),
     );
     const servers = settled.flatMap((result) =>
-      result.status === "fulfilled" ? [result.value] : [],
+      result.status === "fulfilled" && result.value ? [result.value] : [],
     );
     const failure = settled.find((result) => result.status === "rejected");
     const tools = new Map<string, SessionMcpTool>();

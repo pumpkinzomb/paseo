@@ -833,6 +833,8 @@ export interface AgentLaunchContext {
   /** Launch-only plugin MCP servers and their owners; never persisted. */
   mcpServers?: Record<string, McpServerConfig>;
   mcpServerOwners?: Record<string, string>;
+  /** Host servers are optional at connection time. Session servers remain required. */
+  commonMcpServerNames?: readonly string[];
   agentId?: string;
   env?: Record<string, string>;
   /** Spawn the harness as `[...wrap, command, ...args]`. Selected by a plugin hook; never persisted. */
