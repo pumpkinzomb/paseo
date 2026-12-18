@@ -225,6 +225,7 @@ test.each(
     vi.spyOn(installed, "readInstalledAppliedRevision").mockImplementation(async () => applied);
     const directory = await realpath(await mkdtemp(join(tmpdir(), "native-task-lifecycle-")));
     const source = join(directory, "fixture source with spaces");
+    vi.stubEnv("PASEO_RELEASE_REPOSITORY", source);
     await mkdir(source);
     const git = (cwd: string, ...args: string[]) =>
       execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

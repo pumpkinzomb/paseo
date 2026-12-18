@@ -2276,7 +2276,7 @@ function createToolCatalog(
     {
       title: "Declare whole task complete",
       description:
-        "Owning lead only: durably declare a reviewed whole development task complete once. Name the exact reviewed commit SHA and sourceWorkspaceId to atomically capture and accept it, or reuse its matching existing capture. A missing base does not block an exact-tip acceptance; optionally pass reviewedBaseSha to retain a comparison you actually reviewed. Cleanup waits for integration, applied release and idle consumers; new work invalidates this declaration. Never use for a finished turn on continuing work.",
+        "Owning lead only: durably declare a reviewed whole development task complete once. Name the exact reviewed commit SHA and sourceWorkspaceId to atomically capture and accept it, or reuse its matching existing capture. A missing base does not block an exact-tip acceptance; optionally pass reviewedBaseSha to retain a comparison you actually reviewed. Cleanup waits for integration into local main, applied release evidence for Neko self-development only, and idle consumers; new work invalidates this declaration. Never use for a finished turn on continuing work.",
       inputSchema: {
         workspaceId: z.string(),
         headSha: z.string(),

@@ -93,6 +93,7 @@ async function fixture(legacyLab = true, projectId = "project", sourceName = "so
     "tsconfig.base.json",
     "packages/app/package.json",
     "packages/app/vitest.config.ts",
+    "packages/app/scripts/run-tests.mjs",
     "packages/cli/tsconfig.json",
     "packages/desktop/tsconfig.json",
     "packages/expo-two-way-audio/package.json",
@@ -425,6 +426,128 @@ it("retires only the reviewed applied task; persisted evidence reads survive a f
   ).rejects.toThrow(/retired|unavailable/i);
 
   expect((await fresh.get("task"))?.developmentEvidence?.headSha).toBe(f.head);
+});
+
+it("retires a merged standalone task without consulting the installed Neko release", async () => {
+  const f = await fixture();
+  const appliedRevision = vi.fn(f.deps.appliedRevision);
+  const reportCompletion = vi.fn();
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+    appliedRevision,
+    reportCompletion,
+  });
+  await service.declareComplete("task", f.head);
+  f.state.busy = true;
+  await service.reconcileCompletions();
+  expect(reportCompletion).toHaveBeenCalledWith(
+    expect.objectContaining({
+      workspaceId: "task",
+      state: "blocked",
+      reason: expect.stringContaining("running work"),
+    }),
+  );
+  f.state.busy = false;
+  await service.reconcileCompletions(Date.now() + 60000);
+  expect((await service.status("task"))?.phase).toBe("retired");
+  expect(reportCompletion).toHaveBeenLastCalledWith(expect.objectContaining({ state: "retired" }));
+  expect((await service.status("task"))?.appliedRevision).toBe(
+    f.git("rev-parse", "refs/heads/main"),
+  );
+  expect(appliedRevision).not.toHaveBeenCalled();
+});
+
+it("keeps release authority mandatory for the managed repository", async () => {
+  const f = await fixture();
+  f.state.applied = "";
+  const service = new WorkspaceTaskFinalizer({ ...f.deps, releaseRepository: f.source });
+  expect((await service.inspect({}, "task")).blockers).toContain(
+    "Applied release authority unavailable",
+  );
+  expect(f.state.archives).toBe(0);
+});
+
+it("does not mistake a standalone completion for integration into main", async () => {
+  const f = await fixture();
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "elsewhere"),
+  });
+  f.git("update-ref", "refs/heads/main", f.base, f.head);
+  await service.declareComplete("task", f.head);
+  await service.reconcileCompletions();
+  expect((await f.registry.get("task"))?.taskCompletion?.state).toBe("blocked");
+  expect(f.state.archives).toBe(0);
+});
+
+it("removes only ignored build links and leaves their shared targets untouched", async () => {
+  const f = await fixture();
+  const shared = path.join(f.root, "shared");
+  await mkdir(shared);
+  await writeFile(path.join(shared, "keep.txt"), "keep");
+  await mkdir(path.join(f.task, "web"));
+  await writeFile(
+    path.join(f.source, ".git/info/exclude"),
+    ".lab-config.json\nweb/node_modules\ntarget\nweb/dist\n.audio-cache\n",
+  );
+  for (const name of ["web/node_modules", "target", "web/dist", ".audio-cache"]) {
+    await symlink(shared, path.join(f.task, name));
+  }
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  await service.declareComplete("task", f.head);
+  await service.reconcileCompletions();
+  expect((await service.status("task"))?.phase).toBe("retired");
+  expect(await readFile(path.join(shared, "keep.txt"), "utf8")).toBe("keep");
+});
+
+it("preserves files and real directories with build link names", async () => {
+  const f = await fixture();
+  await writeFile(
+    path.join(f.source, ".git/info/exclude"),
+    ".lab-config.json\ntarget\ndist\nnode_modules\n",
+  );
+  await mkdir(path.join(f.task, "target"));
+  await writeFile(path.join(f.task, "target", "notes.txt"), "keep");
+  await writeFile(path.join(f.task, "node_modules"), "keep");
+  await writeFile(path.join(f.task, "dist"), "keep");
+  const result = await f.service.inspect({}, "task");
+  expect(result.blockers).toHaveLength(3);
+  expect(result.previewToken).toBeUndefined();
+});
+
+it("reminds a standalone lead about merged work without claiming a release", async () => {
+  const f = await fixture();
+  f.state.applied = "";
+  const notifyReview = vi.fn(async () => {});
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+    notifyReview,
+  });
+  await service.reconcileCompletions();
+  expect(notifyReview).toHaveBeenCalledTimes(1);
+  expect((await f.registry.get("task"))?.taskCompletionReview?.reason).not.toContain("applied");
+  expect(f.state.archives).toBe(0);
+});
+
+it("recognizes a managed release clone outside the configured checkout", async () => {
+  const f = await fixture();
+  await mkdir(path.join(f.source, "scripts"));
+  await writeFile(path.join(f.source, "scripts/prepare-managed-local-release.mjs"), "// fixture");
+  f.git("add", "scripts");
+  f.git("commit", "--quiet", "-m", "release producer");
+  f.state.applied = "";
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  expect((await service.inspect({}, "task")).blockers).toContain(
+    "Applied release authority unavailable",
+  );
 });
 
 it("requires applied release evidence rather than local merge, idle or matching semantic version", async () => {
@@ -2012,8 +2135,14 @@ it("still retains a registered manifestless task with running work or unpublishe
 
 it("does not invent creator proof for a legacy task without a manifest", async () => {
   const f = await fixture(false);
-  await f.registry.update("task", (r) => ({ ...r, creatorAgent: undefined, leadAssociation: f.lead }));
-  expect((await f.service.inspect({}, "task")).blockers.join(" ")).toContain("no registered creator proof");
+  await f.registry.update("task", (r) => ({
+    ...r,
+    creatorAgent: undefined,
+    leadAssociation: f.lead,
+  }));
+  expect((await f.service.inspect({}, "task")).blockers.join(" ")).toContain(
+    "no registered creator proof",
+  );
   expect(f.state.archives).toBe(0);
 });
 
@@ -2111,7 +2240,11 @@ it.each(["issued", "writer", "missing-writer", "root", "source", "branch", "rece
 
 it("task purpose without creator proof cannot substitute for legacy lab authority", async () => {
   const f = await fixture(false);
-  await f.registry.update("task", (r) => ({ ...r, creatorAgent: undefined, leadAssociation: f.lead }));
+  await f.registry.update("task", (r) => ({
+    ...r,
+    creatorAgent: undefined,
+    leadAssociation: f.lead,
+  }));
   const preview = await f.service.inspect({}, "task");
   expect(preview.previewToken).toBeUndefined();
   expect(preview.blockers.length).toBeGreaterThan(0);

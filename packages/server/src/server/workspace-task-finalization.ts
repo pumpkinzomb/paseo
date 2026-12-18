@@ -34,7 +34,16 @@ export interface TaskFinalizationDependencies {
   serverId: string;
   registry: WorkspaceRegistry;
   gate: WorkspaceTaskFinalizationGate;
+  /** Without a configured release root retain the stricter legacy gate. */
+  releaseRepository?: string;
   appliedRevision(): Promise<string>;
+  reportCompletion?(event: {
+    workspaceId: string;
+    state: WorkspaceTaskCompletion["state"];
+    attempts: number;
+    reason?: string;
+    nextAttemptAt?: string;
+  }): void;
   owner(record: PersistedWorkspaceRecord): Promise<TaskOwnership>;
   agents(workspaceId: string): Promise<TaskFinalizationAgents>;
   assertIdle(record: PersistedWorkspaceRecord, ids: readonly string[]): Promise<void>;
@@ -241,8 +250,18 @@ async function expoBuildOutput(
 async function vitestAttachments(root: string, tracked: (name: string) => Promise<string>) {
   const pkg = JSON.parse(await tracked("packages/app/package.json"));
   const config = await tracked("packages/app/vitest.config.ts");
+  const command = pkg.scripts?.["test:browser"];
+  const runner =
+    command === "node ./scripts/run-tests.mjs --project browser"
+      ? await tracked("packages/app/scripts/run-tests.mjs")
+      : "";
+  const usesBrowserRunner =
+    runner.includes('require.resolve("vitest/package.json")') &&
+    runner.includes('[vitestEntry, "run", ...vitestArgs]') &&
+    runner.includes('args[1] === "browser"') &&
+    !runner.includes("attachmentsDir");
   if (
-    pkg.scripts?.["test:browser"] !== "vitest run --project browser" ||
+    (command !== "vitest run --project browser" && !usesBrowserRunner) ||
     !/^\^?4\./.test(pkg.devDependencies?.vitest ?? "") ||
     !/^\^?4\./.test(pkg.devDependencies?.["@vitest/browser-playwright"] ?? "") ||
     !config.includes('from "@vitest/browser-playwright"') ||
@@ -418,6 +437,17 @@ async function issuedPreparationRoots(
   return { roots: roots.sort(), managedDependencyReceiptDigest: undefined };
 }
 
+// Git marks ignored directories with a trailing slash, but reports links without it.
+// Only classify the link itself. Never traverse a build cache or dependency target.
+async function isBuildLink(root: string, name: string) {
+  if (!/(^|\/)(node_modules|target|dist|\.audio-cache)$/.test(name)) return false;
+  const file = path.join(root, name);
+  return (
+    (await realpath(path.dirname(file))) === path.dirname(file) &&
+    (await lstat(file)).isSymbolicLink()
+  );
+}
+
 async function disposableRoots(
   root: string,
   validateReceipt?: (root: string) => Promise<string>,
@@ -474,7 +504,13 @@ async function disposableRoots(
       "packages/desktop/electron-builder.developer-id.cjs",
     ].includes(name);
     try {
-      if (!dependency && !build && !lab && !(await standardBuildOutput(root, name, tracked)))
+      if (
+        !dependency &&
+        !build &&
+        !lab &&
+        !(await isBuildLink(root, name)) &&
+        !(await standardBuildOutput(root, name, tracked))
+      )
         throw Error(`Unclassified ignored task data must be reviewed: ${name}`);
       roots.push(name);
     } catch (error) {
@@ -724,6 +760,39 @@ export class WorkspaceTaskFinalizer {
     return record;
   }
 
+  private async releaseRevision(source: PersistedWorkspaceRecord): Promise<string | null> {
+    const releaseRoot = this.deps.releaseRepository;
+    if (releaseRoot && source.cwd !== releaseRoot) {
+      // Match aliases of the managed checkout and other clones of the release producer.
+      const canonical = (await absent(releaseRoot)) ? null : await realpath(releaseRoot);
+      if (
+        source.cwd !== canonical &&
+        !(await git(
+          source.cwd,
+          "ls-tree",
+          "--name-only",
+          "refs/heads/main",
+          "--",
+          "scripts/prepare-managed-local-release.mjs",
+        ))
+      ) {
+        return null;
+      }
+    }
+    const applied = await this.deps.appliedRevision();
+    if (!applied) throw new Error("Applied release authority unavailable");
+    return applied;
+  }
+
+  // Existing sidebar clients require a concrete SHA on every retirement receipt.
+  // For standalone work the destination is local main, pinned again before removal.
+  private async integrationRevision(source: PersistedWorkspaceRecord) {
+    return (
+      (await this.releaseRevision(source)) ??
+      (await git(source.cwd, "rev-parse", "--verify", "refs/heads/main^{commit}"))
+    );
+  }
+
   private async source(task: WorkspaceTaskFinalization) {
     const source = await this.record(task.sourceWorkspaceId);
     if (source.archivedAt || (await repository(source)) !== task.repository)
@@ -731,7 +800,7 @@ export class WorkspaceTaskFinalizer {
     if ((await git(source.cwd, "branch", "--show-current")) !== "main")
       throw new Error("Retained source must be on local main");
     await git(source.cwd, "merge-base", "--is-ancestor", task.headSha, "refs/heads/main");
-    const applied = await this.deps.appliedRevision();
+    const applied = await this.integrationRevision(source);
     if (applied !== task.appliedRevision) throw new Error("Applied release changed; inspect again");
     await git(source.cwd, "merge-base", "--is-ancestor", task.headSha, applied);
     return source;
@@ -836,7 +905,7 @@ export class WorkspaceTaskFinalizer {
           ...previous,
           phase: "pending",
           updatedAt: new Date().toISOString(),
-          appliedRevision: declaring ? "" : await this.deps.appliedRevision(),
+          appliedRevision: declaring ? "" : await this.integrationRevision(sourceRecord),
           ownershipRevision: ownership.revision,
           ownershipProof: ownership.proof,
         };
@@ -863,7 +932,7 @@ export class WorkspaceTaskFinalizer {
           sourceWorkspaceId: evidence.sourceWorkspaceId,
           repository: evidence.repository,
           evidenceId: evidence.id,
-          appliedRevision: declaring ? "" : await this.deps.appliedRevision(),
+          appliedRevision: declaring ? "" : await this.integrationRevision(sourceRecord),
           ownershipProof: ownership.proof,
           ownershipRevision: ownership.revision,
           disposableRoots: disposable.roots,
@@ -1206,8 +1275,8 @@ export class WorkspaceTaskFinalizer {
     try {
       assertEligible(record, this.deps.serverId);
       this.deps.gate.assertCompletionSupport?.();
-      const applied = await this.deps.appliedRevision();
       const source = await this.record(evidence.sourceWorkspaceId);
+      const applied = await this.releaseRevision(source);
       const ownership = await this.deps.owner(record);
       const agents = await this.deps.agents(record.workspaceId);
       this.deps.gate.watch(record.workspaceId, agents.ids);
@@ -1224,7 +1293,9 @@ export class WorkspaceTaskFinalizer {
         ownershipRevision: ownership.revision,
         state: "review-needed",
         reason:
-          "Reviewed task is integrated and applied; explicit whole-task completion is missing",
+          applied === null
+            ? "Reviewed task is integrated; explicit whole-task completion is missing"
+            : "Reviewed task is integrated and applied; explicit whole-task completion is missing",
         notification: "pending",
       };
       return {
@@ -1243,7 +1314,7 @@ export class WorkspaceTaskFinalizer {
   private async verifyReminderScope(
     record: EligibleTask,
     source: PersistedWorkspaceRecord,
-    applied: string,
+    applied: string | null,
   ) {
     const evidence = record.developmentEvidence;
     if (!evidence) throw new Error("Task review capture is missing");
@@ -1268,7 +1339,8 @@ export class WorkspaceTaskFinalizer {
     )
       throw new Error("Task reminder scope changed");
     await git(source.cwd, "merge-base", "--is-ancestor", evidence.headSha, "refs/heads/main");
-    await git(source.cwd, "merge-base", "--is-ancestor", evidence.headSha, applied);
+    if (applied !== null)
+      await git(source.cwd, "merge-base", "--is-ancestor", evidence.headSha, applied);
   }
 
   private async reviewMissingDeclaration(record: PersistedWorkspaceRecord) {
@@ -1326,9 +1398,10 @@ export class WorkspaceTaskFinalizer {
       const inventory = await this.deps.agents(record.workspaceId);
       await this.deps.assertIdle(latest, inventory.ids);
       this.deps.gate.assertSettled(record.workspaceId);
-      const stillApplied = (await this.deps.appliedRevision()) === applied;
+      const source = await this.record(proof.sourceWorkspaceId);
+      const stillApplied = (await this.releaseRevision(source)) === applied;
       assertEligible(latest, this.deps.serverId);
-      await this.verifyReminderScope(latest, await this.record(proof.sourceWorkspaceId), applied);
+      await this.verifyReminderScope(latest, source, applied);
       const finalRecord = await this.record(record.workspaceId);
       return (
         deliveryOpen &&
@@ -1466,7 +1539,7 @@ export class WorkspaceTaskFinalizer {
     } catch (error) {
       reason = error instanceof Error ? error.message : String(error);
     }
-    await this.deps.registry.update(record.workspaceId, (r) => {
+    const updated = await this.deps.registry.update(record.workspaceId, (r) => {
       if (r.taskCompletion?.task.id !== intent.task.id || r.taskCompletion.state === "invalidated")
         return r;
       return {
@@ -1482,6 +1555,27 @@ export class WorkspaceTaskFinalizer {
         },
       };
     });
+    this.reportRetry(record.workspaceId, intent, updated?.taskCompletion);
+  }
+
+  private reportRetry(
+    workspaceId: string,
+    intent: WorkspaceTaskCompletion,
+    saved: WorkspaceTaskCompletion | undefined,
+  ) {
+    if (
+      saved?.task.id === intent.task.id &&
+      saved.attempts === intent.attempts + 1 &&
+      (saved.state !== intent.state || saved.reason !== intent.reason || saved.attempts % 12 === 0)
+    ) {
+      this.deps.reportCompletion?.({
+        workspaceId,
+        state: saved.state,
+        attempts: saved.attempts,
+        reason: saved.reason?.slice(0, 512),
+        nextAttemptAt: saved.state === "blocked" ? saved.nextAttemptAt : undefined,
+      });
+    }
   }
 
   async apply(principal: object, token: string, authorized: () => boolean, completionId?: string) {

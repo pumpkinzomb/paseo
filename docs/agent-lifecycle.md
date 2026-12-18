@@ -774,7 +774,7 @@ records without a completion, review or finalization status are historical only:
 keep them in the collapsed archive-history group, not inline current work or
 verified Done. Their provider history is not presumed deleted.
 
-A captured task already contained in local main and the verified applied release can
+A captured task already integrated into local main and meeting any release requirement can
 still lack that declaration. The same maintenance service records `review-needed`
 and sends its owning logical lead one review request through the existing message
 receipt/delivery path. Status exposes this separately from completion. Restart
@@ -787,8 +787,8 @@ Settled reminders create no further model turns.
 
 Daemon maintenance rechecks pending declarations every five seconds, with per-task
 retry backoff capped at five minutes. Restart resumes pending and blocked intents.
-Cleanup uses the existing finalizer only after main and the verified applied
-release contain the captured tip and all runtime/delivery/terminal/consumer gates
+Cleanup uses the existing finalizer only after local main contains the captured tip,
+any required release is verified, and all runtime/delivery/terminal/consumer gates
 pass. Status exposes the declaration, attempt count, next retry and blocker reason.
 A new prompt or queued work cancels approval; changed tip, ownership or reviewed
 scope requires a fresh declaration. Maintenance never adopts an advanced tip.
@@ -811,7 +811,7 @@ cannot be carried to a new invocation. `retired` is the cleanup completion proof
 A never-started task with no task-local sessions can finalize only through its persisted
 creator, whose parent chain must resolve to the canonical owning lead conversation.
 Empty legacy tasks without creator provenance still fail closed. Empty inventory does
-not skip exact capture, integration, signed applied-release, idle or consumer checks.
+not skip exact capture, integration, applicable release checks, idle or consumer checks.
 
 A failed setup does not need a successful install just to retire its owned task. A server-issued
 preparation with a confirmed closed writer can finalize before dependency publication when
@@ -820,9 +820,14 @@ manifest and exact private writer-fence bookkeeping. Dependency receipts, depend
 trees and unknown scratch or user files remain blocked for review/recovery; they are not
 adopted as successful preparation or silently discarded.
 
-Finalization supports verified self-development tasks with an exact applied
-installed-release receipt. Standalone projects without that authority remain
-unsupported. Missing creator provenance additionally requires an explicitly
+The configured release repository (PASEO_RELEASE_REPOSITORY, default ~/workspaces/paseo)
+and checkouts with the managed release producer on main require an exact installed-release
+receipt containing the reviewed tip. Standalone projects have no Neko release requirement.
+The final receipt records the verified local main SHA in appliedRevision for standalone tasks.
+An empty appliedRevision in the earlier completion declaration is normal. Check the persisted
+state and reason for the actual blocker. Maintenance logs transitions and every twelfth
+retry. Ignored build links named node_modules, target, dist or .audio-cache are removed
+as links only. Their targets are never traversed by this classification. Missing creator provenance additionally requires an explicitly
 reviewed host-managed lead association and task purpose. Mutable parent labels
 only corroborate that declaration. Sources, planned work and preparation records
 are ineligible. Supported new activity invalidates pending approval; admission is

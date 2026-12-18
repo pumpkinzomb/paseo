@@ -1283,6 +1283,12 @@ export class Session {
         });
       },
       gate: this.agentManager.taskFinalizationGate,
+      releaseRepository:
+        process.env.PASEO_RELEASE_REPOSITORY || join(homedir(), "workspaces", "paseo"),
+      reportCompletion: (event) => {
+        if (event.state === "blocked") this.sessionLogger.warn(event, "Task finalization blocked");
+        else this.sessionLogger.info(event, "Task finalization state changed");
+      },
       appliedRevision: async () => {
         const instance = await readDaemonInstance(this.paseoHome);
         if (!instance?.listen || !this.taskDaemonVersion || !this.serverId)
