@@ -69,7 +69,12 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-async function fixture(legacyLab = true, projectId = "project", sourceName = "source") {
+async function fixture(
+  legacyLab = true,
+  projectId = "project",
+  sourceName = "source",
+  buildInputs = false,
+) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "task-finalization-")));
   roots.push(root);
   const source = path.join(root, sourceName),
@@ -114,6 +119,15 @@ async function fixture(legacyLab = true, projectId = "project", sourceName = "so
       "export {};\n",
     );
 
+  if (buildInputs) {
+    await mkdir(path.join(source, "web/public"), { recursive: true });
+    await writeFile(
+      path.join(source, "web/package.json"),
+      JSON.stringify({ scripts: { build: "vite build" }, devDependencies: { vite: "1" } }),
+    );
+    await writeFile(path.join(source, "web/public/font.woff2"), "font");
+    await writeFile(path.join(source, "Cargo.toml"), "[workspace]\n");
+  }
   git("add", ".");
   git("commit", "--quiet", "-m", "base");
   const base = git("rev-parse", "HEAD");
@@ -502,6 +516,51 @@ it("removes only ignored build links and leaves their shared targets untouched",
   await service.reconcileCompletions();
   expect((await service.status("task"))?.phase).toBe("retired");
   expect(await readFile(path.join(shared, "keep.txt"), "utf8")).toBe("keep");
+});
+
+it("retires verified Cargo and Vite outputs together, preserving mixed data until reviewed", async () => {
+  const f = await fixture(true, "project", "source", true);
+  await writeFile(
+    path.join(f.source, ".git/info/exclude"),
+    ".lab-config.json\ntarget\nweb/dist\nweb/.cache\n",
+  );
+  await mkdir(path.join(f.task, "target/debug/deps"), { recursive: true });
+  await writeFile(
+    path.join(f.task, "target/CACHEDIR.TAG"),
+    "Signature: 8a477f597d28d172789f06886806bc55\n",
+  );
+  await writeFile(path.join(f.task, "target/debug/.cargo-lock"), "");
+  await writeFile(path.join(f.task, "target/debug/deps/libdemo-123456789abcdeff.rlib"), "demo");
+  await mkdir(path.join(f.task, "web/dist/assets"), { recursive: true });
+  await writeFile(
+    path.join(f.task, "web/dist/index.html"),
+    '<script src="/assets/index-12345678.js"></script>',
+  );
+  await writeFile(path.join(f.task, "web/dist/assets/index-12345678.js"), "build");
+  await writeFile(path.join(f.task, "web/dist/font.woff2"), "font");
+  await mkdir(path.join(f.task, "web/.cache"));
+  await writeFile(path.join(f.task, "web/.cache/world.db"), "keep");
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  await service.declareComplete("task", f.head);
+  await service.reconcileCompletions();
+  expect((await f.registry.get("task"))?.taskCompletion?.reason).toContain("web/.cache");
+  await rename(path.join(f.task, "web/.cache"), path.join(f.root, "kept"));
+  await service.reconcileCompletions(Date.now() + 60000);
+  expect((await service.status("task"))?.phase).toBe("retired");
+  expect(await readFile(path.join(f.root, "kept/world.db"), "utf8")).toBe("keep");
+});
+
+it("stops retrying a manually archived task without claiming retirement", async () => {
+  const f = await fixture();
+  await f.service.declareComplete("task", f.head);
+  await f.registry.update("task", (r) => ({ ...r, archivedAt: new Date().toISOString() }));
+  const before = await f.registry.get("task");
+  await f.service.reconcileCompletions(Date.now() + 60000);
+  expect(await f.registry.get("task")).toEqual(before);
+  expect(before?.taskFinalization).toBeFalsy();
 });
 
 it("preserves files and real directories with build link names", async () => {

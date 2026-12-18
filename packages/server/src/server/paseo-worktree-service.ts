@@ -7,6 +7,7 @@ import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { PluginLifecycle } from "./plugins/lifecycle/index.js";
 import type { PluginWorktreeManagerRuntime } from "./plugins/runtime.js";
 import { stat } from "node:fs/promises";
+import { shareTaskMedia } from "./task-media.js";
 import { resolve } from "node:path";
 
 import { selectNewProjectPlacement } from "./project-worktree-volume.js";
@@ -111,6 +112,17 @@ async function createPaseoWorktreeWithPriority(
   const createdWorktree = await createWorktreeCore(placement, deps);
   try {
     if (createdWorktree.created) {
+      if (
+        input.workspacePurpose === "task" &&
+        input.delegatedTaskCreatorAgentId &&
+        !createdWorktree.untrustedSource &&
+        !createdWorktree.worktree.worktreeManagerPluginId
+      ) {
+        // Unsupported filesystems keep the normal Git checkout.
+        await shareTaskMedia(createdWorktree.repoRoot, createdWorktree.worktree.worktreePath).catch(
+          () => 0,
+        );
+      }
       await deps.lifecycle?.wait("worktree.create.after", {
         worktree: {
           path: createdWorktree.worktree.worktreePath,

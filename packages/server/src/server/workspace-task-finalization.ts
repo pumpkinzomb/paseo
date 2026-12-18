@@ -1,3 +1,5 @@
+import { viteOutput } from "./task-vite-output.js";
+import { cargoCache } from "./task-build-output.js";
 import { constants } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, realpath, readFile, open, readdir } from "node:fs/promises";
@@ -296,6 +298,11 @@ async function standardBuildOutput(
   name: string,
   tracked: (name: string) => Promise<string>,
 ) {
+  if (/(^|\/)dist\/$/.test(name))
+    return viteOutput(root, name, tracked, (prefix) =>
+      git(root, "ls-tree", "-rz", "HEAD", "--", ":(literal)" + prefix),
+    );
+  if (/(^|\/)target\/$/.test(name)) return cargoCache(root, name, tracked);
   if (name === "packages/app/.vitest-attachments/") return vitestAttachments(root, tracked);
   const cache = /^packages\/(cli|desktop)\/tsconfig\.tsbuildinfo$/.exec(name);
   if (cache) return compilerCacheOutput(root, name, cache[1], tracked);
@@ -1250,11 +1257,15 @@ export class WorkspaceTaskFinalizer {
             // The durable marker remains, including if the lock or registry is unavailable.
           });
       }
-      if (!intent || intent.state === "invalidated") await this.reviewMissingDeclaration(record);
+      // An explicit workspace archive has already removed the checkout.
+      // Keep replaying durable finalization journals, including worker cleanup.
+      if (record.archivedAt && !retired) continue;
+      if (!intent || intent.state === "invalidated") {
+        await this.reviewMissingDeclaration(record);
+        continue;
+      }
       if (
-        !intent ||
         intent.state === "retired" ||
-        intent.state === "invalidated" ||
         (Date.parse(intent.nextAttemptAt) > now && !relevantWorkspaces.has(record.workspaceId))
       )
         continue;

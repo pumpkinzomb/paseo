@@ -796,6 +796,22 @@ Unknown files remain blocked for review; do not substitute shell deletion. Valid
 entire ignored inventory after the real build, including generated package outputs.
 A fixture covering one cache does not establish that a built task can retire.
 
+For fresh trusted delegated tasks on macOS, the host requests copy-on-write clones
+of matching tracked media in docs directories on the same volume. Each checkout
+keeps its own files. Git still materializes a full checkout first, so allow room
+for the initial copy. Different bytes, links and unsupported filesystems keep
+their normal Git contents.
+
+Standalone tasks can retire with a recognized Cargo cache or Vite build. The host
+checks the committed build inputs and the ignored inventory. Cargo requires its
+cache tag, profile lock and recognized compiler files. Vite requires a hashed
+entry point, matching Git blobs for public copies and matching decompressed
+sidecars. Additional outputs, including mixed .cache directories, can still
+block the whole checkout. Preserve data such as local databases outside disposable
+worktrees. An explicit workspace archive without a finalization journal stops
+automatic retries and keeps the branch. The daemon still resumes interrupted
+finalization journals.
+
 Keep persistent daemon, GUI and provider temp outside task/controller scratch.
 A process can still depend on an inherited temp directory without an open file.
 Attachments created there can also outlive the process through history links;
