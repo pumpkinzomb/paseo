@@ -1039,6 +1039,10 @@ type BrowserPreviewCapture = NonNullable<
 >;
 type BrowserResult = Extract<BrowserAutomationResponsePayload, { ok: true }>["result"];
 interface AgentTab {
+  workspaceId: string;
+  hostname?: string;
+  title?: string;
+  pending?: boolean;
   serverId: string;
   agentId: string;
   workspaceKey: string;
@@ -1051,6 +1055,9 @@ interface AgentTab {
 const agentBrowserTabs = new Map<string, AgentTab>();
 const latestPreviewTab = new Map<string, string>();
 const panelPreviewActions = new Set([
+  "snapshot",
+  "screenshot",
+  "wait",
   "new_tab",
   "navigate",
   "click",
@@ -1085,16 +1092,62 @@ function trackAgentBrowserTab(
     workspaceId: request.workspaceId,
   });
   if (!workspaceKey) return;
-  const tab = { serverId, workspaceKey, agentId: request.agentId };
-  agentBrowserTabs.set(browserId, tab);
-  latestPreviewTab.set(scopeKey(workspaceKey, request.agentId), browserId);
-  publishChatBrowserPreview({
+  clearTimeout(agentBrowserTabs.get(browserId)?.timer);
+  const tab: AgentTab = {
+    serverId,
     workspaceKey,
+    workspaceId: request.workspaceId,
     agentId: request.agentId,
+    hostname: pageHost(getBrowserRecord(browserId)?.url),
+    pending: Boolean(capture),
+  };
+  agentBrowserTabs.set(browserId, tab);
+  activatePreview(tab, browserId);
+  publishFrame(tab, browserId, null);
+  scheduleAgentBrowserCapture(tab, browserId, capture);
+}
+
+function activatePreview(tab: AgentTab, browserId: string) {
+  const key = scopeKey(tab.workspaceKey, tab.agentId);
+  const previousId = latestPreviewTab.get(key);
+  if (previousId && previousId !== browserId) {
+    const previous = agentBrowserTabs.get(previousId);
+    if (previous) {
+      clearTimeout(previous.timer);
+      previous.timer = undefined;
+      previous.frameEpoch = (previous.frameEpoch ?? 0) + 1;
+      if (previous.pending) {
+        previous.pending = false;
+        publishFrame(previous, previousId, null);
+      }
+    }
+  }
+  latestPreviewTab.set(key, browserId);
+}
+
+function pageHost(url?: string) {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.host;
+  } catch {
+    // Internal or incomplete URLs don't belong in the card.
+  }
+  return undefined;
+}
+
+function publishFrame(tab: AgentTab, browserId: string, screenshotDataUrl: string | null) {
+  const record = getBrowserRecord(browserId);
+  const title = tab.title || record?.title;
+  publishChatBrowserPreview({
+    workspaceKey: tab.workspaceKey,
+    agentId: tab.agentId,
     browserId,
-    screenshotDataUrl: null,
+    screenshotDataUrl,
+    hostname: tab.hostname ?? pageHost(record?.url),
+    title: title && !/^https?:\/\//i.test(title) ? title.trim().slice(0, 160) : undefined,
+    pending: tab.pending,
   });
-  scheduleAgentBrowserCapture(tab, request, browserId, capture);
 }
 
 function observeAgentBrowserResult(
@@ -1114,70 +1167,110 @@ function observeAgentBrowserResult(
   if (panelPreviewActions.has(result.command)) {
     const key = scopeKey(tab.workspaceKey, tab.agentId);
     const movedDocuments = navigationActions.has(result.command);
-    if (movedDocuments) tab.frameEpoch = (tab.frameEpoch ?? 0) + 1;
-    if (movedDocuments || latestPreviewTab.get(key) !== browserId) {
-      latestPreviewTab.set(key, browserId);
-      publishChatBrowserPreview({
-        workspaceKey: tab.workspaceKey,
-        agentId: tab.agentId,
-        browserId,
-        screenshotDataUrl: null,
-      });
+    if (movedDocuments) {
+      tab.frameEpoch = (tab.frameEpoch ?? 0) + 1;
+      tab.title = undefined;
+      tab.hostname = result.command === "navigate" ? pageHost(result.url) : undefined;
     }
-    scheduleAgentBrowserCapture(tab, request, browserId, capture);
+    if (result.command === "snapshot") {
+      tab.title = result.title;
+      tab.hostname = pageHost(result.url);
+    }
+    if (movedDocuments || latestPreviewTab.get(key) !== browserId) {
+      activatePreview(tab, browserId);
+      tab.pending = Boolean(capture);
+      publishFrame(tab, browserId, null);
+    }
+    scheduleAgentBrowserCapture(tab, browserId, capture);
   }
+}
+
+// A newly registered guest may still be blank or busy serving a tool call.
+// Retry on a bounded schedule, without polling a user's tab in the background.
+const frameDelays = [250, 650, 1300, 2400];
+function currentTab(tab: AgentTab, browserId: string) {
+  return (
+    agentBrowserTabs.get(browserId) === tab &&
+    latestPreviewTab.get(scopeKey(tab.workspaceKey, tab.agentId)) === browserId &&
+    !!getBrowserRecord(browserId)
+  );
 }
 
 function scheduleAgentBrowserCapture(
   tab: AgentTab,
-  request: BrowserAutomationExecuteRequest,
   browserId: string,
   capture: BrowserPreviewCapture | undefined,
+  attempt = 0,
 ): void {
-  // Only one bounded preview capture per tab at a time. Do not introduce capture
-  // dependencies into agent responses; failed or unavailable frames are optional.
-  const workspaceId = request.workspaceId;
-  if (!capture || !workspaceId || tab.timer || !getResidentBrowserWebview(browserId)) return;
+  if (!capture || !currentTab(tab, browserId)) return;
   if (tab.capturing) {
     tab.refreshQueued = true;
     return;
   }
-  const current = () =>
-    agentBrowserTabs.get(browserId) === tab &&
-    latestPreviewTab.get(scopeKey(tab.workspaceKey, tab.agentId)) === browserId &&
-    !!getBrowserRecord(browserId);
-  tab.timer = setTimeout(
-    () => {
-      tab.timer = undefined;
-      if (!current()) return;
-      tab.capturing = true;
-      tab.lastCapture = Date.now();
-      const frameEpoch = tab.frameEpoch;
-      void (async () => {
-        try {
-          const scope = { serverId: tab.serverId, workspaceId };
-          const screenshotDataUrl = await withResidentBrowserPageActivity(
-            { ...scope, browserId },
-            () => capture(browserId, scope),
-          );
-          if (!screenshotDataUrl || !current() || tab.frameEpoch !== frameEpoch) return;
-          publishChatBrowserPreview({
-            workspaceKey: tab.workspaceKey,
-            agentId: tab.agentId,
-            browserId,
-            screenshotDataUrl,
-          });
-        } catch {
-          // This is a local observation, not a failed browser action.
-        } finally {
-          tab.capturing = false;
-          if (tab.refreshQueued && current()) {
-            tab.refreshQueued = false;
-            scheduleAgentBrowserCapture(tab, request, browserId, capture);
-          }
-        }
-      })();
-    },
-    Math.max(150, (tab.lastCapture ?? 0) + 650 - Date.now()),
-  );
+  // Coalesce repeated snapshots without starving the next frame.
+  if (tab.timer) return;
+  const captureDelay = Math.max(frameDelays[attempt], (tab.lastCapture ?? 0) + 650 - Date.now());
+  tab.timer = setTimeout(() => {
+    tab.timer = undefined;
+    if (currentTab(tab, browserId)) void updateFrame(tab, browserId, capture, attempt);
+  }, captureDelay);
+}
+
+type PreviewGuest = HTMLElement & {
+  isLoading?: () => boolean;
+  getTitle?: () => string;
+  getURL?: () => string;
+};
+
+function updatePageLabel(tab: AgentTab, guest: PreviewGuest) {
+  try {
+    const host = pageHost(guest.getURL?.());
+    if (host) tab.hostname = host;
+    const title = guest.getTitle?.().trim();
+    if (title) tab.title = title;
+  } catch {
+    // Electron can detach the guest while the capture is being delivered.
+  }
+}
+
+async function updateFrame(
+  tab: AgentTab,
+  browserId: string,
+  capture: BrowserPreviewCapture,
+  attempt: number,
+) {
+  const epoch = tab.frameEpoch;
+  const scope = { serverId: tab.serverId, workspaceId: tab.workspaceId };
+  tab.capturing = true;
+  tab.lastCapture = Date.now();
+  let frame: string | null = null;
+  try {
+    const guest = getResidentBrowserWebview(browserId) as PreviewGuest | null;
+    // Wait for paint on slow starts. Long-running network requests shouldn't
+    // prevent a usable viewport from being shown on the later attempts.
+    if (guest && (attempt >= 2 || !guest.isLoading?.())) {
+      frame = await withResidentBrowserPageActivity({ ...scope, browserId }, () =>
+        capture(browserId, scope),
+      );
+      if (frame && epoch === tab.frameEpoch) updatePageLabel(tab, guest);
+    }
+  } catch {
+    // A missing viewport never fails the agent's browser action.
+  } finally {
+    tab.capturing = false;
+  }
+  const queued = tab.refreshQueued;
+  tab.refreshQueued = false;
+  if (!currentTab(tab, browserId)) return;
+  if (frame && tab.frameEpoch === epoch) {
+    tab.pending = false;
+    publishFrame(tab, browserId, frame);
+  }
+  if (queued) scheduleAgentBrowserCapture(tab, browserId, capture);
+  else if (!frame && attempt + 1 < frameDelays.length)
+    scheduleAgentBrowserCapture(tab, browserId, capture, attempt + 1);
+  else if (!frame && tab.pending) {
+    tab.pending = false;
+    publishFrame(tab, browserId, null);
+  }
 }

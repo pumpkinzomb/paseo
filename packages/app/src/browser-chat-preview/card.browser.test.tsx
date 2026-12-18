@@ -73,6 +73,7 @@ it("shows a live preview only in the owning chat and opens the existing backgrou
       agentId,
       browserId,
       title: "Local test browser",
+      hostname: "preview.example",
       screenshotDataUrl,
     });
     expect(tabs()).toHaveLength(0);
@@ -85,6 +86,11 @@ it("shows a live preview only in the owning chat and opens the existing backgrou
     await render(workspaceKey, agentId);
     const card = page.getByTestId("browser-chat-preview");
     await expect.element(card).toBeVisible();
+    expect(host.textContent).toContain("preview.example");
+    expect(host.textContent).toContain("Local test browser");
+    const image = host.querySelector('[data-testid="browser-chat-preview-image"]')!;
+    expect(image.getBoundingClientRect().width).toBeLessThanOrEqual(400);
+    expect(image.getBoundingClientRect().height).toBeGreaterThan(0);
     await expect.element(page.getByTestId("browser-chat-preview-image")).toBeVisible();
     expect(tabs()).toHaveLength(0);
 

@@ -1,3 +1,5 @@
+import * as resident from "@/desktop/browser/resident-webviews";
+import * as preview from "@/browser-chat-preview/store";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { createJSONStorage, type StateStorage } from "zustand/middleware";
@@ -72,6 +74,10 @@ class FakeDaemonClient {
 }
 
 class FakeBrowserBridge {
+  public captureChatPreview?: (
+    id: string,
+    scope: { serverId: string; workspaceId: string },
+  ) => Promise<string | null>;
   public readonly executedRequests: BrowserAutomationExecuteRequest[] = [];
   public readonly executedContexts: DesktopAutomationExecutionContext[] = [];
   public readonly unregisteredWorkspaceBrowsers: string[] = [];
@@ -317,6 +323,181 @@ describe("mountBrowserAutomationHandler", () => {
     useBrowserStore.setState({ browsersById: {} });
     useWorkspaceLayoutStore.setState({ layoutByWorkspace: {} });
     useSessionStore.setState({ sessions: {} });
+  });
+
+  test("a busy first capture retries, then snapshot refreshes the same local thumbnail", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    const publish = vi.spyOn(preview, "publishChatBrowserPreview");
+    const guest = vi
+      .spyOn(resident, "getResidentBrowserWebview")
+      .mockReturnValue({} as HTMLElement);
+    const frame = "data:image/jpeg;base64,YWJj";
+    const capture = vi
+      .fn<NonNullable<FakeBrowserBridge["captureChatPreview"]>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(frame);
+    browser.browser.captureChatPreview = capture;
+    vi.useFakeTimers();
+    try {
+      browser.mount({ serverId: "server-1" });
+      browser.receive(browserNewTabRequest());
+      await vi.advanceTimersByTimeAsync(10);
+      const { browserId } = newTabResultFrom(browser.client.payloadAt(0));
+      expect(capture).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(capture).toHaveBeenCalledTimes(2);
+      expect(capture).toHaveBeenLastCalledWith(browserId, {
+        serverId: "server-1",
+        workspaceId: "wks_workspace_a",
+      });
+      expect(publish).toHaveBeenLastCalledWith(
+        expect.objectContaining({ browserId, hostname: "example.com", screenshotDataUrl: frame }),
+      );
+      browser.browser.response = {
+        requestId: "snap",
+        ok: true,
+        result: {
+          command: "snapshot",
+          browserId,
+          title: "YouTube Studio",
+          url: "https://studio.youtube.com/path?private=1",
+          format: "aria-yaml",
+          snapshot: "",
+          truncated: false,
+          stats: { nodeCount: 0, refCount: 0, textLength: 0 },
+        },
+      };
+      browser.receive({
+        ...browserNewTabRequest(),
+        requestId: "snap",
+        command: { command: "snapshot", args: { browserId } },
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(capture).toHaveBeenCalledTimes(3);
+      expect(publish).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          browserId,
+          title: "YouTube Studio",
+          hostname: "studio.youtube.com",
+          screenshotDataUrl: frame,
+        }),
+      );
+      expect(JSON.stringify(publish.mock.calls)).not.toContain("private=1");
+      browser.receive({
+        ...browserNewTabRequest(),
+        agentId: "other",
+        requestId: "snap",
+        command: { command: "snapshot", args: { browserId } },
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(capture).toHaveBeenCalledTimes(3);
+    } finally {
+      browser.unmount();
+      publish.mockRestore();
+      guest.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  test("waits for page paint and labels the preview with the redirected site", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    const publish = vi.spyOn(preview, "publishChatBrowserPreview");
+    const webview = Object.assign({} as HTMLElement, {
+      isLoading: vi.fn().mockReturnValueOnce(true).mockReturnValue(false),
+      getURL: () => "https://studio.example.com/videos?v=123",
+      getTitle: () => "Studio",
+    });
+    const guest = vi.spyOn(resident, "getResidentBrowserWebview").mockReturnValue(webview);
+    const capture = vi.fn(async () => "data:image/jpeg;base64,YWJj");
+    browser.browser.captureChatPreview = capture;
+    vi.useFakeTimers();
+    try {
+      browser.mount({ serverId: "server-1" });
+      browser.receive(browserNewTabRequest());
+      await vi.advanceTimersByTimeAsync(500);
+      expect(capture).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(publish).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          title: "Studio",
+          hostname: "studio.example.com",
+          pending: false,
+        }),
+      );
+    } finally {
+      browser.unmount();
+      publish.mockRestore();
+      guest.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  test("opening a second tab stops the first tab's pending indicator and capture", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    const publish = vi.spyOn(preview, "publishChatBrowserPreview");
+    const guest = vi
+      .spyOn(resident, "getResidentBrowserWebview")
+      .mockReturnValue({} as HTMLElement);
+    const capture = vi.fn(async () => "data:image/jpeg;base64,YWJj");
+    browser.browser.captureChatPreview = capture;
+    vi.useFakeTimers();
+    try {
+      browser.mount({ serverId: "server-1" });
+      browser.receive(browserNewTabRequest());
+      await vi.advanceTimersByTimeAsync(10);
+      const first = newTabResultFrom(browser.client.payloadAt(0));
+      browser.receive(browserNewTabRequest());
+      await vi.advanceTimersByTimeAsync(1000);
+      const second = newTabResultFrom(browser.client.payloadAt(1));
+      expect(capture).toHaveBeenCalledExactlyOnceWith(second.browserId, {
+        serverId: "server-1",
+        workspaceId: "wks_workspace_a",
+      });
+      expect(publish).toHaveBeenCalledWith(
+        expect.objectContaining({
+          browserId: first.browserId,
+          pending: false,
+          screenshotDataUrl: null,
+        }),
+      );
+    } finally {
+      browser.unmount();
+      publish.mockRestore();
+      guest.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  test("missing preview frames stop retrying and closing the tab cancels pending work", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    const publish = vi.spyOn(preview, "publishChatBrowserPreview");
+    const guest = vi
+      .spyOn(resident, "getResidentBrowserWebview")
+      .mockReturnValue({} as HTMLElement);
+    const capture = vi.fn(async () => null);
+    browser.browser.captureChatPreview = capture;
+    vi.useFakeTimers();
+    try {
+      browser.mount({ serverId: "server-1" });
+      browser.receive(browserNewTabRequest());
+      await vi.advanceTimersByTimeAsync(12000);
+      expect(capture).toHaveBeenCalledTimes(4);
+      expect(publish).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pending: false, screenshotDataUrl: null }),
+      );
+      browser.receive(browserNewTabRequest());
+      await vi.advanceTimersByTimeAsync(300);
+      const { browserId } = newTabResultFrom(browser.client.payloadAt(1));
+      useBrowserStore.getState().removeBrowser(browserId);
+      await vi.advanceTimersByTimeAsync(12000);
+      expect(capture).toHaveBeenCalledTimes(5);
+    } finally {
+      browser.unmount();
+      publish.mockRestore();
+      guest.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   test("browser_new_tab creates a workspace browser tab without stealing focus", async () => {

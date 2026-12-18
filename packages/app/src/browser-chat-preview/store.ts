@@ -7,6 +7,8 @@ export interface ChatBrowserPreview {
   browserId: string;
   screenshotDataUrl: string | null;
   title?: string;
+  hostname?: string;
+  pending?: boolean;
   closed?: boolean;
 }
 
@@ -53,7 +55,7 @@ export function removeChatBrowserPreview(workspaceKey: string, browserId: string
   entries.setState(({ previews }) => ({
     previews: previews.map((entry) =>
       entry.workspaceKey === workspaceKey && entry.browserId === browserId && !entry.closed
-        ? { ...entry, screenshotDataUrl: null, closed: true }
+        ? { ...entry, screenshotDataUrl: null, pending: false, closed: true }
         : entry,
     ),
   }));

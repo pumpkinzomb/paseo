@@ -1,7 +1,15 @@
-import { useState } from "react";
-import { Image, Pressable, Text, View, type PressableStateCallbackType } from "react-native";
+import { useCallback, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  Image,
+  Text,
+  View,
+  type PressableStateCallbackType,
+} from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { ExternalLink, Globe } from "lucide-react-native";
+import { PressHighlight } from "@/components/ui/press-highlight";
+import ExternalLink from "lucide-react-native/icons/external-link";
+import Globe from "lucide-react-native/icons/globe";
 import { useTranslation } from "react-i18next";
 import { useBrowserStore } from "@/desktop/browser/store";
 import { revealExistingWorkspaceBrowserPage } from "@/desktop/browser/workspace-navigation";
@@ -40,48 +48,65 @@ function PreviewCard({
   const action = t(
     unavailable ? "workspace.browser.chatPreview.closed" : "workspace.browser.chatPreview.open",
   );
-  const title = preview.title || t("workspace.browser.chatPreview.title");
+  const frame = unavailable ? null : preview.screenshotDataUrl;
+  const title = preview.title || preview.hostname || t("workspace.browser.chatPreview.title");
+
+  const openTab = useCallback(() => {
+    if (!revealExistingWorkspaceBrowserPage(preview.workspaceKey, preview.browserId))
+      setRevealFailed(true);
+  }, [preview.workspaceKey, preview.browserId]);
+  const imageSource = useMemo(() => (frame ? { uri: frame } : null), [frame]);
+  const state = useMemo(() => ({ disabled: unavailable }), [unavailable]);
 
   return (
-    <Pressable
+    <PressHighlight
       accessibilityLabel={`${title}: ${action}`}
       accessibilityRole="button"
-      accessibilityState={{ disabled: unavailable }}
+      accessibilityState={state}
       disabled={unavailable}
-      onPress={() => {
-        if (!revealExistingWorkspaceBrowserPage(preview.workspaceKey, preview.browserId)) {
-          setRevealFailed(true);
-        }
-      }}
-      style={({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
-        styles.card,
-        (hovered || pressed) && !unavailable ? styles.engaged : null,
-      ]}
+      onPress={openTab}
+      style={unavailable ? styles.card : cardStyle}
+      highlightStyle={styles.engaged}
       testID="browser-chat-preview"
     >
-      {!unavailable && preview.screenshotDataUrl ? (
+      <View style={[styles.labelRow, frame ? styles.toolbar : null]}>
+        {preview.pending && !unavailable ? (
+          <ActivityIndicator size={14} color={styles.icon.color} />
+        ) : (
+          <Globe size={14} color={styles.icon.color} />
+        )}
+        <View style={[styles.labels, frame ? styles.caption : null]}>
+          <Text numberOfLines={1} style={styles.title}>
+            {title}
+          </Text>
+          {frame && preview.hostname && preview.hostname !== title ? (
+            <Text numberOfLines={1} style={styles.domain}>
+              {preview.hostname}
+            </Text>
+          ) : null}
+          {!frame ? (
+            <Text numberOfLines={1} style={styles.description}>
+              {action}
+            </Text>
+          ) : null}
+        </View>
+        {!unavailable ? <ExternalLink size={14} color={styles.icon.color} /> : null}
+      </View>
+      {imageSource ? (
         <Image
           accessible={false}
           resizeMode="contain"
-          source={{ uri: preview.screenshotDataUrl }}
+          source={imageSource}
           style={styles.image}
           testID="browser-chat-preview-image"
         />
       ) : null}
-      <View style={styles.labelRow}>
-        <Globe size={16} color={styles.icon.color} />
-        <View style={styles.labels}>
-          <Text numberOfLines={1} style={styles.title}>
-            {title}
-          </Text>
-          <Text numberOfLines={1} style={styles.description}>
-            {action}
-          </Text>
-        </View>
-        {!unavailable ? <ExternalLink size={14} color={styles.icon.color} /> : null}
-      </View>
-    </Pressable>
+    </PressHighlight>
   );
+}
+
+function cardStyle({ hovered }: PressableStateCallbackType & { hovered?: boolean }) {
+  return [styles.card, hovered ? styles.engaged : null];
 }
 
 const styles = StyleSheet.create((theme) => ({
@@ -94,11 +119,11 @@ const styles = StyleSheet.create((theme) => ({
   card: {
     alignSelf: "flex-start",
     width: "100%",
-    maxWidth: 360,
+    maxWidth: 400,
     marginVertical: theme.spacing[2],
     borderWidth: 1,
     borderColor: theme.colors.surface2,
-    borderRadius: theme.borderRadius.md,
+    borderRadius: 12,
     backgroundColor: theme.colors.surface1,
     overflow: "hidden",
   },
@@ -110,8 +135,16 @@ const styles = StyleSheet.create((theme) => ({
     aspectRatio: 16 / 9,
     backgroundColor: theme.colors.surface0,
   },
+  toolbar: {
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.surface2,
+    minHeight: 36,
+  },
+  caption: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  domain: { maxWidth: "45%", color: theme.colors.foregroundMuted, fontSize: 11 },
   labelRow: {
-    padding: theme.spacing[2],
+    paddingVertical: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
     flexDirection: "row",
     gap: theme.spacing[2],
     alignItems: "center",
@@ -121,6 +154,8 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 0,
   },
   title: {
+    minWidth: 0,
+    flexShrink: 1,
     color: theme.colors.foreground,
     fontSize: 13,
     fontWeight: "600",
