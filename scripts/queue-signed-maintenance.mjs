@@ -132,26 +132,35 @@ function report(value) {
 // canonical checkout and the actual fork before creating any maintenance job.
 export async function assertPublishedMain(revision, repository, run = exec) {
   const git = async (...args) =>
-    (await run("/usr/bin/git", ["-C", repository, ...args], {
-      timeout: 30000,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-    })).stdout.trim();
-  const allowed = ["https://github.com/pumpkinzomb/paseo.git", "git@github.com:pumpkinzomb/paseo.git"];
+    (
+      await run("/usr/bin/git", ["-C", repository, ...args], {
+        timeout: 30000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      })
+    ).stdout.trim();
+  const allowed = [
+    "https://github.com/pumpkinzomb/paseo.git",
+    "git@github.com:pumpkinzomb/paseo.git",
+  ];
   for (const flags of [[], ["--push"]]) {
     if (!allowed.includes(await git("remote", "get-url", ...flags, "--all", "origin")))
       throw Error("Use the canonical Paseo fork checkout for release publication");
   }
   const ref = "refs/heads/main";
-  if (!/^[0-9a-f]{40}$/.test(revision) ||
-      await git("rev-parse", "--verify", ref) !== revision ||
-      await git("ls-remote", "--exit-code", "origin", ref) !== revision + "\t" + ref)
+  if (
+    !/^[0-9a-f]{40}$/.test(revision) ||
+    (await git("rev-parse", "--verify", ref)) !== revision ||
+    (await git("ls-remote", "--exit-code", "origin", ref)) !== revision + "\t" + ref
+  )
     throw Error("Publish the verified candidate on local and remote main before deployment");
 }
 
 async function queue(token, digest) {
   const { root, home, plan } = await exactPlan(token, digest);
-  await assertPublishedMain(plan.candidate.revision,
-    process.env.PASEO_RELEASE_REPOSITORY ?? path.join(home, "workspaces", "paseo"));
+  await assertPublishedMain(
+    plan.candidate.revision,
+    process.env.PASEO_RELEASE_REPOSITORY ?? path.join(home, "workspaces", "paseo"),
+  );
   const jobs = path.join(root, "self-update-jobs-v1");
   await privateDir(jobs, true);
   const handle = `${token}-${digest.slice(0, 12)}`;
@@ -205,6 +214,26 @@ export async function runSubmittedOnce(job, execute) {
     throw error;
   }
   return execute();
+}
+
+// Launching the signed installer also registers candidate.app under the live
+// bundle ID. Refresh only this update's paths, never the user's entire registry.
+export async function refreshInstalledRegistration(app, candidate, runCommand = exec) {
+  const tool =
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+  const warnings = [];
+  for (const [flag, bundle] of [
+    ["-u", candidate],
+    ["-f", app],
+  ]) {
+    try {
+      await runCommand(tool, [flag, bundle], { timeout: 10000 });
+    } catch {
+      // A missing LaunchServices tool or stale entry must never trigger a second Apply.
+      warnings.push(flag === "-u" ? "unregister-candidate" : "register-installed");
+    }
+  }
+  return warnings;
 }
 
 async function run(token, digest) {
@@ -320,7 +349,13 @@ async function run(token, digest) {
       );
       if (state.localDaemon !== "running" || !before.every((id) => after.has(id)))
         throw Error("Applied, but daemon or session preservation is not verified");
-      report({ state: "complete", revision: result.revision, sessionsPreserved: before.length });
+      const registrationWarnings = await refreshInstalledRegistration(app, candidate);
+      report({
+        state: "complete",
+        revision: result.revision,
+        sessionsPreserved: before.length,
+        ...(registrationWarnings.length ? { registrationWarnings } : {}),
+      });
     },
   });
 }
@@ -333,8 +368,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === source) {
     if (mode === "queue") await queue(token, digest);
     else {
       validateArguments(token, digest);
-      const job = path.join(await fs.realpath(os.homedir()), ".paseo-installed",
-        "self-update-jobs-v1", token + "-" + digest.slice(0, 12));
+      const job = path.join(
+        await fs.realpath(os.homedir()),
+        ".paseo-installed",
+        "self-update-jobs-v1",
+        token + "-" + digest.slice(0, 12),
+      );
       if (path.dirname(source) !== job) throw Error("Run only the exact queued maintenance job");
       await privateDir(job);
       await runSubmittedOnce(job, () => run(token, digest));

@@ -3,7 +3,13 @@ import test from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { runSubmittedOnce, assertPublishedMain, finishQueuedMaintenance, updateBlocker } from "./queue-signed-maintenance.mjs";
+import {
+  refreshInstalledRegistration,
+  runSubmittedOnce,
+  assertPublishedMain,
+  finishQueuedMaintenance,
+  updateBlocker,
+} from "./queue-signed-maintenance.mjs";
 
 const idle = { agents: [{ id: "lead", status: "idle" }], permits: [], terminals: [] };
 const ready = { state: "complete", revision: "exact" };
@@ -86,8 +92,12 @@ test("require the verified candidate on canonical local and remote main before q
   const other = "b".repeat(40);
   const check = (local, remote, url = "https://github.com/pumpkinzomb/paseo.git") =>
     assertPublishedMain(sha, "/repo", async (_, args) => ({
-      stdout: args[2] === "remote" ? url :
-        args[2] === "rev-parse" ? local : remote + "\trefs/heads/main\n",
+      stdout:
+        args[2] === "remote"
+          ? url
+          : args[2] === "rev-parse"
+            ? local
+            : remote + "\trefs/heads/main\n",
     }));
   await check(sha, sha);
   await assert.rejects(check(sha, other), /Publish/);
@@ -110,4 +120,25 @@ test("a failed or concurrent launchd restart cannot recheck bundles or repeat Ap
   assert.equal(attempts.filter((a) => a.status === "rejected").length, 1);
   await runSubmittedOnce(job, execute);
   assert.equal(calls, 1);
+});
+
+test("refreshes the installed app last even when the candidate was already unregistered", async () => {
+  const app = "/local/Paseo.app";
+  const candidate = "/local/candidates/current/candidate.app";
+  for (const fail of ["", "-u", "-f"]) {
+    const calls = [];
+    const warnings = await refreshInstalledRegistration(app, candidate, async (tool, args) => {
+      assert.ok(tool.endsWith("/lsregister"));
+      calls.push(args);
+      if (args[0] === fail) throw Error("Registration unavailable");
+    });
+    assert.deepEqual(calls, [
+      ["-u", candidate],
+      ["-f", app],
+    ]);
+    assert.deepEqual(
+      warnings,
+      fail === "" ? [] : [fail === "-u" ? "unregister-candidate" : "register-installed"],
+    );
+  }
 });
