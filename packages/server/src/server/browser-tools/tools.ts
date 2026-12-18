@@ -105,17 +105,22 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "List browser tabs",
       description:
-        "List tabs in the separate agent browser, or pass profile: shared to inspect the existing workspace browser. Browser IDs route subsequent commands automatically. To read page content or status on the selected tab, use browser_snapshot first.",
-      inputSchema: { profile: BrowserProfileInput },
+        "List this agent's tabs and shared workspace tabs together by default. Reuse the matching browserId after a refresh before opening a duplicate. Browser IDs route subsequent commands automatically. To read page content or status on the selected tab, use browser_snapshot first.",
+      inputSchema: {
+        profile: BrowserProfileInput.describe(
+          "Optional filter: agent for your own tabs, shared for workspace tabs. Omit to search both.",
+        ),
+      },
     },
-    async ({ profile } = {}) =>
-      executeWorkspaceBrowserTool(options, {
+    async ({ profile } = {}) => {
+      if (!profile && options.preferAgentBrowser && options.callerAgentId) {
+        return listWorkspaceBrowserTabs(options);
+      }
+      return executeWorkspaceBrowserTool(options, {
         profile,
-        command: {
-          command: "list_tabs",
-          args: {},
-        },
-      }),
+        command: { command: "list_tabs", args: {} },
+      });
+    },
   );
 
   options.registerTool(
@@ -649,6 +654,62 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   );
 }
 
+/** Discover both existing profiles through their normal, independently scoped routes. */
+async function listWorkspaceBrowserTabs(
+  options: RegisterBrowserToolsOptions,
+): Promise<PaseoToolResult> {
+  const context = resolveBrowserToolContext(options);
+  const missing = requireWorkspaceContext(context);
+  if (missing) return missing;
+  const list = () => {
+    const request = { ...context, command: { command: "list_tabs", args: {} } } as const;
+    return Promise.all([
+      options.broker.execute({ ...request, agentBrowserIsolation: true }),
+      options.broker.execute(request),
+    ]);
+  };
+  let results = await list();
+  // A reattached webview can be absent while the desktop registers its new guest.
+  // Only retry discovery, never navigation, clicks or tab creation.
+  if (results.every((r) => r.ok && r.result.command === "list_tabs" && !r.result.tabs.length)) {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    results = await list();
+  }
+  const tabs = results.flatMap((r) =>
+    r.ok && r.result.command === "list_tabs" ? r.result.tabs : [],
+  );
+  const failure = results.find((r) => !r.ok);
+  if (failure && !tabs.length) return browserToolResult({ payload: failure, context });
+  const dialogs = results.flatMap((r) => r.dialogs ?? []);
+  const response = browserToolResult({
+    context,
+    payload: {
+      ok: true,
+      requestId: results[0].requestId,
+      result: { command: "list_tabs", tabs },
+      ...(dialogs.length ? { dialogs } : {}),
+    },
+  });
+  if (failure) {
+    const unavailableProfile = failure === results[0] ? "agent" : "shared";
+    return {
+      ...response,
+      content: [
+        ...response.content,
+        {
+          type: "text",
+          text: `Partial list: ${unavailableProfile} tabs unavailable (${failure.error.code}). Retry before opening another tab.`,
+        },
+      ],
+      structuredContent: {
+        ...(typeof response.structuredContent === "object" ? response.structuredContent : {}),
+        unavailableProfile,
+      },
+    };
+  }
+  return response;
+}
+
 async function executeWorkspaceBrowserTool(
   options: RegisterBrowserToolsOptions,
   input: {
@@ -848,15 +909,15 @@ function summarizeBrowserSuccess(
   if (payload.result.command === "list_tabs") {
     const count = payload.result.tabs.length;
     if (count === 0) {
-      return "No Paseo browser tabs are open. Call browser_new_tab to create one.";
+      return "No tabs are currently registered in the requested scope. If the page is reconnecting, retry browser_list_tabs before opening a new tab.";
     }
     const tabLines = payload.result.tabs.map((tab) => {
       const active = tab.isActive ? " active" : "";
-      return `- browserId=${tab.browserId}${active} title=${JSON.stringify(tab.title || "Untitled")} url=${tab.url} host=${JSON.stringify(tab.browserHost.label)}`;
+      return `- browserId=${tab.browserId}${active} profile=${isAgentBrowserId(tab.browserId) ? "agent" : "shared"} title=${JSON.stringify(tab.title || "Untitled")} url=${tab.url} host=${JSON.stringify(tab.browserHost.label)}`;
     });
     return withDialogs(
       [
-        `Found ${count} Paseo browser tab${count === 1 ? "" : "s"}. Use these browserId values for tab-scoped browser tools.`,
+        `Found ${count} Neko browser tab${count === 1 ? "" : "s"}. Use these browserId values for tab-scoped browser tools.`,
         ...tabLines,
       ].join("\n"),
     );

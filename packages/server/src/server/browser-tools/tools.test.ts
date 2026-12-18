@@ -57,12 +57,14 @@ class BrowserToolHarness {
       workspaceId: "wks_workspace_a",
     },
     private readonly callerAgentId: string | null = "agent-1",
+    preferAgentBrowser = false,
   ) {
     registerBrowserTools({
       registerTool: (name, config, handler) => {
         this.tools.set(name, { config, handler });
       },
       broker: this.broker,
+      preferAgentBrowser,
       ...(this.callerAgentId ? { callerAgentId: this.callerAgentId } : {}),
       resolveCallerAgent: () => this.callerAgent,
     });
@@ -645,6 +647,65 @@ describe("registerBrowserTools", () => {
     ]);
   });
 
+  test("discovers the user tab and the bound agent tab without mixing their routes", async () => {
+    const harness = new BrowserToolHarness(undefined, "agent-1", true);
+    harness.broker.execute = async (input) => {
+      harness.broker.calls.push(input);
+      const payload = listTabsPayload();
+      if (input.agentBrowserIsolation && payload.result.command === "list_tabs") {
+        payload.result.tabs[0]!.browserId = "agent-browser-" + BROWSER_ID;
+      }
+      return payload;
+    };
+    const result = await harness.execute("browser_list_tabs", {});
+    expect(result.structuredContent).toMatchObject({
+      result: { tabs: [{ browserId: "agent-browser-" + BROWSER_ID }, { browserId: BROWSER_ID }] },
+    });
+    expect(harness.broker.calls.map((c) => c.workspaceId)).toEqual([
+      "wks_workspace_a",
+      "wks_workspace_a",
+    ]);
+    await harness.execute("browser_list_tabs", { profile: "agent" });
+    await harness.execute("browser_list_tabs", { profile: "shared" });
+    expect(harness.broker.calls.map((c) => c.agentBrowserIsolation)).toEqual([
+      true,
+      undefined,
+      true,
+      undefined,
+    ]);
+  });
+
+  test("rechecks an empty registry during reattachment and reuses the shared id", async () => {
+    const harness = new BrowserToolHarness(undefined, "agent-1", true);
+    harness.broker.execute = async (input) => {
+      harness.broker.calls.push(input);
+      if (harness.broker.calls.length === 4) return listTabsPayload();
+      return { requestId: "empty", ok: true, result: { command: "list_tabs", tabs: [] } };
+    };
+    const result = await harness.execute("browser_list_tabs", {});
+    expect(result.structuredContent).toMatchObject({
+      result: { tabs: [{ browserId: BROWSER_ID }] },
+    });
+    expect(harness.broker.calls.every((c) => c.command.command === "list_tabs")).toBe(true);
+  });
+
+  test("reports partial discovery and preserves the visible shared tab", async () => {
+    const harness = new BrowserToolHarness(undefined, "agent-1", true);
+    harness.broker.execute = async (input) =>
+      input.agentBrowserIsolation
+        ? {
+            requestId: "failed",
+            ok: false,
+            error: { code: "browser_timeout", message: "timeout", retryable: true },
+          }
+        : listTabsPayload();
+    const result = await harness.execute("browser_list_tabs", {});
+    expect(result.structuredContent).toMatchObject({
+      unavailableProfile: "agent",
+      result: { tabs: [{ browserId: BROWSER_ID }] },
+    });
+  });
+
   test("list tabs sends workspace in the request envelope", async () => {
     const harness = new BrowserToolHarness();
 
@@ -661,7 +722,7 @@ describe("registerBrowserTools", () => {
     expect(response.content).toEqual([
       {
         type: "text",
-        text: `Found 1 Paseo browser tab. Use these browserId values for tab-scoped browser tools.\n- browserId=${BROWSER_ID} active title="Example" url=https://example.com host="${BROWSER_HOST.label}"`,
+        text: `Found 1 Neko browser tab. Use these browserId values for tab-scoped browser tools.\n- browserId=${BROWSER_ID} active profile=shared title="Example" url=https://example.com host="${BROWSER_HOST.label}"`,
       },
     ]);
   });

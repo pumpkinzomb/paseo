@@ -1416,7 +1416,7 @@ describe("browser MCP tools", () => {
     expect(response.content).toEqual([
       {
         type: "text",
-        text: "No Paseo browser tabs are open. Call browser_new_tab to create one.",
+        text: "No tabs are currently registered in the requested scope. If the page is reconnecting, retry browser_list_tabs before opening a new tab.",
       },
     ]);
     expect(response.structuredContent).toEqual({
