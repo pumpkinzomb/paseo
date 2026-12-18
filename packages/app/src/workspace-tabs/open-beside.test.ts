@@ -150,12 +150,53 @@ describe("opening beside", () => {
     return collectAllPanes(root).find((pane) => pane.tabIds.includes(tabId ?? ""))?.id;
   }
 
+  it("reuses the Explorer for browser, terminal and file tabs without splitting again", () => {
+    const store = useWorkspaceLayoutStore.getState();
+    store.openTab({
+      workspaceKey: WORKSPACE_KEY,
+      target: { kind: "agent", agentId: "lead" },
+      intent: "reveal",
+    });
+    const explorer = store.showExplorerSidebar(WORKSPACE_KEY)!;
+    const targets = [
+      { kind: "browser", browserId: "preview" },
+      { kind: "terminal", terminalId: "dev" },
+      { kind: "file", path: "src/code.ts" },
+    ] as const;
+    for (const target of targets) {
+      const tabId = openWorkspaceTargetBeside({ workspaceKey: WORKSPACE_KEY, target });
+      expect(paneIdHolding(tabId)).toBe(explorer);
+    }
+    const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[WORKSPACE_KEY];
+    expect(collectAllPanes(layout.root)).toHaveLength(2);
+    expect(layout.focusedPaneId).toBe("main");
+    expect(findPaneById(layout.root, explorer)?.hidden).not.toBe(true);
+  });
+
+  it("keeps manual splits intact when opening a browser beside the session", () => {
+    const store = useWorkspaceLayoutStore.getState();
+    const sidebar = store.showExplorerSidebar(WORKSPACE_KEY)!;
+    const manual = store.splitPaneEmpty(WORKSPACE_KEY, {
+      targetPaneId: "main",
+      position: "right",
+    })!;
+    const browser = openWorkspaceTargetBeside({
+      workspaceKey: WORKSPACE_KEY,
+      target: { kind: "browser", browserId: "preview" },
+    });
+    expect(paneIdHolding(browser)).toBe(sidebar);
+    const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[WORKSPACE_KEY];
+    expect(collectAllPanes(layout.root)).toHaveLength(3);
+    expect(findPaneById(layout.root, manual)).toBeTruthy();
+  });
+
   it("follows the side preference where the workspace renders split panes", () => {
     useWorkspaceLayoutStore.getState().setLayoutMode("split-panes");
 
     const tabId = openSubagentWithSidePreference();
 
-    const sidePaneId = useWorkspaceLayoutStore.getState().sidePaneIdByWorkspace[WORKSPACE_KEY];
+    const sidePaneId =
+      useWorkspaceLayoutStore.getState().explorerSidebarPaneIdByWorkspace[WORKSPACE_KEY];
     expect(sidePaneId).toEqual(expect.any(String));
     expect(paneIdHolding(tabId)).toBe(sidePaneId);
   });

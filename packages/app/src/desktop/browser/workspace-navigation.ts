@@ -1,5 +1,7 @@
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+import { openWorkspaceTargetAtLocation } from "@/workspace-tabs/open-beside";
+import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import { getBrowserRecord } from "./store";
 import { getResidentBrowserWebview } from "./resident-webviews";
 
@@ -12,12 +14,12 @@ export function revealExistingWorkspaceBrowserPage(
   if (!record) return false;
   const layout = useWorkspaceLayoutStore.getState();
   const target = { kind: "browser", browserId } as const;
-  const existing = layout.getWorkspaceTabs(workspaceKey).find(
-    (tab) => tab.target.kind === "browser" && tab.target.browserId === browserId,
-  );
+  const existing = layout
+    .getWorkspaceTabs(workspaceKey)
+    .find((tab) => tab.target.kind === "browser" && tab.target.browserId === browserId);
 
   if (!record.agentScopeKey) {
-    return Boolean(existing && layout.openTab({ workspaceKey, target, intent: "reveal" }));
+    return Boolean(existing && revealWorkspaceTab(workspaceKey, existing.tabId));
   }
   let scope: unknown;
   try {
@@ -25,27 +27,24 @@ export function revealExistingWorkspaceBrowserPage(
   } catch {
     return false;
   }
-  if (!Array.isArray(scope) || scope.length !== 3 ||
-      !scope.every((value) => typeof value === "string" && value.length > 0)) return false;
+  if (
+    !Array.isArray(scope) ||
+    scope.length !== 3 ||
+    !scope.every((value) => typeof value === "string" && value.length > 0)
+  )
+    return false;
   const [serverId, workspaceId] = scope as [string, string, string];
-  if (buildWorkspaceTabPersistenceKey({ serverId, workspaceId }) !== workspaceKey ||
-      !getResidentBrowserWebview(browserId)) return false;
+  if (
+    buildWorkspaceTabPersistenceKey({ serverId, workspaceId }) !== workspaceKey ||
+    !getResidentBrowserWebview(browserId)
+  )
+    return false;
 
+  // Preserve the chat focus if the user moved this guest into a manual split.
   const existingPlace = existing && layout.getTabDestination(workspaceKey, existing.tabId);
-  if (existing && existingPlace?.kind === "pane") {
+  if (existing && existingPlace?.kind === "pane" && existingPlace.host === "main") {
     layout.selectTabInPane(workspaceKey, existingPlace.paneId, existing.tabId);
     return true;
   }
-  const paneId =
-    layout.layoutMode === "split-panes" ? layout.ensureSidePane(workspaceKey, { focus: false }) : null;
-  if (!paneId) return Boolean(layout.openTab({ workspaceKey, target, intent: "reveal" }));
-  const tabId = layout.openTab({
-    workspaceKey,
-    target,
-    intent: "background",
-    placement: { mode: "pane", paneId },
-  });
-  if (!tabId) return false;
-  layout.selectTabInPane(workspaceKey, paneId, tabId);
-  return true;
+  return Boolean(openWorkspaceTargetAtLocation({ workspaceKey, target, location: "side" }));
 }

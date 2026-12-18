@@ -29,24 +29,20 @@ type OpenLocationSource = keyof OpenInSidePanePreferences | "pullRequests";
 function OpenLocationRow({
   source,
   destination,
-  allowExplorer,
   onDestinationChange,
 }: {
   source: OpenLocationSource;
   destination: PullRequestOpenLocation;
-  allowExplorer?: boolean;
   onDestinationChange(source: OpenLocationSource, destination: PullRequestOpenLocation): void;
 }) {
   const { t } = useTranslation();
   const options = useMemo(() => {
-    const destinations = allowExplorer
-      ? (["main", "side", "explorer"] as const)
-      : (["main", "side"] as const);
+    const destinations = ["main", "side"] as const;
     return destinations.map((value) => ({
       value,
       label: t(`settings.layout.openInSidePane.destinations.${value}`),
     }));
-  }, [allowExplorer, t]);
+  }, [t]);
   const change = useCallback(
     (value: PullRequestOpenLocation) => onDestinationChange(source, value),
     [source, onDestinationChange],
@@ -54,7 +50,7 @@ function OpenLocationRow({
   return (
     <SettingsSelect
       label={t(`settings.layout.openInSidePane.sources.${source}.label`)}
-      value={destination}
+      value={destination === "explorer" ? "side" : destination}
       options={options}
       onValueChange={change}
     />
@@ -113,7 +109,6 @@ export function OpenLocationSection() {
         <OpenLocationRow
           source="pullRequests"
           destination={settings.pullRequestOpenLocation}
-          allowExplorer
           onDestinationChange={handleDestinationChange}
         />
         <ServiceUrlRow />

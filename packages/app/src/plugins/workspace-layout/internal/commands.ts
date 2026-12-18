@@ -168,6 +168,7 @@ function resolveDestination(
   // The Explorer is never the focused pane, so a panel that cannot be in a main pane goes there.
   const wantsExplorer =
     placement.type === "explorer" ||
+    (placement.type === "beside" && hasSplitPanes() && locations.includes("explorer")) ||
     (placement.type === "pane" && placement.paneId === explorerPaneId) ||
     (placement.type === "focused" && !locations.includes("workspace"));
   if (wantsExplorer) {
@@ -213,7 +214,7 @@ function preparePlacement(
     case "pane":
       return { mode: "pane", paneId: destination.paneId };
     case "beside": {
-      const paneId = store.ensureSidePane(workspace.key, { focus: takeFocus });
+      const paneId = store.ensureMainSidePane(workspace.key, { focus: takeFocus });
       return paneId ? { mode: "pane", paneId } : undefined;
     }
     case "split": {
@@ -252,7 +253,7 @@ function placeOpenTab(workspace: Workspace, tabId: string, destination: Destinat
       moveTo(destination.paneId);
       return;
     case "beside":
-      moveTo(store.ensureSidePane(workspace.key, { focus: false }));
+      moveTo(store.ensureMainSidePane(workspace.key, { focus: false }));
       return;
     case "split": {
       const paneId = store.splitPane(workspace.key, {

@@ -3,8 +3,17 @@ import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { createWorkspaceBrowser, getBrowserRecord, useBrowserStore } from "@/desktop/browser/store";
-import { ensureResidentBrowserWebview, getResidentBrowserWebview, removeResidentBrowserWebview } from "@/desktop/browser/resident-webviews";
-import { collectAllTabs, stripEphemeralTabsFromLayout } from "@/stores/workspace-layout-actions";
+import {
+  ensureResidentBrowserWebview,
+  getResidentBrowserWebview,
+  removeResidentBrowserWebview,
+} from "@/desktop/browser/resident-webviews";
+import {
+  collectAllPanes,
+  findPaneById,
+  collectAllTabs,
+  stripEphemeralTabsFromLayout,
+} from "@/stores/workspace-layout-actions";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { BrowserChatPreview } from "./card";
@@ -41,16 +50,23 @@ it("shows a live preview only in the owning chat and opens the existing backgrou
     url: "about:blank",
     agentScope,
     keepGuestMounted: true,
-    profileHost: { profilePartition: "paseo-agent-browser-fixture", registerAttachedBrowser: async () => {} },
+    profileHost: {
+      profilePartition: "paseo-agent-browser-fixture",
+      registerAttachedBrowser: async () => {},
+    },
   });
-  const tabs = () => useWorkspaceLayoutStore.getState().getWorkspaceTabs(workspaceKey)
-    .filter((tab) => tab.target.kind === "browser" && tab.target.browserId === browserId);
+  const tabs = () =>
+    useWorkspaceLayoutStore
+      .getState()
+      .getWorkspaceTabs(workspaceKey)
+      .filter((tab) => tab.target.kind === "browser" && tab.target.browserId === browserId);
   const render = (key: string, agent: string, id = browserId) =>
     act(() =>
       root.render(<BrowserChatPreview workspaceKey={key} agentId={agent} browserId={id} />),
     );
   try {
     useWorkspaceLayoutStore.getState().setLayoutMode("split-panes");
+    const sidebar = useWorkspaceLayoutStore.getState().showExplorerSidebar(workspaceKey)!;
     expect(guest).not.toBeNull();
     publishChatBrowserPreview({
       workspaceKey,
@@ -74,6 +90,15 @@ it("shows a live preview only in the owning chat and opens the existing backgrou
 
     await act(() => card.click());
     expect(tabs()).toHaveLength(1);
+    const checkPlacement = () => {
+      const current = useWorkspaceLayoutStore.getState().layoutByWorkspace[workspaceKey]!;
+      expect(collectAllPanes(current.root)).toHaveLength(2);
+      expect(findPaneById(current.root, sidebar)?.hidden).not.toBe(true);
+      expect(findPaneById(current.root, sidebar)?.focusedTabId).toBe(tabs()[0]!.tabId);
+      expect(current.focusedPaneId).toBe("main");
+    };
+    checkPlacement();
+    useWorkspaceLayoutStore.getState().hideExplorerSidebar(workspaceKey);
     const originalCard = host.querySelector("[data-testid=browser-chat-preview]");
     await act(() => {
       publishChatBrowserPreview({
@@ -89,10 +114,13 @@ it("shows a live preview only in the owning chat and opens the existing backgrou
     expect(originalCard?.textContent).toContain("Local test browser");
     await act(() => card.click());
     expect(tabs()).toHaveLength(1);
+    checkPlacement();
     expect(getResidentBrowserWebview(browserId)).toBe(guest);
     const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[workspaceKey]!;
     const savedTabs = collectAllTabs(stripEphemeralTabsFromLayout(layout).root);
-    expect(savedTabs.some((tab) => tab.target.kind === "browser" && tab.target.browserId === browserId)).toBe(false);
+    expect(
+      savedTabs.some((tab) => tab.target.kind === "browser" && tab.target.browserId === browserId),
+    ).toBe(false);
     expect(getBrowserRecord(browserId)?.url).toBe("about:blank");
 
     await act(() => {

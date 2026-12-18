@@ -100,7 +100,7 @@ describe("openComposerChanges", () => {
 
     const state = useWorkspaceLayoutStore.getState();
     const layout = state.layoutByWorkspace[WORKSPACE_KEY];
-    const sidePaneId = state.sidePaneIdByWorkspace[WORKSPACE_KEY];
+    const sidePaneId = selectExplorerSidebarPaneId(state, WORKSPACE_KEY);
     const sidePane = layout && sidePaneId ? findPaneById(layout.root, sidePaneId) : null;
     const sideTabKinds = layout
       ? collectAllTabs(layout.root)
@@ -177,7 +177,7 @@ describe("openWorkspacePullRequest", () => {
 
     const state = useWorkspaceLayoutStore.getState();
     const layout = state.layoutByWorkspace[WORKSPACE_KEY];
-    const sidePaneId = state.sidePaneIdByWorkspace[WORKSPACE_KEY];
+    const sidePaneId = selectExplorerSidebarPaneId(state, WORKSPACE_KEY);
     const sidePane = layout && sidePaneId ? findPaneById(layout.root, sidePaneId) : null;
     const pullRequestTab = layout
       ? collectAllTabs(layout.root).find((tab) => tab.target.kind === "pull_request")
@@ -243,7 +243,7 @@ describe("automatic PR placement", () => {
         target: { kind: "agent", agentId: "agent-1" },
         intent: "reveal",
       });
-      const paneId = destination === "main" ? "main" : store.ensureSidePane(WORKSPACE_KEY)!;
+      const paneId = destination === "main" ? "main" : store.ensureExplorerSidebar(WORKSPACE_KEY)!;
       store.openTab({
         workspaceKey: WORKSPACE_KEY,
         target: { kind: "terminal", terminalId: "terminal-1" },
@@ -265,7 +265,7 @@ describe("automatic PR placement", () => {
     },
   );
 
-  it("creates a side pane without stealing workspace focus", () => {
+  it("reuses the hidden sidebar without stealing workspace focus", () => {
     const store = useWorkspaceLayoutStore.getState();
     store.openTab({
       workspaceKey: WORKSPACE_KEY,
@@ -275,9 +275,9 @@ describe("automatic PR placement", () => {
     autoOpenWorkspacePullRequest({ workspaceKey: WORKSPACE_KEY, destination: "side" });
     const state = useWorkspaceLayoutStore.getState();
     const layout = state.layoutByWorkspace[WORKSPACE_KEY];
-    expect(findPaneById(layout.root, state.sidePaneIdByWorkspace[WORKSPACE_KEY])!.tabIds).toEqual([
-      "pull_request",
-    ]);
+    const sidebar = findPaneById(layout.root, selectExplorerSidebarPaneId(state, WORKSPACE_KEY)!);
+    expect(sidebar?.tabIds).toContain("pull_request");
+    expect(sidebar?.hidden).toBe(true);
     expect(layout.focusedPaneId).toBe("main");
   });
 

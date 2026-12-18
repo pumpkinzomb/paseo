@@ -69,7 +69,7 @@ export function openComposerChanges(input: OpenWorkspaceChangesInput): string | 
 export function openWorkspacePullRequest(input: OpenWorkspacePullRequestInput): string | null {
   if (!input.workspaceKey) return null;
   let tabId: string | null;
-  if (supportingViewsBelongInExplorer(input) || input.destination === "explorer") {
+  if (supportingViewsBelongInExplorer(input) || input.destination !== "main") {
     const store = useWorkspaceLayoutStore.getState();
     const paneId = store.ensureExplorerSidebar(input.workspaceKey);
     tabId = store.openTab({
@@ -109,9 +109,7 @@ export function autoOpenWorkspacePullRequest(input: {
       store.explorerSidebarPaneIdByWorkspace[workspaceKey],
     );
     let paneId = explorerPaneId;
-    if (input.destination === "side") {
-      paneId = store.ensureSidePane(workspaceKey, { focus: false });
-    } else if (input.destination === "main") {
+    if (input.destination === "main") {
       const panes = collectAllPanes(layout.root);
       const mainPane =
         panes.find((pane) => pane.id === DEFAULT_PANE_ID) ??
@@ -119,7 +117,7 @@ export function autoOpenWorkspacePullRequest(input: {
       paneId = mainPane?.id ?? null;
     }
     const changes =
-      input.destination === "explorer"
+      input.destination !== "main"
         ? collectAllTabs(layout.root).find(
             (tab) =>
               tab.target.kind === "changes_tree" &&

@@ -5834,7 +5834,7 @@ describe("tab departure focus policy", () => {
       target: fileTarget,
       intent: "reveal",
     })!;
-    const sidePaneId = store.getState().ensureSidePane(workspaceKey, { focus: false })!;
+    const sidePaneId = store.getState().ensureMainSidePane(workspaceKey, { focus: false })!;
 
     store.getState().focusTab(workspaceKey, tabA);
     store.getState().focusTab(workspaceKey, tabFile);

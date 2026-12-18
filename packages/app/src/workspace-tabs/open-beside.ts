@@ -112,7 +112,7 @@ export function openWorkspaceTargetAtLocation(
   const shouldOpenBeside = canOpenBeside() && input.location === "side";
   let placement: WorkspaceTabPlacement | undefined;
   if (shouldOpenBeside && !targetAlreadyExists) {
-    const paneId = store.ensureSidePane(input.workspaceKey);
+    const paneId = store.ensureExplorerSidebar(input.workspaceKey);
     placement = paneId ? { mode: "prefer", paneId } : undefined;
   } else if (!shouldOpenBeside && layout && input.parentTabId) {
     // A target opened from a tab belongs in that tab's pane, whichever pane has focus.
@@ -157,7 +157,7 @@ export function openPreferredWorkspacePreview(
   });
   const destinationPaneId =
     canOpenBeside() && input.preferences[input.source]
-      ? store.ensureSidePane(input.workspaceKey)
+      ? store.ensureExplorerSidebar(input.workspaceKey)
       : mainPane?.id;
   if (!destinationPaneId) return null;
   const nextLayout = useWorkspaceLayoutStore.getState().layoutByWorkspace[input.workspaceKey];
@@ -193,7 +193,7 @@ export function openPreferredWorkspacePreview(
 }
 
 /**
- * Explicit Open to Side: creates the side pane and places the target there. Without split panes
+ * Explicit Open to Side: reuses the Explorer sidebar and places the target there. Without split panes
  * the target opens like any other.
  */
 export function openWorkspaceTargetBeside(input: OpenWorkspaceTargetInput): string | null {
@@ -202,7 +202,7 @@ export function openWorkspaceTargetBeside(input: OpenWorkspaceTargetInput): stri
     return openWorkspaceTargetAtLocation({ ...input, location: "main" });
   }
   const store = useWorkspaceLayoutStore.getState();
-  const paneId = store.ensureSidePane(input.workspaceKey);
+  const paneId = store.ensureExplorerSidebar(input.workspaceKey);
   return revealWorkspaceTab(
     input.workspaceKey,
     store.openTab({

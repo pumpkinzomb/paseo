@@ -187,12 +187,12 @@ interface WorkspaceLayoutStore {
     workspaceKey: string,
     resolvePlacement: () => Pick<OpenWorkspaceTabInput, "placement" | "insertionPosition">,
   ) => string | null;
-  /** Reveals the Explorer sidebar without selecting a view. Returns its pane id. */
+  /** Returns or creates the shared sidebar without revealing it. */
   ensureExplorerSidebar: (workspaceKey: string) => string | null;
   showExplorerSidebar: (workspaceKey: string) => string | null;
   hideExplorerSidebar: (workspaceKey: string) => void;
-  /** Returns the ordinary right-side workspace pane, creating it when absent. */
-  ensureSidePane: (workspaceKey: string, options?: { focus: boolean }) => string | null;
+  /** Fallback split for panels registered only for main panes. */
+  ensureMainSidePane: (workspaceKey: string, options?: { focus: boolean }) => string | null;
   closeTab: (workspaceKey: string, tabId: string) => void;
   getTabDestination: (workspaceKey: string, tabId: string) => WorkspaceTabDestination | null;
   focusTab: (workspaceKey: string, tabId: string) => void;
@@ -1478,7 +1478,7 @@ export function createWorkspaceLayoutStore(
             return withUpdatedWorkspaceLayout(state, normalizedWorkspaceKey, nextLayout);
           });
         },
-        ensureSidePane: (workspaceKey, options) => {
+        ensureMainSidePane: (workspaceKey, options) => {
           const normalizedWorkspaceKey = trimNonEmpty(workspaceKey);
           if (!normalizedWorkspaceKey) {
             return null;
