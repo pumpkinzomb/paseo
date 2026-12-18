@@ -91,14 +91,11 @@ test("require the verified candidate on canonical local and remote main before q
   const sha = "a".repeat(40);
   const other = "b".repeat(40);
   const check = (local, remote, url = "https://github.com/pumpkinzomb/paseo.git") =>
-    assertPublishedMain(sha, "/repo", async (_, args) => ({
-      stdout:
-        args[2] === "remote"
-          ? url
-          : args[2] === "rev-parse"
-            ? local
-            : remote + "\trefs/heads/main\n",
-    }));
+    assertPublishedMain(sha, "/repo", async (_, args) => {
+      if (args[2] === "remote") return { stdout: url };
+      if (args[2] === "rev-parse") return { stdout: local };
+      return { stdout: remote + "\trefs/heads/main\n" };
+    });
   await check(sha, sha);
   await assert.rejects(check(sha, other), /Publish/);
   await assert.rejects(check(other, sha), /Publish/);

@@ -130,20 +130,20 @@ function report(value) {
 
 // A producer may be a detached clone with a temporary origin. Check the
 // canonical checkout and the actual fork before creating any maintenance job.
-export async function assertPublishedMain(revision, repository, run = exec) {
+export async function assertPublishedMain(revision, repository, runGit = exec) {
   const git = async (...args) =>
     (
-      await run("/usr/bin/git", ["-C", repository, ...args], {
+      await runGit("/usr/bin/git", ["-C", repository, ...args], {
         timeout: 30000,
         env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
       })
     ).stdout.trim();
-  const allowed = [
+  const allowed = new Set([
     "https://github.com/pumpkinzomb/paseo.git",
     "git@github.com:pumpkinzomb/paseo.git",
-  ];
+  ]);
   for (const flags of [[], ["--push"]]) {
-    if (!allowed.includes(await git("remote", "get-url", ...flags, "--all", "origin")))
+    if (!allowed.has(await git("remote", "get-url", ...flags, "--all", "origin")))
       throw Error("Use the canonical Paseo fork checkout for release publication");
   }
   const ref = "refs/heads/main";
