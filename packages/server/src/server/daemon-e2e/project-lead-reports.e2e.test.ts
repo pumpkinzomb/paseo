@@ -11,9 +11,12 @@ import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 test("an owner-linked cross-host Lead reports privately with durable receipts and exact authority", async () => {
   const cleanups: Array<() => Promise<unknown>> = [];
   const starts: string[] = [];
-  type Bound = { url: string; headers?: Record<string, string> };
+  interface Bound {
+    url: string;
+    headers?: Record<string, string>;
+  }
   async function daemon() {
-    const bindings = new Map<string, Bound>();
+    const bindings: Bound[] = [];
     const server = await createTestPaseoDaemon({
       mcpEnabled: true,
       agentClients: createTestAgentClients({
@@ -21,11 +24,10 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
         beforeCreateSession: async (config) => {
           const tool = config.mcpServers?.paseo;
           if (tool?.type !== "http") return;
-          const id = new URL(tool.url).searchParams.get("callerAgentId");
-          if (id) bindings.set(id, tool);
+          bindings.push(tool);
         },
         onStartTurn(prompt) {
-          starts.push(String(prompt));
+          starts.push(typeof prompt === "string" ? prompt : JSON.stringify(prompt));
         },
       }),
     });
@@ -84,37 +86,44 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
       .poll(() => Promise.all([status(a), status(c)]), eventually)
       .toEqual(["online", "online"]);
 
-    const competitorCwd = join(worker.server.staticDir, "other");
+    const competitorCwd = join(worker.server.workDir, "other");
     await mkdir(competitorCwd);
-    const [supervisor, subordinate, unlinkedAgent] = await Promise.all([
-      a.createAgent({
-        provider: "codex",
-        cwd: home.server.staticDir,
-        title: "Home Lead",
-        labels: { "paseo.role": "assistant" },
-      }),
-      b.createAgent({
-        provider: "claude",
-        cwd: worker.server.staticDir,
-        title: "Project Lead",
-        labels: { "paseo.role": "assistant" },
-      }),
-      b.createAgent({
-        provider: "codex",
-        cwd: competitorCwd,
-        title: "Unlinked",
-        labels: { "paseo.role": "assistant" },
-      }),
-    ]);
-    const homeMcp = await mcp(home.bindings.get(supervisor.id)!);
-    const subMcp = await mcp(worker.bindings.get(subordinate.id)!);
-    const unlinked = await mcp(worker.bindings.get(unlinkedAgent.id)!);
-    const spoofed = await mcp({
-      url: `http://127.0.0.1:${worker.server.port}/mcp/agents?callerAgentId=${subordinate.id}`,
+    const workspace = async (client: typeof a, path: string) =>
+      (await client.createWorkspace({ source: { kind: "directory", path } })).workspace!.id;
+    const homeRoom = await workspace(a, home.server.workDir);
+    const leadRoom = await workspace(b, worker.server.workDir);
+    const otherRoom = await workspace(b, competitorCwd);
+    // The runtime binds MCP via the launch headers, without a caller ID in the URL.
+    // Capture each launch before creating the next session on that daemon.
+    const supervisor = await a.createAgent({
+      provider: "codex",
+      cwd: home.server.workDir,
+      workspaceId: homeRoom,
+      title: "Home Lead",
+      labels: { "paseo.role": "assistant" },
     });
-    expect((await spoofed.listTools()).tools.map(({ name }) => name)).not.toContain(
-      "report_to_home_lead",
-    );
+    const homeMcp = await mcp(home.bindings.pop()!);
+    const subordinate = await b.createAgent({
+      provider: "claude",
+      cwd: worker.server.workDir,
+      workspaceId: leadRoom,
+      title: "Project Lead",
+      labels: { "paseo.role": "assistant" },
+    });
+    const subMcp = await mcp(worker.bindings.pop()!);
+    const unlinkedAgent = await b.createAgent({
+      provider: "codex",
+      cwd: competitorCwd,
+      workspaceId: otherRoom,
+      title: "Unlinked",
+      labels: { "paseo.role": "assistant" },
+    });
+    const unlinked = await mcp(worker.bindings.pop()!);
+    await expect(
+      mcp({
+        url: `http://127.0.0.1:${worker.server.port}/mcp/agents?callerAgentId=${subordinate.id}`,
+      }),
+    ).rejects.toThrow(/Unauthorized/);
     const report = {
       reportId: randomUUID(),
       kind: "decision_required",
@@ -192,7 +201,21 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
       }),
     ]);
     expect((await content(subMcp, "list_linked_lead_reports")).reports).toEqual([]);
-    expect((await a.fetchAgent(supervisor.id))?.agent.requiresAttention).toBe(true);
+    expect(await content(subMcp, "list_hosts")).toMatchObject({
+      homeLeadReport: { serverId: aId, agentId: supervisor.id, tool: "report_to_home_lead" },
+    });
+    const misdirected = await call(subMcp, "send_agent_prompt", {
+      serverId: aId,
+      agentId: supervisor.id,
+      prompt: "Do not auto-forward arbitrary prompts",
+      notifyOnFinish: false,
+    });
+    expect(misdirected.isError).toBe(true);
+    expect(JSON.stringify(misdirected.content)).toContain("report_to_home_lead");
+    expect(await content(unlinked, "list_hosts")).not.toHaveProperty("homeLeadReport");
+    await expect.poll(() => starts.length, eventually).toBe(1);
+    expect(starts[0]).toContain(report.reportId);
+    expect(starts[0]).not.toContain(report.text);
 
     await a.updateHost(host.registrationId, { enabled: false });
     const offline = { ...report, reportId: randomUUID(), kind: "progress" };
@@ -217,7 +240,7 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
     await a.updateHost(host.registrationId, { enabled: true });
     await expect.poll(() => status(a), eventually).toBe("online");
     await a.updateAgent(supervisor.id, { projectLeadLink: { ...link, linked: true } });
-    const fresh = { ...report, reportId: randomUUID(), text: "New link report" };
+    const fresh = { ...report, kind: "completed", reportId: randomUUID(), text: "New link report" };
     // The old lease is still cached until the first admitted poll; wait for new binding
     // via the destination's private fixture file without touching any production state.
     await expect
@@ -247,41 +270,84 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
     expect((await b.listHosts()).hosts).toEqual([]);
     const delegated = await b.createAgent({
       provider: "codex",
-      cwd: worker.server.staticDir,
+      cwd: worker.server.workDir,
+      workspaceId: leadRoom,
       title: "Project worker",
       labels: { "paseo.parent-agent-id": subordinate.id, "paseo.parent-server-id": bId },
     });
-    const outsider = await b.createAgent({
+    const delegateMcp = await mcp(worker.bindings.pop()!);
+    await b.createAgent({
       provider: "codex",
-      cwd: worker.server.staticDir,
+      cwd: worker.server.workDir,
+      workspaceId: leadRoom,
       title: "Cross-host parent spoof",
       labels: { "paseo.parent-agent-id": subordinate.id, "paseo.parent-server-id": aId },
     });
-    const delegateMcp = await mcp(worker.bindings.get(delegated.id)!);
-    const outsiderMcp = await mcp(worker.bindings.get(outsider.id)!);
-    const direct = { ...report, reportId: randomUUID(), text: "Synthetic worker update" };
+    const outsiderMcp = await mcp(worker.bindings.pop()!);
+    const direct = {
+      ...report,
+      kind: "blocked",
+      reportId: randomUUID(),
+      text: "Synthetic worker update",
+    };
     expect((await call(outsiderMcp, "report_to_home_lead", direct)).isError).toBe(true);
-    expect((await call(delegateMcp, "report_to_home_lead", { ...direct, sender: { agentId: subordinate.id } })).isError).toBe(true);
-    expect(await content(delegateMcp, "report_to_home_lead", direct)).toMatchObject({ status: "queued" });
-    await expect.poll(() => content(delegateMcp, "get_home_lead_report_status", { reportId: direct.reportId }), eventually)
-      .toMatchObject({ reportId: direct.reportId, status: "delivered", supervisor: { serverId: aId, agentId: supervisor.id } });
+    expect(
+      (
+        await call(delegateMcp, "report_to_home_lead", {
+          ...direct,
+          sender: { agentId: subordinate.id },
+        })
+      ).isError,
+    ).toBe(true);
+    expect(await content(delegateMcp, "report_to_home_lead", direct)).toMatchObject({
+      status: "queued",
+    });
+    await expect
+      .poll(
+        () => content(delegateMcp, "get_home_lead_report_status", { reportId: direct.reportId }),
+        eventually,
+      )
+      .toMatchObject({
+        reportId: direct.reportId,
+        status: "delivered",
+        supervisor: { serverId: aId, agentId: supervisor.id },
+      });
     expect(await receipt(direct.reportId)).toEqual({ status: "not_found" });
-    expect((await inbox()).reports).toEqual(expect.arrayContaining([
-      expect.objectContaining({ ...direct, sender: { serverId: bId, agentId: delegated.id, title: "Project worker" } }),
-    ]));
+    expect((await inbox()).reports).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ...direct,
+          sender: { serverId: bId, agentId: delegated.id, title: "Project worker" },
+        }),
+      ]),
+    );
+    await expect.poll(() => starts.length, eventually).toBe(3);
+    const notices = starts.join("\n");
+    for (const item of [report, fresh, direct]) {
+      expect(notices.split(item.reportId)).toHaveLength(2);
+      expect(notices).not.toContain(item.text);
+    }
+    expect(notices).not.toContain(offline.reportId);
+    expect(notices).not.toContain(revoked.reportId);
     const timeline = await a.fetchAgentTimeline(supervisor.id, {
       direction: "tail",
       limit: 20,
       projection: "canonical",
     });
-    expect(timeline.entries).toEqual([]);
-    expect(starts).toEqual([]);
+    expect(JSON.stringify(timeline.entries)).not.toContain(direct.text);
     const returning = "Synthetic Home reply to the identified worker.";
-    expect(await content(homeMcp, "send_agent_prompt", {
-      serverId: bId, agentId: delegated.id, prompt: returning, notifyOnFinish: false,
-    })).toMatchObject({ success:true });
-    await expect.poll(() => starts.some((prompt) => prompt.includes(returning)), eventually).toBe(true);
+    expect(
+      await content(homeMcp, "send_agent_prompt", {
+        serverId: bId,
+        agentId: delegated.id,
+        prompt: returning,
+        notifyOnFinish: false,
+      }),
+    ).toMatchObject({ success: true });
+    await expect
+      .poll(() => starts.some((prompt) => prompt.includes(returning)), eventually)
+      .toBe(true);
   } finally {
-    for (const cleanup of cleanups.reverse()) await cleanup();
+    for (const cleanup of cleanups.toReversed()) await cleanup();
   }
 }, 80_000);

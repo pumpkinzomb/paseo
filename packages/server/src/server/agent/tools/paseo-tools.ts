@@ -1149,6 +1149,14 @@ function createToolCatalog(
     z.strictObject({ kind: z.literal("worker"), parentAgentId: z.string().trim().min(1) }),
   ]);
 
+  async function homeReportRoute() {
+    if (scope !== "agent" || !access.bound || !callerAgentId || !options.projectLeadReports) return;
+    return options
+      .projectLeadReports()
+      .homeRoute(callerAgentId)
+      .catch(() => undefined);
+  }
+
   const registerTool = (
     name: BuiltInToolName,
     config: PaseoToolConfig,
@@ -1425,7 +1433,13 @@ function createToolCatalog(
             await remoteNotification?.reject();
           else remoteNotification?.accept();
           if (!options.serverId) throw error;
+          const route = name === "send_agent_prompt" ? await homeReportRoute() : undefined;
+          const guidance =
+            route && route.serverId === destination && route.agentId === input.agentId
+              ? "For a checkpoint to this Home Lead use report_to_home_lead with reportId, kind and text. No reverse host registration is required. Do not retry an uncertain prompt as a report."
+              : undefined;
           const failure = {
+            ...(guidance ? { guidance } : {}),
             serverId: destination,
             error: error instanceof Error ? error.message : String(error),
             ...(error instanceof Error && "code" in error ? { code: error.code } : {}),
@@ -2546,13 +2560,20 @@ function createToolCatalog(
     "list_hosts",
     {
       title: "List hosts",
-      description: "Discover this host and registered destination hosts for fleet tools.",
+      description:
+        "Discover registered hosts. homeLeadReport is a separate upstream inbox route, usable even when Home is absent from hosts.",
       inputSchema: {},
     },
-    async () => ({
-      content: [],
-      structuredContent: ensureValidJson(await hostResolver.directory()),
-    }),
+    async () => {
+      const directory = await hostResolver.directory();
+      const homeLeadReport = await homeReportRoute();
+      return {
+        content: [],
+        structuredContent: ensureValidJson(
+          homeLeadReport ? { ...directory, homeLeadReport } : directory,
+        ),
+      };
+    },
   );
 
   registerTool(
@@ -4661,7 +4682,7 @@ function createToolCatalog(
       title: "Send agent prompt",
       description:
         scope === "agent"
-          ? "Send a message to another agent. The response returns at once. Its guidance says whether the message steers the running turn, waits for it to end, or interrupts it, and how to deliver a waiting message now. By default activeTurnBehavior is steer (or queue if the provider cannot steer); pass queue to wait for turn end. The recipient reads your messages in the order you sent them. A steer the recipient has not read is lost if its turn stops or is interrupted, along with the agent-queued messages it carried. Completion reports include the target’s last response by default. Paseo supplies caller identity. Leave sessionMode unset for normal collaboration; use it only to request a real permission-mode change."
+          ? "For upstream reports use report_to_home_lead even if Home is absent from list_hosts. Send a message to another agent. The response returns at once. Its guidance says whether the message steers the running turn, waits for it to end, or interrupts it, and how to deliver a waiting message now. By default activeTurnBehavior is steer (or queue if the provider cannot steer); pass queue to wait for turn end. The recipient reads your messages in the order you sent them. A steer the recipient has not read is lost if its turn stops or is interrupted, along with the agent-queued messages it carried. Completion reports include the target’s last response by default. Paseo supplies caller identity. Leave sessionMode unset for normal collaboration; use it only to request a real permission-mode change."
           : "Send a prompt to an agent. With activeTurnBehavior queue, ordinary prompts wait for a running turn to end. Some provider commands can run alongside an active turn. The default is interrupt.",
       inputSchema: sendAgentPromptInputSchema,
       outputSchema: {
@@ -5496,7 +5517,7 @@ function createToolCatalog(
       {
         title: "Report to your linked Home Lead",
         description:
-          "Deposit a private report directly in your owner-linked remote Home Lead inbox. A project worker can use its own Lead’s existing Home link and is shown as the sender. No reverse host registration or additional access is granted. Supply a new UUID for a new report, and reuse it on retries. A queued receipt is not yet delivered; delivered means stored in Home's inbox, not read or approved. Do not use this as a callback or forward secrets or raw transcripts.",
+          "Prefer this for upstream checkpoints even without a registered reverse host. Use progress for passive updates. completed, blocked and decision_required request a queued Home review. Deposit a private report directly in your owner-linked remote Home Lead inbox. A project worker can use its own Lead’s existing Home link and is shown as the sender. No reverse host registration or additional access is granted. Supply a new UUID for a new report, and reuse it on retries. A queued receipt is not yet delivered; delivered means stored in Home's inbox, not read or approved. Do not use this as a callback or forward secrets or raw transcripts.",
         inputSchema: z
           .object({
             reportId: z.uuid(),
