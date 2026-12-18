@@ -5,6 +5,7 @@ import {
 } from "../cursor-lead-identity.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { parseMcpToolName } from "@getpaseo/protocol/mcp-tool-name";
+import { isWebUrl } from "./tool-call-detail-primitives.js";
 import {
   createBoundedNdJsonStream,
   type ProviderStreamLimitError,
@@ -3656,6 +3657,35 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     return undefined;
   }
 
+  private cursorAutoReviewOutcome(
+    params: RequestPermissionRequest,
+    isChooser: boolean,
+  ): RequestPermissionResponse | undefined {
+    const observed = this.toolCalls.get(params.toolCall.toolCallId);
+    if (
+      this.usageProvider === "cursor" &&
+      !isChooser &&
+      params.toolCall.kind !== "switch_mode" &&
+      this.activeForegroundTurnId &&
+      params.sessionId === this.sessionId &&
+      observed?.status !== "completed" &&
+      observed?.status !== "failed" &&
+      !this.closed &&
+      this.cursorApprovalMode() === "auto_review"
+    ) {
+      const allowOnce = params.options.find((option) => option.kind === "allow_once");
+      if (allowOnce) {
+        if (params.toolCall.kind === "execute") {
+          if (this.reviewedNativeShellIds.has(params.toolCall.toolCallId))
+            return { outcome: { outcome: "cancelled" } };
+          this.reviewedNativeShellIds.add(params.toolCall.toolCallId);
+        }
+        return { outcome: { outcome: "selected", optionId: allowOnce.optionId } };
+      }
+    }
+    return undefined;
+  }
+
   async requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
     const isChooser = isACPChooserRequest(params.options);
     if (this.isTerminalCursorShellPermission(params, isChooser))
@@ -3669,21 +3699,8 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     if (nativeReview?.kind === "approve")
       return { outcome: { outcome: "selected", optionId: nativeReview.option.optionId } };
 
-    const observed = this.toolCalls.get(params.toolCall.toolCallId);
-    if (this.usageProvider === "cursor" && !isChooser && params.toolCall.kind !== "switch_mode" &&
-        this.activeForegroundTurnId && params.sessionId === this.sessionId &&
-        observed?.status !== "completed" && observed?.status !== "failed" && !this.closed &&
-        this.cursorApprovalMode() === "auto_review") {
-      const once = params.options.find(option => option.kind === "allow_once");
-      if (once) {
-        if (params.toolCall.kind === "execute") {
-          if (this.reviewedNativeShellIds.has(params.toolCall.toolCallId))
-            return { outcome: { outcome: "cancelled" } };
-          this.reviewedNativeShellIds.add(params.toolCall.toolCallId);
-        }
-        return { outcome: { outcome: "selected", optionId: once.optionId } };
-      }
-    }
+    const autoReview = this.cursorAutoReviewOutcome(params, isChooser);
+    if (autoReview) return autoReview;
     return this.finishAcpPermissionReview(params, isChooser, nativeReview?.reason);
   }
 
@@ -5256,10 +5273,6 @@ function collectWebSearchResults(
     add(webAction?.url, undefined);
   }
   return results;
-}
-
-function isWebUrl(value: string): boolean {
-  return /^https?:\/\//i.test(value);
 }
 
 function buildShellToolDetail(context: MapToolDetailContext): ToolCallDetail {

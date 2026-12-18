@@ -161,29 +161,58 @@ it("keeps an avatar reaction separate from the active coding reply across live a
   const timestamp = new Date(100);
   const coding: StreamItem = { kind: "assistant_message", id: "code", text: "Working", timestamp };
   const head = [coding];
-  const event = (text: string) => ({
-    type: "timeline", provider: "codex",
-    item: { type: "assistant_message", messageId: "cheek", source: "avatar_reaction", text },
-  } as const);
-  const first = applyStreamEvent({ tail: [], head, event: event("Hey"), timestamp,
-    timelineCursor: { epoch: "e", seq: 3, anchorSeq: 3 } });
-  const live = applyStreamEvent({ tail: first.tail, head, event: event("!"), timestamp,
-    timelineCursor: { epoch: "e", seq: 4, anchorSeq: 4 } });
-  const stale = applyStreamEvent({ tail: live.tail, head, source: "canonical", event: event("Hey"), timestamp,
-    timelineCursor: { epoch: "e", seq: 3, anchorSeq: 3 } });
+  const event = (text: string) =>
+    ({
+      type: "timeline",
+      provider: "codex",
+      item: { type: "assistant_message", messageId: "cheek", source: "avatar_reaction", text },
+    }) as const;
+  const first = applyStreamEvent({
+    tail: [],
+    head,
+    event: event("Hey"),
+    timestamp,
+    timelineCursor: { epoch: "e", seq: 3, anchorSeq: 3 },
+  });
+  const live = applyStreamEvent({
+    tail: first.tail,
+    head,
+    event: event("!"),
+    timestamp,
+    timelineCursor: { epoch: "e", seq: 4, anchorSeq: 4 },
+  });
+  const stale = applyStreamEvent({
+    tail: live.tail,
+    head,
+    source: "canonical",
+    event: event("Hey"),
+    timestamp,
+    timelineCursor: { epoch: "e", seq: 3, anchorSeq: 3 },
+  });
   expect(stale.head).toBe(head);
   expect(stale.tail).toBe(live.tail);
-  expect(stale.tail).toMatchObject([{
-    text: "Hey!", source: "avatar_reaction", timelineCursor: { epoch: "e", seq: 4, anchorSeq: 3 },
-  }]);
-  expect(hydrateStreamState([{event: event("Hey!"), timestamp}], {source:"canonical"})).
-    toMatchObject([{text:"Hey!",source:"avatar_reaction"}]);
+  expect(stale.tail).toMatchObject([
+    {
+      text: "Hey!",
+      source: "avatar_reaction",
+      timelineCursor: { epoch: "e", seq: 4, anchorSeq: 3 },
+    },
+  ]);
+  expect(
+    hydrateStreamState([{ event: event("Hey!"), timestamp }], { source: "canonical" }),
+  ).toMatchObject([{ text: "Hey!", source: "avatar_reaction" }]);
 });
 
 describe("user message identity", () => {
   it("preserves an image-only message and canonical metadata across reconnect", () => {
     const timestamp = new Date("2026-08-15T10:00:00Z");
-    const image = { id: "image-1", fileName: "screenshot.png", mimeType: "image/png", size: 128, path: "images/screenshot.png" };
+    const image = {
+      id: "image-1",
+      fileName: "screenshot.png",
+      mimeType: "image/png",
+      size: 128,
+      path: "images/screenshot.png",
+    };
     const draft = createUserMessage({
       clientMessageId: "screen-client",
       text: "",
@@ -192,18 +221,39 @@ describe("user message identity", () => {
     });
     const firstCursor = { epoch: "test-epoch", seq: 3, anchorSeq: 3 };
     const first = applyStreamEvent({
-      tail: [draft], head: [], timestamp, timelineCursor: firstCursor,
+      tail: [draft],
+      head: [],
+      timestamp,
+      timelineCursor: firstCursor,
       event: {
-        type: "timeline", provider: "codex", turnId: "screen-turn",
-        item: { type: "user_message", text: "", images: [image], clientMessageId: "screen-client", messageId: "screen-message" },
+        type: "timeline",
+        provider: "codex",
+        turnId: "screen-turn",
+        item: {
+          type: "user_message",
+          text: "",
+          images: [image],
+          clientMessageId: "screen-client",
+          messageId: "screen-message",
+        },
       },
     });
     const replay = applyStreamEvent({
-      tail: first.tail, head: [], timestamp,
+      tail: first.tail,
+      head: [],
+      timestamp,
       timelineCursor: { epoch: "test-epoch", seq: 9, anchorSeq: 9 },
       event: {
-        type: "timeline", provider: "codex", turnId: "screen-turn",
-        item: { type: "user_message", text: "", messageId: "screen-message", clientMessageId: "screen-client", leadReaction: "👍" },
+        type: "timeline",
+        provider: "codex",
+        turnId: "screen-turn",
+        item: {
+          type: "user_message",
+          text: "",
+          messageId: "screen-message",
+          clientMessageId: "screen-client",
+          leadReaction: "👍",
+        },
       },
     });
     expect(first.acknowledgedClientMessageIds).toEqual(["screen-client"]);
@@ -1702,7 +1752,7 @@ describe("stream reducer canonical tool calls", () => {
 
   it("only completes the matching legacy turn when earlier starts were abandoned", () => {
     const event = (turnId: string, status: "loading" | "completed") =>
-      ({ ...compactionTimeline(status), turnId } as AgentStreamEventPayload);
+      ({ ...compactionTimeline(status), turnId }) as AgentStreamEventPayload;
     const state = hydrateStreamState([
       { event: event("first", "loading"), timestamp: new Date(1000) },
       { event: event("second", "loading"), timestamp: new Date(2000) },
@@ -1730,7 +1780,7 @@ describe("stream reducer canonical tool calls", () => {
         provider: "claude",
         turnId,
         item: { type: "compaction", status, operationId },
-      } as const);
+      }) as const;
     const state = hydrateStreamState([
       { event: event("first", "loading"), timestamp: new Date(1000) },
       { event: event("next", "loading"), timestamp: new Date(2000) },
@@ -2634,6 +2684,57 @@ describe("notification timeline items", () => {
       { kind: "notification", level: "warning", message: "Command blocked" },
       { kind: "notification", level: "error", message: "Turn failed" },
       { kind: "notification", level: "info", message: "Default info" },
+    ]);
+  });
+
+  it("keeps one live assistant row when a notification lands between chunks", () => {
+    let state: StreamItem[] = [];
+    state = reduceStreamUpdate(
+      state,
+      {
+        type: "timeline",
+        provider: "pi",
+        turnId: "turn-1",
+        item: { type: "assistant_message", text: "First", messageId: "m1" },
+      },
+      new Date(1),
+      { source: "live" },
+    );
+    state = reduceStreamUpdate(
+      state,
+      {
+        type: "timeline",
+        provider: "pi",
+        item: { type: "notification", level: "info", message: "Working" },
+      },
+      new Date(2),
+      { source: "live" },
+    );
+    state = reduceStreamUpdate(
+      state,
+      {
+        type: "timeline",
+        provider: "pi",
+        turnId: "turn-1",
+        item: { type: "assistant_message", text: " second", messageId: "m1" },
+      },
+      new Date(3),
+      { source: "live" },
+    );
+
+    expect(
+      state.map((item) => {
+        if (item.kind === "assistant_message") {
+          return { kind: item.kind, text: item.text, messageId: item.messageId };
+        }
+        if (item.kind === "notification") {
+          return { kind: item.kind, message: item.message };
+        }
+        return { kind: item.kind };
+      }),
+    ).toEqual([
+      { kind: "assistant_message", text: "First second", messageId: "m1" },
+      { kind: "notification", message: "Working" },
     ]);
   });
 

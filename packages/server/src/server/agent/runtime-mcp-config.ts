@@ -1,3 +1,4 @@
+import type { PaseoToolCatalog, PaseoToolRuntimeContext } from "./tools/types.js";
 import { hasExactMcpGrant } from "@getpaseo/plugin/server/provider";
 import type {
   AgentPermissionRequest,
@@ -49,11 +50,35 @@ export function isRuntimePaseoApprovalTool(
   );
 }
 
+// Native tools have no HTTP token. Bind only catalogs issued for an interactive
+// agent launch, never a server name or data loaded from saved configuration.
+const nativeBindings = new WeakMap<PaseoToolCatalog, PaseoToolRuntimeContext>();
+export function bindNativePaseoCatalog(
+  catalog: PaseoToolCatalog,
+  callerAgentId: string,
+  paseoToolPolicy: PaseoToolRuntimeContext["paseoToolPolicy"],
+) {
+  nativeBindings.set(catalog, { callerAgentId, agentCallerBound: true, paseoToolPolicy });
+}
+export function nativePaseoBinding(catalog: PaseoToolCatalog) {
+  return nativeBindings.get(catalog);
+}
+
 /** Native Codex prompts separately for MCP tools even in workspace-write mode. */
-export function runtimePaseoApprovalTools(config: AgentSessionConfig, modeId: string): string[] {
+export function runtimePaseoApprovalTools(
+  config: AgentSessionConfig,
+  modeId: string,
+  nativeCatalog?: PaseoToolCatalog,
+): string[] {
   const server = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
-  if (!server || !authenticatedRuntimePaseoServers.has(server)) return [];
+  if (
+    nativeCatalog
+      ? server || !nativeBindings.has(nativeCatalog)
+      : !server || !authenticatedRuntimePaseoServers.has(server)
+  )
+    return [];
   const tools = Object.keys(capabilities).filter((tool) => {
+    if (nativeCatalog && !nativeCatalog.tools.has(tool)) return false;
     const cap = capabilities[tool];
     if (!cap || cap.scope === "top-level") return false;
     if (isReadOnlyDiscovery(tool)) return true;
@@ -83,7 +108,8 @@ export function runtimePaseoApprovalTools(config: AgentSessionConfig, modeId: st
   if (!config.toolPolicy?.preapproved.length) return tools;
   return tools.filter((tool) =>
     config.toolPolicy?.preapproved.some(
-      (grant) => grant.kind === "mcp" && grant.server === PASEO_MCP_SERVER_NAME && grant.tool === tool,
+      (grant) =>
+        grant.kind === "mcp" && grant.server === PASEO_MCP_SERVER_NAME && grant.tool === tool,
     ),
   );
 }
@@ -108,14 +134,25 @@ export function isOwnerLinkedPaseoTool(
 ): boolean {
   const connection = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
   const cap = Object.hasOwn(capabilities, tool) ? capabilities[tool] : undefined;
-  if (server !== PASEO_MCP_SERVER_NAME || !connection ||
-      !authenticatedRuntimePaseoServers.has(connection) || !cap || cap.scope === "top-level")
+  if (
+    server !== PASEO_MCP_SERVER_NAME ||
+    !connection ||
+    !authenticatedRuntimePaseoServers.has(connection) ||
+    !cap ||
+    cap.scope === "top-level"
+  )
     return false;
-  if (config.toolPolicy?.preapproved.length &&
-      !config.toolPolicy.preapproved.some((grant) => grant.kind === "mcp" && grant.server === server && grant.tool === tool))
+  if (
+    config.toolPolicy?.preapproved.length &&
+    !config.toolPolicy.preapproved.some(
+      (grant) => grant.kind === "mcp" && grant.server === server && grant.tool === tool,
+    )
+  )
     return false;
-  return cap.ownerLinkedApproval === "caller_bound" ||
-    isRuntimePaseoApprovalTool(config, server, tool, modeId);
+  return (
+    cap.ownerLinkedApproval === "caller_bound" ||
+    isRuntimePaseoApprovalTool(config, server, tool, modeId)
+  );
 }
 
 /** The SDK contract exposes only MCP grants. Native grants never match an MCP request. */
@@ -125,7 +162,12 @@ export function hasRegisteredRuntimeMcpGrant(
   server: string,
   tool: string,
 ): boolean {
-  return hasExactMcpGrant({ preapproved: preapprovedMcpTools(config.toolPolicy) }, registeredServers, server, tool);
+  return hasExactMcpGrant(
+    { preapproved: preapprovedMcpTools(config.toolPolicy) },
+    registeredServers,
+    server,
+    tool,
+  );
 }
 
 export function isOwnerLinkedToolReviewable(
@@ -136,11 +178,14 @@ export function isOwnerLinkedToolReviewable(
   modeId = config.modeId ?? "",
 ): boolean {
   const connection = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
-  return Boolean(connection && authenticatedRuntimePaseoServers.has(connection) &&
+  return Boolean(
+    connection &&
+    authenticatedRuntimePaseoServers.has(connection) &&
     registeredServers.includes(server) &&
     (server === PASEO_MCP_SERVER_NAME
       ? isOwnerLinkedPaseoTool(config, server, tool, modeId)
-      : hasRegisteredRuntimeMcpGrant(config, registeredServers, server, tool)));
+      : hasRegisteredRuntimeMcpGrant(config, registeredServers, server, tool)),
+  );
 }
 
 export function markLinkedLeadToolReview(
@@ -152,8 +197,11 @@ export function markLinkedLeadToolReview(
   modeId?: string,
   registeredServers: readonly string[] = Object.keys(config.mcpServers ?? {}),
 ): void {
-  if (request.kind === "tool" && (once.allow || once.deny) &&
-      isOwnerLinkedToolReviewable(config, registeredServers, server, tool, modeId)) {
+  if (
+    request.kind === "tool" &&
+    (once.allow || once.deny) &&
+    isOwnerLinkedToolReviewable(config, registeredServers, server, tool, modeId)
+  ) {
     linkedLeadToolReviews.set(request, Object.freeze({ ...once }));
   }
 }
@@ -261,10 +309,12 @@ export function withBoundAgentRuntimeMcp(params: {
 }): AgentSessionConfig {
   const stored = stripInternalPaseoMcpServer(params.config);
   if (
-    params.purpose !== "interactive" || !params.mcpBaseUrl ||
+    params.purpose !== "interactive" ||
+    !params.mcpBaseUrl ||
     (!params.generalEnabled && !params.voiceActive) ||
     stored.mcpServers?.[PASEO_MCP_SERVER_NAME]
-  ) return stored;
+  )
+    return stored;
   const token = params.tokens.issue(params.agentId);
   return withRuntimePaseoMcpServer({
     config: stored,

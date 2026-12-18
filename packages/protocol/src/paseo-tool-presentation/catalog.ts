@@ -223,6 +223,16 @@ export const PASEO_TOOL_CATALOG = {
     context: targetAgent(),
     detail: { inputOrder: ["agentId"] },
   },
+  get_worker_handoff_offer: {
+    label: "Check worker handoff",
+    completedLabel: "Checked worker handoff",
+  },
+  accept_worker_handoff: {
+    label: "Accept worker handoff",
+    completedLabel: "Accepted worker handoff",
+    context: field("workerId"),
+    detail: { inputOrder: ["workerId"] },
+  },
   archive_agent: {
     label: "Archive agent",
     completedLabel: "Archived agent",

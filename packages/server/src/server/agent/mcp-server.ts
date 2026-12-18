@@ -1,3 +1,4 @@
+import { nativePaseoBinding } from "./runtime-mcp-config.js";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/server";
 import type {
@@ -14,7 +15,7 @@ import {
 import { isPaseoToolEnabled } from "./paseo-tool-policy.js";
 import { addModelVisibleStructuredContent } from "./tools/paseo-tool-serialization.js";
 import { createPaseoToolCatalog, type PaseoToolHostDependencies } from "./tools/paseo-tools.js";
-import type { PaseoToolResult } from "./tools/types.js";
+import type { PaseoToolCatalog, PaseoToolResult, PaseoToolRuntimeContext } from "./tools/types.js";
 
 export type AgentMcpServerOptions = PaseoToolHostDependencies;
 
@@ -52,18 +53,31 @@ export async function createAgentMcpServer(
   options: AgentMcpServerOptions,
   inlinePages?: McpInlineReadPages,
 ): Promise<McpServer> {
-  const catalog = await createPaseoToolCatalog(options);
-  const server = new McpServer({
-    name: "agent-mcp",
-    version: "2.0.0",
-  });
+  return createPaseoMcpServer(
+    await createPaseoToolCatalog(options),
+    { name: "agent-mcp", version: "2.0.0" },
+    options,
+    inlinePages,
+  );
+}
 
-  const caller = options.agentCallerBound && !options.voiceOnly ? options.callerAgentId : undefined;
+/** An MCP server that serves exactly the tools in `catalog`, even when it has none. */
+export function createPaseoMcpServer(
+  catalog: PaseoToolCatalog,
+  info: { name: string; version: string },
+  options: PaseoToolRuntimeContext | undefined = nativePaseoBinding(catalog),
+  inlinePages?: McpInlineReadPages,
+): McpServer {
+  // Declaring the capability up front keeps tools/list answering with an empty list.
+  const server = new McpServer(info, { capabilities: { tools: {} } });
+
+  const caller =
+    options?.agentCallerBound && !options.voiceOnly ? options.callerAgentId : undefined;
   const pageStore =
     caller &&
-    isPaseoToolEnabled(options.paseoToolPolicy, INLINE_PAGE_TOOL) &&
+    isPaseoToolEnabled(options?.paseoToolPolicy, INLINE_PAGE_TOOL) &&
     [...catalog.tools.values()].some(isInlineOrchestrationRead)
-      ? inlinePages
+      ? (inlinePages ?? new McpInlineReadPages())
       : undefined;
   if (caller && pageStore) {
     const schema = z.object({ resultId: z.uuid(), page: z.number().int().min(1) });

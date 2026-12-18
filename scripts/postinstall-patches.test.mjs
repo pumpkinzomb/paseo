@@ -231,7 +231,7 @@ test("a patch that changed since it was applied removes the package for a clean 
     const result = install(root);
 
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /Run npm install again/);
+    assert.match(result.stderr, /Run the project install command again/);
     assert.equal(existsSync(packageDir), false);
   } finally {
     rmSync(root, { recursive: true, force: true });

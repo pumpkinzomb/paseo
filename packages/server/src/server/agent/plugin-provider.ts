@@ -864,12 +864,12 @@ class ProviderRuntimeSession {
       });
       return (await pending.promise).result;
     } catch (error) {
+      if (this.runtimeFailure) throw this.runtimeFailure;
       if (this.terminal || this.runtime.isClosed) {
         // At this point the provider may already have received the prompt. A stale
         // error is retryable and is reserved for the pre-submit check above.
         throw new Error("agent_request_outcome_unknown", { cause: error });
       }
-      if (this.runtimeFailure) throw this.runtimeFailure;
       throw error;
     } finally {
       this.prompts.delete(prompt.clientMessageId);
@@ -1599,6 +1599,17 @@ class PluginAgentSession implements AgentSession {
     });
   }
 
+  /**
+   * A provider that negotiated prompt.output_schema enforces the schema itself. Any other provider
+   * still gets the turn: callers put the schema in the prompt text and validate the reply, as they
+   * do for every provider that has no native structured output.
+   */
+  private nativeOutputSchema(outputSchema: AgentRunOptions["outputSchema"]) {
+    if (outputSchema === undefined) return {};
+    if (!this.bridge.negotiatedCapabilities.includes("prompt.output_schema")) return {};
+    return { outputSchema: toJsonValue(outputSchema, "output schema") };
+  }
+
   async startTurn(
     prompt: AgentPromptInput,
     options: AgentRunOptions = {},
@@ -1609,9 +1620,7 @@ class PluginAgentSession implements AgentSession {
       clientMessageId,
       delivery: "auto",
       input: mapPromptInput(prompt, this.bridge.commands),
-      ...(options.outputSchema === undefined
-        ? {}
-        : { outputSchema: toJsonValue(options.outputSchema, "output schema") }),
+      ...this.nativeOutputSchema(options.outputSchema),
     });
     if (result.type === "failed") throw providerError(result.error);
     if (result.type === "turn" || result.type === "steer") return { turnId: result.turnId };
@@ -1639,9 +1648,7 @@ class PluginAgentSession implements AgentSession {
       clientMessageId: options.clientMessageId ?? randomUUID(),
       delivery: "steer",
       input: { type: "message", content: mapPromptContent(prompt) },
-      ...(options.outputSchema === undefined
-        ? {}
-        : { outputSchema: toJsonValue(options.outputSchema, "output schema") }),
+      ...this.nativeOutputSchema(options.outputSchema),
       clearPendingPermissions: options.clearPendingPermissions,
     });
     return result.type === "steer" && result.turnId === options.expectedTurnId

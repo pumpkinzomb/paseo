@@ -766,6 +766,22 @@ function createStoredSchedule(input: CreateScheduleInput): StoredSchedule {
   };
 }
 
+function activeProjectRegistry(projectId: string, rootPath: string) {
+  const timestamp = new Date().toISOString();
+  const project = createPersistedProjectRecord({
+    projectId,
+    rootPath,
+    kind: "git",
+    displayName: projectId,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  });
+  return {
+    get: async (id: string) => (id === projectId ? project : null),
+    list: async () => [project],
+  };
+}
+
 function createArchiveWorkspaceRecordMutator(
   activeWorkspaces: Array<{
     workspaceId: string;
@@ -1860,7 +1876,7 @@ describe("create_agent MCP tool", () => {
     expect(spies.agentManager.createAgent).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: existingCwd }),
       undefined,
-      { workspaceId: "workspace-created", background: false },
+      { workspaceId: "workspace-created", requireUnusedId: false, background: false },
     );
   });
 
@@ -2003,7 +2019,7 @@ describe("create_agent MCP tool", () => {
         cwd: existingCwd,
       }),
       undefined,
-      { workspaceId: "wks_existing", background: false },
+      { workspaceId: "wks_existing", requireUnusedId: false, background: false },
     );
   });
 
@@ -2047,7 +2063,7 @@ describe("create_agent MCP tool", () => {
         providerOptions: { fast_mode: true },
       }),
       undefined,
-      { workspaceId: "workspace-created", background: false },
+      { workspaceId: "workspace-created", requireUnusedId: false, background: false },
     );
   });
 
@@ -2243,7 +2259,7 @@ describe("create_agent MCP tool", () => {
         title: "Fix auth bug",
       }),
       undefined,
-      { workspaceId: "workspace-created", background: false },
+      { workspaceId: "workspace-created", requireUnusedId: false, background: false },
     );
   });
 
@@ -2278,7 +2294,7 @@ describe("create_agent MCP tool", () => {
         title: "Fix auth",
       }),
       undefined,
-      { workspaceId: "workspace-created", background: false },
+      { workspaceId: "workspace-created", requireUnusedId: false, background: false },
     );
   });
 
@@ -2322,6 +2338,7 @@ describe("create_agent MCP tool", () => {
       {
         labels: { source: "mcp" },
         workspaceId: "workspace-created",
+        requireUnusedId: false,
         background: false,
       },
     );
@@ -2425,7 +2442,11 @@ describe("create_agent MCP tool", () => {
           title: "Directory agent",
         }),
         undefined,
-        { workspaceId: "workspace-directory-auto-title", background: false },
+        {
+          workspaceId: "workspace-directory-auto-title",
+          requireUnusedId: false,
+          background: false,
+        },
       );
       expect(workspaceRecords.get("workspace-directory-auto-title")).toMatchObject({
         title: "Directory Workspace Title",
@@ -2683,6 +2704,7 @@ describe("create_agent MCP tool", () => {
       terminalManager,
       providerSnapshotManager: createOpenCodeManager().manager,
       callerAgentId: "safe-lead",
+      projectRegistry: activeProjectRegistry("study", repo),
       workspaceRegistry: {
         get: async (id: string) => records.get(id) ?? null,
         listActive: async () => [...records.values()].filter((x) => !x.archivedAt),
@@ -3701,6 +3723,7 @@ describe("create_agent MCP tool", () => {
           source: "voice",
         },
         workspaceId: "wks_voice",
+        requireUnusedId: false,
         background: false,
       },
     );
@@ -4026,6 +4049,7 @@ describe("create_agent MCP tool", () => {
           [PARENT_AGENT_ID_LABEL]: "parent-agent",
         },
         workspaceId: "wks_parent",
+        requireUnusedId: false,
         background: false,
       },
     );
@@ -4165,6 +4189,7 @@ describe("create_agent MCP tool", () => {
     expect(agentIdArg).toBeUndefined();
     expect(optionsArg).toEqual({
       workspaceId: "workspace-created",
+      requireUnusedId: false,
       background: false,
     });
   });
@@ -4243,7 +4268,7 @@ describe("create_agent MCP tool", () => {
     expect(spies.agentManager.createAgent).toHaveBeenCalledWith(
       expect.objectContaining({ modeId: "dynamic" }),
       undefined,
-      { workspaceId: "workspace-created", background: false },
+      { workspaceId: "workspace-created", requireUnusedId: false, background: false },
     );
   });
 
@@ -4282,7 +4307,7 @@ describe("create_agent MCP tool", () => {
     expect(spies.agentManager.createAgent).toHaveBeenCalledWith(
       expect.objectContaining({ modeId: "build", providerOptions: { auto_accept: true } }),
       undefined,
-      { workspaceId: "workspace-created", background: false },
+      { workspaceId: "workspace-created", requireUnusedId: false, background: false },
     );
   });
 
@@ -9959,10 +9984,31 @@ describe("agent tool shortId prefix resolution (#8556)", () => {
         }),
       );
 
+      const timestamp = new Date().toISOString();
+      const workspace = createPersistedWorkspaceRecord({
+        workspaceId: "wks_short_id",
+        projectId: "short-id-project",
+        cwd: existingCwd,
+        displayName: "Short ID",
+        kind: "local_checkout",
+        worktreeRoot: null,
+        workspacePurpose: "source",
+        baseBranch: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
       const server = await createAgentMcpServer({
         agentManager: manager,
         agentStorage: storage,
         callerAgentId: parentId,
+        agentCallerBound: true,
+        projectRegistry: activeProjectRegistry(workspace.projectId, existingCwd),
+        workspaceRegistry: {
+          get: async (id) => (id === workspace.workspaceId ? workspace : null),
+          listActive: async () => [workspace],
+          upsert: vi.fn(),
+          update: vi.fn(),
+        },
         providerSnapshotManager: createOpenCodeManager().manager,
         logger,
       });
@@ -9994,15 +10040,27 @@ describe("agent tool shortId prefix resolution (#8556)", () => {
       await serverDeliveries.get(server)!.waitForDispatch(childId, new AbortController().signal);
 
       childClient.sessions[0]!.requestPermission("perm-short");
-      const respondResult = await mcp.callTool({
-        name: "respond_to_permission",
-        arguments: {
-          agentId: childShortId,
-          requestId: "perm-short",
-          response: { behavior: "allow" },
-        },
+      const permission = {
+        agentId: childShortId,
+        requestId: "perm-short",
+        response: { behavior: "allow" },
+      };
+      // A bound worker request without delegation still belongs to the owner.
+      const denied = await mcp.callTool({ name: "respond_to_permission", arguments: permission });
+      expect(denied.isError).toBe(true);
+      expect(manager.getAgent(childId)?.pendingPermissions.has("perm-short")).toBe(true);
+      const owner = await createAgentMcpServer({
+        agentManager: manager,
+        agentStorage: storage,
+        providerSnapshotManager: createOpenCodeManager().manager,
+        logger,
       });
-      expect(respondResult.isError).not.toBe(true);
+      try {
+        const response = await registeredTool(owner, "respond_to_permission").handler(permission);
+        expect(response.structuredContent).toEqual({ success: true });
+      } finally {
+        await owner.close();
+      }
 
       const activity = await registeredTool(server, "get_agent_activity").handler({
         agentId: childShortId,

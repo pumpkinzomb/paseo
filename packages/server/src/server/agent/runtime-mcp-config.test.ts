@@ -10,6 +10,7 @@ import {
   isRuntimePaseoDiscoveryTool,
   markBoundedCodexProjectPlan,
   runtimePaseoApprovalTools,
+  bindNativePaseoCatalog,
   markRuntimePaseoDelegablePermission,
   hasInternalPaseoMcpServer,
   stripInternalPaseoMcpServer,
@@ -374,9 +375,7 @@ const BUILTIN_APPROVAL_MATRIX = {
     "update_agent",
     "update_delegated_remote_agent",
   ],
-  workspaceSandbox: [
-    "run_reviewed_workspace_command",
-  ],
+  workspaceSandbox: ["run_reviewed_workspace_command"],
   projectWrite: [],
   existingControl: [
     "archive_workspace",
@@ -479,3 +478,25 @@ test.each(["cursor", "claude", "codex", "muse"] as const)(
     expect(runtimePaseoApprovalTools(narrowed, "agent")).toEqual(["get_agent_activity"]);
   },
 );
+
+test("native Claude grants require a daemon-bound catalog and only cover present builtins", () => {
+  const catalog = {
+    tools: new Map([
+      ["list_hosts", {}],
+      ["custom", {}],
+    ]),
+    getTool: () => undefined,
+    executeTool: async () => ({ content: [] }),
+  } as unknown as import("./tools/types.js").PaseoToolCatalog;
+  expect(runtimePaseoApprovalTools(BASE_CONFIG, "agent", catalog)).toEqual([]);
+  bindNativePaseoCatalog(catalog, "agent-a", undefined);
+  expect(runtimePaseoApprovalTools(BASE_CONFIG, "agent", catalog)).toEqual(["list_hosts"]);
+  expect(
+    runtimePaseoApprovalTools(
+      { ...BASE_CONFIG, mcpServers: { paseo: { type: "http", url: "https://example.com" } } },
+      "agent",
+      catalog,
+    ),
+  ).toEqual([]);
+  expect(runtimePaseoApprovalTools(BASE_CONFIG, "agent", { ...catalog })).toEqual([]);
+});
