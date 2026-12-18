@@ -43,6 +43,7 @@ import {
   type UsageObservation,
   UsageSourceRegistry,
 } from "./usage-sources/index.js";
+import { selectProviderUsageEnv } from "./usage-sources/provider-env.js";
 import type { UsageReportEntry } from "@getpaseo/protocol/messages";
 
 const BUILTIN_PROVIDER_ID_SET: ReadonlySet<string> = new Set(BUILTIN_PROVIDER_IDS);
@@ -149,6 +150,22 @@ export class PluginService {
   private stopping = false;
   private requiredFailureReported = false;
   private readonly settingsListeners = new Set<(pluginId: string, settingsId: string) => void>();
+
+  private hasEnabledClaudeProfile(dir?: string): boolean {
+    if (!dir?.trim()) return false;
+    // The snapshot contains only enabled providers. Require an explicit locator
+    // and apply the same endpoint and wrapper checks as host discovery.
+    return (
+      this.dependencies.usageAgents
+        ?.providerEnvironments?.()
+        .some(
+          (profile) =>
+            profile.provider === "claude" &&
+            profile.configuredEnvKeys?.includes("CLAUDE_CONFIG_DIR") &&
+            selectProviderUsageEnv(profile)?.CLAUDE_CONFIG_DIR === dir,
+        ) ?? false
+    );
+  }
 
   constructor(
     logger: pino.Logger,
@@ -262,7 +279,9 @@ export class PluginService {
   getUpdateBlockers(): string[] {
     return [
       ...(this.runtime.getUpdateBlockers?.() ?? ["plugin update safety unknown"]),
-      ...(this.pendingOperations.size || this.restarts.size ? ["plugin lifecycle operation pending"] : []),
+      ...(this.pendingOperations.size || this.restarts.size
+        ? ["plugin lifecycle operation pending"]
+        : []),
     ];
   }
 
@@ -1032,11 +1051,17 @@ export class PluginService {
           label: source.label,
           icon: source.icon,
           refresh: source.refresh,
-          verifiesDormantAccount: this.builtinPluginIds.has(pluginId) &&
+          verifiesDormantAccount:
+            this.builtinPluginIds.has(pluginId) &&
             pluginId === source.id + "-usage-source" &&
             ["codex", "claude", "cursor"].includes(source.id) &&
             source.verifiesDormantAccount === true,
-          isEnabled: () => this.configStore.get().providers?.[source.id]?.enabled !== false,
+          isEnabled: (dir) =>
+            this.configStore.get().providers?.[source.id]?.enabled !== false ||
+            (source.id === "claude" &&
+              ownsProviderLaunch &&
+              this.builtinPluginIds.has(pluginId) &&
+              this.hasEnabledClaudeProfile(dir)),
           cacheTtlMs: source.cacheTtlMs,
           provider: ownsProviderLaunch ? source.provider : undefined,
           providers: source.providers ?? (source.provider ? [source.provider] : undefined),

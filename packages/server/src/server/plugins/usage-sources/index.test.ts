@@ -3905,3 +3905,34 @@ test("refreshing an expired discoveryCache key at capacity does not evict an unr
   await registry.listReports({ agentId: "agent-0" });
   expect(discoverCountAgent0).toBe(2);
 });
+
+test("Claude expiry retries in one minute then resumes the normal quota TTL", async () => {
+  let now = 0;
+  let calls = 0;
+  const registry = new UsageSourceRegistry(() => now);
+  registry.register({
+    id: "claude",
+    label: "Claude",
+    cacheTtlMs: 900000,
+    discover: async () => [{ key: "fixture", input: {} }],
+    fetch: async () => {
+      calls++;
+      if (calls === 1)
+        return {
+          status: "unavailable",
+          problem: { kind: "expired", refreshedBy: "claude", expiresAt: new Date(0).toISOString() },
+        };
+      return { status: "available", windows: [] };
+    },
+  });
+  const status = async () => (await registry.listReports())[0]?.report.status;
+  expect(await status()).toBe("unavailable");
+  now = 59999;
+  expect(await status()).toBe("unavailable");
+  expect(calls).toBe(1);
+  now = 60000;
+  expect(await status()).toBe("available");
+  now += 899999;
+  expect(await status()).toBe("available");
+  expect(calls).toBe(2);
+});

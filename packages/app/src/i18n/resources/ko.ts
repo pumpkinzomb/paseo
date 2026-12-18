@@ -2954,6 +2954,8 @@ export const ko: TranslationResources = {
     runToRefresh: "{{command}} 명령을 실행하여 새로 고치세요.",
     signInAgain: "다시 로그인하세요.",
     loginRejected: "로그인이 거부되었습니다 (HTTP {{status}}). {{remedy}}",
+    claudeUsageExpired:
+      "Claude 사용량 조회 인증이 만료되어 자동으로 다시 확인합니다. 계속되면 Claude Code를 열어 주세요.",
     loginExpired: "로그인이 {{relativeTime}}에 만료되었습니다. {{remedy}}",
     title: "플랜 사용량",
     refresh: "새로 고침",

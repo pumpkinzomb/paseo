@@ -1,7 +1,16 @@
 import type { UsageConnectionStore } from "./connection-history.js";
 import { isDeepStrictEqual } from "node:util";
-import { classifyAccountQuota, type AccountRouteProfile } from "../../agent/account-profile-router.js";
-import { isSameUsageLaunch, parseUsageAccountLocator, usageLaunchIdentity, type UsageLaunchIdentity, type UsageAccountLocator } from "../../agent/stored-usage-account.js";
+import {
+  classifyAccountQuota,
+  type AccountRouteProfile,
+} from "../../agent/account-profile-router.js";
+import {
+  isSameUsageLaunch,
+  parseUsageAccountLocator,
+  usageLaunchIdentity,
+  type UsageLaunchIdentity,
+  type UsageAccountLocator,
+} from "../../agent/stored-usage-account.js";
 import { createHash } from "node:crypto";
 import type { AgentUsageSession, ProviderUsageEnvironment } from "../../agent/agent-sdk-types.js";
 import {
@@ -31,12 +40,19 @@ export interface UsageSource {
   providers?: readonly string[];
   /** "manual" fetches only on an explicit refresh; absent means "automatic". */
   refresh?: "automatic" | "manual";
-  isEnabled?(): boolean;
+  isEnabled?(claudeConfigDir?: string): boolean;
   verifiesDormantAccount?: boolean;
   /** Per-source cache TTL for automatic fetches, in milliseconds; absent uses the registry default. */
   cacheTtlMs?: number;
   discover(scope: UsageScope): Promise<unknown>;
   fetch(input: unknown): Promise<unknown>;
+}
+
+function profileDirectory(source: UsageSource, scope: UsageScope) {
+  // An enabled provider derived from Claude may have its own independent store.
+  return source.id === "claude" && scope.kind === "session" && scope.provider === "claude"
+    ? scope.env.CLAUDE_CONFIG_DIR
+    : undefined;
 }
 
 interface Login {
@@ -46,6 +62,7 @@ interface Login {
 }
 
 interface KnownReport {
+  claudeConfigDir?: string;
   source: UsageSource;
   logins: Login[];
   discoveryError?: string;
@@ -69,7 +86,11 @@ export interface AgentUsageLookup {
   hasStoredAgent?(id: string): Promise<boolean>;
   dormantAccounts?(id: string): Promise<UsageAccountLocator[]>;
   configuredDormantUsage?(id: string): Promise<AgentUsageSession | null>;
-  rememberAccounts?(id: string, launch: UsageLaunchIdentity, accounts: UsageAccountLocator[]): Promise<void>;
+  rememberAccounts?(
+    id: string,
+    launch: UsageLaunchIdentity,
+    accounts: UsageAccountLocator[],
+  ): Promise<void>;
   usageSession(id: string): AgentUsageSession | null;
   /** Enabled providers configured with usage-locator env vars for scoped host discovery. */
   providerEnvironments?(): ProviderUsageEnvironment[];
@@ -232,12 +253,10 @@ export class UsageSourceRegistry {
     discoveryTtlOrConnections: number | UsageConnectionStore = 0,
     connections?: UsageConnectionStore,
   ) {
-    this.discoveryTtlMs = typeof discoveryTtlOrConnections === "number"
-      ? discoveryTtlOrConnections
-      : 0;
-    this.connections = typeof discoveryTtlOrConnections === "number"
-      ? connections
-      : discoveryTtlOrConnections;
+    this.discoveryTtlMs =
+      typeof discoveryTtlOrConnections === "number" ? discoveryTtlOrConnections : 0;
+    this.connections =
+      typeof discoveryTtlOrConnections === "number" ? connections : discoveryTtlOrConnections;
   }
 
   register(source: UsageSource): void {
@@ -550,7 +569,7 @@ export class UsageSourceRegistry {
     return Promise.all(
       ids.flatMap((id) => {
         const known = reports.get(id);
-        if (!known || known.source.isEnabled?.() === false) return [];
+        if (!known || known.source.isEnabled?.(known.claudeConfigDir) === false) return [];
         // Resolve each report's provider hint alongside its fetch so a slow provider probe
         // never blocks unrelated reports from fetching or streaming.
         return [
@@ -561,7 +580,10 @@ export class UsageSourceRegistry {
             const presented = presentReport({ entry, known });
             const stamped =
               defaultEnabled === false ? { ...presented, defaultEnabled: false } : presented;
-            if (this.sources.get(known.source.id) !== known.source || known.source.isEnabled?.() === false)
+            if (
+              this.sources.get(known.source.id) !== known.source ||
+              known.source.isEnabled?.(known.claudeConfigDir) === false
+            )
               return null;
             options.onReport?.(stamped);
             return stamped;
@@ -576,11 +598,20 @@ export class UsageSourceRegistry {
     scope: Extract<UsageScope, { kind: "session" }>,
     sourceId = scope.provider,
   ): Promise<AccountRouteProfile | null> {
-    const reports = await this.discover({ scope, matchProvider: scope.provider, portableOnly: true, onlySource: sourceId });
+    const reports = await this.discover({
+      scope,
+      matchProvider: scope.provider,
+      portableOnly: true,
+      onlySource: sourceId,
+    });
     if (reports.size !== 1) return null;
     const [id, known] = reports.entries().next().value!;
     const source = known.source;
-    if (known.logins.length !== 1 || !parseUsageAccountLocator(source.id, id, known.logins[0]!.input)) return null;
+    if (
+      known.logins.length !== 1 ||
+      !parseUsageAccountLocator(source.id, id, known.logins[0]!.input)
+    )
+      return null;
     const fresh = await this.fetchDirect(id, known);
     if (this.sources.get(source.id) !== source || source.isEnabled?.() === false) return null;
     return {
@@ -592,13 +623,21 @@ export class UsageSourceRegistry {
 
   private async fetchDirect(id: string, known: KnownReport): Promise<UsageReportEntry> {
     const fetchedAt = new Date(this.now()).toISOString();
-    const report = known.logins.length === 1
-      ? await this.fetchBeforeDeadline(known.source, known.logins[0]!.input)
-      : { status: "error" as const, error: "No verified usage account" };
+    const report =
+      known.logins.length === 1
+        ? await this.fetchBeforeDeadline(known.source, known.logins[0]!.input)
+        : { status: "error" as const, error: "No verified usage account" };
     return {
-      id, sourceId: known.source.id, sourceLabel: known.source.label, icon: known.source.icon,
-      account: { label: known.label }, fetchedAt, report,
-      ...(report.status === "available" ? { successfulAt: new Date(this.now()).toISOString() } : {}),
+      id,
+      sourceId: known.source.id,
+      sourceLabel: known.source.label,
+      icon: known.source.icon,
+      account: { label: known.label },
+      fetchedAt,
+      report,
+      ...(report.status === "available"
+        ? { successfulAt: new Date(this.now()).toISOString() }
+        : {}),
     };
   }
 
@@ -619,13 +658,10 @@ export class UsageSourceRegistry {
       const id = `${account.sourceId}:${account.accountKey}`;
       // The source must recheck identity on the same credential it uses to fetch.
       return [
-        this.fetchDirect(
-          id,
-          {
-            source,
-            logins: [{ input: account.input, harness: source.label }],
-          },
-        ).then((entry) => {
+        this.fetchDirect(id, {
+          source,
+          logins: [{ input: account.input, harness: source.label }],
+        }).then((entry) => {
           const { lastSuccessful: _old, ...fresh } = entry;
           return this.sources.get(account.sourceId) === source && source.isEnabled?.() !== false
             ? fresh
@@ -650,26 +686,38 @@ export class UsageSourceRegistry {
     if (this.agents.usageSession(agentId)) return null;
     if (!scope) return [];
     const reports = await this.discover({
-      scope: { kind: "session", provider: scope.provider, model: scope.model, env: scope.env, launch: scope.launch },
+      scope: {
+        kind: "session",
+        provider: scope.provider,
+        model: scope.model,
+        env: scope.env,
+        launch: scope.launch,
+      },
       matchProvider: scope.provider,
       portableOnly: true,
     });
     const stillConfigured = async () =>
       isDeepStrictEqual(await configured(agentId), scope) && !this.agents.usageSession(agentId);
     if (!(await stillConfigured())) return [];
-    const entries = await Promise.all([...reports].flatMap(([id, known]) => {
-      if (
-        this.sources.get(known.source.id) !== known.source ||
-        known.source.isEnabled?.() === false ||
-        known.logins.length !== 1 ||
-        !parseUsageAccountLocator(known.source.id, id, known.logins[0]!.input)
-      ) return [];
-      return [this.fetchDirect(id, known).then(({ lastSuccessful: _old, ...fresh }) =>
-        this.sources.get(known.source.id) === known.source && known.source.isEnabled?.() !== false
-          ? fresh
-          : null,
-      )];
-    }));
+    const entries = await Promise.all(
+      [...reports].flatMap(([id, known]) => {
+        if (
+          this.sources.get(known.source.id) !== known.source ||
+          known.source.isEnabled?.() === false ||
+          known.logins.length !== 1 ||
+          !parseUsageAccountLocator(known.source.id, id, known.logins[0]!.input)
+        )
+          return [];
+        return [
+          this.fetchDirect(id, known).then(({ lastSuccessful: _old, ...fresh }) =>
+            this.sources.get(known.source.id) === known.source &&
+            known.source.isEnabled?.() !== false
+              ? fresh
+              : null,
+          ),
+        ];
+      }),
+    );
     return (await stillConfigured()) ? entries.filter((entry) => entry !== null) : [];
   }
 
@@ -690,7 +738,13 @@ export class UsageSourceRegistry {
     this.priming++;
     try {
       const reports = await this.discover({
-        scope: { kind: "session", provider: session.provider, model: session.model, env: session.env, launch: session.launch },
+        scope: {
+          kind: "session",
+          provider: session.provider,
+          model: session.model,
+          env: session.env,
+          launch: session.launch,
+        },
         matchProvider: session.provider,
         portableOnly: true,
       });
@@ -1439,6 +1493,59 @@ export class UsageSourceRegistry {
     return pending;
   }
 
+  private collectAccounts(
+    source: UsageSource,
+    accounts: DiscoveredAccount[],
+    reports: Map<string, KnownReport>,
+    sourceReports: Map<string, UsageReport>,
+    harness?: string,
+    discoveredReports?: Map<string, UsageReport>,
+  ) {
+    for (const account of accounts) {
+      const id = `${source.id}:${account.key}`;
+      const known = reports.get(id);
+      // COMPAT(usageLoginHarness): added in v0.11.0, remove after 2027-04-05 once plugin floor >= v0.11.0.
+      const login: Login = {
+        input: account.input,
+        harness: harness ?? account.harness ?? source.label,
+        ...(account.provider ? { provider: account.provider } : {}),
+      };
+      if (account.report !== undefined) {
+        this.discoveryReportedSources.add(source.id);
+        const reportKey = loginReportKey(source.id, account.input);
+        sourceReports.set(reportKey, account.report);
+        discoveredReports?.set(reportKey, account.report);
+      }
+      if (known) {
+        if (!known.logins.some((existing) => sameLogin(existing, login))) known.logins.push(login);
+      } else reports.set(id, { source, logins: [login], label: account.label });
+    }
+  }
+
+  private async recordConnection(
+    source: UsageSource,
+    accountCount: number | undefined,
+    reports: Map<string, KnownReport>,
+  ) {
+    if (this.connections) {
+      try {
+        if (accountCount) await this.connections.remember(source.id);
+        if (reports.size === 0 && (await this.connections.has(source.id))) {
+          reports.set(source.id + ":$source", {
+            source,
+            logins: [],
+            discoveryError:
+              accountCount === undefined
+                ? "Usage account discovery failed. Retry or reconnect this source."
+                : "No usage accounts discovered for this source.",
+          });
+        }
+      } catch {
+        this.logger.warn({ sourceId: source.id }, "Usage connection history unavailable");
+      }
+    }
+  }
+
   private async discoverSource(
     source: UsageSource,
     {
@@ -1451,16 +1558,23 @@ export class UsageSourceRegistry {
       portableOnly,
     }: Pick<
       DiscoverOptions,
-      "scope" | "forceRefresh" | "harness" | "previous" | "discoveredReports" | "onSource" | "portableOnly"
+      | "scope"
+      | "forceRefresh"
+      | "harness"
+      | "previous"
+      | "discoveredReports"
+      | "onSource"
+      | "portableOnly"
     >,
   ): Promise<Map<string, KnownReport>> {
     const reports = new Map<string, KnownReport>();
     const sourceReports = new Map<string, UsageReport>();
-    if (source.isEnabled?.() === false) {
+    const claudeConfigDir = profileDirectory(source, scope);
+    if (source.isEnabled?.(claudeConfigDir) === false) {
       onSource?.(source, reports, sourceReports);
       return reports;
     }
-    let discovered = false;
+    let accountCount: number | undefined;
     const sourceScope =
       scope.kind === "session" && scope.launch && source.provider !== scope.provider
         ? {
@@ -1477,35 +1591,15 @@ export class UsageSourceRegistry {
       const accounts = portableOnly
         ? DiscoveredAccountsSchema.parse(await source.discover(sourceScope))
         : await this.resolveDiscoveredAccounts(source, sourceScope, forceRefresh);
-      discovered = accounts.length > 0;
-      for (const account of accounts) {
-        const id = `${source.id}:${account.key}`;
-        const known = reports.get(id);
-        // COMPAT(usageLoginHarness): added in v0.11.0, remove after 2027-04-05 once plugin floor >= v0.11.0.
-        const login: Login = {
-          input: account.input,
-          harness: harness ?? account.harness ?? source.label,
-          ...(account.provider ? { provider: account.provider } : {}),
-        };
-        if (account.report !== undefined) {
-          this.discoveryReportedSources.add(source.id);
-          const reportKey = loginReportKey(source.id, account.input);
-          sourceReports.set(reportKey, account.report);
-          discoveredReports?.set(reportKey, account.report);
-        }
-        if (known) {
-          if (!known.logins.some((existing) => sameLogin(existing, login)))
-            known.logins.push(login);
-        } else reports.set(id, { source, logins: [login], label: account.label });
-      }
+      accountCount = accounts.length;
+      this.collectAccounts(source, accounts, reports, sourceReports, harness, discoveredReports);
     } catch (error) {
       this.logger.warn(
         portableOnly ? { sourceId: source.id } : { sourceId: source.id, err: error },
         "Usage source discovery failed",
       );
-      const message = portableOnly
-        ? "Scoped account discovery failed."
-        : error instanceof Error ? error.message : String(error);
+      let message = "Scoped account discovery failed.";
+      if (!portableOnly) message = error instanceof Error ? error.message : String(error);
       // A failed store read does not confirm removal. Agent session discovery has no previous
       // mapping because a resumed agent may use a different launch environment.
       for (const [id, report] of this.preserveFailedDiscovery(
@@ -1518,20 +1612,9 @@ export class UsageSourceRegistry {
         reports.set(id, report);
       }
     }
-    if (scope.kind === "global" && this.connections) {
-      try {
-        if (discovered) await this.connections.remember(source.id);
-        if (reports.size === 0 && await this.connections.has(source.id)) {
-          reports.set(source.id + ":$source", {
-            source,
-            logins: [],
-            discoveryError: "No usage accounts discovered for this source.",
-          });
-        }
-      } catch {
-        this.logger.warn({ sourceId: source.id }, "Usage connection history unavailable");
-      }
-    }
+    if (claudeConfigDir)
+      for (const report of reports.values()) report.claudeConfigDir = claudeConfigDir;
+    if (scope.kind === "global") await this.recordConnection(source, accountCount, reports);
     onSource?.(source, reports, sourceReports);
     return reports;
   }
@@ -1559,13 +1642,17 @@ export class UsageSourceRegistry {
       if (!env) return new Map();
       scope = { kind: "session", provider: scope.provider, model: scope.model, env };
     }
-    const targets = [...this.sources.values()].filter((source) =>
-      (onlySource === undefined || source.id === onlySource) &&
-      source.isEnabled?.() !== false &&
-      (!portableOnly || source.verifiesDormantAccount === true) &&
-      (this.matchesDiscoveryTarget(source, { ownerProvider, matchProvider, excludeOwner }) ||
-        (portableOnly && onlySource === matchProvider && source.id === matchProvider &&
-          source.providers === undefined && source.provider === undefined)),
+    const targets = [...this.sources.values()].filter(
+      (source) =>
+        (onlySource === undefined || source.id === onlySource) &&
+        source.isEnabled?.() !== false &&
+        (!portableOnly || source.verifiesDormantAccount === true) &&
+        (this.matchesDiscoveryTarget(source, { ownerProvider, matchProvider, excludeOwner }) ||
+          (portableOnly &&
+            onlySource === matchProvider &&
+            source.id === matchProvider &&
+            source.providers === undefined &&
+            source.provider === undefined)),
     );
     const discovered = await Promise.all(
       targets.map((source) =>
@@ -1619,6 +1706,37 @@ export class UsageSourceRegistry {
     };
   }
 
+  private logClaudeUsageProblem(entry: UsageReportEntry, prior?: UsageReportEntry["report"]) {
+    if (entry.sourceId === "claude" && entry.report.status === "unavailable") {
+      const problem = entry.report.problem;
+
+      const previousProblem = prior?.status === "unavailable" ? prior.problem : null;
+      if (
+        problem.kind === "expired" &&
+        (previousProblem?.kind !== "expired" || previousProblem.expiresAt !== problem.expiresAt)
+      ) {
+        this.logger.warn(
+          { sourceId: "claude", kind: "expired" },
+          "Claude usage credential expired",
+        );
+      } else if (
+        problem.kind === "rejected" &&
+        (previousProblem?.kind !== "rejected" || previousProblem.status !== problem.status)
+      ) {
+        this.logger.warn(
+          { sourceId: "claude", kind: "rejected", httpStatus: problem.status },
+          "Claude usage credential rejected",
+        );
+      }
+    }
+  }
+
+  private recordFailureCount(cacheKey: string, report: UsageReportEntry["report"]) {
+    if (report.status === "error")
+      this.failures.set(cacheKey, (this.failures.get(cacheKey) ?? 0) + 1);
+    else this.failures.delete(cacheKey);
+  }
+
   private fetchId(
     id: string,
     known: KnownReport,
@@ -1627,7 +1745,10 @@ export class UsageSourceRegistry {
   ): Promise<UsageReportEntry> {
     const cacheKey = resultKey(id, known);
     if (known.discoveryError)
-      return Promise.resolve({ ...this.notFetched(id, known), report: { status: "error", error: known.discoveryError } });
+      return Promise.resolve({
+        ...this.notFetched(id, known),
+        report: { status: "error", error: known.discoveryError },
+      });
     const cached = this.cache.get(cacheKey);
     if (!forceRefresh && cached && this.now() < cached.staleAt)
       return Promise.resolve(cached.entry);
@@ -1713,24 +1834,7 @@ export class UsageSourceRegistry {
         this.sources.get(known.source.id) === known.source &&
         this.activeCacheKeys().has(cacheKey)
       ) {
-        if (known.source.id === "claude" && entry.report.status === "unavailable") {
-          const problem = entry.report.problem;
-          const prior = cached?.entry.report;
-          const previousProblem = prior?.status === "unavailable" ? prior.problem : null;
-          if (problem.kind === "expired" &&
-              (previousProblem?.kind !== "expired" || previousProblem.expiresAt !== problem.expiresAt)) {
-            this.logger.warn(
-              { sourceId: "claude", kind: "expired" },
-              "Claude usage credential expired",
-            );
-          } else if (problem.kind === "rejected" &&
-              (previousProblem?.kind !== "rejected" || previousProblem.status !== problem.status)) {
-            this.logger.warn(
-              { sourceId: "claude", kind: "rejected", httpStatus: problem.status },
-              "Claude usage credential rejected",
-            );
-          }
-        }
+        this.logClaudeUsageProblem(entry, cached?.entry.report);
         if (!transient && entry.report.status === "available") {
           this.successful.set(cacheKey, {
             fetchedAt: completedAt,
@@ -1746,9 +1850,7 @@ export class UsageSourceRegistry {
         } else {
           this.backoff.delete(cacheKey);
         }
-        if (outcome.report.status === "error")
-          this.failures.set(cacheKey, (this.failures.get(cacheKey) ?? 0) + 1);
-        else this.failures.delete(cacheKey);
+        this.recordFailureCount(cacheKey, outcome.report);
         this.writeCache(cacheKey, entry, known.source);
       }
       return entry;
@@ -1801,6 +1903,15 @@ export class UsageSourceRegistry {
       const nextCheck = Math.min(retryAt, graceExpiresAt);
       return Number.isFinite(nextCheck) ? Math.max(0, nextCheck - now) : ttlMs;
     }
+    // Claude refreshes its own credentials. Retry on the next discovery cycle
+    // without reducing the normal quota TTL or retrying rejected logins.
+    if (
+      source.id === "claude" &&
+      entry.report.status === "unavailable" &&
+      entry.report.problem.kind === "expired" &&
+      entry.report.problem.refreshedBy === "claude"
+    )
+      return Math.min(ttlMs, 60_000);
     if (entry.report.status !== "error") return ttlMs;
     const failures = Math.max(1, this.failures.get(cacheKey) ?? 1);
     const backoff = Math.min(ttlMs, ERROR_RETRY_MS * 2 ** (failures - 1));

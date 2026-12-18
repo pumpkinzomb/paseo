@@ -4,7 +4,7 @@ import { usageCopy } from "./copy";
 test.each([
   [
     { kind: "expired", expiresAt: "2026-10-01T09:00:00Z", refreshedBy: "claude" },
-    "Login expired 3h ago. Run claude to refresh it.",
+    "Claude usage access expired. Retrying automatically. If this continues, open Claude Code.",
   ],
   [{ kind: "expired", expiresAt: "2026-10-01T09:00:00Z" }, "Login expired 3h ago. Sign in again."],
   [

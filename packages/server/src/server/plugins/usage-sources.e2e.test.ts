@@ -643,7 +643,10 @@ export default function contribute(server) {
         "usage-launch-fixture": { command: [path.join(root, "missing-cli")] },
       },
     });
-    expect((await client.listUsageReports()).reports).toEqual([]);
+    // Remembered sources retain a reconnect action without exposing a login.
+    expect((await client.listUsageReports()).reports).toMatchObject([
+      { id: "launch-fixture:$source", account: {}, report: { status: "error" } },
+    ]);
   } finally {
     await client.close();
     await daemon.close();
@@ -1154,6 +1157,8 @@ export default function contribute(server) {
 test("#3589: a provider whose agents talk to another API host has no login in the host list", async () => {
   vi.stubEnv("ANTHROPIC_BASE_URL", "https://llm-proxy.example");
   const root = await mkdtemp(path.join(os.tmpdir(), "usage-provider-host-"));
+  // Isolate this no-history fixture from the developer's ~/.claude.json.
+  vi.stubEnv("CLAUDE_CONFIG_DIR", path.join(root, "empty-home"));
   await json(path.join(root, "claude-work", ".credentials.json"), {
     claudeAiOauth: { accessToken: "fixture-work" },
   });
@@ -1227,6 +1232,11 @@ test("#3589: an empty default store and disabled built-in provider do not hide c
       [0, 1, 2, 3, 4].map((i) => `claude:${i}.independent`),
     );
     expect(reports.every((x) => x.report.status === "available")).toBe(true);
+    await client.patchDaemonConfig({ providers: { "claude-2": { enabled: false } } });
+    const remaining = (await client.listUsageReports({ forceRefresh: true })).reports;
+    expect(remaining.map((x) => x.id).sort()).toEqual(
+      [0, 1, 3, 4].map((i) => "claude:" + i + ".independent"),
+    );
   } finally {
     await client.close();
     await daemon.close();
@@ -1524,7 +1534,7 @@ test("#11529: stock claude and codex with harmless flags keep local usage while 
         codex: { command: ["codex", "--profile", "work"] },
       },
     });
-    expect(await ids()).toEqual([]);
+    expect(await ids()).toEqual(["claude:$source", "codex:$source"]);
 
     await client.patchDaemonConfig({
       providers: {
@@ -1532,7 +1542,7 @@ test("#11529: stock claude and codex with harmless flags keep local usage while 
         codex: { command: ["/opt/homebrew/bin/teamcodex", "run", "--"] },
       },
     });
-    expect(await ids()).toEqual(["claude:default.org"]);
+    expect(await ids()).toEqual(["claude:default.org", "codex:$source"]);
   } finally {
     await client.close();
     await daemon.close();

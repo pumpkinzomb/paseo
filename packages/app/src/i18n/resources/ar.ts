@@ -2846,6 +2846,8 @@ export const ar: TranslationResources = {
     runToRefresh: "شغّل {{command}} للتحديث.",
     signInAgain: "سجّل الدخول مجددًا.",
     loginRejected: "تم رفض تسجيل الدخول (HTTP {{status}}). {{remedy}}",
+    claudeUsageExpired:
+      "انتهت صلاحية الوصول إلى بيانات استخدام Claude. سنعيد المحاولة تلقائيًا. إذا استمرت المشكلة، افتح Claude Code.",
     loginExpired: "انتهت صلاحية تسجيل الدخول {{relativeTime}}. {{remedy}}",
     title: "استخدام الخطة",
     refresh: "تحديث",

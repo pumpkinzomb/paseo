@@ -409,6 +409,21 @@ async function keychainCredentialRecord(
   return parsed.success ? toCredentialRecord(parsed.data) : null;
 }
 
+function justExpired(
+  input: UsageInput,
+  record: ClaudeCredentialRecord,
+  lookup: ClaudeCredentialLookup,
+) {
+  if (
+    input.route.store === "pi" ||
+    !record.oauth.refreshToken?.trim() ||
+    record.expires === undefined
+  )
+    return false;
+  const age = (lookup.now ?? Date.now)() - record.expires;
+  return age >= 0 && age < 60_000;
+}
+
 export async function discover(
   scope: UsageScope,
   lookup: ClaudeCredentialLookup = {},
@@ -425,8 +440,17 @@ export async function discover(
       ? await globalRoutes(scope, lookup)
       : await sessionRoutes(scope, lookup);
   const accounts: UsageAccount[] = [];
+  const offline = scope.kind === "session" && Boolean(scope.offline);
+  let waitedForRotation = offline;
   for (const input of candidates) {
-    const credentials = await resolveClaudeCredentials(input, lookup);
+    let credentials = await resolveClaudeCredentials(input, lookup);
+    // Discovery can see the old credential before an account key exists. Give
+    // Claude one write window per discovery, never one delay per login.
+    if (!waitedForRotation && credentials && justExpired(input, credentials, lookup)) {
+      waitedForRotation = true;
+      await delay(350);
+      credentials = await resolveClaudeCredentials(input, lookup);
+    }
     if (!credentials) continue;
     const harness = { pi: "Pi", claude: "Claude", keychain: "Claude" }[input.route.store];
     const provider = input.route.store === "keychain" ? "claude" : input.route.store;
@@ -443,7 +467,6 @@ export async function discover(
       provider,
       input: { ...input, accountKey: profile.key },
     });
-    const offline = scope.kind === "session" && Boolean(scope.offline);
     const profile = await discoverProfile({
       credentials,
       login,
@@ -737,6 +760,27 @@ function extraUsageDetails(extraUsage: ClaudeUsageResponse["extra_usage"]): Usag
   ];
 }
 
+async function readUsageLogin(input: UsageInput, credentialLookup: ClaudeCredentialLookup) {
+  let credentials = await resolveClaudeCredentials(input, credentialLookup);
+  if (!credentials) throw new Error("Claude login store no longer exists");
+  const native = input.route.store === "claude" || input.route.store === "keychain";
+
+  const now = credentialLookup.now ?? Date.now;
+  const expired = (record: ClaudeCredentialRecord) =>
+    record.expires !== undefined && record.expires <= now();
+  if (
+    native &&
+    input.accountKey &&
+    expired(credentials) &&
+    credentials.oauth.refreshToken?.trim()
+  ) {
+    // Wait once for Claude's own credential write; never start a login or rotate a token here.
+    await delay(350);
+    credentials = (await resolveClaudeCredentials(input, credentialLookup)) ?? credentials;
+  }
+  return { credentials, native, now, expired };
+}
+
 export async function fetchUsage(
   input: UsageInput,
   fetchApi: typeof fetch = fetch,
@@ -761,18 +805,14 @@ export async function fetchUsage(
     return ClaudeUsageResponseSchema.parse(await res.json());
   }
 
-  let credentials = await resolveClaudeCredentials(input, credentialLookup);
-  if (!credentials) throw new Error("Claude login store no longer exists");
-  const native = input.route.store === "claude" || input.route.store === "keychain";
+  const {
+    native,
+    now,
+    expired,
+    credentials: initial,
+  } = await readUsageLogin(input, credentialLookup);
+  let credentials = initial;
   const refreshedBy = native ? "claude" : input.route.store;
-  const now = credentialLookup.now ?? Date.now;
-  const expired = (record: ClaudeCredentialRecord) =>
-    record.expires !== undefined && record.expires <= now();
-  if (native && input.accountKey && expired(credentials) && credentials.oauth.refreshToken?.trim()) {
-    // Wait once for Claude's own credential write; never start a login or rotate a token here.
-    await delay(350);
-    credentials = (await resolveClaudeCredentials(input, credentialLookup)) ?? credentials;
-  }
   if (credentials.expires !== undefined && expired(credentials))
     return unavailable({
       kind: "expired",
@@ -796,7 +836,11 @@ export async function fetchUsage(
     resp = await callClaudeApi(credentials.oauth.accessToken, login, now());
     if (resp === 401 && native && input.accountKey) {
       const latest = await resolveClaudeCredentials(input, credentialLookup);
-      if (latest && !expired(latest) && latest.oauth.accessToken !== credentials.oauth.accessToken) {
+      if (
+        latest &&
+        !expired(latest) &&
+        latest.oauth.accessToken !== credentials.oauth.accessToken
+      ) {
         const next = await verifyLoginAccount({
           oauth: latest.oauth,
           login,

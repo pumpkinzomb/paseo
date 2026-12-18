@@ -13,6 +13,8 @@ export const usageCopy = {
         return t("providerUsage.goSubscriptionMissing");
       return problem.detail;
     }
+    if (problem.kind === "expired" && problem.refreshedBy === "claude")
+      return t("providerUsage.claudeUsageExpired");
     const remedy = problem.refreshedBy
       ? t("providerUsage.runToRefresh", { command: problem.refreshedBy })
       : t("providerUsage.signInAgain");

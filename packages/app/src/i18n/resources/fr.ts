@@ -2884,6 +2884,8 @@ export const fr: TranslationResources = {
     runToRefresh: "Exécutez {{command}} pour actualiser.",
     signInAgain: "Reconnectez-vous.",
     loginRejected: "Connexion refusée (HTTP {{status}}). {{remedy}}",
+    claudeUsageExpired:
+      "L’accès aux données d’utilisation de Claude a expiré. Nouvel essai automatique. Si le problème persiste, ouvrez Claude Code.",
     loginExpired: "Connexion expirée {{relativeTime}}. {{remedy}}",
     title: "Utilisation du forfait",
     refresh: "Actualiser",

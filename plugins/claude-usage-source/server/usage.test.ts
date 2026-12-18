@@ -2167,33 +2167,76 @@ describe("claude planLabel resolution", () => {
   });
 });
 
-it.each([true, false])("rechecks a native 401 only for the original verified Claude account (same: %s)", async (same) => {
-  const input: UsageInput = {
-    route: { store: "keychain", service: "test-Claude", account: "fixture" },
-    accountKey: "native-original.native-org",
-  };
-  const oldToken = `revoked-native-${same}`, newToken = `renewed-native-${same}`;
-  const read = vi.fn()
-    .mockResolvedValueOnce({ claudeAiOauth: { accessToken: oldToken, expiresAt: 30 } })
-    .mockResolvedValueOnce({ claudeAiOauth: { accessToken: newToken, expiresAt: 40 } });
-  const usageTokens: string[] = [];
-  const api = vi.fn<typeof fetch>(async (url, init) => {
-    const token = new Headers(init?.headers).get("Authorization")!;
-    if (String(url).endsWith("/profile")) {
-      const account = token === `Bearer ${newToken}` && !same ? "native-unrelated" : "native-original";
-      return jsonResponse({ account: { uuid: account }, organization: { uuid: "native-org" } });
+it.each([true, false])(
+  "rechecks a native 401 only for the original verified Claude account (same: %s)",
+  async (same) => {
+    const input: UsageInput = {
+      route: { store: "keychain", service: "test-Claude", account: "fixture" },
+      accountKey: "native-original.native-org",
+    };
+    const oldToken = `revoked-native-${same}`,
+      newToken = `renewed-native-${same}`;
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce({ claudeAiOauth: { accessToken: oldToken, expiresAt: 30 } })
+      .mockResolvedValueOnce({ claudeAiOauth: { accessToken: newToken, expiresAt: 40 } });
+    const usageTokens: string[] = [];
+    const api = vi.fn<typeof fetch>(async (url, init) => {
+      const token = new Headers(init?.headers).get("Authorization")!;
+      if (String(url).endsWith("/profile")) {
+        const account =
+          token === `Bearer ${newToken}` && !same ? "native-unrelated" : "native-original";
+        return jsonResponse({ account: { uuid: account }, organization: { uuid: "native-org" } });
+      }
+      usageTokens.push(token);
+      return token === `Bearer ${oldToken}`
+        ? new Response(null, { status: 401 })
+        : jsonResponse(makeClaudeResponse());
+    });
+    const report = fetchUsage(input, api, {
+      platform: "darwin",
+      now: () => 10,
+      readKeychainCredentials: read,
+    });
+    if (same) {
+      await expect(report).resolves.toMatchObject({ status: "available" });
+      expect(usageTokens).toEqual([`Bearer ${oldToken}`, `Bearer ${newToken}`]);
+    } else {
+      await expect(report).rejects.toThrow("now belongs to a different account");
+      expect(usageTokens).toEqual([`Bearer ${oldToken}`]);
     }
-    usageTokens.push(token);
-    return token === `Bearer ${oldToken}` ? new Response(null, { status: 401 }) :
-      jsonResponse(makeClaudeResponse());
-  });
-  const report = fetchUsage(input, api, { platform: "darwin", now: () => 10, readKeychainCredentials: read });
-  if (same) {
-    await expect(report).resolves.toMatchObject({ status: "available" });
-    expect(usageTokens).toEqual([`Bearer ${oldToken}`, `Bearer ${newToken}`]);
-  } else {
-    await expect(report).rejects.toThrow("now belongs to a different account");
-    expect(usageTokens).toEqual([`Bearer ${oldToken}`]);
-  }
-  expect(read.mock.calls).toEqual([["test-Claude", "fixture"], ["test-Claude", "fixture"]]);
+    expect(read.mock.calls).toEqual([
+      ["test-Claude", "fixture"],
+      ["test-Claude", "fixture"],
+    ]);
+  },
+);
+
+it("rechecks a newly expired native login during discovery before choosing a fallback key", async () => {
+  const lookup = tokenLookup("rotation-discovery");
+  let reads = 0;
+  const accounts = await discover(
+    { kind: "global" },
+    {
+      ...lookup,
+      platform: "darwin",
+      env: { USER: "fixture" },
+      now: () => 100_000,
+      readKeychainCredentials: async () =>
+        ++reads > 2
+          ? { claudeAiOauth: { accessToken: "rotation-fresh", expiresAt: 500_000 } }
+          : {
+              claudeAiOauth: {
+                accessToken: "rotation-expired",
+                refreshToken: "fixture",
+                expiresAt: 99_999,
+              },
+            },
+    },
+    async (_url, init) => {
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer rotation-fresh");
+      return jsonResponse({ account: { uuid: "rotated" }, organization: { uuid: "org" } });
+    },
+  );
+  expect(accounts[0]?.key).toBe("rotated.org");
 });

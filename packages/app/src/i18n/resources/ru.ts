@@ -2878,6 +2878,8 @@ export const ru: TranslationResources = {
     runToRefresh: "Выполните {{command}} для обновления.",
     signInAgain: "Войдите снова.",
     loginRejected: "Вход отклонён (HTTP {{status}}). {{remedy}}",
+    claudeUsageExpired:
+      "Срок доступа к статистике Claude истёк. Повторим автоматически. Если проблема останется, откройте Claude Code.",
     loginExpired: "Срок входа истёк {{relativeTime}}. {{remedy}}",
     title: "Использование плана",
     refresh: "Обновить",

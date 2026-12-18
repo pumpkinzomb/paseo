@@ -313,6 +313,29 @@ describe("applyPushedReport", () => {
 });
 
 describe("nextUsagePollDelayMs", () => {
+  it("rechecks only expired automatic Claude usage, not rejected or manual reports", () => {
+    const expired: UsageReportEntry = {
+      ...entry({}),
+      sourceId: "claude",
+      report: {
+        status: "unavailable",
+        problem: { kind: "expired", refreshedBy: "claude", expiresAt: new Date(0).toISOString() },
+      },
+    };
+    const delay = (value: UsageReportEntry) =>
+      nextUsagePollDelayMs({ ...schedule, reports: [value], updatedAt: 1000, now: 11000 });
+    expect(delay(expired)).toBe(50000);
+    expect(delay({ ...expired, refresh: "manual" })).toBe(290000);
+    expect(
+      delay({
+        ...expired,
+        report: {
+          status: "unavailable",
+          problem: { kind: "rejected", status: 401, refreshedBy: "claude" },
+        },
+      }),
+    ).toBe(290000);
+  });
   const schedule = {
     intervalMs: 300_000,
     errorIntervalMs: 60_000,

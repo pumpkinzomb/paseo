@@ -27,6 +27,7 @@ import {
   acknowledgeDeferredRefresh,
   applyPushedReport,
   markUsageRefreshFailure,
+  isClaudeUsageExpired,
   nextUsagePollDelayMs,
   replaceReport,
   resolveAgentUsageView,
@@ -211,6 +212,10 @@ function pollDelay(query: {
   });
 }
 
+function claudeRetryDelay(query: Parameters<typeof pollDelay>[0]) {
+  return query.state.data?.some(isClaudeUsageExpired) ? pollDelay(query) : false;
+}
+
 function supportsUsage(session: SessionState | undefined): boolean {
   return supportsUsageReports(session?.serverInfo?.features);
 }
@@ -241,6 +246,7 @@ export function useHostUsage(serverId: string): { view: UsageView; refresh: () =
     queryKey: usageReportsQueryKey(serverId),
     queryFn: () => listReports(queryClient, serverId),
     enabled: isConnected && isSupported && setting.enabled,
+    refetchInterval: claudeRetryDelay,
     dataShape: "value",
     staleTimeMs: REPORTS_STALE_TIME_MS,
   });
@@ -324,6 +330,7 @@ export function useAgentUsage(serverId: string, agentId: string): AgentUsageView
     // way cannot land under a scope the agent has since left.
     queryFn: ({ signal }) => streamReports({ queryClient, queryKey, serverId, agentId, signal }),
     enabled: canReport,
+    refetchInterval: claudeRetryDelay,
     // Another agent's reports never stand in while this one's load.
     dataShape: "value",
     // COMPAT(agentUsageScopeKey): added in v0.15.4, remove after 2027-05-09. Without the key,

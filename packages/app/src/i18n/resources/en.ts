@@ -2961,6 +2961,8 @@ export const en = {
     runToRefresh: "Run {{command}} to refresh it.",
     signInAgain: "Sign in again.",
     loginRejected: "Login rejected (HTTP {{status}}). {{remedy}}",
+    claudeUsageExpired:
+      "Claude usage access expired. Retrying automatically. If this continues, open Claude Code.",
     loginExpired: "Login expired {{relativeTime}}. {{remedy}}",
     title: "Plan usage",
     refresh: "Refresh",

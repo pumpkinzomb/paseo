@@ -2867,6 +2867,8 @@ export const ptBR: TranslationResources = {
     runToRefresh: "Execute {{command}} para atualizar.",
     signInAgain: "Entre novamente.",
     loginRejected: "Login rejeitado (HTTP {{status}}). {{remedy}}",
+    claudeUsageExpired:
+      "O acesso aos dados de uso do Claude expirou. Tentaremos novamente. Se persistir, abra o Claude Code.",
     loginExpired: "O login expirou {{relativeTime}}. {{remedy}}",
     title: "Uso do plano",
     refresh: "Atualizar",

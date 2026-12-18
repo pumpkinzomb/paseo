@@ -12,6 +12,16 @@ import type {
   UsageWindow,
 } from "./types";
 
+export function isClaudeUsageExpired(entry: UsageReportEntry): boolean {
+  return (
+    entry.refresh !== "manual" &&
+    entry.sourceId === "claude" &&
+    entry.report.status === "unavailable" &&
+    entry.report.problem.kind === "expired" &&
+    entry.report.problem.refreshedBy === "claude"
+  );
+}
+
 export function usedPercent(window: UsageWindow): number | null {
   if (window.usedPct != null) return window.usedPct;
   if (window.remainingPct != null) return 100 - window.remainingPct;
@@ -199,6 +209,7 @@ export function nextUsagePollDelayMs(input: {
   let retryAt = Number.POSITIVE_INFINITY;
   for (const entry of input.reports ?? []) {
     if (entry.refresh === "manual") continue;
+    if (isClaudeUsageExpired(entry)) failed = true;
     if (entry.report.status === "error") {
       const waitsUntil = entry.report.retryAt ? Date.parse(entry.report.retryAt) : Number.NaN;
       if (waitsUntil > input.now) retryAt = Math.min(retryAt, waitsUntil);

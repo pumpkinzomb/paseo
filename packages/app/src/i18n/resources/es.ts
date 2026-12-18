@@ -2885,6 +2885,8 @@ export const es: TranslationResources = {
     runToRefresh: "Ejecuta {{command}} para actualizar.",
     signInAgain: "Vuelve a iniciar sesión.",
     loginRejected: "Inicio de sesión rechazado (HTTP {{status}}). {{remedy}}",
+    claudeUsageExpired:
+      "El acceso al uso de Claude ha caducado. Se reintentará automáticamente. Si persiste, abre Claude Code.",
     loginExpired: "La sesión caducó {{relativeTime}}. {{remedy}}",
     title: "Uso del plan",
     refresh: "Actualizar",

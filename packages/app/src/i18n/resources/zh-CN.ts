@@ -2798,6 +2798,8 @@ export const zhCN: TranslationResources = {
     runToRefresh: "运行 {{command}} 以刷新。",
     signInAgain: "请重新登录。",
     loginRejected: "登录被拒绝（HTTP {{status}}）。{{remedy}}",
+    claudeUsageExpired:
+      "Claude 用量查询凭证已过期，正在自动重试。如果问题持续，请打开 Claude Code。",
     loginExpired: "登录已于{{relativeTime}}过期。{{remedy}}",
     title: "套餐用量",
     refresh: "刷新",

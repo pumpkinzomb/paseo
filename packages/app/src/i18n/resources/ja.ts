@@ -2860,6 +2860,8 @@ export const ja: TranslationResources = {
     runToRefresh: "{{command}} を実行して更新してください。",
     signInAgain: "再度サインインしてください。",
     loginRejected: "ログインが拒否されました (HTTP {{status}})。{{remedy}}",
+    claudeUsageExpired:
+      "Claude の使用量を確認するための認証が期限切れです。自動で再試行します。続く場合は Claude Code を開いてください。",
     loginExpired: "ログインは{{relativeTime}}に期限切れになりました。{{remedy}}",
     title: "プラン使用量",
     refresh: "更新",
