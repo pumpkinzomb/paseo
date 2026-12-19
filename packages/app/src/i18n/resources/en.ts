@@ -4125,6 +4125,9 @@ export const en = {
       agentProfiles: {
         pipeline: {
           auto: "Auto",
+          callerAuto: "Auto · Current provider",
+          callerHint:
+            "By default, each role uses a suitable model from the calling agent’s provider. A profile overrides that role. Choosing another provider shares the task brief with it.",
           adaptiveHint:
             "Auto picks an available model and reasoning effort for this role from the profile’s provider. Other choices pin the model. Delegation shares the brief with that provider. Your main model stays selected.",
           title: "Model pipeline",

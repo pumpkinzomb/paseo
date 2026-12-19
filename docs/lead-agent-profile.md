@@ -28,7 +28,10 @@ the composed prompt; this profile does not bypass permissions or managed policy.
 ## Host model pipeline
 
 Open **Settings → Host → Agent profiles → Model pipeline**. Assign each
-role to a profile, or leave it unassigned. Each host stores role assignments
+role to a profile to override the default. Unassigned roles use the calling
+agent’s provider and its current model catalog, even on a host without profiles.
+Attached agents can inspect these defaults in `list_profiles.pipelineDefaults`.
+Removing an assignment restores that behavior. Each host stores explicit role assignments
 in `daemon.agentProfiles[].pipelineRoles` and opt-in automatic selections
 in `pipelineAutoRoles` on the same profile. Changing a role
 affects the next delegation. The conversation keeps its selected model.

@@ -3942,6 +3942,11 @@ describe("create_agent MCP tool", () => {
   );
 
   it.each([
+    ["claude", "claude", "claude-sonnet-4-20250514", "advisor", "design"],
+    ["codex", "codex", "gpt-5.4", "worker", "implement"],
+    ["claude", "claude", "claude-sonnet-4-20250514", "explorer", "explore"],
+    ["codex", "codex", "gpt-5.4", "reviewer", "verify"],
+    ["codex", "codex", "gpt-5.4", "advisor"],
     ["claude", "codex", "gpt-5.4", "advisor"],
     ["codex", "claude", "sonnet", "advisor"],
     ["codex", "claude", "sonnet", "explorer"],
@@ -3962,7 +3967,7 @@ describe("create_agent MCP tool", () => {
         finishTurnsDuringStart: true,
       });
       const agentManager = new AgentManager({
-        clients: { [source]: parentClient, [provider]: childClient },
+        clients: { [provider]: childClient, [source]: parentClient },
         registry: storage,
         logger,
       });
@@ -4004,6 +4009,11 @@ describe("create_agent MCP tool", () => {
             },
           },
         );
+        const defaults = source === provider;
+        if (defaults)
+          vi.spyOn(parentClient, "createSession").mockImplementation(() =>
+            childClient.createSession(),
+          );
         const server = await createAgentMcpServer({
           agentManager,
           agentStorage: storage,
@@ -4027,16 +4037,20 @@ describe("create_agent MCP tool", () => {
               ],
             ]),
           }),
-          daemonConfigStore: daemonConfigStoreStub([
-            {
-              id: "route",
-              name: "helper",
-              provider,
-              model: stage ? "retired" : model,
-              pipelineRoles: [role],
-              ...(stage ? { pipelineAutoRoles: [role] } : {}),
-            },
-          ]),
+          daemonConfigStore: daemonConfigStoreStub(
+            defaults
+              ? []
+              : [
+                  {
+                    id: "route",
+                    name: "helper",
+                    provider,
+                    model: stage ? "retired" : model,
+                    pipelineRoles: [role],
+                    ...(stage ? { pipelineAutoRoles: [role] } : {}),
+                  },
+                ],
+          ),
           providerSnapshotManager: createOpenCodeManager().manager,
           logger,
         });
@@ -4045,9 +4059,19 @@ describe("create_agent MCP tool", () => {
           registeredTool(server, "list_profiles"),
           {},
         );
-        expect(profiles.structuredContent).toMatchObject({
-          profiles: [{ provider, model: stage ? "retired" : model, pipelineRoles: [role] }],
-        });
+        expect(profiles.structuredContent).toMatchObject(
+          defaults
+            ? {
+                profiles: [],
+                pipelineDefaults: {
+                  provider: source,
+                  roles: ["advisor", "explorer", "worker", "reviewer"],
+                },
+              }
+            : {
+                profiles: [{ provider, model: stage ? "retired" : model, pipelineRoles: [role] }],
+              },
+        );
         const response = await invokeToolWithParsedInput(registeredTool(server, "create_agent"), {
           title: "Helper",
           provider: stage ? "pipeline/auto" : "pipeline/" + role,

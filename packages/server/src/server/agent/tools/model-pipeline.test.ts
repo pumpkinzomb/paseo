@@ -39,6 +39,43 @@ describe("pipeline", () => {
     expect(() => resolvePipelineRoute({ ...input, taskKind: "development" })).toThrow();
     expect(() => resolvePipelineRoute({ ...input, provider: "pipeline/unknown" })).toThrow();
   });
+  it.each(["codex", "claude", "cursor", "opencode"])(
+    "uses %s for unset roles without borrowing other provider models",
+    (provider) => {
+      const models = ["haiku", "sonnet", "opus"].map((id) => ({ provider, id, label: id }));
+      for (const [role, id] of Object.entries({
+        explorer: "haiku",
+        worker: "sonnet",
+        advisor: "opus",
+        reviewer: "opus",
+      })) {
+        const route = resolvePipelineRoute({
+          profiles: [],
+          provider: "pipeline/" + role,
+          callerProvider: provider,
+        })!;
+        expect(route.automatic).toBe(true);
+        expect(selectPipelineModel(route, models).model).toBe(id);
+        expect(() =>
+          selectPipelineModel(route, [{ provider: "unrelated", id, label: id }]),
+        ).toThrow();
+      }
+    },
+  );
+  it("honors explicit assignments and defaults only missing roles", () => {
+    const route = { ...input, callerProvider: "claude" };
+    expect(resolvePipelineRoute(route)).toMatchObject({
+      provider: "codex",
+      automatic: false,
+      model: profile.model,
+    });
+    expect(resolvePipelineRoute({ ...route, provider: "pipeline/explorer" })).toMatchObject({
+      provider: "claude",
+      automatic: true,
+    });
+    for (const profiles of [[profile, profile], [{ ...profile, model: "" }]])
+      expect(() => resolvePipelineRoute({ ...route, profiles })).toThrow();
+  });
   it("bounds recursion while allowing a worker to consult", () => {
     expect(() => resolvePipelineRoute({ ...input, parentRole: "advisor" })).toThrow();
     expect(() =>

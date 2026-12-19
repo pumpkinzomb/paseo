@@ -78,6 +78,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { z } from "zod";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
+import { PipelineRoleSchema } from "@getpaseo/protocol/agent-profile";
 import {
   pipelineLabel,
   reserveConsultation,
@@ -1944,7 +1945,7 @@ function createToolCatalog(
       .max(60, "Title must be 60 characters or fewer")
       .describe("Short descriptive title (<= 60 chars) summarizing the agent's focus."),
     provider: ProviderModelInputSchema.describe(
-      "Required provider/model pair from list_models. For configured pipelineRoles from list_profiles use pipeline/auto with pipelineTask or an explicit pipeline/advisor, pipeline/explorer, pipeline/worker or pipeline/reviewer without settings.",
+      "Required provider/model pair from list_models. For role delegation even with no saved profiles use pipeline/auto with pipelineTask or an explicit pipeline/advisor, pipeline/explorer, pipeline/worker or pipeline/reviewer without settings.",
     ),
     labels: z.record(z.string(), z.string()).optional().describe("Labels to set on the agent"),
     settings: CreateAgentSettingsInputSchema.optional().describe(
@@ -4005,7 +4006,7 @@ function createToolCatalog(
     {
       title: "Create agent",
       description:
-        "Create an agent. When delegating, check list_profiles for configured pipelineRoles. Do simple tasks yourself. For configured roles use pipeline/auto with pipelineTask to route broad exploration, complex design, repeated failures, implementation or substantial review. If advice is returned, apply it and resume the original task. Use pipeline/explorer for broad searches, pipeline/advisor for hard decisions, pipeline/worker for implementation, pipeline/reviewer for independent review. Give a minimal self-contained brief without secrets. Keep explicit model choices. Agent-scoped creation defaults to a worker in your workspace. For a new subordinate Lead, set coordinationRole to lead and include handoff context in initialPrompt. For an existing Lead use list_project_leads and send_agent_prompt. To change your own role use set_session_coordination_role. For a new independent Lead use create_project_lead. Top-level creation without workspaceId creates a new local workspace. Requires provider/model from list_models and an initial prompt. For a different provider, omit settings.modeId unless the user needs a specific mode; known providers use a compatible supervised worker mode when possible. An explicit mode must stay within the caller's ceiling. Do not try shell or SSH for a denied create. Use list_providers and list_models if uncertain.",
+        "Create an agent. Check list_profiles for role overrides. Unassigned roles automatically select a model from the calling provider. Do simple tasks yourself. For delegation use pipeline/auto with pipelineTask to route broad exploration, complex design, repeated failures, implementation or substantial review. If advice is returned, apply it and resume the original task. Use pipeline/explorer for broad searches, pipeline/advisor for hard decisions, pipeline/worker for implementation, pipeline/reviewer for independent review. Give a minimal self-contained brief without secrets. Keep explicit model choices. Agent-scoped creation defaults to a worker in your workspace. For a new subordinate Lead, set coordinationRole to lead and include handoff context in initialPrompt. For an existing Lead use list_project_leads and send_agent_prompt. To change your own role use set_session_coordination_role. For a new independent Lead use create_project_lead. Top-level creation without workspaceId creates a new local workspace. Requires provider/model from list_models and an initial prompt. For a different provider, omit settings.modeId unless the user needs a specific mode; known providers use a compatible supervised worker mode when possible. An explicit mode must stay within the caller's ceiling. Do not try shell or SSH for a denied create. Use list_providers and list_models if uncertain.",
       inputSchema: createAgentInputSchema,
       outputSchema: {
         agentId: z.string(),
@@ -4296,6 +4297,7 @@ function createToolCatalog(
     const route = resolvePipelineRoute({
       provider: role ? "pipeline/" + role : args.provider,
       profiles: daemonConfigStore?.get().agentProfiles ?? [],
+      callerProvider: parent.provider,
       parentRole: parent.labels?.[pipelineLabel],
       taskKind: args.taskKind,
     });
@@ -7691,7 +7693,7 @@ function createToolCatalog(
     {
       title: "List agent profiles",
       description:
-        "For a configured pipelineRoles entry, use create_agent provider pipeline/auto with pipelineTask, or pipeline/<role>, with no settings. pipelineAutoRoles uses the available catalog from that provider, while other assigned roles pin the model. The host supplies the selected model and reasoning effort. Otherwise, list agent profiles: named provider/model/mode bundles a human configured for specific " +
+        "Even if profiles is empty, unassigned roles automatically use the caller provider as listed in pipelineDefaults. Use create_agent provider pipeline/auto with pipelineTask, or pipeline/<role>, with no settings. pipelineAutoRoles uses the available catalog from that provider, while other assigned roles pin the model. The host supplies the selected model and reasoning effort. Otherwise, list agent profiles: named provider/model/mode bundles a human configured for specific " +
         "kinds of work. Read each profile's `notes` to pick the one that fits the task you're " +
         "delegating, then copy its `provider`, `model`, `modeId`, `thinkingOptionId`, " +
         "`systemPrompt` (as `settings.systemPrompt`), and `options` (as `settings.features`) " +
@@ -7702,6 +7704,9 @@ function createToolCatalog(
       inputSchema: {},
       outputSchema: {
         usage: z.record(z.string(), CompactUsageReportSchema).optional(),
+        pipelineDefaults: z
+          .object({ provider: z.string(), roles: z.array(PipelineRoleSchema) })
+          .optional(),
         profiles: z.array(
           AgentProfileSchema.extend({ usageReportIds: z.array(z.string()).optional() }),
         ),
@@ -7712,7 +7717,18 @@ function createToolCatalog(
       let output: {
         usage?: Record<string, z.infer<typeof CompactUsageReportSchema>>;
         profiles: typeof profiles;
+        pipelineDefaults?: { provider: string; roles: z.infer<typeof PipelineRoleSchema>[] };
       } = { profiles };
+      const caller = callerAgentId ? agentManager.getAgent(callerAgentId) : null;
+      if (caller) {
+        const parentRole = caller.labels?.[pipelineLabel];
+        const roles = PipelineRoleSchema.options.filter(
+          (role) =>
+            (!parentRole || (parentRole === "worker" && role !== "worker")) &&
+            !profiles.some((profile) => profile.pipelineRoles?.includes(role)),
+        );
+        if (roles.length) output.pipelineDefaults = { provider: caller.provider, roles };
+      }
       if (options.resolveTargetUsageReports && profiles.length) {
         try {
           const reports = await options.resolveTargetUsageReports(
@@ -7726,7 +7742,7 @@ function createToolCatalog(
               ? Object.assign({}, profile, { usageReportIds: entries.map((entry) => entry.id) })
               : profile;
           });
-          if (Object.keys(usage).length) output = { usage, profiles: matched };
+          if (Object.keys(usage).length) output = { ...output, usage, profiles: matched };
         } catch (error) {
           childLogger.warn({ err: error }, "Failed to resolve profile usage");
         }

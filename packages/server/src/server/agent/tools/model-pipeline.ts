@@ -125,8 +125,20 @@ const briefs: Record<PipelineRole, string> = {
     "Implement the assigned scope, verify it and report changed files, tests and remaining risks.",
 };
 
-function assignedProfile(profiles: readonly AgentProfile[], role: PipelineRole) {
+function assignedProfile(
+  profiles: readonly AgentProfile[],
+  role: PipelineRole,
+  callerProvider?: string,
+) {
   const matches = profiles.filter((profile) => profile.pipelineRoles?.includes(role));
+  const provider = callerProvider?.trim();
+  // Inherit only the provider. Never copy a caller's mode, options or persona.
+  if (matches.length === 0 && provider && provider !== "pipeline" && !provider.includes("/")) {
+    return {
+      profile: { provider, model: undefined, thinkingOptionId: undefined },
+      automatic: true,
+    };
+  }
   const profile = matches[0];
   const automatic = profile?.pipelineAutoRoles?.includes(role) === true;
   if (
@@ -146,6 +158,7 @@ function assignedProfile(profiles: readonly AgentProfile[], role: PipelineRole) 
 export function resolvePipelineRoute(input: {
   provider: string;
   profiles: readonly AgentProfile[];
+  callerProvider?: string;
   parentRole?: string;
   taskKind?: "read-only" | "development";
 }) {
@@ -157,7 +170,7 @@ export function resolvePipelineRoute(input: {
     throw new PaseoToolInputError(
       "A pipeline helper cannot start another helper, and pipeline workers cannot spawn pipeline workers.",
     );
-  const { profile, automatic } = assignedProfile(input.profiles, role);
+  const { profile, automatic } = assignedProfile(input.profiles, role, input.callerProvider);
   const taskKind = role === "worker" ? "development" : "read-only";
   if (input.taskKind && input.taskKind !== taskKind)
     throw new PaseoToolInputError(`pipeline/${role} requires taskKind ${taskKind}.`);
@@ -173,7 +186,8 @@ export function resolvePipelineRoute(input: {
         : {}),
       systemPrompt:
         briefs[role] +
-        (role === "worker" && input.profiles.some((p) => p.pipelineRoles?.includes("reviewer"))
+        (role === "worker" &&
+        (input.callerProvider || input.profiles.some((p) => p.pipelineRoles?.includes("reviewer")))
           ? " After verification, request pipeline/reviewer in this worktree for high-risk changes, 4+ changed files, 150+ changed lines, or complex changes. Supply the diff scope and tests. Resolve findings before reporting. Skip duplicate reviews."
           : "") +
         " Return your result directly to your caller. Do not delegate further unless you are implementing and need focused research or advice.",

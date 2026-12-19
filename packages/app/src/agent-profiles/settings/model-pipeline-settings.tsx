@@ -25,23 +25,41 @@ export function ModelPipelineSettings({
   const adaptive = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.adaptivePipeline,
   );
+  const callerDefaults = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.pipelineCallerDefaults,
+  );
   if (!supported) return null;
-  return <PipelineAssignments adaptive={Boolean(adaptive)} profiles={profiles} save={save} />;
+  return (
+    <PipelineAssignments
+      callerDefaults={Boolean(callerDefaults)}
+      adaptive={Boolean(adaptive)}
+      profiles={profiles}
+      save={save}
+    />
+  );
 }
 
 export function PipelineAssignments({
+  callerDefaults = false,
   adaptive = true,
   profiles,
   save,
 }: {
+  callerDefaults?: boolean;
   adaptive?: boolean;
   profiles: readonly AgentProfile[];
   save: (update: AgentProfileListUpdater) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const roles = PipelineRoleSchema.options;
+  const fallbackLabel = callerDefaults
+    ? t("settings.host.agentProfiles.pipeline.callerAuto")
+    : t("settings.host.agentProfiles.pipeline.unset");
+  const hint = adaptive
+    ? "settings.host.agentProfiles.pipeline.adaptiveHint"
+    : "settings.host.agentProfiles.pipeline.hint";
   const options = [
-    { value: "", label: t("settings.host.agentProfiles.pipeline.unset") },
+    { value: "", label: fallbackLabel },
     ...(adaptive
       ? profiles
           .filter((profile) => profile.provider.trim())
@@ -71,14 +89,8 @@ export function PipelineAssignments({
       <SettingsCollapsibleRow
         testID="model-pipeline-roles"
         label={t("settings.host.agentProfiles.pipeline.title")}
-        summary={
-          count ? count + " / " + roles.length : t("settings.host.agentProfiles.pipeline.unset")
-        }
-        hint={t(
-          adaptive
-            ? "settings.host.agentProfiles.pipeline.adaptiveHint"
-            : "settings.host.agentProfiles.pipeline.hint",
-        )}
+        summary={count ? count + " / " + roles.length : fallbackLabel}
+        hint={t(callerDefaults ? "settings.host.agentProfiles.pipeline.callerHint" : hint)}
       >
         {roles.map((role) => (
           <RoleSelect key={role} role={role} profiles={profiles} save={save} options={options} />

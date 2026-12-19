@@ -3392,6 +3392,7 @@ export class VoiceAssistantWebSocketServer {
         agentProfiles: true,
         modelPipeline: true,
         adaptivePipeline: true,
+        pipelineCallerDefaults: true,
         // COMPAT(agentConfigApply): added in v0.3.2, remove gate after 2027-02-11.
         agentConfigApply: true,
         // COMPAT(networkTunnel): added in v0.17.6, remove gate after 2027-05-26.

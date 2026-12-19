@@ -9,6 +9,41 @@ import type { AgentProfile } from "@getpaseo/protocol/agent-profile";
 import type { AgentProfileListUpdater } from "../internal/profile-write-queue";
 import { PipelineAssignments } from "./model-pipeline-settings";
 
+it.each([true, false])(
+  "shows the correct empty default for host support %s",
+  async (callerDefaults) => {
+    vi.stubGlobal("React", React);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const scopes = createActionScopeStore();
+    const actions = createActionRegistry({ scopes });
+    const save = vi.fn(async () => true);
+    try {
+      await act(async () =>
+        root.render(
+          <ActionRegistryProvider actions={actions} scopes={scopes}>
+            <PortalProvider>
+              <PipelineAssignments profiles={[]} save={save} callerDefaults={callerDefaults} />
+              <FloatingPanelPortalHost />
+            </PortalProvider>
+          </ActionRegistryProvider>,
+        ),
+      );
+      await page.getByTestId("model-pipeline-roles-toggle").click();
+      for (const role of ["worker", "advisor", "reviewer", "explorer"])
+        await expect
+          .element(page.getByTestId("pipeline-" + role))
+          .toHaveTextContent(callerDefaults ? "Auto · Current provider" : "Unassigned");
+      expect(save).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 it.each(["fixed", "auto"])(
   "shows the four host roles and saves %s without changing the other roles",
   async (mode) => {
