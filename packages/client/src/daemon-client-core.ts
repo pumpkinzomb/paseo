@@ -3898,7 +3898,7 @@ export class DaemonClientCore {
   async archiveWorkspace(
     workspaceId: string,
     requestId?: string,
-    options?: { force?: boolean },
+    options?: { force?: boolean; keepFiles?: boolean },
   ): Promise<ArchiveWorkspacePayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
@@ -3906,6 +3906,7 @@ export class DaemonClientCore {
         type: "archive_workspace_request",
         workspaceId,
         ...(options?.force === true ? { force: true } : {}),
+        ...(options?.keepFiles ? { force: "keep-files" as const } : {}),
       },
       responseType: "archive_workspace_response",
       // Archive may wait for a queued checkout operation and then run teardown/manager removal,

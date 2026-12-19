@@ -37,6 +37,7 @@ export async function runArchiveCommand(
   options: {
     host?: string;
     force?: boolean;
+    keepFiles?: boolean;
     daemonTarget: import("../../utils/daemon-target.js").DaemonTarget;
   },
   _command: Command,
@@ -49,6 +50,7 @@ export async function runArchiveCommandWithDeps(
   options: {
     host?: string;
     force?: boolean;
+    keepFiles?: boolean;
     daemonTarget: import("../../utils/daemon-target.js").DaemonTarget;
   },
   deps: { connectToDaemon: typeof connectToDaemon },
@@ -65,7 +67,12 @@ export async function runArchiveCommandWithDeps(
       } satisfies CommandError;
     });
   try {
-    const payload = await client.archiveWorkspace(workspaceId, undefined, { force: options.force });
+    if (options.keepFiles && options.force) throw Error("Choose either --keep-files or --force");
+    const payload = await client.archiveWorkspace(
+      workspaceId,
+      undefined,
+      options.keepFiles ? { keepFiles: true } : { force: options.force },
+    );
     if (payload.warnings && payload.warnings.length > 0) {
       throw {
         code: "WORKSPACE_ARCHIVE_BLOCKED",

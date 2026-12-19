@@ -69,7 +69,14 @@ export function createWorkspaceCommand(): Command {
       .command("archive")
       .description("Archive a workspace")
       .argument("<workspace-id>", "Workspace id")
-      .option("--force", "Archive anyway even if checks report warnings"),
+      .option(
+        "--keep-files",
+        "Force archive this record and stop its sessions and terminals without removing files or branches",
+      )
+      .option(
+        "--force",
+        "Force archive and request removal of unshared managed files, including uncommitted work",
+      ),
   ).action(withOutput(runArchiveCommand));
 
   return workspace;

@@ -71,6 +71,7 @@ export type WorkspaceArchiveRunResult = ArchivedWorkspaceResult | BlockedWorkspa
 export interface WorkspaceArchiveRequest {
   scope: ArchiveScope;
   force?: boolean;
+  keepFiles?: boolean;
   requestId: string;
   actorAgentId?: string;
   // Aborting cancels the archive at its next checkpoint. Removing the backing directory is the
@@ -277,11 +278,21 @@ export function createWorkspaceArchive(
 
     const runArchive = async (): Promise<WorkspaceArchiveRunResult> => {
       checkpoint();
-      const target = await resolveArchiveTarget(dependencies, request.scope);
+      const target =
+        request.keepFiles && request.scope.kind === "workspace"
+          ? {
+              backing: null,
+              workspaceIds: [request.scope.workspaceId],
+              setupWorkspaceIds: [request.scope.workspaceId],
+              checkoutWorkspaceIds: [],
+              teardownTargets: [],
+              activeWorkspaces: [],
+            }
+          : await resolveArchiveTarget(dependencies, request.scope);
       const targetWorkspaceIds = target.workspaceIds;
 
       // Run the safety check phase inside the lane and backing gate before any mutation.
-      if (!request.force) {
+      if (!request.force && !request.keepFiles) {
         const willDispose =
           target.backing !== null &&
           target.backing.ownedByPaseo &&
@@ -343,6 +354,8 @@ export function createWorkspaceArchive(
         );
         checkpoint();
 
+        if (request.keepFiles && !archivedWorkspaceIds.length)
+          throw Error("Workspace record could not be archived");
         if (target.backing !== null) {
           const removal = await disposeBackingAfterRecordArchive({
             backing: target.backing,
@@ -375,9 +388,12 @@ export function createWorkspaceArchive(
       }
     };
 
-    const backingKey = dependencies.workspaceArchiveOperations
-      ? await resolveScopeBackingKey(dependencies, request.scope)
-      : null;
+    if (request.keepFiles && request.scope.kind !== "workspace")
+      throw Error("Keeping files requires one workspace ID");
+    const backingKey =
+      dependencies.workspaceArchiveOperations && !request.keepFiles
+        ? await resolveScopeBackingKey(dependencies, request.scope)
+        : null;
     if (dependencies.workspaceArchiveOperations && backingKey) {
       if (dependencies.workspaceArchiveOperations.withBacking) {
         return dependencies.workspaceArchiveOperations.withBacking(backingKey, runArchive);

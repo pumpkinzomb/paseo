@@ -109,12 +109,22 @@ export async function resolveRepositoryDefaultBaseRef(
 export async function resolveDevelopmentWorktreeBaseRef(
   cwd: string,
   git: RunGitCommand = runGitCommand,
+  preferLocal = false,
 ): Promise<string | null> {
   const configured = await git(["config", "--local", "--get-all", "paseo.developmentBaseRef"], {
     cwd,
     acceptExitCodes: [0, 1],
   });
-  if (configured.exitCode === 1) return resolveRepositoryDefaultBaseRef(cwd, git);
+  if (configured.exitCode === 1) {
+    const snapshot = await readRefs(cwd, git);
+    if (preferLocal) {
+      const local = conventional.find((name) => snapshot.refs.has("refs/heads/" + name));
+      if (local) return "refs/heads/" + local;
+      const current = await currentBranch(cwd, git);
+      if (current && snapshot.refs.has("refs/heads/" + current)) return "refs/heads/" + current;
+    }
+    return defaultRef(cwd, snapshot, git);
+  }
   const ref = configured.stdout.trim();
   if (!/^refs\/heads\/[^\s]+$/u.test(ref) || isInvalidBaseInput(ref))
     throw new Error("paseo.developmentBaseRef must name one exact local branch (refs/heads/...)");
@@ -131,6 +141,19 @@ function baseNotFound(requested: string): Error {
   return new Error(`Base branch not found: ${requested}`);
 }
 
+function branchInput(s: RepoRefsSnapshot, requested: string, preferLocal: boolean) {
+  for (const remote of s.remotes) {
+    const ref = `refs/remotes/${requested}`;
+    if (requested.startsWith(`${remote}/`) && s.refs.has(ref)) return ref;
+  }
+  if (preferLocal && s.refs.has("refs/heads/" + requested)) return "refs/heads/" + requested;
+  return (
+    tracked(s, requested) ??
+    remoteForBranch(s, requested) ??
+    (s.refs.has(`refs/heads/${requested}`) ? `refs/heads/${requested}` : undefined)
+  );
+}
+
 /**
  * Resolves a requested base to the exact ref a worktree is cut from and compared against. A bare
  * branch name resolves remote-first; `refs/heads/<name>` selects the local branch. Tags and commit
@@ -141,6 +164,7 @@ export async function resolveBaseRefInput(
   cwd: string,
   input: string,
   git: RunGitCommand = runGitCommand,
+  preferLocal = false,
 ): Promise<string> {
   const requested = input.trim();
   if (!requested) throw new Error("Base branch is required");
@@ -156,14 +180,7 @@ export async function resolveBaseRefInput(
   }
   if (requested.startsWith("refs/")) throw baseNotFound(requested);
 
-  for (const remote of s.remotes) {
-    const ref = `refs/remotes/${requested}`;
-    if (requested.startsWith(`${remote}/`) && s.refs.has(ref)) return ref;
-  }
-  const ref =
-    tracked(s, requested) ??
-    remoteForBranch(s, requested) ??
-    (s.refs.has(`refs/heads/${requested}`) ? `refs/heads/${requested}` : undefined);
+  const ref = branchInput(s, requested, preferLocal);
   if (ref) return ref;
   const tag = `refs/tags/${requested}`;
   if (await isCommit(cwd, tag, git)) return tag;

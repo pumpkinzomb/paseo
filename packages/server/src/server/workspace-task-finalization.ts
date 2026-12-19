@@ -104,7 +104,10 @@ async function absent(file: string) {
   }
 }
 class IgnoredTaskDataError extends Error {
-  constructor(readonly blockers: string[]) {
+  constructor(
+    readonly blockers: string[],
+    readonly paths: string[],
+  ) {
     super(blockers.join("; "));
   }
 }
@@ -284,11 +287,43 @@ async function vitestAttachments(root: string, tracked: (name: string) => Promis
     });
   return true;
 }
+async function pythonBytecodeCache(root: string, name: string) {
+  const dir = name.slice(0, -1);
+  const files = await readdir(path.join(root, dir), { withFileTypes: true });
+  if (
+    files.length > 4096 ||
+    files.some(
+      (file) =>
+        !file.isFile() ||
+        !/^[\w.-]+\.cpython-3(?:[789]|1\d)t?(?:\.opt-[12])?\.pyc$/.test(file.name),
+    )
+  )
+    return false;
+  const allowed = new Set(files.map((file) => path.posix.join(dir, file.name)));
+  await generatedDirectory(root, dir, allowed);
+  for (const file of allowed) {
+    await generatedFile(root, file, false, (bytes) => {
+      // PEP 552 header, then a marshalled code object. Never load or execute it.
+      if (
+        bytes.length < 32 ||
+        bytes.readUInt16LE(0) < 3390 ||
+        bytes.readUInt16LE(0) >= 3800 ||
+        bytes.readUInt16LE(2) !== 0x0a0d ||
+        ![0, 1, 3].includes(bytes.readUInt32LE(4)) ||
+        (bytes.readUInt8(16) & 0x7f) !== 0x63
+      )
+        throw Error("Unknown Python cache data: " + file);
+    });
+  }
+  return true;
+}
+
 async function standardBuildOutput(
   root: string,
   name: string,
   tracked: (name: string) => Promise<string>,
 ) {
+  if (/(^|\/)__pycache__\/$/.test(name)) return pythonBytecodeCache(root, name);
   if (/(^|\/)(?:dist|\.cache)\/$/.test(name))
     return viteOutput(root, name, tracked, (prefix) =>
       git(root, "ls-tree", "-rz", "HEAD", "--", ":(literal)" + prefix),
@@ -517,6 +552,7 @@ async function disposableRoots(
     "-z",
   );
   const roots: string[] = [],
+    blockedPaths: string[] = [],
     blockers: string[] = [];
   let configured: string | undefined;
   const declared = async (name: string) => {
@@ -584,6 +620,7 @@ async function disposableRoots(
         throw Error(`Unclassified ignored task data must be reviewed: ${name}`);
       roots.push(name);
     } catch (error) {
+      blockedPaths.push(name);
       blockers.push(
         error instanceof Error ? error.message : "Ignored task data unavailable: " + name,
       );
@@ -594,7 +631,7 @@ async function disposableRoots(
     !managedDependencyReceiptDigest
   )
     throw new Error("Managed dependency receipt must be untracked validated bookkeeping");
-  if (blockers.length) throw new IgnoredTaskDataError(blockers);
+  if (blockers.length) throw new IgnoredTaskDataError(blockers, blockedPaths);
   return { roots: roots.sort(), managedDependencyReceiptDigest, retainedConfigBlob };
 }
 
@@ -816,7 +853,33 @@ export async function recoverTaskCompletion(
 }
 
 /** Explicit completion of one reviewed self-development task. Never called by turn-finished. */
+// An unchanged blocker can defer work, never authorize retirement. Reinspect
+// periodically even if a nested edit did not change the directory timestamp.
+async function blockerStamp(root: string, paths: string[]) {
+  if (!paths.length || paths.length > 64) return;
+  const config = await git(root, "rev-parse", "--path-format=absolute", "--git-path", "config");
+  const stamps = [];
+  for (const file of [config, ...paths.map((name) => path.join(root, name.replace(/\/$/, "")))]) {
+    const stat = await lstat(file);
+    stamps.push([stat.dev, stat.ino, stat.ctimeMs, stat.mtimeMs, stat.size]);
+  }
+  return JSON.stringify(stamps);
+}
+
 export class WorkspaceTaskFinalizer {
+  private readonly waitingOutputs = new Map<
+    string,
+    { id: string; paths: string[]; stamp: string; until: number; probe: number }
+  >();
+
+  private async unchangedOutput(workspaceId: string, intent: WorkspaceTaskCompletion, now: number) {
+    const wait = this.waitingOutputs.get(workspaceId);
+    if (!wait || wait.id !== intent.task.id || wait.until <= now) return false;
+    if (now < wait.probe) return true;
+    wait.probe = now + 60_000;
+    return wait.stamp === (await blockerStamp(intent.task.root, wait.paths).catch(() => undefined));
+  }
+
   private readonly previews = new Map<string, Preview>();
   constructor(private readonly deps: TaskFinalizationDependencies) {}
 
@@ -1299,6 +1362,21 @@ export class WorkspaceTaskFinalizer {
     return updated?.taskFinalization;
   }
 
+  private async retryDue(
+    workspaceId: string,
+    intent: WorkspaceTaskCompletion,
+    now: number,
+    relevant: ReadonlySet<string>,
+  ) {
+    if (intent.state === "retired") return false;
+    if (relevant.has(workspaceId)) return true;
+    if (this.waitingOutputs.has(workspaceId))
+      return !(await this.unchangedOutput(workspaceId, intent, now));
+    // A restart drops the in-memory stamp. Rebuild it instead of sleeping for the long interval.
+    const remaining = Date.parse(intent.nextAttemptAt) - now;
+    return !(remaining > 0 && remaining <= 300_000);
+  }
+
   /** The daemon owns retries; no client connection or expiring preview is retained. */
   async reconcileCompletions(
     now = Date.now(),
@@ -1325,16 +1403,15 @@ export class WorkspaceTaskFinalizer {
       }
       // An explicit workspace archive has already removed the checkout.
       // Keep replaying durable finalization journals, including worker cleanup.
+      if (record.archivedAt || !intent || intent.state !== "blocked")
+        this.waitingOutputs.delete(record.workspaceId);
       if (record.archivedAt && !retired) continue;
       if (!intent || intent.state === "invalidated") {
         await this.reviewMissingDeclaration(record);
         continue;
       }
-      if (
-        intent.state === "retired" ||
-        (Date.parse(intent.nextAttemptAt) > now && !relevantWorkspaces.has(record.workspaceId))
-      )
-        continue;
+      if (!(await this.retryDue(record.workspaceId, intent, now, relevantWorkspaces))) continue;
+      this.waitingOutputs.delete(record.workspaceId);
       await this.reconcileCompletion(record, intent, now);
     }
   }
@@ -1616,6 +1693,21 @@ export class WorkspaceTaskFinalizer {
       }
     } catch (error) {
       reason = error instanceof Error ? error.message : String(error);
+      if (
+        error instanceof IgnoredTaskDataError &&
+        intent.reason === reason &&
+        intent.attempts >= 2
+      ) {
+        const stamp = await blockerStamp(intent.task.root, error.paths).catch(() => undefined);
+        if (stamp)
+          this.waitingOutputs.set(record.workspaceId, {
+            id: intent.task.id,
+            paths: error.paths,
+            stamp,
+            until: now + 3600000,
+            probe: now + 60000,
+          });
+      }
     }
     const updated = await this.deps.registry.update(record.workspaceId, (r) => {
       if (r.taskCompletion?.task.id !== intent.task.id || r.taskCompletion.state === "invalidated")
@@ -1628,7 +1720,8 @@ export class WorkspaceTaskFinalizer {
           reason,
           attempts: intent.attempts + 1,
           nextAttemptAt: new Date(
-            now + Math.min(300_000, 5_000 * 2 ** Math.min(intent.attempts, 6)),
+            this.waitingOutputs.get(record.workspaceId)?.until ??
+              now + Math.min(300_000, 5_000 * 2 ** Math.min(intent.attempts, 6)),
           ).toISOString(),
         },
       };

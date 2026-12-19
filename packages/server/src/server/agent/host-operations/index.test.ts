@@ -402,6 +402,8 @@ test("a remote worktree for a pull request without a mode checks the pull reques
 
 test("a remote worktree without a mode or pull request branches off", async () => {
   expect(await forwardedWorktreeSource({ baseBranch: "main" })).toMatchObject({
+    preferLocalBase: true,
+    baseBranch: "main",
     action: "branch-off",
   });
 });

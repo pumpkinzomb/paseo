@@ -1280,6 +1280,7 @@ function buildRemoteWorkspaceSource(args: Record<string, unknown>) {
       args.mode === "branch-off" || (args.mode === undefined && args.prNumber === undefined)
         ? ("branch-off" as const)
         : ("checkout" as const),
+    preferLocalBase: true,
     baseBranch: args.baseBranch as string | undefined,
     branchName: args.branchName as string | undefined,
     refName: args.branch as string | undefined,

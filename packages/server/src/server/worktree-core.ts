@@ -46,6 +46,9 @@ import type { TaskWorktreeVolume } from "./task-worktree-volume.js";
 import type { UntrustedWorkspaceSource } from "./workspace-automation-gate.js";
 
 export interface CreateWorktreeCoreInput {
+  workspacePurpose?: import("@getpaseo/protocol/messages").WorkspacePurpose;
+  /** Internal agent entry point. Explicit remote refs and change requests stay exact. */
+  preferLocalBase?: boolean;
   cwd: string;
   worktreeSlug?: string;
   branchName?: string;
@@ -115,16 +118,13 @@ async function createWorktreeAtRepositoryRoot(
   let intent = await resolveWorktreeCreationIntent(intentInput, repoRoot, {
     forge: forge.forge,
     forgeService: forge.service,
-    resolveDefaultBaseRef:
-      intentInput.checkoutSource || intentInput.githubPrNumber !== undefined
-        ? resolveRepositoryDefaultBaseRef
-        : resolveDevelopmentWorktreeBaseRef,
+    resolveDefaultBaseRef: branchDefaultResolver(input, intentInput),
     resolveDefaultBranch: resolveRepositoryDefaultBranch,
     fetchRef: ({ repoRoot: cwd, sources, destination }) =>
       fetchFirstAvailableRef({ cwd, sources, destination }),
     resolveRemoteBranchBaseRef,
   });
-  intent = await normalizeIntentBase(repoRoot, intent);
+  intent = await normalizeIntentBase(repoRoot, intent, input);
   let normalizedSlug: string;
 
   switch (intent.kind) {
@@ -248,12 +248,41 @@ function toIntentInput(
   };
 }
 
+function branchDefaultResolver(
+  input: CreateWorktreeCoreInput,
+  intent: ResolveWorktreeCreationIntentInput,
+) {
+  if (intent.checkoutSource || intent.githubPrNumber !== undefined)
+    return resolveRepositoryDefaultBaseRef;
+  return (cwd: string) =>
+    resolveDevelopmentWorktreeBaseRef(cwd, runGitCommand, preferLocalBase(input));
+}
+
+function preferLocalBase(input: CreateWorktreeCoreInput) {
+  return (
+    !input.checkoutSource &&
+    input.githubPrNumber === undefined &&
+    (input.workspacePurpose === "task" ||
+      input.preferLocalBase === true ||
+      input.firstAgentContext !== undefined)
+  );
+}
+
 async function normalizeIntentBase(
   repoRoot: string,
   intent: WorktreeCreationIntent,
+  input: CreateWorktreeCoreInput,
 ): Promise<WorktreeCreationIntent> {
   return intent.kind === "branch-off"
-    ? { ...intent, baseBranch: await resolveBaseRefInput(repoRoot, intent.baseBranch) }
+    ? {
+        ...intent,
+        baseBranch: await resolveBaseRefInput(
+          repoRoot,
+          intent.baseBranch,
+          runGitCommand,
+          preferLocalBase(input),
+        ),
+      }
     : intent;
 }
 
@@ -354,14 +383,15 @@ export async function prepareExternalBranchOff(
     {
       forge: forge.forge,
       forgeService: forge.service,
-      resolveDefaultBaseRef: resolveDevelopmentWorktreeBaseRef,
+      resolveDefaultBaseRef: (cwd) =>
+        resolveDevelopmentWorktreeBaseRef(cwd, runGitCommand, preferLocalBase(input)),
       resolveDefaultBranch: resolveRepositoryDefaultBranch,
       resolveRemoteBranchBaseRef,
       fetchRef: ({ repoRoot: cwd, sources, destination }) =>
         fetchFirstAvailableRef({ cwd, sources, destination }),
     },
   );
-  intent = await normalizeIntentBase(repoRoot, intent);
+  intent = await normalizeIntentBase(repoRoot, intent, input);
   if (intent.kind !== "branch-off") throw Error("External worktree must create a fresh branch");
   const slug = normalizeWorktreeSlug(input.worktreeSlug ?? intent.branchName);
   const base = await runGitCommand(

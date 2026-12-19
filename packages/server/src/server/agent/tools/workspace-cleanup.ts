@@ -160,9 +160,18 @@ async function inspectTaskReview(
   const config = configOnly
     ? ((await retainedTaskConfig(worktree, signal))?.config ?? "unverified")
     : undefined;
-  return { sourceWorkspaceId, localMain, declaration, config } satisfies NonNullable<
-    Candidate["taskReview"]
-  >;
+  return {
+    sourceWorkspaceId,
+    localMain,
+    declaration,
+    config,
+    ...(declaration === "blocked"
+      ? {
+          blocker: workspace.taskCompletion?.reason?.slice(0, 512),
+          attempts: workspace.taskCompletion?.attempts,
+        }
+      : {}),
+  } satisfies NonNullable<Candidate["taskReview"]>;
 }
 
 export async function inspectCleanupCandidate(input: {

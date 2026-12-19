@@ -4279,7 +4279,8 @@ export const ProjectGithubCloneRequestSchema = z.object({
 export const ArchiveWorkspaceRequestSchema = z.object({
   type: z.literal("archive_workspace_request"),
   workspaceId: z.string(),
-  force: z.boolean().optional(),
+  // Older daemons reject this value instead of stripping a new option and deleting the checkout.
+  force: z.union([z.boolean(), z.literal("keep-files")]).optional(),
   requestId: z.string(),
 });
 
@@ -4488,6 +4489,8 @@ export const WorkspaceCleanupCandidateSchema = z.object({
         "blocked",
         "retired",
       ]),
+      blocker: z.string().optional(),
+      attempts: z.number().int().nonnegative().optional(),
       config: z.enum(["current_main", "main_history", "unverified"]).optional(),
     })
     .optional(),
@@ -4825,6 +4828,7 @@ export const WorkspaceCreateRequestSchema = z.object({
     }),
     z.object({
       kind: z.literal("worktree"),
+      preferLocalBase: z.boolean().optional(),
       storageChoice: z.enum(["automatic", "internal"]).optional(),
       // The project whose repo the worktree is cut from.
       cwd: z.string().optional(),

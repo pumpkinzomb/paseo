@@ -70,6 +70,28 @@ describe("workspace archive command", () => {
     });
   });
 
+  it("keeps files separately from forced removal", async () => {
+    const client = createFakeClient({
+      archiveWorkspace: async (workspaceId, _id, opts) => {
+        expect(opts).toEqual({ keepFiles: true });
+        return {
+          workspaceId,
+          requestId: "keep",
+          archivedAt: new Date().toISOString(),
+          removedDirectory: false,
+          error: null,
+        };
+      },
+    });
+    const deps = { connectToDaemon: async () => client };
+    const options = { daemonTarget, keepFiles: true };
+    expect((await runArchiveCommandWithDeps("task", options, deps)).data.removedDirectory).toBe(
+      false,
+    );
+    await expect(
+      runArchiveCommandWithDeps("task", { ...options, force: true }, deps),
+    ).rejects.toThrow("Choose either");
+  });
   it("passes --force through and returns archived result", async () => {
     const calls: Array<{ workspaceId: string; force?: boolean }> = [];
     const client = createFakeClient({

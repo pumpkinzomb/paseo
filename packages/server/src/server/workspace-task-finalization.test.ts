@@ -553,6 +553,68 @@ it("removes only ignored build links and leaves their shared targets untouched",
   expect(await readFile(path.join(shared, "keep.txt"), "utf8")).toBe("keep");
 });
 
+it("retires only verified Python bytecode after unknown cache data is removed", async () => {
+  const f = await fixture();
+  await writeFile(path.join(f.source, ".git/info/exclude"), ".lab-config.json\n__pycache__/\n");
+  const dir = path.join(f.task, "lib/__pycache__");
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, "config.cpython-315.pyc");
+  await writeFile(file, "manual");
+  await f.service.declareComplete("task", f.head);
+  await f.service.reconcileCompletions();
+  expect(await readFile(file, "utf8")).toBe("manual");
+  const header = Buffer.alloc(64);
+  header.set([0x52, 0x0e, 13, 10]);
+  header[16] = 0xe3;
+  await writeFile(file, header);
+  await writeFile(path.join(dir, "keep.txt"), "keep");
+  await f.service.reconcileCompletions(Date.now() + 60000);
+  expect(await readFile(path.join(dir, "keep.txt"), "utf8")).toBe("keep");
+  await rm(path.join(dir, "keep.txt"));
+  await f.service.reconcileCompletions(Date.now() + 120000);
+  expect((await f.service.status("task"))?.phase).toBe("retired");
+});
+
+it("validates Vite side bundles against a tracked producer and public entry page", async () => {
+  const { viteOutput } = await import("./task-vite-output.js");
+  const root = await createTempDir("vite-side-");
+  const base = path.join(root, "web/dist");
+  const page = '<script src="/site/motion.js"></script>';
+  const id = createHash("sha1")
+    .update("blob " + page.length + "\0" + page)
+    .digest("hex");
+  const inputs: Record<string, string> = {
+    "web/package.json": JSON.stringify({
+      scripts: { build: "vite build && node build-site.mjs" },
+      devDependencies: { vite: "6", esbuild: "0.25" },
+    }),
+    "web/build-site.mjs":
+      "import {build} from 'esbuild'; await build({bundle:true,minify:true,outfile:'dist/site/motion.js'})",
+  };
+  const check = () =>
+    viteOutput(
+      root,
+      "web/dist/",
+      async (file) => inputs[file],
+      async () => "100644 blob " + id + "\tweb/public/site/index.html\0",
+    );
+  await mkdir(path.join(base, "assets"), { recursive: true });
+  await mkdir(path.join(base, "site"));
+  await writeFile(path.join(base, "index.html"), '<script src="/assets/app-12345678.js"></script>');
+  await writeFile(path.join(base, "assets/app-12345678.js"), "build");
+  await writeFile(path.join(base, "site/index.html"), page);
+  const file = path.join(base, "site/motion.js");
+  await writeFile(file, "custom code");
+  expect(await check()).toBe(false);
+  await writeFile(
+    file,
+    "(()=>{var a=Object.defineProperty;})();\n/*! Bundled license information: */",
+  );
+  expect(await check()).toBe(true);
+  await writeFile(path.join(base, "site/notes.txt"), "keep");
+  expect(await check()).toBe(false);
+});
+
 it("retires verified Cargo and Vite outputs together, preserving mixed data until reviewed", async () => {
   const f = await fixture(true, "project", "source", true);
   await writeFile(
@@ -1010,7 +1072,11 @@ it("composes the real deletion fence, archive queue, stored-agent archive and wo
     agentManager: manager,
     agentStorage: storage,
     github: { invalidate: vi.fn() } as unknown as ArchiveDependencies["github"],
-    workspaceGitService: { getSnapshot: vi.fn(), invalidateWorktrees: vi.fn() },
+    workspaceGitService: {
+      getSnapshot: vi.fn(),
+      invalidateWorktrees: vi.fn(),
+      scheduleRefreshForCwd: vi.fn(),
+    },
     findWorkspaceIdForCwd: async () => "task",
     getWorkspace: (id) => f.registry.get(id),
     listActiveWorkspaces: async () => (await f.registry.listAll()).filter((r) => !r.archivedAt),
@@ -1031,16 +1097,16 @@ it("composes the real deletion fence, archive queue, stored-agent archive and wo
         signal,
       }),
     );
-    expect(outcome.kind).toBe("archived");
+    expect(outcome.kind, JSON.stringify(outcome)).toBe("archived");
     if (outcome.kind !== "archived" || !outcome.result.removedDirectory)
-      throw Error("Task archive did not verify checkout removal");
+      throw Error("Task archive did not verify checkout removal: " + JSON.stringify(outcome));
   };
   const service = new WorkspaceTaskFinalizer(f.deps),
     principal = {};
   const preview = await service.inspect(principal, "task");
   expect(preview.blockers).toEqual([]);
   const result = await service.apply(principal, preview.previewToken!, () => true);
-  expect(result.phase).toBe("retired");
+  expect(result.phase, result.reason).toBe("retired");
   expect((await storage.get("worker"))?.archivedAt).toBeTruthy();
   expect(f.git("branch", "--list", "task-reviewed")).toBe("");
   await manager.withWorkspaceSessionDeletion("task", async () => {});
@@ -2962,6 +3028,30 @@ it("accepts an explicit reviewed base for older tasks without changing scope on 
   ).rejects.toThrow("scope changed");
 });
 
+it("recovers a diverged creation pin only for an integrated exact tip without an explicit base", async () => {
+  const f = await fixture();
+  await f.registry.update("task", (r) => ({ ...r, developmentEvidence: undefined }));
+  const pin = f.git(
+    "commit-tree",
+    f.git("rev-parse", f.base + "^{tree}"),
+    "-p",
+    f.base,
+    "-m",
+    "upstream",
+  );
+  await writePaseoWorktreeMetadata(f.task, { baseRefName: "main", reviewBaseSha: pin });
+  const accept = (reviewedBaseSha?: string) =>
+    f.service.declareComplete("task", f.head, { sourceWorkspaceId: "source", reviewedBaseSha });
+  await expect(accept(f.base)).rejects.toThrow("pinned task base");
+  f.git("update-ref", "refs/heads/main", f.base);
+  await expect(accept()).rejects.toThrow();
+  f.git("update-ref", "refs/heads/main", f.head);
+  expect((await accept()).state).toBe("pending");
+  expect((await f.registry.get("task"))?.developmentEvidence?.baseSha).toBeUndefined();
+  await f.service.reconcileCompletions();
+  expect((await f.service.status("task"))?.phase).toBe("retired");
+});
+
 it("accepts and retires integrated legacy work even when no reviewed base is known", async () => {
   const f = await fixture();
   await f.registry.update("task", (r) => ({ ...r, developmentEvidence: undefined }));
@@ -3259,8 +3349,11 @@ it("retires a new build format selected in the clone without matching siblings",
   await service.declareComplete("task", f.head);
   await service.reconcileCompletions();
   expect((await f.registry.get("task"))?.taskCompletion?.reason).toContain("game/outputs/");
+  const now = Date.now();
+  for (const seconds of [60, 120, 240]) await service.reconcileCompletions(now + seconds * 1000);
+  expect((await f.registry.get("task"))?.taskCompletion?.attempts).toBe(3);
   f.git("config", "--local", "--add", "neko.disposableOutput", "game/outputs");
-  await service.reconcileCompletions(Date.now(), new Set(["task"]));
+  await service.reconcileCompletions(now + 360000);
   expect((await service.status("task"))?.phase).toBe("retired");
 });
 

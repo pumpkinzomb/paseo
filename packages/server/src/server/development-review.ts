@@ -82,6 +82,17 @@ function matchingAcceptanceEvidence(
 
 async function optionalAcceptanceBase(cwd: string, headSha: string, reviewedBaseSha?: string) {
   const pinnedBase = (await readPaseoWorktreeMetadata(cwd))?.reviewBaseSha;
+  // A task can be rebased away from the upstream pinned at creation. Only
+  // recover an exact integrated tip, never infer a replacement comparison.
+  if (pinnedBase && !reviewedBaseSha) {
+    await commit(cwd, pinnedBase);
+    const common = await gitControl(cwd, ["merge-base", pinnedBase, headSha]);
+    if (common !== pinnedBase) {
+      await git(cwd, ["merge-base", "--is-ancestor", headSha, "refs/heads/main"]);
+      return undefined;
+    }
+    return pinnedBase;
+  }
   if (pinnedBase && reviewedBaseSha && pinnedBase !== reviewedBaseSha)
     throw new Error("Reviewed base does not match the pinned task base");
   // An exact reviewed tip is sufficient for legacy cleanup. Do not invent a diff base.

@@ -1,23 +1,57 @@
-import { afterEach, expect, test } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { expect, test } from "vitest";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { createTempDir } from "../../../test-utils/temp-dir.js";
 import {
+  delegationRef,
   isolateDevelopmentTask,
   developmentTaskPrompt,
   developmentTaskResultGuidance,
   type TaskWorkspace,
 } from "./development-task.js";
-const roots: string[] = [];
-afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
-});
 async function source(git = true): Promise<TaskWorkspace> {
-  const cwd = await mkdtemp(join(tmpdir(), "paseo-task-isolation-"));
-  roots.push(cwd);
+  const cwd = await createTempDir("paseo-task-isolation-");
   if (git) await mkdir(join(cwd, ".git"));
   return { cwd, workspaceId: "parent" };
 }
+test("delegation keeps the actual parent task branch or detached commit and reports it to both sides", async () => {
+  const { cwd } = await source(false);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  git("init", "-b", "main");
+  git("checkout", "-b", "feature/parent");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "parent",
+  );
+  const ref = await delegationRef(cwd);
+  expect(ref).toBe("refs/heads/feature/parent");
+  const commit = git("rev-parse", "HEAD");
+  const workspace = {
+    cwd,
+    workspaceId: "worker",
+    branchName: "child",
+    origin: { workspaceId: "source", ref, commit },
+  };
+  for (const text of [
+    developmentTaskPrompt(workspace, "continue"),
+    developmentTaskResultGuidance(workspace),
+  ]) {
+    expect(text).toContain(ref);
+    expect(text).toContain(commit);
+  }
+  git("checkout", "--detach", commit);
+  expect(await delegationRef(cwd)).toBe(commit);
+});
 test("parallel Git children receive unique branches without modifying their source", async () => {
   const parent = await source();
   await writeFile(join(parent.cwd, "unfinished.txt"), "parent work");

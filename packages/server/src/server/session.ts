@@ -1405,7 +1405,12 @@ export class Session {
           !outcome.result.archivedWorkspaceIds.includes(id) ||
           !outcome.result.removedDirectory
         )
-          throw new Error("Task archive did not verify checkout removal");
+          throw Error(
+            outcome.kind === "archived"
+              ? (outcome.result.directoryLeftBehind?.reason ??
+                  "Task checkout retained: check ownership and active workspace references")
+              : "Task archive did not verify checkout removal",
+          );
       },
     }));
   }
@@ -13002,6 +13007,7 @@ export class Session {
       action: source.action,
       refName: source.refName,
       baseBranch: source.baseBranch,
+      preferLocalBase: source.preferLocalBase,
       branchName: source.branchName,
       checkoutSource: source.checkoutSource,
       githubPrNumber: source.githubPrNumber,
@@ -13912,7 +13918,7 @@ export class Session {
   private archiveWorkspaceForFinalization(
     workspaceId: string,
     requestId = "task-finalization",
-    force?: boolean,
+    force?: boolean | "keep-files",
   ) {
     return this.workspaceArchiveOperations.archive(
       workspaceId,
@@ -13936,8 +13942,23 @@ export class Session {
             findWorkspaceIdForCwd: (cwd) => this.findWorkspaceIdForCwd(cwd),
             getWorkspace: (targetWorkspaceId) => this.workspaceRegistry.get(targetWorkspaceId),
             listActiveWorkspaces: () => this.listActiveWorkspaceRefs(),
-            archiveWorkspaceRecord: (targetWorkspaceId, archivedAt) =>
-              this.archiveWorkspaceRecord(targetWorkspaceId, archivedAt),
+            archiveWorkspaceRecord: async (targetWorkspaceId, archivedAt) => {
+              if (force === "keep-files") {
+                await this.workspaceRegistry.update(targetWorkspaceId, (r) =>
+                  !r.taskCompletion || r.taskCompletion.state === "retired"
+                    ? r
+                    : {
+                        ...r,
+                        taskCompletion: {
+                          ...r.taskCompletion,
+                          state: "invalidated",
+                          reason: "Manual archive retained files",
+                        },
+                      },
+                );
+              }
+              await this.archiveWorkspaceRecord(targetWorkspaceId, archivedAt);
+            },
             emitWorkspaceUpdatesForWorkspaceIds: this.publishWorkspaceArchiveUpdates,
             markWorkspaceArchiving: (workspaceIds, archivingAt) =>
               this.markWorkspaceArchiving(workspaceIds, archivingAt),
@@ -13957,7 +13978,8 @@ export class Session {
           },
           {
             scope: { kind: "workspace", workspaceId: existing.workspaceId },
-            force: force,
+            force: force === true,
+            keepFiles: force === "keep-files",
             requestId: requestId,
             signal,
           },

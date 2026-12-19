@@ -2795,6 +2795,17 @@ describe("create_agent MCP tool", () => {
           },
         ],
       });
+      const blocker = "Unclassified ignored task data must be reviewed: build/";
+      records.set(
+        "task",
+        Object.assign({}, target, {
+          taskCompletion: { state: "blocked", reason: blocker, attempts: 82 },
+        }),
+      );
+      expect((await check()).structuredContent).toMatchObject({
+        candidates: [{ taskReview: { declaration: "blocked", blocker, attempts: 82 } }],
+      });
+      records.set("task", target);
       init(repo, "update-ref", "refs/remotes/origin/main", head);
       const foreignArchive = await mcp.callTool({
         name: "archive_workspace_conversation",

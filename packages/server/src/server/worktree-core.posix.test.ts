@@ -511,6 +511,41 @@ describe.skipIf(isPlatform("win32"))("worktree-core POSIX-only", () => {
       );
     });
 
+    test.each([
+      undefined,
+      "main",
+      "refs/heads/main",
+      "refs/remotes/upstream/main",
+      "upstream/main",
+    ])("uses the local task history unless explicitly targeting a remote (%s)", async (refName) => {
+      const { tempDir, repoDir, paseoHome } = createGitRepoWithOriginMain();
+      cleanupPaths.push(tempDir);
+      git(repoDir, "remote", "rename", "origin", "upstream");
+      git(repoDir, "branch", "--set-upstream-to=upstream/main", "main");
+      const old = git(repoDir, "rev-parse", "HEAD");
+      git(repoDir, "commit", "--allow-empty", "-m", "private history");
+      const local = git(repoDir, "rev-parse", "HEAD");
+      expect(local).not.toBe(old);
+      const result = await createCoreWorktree(
+        {
+          cwd: repoDir,
+          paseoHome,
+          worktreeSlug: "worker",
+          workspacePurpose: "task",
+          action: "branch-off",
+          refName,
+        },
+        createCoreDeps(),
+      );
+      const remote = refName?.includes("upstream/");
+      const expected = remote ? old : local;
+      expect(git(result.worktree.worktreePath, "rev-parse", "HEAD")).toBe(expected);
+      expect(await readPaseoWorktreeMetadata(result.worktree.worktreePath)).toMatchObject({
+        baseRef: remote ? "refs/remotes/upstream/main" : "refs/heads/main",
+        reviewBaseSha: expected,
+      });
+    });
+
     test("creates branch-off worktrees from origin main without tracking origin main", async () => {
       const { tempDir, repoDir, paseoHome } = createGitRepoWithOriginMain();
       cleanupPaths.push(tempDir);

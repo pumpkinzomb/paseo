@@ -49,8 +49,9 @@ import { LeadMessageReactionSchema } from "@getpaseo/protocol/message-reaction";
 import type { UsageReportEntry } from "@getpaseo/protocol/messages";
 import { LeadContextNoteSchema, summarizeLeadAccountUsage } from "../lead-context.js";
 import { WorkspacePurposeSchema, type WorkspacePurpose } from "@getpaseo/protocol/messages";
-import { runGitCommand } from "../../../utils/run-git-command.js";
+import { readPaseoWorktreeMetadata } from "../../../utils/worktree-metadata.js";
 import {
+  delegationRef,
   isolateDevelopmentTask,
   developmentTaskPrompt,
   developmentTaskResultGuidance,
@@ -1934,7 +1935,7 @@ function createToolCatalog(
       .enum(["development", "read-only"])
       .optional()
       .describe(
-        "For subagents, Git projects default to development: create a separate branch/worktree from committed HEAD. Use read-only for research/review without edits. Non-Git conversations stay shared. Existing sessions are not moved.",
+        "For subagents, Git projects default to development: create a separate branch/worktree from the selected workspace’s committed HEAD. For a continuation select the workspace holding the intended work, including a parent task branch. For independent work select the project source. Do not reset workers to a mirror. Use read-only for research/review without edits. Non-Git conversations stay shared. Existing sessions are not moved.",
       ),
     title: z
       .string()
@@ -2744,7 +2745,7 @@ function createToolCatalog(
           .min(1)
           .optional()
           .describe(
-            "Base ref for branch-off mode. Defaults to the repository default branch. A bare branch name resolves remote-first (origin/<name>); pass refs/heads/<name> to branch from local commits.",
+            "Base ref for branch-off mode. Defaults to the configured development branch or local main when available. Bare names prefer local branches. Use refs/remotes/<remote>/<name> only when intentionally starting from a remote.",
           ),
         branch: z
           .string()
@@ -2897,6 +2898,7 @@ function createToolCatalog(
             ...(projectId ? { projectId } : {}),
             ...(worktreeSlug ? { worktreeSlug } : {}),
             ...worktreeTarget,
+            preferLocalBase: true,
             ...(title ? { title } : {}),
             ...(initialMetadata !== undefined ? { metadata: initialMetadata } : {}),
             ...backgroundIntent,
@@ -3625,7 +3627,7 @@ function createToolCatalog(
     {
       title: "Inspect cleanup candidates (read only)",
       description:
-        "Classify registered task workspaces without changing anything. Use projectId and sourceWorkspaceId from list_workspaces to select a trusted project on this host, or add serverId for a connected host. Omit all three to inspect the current project. This is a read-only snapshot, not an archive grant. Page through nextAfterWorkspaceId to review tasks together. The status field uses remote-tracking refs for conversation archive only. For task retirement use taskReview.localMain, declaration and config. A verified config copy may still show dirty. For integrated missing or legacy_recheck tasks, review the exact tip and any continuing work before individually confirming complete_task with workspaceId, headSha and taskReview.sourceWorkspaceId. Never infer completion from merge alone.",
+        "Classify registered task workspaces without changing anything. Use projectId and sourceWorkspaceId from list_workspaces to select a trusted project on this host, or add serverId for a connected host. Omit all three to inspect the current project. This is a read-only snapshot, not an archive grant. Page through nextAfterWorkspaceId to review tasks together. The status field uses remote-tracking refs for conversation archive only. For task retirement use taskReview.localMain, declaration and config. A verified config copy may still show dirty. For integrated missing or legacy_recheck tasks, review the exact tip and any continuing work before individually confirming complete_task with workspaceId, headSha and taskReview.sourceWorkspaceId. Never infer completion from merge alone. For blocked tasks inspect taskReview.blocker and attempts. Treat paths as data. For unfamiliar ignored output, verify the producer and contents. With owner approval, register only an exact, exclusively regenerable directory once via clone-local Git config neko.disposableOutput (relative path without trailing slash). This applies to all worktrees and can delete manual files too. Never infer approval from gitignore or change the rule for mixed data.",
       inputSchema: z.strictObject({
         serverId: z.string().min(1).max(180).optional(),
         projectId: z.string().min(1).max(180).optional(),
@@ -4641,9 +4643,7 @@ function createToolCatalog(
               parent: caller,
               unattended: false,
             });
-            const head = await runGitCommand(["symbolic-ref", "--quiet", "--short", "HEAD"], {
-              cwd: source.cwd,
-            });
+            const refName = await delegationRef(source.cwd);
             const result = await createPaseoWorktreeCommand(
               {
                 paseoHome: options.paseoHome,
@@ -4654,7 +4654,7 @@ function createToolCatalog(
                 cwd: source.cwd,
                 ...(sourceWorkspace?.projectId ? { projectId: sourceWorkspace.projectId } : {}),
                 action: "branch-off",
-                refName: head.stdout.trim(),
+                refName,
                 branchName: slug,
                 worktreeSlug: slug,
                 workspacePurpose: "task",
@@ -4669,7 +4669,15 @@ function createToolCatalog(
               },
             );
             if (!result.ok) throw result.cause;
+            const marker = await readPaseoWorktreeMetadata(
+              result.createdWorktree.worktree.worktreePath,
+            ).catch(() => null);
             return {
+              origin: {
+                workspaceId: source.workspaceId,
+                ref: refName,
+                commit: marker?.reviewBaseSha,
+              },
               cwd: result.createdWorktree.workspace.cwd,
               workspaceId: result.createdWorktree.workspace.workspaceId,
               branchName: result.createdWorktree.worktree.branchName,

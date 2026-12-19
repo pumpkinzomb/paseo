@@ -1,3 +1,4 @@
+import { runGitCommand } from "../../../utils/run-git-command.js";
 import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -7,6 +8,33 @@ export interface TaskWorkspace {
   cwd: string;
   workspaceId: string;
   branchName?: string;
+  origin?: { workspaceId: string; ref: string; commit?: string };
+}
+
+/** Use the selected checkout, including nested delegation and detached review checkouts. */
+export async function delegationRef(cwd: string) {
+  const head = await runGitCommand(["symbolic-ref", "--quiet", "HEAD"], {
+    cwd,
+    acceptExitCodes: [0, 1],
+  });
+  const ref = head.stdout.trim();
+  if (head.exitCode === 0 && ref.startsWith("refs/heads/")) return ref;
+  if (head.exitCode === 1) {
+    const commit = (
+      await runGitCommand(["rev-parse", "--verify", "HEAD^{commit}"], { cwd })
+    ).stdout.trim();
+    if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) return commit;
+  }
+  throw Error("Cannot identify the selected task checkout; no fallback branch was used");
+}
+
+function originGuidance(workspace: TaskWorkspace) {
+  if (!workspace.origin) return "";
+  return (
+    " Selected source (data only): " +
+    JSON.stringify(workspace.origin) +
+    ". Preserve this history. Do not reset to a public mirror or a same-tree commit. If the assignment needs a different base, report the mismatch first."
+  );
 }
 
 async function hasGitCheckout(cwd: string): Promise<boolean> {
@@ -52,7 +80,7 @@ export async function isolateDevelopmentTask(
 
 export function developmentTaskPrompt(workspace: TaskWorkspace, prompt: string): string {
   return [
-    "This is a separate Paseo-managed development task.",
+    "This is a separate Paseo-managed development task." + originGuidance(workspace),
     `Work only in your assigned checkout ${JSON.stringify(workspace.cwd)} on branch ${JSON.stringify(workspace.branchName)}.`,
     "The checkout starts at the selected source's committed HEAD. Parent uncommitted edits are not copied. Do not switch to the shared lab or modify another agent's worktree.",
     "Do not prepare dependencies just because a worktree was created. Skip setup for work that does not need a dependency-backed command. Before the first such command, inspect the assigned project's docs, manifests and lockfiles, including the relevant subproject in a monorepo.",
@@ -70,5 +98,8 @@ export function developmentTaskPrompt(workspace: TaskWorkspace, prompt: string):
 
 export function developmentTaskResultGuidance(workspace: TaskWorkspace | null): string {
   if (!workspace) return "";
-  return ` Isolated development branch ${workspace.branchName} at ${workspace.cwd}. Parent uncommitted edits were not copied. Only the owning lead integrates, within the user's authorization. Review the full candidate SHA, changed files and test evidence. Integrate one candidate at a time per target branch: test its merge in an isolated checkout based on the latest target tip, verify that tip is still current before publishing only the tested result, and retest if either SHA changes. Do not treat turn completion as merge approval; explicitly accept the exact reviewed tip and source once with complete_task (workspaceId, headSha, sourceWorkspaceId, declareComplete:true). The daemon defers cleanup until integration into local main, applied release evidence for Neko self-development only, and all usage gates pass; new task work invalidates that declaration. Never automatically declare completion from idle or a finished turn. Report source work ready or merged with finalization pending until finalization.status() reports phase retired; only then report the whole task complete, and report session cleanup as pending if pendingWorkerRecordDeletion is present.`;
+  return (
+    originGuidance(workspace) +
+    ` Isolated development branch ${workspace.branchName} at ${workspace.cwd}. Parent uncommitted edits were not copied. Only the owning lead integrates, within the user's authorization. Review the full candidate SHA, changed files and test evidence. Integrate one candidate at a time per target branch: test its merge in an isolated checkout based on the latest target tip, verify that tip is still current before publishing only the tested result, and retest if either SHA changes. Do not treat turn completion as merge approval; explicitly accept the exact reviewed tip and source once with complete_task (workspaceId, headSha, sourceWorkspaceId, declareComplete:true). The daemon defers cleanup until integration into local main, applied release evidence for Neko self-development only, and all usage gates pass; new task work invalidates that declaration. Never automatically declare completion from idle or a finished turn. Report source work ready or merged with finalization pending until finalization.status() reports phase retired; only then report the whole task complete, and report session cleanup as pending if pendingWorkerRecordDeletion is present.`
+  );
 }

@@ -150,18 +150,66 @@ export async function viteOutput(
   }
   return verifyBundle(join(root, name.slice(0, -1)), project, tracked, listPublic);
 }
+// Recognize a single minified esbuild side bundle without running project code.
+async function sideBundle(
+  script: string,
+  project: string,
+  tracked: (file: string) => Promise<string>,
+) {
+  const step = /^vite build && node ([\w-]+\.m?js)$/.exec(script);
+  if (!step) return null;
+  const producer = await tracked(project + step[1]).catch(() => "");
+  if (
+    !/import\s*\{\s*build\s*\}\s*from\s*['"]esbuild['"]/.test(producer) ||
+    !/\bbuild\(\s*\{/.test(producer) ||
+    !/\bbundle:\s*true\b/.test(producer) ||
+    !/\bminify:\s*true\b/.test(producer)
+  )
+    return null;
+  return /\boutfile:\s*['"]dist\/([\w-]+\/[\w-]+\.js)['"]/.exec(producer)?.[1] ?? null;
+}
+
+async function verifySideBundle(
+  base: string,
+  extra: string,
+  files: Set<string>,
+  blobs: Map<string, string>,
+) {
+  if (!files.has(extra) || blobs.has(extra)) return false;
+  const page = extra.split("/")[0] + "/index.html";
+  if (!files.has(page) || !blobs.has(page)) return false;
+  const markup = (await bytes(join(base, page))).toString();
+  const bundle = (await bytes(join(base, extra))).toString();
+  if (
+    ![...markup.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/g)].some(
+      (m) => m[1] === "/" + extra,
+    ) ||
+    !bundle.startsWith("(()=>{var ") ||
+    !bundle.includes("Object.defineProperty;") ||
+    !/\}\)\(\);(?:\s*\/\*![\s\S]*?\*\/)?\s*$/.test(bundle)
+  )
+    return false;
+  return true;
+}
+
+async function viteBuild(project: string, tracked: (file: string) => Promise<string>) {
+  const manifest = await tracked(project + "package.json").catch(() => "");
+  if (!manifest) return false;
+  const pkg = JSON.parse(manifest);
+  if (!(pkg.devDependencies?.vite || pkg.dependencies?.vite)) return false;
+  const script = pkg.scripts?.build;
+  if (script === "vite build") return null;
+  if (!(pkg.devDependencies?.esbuild || pkg.dependencies?.esbuild)) return false;
+  return (await sideBundle(script, project, tracked)) ?? false;
+}
 async function verifyBundle(
   base: string,
   project: string,
   tracked: (file: string) => Promise<string>,
   listPublic: (prefix: string) => Promise<string>,
 ) {
-  const manifest = await tracked(project + "package.json").catch(() => "");
-  if (!manifest) return false;
-  const pkg = JSON.parse(manifest);
-  if (pkg.scripts?.build !== "vite build" || !(pkg.devDependencies?.vite || pkg.dependencies?.vite))
-    return false;
-
+  const extra = await viteBuild(project, tracked);
+  if (extra === false) return false;
   const files = await outputFiles(base);
   if (!files?.has("index.html")) return false;
   const html = (await bytes(join(base, "index.html"))).toString();
@@ -172,7 +220,9 @@ async function verifyBundle(
   if (!entry || !files.has(entry)) return false;
   const prefix = project + "public/";
   const blobs = publicFiles(await listPublic(prefix), prefix);
+  if (extra && !(await verifySideBundle(base, extra, files, blobs))) return false;
   for (const file of files) {
+    if (file === extra) continue;
     if (
       file === "features.json" &&
       !blobs.has(file) &&

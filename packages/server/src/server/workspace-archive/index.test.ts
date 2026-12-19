@@ -196,6 +196,18 @@ describe("WorkspaceArchive safety engine", () => {
     expect(spies.killTerminalsForWorkspace).not.toHaveBeenCalled();
     expect(spies.archiveWorkspaceRecord).not.toHaveBeenCalled();
     expect(existsSync(dirtyFile)).toBe(true);
+    const kept = await archive.archive({
+      scope: { kind: "workspace", workspaceId: "wks_dirty" },
+      keepFiles: true,
+      requestId: "keep",
+    });
+    expect(kept).toMatchObject({
+      status: "archived",
+      removedDirectory: false,
+      archivedWorkspaceIds: ["wks_dirty"],
+    });
+    expect(readFileSync(dirtyFile, "utf8")).toBe("line 1\nline 2\n");
+    expect(existsSync(path.join(worktree.worktreePath, ".git"))).toBe(true);
   });
 
   test("does not warn for unpushed commits in a clean worktree", async () => {
