@@ -706,6 +706,25 @@ describe("registerBrowserTools", () => {
     });
   });
 
+  test("list shows right-panel selection independently of the browser profile and active flag", async () => {
+    const harness = new BrowserToolHarness();
+    const payload = listTabsPayload();
+    if (payload.result.command !== "list_tabs") throw Error("expected tab list");
+    Object.assign(payload.result.tabs[0]!, {
+      panel: "right",
+      selectedInPanel: true,
+      panelHidden: false,
+      shownBeside: true,
+      isActive: false,
+    });
+    harness.broker.setResponse(payload);
+    const response = await harness.execute("browser_list_tabs", {});
+    expect(JSON.stringify(response.content)).toContain(
+      "profile=shared panel=right selectedInPanel=true panelHidden=false shownBeside=true",
+    );
+    expect(response.structuredContent).toMatchObject({ result: { tabs: [{ shownBeside: true }] } });
+  });
+
   test("list tabs sends workspace in the request envelope", async () => {
     const harness = new BrowserToolHarness();
 

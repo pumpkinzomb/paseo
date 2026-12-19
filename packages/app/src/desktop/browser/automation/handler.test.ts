@@ -610,6 +610,66 @@ describe("mountBrowserAutomationHandler", () => {
     browser.unmount();
   });
 
+  test("list distinguishes same-site tabs, manual moves and a hidden right panel without revealing it", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    const workspaceKey = buildWorkspaceTabPersistenceKey({
+      serverId: "server-1",
+      workspaceId: "wks_workspace_a",
+    })!;
+    const store = useWorkspaceLayoutStore.getState();
+    store.openTab({ workspaceKey, target: { kind: "draft", draftId: "chat" }, intent: "reveal" });
+    browser.mount({ serverId: "server-1" });
+    const ids: string[] = [];
+    for (const i of [0, 1]) {
+      browser.receive(browserNewTabRequest());
+      await vi.waitFor(() => expect(browser.client.sentResponses).toHaveLength(i + 1));
+      ids.push(newTabResultFrom(browser.client.payloadAt(i)).browserId);
+    }
+    browser.browser.response = {
+      requestId: "list",
+      ok: true,
+      result: {
+        command: "list_tabs",
+        tabs: ids.map((browserId) => ({
+          browserId,
+          title: "Neko Studio",
+          url: "https://example.com",
+          isActive: false,
+          isLoading: false,
+        })),
+      },
+    };
+    const list = async () => {
+      const i = browser.client.sentResponses.length;
+      browser.receive(browserAutomationRequest());
+      await vi.waitFor(() => expect(browser.client.sentResponses).toHaveLength(i + 1));
+      return browser.client.payloadAt(i);
+    };
+    expect(await list()).toMatchObject({
+      result: {
+        tabs: [
+          { panel: "right", selectedInPanel: false, shownBeside: false },
+          { panel: "right", selectedInPanel: true, shownBeside: true },
+        ],
+      },
+    });
+    store.moveTabToPane(
+      workspaceKey,
+      workspaceBrowserTabs(workspaceKey, ids[0]!)[0]!.tabId,
+      "main",
+    );
+    store.hideExplorerSidebar(workspaceKey);
+    expect(await list()).toMatchObject({
+      result: {
+        tabs: [
+          { panel: "main", shownBeside: false },
+          { panel: "right", panelHidden: true, shownBeside: false },
+        ],
+      },
+    });
+    browser.unmount();
+  });
+
   test("a linked Lead preview uses its host partition and stays beside the requesting chat", async () => {
     const browser = new BrowserAutomationHandlerHarness();
     const displayServerId = "macbook";

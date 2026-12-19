@@ -265,6 +265,10 @@ export const BrowserAutomationCommandSchema = z.discriminatedUnion("command", [
 ]);
 
 export const BrowserAutomationTabInfoSchema = z.object({
+  panel: z.enum(["right", "main", "sheet", "background"]).optional(),
+  selectedInPanel: z.boolean().optional(),
+  panelHidden: z.boolean().optional(),
+  shownBeside: z.boolean().optional(),
   browserId: BrowserAutomationBrowserIdSchema,
   workspaceId: z.string().min(1).optional(),
   url: z.string(),

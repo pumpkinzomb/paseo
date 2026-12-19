@@ -5,24 +5,32 @@ import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import { getBrowserRecord } from "./store";
 import { getResidentBrowserWebview } from "./resident-webviews";
 
-export function browserIsBeside(workspaceKey: string, browserId: string) {
+// Use the actual layout, not the webview's active flag or its login profile.
+export function browserTabPlacement(workspaceKey: string, browserId: string) {
   const state = useWorkspaceLayoutStore.getState();
-  const paneId = state.explorerSidebarPaneIdByWorkspace[workspaceKey];
   const layout = state.layoutByWorkspace[workspaceKey];
-  if (!layout || !paneId || state.layoutMode !== "split-panes") return false;
-  const pane = findPaneById(layout.root, paneId);
-  return Boolean(
-    pane &&
-    !pane.hidden &&
-    state
-      .getWorkspaceTabs(workspaceKey)
-      .some(
-        (tab) =>
-          tab.tabId === pane.focusedTabId &&
-          tab.target.kind === "browser" &&
-          tab.target.browserId === browserId,
-      ),
-  );
+  if (!layout) return {};
+  const tab = state
+    .getWorkspaceTabs(workspaceKey)
+    .find((t) => t.target.kind === "browser" && t.target.browserId === browserId);
+  const dest = tab && state.getTabDestination(workspaceKey, tab.tabId);
+  if (!dest) return { panel: "background" as const, shownBeside: false };
+  if (dest.kind === "sheet") return { panel: "sheet" as const, shownBeside: false };
+  const pane = findPaneById(layout.root, dest.paneId);
+  if (!pane) return {};
+  const right = dest.host === "explorer";
+  const selectedInPanel = pane.focusedTabId === dest.tabId;
+  const panelHidden = Boolean(pane.hidden || (right && state.layoutMode !== "split-panes"));
+  return {
+    panel: right ? ("right" as const) : ("main" as const),
+    selectedInPanel,
+    panelHidden,
+    shownBeside: right && selectedInPanel && !panelHidden,
+  };
+}
+
+export function browserIsBeside(workspaceKey: string, browserId: string) {
+  return browserTabPlacement(workspaceKey, browserId).shownBeside === true;
 }
 
 export function showBrowserBeside(workspaceKey: string, browserId: string) {

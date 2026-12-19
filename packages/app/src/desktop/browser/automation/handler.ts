@@ -1,5 +1,6 @@
 import {
   browserIsBeside,
+  browserTabPlacement,
   showBrowserBeside,
   revealExistingWorkspaceBrowserPage,
 } from "../workspace-navigation";
@@ -436,27 +437,12 @@ async function handleBrowserAutomationRequest(params: {
     executeAutomationCommand,
     readHostBrowserRouting,
   });
-  if (
-    payload.ok &&
-    payload.result.command === "snapshot" &&
-    request.command.command === "snapshot" &&
-    serverId &&
-    request.workspaceId &&
-    payload.result.browserId === request.command.args.browserId
-  ) {
+  if (payload.ok && serverId && request.workspaceId) {
     const workspaceKey = buildWorkspaceTabPersistenceKey({
       serverId,
       workspaceId: request.workspaceId,
     });
-    if (workspaceKey) {
-      const id = payload.result.browserId;
-      if (
-        request.command.args.showBeside &&
-        useWorkspaceLayoutStore.getState().layoutMode === "split-panes"
-      )
-        revealExistingWorkspaceBrowserPage(workspaceKey, id);
-      payload.result = { ...payload.result, shownBeside: browserIsBeside(workspaceKey, id) };
-    }
+    if (workspaceKey) payload.result = withBrowserPlacement(workspaceKey, request, payload.result);
   }
   client.sendBrowserAutomationExecuteResponse({
     type: "browser.automation.execute.response",
@@ -467,6 +453,38 @@ async function handleBrowserAutomationRequest(params: {
       observeAgentBrowserResult(request, serverId, payload.result, browserHost?.captureChatPreview),
     );
   }
+}
+
+type BrowserSuccessResult = Extract<BrowserAutomationResponsePayload, { ok: true }>["result"];
+
+function withBrowserPlacement(
+  workspaceKey: string,
+  request: BrowserAutomationExecuteRequest,
+  result: BrowserSuccessResult,
+): BrowserSuccessResult {
+  if (result.command === "list_tabs") {
+    return {
+      ...result,
+      tabs: result.tabs.map((tab) =>
+        tab.workspaceId && tab.workspaceId !== request.workspaceId
+          ? tab
+          : { ...tab, ...browserTabPlacement(workspaceKey, tab.browserId) },
+      ),
+    };
+  }
+  if (
+    result.command !== "snapshot" ||
+    request.command.command !== "snapshot" ||
+    result.browserId !== request.command.args.browserId
+  )
+    return result;
+  if (
+    request.command.args.showBeside &&
+    useWorkspaceLayoutStore.getState().layoutMode === "split-panes"
+  ) {
+    revealExistingWorkspaceBrowserPage(workspaceKey, result.browserId);
+  }
+  return { ...result, shownBeside: browserIsBeside(workspaceKey, result.browserId) };
 }
 
 function resolveWorkspaceUploadRoot(input: {

@@ -105,7 +105,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "List browser tabs",
       description:
-        "List this agent's tabs and shared workspace tabs together by default. Reuse the matching browserId after a refresh before opening a duplicate. Browser IDs route subsequent commands automatically. To read page content or status on the selected tab, use browser_snapshot first.",
+        "List this agent's tabs and shared workspace tabs together by default. Use shownBeside=true to identify the selected right-panel tab. Profile and active do not indicate position. Reuse the matching browserId after a refresh before opening a duplicate. Browser IDs route subsequent commands automatically. To read page content or status on the selected tab, use browser_snapshot first.",
       inputSchema: {
         profile: BrowserProfileInput.describe(
           "Optional filter: agent for your own tabs, shared for workspace tabs. Omit to search both.",
@@ -920,7 +920,11 @@ function summarizeBrowserSuccess(
     }
     const tabLines = payload.result.tabs.map((tab) => {
       const active = tab.isActive ? " active" : "";
-      return `- browserId=${tab.browserId}${active} profile=${isAgentBrowserId(tab.browserId) ? "agent" : "shared"} title=${JSON.stringify(tab.title || "Untitled")} url=${tab.url} host=${JSON.stringify(tab.browserHost.label)}`;
+      const position = (["panel", "selectedInPanel", "panelHidden", "shownBeside"] as const)
+        .filter((key) => tab[key] !== undefined)
+        .map((key) => " " + key + "=" + tab[key])
+        .join("");
+      return `- browserId=${tab.browserId}${active} profile=${isAgentBrowserId(tab.browserId) ? "agent" : "shared"}${position} title=${JSON.stringify(tab.title || "Untitled")} url=${tab.url} host=${JSON.stringify(tab.browserHost.label)}`;
     });
     return withDialogs(
       [
