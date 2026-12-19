@@ -129,7 +129,7 @@ import { useWorkspace } from "@/stores/session-store-hooks";
 import type { CheckoutStatusPayload } from "@/git/use-status-query";
 import { useWorkspaceArchiveUndoRunning } from "@/workspace/archive-undo";
 import { useStableEvent } from "@/hooks/use-stable-event";
-import { createWorkspaceBrowser, getBrowserRecord } from "@/desktop/browser/store";
+import { createWorkspaceBrowser } from "@/desktop/browser/store";
 import { getDesktopHost } from "@/desktop/host";
 import { buildProviderCommand } from "@/utils/provider-command-templates";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
@@ -145,7 +145,6 @@ import {
   useWorkspaceNewTabKeyboardAction,
   type WorkspaceDesktopTabRowItem,
 } from "@/screens/workspace/workspace-desktop-tabs-row";
-import { useDesktopBrowserNewTabRequests } from "@/desktop/browser/new-tab-requests";
 import {
   SwitchDestinationProvider,
   useScopedSwitchDestination,
@@ -1928,29 +1927,13 @@ function WorkspaceScreenContent({
   );
 
   const handleOpenUrlInBrowserTab = useCallback(
-    (url: string, request?: { sourceBrowserId?: string }) => {
-      if (!getIsElectron()) {
-        return;
-      }
-      const sourceRecord = request?.sourceBrowserId
-        ? getBrowserRecord(request.sourceBrowserId)
-        : null;
-      const { browserId } = createWorkspaceBrowser({
-        initialUrl: url,
-        profileSlug: sourceRecord?.profileSlug,
-        routingServerId: sourceRecord?.routingServerId,
-        ...(sourceRecord?.routingMode ? { routingMode: sourceRecord.routingMode } : {}),
-      });
+    (url: string) => {
+      if (!getIsElectron()) return;
+      const { browserId } = createWorkspaceBrowser({ initialUrl: url });
       commands.tabs.open({ kind: "browser", browserId }, { placement: FOCUSED_PANE_PLACEMENT });
     },
     [commands],
   );
-
-  useDesktopBrowserNewTabRequests({
-    enabled: true,
-    workspaceLayout,
-    openUrl: handleOpenUrlInBrowserTab,
-  });
 
   const canReopenClosedTab = useCanReopenClosedWorkspaceTab(workspaceKey);
 

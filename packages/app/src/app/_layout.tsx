@@ -17,6 +17,7 @@ import type { ShellIntent } from "@/shell-layout/types";
 import { AddHostProvider, AddHostFlowHost } from "@/hosts/add-host";
 import { HostRefusalSheetHost } from "@/hosts/host-refusal-sheet";
 import { useActiveWorkspaceExplorerIntent } from "@/shell-layout/use-active-workspace-explorer-intent";
+import { useDesktopBrowserNewTabRequests } from "@/desktop/browser/new-tab-requests";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { useUsageInSidebar } from "@/usage";
 import { ComposerEditingSessionsProvider } from "@/composer/editing-session";
@@ -873,6 +874,7 @@ function SettingsRouteEntryBridge() {
 }
 
 function AppShell() {
+  useDesktopBrowserNewTabRequests();
   useEffect(() => {
     if (getDesktopHost()) void ensureOsNotificationPermission();
   }, []);

@@ -24,7 +24,7 @@ const DAEMON_SUBCOMMAND_MANIFEST: readonly DaemonSubcommandManifestEntry[] = [
   },
   {
     name: "project-storage-inspect",
-    description: "Inspect project storage",
+    description: "Inspect the local daemon and registered release storage for one project",
     hasOptions: true,
     load: async () => (await import("./project-storage-inspect.js")).projectStorageInspectCommand(),
   },

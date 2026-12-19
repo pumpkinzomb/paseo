@@ -86,6 +86,12 @@ remain. It does not touch the installed app, live repair/rollback copies, or
 maintenance journals. It never opens the staged application. If retention
 is deferred, retry just this command with the same tuple, not Apply.
 
+After scratch retirement the MacBook finalizer takes a separate retirement lease.
+It follows at most four released predecessor links, preserving the current and
+previous builds. It checks up to three older candidates and versioned ZIPs,
+including two chances to retry busy files. Check stderr for `Local release cleanup`
+counts, bytes and deferrals. Ordinary launch and reconnect never enumerate history.
+
 Shutdown belongs to the user. Finish/save active work, normally Quit the app, then
 use the supported normal `paseo daemon stop --home <registered-home> --timeout 20
 --json` command when no work or terminals remain. Do not add `--force`. The helper

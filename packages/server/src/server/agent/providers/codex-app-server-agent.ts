@@ -1134,10 +1134,11 @@ function toObjectRecord(value: unknown): Record<string, unknown> | undefined {
 function isDefinitiveCodexSteerRejection(error: unknown): boolean {
   if (!(error instanceof CodexAppServerRpcError)) return false;
   if (error.code === -32601) return true;
-  if (error.code !== -32600) return false;
-
+  // A typed refusal establishes non-delivery even when the app server uses
+  // a different outer JSON-RPC code. Transport failures remain ambiguous.
   const data = toObjectRecord(error.data);
   if (data && isRecord(toObjectRecord(data.codexErrorInfo)?.activeTurnNotSteerable)) return true;
+  if (error.code !== -32600) return false;
 
   // These app-server invalid-request messages describe requests that reached
   // Codex but could not have submitted input. Keep this exact: a generic
@@ -9853,7 +9854,7 @@ export class CodexAppServerAgentClient implements AgentClient {
     // omitted persistence options. Keep their native Codex history ephemeral.
     const ephemeral = config.internal === true || options?.persistSession === false;
     const initialConfig: AgentSessionConfig = { ...config, provider: CODEX_PROVIDER };
-    const goalsEnabled = await this.resolveGoalsEnabled();
+    const goalsEnabled = !ephemeral && (await this.resolveGoalsEnabled());
     const autoReviewEnabled = await this.resolveAutoReviewEnabled();
     const scope = await resolveCodexLeadRuntime({
       config: initialConfig,

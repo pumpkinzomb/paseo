@@ -1117,6 +1117,14 @@ describe("Codex active-turn steering admission", () => {
       { codexErrorInfo: { activeTurnNotSteerable: { turnKind: "review" } } },
       "unavailable",
     ],
+    [
+      "typed non-steerable turn",
+      -32000,
+      "busy",
+      { codexErrorInfo: { activeTurnNotSteerable: { turnKind: "review" } } },
+      "unavailable",
+    ],
+    ["unknown server error", -32000, "busy", undefined, "throws"],
     ["unknown invalid request", -32600, "input must not be empty", undefined, "throws"],
   ] as const)("classifies JSON-RPC $0", async (_name, code, message, data, expected) => {
     const appServer = createFakeCodexAppServer({

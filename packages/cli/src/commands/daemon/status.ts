@@ -23,12 +23,16 @@ import { describeDaemonTarget, type DaemonTarget } from "../../utils/daemon-targ
 export function daemonStatusCommand(): Command {
   return addJsonAndDaemonHostOptions(
     new Command("status")
+      .allowExcessArguments(false)
       .description("Observe the selected daemon and its published endpoint")
       .option("--no-providers", "Skip provider availability probes"),
   ).action(withOutput(runStatusCommand));
 }
 
-export async function runStatusCommand(options: CommandOptions & { providers?: boolean }, _command: Command) {
+export async function runStatusCommand(
+  options: CommandOptions & { providers?: boolean },
+  _command: Command,
+) {
   const target = options.daemonTarget;
   const instance = target.kind === "instance" ? await readDaemonInstance(target.home) : null;
   const local =
@@ -86,10 +90,12 @@ async function probeDaemonStatus(
   if (!client) return { connectedDaemon, note };
   try {
     let requestError: unknown;
-    const status = await client.getDaemonStatus({ timeout, includeProviders }).catch((error: unknown) => {
-      requestError = error;
-      return null;
-    });
+    const status = await client
+      .getDaemonStatus({ timeout, includeProviders })
+      .catch((error: unknown) => {
+        requestError = error;
+        return null;
+      });
     // Recheck even when the RPC times out before combining local and live observations.
     const current = target.kind === "instance" ? await readDaemonInstance(target.home) : null;
     if (instance && (!current || !isSameDaemonInstance(instance, current)))

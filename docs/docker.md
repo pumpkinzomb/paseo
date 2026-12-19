@@ -242,3 +242,21 @@ runtime stage runs no `npm` command and never contacts the registry.
   uid/gid `1000:1000`, or run the container as the host uid/gid.
 - **Logs**: inspect `docker logs paseo` or
   `/home/paseo/.paseo/daemon.log` inside the container.
+
+## Local public image checks with Neko Agent
+
+In a project that uses public base images, run either command from the project directory.
+
+```sh
+paseo public-build -- -t studio:check .
+paseo public-build --compose -- web
+```
+
+The CLI selects the local Docker endpoint and creates a temporary anonymous registry
+configuration for that invocation. It removes the temporary files after Docker exits.
+The command uses the current directory and the local engine's normal image cache.
+Use trusted Dockerfiles and Compose files. This isolates CLI registry settings only.
+The build still has the normal build context, network and project environment.
+For private images, publishing or authenticated builds, use your normal Docker workflow.
+A public registry can rate-limit anonymous downloads. The command never retries with
+personal login settings.

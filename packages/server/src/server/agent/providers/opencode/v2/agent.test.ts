@@ -3996,6 +3996,36 @@ describe("OpenCode v2 slash commands and skill mentions", () => {
     }
   });
 
+  test("only a confirmed busy rejection from the targeted session allows steer replacement", async () => {
+    const h = createSkillHarness();
+    h.harness.autoComplete = false;
+    const client = new OpenCodeV2AgentClient({
+      logger: createTestLogger(),
+      runtime: h.harness.runtime,
+    });
+    const session = await client.createSession({ provider: "opencode", cwd: "/tmp/project" });
+    try {
+      const { turnId } = await session.startTurn("working");
+      await vi.waitFor(() => expect(h.sentPrompts).toHaveLength(1));
+      const follow = () => session.steerActiveTurn!("question", { expectedTurnId: turnId });
+      const busy = { _tag: "SessionBusyError", sessionID: "session", message: "busy" };
+      h.harness.prompt = async () => {
+        throw busy;
+      };
+      await expect(follow()).resolves.toEqual({ status: "unavailable" });
+      h.harness.prompt = async () => {
+        throw { ...busy, sessionID: "other" };
+      };
+      await expect(follow()).rejects.toMatchObject({ sessionID: "other" });
+      h.harness.prompt = async () => {
+        throw new Error("timeout");
+      };
+      await expect(follow()).rejects.toThrow("timeout");
+    } finally {
+      await session.close();
+    }
+  });
+
   test("steers leading and inline skills natively into a running turn", async () => {
     const h = createSkillHarness();
     h.harness.autoComplete = false;

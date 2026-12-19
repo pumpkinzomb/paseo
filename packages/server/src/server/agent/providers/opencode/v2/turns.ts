@@ -1,3 +1,4 @@
+import { isSessionBusyError } from "@opencode/client";
 import { structuredOutput } from "./structured-output.js";
 import type { OpenCodeEvent, SessionInfo, SessionMessageInfo } from "@opencode/client";
 import type { Logger } from "pino";
@@ -537,16 +538,29 @@ export class SessionTurns {
     // AgentManager replace the turn so dispatch() executes them. Skills steer natively.
     if (prepared.kind !== "prompt") return { status: "unavailable" };
     if (this.turn?.id !== options.expectedTurnId || this.stopping) return { status: "unavailable" };
-    await this.options.client().session.prompt({
-      sessionID: this.options.id,
-      text: prepared.text,
-      files: prepared.files,
-      ...(prepared.skills ? { skills: prepared.skills } : {}),
-      delivery: "steer",
-      metadata: options.clientMessageId
-        ? { paseoClientMessageId: options.clientMessageId }
-        : undefined,
-    });
+    try {
+      await this.options.client().session.prompt({
+        sessionID: this.options.id,
+        text: prepared.text,
+        files: prepared.files,
+        ...(prepared.skills ? { skills: prepared.skills } : {}),
+        delivery: "steer",
+        metadata: options.clientMessageId
+          ? { paseoClientMessageId: options.clientMessageId }
+          : undefined,
+      });
+    } catch (error) {
+      // A refused prompt is safe to replace. Never submit a second copy on
+      // a disconnect, timeout or an error from a different session.
+      if (
+        isSessionBusyError(error) &&
+        error.sessionID === this.options.id &&
+        this.turn?.id === options.expectedTurnId &&
+        !this.stopping
+      )
+        return { status: "unavailable" };
+      throw error;
+    }
     if (options.clearPendingPermissions) await this.options.clearPermissions();
     return { status: "accepted" };
   }

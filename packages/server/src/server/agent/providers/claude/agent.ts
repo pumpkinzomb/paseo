@@ -1,3 +1,4 @@
+import { promptAddressingAudience } from "../../agent-messages/envelope.js";
 import { PASEO_MCP_SERVER_NAME, runtimePaseoApprovalTools } from "../../runtime-mcp-config.js";
 import { ACCOUNT_PROFILE_ENV } from "../../account-profile.js";
 import {
@@ -3319,8 +3320,46 @@ class ClaudeAgentSession implements AgentSession {
     ) {
       return { status: "unavailable" };
     }
+    const yieldForOwner =
+      !this.compacting &&
+      this.getPendingPermissions().length === 0 &&
+      promptAddressingAudience(prompt) === "owner";
     this.enqueueSteer(input, message, options.clearPendingPermissions === true);
+    // Admit the message first. Never turn a failed background request into a
+    // failed steer: the manager could interrupt and replay the accepted input.
+    if (yieldForOwner) this.yieldForegroundTasks(query);
     return { status: "accepted", ...(message.uuid ? { providerMessageId: message.uuid } : {}) };
+  }
+
+  private readonly yieldingTools = new WeakSet<ToolUseCacheEntry>();
+
+  private yieldForegroundTasks(query: Query): void {
+    if (typeof query.backgroundTasks !== "function") return;
+    // The cache contains parent tool calls only. Never use the SDK's untargeted
+    // shortcut, which could also move tasks started after this follow-up.
+    for (const tool of this.toolUseCache.values()) {
+      if (
+        !tool.started ||
+        !["Bash", "Agent", "Task"].includes(tool.name) ||
+        tool.input?.run_in_background === true ||
+        this.yieldingTools.has(tool)
+      )
+        continue;
+      this.yieldingTools.add(tool);
+      void this.backgroundForFollowUp(query, tool);
+    }
+  }
+
+  private async backgroundForFollowUp(query: Query, tool: ToolUseCacheEntry): Promise<void> {
+    try {
+      if (await query.backgroundTasks(tool.id)) return;
+    } catch (error) {
+      this.logger.debug(
+        { err: error, tool: tool.name },
+        "Claude could not background a blocking task for a follow-up",
+      );
+    }
+    this.yieldingTools.delete(tool);
   }
 
   private enqueueSteer(
@@ -5065,7 +5104,7 @@ class ClaudeAgentSession implements AgentSession {
           extraArgs: providerOptions.extraArgs,
         });
     if (fastMode === null && ultracode === undefined && !disableAllHooks && !compactionCeiling) {
-      return {};
+      return { extraArgs };
     }
     const updates = {
       ...(fastMode === null ? {} : { fastMode }),

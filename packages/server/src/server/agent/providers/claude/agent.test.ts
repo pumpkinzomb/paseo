@@ -1,3 +1,4 @@
+import { envelopeMessage } from "../../agent-messages/envelope.js";
 import { withRuntimePaseoMcpServer } from "../../runtime-mcp-config.js";
 import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
@@ -777,7 +778,7 @@ describe("ClaudeAgentSession features", () => {
     };
   }
 
-  async function startToolForClosure() {
+  async function startToolForClosure(toolName = "Bash") {
     const mock = createStreamingQueryMock();
     const session = await new ClaudeAgentClient({
       logger,
@@ -798,7 +799,7 @@ describe("ClaudeAgentSession features", () => {
       )
         toolStarted();
     });
-    await session.startTurn("run the tool");
+    const { turnId } = await session.startTurn("run the tool");
     mock.push({
       type: "stream_event",
       session_id: "closure-session",
@@ -807,7 +808,7 @@ describe("ClaudeAgentSession features", () => {
       event: {
         type: "content_block_start",
         index: 0,
-        content_block: { type: "tool_use", id: "closure-tool", name: "Bash", input: {} },
+        content_block: { type: "tool_use", id: "closure-tool", name: toolName, input: {} },
       },
     });
     mock.push({
@@ -818,8 +819,59 @@ describe("ClaudeAgentSession features", () => {
       event: { type: "content_block_stop", index: 0 },
     });
     await running;
-    return { ...mock, session, events, unsubscribe };
+    return { ...mock, session, events, unsubscribe, turnId };
   }
+
+  test.each(["Bash", "Agent", "Task", "Read"])(
+    "yields only backgroundable parent %s calls for owner follow-ups",
+    async (name) => {
+      const f = await startToolForClosure(name);
+      const backgroundTasks = vi.fn(async (_id: string) => true);
+      Object.assign(f.queryMock, { backgroundTasks });
+      const steer = (text: string) =>
+        f.session.steerActiveTurn!(text, { expectedTurnId: f.turnId });
+      try {
+        const peer = envelopeMessage(
+          "progress",
+          { kind: "agent-message", agentId: "child", title: "worker" },
+          "peer",
+        ).prompt as string;
+        await steer(peer);
+        expect(backgroundTasks).not.toHaveBeenCalled();
+        await expect(steer("비밀번호 모드가 뭐지?")).resolves.toMatchObject({ status: "accepted" });
+        await steer("추가 질문");
+        if (name === "Read") expect(backgroundTasks).not.toHaveBeenCalled();
+        else {
+          expect(backgroundTasks).toHaveBeenCalledExactlyOnceWith("closure-tool");
+        }
+        expect(f.queryFactory).toHaveBeenCalledTimes(1);
+      } finally {
+        f.unsubscribe();
+        await f.session.close();
+      }
+    },
+  );
+
+  test("keeps an accepted steer if Claude rejects backgrounding and allows a later retry", async () => {
+    const f = await startToolForClosure();
+    const backgroundTasks = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("disabled"))
+      .mockResolvedValue(true);
+    Object.assign(f.queryMock, { backgroundTasks });
+    try {
+      for (const text of ["question", "follow-up"]) {
+        await expect(
+          f.session.steerActiveTurn!(text, { expectedTurnId: f.turnId }),
+        ).resolves.toMatchObject({ status: "accepted" });
+      }
+      expect(backgroundTasks).toHaveBeenCalledTimes(2);
+      expect(f.queryFactory).toHaveBeenCalledTimes(1);
+    } finally {
+      f.unsubscribe();
+      await f.session.close();
+    }
+  });
 
   test("runtime close publishes tool cleanup without reporting a user turn cancellation", async () => {
     const fixture = await startToolForClosure();

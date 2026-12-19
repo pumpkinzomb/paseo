@@ -1,90 +1,14 @@
 import { useEffect } from "react";
 import { getDesktopHost, type DesktopBrowserNewTabRequestEvent } from "@/desktop/host";
-import { collectAllTabs, type WorkspaceLayout } from "@/stores/workspace-layout-store";
+import { isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
+import { collectAllTabs, findPaneContainingTab } from "@/stores/workspace-layout-actions";
+import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { createWorkspaceBrowser, getBrowserRecord, useBrowserStore } from "../store";
 import { getIsElectron } from "@/constants/platform";
-import { useStableEvent } from "@/hooks/use-stable-event";
 
 export type BrowserNewTabRequest = DesktopBrowserNewTabRequestEvent;
 
 const BROWSER_NEW_TAB_REQUEST_EVENT = "browser-new-tab-request";
-
-type BrowserNewTabRequestHandler = (payload: unknown) => void;
-
-interface DesktopEventSubscription {
-  dispose: (() => void) | null;
-  released: boolean;
-}
-
-// The workspace deck keeps up to 10 workspace screens mounted and each one runs this hook.
-// Registering a desktop listener per screen reached the EventEmitter limit, and because the
-// desktop bridge resolves the unsubscribe from a Promise, replacing a retained screen added
-// the new listener before the old one was removed. One shared listener fans requests out to
-// the mounted hooks instead (#13496).
-const handlers = new Set<BrowserNewTabRequestHandler>();
-let desktopSubscription: DesktopEventSubscription | null = null;
-
-function dispatchBrowserNewTabRequest(payload: unknown): void {
-  for (const handler of Array.from(handlers)) {
-    handler(payload);
-  }
-}
-
-function retainDesktopSubscription(): boolean {
-  if (desktopSubscription) {
-    desktopSubscription.released = false;
-    return true;
-  }
-  const subscription = getDesktopHost()?.events?.on?.(
-    BROWSER_NEW_TAB_REQUEST_EVENT,
-    dispatchBrowserNewTabRequest,
-  );
-  if (!subscription) {
-    return false;
-  }
-  const entry: DesktopEventSubscription = { dispose: null, released: false };
-  desktopSubscription = entry;
-  if (typeof subscription === "function") {
-    entry.dispose = subscription;
-  } else {
-    void subscription.then((dispose) => {
-      entry.dispose = dispose;
-      if (entry.released && desktopSubscription === entry) {
-        desktopSubscription = null;
-        dispose();
-      }
-      return;
-    });
-  }
-  return true;
-}
-
-function releaseDesktopSubscription(): void {
-  const entry = desktopSubscription;
-  if (!entry) {
-    return;
-  }
-  entry.released = true;
-  if (!entry.dispose) {
-    return;
-  }
-  desktopSubscription = null;
-  entry.dispose();
-}
-
-function subscribeToBrowserNewTabRequests(handler: BrowserNewTabRequestHandler): () => void {
-  if (!retainDesktopSubscription()) {
-    return () => {};
-  }
-  handlers.add(handler);
-  return () => {
-    if (!handlers.delete(handler)) {
-      return;
-    }
-    if (handlers.size === 0) {
-      releaseDesktopSubscription();
-    }
-  };
-}
 
 function isAllowedBrowserNewTabUrl(value: string): boolean {
   try {
@@ -114,57 +38,66 @@ function readDesktopBrowserNewTabRequest(payload: unknown): BrowserNewTabRequest
   };
 }
 
-function workspaceContainsBrowser(input: {
-  workspaceLayout: WorkspaceLayout | null | undefined;
-  browserId: string;
-}): boolean {
-  if (!input.workspaceLayout) {
-    return false;
+// Resident webviews outlive workspace screens. Resolve ownership at event time,
+// including when the workspace deck has evicted the source screen.
+function findSource(browserId: string) {
+  const { layoutByWorkspace, sheetsByWorkspace } = useWorkspaceLayoutStore.getState();
+  for (const [workspaceKey, layout] of Object.entries(layoutByWorkspace)) {
+    const tab = collectAllTabs(layout.root).find(
+      ({ target }) => target.kind === "browser" && target.browserId === browserId,
+    );
+    if (!tab) continue;
+    const pane = findPaneContainingTab(layout.root, tab.tabId);
+    if (pane) return { workspaceKey, parentTabId: tab.tabId, paneId: pane.id };
   }
-  return collectAllTabs(input.workspaceLayout.root).some((tab) => {
-    return tab.target.kind === "browser" && tab.target.browserId === input.browserId;
-  });
+  for (const [workspaceKey, sheets] of Object.entries(sheetsByWorkspace)) {
+    const sheet = sheets.find(
+      ({ tab: { target } }) => target.kind === "browser" && target.browserId === browserId,
+    );
+    if (sheet) return { workspaceKey, parentTabId: sheet.tab.tabId, paneId: null };
+  }
+  return null;
 }
 
-export function resolveBrowserNewTabRequest(input: {
-  payload: unknown;
-  workspaceLayout: WorkspaceLayout | null | undefined;
-}): BrowserNewTabRequest | null {
-  const request = readDesktopBrowserNewTabRequest(input.payload);
-  if (!request) {
-    return null;
-  }
-  if (
-    !workspaceContainsBrowser({
-      workspaceLayout: input.workspaceLayout,
-      browserId: request.sourceBrowserId,
-    })
-  ) {
-    return null;
-  }
-  return request;
+function openRequestedTab(payload: unknown): void {
+  const request = readDesktopBrowserNewTabRequest(payload);
+  if (!request || isAgentBrowserId(request.sourceBrowserId)) return;
+  const record = getBrowserRecord(request.sourceBrowserId);
+  if (!record || record.agentScopeKey) return;
+  const source = findSource(request.sourceBrowserId);
+  if (!source) return;
+  const { browserId } = createWorkspaceBrowser({
+    initialUrl: request.url,
+    profileSlug: record.profileSlug,
+    routingServerId: record.routingServerId,
+    routingMode: record.routingMode,
+  });
+  // Explorer deliberately keeps keyboard focus in the conversation pane.
+  const tabId = useWorkspaceLayoutStore.getState().openTab({
+    workspaceKey: source.workspaceKey,
+    target: { kind: "browser", browserId },
+    intent: "new",
+    parentTabId: source.parentTabId,
+    ...(source.paneId ? { placement: { mode: "pane", paneId: source.paneId } } : {}),
+  });
+  if (!tabId) useBrowserStore.getState().removeBrowser(browserId);
 }
 
-export function useDesktopBrowserNewTabRequests(input: {
-  enabled: boolean;
-  workspaceLayout: WorkspaceLayout | null | undefined;
-  openUrl: (url: string, request: BrowserNewTabRequest) => void;
-}): void {
-  const handleNewTabRequest = useStableEvent((payload: unknown) => {
-    const request = resolveBrowserNewTabRequest({
-      payload,
-      workspaceLayout: input.workspaceLayout,
-    });
-    if (!request) {
-      return;
-    }
-    input.openUrl(request.url, request);
-  });
-
+export function useDesktopBrowserNewTabRequests(): void {
   useEffect(() => {
-    if (!input.enabled || !getIsElectron()) {
-      return;
-    }
-    return subscribeToBrowserNewTabRequests(handleNewTabRequest);
-  }, [handleNewTabRequest, input.enabled]);
+    if (!getIsElectron()) return;
+    // The preload attaches synchronously but resolves its disposer asynchronously.
+    let active = true;
+    const subscription = getDesktopHost()?.events?.on?.(
+      BROWSER_NEW_TAB_REQUEST_EVENT,
+      (payload) => {
+        if (active) openRequestedTab(payload);
+      },
+    );
+    if (!subscription) return;
+    return () => {
+      active = false;
+      void Promise.resolve(subscription).then((dispose) => dispose());
+    };
+  }, []);
 }

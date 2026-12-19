@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs/promises";
+import { createHash } from "node:crypto";
+import path from "node:path";
+import os from "node:os";
+import { retireExpiredLocalBuilds } from "./retire-expired-local-builds.mjs";
+import { installedVersionArchivePath } from "./installed-version-catalog.mjs";
+
+const hash = (data) => createHash("sha256").update(data).digest("hex");
+async function fixture(t) {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "neko-retire-")));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const entries = Array.from({ length: 7 }, (_, i) => ({
+    token: String(i).padStart(32, "0"),
+    revision: String(i).padStart(40, "a"),
+    version: "0.22.0",
+    build: "20261219." + (12 - i) + ".0",
+    sha256: hash("zip" + i),
+    sha512: "f".repeat(128),
+    bytes: 4,
+  }));
+  const records = new Map(),
+    apps = [],
+    zips = [],
+    paths = [];
+  for (const [i, e] of entries.entries()) {
+    const tx = path.join(root, "maintenance-transactions-v1", e.token);
+    const plan = {
+      candidate: { revision: e.revision, version: e.version, asarSha256: hash("app" + i) },
+      approval: {
+        capability: {
+          token: e.token,
+          nextRevision: e.revision,
+          oldRevision: entries[i + 1]?.revision,
+        },
+        candidateDigest: e.sha256,
+        zipSha512: e.sha512,
+      },
+      previous: { token: entries[i + 1]?.token },
+    };
+    records.set(path.join(tx, "approved-plan.json"), plan);
+    records.set(path.join(tx, "journal/11-released.json"), {
+      phase: "released",
+      digest: hash(JSON.stringify(plan)),
+    });
+    records.set(path.join(root, "version-references-v1", e.token + ".json"), { artifact: e });
+    const app = path.join(root, "candidates", e.token, "candidate.app");
+    apps.push(app);
+    await fs.mkdir(path.join(app, "Contents/Resources"), { recursive: true });
+    await fs.writeFile(path.join(app, "Contents/Resources/app.asar"), "app" + i);
+    const zip = path.join(root, installedVersionArchivePath(e));
+    zips.push(zip);
+    await fs.mkdir(path.dirname(zip), { recursive: true });
+    await fs.writeFile(zip, "zip" + i);
+  }
+  const record = (file) => {
+    const value = records.get(file);
+    paths.push(file);
+    return { value, id: { sha256: hash(JSON.stringify(value)) } };
+  };
+  const input = {
+    root,
+    current: entries[0],
+    digest: hash(JSON.stringify(records.values().next().value)),
+    record,
+    async resolveArchive(entry) {
+      const zip = path.join(root, installedVersionArchivePath(entry));
+      const st = await fs.lstat(zip, { bigint: true });
+      if (hash(await fs.readFile(zip)) !== entry.sha256) throw Error("bad zip");
+      return {
+        storage: "versioned",
+        artifact: entry,
+        directory: path.dirname(zip),
+        archiveIdentity: { dev: String(st.dev), ino: String(st.ino) },
+        assertReferenceUnchanged: async () => {},
+      };
+    },
+    verifyApp: async () => {},
+    authorize: async () => {},
+    inUse: async () => false,
+    measure: async () => 4,
+  };
+  return { input, entries, apps, zips, paths };
+}
+test("limits reads to five releases and protects both current and rollback across numeric build boundaries", async (t) => {
+  const { input, apps, zips, paths, entries } = await fixture(t);
+  assert.deepEqual(await retireExpiredLocalBuilds(input), { removed: 6, bytes: 24, retained: [] });
+  for (const i of [0, 1, 5, 6]) {
+    await fs.access(apps[i]);
+    await fs.access(zips[i]);
+  }
+  for (const i of [2, 3, 4]) {
+    await assert.rejects(fs.access(apps[i]));
+    await assert.rejects(fs.access(zips[i]));
+  }
+  assert.ok(!paths.some((p) => p.includes(entries[5].token)));
+  assert.equal((await retireExpiredLocalBuilds(input)).removed, 0);
+});
+test("busy pairs retry after release and offline recovery stays pinned", async (t) => {
+  const { input, apps, zips, entries } = await fixture(t);
+  await fs.mkdir(path.join(input.root, "offline-rollbacks-v1", entries[3].token), {
+    recursive: true,
+  });
+  const r = await retireExpiredLocalBuilds({ ...input, inUse: async (p) => p === apps[2] });
+  assert.equal(r.removed, 2);
+  await fs.access(zips[2]);
+  assert.equal((await retireExpiredLocalBuilds(input)).removed, 2);
+  await fs.access(apps[3]);
+  await fs.access(zips[3]);
+});
+for (const fault of ["rollback", "asar", "lease", "receipt", "symlink", "zip"]) {
+  test("keeps files on failed " + fault + " validation", async (t) => {
+    const { input, apps, zips } = await fixture(t);
+    if (fault === "rollback") await fs.unlink(zips[1]);
+    if (fault === "asar")
+      await fs.writeFile(path.join(apps[2], "Contents/Resources/app.asar"), "changed");
+    if (fault === "zip") await fs.writeFile(zips[2], "changed");
+    if (fault === "lease")
+      input.authorize = async () => {
+        throw Error("changed");
+      };
+    if (fault === "receipt") input.digest = "invalid";
+    if (fault === "symlink") {
+      await fs.rename(apps[2], apps[2] + ".original");
+      await fs.symlink(apps[0], apps[2]);
+    }
+    const r = await retireExpiredLocalBuilds(input);
+    assert.equal(r.removed, 0);
+    assert.equal(r.retained.length, 1);
+    await fs.access(apps[2]);
+    await fs.access(zips[2]);
+  });
+}

@@ -1,5 +1,6 @@
 // Exact post-Apply publication operator. It never runs Apply and never removes
 // installed/rollback bundles. An absent or ambiguous receipt leaves scratch intact.
+import { retireExpiredLocalBuilds } from "./retire-expired-local-builds.mjs";
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import { execFile } from "node:child_process";
@@ -259,7 +260,7 @@ async function finalizeUnderLease(request, producer, root) {
     return true;
   };
   const scope = { deploymentRoot, operation: { kind: "publish", token } };
-  return withInstalledVersionArchiveLease(
+  const result = await withInstalledVersionArchiveLease(
     { ...scope, deploymentIdentity: sealed.deploymentIdentity, assertCurrent },
     async (lease) => {
       const authorize = () => assertInstalledVersionArchiveLease(lease, scope);
@@ -346,6 +347,53 @@ async function finalizeUnderLease(request, producer, root) {
       );
     },
   );
+  if (result.state !== "published-scratch-retired") return result;
+  const retirement = {
+    deploymentRoot,
+    operation: {
+      kind: "retire",
+      currentToken: token,
+      installedRevision: artifact.revision,
+      approvalDigest: approval.id.sha256,
+    },
+  };
+  try {
+    const cleanup = await withInstalledVersionArchiveLease(
+      { ...retirement, deploymentIdentity: sealed.deploymentIdentity, assertCurrent },
+      (lease) =>
+        retireExpiredLocalBuilds({
+          root: deploymentRoot,
+          current: artifact,
+          digest,
+          record: smallRecord,
+          resolveArchive: (target) =>
+            resolveInstalledVersionArchive({
+              updaterRoot: deploymentRoot,
+              deploymentIdentity: sealed.deploymentIdentity,
+              expected: target,
+            }),
+          authorize: () => assertInstalledVersionArchiveLease(lease, retirement),
+          verifyApp: signed,
+          async measure(app) {
+            const { stdout } = await exec("/usr/bin/du", ["-sk", app], { timeout: 15000 });
+            return Number.parseInt(stdout, 10) * 1024;
+          },
+          async inUse(file) {
+            if (!file.endsWith(".zip")) return attemptInUse(file);
+            try {
+              await exec("/usr/sbin/lsof", ["-nP", "-t", "--", file], { timeout: 5000 });
+              return true;
+            } catch (error) {
+              return error.code !== 1 || Boolean(error.stdout || error.stderr);
+            }
+          },
+        }),
+    );
+    console.error("Local release cleanup", JSON.stringify(cleanup));
+  } catch (error) {
+    console.error("Local release cleanup deferred", error.message);
+  }
+  return result;
 }
 
 // Retrying publication is separate from Apply. No staged app is reopened.

@@ -1551,11 +1551,13 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       return queued.receipt;
     }
     const requestedBehavior = message.activeTurnBehavior ?? "queue";
-    const activeTurnBehavior: AgentMessageBehavior =
-      requestedBehavior === "steer" && isRunning(recipientId) && !canSteer(recipientId)
-        ? "queue"
-        : requestedBehavior;
     const source = message.source ?? null;
+    // A human Send now must match direct chat even if it entered the durable
+    // queue. Only background senders should wait for a non-steerable turn.
+    let activeTurnBehavior = requestedBehavior;
+    if (requestedBehavior === "steer" && isRunning(recipientId) && !canSteer(recipientId)) {
+      activeTurnBehavior = source === null ? "interrupt" : "queue";
+    }
     const item = createAdmitted(
       {
         recipientId,

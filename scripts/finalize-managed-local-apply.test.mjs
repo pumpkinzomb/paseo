@@ -90,7 +90,9 @@ test("waits for desktop finalization and leaves a stranded intent for explicit r
     const busy = Error("Installed finalization requires explicit resumeDigest recovery");
     const result = finalizeManagedLocalApplyWithRetry(scope, {
       now: () => time,
-      pause: async (delay) => { time += delay; },
+      pause: async (delay) => {
+        time += delay;
+      },
       finalize: async (request) => {
         assert.equal(request, scope);
         if (interrupted || time < 5000) throw busy;

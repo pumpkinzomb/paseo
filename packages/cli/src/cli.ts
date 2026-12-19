@@ -22,6 +22,12 @@ interface CommandManifestEntry {
 
 const COMMAND_MANIFEST: readonly CommandManifestEntry[] = [
   {
+    name: "public-build",
+    args: ["[args...]"],
+    description: "Build a local Docker image with anonymous registry access",
+    load: async () => (await import("./commands/public-build.js")).createPublicBuildCommand(),
+  },
+  {
     name: "update-ui",
     args: ["<digest>"],
     description: "Apply an exact signed UI update locally without restarting the daemon",

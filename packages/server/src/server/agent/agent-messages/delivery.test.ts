@@ -3443,6 +3443,29 @@ test("agent and finish steers never sweep human-queued items ahead of them while
   await recipient.delivery.close();
 });
 
+test.each([true, false])(
+  "human steer dispatches immediately even through the queue (native steer: %s)",
+  async (canSteer) => {
+    const r = createRecipient({ running: true, canSteer });
+    try {
+      const receipt = await r.delivery.enqueue({
+        recipientId: "recipient",
+        messageId: "follow-up",
+        text: "Where are we?",
+        activeTurnBehavior: "steer",
+      });
+      await r.settle();
+      const behavior = canSteer ? "steer" : "interrupt";
+      expect(receipt.activeTurnBehavior).toBe(behavior);
+      expect(r.sent).toEqual([{ ids: ["follow-up"], behavior, idleOnly: false, mode: undefined }]);
+      await r.endTurn();
+      expect(r.ids()).toEqual(["follow-up"]);
+    } finally {
+      await r.delivery.close();
+    }
+  },
+);
+
 test("a non-steering provider keeps agent and finish steers queued until turn end instead of interrupting", async () => {
   const recipient = createRecipient({ running: true, canSteer: false });
   const finish = await recipient.delivery.enqueue({
