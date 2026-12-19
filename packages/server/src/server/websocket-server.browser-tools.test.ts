@@ -23,6 +23,7 @@ import { createStub } from "./test-utils/class-mocks.js";
 import { DaemonClient } from "./test-utils/daemon-client.js";
 import { createProviderSnapshotManagerStub } from "./test-utils/session-stubs.js";
 import { UpdateAdmissionFence } from "./update-quiescence.js";
+import { createTestProjectConfigResources } from "./test-utils/session-stubs.js";
 import { VoiceAssistantWebSocketServer } from "./websocket-server.js";
 import type { WorkspaceAutoName } from "./workspace-auto-name.js";
 
@@ -356,7 +357,7 @@ function createVoiceAssistantWebSocketServer(params: {
     "/tmp/paseo-browser-tools-websocket-test",
     createStub<DaemonConfigStore>(daemonConfigStore),
     null,
-    { allowedOrigins: new Set(["*"]) },
+    { allowedOrigins: new Set(["*"]), ...createTestProjectConfigResources() },
     createWorkspaceAutoNameStub(),
     createWorkspaceRuntimeStore(),
     undefined,

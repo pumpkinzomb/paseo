@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { SPACING, type Theme } from "@/styles/theme";
 import type { TurnTiming } from "@/timeline/turn-time";
-import { getAssistantReply, type StreamItem } from "@/types/stream";
+import { getAssistantReply, type StreamItem, type TimelinePosition } from "@/types/stream";
 import {
   collectAssistantResponseContentForStreamRenderStrategy,
   type StreamStrategy,
@@ -103,6 +103,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
   timing,
   startIndex,
   turnMetrics,
+  nextTurnCursor,
   supportsTimelineCursor,
   onForkAssistantTurn,
   leadingActions,
@@ -112,6 +113,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
   timing?: TurnTiming;
   startIndex: number;
   turnMetrics?: AgentMetric[];
+  nextTurnCursor?: TimelinePosition;
   supportsTimelineCursor: boolean;
   onForkAssistantTurn?: AssistantTurnForkHandler;
   leadingActions?: ReactNode;
@@ -124,6 +126,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
         timing={timing}
         startIndex={startIndex}
         turnMetrics={turnMetrics}
+        nextTurnCursor={nextTurnCursor}
         supportsTimelineCursor={supportsTimelineCursor}
         onForkAssistantTurn={onForkAssistantTurn}
         leadingActions={leadingActions}
@@ -206,6 +209,7 @@ function CompletedTurnFooter({
   timing,
   startIndex,
   turnMetrics,
+  nextTurnCursor,
   supportsTimelineCursor,
   onForkAssistantTurn,
   leadingActions,
@@ -215,6 +219,7 @@ function CompletedTurnFooter({
   timing?: TurnTiming;
   startIndex: number;
   turnMetrics?: AgentMetric[];
+  nextTurnCursor?: TimelinePosition;
   supportsTimelineCursor: boolean;
   onForkAssistantTurn?: AssistantTurnForkHandler;
   leadingActions?: ReactNode;
@@ -231,6 +236,7 @@ function CompletedTurnFooter({
   const boundary = resolveAssistantTurnForkBoundary({
     items,
     startIndex,
+    nextTurnCursor,
     supportsTimelineCursor,
   });
   const handleFork = useCallback(

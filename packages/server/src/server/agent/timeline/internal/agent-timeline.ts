@@ -15,6 +15,7 @@ import type { ProjectedTimelineRow, TimelineRetirement } from "../../timeline-pr
 import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.js";
 import type {
   AgentTimelineBackend,
+  ChildUpdatePlan,
   TimelineChild,
   TimelineEntry,
   TimelineHead,
@@ -313,6 +314,16 @@ export class AgentTimeline {
     });
   }
 
+  /** Atomically updates matching non-retired children under `agentId` in a single commit. */
+  updateChildren<T>(
+    agentId: string,
+    update: (children: readonly TimelineChild[]) => ChildUpdatePlan<T>,
+  ): Promise<T> {
+    return this.run({ agentId }, () =>
+      this.backendFor({ agentId }).updateChildren(agentId, update),
+    );
+  }
+
   /** Appends to a child's history, creating the child when absent. A retired child resolves null. */
   recordChildEntries(
     scope: TimelineScope,
@@ -341,13 +352,12 @@ export class AgentTimeline {
   delete(scope: TimelineScope): Promise<void> {
     return this.run(scope, async () => {
       await this.backendFor(scope).delete(scope);
-      this.sizes.delete(sizeKey(scope));
-      if (scope.subagentId !== undefined) return;
-      this.memoryAgents.delete(scope.agentId);
-      const childPrefix = sizeKey({ agentId: scope.agentId, subagentId: "" });
-      for (const key of this.sizes.keys()) {
-        if (key.startsWith(childPrefix)) this.sizes.delete(key);
+      if (scope.subagentId !== undefined) {
+        this.sizes.delete(sizeKey(scope));
+        return;
       }
+      this.memoryAgents.delete(scope.agentId);
+      this.forgetResidentSizes(scope.agentId);
     });
   }
 
@@ -374,10 +384,15 @@ export class AgentTimeline {
       if (options?.guarded) {
         const expected = options.guarded.head;
         const head = await this.backendFor(scope).head(scope);
-        if (!head || head.rewind || head.providerSwitch ||
-            head.epoch !== expected.epoch || head.retirementCount !== expected.retirementCount ||
-            head.activeSegmentStartSeq !== expected.activeSegmentStartSeq ||
-            !options.guarded.admit()) {
+        if (
+          !head ||
+          head.rewind ||
+          head.providerSwitch ||
+          head.epoch !== expected.epoch ||
+          head.retirementCount !== expected.retirementCount ||
+          head.activeSegmentStartSeq !== expected.activeSegmentStartSeq ||
+          !options.guarded.admit()
+        ) {
           return { kind: "dropped" };
         }
       }
@@ -423,12 +438,18 @@ export class AgentTimeline {
 
   setLeadMessageReaction(
     scope: TimelineScope,
-    input: {seq: number; reaction: TimelineLeadReaction; epoch: string; admits: () => boolean},
+    input: { seq: number; reaction: TimelineLeadReaction; epoch: string; admits: () => boolean },
   ): Promise<TimelineHead | null> {
     return this.run(scope, async () => {
       const backend = this.backendFor(scope);
       const head = await backend.head(scope);
-      if (!head || head.rewind || head.providerSwitch || head.epoch !== input.epoch || !input.admits())
+      if (
+        !head ||
+        head.rewind ||
+        head.providerSwitch ||
+        head.epoch !== input.epoch ||
+        !input.admits()
+      )
         return null;
       return backend.setLeadMessageReaction(scope, input.seq, input.reaction);
     });
@@ -725,6 +746,15 @@ export class AgentTimeline {
   /** Projected row count as of the last committed write, for diagnostics. */
   residentSize(scope: TimelineScope): number | null {
     return this.sizes.get(sizeKey(scope)) ?? null;
+  }
+
+  /** Stops reporting sizes for an agent and its children, such as when the agent closes. */
+  forgetResidentSizes(agentId: string): void {
+    this.sizes.delete(sizeKey({ agentId }));
+    const childPrefix = sizeKey({ agentId, subagentId: "" });
+    for (const key of this.sizes.keys()) {
+      if (key.startsWith(childPrefix)) this.sizes.delete(key);
+    }
   }
 
   private async commit(

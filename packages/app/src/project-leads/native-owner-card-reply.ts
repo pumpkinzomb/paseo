@@ -1,6 +1,7 @@
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import {
-  isActiveProjectAgent, isIndependentLead,
+  isActiveProjectAgent,
+  isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
   readProjectLeadIds,
   readRemoteProjectLeads,
@@ -13,18 +14,27 @@ type Agent = Parameters<typeof isIndependentLead>[0] & {
   title?: string | null;
   provider?: string;
 };
-type Session<T> = {
+interface Session<T> {
   client?: T | null;
   agents: ReadonlyMap<string, Agent>;
   agentDetails?: ReadonlyMap<string, Agent>;
   pendingPermissions: ReadonlyMap<string, PendingPermission>;
-  workspaces?: ReadonlyMap<string, { projectId: string; parentWorkspaceId?: string;
-    workspaceKind?: string; workspacePurpose?: string; archivingAt?: string | null; background?: boolean }>;
-};
+  workspaces?: ReadonlyMap<
+    string,
+    {
+      projectId: string | null;
+      parentWorkspaceId?: string;
+      workspaceKind?: string;
+      workspacePurpose?: string;
+      archivingAt?: string | null;
+      background?: boolean;
+    }
+  >;
+}
 
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 export function parseNativeOwnerCardReply(text: string) {
-  const match = new RegExp("^(승인|거절|approve|deny) " + "(" + uuid + ")" + "$", "iu").exec(text.trim());
+  const match = new RegExp("^(승인|거절|approve|deny) (" + uuid + ")$", "iu").exec(text.trim());
   if (!match) return null;
   return {
     requestId: match[2]!.toLowerCase(),
@@ -34,19 +44,28 @@ export function parseNativeOwnerCardReply(text: string) {
 
 export function nativeOnceAction(permission: PendingPermission, behavior: "allow" | "deny") {
   const request = permission.request;
-  if (request.kind !== "tool" ||
-    !((request.name === "edit" && request.detail?.type === "edit") ||
-      (request.name === "execute" && request.detail?.type === "shell")))
+  if (
+    request.kind !== "tool" ||
+    !(
+      (request.name === "edit" && request.detail?.type === "edit") ||
+      (request.name === "execute" && request.detail?.type === "shell")
+    )
+  )
     return undefined;
   const options = request.metadata?.options;
   if (!Array.isArray(options)) return undefined;
   const expectedKind = behavior === "allow" ? "allow_once" : "reject_once";
-  const exact = options.filter((option) =>
-    option && typeof option === "object" && option.kind === expectedKind &&
-    typeof option.optionId === "string",
+  const exact = options.filter(
+    (option) =>
+      option &&
+      typeof option === "object" &&
+      option.kind === expectedKind &&
+      typeof option.optionId === "string",
   );
   return exact.length === 1
-    ? request.actions?.find((action) => action.behavior === behavior && action.id === exact[0].optionId)
+    ? request.actions?.find(
+        (action) => action.behavior === behavior && action.id === exact[0].optionId,
+      )
     : undefined;
 }
 
@@ -61,7 +80,12 @@ export function selectNativeOwnerCards<T extends { isConnected: boolean }>(
   const manager = lookup(origin, managerId);
   if (!manager || !isActiveProjectAgent(manager)) return [];
   const roots = [
-    { serverId: sourceHost, agentId: managerId, workspaceId: manager.workspaceId, title: manager.title },
+    {
+      serverId: sourceHost,
+      agentId: managerId,
+      workspaceId: manager.workspaceId,
+      title: manager.title,
+    },
     ...readProjectLeadIds(manager.metadata?.[PROJECT_LEAD_LINKS_KEY]).map((agentId) => {
       const lead = lookup(origin, agentId);
       return { serverId: sourceHost, agentId, workspaceId: lead?.workspaceId, title: lead?.title };
@@ -70,21 +94,31 @@ export function selectNativeOwnerCards<T extends { isConnected: boolean }>(
   ];
   const visible = (agent: Agent | undefined) =>
     agent && !agent.archivedAt && !agent.internal && !agent.background;
-  const cards = new Map<string, {
-    serverId: string;
-    workspaceId: string;
-    rootAgentId: string;
-    rootWorkspaceId: string;
-    title: string;
-    client: T;
-    permission: PendingPermission;
-  }>();
-  for (const root of roots) {
+  const cards = new Map<
+    string,
+    {
+      serverId: string;
+      workspaceId: string;
+      rootAgentId: string;
+      rootWorkspaceId: string;
+      title: string;
+      client: T;
+      permission: PendingPermission;
+    }
+  >();
+  roots.forEach((root) => {
     const target = sessions[root.serverId];
     const lead = lookup(target, root.agentId);
     const rootWorkspaceId = root.workspaceId;
-    if (!rootWorkspaceId || !target?.client?.isConnected || !lead ||
-      lead.workspaceId !== rootWorkspaceId || !isIndependentLead(lead)) continue;
+    if (
+      !rootWorkspaceId ||
+      !target?.client?.isConnected ||
+      !lead ||
+      lead.workspaceId !== rootWorkspaceId ||
+      !isIndependentLead(lead)
+    )
+      return;
+    const client = target.client;
     const belongs = (id: string) => {
       const visited = new Set<string>();
       let current = id;
@@ -93,42 +127,71 @@ export function selectNativeOwnerCards<T extends { isConnected: boolean }>(
         if (!projectId || visited.has(current) || visited.size >= 64) return false;
         visited.add(current);
         const workspace = target.workspaces?.get(current);
-        if (!workspace?.parentWorkspaceId || workspace.projectId !== projectId ||
-           workspace.workspaceKind !== "worktree" || workspace.workspacePurpose !== "task" ||
-           workspace.archivingAt || workspace.background) return false;
+        if (
+          !workspace?.parentWorkspaceId ||
+          workspace.projectId !== projectId ||
+          workspace.workspaceKind !== "worktree" ||
+          workspace.workspacePurpose !== "task" ||
+          workspace.archivingAt ||
+          workspace.background
+        )
+          return false;
         current = workspace.parentWorkspaceId;
       }
       return true;
     };
-    for (const permission of target.pendingPermissions.values()) {
-      const worker = lookup(target, permission.agentId);
-      const workspaceId = worker?.workspaceId;
-      if (!workspaceId || !belongs(workspaceId) || worker?.provider !== "cursor" ||
-        !new RegExp("^" + uuid + "$", "iu").test(permission.request.id) ||
-        (!nativeOnceAction(permission, "allow") && !nativeOnceAction(permission, "deny"))) continue;
-      const visited = new Set<string>();
-      let id = permission.agentId;
-      while (!visited.has(id)) {
-        visited.add(id);
-        const node = lookup(target, id);
-        if (!node?.workspaceId || !visible(node) || !belongs(node.workspaceId)) break;
-        if (id === root.agentId) {
-          // The current agent's own card already has its usual in-place presentation.
-          if (id !== managerId || permission.agentId !== managerId || root.serverId !== sourceHost) {
-            const key = JSON.stringify([root.serverId, workspaceId, permission.agentId, permission.request.id]);
-            if (cards.has(key)) break;
-            cards.set(key, {
-              serverId: root.serverId, workspaceId, rootAgentId: root.agentId, rootWorkspaceId, title: worker.title || root.title || permission.agentId,
-              client: target.client, permission,
-            });
+    const addCards = () => {
+      for (const permission of target.pendingPermissions.values()) {
+        const worker = lookup(target, permission.agentId);
+        const workspaceId = worker?.workspaceId;
+        if (
+          !workspaceId ||
+          !belongs(workspaceId) ||
+          worker?.provider !== "cursor" ||
+          !new RegExp("^" + uuid + "$", "iu").test(permission.request.id) ||
+          (!nativeOnceAction(permission, "allow") && !nativeOnceAction(permission, "deny"))
+        )
+          continue;
+        const linkedToRoot = () => {
+          const visited = new Set<string>();
+          let id = permission.agentId;
+          while (!visited.has(id)) {
+            visited.add(id);
+            const node = lookup(target, id);
+            if (!node?.workspaceId || !visible(node) || !belongs(node.workspaceId)) return false;
+            if (id === root.agentId) return true;
+            const parent = getParentAddressFromLabels(node.labels, root.serverId);
+            if (parent?.serverId !== root.serverId) break;
+            id = parent.agentId;
           }
-          break;
-        }
-        const parent = getParentAddressFromLabels(node.labels, root.serverId);
-        if (parent?.serverId !== root.serverId) break;
-        id = parent.agentId;
+          return false;
+        };
+        if (
+          !linkedToRoot() ||
+          (root.agentId === managerId &&
+            permission.agentId === managerId &&
+            root.serverId === sourceHost)
+        )
+          continue;
+        const key = JSON.stringify([
+          root.serverId,
+          workspaceId,
+          permission.agentId,
+          permission.request.id,
+        ]);
+        if (cards.has(key)) continue;
+        cards.set(key, {
+          serverId: root.serverId,
+          workspaceId,
+          rootAgentId: root.agentId,
+          rootWorkspaceId,
+          title: worker.title || root.title || permission.agentId,
+          client,
+          permission,
+        });
       }
-    }
-  }
+    };
+    addCards();
+  });
   return [...cards.values()];
 }

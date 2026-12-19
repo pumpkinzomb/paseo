@@ -155,6 +155,24 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "both",
     permission: "workspace.write",
   },
+  subscribe_agent: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
+  unsubscribe_agent: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
+  list_agent_subscriptions: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
   get_agent_status: {
     runtimeApproval: "scoped_read",
     group: "orchestration",

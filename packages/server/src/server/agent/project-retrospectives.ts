@@ -139,7 +139,8 @@ export class ProjectRetrospectives {
     if (!record || !isIndependentLead(record) || !record.workspaceId)
       throw new Error("An active independent project Lead is required");
     const workspace = await workspaces.get(record.workspaceId);
-    if (!workspace || workspace.archivedAt) throw new Error("The Lead workspace is not active");
+    if (!workspace?.projectId || workspace.archivedAt)
+      throw new Error("The Lead workspace is not active");
     const project = await projects.get(workspace.projectId);
     if (!project || project.archivedAt) throw new Error("The Lead project is not active");
     return { projectId: project.projectId, workspaceId: workspace.workspaceId };
@@ -152,10 +153,11 @@ export class ProjectRetrospectives {
       throw new Error("Project identity changed");
     return {
       projectId,
-      memory: snapshot.memory.slice(0, 6).map((entry) => ({
-        ...entry,
-        lesson: splitProjectWikiLesson(entry.lesson).lesson,
-      })),
+      memory: snapshot.memory.slice(0, 6).map((entry) =>
+        Object.assign({}, entry, {
+          lesson: splitProjectWikiLesson(entry.lesson).lesson,
+        }),
+      ),
       enabledForThisLead: snapshot.config?.ownerAgentId === agentId && snapshot.config.enabled,
       pendingReview: snapshot.config?.ownerAgentId === agentId && snapshot.pending !== null,
     };
@@ -393,9 +395,9 @@ export class ProjectRetrospectives {
 
   private async runDue(): Promise<void> {
     // Same existing heartbeat; no project data is passed to personal review.
-    await this.deps.reviewPersonalMemory?.().catch(() =>
-      this.deps.logger.warn("Personal memory retrospective deferred or failed"),
-    );
+    await this.deps
+      .reviewPersonalMemory?.()
+      .catch(() => this.deps.logger.warn("Personal memory retrospective deferred or failed"));
     for (const projectId of await this.deps.store.due(this.now())) {
       if (this.stopSignal.signal.aborted) return;
       try {

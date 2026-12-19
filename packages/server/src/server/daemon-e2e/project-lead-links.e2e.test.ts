@@ -1,5 +1,5 @@
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
+import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -36,15 +36,14 @@ async function startLeadDaemon(root: string) {
 }
 
 test("desktop owner links independent leads and the coordinator can discover and prompt them", async () => {
-  const root = await mkdtemp(join(tmpdir(), "paseo-project-leads-e2e-"));
+  const root = await createTempDir("paseo-project-leads-e2e-");
   const cwdA = join(root, "coordinator");
   const cwdB = join(root, "company");
   await Promise.all([mkdir(cwdA), mkdir(cwdB)]);
   const { ctx, runtimeFor } = await startLeadDaemon(root);
   const owner = new DaemonClient({
     url: `ws://127.0.0.1:${ctx.daemon.port}/ws`,
-    localCredential: async () =>
-      (await readFile(join(ctx.daemon.paseoHome, "local-credential"), "utf8")).trim(),
+    socketPath: ctx.daemon.ownerEndpoint,
   });
   const mcp = new Client({ name: "project-leads-test", version: "1" });
   try {
@@ -189,12 +188,12 @@ test("desktop owner links independent leads and the coordinator can discover and
     await mcp.close();
     await owner.close();
     await ctx.cleanup();
-    await rm(root, { recursive: true, force: true });
+    await removeTempDir(root);
   }
 }, 60_000);
 
 test("a bound lead creates a visible independent project lead and that lead can own workers", async () => {
-  const root = await mkdtemp(join(tmpdir(), "paseo-create-project-lead-e2e-"));
+  const root = await createTempDir("paseo-create-project-lead-e2e-");
   const cwdA = join(root, "company");
   const cwdB = join(cwdA, "lead work");
   const cwdC = join(cwdA, "second lead");
@@ -203,8 +202,7 @@ test("a bound lead creates a visible independent project lead and that lead can 
   const { ctx, runtimeFor } = await startLeadDaemon(root);
   const owner = new DaemonClient({
     url: `ws://127.0.0.1:${ctx.daemon.port}/ws`,
-    localCredential: async () =>
-      (await readFile(join(ctx.daemon.paseoHome, "local-credential"), "utf8")).trim(),
+    socketPath: ctx.daemon.ownerEndpoint,
   });
   const clients: Client[] = [];
   const connect = async (name: string, url: string, headers?: Record<string, string>) => {
@@ -525,17 +523,16 @@ test("a bound lead creates a visible independent project lead and that lead can 
     await Promise.allSettled(clients.map((client) => client.close()));
     await owner.close();
     await ctx.cleanup();
-    await rm(root, { recursive: true, force: true });
+    await removeTempDir(root);
   }
 }, 60_000);
 
 test("a personal coordinator can review pending defects after a provider handoff", async () => {
-  const root = await mkdtemp(join(tmpdir(), "neko-coordinator-handoff-"));
+  const root = await createTempDir("neko-coordinator-handoff-");
   const { ctx, runtimeFor } = await startLeadDaemon(root);
   const owner = new DaemonClient({
     url: `ws://127.0.0.1:${ctx.daemon.port}/ws`,
-    localCredential: async () =>
-      (await readFile(join(ctx.daemon.paseoHome, "local-credential"), "utf8")).trim(),
+    socketPath: ctx.daemon.ownerEndpoint,
   });
   const pending = async (id: string, pinned = false) => {
     const server = runtimeFor(id);
@@ -586,6 +583,6 @@ test("a personal coordinator can review pending defects after a provider handoff
   } finally {
     await owner.close();
     await ctx.cleanup();
-    await rm(root, { recursive: true, force: true });
+    await removeTempDir(root);
   }
 }, 60_000);

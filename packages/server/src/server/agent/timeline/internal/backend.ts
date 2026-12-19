@@ -21,6 +21,12 @@ export interface TimelineScope {
   subagentId?: string;
 }
 
+/** Batch descriptor updates returned from an `updateChildren` callback. */
+export interface ChildUpdatePlan<T> {
+  updates: ReadonlyArray<{ subagentId: string; descriptor: ProviderSubagentDescriptor }>;
+  result: T;
+}
+
 export interface TimelineEntry {
   item: AgentTimelineItem;
   /** The provider that wrote the entry. */
@@ -195,6 +201,11 @@ export interface AgentTimelineBackend {
   child(scope: TimelineScope): MaybePromise<TimelineChild | null>;
   /** Stores a child's descriptor, creating its scope when absent. */
   setChild(scope: TimelineScope, descriptor: ProviderSubagentDescriptor): MaybePromise<void>;
+  /** Atomically reads and updates matching non-retired children in one commit. */
+  updateChildren<T>(
+    agentId: string,
+    update: (children: readonly TimelineChild[]) => ChildUpdatePlan<T>,
+  ): MaybePromise<T>;
   attachProviderMessageId(
     scope: TimelineScope,
     clientMessageId: string,
@@ -203,7 +214,9 @@ export interface AgentTimelineBackend {
   ): MaybePromise<AgentTimelineRow | null>;
   /** Updates an existing active user row and returns the fresh revision, without appending. */
   setLeadMessageReaction(
-    scope: TimelineScope, seq: number, reaction: TimelineLeadReaction,
+    scope: TimelineScope,
+    seq: number,
+    reaction: TimelineLeadReaction,
   ): MaybePromise<TimelineHead | null>;
   /** Records a completed turn's metrics on its footer row. Null when the turn has none. */
   stampTurnMetrics(

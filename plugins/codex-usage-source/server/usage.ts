@@ -108,10 +108,14 @@ export async function discover(
     const auth = await readAuth(input, lookup);
     if (auth) {
       const { key, label, verified } = accountIdentity(auth, input);
-      const nativeAccount = verified && scope.kind === "session" &&
-        scope.provider === "codex" && input.route.store === "codex";
+      const nativeAccount =
+        verified &&
+        scope.kind === "session" &&
+        scope.provider === "codex" &&
+        input.route.store === "codex";
       present.push({
-        key, label,
+        key,
+        label,
         harness: harnessLabel(input),
         provider: providerId(input.route.store),
         input: nativeAccount ? { ...input, expectedAccountKey: key } : input,
@@ -170,14 +174,19 @@ function sessionRoutes(
   const env = scope.env;
   const home = lookup.home ?? homedir();
   if (scope.provider === "codex") {
-    if (shouldSuppressLocalCodexAuth(env, scope.launch)) return [];
+    const codexEnv = scope.launch ? { ...env, ...scope.launch.env } : env;
+    const codexHome = scope.launch ? codexEnv.HOME || codexEnv.USERPROFILE || home : home;
+    if (shouldSuppressLocalCodexAuth(codexEnv, scope.launch)) return [];
     return [
       {
-        route: { store: "codex", path: join(env.CODEX_HOME || join(home, ".codex"), "auth.json") },
+        route: {
+          store: "codex",
+          path: join(codexEnv.CODEX_HOME || join(codexHome, ".codex"), "auth.json"),
+        },
       },
     ];
   }
-  if (!scope.model?.startsWith("openai/")) return [];
+  if (scope.model && !scope.model.startsWith("openai/")) return [];
   if (scope.provider === "pi") return [{ route: { store: "pi", path: piAuthPath(lookup) } }];
   if (scope.provider === "opencode")
     return opencodeRoutes(scope.env, lookup.home ?? homedir(), lookup);
@@ -340,11 +349,18 @@ export async function fetchUsage(
 ): Promise<UsageReport> {
   const auth = await readAuth(input, lookup);
   if (!auth) throw new Error("Codex login store no longer exists");
-  if (input.expectedAccountKey) {
-    const identity = accountIdentity(auth, input);
-    if (input.route.store !== "codex" || !identity.verified || identity.key !== input.expectedAccountKey)
-      throw new Error("Codex login changed; verify the agent's account again");
-  }
+  const checkIdentity = () => {
+    if (input.expectedAccountKey) {
+      const identity = accountIdentity(auth, input);
+      if (
+        input.route.store !== "codex" ||
+        !identity.verified ||
+        identity.key !== input.expectedAccountKey
+      )
+        throw new Error("Codex login changed; verify the agent's account again");
+    }
+  };
+  checkIdentity();
   const refreshedBy = providerId(input.route.store);
   if (auth.expires !== undefined && auth.expires <= (lookup.now ?? Date.now)())
     return unavailable({

@@ -1,29 +1,44 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { describe, expect, it, vi } from "vitest";
 import { checkDesktopStartup, runDesktopStartup } from "./desktop-startup";
+
+const desktopSrcDir = path.dirname(fileURLToPath(import.meta.url));
 
 describe("desktop startup", () => {
   it("does not connect to the daemon if update discovery or resume fails", async () => {
     const cause = new Error("Incomplete update handoff");
     const connectServer = vi.fn(async () => {});
-    await expect(checkDesktopStartup(async () => { throw cause; }, connectServer)).resolves.toEqual({
-      ok: false, issue: "installed-update", cause,
+    await expect(
+      checkDesktopStartup(async () => {
+        throw cause;
+      }, connectServer),
+    ).resolves.toEqual({
+      ok: false,
+      issue: "installed-update",
+      cause,
     });
     expect(connectServer).not.toHaveBeenCalled();
   });
 
   it("routes offline or mismatched daemon startup to recovery without exposing the update driver", async () => {
     const update = { driver: "verified" };
-    const connectServer = vi.fn()
+    const connectServer = vi
+      .fn()
       .mockRejectedValueOnce(new Error("Daemon offline"))
       .mockRejectedValueOnce(new Error("Daemon identity mismatch"))
       .mockResolvedValueOnce(undefined);
     for (const message of ["Daemon offline", "Daemon identity mismatch"]) {
       await expect(checkDesktopStartup(async () => update, connectServer)).resolves.toEqual({
-        ok: false, issue: "registered-server", cause: new Error(message),
+        ok: false,
+        issue: "registered-server",
+        cause: new Error(message),
       });
     }
     await expect(checkDesktopStartup(async () => update, connectServer)).resolves.toEqual({
-      ok: true, update,
+      ok: true,
+      update,
     });
   });
 
@@ -77,4 +92,36 @@ describe("desktop startup", () => {
     expect(runCliPassthroughIfRequested).not.toHaveBeenCalled();
     expect(calls).toEqual(["env", "gui"]);
   });
+
+  it("main entry does not statically pull heavy updater, tunnel, protocol, or zod graphs", async () => {
+    const repoRoot = path.resolve(desktopSrcDir, "../../..");
+    const result = await build({
+      absWorkingDir: repoRoot,
+      entryPoints: { main: path.join(desktopSrcDir, "main.ts") },
+      outdir: path.join(desktopSrcDir, "../.tmp-startup-boundary"),
+      bundle: true,
+      splitting: true,
+      format: "esm",
+      platform: "node",
+      target: "node22",
+      conditions: ["source"],
+      write: false,
+      metafile: true,
+      external: ["electron", "bufferutil", "utf-8-validate"],
+      logLevel: "silent",
+    });
+    const entryOutputKey = Object.keys(result.metafile.outputs).find((key) =>
+      key.replaceAll("\\", "/").endsWith("/main.js"),
+    );
+    if (!entryOutputKey) throw new Error("main.js output missing");
+    const graph = collectStaticImportGraph(result.metafile, entryOutputKey);
+    const forbidden = [...graph.inputs, ...graph.externals]
+      .map((entry) => entry.replaceAll("\\", "/"))
+      .filter((input) =>
+        /(?:^zod(?:\/|$)|node_modules\/zod\/|node_modules\/electron-updater\/|persisted-config\.[jt]s$|packages\/server\/(?:dist|src)\/server\/daemon-instance\.[jt]s$|daemon-control\.[jt]s$|@getpaseo\/server\/daemon-control|packages\/client\/|@getpaseo\/client\/|packages\/protocol\/.*\/messages\.[jt]s$|tunnel-transport\.[jt]s$)/.test(
+          input,
+        ),
+      );
+    expect(forbidden).toEqual([]);
+  }, 30_000);
 });

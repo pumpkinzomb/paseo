@@ -295,7 +295,40 @@ async function openForkTabDraft(input: {
   });
 }
 
+export function resolveForkNewWorkspace(input: {
+  serverId: string;
+  agent: ForkAgentSource;
+  draftId: string;
+  /** The host can create a workspace with no project. */
+  hostCreatesWithNoProject: boolean;
+}): { sourceDirectory: string | undefined; route: ReturnType<typeof buildNewWorkspaceRoute> } {
+  const { agent } = input;
+  // The fork starts where the agent is: with no project when its workspace has none.
+  if (agent.projectPlacement === null) {
+    return {
+      sourceDirectory: undefined,
+      route: buildNewWorkspaceRoute({
+        serverId: input.serverId,
+        draftId: input.draftId,
+        noProject: input.hostCreatesWithNoProject,
+      }),
+    };
+  }
+  const sourceDirectory =
+    agent.projectPlacement?.checkout?.cwd?.trim() || agent.cwd.trim() || undefined;
+  return {
+    sourceDirectory,
+    route: buildNewWorkspaceRoute({
+      serverId: input.serverId,
+      sourceDirectory,
+      displayName: agent.projectPlacement?.projectName,
+      projectId: agent.projectPlacement?.projectKey,
+      draftId: input.draftId,
+    }),
+  };
+}
 async function openForkWorkspaceDraft(input: {
+  hostCreatesWithNoProject: boolean;
   prepareForkDraft: () => ReturnType<typeof prepareConversationForkDraft>;
   draftSetup: ReturnType<typeof buildForkDraftSetup>;
   agent: ForkAgentRequest["agent"];
@@ -304,8 +337,12 @@ async function openForkWorkspaceDraft(input: {
 }) {
   const { prepareForkDraft, draftSetup, agent, serverId, push } = input;
   const { draftId } = await prepareForkDraft();
-  const sourceDirectory =
-    agent.projectPlacement?.checkout?.cwd?.trim() || agent.cwd.trim() || undefined;
+  const { sourceDirectory, route } = resolveForkNewWorkspace({
+    agent,
+    serverId,
+    draftId,
+    hostCreatesWithNoProject: input.hostCreatesWithNoProject,
+  });
   if (draftSetup) {
     useWorkspaceDraftSubmissionStore.getState().setDraftSetup({
       draftId,
@@ -313,15 +350,7 @@ async function openForkWorkspaceDraft(input: {
       sourceDirectory,
     });
   }
-  push(
-    buildNewWorkspaceRoute({
-      serverId,
-      sourceDirectory,
-      displayName: agent.projectPlacement?.projectName,
-      projectId: agent.projectPlacement?.projectKey,
-      draftId,
-    }),
-  );
+  push(route);
 }
 
 /**
@@ -339,6 +368,7 @@ export function useForkAgent(
   const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
   const supportsAgentForkContext = useHostFeature(serverId, "agentForkContext") && !readOnly;
 
+  const hostCreatesWithNoProject = useHostFeature(serverId, "projectlessWorkspaces");
   const supportsReplacement = useHostFeature(serverId, "conversationReplacement");
   const supportsUserBranch = useHostFeature(serverId, "agentForkContextBeforeUserMessage");
   return useStableEvent(
@@ -406,6 +436,7 @@ export function useForkAgent(
         }
 
         await openForkWorkspaceDraft({
+          hostCreatesWithNoProject,
           prepareForkDraft,
           draftSetup,
           agent,

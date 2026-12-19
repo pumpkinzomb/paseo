@@ -1,14 +1,16 @@
 import {
   createHostTransportFactory,
+  parseHostTarget,
   type DaemonTransport,
-  type HostTransportOptions,
   type HostTransportSpec,
 } from "@getpaseo/client/node/lean";
 import {
   WSTunnelHandshakeResponseSchema,
   type WSTunnelHandshakeResponse,
 } from "@getpaseo/protocol/messages";
+import { resolveLocalTransportSocketPath } from "../../../daemon/local-transport.js";
 import { buildSshSpawnEnv } from "../../../daemon/ssh-proxy.js";
+
 import type { RoutedBrowserTarget } from "./routed-wire.js";
 
 export type BrowserProxyTarget = HostTransportSpec | RoutedBrowserTarget;
@@ -41,14 +43,10 @@ export class TunnelHandshakeError extends Error {
   }
 }
 
-/** Returns the desktop-managed daemon's local credential when `listen` is that daemon. */
-export type LocalCredentialReader = NonNullable<HostTransportOptions["localCredential"]>;
-
 export interface OpenTunnelWireInput {
   target: BrowserProxyTarget;
   ticket: string;
   timeoutMs?: number;
-  localCredential?: LocalCredentialReader;
 }
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
@@ -203,6 +201,24 @@ function openTunnelOnTransport(
   });
 }
 
+export async function resolveTunnelTarget(
+  target: HostTransportSpec,
+  resolvePipePath: typeof resolveLocalTransportSocketPath = resolveLocalTransportSocketPath,
+): Promise<HostTransportSpec> {
+  if (typeof target === "string") return target;
+  const parsed = parseHostTarget(target.via);
+  if (parsed.kind !== "socket" || !parsed.socketPath || !parsed.description.startsWith("pipe://")) {
+    return target;
+  }
+  const refreshed = await resolvePipePath({
+    transportType: "pipe",
+    transportPath: parsed.socketPath,
+    ...(target.originServerId ? { serverId: target.originServerId } : {}),
+  });
+  if (refreshed === parsed.socketPath) return target;
+  return { ...target, via: `pipe://${refreshed}` };
+}
+
 export async function openTunnelWireConnection(
   input: OpenTunnelWireInput,
 ): Promise<TunnelWireConnection> {
@@ -210,10 +226,10 @@ export async function openTunnelWireConnection(
   if (isRoutedBrowserTarget(input.target)) {
     throw new Error("Routed targets require the registered host channel");
   }
-  const transport = createHostTransportFactory(input.target, undefined, {
+  const target = await resolveTunnelTarget(input.target);
+  const transport = createHostTransportFactory(target, undefined, {
     sshEnv: buildSshSpawnEnv(),
     connectTimeoutMs: timeoutMs,
-    ...(input.localCredential ? { localCredential: input.localCredential } : {}),
   })({ url: TRANSPORT_URL });
   return await openTunnelOnTransport(transport, { ticket: input.ticket, timeoutMs });
 }

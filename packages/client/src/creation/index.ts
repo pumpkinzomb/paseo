@@ -56,8 +56,10 @@ export class CreationClient {
   createAgent(input: CreateAgentRequestOptions): Promise<CreationResult> {
     const { onEvent, ...request } = input;
     return this.start("agent", request, onEvent, () => {
-      if (request.independentProjectLead) throw new Error("This host cannot create an independent project lead.");
-      if (request.delegationProjectId) throw new Error("Update the host to use owner-approved project workers.");
+      if (request.independentProjectLead)
+        throw new Error("This host cannot create an independent project lead.");
+      if (request.delegationProjectId)
+        throw new Error("Update the host to use owner-approved project workers.");
       return this.legacyAgent(request);
     });
   }
@@ -67,8 +69,12 @@ export class CreationClient {
       if (request.workspaceId || request.agent?.agentId)
         throw new Error("Update the host to use caller-selected creation IDs.");
       const { agent, ...workspaceInput } = request;
-      const sourceCwd =
-        request.source.kind === "directory" ? request.source.path : request.source.cwd;
+      let sourceCwd: string | undefined;
+      if (request.source.kind === "directory") {
+        sourceCwd = request.source.path;
+      } else if (request.source.kind === "worktree") {
+        sourceCwd = request.source.cwd;
+      }
       const relativeCwd =
         agent && sourceCwd ? relativeDirectory(agent.config!.cwd, sourceCwd) : undefined;
       const workspace = await this.deps.legacyWorkspace(workspaceInput);
@@ -85,9 +91,13 @@ export class CreationClient {
         error: null,
       });
       if (!agent) return workspace;
-      const cwd = `${workspace.workspace.workspaceDirectory!.replace(/[\\/]+$/, "")}${
-        relativeCwd ?? relativeDirectory(agent.config!.cwd, workspace.workspace.projectRootPath)
-      }`;
+      const cwd =
+        request.source.kind === "managed_directory"
+          ? workspace.workspace.workspaceDirectory!
+          : `${workspace.workspace.workspaceDirectory!.replace(/[\\/]+$/, "")}${
+              relativeCwd ??
+              relativeDirectory(agent.config!.cwd, workspace.workspace.projectRootPath ?? "")
+            }`;
       const created = await this.legacyAgent({
         ...agent,
         config: { ...agent.config!, cwd },

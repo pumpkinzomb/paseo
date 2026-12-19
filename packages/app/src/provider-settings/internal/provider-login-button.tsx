@@ -193,7 +193,7 @@ export function ProviderLoginButton({
             isWorkspaceFocused
             isPaneFocused
             onOpenFileExplorer={ignore}
-            onOpenWorkspaceFile={ignore}
+            onOpenPath={ignore}
             onTerminalExit={isMuse ? onRefresh : exited}
           />
         </AdaptiveModalSheet>

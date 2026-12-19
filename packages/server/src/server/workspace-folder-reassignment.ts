@@ -23,8 +23,8 @@ export async function reassignWorkspaceFolder(input: {
   const previous = reassignmentLanes.get(input.workspaces) ?? Promise.resolve();
   const operation = previous.then(() => reassign(input));
   const lane = operation.then(
-    () => {},
-    () => {},
+    () => undefined,
+    () => undefined,
   );
   reassignmentLanes.set(input.workspaces, lane);
   try {
@@ -42,44 +42,49 @@ async function reassign(input: Parameters<typeof reassignWorkspaceFolder>[0]): P
       throw new Error("Workspace folder change no longer permitted.");
   };
   allowed();
-  const workspace = await workspaces.get(workspaceId);
-  if (!workspace || workspace.archivedAt || workspace.cwd !== expectedCwd) {
-    throw new Error("This workspace changed. Reopen Files before choosing a folder.");
+  async function resolveUnsharedProject() {
+    const workspace = await workspaces.get(workspaceId);
+    if (!workspace || workspace.archivedAt || workspace.cwd !== expectedCwd) {
+      throw new Error("This workspace changed. Reopen Files before choosing a folder.");
+    }
+    if (
+      workspace.kind !== "directory" ||
+      workspace.worktreeRoot ||
+      workspace.parentWorkspaceId ||
+      workspace.workspacePurpose ||
+      workspace.managedDependencyPreparation ||
+      workspace.externalTaskPlacement ||
+      workspace.leadAssociation
+    ) {
+      throw new Error(
+        "This workspace has Git or other path bindings that cannot safely be reassigned.",
+      );
+    }
+    const project = workspace.projectId ? await projects.get(workspace.projectId) : null;
+    const allWorkspaces = await workspaces.listAll();
+    if (
+      !project ||
+      project.archivedAt ||
+      project.kind !== "non_git" ||
+      project.rootPath !== expectedCwd ||
+      project.projectStorageLocations ||
+      allWorkspaces.some(
+        (item) => item.projectId === project.projectId && item.workspaceId !== workspaceId,
+      )
+    ) {
+      throw new Error(
+        "This project shares its working folder with other workspaces or storage settings.",
+      );
+    }
+    return { project, allWorkspaces };
   }
-  if (
-    workspace.kind !== "directory" ||
-    workspace.worktreeRoot ||
-    workspace.parentWorkspaceId ||
-    workspace.workspacePurpose ||
-    workspace.managedDependencyPreparation ||
-    workspace.externalTaskPlacement ||
-    workspace.leadAssociation
-  ) {
-    throw new Error(
-      "This workspace has Git or other path bindings that cannot safely be reassigned.",
-    );
-  }
-  const project = await projects.get(workspace.projectId);
-  const allWorkspaces = await workspaces.listAll();
-  if (
-    !project ||
-    project.archivedAt ||
-    project.kind !== "non_git" ||
-    project.rootPath !== expectedCwd ||
-    project.projectStorageLocations ||
-    allWorkspaces.some(
-      (item) => item.projectId === project.projectId && item.workspaceId !== workspaceId,
-    )
-  ) {
-    throw new Error(
-      "This project shares its working folder with other workspaces or storage settings.",
-    );
-  }
+  const { project, allWorkspaces } = await resolveUnsharedProject();
   await stat(expectedCwd).then(
     (entry) => {
       if (entry.isDirectory()) {
         throw new Error("The old working folder still exists. Retry opening it instead.");
       }
+      return undefined;
     },
     (error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
@@ -95,21 +100,24 @@ async function reassign(input: Parameters<typeof reassignWorkspaceFolder>[0]): P
   ) {
     throw new Error("That folder is already registered to another project or workspace.");
   }
-  // Directory projects must not quietly become Git checkouts (including nested paths).
-  let candidate = next;
-  while (true) {
-    const hasGitMetadata = await lstat(resolve(candidate, ".git")).then(
-      () => true,
-      (error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error;
-        return false;
-      },
-    );
-    if (hasGitMetadata) throw new Error("Choose a folder that is not inside a Git checkout.");
-    const parent = resolve(candidate, "..");
-    if (parent === candidate) break;
-    candidate = parent;
+  async function checkGitAncestry() {
+    // Directory projects must not quietly become Git checkouts (including nested paths).
+    let candidate = next;
+    while (true) {
+      const hasGitMetadata = await lstat(resolve(candidate, ".git")).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return false;
+        },
+      );
+      if (hasGitMetadata) throw new Error("Choose a folder that is not inside a Git checkout.");
+      const parent = resolve(candidate, "..");
+      if (parent === candidate) break;
+      candidate = parent;
+    }
   }
+  await checkGitAncestry();
   const records = await agents.listByWorkspace(workspaceId);
   if (
     (await input.hasTerminal(expectedCwd)) ||
@@ -190,14 +198,26 @@ async function reassign(input: Parameters<typeof reassignWorkspaceFolder>[0]): P
         rollbackErrors.push(failure);
       }
     }
-    for (const record of written.reverse()) {
-      try { await agents.upsert(record); }
-      catch (failure) { rollbackErrors.push(failure); }
+    for (const record of written.toReversed()) {
+      try {
+        await agents.upsert(record);
+      } catch (failure) {
+        rollbackErrors.push(failure);
+      }
     }
     if (rollbackErrors.length) {
-      throw new AggregateError([error, ...rollbackErrors], "Workspace folder change failed and rollback was incomplete.");
+      const failures = [error, ...rollbackErrors];
+      throw folderRollbackFailure(failures, error);
     }
     throw error;
   }
   return next;
+}
+
+function folderRollbackFailure(failures: unknown[], cause: unknown) {
+  return new AggregateError(
+    failures,
+    "Workspace folder change failed and rollback was incomplete.",
+    { cause },
+  );
 }

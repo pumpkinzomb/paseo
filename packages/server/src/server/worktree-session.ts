@@ -1,5 +1,6 @@
 import { persistedAutonomousDependencyFailure } from "./autonomous-task-dependencies.js";
 import { commandRunHook } from "./command-run-hook.js";
+import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import type { PluginLifecycle } from "./plugins/lifecycle/index.js";
 import type { Logger } from "pino";
 import { basename } from "node:path";
@@ -33,7 +34,9 @@ import { toCheckoutError } from "./checkout-git-utils.js";
 import type {
   CreatePaseoWorktreeInput,
   CreatePaseoWorktreeResult,
+  FirstAgentSelection,
 } from "./paseo-worktree-service.js";
+import type { WorkspaceArchive } from "./workspace-archive/index.js";
 import type { ArchiveDependencies } from "./workspace-archive-service.js";
 import { toWireError } from "./wire-error.js";
 import {
@@ -66,6 +69,7 @@ interface CreatePaseoWorktreeInBackgroundDependencies {
   sessionLogger: Logger;
   terminalManager: TerminalManager | null;
   scriptRuntimeStore: WorkspaceScriptRuntimeStore | null;
+  projectConfigStore: Pick<ProjectConfigStore, "read">;
   getDaemonTcpPort: (() => number | null) | null;
   getDaemonTcpHost: (() => string | null) | null;
   onScriptsChanged: ((workspaceId: string, workspaceDirectory: string) => void) | null;
@@ -79,6 +83,7 @@ interface CreatePaseoWorktreeWorkflowDependencies extends CreatePaseoWorktreeInB
   autoNameWorkspaceBranchForFirstAgent: (input: {
     workspace: PersistedWorkspaceRecord;
     firstAgentContext: FirstAgentContext;
+    firstAgentSelection?: FirstAgentSelection;
   }) => void;
   startWorkspaceSetup?: (workspaceId: string, operation: WorkspaceSetupOperation) => void;
   assertWorkspaceAutomationAllowed?: (workspaceId: string) => Promise<void>;
@@ -200,9 +205,12 @@ export async function handlePaseoWorktreeArchiveRequest(
     emit: EmitSessionMessage;
     workspaceGitService: Pick<
       WorkspaceGitService,
-      "getSnapshot" | "listWorktrees" | "invalidateWorktrees"
+      "listWorktrees" | "invalidateWorktrees" | "scheduleRefreshForCwd"
     >;
     emitWorkspaceUpdatesForWorkspaceIds: (workspaceIds: Iterable<string>) => Promise<void>;
+    workspaceArchive?: WorkspaceArchive;
+    // COMPAT(workspaceArchiveWarnings): added in v0.22.0, remove after 2027-06-15 once client floor >= v0.22.0.
+    skipBuiltInChecks?: boolean;
   },
   msg: Extract<SessionInboundMessage, { type: "paseo_worktree_archive_request" }>,
 ): Promise<void> {
@@ -217,6 +225,7 @@ export async function handlePaseoWorktreeArchiveRequest(
       workspaceId: msg.workspaceId,
       scope: msg.scope,
       force: msg.force,
+      skipBuiltInChecks: dependencies.skipBuiltInChecks,
     });
     if (!result.ok) {
       dependencies.emit({
@@ -224,6 +233,7 @@ export async function handlePaseoWorktreeArchiveRequest(
         payload: {
           success: false,
           removedAgents: result.removedAgents,
+          ...(result.warnings ? { warnings: result.warnings } : {}),
           error: {
             code: result.code,
             message: result.message,
@@ -379,6 +389,7 @@ export async function createPaseoWorktreeWorkflow(
       dependencies.autoNameWorkspaceBranchForFirstAgent({
         workspace,
         firstAgentContext: input.firstAgentContext,
+        firstAgentSelection: input.firstAgentSelection,
       });
     }
     void dependencies.warmWorkspaceGitData(workspace).catch((error) => {
@@ -616,13 +627,16 @@ export async function runWorktreeSetupInBackground(
         const workspaceCwd = options.workspaceCwd ?? worktree.worktreePath;
         const configuredCommands = options.requireManagedDependencies
           ? []
-          : await getWorktreeSetupCommands(workspaceCwd);
+          : await getWorktreeSetupCommands({
+              repoRoot: workspaceCwd,
+              projectConfigStore: dependencies.projectConfigStore,
+            });
         // The tracked Paseo setup command opts managed tasks into the
         // native dependency route, not a shell install over an unowned tree.
         const prepareProjectInDaemon =
           options.managedProjectSetup &&
           configuredCommands[0] === "node ./scripts/prepare-worktree-for-development.mjs";
-        if (options.requireManagedDependencies || prepareProjectInDaemon) {
+        const ensureManagedDependencies = async () => {
           if (
             !dependencies.prepareTaskDependencies ||
             !dependencies.assertTaskRuntimeReady ||
@@ -634,7 +648,9 @@ export async function runWorktreeSetupInBackground(
           )
             throw new Error("Task setup requires a verified managed dependency receipt");
           await dependencies.assertTaskRuntimeReady(workspaceId);
-        }
+        };
+        if (options.requireManagedDependencies || prepareProjectInDaemon)
+          await ensureManagedDependencies();
         const setupCommands = prepareProjectInDaemon
           ? configuredCommands.slice(1)
           : configuredCommands;
@@ -654,6 +670,7 @@ export async function runWorktreeSetupInBackground(
             commands: setupCommands,
             worktreePath: workspaceCwd,
             branchName: worktree.branchName,
+            projectConfigStore: dependencies.projectConfigStore,
             repoRootPath: options.repoRoot,
             runtimeEnv,
             signal,
@@ -675,6 +692,7 @@ export async function runWorktreeSetupInBackground(
           workspaceCwd,
           runtimeEnv,
           terminalManager: dependencies.terminalManager,
+          projectConfigStore: dependencies.projectConfigStore,
           logger: dependencies.sessionLogger,
         });
       }

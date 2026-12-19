@@ -1,3 +1,4 @@
+import { readPaseoConfig } from "../utils/paseo-config-file.js";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -11,12 +12,7 @@ import { lstat, link, mkdir, open, readdir, realpath, rename, unlink } from "nod
 import path from "node:path";
 import { z } from "zod";
 import type { TerminalManager } from "../terminal/terminal-manager.js";
-import {
-  getScriptConfigs,
-  isServiceScript,
-  readPaseoConfig,
-  type ServiceScriptConfig,
-} from "../utils/worktree.js";
+import { getScriptConfigs, isServiceScript, type ServiceScriptConfig } from "../utils/worktree.js";
 import { writtenDuringThisBoot } from "./pid-lock.js";
 import type { ServiceProxySubsystem } from "./service-proxy.js";
 import { adoptWorkspaceServicePort } from "./workspace-service-port-registry.js";

@@ -130,7 +130,8 @@ export function WorkspaceNewTabMenuContent({
       serverId,
       hostLabel,
       workspaceId,
-      workspaceLabel: workspace?.title ?? workspace?.name ?? workspace?.projectDisplayName,
+      workspaceLabel:
+        workspace?.title ?? workspace?.name ?? workspace?.projectDisplayName ?? undefined,
       cwd: workspace?.workspaceDirectory,
     });
   }, [hostLabel, serverId, workspace, workspaceId]);

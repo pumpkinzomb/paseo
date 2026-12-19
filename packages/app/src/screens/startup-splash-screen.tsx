@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { useTranslation } from "react-i18next";
+import { openBugReport } from "@/utils/bug-report";
 import { openExternalUrl } from "@/utils/open-external-url";
 import BookOpen from "lucide-react-native/icons/book-open";
 import Copy from "lucide-react-native/icons/copy";
@@ -23,14 +24,9 @@ interface StartupSplashScreenProps {
   };
 }
 
-const GITHUB_ISSUE_URL = "https://github.com/getpaseo/paseo/issues/new";
 const DOCS_URL = "https://paseo.sh/docs";
 
 const LOGO_SIZE = isNative ? 182 : 96;
-
-function openGithubIssue(): void {
-  void openExternalUrl(GITHUB_ISSUE_URL);
-}
 
 function openDocs(): void {
   void openExternalUrl(DOCS_URL);
@@ -263,7 +259,7 @@ export function StartupSplashScreen({ bootstrapState }: StartupSplashScreenProps
             <Button variant="secondary" leftIcon={copyIcon} onPress={handleCopyLogs}>
               Copy logs
             </Button>
-            <Button variant="outline" leftIcon={warningIcon} onPress={openGithubIssue}>
+            <Button variant="outline" leftIcon={warningIcon} onPress={openBugReport}>
               Open GitHub issue
             </Button>
             <Button variant="outline" leftIcon={bookIcon} onPress={openDocs}>

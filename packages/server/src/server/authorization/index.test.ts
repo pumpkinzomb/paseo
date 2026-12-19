@@ -97,6 +97,7 @@ describe("SessionAuthorization", () => {
       "agent.timeline.set_subscription.request",
       "send_agent_message_request",
       "workspace.recovery.inspect.request",
+      "workspace.archive.inspect.request",
       "workspace.recovery.restore.request",
       "archive_workspace_request",
       "cancel_agent_request",
@@ -115,6 +116,7 @@ describe("SessionAuthorization", () => {
       "agent.timeline.set_subscription.response",
       "send_agent_message_response",
       "workspace.recovery.inspect.response",
+      "workspace.archive.inspect.response",
       "workspace.recovery.restore.response",
       "archive_workspace_response",
       "cancel_agent_response",
@@ -235,15 +237,25 @@ describe("SessionAuthorization", () => {
 
 test("exact-agent Gmail diagnosis requires daemon.manage; agent or workspace access does not authorize it", () => {
   const request = {
-    type: "plugin.rpc.invoke.request", pluginId: "external-connections",
-    method: "google.gmail.diagnose", requestId: "gmail-check",
+    type: "plugin.rpc.invoke.request",
+    pluginId: "external-connections",
+    method: "google.gmail.diagnose",
+    requestId: "gmail-check",
     input: { agentId: "00000000-0000-4000-8000-000000000001", verify: true },
   } as const;
   const response = {
     type: "plugin.rpc.invoke.response",
-    payload: { requestId: "gmail-check", output: { stage: "ready", route: "google-mcp", verification: "passed" } },
+    payload: {
+      requestId: "gmail-check",
+      output: { stage: "ready", route: "google-mcp", verification: "passed" },
+    },
   } as const;
-  for (const permissions of [[], ["daemon.read"], ["workspace.read", "workspace.write"], ["hub.execute"]] as const) {
+  for (const permissions of [
+    [],
+    ["daemon.read"],
+    ["workspace.read", "workspace.write"],
+    ["hub.execute"],
+  ] as const) {
     const limited = new SessionAuthorization(permissions);
     expect(limited.allowsInbound(request)).toBe(false);
     expect(limited.allowsOutbound(response)).toBe(false);

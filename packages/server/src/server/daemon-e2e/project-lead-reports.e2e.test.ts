@@ -35,11 +35,9 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
     return { server, bindings };
   }
   async function owner(server: TestPaseoDaemon) {
-    const client = createHostClient(`127.0.0.1:${server.port}`, {
+    const client = createHostClient(server.ownerEndpoint!, {
       clientId: randomUUID(),
       reconnect: { enabled: false },
-      localCredential: async () =>
-        (await readFile(join(server.paseoHome, "local-credential"), "utf8")).trim(),
     });
     cleanups.push(() => client.close());
     await client.connect();
@@ -121,7 +119,7 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
     const unlinked = await mcp(worker.bindings.pop()!);
     await expect(
       mcp({
-        url: `http://127.0.0.1:${worker.server.port}/mcp/agents?callerAgentId=${subordinate.id}`,
+        url: `http://127.0.0.1:${worker.server.port}/_internal/mcp/agents`,
       }),
     ).rejects.toThrow(/Unauthorized/);
     const report = {

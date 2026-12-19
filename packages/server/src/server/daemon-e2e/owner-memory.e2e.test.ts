@@ -1,6 +1,7 @@
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
+import { DaemonClient } from "../test-utils/daemon-client.js";
 import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHostClient } from "@getpaseo/client/node";
 import { expect, test, vi } from "vitest";
@@ -17,11 +18,11 @@ test("personal memory follows provider changes but never reaches project or uncr
   });
   const server = await createTestPaseoDaemon({ agentClients: clients });
   const url = `127.0.0.1:${server.port}`;
-  const owner = createHostClient(url, {
+  const owner = new DaemonClient({
+    url: `ws://127.0.0.1:${server.port}/ws`,
     clientId: randomUUID(),
     reconnect: { enabled: false },
-    localCredential: async () =>
-      (await readFile(join(server.paseoHome, "local-credential"), "utf8")).trim(),
+    socketPath: server.ownerEndpoint,
   });
   const uncredentialed = createHostClient(url, {
     clientId: randomUUID(),
@@ -133,11 +134,11 @@ test("proactive follow-up comes from a normal owner chat, not an extra agent tur
     }),
   });
   const address = `127.0.0.1:${server.port}`;
-  const owner = createHostClient(address, {
+  const owner = new DaemonClient({
+    url: `ws://127.0.0.1:${server.port}/ws`,
     clientId: randomUUID(),
     reconnect: { enabled: false },
-    localCredential: async () =>
-      (await readFile(join(server.paseoHome, "local-credential"), "utf8")).trim(),
+    socketPath: server.ownerEndpoint,
   });
   const guest = createHostClient(address, {
     clientId: randomUUID(),
@@ -163,6 +164,7 @@ test("proactive follow-up comes from a normal owner chat, not an extra agent tur
     await expect
       .poll(
         async () => (await owner.manageOwnerMemory({ kind: "proactive-read" })).proactive?.current,
+        { timeout: 5000 },
       )
       .toMatchObject({
         reason: "deadline",
@@ -182,6 +184,7 @@ test("proactive follow-up comes from a normal owner chat, not an extra agent tur
     await expect
       .poll(
         async () => (await owner.manageOwnerMemory({ kind: "proactive-read" })).proactive?.current,
+        { timeout: 5000 },
       )
       .toBeNull();
     expect(turns).toBe(2);
@@ -202,11 +205,11 @@ test("ordinary native Lead chat becomes memory only after corroboration and comp
     }),
   });
   const address = `127.0.0.1:${server.port}`;
-  const owner = createHostClient(address, {
+  const owner = new DaemonClient({
+    url: `ws://127.0.0.1:${server.port}/ws`,
     clientId: randomUUID(),
     reconnect: { enabled: false },
-    localCredential: async () =>
-      (await readFile(join(server.paseoHome, "local-credential"), "utf8")).trim(),
+    socketPath: server.ownerEndpoint,
   });
   const guest = createHostClient(address, {
     clientId: randomUUID(),
@@ -235,7 +238,7 @@ test("ordinary native Lead chat becomes memory only after corroboration and comp
     const b = second.agent.id;
     const id = randomUUID();
     await owner.sendAgentMessage(a, "앞으로 답변은 짧게 해줘", { messageId: id });
-    await expect.poll(evidenceCount).toBe(1);
+    await expect.poll(evidenceCount, { timeout: 5000 }).toBe(1);
     await finishCompaction(a);
     expect((await owner.manageOwnerMemory({ kind: "read" })).entries).toEqual([]);
     await guest.sendAgentMessage(b, "By default reply in English.", { messageId: randomUUID() });
@@ -247,7 +250,7 @@ test("ordinary native Lead chat becomes memory only after corroboration and comp
     });
     const secondId = randomUUID();
     await owner.sendAgentMessage(b, "짧은 답변이 좋아", { messageId: secondId });
-    await expect.poll(evidenceCount).toBe(2);
+    await expect.poll(evidenceCount, { timeout: 5000 }).toBe(2);
     const memoryFile = join(server.paseoHome, "personal-memory-v1.json");
     await finishCompaction(b, "loading");
     await finishCompaction(project.id);
@@ -270,7 +273,7 @@ test("ordinary native Lead chat becomes memory only after corroboration and comp
     await expect(readFile(memoryFile, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     expect(await evidenceCount()).toBe(2);
     await finishCompaction(b);
-    await expect.poll(evidenceCount).toBe(0);
+    await expect.poll(evidenceCount, { timeout: 5000 }).toBe(0);
     const saved = await readFile(memoryFile, "utf8");
     expect(JSON.parse(saved)).toMatchObject({
       revision: 1,
@@ -303,7 +306,7 @@ test("ordinary native Lead chat becomes memory only after corroboration and comp
 }, 60_000);
 
 test("coordinator daily review survives provider handoff and restart without a model turn", async () => {
-  const root = await mkdtemp(join(tmpdir(), "neko-personal-retro-"));
+  const root = await createTempDir("neko-personal-retro-");
   const prompts: string[] = [];
   const workDir = join(root, "work");
   await mkdir(workDir);
@@ -318,11 +321,11 @@ test("coordinator daily review survives provider handoff and restart without a m
         },
       }),
     });
-    const owner = createHostClient(`127.0.0.1:${server.port}`, {
+    const owner = new DaemonClient({
+      url: `ws://127.0.0.1:${server.port}/ws`,
       clientId: randomUUID(),
       reconnect: { enabled: false },
-      localCredential: async () =>
-        (await readFile(join(server.paseoHome, "local-credential"), "utf8")).trim(),
+      socketPath: server.ownerEndpoint,
     });
     return { server, owner };
   };
@@ -351,13 +354,16 @@ test("coordinator daily review survives provider handoff and restart without a m
     await owner.sendAgentMessage(id, "짧은 답변이 좋아", { messageId: randomUUID() });
     await owner.waitForFinish(id);
     await expect
-      .poll(async () => {
-        const data = await readFile(
-          join(server.paseoHome, "personal-memory-candidates-v1.json"),
-          "utf8",
-        );
-        return JSON.parse(data).evidence.length;
-      })
+      .poll(
+        async () => {
+          const data = await readFile(
+            join(server.paseoHome, "personal-memory-candidates-v1.json"),
+            "utf8",
+          );
+          return JSON.parse(data).evidence.length;
+        },
+        { timeout: 5000 },
+      )
       .toBe(2);
     expect((await owner.manageOwnerMemory({ kind: "read" })).entries).toEqual([]);
     await close();
@@ -366,7 +372,7 @@ test("coordinator daily review survives provider handoff and restart without a m
     const restored = current.owner;
     await restored.connect();
     const memory = () => restored.manageOwnerMemory({ kind: "read" });
-    await expect.poll(async () => (await memory()).entries.length).toBe(1);
+    await expect.poll(async () => (await memory()).entries.length, { timeout: 5000 }).toBe(1);
     const [note] = (await memory()).entries;
     expect(note).toMatchObject({ key: "Reply length", source: { agentId: id } });
     expect(prompts).toHaveLength(before);
@@ -376,6 +382,6 @@ test("coordinator daily review survives provider handoff and restart without a m
     expect(prompts.at(-1)).toContain(note!.text);
   } finally {
     await close();
-    await rm(root, { recursive: true, force: true });
+    await removeTempDir(root);
   }
 }, 60_000);

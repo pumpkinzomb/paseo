@@ -30,7 +30,10 @@ function matchesAgentTitle(query: string, title: string | null, id: string) {
   return title.split(/·|[()]/u).some((part) => matches(query, part));
 }
 
-type CursorPage<T> = { entries: T[]; pageInfo: { nextCursor: string | null } };
+interface CursorPage<T> {
+  entries: T[];
+  pageInfo: { nextCursor: string | null };
+}
 async function allPages<T>(fetch: (cursor?: string) => Promise<CursorPage<T>>) {
   const output: T[] = [];
   const seen = new Set<string>();
@@ -64,16 +67,16 @@ async function resolveDestination(
   const projects = [...new Set(projectRows.map((w) => w.projectId))];
   if (projects.length !== 1) return null;
   const [projectId] = projects;
+  if (!projectId) return null;
   if (intent.action.startsWith("workspace.files.") || intent.action === "workspace.script.start") {
-    const matchesWorkspace = projectRows.filter(
-      (w) =>
-        !w.background &&
-        (intent.projectDefaultTarget
-          ? !w.parentWorkspaceId && w.workspaceKind !== "worktree"
-          : intent.exactTarget
-            ? w.id === intent.target
-            : matches(intent.target, w.title, w.name, w.id)),
-    );
+    const matchesWorkspace = projectRows.filter((w) => {
+      if (w.background) return false;
+      if (intent.projectDefaultTarget)
+        return !w.parentWorkspaceId && w.workspaceKind !== "worktree";
+      return intent.exactTarget
+        ? w.id === intent.target
+        : matches(intent.target, w.title, w.name, w.id);
+    });
     if (matchesWorkspace.length !== 1) return null;
     return {
       destinationServerId: serverId,
@@ -228,7 +231,9 @@ export async function grantConnectedOwnerChat(input: {
           ),
         );
         if (exact.length !== issued.grants.length || revoked.some((ok) => !ok))
-          throw Error("작업 위임은 반영하지 않았어. 대상에서 발급된 권한은 만료돼.");
+          throw Error("작업 위임은 반영하지 않았어. 대상에서 발급된 권한은 만료돼.", {
+            cause: error,
+          });
         throw error;
       }
     },

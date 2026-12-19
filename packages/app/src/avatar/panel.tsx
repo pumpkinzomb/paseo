@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
-import { ContactRound, Settings2 } from "lucide-react-native";
+import ContactRound from "lucide-react-native/icons/contact-round";
+import Settings2 from "lucide-react-native/icons/settings-2";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import invariant from "tiny-invariant";
@@ -35,7 +36,8 @@ function AvatarPanel() {
 }
 function ActiveAvatarPanel() {
   const { t } = useTranslation();
-  const { serverId, workspaceId, target, retargetCurrentTab } = usePaneContext();
+  const { workspace, target, retargetCurrentTab } = usePaneContext();
+  const { serverId, workspaceId } = workspace;
   invariant(target.kind === "avatar", "AvatarPanel requires avatar target");
   const [settings, setSettings] = useState(false);
   const measurePortrait = useCallback((event: LayoutChangeEvent) => {

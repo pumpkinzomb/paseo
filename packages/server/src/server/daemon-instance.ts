@@ -90,7 +90,6 @@ export async function assertNoInstalledMaintenanceTerminals(home: string) {
   }
 }
 
-
 const killTree = (pid: number, signal: string): Promise<void> =>
   new Promise((resolve, reject) =>
     treeKill(pid, signal, (error) => {
@@ -109,23 +108,25 @@ export {
   ensurePrivateDirectory,
   isSameDaemonInstance,
   readDaemonInstance,
-  readLocalCredentialForTarget,
   resolvePaseoHome,
   waitForDaemonReady,
   type DaemonInstance,
 } from "./daemon-files.js";
 // Shared with trusted installed maintenance only; no renderer or RPC registration.
-export { acquirePidLock, getPidLockInfo, releasePidLock, startPidLockHeartbeat } from "./pid-lock.js";
+export {
+  acquirePidLock,
+  getPidLockInfo,
+  releasePidLock,
+  startPidLockHeartbeat,
+} from "./pid-lock.js";
 export {
   INSTALLED_MAINTENANCE_TRUST,
   verifyInstalledMaintenanceContinuation,
   type InstalledMaintenanceMarker,
 } from "./installed-maintenance-continuation.js";
 export { daemonLaunchEnvironment } from "./config-environment.js";
-export {
-  TerminalCleanupNotConfirmedError,
-  retryUnconfirmedTerminalCleanup,
-} from "../terminal/terminal-worker-reaper.js";
+export { TerminalCleanupNotConfirmedError } from "../terminal/terminal-cleanup-error.js";
+export { retryUnconfirmedTerminalCleanup } from "../terminal/terminal-worker-reaper.js";
 
 export function daemonLogPath(home: string): string {
   try {

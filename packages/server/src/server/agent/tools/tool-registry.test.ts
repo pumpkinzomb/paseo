@@ -1,5 +1,5 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ProjectRegistry, WorkspaceRegistry } from "../../workspace-registry.js";
 import { OwnerDelegatedOperationControl } from "../owner-delegated-operation-control.js";
@@ -15,6 +15,7 @@ import type { AgentStorage } from "../agent-storage.js";
 import type { ProviderSnapshotManager } from "../provider-snapshot-manager.js";
 import type { BrowserToolsBroker } from "../../browser-tools/broker.js";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
+import { createTestProjectConfigStore } from "../../../test-utils/project-config-store.js";
 import { createPaseoToolCatalog, type PaseoToolHostDependencies } from "./paseo-tools.js";
 
 function createMinimalDeps(
@@ -69,6 +70,7 @@ function createMinimalDeps(
     agentManager,
     agentStorage,
     providerSnapshotManager,
+    projectConfigStore: createTestProjectConfigStore(),
     browserToolsBroker,
     changeRequestWatches,
     logger: pino({ level: "silent" }),
@@ -287,8 +289,10 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
 });
 
 test("assigned scratch worker reads fresh original files through the authenticated local MCP tool", async (t) => {
-  const folder = await mkdtemp(join(await realpath(tmpdir()), "paseo-worker-original-read-"));
-  t.onTestFinished(async () => { await rm(folder, { recursive: true, force: true }); });
+  const folder = await createTempDir("paseo-worker-original-read-");
+  t.onTestFinished(async () => {
+    await removeTempDir(folder);
+  });
   const original = join(folder, "original");
   const snapshot = join(folder, "snapshot");
   await mkdir(original);
@@ -299,50 +303,91 @@ test("assigned scratch worker reads fresh original files through the authenticat
   const workerId = "research-worker";
   const leadId = "owner-linked-lead";
   const sourceTarget = { projectId: "gauntlet", workspaceId: "original-workspace" };
-  const records = new Map<string, { id: string; workspaceId: string; cwd: string; labels: Record<string, string> }>([
-    [leadId, { id: leadId, workspaceId: "lead-space", cwd: folder, labels: { "paseo.role": "assistant" } }],
-    [workerId, { id: workerId, workspaceId: "scratch-space", cwd: snapshot, labels: { "paseo.parent-agent-id": leadId } }],
+  const records = new Map<
+    string,
+    { id: string; workspaceId: string; cwd: string; labels: Record<string, string> }
+  >([
+    [
+      leadId,
+      { id: leadId, workspaceId: "lead-space", cwd: folder, labels: { "paseo.role": "assistant" } },
+    ],
+    [
+      workerId,
+      {
+        id: workerId,
+        workspaceId: "scratch-space",
+        cwd: snapshot,
+        labels: { "paseo.parent-agent-id": leadId },
+      },
+    ],
   ]);
-  const agentManager = { getAgent: (id: string) => records.get(id), getPluginTools: () => [] } as unknown as AgentManager;
+  const agentManager = {
+    getAgent: (id: string) => records.get(id),
+    getPluginTools: () => [],
+  } as unknown as AgentManager;
   const projectRegistry = { get: async () => ({ archivedAt: null }) } as unknown as ProjectRegistry;
   const workspaceRegistry = {
-    get: async (id: string) => id === sourceTarget.workspaceId
-      ? { cwd: original, projectId: "gauntlet", archivedAt: null }
-      : { cwd: folder, projectId: "assistant", archivedAt: null },
+    get: async (id: string) =>
+      id === sourceTarget.workspaceId
+        ? { cwd: original, projectId: "gauntlet", archivedAt: null }
+        : { cwd: folder, projectId: "assistant", archivedAt: null },
   } as unknown as WorkspaceRegistry;
   const owner = () => true;
   const control = new OwnerDelegatedOperationControl<() => boolean, string>({
     serverId,
     verifiedOwner: (value) => value === owner,
-    boundAgentId: (id) => id === leadId ? id : null,
+    boundAgentId: (id) => (id === leadId ? id : null),
     registeredLead: async (id) => id === leadId,
-    registeredTarget: async (target) => target.projectId === sourceTarget.projectId && target.workspaceId === sourceTarget.workspaceId,
-    captureWorkspaceTarget: async (scope) => captureDelegatedWorkspaceReadPin({ projectRegistry, workspaceRegistry }, scope.target),
+    registeredTarget: async (target) =>
+      target.projectId === sourceTarget.projectId &&
+      target.workspaceId === sourceTarget.workspaceId,
+    captureWorkspaceTarget: async (scope) =>
+      captureDelegatedWorkspaceReadPin({ projectRegistry, workspaceRegistry }, scope.target),
   });
-  const accepted = await control.issue(owner, {
-    action: "workspace.files.read",
-    subject: { originServerId: serverId, originAgentId: leadId },
-    target: { destinationServerId: serverId, ...sourceTarget },
-  }, 30000);
+  const accepted = await control.issue(
+    owner,
+    {
+      action: "workspace.files.read",
+      subject: { originServerId: serverId, originAgentId: leadId },
+      target: { destinationServerId: serverId, ...sourceTarget },
+    },
+    30000,
+  );
   await control.adopt(owner, accepted.grant, accepted.credential);
-  const catalog = createPaseoToolCatalog(createMinimalDeps({
-    agentManager, workspaceRegistry, projectRegistry,
-    callerAgentId: workerId, agentCallerBound: true, serverId,
-    delegatedOperationControl: control,
-  }));
-  const read = () => catalog.executeTool("inspect_workspace_files", {
-    ...sourceTarget, query: { kind: "read", relativePath: "model.ts", startLine: 1 },
-  });
+  const catalog = createPaseoToolCatalog(
+    createMinimalDeps({
+      agentManager,
+      workspaceRegistry,
+      projectRegistry,
+      callerAgentId: workerId,
+      agentCallerBound: true,
+      serverId,
+      delegatedOperationControl: control,
+    }),
+  );
+  const read = () =>
+    catalog.executeTool("inspect_workspace_files", {
+      ...sourceTarget,
+      query: { kind: "read", relativePath: "model.ts", startLine: 1 },
+    });
   await expect(read()).rejects.toThrow();
   workerWorkspaceReads(agentManager).bind({
-    workerId, leadId, workerWorkspaceId: "scratch-space", leadWorkspaceId: "lead-space", ...sourceTarget,
+    workerId,
+    leadId,
+    workerWorkspaceId: "scratch-space",
+    leadWorkspaceId: "lead-space",
+    ...sourceTarget,
   });
   const opened = await read();
   expect(JSON.stringify(opened.structuredContent)).toContain("fresh-original");
   expect(JSON.stringify(opened.structuredContent)).not.toContain("stale-snapshot");
-  await expect(catalog.executeTool("inspect_workspace_files", {
-    ...sourceTarget, workspaceId: "scratch-space", query: { kind: "read", relativePath: "model.ts", startLine: 1 },
-  })).rejects.toThrow();
+  await expect(
+    catalog.executeTool("inspect_workspace_files", {
+      ...sourceTarget,
+      workspaceId: "scratch-space",
+      query: { kind: "read", relativePath: "model.ts", startLine: 1 },
+    }),
+  ).rejects.toThrow();
   records.get(workerId)!.labels["paseo.parent-agent-id"] = "different-parent";
   await expect(read()).rejects.toThrow("No current read scope");
   records.get(workerId)!.labels["paseo.parent-agent-id"] = leadId;
@@ -352,22 +397,41 @@ test("assigned scratch worker reads fresh original files through the authenticat
 
 test("a bound Cursor worker can invoke the same confined workspace command as a Lead", async (t) => {
   const worker = {
-    id: "worker", provider: "cursor", cwd: "/tmp/project", workspaceId: "workspace",
-    currentModeId: "agent", labels: { "paseo.parent-agent-id": "manager" },
+    id: "worker",
+    provider: "cursor",
+    cwd: "/tmp/project",
+    workspaceId: "workspace",
+    currentModeId: "agent",
+    labels: { "paseo.parent-agent-id": "manager" },
   };
-  const run = vi.spyOn(runner, "runReviewedMacWorkspaceCommand").mockImplementation(async (input) => {
-    expect(input.ownerAuthorizedWorkspace()).toBe(true);
-    throw new Error("reached confined runner");
+  const run = vi
+    .spyOn(runner, "runReviewedMacWorkspaceCommand")
+    .mockImplementation(async (input) => {
+      expect(input.ownerAuthorizedWorkspace()).toBe(true);
+      throw new Error("reached confined runner");
+    });
+  t.onTestFinished(() => {
+    run.mockRestore();
   });
-  t.onTestFinished(() => { run.mockRestore(); });
-  const execute = (agentCallerBound: boolean) => createPaseoToolCatalog(createMinimalDeps({
-    callerAgentId: worker.id, agentCallerBound,
-    agentManager: { getAgent: () => worker, getPluginTools: () => [] } as unknown as AgentManager,
-    workspaceRegistry: { get: async () => ({
-      archivedAt: null, projectId: "project", cwd: worker.cwd,
-    }) } as unknown as WorkspaceRegistry,
-    projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as ProjectRegistry,
-  })).executeTool("run_reviewed_workspace_command", { command: "pwd" });
+  const execute = (agentCallerBound: boolean) =>
+    createPaseoToolCatalog(
+      createMinimalDeps({
+        callerAgentId: worker.id,
+        agentCallerBound,
+        agentManager: {
+          getAgent: () => worker,
+          getPluginTools: () => [],
+        } as unknown as AgentManager,
+        workspaceRegistry: {
+          get: async () => ({
+            archivedAt: null,
+            projectId: "project",
+            cwd: worker.cwd,
+          }),
+        } as unknown as WorkspaceRegistry,
+        projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as ProjectRegistry,
+      }),
+    ).executeTool("run_reviewed_workspace_command", { command: "pwd" });
   await expect(execute(true)).rejects.toThrow("reached confined runner");
   await expect(execute(false)).rejects.toThrow();
   worker.currentModeId = "plan";

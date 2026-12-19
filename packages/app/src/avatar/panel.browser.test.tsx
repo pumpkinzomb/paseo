@@ -1,6 +1,6 @@
 import { profileGlassPalette } from "./profile-glass-palette";
 import { contrastRatio } from "@/utils/color";
-import { UnistylesRuntime, useUnistyles } from "react-native-unistyles";
+import { UnistylesRuntime } from "react-native-unistyles";
 import { validateWSOutboundMessage } from "@getpaseo/protocol/validation/ws-outbound";
 import {
   SessionOutboundMessageSchema,
@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agent as agentFixture } from "@/plugins/client-state/fixtures";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { projectAgentSnapshot } from "@/utils/agent-snapshots";
-import { AgentStoreProjection } from "@/runtime/directory-sync/internal/agent-store";
+import { AgentDirectoryReplica } from "@/runtime/directory-sync/agent-replica";
 import { PaneProvider, type PaneContextValue } from "@/panels/pane-context";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
@@ -155,7 +155,7 @@ const containerStyle = { width: 357, height: 675, display: "flex" };
 const fillCanvasStyle = { width: "100%", height: "100%" };
 let query: QueryClient;
 let revision = 0;
-const projection = new AgentStoreProjection("host");
+const projection = new AgentDirectoryReplica("host", () => {});
 function publish(id: string, patch: Partial<Agent> = {}) {
   const current = useSessionStore.getState().sessions.host?.agents.get(id);
   const value: Agent = {
@@ -176,8 +176,7 @@ function publish(id: string, patch: Partial<Agent> = {}) {
 }
 function pane(agentId: string): PaneContextValue {
   return {
-    serverId: "host",
-    workspaceId: "workspace",
+    workspace: { serverId: "host", workspaceId: "workspace", key: "host:workspace" },
     host: "explorer",
     tabId: "avatar",
     target: agentId ? { kind: "avatar", agentId } : { kind: "avatar" },
@@ -2162,7 +2161,7 @@ it.each([288, 320, 360])(
     transport.localized = true;
     useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), { packId: "sunny" });
     publish("a", { title: "편집 가능한 리드", model: "actual-test-model" });
-    const layout = { width, height: 780, display: "flex" };
+    const layout = panelLayout(width, 780);
     const mounted = render(
       <div style={layout} data-testid="approved-full-panel">
         <QueryClientProvider client={query}>
@@ -2207,7 +2206,7 @@ it("keeps the unassigned avatar settings and Profile text on the chosen app them
   transport.localized = true;
   useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), null);
   publish("a", { title: "테마 검증 리드" });
-  const layout = { width: 320, height: 780, display: "flex" };
+  const layout = panelLayout(320, 780);
   const mounted = render(
     <div style={layout}>
       <QueryClientProvider client={query}>
@@ -2232,7 +2231,7 @@ it("keeps the unassigned avatar settings and Profile text on the chosen app them
       node.remove();
     }
   }
-  const { theme } = useUnistyles();
+  const theme = UnistylesRuntime.getTheme();
   expect(getComputedStyle(screen.getByTestId("avatar-panel")).backgroundColor).toBe(
     rgb(theme.colors.surfaceWorkspace),
   );
@@ -2256,12 +2255,12 @@ it.each([288, 320, 360])(
     });
     transport.localized = true;
     useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), null);
-    const { theme } = useUnistyles();
+    const theme = UnistylesRuntime.getTheme();
     const scheme =
       (import.meta as ImportMeta & { env?: Record<string, string> }).env?.VITE_TEST_AVATAR_THEME ||
       theme.colorScheme;
     const view = (active = true) => (
-      <div style={{ width, height: 780, display: "flex" }}>
+      <div style={panelLayout(width, 780)}>
         <QueryClientProvider client={query}>
           <PaneProvider value={pane("a")}>
             <RetainedPanelActivity active={active}>
@@ -2396,7 +2395,7 @@ it("updates the open panel through runtime themes and bounds the brightest neutr
   transport.localized = true;
   useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), { packId: "sunny" });
   const view = () => (
-    <div style={{ width: 320, height: 840, display: "flex" }}>
+    <div style={panelLayout(320, 840)}>
       <QueryClientProvider client={query}>
         <PaneProvider value={pane("a")}>
           <RetainedPanelActivity active>
@@ -2425,7 +2424,7 @@ it("updates the open panel through runtime themes and bounds the brightest neutr
     ] as const) {
       act(() => UnistylesRuntime.setTheme(name));
       mounted.rerender(view());
-      const { theme } = useUnistyles();
+      const theme = UnistylesRuntime.getTheme();
       expect(canvas()).toBe(originalCanvas);
       expect(soul.querySelector("[data-current-tone]")).toBe(layer);
       expect(layer.querySelector(".current-fold")!.getAnimations()[0]).toBe(animation);
@@ -2447,11 +2446,11 @@ it("updates the open panel through runtime themes and bounds the brightest neutr
         probe.remove();
         expect(contrastRatio(palette.secondary, palette.peak)).toBeGreaterThanOrEqual(4.5);
         for (const phase of [0, 0.5, 1]) {
-          for (const fold of row.querySelectorAll(".current-fold")) {
+          row.querySelectorAll(".current-fold").forEach((fold) => {
             const loop = fold.getAnimations()[0];
             loop.pause();
             loop.currentTime = Number(loop.effect!.getTiming().duration) * phase;
-          }
+          });
           expect(screen.getByText("소울").getBoundingClientRect().top).toBe(textTop);
         }
       }
@@ -2467,3 +2466,7 @@ it("updates the open panel through runtime themes and bounds the brightest neutr
     act(() => UnistylesRuntime.setTheme(originalTheme));
   }
 }, 30000);
+
+function panelLayout(width: number, height: number) {
+  return { width, height, display: "flex" };
+}

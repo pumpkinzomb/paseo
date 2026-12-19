@@ -52,7 +52,7 @@ function zDestinationEnvelope(input: unknown) {
 async function ownerClient(home?: string) {
   return connectToDaemon({
     target: selectDaemonTarget({ home }, process.env, true),
-    requireLocalCredential: true,
+    requireOwnerEndpoint: true,
   });
 }
 

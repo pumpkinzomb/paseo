@@ -1,6 +1,6 @@
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { createTempDir, removeTempDir } from "../../../../test-utils/temp-dir.js";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { tmpdir } from "node:os";
 import { once } from "node:events";
 import type { Query } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, test, vi } from "vitest";
@@ -40,6 +40,9 @@ describe("Claude SDK env", () => {
   )(
     "preserves explicit launch identity $entrypoint and the SDK version in $command while clearing inherited session env",
     async ({ command, entrypoint }) => {
+      // A daemon started from a Claude Code terminal carries that session's env.
+      vi.stubEnv("CLAUDECODE", "1");
+      vi.stubEnv("CLAUDE_CODE_ENTRYPOINT", "cli");
       let output = "";
       let exited = Promise.resolve<unknown[]>([]);
       const query = claudeQuery(
@@ -84,12 +87,13 @@ describe("Claude SDK env", () => {
         });
       } finally {
         query.close();
+        vi.unstubAllEnvs();
       }
     },
   );
 
   test("named Claude Lead probes the native auth directory and passes that same directory to SDK and usage", async () => {
-    const root = await realpath(await mkdtemp(path.join(tmpdir(), "paseo-claude-named-sdk-")));
+    const root = await createTempDir("paseo-claude-named-sdk-");
     const binary = path.join(root, "claude");
     const configDir = path.join(root, "lead-runtime", "claude", "profiles", "work");
     await writeFile(
@@ -138,7 +142,9 @@ console.log(JSON.stringify({
         queryFactory: queries,
         resolveBinary: async () => binary,
       });
-      expect(await routingClient.accountProfileUsageScope({ config, profile: "work" })).toMatchObject({
+      expect(
+        await routingClient.accountProfileUsageScope({ config, profile: "work" }),
+      ).toMatchObject({
         provider: "claude",
         sourceId: "claude",
         env: { CLAUDE_CONFIG_DIR: configDir },
@@ -170,7 +176,7 @@ console.log(JSON.stringify({
       }
     } finally {
       vi.unstubAllEnvs();
-      await rm(root, { recursive: true, force: true });
+      await removeTempDir(root);
     }
   });
 

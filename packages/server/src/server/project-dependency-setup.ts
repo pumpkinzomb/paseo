@@ -591,7 +591,7 @@ export async function resolveProjectDependencyRecipe(options: {
   const record = validateRecipeRecords({ configured, serverId: options.serverId, task, project });
   await assertWorkspaceTaskStorage(record);
   const pinnedExternal = resolvePinnedExternalTaskRecipe(
-    record,
+    { ...record, projectId: configured.projectId },
     {
       projectId: configured.projectId,
       hostId: configured.serverId,

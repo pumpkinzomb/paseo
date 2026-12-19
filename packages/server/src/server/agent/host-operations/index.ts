@@ -129,26 +129,17 @@ export async function updateRemoteAgentModel(
   parsed: { agentId: string; workspaceId: string; settings: { model: string } },
 ) {
   const before = (await client.fetchAgent(parsed.agentId))?.agent;
-  if (
-    !before ||
-    before.id !== parsed.agentId ||
-    before.workspaceId !== parsed.workspaceId
-  ) {
-    throw new Error(
-      "The agent could not be verified in the destination workspace.",
-    );
+  if (!before || before.id !== parsed.agentId || before.workspaceId !== parsed.workspaceId) {
+    throw new Error("The agent could not be verified in the destination workspace.");
   }
   const { models = [], error } = await client.listProviderModels(before.provider, {
     cwd: before.cwd,
   });
   if (error) throw new Error(error);
   const model =
+    models.find((entry) => entry.isSelectable !== false && entry.id === parsed.settings.model) ??
     models.find(
-      (entry) => entry.isSelectable !== false && entry.id === parsed.settings.model,
-    ) ??
-    models.find(
-      (entry) =>
-        entry.isSelectable !== false && entry.aliases?.includes(parsed.settings.model),
+      (entry) => entry.isSelectable !== false && entry.aliases?.includes(parsed.settings.model),
     );
   if (!model) {
     throw new Error(
@@ -157,14 +148,14 @@ export async function updateRemoteAgentModel(
   }
   // The existing destination RPC applies the change to the same provider session.
   // It neither sends a prompt nor starts a replacement agent.
-  if (before.model !== model.id) await client.setAgentModel(before.id, model.id, { expectedProvider: before.provider });
+  if (before.model !== model.id)
+    await client.setAgentModel(before.id, model.id, { expectedProvider: before.provider });
   const after = (await client.fetchAgent(before.id))?.agent;
   if (
     !after ||
     after.provider !== before.provider ||
     after.workspaceId !== before.workspaceId ||
-    (before.persistence &&
-      after.persistence?.sessionId !== before.persistence.sessionId) ||
+    (before.persistence && after.persistence?.sessionId !== before.persistence.sessionId) ||
     after.model !== model.id
   ) {
     throw new Error(
@@ -179,13 +170,16 @@ export async function updateRemoteAgentModel(
   };
 }
 
-export function createToolHosts(hosts: ConnectedHosts): ToolHosts {
+export function createToolHosts(
+  hosts: ConnectedHosts,
+  granted: readonly DaemonPermission[] = OWNER_PERMISSIONS,
+): ToolHosts {
   async function use<T>(
     serverId: string,
     action: (client: DaemonClient) => Promise<T>,
     signal: AbortSignal | undefined,
     requireConfidential: boolean,
-    permissions: readonly DaemonPermission[] = OWNER_PERMISSIONS,
+    permissions: readonly DaemonPermission[] = granted,
   ): Promise<T> {
     const lifetime = new AbortController();
     let routeFailure: unknown;
@@ -203,7 +197,7 @@ export function createToolHosts(hosts: ConnectedHosts): ToolHosts {
           requireConfidential,
           sourceId: "mcp",
           originSessionId: "mcp",
-          permissions,
+          permissions: permissions.filter((permission) => granted.includes(permission)),
           signal: signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal,
           frame: (data) => {
             for (const listener of messages) listener(data, typeof data !== "string");
@@ -277,7 +271,8 @@ export function createToolHosts(hosts: ConnectedHosts): ToolHosts {
     directory: () => hosts.list(),
     use: (serverId, action, signal, permissions) =>
       use(serverId, action, signal, false, permissions),
-    useConfidential: (serverId, action, signal, permissions) => use(serverId, action, signal, true, permissions),
+    useConfidential: (serverId, action, signal, permissions) =>
+      use(serverId, action, signal, true, permissions),
   };
 }
 
@@ -288,6 +283,8 @@ const remoteCreate = z
     initialPrompt: z.string().min(1),
     workspaceId: z.string().min(1),
     labels: z.record(z.string(), z.string()).optional(),
+    detached: z.boolean().optional(),
+    subscribe: z.boolean().optional(),
     notifyOnFinish: z.boolean().optional(),
     background: z.boolean().optional(),
     idempotencyKey: z.string().optional(),
@@ -335,8 +332,9 @@ async function requireRemoteMetadataWorkspace(
   workspaceId: string,
   useDiscoveryQuery = false,
 ) {
-  const target = useDiscoveryQuery ? await client.fetchWorkspace(workspaceId) :
-    await client.findWorkspace(workspaceId);
+  const target = useDiscoveryQuery
+    ? await client.fetchWorkspace(workspaceId)
+    : await client.findWorkspace(workspaceId);
   if (!target || target.id !== workspaceId || target.internal || target.archivingAt) {
     throw new PaseoToolInputError("The exact active destination workspace could not be verified.");
   }
@@ -369,17 +367,35 @@ interface ParsedListWorkspacesArgs {
 export function boundedDiscoveryPage(
   key: "agents",
   rows: readonly AgentDiscoveryItem[],
-  offset: number, totalCount: number, hasMore: boolean,
-): { agents: AgentDiscoveryItem[]; totalCount: number; hasMore: boolean; nextOffset?: number; detailsOmitted?: true };
+  offset: number,
+  totalCount: number,
+  hasMore: boolean,
+): {
+  agents: AgentDiscoveryItem[];
+  totalCount: number;
+  hasMore: boolean;
+  nextOffset?: number;
+  detailsOmitted?: true;
+};
 export function boundedDiscoveryPage(
   key: "workspaces",
   rows: readonly WorkspaceDiscoveryItem[],
-  offset: number, totalCount: number, hasMore: boolean,
-): { workspaces: WorkspaceDiscoveryItem[]; totalCount: number; hasMore: boolean; nextOffset?: number; detailsOmitted?: true };
+  offset: number,
+  totalCount: number,
+  hasMore: boolean,
+): {
+  workspaces: WorkspaceDiscoveryItem[];
+  totalCount: number;
+  hasMore: boolean;
+  nextOffset?: number;
+  detailsOmitted?: true;
+};
 export function boundedDiscoveryPage(
   key: "agents" | "workspaces",
   rows: readonly (AgentDiscoveryItem | WorkspaceDiscoveryItem)[],
-  offset: number, totalCount: number, hasMore: boolean,
+  offset: number,
+  totalCount: number,
+  hasMore: boolean,
 ) {
   const selected: Array<AgentDiscoveryItem | WorkspaceDiscoveryItem> = [];
   let detailsOmitted: true | undefined;
@@ -390,15 +406,20 @@ export function boundedDiscoveryPage(
     ...(more && items.length ? { nextOffset: offset + items.length } : {}),
     ...(omit ? { detailsOmitted: true } : {}),
   });
-  const fits = (items: typeof selected) => Buffer.byteLength(JSON.stringify(page(items, true, true))) <= 6 * 1024;
+  const fits = (items: typeof selected) =>
+    Buffer.byteLength(JSON.stringify(page(items, true, true))) <= 6 * 1024;
   for (const row of rows) {
     if (fits([...selected, row])) selected.push(row);
     else if (selected.length) break;
     else {
-      const compact = "agentId" in row
-        ? { ...row, title: row.title.slice(0, 96), labels: undefined }
-        : { ...row, name: row.name.slice(0, 96), project: row.project.slice(0, 96) };
-      if (!fits([compact])) throw new PaseoToolInputError("A discovery record is too large to list inline. Narrow the filters or inspect by exact ID.");
+      const compact =
+        "agentId" in row
+          ? { ...row, title: row.title.slice(0, 96), labels: undefined }
+          : { ...row, name: row.name.slice(0, 96), project: row.project?.slice(0, 96) ?? null };
+      if (!fits([compact]))
+        throw new PaseoToolInputError(
+          "A discovery record is too large to list inline. Narrow the filters or inspect by exact ID.",
+        );
       selected.push(compact);
       detailsOmitted = true;
     }
@@ -420,11 +441,13 @@ async function fetchRemoteDiscoveryWindow<T>(
   let cursor: string | undefined;
   const visited = new Set<string>();
   while (remaining > 0) {
-    const response = await fetch({ limit: Math.min(remaining, 100), ...(cursor ? { cursor } : {}) });
+    const response = await fetch({
+      limit: Math.min(remaining, 100),
+      ...(cursor ? { cursor } : {}),
+    });
     remaining -= response.entries.length;
     cursor = response.pageInfo.nextCursor ?? undefined;
-    if (!response.pageInfo.hasMore)
-      return { entries: [] as T[], pageInfo: response.pageInfo };
+    if (!response.pageInfo.hasMore) return { entries: [] as T[], pageInfo: response.pageInfo };
     if (!response.entries.length || !cursor || visited.has(cursor))
       throw new PaseoToolInputError("Remote discovery did not advance its page cursor.");
     visited.add(cursor);
@@ -475,15 +498,21 @@ async function fetchRemoteAgentsDirect(client: DaemonClient, parsed: ParsedListA
   if (parsed.hasLabels && parsed.labels) filter.labels = parsed.labels;
   if (parsed.includeBackground) filter.includeBackground = true;
 
-  const response = await fetchRemoteDiscoveryWindow(parsed.offset, parsed.limit, (page) => client.fetchAgents({
-    ...(parsed.includeBackground ? { includeBackground: true } : {}),
-    order: "attention",
-    filter,
-    page,
-  }));
-  return boundedDiscoveryPage("agents", response.entries.map((entry) => toAgentMcpListItem(entry.agent)),
-    parsed.offset, response.pageInfo.totalCount ?? (parsed.offset + response.entries.length),
-    response.pageInfo.hasMore);
+  const response = await fetchRemoteDiscoveryWindow(parsed.offset, parsed.limit, (page) =>
+    client.fetchAgents({
+      ...(parsed.includeBackground ? { includeBackground: true } : {}),
+      order: "attention",
+      filter,
+      page,
+    }),
+  );
+  return boundedDiscoveryPage(
+    "agents",
+    response.entries.map((entry) => toAgentMcpListItem(entry.agent)),
+    parsed.offset,
+    response.pageInfo.totalCount ?? parsed.offset + response.entries.length,
+    response.pageInfo.hasMore,
+  );
 }
 
 function assertCompatRemoteCwdFilter(cwd: string | undefined): void {
@@ -505,11 +534,13 @@ async function fetchAllCompatAgents(
   if (parsed.hasLabels && parsed.labels) filter.labels = parsed.labels;
   if (parsed.includeBackground) filter.includeBackground = true;
 
-  return collectRemoteDirectory((cursor) => client.fetchAgents({
-    ...(parsed.includeBackground ? { includeBackground: true } : {}),
-    filter,
-    page: { limit: 200, ...(cursor ? { cursor } : {}) },
-  }));
+  return collectRemoteDirectory((cursor) =>
+    client.fetchAgents({
+      ...(parsed.includeBackground ? { includeBackground: true } : {}),
+      filter,
+      page: { limit: 200, ...(cursor ? { cursor } : {}) },
+    }),
+  );
 }
 
 async function fetchRemoteWorkspacesDirect(client: DaemonClient, parsed: ParsedListWorkspacesArgs) {
@@ -519,14 +550,20 @@ async function fetchRemoteWorkspacesDirect(client: DaemonClient, parsed: ParsedL
   if (parsed.cwd) filter.cwd = parsed.cwd;
   if (parsed.includeBackground) filter.includeBackground = true;
 
-  const response = await fetchRemoteDiscoveryWindow(parsed.offset, parsed.limit, (page) => client.fetchWorkspaces({
-    ...(parsed.includeBackground ? { includeBackground: true } : {}),
-    filter,
-    page,
-  }));
-  return boundedDiscoveryPage("workspaces", response.entries.map(toWorkspaceMcpListItem),
-    parsed.offset, response.pageInfo.totalCount ?? (parsed.offset + response.entries.length),
-    response.pageInfo.hasMore);
+  const response = await fetchRemoteDiscoveryWindow(parsed.offset, parsed.limit, (page) =>
+    client.fetchWorkspaces({
+      ...(parsed.includeBackground ? { includeBackground: true } : {}),
+      filter,
+      page,
+    }),
+  );
+  return boundedDiscoveryPage(
+    "workspaces",
+    response.entries.map(toWorkspaceMcpListItem),
+    parsed.offset,
+    response.pageInfo.totalCount ?? parsed.offset + response.entries.length,
+    response.pageInfo.hasMore,
+  );
 }
 
 async function fetchAllCompatWorkspaces(
@@ -542,11 +579,13 @@ async function fetchAllCompatWorkspaces(
   if (parsed.projectId) filter.projectId = parsed.projectId;
   if (requestBackground) filter.includeBackground = true;
 
-  return collectRemoteDirectory((cursor) => client.fetchWorkspaces({
-    ...(requestBackground ? { includeBackground: true } : {}),
-    filter,
-    page: { limit: 200, ...(cursor ? { cursor } : {}) },
-  }));
+  return collectRemoteDirectory((cursor) =>
+    client.fetchWorkspaces({
+      ...(requestBackground ? { includeBackground: true } : {}),
+      filter,
+      page: { limit: 200, ...(cursor ? { cursor } : {}) },
+    }),
+  );
 }
 
 export function createHostResolver(input: {
@@ -566,7 +605,7 @@ export function createHostResolver(input: {
 }) {
   async function resolveRemoteWorkerAdmission(
     client: DaemonClient,
-    projectId: string,
+    projectId: string | null,
     provider: string,
     settings: z.infer<typeof remoteCreate>["settings"],
   ): Promise<{ workerMode?: string; delegationProjectId?: string }> {
@@ -578,6 +617,7 @@ export function createHostResolver(input: {
       isRemote: true,
     };
     if (
+      projectId &&
       requestsProjectWorkerMode(request) &&
       (await input.hasActiveProjectCaller?.()) === true
     ) {
@@ -618,9 +658,7 @@ export function createHostResolver(input: {
         action({
           async archiveAgent(args) {
             if (!input.callerAgentId || !(await input.hasActiveProjectCaller?.())) {
-              throw new PaseoToolInputError(
-                "Remote archiving requires an active project session.",
-              );
+              throw new PaseoToolInputError("Remote archiving requires an active project session.");
             }
             const agentId = z.string().uuid().parse(args.agentId);
             await client.archiveAgent(agentId, {
@@ -667,7 +705,8 @@ export function createHostResolver(input: {
               .parse(args);
             const { provider, model } = resolveRequiredProviderModel(parsed.provider);
             const workspace = await client.findWorkspace(parsed.workspaceId);
-            if (!workspace) throw new Error(`Workspace ${parsed.workspaceId} not found`);
+            if (!workspace?.projectId)
+              throw new Error(`Project workspace ${parsed.workspaceId} not found`);
             const fingerprint = createHash("sha256")
               .update(
                 JSON.stringify([
@@ -708,7 +747,7 @@ export function createHostResolver(input: {
             const { provider, model } = resolveRequiredProviderModel(parsed.provider);
             input.callerPolicy.assertMutableLabels(parsed.labels);
             const workspace = await client.findWorkspace(parsed.workspaceId);
-            if (!workspace) throw new Error(`Workspace ${parsed.workspaceId} not found`);
+            if (!workspace) throw new Error(`Project workspace ${parsed.workspaceId} not found`);
             const { workerMode, delegationProjectId } = await resolveRemoteWorkerAdmission(
               client,
               workspace.projectId,
@@ -730,7 +769,7 @@ export function createHostResolver(input: {
               (caller?.provider === provider ? (caller.currentModeId ?? undefined) : undefined);
             const labels = {
               ...parsed.labels,
-              ...(input.callerAgentId
+              ...(input.callerAgentId && !parsed.detached
                 ? parentAddressLabels({ agentId: input.callerAgentId, serverId: input.serverId })
                 : {}),
             };
@@ -866,20 +905,39 @@ export function createHostResolver(input: {
           async listAgents(args) {
             const parsed = parseListAgentsArgs(args);
 
-            if (client.getLastServerInfoMessage()?.features?.discoveryQuery === true &&
-                (!parsed.includeArchived || parsed.sinceHours === undefined)) {
+            if (
+              client.getLastServerInfoMessage()?.features?.discoveryQuery === true &&
+              (!parsed.includeArchived || parsed.sinceHours === undefined)
+            ) {
               return result(await fetchRemoteAgentsDirect(client, parsed));
             }
 
             // COMPAT(discoveryQuery): added in v0.20.x, remove fallback after 2027-06-06.
             const collected = await fetchAllCompatAgents(client, parsed);
-            const since = parsed.sinceHours === undefined ? null :
-              Date.now() - parsed.sinceHours * 60 * 60 * 1000;
-            const visible = since === null ? collected : collected.filter(({ agent }) =>
-              !agent.archivedAt || resolveAgentListActivityTime(agent) >= since);
-            const page = selectCompatAgentMcpList(visible, { ...parsed, limit: parsed.offset + parsed.limit });
-            return result(boundedDiscoveryPage("agents", page.agents.slice(parsed.offset),
-              parsed.offset, page.totalCount, page.hasMore));
+            const since =
+              parsed.sinceHours === undefined
+                ? null
+                : Date.now() - parsed.sinceHours * 60 * 60 * 1000;
+            const visible =
+              since === null
+                ? collected
+                : collected.filter(
+                    ({ agent }) =>
+                      !agent.archivedAt || resolveAgentListActivityTime(agent) >= since,
+                  );
+            const page = selectCompatAgentMcpList(visible, {
+              ...parsed,
+              limit: parsed.offset + parsed.limit,
+            });
+            return result(
+              boundedDiscoveryPage(
+                "agents",
+                page.agents.slice(parsed.offset),
+                parsed.offset,
+                page.totalCount,
+                page.hasMore,
+              ),
+            );
           },
           async listTerminals(args) {
             if (args.cwd !== undefined || args.all === true)
@@ -949,43 +1007,32 @@ export function createHostResolver(input: {
 
             // COMPAT(discoveryQuery): added in v0.20.x, remove fallback after 2027-06-06.
             const collected = await fetchAllCompatWorkspaces(client, parsed);
-            const page = selectCompatWorkspaceMcpList(collected, { ...parsed, limit: parsed.offset + parsed.limit });
-            return result(boundedDiscoveryPage("workspaces", page.workspaces.slice(parsed.offset),
-              parsed.offset, page.totalCount, page.hasMore));
+            const page = selectCompatWorkspaceMcpList(collected, {
+              ...parsed,
+              limit: parsed.offset + parsed.limit,
+            });
+            return result(
+              boundedDiscoveryPage(
+                "workspaces",
+                page.workspaces.slice(parsed.offset),
+                parsed.offset,
+                page.totalCount,
+                page.hasMore,
+              ),
+            );
           },
           async inspectWorkspace(args) {
             const workspaceId = remoteMetadataWorkspaceId.parse(args.workspaceId);
-            const workspace = await requireRemoteMetadataWorkspace(client, workspaceId,
-              client.getLastServerInfoMessage()?.features?.discoveryQuery === true);
+            const workspace = await requireRemoteMetadataWorkspace(
+              client,
+              workspaceId,
+              client.getLastServerInfoMessage()?.features?.discoveryQuery === true,
+            );
             return result(toWorkspaceMcpInspectPayload(workspace));
           },
           async createWorkspace(args) {
-            const isolation = z.enum(["local", "worktree"]).parse(args.isolation);
-            const path = z.string().min(1).parse(args.path);
-            if (args.mode === "branch-off" && args.prNumber !== undefined) {
-              // As on the local host: branching off a pull request is the app's, not this tool's.
-              throw new Error("branch, prNumber, and forge require a checkout mode");
-            }
             const response = await client.createWorkspace({
-              source:
-                isolation === "local"
-                  ? { kind: "directory", path, projectId: args.projectId as string | undefined }
-                  : {
-                      kind: "worktree",
-                      cwd: path,
-                      projectId: args.projectId as string | undefined,
-                      // A pull request with no mode is checked out, as it was before a pull request could be branched off.
-                      action:
-                        args.mode === "branch-off" ||
-                        (args.mode === undefined && args.prNumber === undefined)
-                          ? "branch-off"
-                          : "checkout",
-                      baseBranch: args.baseBranch as string | undefined,
-                      branchName: args.branchName as string | undefined,
-                      refName: args.branch as string | undefined,
-                      githubPrNumber: args.prNumber as number | undefined,
-                      worktreeSlug: args.worktreeSlug as string | undefined,
-                    },
+              source: buildRemoteWorkspaceSource(args),
               title: args.title as string | undefined,
               ...(args.metadata !== undefined
                 ? {
@@ -1182,5 +1229,56 @@ export function createHostObservationResolver(input: {
         return fail(error);
       }
     },
+  };
+}
+
+function buildRemoteWorkspaceSource(args: Record<string, unknown>) {
+  const isolation = z.enum(["local", "worktree", "managed"]).parse(args.isolation);
+  if (isolation === "managed") {
+    if (args.path !== undefined) {
+      throw new PaseoToolInputError("path cannot be set when isolation is managed");
+    }
+    if (args.projectId !== undefined) {
+      throw new PaseoToolInputError("projectId cannot be set when isolation is managed");
+    }
+    if (
+      args.mode !== undefined ||
+      args.worktreeSlug !== undefined ||
+      args.branchName !== undefined ||
+      args.baseBranch !== undefined ||
+      args.branch !== undefined ||
+      args.prNumber !== undefined ||
+      args.forge !== undefined
+    ) {
+      throw new PaseoToolInputError("Worktree options require isolation worktree");
+    }
+    return { kind: "managed_directory" as const };
+  }
+  const path = z.string().min(1).parse(args.path);
+  if (isolation === "local") {
+    return {
+      kind: "directory" as const,
+      path,
+      projectId: args.projectId as string | undefined,
+    };
+  }
+  if (args.mode === "branch-off" && args.prNumber !== undefined) {
+    // As on the local host: branching off a pull request is the app's, not this tool's.
+    throw new Error("branch, prNumber, and forge require a checkout mode");
+  }
+  return {
+    kind: "worktree" as const,
+    cwd: path,
+    projectId: args.projectId as string | undefined,
+    // A pull request with no mode is checked out, as it was before a pull request could be branched off.
+    action:
+      args.mode === "branch-off" || (args.mode === undefined && args.prNumber === undefined)
+        ? ("branch-off" as const)
+        : ("checkout" as const),
+    baseBranch: args.baseBranch as string | undefined,
+    branchName: args.branchName as string | undefined,
+    refName: args.branch as string | undefined,
+    githubPrNumber: args.prNumber as number | undefined,
+    worktreeSlug: args.worktreeSlug as string | undefined,
   };
 }

@@ -5,7 +5,6 @@ import { app } from "electron";
 import {
   startDaemonInstance,
   readDaemonInstance,
-  readLocalCredentialForTarget,
   stopDaemonInstance,
   type DaemonInstance,
 } from "@getpaseo/server/daemon-control";
@@ -63,12 +62,13 @@ export async function runElectronRuntimeSmoke(profile: SmokeProfile): Promise<vo
         async probe(listen, signal) {
           const response = await fetch(`http://${listen}/api/health`, { signal });
           if (!response.ok) throw new Error(`Health returned ${response.status}`);
-          const credential = readLocalCredentialForTarget(daemonHome, listen);
-          if (!credential) throw new Error("Owned daemon did not provision a local credential");
-          client = createHostClient(listen, {
+          const instance = await readDaemonInstance(daemonHome);
+          const endpoint = instance?.listen === listen ? instance.ownerEndpoint : null;
+          if (!endpoint) throw new Error("Owned daemon has no owner endpoint");
+          client = createHostClient(endpoint, {
             clientId: "packaged-runtime-smoke",
             clientType: "cli",
-            localCredential: () => credential,
+
             reconnect: { enabled: false },
             connectTimeoutMs: 10_000,
           });

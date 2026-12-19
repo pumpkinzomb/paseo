@@ -267,6 +267,7 @@ export async function inspectWorkspaceCleanupPage(input: {
   for (const workspace of page) {
     candidates.push(await inspectCleanupCandidate({ workspace, source, getRuntimeStatus, signal }));
   }
+  if (!source.projectId) throw Error("Cleanup requires a registered project");
   return {
     projectId: source.projectId,
     sourceWorkspaceId: source.workspaceId,
@@ -393,29 +394,33 @@ export async function archiveVerifiedCleanupCheckout(input: {
       assertCurrent();
       const source = await resolveSource();
       const task = assertEligible(await registry.get(workspaceId), source);
-      const repo = await realpath(task.mainRepoRoot!);
-      const checkoutReal = await realpath(checkout);
-      const sourceRoot = await realpath(source.worktreeRoot ?? source.cwd);
-      if (
-        (task.worktreeRoot ?? task.cwd) !== checkout ||
-        source.cwd !== initialSource.cwd ||
-        source.worktreeRoot !== initialSource.worktreeRoot ||
-        source.workspaceId !== initialSource.workspaceId ||
-        source.projectId !== initialSource.projectId ||
-        isRealpathInsideRoot(checkoutReal, sourceRoot) ||
-        isRealpathInsideRoot(checkoutReal, repo)
-      )
-        throw Error("Cleanup scope changed or the checkout contains the protected source.");
-      const active = await registry.listActive();
-      if (
-        active.some(
-          (record) =>
-            record.workspaceId !== workspaceId &&
-            (isRealpathInsideRoot(checkoutReal, record.cwd) ||
-              (record.worktreeRoot && isRealpathInsideRoot(checkoutReal, record.worktreeRoot))),
+      async function resolveSafeCheckout() {
+        const repo = await realpath(task.mainRepoRoot!);
+        const checkoutReal = await realpath(checkout);
+        const sourceRoot = await realpath(source.worktreeRoot ?? source.cwd);
+        if (
+          (task.worktreeRoot ?? task.cwd) !== checkout ||
+          source.cwd !== initialSource.cwd ||
+          source.worktreeRoot !== initialSource.worktreeRoot ||
+          source.workspaceId !== initialSource.workspaceId ||
+          source.projectId !== initialSource.projectId ||
+          isRealpathInsideRoot(checkoutReal, sourceRoot) ||
+          isRealpathInsideRoot(checkoutReal, repo)
         )
-      )
-        throw Error("Another registered workspace uses this checkout.");
+          throw Error("Cleanup scope changed or the checkout contains the protected source.");
+        const active = await registry.listActive();
+        if (
+          active.some(
+            (record) =>
+              record.workspaceId !== workspaceId &&
+              (isRealpathInsideRoot(checkoutReal, record.cwd) ||
+                (record.worktreeRoot && isRealpathInsideRoot(checkoutReal, record.worktreeRoot))),
+          )
+        )
+          throw Error("Another registered workspace uses this checkout.");
+        return { checkoutReal, repo };
+      }
+      const { checkoutReal, repo } = await resolveSafeCheckout();
       await input.assertNoConsumers(task);
       const reader = createGitRead(git, signal);
       // A normal Git status/removal ignores arbitrary ignored user files. Never

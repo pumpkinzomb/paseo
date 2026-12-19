@@ -1,6 +1,6 @@
 {
   "name": "paseo",
-  "version": "0.21.6",
+  "version": "0.22.0",
   "private": true,
   "description": "Paseo: voice-controlled development environment for local AI coding agents",
   "keywords": [
@@ -106,9 +106,7 @@
     "release:prep:beta:next": "pnpm run release:check && pnpm run version:all:beta:next",
     "release:prep:promote": "pnpm run release:check && pnpm run version:all:promote",
     "release:publish:dry-run": "node scripts/publish-release-packages.mjs --dry-run",
-    "release:publish:beta:dry-run": "node scripts/publish-release-packages.mjs --beta --dry-run",
     "release:publish": "node scripts/publish-release-packages.mjs",
-    "release:publish:beta": "node scripts/publish-release-packages.mjs --beta",
     "release:push": "node scripts/push-current-release-tag.mjs",
     "release:ship": "pnpm run release:push",
     "release:ship:beta": "pnpm run release:push",
@@ -121,9 +119,9 @@
     "test:pdf-viewer": "pnpm run build:pdf-runtime && node packages/app/scripts/test-pdf-viewer.mjs"
   },
   "devDependencies": {
-    "@getpaseo/client": "workspace:0.21.6",
-    "@getpaseo/plugin": "workspace:0.21.6",
-    "@getpaseo/protocol": "workspace:0.21.6",
+    "@getpaseo/client": "workspace:0.22.0",
+    "@getpaseo/plugin": "workspace:0.22.0",
+    "@getpaseo/protocol": "workspace:0.22.0",
     "@types/ws": "8.18.1",
     "@typescript/native-preview": "7.0.0-dev.20260423.1",
     "@vercel/nft": "1.5.0",

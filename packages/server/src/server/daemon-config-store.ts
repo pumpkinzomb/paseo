@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+
 import { join } from "node:path";
 import { writePrivateFileAtomic } from "./private-files.js";
 import { resolveLeadPersona } from "./default-assistant/persona.js";
@@ -7,8 +7,10 @@ import { resolveNativeAvatarSpeechCredential } from "./speech/providers/openai/c
 import type { createDaemonListeners } from "./listeners.js";
 import {
   loadPersistedConfig,
+  readLeadPersonaEdit,
   savePersistedConfigAsync,
   loadPersistedConfigAsync,
+  type DaemonMcpServerConfig,
   type PersistedConfig,
 } from "./persisted-config.js";
 import { ProviderOverrideSchema } from "./agent/provider-launch-config.js";
@@ -646,7 +648,10 @@ export interface DaemonPasswordReloadOwner {
   reloadFromPersisted(persistedHash: string | undefined): { changed: boolean };
 }
 
-type LeadPersonaEdit = { fingerprint: string; at: string };
+interface LeadPersonaEdit {
+  fingerprint: string;
+  at: string;
+}
 function leadPersonaFingerprint(persona?: string) {
   return createHash("sha256").update(resolveLeadPersona(persona)).digest("hex");
 }
@@ -680,7 +685,7 @@ export class DaemonConfigStore {
     } = {},
   ) {
     this.paseoHome = paseoHome;
-    this.leadPersonaEdit = this.readLeadPersonaEdit();
+    this.leadPersonaEdit = readLeadPersonaEdit(paseoHome);
     this.logger = getLogger(logger);
     this.relayEnabledMutable = options.relayEnabledMutable ?? true;
     this.reloadSource = options.reloadSource;
@@ -698,16 +703,6 @@ export class DaemonConfigStore {
     return this.current;
   }
 
-  private readLeadPersonaEdit(): LeadPersonaEdit | undefined {
-    try {
-      const record = JSON.parse(readFileSync(join(this.paseoHome, "lead-persona-edit-v1.json"), "utf8"));
-      if (typeof record?.fingerprint === "string" && /^[a-f0-9]{64}$/.test(record.fingerprint) &&
-          typeof record?.at === "string" && Number.isFinite(Date.parse(record.at))) return record;
-    } catch {
-      // Older and manually edited profiles have no trustworthy field-level date.
-    }
-  }
-
   public profileWireConfig(config = this.current): MutableDaemonConfig {
     const edit = this.leadPersonaEdit;
     return toWireDaemonConfig({
@@ -722,7 +717,10 @@ export class DaemonConfigStore {
     const edit = { fingerprint: leadPersonaFingerprint(persona), at: new Date().toISOString() };
     this.leadPersonaEdit = undefined;
     try {
-      await writePrivateFileAtomic(join(this.paseoHome, "lead-persona-edit-v1.json"), JSON.stringify(edit) + "\n");
+      await writePrivateFileAtomic(
+        join(this.paseoHome, "lead-persona-edit-v1.json"),
+        JSON.stringify(edit) + "\n",
+      );
       this.leadPersonaEdit = edit;
     } catch {
       this.logger?.info({}, "Could not record the Lead persona update date");
@@ -787,27 +785,33 @@ export class DaemonConfigStore {
     const merged = deepMerge(this.current, configPatch);
     merged.providers = withNormalizedProvidersShownModels(merged.providers);
     syncToolsConfigOnMerged(merged, this.current, patch);
-    if (speechPatch !== undefined) Object.assign(merged, this.readPatchedSpeech(speechPatch));
-    if (parsedPatch.skills?.selection !== undefined) {
-      merged.skills = { selection: parsedPatch.skills.selection };
-    }
-    if (parsedPatch.plugins !== undefined) merged.plugins = parsedPatch.plugins;
-    if (parsedPatch.projectDependencyRecipe !== undefined)
-      merged.projectDependencyRecipe = parsedPatch.projectDependencyRecipe;
-    if (projectDependencyRecipes !== undefined)
-      merged.projectDependencyRecipes = {
-        ...this.current.projectDependencyRecipes,
-        ...projectDependencyRecipes,
-      };
-    if (leadAccountPools !== undefined) {
-      merged.leadAccountPools = mergeLeadAccountPools(this.current.leadAccountPools, leadAccountPools);
-    }
-    if (automaticProjectDependencyDonors !== undefined) {
-      merged.automaticProjectDependencyDonors = {
-        ...this.current.automaticProjectDependencyDonors,
-        ...automaticProjectDependencyDonors,
-      };
-    }
+    const mergeScopedSettings = () => {
+      if (speechPatch !== undefined) Object.assign(merged, this.readPatchedSpeech(speechPatch));
+      if (parsedPatch.skills?.selection !== undefined) {
+        merged.skills = { selection: parsedPatch.skills.selection };
+      }
+      if (parsedPatch.plugins !== undefined) merged.plugins = parsedPatch.plugins;
+      if (parsedPatch.projectDependencyRecipe !== undefined)
+        merged.projectDependencyRecipe = parsedPatch.projectDependencyRecipe;
+      if (projectDependencyRecipes !== undefined)
+        merged.projectDependencyRecipes = {
+          ...this.current.projectDependencyRecipes,
+          ...projectDependencyRecipes,
+        };
+      if (leadAccountPools !== undefined) {
+        merged.leadAccountPools = mergeLeadAccountPools(
+          this.current.leadAccountPools,
+          leadAccountPools,
+        );
+      }
+      if (automaticProjectDependencyDonors !== undefined) {
+        merged.automaticProjectDependencyDonors = {
+          ...this.current.automaticProjectDependencyDonors,
+          ...automaticProjectDependencyDonors,
+        };
+      }
+    };
+    mergeScopedSettings();
     const next = MutableDaemonConfigSchema.parse(
       normalizeMetadataGeneration(
         omitMetadataGenerationProvidersFromConfig(
@@ -819,7 +823,8 @@ export class DaemonConfigStore {
     assertPluginsDisableAllowed(next);
 
     const configChanged = !isEqualValue(this.current, next);
-    const personaChanged = patch.leadPersona !== undefined &&
+    const personaChanged =
+      patch.leadPersona !== undefined &&
       leadPersonaFingerprint(this.current.leadPersona) !== leadPersonaFingerprint(next.leadPersona);
 
     // A replaced API key leaves the speech view unchanged, so a speech patch always persists.
@@ -1131,6 +1136,30 @@ export class DaemonConfigStore {
     return result;
   }
 
+  /** MCP Server settings stay out of the mutable config: its own RPCs own them. */
+  public readMcpServer(): DaemonMcpServerConfig {
+    return this.lastKnownPersisted.daemon?.mcpServer ?? {};
+  }
+
+  /**
+   * Reads, changes, and saves the MCP Server settings as one queued step, so overlapping changes
+   * each apply to the result of the one before. A `change` that throws saves nothing.
+   */
+  public updateMcpServer(
+    change: (current: DaemonMcpServerConfig) => DaemonMcpServerConfig,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      const persisted = await loadPersistedConfigAsync(this.paseoHome, this.logger);
+      const config = change(persisted.daemon?.mcpServer ?? {});
+      const withMcpServer = (source: PersistedConfig): PersistedConfig => ({
+        ...source,
+        daemon: { ...source.daemon, mcpServer: config },
+      });
+      await savePersistedConfigAsync(this.paseoHome, withMcpServer(persisted), this.logger);
+      this.lastKnownPersisted = withMcpServer(this.lastKnownPersisted);
+    });
+  }
+
   public readServicePorts(): Promise<NonNullable<PersistedConfig["worktrees"]>["servicePorts"]> {
     return this.enqueue(
       async () =>
@@ -1313,10 +1342,15 @@ function mergeMutableDaemonPatch(
     next.projectDependencyRecipe = patch.projectDependencyRecipe;
   }
   if (patch.leadPersona !== undefined) next.leadPersona = patch.leadPersona;
-  if (patch.maintenanceLeadRoute !== undefined) next.maintenanceLeadRoute = patch.maintenanceLeadRoute;
-  if (patch.leadAccountPools !== undefined) next.leadAccountPools = mergeLeadAccountPools(next.leadAccountPools, patch.leadAccountPools);
+  if (patch.maintenanceLeadRoute !== undefined)
+    next.maintenanceLeadRoute = patch.maintenanceLeadRoute;
+  if (patch.leadAccountPools !== undefined)
+    next.leadAccountPools = mergeLeadAccountPools(next.leadAccountPools, patch.leadAccountPools);
   if (patch.projectWorkerDelegation !== undefined) {
-    next.projectWorkerDelegation = { ...next.projectWorkerDelegation, ...patch.projectWorkerDelegation };
+    next.projectWorkerDelegation = {
+      ...next.projectWorkerDelegation,
+      ...patch.projectWorkerDelegation,
+    };
   }
   if (patch.projectDependencyRecipes !== undefined) {
     next.projectDependencyRecipes = {

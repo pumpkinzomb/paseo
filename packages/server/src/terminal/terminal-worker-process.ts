@@ -266,7 +266,9 @@ function runWorker(argv: string[]): void {
     const defaultColors = session.getDefaultColors?.();
     const program = record?.terminals.find((candidate) => candidate.id === session.id);
     return {
-      ...(program?.startedAt && typeof record?.protocolVersion === "number" && record.protocolVersion >= 7
+      ...(program?.startedAt &&
+      typeof record?.protocolVersion === "number" &&
+      record.protocolVersion >= 7
         ? { programIdentity: { pid: program.pid, startedAt: program.startedAt } }
         : {}),
       ...session.getSize(),
@@ -552,6 +554,17 @@ function runWorker(argv: string[]): void {
       case "setActivity": {
         await manager.setTerminalActivity(message.terminalId, message.state);
         sendToController({ type: "response", requestId: message.requestId, ok: true });
+        return;
+      }
+
+      case "setTitle": {
+        const renamed = await manager.setTerminalTitle(message.terminalId, message.title);
+        sendToController({
+          type: "response",
+          requestId: message.requestId,
+          ok: true,
+          result: renamed,
+        });
         return;
       }
 

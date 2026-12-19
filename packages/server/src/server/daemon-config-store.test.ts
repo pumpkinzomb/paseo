@@ -137,7 +137,9 @@ describe("DaemonConfigStore", () => {
     await store.patch({ leadPersona: "써니 사용자 설정" });
     const editedAt = store.profileWireConfig().leadPersonaUpdatedAt;
     expect(typeof editedAt).toBe("string");
-    expect(new DaemonConfigStore(home, { ...store.get() }).profileWireConfig().leadPersonaUpdatedAt).toBe(editedAt);
+    expect(
+      new DaemonConfigStore(home, { ...store.get() }).profileWireConfig().leadPersonaUpdatedAt,
+    ).toBe(editedAt);
     await store.patch({ leadPersona: "써니 사용자 설정" });
     expect(store.profileWireConfig().leadPersonaUpdatedAt).toBe(editedAt);
     expect(toWireDaemonConfig(store.get()).leadPersona).toBe("써니 사용자 설정");
@@ -149,6 +151,52 @@ describe("DaemonConfigStore", () => {
     expect(toWireDaemonConfig(store.get()).leadPersona).toBe(DEFAULT_LEAD_PERSONA);
     expect(loadConfig(home, { env: {} }).leadPersona).toBe(DEFAULT_LEAD_PERSONA);
     expect(changed).toEqual(["써니 사용자 설정", ""]);
+  });
+
+  test("overlapping MCP Server updates each apply to the result of the one before", async () => {
+    const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
+    tempDirs.push(paseoHome);
+    const store = new DaemonConfigStore(paseoHome, {
+      relay: { enabled: false },
+      mcp: { injectIntoAgents: false },
+      browserTools: { enabled: false },
+      providers: {},
+      metadataGeneration: { providers: [] },
+      autoArchiveAfterMerge: false,
+      enableTerminalAgentHooks: false,
+      appendSystemPrompt: "",
+    });
+
+    await Promise.all([
+      store.updateMcpServer((current) => ({ ...current, enabled: true })),
+      store.updateMcpServer((current) => ({ ...current, auth: { bearerTokens: false } })),
+    ]);
+    await expect(
+      store.updateMcpServer(() => {
+        throw new Error("refused");
+      }),
+    ).rejects.toThrow("refused");
+
+    const expected = { enabled: true, auth: { bearerTokens: false } };
+    expect(store.readMcpServer()).toEqual(expected);
+    expect(loadPersistedConfig(paseoHome).daemon?.mcpServer).toEqual(expected);
+  });
+
+  test("a hand-written MCP Server config with every default spelled out loads", () => {
+    const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
+    tempDirs.push(paseoHome);
+    const mcpServer = {
+      enabled: false,
+      tunnelProviderId: null,
+      publicUrl: null,
+      auth: { bearerTokens: true, oauth: false, defaultPermissions: [] },
+    };
+    writeFileSync(
+      path.join(paseoHome, "config.json"),
+      JSON.stringify({ version: 1, daemon: { mcpServer } }),
+    );
+
+    expect(loadPersistedConfig(paseoHome).daemon?.mcpServer).toEqual(mcpServer);
   });
 
   test("patch persists relay state and emits its field change", async () => {
@@ -2299,9 +2347,13 @@ test("project dependency recipe persists through the existing config store and e
       store.patch({ automaticProjectDependencyDonors: { prj_beta: true } }),
     ]);
     await store.patch({ automaticProjectDependencyDonors: { prj_alpha: false } });
-    expect(store.get().automaticProjectDependencyDonors).toEqual({ prj_alpha: false, prj_beta: true });
-    expect(loadConfig(paseoHome, { env: {} }).automaticProjectDependencyDonors)
-      .toEqual(store.get().automaticProjectDependencyDonors);
+    expect(store.get().automaticProjectDependencyDonors).toEqual({
+      prj_alpha: false,
+      prj_beta: true,
+    });
+    expect(loadConfig(paseoHome, { env: {} }).automaticProjectDependencyDonors).toEqual(
+      store.get().automaticProjectDependencyDonors,
+    );
     const replacement = { ...a, donor: { id: "next", digest: "b".repeat(64) } };
     await store.patch({ projectDependencyRecipes: { prj_alpha: replacement } });
     expect(store.get().projectDependencyRecipes).toEqual({
@@ -2387,9 +2439,11 @@ test("lead account pools persist by project and provider and remove only the nam
     const expected = { prj_alpha: { claude: disabled }, prj_beta: { codex: disabled } };
     expect(store.get().leadAccountPools).toEqual(expected);
     expect(loadConfig(paseoHome, { env: {} }).leadAccountPools).toEqual(expected);
-    await expect(store.patch({
-      leadAccountPools: { prj_alpha: { claude: { order: ["same", "same"] } } },
-    })).rejects.toThrow("Duplicate account profile");
+    await expect(
+      store.patch({
+        leadAccountPools: { prj_alpha: { claude: { order: ["same", "same"] } } },
+      }),
+    ).rejects.toThrow("Duplicate account profile");
   } finally {
     rmSync(paseoHome, { recursive: true, force: true });
   }

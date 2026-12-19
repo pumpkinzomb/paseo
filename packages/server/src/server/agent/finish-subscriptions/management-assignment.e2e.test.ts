@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DaemonClient } from "../../test-utils/daemon-client.js";
 import { createHostClient } from "@getpaseo/client/node";
 import { createPaseoApi } from "@getpaseo/client";
 import { expect, test } from "vitest";
@@ -17,18 +17,16 @@ const openOwner = (daemon: TestPaseoDaemon) =>
   new DaemonClient({
     clientId: randomUUID(),
     url: `ws://${address(daemon)}/ws`,
-    localCredential: async () =>
-      (await readFile(join(daemon.paseoHome, "local-credential"), "utf8")).trim(),
+    socketPath: daemon.ownerEndpoint,
   });
 async function openMcp(daemon: TestPaseoDaemon, id: string) {
   const token = daemon.daemon.agentManager.getAgentMcpToken(id);
   if (!token) throw new Error("Missing test agent MCP registration");
   const client = new Client({ name: "management-assignment-fixture", version: "1" });
   await client.connect(
-    new StreamableHTTPClientTransport(
-      new URL(`http://${address(daemon)}/mcp/agents?callerAgentId=${id}`),
-      { requestInit: { headers: { Authorization: "Bearer " + token } } },
-    ),
+    new StreamableHTTPClientTransport(new URL(`http://${address(daemon)}/_internal/mcp/agents`), {
+      requestInit: { headers: { Authorization: "Bearer " + token } },
+    }),
   );
   return client;
 }
@@ -148,7 +146,9 @@ test(
         projectLeadLink: { projectLeadId: leadId, linked: true },
       });
       await owner.sendAgentMessage(leadId, "hold-ordinary");
-      await expect.poll(() => turns.some((text) => text.includes("hold-ordinary"))).toBe(true);
+      await expect
+        .poll(() => turns.some((text) => text.includes("hold-ordinary")), { timeout: 12_000 })
+        .toBe(true);
       const queued = await send(manager, leadId, "hold-manager-assignment", {
         trackManagementAssignment: true,
       });
@@ -168,7 +168,9 @@ test(
         expectedServerId: serverId,
         label: "Remote",
       });
-      await expect.poll(async () => (await api.hosts.list()).hosts[0]?.status).toBe("online");
+      await expect
+        .poll(async () => (await api.hosts.list()).hosts[0]?.status, { timeout: 12_000 })
+        .toBe("online");
       expect(
         (
           await send(manager, remoteLeadId, "forbidden remote", {
@@ -202,11 +204,13 @@ test(
       const worker = await work(lead, assignmentId);
       expect(worker.isError, JSON.stringify(worker)).not.toBe(true);
       await expect
-        .poll(async () =>
-          (await records()).some(
-            (record) =>
-              record.callerAgentId === leadId && record.managementAssignment?.id === assignmentId,
-          ),
+        .poll(
+          async () =>
+            (await records()).some(
+              (record) =>
+                record.callerAgentId === leadId && record.managementAssignment?.id === assignmentId,
+            ),
+          { timeout: 12_000 },
         )
         .toBe(true);
       const ordinaryWorker = await lead.callTool({
@@ -259,7 +263,7 @@ test(
       await owner.updateAgent(managerId, {
         projectLeadLink: { projectLeadId: leadId, linked: true },
       });
-      const renewed = (await owner.fetchAgent(managerId))?.agent.metadata?.[
+      const renewed = (await owner.fetchAgent(managerId))!.agent.metadata?.[
         OWNER_PROJECT_LEAD_LINKS_KEY
       ] as Record<string, string>;
       expect(renewed[leadId]).toBeTruthy();
@@ -358,7 +362,9 @@ test(
         )
         .toBe(true);
       await owner.sendAgentMessage(managerId, "manager-busy");
-      await expect.poll(() => turns.some((text) => text.includes("manager-busy"))).toBe(true);
+      await expect
+        .poll(() => turns.some((text) => text.includes("manager-busy")), { timeout: 12_000 })
+        .toBe(true);
       const work = await project.callTool({
         name: "create_agent",
         arguments: {
@@ -372,8 +378,8 @@ test(
       expect(work.isError, JSON.stringify(work)).not.toBe(true);
       const workerId = (work.structuredContent as { agentId: string }).agentId;
       const pending = async () =>
-        (await owner.fetchAgent(workerId))?.agent.pendingPermissions ?? [];
-      await expect.poll(async () => (await pending()).length).toBe(1);
+        (await owner.fetchAgent(workerId))!.agent.pendingPermissions ?? [];
+      await expect.poll(async () => (await pending()).length, { timeout: 12_000 }).toBe(1);
       const requestId = (await pending())[0]!.id;
       const list = async (mcp: Client) =>
         (

@@ -36,6 +36,7 @@ interface McpWorkspaceIntent {
 }
 
 export interface CreateAgentCommandDependencies {
+  agentSubscriptions?: import("../agent-subscriptions/index.js").AgentSubscriptions;
   finishSubscriptions?: FinishSubscriptions;
   agentManager: AgentManager;
   agentStorage: AgentStorage;
@@ -93,7 +94,8 @@ export interface CreateAgentFromMcpInput {
   mode?: string;
   unattended?: boolean;
   promptFailure?: CreateAgentPromptFailureMode;
-  notifyOnFinish: boolean;
+  notifyOnFinish?: boolean;
+  subscribe?: boolean;
   managementAssignment?: import("../finish-subscriptions/index.js").ManagementAssignmentPin;
   remoteManagementAssignment?: import("../remote-assignment-receipts.js").RemoteManagerAssignmentPin;
   internal?: boolean;
@@ -200,6 +202,21 @@ export async function createAgentCommand(
   if (input.kind === "mcp") {
     input.onCreated?.({ agentId: snapshot.id, createdWorktree: resolved.createdWorktree ?? null });
   }
+  async function subscribeBeforePrompt() {
+    const subscriber = input.kind === "mcp" && input.subscribe ? input.callerAgentId : undefined;
+    if (subscriber && input.kind === "mcp") {
+      if (!dependencies.agentSubscriptions) throw Error("Agent subscriptions are not configured");
+      await dependencies.agentSubscriptions.subscribe({
+        subscriberAgentId: subscriber,
+        targetAgentId: snapshot.id,
+        boundToParent: !input.detached,
+        initiallyActive: resolved.prompt !== undefined,
+        awaitingInitialRun: resolved.prompt !== undefined,
+      });
+    }
+    return subscriber;
+  }
+  const subscriber = await subscribeBeforePrompt();
   const notification = await registerCreateNotification(dependencies, input, resolved, snapshot.id);
 
   if (resolved.prompt !== undefined) {
@@ -208,6 +225,11 @@ export async function createAgentCommand(
       return sendInitialPrompt(dependencies, resolved, snapshot);
     })().catch(async (error) => {
       await notification?.reject();
+      if (subscriber)
+        await dependencies.agentSubscriptions?.unsubscribe({
+          subscriberAgentId: subscriber,
+          targetAgentId: snapshot.id,
+        });
       throw error;
     });
     if (
@@ -353,7 +375,7 @@ async function resolveMcpCreateAgent(
       : null,
     labels: input.labels,
     childAgentDefaultLabels: input.callerContext?.childAgentDefaultLabels,
-    legacyDetached: input.detached ?? false,
+    detached: input.detached ?? false,
     resolveWorkspace: async (workspaceId) => ({ workspaceId, cwd: resolvedCwd }),
     createWorkspace: async () => ({
       workspaceId: requireResolvedWorkspaceId(

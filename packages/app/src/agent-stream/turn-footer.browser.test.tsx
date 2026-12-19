@@ -1,3 +1,4 @@
+import type { AssistantTurnForkHandler } from "./turn-footer";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@/contexts/toast-context";
 import { createUserMessageExpansion } from "@/components/user-message/expansion";
@@ -237,8 +238,8 @@ it("renders copy, fork, and duration for a plugin-projected assistant reply", ()
     ),
   );
 
-  expect(host.querySelector('[aria-label="Copy turn"]')).not.toBeNull();
-  expect(host.querySelector('[aria-label="Fork chat from here"]')).not.toBeNull();
+  expect(page.getByRole("button", { name: "Copy turn" }).elements()).toHaveLength(1);
+  expect(page.getByRole("button", { name: "Fork chat from here" }).elements()).toHaveLength(1);
   expect(host.textContent).toContain("Worked for 26s");
 });
 
@@ -300,4 +301,39 @@ it("places the actual reroll button to the left of copy on the same footer row",
   );
   await act(async () => (rerollButton as HTMLElement).click());
   expect(reroll).toHaveBeenCalledTimes(1);
+});
+
+it("forks at the closing thought and offers no Copy action without a reply", async () => {
+  const fork = Promise.withResolvers<Parameters<AssistantTurnForkHandler>[0]>();
+  const thought: StreamItem = {
+    kind: "thought",
+    id: "after",
+    text: "finished",
+    status: "ready",
+    timestamp: FRIDAY_NIGHT,
+    timelineCursor: { epoch: "e", seq: 4, anchorSeq: 4 },
+  };
+  act(() =>
+    root.render(
+      <PortalProvider>
+        <CompletedTurnFooterRow
+          strategy={createNativeStreamStrategy()}
+          items={[thought]}
+          timing={COMPLETED_TIMING}
+          startIndex={0}
+          supportsTimelineCursor
+          onForkAssistantTurn={fork.resolve}
+        />
+        <FloatingPanelPortalHost />
+      </PortalProvider>,
+    ),
+  );
+  expect(host.textContent).toContain("Worked for 26s");
+  expect(page.getByRole("button", { name: "Copy turn" }).elements()).toHaveLength(0);
+  await page.getByRole("button", { name: "Fork chat from here" }).click();
+  await page.getByRole("menuitem", { name: "Fork in a new tab" }).click();
+  expect(await fork.promise).toEqual({
+    target: "tab",
+    boundary: { boundaryCursor: { epoch: "e", seq: 4 } },
+  });
 });

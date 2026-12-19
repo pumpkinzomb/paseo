@@ -1,7 +1,5 @@
+import { DaemonClient } from "../test-utils/daemon-client.js";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { createHostClient } from "@getpaseo/client/node";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test } from "vitest";
@@ -29,11 +27,11 @@ test("owner enables retrospective privately and the bound Lead can record its ow
       proposeProjectRetrospective: async () => null,
     });
   const server = await createTestPaseoDaemon({ mcpEnabled: true, agentClients: clients });
-  const owner = createHostClient(`127.0.0.1:${server.port}`, {
+  const owner = new DaemonClient({
+    url: `ws://127.0.0.1:${server.port}/ws`,
     clientId: randomUUID(),
     reconnect: { enabled: false },
-    localCredential: async () =>
-      (await readFile(join(server.paseoHome, "local-credential"), "utf8")).trim(),
+    socketPath: server.ownerEndpoint,
   });
   const mcp = new Client({ name: "retrospective-e2e", version: "1" });
   try {

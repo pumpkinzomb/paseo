@@ -260,7 +260,7 @@ class ProviderRuntime {
   }
 
   async resolveUsageLaunch(): Promise<ProviderLaunch | undefined> {
-    const launch = await this.resolveEffectiveLaunch();
+    const launch = await this.resolveEffectiveLaunch({ probe: false });
     if (!launch?.resolved) return undefined;
     return toProviderLaunch(launch);
   }
@@ -2303,7 +2303,6 @@ function agentCapabilities(capabilities: readonly string[]): AgentCapabilityFlag
     supportsRewindConversation: supports("session.revert.conversation"),
     supportsRewindFiles: supports("session.revert.files"),
     supportsRewindBoth: supports("session.revert.both"),
-    supportsActiveTurnSteering: supports("prompt.steer"),
   };
 }
 

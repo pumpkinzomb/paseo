@@ -35,7 +35,6 @@ export interface ProviderSwitchTurn {
   /** Claims the prompt when the target provider admits it. */
   admit?: () => boolean;
   /** Publish canonical prompt before turn_started and gate start settlement on prompt publication. */
-  publishPromptBeforeTurnStart?: boolean;
 }
 
 /**
@@ -67,7 +66,6 @@ export async function startProviderSwitchTurn(
           admit: turn.admit,
           markProviderHandoff: turn.markProviderHandoff,
           clearProviderHandoff: turn.clearProviderHandoff,
-          publishPromptBeforeTurnStart: turn.publishPromptBeforeTurnStart,
           runOptions: {
             clientMessageId: messageId,
             ...(turn.uploadedImages?.length ? { uploadedImages: turn.uploadedImages } : {}),
@@ -92,7 +90,6 @@ type QueuedSwitchDispatch = Pick<
   | "agentId"
   | "prompt"
   | "uploadedImages"
-  | "publishPromptBeforeTurnStart"
   | "activeTurnBehavior"
   | "clearPendingPermissions"
   | "unarchive"
@@ -129,7 +126,6 @@ export async function runQueuedProviderSwitch(
       admit: queued.admit,
       markProviderHandoff: queued.markProviderHandoff,
       clearProviderHandoff: queued.clearProviderHandoff,
-      publishPromptBeforeTurnStart: queued.publishPromptBeforeTurnStart,
     });
   } catch (error) {
     if (error instanceof AgentAlreadyOnProviderError) {

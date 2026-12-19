@@ -1,3 +1,5 @@
+import { useStableEvent } from "@/hooks/use-stable-event";
+import { workspaceRef } from "@/workspace/ref";
 import { WorkspaceRelocationRecovery } from "@/file-explorer/workspace-relocation-recovery";
 import {
   filesFolderConnectionKey,
@@ -42,13 +44,15 @@ const filesPanelPresentation = {
 } satisfies PanelPresentation;
 
 function FilesPanel() {
-  const { serverId, workspaceId } = usePaneContext();
+  const { workspace } = usePaneContext();
+  const { serverId, workspaceId } = workspace;
   return <RoomFilesPanel key={JSON.stringify([serverId, workspaceId])} />;
 }
 
 function RoomFilesPanel() {
   const { t } = useTranslation();
-  const { serverId, workspaceId, target, openPreferredTarget, openTargetToSide } = usePaneContext();
+  const { workspace, target, openPreferredTarget, openTargetToSide } = usePaneContext();
+  const { serverId, workspaceId } = workspace;
   const workspaceRoot = useWorkspaceDirectory(serverId, workspaceId);
   const key = workspaceRoot ? filesFolderConnectionKey(serverId, workspaceId, workspaceRoot) : null;
   const connection = useFilesFolderConnections((state) =>
@@ -68,8 +72,9 @@ function RoomFilesPanel() {
   const resetConnection = useCallback(() => {
     if (key) setConnection(key, null);
   }, [key, setConnection]);
-  const workspace = useWorkspace(serverId, workspaceId);
-  const hasGitBinding = workspace?.projectKind === "git" || workspace?.workspaceKind === "worktree";
+  const workspaceRecord = useWorkspace(serverId, workspaceId);
+  const hasGitBinding =
+    workspaceRecord?.projectKind === "git" || workspaceRecord?.workspaceKind === "worktree";
   const client = useHostRuntimeClient(serverId);
   const supportsFolderReassignment = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.workspaceFolderReassign === true,
@@ -84,6 +89,21 @@ function RoomFilesPanel() {
     (path: string) => openTargetToSide?.({ kind: "file", path }),
     [openTargetToSide],
   );
+  const prepareCurrentTask = useCallback(
+    (task: FilesWorkTarget, mode: "read" | "edit") => {
+      const current = key ? useFilesFolderConnections.getState().connections[key] : null;
+      return Boolean(
+        current &&
+        connection &&
+        filesFolderIdentity(current) === filesFolderIdentity(connection) &&
+        prepareFolderTask(task, mode),
+      );
+    },
+    [key, connection, prepareFolderTask],
+  );
+  const disconnectCurrent = useCallback(() => {
+    if (key && connection) disconnectFolder(key, connection);
+  }, [key, connection, disconnectFolder]);
   if (!workspaceRoot) {
     return (
       <View style={styles.centerState}>
@@ -96,19 +116,12 @@ function RoomFilesPanel() {
       {folders.length > 0 ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           {folders.map((folder) => (
-            <Button
+            <FolderButton
               key={filesFolderIdentity(folder)}
-              variant={
-                connection && filesFolderIdentity(connection) === filesFolderIdentity(folder)
-                  ? "outline"
-                  : "ghost"
-              }
-              size="sm"
-              accessibilityLabel={`${folder.label}: ${folder.directory}`}
-              onPress={() => connectFiles(folder)}
-            >
-              {folder.directory.split(/[\\/]/u).filter(Boolean).at(-1) ?? folder.label}
-            </Button>
+              folder={folder}
+              connection={connection}
+              connectFiles={connectFiles}
+            />
           ))}
         </ScrollView>
       ) : null}
@@ -127,23 +140,11 @@ function RoomFilesPanel() {
         key={filesFolderIdentity(connection)}
         folder={connection}
         onBack={resetConnection}
-        controls={folderControls}
-        prepareTask={
-          canAddToChat
-            ? (task, mode) => {
-                const current = key ? useFilesFolderConnections.getState().connections[key] : null;
-                return Boolean(
-                  current &&
-                  filesFolderIdentity(current) === filesFolderIdentity(connection) &&
-                  prepareFolderTask(task, mode),
-                );
-              }
-            : undefined
-        }
-        onDisconnect={() => {
-          if (key) disconnectFolder(key, connection);
-        }}
-      />
+        prepareTask={canAddToChat ? prepareCurrentTask : undefined}
+        onDisconnect={disconnectCurrent}
+      >
+        {folderControls}
+      </ConnectedFilesPanel>
     );
   }
   let recovery;
@@ -173,7 +174,7 @@ function RoomFilesPanel() {
       {folderControls}
       <FileExplorerPane
         serverId={serverId}
-        workspaceId={workspaceId}
+        workspace={workspace}
         workspaceRoot={workspaceRoot}
         workspaceFolderRecovery={recovery}
         onOpenFile={onOpenFile}
@@ -187,17 +188,22 @@ function RoomFilesPanel() {
 function ConnectedFilesPanel({
   folder,
   onBack,
-  controls,
+  children,
   onDisconnect,
   prepareTask,
 }: {
   folder: FilesFolderConnection;
   onBack: () => void;
-  controls: ReactNode;
+  children: ReactNode;
   onDisconnect: () => void;
   prepareTask?: (target: FilesWorkTarget, mode: "read" | "edit") => boolean;
 }) {
   const { t } = useTranslation();
+  const { workspace: room } = usePaneContext();
+  const folderRef = workspaceRef(
+    folder.serverId,
+    JSON.stringify(["folder", room.key, folder.directory]),
+  );
   const [filePath, setFilePath] = useState<string | null>(null);
   const client = useHostRuntimeClient(folder.serverId);
   const [taskStatus, setTaskStatus] = useState<"loading" | "unresolved" | "noDraft" | null>(null);
@@ -235,13 +241,46 @@ function ConnectedFilesPanel({
     setTaskStatus("loading");
     try {
       const target = await lookupTarget();
-      setTaskStatus(!target ? "unresolved" : prepareTask(target, mode) ? null : "noDraft");
+      if (!target) setTaskStatus("unresolved");
+      else setTaskStatus(prepareTask(target, mode) ? null : "noDraft");
     } catch {
       setTaskStatus("unresolved");
     }
   };
   const closeFile = useCallback(() => setFilePath(null), []);
   const location = useMemo(() => (filePath === null ? null : { path: filePath }), [filePath]);
+  const handleToggleGit = useStableEvent(() => void toggleGit());
+  const prepareRead = useStableEvent(() => void prepare("read"));
+  const prepareEdit = useStableEvent(() => void prepare("edit"));
+  function renderContent() {
+    if (location)
+      return (
+        <LazyFilePane
+          serverId={folder.serverId}
+          workspaceRoot={folder.directory}
+          location={location}
+          navigationRevision={0}
+        />
+      );
+    if (showGit)
+      return (
+        <LazyChangesSurface
+          workspace={gitTarget ? workspaceRef(folder.serverId, gitTarget.workspaceId) : folderRef}
+          cwd={folder.directory}
+          onOpenFile={setFilePath}
+          state={gitState}
+          onStateChange={setGitState}
+        />
+      );
+    return (
+      <FileExplorerPane
+        serverId={folder.serverId}
+        workspace={folderRef}
+        workspaceRoot={folder.directory}
+        onOpenFile={setFilePath}
+      />
+    );
+  }
   return (
     <View style={styles.connected}>
       <View style={styles.connectedHeader}>
@@ -261,7 +300,7 @@ function ConnectedFilesPanel({
           </Button>
         ) : null}
       </View>
-      {!filePath ? controls : null}
+      {!filePath ? children : null}
       {!filePath ? (
         <View style={styles.targetControls}>
           <View style={styles.taskActions}>
@@ -269,7 +308,7 @@ function ConnectedFilesPanel({
               variant="ghost"
               size="sm"
               disabled={!client || taskStatus === "loading"}
-              onPress={() => void toggleGit()}
+              onPress={handleToggleGit}
             >
               {t(showGit ? "panels.files.label" : "panels.diff.changesLabel")}
             </Button>
@@ -279,7 +318,7 @@ function ConnectedFilesPanel({
                   variant="ghost"
                   size="sm"
                   disabled={!client || taskStatus === "loading"}
-                  onPress={() => void prepare("read")}
+                  onPress={prepareRead}
                 >
                   {t("workspace.fileExplorer.folderRecovery.relocation.readWithLead")}
                 </Button>
@@ -287,7 +326,7 @@ function ConnectedFilesPanel({
                   variant="ghost"
                   size="sm"
                   disabled={!client || taskStatus === "loading"}
-                  onPress={() => void prepare("edit")}
+                  onPress={prepareEdit}
                 >
                   {t("workspace.fileExplorer.folderRecovery.relocation.editWithLead")}
                 </Button>
@@ -301,29 +340,7 @@ function ConnectedFilesPanel({
           ) : null}
         </View>
       ) : null}
-      {location ? (
-        <LazyFilePane
-          serverId={folder.serverId}
-          workspaceRoot={folder.directory}
-          location={location}
-          navigationRevision={0}
-        />
-      ) : showGit ? (
-        <LazyChangesSurface
-          serverId={folder.serverId}
-          workspaceId={gitTarget?.workspaceId}
-          cwd={folder.directory}
-          onOpenFile={setFilePath}
-          state={gitState}
-          onStateChange={setGitState}
-        />
-      ) : (
-        <FileExplorerPane
-          serverId={folder.serverId}
-          workspaceRoot={folder.directory}
-          onOpenFile={setFilePath}
-        />
-      )}
+      {renderContent()}
     </View>
   );
 }
@@ -351,3 +368,30 @@ const styles = StyleSheet.create((theme) => ({
     padding: theme.spacing[4],
   },
 }));
+
+function FolderButton({
+  folder,
+  connection,
+  connectFiles,
+}: {
+  folder: FilesFolderConnection;
+  connection: FilesFolderConnection | null | undefined;
+  connectFiles: (folder: FilesFolderConnection) => void;
+}) {
+  const selectFolder = useCallback(() => connectFiles(folder), [connectFiles, folder]);
+  return (
+    <Button
+      key={filesFolderIdentity(folder)}
+      variant={
+        connection && filesFolderIdentity(connection) === filesFolderIdentity(folder)
+          ? "outline"
+          : "ghost"
+      }
+      size="sm"
+      accessibilityLabel={`${folder.label}: ${folder.directory}`}
+      onPress={selectFolder}
+    >
+      {folder.directory.split(/[\\/]/u).findLast(Boolean) ?? folder.label}
+    </Button>
+  );
+}

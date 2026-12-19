@@ -19,7 +19,6 @@ import {
   readDaemonInstance,
   releasePidLock,
   startPidLockHeartbeat,
-  readLocalCredentialForTarget,
   waitForDaemonReady,
 } from "@getpaseo/server/daemon-control";
 import { runExternalCliJsonCommand } from "../daemon/cli/external.js";
@@ -131,7 +130,7 @@ async function assertOriginal(
     throw Error("Inspected original daemon changed");
   if (!Number.isSafeInteger(status.workerPid) || (status.workerPid as number) <= 0)
     throw Error("Daemon worker identity unavailable");
-  return { workerPid: status.workerPid as number };
+  return { workerPid: status.workerPid as number, ownerEndpoint: second.ownerEndpoint };
 }
 /** Do not try to restart the old binary merely to prove that it is stopped. */
 async function inspectOfflineOrLiveOriginal(
@@ -396,12 +395,11 @@ async function assertMaintenanceReady(
     })
   )
     throw Error("Maintenance ready registration changed");
-  const credential = readLocalCredentialForTarget(original.home, original.listen);
-  if (!credential) throw Error("Maintenance readiness credential unavailable");
-  const client = createHostClient(original.listen, {
+  if (!runtime.ownerEndpoint) throw Error("Maintenance owner IPC unavailable");
+  const client = createHostClient(runtime.ownerEndpoint, {
     clientId: "installed-maintenance",
     clientType: "cli",
-    localCredential: () => credential,
+
     reconnect: { enabled: false },
     connectTimeoutMs: 10000,
   });

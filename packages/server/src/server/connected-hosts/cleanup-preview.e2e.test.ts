@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createPaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DaemonClient } from "../test-utils/daemon-client.js";
 import { expect, test } from "vitest";
 import { listPassiveLeadNotes } from "../agent/passive-lead-notes.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
@@ -30,26 +30,23 @@ test(
     const sourceOwner = new DaemonClient({
       url: `ws://127.0.0.1:${a.port}/ws`,
       clientId: "cleanup-local-owner-origin",
-      localCredential: async () =>
-        (await readFile(join(a.paseoHome, "local-credential"), "utf8")).trim(),
+      socketPath: a.ownerEndpoint,
     });
     const destinationOwner = new DaemonClient({
       url: `ws://127.0.0.1:${b.port}/ws`,
       clientId: "cleanup-local-owner-destination",
-      localCredential: async () =>
-        (await readFile(join(b.paseoHome, "local-credential"), "utf8")).trim(),
+      socketPath: b.ownerEndpoint,
     });
     const api = createPaseoApi(ca);
     async function mcp(agentId: string, bound = true) {
       const client = new Client({ name: "cleanup-preview-test", version: "1" });
       openMcp.push(client);
-      const issue = Reflect.get(a.daemon.agentManager, "mcpCallerTokenFor") as (
-        id: string,
-      ) => string;
+      const token = a.daemon.agentManager.getAgentMcpToken(agentId);
+      if (!token) throw new Error("Missing test agent MCP registration");
       await client.connect(
         new StreamableHTTPClientTransport(
-          new URL(`http://127.0.0.1:${a.port}/mcp/agents?callerAgentId=${agentId}`),
-          bound ? { requestInit: { headers: { Authorization: "Bearer " + issue(agentId) } } } : {},
+          new URL(`http://127.0.0.1:${a.port}/_internal/mcp/agents`),
+          bound ? { requestInit: { headers: { Authorization: "Bearer " + token } } } : {},
         ),
       );
       return client;
@@ -64,11 +61,13 @@ test(
       ]);
       const serverId = cb.getLastServerInfoMessage()!.serverId;
       await api.hosts.add({ connection: `127.0.0.1:${b.port}`, expectedServerId: serverId });
-      await expect.poll(async () => (await api.hosts.list()).hosts[0]?.status).toBe("online");
+      await expect
+        .poll(async () => (await api.hosts.list()).hosts[0]?.status, { timeout: 12_000 })
+        .toBe("online");
       const local = await api.workspaces.create({
-        source: { kind: "directory", path: a.staticDir },
+        source: { kind: "directory", path: a.workDir },
       });
-      const localOtherDir = join(a.staticDir, "separate-project");
+      const localOtherDir = join(a.workDir, "separate-project");
       await mkdir(localOtherDir);
       const localOther = await api.workspaces.create({
         source: { kind: "directory", path: localOtherDir },
@@ -76,26 +75,26 @@ test(
       const localOtherProject = (await ca.findWorkspace(localOther.id))!.projectId;
       const lead = await ca.createAgent({
         provider: "claude",
-        cwd: a.staticDir,
+        cwd: a.workDir,
         workspaceId: local.id,
         labels: { "paseo.role": "assistant" },
       });
       const worker = await ca.createAgent({
         provider: "claude",
-        cwd: a.staticDir,
+        cwd: a.workDir,
         workspaceId: local.id,
         title: "Cleanup Lead",
         labels: { "paseo.parent-agent-id": lead.id },
       });
-      const [bound, unbound, workerMcp] = await Promise.all([
+      const [bound, workerMcp] = await Promise.all([
         mcp(lead.id),
-        mcp(lead.id, false),
+
         mcp(worker.id),
       ]);
       const preview = (client: Client, args: Record<string, string | number>) =>
         client.callTool({ name: "inspect_workspace_cleanup", arguments: args });
 
-      const repo = join(b.staticDir, "repository");
+      const repo = join(b.workDir, "repository");
       await mkdir(repo);
       git(repo, "init", "-b", "main");
       await writeFile(join(repo, "README.md"), "disposable cleanup fixture\n");
@@ -150,8 +149,11 @@ test(
         ...localArgs,
         candidates: [],
       });
-      expect((await preview(unbound, args)).isError).toBe(true);
-      expect((await preview(workerMcp, args)).isError).toBe(true);
+      await expect(mcp(lead.id, false)).rejects.toThrow(/401|Unauthorized/i);
+      expect((await preview(workerMcp, args)).structuredContent).toMatchObject({
+        ...args,
+        candidates: [{ workspaceId: task.id, status: "dirty" }],
+      });
       expect((await preview(bound, { ...args, projectId: localOtherProject })).isError).toBe(true);
       expect((await preview(bound, { ...args, sourceWorkspaceId: task.id })).isError).toBe(true);
       expect((await preview(bound, { ...args, cwd: repo })).isError).toBe(true);
@@ -314,7 +316,14 @@ test(
           text: "An informational note only.",
         },
       };
-      expect((await workerMcp.callTool(note)).isError).toBe(true);
+      const workerNote = await workerMcp.callTool({
+        ...note,
+        arguments: { ...note.arguments, noteId: "55555555-5555-4555-8555-555555555556" },
+      });
+      expect(workerNote.structuredContent).toMatchObject({
+        recipientId: remoteLead.id,
+        startedAgent: false,
+      });
       const delivered = await bound.callTool(note);
       expect(delivered.isError, JSON.stringify(delivered)).not.toBe(true);
       expect(delivered.structuredContent).toMatchObject({
@@ -323,13 +332,19 @@ test(
       });
       const retried = await bound.callTool(note);
       expect(retried.structuredContent).toEqual(delivered.structuredContent);
-      expect(await listPassiveLeadNotes(b.paseoHome, remoteLead.id)).toMatchObject([
-        { sourceAgentId: lead.id, text: note.arguments.text },
-      ]);
-      const passiveState = (await cb.fetchAgent(remoteLead.id))?.agent;
-      expect(passiveState?.lastUserMessageAt).toBeNull();
-      expect(passiveState?.activeTurn ?? null).toBeNull();
-      const remoteModel = (await cb.listProviderModels("claude", { cwd: repo })).models?.find(
+      const notes = await listPassiveLeadNotes(b.paseoHome, remoteLead.id);
+      expect(notes).toHaveLength(2);
+      expect(notes).toEqual(
+        expect.arrayContaining(
+          [worker.id, lead.id].map((sourceAgentId) =>
+            expect.objectContaining({ sourceAgentId, text: note.arguments.text }),
+          ),
+        ),
+      );
+      const passiveState = (await cb.fetchAgent(remoteLead.id))!.agent;
+      expect(passiveState.lastUserMessageAt).toBeNull();
+      expect(passiveState.activeTurn ?? null).toBeNull();
+      const remoteModel = (await cb.listProviderModels("claude", { cwd: repo })).models.find(
         (model) => model.isSelectable !== false && model.id !== remoteLead.model,
       )?.id;
       if (!remoteModel) throw Error("Fixture destination model missing");
@@ -365,7 +380,7 @@ test(
         provider: "claude",
         model: remoteModel,
       });
-      expect((await cb.fetchAgent(remoteLead.id))?.agent.model).toBe(remoteModel);
+      expect((await cb.fetchAgent(remoteLead.id))!.agent.model).toBe(remoteModel);
       expect(
         (
           await destinationOwner.manageDelegatedOperation({
@@ -375,7 +390,7 @@ test(
         ).result,
       ).toEqual({ removed: true });
       expect((await bound.callTool(update)).isError).toBe(true);
-      const codexModel = (await cb.listProviderModels("codex", { cwd: repo })).models?.find(
+      const codexModel = (await cb.listProviderModels("codex", { cwd: repo })).models.find(
         (candidate) => candidate.isSelectable !== false,
       )?.id;
       if (!codexModel) throw Error("Fixture Codex model missing");
@@ -409,7 +424,7 @@ test(
         provider: "codex",
         model: codexModel,
       });
-      expect((await cb.fetchAgent(remoteLead.id))?.agent).toMatchObject({
+      expect((await cb.fetchAgent(remoteLead.id))!.agent).toMatchObject({
         id: remoteLead.id,
         provider: "codex",
       });

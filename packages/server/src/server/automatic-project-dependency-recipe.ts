@@ -25,6 +25,7 @@ export async function buildAutomaticProjectDependencyRecipe(
   if (
     record.externalOwnerTaskOrigin ||
     record.externalTaskPlacement ||
+    !record.projectId ||
     !/^prj_[A-Za-z0-9_-]{1,128}$/.test(record.projectId)
   ) {
     throw new TaskDependencySetupError(

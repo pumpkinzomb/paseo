@@ -97,6 +97,7 @@ export interface FinishObservation {
   isTurnRunning?(subscription: FinishSubscription): boolean;
 }
 interface Dependencies extends FinishObservation {
+  hasLifecycleSubscription?: (record: FinishSubscription) => boolean;
   managementOutcomes?: ManagementOutcomes;
   remoteOutcomes?: () => RemoteWorkspaceTaskOutcomes | undefined;
   store: FinishSubscriptionStore;
@@ -133,7 +134,7 @@ export interface FinishSubscriptions {
   hasPendingForCaller(agentId: string): boolean;
   hasPendingForAgent(agentId: string): boolean;
   /** How many distinct agents, on any host, the caller holds an open subscription on. */
-  awaitedCount(agentId: string): number;
+  awaitedCount(agentId: string, localOnly?: boolean): number;
   /** Called with the caller whenever its `awaitedCount` changed. Returns the way to stop. */
   onAwaitedChange(listener: (callerAgentId: string) => void): () => void;
   register(
@@ -191,12 +192,17 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
   function normalizeServerId(serverId: string | undefined): string | undefined {
     return serverId === deps.serverId ? undefined : serverId;
   }
-  function awaitedCount(agentId: string): number {
+  function awaitedCount(agentId: string, localOnly = false): number {
     const awaited = new Set<string>();
     for (const group of watches.values())
       for (const watch of group) {
         const { callerAgentId, childAgentId, serverId } = watch.records[0]!;
-        if (callerAgentId === agentId) awaited.add(JSON.stringify([childAgentId, serverId]));
+        if (
+          callerAgentId === agentId &&
+          (!localOnly || !normalizeServerId(serverId)) &&
+          !deps.hasLifecycleSubscription?.(watch.records[0]!)
+        )
+          awaited.add(JSON.stringify([childAgentId, serverId]));
       }
     return awaited.size;
   }
@@ -602,6 +608,8 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
     resolved: Set<string>,
     signal: AbortSignal,
   ): Promise<void> {
+    // Lifecycle subscribers receive a single wake. Management receipts are committed separately.
+
     const { reason, result } = notice;
     const requests = result?.final?.pendingPermissions ?? [];
     function enqueueNotice(request: (typeof requests)[number] | undefined) {
@@ -645,10 +653,15 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       await captureManagementOutcome(record, notice, request?.id);
       if (request && resolved.has(request.id))
         await dismissManagementPermission(record, request.id);
-      const receipt = await enqueueNotice(request);
+
       const acknowledge = () => {
         if (request) permissions.add(request.id);
       };
+      if (deps.hasLifecycleSubscription?.(record)) {
+        acknowledge();
+        continue;
+      }
+      const receipt = await enqueueNotice(request);
       acknowledgments.push(
         receipt.dispatched.then(acknowledge, (error) => {
           // A withdrawn notice was removed on purpose. Sending it again would undo that.

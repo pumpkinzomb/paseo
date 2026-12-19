@@ -8,11 +8,13 @@ import type {
   CommandCenterShowAllResult,
   CommandCenterWorkspaceResult,
 } from "./results";
-import { COMMAND_CENTER_LIST_METRICS } from "./list-metrics";
+import { getCommandCenterListMetrics } from "./list-metrics";
 import { projectCommandCenterRows } from "./results";
 import { buildCommandCenterSections } from "./sections";
 import type { CommandCenterTab } from "./tabs";
 import { createWorkspaceRanker } from "./workspace-search";
+
+const metrics = getCommandCenterListMetrics(14, false);
 
 function workspace(
   id: string,
@@ -138,6 +140,8 @@ function listed(
     /** The archived workspaces Command Center took when the user opened it. */
     archivedPreview?: readonly CommandCenterWorkspaceResult[];
     archivedAgentsExpanded?: boolean;
+    /** Workspace IDs this device visited on `server`, most recent first. */
+    visitedIds?: readonly string[];
   } = {},
 ) {
   const sections = buildCommandCenterSections({
@@ -145,6 +149,7 @@ function listed(
     sublist: options.sublist ?? null,
     query,
     rankWorkspaces: createWorkspaceRanker(),
+    visitOrder: (options.visitedIds ?? []).map((id) => ({ serverId: "server", workspaceId: id })),
     workspaces: options.extraWorkspaces ? [...workspaces, ...options.extraWorkspaces] : workspaces,
     archived: (options.archived ?? (query ? archived : [])).map(placed),
     archivedPreview: options.archivedPreview ?? [],
@@ -158,7 +163,7 @@ function listed(
     files: [file],
     titles: TITLES,
   });
-  return projectCommandCenterRows(sections, COMMAND_CENTER_LIST_METRICS.desktop).rows.map((row) =>
+  return projectCommandCenterRows(sections, metrics).rows.map((row) =>
     row.kind === "section" ? `# ${row.title ?? ""}` : row.key,
   );
 }
@@ -166,6 +171,7 @@ function listed(
 describe("command center tabs", () => {
   it("lists both archived entity types without active workspace or action rows", () => {
     const sections = buildCommandCenterSections({
+      visitOrder: [],
       tab: "archived",
       query: "",
       rankWorkspaces: createWorkspaceRanker(),
@@ -213,7 +219,7 @@ describe("command center tabs", () => {
       },
     });
     expect(
-      projectCommandCenterRows(sections, COMMAND_CENTER_LIST_METRICS.desktop).rows.map((row) =>
+      projectCommandCenterRows(sections, metrics).rows.map((row) =>
         row.kind === "section" ? `# ${row.title}` : row.key,
       ),
     ).toEqual([
@@ -266,6 +272,21 @@ describe("command center tabs", () => {
       "workspace:server:onboarding",
       "workspace:server:docs",
       "workspace:server:search",
+    ]);
+  });
+
+  it("Workspaces lists visited workspaces first in visit order, then the rest by status recency", () => {
+    expect(
+      listed("workspaces", "", {
+        visitedIds: ["search", "payments"],
+      }),
+    ).toEqual([
+      "# Workspaces",
+      "workspace:server:search",
+      "workspace:server:payments",
+      "workspace:server:current",
+      "workspace:server:onboarding",
+      "workspace:server:docs",
     ]);
   });
 
@@ -456,6 +477,19 @@ describe("command center archived previews", () => {
     ]);
   });
 
+  it("All's Recent follows this device's visit order, then status recency, and leaves out the open workspace", () => {
+    const rows = listed("all", "", {
+      visitedIds: ["current", "search", "docs"],
+    });
+    expect(rows.slice(0, 5)).toEqual([
+      "# Recent workspaces",
+      "workspace:server:search",
+      "workspace:server:docs",
+      "workspace:server:payments",
+      "# workspace",
+    ]);
+  });
+
   it("a query lists what the search placed and no preview", () => {
     const rows = listed("all", "billing", { archivedPreview: archivedHead(9) });
     expect(rows).not.toContain("# Recently archived");
@@ -470,6 +504,7 @@ describe("command center archived previews", () => {
         sublist: null,
         query: "",
         rankWorkspaces: createWorkspaceRanker(),
+        visitOrder: [],
         workspaces,
         archived: [],
         archivedPreview: archivedHead(9),
@@ -481,7 +516,7 @@ describe("command center archived previews", () => {
         files: [],
         titles: TITLES,
       }),
-      COMMAND_CENTER_LIST_METRICS.desktop,
+      metrics,
     );
     const height = (key: string) => projected.rows.find((row) => row.key === key)?.height;
     const top = (key: string) => projected.offsets[projected.rows.findIndex((r) => r.key === key)];
@@ -632,6 +667,7 @@ describe("command center archived tab", () => {
         sublist: null,
         query: "",
         rankWorkspaces: createWorkspaceRanker(),
+        visitOrder: [],
         workspaces: [],
         archived: [archivedAgent("a1", "Audit invoices"), ...archivedWorkspaces].map(placed),
         archivedPreview: [],
@@ -643,11 +679,11 @@ describe("command center archived tab", () => {
         files: [],
         titles: TITLES,
       }),
-      COMMAND_CENTER_LIST_METRICS.desktop,
+      metrics,
     );
     const agentRow = projected.rows.find((row) => row.key === "archived-agent:server:a1");
     const workspaceRow = projected.rows.find((row) => row.key === "workspace:server:export");
-    expect(agentRow?.height).toBe(COMMAND_CENTER_LIST_METRICS.desktop.twoLineRow);
-    expect(workspaceRow?.height).toBe(COMMAND_CENTER_LIST_METRICS.desktop.twoLineRow);
+    expect(agentRow?.height).toBe(metrics.twoLineRow);
+    expect(workspaceRow?.height).toBe(metrics.twoLineRow);
   });
 });

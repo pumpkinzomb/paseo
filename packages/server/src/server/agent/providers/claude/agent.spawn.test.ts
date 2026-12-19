@@ -1,9 +1,14 @@
+import {
+  createTempDir,
+  createTempDirSync,
+  removeTempDir,
+  removeTempDirSync,
+} from "../../../../test-utils/temp-dir.js";
 import { EventEmitter } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import type { ChildProcess } from "node:child_process";
 import {
   query as sdkQuery,
@@ -101,7 +106,7 @@ describe("Claude spawn override", () => {
       resolveBinary: async () => "/test/claude/bin",
     });
     const originalCwd = "/Volumes/disconnected-fixture/source";
-    const configDir = mkdtempSync(path.join(os.tmpdir(), "paseo-claude-detached-fixture-"));
+    const configDir = createTempDirSync("paseo-claude-detached-fixture-");
     vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
     try {
       const projectDir = claudeProjectDirSync(originalCwd, { configDir });
@@ -126,7 +131,7 @@ describe("Claude spawn override", () => {
       }
     } finally {
       vi.unstubAllEnvs();
-      rmSync(configDir, { recursive: true, force: true });
+      removeTempDirSync(configDir);
     }
   });
 
@@ -211,7 +216,7 @@ describe("Claude spawn override", () => {
         mcpServers: {
           paseo: {
             type: "http",
-            url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+            url: "http://127.0.0.1:6767/_internal/mcp/agents?callerAgentId=agent-1",
             headers: { Authorization: "Bearer secret-token" },
           },
         },
@@ -471,7 +476,7 @@ describe("Claude spawn override", () => {
   });
 
   test("starts Claude Code behind the session's launch wrap", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "claude-launch-wrap-"));
+    const root = await createTempDir("claude-launch-wrap-");
     const launcher = path.join(root, "launcher.mjs");
     await writeFile(launcher, "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n");
     let capturedOptions: Options | undefined;
@@ -511,7 +516,7 @@ describe("Claude spawn override", () => {
       ]);
     } finally {
       await session.close();
-      await rm(root, { recursive: true, force: true });
+      await removeTempDir(root);
     }
   });
 });

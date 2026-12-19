@@ -623,6 +623,20 @@ second line'`,
     expect(result.attachment.text).not.toContain("This belongs to a later turn.");
   });
 
+  it("forks at trailing reasoning without an assistant message", () => {
+    const result = buildAgentForkContextAttachment({
+      cursorBoundary: { timelineEpoch: "e", cursor: { epoch: "e", seq: 2 } },
+      rows: [
+        row(1, { type: "user_message", text: "First prompt" }),
+        row(2, { type: "reasoning", text: "thinking" }),
+        row(3, { type: "user_message", text: "Next prompt" }),
+      ],
+    });
+    expect(result.attachment.text).toContain("First prompt");
+    expect(result.attachment.text).not.toContain("Next prompt");
+    expect(result.boundaryCursor).toEqual({ epoch: "e", seq: 2 });
+  });
+
   it("rejects a cursor from a previous timeline epoch", () => {
     expect(() =>
       buildAgentForkContextAttachment({
@@ -697,12 +711,15 @@ it("omits a tool result recorded after the strict user-message cut even if the t
       row(1, { type: "user_message", text: "Retained earlier prompt" }),
       row(2, toolCallItem({ callId: "split", name: "pre-cut-tool", status: "running" })),
       row(3, { type: "user_message", clientMessageId: "next", text: "Selected prompt" }),
-      row(4, toolCallItem({
-        callId: "split",
-        name: "POST-CUT-TOOL-MARKER",
-        status: "completed",
-        output: "POST-CUT-OUTPUT-MARKER",
-      })),
+      row(
+        4,
+        toolCallItem({
+          callId: "split",
+          name: "POST-CUT-TOOL-MARKER",
+          status: "completed",
+          output: "POST-CUT-OUTPUT-MARKER",
+        }),
+      ),
     ],
     boundaryMode: "before_user_message",
     cursorBoundary: { timelineEpoch: "epoch", cursor: { epoch: "epoch", seq: 3 } },

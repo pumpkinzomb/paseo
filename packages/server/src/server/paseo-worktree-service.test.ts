@@ -1587,6 +1587,10 @@ function createWorkspaceGitServiceStub(): WorkspaceGitService {
         };
       }
     },
+    getGitSnapshot: async (cwd) => {
+      const { cwd: snapshotCwd, git, forgeWeb } = createWorkspaceGitSnapshot(cwd);
+      return { cwd: snapshotCwd, git, ...(forgeWeb ? { forgeWeb } : {}) };
+    },
     getSnapshot: async (cwd) => createWorkspaceGitSnapshot(cwd),
     resolveForge: async () => null,
     resolveRepoRoot: async (cwd) => {

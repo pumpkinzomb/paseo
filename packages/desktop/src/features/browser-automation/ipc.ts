@@ -54,7 +54,7 @@ const cdpQueuesByContentsId = new Map<number, CdpSessionQueue>();
 const dialogMonitorsByContentsId = new Map<number, DialogMonitor>();
 const observedContentsIds = new Set<number>();
 
-interface IpcHandlerRegistry {
+export interface IpcHandlerRegistry {
   handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
 }
 
@@ -660,24 +660,25 @@ export function registerBrowserAutomationIpc(options?: {
       const url = guest.getURL();
       if (!/^https?:\/\//i.test(url)) return null;
       const frame = await captureBrowserPreview(adaptWebContents(guest));
-      if (
-        !frame ||
+      const targetChanged = () =>
         guest.isDestroyed() ||
         guest.getURL() !== url ||
         getPaseoBrowserWebContentsForHostWindow(browserId, hostId) !== guest ||
         getPaseoBrowserScope(browserId)?.serverId !== scope.serverId ||
-        getPaseoBrowserScope(browserId)?.workspaceId !== scope.workspaceId
-      )
-        return null;
-      const size = frame.getSize();
-      if (!size.width || !size.height) return null;
-      const scale = Math.min(1, 480 / size.width, 320 / size.height);
-      const thumbnail = nativeImage.createFromBuffer(Buffer.from(frame.toPNG())).resize({
-        width: Math.max(1, Math.floor(size.width * scale)),
-        height: Math.max(1, Math.floor(size.height * scale)),
-      });
-      const data = thumbnail.toJPEG(70).toString("base64");
-      return data && data.length <= 524_240 ? `data:image/jpeg;base64,${data}` : null;
+        getPaseoBrowserScope(browserId)?.workspaceId !== scope.workspaceId;
+      if (!frame || targetChanged()) return null;
+      const encodeThumbnail = () => {
+        const size = frame.getSize();
+        if (!size.width || !size.height) return null;
+        const scale = Math.min(1, 480 / size.width, 320 / size.height);
+        const thumbnail = nativeImage.createFromBuffer(Buffer.from(frame.toPNG())).resize({
+          width: Math.max(1, Math.floor(size.width * scale)),
+          height: Math.max(1, Math.floor(size.height * scale)),
+        });
+        const data = thumbnail.toJPEG(70).toString("base64");
+        return data && data.length <= 524_240 ? `data:image/jpeg;base64,${data}` : null;
+      };
+      return encodeThumbnail();
     },
   );
 

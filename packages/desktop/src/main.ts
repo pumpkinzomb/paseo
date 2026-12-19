@@ -137,7 +137,6 @@ import { clampWindowStateToWorkAreas, createWindowStateStore } from "./settings/
 import {
   isDesktopManagedDaemonRunningSync,
   initializeRegisteredDaemonConnection,
-  readDesktopManagedLocalCredential,
   stopOwnedDaemonWhenQuitting,
 } from "./daemon/daemon-manager.js";
 import {
@@ -301,9 +300,7 @@ function readActiveBrowserInput(
 
 const browserKeyboard = new BrowserKeyboard(getPaseoBrowserWebviewRegistry());
 browserKeyboard.registerIpc();
-const browserProxy = createElectronBrowserProxyController({
-  readLocalCredential: readDesktopManagedLocalCredential,
-});
+const browserProxy = createElectronBrowserProxyController();
 
 function showBrowserWebviewContextMenu(
   win: BrowserWindow,
@@ -1674,7 +1671,7 @@ const quitLifecycle = createQuitLifecycle({
       showShutdownFeedback: showDaemonShutdownDialog,
     }),
   installAppUpdateOnQuit: async (signal) => {
-    let releaseChannel: "stable" | "beta" = "stable";
+    let releaseChannel: "stable" | "nightly" = "stable";
     try {
       releaseChannel = (await getDesktopSettingsStore().get()).releaseChannel;
     } catch (error) {

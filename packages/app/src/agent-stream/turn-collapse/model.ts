@@ -1,5 +1,6 @@
 import { readOpenedBrowserId } from "@/browser-chat-preview/opening";
-import { isTurnBoundary, isTurnTrigger } from "../turn-membership";
+
+import { continuesProjectedTrigger, isTurnBoundary, isTurnTrigger } from "../turn-membership";
 import {
   getStreamItemMessageId,
   getAssistantReply,
@@ -122,6 +123,13 @@ function getFoldableWork(item: StreamItem): ToolCallItem | ThoughtItem | undefin
   if (!source || isTurnTrigger(source) || readOpenedBrowserId(source)) return undefined;
   return source.kind === "tool_call" || source.kind === "thought" ? source : undefined;
 }
+function canHostSummary(item: StreamItem): boolean {
+  return (
+    item.kind === "user_message" ||
+    item.kind === "tool_call" ||
+    (item.kind === "plugin" && isTurnTrigger(item))
+  );
+}
 
 function collectCallIds(
   items: readonly StreamItem[],
@@ -156,7 +164,7 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
   const flushRun = (runEnd: number) => {
     const host = tail[runStart - 1];
     const isClosed = runEnd < tail.length || !input.isLatestTurnOpen;
-    const hasHost = host && (host.kind === "user_message" || host.kind === "tool_call");
+    const hasHost = host && canHostSummary(host);
     if (hasHost && !isClosed) {
       liveTurn = {
         hostId: host.id,
@@ -210,13 +218,16 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
   };
 
   for (let index = 0; index < tail.length; index += 1) {
-    if (
-      !(index === 0 && isTurnTrigger(tail[index]!)) &&
-      !isTurnBoundary(tail[index - 1] ?? null, tail[index] ?? null)
-    )
+    const item = tail[index]!;
+    const previous = tail[index - 1] ?? null;
+    if (index === runStart && previous && continuesProjectedTrigger(previous, item)) {
+      output.push(item);
+      runStart = index + 1;
       continue;
+    }
+    if (!(index === 0 && isTurnTrigger(item)) && !isTurnBoundary(previous, item)) continue;
     flushRun(index);
-    output.push(tail[index]!);
+    output.push(item);
     runStart = index + 1;
   }
   flushRun(tail.length);

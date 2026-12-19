@@ -1,6 +1,16 @@
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
-import { copyFile, cp, mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  cp,
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "vitest";
@@ -12,7 +22,7 @@ import {
   type TestAgentClientOptions,
 } from "../test-utils/fake-agent-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
-import { readLocalCredential } from "../local-credential.js";
+import { ownerRequest } from "../test-utils/owner-request.js";
 import { importSessionFromPersistence } from "../agent/provider-session-import.js";
 import { buildProviderRegistry } from "../agent/provider-registry.js";
 import { BuiltinPluginLoader } from "./builtin/index.js";
@@ -144,8 +154,11 @@ async function setup(
     async create(labels: Record<string, string> = {}, withWorkspace = false) {
       let workspaceId: string | undefined;
       if (withWorkspace) {
-        const result = await client.createWorkspace({ source: { kind: "directory", path: directory } });
-        if (!result.workspace || result.error) throw new Error("Failed to create fixture workspace");
+        const result = await client.createWorkspace({
+          source: { kind: "directory", path: directory },
+        });
+        if (!result.workspace || result.error)
+          throw new Error("Failed to create fixture workspace");
         workspaceId = result.workspace.id;
       }
       return daemon.daemon.agentManager.createAgent(
@@ -157,24 +170,19 @@ async function setup(
     async mcp(agentId?: string) {
       const server = recorder.launches.at(-1)!.config.mcpServers?.paseo;
       let url: string;
-      let headers: Record<string, string> | undefined;
+      let requestInit: RequestInit;
       if (agentId) {
-        url = `http://127.0.0.1:${daemon.port}/mcp/agents?callerAgentId=${agentId}`;
-        const localToken = readLocalCredential(daemon.paseoHome);
-        headers = localToken ? { Authorization: `Bearer ${localToken}` } : undefined;
+        url = `http://127.0.0.1:${daemon.port}/_internal/mcp/agents?callerAgentId=${agentId}`;
+        const localRequest = ownerRequest(daemon.ownerEndpoint!);
+        requestInit = localRequest;
       } else {
         if (server?.type !== "http") throw new Error("Expected HTTP server");
         url = server.url;
-        headers = server.headers;
+        requestInit = { headers: server.headers };
       }
       const mcp = new Client({ name: "plugin-tools-test", version: "1" });
       mcps.push(mcp);
-      await mcp.connect(
-        new StreamableHTTPClientTransport(
-          new URL(url),
-          headers ? { requestInit: { headers } } : undefined,
-        ),
-      );
+      await mcp.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit }));
       return mcp;
     },
     async close() {
@@ -2008,7 +2016,10 @@ test("rendered file tool publishes original Office bytes through the installed M
     expect(livePreview).toMatchObject({
       content: {
         kind: "workbook",
-        sheets: [expect.objectContaining({ name: "Summary" }), expect.objectContaining({ name: "Detail" })],
+        sheets: [
+          expect.objectContaining({ name: "Summary" }),
+          expect.objectContaining({ name: "Detail" }),
+        ],
       },
     });
     const result = await mcp.callTool({
@@ -2032,7 +2043,7 @@ test("rendered file tool publishes original Office bytes through the installed M
       String((result.structuredContent as { path: string }).path),
     );
     const files = await readdir(previewDirectory);
-    const manifest = files.find((file) => file.endsWith(".paseoview"));
+    const manifest = files.find((entry) => entry.endsWith(".paseoview"));
     if (!manifest) throw new Error("Expected rendered manifest");
     const artifact = JSON.parse(await readFile(path.join(previewDirectory, manifest), "utf8"));
     expect(artifact.content.sheets.map((sheet: { name: string }) => sheet.name)).toEqual([
@@ -2047,56 +2058,96 @@ test("rendered file tool publishes original Office bytes through the installed M
 test("Office Studio tools and app RPCs edit the same observed workspace document", async () => {
   const h = await setup();
   try {
-    const plugin = fileURLToPath(new URL("../../../../../plugins/document-preview", import.meta.url));
+    const plugin = fileURLToPath(
+      new URL("../../../../../plugins/document-preview", import.meta.url),
+    );
     await h.client.installDirectoryPlugin(plugin);
     const agent = await h.create({}, true);
     if (!agent.workspaceId) throw Error("Missing test workspace");
     const mcp = await h.mcp();
     for (const [kind, edit, extension] of [
-      ["workbook", { type: "cells", sheet: 0, cells: { A1: 10, A2: 6, B1: { formula: "=SUM(A1:A2)" } } }, "xlsx"],
+      [
+        "workbook",
+        { type: "cells", sheet: 0, cells: { A1: 10, A2: 6, B1: { formula: "=SUM(A1:A2)" } } },
+        "xlsx",
+      ],
       ["document", { type: "paragraph", index: 0, text: "Agent paragraph" }, "docx"],
       ["presentation", { type: "slide", index: 0, title: "Agent slide", body: "Body" }, "pptx"],
     ] as const) {
       const created = await mcp.callTool({
-        name: "create_office_studio", arguments: { title: "Paseo studio", kind },
+        name: "create_office_studio",
+        arguments: { title: "Paseo studio", kind },
       });
       expect(created.isError, JSON.stringify(created)).not.toBe(true);
-      const source = created.structuredContent as { path: string; revision: number; citation: string };
+      const source = created.structuredContent as {
+        path: string;
+        revision: number;
+        citation: string;
+      };
       expect(source.citation).toContain(".paseostudio");
       const first = await h.client.readFile(h.directory, source.path);
       expect(first.kind).toBe("text");
       const observation = vi.fn();
-      const watcher = await h.client.subscribeFile({ cwd: h.directory, path: source.path }, observation);
+      const watcher = await h.client.subscribeFile(
+        { cwd: h.directory, path: source.path },
+        observation,
+      );
       try {
         const changed = await mcp.callTool({
-          name: "edit_office_studio", arguments: { path: source.path, revision: source.revision, edit },
+          name: "edit_office_studio",
+          arguments: { path: source.path, revision: source.revision, edit },
         });
         expect(changed.isError, JSON.stringify(changed)).not.toBe(true);
         await vi.waitFor(() => expect(observation).toHaveBeenCalled(), { timeout: 5000 });
-        const read = await mcp.callTool({ name: "read_office_studio", arguments: { path: source.path } });
-        expect(read.structuredContent).toMatchObject({ revision: 1, kind, entries: expect.any(Array) });
+        const read = await mcp.callTool({
+          name: "read_office_studio",
+          arguments: { path: source.path },
+        });
+        expect(read.structuredContent).toMatchObject({
+          revision: 1,
+          kind,
+          entries: expect.any(Array),
+        });
         if (kind === "workbook") {
-          expect(read.structuredContent).toMatchObject({ entries: expect.arrayContaining([
-            { address: "B1", value: { formula: "=SUM(A1:A2)" }, calculated: 16 },
-          ]) });
+          expect(read.structuredContent).toMatchObject({
+            entries: expect.arrayContaining([
+              { address: "B1", value: { formula: "=SUM(A1:A2)" }, calculated: 16 },
+            ]),
+          });
         }
         const userEdit = kind === "workbook" ? { type: "cells", sheet: 0, cells: { A1: 4 } } : edit;
         const user = await h.client.invokePluginRpc("document-preview", "studio.apply", {
-          workspaceId: agent.workspaceId, path: source.path, revision: 1, edit: userEdit,
+          workspaceId: agent.workspaceId,
+          path: source.path,
+          revision: 1,
+          edit: userEdit,
         });
         expect(user).toMatchObject({ revision: 2, lastEdit: { actor: "user" } });
         if (kind === "workbook") {
-          const reread = await mcp.callTool({ name: "read_office_studio", arguments: { path: source.path } });
-          expect(reread.structuredContent).toMatchObject({ revision: 2, entries: expect.arrayContaining([
-            { address: "B1", value: { formula: "=SUM(A1:A2)" }, calculated: 10 },
-          ]) });
+          const reread = await mcp.callTool({
+            name: "read_office_studio",
+            arguments: { path: source.path },
+          });
+          expect(reread.structuredContent).toMatchObject({
+            revision: 2,
+            entries: expect.arrayContaining([
+              { address: "B1", value: { formula: "=SUM(A1:A2)" }, calculated: 10 },
+            ]),
+          });
         }
-        await expect(h.client.invokePluginRpc("document-preview", "studio.apply", {
-          workspaceId: agent.workspaceId, path: source.path, revision: 1, edit,
-        })).rejects.toThrow(/revision|changed|conflict/i);
-        const output = await h.client.invokePluginRpc("document-preview", "studio.export", {
-          workspaceId: agent.workspaceId, path: source.path, revision: 2,
-        }) as { path: string };
+        await expect(
+          h.client.invokePluginRpc("document-preview", "studio.apply", {
+            workspaceId: agent.workspaceId,
+            path: source.path,
+            revision: 1,
+            edit,
+          }),
+        ).rejects.toThrow(/revision|changed|conflict/i);
+        const output = (await h.client.invokePluginRpc("document-preview", "studio.export", {
+          workspaceId: agent.workspaceId,
+          path: source.path,
+          revision: 2,
+        })) as { path: string };
         expect(output.path.endsWith("." + extension)).toBe(true);
         const exported = await h.client.readFile(h.directory, output.path);
         expect(Buffer.from(exported.bytes).subarray(0, 4).toString("hex")).toBe("504b0304");
@@ -2147,7 +2198,9 @@ test("rendered preview MCP retains a separate editable original", async () => {
 
 test("development daemon calls the actual Gmail inbox MCP tool for current titles and recovery", async () => {
   const root = new URL("../../../../../plugins/external-connections/", import.meta.url);
-  const h = await setup(false, `
+  const h = await setup(
+    false,
+    `
 import { createGmailInbox } from "./server/gmail-inbox.mjs";
 import { gmailInboxTool } from "./server/gmail.ts";
 const entries = new Map();
@@ -2203,20 +2256,31 @@ export default function contribute(server) {
   });
   return () => {};
 }
-`, undefined, undefined, async (directory) => {
-    await Promise.all(["server", "shared"].map((child) =>
-      cp(new URL(child, root), path.join(directory, child), { recursive: true })
-    ));
-    await Promise.all(["gmail-inbox.mjs", "gmail-wake.mjs", "rest.mjs"].map((file) =>
-      copyFile(new URL("google/" + file, root), path.join(directory, "server", file))
-    ));
-  });
+`,
+    undefined,
+    undefined,
+    async (directory) => {
+      await Promise.all(
+        ["server", "shared"].map((child) =>
+          cp(new URL(child, root), path.join(directory, child), { recursive: true }),
+        ),
+      );
+      await Promise.all(
+        ["gmail-inbox.mjs", "gmail-wake.mjs", "rest.mjs"].map((file) =>
+          copyFile(new URL("google/" + file, root), path.join(directory, "server", file)),
+        ),
+      );
+    },
+  );
   try {
     await h.create({ x: "y" });
     const mcp = await h.mcp();
-    expect((await mcp.listTools()).tools.some((tool) => tool.name === "gmail_check_inbox")).toBe(true);
+    expect((await mcp.listTools()).tools.some((tool) => tool.name === "gmail_check_inbox")).toBe(
+      true,
+    );
     const current = await mcp.callTool({
-      name: "gmail_check_inbox", arguments: {},
+      name: "gmail_check_inbox",
+      arguments: {},
     });
     expect(current.isError).not.toBe(true);
     expect(current.structuredContent).toMatchObject({
@@ -2226,17 +2290,26 @@ export default function contribute(server) {
       sample: [{ id: "already-seen", subject: "already-seen title" }],
     });
     const older = await mcp.callTool({
-      name: "gmail_check_inbox", arguments: { pageToken: "next-fixture-page" },
+      name: "gmail_check_inbox",
+      arguments: { pageToken: "next-fixture-page" },
     });
     expect(older.isError, JSON.stringify(older.content)).not.toBe(true);
     expect(older.structuredContent).toMatchObject({
-      source: "current-inbox", moreInInbox: false, counts: { recovered: 1, withSubject: 1 },
+      source: "current-inbox",
+      moreInInbox: false,
+      counts: { recovered: 1, withSubject: 1 },
       sample: [{ id: "older-visible", subject: "older-visible title" }],
     });
-    expect(await mcp.callTool({
-      name: "gmail_check_inbox", arguments: { source: "new-arrivals", pageToken: "next-fixture-page" },
-    })).toMatchObject({ isError: true });
-    const arrivals = await mcp.callTool({ name: "gmail_check_inbox", arguments: { source: "new-arrivals" } });
+    expect(
+      await mcp.callTool({
+        name: "gmail_check_inbox",
+        arguments: { source: "new-arrivals", pageToken: "next-fixture-page" },
+      }),
+    ).toMatchObject({ isError: true });
+    const arrivals = await mcp.callTool({
+      name: "gmail_check_inbox",
+      arguments: { source: "new-arrivals" },
+    });
     expect(arrivals.isError).not.toBe(true);
     expect(arrivals.structuredContent).toMatchObject({
       source: "new-arrivals",
@@ -2245,7 +2318,9 @@ export default function contribute(server) {
     });
     await h.create();
     const unauthorized = await h.mcp();
-    expect((await unauthorized.listTools()).tools.some((tool) => tool.name === "gmail_check_inbox")).toBe(false);
+    expect(
+      (await unauthorized.listTools()).tools.some((tool) => tool.name === "gmail_check_inbox"),
+    ).toBe(false);
   } finally {
     await h.close();
   }

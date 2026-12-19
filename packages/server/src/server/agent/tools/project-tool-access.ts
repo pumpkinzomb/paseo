@@ -6,9 +6,15 @@ import { isRuntimePaseoDelegablePermission, linkedLeadToolReview } from "../runt
 import type { PaseoToolHostDependencies } from "./paseo-tools.js";
 import { PaseoToolInputError } from "./types.js";
 
-type Dependencies = Pick<PaseoToolHostDependencies,
-  "callerAgentId" | "agentCallerBound" | "voiceOnly" | "workspaceRegistry" |
-  "projectRegistry" | "daemonConfigStore" | "agentManager"
+type Dependencies = Pick<
+  PaseoToolHostDependencies,
+  | "callerAgentId"
+  | "agentCallerBound"
+  | "voiceOnly"
+  | "workspaceRegistry"
+  | "projectRegistry"
+  | "daemonConfigStore"
+  | "agentManager"
 >;
 
 /** The transport binds the caller once. Resolve mutable resources at execution time. */
@@ -30,34 +36,49 @@ export function createProjectToolAccess(
     if (!agent) throw new PaseoToolInputError("An active project session is required.");
     return agent;
   }
-  async function workspace(id: string) {
-    const value = await deps.workspaceRegistry?.get(id);
-    if (!value || value.archivedAt !== null || value.untrustedSource || value.background)
+  async function workspace(workspaceId: string) {
+    const value = await deps.workspaceRegistry?.get(workspaceId);
+    if (!value?.projectId || value.archivedAt !== null || value.untrustedSource || value.background)
       return null;
     const project = await deps.projectRegistry?.get(value.projectId);
-    return project?.archivedAt === null ? value : null;
+    return project?.archivedAt === null ? { ...value, projectId: value.projectId } : null;
   }
   async function current() {
     const agent = caller();
     if (!agent?.workspaceId) return null;
     const source = await workspace(agent.workspaceId);
     const live = caller();
-    if (!source || !live || live.workspaceId !== agent.workspaceId || live.session !== agent.session)
+    if (
+      !source ||
+      !live ||
+      live.workspaceId !== agent.workspaceId ||
+      live.session !== agent.session
+    )
       return null;
     return { agent: live, source };
   }
   async function isCurrent() {
     return (await current()) !== null;
   }
-  async function canManage(target: { id: string; workspaceId?: string }, action: "archive" | "review") {
+  async function canManage(
+    target: { id: string; workspaceId?: string },
+    action: "archive" | "review",
+  ) {
     if (!target.workspaceId || !id || target.id === id) return false;
     const [origin, destination] = await Promise.all([current(), workspace(target.workspaceId)]);
     const live = caller();
-    if (!origin || !destination || !live || live.session !== origin.agent.session ||
-        live.workspaceId !== origin.agent.workspaceId) return false;
+    if (
+      !origin ||
+      !destination ||
+      !live ||
+      live.session !== origin.agent.session ||
+      live.workspaceId !== origin.agent.workspaceId
+    )
+      return false;
     const sameProject = origin.source.projectId === destination.projectId;
     const delegated = allowsProjectWorker(
-      deps.daemonConfigStore?.get().projectWorkerDelegation, destination.projectId,
+      deps.daemonConfigStore?.get().projectWorkerDelegation,
+      destination.projectId,
     );
     if (action === "review") return sameProject && delegated;
     if (live.currentModeId === PROJECT_WORKER_MODE) return sameProject && delegated;
@@ -72,8 +93,11 @@ export function delegatedToolDecision(
   mode: ManagedAgent["currentModeId"],
   behavior: "allow" | "deny",
 ): AgentPermissionResponse | undefined {
-  if (!request || (request.kind !== "tool" &&
-      !(request.kind === "plan" && mode === PROJECT_WORKER_MODE))) return;
+  if (
+    !request ||
+    (request.kind !== "tool" && !(request.kind === "plan" && mode === PROJECT_WORKER_MODE))
+  )
+    return;
   const actions = linkedLeadToolReview(request);
   if (actions) {
     const selectedActionId = actions[behavior];

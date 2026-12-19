@@ -1,18 +1,22 @@
 /** The server resolves these IDs again on the authenticated owner turn. */
-export type FilesWorkTarget = { serverId: string; projectId: string; workspaceId: string };
-type WorkspaceRow = {
-  id: string;
+export interface FilesWorkTarget {
+  serverId: string;
   projectId: string;
+  workspaceId: string;
+}
+interface WorkspaceRow {
+  id: string;
+  projectId: string | null;
   workspaceDirectory?: string;
   background?: boolean;
   internal?: boolean;
   archivingAt?: string | null;
   archivedAt?: string | null;
-};
-type WorkspacePage = {
+}
+interface WorkspacePage {
   entries: WorkspaceRow[];
   pageInfo: { hasMore: boolean; nextCursor?: string | null };
-};
+}
 
 export async function resolveFilesWorkTarget(input: {
   serverId: string;
@@ -38,7 +42,7 @@ export async function resolveFilesWorkTarget(input: {
     }
     if (!result.pageInfo.hasMore) {
       const row = matches.values().next().value;
-      return row
+      return row?.projectId
         ? { serverId: input.serverId, projectId: row.projectId, workspaceId: row.id }
         : null;
     }

@@ -9,6 +9,7 @@ import { TimelineProjection, type ProjectedTimelineRow } from "../../timeline-pr
 import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.js";
 import type {
   AgentTimelineBackend,
+  ChildUpdatePlan,
   TimelineBackendAppendResult,
   TimelineBackendCommitProviderSwitchResult,
   RetiredChildSelector,
@@ -123,6 +124,20 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
     this.requireState(scope).descriptor = { ...descriptor };
   }
 
+  updateChildren<T>(
+    agentId: string,
+    update: (children: readonly TimelineChild[]) => ChildUpdatePlan<T>,
+  ): T {
+    const { updates, result } = update(this.children(agentId).filter((child) => !child.retired));
+    for (const entry of updates) {
+      const scope: TimelineScope = { agentId, subagentId: entry.subagentId };
+      const existing = this.states.get(scopeKey(scope));
+      if (!existing || existing.childRetired) continue;
+      existing.descriptor = { ...entry.descriptor };
+    }
+    return result;
+  }
+
   head(scope: TimelineScope): TimelineHead | null {
     const state = this.states.get(scopeKey(scope));
     return state ? this.describe(state) : null;
@@ -230,7 +245,11 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
     );
   }
 
-  setLeadMessageReaction(scope: TimelineScope, seq: number, reaction: TimelineLeadReaction): TimelineHead | null {
+  setLeadMessageReaction(
+    scope: TimelineScope,
+    seq: number,
+    reaction: TimelineLeadReaction,
+  ): TimelineHead | null {
     const state = this.requireState(scope);
     if (state.rewind || state.providerSwitch || seq <= state.projection.getActiveSegmentStartSeq())
       return null;

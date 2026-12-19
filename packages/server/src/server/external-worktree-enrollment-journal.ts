@@ -357,19 +357,9 @@ export async function readExternalOwnerRetentionEnrollment(
     throw Error("No exact owner retention provenance");
   const files = await journalFiles(journalRoot, record.workspaceId);
   const prior = await readRecord(files.intent);
-  if (
-    !prior ||
-    typeof prior !== "object" ||
-    !("baseCommit" in prior) ||
-    typeof prior.baseCommit !== "string" ||
-    !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(prior.baseCommit) ||
-    !("ownershipNonce" in prior) ||
-    typeof prior.ownershipNonce !== "string" ||
-    !/^[a-f0-9-]{36}$/.test(prior.ownershipNonce)
-  ) {
-    throw Error("Owner retention intent fields are unavailable");
-  }
+  assertRetentionIntent(prior);
   const placement = await requirePlacement(binding);
+  if (!record.projectId) throw Error("External enrollment requires a registered project");
   const input: ExternalEnrollmentJournalInput = {
     journalRoot,
     workspaceId: record.workspaceId,
@@ -397,4 +387,21 @@ export async function readExternalOwnerRetentionEnrollment(
   }
   await files.checkRoot();
   return pinJournalInput(input);
+}
+
+function assertRetentionIntent(
+  prior: unknown,
+): asserts prior is { baseCommit: string; ownershipNonce: string } {
+  if (
+    !prior ||
+    typeof prior !== "object" ||
+    !("baseCommit" in prior) ||
+    typeof prior.baseCommit !== "string" ||
+    !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(prior.baseCommit) ||
+    !("ownershipNonce" in prior) ||
+    typeof prior.ownershipNonce !== "string" ||
+    !/^[a-f0-9-]{36}$/.test(prior.ownershipNonce)
+  ) {
+    throw Error("Owner retention intent fields are unavailable");
+  }
 }

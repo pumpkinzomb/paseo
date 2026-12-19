@@ -3,26 +3,27 @@ import {
   readOwnerProjectLeadLinks,
 } from "../../project-lead-links.js";
 import {
-  isActiveProjectAgent, isIndependentLead,
+  isActiveProjectAgent,
+  isIndependentLead,
   PROJECT_LEAD_LINKS_KEY,
   readProjectLeadIds,
 } from "@getpaseo/protocol/project-lead-links";
 import type { AgentStorage } from "../../agent-storage.js";
 import type { ManagementAssignmentPin } from "../index.js";
 
-type Workspace = {
+interface Workspace {
   workspaceId: string;
-  projectId: string;
+  projectId: string | null;
   archivedAt: string | Date | null;
   background?: boolean;
   untrustedSource?: unknown;
-};
-type Dependencies = {
+}
+interface Dependencies {
   serverId: string;
   agents: Pick<AgentStorage, "get">;
   workspace(id: string): Promise<Workspace | null | undefined>;
   project(id: string): Promise<{ archivedAt: string | Date | null } | null | undefined>;
-};
+}
 
 export async function pinLinkedLocalManagementAssignment(
   deps: Dependencies,
@@ -56,16 +57,8 @@ export async function pinLinkedLocalManagementAssignment(
     deps.workspace(lead.workspaceId),
   ]);
   if (
-    !managerWorkspace ||
-    managerWorkspace.workspaceId !== manager.workspaceId ||
-    managerWorkspace.archivedAt !== null ||
-    managerWorkspace.untrustedSource ||
-    managerWorkspace.background ||
-    !workspace ||
-    workspace.workspaceId !== lead.workspaceId ||
-    workspace.archivedAt !== null ||
-    workspace.untrustedSource ||
-    workspace.background
+    !activeBinding(managerWorkspace, manager.workspaceId) ||
+    !activeBinding(workspace, lead.workspaceId)
   )
     return null;
   const [managerProject, project] = await Promise.all([
@@ -128,4 +121,17 @@ export function managementAssignmentTurnMatches(
 ): boolean {
   const current = foregroundAssignments.get(host)?.get(leadId);
   return !!turnId && current?.assignmentId === assignmentId && current.turnId === turnId;
+}
+
+function activeBinding(
+  workspace: Workspace | null | undefined,
+  id: string,
+): workspace is Workspace & { projectId: string } {
+  return Boolean(
+    workspace?.projectId &&
+    workspace.workspaceId === id &&
+    workspace.archivedAt === null &&
+    !workspace.untrustedSource &&
+    !workspace.background,
+  );
 }

@@ -42,10 +42,17 @@ import { buildAgentBranchNameSeed } from "./agent/prompt-attachments.js";
 import type { FirstAgentContext } from "@getpaseo/protocol/messages";
 import { runWithGitCommandPriority } from "../utils/run-git-command.js";
 
+export interface FirstAgentSelection {
+  provider?: string | null;
+  model?: string | null;
+  thinkingOptionId?: string | null;
+}
+
 export interface CreatePaseoWorktreeInput extends CreateWorktreeCoreInput {
   storageChoice?: "automatic" | "internal";
   /** Non-serializable token issued by the native owner session only. */
   ownerStorageAdmission?: OwnerTaskStorageAdmission;
+  firstAgentSelection?: FirstAgentSelection;
   workspaceId?: string;
   projectId?: string;
   title?: string;

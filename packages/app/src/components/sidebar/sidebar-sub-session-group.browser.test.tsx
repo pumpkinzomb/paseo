@@ -1225,8 +1225,7 @@ describe("logical lead task hierarchy", () => {
               paneId={paneId}
               ownsKeyboardShortcuts={false}
               tabs={items}
-              normalizedServerId="host"
-              normalizedWorkspaceId="parent"
+              workspace={parentWorkspaceRef}
               setHoveredCloseTabKey={ignoreTabAction}
               onNavigateTab={ignoreTabAction}
               onCloseTab={ignoreTabAction}
@@ -2175,3 +2174,5 @@ it("does not surface retired tasks as live Completed work using synthetic direct
   expect(actions.navigate).not.toHaveBeenCalled();
   queryClient.clear();
 });
+
+const parentWorkspaceRef = { serverId: "host", workspaceId: "parent", key: "host:parent" };

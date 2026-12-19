@@ -11,7 +11,8 @@ import { preapprovedMcpTools } from "./tool-policy.js";
 import { BUILTIN_TOOL_METADATA, type PaseoToolMetadata } from "./tools/tool-metadata.js";
 
 export const PASEO_MCP_SERVER_NAME = "paseo";
-const PASEO_MCP_PATHNAME = "/mcp/agents";
+const PASEO_MCP_PATHNAMES = new Set(["/_internal/mcp/agents", "/mcp/agents"]);
+
 const authenticatedRuntimePaseoServers = new WeakSet<McpServerConfig>();
 const capabilities: Readonly<Record<string, PaseoToolMetadata | undefined>> = BUILTIN_TOOL_METADATA;
 
@@ -329,7 +330,7 @@ function isInternalPaseoMcpServer(config: McpServerConfig): boolean {
   }
 
   try {
-    return new URL(config.url).pathname === PASEO_MCP_PATHNAME;
+    return PASEO_MCP_PATHNAMES.has(new URL(config.url).pathname);
   } catch {
     return false;
   }
