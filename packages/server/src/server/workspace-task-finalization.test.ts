@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { writePaseoWorktreeMetadata } from "../utils/worktree-metadata.js";
 import { WorkspaceSetupRuntime } from "./workspace-setup-runtime.js";
 import {
@@ -31,10 +32,8 @@ import { AgentManager } from "./agent/agent-manager.js";
 import { AgentStorage, parseStoredAgentRecord } from "./agent/agent-storage.js";
 import { WorkspaceArchiveOperations } from "./workspace-archive-operations.js";
 import { archiveByScope, type ArchiveDependencies } from "./workspace-archive-service.js";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
-  mkdtemp,
-  realpath,
   mkdir,
   writeFile,
   readFile,
@@ -45,7 +44,7 @@ import {
   chmod,
   rename,
 } from "node:fs/promises";
-import os from "node:os";
+import { createTempDir } from "../test-utils/temp-dir.js";
 import syncFs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
@@ -64,19 +63,13 @@ import { WorkspaceTaskFinalizationGate } from "./workspace-task-finalization-gat
 import { resolveTaskOwnership, type TaskParentRecord } from "./workspace-task-owner.js";
 import { requiredPermissionForInbound } from "./authorization/operation-permissions.js";
 
-const roots: string[] = [];
-afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
-});
-
 async function fixture(
   legacyLab = true,
   projectId = "project",
   sourceName = "source",
   buildInputs = false,
 ) {
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "task-finalization-")));
-  roots.push(root);
+  const root = await createTempDir("task-finalization-");
   const source = path.join(root, sourceName),
     task = path.join(root, "task");
   await mkdir(source);
@@ -442,6 +435,36 @@ it("retires only the reviewed applied task; persisted evidence reads survive a f
   expect((await fresh.get("task"))?.developmentEvidence?.headSha).toBe(f.head);
 });
 
+it.each(["unchanged", "title", "ownership"] as const)(
+  "checks legacy completion scope after the v2 directory default (%s)",
+  async (change) => {
+    const f = await fixture();
+    const intent = await f.service.declareComplete("task", f.head);
+    await f.registry.update("task", (r) => {
+      const {
+        taskCompletion: _completion,
+        taskCompletionReview: _review,
+        taskFinalization: _journal,
+        updatedAt: _updated,
+        isPaseoOwnedDirectory: _default,
+        ...old
+      } = r;
+      const scopeRevision = createHash("sha256").update(JSON.stringify(old)).digest("hex");
+      return {
+        ...r,
+        taskCompletion: { ...intent, scopeRevision },
+        ...(change === "title" ? { title: "Changed scope" } : {}),
+        ...(change === "ownership" ? { isPaseoOwnedDirectory: true } : {}),
+      };
+    });
+    f.state.busy = true;
+    await f.service.reconcileCompletions(Date.now() + 60000);
+    expect((await f.registry.get("task"))?.taskCompletion?.state).toBe(
+      change === "unchanged" ? "blocked" : "invalidated",
+    );
+    expect(f.state.archives).toBe(0);
+  },
+);
 it("retires a merged standalone task without consulting the installed Neko release", async () => {
   const f = await fixture();
   const appliedRevision = vi.fn(f.deps.appliedRevision);

@@ -1026,6 +1026,13 @@ it("omits known direct child reports from chat without hiding work or mutating t
     };
     return row;
   };
+  const review = received("host-review", "task-completion-maintenance", "message");
+  expect(isVisibleTaskChatItem(review)).toBe(false);
+  expect(
+    isVisibleTaskChatItem(
+      received("host-permission", "task-completion-maintenance", "permission-required"),
+    ),
+  ).toBe(true);
   const childReport = received("worker-report", "worker", "message");
   const remoteReport = received("remote-report", "remote-worker", "message", "remote");
   const otherHost = received("other-host", "worker", "message", "remote");
@@ -1069,6 +1076,12 @@ it("omits known direct child reports from chat without hiding work or mutating t
     JSON.stringify(["local", "worker"]),
     JSON.stringify(["remote", "remote-worker"]),
   ]);
+  const legacy = { ...human, sender: { id: "task-completion-maintenance" } };
+  expect(
+    present({ ...input, tail: [legacy, review, human], head: [review] }).tail.map(
+      (item) => item.id,
+    ),
+  ).toEqual([human.id]);
   expect(present(input).tail.map((item) => item.id)).toContain(childReport.id);
   const hidden = present({ ...input, internalReportSenderKeys: keys });
   expect(hidden.tail.map((item) => item.id)).toEqual(

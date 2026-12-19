@@ -43,6 +43,7 @@ const ignoreTabAction = () => {};
 const actions = vi.hoisted(() => ({
   remove: vi.fn(),
   removeLead: vi.fn(),
+  pendingArchives: new Set<string>(),
   confirmArchive: vi.fn(),
   archiveLead: vi.fn(),
   archiveSubagent: vi.fn(),
@@ -73,6 +74,9 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeIsConnected: () => true,
   useHostRuntimeConnectionStatus: () => "online",
   getHostRuntimeStore: () => ({
+    getPendingArchiveAgentKeys: () => actions.pendingArchives,
+    subscribeAgentArchive: () => () => {},
+    isAgentArchiving: () => false,
     refreshDirectories: vi.fn(),
     prepareAgentTimeline: actions.prepareTimeline,
     fetchAgentTimeline: actions.fetchTimeline,
@@ -153,7 +157,8 @@ vi.mock("@/hooks/use-delete-workspace-sessions", () => ({
     return { remove: () => actions.remove(serverId, workspaceId), pending: false };
   },
 }));
-vi.mock("@/stores/navigation-active-workspace-store", () => ({
+vi.mock("@/stores/navigation-active-workspace-store", async (original) => ({
+  ...(await original<typeof import("@/stores/navigation-active-workspace-store")>()),
   navigateToWorkspace: actions.navigate,
   useActiveWorkspaceSelection: () => ({ serverId: "host", workspaceId: "parent" }),
 }));

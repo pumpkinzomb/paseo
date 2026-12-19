@@ -9,10 +9,14 @@ export async function assertNoTaskConsumers(root: string) {
     throw new Error("Task consumer inspection is unavailable on this host");
   const [{ stdout: commands }, { stdout: files }, { stdout: environments }] = await Promise.all([
     exec("ps", ["-axo", "pid=,command="], { maxBuffer: 16 * 1024 ** 2, timeout: 10_000 }),
-    exec("lsof", ["-nP", "-a", "-u", String(process.getuid()), "-Fpn"], {
-      maxBuffer: 32 * 1024 ** 2,
-      timeout: 10_000,
-    }),
+    exec(
+      process.platform === "darwin" ? "/usr/sbin/lsof" : "lsof",
+      ["-nP", "-a", "-u", String(process.getuid()), "-Fpn"],
+      {
+        maxBuffer: 32 * 1024 ** 2,
+        timeout: 10_000,
+      },
+    ),
     exec("ps", ["eww", "-U", String(process.getuid()), "-o", "pid=,command="], {
       maxBuffer: 32 * 1024 ** 2,
       timeout: 10000,

@@ -12,6 +12,8 @@ import { controlSizingForLayout } from "@/components/ui/control-geometry";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
   SIDEBAR_CONTENT_END_INSET,
+  SIDEBAR_LIST_INSET,
+  SIDEBAR_ROW_START,
   SIDEBAR_TRAILING_CONTROL_GAP,
   SIDEBAR_RULED_SECTION_HEADER_HEIGHT,
   SIDEBAR_FOLDED_SECTION_TAIL,
@@ -29,9 +31,9 @@ import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { densityIconBox } from "@/styles/density";
 
 /** The sidebar list pads its rows by this much; a header reaches back through it. */
-const LIST_INSET = 8;
+const LIST_INSET = SIDEBAR_LIST_INSET;
 /** The header's title sits this far from the sidebar's edge: the rows' icon rail. */
-const EDGE_INSET = 16;
+const EDGE_INSET = LIST_INSET + SIDEBAR_ROW_START;
 
 /**
  * The header of a sidebar section: Pinned, Workspaces and Archived. A rule runs edge to edge on

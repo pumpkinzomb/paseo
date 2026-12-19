@@ -1296,38 +1296,14 @@ export class Session {
     return (this.taskFinalizer ??= new WorkspaceTaskFinalizer({
       serverId: this.serverId,
       registry: this.workspaceRegistry,
+      // The registry publishes the review in the sidebar. Maintenance must not
+      // enqueue a prompt or wake the lead for each historical workspace.
       notifyReview: async (review, workspaceId, current) => {
-        const conversation = (await this.leadAssociations().canonical(review.lead)).conversation;
-        const recipientId = conversation.activeAgentId;
-        const prompt = `${review.reason}. Workspace: ${workspaceId}; reviewed tip: ${review.headSha}. Inspect the task and either explicitly declare whole-task completion with complete_task or keep it retained for continuing work. Idle, a closed agent, or turn end is not whole-task completion. No task was retired.`;
-        const request = { workspaceId, headSha: review.headSha, evidenceId: review.evidenceId };
-        await this.messageReceipts.accept({
-          agentId: recipientId,
-          messageId: review.id,
-          request,
-          admit: async () => {
-            if (!(await current())) return;
-            const receipt = await this.agentMessages.enqueue({
-              recipientId,
-              messageId: review.id,
-              fingerprint: fingerprintRequest(request),
-              source: {
-                kind: "agent-message",
-                agentId: "task-completion-maintenance",
-                title: "Host task completion review",
-              },
-              text: prompt,
-              activeTurnBehavior: "queue",
-              unarchive: false,
-            });
-            void receipt.dispatched.catch((err) =>
-              this.sessionLogger.warn(
-                { err, recipientId },
-                "Task completion review could not be delivered",
-              ),
-            );
-          },
-        });
+        if (await current())
+          this.sessionLogger.info(
+            { workspaceId, reviewId: review.id, headSha: review.headSha },
+            "Task completion review available in workspace status",
+          );
       },
       gate: this.agentManager.taskFinalizationGate,
       releaseRepository:

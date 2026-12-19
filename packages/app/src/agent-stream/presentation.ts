@@ -52,11 +52,17 @@ export function isVisibleTaskChatItem(
   internalReportSenderKeys?: ReadonlySet<string>,
 ): boolean {
   if (!isTaskChatItem(item)) return false;
+  // Old hosts queued one internal review per workspace. Keep the original audit
+  // available, but do not render maintenance as a question from the user.
+  if (item.kind === "user_message" && item.sender?.id === "task-completion-maintenance")
+    return false;
   // Only suppress a typed report from an agent reporting directly to this lead. Completion,
   // permission, and error records are not ordinary report bubbles.
   if (item.kind !== "tool_call" || item.payload.source !== "agent") return true;
   const message = item.payload.data.agentMessage;
-  if (message?.event !== "message" || !internalReportSenderKeys) return true;
+  if (message?.event !== "message") return true;
+  if (message.sender.id === "task-completion-maintenance") return false;
+  if (!internalReportSenderKeys) return true;
   return !internalReportSenderKeys.has(
     JSON.stringify([message.sender.serverId ?? serverId, message.sender.id]),
   );

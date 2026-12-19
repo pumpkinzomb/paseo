@@ -7,6 +7,13 @@ import {
   SIDEBAR_FOLDED_SECTION_TAIL,
   SIDEBAR_ITEM_GAP,
   SIDEBAR_ROW_PADDING,
+  SIDEBAR_LIST_INSET,
+  SIDEBAR_ROW_START,
+  SIDEBAR_TITLE_GAP,
+  SIDEBAR_ACTION_END,
+  SIDEBAR_MIN_HEIGHT,
+  SIDEBAR_CONTENT_END_INSET,
+  TRAILING_GLYPH_INSET,
   SIDEBAR_ROW_TITLE_LINE,
   SIDEBAR_SECTION_RULE,
   SIDEBAR_SECTION_TITLE_PADDING_BOTTOM,
@@ -44,10 +51,10 @@ function drawnContent(kind: SidebarItemKind, sizing: ControlSizing) {
     return { top: inset, bottomInset: inset };
   }
   if (kind === "row") {
-    const avatarInset = SIDEBAR_ROW_PADDING + (SIDEBAR_ROW_TITLE_LINE - glyph) / 2;
+    const avatarInset = at(SIDEBAR_ROW_PADDING, sizing) + (SIDEBAR_ROW_TITLE_LINE - glyph) / 2;
     return {
       top: avatarInset,
-      bottomInset: sizing === "touch" ? SIDEBAR_ROW_PADDING : avatarInset,
+      bottomInset: sizing === "touch" ? at(SIDEBAR_ROW_PADDING, sizing) : avatarInset,
     };
   }
   const inset = (height - glyph) / 2;
@@ -55,6 +62,20 @@ function drawnContent(kind: SidebarItemKind, sizing: ControlSizing) {
 }
 
 describe("sidebar section spacing", () => {
+  it("keeps the coordinator settings and disclosure glyphs on one rail", () => {
+    for (const sizing of SIZINGS) {
+      expect(at(SIDEBAR_ACTION_END, sizing) + at(SIDEBAR_MIN_HEIGHT, sizing) / 2).toBe(
+        SIDEBAR_LIST_INSET + SIDEBAR_CONTENT_END_INSET + TRAILING_GLYPH_INSET,
+      );
+    }
+    expect(
+      SIDEBAR_LIST_INSET + SIDEBAR_ROW_START + iconSizeFor("md").pointer + SIDEBAR_TITLE_GAP,
+    ).toBe(40);
+  });
+  it("fits one desktop row in 32px including the gap and keeps touch metadata", () => {
+    expect(sidebarItemHeight("row", "pointer") + SIDEBAR_ITEM_GAP).toBe(32);
+    expect(sidebarItemHeight("row", "touch")).toBe(52);
+  });
   for (const sizing of SIZINGS) {
     describe(sizing, () => {
       for (const kind of KINDS) {

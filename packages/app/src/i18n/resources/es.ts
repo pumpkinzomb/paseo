@@ -4303,7 +4303,7 @@ export const es: TranslationResources = {
     ...en.defaultAssistant,
     coordinator: "Coordinador",
     coordinatorHint:
-      "Delega en los líderes de proyecto y sigue el progreso en un chat. Crea un coordinador o elige un líder.",
+      "Crea un coordinador o fija un líder existente en este dispositivo. La conversación se guarda en un host y puedes vincular líderes de otros hosts.",
     coordinatorName: "Nombre del coordinador",
     existingLead: "Elegir un líder existente",
     title: "Agente principal",

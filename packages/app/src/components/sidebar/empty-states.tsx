@@ -7,16 +7,19 @@ import { type PressableStateCallbackType, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import {
   SIDEBAR_CONTENT_END_INSET,
+  SIDEBAR_ROW_START,
+  SIDEBAR_TITLE_GAP,
   SIDEBAR_ITEM_GAP,
   SIDEBAR_ITEM_HIT_SLOP,
   SIDEBAR_ROW_META_LINE,
+  SIDEBAR_MIN_HEIGHT,
   SIDEBAR_ROW_PADDING,
   SIDEBAR_ROW_TITLE_LINE,
 } from "@/components/sidebar/sidebar-metrics";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
-import { density, densityIconBox } from "@/styles/density";
+import { densityIconBox } from "@/styles/density";
 
 function rowStyle({
   hovered = false,
@@ -139,11 +142,11 @@ const styles = StyleSheet.create((theme) => ({
   row: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: theme.spacing[2],
-    minHeight: density.rowHeight,
+    gap: SIDEBAR_TITLE_GAP,
+    minHeight: SIDEBAR_MIN_HEIGHT,
     marginBottom: SIDEBAR_ITEM_GAP,
     paddingVertical: SIDEBAR_ROW_PADDING,
-    paddingLeft: theme.spacing[2],
+    paddingLeft: SIDEBAR_ROW_START,
     paddingRight: SIDEBAR_CONTENT_END_INSET,
     borderRadius: theme.borderRadius.lg,
     userSelect: "none",

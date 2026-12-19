@@ -75,7 +75,7 @@ interface Preview {
 function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
-function revision(record: PersistedWorkspaceRecord) {
+function scopeFields(record: PersistedWorkspaceRecord) {
   const {
     taskFinalization: _journal,
     taskCompletion: _completion,
@@ -83,7 +83,23 @@ function revision(record: PersistedWorkspaceRecord) {
     updatedAt: _updated,
     ...scope
   } = record;
-  return digest(scope);
+  return scope;
+}
+function revision(record: PersistedWorkspaceRecord) {
+  return digest(scopeFields(record));
+}
+function matchesCompletionScope(record: PersistedWorkspaceRecord, expected: string) {
+  if (revision(record) === expected) return true;
+  // v0.21 worktrees predate owned directories. Only the new false default
+  // may be omitted, never a change of ownership or any other field.
+  if (
+    record.kind !== "worktree" ||
+    !record.isPaseoOwnedWorktree ||
+    record.isPaseoOwnedDirectory !== false
+  )
+    return false;
+  const { isPaseoOwnedDirectory: _default, ...legacy } = scopeFields(record);
+  return digest(legacy) === expected;
 }
 function pendingReview(record: PersistedWorkspaceRecord, review: WorkspaceTaskCompletionReview) {
   return (
@@ -1528,7 +1544,7 @@ export class WorkspaceTaskFinalizer {
     return (
       this.deps.gate.isCompletionCanceled(intent.task.id) ||
       (await this.deps.gate.completionCanceled?.(intent.task.id)) ||
-      (!removed && revision(record) !== intent.scopeRevision) ||
+      (!removed && !matchesCompletionScope(record, intent.scopeRevision)) ||
       ownership.revision !== frozen.ownershipRevision ||
       digest(agents.ids) !== digest(intent.agentIds) ||
       (!removed && (await git(frozen.root, "rev-parse", "HEAD")) !== frozen.headSha)
@@ -1579,7 +1595,7 @@ export class WorkspaceTaskFinalizer {
               r.taskCompletion?.task.id !== intent.task.id ||
               r.taskCompletion.state === "invalidated" ||
               this.deps.gate.isCompletionCanceled(intent.task.id) ||
-              revision(r) !== intent.scopeRevision
+              !matchesCompletionScope(r, intent.scopeRevision)
             )
               throw new Error("Task changed during accepted inventory");
             return { ...r, taskCompletion: intent };

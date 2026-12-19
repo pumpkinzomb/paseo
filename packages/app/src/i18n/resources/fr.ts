@@ -4378,7 +4378,7 @@ export const fr: TranslationResources = {
     ...en.defaultAssistant,
     coordinator: "Coordinateur",
     coordinatorHint:
-      "Déléguez aux responsables de projet et suivez leur progression dans une conversation. Créez un coordinateur ou choisissez un responsable.",
+      "Créez un coordinateur ou épinglez un responsable existant sur cet appareil. La conversation est hébergée sur un seul hôte et peut inclure des responsables liés sur d’autres hôtes.",
     coordinatorName: "Nom du coordinateur",
     existingLead: "Choisir un responsable existant",
     title: "Agent principal",

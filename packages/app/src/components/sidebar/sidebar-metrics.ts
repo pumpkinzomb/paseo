@@ -52,8 +52,17 @@ const DOCK_EDGE = 1;
 
 /** The glyph that starts every kind of item: a row's avatar, a plugin icon, a project tile. */
 const LEADING_GLYPH = iconSizeFor("md");
+// The coordinator sits outside the scroll view. Both use the same outer inset,
+// leading slot and title gap so expanding the hierarchy never shifts the root rows.
+export const SIDEBAR_LIST_INSET = SPACING[2];
+export const SIDEBAR_ROW_START = SPACING[2];
+export const SIDEBAR_TITLE_GAP = SPACING[2];
 /** A workspace row's padding, above its title line and below its last line. */
-export const SIDEBAR_ROW_PADDING = SPACING[2];
+const ROW_PADDING = { touch: SPACING[2], pointer: 5 } satisfies SizingValue;
+export const SIDEBAR_ROW_PADDING = bySizing(ROW_PADDING);
+const MIN_HEIGHT = { touch: ROW_HEIGHTS.touch, pointer: 30 };
+export const SIDEBAR_MIN_HEIGHT = bySizing(MIN_HEIGHT);
+export const SIDEBAR_NESTING = bySizing({ touch: SPACING[4], pointer: SPACING[3] });
 /** A workspace row's title line, which centres its avatar. */
 export const SIDEBAR_ROW_TITLE_LINE = 20;
 /** A workspace row's meta line, under its title. */
@@ -70,7 +79,7 @@ const ROW_META_LINES: SizingValue = { touch: SIDEBAR_ROW_META_LINE, pointer: 0 }
  * meta line; pointer-sized it is a tight row.
  */
 const ONE_LINE_ROW_HEIGHTS: SizingValue = {
-  touch: SIDEBAR_ROW_PADDING + SIDEBAR_ROW_TITLE_LINE + SIDEBAR_ROW_PADDING,
+  touch: ROW_PADDING.touch + SIDEBAR_ROW_TITLE_LINE + ROW_PADDING.touch,
   pointer: TIGHT_ROW_HEIGHTS.pointer,
 };
 
@@ -99,21 +108,21 @@ const ITEMS: Record<SidebarItemKind, ItemGeometry> = {
   row: {
     height: perSizing((sizing) =>
       Math.max(
-        ROW_HEIGHTS[sizing],
-        SIDEBAR_ROW_PADDING + SIDEBAR_ROW_TITLE_LINE + ROW_META_LINES[sizing] + SIDEBAR_ROW_PADDING,
+        MIN_HEIGHT[sizing],
+        ROW_PADDING[sizing] + SIDEBAR_ROW_TITLE_LINE + ROW_META_LINES[sizing] + ROW_PADDING[sizing],
       ),
     ),
     glyphTop: perSizing(
-      (sizing) => SIDEBAR_ROW_PADDING + (SIDEBAR_ROW_TITLE_LINE - LEADING_GLYPH[sizing]) / 2,
+      (sizing) => ROW_PADDING[sizing] + (SIDEBAR_ROW_TITLE_LINE - LEADING_GLYPH[sizing]) / 2,
     ),
     contentEnd: perSizing(
       (sizing) =>
-        SIDEBAR_ROW_PADDING +
+        ROW_PADDING[sizing] +
         (ROW_META_LINES[sizing] > 0 ? 0 : (SIDEBAR_ROW_TITLE_LINE - LEADING_GLYPH[sizing]) / 2),
     ),
   },
   headerRow: oneLine(ONE_LINE_ROW_HEIGHTS, LEADING_GLYPH),
-  // Shorter than a row on pointer, so a group header reads as the level above its rows.
+  // Project headers align with the desktop row rhythm.
   groupHeader: oneLine({ touch: TOUCH_TARGET, pointer: 30 }, LEADING_GLYPH),
   // "Show 3 more", "New workspace": shorter than a row, so a link never reads as one more row.
   link: oneLine(
@@ -227,6 +236,15 @@ export const SIDEBAR_CONTENT_END_INSET = 12;
 
 /** Trailing glyphs centre this far in from the content's end: a row kebab's place. */
 export const TRAILING_GLYPH_INSET = 2;
+export const SIDEBAR_ACTION_END = bySizing(
+  perSizing(
+    (sizing) =>
+      SIDEBAR_LIST_INSET +
+      SIDEBAR_CONTENT_END_INSET +
+      TRAILING_GLYPH_INSET -
+      MIN_HEIGHT[sizing] / 2,
+  ),
+);
 
 /**
  * The right margin that centres a trailing control of this box size on the sidebar's glyph rail,

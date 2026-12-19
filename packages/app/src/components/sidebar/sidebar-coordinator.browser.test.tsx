@@ -5,6 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SidebarCoordinator } from "./sidebar-coordinator";
 
 const state = vi.hoisted(() => ({
+  sessions: {} as Record<string, unknown>,
+  offline: new Set<string>(),
+  demand: vi.fn(() => vi.fn()),
+  hosts: [{ serverId: "home", label: "Mac" }],
   saved: null as string | null,
   connected: true,
   google: vi.fn(),
@@ -32,15 +36,20 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
     },
   },
 }));
+vi.mock("@/hooks/use-is-local-daemon", () => ({ useLocalDaemonServerId: () => "home" }));
 vi.mock("@/runtime/host-runtime", () => ({
-  useHosts: () => [{ serverId: "home", label: "Mac" }],
+  useHosts: () => state.hosts,
   useHostRuntimeClient: () => state,
-  getHostRuntimeStore: () => ({ getClient: () => state, acquireDirectoryDemand: () => vi.fn() }),
-  useHostRuntimeIsConnected: () => state.connected,
+  getHostRuntimeStore: () => ({ getClient: () => state, acquireDirectoryDemand: state.demand }),
+  useHostRuntimeIsConnected: (id: string) => state.connected && !state.offline.has(id),
+  useHostRuntimeConnectionStatuses: (ids: string[]) =>
+    new Map(
+      ids.map((id) => [id, state.connected && !state.offline.has(id) ? "online" : "offline"]),
+    ),
 }));
 vi.mock("@/stores/session-store", () => ({
   selectAgentTurnPresentation: vi.fn(),
-  useSessionStore: (select: (input: unknown) => unknown) => select({ sessions: {} }),
+  useSessionStore: (select: (input: unknown) => unknown) => select({ sessions: state.sessions }),
 }));
 vi.mock("@/default-assistant/conversation", () => ({ cacheAssistantConversation: vi.fn() }));
 vi.mock("@/default-assistant/conversation-navigation", () => ({
@@ -139,6 +148,9 @@ function mount() {
 }
 beforeEach(() => {
   vi.stubGlobal("React", React);
+  state.sessions = {};
+  state.offline.clear();
+  state.hosts = [{ serverId: "home", label: "Mac" }];
   state.connected = true;
   state.saved = pin;
   state.getDefaultAssistantConversation.mockResolvedValue({
@@ -180,6 +192,61 @@ it("names a new personal lead and reopens the same conversation after restart an
       conversation: expect.objectContaining({ activeAgentId: "second" }),
     }),
   );
+});
+it.each([true, false])(
+  "prefers a connected local host and still loads the remote directory (local online %s)",
+  async (online) => {
+    state.saved = null;
+    state.hosts.unshift({ serverId: "remote", label: "Mini" });
+    if (!online) state.offline.add("home");
+    const view = mount();
+    const row = screen.getByTestId("sidebar-coordinator") as HTMLButtonElement;
+    await waitFor(() => expect(row.disabled).toBe(false));
+    fireEvent.click(row);
+    const names = await screen.findAllByText(/^(Mac|Mini)$/);
+    expect(names.map((el) => el.textContent)).toEqual(online ? ["Mac", "Mini"] : ["Mini", "Mac"]);
+    expect(state.demand).toHaveBeenCalledWith("remote");
+    expect(state.saved).toBeNull();
+    view.unmount();
+  },
+);
+it("opens an existing personal conversation on a connected remote host", async () => {
+  state.saved = null;
+  state.hosts.push({ serverId: "remote", label: "Mini" });
+  state.sessions.remote = {
+    agents: new Map([
+      [
+        "first",
+        {
+          id: "first",
+          workspaceId: "w1",
+          title: "Remote Sunny",
+          labels: { "paseo.role": "assistant" },
+          cwd: "/private/assistant/" + "a".repeat(24),
+        },
+      ],
+    ]),
+  };
+  mount();
+  const row = screen.getByTestId("sidebar-coordinator") as HTMLButtonElement;
+  await waitFor(() => expect(row.disabled).toBe(false));
+  fireEvent.click(row);
+  fireEvent.click(await screen.findByText("defaultAssistant.existingLead"));
+  fireEvent.click(await screen.findByText(/Remote Sunny/));
+  await waitFor(() =>
+    expect(state.open).toHaveBeenCalledWith(expect.objectContaining({ serverId: "remote" })),
+  );
+  expect(JSON.parse(state.saved ?? "null")).toMatchObject({ serverId: "remote", agentId: "first" });
+});
+it("marks only the pinned conversation host without changing it when another host connects", async () => {
+  state.hosts.push({ serverId: "remote", label: "Mini" });
+  mount();
+  fireEvent.click(await screen.findByTestId("coordinator-settings"));
+  const marker = await screen.findByText("agentPanel.unavailable.selectedHost");
+  expect(marker.parentElement?.textContent).toContain("Mac");
+  expect(screen.getByText("Mini")).toBeTruthy();
+  expect(state.saved).toBe(pin);
+  expect(state.open).not.toHaveBeenCalled();
 });
 it("keeps the personal lead while its host is offline", async () => {
   state.connected = false;

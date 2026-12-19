@@ -11,6 +11,7 @@ import {
 import { ScrollView, View, type CellRendererProps, type ViewStyle } from "react-native";
 import { NestableScrollContainer } from "react-native-draggable-flatlist";
 import { StyleSheet } from "react-native-unistyles";
+import { SIDEBAR_LIST_INSET } from "./sidebar-metrics";
 import { EdgeFade } from "@/components/ui/edge-fade";
 import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region";
 import { isNative } from "@/constants/platform";
@@ -200,7 +201,7 @@ export function useSidebarGroupReveal() {
   return { ref, onLayout, expanding };
 }
 
-const styles = StyleSheet.create((theme) => ({
+const styles = StyleSheet.create(() => ({
   viewport: {
     flex: 1,
   },
@@ -210,7 +211,7 @@ const styles = StyleSheet.create((theme) => ({
     flexGrow: 1,
   },
   rows: {
-    paddingHorizontal: theme.spacing[2],
+    paddingHorizontal: SIDEBAR_LIST_INSET,
   },
   topScrim: {
     position: "absolute",

@@ -33,7 +33,7 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
 import { WorkspaceHeartbeatCount } from "@/components/sidebar/workspace-heartbeat-count";
 import { WorkspaceWaitingCount } from "@/components/sidebar/workspace-waiting-count";
-import { SIDEBAR_ROW_TITLE_LINE } from "@/components/sidebar/sidebar-metrics";
+import { SIDEBAR_ROW_TITLE_LINE, SIDEBAR_TITLE_GAP } from "@/components/sidebar/sidebar-metrics";
 import { densityIconBox } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
@@ -801,7 +801,7 @@ const styles = StyleSheet.create((theme) => ({
   workspaceRowMain: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: theme.spacing[2],
+    gap: SIDEBAR_TITLE_GAP,
     width: "100%",
   },
   leadingVisualWrapper: {
@@ -887,8 +887,8 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: getStatusDotColor({ theme, bucket: "attention" }) ?? undefined,
   },
   idleStatusDot: {
-    width: STATUS_INDICATOR_FILLED_DOT_SIZE,
-    height: STATUS_INDICATOR_FILLED_DOT_SIZE,
+    width: theme.spacing[1],
+    height: theme.spacing[1],
     borderRadius: theme.borderRadius.full,
     backgroundColor: theme.colors.foregroundExtraMuted,
     opacity: 0.3,
@@ -900,7 +900,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     fontWeight: "400",
     lineHeight: TITLE_LINE_HEIGHT,
-    opacity: 0.76,
+    opacity: 0.9,
     flex: 1,
     minWidth: 0,
   },

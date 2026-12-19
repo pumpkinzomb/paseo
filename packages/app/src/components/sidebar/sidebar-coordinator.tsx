@@ -2,11 +2,18 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Newspaper from "lucide-react-native/icons/newspaper";
+import {
+  SIDEBAR_MIN_HEIGHT,
+  SIDEBAR_ACTION_END,
+  SIDEBAR_LIST_INSET,
+  SIDEBAR_ROW_START,
+  SIDEBAR_TITLE_GAP,
+} from "./sidebar-metrics";
 import { CoordinatorBrief } from "./coordinator-brief";
 import Orbit from "lucide-react-native/icons/orbit";
 import Settings2 from "lucide-react-native/icons/settings-2";
 import { HostIdentity } from "./sidebar-lead-identity";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -22,7 +29,13 @@ import { cacheAssistantConversation } from "@/default-assistant/conversation";
 import { validateAssistantConversation } from "@/default-assistant/conversation-model";
 import { navigateAssistantConversation } from "@/default-assistant/conversation-navigation";
 import { LeadCreationSheet } from "@/default-assistant/lead-creation-sheet";
-import { getHostRuntimeStore, useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
+import {
+  getHostRuntimeStore,
+  useHosts,
+  useHostRuntimeIsConnected,
+  useHostRuntimeConnectionStatuses,
+} from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/utils/error-messages";
 
@@ -220,16 +233,13 @@ export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
                 {t("leadIdentity.memory.title")} · {hostName}
               </Button>
             )}
-            {hosts.map((host) => (
-              <HostChoices
-                key={host.serverId}
-                serverId={host.serverId}
-                hostLabel={host.label || host.serverId}
-                disabled={open.isPending}
-                onCreate={start}
-                onSelect={open.mutate}
-              />
-            ))}
+            <CoordinatorHosts
+              hosts={hosts}
+              pin={pin}
+              disabled={open.isPending}
+              onCreate={start}
+              onSelect={open.mutate}
+            />
           </View>
         </AdaptiveModalSheet>
       )}
@@ -283,33 +293,90 @@ function isHomeLead(agent: import("@/stores/session-store").Agent) {
     )
   );
 }
+interface HostActions {
+  disabled: boolean;
+  onCreate: (host: Host) => void;
+  onSelect: (pin: Pin) => void;
+}
+
+function CoordinatorHosts({
+  hosts,
+  pin,
+  ...actions
+}: HostActions & { hosts: ReturnType<typeof useHosts>; pin: Pin | null | undefined }) {
+  const pinnedId = pin?.serverId;
+  const localId = useLocalDaemonServerId();
+  const ids = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
+  const statuses = useHostRuntimeConnectionStatuses(ids);
+  function priority(id: string) {
+    if (id === pinnedId) return 0;
+    if (statuses.get(id) !== "online") return 3;
+    return id === localId ? 1 : 2;
+  }
+  const ordered = [...hosts].sort((a, b) => priority(a.serverId) - priority(b.serverId));
+  const preferred =
+    pinnedId ?? ordered.find((host) => statuses.get(host.serverId) === "online")?.serverId;
+  return (
+    <>
+      {ordered.map((host) => (
+        <HostChoices
+          key={host.serverId}
+          serverId={host.serverId}
+          hostLabel={host.label || host.serverId}
+          current={host.serverId === pinnedId}
+          local={host.serverId === localId}
+          preferred={host.serverId === preferred}
+          {...actions}
+        />
+      ))}
+    </>
+  );
+}
 function HostChoices({
   serverId,
   hostLabel,
+  current,
+  local,
+  preferred,
   disabled,
   onCreate,
   onSelect,
-}: Host & { disabled: boolean; onCreate: (host: Host) => void; onSelect: (pin: Pin) => void }) {
+}: Host & HostActions & { current: boolean; local: boolean; preferred: boolean }) {
   const { t } = useTranslation();
   const connected = useHostRuntimeIsConnected(serverId);
+  useEffect(() => {
+    if (connected) return getHostRuntimeStore().acquireDirectoryDemand(serverId);
+  }, [connected, serverId]);
   const [expanded, setExpanded] = useState(false);
   const create = useCallback(
     () => onCreate({ serverId, hostLabel }),
     [onCreate, serverId, hostLabel],
   );
-  const toggle = useCallback(() => setExpanded((current) => !current), []);
+  const toggle = useCallback(() => setExpanded((value) => !value), []);
   const leads = useSessionStore(
     useShallow((state) =>
       Array.from(state.sessions[serverId]?.agents.values() ?? []).filter(isHomeLead),
     ),
   );
   return (
-    <View style={styles.group}>
-      <Text style={styles.hint}>
-        {hostLabel}
-        {!connected && " · " + t("projectLeads.disconnected")}
-      </Text>
-      <Button disabled={disabled || !connected} onPress={create}>
+    <View style={[styles.group, preferred && styles.currentGroup]}>
+      <View style={styles.hostHeader}>
+        <Text numberOfLines={1} style={styles.hostName}>
+          {hostLabel}
+        </Text>
+        {local && !current && (
+          <Text style={styles.currentLabel}>{t("settings.about.thisDevice")}</Text>
+        )}
+        {current && (
+          <Text style={styles.currentLabel}>{t("agentPanel.unavailable.selectedHost")}</Text>
+        )}
+      </View>
+      {!connected && <Text style={styles.hint}>{t("projectLeads.disconnected")}</Text>}
+      <Button
+        variant={preferred ? "default" : "outline"}
+        disabled={disabled || !connected}
+        onPress={create}
+      >
         {t("defaultAssistant.createLead")}
       </Button>
       {!!leads.length && (
@@ -349,30 +416,58 @@ function ExistingLead({
   );
 }
 const styles = StyleSheet.create((theme) => ({
-  row: { flexDirection: "row", alignItems: "center", marginHorizontal: 8, marginVertical: 4 },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginLeft: SIDEBAR_LIST_INSET,
+    marginRight: SIDEBAR_ACTION_END,
+    marginVertical: theme.spacing[1],
+    gap: theme.spacing[0.5],
+  },
   main: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: SIDEBAR_TITLE_GAP,
     flex: 1,
     minWidth: 0,
-    paddingHorizontal: 10,
-    height: 36,
-    borderRadius: 8,
+    paddingLeft: SIDEBAR_ROW_START,
+    paddingRight: theme.spacing[2],
+    minHeight: SIDEBAR_MIN_HEIGHT,
+    borderRadius: theme.borderRadius.lg,
   },
   settings: {
-    height: 32,
-    width: 32,
-    borderRadius: 8,
+    height: SIDEBAR_MIN_HEIGHT,
+    width: SIDEBAR_MIN_HEIGHT,
+    borderRadius: theme.borderRadius.lg,
     alignItems: "center",
     justifyContent: "center",
   },
-  hover: { backgroundColor: theme.colors.surface2 },
-  name: { flex: 1, color: theme.colors.foreground, fontSize: theme.fontSize.sm, fontWeight: "600" },
+  hover: { backgroundColor: theme.colors.surfaceSidebarHover },
+  name: {
+    flex: 1,
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    fontWeight: theme.fontWeight.medium,
+  },
   detail: { maxWidth: "42%", color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   content: { padding: 16, gap: 16 },
-  group: { gap: 8 },
+  group: {
+    gap: theme.spacing[2],
+    padding: theme.spacing[3],
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.borderRadius.lg,
+  },
+  currentGroup: { borderColor: theme.colors.borderAccent },
+  hostHeader: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  hostName: {
+    flex: 1,
+    fontSize: theme.fontSize.base,
+    fontWeight: theme.fontWeight.medium,
+    color: theme.colors.foreground,
+  },
+  currentLabel: { flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
 }));
 
 function useSetupActions({
@@ -445,7 +540,7 @@ function CoordinatorRow({
         style={styles.main}
         highlightStyle={styles.hover}
       >
-        <DensityIcon icon={Orbit} size="sm" color="foreground" />
+        <DensityIcon icon={Orbit} size="md" color="foreground" />
         <Text numberOfLines={1} style={styles.name}>
           {error ? t("common.actions.retry") : name}
         </Text>

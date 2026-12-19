@@ -11,7 +11,8 @@ import {
 } from "react-native";
 import { useTranslation } from "react-i18next";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { Archive, Trash2 } from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
+import Trash2 from "lucide-react-native/icons/trash";
 import { StyleSheet } from "react-native-unistyles";
 import { isWeb } from "@/constants/platform";
 import { DensityIcon } from "@/components/ui/density-icon";
@@ -20,7 +21,8 @@ import type {
   SidebarWorkspacePlacement,
 } from "@/hooks/use-sidebar-workspaces-list";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
-import { density, densityIconBox } from "@/styles/density";
+import { SIDEBAR_MIN_HEIGHT, SIDEBAR_ROW_PADDING, SIDEBAR_NESTING } from "./sidebar-metrics";
+import { densityIconBox } from "@/styles/density";
 import { usePathname, useRouter } from "expo-router";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useDeleteCompletedSubSessions } from "@/hooks/use-delete-completed-sub-sessions";
@@ -97,7 +99,8 @@ export function SidebarSubSessionGroup({
   );
   const inactiveTaskArchives = sessionArchives.filter(isArchivedUnverifiedTask);
   const currentArchives = sessionArchives.filter(
-    (item) => isManagedTask(item) && !isVerifiedRetiredTask(item) && !isArchivedUnverifiedTask(item),
+    (item) =>
+      isManagedTask(item) && !isVerifiedRetiredTask(item) && !isArchivedUnverifiedTask(item),
   );
   const archivedSessions = sessionArchives.filter(
     (item) => !currentArchives.includes(item) && !inactiveTaskArchives.includes(item),
@@ -155,6 +158,19 @@ export function SidebarSubSessionGroup({
     },
   );
 
+  const renderArchive = useCallback(
+    (subSession: ArchivedSubSession) => (
+      <ArchivedSubSessionRow
+        key={subSession.workspaceId}
+        serverId={serverId}
+        subSession={subSession}
+        parentWorkspaceId={parentWorkspaceId}
+        scopedDeletion={assistantSessionTree || strictWorkspaceScope}
+      />
+    ),
+    [serverId, parentWorkspaceId, assistantSessionTree, strictWorkspaceScope],
+  );
+
   return (
     <View
       role="group"
@@ -166,15 +182,7 @@ export function SidebarSubSessionGroup({
     >
       {activeAgentRows}
       {active.map((placement) => renderRow(placement))}
-      {currentArchives.map((subSession) => (
-        <ArchivedSubSessionRow
-          key={subSession.workspaceId}
-          serverId={serverId}
-          subSession={subSession}
-          parentWorkspaceId={parentWorkspaceId}
-          scopedDeletion={assistantSessionTree || strictWorkspaceScope}
-        />
-      ))}
+      {currentArchives.map(renderArchive)}
       {doneCount > 0 ? (
         <View style={styles.archivedRowContainer}>
           <View style={styles.toggleSlot}>
@@ -203,29 +211,13 @@ export function SidebarSubSessionGroup({
         <View testID={`sidebar-sub-sessions-done-${groupKey}`}>
           {doneAgentRows}
           {done.map((placement) => renderRow(placement))}
-          {archivedSessions.map((subSession) => (
-            <ArchivedSubSessionRow
-              key={subSession.workspaceId}
-              serverId={serverId}
-              subSession={subSession}
-              parentWorkspaceId={parentWorkspaceId}
-              scopedDeletion={assistantSessionTree || strictWorkspaceScope}
-            />
-          ))}
+          {archivedSessions.map(renderArchive)}
         </View>
       ) : null}
       <SidebarArchivedTaskHistory
         groupKey={groupKey}
         archives={inactiveTaskArchives}
-        renderArchive={(subSession) => (
-          <ArchivedSubSessionRow
-            key={subSession.workspaceId}
-            serverId={serverId}
-            subSession={subSession}
-            parentWorkspaceId={parentWorkspaceId}
-            scopedDeletion={assistantSessionTree || strictWorkspaceScope}
-          />
-        )}
+        renderArchive={renderArchive}
       />
       {workspaceHistory.length ? (
         <>
@@ -412,7 +404,7 @@ const styles = StyleSheet.create((theme) => ({
   // One step in from the parent row, so the nesting reads at a glance while each sub-session
   // keeps the full workspace row: status, menu, and selection all behave as they do at the top.
   group: {
-    paddingLeft: theme.spacing[4],
+    paddingLeft: SIDEBAR_NESTING,
   },
   // Kept in step with the workspace row's geometry, like the Done toggle above it.
   toggleSlot: { flex: 1 },
@@ -420,9 +412,9 @@ const styles = StyleSheet.create((theme) => ({
   archivedRowContainer: { flexDirection: "row", alignItems: "center" },
   archivedRow: {
     flex: 1,
-    minHeight: density.rowHeight,
+    minHeight: SIDEBAR_MIN_HEIGHT,
     marginBottom: theme.spacing[0.5],
-    paddingVertical: theme.spacing[2],
+    paddingVertical: SIDEBAR_ROW_PADDING,
     paddingLeft: theme.spacing[2],
     paddingRight: theme.spacing[3],
     borderRadius: theme.borderRadius.lg,
@@ -435,7 +427,7 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surfaceSidebarHover,
   },
   archivedRowPressed: {
-    backgroundColor: theme.colors.surface2,
+    backgroundColor: theme.colors.surfaceSidebarSelected,
   },
   iconSlot: {
     width: densityIconBox("md"),

@@ -4176,7 +4176,8 @@ export const zhCN: TranslationResources = {
   defaultAssistant: {
     ...en.defaultAssistant,
     coordinator: "协调员",
-    coordinatorHint: "在同一对话中向项目负责人分配任务并跟进进度。新建协调员或选择已有负责人。",
+    coordinatorHint:
+      "创建协调员或选择已有负责人固定在此设备上。对话保存在一台主机上，也可关联其他主机的负责人。",
     coordinatorName: "协调员名称",
     existingLead: "选择已有负责人",
     title: "主导智能体",

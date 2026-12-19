@@ -41,6 +41,7 @@ import { useAgentDescriptor } from "@/agent-presentation";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { StatusIcon } from "@/components/status-icon";
 import { StatusRing } from "@/components/status-ring";
+import { SIDEBAR_MIN_HEIGHT, SIDEBAR_NESTING, SIDEBAR_ITEM_GAP } from "./sidebar-metrics";
 import { TreeChevron } from "@/components/tree-primitives";
 import {
   useWorkspaceLayoutStore,
@@ -844,14 +845,15 @@ function LeadWorkRow({
 }
 
 const styles = StyleSheet.create((theme) => ({
-  group: { paddingLeft: theme.spacing[4] },
+  group: { paddingLeft: SIDEBAR_NESTING },
   row: {
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
-    minHeight: 36,
+    minHeight: SIDEBAR_MIN_HEIGHT,
     paddingHorizontal: theme.spacing[2],
-    borderRadius: theme.borderRadius.md,
+    marginBottom: SIDEBAR_ITEM_GAP,
+    borderRadius: theme.borderRadius.lg,
   },
   title: {
     flex: 1,
@@ -859,10 +861,10 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
-    minHeight: 36,
+    minHeight: SIDEBAR_MIN_HEIGHT,
   },
-  chevron: { justifyContent: "center", alignItems: "center", minHeight: 36 },
-  selected: { backgroundColor: theme.colors.surface2 },
+  chevron: { justifyContent: "center", alignItems: "center", minHeight: SIDEBAR_MIN_HEIGHT },
+  selected: { backgroundColor: theme.colors.surfaceSidebarSelected },
   name: {
     flexShrink: 1,
     minWidth: 0,

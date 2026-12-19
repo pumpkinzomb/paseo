@@ -7,6 +7,8 @@ import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import {
   SIDEBAR_CONTENT_END_INSET,
+  SIDEBAR_ROW_START,
+  SIDEBAR_MIN_HEIGHT,
   SIDEBAR_ROW_PADDING,
 } from "@/components/sidebar/sidebar-metrics";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
@@ -48,7 +50,7 @@ import {
   useSidebarSelectionStore,
   useWorkspaceSelectionPress,
 } from "@/sidebar-selection";
-import { density } from "@/styles/density";
+
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { redirectIfArchivingActiveWorkspace } from "@/utils/sidebar-workspace-archive-redirect";
@@ -619,10 +621,10 @@ const styles = StyleSheet.create((theme) => ({
     position: "relative",
   },
   workspaceRow: {
-    minHeight: density.rowHeight,
+    minHeight: SIDEBAR_MIN_HEIGHT,
     marginBottom: theme.spacing[0.5],
     paddingVertical: SIDEBAR_ROW_PADDING,
-    paddingLeft: theme.spacing[2],
+    paddingLeft: SIDEBAR_ROW_START,
     paddingRight: SIDEBAR_CONTENT_END_INSET,
     borderRadius: theme.borderRadius.lg,
     flexDirection: "column",

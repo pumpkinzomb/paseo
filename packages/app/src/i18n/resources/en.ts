@@ -4865,7 +4865,7 @@ export const en = {
     mailRevoke: "Revoke Gmail access for this coordinator",
     coordinator: "Coordinator",
     coordinatorHint:
-      "Delegate to project leads and follow progress in one chat. Create a coordinator or choose an existing lead.",
+      "Create a coordinator or choose an existing lead to pin on this device. The conversation lives on one host and can include linked leads from other hosts.",
     coordinatorName: "Coordinator name",
     existingLead: "Choose an existing lead",
     isolationNotice:

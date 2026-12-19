@@ -4271,7 +4271,7 @@ export const ja: TranslationResources = {
     ...en.defaultAssistant,
     coordinator: "コーディネーター",
     coordinatorHint:
-      "プロジェクトリードへの依頼と進捗確認を一つの会話で行えます。新規作成するか既存のリードを選んでください。",
+      "この端末に固定するコーディネーターを作成するか、既存のリードを選択します。会話は1台のホストに保存され、他のホストのリードも連携できます。",
     coordinatorName: "コーディネーターの名前",
     existingLead: "既存のリードを選択",
     title: "リードエージェント",

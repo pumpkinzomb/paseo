@@ -4283,7 +4283,7 @@ export const ptBR: TranslationResources = {
     ...en.defaultAssistant,
     coordinator: "Coordenador",
     coordinatorHint:
-      "Delegue aos líderes de projeto e acompanhe o progresso em uma conversa. Crie um coordenador ou escolha um líder.",
+      "Crie um coordenador ou fixe um líder existente neste dispositivo. A conversa fica em um host e pode incluir líderes vinculados de outros hosts.",
     coordinatorName: "Nome do coordenador",
     existingLead: "Escolher líder existente",
     title: "Agente principal",

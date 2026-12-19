@@ -4773,7 +4773,7 @@ export const ko: TranslationResources = {
     mailRevoke: "이 코디네이터의 Gmail 읽기 해제",
     coordinator: "코디네이터",
     coordinatorHint:
-      "프로젝트 리드에게 일을 맡기고 진행 상황을 한 대화에서 확인해요. 새로 만들거나 기존 리드를 선택하세요.",
+      "이 기기에 고정할 코디네이터를 새로 만들거나 기존 리드를 선택하세요. 대화는 한 호스트에 저장되며 다른 호스트의 리드도 연결해 함께 관리할 수 있어요.",
     coordinatorName: "코디네이터 이름",
     existingLead: "기존 리드 선택",
     isolationNotice:

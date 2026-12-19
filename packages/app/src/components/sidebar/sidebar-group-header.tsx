@@ -13,6 +13,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   SIDEBAR_CONTENT_END_INSET,
+  SIDEBAR_ROW_START,
   SIDEBAR_GROUP_HEADER_HEIGHT,
   SIDEBAR_TRAILING_CONTROL_GAP,
   TRAILING_GLYPH_INSET,
@@ -41,7 +42,7 @@ export const sidebarGroupStyles = StyleSheet.create((theme) => ({
   },
   header: {
     minHeight: SIDEBAR_GROUP_HEADER_HEIGHT,
-    paddingLeft: theme.spacing[2],
+    paddingLeft: SIDEBAR_ROW_START,
     paddingRight: SIDEBAR_CONTENT_END_INSET,
     marginBottom: theme.spacing[0.5],
     borderRadius: theme.borderRadius.lg,
