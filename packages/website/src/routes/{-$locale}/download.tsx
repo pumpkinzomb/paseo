@@ -201,11 +201,7 @@ function Download() {
 
         <div className="divide-y divide-border">
           <PlatformRow icon={TerminalIcon} label="pnpm">
-            <CodeBlock size="sm">
-              {onBeta
-                ? "pnpm add -g @getpaseo/cli@beta && paseo"
-                : "pnpm add -g @getpaseo/cli && paseo"}
-            </CodeBlock>
+            <CodeBlock size="sm">{"pnpm add -g @getpaseo/cli && paseo"}</CodeBlock>
           </PlatformRow>
 
           <PlatformRow icon={TerminalIcon} label="Nix">
