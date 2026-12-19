@@ -6005,7 +6005,6 @@ function createToolCatalog(
           !self?.session?.setModel ||
           context.signal?.aborted ||
           !access.bound ||
-          self.lifecycle === "closed" ||
           callerContext?.lockedCwd ||
           callerContext?.allowCustomCwd === false
         )
