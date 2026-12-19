@@ -57,6 +57,7 @@ import {
   createPersistedProjectRecord,
   createPersistedWorkspaceRecord,
 } from "./workspace-registry.js";
+import { legacyReview } from "./task-cleanup-evidence.js";
 import { DevelopmentReview } from "./development-review.js";
 import { recoverTaskCompletion, WorkspaceTaskFinalizer } from "./workspace-task-finalization.js";
 import { WorkspaceTaskFinalizationGate } from "./workspace-task-finalization-gate.js";
@@ -457,6 +458,17 @@ it.each(["unchanged", "title", "ownership"] as const)(
         ...(change === "ownership" ? { isPaseoOwnedDirectory: true } : {}),
       };
     });
+    const record = (await f.registry.get("task"))!;
+    const invalid = {
+      ...record,
+      taskCompletion: {
+        ...record.taskCompletion!,
+        state: "invalidated" as const,
+        reason: "Completion scope changed; declare the reviewed task again",
+      },
+    };
+    expect(legacyReview(invalid, f.head, "source")).toBe(change === "unchanged");
+    expect(legacyReview(invalid, "wrong", "source")).toBe(false);
     f.state.busy = true;
     await f.service.reconcileCompletions(Date.now() + 60000);
     expect((await f.registry.get("task"))?.taskCompletion?.state).toBe(
@@ -3249,5 +3261,90 @@ it("retires a new build format selected in the clone without matching siblings",
   expect((await f.registry.get("task"))?.taskCompletion?.reason).toContain("game/outputs/");
   f.git("config", "--local", "--add", "neko.disposableOutput", "game/outputs");
   await service.reconcileCompletions(Date.now(), new Set(["task"]));
+  expect((await service.status("task"))?.phase).toBe("retired");
+});
+
+it.each(["current", "history", "edited", "replaced", "link"])(
+  "rechecks service config copies before retirement (%s)",
+  async (kind) => {
+    const f = await fixture();
+    const service = new WorkspaceTaskFinalizer({
+      ...f.deps,
+      releaseRepository: path.join(f.root, "other"),
+    });
+    const file = path.join(f.task, "paseo.json");
+    const original = path.join(f.source, "paseo.json");
+    for (const value of ["old", "current"]) {
+      await writeFile(original, JSON.stringify({ scripts: [value] }));
+      f.git("add", "paseo.json");
+      f.git("commit", "--quiet", "-m", value);
+    }
+    if (kind === "link") await symlink(original, file);
+    else
+      await writeFile(
+        file,
+        JSON.stringify({
+          scripts: [{ current: "current", edited: "draft", history: "old", replaced: "old" }[kind]],
+        }),
+      );
+    await service.declareComplete("task", f.head);
+    if (kind === "replaced") {
+      f.state.busy = true;
+      await service.reconcileCompletions();
+      f.state.busy = false;
+      await writeFile(file, await readFile(original));
+    }
+    await service.reconcileCompletions(Date.now() + 60000);
+    const retired = kind === "current" || kind === "history";
+    expect((await f.registry.get("task"))?.taskCompletion?.state).toBe(
+      {
+        current: "retired",
+        history: "retired",
+        replaced: "invalidated",
+        edited: "blocked",
+        link: "blocked",
+      }[kind],
+    );
+    expect(f.state.archives).toBe(retired ? 1 : 0);
+    if (!retired) expect(await readFile(file, "utf8")).toContain("scripts");
+  },
+);
+
+it("recovers a legacy completion only after the lead rechecks the integrated tip", async () => {
+  const f = await fixture();
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  const intent = await service.declareComplete("task", f.head);
+  await f.registry.update("task", (r) => {
+    const {
+      taskCompletion: _completion,
+      taskCompletionReview: _review,
+      taskFinalization: _journal,
+      updatedAt: _updated,
+      isPaseoOwnedDirectory: _default,
+      ...old
+    } = r;
+    const scopeRevision = createHash("sha256").update(JSON.stringify(old)).digest("hex");
+    return {
+      ...r,
+      taskCompletion: {
+        ...intent,
+        scopeRevision,
+        state: "invalidated",
+        reason: "Completion scope changed; declare the reviewed task again",
+      },
+    };
+  });
+  await service.reconcileCompletions();
+  expect(f.state.archives).toBe(0);
+  const current = (await f.registry.get("task"))!;
+  expect(legacyReview(current, f.head, "source")).toBe(true);
+  await expect(
+    service.declareComplete("task", f.base, { sourceWorkspaceId: "source" }),
+  ).rejects.toThrow();
+  await service.declareComplete("task", f.head, { sourceWorkspaceId: "source" });
+  await service.reconcileCompletions(Date.now() + 60000);
   expect((await service.status("task"))?.phase).toBe("retired");
 });

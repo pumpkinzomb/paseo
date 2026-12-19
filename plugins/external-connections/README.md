@@ -2,9 +2,32 @@
 
 Built-in host-scoped remote MCP registry. Configure trusted HTTPS servers (or a loopback HTTP bridge) under Plugins → External connections. Configuration is opt-in and defaults disabled; Codex and Claude provider selection is explicit. Both lead and child interactive agents receive the selected servers when a new provider process opens. History-only opens receive none. No existing session is restarted by saving.
 
-The generic server registry and the built-in Google connector are separate. The registry does not copy ChatGPT/Claude connections, perform OAuth, test server health, store credentials or advertise read-only enforcement. Endpoint credentials, query strings and fragments are rejected; secrets must be managed by the external bridge. A configured/enabled row does not prove authentication or connectivity. Provider approval policies still apply to tool calls.
+## HTTP MCP OAuth
 
-Settings updates take effect at the next agent process open. Disabling/removing an entry does not revoke remote OAuth permissions or detach tools from an already running process; end/reopen affected sessions and revoke permissions at the service when required.
+Choose **외부 도구 → 연결 추가 → OAuth로 로그인**. Set the trusted MCP URL,
+choose providers and enable the tools. Save, then use **브라우저에서 로그인**
+on the daemon device. Choose the minimum scopes the service requires. For
+Studio, use its account-specific /mcp endpoint and enter read for read-only
+access. Verify consent on the service. Reopen the agent process to attach
+the tools. A stored grant alone does not verify tool connectivity.
+
+The built-in supports protected resource metadata, public clients using
+authorization code with S256 PKCE, and dynamic registration or a supplied
+public client ID supporting an ephemeral 127.0.0.1 callback. Set the issuer
+explicitly for a separate identity provider. Authorization, registration and
+token endpoints must share that issuer origin. Only HTTPS and loopback HTTP
+are accepted. Redirects, confidential clients and browser-only cookie flows
+are unsupported. Never put credentials in settings.
+
+The host serializes refresh for each connection, checks expiry on use and
+retries once after HTTP 401. A lost refresh response requires sign-in again
+to avoid reusing a rotated grant. Storage uses macOS Keychain, Windows
+CurrentUser DPAPI or Linux Secret Service via /usr/bin/secret-tool.
+The bridge checks current settings on each request. Disconnect invalidates
+local sessions and removes the saved grant. Revoke remote grants separately.
+The dedicated Google connector is independent. Plain HTTP connections keep
+their previous launch behavior. Static daemon.commonMcpServers entries do
+not participate in the OAuth flow.
 
 ## Google connection UI and host service boundary
 
@@ -56,7 +79,6 @@ all per-agent Gmail grants, and no credential is copied from another app.
 Use only in an authorized workspace and choose which agent, and therefore
 which model provider, may receive the returned email content.
 
-
 ### Lead morning summary and urgent reports
 
 For an already authorized independent Lead, open **아침 요약과 긴급 확인** and
@@ -86,7 +108,6 @@ returned page token. To explicitly check for arrivals since the previous
 new-mail check, use `{"source":"new-arrivals"}`. Automatic wakes still call
 `{"kind":"urgent"}` for their review queue or `{"kind":"digest"}` for the
 scheduled summary. No path opens links, changes read status, or sends mail.
-
 
 ### Connection diagnosis without starting a turn
 

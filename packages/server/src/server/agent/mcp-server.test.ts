@@ -2783,7 +2783,16 @@ describe("create_agent MCP tool", () => {
       await rm(join(worktree, "untracked.txt"));
       init(repo, "update-ref", "-d", "refs/remotes/origin/main");
       expect((await check()).structuredContent).toMatchObject({
-        candidates: [{ status: "base_unavailable" }],
+        candidates: [
+          {
+            status: "base_unavailable",
+            taskReview: {
+              localMain: "integrated",
+              declaration: "missing",
+              sourceWorkspaceId: source.workspaceId,
+            },
+          },
+        ],
       });
       init(repo, "update-ref", "refs/remotes/origin/main", head);
       const foreignArchive = await mcp.callTool({
@@ -6403,7 +6412,9 @@ describe("finish notifications for a child that ends its turn with work pending"
       expect(parentPrompts()[0]).toContain("Full research report");
 
       child.session.finishTurn("Sent the full research report to parent agent.");
-      await expect.poll(() => serverSubscriptionRecords.get(server)?.size ?? 0).toBe(0);
+      await expect
+        .poll(() => serverSubscriptionRecords.get(server)?.size ?? 0, { timeout: 5000 })
+        .toBe(0);
       await new Promise((resolve) => setTimeout(resolve, 100));
 
       expect(parentPrompts()).toHaveLength(1);

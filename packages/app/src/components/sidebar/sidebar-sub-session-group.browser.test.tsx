@@ -329,6 +329,31 @@ describe("SidebarSubSessionGroup", () => {
     expect(container.querySelector('[data-testid="row-finished-worker"]')).toBeNull();
   });
 
+  it("shows the config blocker without opening a tooltip", async () => {
+    const container = await mountGroup(
+      "ko",
+      [entry("worker", "done")],
+      [
+        {
+          workspaceId: "config-copy",
+          name: "Config",
+          archivedAt: "2026-11-11T00:00:00.000Z",
+          workspacePurpose: "task",
+          agentId: "config-worker",
+          taskFinalization: {
+            ...retiredJournal,
+            workspaceId: "config-copy",
+            phase: "blocked",
+            reason: "Unpublished paseo.json differs from verified local main history",
+          },
+        },
+      ],
+    );
+    expect(testElement(container, "task-finalization-config-copy").textContent).toContain(
+      "paseo.json",
+    );
+  });
+
   it("collapses archived tasks without completion evidence outside active work and Done deletion", async () => {
     const container = await mountGroup(
       "en",

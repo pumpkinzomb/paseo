@@ -6,7 +6,6 @@ export const endpointSchema = z
   .string()
   .trim()
   .max(2048)
-  .url()
   .refine((value) => {
     if (
       !URL.canParse(value) ||
@@ -24,12 +23,17 @@ export const endpointSchema = z
       !url.search &&
       !url.hash
     );
-  }, "HTTPS 또는 로컬 HTTP 주소를 입력하세요. 인증정보·쿼리·해시는 저장할 수 없습니다.");
+  }, "HTTPS 또는 로컬 HTTP 주소를 입력하세요. 인증정보·쿼리·해시는 저장할 수 없습니다.")
+  .pipe(z.url());
 export const connectionSchema = z
   .object({
     id: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/),
     name: z.string().trim().min(1).max(80),
     url: endpointSchema,
+    oauth: z.boolean().optional(),
+    issuer: endpointSchema.optional(),
+    clientId: z.string().trim().min(1).max(2048).optional(),
+    scope: z.string().trim().max(512).optional(),
     enabled: z.boolean().default(false),
     providers: z
       .array(z.enum(["codex", "claude"]))

@@ -1,4 +1,5 @@
 import { WorkspaceCleanupCandidateSchema } from "@getpaseo/protocol/messages";
+import { legacyReview, retainedTaskConfig } from "../../task-cleanup-evidence.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { lstat, realpath } from "node:fs/promises";
 import { z } from "zod";
@@ -135,7 +136,37 @@ async function applyMergeEvidence(
   };
 }
 
+async function inspectTaskReview(
+  workspace: PersistedWorkspaceRecord,
+  sourceWorkspaceId: string,
+  worktree: string,
+  head: string,
+  configOnly: boolean,
+  reader: ReturnType<typeof createGitRead>,
+  signal?: AbortSignal,
+) {
+  const ancestry = await reader
+    .read(worktree, ["merge-base", "--is-ancestor", head, "refs/heads/main"], [0, 1])
+    .catch(() => undefined);
+  signal?.throwIfAborted();
+  let localMain: NonNullable<Candidate["taskReview"]>["localMain"] = "unavailable";
+  if (ancestry && !ancestry.stderr && !ancestry.truncated && !ancestry.signal) {
+    if (ancestry.exitCode === 0) localMain = "integrated";
+    if (ancestry.exitCode === 1) localMain = "not_integrated";
+  }
+  const declaration = legacyReview(workspace, head, sourceWorkspaceId)
+    ? "legacy_recheck"
+    : (workspace.taskCompletion?.state ?? "missing");
+  const config = configOnly
+    ? ((await retainedTaskConfig(worktree, signal))?.config ?? "unverified")
+    : undefined;
+  return { sourceWorkspaceId, localMain, declaration, config } satisfies NonNullable<
+    Candidate["taskReview"]
+  >;
+}
+
 export async function inspectCleanupCandidate(input: {
+  reviewRecord?: PersistedWorkspaceRecord;
   workspace: RecordForCleanup;
   source: RecordForCleanup;
   getRuntimeStatus: (workspace: RecordForCleanup) => Promise<"idle" | "busy" | "protected">;
@@ -171,10 +202,22 @@ export async function inspectCleanupCandidate(input: {
     ]);
     if (status.stderr || status.signal || status.exitCode !== 0)
       return { ...result, status: "checkout_unavailable" };
-    if (status.truncated || status.stdout) return { ...result, status: "dirty" };
+    if (status.truncated) return { ...result, status: "dirty" };
     const headSha = cleanupSha.parse(
       await reader.value(worktree, "rev-parse", "--verify", "HEAD^{commit}"),
     );
+    if (input.reviewRecord) {
+      result.taskReview = await inspectTaskReview(
+        input.reviewRecord,
+        source.workspaceId,
+        worktree,
+        headSha,
+        status.stdout === "?? paseo.json\0",
+        reader,
+        signal,
+      );
+    }
+    if (status.stdout) return { ...result, headSha, status: "dirty" };
     return await applyMergeEvidence(
       { ...result, headSha, baseRef: trackingBase(workspace.baseBranch) },
       worktree,
@@ -265,7 +308,15 @@ export async function inspectWorkspaceCleanupPage(input: {
   const page = rows.slice(0, limit);
   const candidates = [];
   for (const workspace of page) {
-    candidates.push(await inspectCleanupCandidate({ workspace, source, getRuntimeStatus, signal }));
+    candidates.push(
+      await inspectCleanupCandidate({
+        workspace,
+        reviewRecord: workspace,
+        source,
+        getRuntimeStatus,
+        signal,
+      }),
+    );
   }
   if (!source.projectId) throw Error("Cleanup requires a registered project");
   return {

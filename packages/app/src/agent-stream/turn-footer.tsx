@@ -172,16 +172,19 @@ const WorkingIndicator = memo(function WorkingIndicator({
       ) : null}
       {active && firstResponseStatus && startMs !== undefined && notedStartMs === startMs ? (
         <Text numberOfLines={1} style={stylesheet.workingElapsed} testID="turn-first-response-wait">
-          {t(
-            firstResponseStatus === "checking"
-              ? "agentStream.firstResponseChecking"
-              : "agentStream.firstResponseWait",
-          )}
+          {t(waitStatusKeys[firstResponseStatus])}
         </Text>
       ) : null}
     </View>
   );
 });
+
+const waitStatusKeys = {
+  waiting: "agentStream.firstResponseWait",
+  checking: "agentStream.firstResponseChecking",
+  command: "agentStream.commandInProgress",
+  followUp: "agentStream.followUpWait",
+} as const;
 
 function RunningTurnFooter({
   inFlightTurnStartedAt,

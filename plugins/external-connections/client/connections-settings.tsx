@@ -10,6 +10,9 @@ import {
   SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
 import { preferences } from "../shared/preferences.js";
+import { OAuthActions } from "./oauth.js";
+import { oauthRpc } from "../shared/oauth-rpc.js";
+import { useRpc } from "@getpaseo/plugin/client";
 import { GoogleSettings } from "./google-settings.js";
 
 type ReadySettings = Extract<SettingsState<typeof preferences.schema>, { status: "ready" }>;
@@ -53,6 +56,19 @@ function ConnectionEditor({
   );
   const changeId = useCallback((id: string) => setDraft((current) => ({ ...current, id })), []);
   const changeUrl = useCallback((url: string) => setDraft((current) => ({ ...current, url })), []);
+  const changeOAuth = useCallback((oauth: boolean) => setDraft((old) => ({ ...old, oauth })), []);
+  const changeIssuer = useCallback(
+    (value: string) => setDraft((old) => ({ ...old, issuer: value.trim() || undefined })),
+    [],
+  );
+  const changeScope = useCallback(
+    (value: string) => setDraft((old) => ({ ...old, scope: value.trim() || undefined })),
+    [],
+  );
+  const changeClient = useCallback(
+    (value: string) => setDraft((old) => ({ ...old, clientId: value.trim() || undefined })),
+    [],
+  );
   const changeEnabled = useCallback(
     (enabled: boolean) => setDraft((current) => ({ ...current, enabled })),
     [],
@@ -60,6 +76,17 @@ function ConnectionEditor({
   const changeCodex = useCallback((value: boolean) => setProvider("codex", value), [setProvider]);
   const changeClaude = useCallback((value: boolean) => setProvider("claude", value), [setProvider]);
   const save = useCallback(async () => {
+    if (
+      connection?.oauth &&
+      (connection.url !== draft.url ||
+        connection.issuer !== draft.issuer ||
+        connection.clientId !== draft.clientId ||
+        connection.scope !== draft.scope ||
+        !draft.oauth)
+    ) {
+      setError("인증 대상을 바꾸려면 기존 연결을 제거하고 새로 등록해 주세요.");
+      return;
+    }
     const connections = connection
       ? base.values.connections.map((item) => (item.id === connection.id ? draft : item))
       : [...base.values.connections, draft];
@@ -97,6 +124,38 @@ function ConnectionEditor({
           onChangeText={changeUrl}
           disabled={settings.saving}
         />
+        <SettingsSwitch
+          label="OAuth로 로그인"
+          hint="저장한 다음 이 호스트에서 브라우저로 로그인하세요. 인증 정보는 호스트의 보안 저장소에 보관합니다."
+          value={draft.oauth ?? false}
+          onValueChange={changeOAuth}
+          disabled={settings.saving}
+        />
+        {draft.oauth && (
+          <>
+            <SettingsInput
+              label="인증 기관 주소 (선택)"
+              hint="MCP 서버와 인증 기관이 다를 때만 입력하세요."
+              initialValue={draft.issuer ?? ""}
+              onChangeText={changeIssuer}
+              disabled={settings.saving}
+            />
+            <SettingsInput
+              label="공개 클라이언트 ID (선택)"
+              hint="비워 두면 자동 등록합니다. 비밀 키는 입력하지 마세요."
+              initialValue={draft.clientId ?? ""}
+              onChangeText={changeClient}
+              disabled={settings.saving}
+            />
+            <SettingsInput
+              label="요청 권한 (선택)"
+              hint="서비스에 필요한 범위만 공백으로 구분해 입력하세요."
+              initialValue={draft.scope ?? ""}
+              onChangeText={changeScope}
+              disabled={settings.saving}
+            />
+          </>
+        )}
         <SettingsSwitch
           label="Codex에서 사용"
           value={draft.providers.includes("codex")}
@@ -143,6 +202,8 @@ function ConnectionCard({
   settings: ReadySettings;
   onEdit(connection: Connection): void;
 }) {
+  const auth = useRpc(oauthRpc);
+  const [removeError, setRemoveError] = useState(false);
   const [removing, setRemoving] = useState(false);
   const edit = useCallback(() => onEdit(connection), [connection, onEdit]);
   const cancel = useCallback(() => setRemoving(false), []);
@@ -150,6 +211,14 @@ function ConnectionCard({
     if (!removing) {
       setRemoving(true);
       return;
+    }
+    if (connection.oauth) {
+      try {
+        await auth({ id: connection.id, url: connection.url, action: "forget" });
+      } catch {
+        setRemoveError(true);
+        return;
+      }
     }
     if (
       await settings.save(
@@ -161,13 +230,17 @@ function ConnectionCard({
       )
     )
       setRemoving(false);
-  }, [connection.id, removing, settings]);
+  }, [connection, removing, settings, auth]);
   return (
     <SettingsCard>
       <SettingsRow
         label={connection.name}
         hint={`${connection.url}\n${connection.enabled ? "도구 제공 설정 켜짐" : "도구 제공 설정 꺼짐"} · ${connection.providers.join(", ")}`}
       />
+      {connection.oauth && <OAuthActions connection={connection} />}
+      {removeError && (
+        <SettingsRow label="인증 정보를 삭제하지 못했어요. 보안 저장소를 확인해 주세요." />
+      )}
       <SettingsAction
         label="연결 설정"
         actionLabel="수정"
@@ -259,7 +332,7 @@ export function ConnectionsSettings({ theme }: PluginSurfaceProps) {
         />
         <SettingsRow
           label="Google 및 기타 서비스"
-          hint="Google Docs·Sheets·Gmail은 신뢰할 수 있는 Google MCP 서버와 별도 OAuth 인증이 필요합니다. 이 화면은 Google 로그인이나 계정 권한 승인을 대신하지 않습니다. 인증이 필요한 서버는 별도 구성이 필요합니다."
+          hint="Google Docs·Sheets·Gmail은 신뢰할 수 있는 Google MCP 서버와 별도 OAuth 인증이 필요합니다. OAuth를 지원하는 HTTP MCP 서버는 연결 추가에서 로그인을 켜세요."
         />
       </SettingsSection>
       <GoogleSettings />

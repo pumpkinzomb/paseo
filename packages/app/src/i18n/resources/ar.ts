@@ -403,6 +403,8 @@ export const ar: TranslationResources = {
       proposedPlan: "الخطة المقترحة",
     },
     firstResponseWait: "بانتظار الرد الأول",
+    commandInProgress: "جارٍ تنفيذ الأمر",
+    followUpWait: "بانتظار الرد",
     firstResponseChecking: "جارٍ التحقق",
   },
   agentPanel: {

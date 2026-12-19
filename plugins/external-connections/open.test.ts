@@ -69,3 +69,48 @@ it("does not expose external MCP to unsupported providers", async () => {
       ?.mcpServers,
   ).toEqual(request.mcpServers);
 });
+
+it("never falls back to a raw server when OAuth is disconnected", async () => {
+  const state = ready();
+  if (state.status !== "ready") throw Error("fixture");
+  state.values.connections[0]!.oauth = true;
+  const settings = { read: async () => state };
+  expect((await openConnections(settings, request))?.mcpServers).toEqual(request.mcpServers);
+  const endpoint = {
+    type: "http" as const,
+    url: "http://127.0.0.1:1111/mcp",
+    headers: { Authorization: "Bearer test" },
+  };
+  const open = vi.fn(async () => endpoint);
+  for (const provider of ["claude", "codex"]) {
+    const launch = await openConnections(settings, { ...request, provider }, { open });
+    expect(launch?.mcpServers?.["external-docs"]).toEqual(endpoint);
+  }
+  expect(open).toHaveBeenCalledTimes(2);
+});
+
+it("attaches OAuth on real reload and skips speculative refresh, unsupported providers and history", async () => {
+  const state = ready();
+  if (state.status !== "ready") throw Error("fixture");
+  state.values.connections[0]!.oauth = true;
+  const settings = { read: async () => state };
+  const endpoint = {
+    type: "http" as const,
+    url: "http://127.0.0.1:1111/mcp",
+    headers: { Authorization: "Bearer test" },
+  };
+  const open = vi.fn(async () => endpoint);
+  const reload = { ...request, reason: "refresh" as const };
+  for (const input of [
+    { ...reload, attachmentReplay: true as const },
+    { ...reload, purpose: "history" as const },
+    { ...reload, capabilities: { ...request.capabilities, mcpServers: false } },
+  ]) {
+    await openConnections(settings, input, { open });
+  }
+  expect(open).not.toHaveBeenCalled();
+  expect(
+    (await openConnections(settings, reload, { open }))?.mcpServers?.["external-docs"],
+  ).toEqual(endpoint);
+  expect(open).toHaveBeenCalledTimes(1);
+});

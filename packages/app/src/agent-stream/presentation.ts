@@ -1,3 +1,4 @@
+import { getPaseoToolLeafName } from "@getpaseo/protocol/tool-name-normalization";
 import { createAvatarReactionOrder } from "./avatar-reaction-order";
 import { createCompactionPresentation } from "./compaction-presentation";
 import { isTurnBoundary } from "./turn-membership";
@@ -46,6 +47,20 @@ export function isTaskChatItem(item: StreamItem): boolean {
   );
 }
 
+const delegationTools = new Set(["create_agent", "send_agent_prompt", "get_agent_activity"]);
+function isRoutineDelegation(data: AgentToolCallItem["payload"]["data"]) {
+  if (
+    data.agentMessage ||
+    data.error != null ||
+    (data.status !== "completed" && data.status !== "running")
+  )
+    return false;
+  const leaf =
+    getPaseoToolLeafName(data.name, data.mcp) ??
+    (!data.mcp && data.name.startsWith("paseo_") ? data.name.slice(6) : "");
+  return delegationTools.has(leaf);
+}
+
 export function isVisibleTaskChatItem(
   item: StreamItem,
   serverId?: string,
@@ -59,6 +74,7 @@ export function isVisibleTaskChatItem(
   // Only suppress a typed report from an agent reporting directly to this lead. Completion,
   // permission, and error records are not ordinary report bubbles.
   if (item.kind !== "tool_call" || item.payload.source !== "agent") return true;
+  if (isRoutineDelegation(item.payload.data)) return false;
   const message = item.payload.data.agentMessage;
   if (message?.event !== "message") return true;
   if (message.sender.id === "task-completion-maintenance") return false;

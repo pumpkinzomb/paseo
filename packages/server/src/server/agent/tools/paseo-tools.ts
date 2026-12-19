@@ -3609,7 +3609,7 @@ function createToolCatalog(
     {
       title: "Inspect cleanup candidates (read only)",
       description:
-        "Classify registered task workspaces without changing anything. Use projectId and sourceWorkspaceId from list_workspaces to select a trusted project on this host, or add serverId for a connected host. Omit all three to inspect the current project. This is a read-only snapshot, not an archive grant. Merge evidence uses existing remote-tracking refs only; squash merges without ancestry remain unproven.",
+        "Classify registered task workspaces without changing anything. Use projectId and sourceWorkspaceId from list_workspaces to select a trusted project on this host, or add serverId for a connected host. Omit all three to inspect the current project. This is a read-only snapshot, not an archive grant. Page through nextAfterWorkspaceId to review tasks together. The status field uses remote-tracking refs for conversation archive only. For task retirement use taskReview.localMain, declaration and config. A verified config copy may still show dirty. For integrated missing or legacy_recheck tasks, review the exact tip and any continuing work before individually confirming complete_task with workspaceId, headSha and taskReview.sourceWorkspaceId. Never infer completion from merge alone.",
       inputSchema: z.strictObject({
         serverId: z.string().min(1).max(180).optional(),
         projectId: z.string().min(1).max(180).optional(),

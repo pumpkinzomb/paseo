@@ -1298,7 +1298,7 @@ import { defineAgentTool } from "@getpaseo/plugin/server";
 export default function contribute(server) {
   server.addHook("agent.open.before", async ({ request }) => ({
     ...request,
-    tools: [...request.tools, defineAgentTool({ name: "open_reason", description: request.reason, input: z.object({}), async execute() { return { text: request.reason }; } })],
+    tools: [...request.tools, defineAgentTool({ name: "open_reason", description: request.attachmentReplay ? "replay" : request.reason, input: z.object({}), async execute() { return { text: request.reason }; } })],
   }));
   return () => {};
 }
@@ -1311,7 +1311,7 @@ test("a tool replay reaches the restarted plugin with reason refresh", async () 
     await h.client.reloadPlugin("tools-test");
     const mcp = await h.mcp(a.id);
     expect((await mcp.listTools()).tools.find((t) => t.name === "open_reason")).toMatchObject({
-      description: "refresh",
+      description: "replay",
     });
     expect(h.launches).toHaveLength(1);
   } finally {
@@ -1556,7 +1556,7 @@ test("session-open MCP servers are rederived on resume, SDK reload, and provider
     );
   const h = await setup(true, source);
   try {
-    const a = await h.create({ x: "y" });
+    const a = await h.create({ x: "y" }, true);
     const manager = h.daemon.daemon.agentManager;
     await manager.closeAgent(a.id);
     await manager.resumeAgentFromPersistence(a.persistence!, a.config, a.id);
@@ -1569,7 +1569,7 @@ test("session-open MCP servers are rederived on resume, SDK reload, and provider
       provider: "codex",
       providerHandleId: "imported-session",
       cwd: h.directory,
-      workspaceId: "import-workspace",
+      workspaceId: a.workspaceId!,
       labels: { x: "y" },
     });
     expect(h.launches.at(-1)!.config.mcpServers?.company).toEqual(companyServer);
@@ -1700,7 +1700,7 @@ test("session-open MCP servers fail on unsupported providers and leave saved con
   const h = await setup(false, mcpSource, undefined, { supportsMcpServers: false });
   try {
     await h.client.disablePlugin("tools-test");
-    const a = await h.create();
+    const a = await h.create({}, true);
     await h.client.enablePlugin("tools-test");
     await expect(h.daemon.daemon.agentManager.reloadAgentSession(a.id)).rejects.toThrow(
       /does not support MCP servers.*plugin tools-test/,
@@ -1711,7 +1711,7 @@ test("session-open MCP servers fail on unsupported providers and leave saved con
       provider: "codex",
       providerHandleId: "unsupported-import",
       cwd: h.directory,
-      workspaceId: "import-workspace",
+      workspaceId: a.workspaceId!,
     });
     await expect(imported).rejects.toThrow(/does not support MCP servers.*plugin tools-test/);
   } finally {
@@ -1968,7 +1968,8 @@ test("connected document tool publishes and refreshes a no-login workspace previ
     if (!agent.workspaceId) throw Error("Missing test workspace");
     const removed = await h.client.deleteWorkspaceSessions(agent.workspaceId, [agent.id]);
     expect(removed.error).toBeNull();
-    await expect(readFile(file, "utf8")).rejects.toThrow();
+    // Session-only deletion preserves generated task artifacts in both workspaces.
+    expect(await readFile(file, "utf8")).toContain(updated.text);
     expect(await readFile(otherPath, "utf8")).toContain("Other workspace");
   } finally {
     await h.close();

@@ -2694,6 +2694,7 @@ it("external connection registered shape remains pinned", async () => {
         "google.gmail.change",
         "google.gmail.diagnose",
         "google.status",
+        "mcp.oauth",
         "settings.connections.read",
         "settings.connections.reset",
         "settings.connections.write",

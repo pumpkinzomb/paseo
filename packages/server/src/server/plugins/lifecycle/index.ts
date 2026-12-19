@@ -137,6 +137,7 @@ const beforeSchemas = {
       provider: z.string(),
       cwd: z.string(),
       reason: z.enum(["create", "resume", "refresh", "import"]),
+      attachmentReplay: z.literal(true).optional(),
       purpose: z.enum(["interactive", "history"]),
       title: z.string().nullable(),
       // Optional so a plugin that returns its own object keeps working; omitted means unchanged.
@@ -445,6 +446,7 @@ function changesSessionOpenTarget(previous: SessionOpenRequest, next: SessionOpe
     previous.provider !== next.provider ||
     previous.cwd !== next.cwd ||
     previous.reason !== next.reason ||
+    (next.attachmentReplay !== undefined && previous.attachmentReplay !== next.attachmentReplay) ||
     previous.purpose !== next.purpose ||
     previous.title !== next.title ||
     (next.background !== undefined && previous.background !== next.background) ||
@@ -493,6 +495,7 @@ export async function validateBeforeResult<Name extends keyof PluginWireBeforeRe
     }
     return {
       ...withWrap(result, keepSelectedWrap(name, previous.wrap, next.wrap)),
+      ...(previous.attachmentReplay ? { attachmentReplay: true as const } : {}),
       background: previous.background,
       metadata: previous.metadata,
       ...(previous.capabilities !== undefined ? { capabilities: previous.capabilities } : {}),

@@ -16,7 +16,7 @@ import { i18n } from "@/i18n/i18next";
 import type { TurnTiming } from "@/timeline/turn-time";
 import type { StreamItem } from "@/types/stream";
 import { createNativeStreamStrategy } from "./strategy-native";
-import { CompletedTurnFooterRow } from "./turn-footer";
+import { CompletedTurnFooterRow, TurnFooter } from "./turn-footer";
 import { LatestAssistantAnswerActions } from "./latest-assistant-answer-actions";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -336,4 +336,30 @@ it("forks at the closing thought and offers no Copy action without a reply", asy
     target: "tab",
     boundary: { boundaryCursor: { epoch: "e", seq: 4 } },
   });
+});
+
+it("shows the running command during a follow-up, then clears the wait hint on reply", async () => {
+  await i18n.changeLanguage("ko");
+  const render = async (firstResponseStatus: "command" | "followUp" | null) => {
+    await act(async () =>
+      root.render(
+        <TurnFooter
+          isRunning
+          host={null}
+          inFlightTurnStartedAt={new Date(NOW.getTime() - 380000)}
+          firstResponseStatus={firstResponseStatus}
+          strategy={createNativeStreamStrategy()}
+          supportsTimelineCursor={false}
+        />,
+      ),
+    );
+  };
+  await render("command");
+  await expect
+    .element(page.getByTestId("turn-first-response-wait"))
+    .toHaveTextContent("명령 실행 중 · 응답 대기");
+  await render("followUp");
+  expect(host.textContent).toContain("추가 질문 응답 대기 중");
+  await render(null);
+  expect(host.querySelector('[data-testid="turn-first-response-wait"]')).toBeNull();
 });

@@ -397,6 +397,8 @@ export const ptBR: TranslationResources = {
       proposedPlan: "Plano proposto",
     },
     firstResponseWait: "Aguardando a primeira resposta",
+    commandInProgress: "Executando comando",
+    followUpWait: "Aguardando resposta",
     firstResponseChecking: "Verificando",
   },
   agentPanel: {

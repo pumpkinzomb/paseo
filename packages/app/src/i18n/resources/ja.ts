@@ -398,6 +398,8 @@ export const ja: TranslationResources = {
       proposedPlan: "提案されたプラン",
     },
     firstResponseWait: "最初の応答を待っています",
+    commandInProgress: "コマンド実行中",
+    followUpWait: "返信待ち",
     firstResponseChecking: "確認中",
   },
   agentPanel: {

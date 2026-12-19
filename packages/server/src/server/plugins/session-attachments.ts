@@ -256,7 +256,10 @@ export class SessionAttachments {
       failed,
     });
     try {
-      return contribution(await plugin.open({ ...input, reason: "refresh" }), false);
+      return contribution(
+        await plugin.open({ ...input, reason: "refresh", attachmentReplay: true }),
+        false,
+      );
     } catch (error) {
       // Recorded under the new instance with no tools, so later requests do not wait on it again. The reopen
       // reruns the callback and reports its error.

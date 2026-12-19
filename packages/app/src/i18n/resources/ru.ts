@@ -401,6 +401,8 @@ export const ru: TranslationResources = {
       proposedPlan: "Предлагаемый план",
     },
     firstResponseWait: "Ожидание первого ответа",
+    commandInProgress: "Выполняется команда",
+    followUpWait: "Ожидание ответа",
     firstResponseChecking: "Проверяем",
   },
   agentPanel: {

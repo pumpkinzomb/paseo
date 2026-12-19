@@ -165,6 +165,8 @@ export interface PluginSessionOpenRequest {
   provider: string;
   cwd: string;
   reason: "create" | "resume" | "refresh" | "import";
+  /** True only when re-evaluating attachments without launching a provider process. */
+  readonly attachmentReplay?: true;
   purpose: "interactive" | "history";
   readonly title: string | null;
   /** A helper hidden from tabs, lists and attention. Fixed at creation. */

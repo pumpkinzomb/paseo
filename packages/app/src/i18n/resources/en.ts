@@ -394,6 +394,8 @@ export const en = {
       proposedPlan: "Proposed plan",
     },
     firstResponseWait: "Waiting for the first response",
+    commandInProgress: "Running command",
+    followUpWait: "Waiting for reply",
     firstResponseChecking: "Checking",
   },
   agentPanel: {
@@ -4493,6 +4495,9 @@ export const en = {
       retired: "Completed · cleanup verified",
     },
     archivedTaskHistory: "Archived task history ({{count}})",
+    reviewScope: "Review task completion again",
+    reviewConfig: "Cleanup paused · verify paseo.json",
+    reviewFiles: "Cleanup paused · unpublished files",
     lifecycleRetry: "Attempts {{count}} · next retry {{at}}",
     accounting: {
       unavailable: "Cleanup byte accounting unavailable",

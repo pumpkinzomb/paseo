@@ -635,7 +635,7 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
     for (const sample of samples) expect(Math.abs(sample - anchor.top)).toBeLessThanOrEqual(1);
   });
 
-  it("lands on the turn's prompt when the fold removes the row the scrolled-up reader was on", async () => {
+  it("keeps the prompt in view and preserves intermediate replies when folding tool work", async () => {
     const history = historyTurns(12);
     const { running } = runningTurnWithMidReply();
     const agentId = "agent-fold-reading-folded";
@@ -643,7 +643,7 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
     mountScrollable(baseProps(agentId, [...history, ...running], [], true));
     await nextFrames();
     const scroll = chatScroll();
-    // An intermediate message of the running turn is in view; the fold removes it.
+    // Only tool work folds. Intermediate assistant replies remain readable.
     scrollUpBy(scroll, 120);
     await nextFrames();
     expect(container.textContent).toContain("The merge needs the archive step first.");
@@ -657,7 +657,8 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
       },
     );
 
-    expect(container.textContent).not.toContain("The merge needs the archive step first.");
+    expect(container.textContent).toContain("The merge needs the archive step first.");
+    expect(container.textContent).not.toContain(SHELL_COMMAND);
     const settled = samples.at(-1)!;
     expect(settled.top).toBeGreaterThanOrEqual(-1);
     expect(settled.bottom).toBeLessThanOrEqual(scroll.clientHeight);
@@ -1254,6 +1255,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
     const onOpenWorkspaceDirectory = vi.fn();
     useSessionStore.getState().clearSession("host-a");
     useSessionStore.getState().initializeSession("host-a", {
+      readFileConditional: vi.fn(),
       listDirectory: async (_cwd: string, path: string) => ({ path, entries: [] }),
       getDirectorySuggestions: async () => ({ entries: [], error: null }),
     } as unknown as DaemonClient);

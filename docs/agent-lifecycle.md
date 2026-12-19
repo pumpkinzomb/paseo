@@ -773,11 +773,21 @@ verified Done. Their provider history is not presumed deleted.
 
 A captured task already integrated into local main and meeting any release requirement can
 still lack that declaration. The same maintenance service records `review-needed`
-and sends its owning logical lead one review request through the existing message
-receipt/delivery path. Status exposes this separately from completion. Restart
-resumes pending review delivery; uncertain provider acceptance stays visible and is
-not automatically resent. New task activity suppresses reminders for that capture;
-a fresh capture permits another review. No reminder declares completion or retires
+in workspace status and logs without waking the lead or adding a chat message.
+Use `inspect_workspace_cleanup` with pagination for a project-wide review.
+The conversation archive status still checks remote tracking refs. For task recovery,
+`taskReview.localMain` independently checks local main even with a dirty checkout.
+`legacy_recheck` identifies an invalidated declaration matching the previous
+directory default, source and tip. The owning lead reviews continuing work and
+reconfirms each finished task with `complete_task` using the returned workspace,
+source and exact tip. Missing declarations also require explicit acceptance.
+
+An untracked root `paseo.json` can pass ordinary inventory only as a regular
+non-executable single-link file up to 1 MiB matching a local main blob or one of
+the last 128 path revisions. The inventory pins that blob and checks it again
+before retirement. Unverified copies, changed files and links remain blocked.
+The issued dependency recovery path retains its stricter checks.
+No reminder declares completion or retires
 anything. Missing ownership prevents a reminder; active work leaves a pending review
 with its liveness blocker. The existing maintenance pass rechecks pending reviews.
 Settled reminders create no further model turns.

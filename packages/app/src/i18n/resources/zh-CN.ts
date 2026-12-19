@@ -395,6 +395,8 @@ export const zhCN: TranslationResources = {
       proposedPlan: "建议计划",
     },
     firstResponseWait: "正在等待首次响应",
+    commandInProgress: "正在执行命令",
+    followUpWait: "等待回复",
     firstResponseChecking: "正在检查",
   },
   agentPanel: {

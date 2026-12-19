@@ -4412,6 +4412,10 @@ export const WorkspaceTaskFinalizationSchema = z.object({
   ownershipProof: z.enum(["creator-and-parent-evidence", "reviewed-legacy-intent"]),
   ownershipRevision: z.string(),
   disposableRoots: z.array(z.string()),
+  retainedConfigBlob: z
+    .string()
+    .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+    .optional(),
   managedDependencyReceiptDigest: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
@@ -4472,6 +4476,21 @@ export const WorkspaceTaskCompletionResponseSchema = z.object({
 });
 // Destination-owned preview; it does not mint an archive or finalization capability.
 export const WorkspaceCleanupCandidateSchema = z.object({
+  taskReview: z
+    .object({
+      sourceWorkspaceId: z.string(),
+      localMain: z.enum(["integrated", "not_integrated", "unavailable"]),
+      declaration: z.enum([
+        "missing",
+        "legacy_recheck",
+        "invalidated",
+        "pending",
+        "blocked",
+        "retired",
+      ]),
+      config: z.enum(["current_main", "main_history", "unverified"]).optional(),
+    })
+    .optional(),
   workspaceId: z.string(),
   title: z.string(),
   status: z.enum([

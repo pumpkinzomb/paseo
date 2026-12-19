@@ -97,6 +97,15 @@ Agent providers, both the first-class ones Paseo ships with and custom entries y
 
 See [Providers](/docs/providers) for the mental model and [Supported providers](/docs/supported-providers) for the full list of agents Paseo can launch. For pointing Claude at Anthropic-compatible endpoints (Z.AI, Alibaba/Qwen), multiple profiles, custom binaries, ACP agents, and the `additionalModels` merge behavior, see [Custom providers](/docs/custom-providers). The full field reference lives on GitHub at [docs/custom-providers.md](https://github.com/getpaseo/paseo/blob/main/docs/custom-providers.md).
 
+## Interactive MCP sign-in
+
+For Claude and Codex, open **External connections** in the built-in plugin
+settings. Add an HTTP MCP endpoint, enable OAuth, save and sign in on the
+daemon device. Reopen the agent process. This path supports shared token
+refresh and does not require enabling external plugins. See the
+[connection guide](../plugins/external-connections/README.md) for supported
+servers and credential storage.
+
 ## Shared MCP connections
 
 Set `daemon.commonMcpServers` on the daemon host to attach the same MCP servers to interactive agents whose provider supports external MCP. Leave it unset to keep existing behavior.

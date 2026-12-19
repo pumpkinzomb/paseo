@@ -8,7 +8,12 @@ export function connectionServers(
   const servers: Record<string, { type: "http"; url: string }> = {};
   if (purpose !== "interactive") return servers;
   for (const connection of connections) {
-    if (!connection.enabled || !connection.providers.some((value) => value === provider)) continue;
+    if (
+      connection.oauth ||
+      !connection.enabled ||
+      !connection.providers.some((value) => value === provider)
+    )
+      continue;
     servers[`external-${connection.id}`] = { type: "http", url: connection.url };
   }
   return servers;

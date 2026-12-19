@@ -399,6 +399,8 @@ export const fr: TranslationResources = {
       proposedPlan: "Plan proposé",
     },
     firstResponseWait: "En attente de la première réponse",
+    commandInProgress: "Commande en cours",
+    followUpWait: "En attente de réponse",
     firstResponseChecking: "Vérification en cours",
   },
   agentPanel: {

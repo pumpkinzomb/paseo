@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, realpath, readFile, open, readdir } from "node:fs/promises";
 import path from "node:path";
+import { revision, matchesCompletionScope, retainedTaskConfig } from "./task-cleanup-evidence.js";
 import type {
   WorkspaceTaskFinalization,
   WorkspaceTaskCompletion,
@@ -74,32 +75,6 @@ interface Preview {
 }
 function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-function scopeFields(record: PersistedWorkspaceRecord) {
-  const {
-    taskFinalization: _journal,
-    taskCompletion: _completion,
-    taskCompletionReview: _review,
-    updatedAt: _updated,
-    ...scope
-  } = record;
-  return scope;
-}
-function revision(record: PersistedWorkspaceRecord) {
-  return digest(scopeFields(record));
-}
-function matchesCompletionScope(record: PersistedWorkspaceRecord, expected: string) {
-  if (revision(record) === expected) return true;
-  // v0.21 worktrees predate owned directories. Only the new false default
-  // may be omitted, never a change of ownership or any other field.
-  if (
-    record.kind !== "worktree" ||
-    !record.isPaseoOwnedWorktree ||
-    record.isPaseoOwnedDirectory !== false
-  )
-    return false;
-  const { isPaseoOwnedDirectory: _default, ...legacy } = scopeFields(record);
-  return digest(legacy) === expected;
 }
 function pendingReview(record: PersistedWorkspaceRecord, review: WorkspaceTaskCompletionReview) {
   return (
@@ -513,6 +488,12 @@ export async function declaredTaskOutput(root: string, name: string, configured:
   }
   return true;
 }
+async function requireRetainedConfig(root: string) {
+  const proof = await retainedTaskConfig(root);
+  if (!proof) throw new Error("Unpublished paseo.json differs from verified local main history");
+  return proof.blob;
+}
+
 async function disposableRoots(
   root: string,
   validateReceipt?: (root: string) => Promise<string>,
@@ -520,7 +501,11 @@ async function disposableRoots(
   validateScratch?: (root: string) => Promise<void>,
 ) {
   if (preparation?.state === "issued")
-    return issuedPreparationRoots(root, preparation, validateScratch);
+    return {
+      ...(await issuedPreparationRoots(root, preparation, validateScratch)),
+      retainedConfigBlob: undefined,
+    };
+  let retainedConfigBlob: string | undefined;
   const native = Boolean(preparation);
   let managedDependencyReceiptDigest: string | undefined;
   const output = await git(
@@ -569,6 +554,11 @@ async function disposableRoots(
       roots.push(".managed-dependencies.json");
       continue;
     }
+    if (entry === "?? paseo.json") {
+      retainedConfigBlob = await requireRetainedConfig(root);
+      roots.push("paseo.json");
+      continue;
+    }
     if (!entry.startsWith("!! ")) throw new Error("Task checkout contains unpublished files");
     const name = entry.slice(3);
     const dependency = /(^|\/)node_modules\/$/.test(name);
@@ -605,7 +595,7 @@ async function disposableRoots(
   )
     throw new Error("Managed dependency receipt must be untracked validated bookkeeping");
   if (blockers.length) throw new IgnoredTaskDataError(blockers);
-  return { roots: roots.sort(), managedDependencyReceiptDigest };
+  return { roots: roots.sort(), managedDependencyReceiptDigest, retainedConfigBlob };
 }
 
 function sameCompletionScope(
@@ -625,6 +615,7 @@ function sameCompletionScope(
     lead: task.lead,
     disposableRoots: task.disposableRoots,
     managedDependencyReceiptDigest: task.managedDependencyReceiptDigest,
+    retainedConfigBlob: task.retainedConfigBlob,
   });
   return digest(scope(current)) === digest(scope(frozen));
 }
@@ -936,6 +927,7 @@ export class WorkspaceTaskFinalizer {
         digest({
           roots: task.disposableRoots,
           managedDependencyReceiptDigest: task.managedDependencyReceiptDigest,
+          retainedConfigBlob: task.retainedConfigBlob,
         })
       )
         throw new Error("Task disposable output scope changed; inspect again");
@@ -1017,6 +1009,7 @@ export class WorkspaceTaskFinalizer {
           ownershipRevision: ownership.revision,
           disposableRoots: disposable.roots,
           managedDependencyReceiptDigest: disposable.managedDependencyReceiptDigest,
+          retainedConfigBlob: disposable.retainedConfigBlob,
           lead: ownership.lead,
           approvedAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
@@ -1588,6 +1581,7 @@ export class WorkspaceTaskFinalizer {
               ...frozen,
               disposableRoots: inventory.roots,
               managedDependencyReceiptDigest: inventory.managedDependencyReceiptDigest,
+              retainedConfigBlob: inventory.retainedConfigBlob,
             },
           };
           await this.deps.registry.update(record.workspaceId, (r) => {

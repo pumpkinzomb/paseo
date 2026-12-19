@@ -1356,3 +1356,28 @@ it("folds a completed turn whose plugin replaces every tool and reasoning row", 
     "assistant_message",
   ]);
 });
+
+it("hides outgoing delegation from both history and live chat summaries without hiding failures", () => {
+  const calls = [
+    "mcp__paseo__create_agent",
+    "paseo_send_agent_prompt",
+    "paseo.get_agent_activity",
+  ].map((n) => toolCall(n, n));
+  const failed = toolCall("failure", "mcp__paseo__send_agent_prompt");
+  const other = toolCall("other", "mcp__paseo__create_agent");
+  if (failed.payload.source !== "agent" || other.payload.source !== "agent")
+    throw Error("invalid fixture");
+  failed.payload.data.status = "failed";
+  other.payload.data.mcp = { server: "studio", tool: "create_agent" };
+  expect(isVisibleTaskChatItem(failed)).toBe(true);
+  expect(isVisibleTaskChatItem(other)).toBe(true);
+  const present = createStreamPresentation();
+  const result = present({
+    ...presentationOptions,
+    head: calls.slice(1),
+    tail: calls.slice(0, 1),
+    transform: undefined,
+  });
+  expect(result.tail).toEqual([]);
+  expect(result.head).toEqual([]);
+});

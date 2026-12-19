@@ -395,6 +395,8 @@ export const ko: TranslationResources = {
       proposedPlan: "제안된 계획",
     },
     firstResponseWait: "첫 응답을 기다리는 중",
+    commandInProgress: "명령 실행 중 · 응답 대기",
+    followUpWait: "추가 질문 응답 대기 중",
     firstResponseChecking: "확인 중",
   },
   agentPanel: {
@@ -4400,6 +4402,9 @@ export const ko: TranslationResources = {
       retired: "완료 · 정리 확인됨",
     },
     archivedTaskHistory: "보관된 작업 기록 ({{count}})",
+    reviewScope: "완료 범위 재확인 필요",
+    reviewConfig: "정리 보류 · paseo.json 원본 확인 필요",
+    reviewFiles: "정리 보류 · 미반영 파일 있음",
     lifecycleRetry: "시도 {{count}}회 · 다음 재시도 {{at}}",
     accounting: {
       unavailable: "정리 용량 집계 없음",

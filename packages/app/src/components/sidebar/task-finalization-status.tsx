@@ -30,7 +30,14 @@ export function TaskFinalizationStatus({
     if (accounting.reclaimedRoots !== undefined)
       accountingMessage += ` · ${t("developmentReview.accountingRoots", { roots: accounting.reclaimedRoots })}`;
   }
-  const message = [label, accountingMessage].filter(Boolean).join(" · ");
+  let blocker: string | undefined;
+  if (reason === "Completion scope changed; declare the reviewed task again")
+    blocker = t("developmentReview.reviewScope");
+  if (reason === "Unpublished paseo.json differs from verified local main history")
+    blocker = t("developmentReview.reviewConfig");
+  if (reason === "Task checkout contains unpublished files")
+    blocker = t("developmentReview.reviewFiles");
+  const message = [blocker ?? label, accountingMessage].filter(Boolean).join(" · ");
   const details = [message, reason, retry, accounting?.reason].filter(Boolean).join("\n");
   return (
     <Tooltip enabledOnMobile>
