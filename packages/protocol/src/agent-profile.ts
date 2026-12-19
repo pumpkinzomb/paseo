@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const PipelineRoleSchema = z.enum(["advisor", "explorer", "worker", "reviewer"]);
+export type PipelineRole = z.infer<typeof PipelineRoleSchema>;
+
 /**
  * A named launch bundle: a provider plus the agent-config values a client would
  * otherwise set one control at a time. Field names mirror `AgentSessionConfig`
@@ -28,6 +31,8 @@ export const AgentProfileSchema = z
     systemPrompt: z.string().optional(),
     /** Free text, surfaced to orchestrating agents by the `list_profiles` MCP tool. */
     notes: z.string().optional(),
+    pipelineRoles: z.array(PipelineRoleSchema).optional(),
+    pipelineAutoRoles: z.array(PipelineRoleSchema).optional(),
   })
   .passthrough();
 

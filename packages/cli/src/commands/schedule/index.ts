@@ -26,7 +26,7 @@ export function createScheduleCommand(): Command {
       .addOption(new Option("--target <target>", "Legacy schedule target").hideHelp())
       .option(
         "--provider <provider>",
-        "Agent provider, or provider/model (e.g. codex or codex/gpt-5.4)",
+        "Agent provider, or provider/model using a model available on this host",
       )
       .option(
         "--mode <mode>",

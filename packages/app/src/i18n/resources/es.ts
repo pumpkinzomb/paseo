@@ -2718,6 +2718,12 @@ export const es: TranslationResources = {
     },
   },
   rewind: {
+    availability: {
+      running: "Retroceder puede interrumpir la respuesta y los comandos. No se puede deshacer.",
+      syncing: "Vuelve a los mensajes recientes y espera la sincronización.",
+      previous: "No se puede retroceder a mensajes de otro proveedor anterior.",
+      unconfirmed: "No se encuentra el identificador original.",
+    },
     tooltip: "Rebobinar a este mensaje",
     warning: "Esta acción no se puede deshacer.",
     actions: {
@@ -3909,6 +3915,19 @@ export const es: TranslationResources = {
         emptyState: "No profiles yet. Add one to launch terminals with a specific command.",
       },
       agentProfiles: {
+        pipeline: {
+          auto: "Automático",
+          adaptiveHint:
+            "El modo automático elige el modelo y el esfuerzo según el rol dentro del proveedor del perfil. Elegir un modelo lo fija. El proveedor recibe el resumen y el modelo principal se mantiene.",
+          title: "Flujo de modelos",
+          hint: "Elige perfiles para delegar en este host. Solo se aplican el modelo y el esfuerzo de razonamiento. El proveedor elegido recibe el contenido de la tarea.",
+          unset: "Sin asignar",
+          invalid: "Volver a elegir",
+          advisor: "Asesoría",
+          explorer: "Buscar archivos",
+          worker: "Implementación",
+          reviewer: "Revisión de código",
+        },
         sectionTitle: "Perfiles de agente",
         sectionDescription:
           "Guarda configuraciones de agente que puedes elegir rápido y que los agentes pueden usar para delegar trabajo",

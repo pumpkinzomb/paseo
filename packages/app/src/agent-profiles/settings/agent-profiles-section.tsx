@@ -39,6 +39,7 @@ import {
 } from "../internal/use-agent-profiles";
 import { useAgentProfileFormSession } from "../internal/use-profile-form-model";
 import { AGENT_PROFILE_DRAWER_WIDTH, AgentProfileDrawer } from "./agent-profile-drawer";
+import { ModelPipelineSettings } from "./model-pipeline-settings";
 import { AgentProfileEditModal } from "./agent-profile-edit-modal";
 import {
   AgentProfileRow,
@@ -242,6 +243,8 @@ function duplicateAgentProfileById(
   const source = current[index];
   const copy: AgentProfile = {
     ...source,
+    ...(source.pipelineRoles ? { pipelineRoles: [] } : {}),
+    ...(source.pipelineAutoRoles ? { pipelineAutoRoles: [] } : {}),
     id: generateAgentProfileId(),
     name: formatCopyName(source.name),
   };
@@ -283,7 +286,18 @@ function useAgentProfileRosterActions({
       // The edited profile is replaced, not merged: `value` omits cleared fields.
       await mutateProfiles((current) =>
         editingId
-          ? current.map((entry) => (entry.id === editingId ? { id: entry.id, ...value } : entry))
+          ? current.map((entry) =>
+              entry.id === editingId
+                ? {
+                    id: entry.id,
+                    ...value,
+                    ...(entry.pipelineRoles ? { pipelineRoles: entry.pipelineRoles } : {}),
+                    ...(entry.pipelineAutoRoles
+                      ? { pipelineAutoRoles: entry.pipelineAutoRoles }
+                      : {}),
+                  }
+                : entry,
+            )
           : [...current, { id: generateAgentProfileId(), ...value }],
       );
     },
@@ -425,6 +439,7 @@ function useAgentProfileRosterActions({
   );
 
   return {
+    persistMutation,
     handleSave,
     handleDragEnd,
     handleMoveUp,
@@ -840,6 +855,7 @@ export function AgentProfilesPage({
   }, [activeIndex, profiles, transitionTarget]);
 
   const {
+    persistMutation,
     handleSave,
     handleDragEnd,
     handleMoveUp,
@@ -956,6 +972,13 @@ export function AgentProfilesPage({
             descriptionTestID="agent-profiles-description"
             testID="settings-detail-scroll-body"
           >
+            {isAvailable && profiles && (
+              <ModelPipelineSettings
+                serverId={serverId}
+                profiles={profiles}
+                save={persistMutation}
+              />
+            )}
             <RosterBody
               isAvailable={isAvailable}
               isConnected={isConnected}

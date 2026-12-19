@@ -2630,6 +2630,12 @@ export const zhCN: TranslationResources = {
     },
   },
   rewind: {
+    availability: {
+      running: "回退可能中断当前回复和命令，且无法撤销。",
+      syncing: "请返回最新消息并等待同步。",
+      previous: "无法回退切换提供商之前的消息。",
+      unconfirmed: "无法确认原始消息 ID。",
+    },
     tooltip: "回退到此消息",
     warning: "此操作无法撤销",
     actions: {
@@ -3795,6 +3801,19 @@ export const zhCN: TranslationResources = {
         emptyState: "No profiles yet. Add one to launch terminals with a specific command.",
       },
       agentProfiles: {
+        pipeline: {
+          auto: "自动",
+          adaptiveHint:
+            "自动将从配置的提供商中按角色选择可用模型和推理强度。选择具体模型则会固定。委派时会向该提供商发送任务摘要，主模型不变。",
+          title: "模型流水线",
+          hint: "为此主机上的所有智能体选择委派配置。仅应用模型和推理强度。任务内容会发送给所选提供商。",
+          unset: "未分配",
+          invalid: "重新选择",
+          advisor: "顾问",
+          explorer: "文件搜索",
+          worker: "实现",
+          reviewer: "代码审查",
+        },
         sectionTitle: "Agent 配置",
         sectionDescription: "保存可快速选用的 Agent 设置，Agent 委派工作时也可以使用这些配置",
         unavailable: "连接到这个 Host 以管理 Agent 配置",

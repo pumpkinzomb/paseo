@@ -2,6 +2,20 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { AgentCapabilityFlags } from "@getpaseo/protocol/agent-types";
 
+export type RewindState = "ready" | "running" | "syncing" | "previous" | "unconfirmed";
+
+export function resolveRewindState(input: {
+  syncing: boolean;
+  running: boolean;
+  activeSegment: boolean;
+  messageId?: string;
+}): RewindState {
+  if (input.syncing) return "syncing";
+  if (!input.activeSegment) return "previous";
+  if (!input.messageId?.trim()) return "unconfirmed";
+  return input.running ? "running" : "ready";
+}
+
 export type RewindMode = "conversation" | "files" | "both";
 
 export interface RewindMenuItem {
@@ -23,7 +37,7 @@ const DEFAULT_REWIND_MENU_LABELS: RewindMenuLabels = {
 };
 
 export function isRewindableMessage(messageId: string | undefined, text: string): boolean {
-  return Boolean(messageId) && text.trim().length > 0;
+  return Boolean(messageId?.trim()) && text.trim().length > 0;
 }
 
 /**

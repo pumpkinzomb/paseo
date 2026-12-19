@@ -15,6 +15,11 @@ import { AgentManager } from "../../agent-manager.js";
 import { AgentStorage } from "../../agent-storage.js";
 import { ProviderSnapshotManager } from "../../provider-snapshot-manager.js";
 import { createTestAgentClients } from "../../../test-utils/fake-agent-client.js";
+import {
+  createFinishSubscriptions,
+  createFinishObservation,
+  createJsonFinishSubscriptionStore,
+} from "../../finish-subscriptions/index.js";
 import { createTestAgentMessages } from "../../../test-utils/agent-messages.js";
 import { createPaseoAgentToolManifest, createPaseoToolCatalog } from "../../tools/paseo-tools.js";
 import { createTestProjectConfigStore } from "../../../../test-utils/project-config-store.js";
@@ -242,7 +247,26 @@ describe("OpenCodeBridge", () => {
     const agentManager = new AgentManager({ clients, registry: agentStorage, logger });
     const providerSnapshotManager = new ProviderSnapshotManager({ logger, extraClients: clients });
     const agentMessages = createTestAgentMessages({ agentManager, agentStorage, logger });
+    const subscriptions = createFinishSubscriptions({
+      store: createJsonFinishSubscriptionStore(paseoHome),
+      messages: () => agentMessages,
+      callerIsActive: async (id) => !(await agentStorage.get(id))?.archivedAt,
+      serverId: "self",
+      logger,
+      ...createFinishObservation({
+        agentManager,
+        agentStorage,
+        logger,
+        serverId: "self",
+        messages: () => agentMessages,
+        waitForResume: async () => {},
+        hosts: () => {
+          throw new Error("No remote hosts in the bridge test");
+        },
+      }),
+    });
     const dependencies = {
+      finishSubscriptions: () => subscriptions,
       agentManager,
       agentStorage,
       providerSnapshotManager,
@@ -259,7 +283,11 @@ describe("OpenCodeBridge", () => {
         undefined,
         { workspaceId: "manifest-workspace" },
       );
-      const catalog = createPaseoToolCatalog({ ...dependencies, callerAgentId: parent.id });
+      const catalog = createPaseoToolCatalog({
+        ...dependencies,
+        callerAgentId: parent.id,
+        agentCallerBound: true,
+      });
       bridge.bindSession({ sessionId: "bound", env: {}, tools: catalog });
       const plugin = readPluginOptions(bridge.decorateServerEnv({}));
       const response = await fetch(`${plugin.baseUrl}/_internal/opencode/tools`, {
@@ -284,15 +312,23 @@ describe("OpenCodeBridge", () => {
       expect(
         serializePaseoToolInputParameters(topLevelCatalog.getTool("create_agent")!),
       ).toMatchObject({
-        properties: { subscribe: { default: false } },
+        properties: { subscribe: { type: "boolean" } },
       });
       expect(
         serializePaseoToolInputParameters(topLevelCatalog.getTool("send_agent_prompt")!).properties,
-      ).not.toHaveProperty("notifyOnFinish");
+      ).toMatchObject({ notifyOnFinish: { default: false } });
       const ajv = new Ajv2020({ useDefaults: true, strict: false });
       const createInput = {
         title: "Bridge child",
-        provider: "codex/gpt-5.4",
+        provider:
+          "codex/" +
+          (
+            await providerSnapshotManager.listModels({
+              provider: "codex",
+              cwd: paseoHome,
+              wait: true,
+            })
+          )[0]!.id,
         initialPrompt: "Hello",
         subscribe: false,
       };
@@ -331,7 +367,20 @@ describe("OpenCodeBridge", () => {
           content: [{ type: "text", text: expect.stringContaining(child.id) }],
         });
         expect(child.workspaceId).toBe("manifest-workspace");
-        expect([...definitions.keys()]).toEqual([...catalog.tools.keys()]);
+        expect(child.labels["paseo.parent-agent-id"]).toBe(parent.id);
+        // Pre-session discovery advertises shared tools. Query the bound
+        // session separately for the caller-specific catalog.
+        const bound = await fetch(`${plugin.baseUrl}/_internal/opencode/tools?sessionID=bound`, {
+          headers: { Authorization: `Bearer ${plugin.token}` },
+        });
+        expect(bound.status).toBe(200);
+        const sessionTools = z
+          .object({ tools: z.array(z.object({ name: z.string() })) })
+          .parse(await bound.json());
+        expect(sessionTools.tools.map((tool) => tool.name)).toEqual([...catalog.tools.keys()]);
+        expect([...definitions.keys()]).toEqual([
+          ...createPaseoAgentToolManifest(dependencies).tools.keys(),
+        ]);
         for (const definition of manifest.tools) {
           const accepted = catalog.getTool(definition.name)!;
           expect(definition.inputSchema).toEqual(serializePaseoToolInputParameters(accepted));
@@ -339,11 +388,13 @@ describe("OpenCodeBridge", () => {
           expect(tools.get(`paseo_${definition.name}`)!.input).toEqual(definition.inputSchema);
         }
         expect(createDefinition.inputSchema).toMatchObject({
-          properties: { detached: { default: false } },
+          properties: { detached: { type: "boolean" } },
         });
         expect(createDefinition.inputSchema.properties).toHaveProperty("subscribe");
         expect(createDefinition.inputSchema.properties).toHaveProperty("background");
-        expect(sendDefinition.inputSchema.properties).not.toHaveProperty("notifyOnFinish");
+        expect(sendDefinition.inputSchema.properties).toMatchObject({
+          notifyOnFinish: { default: true },
+        });
         await catalog.executeTool("create_agent", {
           ...createInput,
           title: "Background child",
@@ -373,6 +424,7 @@ describe("OpenCodeBridge", () => {
         await dispose();
       }
     } finally {
+      await subscriptions.close();
       await agentMessages.close();
       await bridge.close();
       await Promise.all(
@@ -719,7 +771,7 @@ describe("OpenCodeBridge", () => {
         ).rejects.toMatchObject({
           status: 400,
           message: expect.stringContaining(
-            "Invalid tool input: provider: provider must be provider/model, for example codex/gpt-5.4",
+            "Invalid tool input: provider: provider must be provider/model; use list_models for the exact model ID",
           ),
         });
       } finally {

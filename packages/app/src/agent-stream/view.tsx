@@ -69,7 +69,10 @@ import type { WorkspaceRef } from "@/workspace/ref";
 import { useLoadOlderAgentHistory } from "@/hooks/use-load-older-agent-history";
 import { resolveContentMaxWidth, useSettings } from "@/hooks/use-settings";
 import type { ToastApi } from "@/components/toast-host";
-import { isPromptInActiveSegment } from "@/components/rewind/use-rewind-capabilities";
+import {
+  isPromptInActiveSegment,
+  resolveRewindState,
+} from "@/components/rewind/use-rewind-capabilities";
 import { returnToTimelineTail } from "./timeline-tail-navigation";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
@@ -941,14 +944,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         });
       },
     );
-    const rewindCapabilities = ![
-      readOnly,
-      isTurnActive,
-      isTimelineDetached,
-      !isAuthoritativeHistoryReady,
-    ].some(Boolean)
-      ? context.capabilities
-      : undefined;
+    const rewindCapabilities = readOnly ? undefined : context.capabilities;
+    const rewindSyncing = isTimelineDetached || !isAuthoritativeHistoryReady;
+    const rewindRunning = isTurnActive || context.status === "running";
     const renderUserMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "user_message" }>) => {
         const isPending =
@@ -969,11 +967,13 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             images={item.images}
             attachments={item.attachments}
             timestamp={item.timestamp.getTime()}
-            capabilities={
-              !isPending && isPromptInActiveSegment(item.timelineCursor, activeSegmentStartSeq)
-                ? rewindCapabilities
-                : undefined
-            }
+            capabilities={isPending ? undefined : rewindCapabilities}
+            rewindState={resolveRewindState({
+              syncing: rewindSyncing,
+              running: rewindRunning,
+              activeSegment: isPromptInActiveSegment(item.timelineCursor, activeSegmentStartSeq),
+              messageId: item.messageId,
+            })}
             onBranch={bindBranchAction(boundary, branchFromUserMessage)}
             client={client}
             isFirstInGroup={layoutItem.isFirstInUserGroup}
@@ -986,6 +986,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         agentId,
         branchFromUserMessage,
         rewindCapabilities,
+        rewindSyncing,
+        rewindRunning,
         activeSegmentStartSeq,
         client,
         context.workspaceId,

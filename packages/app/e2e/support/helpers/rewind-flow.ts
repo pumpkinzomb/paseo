@@ -43,8 +43,6 @@ function fullAccessConfig(provider: RewindFlowProvider): ProviderLaunchConfig {
     case "codex":
       return {
         provider,
-        model: "gpt-5.4-mini",
-        thinkingOptionId: "low",
         modeId: "full-access",
       };
     case "opencode":

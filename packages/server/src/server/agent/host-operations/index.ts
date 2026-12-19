@@ -744,6 +744,11 @@ export function createHostResolver(input: {
           },
           async createAgent(args, context) {
             const parsed = remoteCreate.parse(args);
+            if (parsed.provider.trim().startsWith("pipeline/")) {
+              throw new PaseoToolInputError(
+                "Pipeline roles belong to the calling host. Ask the destination agent to delegate there or specify an explicit provider/model for remote creation.",
+              );
+            }
             const { provider, model } = resolveRequiredProviderModel(parsed.provider);
             input.callerPolicy.assertMutableLabels(parsed.labels);
             const workspace = await client.findWorkspace(parsed.workspaceId);

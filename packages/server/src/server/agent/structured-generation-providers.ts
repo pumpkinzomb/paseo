@@ -17,15 +17,15 @@ export interface StructuredGenerationDaemonConfig {
   };
 }
 
-export interface StructuredGenerationProviderIdentifier {
-  modelSubstring: string;
-  thinkingOptionId?: string;
-}
+export type StructuredGenerationProviderIdentifier = (
+  | { modelSubstring: string }
+  | { lightweightGpt: true }
+) & { thinkingOptionId?: string };
 
 export const DEFAULT_STRUCTURED_GENERATION_PROVIDERS: readonly StructuredGenerationProviderIdentifier[] =
   [
     { modelSubstring: "haiku" },
-    { modelSubstring: "gpt-5.4-mini", thinkingOptionId: "low" },
+    { lightweightGpt: true, thinkingOptionId: "low" },
     { modelSubstring: "minimax-m3" },
     { modelSubstring: "nemotron-3-super" },
   ] as const;
@@ -73,7 +73,7 @@ export async function resolveStructuredGenerationProviders(
   }
 
   for (const identifier of DEFAULT_STRUCTURED_GENERATION_PROVIDERS) {
-    const resolved = resolveByModelSubstring(modelEntries, identifier);
+    const resolved = resolveAutomaticCandidate(modelEntries, identifier);
     if (resolved) {
       providers.push(resolved);
     }
@@ -222,19 +222,21 @@ function resolveNestedProviderModel(
   return null;
 }
 
-function resolveByModelSubstring(
+function resolveAutomaticCandidate(
   entries: readonly ProviderSnapshotEntry[],
   identifier: StructuredGenerationProviderIdentifier,
 ): StructuredGenerationProvider | null {
-  const needle = identifier.modelSubstring.trim().toLowerCase();
-  if (!needle) {
-    return null;
-  }
+  // Prefer a lightweight model advertised by this account. Never invent a
+  // version or silently spend metadata calls on the flagship model.
+  const matches =
+    "lightweightGpt" in identifier
+      ? (name: string) => /(?:^|[/ ])gpt[- .\d]+(?:mini|luna|terra)(?:$|[- ./])/i.test(name)
+      : (name: string) => name.toLowerCase().includes(identifier.modelSubstring.toLowerCase());
 
   for (const entry of entries) {
+    if (entry.status !== "ready") continue;
     for (const model of entry.models ?? []) {
-      const haystacks = [model.id, model.label].map((value) => value.toLowerCase());
-      if (!haystacks.some((value) => value.includes(needle))) {
+      if (!model.id.trim() || !(matches(model.id) || matches(model.label))) {
         continue;
       }
       const thinkingOptionId = resolveThinkingOptionId(model, identifier.thinkingOptionId);

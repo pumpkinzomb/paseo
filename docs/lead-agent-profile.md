@@ -25,6 +25,75 @@ and replaced, not repeatedly appended. Native worker profiles remain unchanged.
 Daemon/self-development instructions remain in
 the composed prompt; this profile does not bypass permissions or managed policy.
 
+## Host model pipeline
+
+Open **Settings → Host → Agent profiles → Model pipeline**. Assign each
+role to a profile, or leave it unassigned. Each host stores role assignments
+in `daemon.agentProfiles[].pipelineRoles` and opt-in automatic selections
+in `pipelineAutoRoles` on the same profile. Changing a role
+affects the next delegation. The conversation keeps its selected model.
+A profile can serve multiple roles. Removing a profile unassigns its roles.
+
+| Role     | Delegate with       | Default behavior                            |
+| -------- | ------------------- | ------------------------------------------- |
+| Advisor  | `pipeline/advisor`  | Give a second opinion on a focused question |
+| Explorer | `pipeline/explorer` | Find relevant files and return evidence     |
+| Worker   | `pipeline/worker`   | Implement and verify an independent task    |
+| Reviewer | `pipeline/reviewer` | Check changes and report concrete defects   |
+
+A named model pins the model and effort. Auto keeps the provider and queries
+its current workspace catalog on each delegation. It excludes legacy and
+unselectable entries, prefers lightweight families for exploration, general
+models for implementation and reasoning models for advice or review. When
+no family matches, the provider default or first current entry wins. The host
+requests only supported effort levels. Complex or high-risk implementation
+uses high effort where available. The provider may cache its catalog.
+
+Use `create_agent` with `provider: "pipeline/auto"` and `pipelineTask` with
+`stage` (explore, design, implement or verify) and `scope` (small, broad or
+complex). Omit settings and taskKind. The caller decides when to delegate,
+describes the issue and supplies risk, failed attempts and diff counts. Small
+tasks stay local. Two failures trigger advice before a new implementation.
+Verify routes to review for broad, complex or high-risk work, two failures,
+four files or 150 changed lines. The worker is instructed to request review
+when applicable. There is no background watcher or mandatory merge gate.
+
+The host inspects at most 24 recent timeline items after the last visible
+prompt. For advice and review it appends aggregate counts and the last six
+tool categories and outcomes. It does not append raw commands, paths,
+outputs, private reasoning or the transcript. Counts may be incomplete.
+
+Any agent with the existing delegation tools can inspect `list_profiles` and
+call `create_agent` with a role in `provider`, a title and an initial prompt.
+The model decides whether to delegate. A direct provider/model choice still
+wins. Cross-provider calls send the brief to the chosen provider, consume its
+usage and can expose workspace content through the tools available there.
+Use the smallest sufficient brief. The host checks the selected model in the
+workspace. Unavailable pinned models and ambiguous routes fail without substitution. Select a
+concrete model for direct remote creation, or have the remote agent use its
+own host configuration.
+
+The coordinator, project leads and ordinary agents use the same creation
+path. Implementation follows normal development worktree policy. Helpers
+default to attached background sessions with completion notifications.
+Read-only task classification avoids a new worktree and instructs helpers
+to avoid changes. Actual tool access follows the existing provider and host
+policies. This is a separate agent with a brief, unlike Anthropic's built-in
+advisor with shared conversation history. Helpers cannot start more pipeline
+roles. Pipeline workers can consult helpers. Each live foreground turn with
+an ID can start up to two new pipeline advisors. Reuse existing helpers for
+follow-ups and archive them after their results have been used.
+
+## Worker session archive
+
+A bound session can archive its own idle local workers by recorded parent
+agent and host, including background helpers and workers from a retired
+workspace. The daemon retains the conversation and records the caller,
+target, host and archive time in its log. This does not grant tool review,
+stop running work, delete a worktree or authorize permanent deletion.
+Independent leads and workers assigned to another parent do not inherit
+this exception. Remote hosts keep their own delegation checks.
+
 ## Coordination role and task access
 
 A Lead coordinates assignments and receives outcomes; a worker carries out an

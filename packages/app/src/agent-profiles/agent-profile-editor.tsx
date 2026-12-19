@@ -184,7 +184,18 @@ export function useAgentProfileEditor(serverId: string | null): AgentProfileEdit
       const editing = savedRequest?.mode === "edit" ? savedRequest.profile : undefined;
       const written = await mutateProfiles((current) =>
         editing
-          ? current.map((entry) => (entry.id === editing.id ? { id: entry.id, ...value } : entry))
+          ? current.map((entry) =>
+              entry.id === editing.id
+                ? {
+                    id: entry.id,
+                    ...value,
+                    ...(entry.pipelineRoles ? { pipelineRoles: entry.pipelineRoles } : {}),
+                    ...(entry.pipelineAutoRoles
+                      ? { pipelineAutoRoles: entry.pipelineAutoRoles }
+                      : {}),
+                  }
+                : entry,
+            )
           : [...current, { id: generateAgentProfileId(), ...value }],
       );
       if (!written) {

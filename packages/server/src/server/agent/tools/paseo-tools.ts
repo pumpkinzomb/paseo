@@ -77,6 +77,16 @@ import { createHash, randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { z } from "zod";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
+import {
+  pipelineLabel,
+  reserveConsultation,
+  resolvePipelineRoute,
+  PipelineTaskSchema,
+  decidePipelineRole,
+  pipelineEvidence,
+  formatPipelineEvidence,
+  selectPipelineModel,
+} from "./model-pipeline.js";
 import { ensureValidJson } from "../../json-utils.js";
 import { CompactUsageReportSchema, projectCompactUsageReport } from "./usage-projection.js";
 import type { TargetUsageReport } from "../../plugins/usage-sources/index.js";
@@ -1794,7 +1804,7 @@ function createToolCatalog(
   }
   const ProviderModelInputSchema = AgentProviderEnum.trim()
     .refine((value) => value.includes("/"), {
-      message: "provider must be provider/model, for example codex/gpt-5.4",
+      message: "provider must be provider/model; use list_models for the exact model ID",
     })
     .refine(
       (value) => {
@@ -1808,7 +1818,7 @@ function createToolCatalog(
           return false;
         }
       },
-      { message: "provider must be provider/model, for example codex/gpt-5.4" },
+      { message: "provider must be provider/model; use list_models for the exact model ID" },
     );
   const ProviderOrProviderModelInputSchema = AgentProviderEnum.trim()
     .min(1, "provider is required")
@@ -1824,7 +1834,10 @@ function createToolCatalog(
           return false;
         }
       },
-      { message: "provider must be provider or provider/model, for example codex/gpt-5.4" },
+      {
+        message:
+          "provider must be provider or provider/model; use list_models for the exact model ID",
+      },
     );
   const CreateAgentSettingsInputSchema = z
     .object({
@@ -1914,6 +1927,9 @@ function createToolCatalog(
       .describe("Create a new workspace for the agent."),
   ]);
   const commonCreateAgentFields = {
+    pipelineTask: PipelineTaskSchema.optional().describe(
+      "Required only for pipeline/auto. Give stage and scope, highRisk for security, schema, data or deployment changes, failedAttempts for the same issue, and diff counts for verify. Do small work yourself.",
+    ),
     taskKind: z
       .enum(["development", "read-only"])
       .optional()
@@ -1927,7 +1943,7 @@ function createToolCatalog(
       .max(60, "Title must be 60 characters or fewer")
       .describe("Short descriptive title (<= 60 chars) summarizing the agent's focus."),
     provider: ProviderModelInputSchema.describe(
-      "Required provider/model pair, for example codex/gpt-5.4.",
+      "Required provider/model pair from list_models. For configured pipelineRoles from list_profiles use pipeline/auto with pipelineTask or an explicit pipeline/advisor, pipeline/explorer, pipeline/worker or pipeline/reviewer without settings.",
     ),
     labels: z.record(z.string(), z.string()).optional().describe("Labels to set on the agent"),
     settings: CreateAgentSettingsInputSchema.optional().describe(
@@ -2102,7 +2118,7 @@ function createToolCatalog(
     scope === "agent" ? agentToAgentSendAgentPromptInputSchema : topLevelSendAgentPromptInputSchema;
   const inspectProviderInputSchema = {
     provider: ProviderOrProviderModelInputSchema.describe(
-      "Provider ID, optionally with a model ID (for example codex or codex/gpt-5.4).",
+      "Provider ID, optionally with a model ID (use list_models for the exact ID).",
     ),
     cwd: z
       .string()
@@ -3979,7 +3995,7 @@ function createToolCatalog(
     {
       title: "Create agent",
       description:
-        "Create an agent. Agent-scoped creation defaults to a worker in your workspace. For a new subordinate Lead, set coordinationRole to lead and include handoff context in initialPrompt. For an existing Lead use list_project_leads and send_agent_prompt. To change your own role use set_session_coordination_role. For a new independent Lead use create_project_lead. Top-level creation without workspaceId creates a new local workspace. Requires provider/model (for example codex/gpt-5.4) and an initial prompt. For a different provider, omit settings.modeId unless the user needs a specific mode; known providers use a compatible supervised worker mode when possible. An explicit mode must stay within the caller's ceiling. Do not try shell or SSH for a denied create. Use list_providers and list_models if uncertain.",
+        "Create an agent. When delegating, check list_profiles for configured pipelineRoles. Do simple tasks yourself. For configured roles use pipeline/auto with pipelineTask to route broad exploration, complex design, repeated failures, implementation or substantial review. If advice is returned, apply it and resume the original task. Use pipeline/explorer for broad searches, pipeline/advisor for hard decisions, pipeline/worker for implementation, pipeline/reviewer for independent review. Give a minimal self-contained brief without secrets. Keep explicit model choices. Agent-scoped creation defaults to a worker in your workspace. For a new subordinate Lead, set coordinationRole to lead and include handoff context in initialPrompt. For an existing Lead use list_project_leads and send_agent_prompt. To change your own role use set_session_coordination_role. For a new independent Lead use create_project_lead. Top-level creation without workspaceId creates a new local workspace. Requires provider/model from list_models and an initial prompt. For a different provider, omit settings.modeId unless the user needs a specific mode; known providers use a compatible supervised worker mode when possible. An explicit mode must stay within the caller's ceiling. Do not try shell or SSH for a denied create. Use list_providers and list_models if uncertain.",
       inputSchema: createAgentInputSchema,
       outputSchema: {
         agentId: z.string(),
@@ -3996,7 +4012,20 @@ function createToolCatalog(
       },
     },
     async (args: unknown, context) => {
+      if (
+        !callerAgentId &&
+        args &&
+        typeof args === "object" &&
+        "provider" in args &&
+        typeof args.provider === "string" &&
+        args.provider.trim().startsWith("pipeline/")
+      ) {
+        throw new PaseoToolInputError("Only an attached agent can request a pipeline role.");
+      }
       const resolvedArgs = await resolveCreateAgentToolArgs(args);
+      if (resolvedArgs.parsedArgs.provider.startsWith("pipeline/")) {
+        await routePipelineWorker(resolvedArgs);
+      }
       if (context.coordinatorReservedAgentId) {
         const caller = access.requireCaller();
         if (
@@ -4218,6 +4247,97 @@ function createToolCatalog(
     return coordinationRole;
   }
 
+  async function pipelineWorkspaceCwd(resolved: ResolvedCreateAgentToolArgs, parent: ManagedAgent) {
+    if (!resolved.workspaceId) return undefined;
+    return (
+      resolved.cwd ??
+      (await options.workspaceRegistry?.get(resolved.workspaceId))?.cwd ??
+      (parent.workspaceId === resolved.workspaceId ? parent.cwd : undefined)
+    );
+  }
+
+  async function planPipeline(
+    args: AgentToAgentCreateAgentArgs | LegacyAgentToAgentCreateAgentArgs,
+    parent: ManagedAgent,
+  ) {
+    const task = args.pipelineTask;
+    const adaptive = args.provider === "pipeline/auto";
+    if (adaptive !== Boolean(task))
+      throw new PaseoToolInputError(
+        "Supply pipelineTask only with pipeline/auto and always specify stage and scope.",
+      );
+    let evidence = pipelineEvidence([]);
+    if (adaptive || args.provider === "pipeline/advisor" || args.provider === "pipeline/reviewer") {
+      const recent = await agentManager.fetchTimeline(parent.id, {
+        direction: "tail",
+        limit: 24,
+        wholeTurns: false,
+      });
+      evidence = pipelineEvidence(recent.rows.map((row) => row.item));
+    }
+    const role = task
+      ? decidePipelineRole(
+          { ...task, changedFiles: Math.max(task.changedFiles ?? 0, evidence.files) },
+          evidence.failed,
+        )
+      : undefined;
+    if (role === null)
+      throw new PaseoToolInputError("This task is small. Continue directly without delegation.");
+    const route = resolvePipelineRoute({
+      provider: role ? "pipeline/" + role : args.provider,
+      profiles: daemonConfigStore?.get().agentProfiles ?? [],
+      parentRole: parent.labels?.[pipelineLabel],
+      taskKind: args.taskKind,
+    });
+    return { route, evidence };
+  }
+
+  async function routePipelineWorker(resolved: ResolvedCreateAgentToolArgs) {
+    const parent = resolveCallerAgent();
+    if (
+      !parent ||
+      resolved.kind !== "agent-scoped" ||
+      resolved.detached ||
+      resolved.parsedArgs.coordinationRole === "lead" ||
+      resolved.parsedArgs.replacesAgentId ||
+      !resolved.workspaceId
+    ) {
+      throw new PaseoToolInputError(
+        "Model pipeline roles require an attached worker in an existing workspace.",
+      );
+    }
+    const args = resolved.parsedArgs;
+    if (args.settings && Object.keys(args.settings).length) {
+      throw new PaseoToolInputError(
+        "Omit settings for pipeline roles or specify an explicit provider/model.",
+      );
+    }
+    const { route, evidence } = await planPipeline(args, parent);
+    if (!route) return;
+    const cwd = await pipelineWorkspaceCwd(resolved, parent);
+    if (!cwd)
+      throw new PaseoToolInputError(
+        "Cannot verify the pipeline model without a workspace directory.",
+      );
+    const models = await providerSnapshotManager.listModels({
+      provider: route.provider,
+      cwd,
+      wait: true,
+    });
+    const selected = selectPipelineModel(route, models, args.pipelineTask);
+    if (route.role === "advisor" || route.role === "reviewer") {
+      args.initialPrompt += formatPipelineEvidence(evidence, args.pipelineTask);
+    }
+    // getAgent returns a new snapshot on each read. Its live session is stable.
+    if (route.role === "advisor" && parent.session)
+      reserveConsultation(parent.session, parent.activeForegroundTurnId);
+    args.provider = route.provider + "/" + selected.model;
+    args.taskKind = route.taskKind;
+    args.settings = selected.settings;
+    args.labels = { ...args.labels, [pipelineLabel]: route.role };
+    if (route.role !== "worker" && !args.readWorkspace) args.background ??= true;
+  }
+
   async function createResolvedAgent(
     resolvedArgs: ResolvedCreateAgentToolArgs,
     verifyPreviousWorker?: () => Promise<void>,
@@ -4431,7 +4551,11 @@ function createToolCatalog(
         callerAgentId && (subscribe || notifyOnFinish) && initialPromptStarted
           ? "You will get notified when the created agent finishes, errors, or needs permission. Do not poll for status; continue with other work until the notification arrives."
           : "Creation acknowledged. Observe completion using get_agent_status/get_agent_activity or SDK/RPC subscriptions and wait APIs.";
-      const guidance = completionGuidance + developmentTaskResultGuidance(isolated);
+      const pipelineRole = parsedArgs.labels?.[pipelineLabel];
+      const routing = pipelineRole
+        ? `Pipeline ${pipelineRole} started with ${choice.provider}/${choice.model}. `
+        : "";
+      const guidance = routing + completionGuidance + developmentTaskResultGuidance(isolated);
       const response = {
         content: [],
         structuredContent: ensureValidJson({
@@ -6248,7 +6372,7 @@ function createToolCatalog(
     {
       title: "Archive agent",
       description:
-        "Archive one session without deleting its history. Any bound project agent can archive an inactive worker in its project or a delegated project (use the full agent ID and serverId for remote). Never use this to stop work.",
+        "Archive one session without deleting its history. A bound agent can archive its own inactive worker across local projects, including background helpers. Other workers require the same project or project delegation (use the full agent ID and serverId for remote). Never use this to stop work.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
         serverId: z
@@ -6271,13 +6395,12 @@ function createToolCatalog(
       }
       const agentId = await resolveToolAgentId(requestedAgentId);
       if (scope === "agent") {
-        await agentManager.archiveIdleAgentForClient(agentId, async () => {
+        const { archivedAt } = await agentManager.archiveIdleAgentForClient(agentId, async () => {
           const target = agentManager.getAgent(agentId) ?? (await agentStorage.get(agentId));
           if (
             !target ||
             target.owner ||
             target.internal ||
-            target.background ||
             isIndependentLead(target) ||
             !(await access.canManage(target, "archive"))
           )
@@ -6288,7 +6411,8 @@ function createToolCatalog(
             (live.workspaceId !== target.workspaceId ||
               live.owner ||
               live.internal ||
-              live.background ||
+              live.background !== target.background ||
+              access.ownsWorker(live) !== access.ownsWorker(target) ||
               isIndependentLead(live) ||
               live.lifecycle === "running" ||
               live.lifecycle === "initializing" ||
@@ -6296,6 +6420,10 @@ function createToolCatalog(
           )
             throw new PaseoToolInputError("The worker changed or still has active work.");
         });
+        childLogger.info(
+          { callerAgentId, agentId, serverId: options.serverId, archivedAt },
+          "Archived idle worker session",
+        );
       } else {
         await archiveAgentCommand({ agentManager, agentStorage, logger: childLogger }, agentId);
       }
@@ -6994,7 +7122,7 @@ function createToolCatalog(
             .describe("IANA time zone for the cron cadence. For example: America/New_York."),
           name: z.string().optional(),
           provider: (scope === "agent" ? AgentProviderEnum.optional() : AgentProviderEnum).describe(
-            "Provider, or provider/model (for example: codex or codex/gpt-5.4). Defaults to the caller's provider in an agent-scoped session.",
+            "Provider, or provider/model (use list_models for the exact ID). Defaults to the caller's provider in an agent-scoped session.",
           ),
           cwd: z.string().optional(),
           isolation: z.enum(["local", "worktree"]).optional(),
@@ -7547,7 +7675,7 @@ function createToolCatalog(
     {
       title: "List agent profiles",
       description:
-        "List agent profiles: named provider/model/mode bundles a human configured for specific " +
+        "For a configured pipelineRoles entry, use create_agent provider pipeline/auto with pipelineTask, or pipeline/<role>, with no settings. pipelineAutoRoles uses the available catalog from that provider, while other assigned roles pin the model. The host supplies the selected model and reasoning effort. Otherwise, list agent profiles: named provider/model/mode bundles a human configured for specific " +
         "kinds of work. Read each profile's `notes` to pick the one that fits the task you're " +
         "delegating, then copy its `provider`, `model`, `modeId`, `thinkingOptionId`, " +
         "`systemPrompt` (as `settings.systemPrompt`), and `options` (as `settings.features`) " +
@@ -8108,7 +8236,7 @@ function createToolCatalog(
           provider: z
             .string()
             .regex(/^codex\/[^/]+$/)
-            .describe("Exact Codex model ID, such as codex/gpt-6.2-sol."),
+            .describe("Use codex/<model> with the exact model ID from the destination host."),
           title: z.string().trim().min(1).max(60),
           initialPrompt: z.string().min(1),
           idempotencyKey: z

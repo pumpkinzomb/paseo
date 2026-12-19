@@ -88,6 +88,48 @@ it("keeps prompt actions inside the footer on hover", async () => {
   client.clear();
 });
 
+it("keeps rewind visible during a turn, warns before selection and locks stale history", async () => {
+  const client = new QueryClient();
+  const expansion = createUserMessageExpansion();
+  const render = async (state: "running" | "syncing" | "previous" | "ready") => {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <PortalProvider>
+            <ToastProvider>
+              <UserMessageExpansionContext.Provider value={expansion}>
+                <UserMessage
+                  itemId="active-prompt"
+                  messageId="confirmed"
+                  capabilities={capabilities}
+                  rewindState={state}
+                  message="Active prompt"
+                  timestamp={NOW.getTime()}
+                />
+              </UserMessageExpansionContext.Provider>
+            </ToastProvider>
+            <FloatingPanelPortalHost />
+          </PortalProvider>
+        </QueryClientProvider>,
+      ),
+    );
+  };
+  await render("running");
+  await page.getByText("Active prompt").hover();
+  const trigger = page.getByTestId("rewind-menu-trigger");
+  await trigger.click();
+  await expect.element(page.getByText(i18n.t("rewind.availability.running"))).toBeVisible();
+  await render("syncing");
+  await expect.element(trigger).toHaveAttribute("aria-disabled", "true");
+  await render("previous");
+  await expect
+    .element(trigger)
+    .toHaveAttribute("aria-label", i18n.t("rewind.availability.previous"));
+  await render("ready");
+  await expect.element(trigger).not.toHaveAttribute("aria-disabled", "true");
+  client.clear();
+});
+
 const reply: StreamItem = {
   kind: "assistant_message",
   id: "reply",

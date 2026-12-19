@@ -2733,6 +2733,13 @@ export const fr: TranslationResources = {
     },
   },
   rewind: {
+    availability: {
+      running:
+        "Le retour peut interrompre la réponse et les commandes en cours. Action irréversible.",
+      syncing: "Revenez aux derniers messages et attendez la synchronisation.",
+      previous: "Impossible de revenir avant le changement de fournisseur.",
+      unconfirmed: "Identifiant du message original indisponible.",
+    },
     tooltip: "Revenir à ce message",
     warning: "Cette action est irréversible",
     actions: {
@@ -3978,6 +3985,19 @@ export const fr: TranslationResources = {
           "Aucun profil pour le moment. Ajoutez-en un pour lancer des terminaux avec une commande précise.",
       },
       agentProfiles: {
+        pipeline: {
+          auto: "Automatique",
+          adaptiveHint:
+            "Le mode automatique choisit le modèle et l’effort selon le rôle chez le fournisseur du profil. Un modèle sélectionné reste fixe. Le fournisseur reçoit le résumé et le modèle principal reste inchangé.",
+          title: "Pipeline de modèles",
+          hint: "Choisissez les profils de délégation pour tous les agents de cet hôte. Seuls le modèle et l’effort de raisonnement s’appliquent. Le fournisseur choisi reçoit le contenu de la tâche.",
+          unset: "Non attribué",
+          invalid: "Choisir à nouveau",
+          advisor: "Conseil",
+          explorer: "Recherche de fichiers",
+          worker: "Développement",
+          reviewer: "Revue de code",
+        },
         sectionTitle: "Profils d’agent",
         sectionDescription:
           "Enregistrez des réglages d’agent à sélectionner rapidement et utilisables par les agents pour déléguer du travail",

@@ -2767,6 +2767,12 @@ export const ko: TranslationResources = {
     },
   },
   rewind: {
+    availability: {
+      running: "되감으면 현재 응답과 실행 중인 명령이 중단될 수 있어요. 되감기는 취소할 수 없어요.",
+      syncing: "최신 대화로 이동해 동기화를 마치면 되감을 수 있어요.",
+      previous: "제공업체를 바꾸기 전의 질문은 현재 세션에서 되감을 수 없어요.",
+      unconfirmed: "이 질문의 원본 메시지 ID를 확인할 수 없어요.",
+    },
     tooltip: "이 메시지로 되감기",
     warning: "이 작업은 되돌릴 수 없습니다",
     actions: {
@@ -4022,6 +4028,19 @@ export const ko: TranslationResources = {
         emptyState: "아직 프로필이 없습니다. 특정 명령으로 터미널을 실행하려면 하나 추가하세요.",
       },
       agentProfiles: {
+        pipeline: {
+          auto: "자동",
+          adaptiveHint:
+            "자동은 프로필의 제공업체에서 역할에 맞는 모델과 추론 강도를 선택해요. 모델명이 표시된 항목은 고정이에요. 위임할 때 해당 제공업체로 작업 요약이 전달되며 메인 모델은 유지돼요.",
+          title: "모델 파이프라인",
+          hint: "이 호스트의 모든 에이전트가 위임할 때 쓸 프로필을 선택하세요. 모델과 추론 강도만 적용되며 메인 모델은 유지됩니다. 다른 제공업체에 위임하면 작업 내용이 전달됩니다.",
+          unset: "미지정",
+          invalid: "다시 선택",
+          advisor: "자문",
+          explorer: "파일 탐색",
+          worker: "구현",
+          reviewer: "코드 리뷰",
+        },
         sectionTitle: "에이전트 프로필",
         sectionDescription:
           "빠르게 선택할 수 있고 에이전트가 작업을 위임할 때도 사용할 수 있는 에이전트 설정을 저장합니다",

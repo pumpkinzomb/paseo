@@ -2771,6 +2771,12 @@ export const en = {
     },
   },
   rewind: {
+    availability: {
+      running: "Rewinding can interrupt the current response and commands. This cannot be undone.",
+      syncing: "Return to the latest messages and wait for sync.",
+      previous: "Messages from before a provider switch cannot be rewound in this session.",
+      unconfirmed: "The original message ID is unavailable.",
+    },
     tooltip: "Rewind to this message",
     warning: "This action cannot be undone",
     actions: {
@@ -4117,6 +4123,19 @@ export const en = {
         emptyState: "No profiles yet. Add one to launch terminals with a specific command.",
       },
       agentProfiles: {
+        pipeline: {
+          auto: "Auto",
+          adaptiveHint:
+            "Auto picks an available model and reasoning effort for this role from the profile’s provider. Other choices pin the model. Delegation shares the brief with that provider. Your main model stays selected.",
+          title: "Model pipeline",
+          hint: "Choose profiles for delegation by any agent on this host. Only the model and reasoning effort apply. Your main model stays selected. Delegating across providers shares task content with the selected provider.",
+          unset: "Unassigned",
+          invalid: "Choose again",
+          advisor: "Advisor",
+          explorer: "File exploration",
+          worker: "Implementation",
+          reviewer: "Code review",
+        },
         sectionTitle: "Agent profiles",
         sectionDescription:
           "Save agent settings that you can pick quickly and that agents can use to delegate work",

@@ -299,7 +299,7 @@ test("remote worker archive forwards the bound session instead of checking the L
     callerAgentId: "caller",
     caller: () => visibleCodexCaller,
     hasAuthenticatedProjectLead: role,
-    hasAuthenticatedArchiveCaller: async () => participant,
+    hasActiveProjectCaller: async () => participant,
     callerPolicy: {
       assertMutableLabels() {},
       async assertLineage() {},
@@ -317,7 +317,7 @@ test("remote worker archive forwards the bound session instead of checking the L
   await expect(invoke()).resolves.toMatchObject({ structuredContent: { success: true } });
   expect(archive).toHaveBeenCalledWith(agentId, { leadId: "caller", serverId: "origin" });
   participant = false;
-  await expect(invoke()).rejects.toThrow("authenticated project session");
+  await expect(invoke()).rejects.toThrow("active project session");
   expect(archive).toHaveBeenCalledTimes(1);
   expect(role).not.toHaveBeenCalled();
 });
@@ -354,6 +354,16 @@ async function forwardedMode(caller: Caller | null, args: Record<string, unknown
   const request = (await socket.createRequest()) as { config: { modeId?: string } };
   return request.config.modeId;
 }
+
+test("does not send local pipeline aliases to an older host as provider IDs", async () => {
+  const { client, socket } = await olderHost();
+  await expect(
+    resolverFor(client, visibleCodexCaller).use("srv_older", (host) =>
+      host.createAgent({ ...createArgs, provider: "pipeline/advisor" }, {} as never),
+    ),
+  ).rejects.toThrow("destination agent");
+  expect(socket.requests.map((request) => request.type)).not.toContain("create_agent_request");
+});
 
 test("a remote child of the same provider starts in its caller's mode", async () => {
   expect(await forwardedMode(visibleCodexCaller)).toBe("full-access");
@@ -731,7 +741,9 @@ test("metadata route uses the same workspace.read permission for workers and Lea
   await expect(
     resolver("project-write").use("srv_older", list, { workspaceMetadataOnly: true }),
   ).rejects.toThrow("Workspace read permission denied");
-  expect(use).toHaveBeenCalledExactlyOnceWith("srv_older", expect.any(Function), undefined, ["workspace.read"]);
+  expect(use).toHaveBeenCalledExactlyOnceWith("srv_older", expect.any(Function), undefined, [
+    "workspace.read",
+  ]);
   use.mockClear();
   await expect(
     resolver("auto", "/repo/this").use("srv_older", list, { workspaceMetadataOnly: true }),
@@ -1424,8 +1436,12 @@ test("older remote POSIX daemon preserves case and backslashes regardless of cal
 
 test("bounded discovery exposes stable exact IDs and a continuation before a page exceeds 6 KiB", () => {
   const rows = Array.from({ length: 30 }, (_, index) => ({
-    agentId: `ag_${index}`, title: "x".repeat(300), cwd: "/remote/actual",
-    status: "idle" as const, provider: "claude", updatedAt: "2026-12-12T00:00:00.000Z",
+    agentId: `ag_${index}`,
+    title: "x".repeat(300),
+    cwd: "/remote/actual",
+    status: "idle" as const,
+    provider: "claude",
+    updatedAt: "2026-12-12T00:00:00.000Z",
     labels: { payload: "y".repeat(250) },
   }));
   const first = boundedDiscoveryPage("agents", rows, 0, 30, false);
@@ -1435,7 +1451,13 @@ test("bounded discovery exposes stable exact IDs and a continuation before a pag
   const offset = first.nextOffset!;
   const second = boundedDiscoveryPage("agents", rows.slice(offset), offset, 30, false);
   expect(second.agents[0]).toMatchObject({ agentId: `ag_${offset}`, cwd: "/remote/actual" });
-  const compact = boundedDiscoveryPage("agents", [{ ...rows[0]!, labels: { huge: "x".repeat(7000) } }], 0, 1, false);
+  const compact = boundedDiscoveryPage(
+    "agents",
+    [{ ...rows[0]!, labels: { huge: "x".repeat(7000) } }],
+    0,
+    1,
+    false,
+  );
   expect(compact.detailsOmitted).toBe(true);
   expect(compact.agents[0]).toMatchObject({ agentId: "ag_0", cwd: "/remote/actual" });
 });
@@ -1443,20 +1465,32 @@ test("bounded discovery exposes stable exact IDs and a continuation before a pag
 test("remote workspace inspection rejects wrong destination identity and scopes the host request to read", async () => {
   const { client } = await olderHost();
   const findWorkspace = vi.spyOn(client, "findWorkspace").mockResolvedValue({
-    ...workspace, id: "another_workspace",
+    ...workspace,
+    id: "another_workspace",
   } as Awaited<ReturnType<typeof client.findWorkspace>>);
   const use = vi.fn((_id, run) => run(client));
   const resolver = createHostResolver({
     serverId: "origin",
     callerAgentId: "caller",
     caller: () => visibleCodexCaller,
-    callerPolicy: { assertMutableLabels() {}, async assertLineage() {}, async assertWithinCeiling() {} },
+    callerPolicy: {
+      assertMutableLabels() {},
+      async assertLineage() {},
+      async assertWithinCeiling() {},
+    },
     local: {} as HostOperations,
-    hosts: () => ({ directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }), use }),
+    hosts: () => ({
+      directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+      use,
+    }),
   });
-  await expect(resolver.use("srv_older", (host) =>
-    host.inspectWorkspace({ workspaceId: workspace.id }, {}), { workspaceMetadataOnly: true }
-  )).rejects.toThrow("exact active destination workspace");
+  await expect(
+    resolver.use("srv_older", (host) => host.inspectWorkspace({ workspaceId: workspace.id }, {}), {
+      workspaceMetadataOnly: true,
+    }),
+  ).rejects.toThrow("exact active destination workspace");
   expect(findWorkspace).toHaveBeenCalledWith(workspace.id);
-  expect(use).toHaveBeenCalledWith("srv_older", expect.any(Function), undefined, ["workspace.read"]);
+  expect(use).toHaveBeenCalledWith("srv_older", expect.any(Function), undefined, [
+    "workspace.read",
+  ]);
 });

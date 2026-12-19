@@ -15,10 +15,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { type RewindMode, useRewindMenuItems } from "./use-rewind-capabilities";
+import { type RewindState, type RewindMode, useRewindMenuItems } from "./use-rewind-capabilities";
 import type { AgentCapabilityFlags } from "@getpaseo/protocol/agent-types";
 
 interface RewindMenuProps {
+  state?: RewindState;
   capabilities: AgentCapabilityFlags;
   rewoundText: string;
   onRewind: (input: { mode: RewindMode; rewoundText: string }) => Promise<void> | void;
@@ -41,6 +42,7 @@ export const RewindMenu = memo(function RewindMenu({
   capabilities,
   rewoundText,
   onRewind,
+  state = "ready",
   isPending: isPendingProp = false,
   testID = "rewind-menu",
 }: RewindMenuProps) {
@@ -49,7 +51,10 @@ export const RewindMenu = memo(function RewindMenu({
   const items = useRewindMenuItems(capabilities);
   const [isOpen, setIsOpen] = useState(false);
   const [pendingMode, setPendingMode] = useState<RewindMode | null>(null);
-  const isLocked = isPendingProp || pendingMode !== null;
+  const reason =
+    state !== "ready" && state !== "running" ? t(`rewind.availability.${state}`) : undefined;
+  const label = reason ?? t("rewind.tooltip");
+  const isLocked = Boolean(reason) || isPendingProp || pendingMode !== null;
 
   const handleOpenChange = useCallback(
     (next: boolean) => {
@@ -83,10 +88,10 @@ export const RewindMenu = memo(function RewindMenu({
   const tooltipContent = useMemo(
     () => (
       <TooltipContent side="top" align="center" offset={8}>
-        <Text style={styles.tooltipText}>{t("rewind.tooltip")}</Text>
+        <Text style={styles.tooltipText}>{label}</Text>
       </TooltipContent>
     ),
-    [t],
+    [label],
   );
 
   if (items.length === 0) {
@@ -99,7 +104,7 @@ export const RewindMenu = memo(function RewindMenu({
         <TooltipTrigger asChild>
           <View style={styles.triggerSlot} collapsable={false}>
             <DropdownMenuTrigger
-              accessibilityLabel={t("rewind.tooltip")}
+              accessibilityLabel={label}
               accessibilityRole="button"
               disabled={isLocked}
               style={triggerStyle}
@@ -118,7 +123,11 @@ export const RewindMenu = memo(function RewindMenu({
       </Tooltip>
       <DropdownMenuContent align="end" minWidth={220} side="bottom" testID={`${testID}-content`}>
         <View style={styles.warningHeader}>
-          <Text style={styles.warningText}>{t("rewind.warning")}</Text>
+          <Text style={styles.warningText}>
+            {state === "running"
+              ? t("rewind.availability.running")
+              : (reason ?? t("rewind.warning"))}
+          </Text>
         </View>
         <DropdownMenuSeparator />
         {items.map((item) => (

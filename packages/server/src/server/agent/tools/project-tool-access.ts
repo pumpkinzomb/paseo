@@ -1,3 +1,4 @@
+import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { isActiveProjectAgent } from "@getpaseo/protocol/project-lead-links";
 import type { ManagedAgent } from "../agent-manager.js";
 import type { AgentPermissionRequest, AgentPermissionResponse } from "../agent-sdk-types.js";
@@ -8,6 +9,7 @@ import { PaseoToolInputError } from "./types.js";
 
 type Dependencies = Pick<
   PaseoToolHostDependencies,
+  | "serverId"
   | "callerAgentId"
   | "agentCallerBound"
   | "voiceOnly"
@@ -60,11 +62,30 @@ export function createProjectToolAccess(
   async function isCurrent() {
     return (await current()) !== null;
   }
+  // Archiving a direct child only changes its session record. Its task workspace
+  // may already have been retired. Never use this proof for tool approvals.
+  function ownsWorker(target: { id: string; labels?: Record<string, unknown> }) {
+    const parent = deps.serverId && getParentAddressFromLabels(target.labels, deps.serverId);
+    return Boolean(
+      id &&
+      target.id !== id &&
+      parent &&
+      parent.serverId === deps.serverId &&
+      parent.agentId === id,
+    );
+  }
   async function canManage(
-    target: { id: string; workspaceId?: string },
+    target: {
+      id: string;
+      workspaceId?: string;
+      labels?: Record<string, unknown>;
+      background?: boolean;
+    },
     action: "archive" | "review",
   ) {
-    if (!target.workspaceId || !id || target.id === id) return false;
+    if (!id || target.id === id) return false;
+    if (action === "archive" && ownsWorker(target)) return Boolean(caller());
+    if (!target.workspaceId || target.background) return false;
     const [origin, destination] = await Promise.all([current(), workspace(target.workspaceId)]);
     const live = caller();
     if (
@@ -84,7 +105,7 @@ export function createProjectToolAccess(
     if (live.currentModeId === PROJECT_WORKER_MODE) return sameProject && delegated;
     return sameProject || delegated;
   }
-  return { bound, caller, requireCaller, current, isCurrent, canManage };
+  return { bound, caller, requireCaller, current, isCurrent, canManage, ownsWorker };
 }
 
 /** Local and connected hosts resolve the same single pending action. */

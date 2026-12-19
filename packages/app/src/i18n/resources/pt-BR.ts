@@ -2700,6 +2700,12 @@ export const ptBR: TranslationResources = {
     },
   },
   rewind: {
+    availability: {
+      running: "Voltar pode interromper a resposta e os comandos atuais. Não é possível desfazer.",
+      syncing: "Volte às mensagens recentes e aguarde a sincronização.",
+      previous: "Não é possível voltar a mensagens anteriores à troca de provedor.",
+      unconfirmed: "ID da mensagem original indisponível.",
+    },
     tooltip: "Voltar para esta mensagem",
     warning: "Esta ação não pode ser desfeita",
     actions: {
@@ -3891,6 +3897,19 @@ export const ptBR: TranslationResources = {
           "Nenhum perfil ainda. Adicione um para abrir terminais com um comando específico.",
       },
       agentProfiles: {
+        pipeline: {
+          auto: "Automático",
+          adaptiveHint:
+            "O modo automático escolhe o modelo e o esforço por função no provedor do perfil. Selecionar um modelo o fixa. O provedor recebe o resumo e o modelo principal é mantido.",
+          title: "Fluxo de modelos",
+          hint: "Escolha perfis de delegação para todos os agentes deste host. Só se aplicam o modelo e o esforço de raciocínio. O provedor escolhido recebe o conteúdo da tarefa.",
+          unset: "Não atribuído",
+          invalid: "Selecionar novamente",
+          advisor: "Consultoria",
+          explorer: "Busca de arquivos",
+          worker: "Implementação",
+          reviewer: "Revisão de código",
+        },
         sectionTitle: "Perfis de agente",
         sectionDescription:
           "Salve configurações de agente para escolher rapidamente e para outros agentes usarem ao delegar trabalho",

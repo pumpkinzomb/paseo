@@ -18,6 +18,42 @@ class ProviderSnapshots {
 }
 
 describe("resolveStructuredGenerationProviders", () => {
+  test("uses the live lightweight model ID and supported effort without pinning a release", async () => {
+    const available = {
+      provider: "codex",
+      id: "catalog-alias",
+      label: "GPT 9.8 Luna",
+      defaultThinkingOptionId: "minimal",
+    };
+    const snapshots = new ProviderSnapshots([
+      {
+        provider: "old",
+        enabled: true,
+        status: ERROR,
+        models: [{ provider: "old", id: "gpt-5.4-mini", label: "Mini" }],
+      },
+      {
+        provider: "codex",
+        enabled: true,
+        status: READY,
+        models: [{ provider: "codex", id: "flagship", label: "GPT 9", isDefault: true }, available],
+      },
+    ]);
+    const resolve = () =>
+      resolveStructuredGenerationProviders({
+        cwd: "/tmp/repo",
+        providerSnapshotManager: snapshots,
+      });
+    expect(await resolve()).toEqual([
+      { provider: "codex", model: "catalog-alias", thinkingOptionId: "minimal" },
+    ]);
+    available.id = "gpt-10-terra";
+    available.label = "Terra";
+    expect((await resolve())[0].model).toBe(available.id);
+    available.id = "other";
+    expect(await resolve()).toEqual([]);
+  });
+
   test("tries only the configured models when metadata generation is manual", async () => {
     const snapshots = new ProviderSnapshots([
       {

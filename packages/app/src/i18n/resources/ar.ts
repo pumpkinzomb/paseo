@@ -2685,6 +2685,12 @@ export const ar: TranslationResources = {
     },
   },
   rewind: {
+    availability: {
+      running: "قد يُوقف الإرجاع الرد والأوامر الحالية. لا يمكن التراجع عنه.",
+      syncing: "ارجع إلى أحدث الرسائل وانتظر المزامنة.",
+      previous: "لا يمكن الإرجاع إلى ما قبل تغيير المزوّد.",
+      unconfirmed: "معرّف الرسالة الأصلية غير متاح.",
+    },
     tooltip: "الترجيع إلى هذه الرسالة",
     warning: "لا يمكن التراجع عن هذا الإجراء",
     actions: {
@@ -3900,6 +3906,19 @@ export const ar: TranslationResources = {
         emptyState: "No profiles yet. Add one to launch terminals with a specific command.",
       },
       agentProfiles: {
+        pipeline: {
+          auto: "تلقائي",
+          adaptiveHint:
+            "يختار الوضع التلقائي النموذج ومستوى التفكير حسب الدور لدى مزود الملف. اختيار اسم النموذج يثبته. يتلقى المزود ملخص المهمة ويبقى النموذج الرئيسي كما هو.",
+          title: "مسار النماذج",
+          hint: "اختر ملفات التفويض لجميع الوكلاء على هذا المضيف. يُطبّق النموذج ومستوى التفكير فقط. يتلقى المزوّد المحدد محتوى المهمة.",
+          unset: "غير معيّن",
+          invalid: "اختر مجددًا",
+          advisor: "الاستشارة",
+          explorer: "البحث عن الملفات",
+          worker: "التنفيذ",
+          reviewer: "مراجعة الكود",
+        },
         sectionTitle: "ملفات تعريف الوكيل",
         sectionDescription:
           "احفظ إعدادات الوكيل لاختيارها بسرعة ولكي يستخدمها الوكلاء عند تفويض العمل",

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { resolveRewindMenuItems } from "./use-rewind-capabilities";
+import { resolveRewindState, resolveRewindMenuItems } from "./use-rewind-capabilities";
 
 describe("resolveRewindMenuItems", () => {
   test("returns no items when the provider declares no rewind capability", () => {
@@ -50,4 +50,13 @@ describe("resolveRewindMenuItems", () => {
       ).map((item) => item.label),
     ).toEqual(["Conversation label", "Files label"]);
   });
+});
+
+test("running conversations keep their rewind action and stale targets stay locked", () => {
+  const state = { messageId: "msg", activeSegment: true, syncing: false, running: true };
+  expect(resolveRewindState(state)).toBe("running");
+  expect(resolveRewindState({ ...state, running: false })).toBe("ready");
+  expect(resolveRewindState({ ...state, syncing: true })).toBe("syncing");
+  expect(resolveRewindState({ ...state, activeSegment: false })).toBe("previous");
+  expect(resolveRewindState({ ...state, messageId: undefined })).toBe("unconfirmed");
 });

@@ -70,19 +70,20 @@ export interface ResolvedProviderModel {
   model: string | undefined;
 }
 
-export function resolveRequiredProviderModel(
-  providerValue: string,
-): { provider: AgentProvider; model: string } {
+export function resolveRequiredProviderModel(providerValue: string): {
+  provider: AgentProvider;
+  model: string;
+} {
   const providerInput = providerValue.trim();
   const slashIndex = providerInput.indexOf("/");
   if (slashIndex <= 0 || slashIndex === providerInput.length - 1) {
-    throw new Error("provider must be provider/model, for example codex/gpt-5.4");
+    throw new Error("provider must be provider/model; use list_models for the exact model ID");
   }
 
   const provider = providerInput.slice(0, slashIndex).trim();
   const model = providerInput.slice(slashIndex + 1).trim();
   if (!provider || !model) {
-    throw new Error("provider must be provider/model, for example codex/gpt-5.4");
+    throw new Error("provider must be provider/model; use list_models for the exact model ID");
   }
 
   return {

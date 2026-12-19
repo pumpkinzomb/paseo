@@ -341,6 +341,41 @@ describe("DaemonConfigStore", () => {
     expect(store.get().agentProfiles).toHaveLength(1);
   });
 
+  test("keeps pipeline roles across old edits and persists an explicit unassignment", async () => {
+    const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
+    tempDirs.push(paseoHome);
+    const store = new DaemonConfigStore(paseoHome, {
+      relay: { enabled: false },
+      mcp: { injectIntoAgents: false },
+      browserTools: { enabled: false },
+      providers: {},
+      metadataGeneration: { providers: [] },
+      autoArchiveAfterMerge: false,
+      enableTerminalAgentHooks: false,
+      appendSystemPrompt: "",
+    });
+
+    const profile = { id: "p", provider: "claude", model: "sonnet", name: "test" };
+    await store.patch({
+      agentProfiles: [{ ...profile, pipelineRoles: ["advisor"], pipelineAutoRoles: ["advisor"] }],
+    });
+    await store.patch({ agentProfiles: [{ ...profile, name: "changed" }] });
+    expect(store.get().agentProfiles?.[0].pipelineRoles).toEqual(["advisor"]);
+    const restarted = new DaemonConfigStore(
+      paseoHome,
+      reloadableConfig(loadPersistedConfig(paseoHome)),
+    );
+    expect(toWireDaemonConfig(restarted.get()).agentProfiles?.[0]).toMatchObject({
+      name: "changed",
+      pipelineRoles: ["advisor"],
+      pipelineAutoRoles: ["advisor"],
+      model: "sonnet",
+    });
+    await store.patch({ agentProfiles: [{ ...profile, pipelineRoles: [] }] });
+    expect(loadPersistedConfig(paseoHome).daemon?.agentProfiles?.[0].pipelineRoles).toEqual([]);
+    expect(store.get().agentProfiles?.[0].pipelineAutoRoles).toEqual([]);
+  });
+
   test("preserves stored profile systemPrompt when omitted by an older client and clears on empty string", async () => {
     const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
     tempDirs.push(paseoHome);

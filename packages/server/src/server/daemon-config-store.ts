@@ -274,7 +274,25 @@ function foldConfigProfiles<T extends { agentProfiles?: AgentProfile[] }>(input:
       resolveAdapter({ provider: profile.provider, extendsOf: (id) => providers?.[id]?.extends }),
     );
     return foldProfileSystemPrompt(
-      { ...(converted as AgentProfile), options: providerOptions },
+      {
+        ...(converted as AgentProfile),
+        options: providerOptions,
+        // Older profile editors omit routing. An explicit empty array clears it.
+        ...(source === "client write" &&
+        profile.pipelineRoles === undefined &&
+        stored?.pipelineRoles
+          ? { pipelineRoles: stored.pipelineRoles }
+          : {}),
+        ...(source === "client write" &&
+        profile.pipelineAutoRoles === undefined &&
+        stored?.pipelineAutoRoles
+          ? {
+              pipelineAutoRoles: stored.pipelineAutoRoles.filter((role) =>
+                (profile.pipelineRoles ?? stored.pipelineRoles)?.includes(role),
+              ),
+            }
+          : {}),
+      },
       stored,
       source,
     );

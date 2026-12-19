@@ -2692,6 +2692,12 @@ export const ja: TranslationResources = {
     },
   },
   rewind: {
+    availability: {
+      running: "現在の応答とコマンドが中断される場合があります。元に戻せません。",
+      syncing: "最新の会話に戻り、同期を待ってください。",
+      previous: "プロバイダー変更前の質問は巻き戻せません。",
+      unconfirmed: "元のメッセージ ID が見つかりません。",
+    },
     tooltip: "このメッセージに巻き戻す",
     warning: "この操作は元に戻せません",
     actions: {
@@ -3879,6 +3885,19 @@ export const ja: TranslationResources = {
           "プロファイルがまだありません。特定のコマンドでターミナルを起動するために追加してください。",
       },
       agentProfiles: {
+        pipeline: {
+          auto: "自動",
+          adaptiveHint:
+            "自動ではプロファイルのプロバイダーから役割に合うモデルと推論強度を選びます。モデル名を選ぶと固定されます。委任先には作業概要が共有され、メインモデルは変わりません。",
+          title: "モデルパイプライン",
+          hint: "このホストの全エージェントが委任時に使用するプロファイルを選択します。モデルと推論強度のみ適用され、委任先のプロバイダーに作業内容が渡ります。",
+          unset: "未設定",
+          invalid: "再選択",
+          advisor: "助言",
+          explorer: "ファイル探索",
+          worker: "実装",
+          reviewer: "コードレビュー",
+        },
         sectionTitle: "エージェントプロファイル",
         sectionDescription:
           "素早く選べるエージェント設定を保存します。エージェントが作業を委任するときにも使えます",

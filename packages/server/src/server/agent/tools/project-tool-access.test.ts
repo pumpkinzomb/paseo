@@ -4,19 +4,33 @@ import { markBoundedCodexProjectPlan } from "../runtime-mcp-config.js";
 import { createProjectToolAccess, delegatedToolDecision } from "./project-tool-access.js";
 
 function fixture() {
-  const agent = { lifecycle: "idle", id: "a", workspaceId: "w", session: {}, labels: {} as Record<string, string> };
+  const agent = {
+    lifecycle: "idle",
+    id: "a",
+    workspaceId: "w",
+    session: {},
+    labels: {} as Record<string, string>,
+  };
   const grants = { p: true };
   const deps = {
+    serverId: "local",
     callerAgentId: agent.id,
     agentCallerBound: true,
     agentManager: { getAgent: () => ({ ...agent }) },
-    workspaceRegistry: { get: async (id: string) => ({
-      projectId: id === "other" ? "q" : "p", archivedAt: null, untrustedSource: id === "unsafe",
-    }) },
+    workspaceRegistry: {
+      get: async (id: string) => ({
+        projectId: id === "other" ? "q" : "p",
+        archivedAt: null,
+        untrustedSource: id === "unsafe",
+      }),
+    },
     projectRegistry: { get: async () => ({ archivedAt: null }) },
     daemonConfigStore: { get: () => ({ projectWorkerDelegation: grants }) },
   };
-  const access = createProjectToolAccess(deps as unknown as Parameters<typeof createProjectToolAccess>[0], null);
+  const access = createProjectToolAccess(
+    deps as unknown as Parameters<typeof createProjectToolAccess>[0],
+    null,
+  );
   return { agent, access, grants };
 }
 
@@ -53,4 +67,32 @@ test("delegation follows the original bounded request and mode", () => {
   expect(delegatedToolDecision(plan, "project-write", "allow")).toEqual({ behavior: "allow" });
   expect(delegatedToolDecision({ ...plan }, "project-write", "allow")).toBeUndefined();
   expect(delegatedToolDecision(plan, "agent", "allow")).toBeUndefined();
+});
+
+test("direct local archive survives project and workspace retirement without granting review", async () => {
+  const { agent, access } = fixture();
+  const worker = {
+    ...target,
+    workspaceId: "other",
+    labels: { "paseo.parent-agent-id": agent.id, "paseo.parent-server-id": "local" },
+  };
+  expect(await access.canManage(worker, "archive")).toBe(true);
+  expect(await access.canManage(worker, "review")).toBe(false);
+  expect(
+    await access.canManage({ ...worker, workspaceId: undefined, background: true }, "archive"),
+  ).toBe(true);
+  expect(
+    await access.canManage(
+      { ...worker, labels: { "paseo.parent-agent-id": "different" } },
+      "archive",
+    ),
+  ).toBe(false);
+  expect(
+    await access.canManage(
+      { ...worker, labels: { ...worker.labels, "paseo.parent-server-id": "remote" } },
+      "archive",
+    ),
+  ).toBe(false);
+  agent.lifecycle = "closed";
+  expect(await access.canManage(worker, "archive")).toBe(false);
 });

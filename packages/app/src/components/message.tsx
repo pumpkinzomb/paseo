@@ -9,6 +9,7 @@ import { CompactMessageAttachments } from "@/components/message-attachments";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import {
   isRewindableMessage,
+  type RewindState,
   RewindMenu,
   useRewindAgentMutation,
   type RewindMode,
@@ -108,6 +109,7 @@ interface UserMessageProps {
   attachments?: AgentAttachment[];
   timestamp: number;
   capabilities?: AgentCapabilityFlags;
+  rewindState?: RewindState;
   client?: DaemonClient | null;
   isFirstInGroup?: boolean;
   isLastInGroup?: boolean;
@@ -443,6 +445,7 @@ export const UserMessage = memo(function UserMessage({
   attachments = [],
   timestamp,
   capabilities,
+  rewindState,
   client,
   isFirstInGroup = true,
   isLastInGroup = true,
@@ -565,8 +568,9 @@ export const UserMessage = memo(function UserMessage({
               openBranch={openBranch}
               message={message}
             />
-            {capabilities && isRewindableMessage(messageId, message) ? (
+            {capabilities && !isPending ? (
               <RewindMenu
+                state={isRewindableMessage(messageId, message) ? rewindState : "unconfirmed"}
                 capabilities={capabilities}
                 isPending={rewindMutation.isPending}
                 rewoundText={message}
