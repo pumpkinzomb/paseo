@@ -1,9 +1,13 @@
+import { EventEmitter } from "node:events";
+import type { WebContents } from "electron";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildSshArgs,
   buildSshSpawnEnv,
   createLocalTransportManager,
   LOCAL_TRANSPORT_SETUP_TIMEOUT_MS,
+  registerTransportWindow,
+  windowTransport,
   parseTransportTarget,
   resolveLocalTransportSocketPath,
   resolveSshFailureDetail,
@@ -11,6 +15,16 @@ import {
   type TransportEventPayload,
   type TransportWebSocket,
 } from "./local-transport";
+
+it("binds the local transport to its own desktop window until destruction", () => {
+  const contents = Object.assign(new EventEmitter(), { id: 12345, send: vi.fn() });
+  expect(() => windowTransport(contents.id)).toThrow("Missing desktop transport window");
+  registerTransportWindow(contents as unknown as WebContents);
+  expect(windowTransport(contents.id).open).toBeTypeOf("function");
+  expect(() => windowTransport(contents.id + 1)).toThrow("Missing desktop transport window");
+  contents.emit("destroyed");
+  expect(() => windowTransport(contents.id)).toThrow("Missing desktop transport window");
+});
 
 const SESSION_INPUT = {
   sessionId: "local-session-test",

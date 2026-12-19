@@ -2,6 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { describe, expect, it, vi } from "vitest";
+import { collectStaticImportGraph } from "../../../scripts/test-support/static-import-graph.mts";
 import { checkDesktopStartup, runDesktopStartup } from "./desktop-startup";
 
 const desktopSrcDir = path.dirname(fileURLToPath(import.meta.url));
@@ -93,7 +94,7 @@ describe("desktop startup", () => {
     expect(calls).toEqual(["env", "gui"]);
   });
 
-  it("main entry does not statically pull heavy updater, tunnel, protocol, or zod graphs", async () => {
+  async function buildMainEntry() {
     const repoRoot = path.resolve(desktopSrcDir, "../../..");
     const result = await build({
       absWorkingDir: repoRoot,
@@ -107,13 +108,26 @@ describe("desktop startup", () => {
       conditions: ["source"],
       write: false,
       metafile: true,
-      external: ["electron", "bufferutil", "utf-8-validate"],
+      external: ["electron", "original-fs", "bufferutil", "utf-8-validate"],
       logLevel: "silent",
     });
     const entryOutputKey = Object.keys(result.metafile.outputs).find((key) =>
       key.replaceAll("\\", "/").endsWith("/main.js"),
     );
     if (!entryOutputKey) throw new Error("main.js output missing");
+    return { result, entryOutputKey };
+  }
+
+  it("registers the daemon transport when creating a desktop window", async () => {
+    const { result } = await buildMainEntry();
+    // Catch a missing window registration even when the transport unit tests pass.
+    expect(result.outputFiles.find((file) => file.path.endsWith("main.js"))?.text).toContain(
+      "registerTransportWindow(mainWindow.webContents)",
+    );
+  }, 30000);
+
+  it("main entry does not statically pull heavy updater, tunnel, protocol, or zod graphs", async () => {
+    const { result, entryOutputKey } = await buildMainEntry();
     const graph = collectStaticImportGraph(result.metafile, entryOutputKey);
     const forbidden = [...graph.inputs, ...graph.externals]
       .map((entry) => entry.replaceAll("\\", "/"))
