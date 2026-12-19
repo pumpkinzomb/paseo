@@ -946,6 +946,8 @@ export interface ProjectRetrospectiveProposal {
 }
 
 export interface AgentSession {
+  /** Prepare a verified native continuation without submitting a prompt or closing the source. */
+  prepareManagedLead?(): Promise<AgentSession | null>;
   currentReviewedOwnerProjectEdit?(): ReviewedOwnerProjectEditScope | null;
   /** Persist the session's current handle immediately after an interactive resume. */
   readonly persistenceUpdatedOnResume?: boolean;

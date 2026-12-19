@@ -4800,10 +4800,8 @@ export const ko: TranslationResources = {
       "이 기기에 고정할 코디네이터를 새로 만들거나 기존 리드를 선택하세요. 대화는 한 호스트에 저장되며 다른 호스트의 리드도 연결해 함께 관리할 수 있어요.",
     coordinatorName: "코디네이터 이름",
     existingLead: "기존 리드 선택",
-    isolationNotice:
-      "이 리드는 아직 기존 Codex 설정을 사용합니다. 현재 대화는 보존하고 관리형 리드 구간으로 이어갈 수 있어요.",
-    isolationAction: "관리형 리드 설정으로 이어가기",
-    isolationChooseModel: "모델을 선택하면 독립 리드 환경으로 이어갈 수 있어요.",
+    managedLoginRequired:
+      "네코 전용 Codex 로그인이 필요해요. 로그인할 때까지 기존 설정으로 대화를 이어갑니다.",
     isolationTitle: "관리형 리드 설정으로 전환",
     isolationPreviewNotice:
       "확인하면 새 독립 구간으로 자동 이동합니다. 원래 메시지는 같은 대화에 남고, 아래에서 검토한 맥락만 새 구간에 전달됩니다.",

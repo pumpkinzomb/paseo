@@ -55,14 +55,17 @@ export async function codexLeadRuntimePaths(
 }
 
 /** Reopen legacy threads in place: do not relocate the provider's HOME or transcript. */
-export async function detachedCodexLeadDirectory(paseoHome: string, agentId: string): Promise<string> {
+export async function detachedCodexLeadDirectory(
+  paseoHome: string,
+  agentId: string,
+): Promise<string> {
   if (!/^[a-f0-9-]{36}$/i.test(agentId)) throw new Error("Invalid detached lead identity");
   const paths = await codexLeadRuntimePaths(paseoHome);
   const cwd = path.join(paths.cwd, "detached", agentId);
   // Validate the managed base and the exact candidate, before and after creation.
   const verify = async () => {
     await verifyCodexLeadRuntime({ version: 1, ...paths, projectCwd: cwd }, paseoHome);
-    if (await canonicalFuturePath(cwd) !== cwd)
+    if ((await canonicalFuturePath(cwd)) !== cwd)
       throw new Error("The detached lead directory cannot be redirected.");
     for (const candidate of [path.dirname(cwd), cwd]) {
       try {
@@ -122,6 +125,8 @@ export async function verifyCodexLeadRuntime(
   }
 }
 
+export class ManagedLeadLoginRequired extends Error {}
+
 export async function verifyDefaultCodexLeadAccount(
   runtime: CodexLeadRuntime | undefined,
   client: {
@@ -132,9 +137,10 @@ export async function verifyDefaultCodexLeadAccount(
   const result = z
     .object({ account: z.object({ type: z.enum(["chatgpt", "apiKey"]) }).nullable() })
     .safeParse(await client.request("account/read", { refreshToken: false }, 5_000));
-  if (!result.success) throw new Error("Could not verify Codex authentication for this host's Paseo leads.");
+  if (!result.success)
+    throw new Error("Could not verify Codex authentication for this host's Paseo leads.");
   if (!result.data.account) {
-    throw new Error(
+    throw new ManagedLeadLoginRequired(
       "Sign in to Codex in this host's Paseo lead environment. The regular Codex login on this host is separate.",
     );
   }

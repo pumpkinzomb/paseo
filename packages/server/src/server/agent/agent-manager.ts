@@ -7213,6 +7213,100 @@ export class AgentManager {
     }
   }
 
+  private async continueManagedLead(
+    agent: ActiveManagedAgent,
+    prompt: AgentPromptInput,
+    options: AgentPromptSubmissionOptions | undefined,
+    admitted: () => boolean,
+  ) {
+    if (
+      !options?.clientMessageId ||
+      !agent.session.prepareManagedLead ||
+      agent.labels["paseo.role"] !== "assistant" ||
+      agent.internal ||
+      agent.accountPoolBinding ||
+      (agent.runtimeInfo?.extra?.paseoLeadRuntimeStatus ??
+        agent.persistence?.metadata?.paseoLeadRuntimeStatus) !== "legacy-unisolated" ||
+      promptAddressingAudience(prompt) !== "owner"
+    )
+      return;
+    await this.prepareLeadContinuation(agent, admitted);
+  }
+
+  private validLeadContinuation(
+    handle: AgentPersistenceHandle | null,
+    info: AgentRuntimeInfo,
+    previous: AgentPersistenceHandle,
+  ) {
+    return (
+      handle &&
+      handle.sessionId !== previous.sessionId &&
+      info.sessionId === handle.sessionId &&
+      info.extra?.paseoLeadRuntimeStatus === "isolated" &&
+      handle.provider === previous.provider
+    );
+  }
+
+  private async prepareLeadContinuation(agent: ActiveManagedAgent, admitted: () => boolean) {
+    const source = agent.session;
+    const previous = agent.persistence;
+    if (!this.registry || !source.prepareManagedLead || !previous) return;
+    const ready = () =>
+      admitted() &&
+      agent.session === source &&
+      !agent.activeForegroundTurnId &&
+      !agent.pendingPermissions.size &&
+      !source.getPendingPermissions().length &&
+      !this.runningProviderSubagents.get(agent.id)?.size &&
+      !this.backgroundWork.list(agent.id).some((item) => !isDaemonBackgroundWorkItem(item));
+    if (!ready()) return;
+    let candidate: AgentSession | null = null;
+    try {
+      candidate = await source.prepareManagedLead();
+      if (!candidate) {
+        if (ready()) await this.refreshRuntimeInfo(agent, { emit: false });
+        return;
+      }
+      const info = await candidate.getRuntimeInfo();
+      const handle = normalizePersistenceForConfig(candidate.describePersistence(), agent.config);
+      const stored = await this.registry.get(agent.id);
+      if (
+        !this.validLeadContinuation(handle, info, previous) ||
+        !stored ||
+        stored.persistence?.sessionId !== previous.sessionId ||
+        !ready()
+      )
+        return;
+      const previousSessions = appendUniquePreviousSession(stored.previousSessions, previous);
+      await this.persistSnapshot(
+        { ...agent, session: candidate, persistence: handle, runtimeInfo: info },
+        { previousSessions },
+      );
+      if (!ready()) {
+        if (this.agents.get(agent.id) === agent && agent.session === source)
+          await this.persistSnapshot(agent, { previousSessions: stored.previousSessions });
+        return;
+      }
+      agent.session = candidate;
+      agent.runtimeInfo = info;
+      agent.persistence = handle;
+      candidate = null;
+      agent.unsubscribeSession?.();
+      agent.unsubscribeSession = null;
+      this.subscribeToSession(agent);
+      this.emitState(agent);
+      await source
+        .close()
+        .catch(() =>
+          this.logger.warn({ agentId: agent.id }, "Previous Codex lead process did not close"),
+        );
+    } catch {
+      this.logger.warn({ agentId: agent.id }, "Could not complete managed lead transition");
+    } finally {
+      await candidate?.close().catch(() => {});
+    }
+  }
+
   private async startPendingForegroundTurn(params: {
     agent: ActiveManagedAgent;
     agentId: string;
@@ -7315,6 +7409,7 @@ export class AgentManager {
       const cwd = this.detachedLeadSessionDirectories.get(agent.session) ?? agent.config.cwd;
       await assertExternalConversationDirectory(cwd);
       if (needsManagedDependencyCheck(cwd)) await ensureManagedDependenciesReady(cwd);
+      await this.continueManagedLead(agent, prompt, options, () => !lostAdmission());
       effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
       const providerPrompt =
         options?.clientMessageId || this.avatarPresence.hasObserved(agent.id)

@@ -244,21 +244,13 @@ System/enterprise managed settings and permission enforcement are not disabled.
 This is a configuration boundary, not filesystem access confinement: authorized
 tools can still access project files.
 
-Persisted `paseoLeadRuntime` metadata records the runtime scope and original project
-path. Resume accepts only the same scope; it does not relocate history. Legacy
-sessions without the marker retain their native home and expose
-`legacy-unisolated` status. To adopt the new scope, create a new lead segment using
-the existing reviewed-context handoff. Do not describe an old native segment as
-fully isolated merely because it has a Sunny prompt.
-
-A runtime-confirmed legacy Codex lead shows **Continue with Sunny settings** in
-the composer. It uses the existing reviewed-context handoff, including when the
-selected provider and model stay the same. Confirmation creates a new segment
-in the same logical conversation and workspace, then opens it automatically.
-The original segment remains readable. The destination carries a visible
-isolation-transition label; reconnecting or opening a page does not silently
-create segments or start model turns. Once isolated, same-provider model changes
-remain in-place; cross-provider changes still use a reviewed handoff.
+A legacy Codex lead retains its native home during history reads, reconnects
+and background work. At an idle owner message the daemon can continue via
+a native fork under the same ChatGPT identity. The original handle remains
+in previous sessions. Only a verified copy with matching history may replace
+the provider session. The lead ID, worker links and timeline stay in place.
+Missing managed login leaves the original conversation usable. No synthetic
+model turn is sent. Explicit model handoffs still use the review screen.
 
 The separate scope requires official Codex login once. Run the official login
 flow with exactly the live daemon's scope HOME/CODEX_HOME/cwd; logging into a test

@@ -122,15 +122,11 @@ export function AssistantComposerModelSwitch({
   );
   const openModelMenu = useCallback(() => setModelMenuOpen(true), []);
   const menuHeader = useMemo(() => ({ title: t("defaultAssistant.handoffModelMenu") }), [t]);
-  const migrate = useCallback(() => {
-    const source = useSessionStore.getState().sessions[serverId]?.agents.get(agentId);
-    const model = source?.model ?? source?.runtimeInfo?.model;
-    if (!source || !model) {
-      toast.error(t("defaultAssistant.isolationChooseModel"));
-      return;
-    }
-    select({ provider: source.provider, model });
-  }, [agentId, serverId, select, t, toast]);
+  const loginRequired = useSessionStore(
+    (state) =>
+      state.sessions[serverId]?.agents.get(agentId)?.runtimeInfo?.extra?.paseoLeadLoginRequired ===
+      true,
+  );
   const value = useMemo(
     () => (supported && isAssistant ? { serverId, cwd, select } : null),
     [supported, isAssistant, serverId, cwd, select],
@@ -138,13 +134,8 @@ export function AssistantComposerModelSwitch({
   return (
     <AssistantModelSwitchContext.Provider value={value}>
       <AssistantHandoffSource serverId={serverId} agentId={agentId} />
-      {supported && supportsHandoff && needsMigration ? (
-        <View testID="assistant-runtime-migration">
-          <Text style={styles.notice}>{t("defaultAssistant.isolationNotice")}</Text>
-          <Button variant="ghost" onPress={migrate} testID="assistant-runtime-migrate">
-            {t("defaultAssistant.isolationAction")}
-          </Button>
-        </View>
+      {value && needsMigration && loginRequired ? (
+        <Text style={styles.notice}>{t("defaultAssistant.managedLoginRequired")}</Text>
       ) : null}
       {value && supportsHandoff ? (
         <Button variant="ghost" onPress={openModelMenu} testID="assistant-open-model-handoff">

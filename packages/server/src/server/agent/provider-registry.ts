@@ -477,6 +477,13 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     get steerActiveTurn() {
       return inner.steerActiveTurn?.bind(inner);
     },
+    prepareManagedLead:
+      provider === "codex" && inner.prepareManagedLead
+        ? async () => {
+            const next = await inner.prepareManagedLead?.();
+            return next ? wrapSessionProvider(provider, next) : null;
+          }
+        : undefined,
     reactToAvatar: inner.reactToAvatar?.bind(inner),
     proposeProjectRetrospective: inner.proposeProjectRetrospective?.bind(inner),
     listNativeVoices: inner.listNativeVoices?.bind(inner),

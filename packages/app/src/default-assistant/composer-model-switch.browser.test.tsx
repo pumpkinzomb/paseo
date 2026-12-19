@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   runtime: "legacy-unisolated",
   supported: true,
   stagedSwitch: false,
+  loginRequired: false,
 }));
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeClient: () => ({ setAgentModel: mocks.setModel }),
@@ -54,7 +55,12 @@ vi.mock("@/stores/session-store", () => {
               backgroundWork: { count: mocks.backgroundCount },
               model: "gpt-test",
               labels: { "paseo.role": mocks.role },
-              runtimeInfo: { extra: { paseoLeadRuntimeStatus: mocks.runtime } },
+              runtimeInfo: {
+                extra: {
+                  paseoLeadRuntimeStatus: mocks.runtime,
+                  paseoLeadLoginRequired: mocks.loginRequired,
+                },
+              },
               status: mocks.status,
               turn: { phase: "idle" },
               pendingPermissions: [],
@@ -108,18 +114,22 @@ beforeEach(() => {
   mocks.runtime = "legacy-unisolated";
   mocks.supported = true;
   mocks.stagedSwitch = false;
+  mocks.loginRequired = false;
   mocks.setModel.mockReset().mockResolvedValue(undefined);
   mocks.error.mockReset();
 });
 afterEach(cleanup);
 describe("lead migration entry", () => {
-  it("opens a reviewed same-provider successor, not an in-place setting change", () => {
+  it("keeps legacy leads free of migration prompts", () => {
     show();
-    fireEvent.click(screen.getByText("defaultAssistant.isolationAction"));
-    expect(screen.getByText("preview:codex:isolation")).toBeTruthy();
+    expect(screen.queryByText("defaultAssistant.isolationAction")).toBeNull();
+    expect(screen.queryByText("defaultAssistant.managedLoginRequired")).toBeNull();
     expect(mocks.setModel).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText("preview:codex:isolation"));
-    expect(screen.queryByText("preview:codex:isolation")).toBeNull();
+  });
+  it("only explains a confirmed missing managed login", () => {
+    mocks.loginRequired = true;
+    show();
+    expect(screen.getByText("defaultAssistant.managedLoginRequired")).toBeTruthy();
     expect(mocks.setModel).not.toHaveBeenCalled();
   });
   it("routes legacy model selection to review, and another provider still gets its own review", () => {
@@ -135,7 +145,7 @@ describe("lead migration entry", () => {
     mocks.status = "running";
     show();
     expect(screen.queryByText("preview:codex:isolation")).toBeNull();
-    fireEvent.click(screen.getByText("defaultAssistant.isolationAction"));
+    fireEvent.click(screen.getByText("codex"));
     expect(mocks.error).toHaveBeenCalledWith("defaultAssistant.handoffWaitIdle");
     expect(screen.queryByText("preview:codex:isolation")).toBeNull();
   });

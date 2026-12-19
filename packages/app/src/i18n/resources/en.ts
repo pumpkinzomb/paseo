@@ -4892,10 +4892,8 @@ export const en = {
       "Create a coordinator or choose an existing lead to pin on this device. The conversation lives on one host and can include linked leads from other hosts.",
     coordinatorName: "Coordinator name",
     existingLead: "Choose an existing lead",
-    isolationNotice:
-      "This lead still uses its original Codex settings. Continue in a new managed lead segment while preserving this conversation.",
-    isolationAction: "Continue with managed lead settings",
-    isolationChooseModel: "Select a model to continue in the independent lead runtime.",
+    managedLoginRequired:
+      "Sign in to Codex for Neko Agent. This conversation will use your existing settings until then.",
     isolationTitle: "Move to managed lead settings",
     isolationPreviewNotice:
       "After you confirm, Neko Agent opens the new independent segment automatically. The original messages stay in this conversation; only the reviewed context below is carried forward.",

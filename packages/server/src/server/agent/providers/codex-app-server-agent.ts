@@ -15,6 +15,7 @@ import {
   verifyAvatarReactionVersion,
 } from "./codex/avatar-reaction.js";
 import {
+  ManagedLeadLoginRequired,
   codexLeadEnvironment,
   CodexLeadRuntimeSchema,
   resolveCodexLeadRuntime,
@@ -94,7 +95,7 @@ import { runProviderRefreshActivity } from "../provider-refresh-deadline.js";
 import type { Logger } from "pino";
 
 import type { ChildProcess, ChildProcessWithoutNullStreams } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -403,6 +404,7 @@ interface CodexAppServerProcessPort {
 }
 
 interface CodexAppServerAgentDeps {
+  openManagedLead?: (config: AgentSessionConfig) => Promise<CodexAppServerAgentSession>;
   images?: AgentLaunchContext["images"];
   leadRuntime?: CodexLeadRuntime;
   leadRuntimeStatus?: "isolated" | "legacy-unisolated";
@@ -2623,6 +2625,41 @@ async function projectCodexThreadHistory(
   }
 }
 
+function usesDefaultLeadAccount(environment: Record<string, string>) {
+  return (
+    !environment[ACCOUNT_PROFILE_ENV] &&
+    !environment.OPENAI_API_KEY &&
+    !environment.CODEX_API_KEY &&
+    !environment.OPENAI_BASE_URL
+  );
+}
+
+async function readIdleLead(client: CodexAppServerClient, id: string) {
+  const result = z
+    .object({
+      thread: z.object({
+        id: z.literal(id),
+        path: z.string().min(1),
+        modelProvider: z.string(),
+        status: z.object({ type: z.literal("idle") }),
+      }),
+    })
+    .safeParse(await client.request("thread/read", { threadId: id, includeTurns: false }, 10000));
+  if (!result.success || !path.isAbsolute(result.data.thread.path)) return null;
+  const history = await readCodexThreadHistory(client, id, { readLatestTurn: true });
+  if (!history.status || history.status === "running") return null;
+  // Compare the ordered native items without retaining three transcripts in memory.
+  const digest = createHash("sha256");
+  let count = 0;
+  for await (const row of history.rows) {
+    if (!row.turnId) return null;
+    digest.update(JSON.stringify([row.turnId, row.item]));
+    count++;
+  }
+  if (!count) return null;
+  return { ...result.data.thread, digest: digest.digest("hex"), status: history.status };
+}
+
 export async function forkCodexThread(
   client: CodexAppServerClientLike,
   params: CodexThreadForkParams,
@@ -4080,7 +4117,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   private readonly config: AgentSessionConfig;
   private readonly instructionSnapshot: CodexInstructionSnapshot;
   private supportsInstructionSnapshots = false;
-  private readonly asyncQuestions: CodexAsyncQuestions;
+  private asyncQuestions: CodexAsyncQuestions;
   private readonly codexHome: string;
   private currentMode: string;
   private hasWorkflowModeOverride: boolean;
@@ -4120,6 +4157,8 @@ export class CodexAppServerAgentSession implements AgentSession {
   /** Client-tagged prompts of the active turn, in submission order, waiting for their provider echo. */
   private pendingSubmissions: PendingSubmission[] = [];
   private cachedRuntimeInfo: AgentRuntimeInfo | null = null;
+  private managedLoginRequired = false;
+  private retryManagedAfter = 0;
   /** The tier the options ask for; `serviceTier` is what the current model can honor. */
   private requestedServiceTier: string | null = null;
   private speedModels: CodexModel[] = [];
@@ -4990,6 +5029,161 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
+  private async leadAccount() {
+    if (!this.client) return null;
+    const result = z
+      .object({
+        account: z.object({
+          type: z.literal("chatgpt"),
+          email: z.string().trim().min(1),
+          accountId: z.string().nullish(),
+          workspaceId: z.string().nullish(),
+        }),
+      })
+      .safeParse(await this.client.request("account/read", { refreshToken: false }, 5000));
+    if (!result.success) return null;
+    const { email, accountId, workspaceId } = result.data.account;
+    return JSON.stringify([email.toLowerCase(), accountId, workspaceId]);
+  }
+
+  private async forkIdleLead({
+    candidate,
+    client,
+    id,
+    model,
+    idle,
+  }: {
+    candidate: CodexAppServerAgentSession;
+    client: CodexAppServerClient;
+    id: string;
+    model: string;
+    idle: () => boolean;
+  }) {
+    const target = candidate.client;
+    const runtime = candidate.deps.leadRuntime;
+    if (!target || !runtime) return false;
+    const source = await readIdleLead(client, id);
+    if (!source || !idle()) return false;
+    const { params } = candidate.buildThreadStartRequest(model);
+    // Codex forks the original rollout, including compacted context. Never reconstruct
+    // the conversation from UI text, or reuse an authorization from a previous turn.
+    // A failed fork may already have created a native thread. Don't repeat it on each message.
+    this.retryManagedAfter = Number.POSITIVE_INFINITY;
+    const fork = await forkCodexThread(target, {
+      ...params,
+      threadId: id,
+      path: source.path,
+      excludeTurns: true,
+    });
+    const next = fork.thread.id;
+    if (!next || next === id || fork.thread.forkedFromId !== id) return false;
+    try {
+      if (
+        fork.cwd !== runtime.cwd ||
+        fork.model !== model ||
+        fork.modelProvider !== source.modelProvider
+      )
+        return false;
+      const [copy, latest] = await Promise.all([
+        readIdleLead(target, next),
+        readIdleLead(client, id),
+      ]);
+      const matches = (thread: typeof copy): thread is NonNullable<typeof copy> =>
+        thread !== null &&
+        thread.digest === source.digest &&
+        thread.status === source.status &&
+        thread.modelProvider === source.modelProvider;
+      if (
+        !matches(copy) ||
+        !matches(latest) ||
+        copy.path === source.path ||
+        latest.path !== source.path ||
+        !path
+          .normalize(copy.path)
+          .startsWith(path.join(runtime.codexHome, "sessions") + path.sep) ||
+        !idle() ||
+        candidate.getPendingPermissions().length
+      )
+        return false;
+      candidate.rememberResolvedSandboxPolicy(fork);
+      candidate.asyncQuestions = new CodexAsyncQuestions(this.asyncQuestions.serialize());
+      candidate.currentThreadId = next;
+      candidate.savedThreadId = next;
+      candidate.instructionSnapshot.recordNewThread(next);
+      candidate.historyIndexed = false;
+      candidate.background.changed(next);
+      return true;
+    } finally {
+      if (candidate.savedThreadId !== next) {
+        await target
+          .request("thread/archive", { threadId: next }, 5000)
+          .catch(() => this.logger.warn("Failed to archive an unverified Codex continuation"));
+      }
+    }
+  }
+
+  async prepareManagedLead(): Promise<AgentSession | null> {
+    const open = this.deps.openManagedLead;
+    const id = this.savedCurrentThreadId();
+    const client = this.client;
+    const model = this.config.model;
+    if (
+      !open ||
+      !id ||
+      !client ||
+      !model ||
+      this.deps.customCodexConfig ||
+      this.config.detachedLeadProjectCwd ||
+      this.config.internal ||
+      this.deps.leadRuntimeStatus !== "legacy-unisolated" ||
+      Date.now() < this.retryManagedAfter
+    )
+      return null;
+    const idle = () =>
+      !this.closed &&
+      this.client === client &&
+      this.currentThreadId === id &&
+      !this.pendingForegroundStart &&
+      !this.activeForegroundTurnId &&
+      !this.nativeVoice.isActive &&
+      !this.currentTurnId &&
+      !this.runningShellTurnIds.size &&
+      !this.getPendingPermissions().length;
+    if (!idle()) return null;
+    this.retryManagedAfter = Date.now() + 60_000;
+    let candidate: CodexAppServerAgentSession | undefined;
+    try {
+      const account = await this.leadAccount();
+      if (!account) return null;
+      candidate = await open({ ...this.config, modeId: this.currentMode });
+      this.managedLoginRequired = false;
+      this.cachedRuntimeInfo = null;
+      const runtime = candidate.deps.leadRuntime;
+      if (
+        !candidate.client ||
+        !runtime ||
+        runtime.accountProfile ||
+        !idle() ||
+        (await candidate.leadAccount()) !== account
+      )
+        return null;
+      if (!(await this.forkIdleLead({ candidate, client, id, model, idle }))) return null;
+      const ready = candidate;
+      candidate = undefined;
+      return ready;
+    } catch (error) {
+      this.managedLoginRequired = error instanceof ManagedLeadLoginRequired;
+      this.cachedRuntimeInfo = null;
+      this.logger.info(
+        { loginRequired: this.managedLoginRequired },
+        "Keeping current Codex lead after managed continuation was unavailable",
+      );
+      return null;
+    } finally {
+      await candidate?.close().catch(() => {});
+    }
+  }
+
   private async ensureThreadLoaded(): Promise<void> {
     if (!this.client || !this.currentThreadId) return;
     // Paseo reads history only when it replays it; the resume response needs no turns.
@@ -5693,6 +5887,7 @@ export class CodexAppServerAgentSession implements AgentSession {
               ...(this.resolvedCollaborationMode
                 ? { collaborationMode: this.resolvedCollaborationMode.name }
                 : {}),
+              ...(this.managedLoginRequired ? { paseoLeadLoginRequired: true } : {}),
               ...(this.deps.leadRuntimeStatus
                 ? { paseoLeadRuntimeStatus: this.deps.leadRuntimeStatus }
                 : {}),
@@ -9849,7 +10044,7 @@ export class CodexAppServerAgentClient implements AgentClient {
     config: AgentSessionConfig,
     launchContext?: AgentLaunchContext,
     options?: AgentCreateSessionOptions,
-  ): Promise<AgentSession> {
+  ): Promise<CodexAppServerAgentSession> {
     // Internal helpers are never resumable in Paseo, including when a caller
     // omitted persistence options. Keep their native Codex history ephemeral.
     const ephemeral = config.internal === true || options?.persistSession === false;
@@ -9957,6 +10152,12 @@ export class CodexAppServerAgentClient implements AgentClient {
       async () => spawn(),
       {
         ...this.sessionDeps(environment),
+        ...(scope.status === "legacy-unisolated" && usesDefaultLeadAccount(environment)
+          ? {
+              openManagedLead: (config: AgentSessionConfig) =>
+                this.createSession(config, launchContext),
+            }
+          : {}),
         images: launchContext?.images,
         ...(namedAccount ? { openAvatarReaction: undefined } : {}),
         environment,

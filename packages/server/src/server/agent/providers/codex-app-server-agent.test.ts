@@ -1947,6 +1947,114 @@ process.stdin.on("data", (chunk) => {
 }
 
 describe("Codex app-server provider", () => {
+  test.each(["ok", "signed-out", "different", "partial", "busy", "paged"])(
+    "managed lead continuation %s",
+    async (scenario) => {
+      const root = await mkdtemp(path.join(tmpdir(), "neko-lead-fork-"));
+      const paths = await codexLeadRuntimePaths(root);
+      const account = { type: "chatgpt", email: "owner@example.test" };
+      const model = createConfig().model;
+      const read = (target: boolean) => ({
+        thread: {
+          id: target ? "next" : "old",
+          historyMode: scenario === "paged" ? "paginated" : "legacy",
+          modelProvider: "openai",
+          path: target ? path.join(paths.codexHome, "sessions", "new.jsonl") : "/old/session.jsonl",
+          status: { type: scenario === "busy" ? "active" : "idle" },
+          turns: [
+            {
+              id: "one",
+              status: "completed",
+              items:
+                target && scenario === "partial"
+                  ? []
+                  : [{ type: "agentMessage", text: "prior answer" }],
+            },
+          ],
+        },
+      });
+      const pages = {
+        "thread/items/list": () => ({
+          data: [{ turnId: "one", item: { type: "agentMessage", text: "prior answer" } }],
+          nextCursor: null,
+        }),
+        "thread/turns/list": () => ({ data: [{ status: "completed" }] }),
+      };
+      const old = createFakeCodexAppServer({
+        ...pages,
+        "account/read": () => ({ account }),
+        "thread/read": () => read(false),
+      });
+      const targetAccount =
+        scenario === "different" ? { ...account, email: "other@example.test" } : account;
+      const next = createFakeCodexAppServer({
+        "account/read": () => ({ account: scenario === "signed-out" ? null : targetAccount }),
+        ...pages,
+        "thread/archive": () => ({}),
+        "thread/read": () => read(true),
+        "thread/fork": () => ({
+          thread: { id: "next", forkedFromId: "old" },
+          model,
+          modelProvider: "openai",
+          cwd: paths.cwd,
+          approvalPolicy: "on-request",
+          approvalsReviewer: null,
+          sandbox: { type: "workspaceWrite" },
+          serviceTier: null,
+        }),
+      });
+      const children = [old.child, next.child];
+      const provider = new CodexAppServerAgentClient(createTestLogger(), undefined, {
+        leadRuntimePaseoHome: root,
+        appServerProcess: createFakeCodexAppServerProcess(() => children.shift()!),
+      });
+      const internals = castInternals<{
+        goalsEnabledPromise: Promise<boolean>;
+        autoReviewEnabledPromise: Promise<boolean>;
+      }>(provider);
+      internals.goalsEnabledPromise = Promise.resolve(false);
+      internals.autoReviewEnabledPromise = Promise.resolve(false);
+      const source = await provider.resumeSession(
+        { sessionId: "old" },
+        createConfig({ instructionProfile: "paseo-lead", cwd: "/work/project" }),
+      );
+      let result: AgentSession | null | undefined;
+      try {
+        expect(children).toHaveLength(1);
+        result = await source.prepareManagedLead?.();
+        expect(source.describePersistence()?.sessionId).toBe("old");
+        expect(next.requests().filter((x) => x.method === "thread/fork")).toHaveLength(
+          ["ok", "partial", "paged"].includes(scenario) ? 1 : 0,
+        );
+        expect(
+          [...next.requests(), ...old.requests()].some(
+            (x) => x.method === "turn/start" || x.method === "thread/start",
+          ),
+        ).toBe(false);
+        expect(next.requests().filter((x) => x.method === "thread/archive")).toHaveLength(
+          scenario === "partial" ? 1 : 0,
+        );
+        if (scenario === "ok" || scenario === "paged") {
+          expect(result?.describePersistence()).toMatchObject({
+            sessionId: "next",
+            metadata: {
+              paseoLeadRuntimeStatus: "isolated",
+              paseoLeadRuntime: { projectCwd: "/work/project" },
+            },
+          });
+        } else {
+          expect(result).toBeNull();
+          expect(Boolean((await source.getRuntimeInfo()).extra?.paseoLeadLoginRequired)).toBe(
+            scenario === "signed-out",
+          );
+        }
+      } finally {
+        await result?.close();
+        await source.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
   test.each([false, true])(
     "checks the isolated default Lead account before create or send (starts signed in: %s)",
     async (startsSignedIn) => {

@@ -664,6 +664,67 @@ function instructionPluginSessions(instructions: () => string[]): PluginSessions
   };
 }
 
+test.each(["success", "unavailable", "worker", "write-failed"])(
+  "managed lead continuation dispatch %s",
+  async (scenario) => {
+    const cwd = mkdtempSync(join(tmpdir(), "managed-lead-dispatch-"));
+    const config = { provider: "codex", cwd };
+    const storage = new AgentStorage(join(cwd, "agents"), logger);
+    const next = new (class extends TestAgentSession {
+      override async getRuntimeInfo() {
+        return { ...(await super.getRuntimeInfo()), extra: { paseoLeadRuntimeStatus: "isolated" } };
+      }
+    })(config);
+    const source = new (class extends TestAgentSession {
+      override async getRuntimeInfo() {
+        return {
+          ...(await super.getRuntimeInfo()),
+          extra: { paseoLeadRuntimeStatus: "legacy-unisolated" },
+        };
+      }
+      prepareManagedLead = vi.fn(async () => (scenario === "unavailable" ? null : next));
+    })(config);
+    const oldTurn = vi.spyOn(source, "startTurn");
+    const newTurn = vi.spyOn(next, "startTurn");
+    const client = new (class extends TestAgentClient {
+      override async createSession() {
+        return source;
+      }
+    })();
+    const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+    const agent = await manager.createAgent(config, undefined, {
+      workspaceId: "workspace",
+      labels: { "paseo.role": scenario === "worker" ? "worker" : "assistant" },
+    });
+    try {
+      await manager.flush();
+      expect(source.prepareManagedLead).not.toHaveBeenCalled();
+      if (scenario === "write-failed") {
+        const apply = storage.applySnapshot.bind(storage);
+        vi.spyOn(storage, "applySnapshot").mockImplementation(async (snapshot, options) => {
+          if (snapshot.session === next) throw Error("disk full");
+          return apply(snapshot, options);
+        });
+      }
+      await manager.runAgent(agent.id, "next question", { clientMessageId: "owner-question" });
+      await manager.flush();
+      const moved = scenario === "success";
+      expect(source.prepareManagedLead).toHaveBeenCalledTimes(scenario === "worker" ? 0 : 1);
+      expect(oldTurn).toHaveBeenCalledTimes(moved ? 0 : 1);
+      expect(newTurn).toHaveBeenCalledTimes(moved ? 1 : 0);
+      const saved = await storage.get(agent.id);
+      expect(saved?.persistence?.sessionId).toBe(moved ? next.id : source.id);
+      if (moved)
+        expect(saved?.previousSessions).toContainEqual(
+          expect.objectContaining({ sessionId: source.id }),
+        );
+    } finally {
+      await manager.closeAgent(agent.id);
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+);
+
 test("OpenCode persistence excludes launch-only instructions from storage and clients", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-plugin-persistence-"));
   const harness = new V2Harness();
