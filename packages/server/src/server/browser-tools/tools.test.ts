@@ -905,6 +905,23 @@ describe("registerBrowserTools", () => {
     });
   });
 
+  test("requests an explicit side reveal and reports the verified placement", async () => {
+    const harness = new BrowserToolHarness();
+    const payload = snapshotPayload();
+    if (payload.result.command !== "snapshot") throw Error("snapshot expected");
+    payload.result.shownBeside = true;
+    harness.broker.setResponse(payload);
+    const response = await harness.execute("browser_snapshot", {
+      browserId: BROWSER_ID,
+      showBeside: true,
+    });
+    expect(harness.broker.calls[0]?.command).toEqual({
+      command: "snapshot",
+      args: { browserId: BROWSER_ID, showBeside: true },
+    });
+    expect(JSON.stringify(response.content)).toContain("Right panel selected.");
+  });
+
   test("snapshot rejects calls without a browser id", () => {
     const harness = new BrowserToolHarness();
 

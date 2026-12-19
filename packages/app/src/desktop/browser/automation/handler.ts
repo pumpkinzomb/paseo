@@ -1,3 +1,8 @@
+import {
+  browserIsBeside,
+  showBrowserBeside,
+  revealExistingWorkspaceBrowserPage,
+} from "../workspace-navigation";
 import { collectAllTabs, useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { publishChatBrowserPreview } from "@/browser-chat-preview/store";
 import { clearBrowserAutomationPointer, showBrowserAutomationPointer } from "./pointer";
@@ -431,6 +436,28 @@ async function handleBrowserAutomationRequest(params: {
     executeAutomationCommand,
     readHostBrowserRouting,
   });
+  if (
+    payload.ok &&
+    payload.result.command === "snapshot" &&
+    request.command.command === "snapshot" &&
+    serverId &&
+    request.workspaceId &&
+    payload.result.browserId === request.command.args.browserId
+  ) {
+    const workspaceKey = buildWorkspaceTabPersistenceKey({
+      serverId,
+      workspaceId: request.workspaceId,
+    });
+    if (workspaceKey) {
+      const id = payload.result.browserId;
+      if (
+        request.command.args.showBeside &&
+        useWorkspaceLayoutStore.getState().layoutMode === "split-panes"
+      )
+        revealExistingWorkspaceBrowserPage(workspaceKey, id);
+      payload.result = { ...payload.result, shownBeside: browserIsBeside(workspaceKey, id) };
+    }
+  }
   client.sendBrowserAutomationExecuteResponse({
     type: "browser.automation.execute.response",
     payload,
@@ -630,7 +657,13 @@ async function openBrowserTabForRequest(params: {
   return {
     requestId: request.requestId,
     ok: true,
-    result: { command: "new_tab", browserId, workspaceId, url },
+    result: {
+      command: "new_tab",
+      browserId,
+      workspaceId,
+      url,
+      shownBeside: Boolean(command.args.url) && showBrowserBeside(workspaceKey, browserId),
+    },
   };
 }
 
@@ -864,7 +897,10 @@ async function openSharedBrowserTabForRequest(params: {
     routingServerId: preview?.serverId,
   });
   const layout = useWorkspaceLayoutStore.getState();
-  const explorerPaneId = preview ? layout.ensureExplorerSidebar(workspaceKey) : null;
+  const beside =
+    Boolean(preview || (request.agentId && command.args.url)) &&
+    layout.layoutMode === "split-panes";
+  const explorerPaneId = beside ? layout.ensureExplorerSidebar(workspaceKey) : null;
   const target = { kind: "browser" as const, browserId };
   const placement = explorerPaneId ? { mode: "pane" as const, paneId: explorerPaneId } : undefined;
   const tabId = layout.openTab({ workspaceKey, target, intent: "background", placement });
@@ -909,14 +945,11 @@ async function openSharedBrowserTabForRequest(params: {
     }
   }
 
-  if (preview) {
-    layout.showExplorerSidebar(workspaceKey);
-    layout.openTab({ workspaceKey, target, intent: "reveal", placement });
-  }
+  const shownBeside = beside && showBrowserBeside(workspaceKey, browserId);
   return {
     requestId: request.requestId,
     ok: true,
-    result: { command: "new_tab", browserId, workspaceId, url: normalizedUrl },
+    result: { command: "new_tab", shownBeside, browserId, workspaceId, url: normalizedUrl },
   };
 }
 

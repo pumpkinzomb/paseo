@@ -128,7 +128,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Create browser tab",
       description:
-        "Open a background browser tab in the isolated agent browser, or pass profile: shared for the workspace browser. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
+        "Open a browser tab beside the conversation on desktop. The agent profile is isolated. Pass profile: shared for the workspace browser. To show an existing tab on the right without reloading it, use browser_snapshot with showBeside: true and its browserId. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
       inputSchema: {
         profile: BrowserProfileInput,
         url: BrowserNewTabUrlInputSchema.optional().describe(
@@ -185,15 +185,22 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
         "Read page content or status first with this structured snapshot (visible text, headings, and controls). Use the selected browserId from browser_new_tab or browser_list_tabs. If the page is blank or expected content is missing, use browser_logs or browser_wait on that same tab, then take a fresh snapshot. Refs expire when the page changes; a text-only page may have no refs.",
       inputSchema: {
         browserId: BrowserAutomationBrowserIdSchema,
+        showBeside: z
+          .boolean()
+          .optional()
+          .describe(
+            "Only when asked to show this page beside the conversation, move the existing tab to the right without reloading. Omit for ordinary reads.",
+          ),
       },
     },
-    async ({ browserId }) =>
+    async ({ browserId, showBeside }) =>
       executeWorkspaceBrowserTool(options, {
         browserId,
         command: {
           command: "snapshot",
           args: {
             browserId,
+            ...(showBeside ? { showBeside: true } : {}),
           },
         },
       }),
@@ -923,16 +930,22 @@ function summarizeBrowserSuccess(
     );
   }
 
+  let placement = "";
+  if ("shownBeside" in payload.result && payload.result.shownBeside !== undefined) {
+    placement = payload.result.shownBeside
+      ? " Right panel selected."
+      : " Right panel not selected.";
+  }
   if (payload.result.command === "new_tab") {
     return withDialogs(
-      `Created browser tab browserId=${payload.result.browserId} url=${payload.result.url} on ${payload.result.browserHost.label}. Use this browserId for tab-scoped browser tools.`,
+      `Created browser tab browserId=${payload.result.browserId} url=${payload.result.url} on ${payload.result.browserHost.label}. Use this browserId for tab-scoped browser tools.${placement}`,
     );
   }
 
   if (payload.result.command === "snapshot") {
     return withDialogs(
       [
-        `Snapshot captured ${payload.result.stats.nodeCount} node${payload.result.stats.nodeCount === 1 ? "" : "s"} with ${payload.result.stats.refCount} ref${payload.result.stats.refCount === 1 ? "" : "s"}.`,
+        `Snapshot captured ${payload.result.stats.nodeCount} node${payload.result.stats.nodeCount === 1 ? "" : "s"} with ${payload.result.stats.refCount} ref${payload.result.stats.refCount === 1 ? "" : "s"}.${placement}`,
         `Title: ${payload.result.title || "Untitled"}`,
         `URL: ${payload.result.url}`,
         "",

@@ -94,7 +94,7 @@ export const BrowserAutomationNewTabCommandSchema = z.object({
 
 export const BrowserAutomationSnapshotCommandSchema = z.object({
   command: z.literal("snapshot"),
-  args: BrowserAutomationTabTargetSchema,
+  args: BrowserAutomationTabTargetSchema.extend({ showBeside: z.boolean().optional() }),
 });
 
 export const BrowserAutomationClickCommandSchema = z.object({
@@ -281,6 +281,7 @@ export const BrowserAutomationListTabsResultSchema = z.object({
 });
 
 export const BrowserAutomationNewTabResultSchema = z.object({
+  shownBeside: z.boolean().optional(),
   command: z.literal("new_tab"),
   browserId: BrowserAutomationBrowserIdSchema,
   workspaceId: z.string().min(1),
@@ -296,6 +297,7 @@ export const BrowserAutomationSnapshotStatsSchema = z.object({
 });
 
 export const BrowserAutomationSnapshotResultSchema = z.object({
+  shownBeside: z.boolean().optional(),
   command: z.literal("snapshot"),
   browserId: BrowserAutomationBrowserIdSchema,
   workspaceId: z.string().min(1).optional(),

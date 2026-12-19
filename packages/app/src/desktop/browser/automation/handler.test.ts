@@ -527,9 +527,11 @@ describe("mountBrowserAutomationHandler", () => {
         target: { kind: "browser", browserId: result.browserId },
       }),
     ]);
-    // Workspaces keep a stable hidden explorer companion pane at the root
-    // (see "retain workspace explorer pane"), so the root is a group and the
-    // draft/browser tabs land in the "main" pane, not at the root directly.
+    expect(result.shownBeside).toBe(true);
+    const sidebar =
+      useWorkspaceLayoutStore.getState().explorerSidebarPaneIdByWorkspace[workspaceKey]!;
+    expect(findPaneById(layout!.root, sidebar)?.focusedTabId).toBe(openedTabs[0]?.tabId);
+    expect(findPaneById(layout!.root, sidebar)?.hidden).not.toBe(true);
     if (!layout) {
       throw new Error("Expected workspace layout");
     }
@@ -556,6 +558,56 @@ describe("mountBrowserAutomationHandler", () => {
         command: { command: "list_tabs", args: {} },
       },
     ]);
+  });
+
+  test("only explicit showBeside moves a shared Google login tab back without another page load", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    const workspaceKey = buildWorkspaceTabPersistenceKey({
+      serverId: "server-1",
+      workspaceId: "wks_workspace_a",
+    })!;
+    const store = useWorkspaceLayoutStore.getState();
+    store.openTab({ workspaceKey, target: { kind: "draft", draftId: "chat" }, intent: "reveal" });
+    browser.mount({ serverId: "server-1" });
+    const url = "https://console.cloud.google.com/projectselector2/home/dashboard";
+    browser.receive(browserNewTabRequest({ url }));
+    await vi.waitFor(() => expect(browser.client.sentResponses).toHaveLength(1));
+    const { browserId } = newTabResultFrom(browser.client.payloadAt(0), url);
+    const original = workspaceBrowserTabs(workspaceKey, browserId)[0]!;
+    store.moveTabToPane(workspaceKey, original.tabId, "main");
+    browser.browser.response = {
+      requestId: "snap",
+      ok: true,
+      result: {
+        command: "snapshot",
+        browserId,
+        title: "Sign in",
+        url: "https://accounts.google.com/",
+        format: "aria-yaml",
+        snapshot: "",
+        truncated: false,
+        stats: { nodeCount: 0, refCount: 0, textLength: 0 },
+      },
+    };
+    for (const showBeside of [false, true]) {
+      browser.receive({
+        ...browserNewTabRequest(),
+        requestId: "snap-" + showBeside,
+        command: { command: "snapshot", args: { browserId, showBeside } },
+      });
+      const i = showBeside ? 2 : 1;
+      await vi.waitFor(() => expect(browser.client.sentResponses).toHaveLength(i + 1));
+      expect(browser.client.payloadAt(i)).toMatchObject({
+        ok: true,
+        result: { shownBeside: showBeside },
+      });
+      expect(store.getTabDestination(workspaceKey, original.tabId)).toMatchObject({
+        host: showBeside ? "explorer" : "main",
+      });
+    }
+    expect(workspaceBrowserTabs(workspaceKey, browserId)).toHaveLength(1);
+    expect(browser.resident.ensuredWebviews).toHaveLength(1);
+    browser.unmount();
   });
 
   test("a linked Lead preview uses its host partition and stays beside the requesting chat", async () => {
@@ -1168,6 +1220,7 @@ describe("mountBrowserAutomationHandler", () => {
 
     const result = newTabResultFrom(browser.client.payloadAt(0), "http://localhost:5173");
     expect(preparedServers).toEqual(["remote-1"]);
+    expect(result.shownBeside).toBe(true);
     expect(useBrowserStore.getState().browsersById[result.browserId]?.agentScopeKey).toBeDefined();
     expect(browser.browser.agentProfiles).toEqual([
       expect.objectContaining({ serverId: "remote-1", networkMode: "remote-loopback" }),

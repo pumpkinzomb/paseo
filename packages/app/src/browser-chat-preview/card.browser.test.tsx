@@ -104,6 +104,14 @@ it("shows a live preview only in the owning chat and opens the existing backgrou
       expect(current.focusedPaneId).toBe("main");
     };
     checkPlacement();
+    const tabId = tabs()[0]!.tabId;
+    useWorkspaceLayoutStore.getState().moveTabToPane(workspaceKey, tabId, "main");
+    expect(useWorkspaceLayoutStore.getState().getTabDestination(workspaceKey, tabId)).toMatchObject(
+      { host: "main" },
+    );
+    await act(() => card.click());
+    checkPlacement();
+    expect(tabs().map((tab) => tab.tabId)).toEqual([tabId]);
     useWorkspaceLayoutStore.getState().hideExplorerSidebar(workspaceKey);
     const originalCard = host.querySelector("[data-testid=browser-chat-preview]");
     await act(() => {
