@@ -1,0 +1,205 @@
+import { z } from "zod";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { AssistantConversation } from "@getpaseo/protocol/messages";
+
+const id = z.string().regex(/^[0-9a-f]{64}$/);
+const label = z.string().max(1000);
+export const calendarList = z.object({
+  status: z.literal("ready"),
+  calendars: z.array(z.object({ id, name: label, account: label })),
+});
+export const googleList = calendarList.extend({ accounts: z.array(label), failed: z.array(label) });
+const eventSchema = z.object({
+  id,
+  title: label,
+  calendar: id,
+  allDay: z.boolean(),
+  start: z.number(),
+  end: z.number(),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+export const calendarResult = z.object({
+  status: z.literal("ready"),
+  partial: z.boolean(),
+  events: z.array(eventSchema).max(500),
+});
+export const agendaPrefs = z.object({
+  calendars: z.array(id).max(128),
+  google: z.array(id).max(128).default([]),
+  history: z.boolean(),
+  done: z.array(z.string().max(360)).max(500),
+});
+export type AgendaPrefs = z.infer<typeof agendaPrefs>;
+export type CalendarOption = z.infer<typeof calendarList>["calendars"][number];
+type Event = z.infer<typeof eventSchema>;
+export function organizeEvents(input: Event[], selection: string[], now: number) {
+  const selected = new Set(selection);
+  const unique = new Map<string, Event>();
+  for (const event of input) {
+    if (!selected.has(event.calendar) || event.end <= now || event.end <= event.start) continue;
+    if (!unique.has(event.id)) unique.set(event.id, event);
+  }
+  const events = [...unique.values()].sort((a, b) => a.start - b.start);
+  return events.map((event) => ({
+    id: event.id,
+    title: event.title,
+    day: event.day,
+    calendar: event.calendar,
+    allDay: event.allDay,
+    start: event.start,
+    end: event.end,
+    conflict:
+      !event.allDay &&
+      events.some(
+        (other) =>
+          !other.allDay && other !== event && other.start < event.end && event.start < other.end,
+      ),
+  }));
+}
+
+export interface Message {
+  id: string;
+  at: number;
+  text: string;
+  assistant: boolean;
+}
+export interface Commitment extends Message {
+  due: string;
+  topic: string;
+}
+export function dayKey(date: Date) {
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
+}
+const explicit =
+  /(?:^|\s)(?:(20\d\d)[./-]|(20\d\d)년\s*)?(\d{1,2})(?:월\s*|[./-])(\d{1,2})일?(?!\d)/u;
+const relative = /오늘|내일|모레|\b(?:today|tomorrow|tonight)\b/iu;
+function dateOf(text: string, at: number) {
+  const date = new Date(at);
+  const fixed = text.match(explicit);
+  if (fixed) {
+    const [, year, localYear, m, d] = fixed;
+    const y = Number(year || localYear || date.getFullYear());
+    const target = new Date(y, Number(m) - 1, Number(d));
+    if (target.getDate() !== Number(d) || target.getMonth() !== Number(m) - 1) return null;
+    if (!year && !localYear && date.getMonth() === 11 && target.getMonth() === 0)
+      target.setFullYear(y + 1);
+    return dayKey(target);
+  }
+  const when = text.match(relative)?.[0];
+  if (!when) return null;
+  let offset = 0;
+  if (when === "모레") offset = 2;
+  if (/내일|tomorrow/iu.test(when)) offset = 1;
+  date.setDate(date.getDate() + offset);
+  return dayKey(date);
+}
+const closed =
+  /완료(?:했|함|됨)|취소(?:했|함|됨)|마쳤|보냈어|처리했|제출했|회신했|\b(?:completed|cancelled|canceled|already sent|submitted)\b/iu;
+const promised =
+  /해야|까지|할게|할께|하겠습|드릴게|보낼게|약속했|마감|\b(?:i will|i’ll|i'll|i need to|i have to|due by|deadline)\b/iu;
+const action =
+  /자료|보고서|문서|회의|미팅|제출|공유|검토|회신|메일|발송|예약|확인|신청|준비|연락|전달|배포|업데이트|\b(?:send|submit|reply|review|report|slides|prepare|meeting|proposal|confirm|book|share|call|deploy)\b/iu;
+const ignore =
+  /[?\n\r？"“”<>]|https?:|@|비밀번호|계좌|토큰|암호|주소|카드번호|password|secret|token|key\s*[:=]|sk-|ghp_|\d{7,}|미정|가능하면|할까|안\s*했|못\s*했|하지\s*마|아직|(?:\bmaybe|\bif|\bmight|\bnot)\b/iu;
+function topicOf(text: string) {
+  return text
+    .toLowerCase()
+    .replace(explicit, " ")
+    .replace(relative, " ")
+    .replace(
+      /까지|내가|제가|우리|오늘|이미|오전|오후|\d+시(?:\s*\d+분)?|(?:을|를|은|는|에|도)(?=\s)|\b(?:i|will|already|the|a|by|tomorrow|completed|canceled|cancelled)\b/gu,
+      " ",
+    )
+    .replace(
+      /(?:완료|취소|처리|마쳤|보냈|보낼|할게|했어|하겠|해야|드릴게|했습|할께|할래|했음).*$/u,
+      "",
+    )
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+export function commitments(input: Message[], done: string[], now: number) {
+  const tasks = new Map<string, Commitment>();
+  const today = dayKey(new Date(now));
+  const dismissed = new Set(done);
+  for (const message of [...input].sort((a, b) => a.at - b.at)) {
+    const text = message.text.trim();
+    if (
+      !Number.isFinite(message.at) ||
+      message.at > now ||
+      text.length > 220 ||
+      ignore.test(text) ||
+      !action.test(text)
+    )
+      continue;
+    const topic = topicOf(text);
+    if (topic.length < 4) continue;
+    if (closed.test(text)) {
+      tasks.delete(topic);
+      continue;
+    }
+    const due = dateOf(text, message.at);
+    if (!due || !promised.test(text)) continue;
+    tasks.set(topic, { ...message, topic, due });
+  }
+  return [...tasks.values()]
+    .filter((task) => !dismissed.has(task.id) && task.due >= today)
+    .sort((a, b) => a.due.localeCompare(b.due));
+}
+
+export function relatedTasks(title: string, day: string, tasks: Commitment[]) {
+  const terms = title.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
+  const specific = terms.filter(
+    (word) =>
+      ![
+        "미팅",
+        "회의",
+        "준비",
+        "meeting",
+        "sync",
+        "review",
+        "데일리",
+        "주간",
+        "daily",
+        "team",
+        "the",
+      ].includes(word),
+  );
+  return tasks.filter(
+    (task) => task.due === day && specific.some((word) => task.topic.includes(word)),
+  );
+}
+
+export async function readCommitments(
+  client: Pick<DaemonClient, "fetchAgentTimeline">,
+  conversation: AssistantConversation,
+) {
+  const messages: Message[] = [];
+  const segments = conversation.segments.slice(-3);
+  let partial = segments.length !== conversation.segments.length;
+  for (const { agentId } of segments) {
+    const page = await client.fetchAgentTimeline(agentId, {
+      direction: "tail",
+      limit: 120,
+      storedOnly: true,
+      timeout: 10000,
+    });
+    if (page.agentId !== agentId || page.staleCursor || page.agent?.archivedAt)
+      throw Error("History unavailable");
+    partial ||= page.hasOlder || page.gap;
+    for (const row of page.entries) {
+      const { item } = row;
+      if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+      if (item.source || item.text.trimStart().startsWith("/")) continue;
+      messages.push({
+        id: agentId + ":" + (item.messageId || page.epoch + ":" + row.seqStart),
+        at: Date.parse(row.timestamp),
+        text: item.text,
+        assistant: item.type === "assistant_message",
+      });
+    }
+  }
+  return { messages, partial };
+}

@@ -5,6 +5,7 @@ import { useSessionStore, type Agent } from "@/stores/session-store";
 import { useBrowserStore } from "@/desktop/browser/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  repairMissingBrowserRegistrations,
   applyInactiveBrowserWebviewViewport,
   type BrowserWebviewProfileHost,
   clearResidentBrowserWebviewsForTests,
@@ -1137,4 +1138,20 @@ describe("resident browser webviews", () => {
     releaseSecond();
     expect(surface.style.pointerEvents).toBe("auto");
   });
+});
+
+it("repairs only missing resident tabs in the caller's own workspace and profile", async () => {
+  const browserId = "visible";
+  const guest = ensureTestBrowser({ browserId, workspaceId: "here", url: "https://example.test" })!;
+  Object.defineProperty(guest, "getWebContentsId", { value: () => 733 });
+  const input = { serverId: "server-a", workspaceId: "here", listed: new Set<string>() };
+  expect(await repairMissingBrowserRegistrations({ ...input, workspaceId: "elsewhere" })).toBe(
+    false,
+  );
+  expect(await repairMissingBrowserRegistrations({ ...input, agentId: "private" })).toBe(false);
+  expect(await repairMissingBrowserRegistrations({ ...input, listed: new Set([browserId]) })).toBe(
+    false,
+  );
+  expect(await repairMissingBrowserRegistrations(input)).toBe(true);
+  expect(attachedBrowsers.at(-1)).toMatchObject({ browserId, webContentsId: 733 });
 });

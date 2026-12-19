@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { brotliDecompress, gunzip } from "node:zlib";
 import { promisify } from "node:util";
 
-const asset = /^assets\/[\w.-]+-[\w-]{8}\.(?:js|css|wasm|bin|json)(?:\.map)?$/;
+const asset = /^assets\/[\w.-]+-[\w-]{8}\.(?:js|css|woff2|wasm|bin|json)(?:\.map)?$/;
 const brotli = promisify(brotliDecompress);
 const gzip = promisify(gunzip);
 const limit = 16 * 1024 * 1024;
@@ -83,6 +83,13 @@ async function verifyFile(
         .digest("hex") === id
     );
   }
+  const binary = /^assets\/[\w-]+\/([a-f0-9]{64})\.bin$/.exec(name);
+  if (binary)
+    return (
+      createHash("sha256")
+        .update(await bytes(join(base, name)))
+        .digest("hex") === binary[1]
+    );
   return name === "index.html" || asset.test(name);
 }
 
@@ -117,19 +124,51 @@ export async function viteOutput(
   tracked: (file: string) => Promise<string>,
   listPublic: (prefix: string) => Promise<string>,
 ) {
-  const project = name.slice(0, -"dist/".length);
+  const match = /^(.*\/)?(dist|\.cache)\/$/.exec(name);
+  if (!match) return false;
+  const project = match[1] ?? "";
+  const base = join(root, name);
+  if (match[2] === ".cache") {
+    const info = await lstat(base);
+    if (
+      !info.isDirectory() ||
+      info.uid !== process.getuid?.() ||
+      info.mode & 0o022 ||
+      (await realpath(base)) !== join(root, name.slice(0, -1))
+    )
+      return false;
+    const children = await readdir(base, { withFileTypes: true });
+    if (!children.length || children.length > 10) return false;
+    for (const child of children) {
+      if (
+        !child.isDirectory() ||
+        !(await verifyBundle(join(base, child.name), project, tracked, listPublic))
+      )
+        return false;
+    }
+    return true;
+  }
+  return verifyBundle(join(root, name.slice(0, -1)), project, tracked, listPublic);
+}
+async function verifyBundle(
+  base: string,
+  project: string,
+  tracked: (file: string) => Promise<string>,
+  listPublic: (prefix: string) => Promise<string>,
+) {
   const manifest = await tracked(project + "package.json").catch(() => "");
   if (!manifest) return false;
   const pkg = JSON.parse(manifest);
   if (pkg.scripts?.build !== "vite build" || !(pkg.devDependencies?.vite || pkg.dependencies?.vite))
     return false;
-  const base = join(root, name.slice(0, -1));
+
   const files = await outputFiles(base);
   if (!files?.has("index.html")) return false;
   const html = (await bytes(join(base, "index.html"))).toString();
-  const entry = /<script\b[^>]*\bsrc=["'](?:\.?\/)?(assets\/[\w.-]+-[\w-]{8}\.js)["']/.exec(
-    html,
-  )?.[1];
+  const entry =
+    /<script\b[^>]*\bsrc=["'](?:\.?\/)?(?:[\w-]+\/)*(assets\/[\w.-]+-[\w-]{8}\.js)["']/.exec(
+      html,
+    )?.[1];
   if (!entry || !files.has(entry)) return false;
   const prefix = project + "public/";
   const blobs = publicFiles(await listPublic(prefix), prefix);

@@ -237,9 +237,17 @@ describe("desktop packaging", () => {
       join(packageRoot, "build", "entitlements.mac.plugin.plist"),
     );
 
+    expect(
+      parseBooleanEntitlementKeys(join(packageRoot, "native", "entitlements.mac.calendar.plist")),
+    ).toEqual(["com.apple.security.personal-information.calendars"]);
+    const signer = readFileSync(join(packageRoot, "scripts", "mac-sign.js"), "utf8");
+    expect(signer).toContain("Contents/Helpers/paseo-calendar-brief");
+    expect(signer).toContain("native/entitlements.mac.calendar.plist");
+    expect(config).toContain("NSCalendarsFullAccessUsageDescription");
     expect(appEntitlements).toEqual([
       "com.apple.security.cs.allow-jit",
       "com.apple.security.device.audio-input",
+      "com.apple.security.personal-information.calendars",
     ]);
     expect(appEntitlements).not.toContain("com.apple.security.cs.disable-library-validation");
     expect(appEntitlements).not.toContain("com.apple.security.cs.allow-unsigned-executable-memory");

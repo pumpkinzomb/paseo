@@ -12,6 +12,8 @@ export class GoogleTokenError extends Error {
 
 const knownScopes = new Set([
   ...Object.values(googleReadScopes),
+  "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+  "https://www.googleapis.com/auth/calendar.events.readonly",
   ...Object.values(googleWriteScopes),
 ]);
 function validScopes(scopes) {

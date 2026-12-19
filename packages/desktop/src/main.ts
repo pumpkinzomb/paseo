@@ -4,6 +4,8 @@ import { createLiveInstalledUpdateCoordinator } from "./local-update/installed-u
 import { openInstalledRendererUpdates } from "./local-update/installed-renderer-update.js";
 import { registerLocalUpdateIpc } from "./local-update/ipc.js";
 import { isTrustedLocalUpdateSender } from "./local-update/trusted-sender.js";
+import { googleCalendar } from "./features/google-calendar.js";
+import { calendarBrief } from "./features/calendar-brief.js";
 import { createUsageAuthenticator } from "./features/usage-auth.js";
 import { updateActivity } from "./dev-update/activity.js";
 import { createDevUpdateHandoff } from "./dev-update/handoff.js";
@@ -1524,6 +1526,20 @@ async function bootstrap(): Promise<void> {
   registerDialogHandlers();
   registerNotificationHandlers();
   registerMicrophonePermissionHandlers();
+  ipcMain.handle("neko:calendar:google", (event, selection: unknown) => {
+    if (
+      !["darwin", "win32"].includes(process.platform) ||
+      !app.isPackaged ||
+      !isTrustedAppFrame(event)
+    )
+      throw new Error("Calendar requires a trusted Neko Agent window.");
+    return googleCalendar(selection);
+  });
+  ipcMain.handle("neko:calendar:brief", (event, selection: unknown) => {
+    if (process.platform !== "darwin" || !app.isPackaged || !isTrustedAppFrame(event))
+      throw new Error("Calendar requires a trusted Neko Agent window.");
+    return calendarBrief(selection);
+  });
   ipcMain.handle("paseo:opener:openUrl", async (event, value: unknown) => {
     await externalUrlOpener.open(value, {
       parentWindow: BrowserWindow.fromWebContents(event.sender),

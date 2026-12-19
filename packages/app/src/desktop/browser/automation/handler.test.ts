@@ -1280,7 +1280,12 @@ describe("mountBrowserAutomationHandler", () => {
 
     const result = newTabResultFrom(browser.client.payloadAt(0), "http://localhost:5173");
     expect(preparedServers).toEqual(["remote-1"]);
-    expect(result.shownBeside).toBe(true);
+    expect(result.shownBeside).toBe(false);
+    const workspaceKey = buildWorkspaceTabPersistenceKey({
+      serverId: "remote-1",
+      workspaceId: "wks_workspace_a",
+    })!;
+    expect(workspaceBrowserTabs(workspaceKey, result.browserId)).toHaveLength(0);
     expect(useBrowserStore.getState().browsersById[result.browserId]?.agentScopeKey).toBeDefined();
     expect(browser.browser.agentProfiles).toEqual([
       expect.objectContaining({ serverId: "remote-1", networkMode: "remote-loopback" }),

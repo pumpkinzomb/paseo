@@ -1,0 +1,279 @@
+import React, { type ReactNode } from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { SidebarCoordinator } from "./sidebar-coordinator";
+
+const state = vi.hoisted(() => ({
+  saved: null as string | null,
+  connected: true,
+  google: vi.fn(),
+  mac: vi.fn(),
+  open: vi.fn(),
+  updateAgent: vi.fn(),
+  invokePluginRpc: vi.fn(),
+  manageOwnerMemory: vi.fn(),
+  getDefaultAssistantConversation: vi.fn(),
+  onNavigate: vi.fn(),
+}));
+vi.mock("@/desktop/host", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/desktop/host")>()),
+  getDesktopHost: () => ({
+    platform: "win32",
+    googleCalendar: state.google,
+    calendarBrief: state.mac,
+  }),
+}));
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: {
+    getItem: async (key: string) => (key.startsWith("neko.sidebar.") ? state.saved : null),
+    setItem: async (_: string, value: string) => {
+      if (_.startsWith("neko.sidebar.")) state.saved = value;
+    },
+  },
+}));
+vi.mock("@/runtime/host-runtime", () => ({
+  useHosts: () => [{ serverId: "home", label: "Mac" }],
+  useHostRuntimeClient: () => state,
+  getHostRuntimeStore: () => ({ getClient: () => state, acquireDirectoryDemand: () => vi.fn() }),
+  useHostRuntimeIsConnected: () => state.connected,
+}));
+vi.mock("@/stores/session-store", () => ({
+  selectAgentTurnPresentation: vi.fn(),
+  useSessionStore: (select: (input: unknown) => unknown) => select({ sessions: {} }),
+}));
+vi.mock("@/default-assistant/conversation", () => ({ cacheAssistantConversation: vi.fn() }));
+vi.mock("@/default-assistant/conversation-navigation", () => ({
+  navigateAssistantConversation: state.open,
+}));
+vi.mock("@/project-leads/use-remote-roster", () => ({ useRemoteRoster: () => [] }));
+vi.mock("./sidebar-lead-identity", () => ({ HostIdentity: () => <div>memory</div> }));
+vi.mock("@/components/adaptive-modal-sheet", () => ({
+  AdaptiveModalSheet: ({ children }: { children: ReactNode }) => <section>{children}</section>,
+}));
+vi.mock("@/components/ui/density-icon", () => ({ DensityIcon: () => null }));
+vi.mock("@/components/ui/press-highlight", () => ({
+  PressHighlight: ({
+    children,
+    onPress,
+    testID,
+    disabled,
+  }: {
+    children: ReactNode;
+    onPress: () => void;
+    testID: string;
+    disabled: boolean;
+  }) => (
+    <button type="button" data-testid={testID} disabled={disabled} onClick={onPress}>
+      {children}
+    </button>
+  ),
+}));
+vi.mock("@/components/ui/button", () => ({
+  Button: ({
+    children,
+    onPress,
+    disabled,
+  }: {
+    children: ReactNode;
+    onPress: () => void;
+    disabled: boolean;
+  }) => (
+    <button type="button" disabled={disabled} onClick={onPress}>
+      {children}
+    </button>
+  ),
+}));
+vi.mock("@/components/rename-modal", () => ({
+  AdaptiveRenameModal: ({
+    onSubmit,
+    onClose,
+  }: {
+    onSubmit: (name: string) => Promise<void>;
+    onClose: () => void;
+  }) => {
+    const submit = React.useCallback(async () => {
+      await onSubmit("  Nova  ");
+      onClose();
+    }, [onSubmit, onClose]);
+    return (
+      <button type="button" onClick={submit}>
+        name
+      </button>
+    );
+  },
+}));
+vi.mock("@/default-assistant/lead-creation-sheet", () => ({
+  LeadCreationSheet: ({
+    target,
+    onClose,
+    onProvisioned,
+  }: {
+    target: unknown;
+    onClose: () => void;
+    onProvisioned: (id: string) => Promise<void>;
+  }) => {
+    const submit = React.useCallback(async () => {
+      expect(target).toEqual({ serverId: "home", hostLabel: "Mac" });
+      await onProvisioned("first");
+      onClose();
+    }, [target, onProvisioned, onClose]);
+    return (
+      <button type="button" onClick={submit}>
+        confirm
+      </button>
+    );
+  },
+}));
+vi.mock("react-i18next", async (original) => ({
+  ...(await original<typeof import("react-i18next")>()),
+  useTranslation: () => ({ t: (k: string) => k }),
+}));
+const pin = JSON.stringify({ serverId: "home", agentId: "first", name: "Nova" });
+function mount() {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SidebarCoordinator onNavigate={state.onNavigate} />
+    </QueryClientProvider>,
+  );
+}
+beforeEach(() => {
+  vi.stubGlobal("React", React);
+  state.connected = true;
+  state.saved = pin;
+  state.getDefaultAssistantConversation.mockResolvedValue({
+    conversation: {
+      activeAgentId: "second",
+      segments: [{ agentId: "first" }, { agentId: "second" }],
+    },
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("names a new personal lead and reopens the same conversation after restart and provider handoff", async () => {
+  state.saved = null;
+  const view = mount();
+  const row = screen.getByTestId("sidebar-coordinator") as HTMLButtonElement;
+  await waitFor(() => expect(row.disabled).toBe(false));
+  fireEvent.click(row);
+  fireEvent.click(screen.getByText("defaultAssistant.createLead"));
+  fireEvent.click(screen.getByText("name"));
+  expect(state.saved).toBeNull();
+  fireEvent.click(await screen.findByText("confirm"));
+  await screen.findByText("Nova");
+  expect(state.updateAgent).toHaveBeenCalledWith("first", {
+    name: "Nova",
+    labels: { "neko.coordinator": "true" },
+  });
+  view.unmount();
+  mount();
+  fireEvent.click(await screen.findByText("Nova"));
+  await waitFor(() => expect(state.open).toHaveBeenCalledOnce());
+  expect(state.getDefaultAssistantConversation).toHaveBeenCalledWith({ agentId: "first" });
+  expect(state.open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      serverId: "home",
+      conversation: expect.objectContaining({ activeAgentId: "second" }),
+    }),
+  );
+});
+it("keeps the personal lead while its host is offline", async () => {
+  state.connected = false;
+  mount();
+  fireEvent.click(await screen.findByText("Nova"));
+  expect(state.saved).toBe(pin);
+  expect(state.open).not.toHaveBeenCalled();
+  expect(state.getDefaultAssistantConversation).not.toHaveBeenCalled();
+});
+it("never replaces a saved conversation with a different host response", async () => {
+  state.getDefaultAssistantConversation.mockResolvedValue({
+    conversation: { activeAgentId: "different", segments: [{ agentId: "different" }] },
+  });
+  mount();
+  fireEvent.click(await screen.findByText("Nova"));
+  await screen.findByText("projectLeads.unavailable");
+  expect(state.open).not.toHaveBeenCalled();
+  expect(state.saved).toBe(pin);
+});
+
+it("opens the pinned briefing without launching a model turn", async () => {
+  state.manageOwnerMemory.mockResolvedValue({
+    proactive: {
+      enabled: true,
+      revision: 7,
+      publicEnabled: false,
+      current: { title: "Check deadline", reason: "blocked" },
+    },
+  });
+  state.invokePluginRpc.mockImplementation(async (_, method) =>
+    method === "google.gmail.access"
+      ? { grants: [], state: "inactive" }
+      : { stage: "agent-not-granted", route: "none", verification: "not-run" },
+  );
+  mount();
+  fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  await screen.findByText("Check deadline");
+  await screen.findByText("defaultAssistant.mailAllow");
+  expect(state.manageOwnerMemory).toHaveBeenCalledWith({ kind: "proactive-read" });
+  expect(state.invokePluginRpc).toHaveBeenCalledWith(
+    "external-connections",
+    "google.gmail.diagnose",
+    { agentId: "second", verify: false },
+  );
+  expect(state.invokePluginRpc).toHaveBeenCalledTimes(2);
+  expect(state.manageOwnerMemory).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText("leadIdentity.proactive.enablePublic"));
+  await waitFor(() =>
+    expect(state.manageOwnerMemory).toHaveBeenCalledWith({
+      kind: "proactive-public",
+      enabled: true,
+      revision: 7,
+    }),
+  );
+  expect(state.open).not.toHaveBeenCalled();
+});
+it("selects two Google accounts on Windows without invoking EventKit or reading unselected events", async () => {
+  const accounts = ["Personal", "Studio"];
+  const calendars = accounts.map((account, i) => ({
+    account,
+    id: (i ? "b" : "a").repeat(64),
+    name: "Team",
+  }));
+  state.manageOwnerMemory.mockResolvedValue({ proactive: { enabled: false, revision: 1 } });
+  state.google.mockImplementation(async (selection) =>
+    selection === "choose"
+      ? { status: "ready", accounts, calendars, failed: [] }
+      : {
+          status: "ready",
+          partial: false,
+          events: selection.map((calendar: string) => ({
+            calendar,
+            id: "c".repeat(64),
+            title: "Design review",
+            start: Date.now() + 60000,
+            end: Date.now() + 120000,
+            allDay: false,
+            day: "2030-01-01",
+          })),
+        },
+  );
+  mount();
+  fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  const button = await screen.findByText("defaultAssistant.googleCalendars");
+  expect(state.google).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  fireEvent.click(await screen.findByText(/○ Personal/));
+  await screen.findByText("Design review");
+  expect(state.google).toHaveBeenLastCalledWith([calendars[0]!.id]);
+  fireEvent.click(await screen.findByText(/○ Studio/));
+  await waitFor(() => expect(state.google).toHaveBeenLastCalledWith(calendars.map((c) => c.id)));
+  expect(await screen.findAllByText("Design review")).toHaveLength(1);
+  fireEvent.click(screen.getByText("defaultAssistant.clearCalendars"));
+  await waitFor(() => expect(screen.queryByText("Design review")).toBeNull());
+  expect(state.mac).not.toHaveBeenCalled();
+  expect(state.google).toHaveBeenCalledTimes(3);
+});

@@ -1,3 +1,4 @@
+import { SidebarCoordinator } from "./sidebar/sidebar-coordinator";
 import { SidebarProactiveSuggestions } from "./sidebar/sidebar-proactive-suggestions";
 import { SidebarLeadIdentitySheet } from "./sidebar/sidebar-lead-identity";
 import { SidebarConnectedDevicesMenu } from "./sidebar/sidebar-connected-devices";
@@ -407,6 +408,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
         <>
           {!isCompactLayout ? <DesktopSidebarNavRows onBeforeNavigate={closeSidebar} /> : null}
 
+          <SidebarCoordinator onNavigate={closeSidebar} />
           <SidebarListTopScrimProvider height={desktopTopScrimHeight}>
             <SidebarWorkspaceBody
               active={active}
@@ -882,10 +884,7 @@ export function SidebarFooter({
   // a caret before Settings.
   return (
     <UsageSidebarRoot>
-      <View
-        style={styles.footerContainer}
-        testID="sidebar-footer"
-      >
+      <View style={styles.footerContainer} testID="sidebar-footer">
         <SidebarFooterRows onBeforeNavigate={onBeforeNavigate} />
         <SidebarProactiveSuggestions />
         <View style={styles.sidebarFooter} testID="sidebar-footer-bottom-line">

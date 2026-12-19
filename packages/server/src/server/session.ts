@@ -14611,6 +14611,19 @@ export class Session {
     });
   }
 
+  private async personalCoordinatorName(agentId: string): Promise<string | undefined> {
+    const selection = defaultAssistantSelection(this.agentManager, this.paseoHome);
+    const [anchor] = await selection.inspectConversationAgentIds(agentId);
+    if (!anchor) return;
+    const agent = await this.getAgentPayloadById(anchor);
+    if (
+      agent?.labels["neko.coordinator"] !== "true" ||
+      !isPersonalMemoryLead(this.paseoHome, agent)
+    )
+      return;
+    return agent.title?.trim().slice(0, 200);
+  }
+
   private async canUsePersonalMemory(agentId: string, source?: object): Promise<boolean> {
     if (!this.ownerMemory || !this.nativeMemoryOwner(source)) return false;
     const agent = this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId));
@@ -15273,8 +15286,11 @@ export class Session {
               this.sessionLogger.warn("Could not read personal memory; continuing without it");
               return null;
             });
+            const name = await this.personalCoordinatorName(destinationAgentId).catch(
+              () => undefined,
+            );
             return memory && this.nativeMemoryOwner(source)
-              ? withOwnerMemory(prepared, memory, msg.text)
+              ? withOwnerMemory(prepared, memory, msg.text, name)
               : prepared;
           },
           messageId: msg.messageId,

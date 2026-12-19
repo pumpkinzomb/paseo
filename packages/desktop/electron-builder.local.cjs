@@ -39,7 +39,12 @@ module.exports = {
   mac: {
     // On macOS the unlocalized name must match the on-disk bundle before
     // Finder and Spotlight use the localized display name installed by afterPack.
-    extendInfo: { CFBundleDisplayName: "Paseo", CFBundleDevelopmentRegion: "en" },
+    extendInfo: {
+      CFBundleDisplayName: "Paseo",
+      CFBundleDevelopmentRegion: "en",
+      NSCalendarsFullAccessUsageDescription: "Neko Agent reads events from calendars you select for your personal brief. It does not edit calendars.",
+      NSCalendarsUsageDescription: "Neko Agent reads events from calendars you select for your personal brief. It does not edit calendars.",
+    },
     identity: "-",
     notarize: false,
     hardenedRuntime: true,

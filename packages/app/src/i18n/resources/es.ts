@@ -728,6 +728,7 @@ export const es: TranslationResources = {
         refresh: "Refrescar",
         browserUrl: "NavegadorURL",
         enterUrl: "IngreseURL",
+        openSiteHome: "Abrir {{site}} en el navegador predeterminado · Sesión independiente",
         openDevTools: "Abrir herramientas de desarrollo del navegador",
         cancelSelector: "Cancelar selector de elementos",
         annotateElement: "Anotar elemento",
@@ -772,6 +773,7 @@ export const es: TranslationResources = {
         routedDescription: "Conéctate directamente a este host o navega localmente.",
       },
       chatPreview: {
+        background: "Solo agente · Segundo plano",
         title: "Vista previa del navegador",
         open: "Abrir la pestaña del navegador",
         closed: "La pestaña del navegador está cerrada",
@@ -4192,6 +4194,11 @@ export const es: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    coordinator: "Coordinador",
+    coordinatorHint:
+      "Delega en los líderes de proyecto y sigue el progreso en un chat. Crea un coordinador o elige un líder.",
+    coordinatorName: "Nombre del coordinador",
+    existingLead: "Elegir un líder existente",
     title: "Agente principal",
   },
   voiceSetup: en.voiceSetup,

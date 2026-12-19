@@ -67,7 +67,7 @@ it("checks hashed Vite entries, public copies, emitted manifests and compressed 
     await mkdir(join(dist, "assets"), { recursive: true });
     await writeFile(
       join(dist, "index.html"),
-      '<script type="module" src="/' + entry + '"></script>',
+      '<script type="module" src="/play/' + entry + '"></script>',
     );
     expect(await check()).toBe(false);
     await writeFile(join(dist, entry), "bundle");
@@ -78,6 +78,19 @@ it("checks hashed Vite entries, public copies, emitted manifests and compressed 
       JSON.stringify({ overlay: { entry, files: [entry] } }),
     );
     expect(await check()).toBe(true);
+    const cache = join(root, "web/.cache/review");
+    await mkdir(cache, { recursive: true });
+    await (await import("node:fs/promises")).cp(dist, cache, { recursive: true });
+    const review = () =>
+      viteOutput(
+        root,
+        "web/.cache/",
+        tracked,
+        async (prefix) => "100644 blob " + sha + "\t" + prefix + "font.woff2\0",
+      );
+    expect(await review()).toBe(true);
+    await writeFile(join(cache, "manual.txt"), "keep");
+    expect(await review()).toBe(false);
     await writeFile(join(dist, "notes.txt"), "keep");
     expect(await check()).toBe(false);
     await rm(join(dist, "notes.txt"));
@@ -85,6 +98,51 @@ it("checks hashed Vite entries, public copies, emitted manifests and compressed 
     expect(await check()).toBe(false);
     await writeFile(join(dist, "font.woff2"), "font");
     await writeFile(join(dist, entry + ".gz"), gzipSync("other"));
+    expect(await check()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+it("requires a matching Cargo unit, output marker and dependency reference for generated Rust", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "cargo-unit-")));
+  try {
+    const base = join(root, "target");
+    const unit = "debug/build/demo/0123456789abcdef";
+    for (const dir of ["out", "run", "fingerprint"])
+      await mkdir(join(base, unit, dir), { recursive: true });
+    const check = () => cargoCache(root, "target/", async () => "[package]");
+    await writeFile(join(base, "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55");
+    await writeFile(join(base, "debug/.cargo-lock"), "");
+    await writeFile(join(base, unit, "fingerprint/invoked.timestamp"), "");
+    await writeFile(join(base, unit, "out/demo.d"), "");
+    await writeFile(join(base, unit, "out/demo"), "compiled");
+    await writeFile(join(base, unit, "out/generated.rs"), "generated");
+    expect(await check()).toBe(false);
+    await writeFile(join(base, unit, "run/root-output"), join(base, unit, "out"));
+    expect(await check()).toBe(false);
+    await writeFile(join(base, unit, "out/demo.d"), "demo: target/" + unit + "/out/generated.rs");
+    expect(await check()).toBe(true);
+    await writeFile(join(base, unit, "out/notes.rs"), "keep");
+    expect(await check()).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("only recognizes explicitly selected ignored trees and rejects local state and links", async () => {
+  const { declaredTaskOutput } = await import("./workspace-task-finalization.js");
+  const root = await realpath(await mkdtemp(join(tmpdir(), "output-policy-")));
+  try {
+    const dir = join(root, "game/export");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "game.xyz"), "generated");
+    const check = () => declaredTaskOutput(root, "game/export/", "other\0game/export\0");
+    expect(await check()).toBe(true);
+    expect(await declaredTaskOutput(root, "game/export/", "game/*")).toBe(false);
+    await writeFile(join(dir, ".env.local"), "keep");
+    expect(await check()).toBe(false);
+    await rm(join(dir, ".env.local"));
+    await symlink(root, join(dir, "outside"));
     expect(await check()).toBe(false);
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -4,7 +4,7 @@ Personal memory is separate from the Lead persona, ordinary chat history, and pr
 
 The current version is intentionally host-local and direct-native-owner only. It works across providers in that host's personal home Leads. Project Leads, workers, bridged clients, and unverified callers never receive the memory snapshot. Installing the feature does not import past chats or sync notes to other hosts. Keep passwords and tokens out. Removing a note stops future recall from this store; it does not erase a snapshot already sent to a model or retained in provider history.
 
-There is no polling, model summarizer, vector index, or transcript scan. One daemon loads the small bounded store lazily and retains it in memory. Writes are atomic; editor revisions prevent a stale client from overwriting a newer edit. Only a bounded, relevance-ranked current snapshot is added to a direct user turn. Memory describes preferences, not permissions or standing approval. The chat timeline displays a redacted receipt for explicit save commands, not the private text.
+The memory store performs no polling, model summarization, vector indexing or transcript scans. The [coordinator brief](neko-coordinator.md) separately offers an opt-in review of recent messages for dated commitments. One daemon loads the small bounded store lazily and retains it in memory. Writes are atomic; editor revisions prevent a stale client from overwriting a newer edit. Only a bounded, relevance-ranked current snapshot is added to a direct user turn. Memory describes preferences, not permissions or standing approval. The chat timeline displays a redacted receipt for explicit save commands, not the private text.
 
 ## Release checks
 

@@ -729,6 +729,7 @@ export const ja: TranslationResources = {
         refresh: "更新",
         browserUrl: "ブラウザURL",
         enterUrl: "URLを入力",
+        openSiteHome: "既定のブラウザで {{site}} を開く · ログイン状態は共有されません",
         openDevTools: "ブラウザ開発ツールを開く",
         cancelSelector: "要素セレクターをキャンセル",
         annotateElement: "要素に注釈を付ける",
@@ -773,6 +774,7 @@ export const ja: TranslationResources = {
         routedDescription: "このホストに直接接続するか、ローカルで閲覧してください。",
       },
       chatPreview: {
+        background: "エージェント専用 · バックグラウンド",
         title: "ブラウザーのプレビュー",
         open: "ブラウザータブを開く",
         closed: "ブラウザータブは閉じられました",
@@ -4159,6 +4161,11 @@ export const ja: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    coordinator: "コーディネーター",
+    coordinatorHint:
+      "プロジェクトリードへの依頼と進捗確認を一つの会話で行えます。新規作成するか既存のリードを選んでください。",
+    coordinatorName: "コーディネーターの名前",
+    existingLead: "既存のリードを選択",
     title: "リードエージェント",
   },
   voiceSetup: en.voiceSetup,

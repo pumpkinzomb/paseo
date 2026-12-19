@@ -14,7 +14,10 @@ import {
   type WorktreeSetupCommandResult,
   type WorktreeRuntimeEnv,
 } from "../utils/worktree.js";
-import { allocateWorkspaceServicePort } from "./workspace-service-port-allocator.js";
+import {
+  allocateWorkspaceServicePort,
+  isPortAvailable,
+} from "./workspace-service-port-allocator.js";
 import type { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-store.js";
 import { closeServiceTunnel, type TunnelManager } from "./tunnels/index.js";
 import type { ToolCallDetail } from "./agent/agent-sdk-types.js";
@@ -442,6 +445,17 @@ async function setupServiceScript(params: {
         })
       : requirePlannedWorkspaceServicePort(plannedPorts, scriptName);
 
+  // A server started before receipts existed can still own its port after an update.
+  // Never send a second startup command or take over an unknown listener.
+  if (!(await isPortAvailable(port))) {
+    throw Error(
+      "Cannot start " +
+        scriptName +
+        ": port " +
+        port +
+        " is unavailable. Check the existing service before restarting.",
+    );
+  }
   const peers: WorkspaceServicePeer[] = [];
   for (const [peerScriptName, peerPort] of plannedPorts) {
     peers.push({
@@ -496,6 +510,49 @@ async function acquireWorkspaceScriptTerminal(params: {
   return { terminal, reusableTerminal };
 }
 
+async function resolveLaunch(options: SpawnWorkspaceScriptOptions) {
+  const { repoRoot, scriptName, assertApprovedDefinition } = options;
+  const configResult = await readPaseoConfig(repoRoot);
+  if (!configResult.ok) {
+    throw paseoConfigParseError(configResult);
+  }
+  const scriptConfigs = getScriptConfigs(configResult.config);
+  const config = scriptConfigs.get(scriptName);
+  if (!config) {
+    throw new Error(`Script '${scriptName}' is not configured in paseo.json`);
+  }
+
+  // A delegated launch must prove that the exact parsed configuration being
+  // used here is the one the owner authorized, before any runtime effects.
+  if (assertApprovedDefinition) await assertApprovedDefinition(repoRoot, configResult.config);
+  return { config, configResult, scriptConfigs };
+}
+
+async function rememberLaunch(
+  options: SpawnWorkspaceScriptOptions,
+  terminal: TerminalSession,
+  config: import("../utils/worktree.js").ScriptConfig,
+  port: number | null,
+) {
+  const { runtimeStore, workspaceId, scriptName, branchName } = options;
+  if (!isServiceScript(config) || !port || !runtimeStore.retainService) return;
+  const forget = await runtimeStore.retainService({
+    workspaceId,
+    scriptName,
+    branchName,
+    config,
+    port,
+    terminal,
+  });
+  if (
+    terminal.getExitInfo() ||
+    runtimeStore.get({ workspaceId, scriptName })?.terminalId !== terminal.id
+  ) {
+    forget();
+    throw Error("Service terminal changed before launch");
+  }
+  return forget;
+}
 export async function spawnWorkspaceScript(
   options: SpawnWorkspaceScriptOptions,
 ): Promise<WorktreeScriptResult> {
@@ -513,19 +570,8 @@ export async function spawnWorkspaceScript(
     onLifecycleChanged,
     assertApprovedDefinition,
   } = options;
-  const configResult = await readPaseoConfig(repoRoot);
-  if (!configResult.ok) {
-    throw paseoConfigParseError(configResult);
-  }
-  const scriptConfigs = getScriptConfigs(configResult.config);
-  const config = scriptConfigs.get(scriptName);
-  if (!config) {
-    throw new Error(`Script '${scriptName}' is not configured in paseo.json`);
-  }
-
-  // A delegated launch must prove that the exact parsed configuration being
-  // used here is the one the owner authorized, before any runtime effects.
-  if (assertApprovedDefinition) await assertApprovedDefinition(repoRoot, configResult.config);
+  const { config, configResult, scriptConfigs } = await resolveLaunch(options);
+  let forgetService: (() => void) | undefined;
   const serviceScript = isServiceScript(config);
   const scriptType = serviceScript ? "service" : "script";
   let port: number | null = null;
@@ -569,8 +615,7 @@ export async function spawnWorkspaceScript(
       env,
     });
 
-    if (assertApprovedDefinition && !reusableTerminal)
-      newlyOpenedDelegatedTerminalId = terminal.id;
+    if (assertApprovedDefinition && !reusableTerminal) newlyOpenedDelegatedTerminalId = terminal.id;
     runtimeStore.set({
       workspaceId,
       scriptName,
@@ -588,6 +633,7 @@ export async function spawnWorkspaceScript(
         return;
       }
 
+      forgetService?.();
       disposeLifecycleListeners?.();
       disposeLifecycleListeners = null;
 
@@ -635,6 +681,7 @@ export async function spawnWorkspaceScript(
     if (!reusableTerminal) {
       await waitForTerminalBootstrapReadiness(terminal);
     }
+    forgetService = await rememberLaunch(options, terminal, config, port);
     if (assertApprovedDefinition) await assertApprovedDefinition(repoRoot, configResult.config);
     terminal.send({ type: "input", data: `${config.command}\r` });
 
@@ -655,9 +702,18 @@ export async function spawnWorkspaceScript(
       terminalId: terminal.id,
     };
   } catch (error) {
+    await failedLaunch(error);
+    throw error;
+  }
+  async function failedLaunch(error: unknown) {
+    forgetService?.();
     disposeLifecycleListeners?.();
     if (newlyOpenedDelegatedTerminalId)
-      await terminalManager.killTerminalAndWait(newlyOpenedDelegatedTerminalId).catch(() => {});
+      try {
+        await terminalManager.killTerminalAndWait(newlyOpenedDelegatedTerminalId);
+      } catch {
+        // Preserve the launch failure when the terminal has already exited.
+      }
     if (serviceScript) {
       void closeServiceTunnel(tunnelManager, workspaceId, scriptName);
     }
@@ -675,6 +731,5 @@ export async function spawnWorkspaceScript(
       },
       "Failed to spawn worktree script",
     );
-    throw error;
   }
 }

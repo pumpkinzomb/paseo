@@ -23,6 +23,7 @@ import {
 } from "@/desktop/host";
 import {
   ensureResidentBrowserWebview as ensureResidentBrowserWebviewDefault,
+  repairMissingBrowserRegistrations,
   removeResidentBrowserWebview,
   resizeResidentBrowserWebview,
   getResidentBrowserWebview,
@@ -479,6 +480,7 @@ function withBrowserPlacement(
   )
     return result;
   if (
+    !request.agentBrowserIsolation &&
     request.command.args.showBeside &&
     useWorkspaceLayoutStore.getState().layoutMode === "split-panes"
   ) {
@@ -545,7 +547,21 @@ async function forwardAutomationRequest(params: {
           run,
         )
       : await run();
-    return normalizeBridgePayload(request.requestId, payload);
+    const normalized = normalizeBridgePayload(request.requestId, payload);
+    if (
+      request.command.command === "list_tabs" &&
+      normalized.ok &&
+      normalized.result.command === "list_tabs" &&
+      (await repairMissingBrowserRegistrations({
+        serverId: normalizedServerId,
+        workspaceId: normalizedWorkspaceId,
+        agentId: request.agentBrowserIsolation ? request.agentId : undefined,
+        listed: new Set(normalized.result.tabs.map((t) => t.browserId)),
+      }))
+    ) {
+      return normalizeBridgePayload(request.requestId, await run());
+    }
+    return normalized;
   } catch (error) {
     return normalizeThrownBridgeError(request.requestId, error);
   }
@@ -680,7 +696,7 @@ async function openBrowserTabForRequest(params: {
       browserId,
       workspaceId,
       url,
-      shownBeside: Boolean(command.args.url) && showBrowserBeside(workspaceKey, browserId),
+      shownBeside: false,
     },
   };
 }
@@ -1214,7 +1230,20 @@ function observeAgentBrowserResult(
     serverId,
     workspaceId: request.workspaceId,
   });
-  if (!tab || tab.agentId !== request.agentId || tab.workspaceKey !== workspaceKey) return;
+  if (!tab || tab.agentId !== request.agentId || tab.workspaceKey !== workspaceKey) {
+    // The renderer may have reloaded, or the user may have opened the page.
+    // Bind the preview and pointer only after a successful read of the visible tab.
+    if (
+      !tab &&
+      result.command === "snapshot" &&
+      result.shownBeside === true &&
+      request.command.command === "snapshot" &&
+      request.command.args.browserId === browserId
+    ) {
+      trackAgentBrowserTab(request, serverId, browserId, capture);
+    }
+    return;
+  }
   if (panelPreviewActions.has(result.command)) {
     const key = scopeKey(tab.workspaceKey, tab.agentId);
     const movedDocuments = navigationActions.has(result.command);

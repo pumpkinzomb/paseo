@@ -1,9 +1,12 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { realpathSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { allocateWorkspaceServicePort } from "./workspace-service-port-allocator.js";
+import {
+  allocateWorkspaceServicePort,
+  isPortAvailable,
+} from "./workspace-service-port-allocator.js";
 
 describe("allocateWorkspaceServicePort", () => {
   const tempDirs: string[] = [];
@@ -26,6 +29,18 @@ describe("allocateWorkspaceServicePort", () => {
         branchName: "feature/range-available",
       }),
     ).resolves.toBe(port);
+  });
+
+  it("detects an occupied loopback service without stopping it", async () => {
+    const server = net.createServer();
+    const port = await listen(server);
+    try {
+      expect(await isPortAvailable(port)).toBe(false);
+      expect(server.listening).toBe(true);
+    } finally {
+      await close(server);
+    }
+    expect(await isPortAvailable(port)).toBe(true);
   });
 
   it("fails when every port in the configured range is occupied", async () => {
@@ -60,7 +75,7 @@ describe("allocateWorkspaceServicePort", () => {
         branchName: "feature/allocator-context",
       }),
     ).resolves.toBe(port);
-    expect(readFileSync(join(tempDir, "cwd"), "utf8")).toBe(tempDir);
+    expect(realpathSync(readFileSync(join(tempDir, "cwd"), "utf8"))).toBe(realpathSync(tempDir));
     expect(readFileSync(join(tempDir, "argv"), "utf8")).toBe(
       `app-server|wks_port_allocator|feature/allocator-context|${tempDir}`,
     );

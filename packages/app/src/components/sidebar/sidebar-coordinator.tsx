@@ -1,0 +1,486 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import Newspaper from "lucide-react-native/icons/newspaper";
+import { CoordinatorBrief } from "./coordinator-brief";
+import Orbit from "lucide-react-native/icons/orbit";
+import Settings2 from "lucide-react-native/icons/settings-2";
+import { HostIdentity } from "./sidebar-lead-identity";
+import { useCallback, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Text, View } from "react-native";
+import { StyleSheet } from "react-native-unistyles";
+import { z } from "zod";
+import { useShallow } from "zustand/shallow";
+import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import { AdaptiveRenameModal } from "@/components/rename-modal";
+import { Button } from "@/components/ui/button";
+import { DensityIcon } from "@/components/ui/density-icon";
+import { PressHighlight } from "@/components/ui/press-highlight";
+import { useFetchQuery } from "@/data/query";
+import { cacheAssistantConversation } from "@/default-assistant/conversation";
+import { validateAssistantConversation } from "@/default-assistant/conversation-model";
+import { navigateAssistantConversation } from "@/default-assistant/conversation-navigation";
+import { LeadCreationSheet } from "@/default-assistant/lead-creation-sheet";
+import { getHostRuntimeStore, useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
+import { toErrorMessage } from "@/utils/error-messages";
+
+// The daemon's currentAgentId also changes when a project lead is created.
+// Pin an explicit conversation anchor on this device and resolve its current segment on open.
+const key = "neko.sidebar.coordinator.v1";
+const schema = z.object({
+  serverId: z.string().min(1),
+  agentId: z.string().min(1),
+  name: z.string().min(1),
+});
+type Pin = z.infer<typeof schema>;
+interface Host {
+  serverId: string;
+  hostLabel: string;
+}
+type Step =
+  | { kind: "brief"; target: Pin }
+  | { kind: "choose" }
+  | { kind: "memory"; host: Host }
+  | { kind: "name"; host: Host }
+  | { kind: "create"; host: Host; name: string }
+  | { kind: "rename"; pin: Pin };
+
+async function readPin() {
+  const value = await AsyncStorage.getItem(key);
+  if (!value) return null;
+  try {
+    return schema.safeParse(JSON.parse(value)).data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function useCoordinator(onNavigate: () => void) {
+  const { t } = useTranslation();
+  const cache = useQueryClient();
+  const hosts = useHosts();
+  const {
+    data: pin,
+    error,
+    refetch,
+  } = useFetchQuery({
+    queryKey: [key],
+    queryFn: readPin,
+    dataShape: "value",
+    staleTimeMs: 60_000,
+  });
+  const [step, setStep] = useState<Step | null>(null);
+  const close = useCallback(() => setStep(null), []);
+  const connected = useHostRuntimeIsConnected(pin?.serverId ?? "");
+  const title = useSessionStore((state) =>
+    pin ? state.sessions[pin.serverId]?.agents.get(pin.agentId)?.title : null,
+  );
+  const name = title?.trim() || pin?.name || t("defaultAssistant.coordinator");
+  const save = useCallback(
+    async (next: Pin) => {
+      await AsyncStorage.setItem(key, JSON.stringify(next));
+      cache.setQueryData([key], next);
+    },
+    [cache],
+  );
+  const rename = useCallback(
+    async (next: Pin) => {
+      const client = getHostRuntimeStore().getClient(next.serverId);
+      if (!client) throw new Error(t("projectLeads.disconnected"));
+      await client.updateAgent(next.agentId, {
+        name: next.name,
+        labels: { "neko.coordinator": "true" },
+      });
+      await save(next);
+    },
+    [save, t],
+  );
+  const open = useMutation({
+    mutationFn: async (selected: Pin) => {
+      const { serverId, agentId } = selected;
+      const client = getHostRuntimeStore().getClient(serverId);
+      if (!client) throw new Error(t("projectLeads.disconnected"));
+      const { conversation, error: problem } = await client.getDefaultAssistantConversation({
+        agentId,
+      });
+      if (
+        problem ||
+        !conversation ||
+        conversation.archivedAt ||
+        !conversation.segments.some((segment) => segment.agentId === agentId)
+      )
+        throw new Error(problem || t("projectLeads.unavailable"));
+      validateAssistantConversation(conversation);
+      if (getHostRuntimeStore().getClient(serverId) !== client)
+        throw new Error(t("projectLeads.disconnected"));
+      await cacheAssistantConversation(cache, serverId, conversation);
+      if (selected !== pin) {
+        const anchor = conversation.segments[0].agentId;
+        await client.updateAgent(anchor, { labels: { "neko.coordinator": "true" } });
+        await save({ ...selected, agentId: anchor });
+      }
+      navigateAssistantConversation({ serverId, conversation });
+    },
+    onSuccess: () => {
+      close();
+      onNavigate();
+    },
+    onError: () => setStep({ kind: "choose" }),
+  });
+  const choose = useCallback(() => setStep({ kind: "choose" }), []);
+  const enter = () => {
+    if (error) void refetch();
+    else if (pin && connected) open.mutate(pin);
+    else choose();
+  };
+  const hostName = hosts.find((h) => h.serverId === pin?.serverId)?.label || pin?.serverId;
+  return {
+    hosts,
+    pin,
+    name,
+    connected,
+    error,
+    open,
+    step,
+    close,
+    choose,
+    enter,
+    hostName,
+    rename,
+    setStep,
+  };
+}
+
+export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
+  const { t } = useTranslation();
+  const {
+    hosts,
+    pin,
+    name,
+    connected,
+    error,
+    open,
+    step,
+    close,
+    choose,
+    enter,
+    hostName,
+    rename,
+    setStep,
+  } = useCoordinator(onNavigate);
+  const { edit, memory, start, cancelName, submitName, provision } = useSetupActions({
+    step,
+    setStep,
+    pin,
+    name,
+    hostName,
+    rename,
+  });
+  const brief = useCallback(() => {
+    if (pin) setStep({ kind: "brief", target: pin });
+  }, [setStep, pin]);
+  const header = useMemo(() => ({ title: t("defaultAssistant.coordinator") }), [t]);
+  if (!hosts.length && !pin) return null;
+  return (
+    <>
+      <CoordinatorRow
+        pin={pin}
+        connected={connected}
+        name={name}
+        hostName={hostName}
+        error={error}
+        open={open}
+        choose={choose}
+        enter={enter}
+        brief={brief}
+      />
+      {step?.kind === "brief" && (
+        <CoordinatorBrief
+          serverId={step.target.serverId}
+          agentId={step.target.agentId}
+          name={name}
+          onClose={close}
+          onMemory={memory}
+        />
+      )}
+      {step?.kind === "choose" && (
+        <AdaptiveModalSheet visible onClose={close} header={header} desktopMaxWidth={460}>
+          <View style={styles.content}>
+            <Text style={styles.hint}>{t("defaultAssistant.coordinatorHint")}</Text>
+            {open.error && <Text style={styles.hint}>{toErrorMessage(open.error)}</Text>}
+            {pin && (
+              <Button variant="outline" disabled={!connected || open.isPending} onPress={edit}>
+                {t("workspace.tabs.menu.renameAgent")} · {name}
+              </Button>
+            )}
+            {pin && (
+              <Button variant="outline" disabled={!connected || open.isPending} onPress={memory}>
+                {t("leadIdentity.memory.title")} · {hostName}
+              </Button>
+            )}
+            {hosts.map((host) => (
+              <HostChoices
+                key={host.serverId}
+                serverId={host.serverId}
+                hostLabel={host.label || host.serverId}
+                disabled={open.isPending}
+                onCreate={start}
+                onSelect={open.mutate}
+              />
+            ))}
+          </View>
+        </AdaptiveModalSheet>
+      )}
+      {step?.kind === "memory" && (
+        <HostIdentity
+          serverId={step.host.serverId}
+          name={step.host.hostLabel}
+          initialSection="memory"
+          onClose={close}
+        />
+      )}
+      {step?.kind === "rename" && (
+        <AdaptiveRenameModal
+          visible
+          title={t("defaultAssistant.coordinatorName")}
+          initialValue={step.pin.name}
+          maxLength={200}
+          onClose={close}
+          onSubmit={submitName}
+        />
+      )}
+      {step?.kind === "name" && (
+        <AdaptiveRenameModal
+          visible
+          title={t("defaultAssistant.coordinatorName")}
+          initialValue=""
+          maxLength={200}
+          submitLabel={t("defaultAssistant.createLead")}
+          onClose={cancelName}
+          onSubmit={submitName}
+        />
+      )}
+      {step?.kind === "create" && (
+        <LeadCreationSheet
+          target={step.host}
+          onClose={close}
+          onCreated={onNavigate}
+          onProvisioned={provision}
+        />
+      )}
+    </>
+  );
+}
+
+// Only show personal home sessions here. The server independently verifies the exact home.
+function isHomeLead(agent: import("@/stores/session-store").Agent) {
+  return (
+    isIndependentLead(agent) &&
+    /(?:^|\/)(?:assistant|\.paseo-assistant-workspaces\/[a-f0-9]{24})\/[a-f0-9]{24}$/.test(
+      agent.cwd.replaceAll("\\", "/"),
+    )
+  );
+}
+function HostChoices({
+  serverId,
+  hostLabel,
+  disabled,
+  onCreate,
+  onSelect,
+}: Host & { disabled: boolean; onCreate: (host: Host) => void; onSelect: (pin: Pin) => void }) {
+  const { t } = useTranslation();
+  const connected = useHostRuntimeIsConnected(serverId);
+  const [expanded, setExpanded] = useState(false);
+  const create = useCallback(
+    () => onCreate({ serverId, hostLabel }),
+    [onCreate, serverId, hostLabel],
+  );
+  const toggle = useCallback(() => setExpanded((current) => !current), []);
+  const leads = useSessionStore(
+    useShallow((state) =>
+      Array.from(state.sessions[serverId]?.agents.values() ?? []).filter(isHomeLead),
+    ),
+  );
+  return (
+    <View style={styles.group}>
+      <Text style={styles.hint}>
+        {hostLabel}
+        {!connected && " · " + t("projectLeads.disconnected")}
+      </Text>
+      <Button disabled={disabled || !connected} onPress={create}>
+        {t("defaultAssistant.createLead")}
+      </Button>
+      {!!leads.length && (
+        <Button variant="outline" disabled={disabled || !connected} onPress={toggle}>
+          {t("defaultAssistant.existingLead")}
+        </Button>
+      )}
+      {expanded &&
+        leads.map((lead) => (
+          <ExistingLead
+            key={lead.id}
+            serverId={serverId}
+            agentId={lead.id}
+            name={lead.title?.trim() || lead.projectPlacement?.projectName || lead.id}
+            disabled={disabled || !connected}
+            onSelect={onSelect}
+          />
+        ))}
+    </View>
+  );
+}
+function ExistingLead({
+  serverId,
+  agentId,
+  name,
+  disabled,
+  onSelect,
+}: Pin & { disabled: boolean; onSelect: (pin: Pin) => void }) {
+  const select = useCallback(
+    () => onSelect({ serverId, agentId, name }),
+    [onSelect, serverId, agentId, name],
+  );
+  return (
+    <Button variant="outline" disabled={disabled} onPress={select}>
+      {name} · {agentId.slice(0, 7)}
+    </Button>
+  );
+}
+const styles = StyleSheet.create((theme) => ({
+  row: { flexDirection: "row", alignItems: "center", marginHorizontal: 8, marginVertical: 4 },
+  main: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 10,
+    height: 36,
+    borderRadius: 8,
+  },
+  settings: {
+    height: 32,
+    width: 32,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  hover: { backgroundColor: theme.colors.surface2 },
+  name: { flex: 1, color: theme.colors.foreground, fontSize: theme.fontSize.sm, fontWeight: "600" },
+  detail: { maxWidth: "42%", color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+  hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+  content: { padding: 16, gap: 16 },
+  group: { gap: 8 },
+}));
+
+function useSetupActions({
+  step,
+  setStep,
+  pin,
+  name,
+  hostName,
+  rename,
+}: Pick<
+  ReturnType<typeof useCoordinator>,
+  "step" | "setStep" | "pin" | "name" | "hostName" | "rename"
+>) {
+  const edit = useCallback(() => {
+    if (pin) setStep({ kind: "rename", pin: { ...pin, name } });
+  }, [pin, name, setStep]);
+  const memory = useCallback(() => {
+    if (pin)
+      setStep({
+        kind: "memory",
+        host: { serverId: pin.serverId, hostLabel: hostName || pin.serverId },
+      });
+  }, [pin, setStep, hostName]);
+  const start = useCallback((host: Host) => setStep({ kind: "name", host }), [setStep]);
+  const cancelName = useCallback(
+    () => setStep((current) => (current?.kind === "name" ? null : current)),
+    [setStep],
+  );
+  const submitName = useCallback(
+    async (value: string) => {
+      if (step?.kind === "name") setStep({ kind: "create", name: value.trim(), host: step.host });
+      if (step?.kind === "rename") await rename({ ...step.pin, name: value.trim() });
+    },
+    [step, setStep, rename],
+  );
+  const provision = useCallback(
+    async (agentId: string) => {
+      if (step?.kind === "create")
+        await rename({ serverId: step.host.serverId, agentId, name: step.name });
+    },
+    [step, rename],
+  );
+
+  return { edit, memory, start, cancelName, submitName, provision };
+}
+
+function CoordinatorRow({
+  pin,
+  connected,
+  name,
+  hostName,
+  error,
+  open,
+  choose,
+  enter,
+  brief,
+}: { brief: () => void } & Pick<
+  ReturnType<typeof useCoordinator>,
+  "pin" | "connected" | "name" | "hostName" | "error" | "open" | "choose" | "enter"
+>) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.row}>
+      <PressHighlight
+        testID="sidebar-coordinator"
+        accessibilityRole="button"
+        accessibilityLabel={name}
+        disabled={open.isPending || (!error && pin === undefined)}
+        onPress={enter}
+        style={styles.main}
+        highlightStyle={styles.hover}
+      >
+        <DensityIcon icon={Orbit} size="sm" color="foreground" />
+        <Text numberOfLines={1} style={styles.name}>
+          {error ? t("common.actions.retry") : name}
+        </Text>
+        {pin && (
+          <Text numberOfLines={1} style={styles.detail}>
+            {connected ? hostName : t("projectLeads.disconnected")}
+          </Text>
+        )}
+      </PressHighlight>
+      {pin && (
+        <PressHighlight
+          accessibilityRole="button"
+          accessibilityLabel={t("defaultAssistant.brief")}
+          testID="coordinator-brief-button"
+          disabled={!connected || open.isPending}
+          style={styles.settings}
+          highlightStyle={styles.hover}
+          onPress={brief}
+        >
+          <DensityIcon icon={Newspaper} size="sm" color="foregroundMuted" />
+        </PressHighlight>
+      )}
+      {pin && (
+        <PressHighlight
+          accessibilityRole="button"
+          accessibilityLabel={t("defaultAssistant.coordinator")}
+          testID="coordinator-settings"
+          disabled={open.isPending}
+          style={styles.settings}
+          highlightStyle={styles.hover}
+          onPress={choose}
+        >
+          <DensityIcon icon={Settings2} size="sm" color="foregroundMuted" />
+        </PressHighlight>
+      )}
+    </View>
+  );
+}

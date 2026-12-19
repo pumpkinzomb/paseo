@@ -54,8 +54,11 @@ export function retainedServiceConfiguration(config: ServiceScriptConfig) {
 const key = (workspaceId: string, scriptName: string) =>
   hash(JSON.stringify([workspaceId, scriptName]));
 
-export function createRetainedWorkspaceServices(home: string) {
-  const dir = path.join(home, "retained-workspace-services-v1");
+export function createRetainedWorkspaceServices(
+  home: string,
+  directoryName = "retained-workspace-services-v1",
+) {
+  const dir = path.join(home, directoryName);
   const uid = process.getuid?.();
   async function requireDirectory() {
     await mkdir(dir, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
@@ -94,6 +97,13 @@ export function createRetainedWorkspaceServices(home: string) {
     return path.join(dir, `${key(workspaceId, scriptName)}.json`);
   }
   return {
+    async lookup(workspaceId: string, scriptName: string) {
+      await requireDirectory();
+      return read(filenameFor(workspaceId, scriptName)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+    },
     async assertAvailable(workspaceId: string, scriptName: string) {
       await requireDirectory();
       try {
@@ -593,9 +603,10 @@ export async function restoreRetainedWorkspaceServices(options: {
   terminalManager: Pick<TerminalManager, "getTerminal">;
   resolveTrustedWorkspace(id: string): Promise<{ cwd: string; projectId: string } | null>;
   currentPublicBaseUrl: string | null;
-  serviceProxy: Pick<ServiceProxySubsystem, "registerWorkspaceService" | "removeWorkspaceService">;
+  serviceProxy?: Pick<ServiceProxySubsystem, "registerWorkspaceService" | "removeWorkspaceService">;
   runtime: WorkspaceScriptRuntimeStore;
-  onUnavailable(): void;
+  onUnavailable(reason?: string, scriptName?: string): void;
+  onChange?(workspaceId: string): void;
   verifyListener?: typeof proveOwnedWorkspaceServiceListener;
 }) {
   const receipts = options.receipts;
@@ -603,6 +614,9 @@ export async function restoreRetainedWorkspaceServices(options: {
   const verifyListener = options.verifyListener ?? proveOwnedWorkspaceServiceListener;
   const entries = await receipts.entries();
   const deadline = AbortSignal.timeout(3000);
+  function reportFailure(error: unknown, script: string) {
+    options.onUnavailable(error instanceof Error ? error.message : "restore failed", script);
+  }
   async function adopt(result: (typeof entries)[number], retained: RetainedWorkspaceServices) {
     if (result.status !== "fulfilled") {
       options.onUnavailable();
@@ -644,10 +658,13 @@ export async function restoreRetainedWorkspaceServices(options: {
         unsubscribe?.();
         const current = options.runtime.get({ workspaceId, scriptName });
         if (current?.terminalId === terminalId) {
-          options.serviceProxy.removeWorkspaceService({ workspaceId, scriptName });
-          options.runtime.set({ ...current, lifecycle: "stopped", exitCode });
+          options.serviceProxy?.removeWorkspaceService({ workspaceId, scriptName });
+          options.runtime.set({ ...current, lifecycle: "stopped", exitCode, port: null });
+          options.onChange?.(workspaceId);
         }
-        void retained.forget(receipt).catch(options.onUnavailable);
+        void retained
+          .forget(receipt)
+          .catch(() => options.onUnavailable("receipt removal failed", scriptName));
       });
       const canAdopt = async () =>
         !deadline.aborted &&
@@ -676,7 +693,7 @@ export async function restoreRetainedWorkspaceServices(options: {
       }
       const releasePort = adoptWorkspaceServicePort(workspaceId, scriptName, receipt.port);
       try {
-        options.serviceProxy.registerWorkspaceService({
+        options.serviceProxy?.registerWorkspaceService({
           workspaceId,
           scriptName,
           port: receipt.port,
@@ -697,12 +714,80 @@ export async function restoreRetainedWorkspaceServices(options: {
         exitCode: null,
         port: receipt.port,
       });
-    } catch {
-      options.onUnavailable();
+    } catch (error) {
+      reportFailure(error, receipt.scriptName);
     }
   }
   // Bound helper concurrency and retain a shared startup budget.
   for (let offset = 0; offset < entries.length; offset += 4) {
     await Promise.all(entries.slice(offset, offset + 4).map((result) => adopt(result, receipts)));
   }
+}
+
+// The current daemon tracks services directly. Do not replay legacy proxy routes or tunnels.
+export async function bindManagedServices(
+  options: Pick<
+    Parameters<typeof restoreRetainedWorkspaceServices>[0],
+    | "terminalManager"
+    | "resolveTrustedWorkspace"
+    | "runtime"
+    | "onUnavailable"
+    | "verifyListener"
+    | "onChange"
+  > & { home: string },
+) {
+  const receipts = createRetainedWorkspaceServices(options.home, "managed-script-sessions-v1");
+  const { runtime, onUnavailable } = options;
+  runtime.retainService = async ({
+    terminal,
+    scriptName,
+    workspaceId,
+    config,
+    port,
+    branchName,
+  }) => {
+    if (!terminal.programIdentity || !terminal.createdAt) {
+      onUnavailable("Missing worker process identity", scriptName);
+      return () => {};
+    }
+    const receiptKey = {
+      workspaceId,
+      scriptName,
+      terminalId: terminal.id,
+      terminalCreatedAt: terminal.createdAt,
+    };
+    const forget = () =>
+      void receipts
+        .forget(receiptKey)
+        .catch(() => onUnavailable("Failed to retire service record", scriptName));
+    try {
+      const workspace = await options.resolveTrustedWorkspace(workspaceId);
+      if (!workspace || (await realpath(workspace.cwd)) !== (await realpath(terminal.cwd)))
+        throw Error("Workspace unavailable");
+      const previous = await receipts.lookup(workspaceId, scriptName);
+      if (previous) {
+        if (options.terminalManager.getTerminal(previous.terminalId))
+          throw Error("Previous service terminal still present");
+        await receipts.forget(previous, previous);
+      }
+      await receipts.remember({
+        ...receiptKey,
+        version: 1,
+        projectId: workspace.projectId,
+        cwd: await realpath(terminal.cwd),
+        configuration: retainedServiceConfiguration(config),
+        terminalProgram: terminal.programIdentity,
+        projectSlug: workspace.projectId,
+        branchName,
+        publicBaseUrl: null,
+        port,
+      });
+
+      return forget;
+    } catch (error) {
+      onUnavailable(error instanceof Error ? error.message : "Receipt unavailable", scriptName);
+      return () => {};
+    }
+  };
+  await restoreRetainedWorkspaceServices({ ...options, receipts, currentPublicBaseUrl: null });
 }

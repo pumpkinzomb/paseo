@@ -356,6 +356,10 @@ export interface DesktopLocalUpdateBridge {
   cancel?(): Promise<boolean>;
 }
 export interface DesktopHostBridge {
+  googleCalendar?: (
+    selection: "choose" | "add" | { remove: string } | string[],
+  ) => Promise<unknown>;
+  calendarBrief?: (selection: "choose" | string[]) => Promise<unknown>;
   localUpdate?: DesktopLocalUpdateBridge;
   usageAuth?: { start(sourceId: string): Promise<void> };
   platform?: string;

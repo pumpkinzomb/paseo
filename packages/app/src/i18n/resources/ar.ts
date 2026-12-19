@@ -723,6 +723,7 @@ export const ar: TranslationResources = {
         refresh: "ينعش",
         browserUrl: "متصفح URL",
         enterUrl: "أدخل URL",
+        openSiteHome: "افتح {{site}} في المتصفح الافتراضي · تسجيل الدخول منفصل",
         openDevTools: "افتح أدوات تطوير المتصفح",
         cancelSelector: "إلغاء محدد العنصر",
         annotateElement: "التعليق على العنصر",
@@ -767,6 +768,7 @@ export const ar: TranslationResources = {
         routedDescription: "اتصل مباشرة بهذا المضيف أو تصفح محلياً.",
       },
       chatPreview: {
+        background: "للوكيل فقط · في الخلفية",
         title: "معاينة المتصفح",
         open: "فتح علامة تبويب المتصفح",
         closed: "تم إغلاق علامة تبويب المتصفح",
@@ -4170,6 +4172,11 @@ export const ar: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    coordinator: "المنسق",
+    coordinatorHint:
+      "فوّض المهام لقادة المشاريع وتابع التقدم في محادثة واحدة. أنشئ منسقًا أو اختر قائدًا حاليًا.",
+    coordinatorName: "اسم المنسق",
+    existingLead: "اختيار قائد حالي",
     title: "الوكيل الرئيسي",
   },
   voiceSetup: en.voiceSetup,

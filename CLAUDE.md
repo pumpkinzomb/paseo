@@ -23,6 +23,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 
 | Doc                                                                  | What's in it                                                                                                                    |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [Neko coordinator](docs/neko-coordinator.md)                         | Personal coordinator, memory, briefings, calendars, browser capabilities and release checks                                     |
 | [docs/product.md](docs/product.md)                                   | What Paseo is, who it's for, where it's going                                                                                   |
 | [Project wiki](docs/project-knowledge/index.md)                      | Evidence-linked deployment procedures, decisions, and repeat issues                                                             |
 | [docs/architecture.md](docs/architecture.md)                         | System design, package layering, WebSocket protocol, agent lifecycle, data flow                                                 |

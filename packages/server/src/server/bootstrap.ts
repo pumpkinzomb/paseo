@@ -1,3 +1,5 @@
+import { createProductGapRelay, watchProductGapRoute } from "./agent/tools/paseo-product-gap.js";
+import { defaultAssistantSelection } from "./default-assistant/index.js";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { createManagementOutcomes } from "./agent/finish-subscriptions/internal/management-outcomes.js";
 import {
@@ -236,6 +238,7 @@ import { type PersistedConfig } from "./persisted-config.js";
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
 import { ScriptHealthMonitor } from "./script-health-monitor.js";
 import { createScriptStatusEmitter } from "./script-status-projection.js";
+import { bindManagedServices } from "./retained-workspace-services.js";
 import { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-store.js";
 import { createWorkspaceScriptsService } from "./session/workspace-scripts/workspace-scripts-service.js";
 import {
@@ -917,7 +920,11 @@ async function assemblePaseoDaemon({
     },
     builtinIsGmailLead: async (id) => {
       const agent = await agentStorage.get(id);
-      return Boolean(agent && !agent.owner && isIndependentLead(agent));
+      if (!agent || agent.owner || !isIndependentLead(agent)) return false;
+      // Do not poll or preview mail for a read-only segment after a provider handoff.
+      return defaultAssistantSelection(agentManager, config.paseoHome)
+        .withActiveMessageSegment(id, async () => true)
+        .catch(() => false);
     },
     builtinWakeForGmail: async (input) => (await wsServer?.wakeForGmail(input)) ?? "retry",
     builtinIsAgentActive: async (id) => {
@@ -1210,6 +1217,23 @@ async function assemblePaseoDaemon({
     path.join(config.paseoHome, "projects", "workspaces.json"),
     logger,
   );
+  if (process.platform === "darwin") {
+    const registry = workspaceRegistry;
+    await bindManagedServices({
+      home: config.paseoHome,
+      terminalManager,
+      runtime: scriptRuntimeStore,
+      resolveTrustedWorkspace: async (id) => {
+        const workspace = await registry.get(id);
+        if (!workspace || workspace.archivedAt) return null;
+        await assertWorkspaceAutomationAllowedForWorkspace(registry, id);
+        return workspace;
+      },
+      onChange: (id) => void emitScriptStatus(id),
+      onUnavailable: (reason, scriptName) =>
+        logger.warn({ reason, scriptName }, "Managed service recovery unavailable"),
+    }).catch((err) => logger.warn({ err }, "Managed service recovery failed"));
+  }
   const workspaceLabelService = createWorkspaceLabelService({
     paseoHome: config.paseoHome,
     workspaceRegistry,
@@ -2695,6 +2719,20 @@ async function assemblePaseoDaemon({
               waitForResume: (agentId) =>
                 restartRecovery.waitForResume(agentId, new AbortController().signal),
             });
+            const delivery = wsServer.agentMessages;
+            const relayReports = createProductGapRelay(config.paseoHome, {
+              agentStorage,
+              workspaceRegistry,
+              logger,
+              configuredRoute: () => daemonConfigStore.get().maintenanceLeadRoute,
+              agentMessages: () => delivery,
+            });
+            const flushReports = () => {
+              void relayReports().catch(() =>
+                logger.warn("Maintenance inbox awaiting a valid destination"),
+              );
+            };
+            watchProductGapRoute(daemonConfigStore, flushReports);
             restartRecovery.resumePending();
             try {
               await finishSubscriptions.start();

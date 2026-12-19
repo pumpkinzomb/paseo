@@ -33,10 +33,12 @@ export function LeadCreationSheet({
   target,
   onClose,
   onCreated,
+  onProvisioned,
 }: {
   target: LeadCreationTarget;
   onClose: () => void;
   onCreated?: () => void;
+  onProvisioned?: (agentId: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -79,6 +81,7 @@ export function LeadCreationSheet({
       if (result.error || !result.agent || !result.workspace) {
         throw new Error(result.error ?? t("defaultAssistant.handoffSourceMissing"));
       }
+      await onProvisioned?.(result.agent.id);
       // The sidebar discovers room Leads from the active agent directory,
       // not from the conversation cache used to open the new tab. The daemon's
       // creation reply is already a confirmed snapshot; do not wait for an

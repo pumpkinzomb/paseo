@@ -187,7 +187,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.write",
   },
-  update_agent: { runtimeApproval: "daemon_authorized_collaboration", group: "orchestration", scope: "both", permission: "workspace.write" },
+  update_agent: {
+    runtimeApproval: "daemon_authorized_collaboration",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.write",
+  },
   set_agent_mode: { group: "orchestration", scope: "both", permission: "workspace.write" },
   list_management_outcomes: {
     group: "orchestration",
@@ -403,6 +408,7 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.manage",
   },
+  desktop_window: { group: "orchestration", scope: "agent", permission: "workspace.manage" },
   report_paseo_product_gap: {
     group: "orchestration",
     scope: "agent",

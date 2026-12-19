@@ -729,6 +729,7 @@ export const fr: TranslationResources = {
         refresh: "Actualiser",
         browserUrl: "URL du navigateur",
         enterUrl: "Saisir une URL",
+        openSiteHome: "Ouvrir {{site}} dans le navigateur par défaut · Connexion séparée",
         openDevTools: "Ouvrir les outils de développement du navigateur",
         cancelSelector: "Annuler la sélection d’élément",
         annotateElement: "Annoter l’élément",
@@ -773,6 +774,7 @@ export const fr: TranslationResources = {
         routedDescription: "Connectez-vous directement à cet hôte ou naviguez en local.",
       },
       chatPreview: {
+        background: "Agent uniquement · Arrière-plan",
         title: "Aperçu du navigateur",
         open: "Ouvrir l’onglet du navigateur",
         closed: "L’onglet du navigateur est fermé",
@@ -4203,6 +4205,11 @@ export const fr: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    coordinator: "Coordinateur",
+    coordinatorHint:
+      "Déléguez aux responsables de projet et suivez leur progression dans une conversation. Créez un coordinateur ou choisissez un responsable.",
+    coordinatorName: "Nom du coordinateur",
+    existingLead: "Choisir un responsable existant",
     title: "Agent principal",
   },
   voiceSetup: en.voiceSetup,

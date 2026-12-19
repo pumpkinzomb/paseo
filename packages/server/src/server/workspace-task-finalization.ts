@@ -298,11 +298,14 @@ async function standardBuildOutput(
   name: string,
   tracked: (name: string) => Promise<string>,
 ) {
-  if (/(^|\/)dist\/$/.test(name))
+  if (/(^|\/)(?:dist|\.cache)\/$/.test(name))
     return viteOutput(root, name, tracked, (prefix) =>
       git(root, "ls-tree", "-rz", "HEAD", "--", ":(literal)" + prefix),
     );
-  if (/(^|\/)target\/$/.test(name)) return cargoCache(root, name, tracked);
+  if (/(^|\/)target\/$/.test(name))
+    return cargoCache(root, name, tracked, (file) => {
+      throw Error("Unclassified ignored task data must be reviewed: " + name + file.slice(0, 180));
+    });
   if (name === "packages/app/.vitest-attachments/") return vitestAttachments(root, tracked);
   const cache = /^packages\/(cli|desktop)\/tsconfig\.tsbuildinfo$/.exec(name);
   if (cache) return compilerCacheOutput(root, name, cache[1], tracked);
@@ -455,6 +458,45 @@ async function isBuildLink(root: string, name: string) {
   );
 }
 
+// Per-clone choice. Never load removal rules from the task's tracked files or global config.
+export async function declaredTaskOutput(root: string, name: string, configured: string) {
+  if (
+    !name.endsWith("/") ||
+    !configured.split("\0").includes(name.slice(0, -1)) ||
+    !/^(?:[\w.-]+\/)+$/.test(name)
+  )
+    return false;
+  const blocked =
+    /^(?:\.{1,2}|\.git|\.env(?:\..*)?|\.ssh|\.aws|\.npmrc|credentials(?:\..*)?|.*\.(?:db|sqlite3?|pem|key|p12|kdbx)(?:-wal|-shm)?)$/i;
+  if (
+    name
+      .slice(0, -1)
+      .split("/")
+      .some((part) => blocked.test(part))
+  )
+    return false;
+  const base = path.join(root, name.slice(0, -1));
+  const owner = await lstat(root);
+  if ((await realpath(base)) !== base || !(await lstat(base)).isDirectory()) return false;
+  const pending = [base];
+  let count = 0;
+  while (pending.length) {
+    const file = pending.pop()!;
+    const info = await lstat(file);
+    if (
+      ++count > 100000 ||
+      info.dev !== owner.dev ||
+      info.uid !== owner.uid ||
+      info.mode & 0o022 ||
+      blocked.test(path.basename(file))
+    )
+      return false;
+    if (info.isDirectory()) {
+      for (const child of await readdir(file)) pending.push(path.join(file, child));
+    } else if (!info.isFile() || info.nlink !== 1) return false;
+  }
+  return true;
+}
 async function disposableRoots(
   root: string,
   validateReceipt?: (root: string) => Promise<string>,
@@ -475,6 +517,20 @@ async function disposableRoots(
   );
   const roots: string[] = [],
     blockers: string[] = [];
+  let configured: string | undefined;
+  const declared = async (name: string) => {
+    if (!name.endsWith("/")) return false;
+    configured ??= await git(
+      root,
+      "config",
+      "--local",
+      "--no-includes",
+      "--null",
+      "--get-all",
+      "neko.disposableOutput",
+    ).catch(() => "");
+    return declaredTaskOutput(root, name, configured);
+  };
   const inputs = new Map<string, Promise<string>>();
   const tracked = (name: string) => {
     let value = inputs.get(name);
@@ -516,6 +572,7 @@ async function disposableRoots(
         !build &&
         !lab &&
         !(await isBuildLink(root, name)) &&
+        !(await declared(name)) &&
         !(await standardBuildOutput(root, name, tracked))
       )
         throw Error(`Unclassified ignored task data must be reviewed: ${name}`);

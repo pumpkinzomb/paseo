@@ -45,6 +45,8 @@ export class GoogleOAuthAttempt {
     if (invalid) throw new GoogleOAuthError("INVALID_REDIRECT");
     const allowed = new Set([
       ...Object.values(googleReadScopes),
+      "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+      "https://www.googleapis.com/auth/calendar.events.readonly",
       ...Object.values(googleWriteScopes),
     ]);
     if (!Array.isArray(scopes) || !scopes.length || scopes.some((scope) => !allowed.has(scope))) {

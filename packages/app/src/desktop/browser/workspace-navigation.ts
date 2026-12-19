@@ -1,9 +1,8 @@
 import { findPaneById, useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
-import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
-import { openWorkspaceTargetAtLocation } from "@/workspace-tabs/open-beside";
+import { isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
+
 import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import { getBrowserRecord } from "./store";
-import { getResidentBrowserWebview } from "./resident-webviews";
 
 // Use the actual layout, not the webview's active flag or its login profile.
 export function browserTabPlacement(workspaceKey: string, browserId: string) {
@@ -34,6 +33,7 @@ export function browserIsBeside(workspaceKey: string, browserId: string) {
 }
 
 export function showBrowserBeside(workspaceKey: string, browserId: string) {
+  if (isAgentBrowserId(browserId) || getBrowserRecord(browserId)?.agentScopeKey) return false;
   const store = useWorkspaceLayoutStore.getState();
   if (store.layoutMode !== "split-panes") return false;
   const existing = store
@@ -63,41 +63,16 @@ export function revealExistingWorkspaceBrowserPage(
   browserId: string,
 ): boolean {
   const record = getBrowserRecord(browserId);
-  if (!record) return false;
+  if (!record || record.agentScopeKey || isAgentBrowserId(browserId)) return false;
   const layout = useWorkspaceLayoutStore.getState();
-  const target = { kind: "browser", browserId } as const;
+
   const existing = layout
     .getWorkspaceTabs(workspaceKey)
     .find((tab) => tab.target.kind === "browser" && tab.target.browserId === browserId);
 
-  if (!record.agentScopeKey) {
-    return Boolean(
-      existing &&
-      (showBrowserBeside(workspaceKey, browserId) ||
-        revealWorkspaceTab(workspaceKey, existing.tabId)),
-    );
-  }
-  let scope: unknown;
-  try {
-    scope = JSON.parse(record.agentScopeKey);
-  } catch {
-    return false;
-  }
-  if (
-    !Array.isArray(scope) ||
-    scope.length !== 3 ||
-    !scope.every((value) => typeof value === "string" && value.length > 0)
-  )
-    return false;
-  const [serverId, workspaceId] = scope as [string, string, string];
-  if (
-    buildWorkspaceTabPersistenceKey({ serverId, workspaceId }) !== workspaceKey ||
-    !getResidentBrowserWebview(browserId)
-  )
-    return false;
-
-  return (
-    showBrowserBeside(workspaceKey, browserId) ||
-    Boolean(openWorkspaceTargetAtLocation({ workspaceKey, target, location: "side" }))
+  return Boolean(
+    existing &&
+    (showBrowserBeside(workspaceKey, browserId) ||
+      revealWorkspaceTab(workspaceKey, existing.tabId)),
   );
 }

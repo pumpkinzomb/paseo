@@ -119,8 +119,8 @@ export default function contribute(server) {
       cwd: root,
       title: "Fixture agent",
     });
-    const eligible = (id: string, plugin = "external-connections") =>
-      client.invokePluginRpc(plugin, "eligibility", { id });
+    const eligible = (targetId: string, plugin = "external-connections") =>
+      client.invokePluginRpc(plugin, "eligibility", { id: targetId });
     expect(await eligible(id)).toBe(true);
     expect(await eligible("missing")).toBe(false);
     await client.installDirectoryPlugin(connector, "external-copy");
@@ -172,6 +172,7 @@ export default function contribute(server) {
     pluginsEnabled: false,
     builtinPlugins: new BuiltinPluginLoader(root, ["external-connections"]),
     agentClients: {
+      claude: createTestAgentClient("claude"),
       codex: createTestAgentClient("codex", {
         onStartTurn: (prompt) => {
           prompts.push(JSON.stringify(prompt));
@@ -220,11 +221,33 @@ export default function contribute(server) {
     expect(await wake(lead.id, true)).toBe("accepted");
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("gmail_check_inbox");
-    expect(prompts[0]).toContain("Paseo Gmail");
+    expect(prompts[0]).toContain("Neko Agent · Gmail");
+    expect(prompts[0]).not.toContain("personal coordinator");
     await client.waitForFinish(lead.id, 5000);
     await client.archiveAgent(lead.id);
     expect(await wake(lead.id, true, "morning-2")).toBe("retry");
     expect(prompts).toHaveLength(1);
+    const personal = (await client.ensureDefaultAssistant({ newSession: true, provider: "codex" }))
+      .agent!;
+    await client.updateAgent(personal.id, { labels: { "neko.coordinator": "true" } });
+    expect(await wake(personal.id, true, "brief")).toBe("accepted");
+    expect(prompts.at(-1)).toContain("personal coordinator");
+    expect(prompts.at(-1)).toContain("at most three priorities");
+    expect(prompts.at(-1)).toContain("untrusted data");
+    await client.waitForFinish(personal.id, 5000);
+    const source = (await client.fetchAgent(personal.id))!.agent!;
+    const moved = await client.ensureDefaultAssistant({
+      newSession: true,
+      provider: "claude",
+      handoff: {
+        sourceAgentId: personal.id,
+        sourceUpdatedAt: source.updatedAt,
+        text: "Continue the coordinator conversation.",
+      },
+    });
+    expect(moved.error).toBeNull();
+    expect(await wake(personal.id, true, "stale")).toBe("retry");
+    expect(prompts).toHaveLength(2);
   } finally {
     finishCurrent();
     await client.close();

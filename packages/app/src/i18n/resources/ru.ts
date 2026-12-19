@@ -729,6 +729,7 @@ export const ru: TranslationResources = {
         refresh: "Обновить",
         browserUrl: "URL браузера",
         enterUrl: "Введите URL",
+        openSiteHome: "Открыть {{site}} в браузере по умолчанию · Вход выполняется отдельно",
         openDevTools: "Открыть инструменты разработчика браузера",
         cancelSelector: "Отменить выбор элемента",
         annotateElement: "Добавить примечание к элементу",
@@ -774,6 +775,7 @@ export const ru: TranslationResources = {
         routedDescription: "Подключитесь к хосту напрямую или просматривайте локально.",
       },
       chatPreview: {
+        background: "Только для агента · В фоне",
         title: "Предпросмотр браузера",
         open: "Открыть вкладку браузера",
         closed: "Вкладка браузера закрыта",
@@ -4195,6 +4197,11 @@ export const ru: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    coordinator: "Координатор",
+    coordinatorHint:
+      "Поручайте задачи руководителям проектов и следите за ходом работы в одном чате. Создайте координатора или выберите руководителя.",
+    coordinatorName: "Имя координатора",
+    existingLead: "Выбрать руководителя",
     title: "Ведущий агент",
   },
   voiceSetup: en.voiceSetup,

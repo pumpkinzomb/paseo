@@ -9,15 +9,14 @@ import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 
 test("owner enables retrospective privately and the bound Lead can record its own outcome", async () => {
-  const bindings = new Map<string, { url: string; headers?: Record<string, string> }>();
+  const bindings: { url: string; headers?: Record<string, string> }[] = [];
   const prompts: string[] = [];
   const clients = createTestAgentClients({
     supportsMcpServers: true,
     beforeCreateSession: async (config) => {
       const tool = config.mcpServers?.paseo;
       if (tool?.type !== "http") return;
-      const id = new URL(tool.url).searchParams.get("callerAgentId");
-      if (id) bindings.set(id, tool);
+      bindings.push(tool);
     },
     onStartTurn: (prompt) => {
       prompts.push(String(prompt));
@@ -41,11 +40,14 @@ test("owner enables retrospective privately and the bound Lead can record its ow
     await owner.connect();
     const lead = await owner.createAgent({
       provider: "codex",
-      cwd: server.staticDir,
+      cwd: server.workDir,
       title: "Retrospective Lead",
       labels: { "paseo.role": "assistant" },
     });
-    const binding = bindings.get(lead.id)!;
+    const token = server.daemon.agentManager.getAgentMcpToken(lead.id);
+    const binding =
+      token && bindings.find((entry) => entry.headers?.Authorization === "Bearer " + token);
+    if (!binding) throw Error("Expected the project Lead's injected MCP connection");
     await mcp.connect(
       new StreamableHTTPClientTransport(new URL(binding.url), {
         requestInit: { headers: binding.headers },

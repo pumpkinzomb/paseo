@@ -425,6 +425,7 @@ const BUILTIN_APPROVAL_MATRIX = {
     "pause_schedule",
     "react_to_current_user_message",
     "rename_workspace",
+    "desktop_window",
     "report_paseo_product_gap",
     "request_project_lead_link",
     "respond_to_permission",

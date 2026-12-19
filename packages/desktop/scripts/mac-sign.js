@@ -54,6 +54,18 @@ function createMacSigner(deps = {}) {
             ...opts,
             optionsForFile: (filePath) => {
               const base = opts.optionsForFile ? opts.optionsForFile(filePath) : {};
+              if (
+                path.resolve(filePath) ===
+                path.resolve(opts.app, "Contents/Helpers/paseo-calendar-brief")
+              ) {
+                return {
+                  ...base,
+                  entitlements: path.resolve(
+                    __dirname,
+                    "../native/entitlements.mac.calendar.plist",
+                  ),
+                };
+              }
               if (!isPluginHelperPath(filePath, opts.app)) {
                 return base;
               }

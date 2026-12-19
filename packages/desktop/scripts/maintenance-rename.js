@@ -7,7 +7,13 @@ const exec = promisify(execFile);
 async function buildMaintenanceRenameHelper({ appOutDir, arch, bundleName = "Paseo" }) {
   if (process.platform !== "darwin" || !["arm64", "x64"].includes(arch))
     throw Error("Maintenance exclusive rename requires a supported macOS architecture");
-  for (const name of ["maintenance-rename", "delegated-workspace-edit", "installed-daemon"]) {
+  for (const name of [
+    "maintenance-rename",
+    "delegated-workspace-edit",
+    "installed-daemon",
+    "calendar-brief",
+    "window-assist",
+  ]) {
     await buildNativeHelper(appOutDir, arch, bundleName, name);
   }
 }

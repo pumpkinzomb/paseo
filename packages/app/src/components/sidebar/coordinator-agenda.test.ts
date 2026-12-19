@@ -1,0 +1,104 @@
+import { expect, it, vi } from "vitest";
+import { commitments, organizeEvents, readCommitments, relatedTasks } from "./coordinator-agenda";
+const now = new Date(2026, 11, 31, 10).getTime();
+const item = (id: string, text: string, delta = 0) => ({
+  id,
+  text,
+  at: now + delta,
+  assistant: false,
+});
+const proposal = item("a", "내일까지 네코 투자 자료 준비할게", -5000);
+it("matches preparation across a year boundary, using the original time even after reopening", () => {
+  const tasks = commitments([proposal], [], new Date(2027, 0, 1, 14).getTime());
+  expect(tasks[0]?.due).toBe("2027-01-01");
+  expect(relatedTasks("네코 미팅", "2027-01-01", tasks)).toEqual(tasks);
+  expect(relatedTasks("회의", "2027-01-01", tasks)).toEqual([]);
+  expect(relatedTasks("네코 미팅", "2027-01-02", tasks)).toEqual([]);
+  expect(commitments([proposal], ["a"], now)).toEqual([]);
+});
+it("keeps the latest due date, drops closed work and allows a later new commitment", () => {
+  const moved = item("b", "모레까지 네코 투자 자료 준비할게", -3000);
+  const closed = item("c", "네코 투자 자료 준비 완료했어", -1000);
+  expect(commitments([moved, proposal], [], now).map((row) => row.due)).toEqual(["2027-01-02"]);
+  expect(commitments([proposal, moved, closed], [], now)).toEqual([]);
+  expect(commitments([proposal, item("c", "네코 투자 자료 준비 취소했어")], [], now)).toEqual([]);
+  expect(
+    commitments([closed, item("d", "1월 3일까지 네코 투자 자료 준비할게")], [], now),
+  ).toHaveLength(1);
+});
+it("excludes invalid dates, questions, sensitive snippets and old promises", () => {
+  const examples = [
+    "2026-02-30까지 보고서 검토할게",
+    "내일까지 보고서 검토할까?",
+    "내일까지 비밀번호 확인할게",
+    "2026-12-20까지 보고서 준비할게",
+    "가능하면 내일까지 보고서 검토할게",
+  ];
+  expect(
+    commitments(
+      examples.map((text, i) => item(String(i), text)),
+      [],
+      now,
+    ),
+  ).toEqual([]);
+});
+it("limits stored history to the correct segments and filters tool and relayed messages", async () => {
+  const segments = ["a", "b", "c", "d"].map((agentId) => ({
+    agentId,
+    provider: "codex",
+    model: null,
+    workspaceId: null,
+    createdAt: "now",
+  }));
+  const conversation = { logicalId: "home", activeWorkspaceId: null, activeAgentId: "d", segments };
+  const fetchAgentTimeline = vi.fn(async (agentId: string) => ({
+    agentId,
+    entries: [
+      { item: { type: "user_message", text: "내일 보고서 준비할게" } },
+      { item: { type: "user_message", source: "remote", text: "내일 보고서 준비할게" } },
+      { item: { type: "tool_call", text: "내일 보고서 준비할게" } },
+    ].map((row, i) => ({ item: row.item, timestamp: new Date(now).toISOString(), seqStart: i })),
+  }));
+  const result = await readCommitments(
+    { fetchAgentTimeline: vi.fn().mockImplementation(fetchAgentTimeline) },
+    conversation,
+  );
+  expect(result.partial).toBe(true);
+  expect(result.messages).toHaveLength(3);
+  expect(fetchAgentTimeline).toHaveBeenCalledTimes(3);
+  expect(fetchAgentTimeline).toHaveBeenCalledWith(
+    "b",
+    expect.objectContaining({ storedOnly: true, limit: 120 }),
+  );
+});
+it("deduplicates shared occurrences, preserves distinct meetings and flags only actual time conflicts", () => {
+  const meeting = {
+    calendar: "Google",
+    title: "네코",
+    id: "shared",
+    start: 10,
+    end: 20,
+    day: "today",
+    allDay: false,
+  };
+  const rows = organizeEvents(
+    [
+      meeting,
+      { ...meeting, calendar: "iCloud" },
+      { ...meeting, id: "second", start: 15 },
+      { ...meeting, id: "next", start: 20, end: 25 },
+      { ...meeting, id: "holiday", allDay: true },
+      { ...meeting, id: "hidden", calendar: "other" },
+      { ...meeting, id: "past", start: 1, end: 5 },
+    ],
+    ["Google", "iCloud"],
+    6,
+  );
+  expect(rows.map((row) => [row.id, row.conflict])).toEqual([
+    ["shared", true],
+    ["holiday", false],
+    ["second", true],
+    ["next", false],
+  ]);
+  expect(organizeEvents([meeting], [], 0)).toEqual([]);
+});

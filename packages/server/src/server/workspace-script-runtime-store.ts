@@ -31,6 +31,15 @@ function isRunningService(entry: ScriptRuntimeEntry): entry is RunningServiceRun
 }
 
 export class WorkspaceScriptRuntimeStore {
+  retainService?: (input: {
+    workspaceId: string;
+    scriptName: string;
+    branchName: string | null;
+    config: import("../utils/worktree.js").ServiceScriptConfig;
+    port: number;
+    terminal: import("../terminal/terminal.js").TerminalSession;
+  }) => Promise<() => void>;
+
   private readonly listeners = new Set<() => void>();
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);

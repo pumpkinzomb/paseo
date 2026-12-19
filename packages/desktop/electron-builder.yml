@@ -40,6 +40,9 @@ publish:
   owner: getpaseo
   repo: paseo
 mac:
+  extendInfo:
+    NSCalendarsFullAccessUsageDescription: "Neko Agent reads events from calendars you select for your personal brief. It does not edit calendars."
+    NSCalendarsUsageDescription: "Neko Agent reads events from calendars you select for your personal brief. It does not edit calendars."
   artifactName: "Neko-Agent-${version}-${arch}.${ext}"
   minimumSystemVersion: "13.0.0"
   category: public.app-category.developer-tools

@@ -1,9 +1,11 @@
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { assistantWorkspaceDirectory } from "../default-assistant/index.js";
 import { expect, test } from "vitest";
 import {
   OwnerMemory,
+  isPersonalMemoryLead,
   inferAutomaticOwnerPreferences,
   parseOwnerMemoryCommand,
   stripOwnerMemory,
@@ -16,51 +18,36 @@ test("durable keyed correction, no duplicate writes, read isolation, and stale e
     const ownerMemory = new OwnerMemory(home);
     const authorize = () => true;
     expect(await ownerMemory.lastChangedAt()).toBeUndefined();
-    await expect(
-      ownerMemory.apply({ kind: "read" }, () => false)
-    ).rejects.toThrow(/owner/);
+    await expect(ownerMemory.apply({ kind: "read" }, () => false)).rejects.toThrow(/owner/);
     const first = await ownerMemory.apply(
       { kind: "save", key: "Ｓｔｙｌｅ", text: "short" },
-      authorize
+      authorize,
     );
     expect(first.revision).toBe(1);
     const firstDate = (await stat(join(home, "personal-memory-v1.json"))).mtime.toISOString();
     expect(await ownerMemory.lastChangedAt()).toBe(firstDate);
     first.entries[0].text = "mutated outside";
     expect((await ownerMemory.read()).entries[0].text).toBe("short");
-    const same = await ownerMemory.apply(
-      { kind: "save", key: "STYLE", text: "short" },
-      authorize
-    );
+    const same = await ownerMemory.apply({ kind: "save", key: "STYLE", text: "short" }, authorize);
     expect(same.revision).toBe(1);
     expect(await ownerMemory.lastChangedAt()).toBe(firstDate);
     const concurrently = await Promise.allSettled([
       ownerMemory.apply(
         { kind: "save", key: "style", text: "now detailed", revision: 1 },
-        authorize
+        authorize,
       ),
-      ownerMemory.apply(
-        { kind: "remove", key: "style", revision: 1 },
-        authorize
-      ),
+      ownerMemory.apply({ kind: "remove", key: "style", revision: 1 }, authorize),
     ]);
-    expect(concurrently.map(({ status }) => status)).toEqual([
-      "fulfilled",
-      "rejected",
-    ]);
+    expect(concurrently.map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
     const loaded = await new OwnerMemory(home).read();
-    expect(loaded.entries).toMatchObject([
-      { key: "style", text: "now detailed" },
-    ]);
+    expect(loaded.entries).toMatchObject([{ key: "style", text: "now detailed" }]);
     if (process.platform !== "win32")
-      expect(
-        (await stat(join(home, "personal-memory-v1.json"))).mode & 0o777
-      ).toBe(0o600);
+      expect((await stat(join(home, "personal-memory-v1.json"))).mode & 0o777).toBe(0o600);
     await expect(
       ownerMemory.apply(
         { kind: "save", key: "token", text: "sk-012345678901234567890" },
-        authorize
-      )
+        authorize,
+      ),
     ).rejects.toThrow(/credential/);
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -80,15 +67,11 @@ test("only explicit requests become commands; recall is bounded and an empty upd
     source: { kind: "settings" as const },
     updatedAt: "2026-12-04T00:00:00.000Z",
   }));
-  const context = String(
-    withOwnerMemory(raw, { revision: 6, enabled: true, entries }, raw)
-  );
+  const context = String(withOwnerMemory(raw, { revision: 6, enabled: true, entries }, raw));
   expect(context.length - raw.length).toBeLessThan(3200);
   expect(context).toContain("Relevant preference");
   expect(stripOwnerMemory(context)).toBe(raw);
-  const disabled = String(
-    withOwnerMemory(raw, { revision: 7, enabled: false, entries }, raw)
-  );
+  const disabled = String(withOwnerMemory(raw, { revision: 7, enabled: false, entries }, raw));
   expect(disabled).toContain('"entries":[]');
   expect(disabled).not.toContain("Relevant preference");
   expect(stripOwnerMemory(disabled)).toBe(raw);
@@ -96,19 +79,37 @@ test("only explicit requests become commands; recall is bounded and an empty upd
 
 test("recognizes a specific durable preference and never persists dialogue, credentials, transient asks or ambiguous choices", () => {
   expect(inferAutomaticOwnerPreferences("앞으로 답변은 짧게, 결론부터 알려줘")).toEqual([
-    { key: "Reply structure", text: "답변은 결론이나 요점부터 알려주는 방식을 선호해요.", variant: "Prefer the conclusion or key point first." },
-    { key: "Reply length", text: "기본적으로 짧고 간결한 답변을 선호해요.", variant: "Prefer brief and concise replies by default." },
+    {
+      key: "Reply structure",
+      text: "답변은 결론이나 요점부터 알려주는 방식을 선호해요.",
+      variant: "Prefer the conclusion or key point first.",
+    },
+    {
+      key: "Reply length",
+      text: "기본적으로 짧고 간결한 답변을 선호해요.",
+      variant: "Prefer brief and concise replies by default.",
+    },
   ]);
   expect(inferAutomaticOwnerPreferences("I generally prefer concise replies.")).toEqual([
-    { key: "Reply length", text: "Prefer brief and concise replies by default.", variant: "Prefer brief and concise replies by default." },
+    {
+      key: "Reply length",
+      text: "Prefer brief and concise replies by default.",
+      variant: "Prefer brief and concise replies by default.",
+    },
   ]);
   for (const message of [
-    "이번 답변은 짧게 해줘", "앞으로 이 프로젝트만 짧게 답변해 줘",
-    "앞으로 비밀번호 설명은 짧게 해줘", "앞으로 한국어로 답변해 줄 수 있어?",
-    "앞으로 한국어로 답변하지만 영어로 답변할 것", "I don't prefer concise replies",
-    "나는 짧게 일하는 편이야", "앞으로 짧게 답변해줘. 오늘만.",
-    "앞으로 짧게 답변해줘\n비밀 노트", "앞으로 짧게 답변하는 건 싫어",
-  ]) expect(inferAutomaticOwnerPreferences(message), message).toEqual([]);
+    "이번 답변은 짧게 해줘",
+    "앞으로 이 프로젝트만 짧게 답변해 줘",
+    "앞으로 비밀번호 설명은 짧게 해줘",
+    "앞으로 한국어로 답변해 줄 수 있어?",
+    "앞으로 한국어로 답변하지만 영어로 답변할 것",
+    "I don't prefer concise replies",
+    "나는 짧게 일하는 편이야",
+    "앞으로 짧게 답변해줘. 오늘만.",
+    "앞으로 짧게 답변해줘\n비밀 노트",
+    "앞으로 짧게 답변하는 건 싫어",
+  ])
+    expect(inferAutomaticOwnerPreferences(message), message).toEqual([]);
 });
 
 test("personal memory keeps a private candidate until corroborated and consolidated", async () => {
@@ -133,36 +134,70 @@ test("personal memory keeps a private candidate until corroborated and consolida
       { key: "Reply length", source: { kind: "conversation", ...b } },
     ]);
     const beforeRemove = await restored.read();
-    await restored.apply({kind:"remove", key:"Reply length", revision:beforeRemove.revision}, auth);
+    await restored.apply(
+      { kind: "remove", key: "Reply length", revision: beforeRemove.revision },
+      auth,
+    );
     expect(await restored.consolidateCandidates("retrospective", auth)).toBe(0);
     expect((await restored.read()).entries).toEqual([]);
 
-    await restored.apply({kind:"save", key:"Default reply language", text:"Manual language entry"}, auth);
+    await restored.apply(
+      { kind: "save", key: "Default reply language", text: "Manual language entry" },
+      auth,
+    );
     await restored.captureFromConversation("By default reply in Korean.", auth, a);
     await restored.captureFromConversation("By default reply in Korean.", auth, b);
     await restored.captureFromConversation("I prefer a polite tone.", auth, a);
     await restored.captureFromConversation("I prefer a casual tone.", auth, b);
     expect(await restored.consolidateCandidates("retrospective", auth)).toBe(0);
     expect((await restored.read()).entries).toMatchObject([
-      { key: "Default reply language", text: "Manual language entry", source: {kind:"settings"} },
+      {
+        key: "Default reply language",
+        text: "Manual language entry",
+        source: { kind: "settings" },
+      },
     ]);
 
-    await restored.apply({kind:"toggle", enabled:false}, auth);
+    await restored.apply({ kind: "toggle", enabled: false }, auth);
     await restored.forgetCandidates(auth);
     await restored.captureFromConversation("I prefer concise replies.", auth, a);
-    await restored.apply({kind:"toggle", enabled:true}, auth);
+    await restored.apply({ kind: "toggle", enabled: true }, auth);
     await restored.captureFromConversation("I prefer concise replies.", auth, b);
     expect(await restored.consolidateCandidates("compaction", auth, "lead2")).toBe(0);
     now += 21 * 60_000;
-    await restored.captureFromConversation("I prefer concise replies.", auth, { ...b, messageId: "new-later" });
+    await restored.captureFromConversation("I prefer concise replies.", auth, {
+      ...b,
+      messageId: "new-later",
+    });
     // Daily reviews are throttled even when there is new evidence.
     expect(await restored.consolidateCandidates("retrospective", auth)).toBe(0);
     now += 24 * 60 * 60_000;
     expect(await restored.consolidateCandidates("retrospective", auth)).toBe(1);
     expect((await restored.read()).entries.map((item) => item.key)).toEqual([
-      "Default reply language", "Reply length",
+      "Default reply language",
+      "Reply length",
     ]);
   } finally {
-    await rm(home,{recursive:true,force:true});
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("personal memory follows both home layouts but stays out of other hosts, workers and nested projects", () => {
+  const gitRoot = join(tmpdir(), "workspace", "repo");
+  const home = join(gitRoot, ".dev", "home");
+  const labels = { "paseo.role": "assistant" };
+  for (const root of [gitRoot, null]) {
+    const cwd = assistantWorkspaceDirectory({
+      paseoHome: home,
+      requestKey: "personal",
+      gitRoot: root,
+    });
+    expect(isPersonalMemoryLead(home, { cwd, labels })).toBe(true);
+    expect(isPersonalMemoryLead(home + "-other", { cwd, labels })).toBe(false);
+    expect(isPersonalMemoryLead(home, { cwd: join(cwd, "project"), labels })).toBe(false);
+    expect(isPersonalMemoryLead(home, { cwd, labels, owner: "worker" })).toBe(false);
+    expect(
+      isPersonalMemoryLead(home, { cwd, labels: { ...labels, "paseo.parent-agent-id": "parent" } }),
+    ).toBe(false);
   }
 });

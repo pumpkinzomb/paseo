@@ -36,6 +36,12 @@ export function BrowserChatPreview({
   );
 }
 
+function previewAction(unavailable: boolean, isolated: boolean) {
+  if (unavailable) return "workspace.browser.chatPreview.closed";
+  if (isolated) return "workspace.browser.chatPreview.background";
+  return "workspace.browser.chatPreview.open";
+}
+
 function PreviewCard({
   preview,
 }: {
@@ -43,11 +49,12 @@ function PreviewCard({
 }) {
   const { t } = useTranslation();
   const [revealFailed, setRevealFailed] = useState(false);
+  const isolated = useBrowserStore((state) =>
+    Boolean(state.browsersById[preview.browserId]?.agentScopeKey),
+  );
   const hasBrowser = useBrowserStore((state) => Boolean(state.browsersById[preview.browserId]));
   const unavailable = preview.closed === true || !hasBrowser || revealFailed;
-  const action = t(
-    unavailable ? "workspace.browser.chatPreview.closed" : "workspace.browser.chatPreview.open",
-  );
+  const action = t(previewAction(unavailable, isolated));
   const frame = unavailable ? null : preview.screenshotDataUrl;
   const title = preview.title || preview.hostname || t("workspace.browser.chatPreview.title");
 
@@ -56,16 +63,17 @@ function PreviewCard({
       setRevealFailed(true);
   }, [preview.workspaceKey, preview.browserId]);
   const imageSource = useMemo(() => (frame ? { uri: frame } : null), [frame]);
-  const state = useMemo(() => ({ disabled: unavailable }), [unavailable]);
+  const disabled = unavailable || isolated;
+  const state = useMemo(() => ({ disabled }), [disabled]);
 
   return (
     <PressHighlight
       accessibilityLabel={`${title}: ${action}`}
       accessibilityRole="button"
       accessibilityState={state}
-      disabled={unavailable}
+      disabled={disabled}
       onPress={openTab}
-      style={unavailable ? styles.card : cardStyle}
+      style={disabled ? styles.card : cardStyle}
       highlightStyle={styles.engaged}
       testID="browser-chat-preview"
     >
@@ -84,13 +92,13 @@ function PreviewCard({
               {preview.hostname}
             </Text>
           ) : null}
-          {!frame ? (
+          {!frame || isolated ? (
             <Text numberOfLines={1} style={styles.description}>
               {action}
             </Text>
           ) : null}
         </View>
-        {!unavailable ? <ExternalLink size={14} color={styles.icon.color} /> : null}
+        {!disabled ? <ExternalLink size={14} color={styles.icon.color} /> : null}
       </View>
       {imageSource ? (
         <Image

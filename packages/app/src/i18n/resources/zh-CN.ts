@@ -723,6 +723,7 @@ export const zhCN: TranslationResources = {
         refresh: "刷新",
         browserUrl: "浏览器 URL",
         enterUrl: "输入 URL",
+        openSiteHome: "在默认浏览器中打开 {{site}} · 不共享登录状态",
         openDevTools: "打开浏览器开发者工具",
         cancelSelector: "取消元素选择器",
         annotateElement: "标注元素",
@@ -767,6 +768,7 @@ export const zhCN: TranslationResources = {
         routedDescription: "请直接连接到此主机，或改为本地浏览。",
       },
       chatPreview: {
+        background: "仅智能体 · 后台",
         title: "浏览器预览",
         open: "打开浏览器标签页",
         closed: "浏览器标签页已关闭",
@@ -4068,6 +4070,10 @@ export const zhCN: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    coordinator: "协调员",
+    coordinatorHint: "在同一对话中向项目负责人分配任务并跟进进度。新建协调员或选择已有负责人。",
+    coordinatorName: "协调员名称",
+    existingLead: "选择已有负责人",
     title: "主导智能体",
   },
   voiceSetup: en.voiceSetup,

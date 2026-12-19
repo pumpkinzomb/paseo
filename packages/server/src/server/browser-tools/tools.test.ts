@@ -941,6 +941,70 @@ describe("registerBrowserTools", () => {
     expect(JSON.stringify(response.content)).toContain("Right panel selected.");
   });
 
+  test("uses the shared profile by default and keeps explicit agent sessions private", async () => {
+    const h = new BrowserToolHarness(undefined, "agent-1", true);
+    await h.execute("browser_new_tab", { url: "https://example.com" });
+    expect(h.broker.calls[0]?.agentBrowserIsolation).toBeUndefined();
+    await h.execute("browser_new_tab", { url: "https://example.com", profile: "agent" });
+    expect(h.broker.calls[1]?.agentBrowserIsolation).toBe(true);
+    const denied = await h.execute("browser_snapshot", {
+      browserId: "agent-browser-" + BROWSER_ID,
+      showBeside: true,
+    });
+    expect(denied.structuredContent).toMatchObject({ ok: false, shownBeside: false });
+    expect(h.broker.calls).toHaveLength(2);
+  });
+  test("reads the visible shared tab in one model call without moving it", async () => {
+    const h = new BrowserToolHarness(undefined, "agent-1", true);
+    expect(h.validate("browser_snapshot", { browserId: "beside" }).success).toBe(true);
+    h.broker.execute = async (input) => {
+      h.broker.calls.push(input);
+      if (input.command.command === "snapshot") {
+        const read = snapshotPayload();
+        if (read.result.command === "snapshot") read.result.shownBeside = true;
+        return read;
+      }
+      const payload = listTabsPayload();
+      if (payload.result.command === "list_tabs")
+        payload.result.tabs[0]!.shownBeside = !input.agentBrowserIsolation;
+      return payload;
+    };
+    const result = await h.execute("browser_snapshot", { browserId: "beside", showBeside: true });
+    expect(JSON.stringify(result.content)).toContain("browserId=" + BROWSER_ID);
+    expect(h.broker.calls.map((c) => c.command.command)).toEqual(["list_tabs", "snapshot"]);
+    expect(h.broker.calls[1]?.command.args).toEqual({ browserId: BROWSER_ID });
+    expect(h.broker.calls[1]?.browserHostId).toBe(BROWSER_HOST.browserHostId);
+  });
+  test("drops stale content if the right panel changed during capture", async () => {
+    const h = new BrowserToolHarness();
+    h.broker.execute = async (input) => {
+      if (input.command.command === "snapshot") return snapshotPayload();
+      const payload = listTabsPayload();
+      if (payload.result.command === "list_tabs") payload.result.tabs[0]!.shownBeside = true;
+      return payload;
+    };
+    const result = await h.execute("browser_snapshot", { browserId: "beside" });
+    expect(result.structuredContent).toMatchObject({ ok: false });
+    expect(JSON.stringify(result.content)).not.toContain("Save");
+  });
+  test.each([true, false])(
+    "rejects missing or ambiguous shared selection (visible=%s)",
+    async (shown) => {
+      const h = new BrowserToolHarness(undefined, "agent-1", true);
+      const payload = listTabsPayload();
+      if (payload.result.command === "list_tabs") {
+        const tab = payload.result.tabs[0]!;
+        tab.shownBeside = shown;
+        if (shown)
+          payload.result.tabs.push({ ...tab, browserId: "22222222-2222-4222-8222-222222222222" });
+      }
+      h.broker.setResponse(payload);
+      const result = await h.execute("browser_snapshot", { browserId: "beside" });
+      expect(result.structuredContent).toMatchObject({ ok: false });
+      expect(h.broker.calls.every((c) => c.command.command === "list_tabs")).toBe(true);
+    },
+  );
+
   test("snapshot rejects calls without a browser id", () => {
     const harness = new BrowserToolHarness();
 

@@ -3205,3 +3205,26 @@ it("issued cleanup preserves scratch when the host proof changes after preview",
   expect(f.state.archives).toBe(0);
   await access(f.task);
 });
+
+it("retires a new build format selected in the clone without matching siblings", async () => {
+  const f = await fixture();
+  await writeFile(
+    path.join(f.source, ".git/info/exclude"),
+    ".lab-config.json\ngame/output\ngame/outputs\n",
+  );
+  f.git("config", "--local", "--add", "neko.disposableOutput", "game/output");
+  for (const name of ["output", "outputs"]) {
+    await mkdir(path.join(f.task, "game", name), { recursive: true });
+    await writeFile(path.join(f.task, "game", name, "generated.xyz"), "build");
+  }
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  await service.declareComplete("task", f.head);
+  await service.reconcileCompletions();
+  expect((await f.registry.get("task"))?.taskCompletion?.reason).toContain("game/outputs/");
+  f.git("config", "--local", "--add", "neko.disposableOutput", "game/outputs");
+  await service.reconcileCompletions(Date.now(), new Set(["task"]));
+  expect((await service.status("task"))?.phase).toBe("retired");
+});

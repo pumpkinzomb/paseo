@@ -1,3 +1,6 @@
+import { externalSiteHome } from "./external-site";
+import { openExternalUrl } from "@/utils/open-external-url";
+import ExternalLink from "lucide-react-native/icons/external-link";
 import { resolveExplicitHostAddress } from "@/desktop/browser/explicit-host-address";
 import { browserPreviewHosts } from "@/desktop/browser/preview-hosts";
 import { openUrlInWorkspaceBrowser } from "@/desktop/browser/open-url-in-workspace";
@@ -1608,6 +1611,13 @@ export function BrowserPane({
   }, []);
 
   const currentPageUrl = browser?.url ?? null;
+  const siteHome = isAgentBrowser || explicitHost ? null : externalSiteHome(currentPageUrl);
+  const openSiteHome = useCallback(() => {
+    if (!siteHome) return;
+    void openExternalUrl(siteHome).catch(() =>
+      toastRef.current.error(t("workspace.linkActions.openFailed")),
+    );
+  }, [siteHome, t]);
   const annotationMarkers = useMemo<BrowserAnnotationMarker[]>(() => {
     if (!currentPageUrl) {
       return [];
@@ -1883,6 +1893,15 @@ export function BrowserPane({
           />
         ) : null}
         <View style={styles.chromeRight}>
+          {siteHome && (
+            <ToolbarButton
+              label={t("workspace.browser.controls.openSiteHome", { site: siteHome })}
+              onPress={openSiteHome}
+              style={baseIconButtonStyle}
+            >
+              <ExternalLink size={16} color={theme.colors.foregroundMuted} />
+            </ToolbarButton>
+          )}
           <DeviceSizeMenu
             selectedId={selectedDeviceSizeId}
             onSelect={handleSelectDeviceSize}

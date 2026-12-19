@@ -116,7 +116,7 @@ function isValidTcpPort(port: number): boolean {
   return Number.isInteger(port) && port >= TCP_PORT_MIN && port <= TCP_PORT_MAX;
 }
 
-async function isPortAvailable(port: number): Promise<boolean> {
+export async function isPortAvailable(port: number): Promise<boolean> {
   return await new Promise((resolve) => {
     const server = net.createServer();
     server.unref();

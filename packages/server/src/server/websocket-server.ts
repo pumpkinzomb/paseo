@@ -1172,6 +1172,7 @@ export class VoiceAssistantWebSocketServer {
     });
     this.messageReceipts = new MessageReceipts(join(paseoHome, "agent-requests"));
     this.wakeForGmail = createGmailLeadWake({
+      paseoHome,
       agentManager,
       agentStorage,
       receipts: this.messageReceipts,

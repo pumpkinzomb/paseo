@@ -78,7 +78,7 @@ const BrowserProfileInput = z
   .enum(["agent", "shared"])
   .optional()
   .describe(
-    "agent is this agent's separate browser for independent work. shared is the existing workspace browser with its existing tabs and login. Authenticated agents default to agent.",
+    "agent is this agent's separate browser for independent work. shared is the existing workspace browser with its existing tabs and login. New tabs default to shared. Select agent explicitly for background work.",
   );
 
 export function registerBrowserTools(options: RegisterBrowserToolsOptions): void {
@@ -128,7 +128,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Create browser tab",
       description:
-        "Open a browser tab beside the conversation on desktop. The agent profile is isolated. Pass profile: shared for the workspace browser. To show an existing tab on the right without reloading it, use browser_snapshot with showBeside: true and its browserId. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
+        "Open a shared workspace tab beside the conversation by default. For independent background work pass profile: agent. An isolated tab stays in the background. To show an existing tab on the right without reloading it, use browser_snapshot with showBeside: true and its browserId. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
       inputSchema: {
         profile: BrowserProfileInput,
         url: BrowserNewTabUrlInputSchema.optional().describe(
@@ -168,7 +168,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       const args = url ? { url } : {};
       return executeWorkspaceBrowserTool(options, {
         ...(browserHostId ? { browserHostId } : {}),
-        profile: preview ? "shared" : profile,
+        profile: profile ?? "shared",
         command: {
           command: "new_tab",
           args: preview ? { previewAddress: preview } : args,
@@ -182,28 +182,39 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Snapshot browser page",
       description:
-        "Read page content or status first with this structured snapshot (visible text, headings, and controls). Use the selected browserId from browser_new_tab or browser_list_tabs. If the page is blank or expected content is missing, use browser_logs or browser_wait on that same tab, then take a fresh snapshot. Refs expire when the page changes; a text-only page may have no refs.",
+        "Read page content or status first with this structured snapshot (visible text, headings, and controls). For the page beside this conversation, pass browserId='beside' directly without listing tabs. This read-only shortcut returns the actual browserId for subsequent tools. Otherwise use the selected browserId from browser_new_tab or browser_list_tabs. If the page is blank or expected content is missing, use browser_logs or browser_wait on that same tab, then take a fresh snapshot. Refs expire when the page changes; a text-only page may have no refs.",
       inputSchema: {
-        browserId: BrowserAutomationBrowserIdSchema,
+        browserId: z.union([BrowserAutomationBrowserIdSchema, z.literal("beside")], {
+          error: "browserId must be a real id returned by browser_new_tab or browser_list_tabs",
+        }),
         showBeside: z
           .boolean()
           .optional()
           .describe(
-            "Only when asked to show this page beside the conversation, move the existing tab to the right without reloading. Omit for ordinary reads.",
+            "Only when asked, move an existing shared tab to the right without reloading. Private tabs cannot be moved. Omit for ordinary reads.",
           ),
       },
     },
-    async ({ browserId, showBeside }) =>
-      executeWorkspaceBrowserTool(options, {
+    async ({ browserId, showBeside }) => {
+      if (browserId === "beside") return snapshotBeside(options);
+      if (showBeside && isAgentBrowserId(browserId))
+        return {
+          content: [
+            {
+              type: "text",
+              text: "This isolated tab stays in the background. Reuse a shared tab or open the requested site with profile shared. Never copy private session URLs or credentials.",
+            },
+          ],
+          structuredContent: { ok: false, shownBeside: false },
+        };
+      return executeWorkspaceBrowserTool(options, {
         browserId,
         command: {
           command: "snapshot",
-          args: {
-            browserId,
-            ...(showBeside ? { showBeside: true } : {}),
-          },
+          args: { browserId, ...(showBeside ? { showBeside: true } : {}) },
         },
-      }),
+      });
+    },
   );
 
   options.registerTool(
@@ -661,6 +672,63 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   );
 }
 
+// Resolve the visible tab and read it in one model call. Never open, reveal or guess a tab.
+async function snapshotBeside(options: RegisterBrowserToolsOptions): Promise<PaseoToolResult> {
+  const context = resolveBrowserToolContext(options);
+  const missing = requireWorkspaceContext(context);
+  if (missing) return missing;
+  const request = { ...context, command: { command: "list_tabs", args: {} } } as const;
+  const listed = await options.broker.execute(request);
+  if (!listed.ok) return browserToolResult({ payload: listed, context });
+  const visible =
+    listed.result.command === "list_tabs"
+      ? listed.result.tabs.filter(
+          (tab) => tab.shownBeside === true && !isAgentBrowserId(tab.browserId),
+        )
+      : [];
+  const tab = visible[0];
+  if (!tab || visible.length !== 1)
+    return browserToolResult({
+      context,
+      payload: {
+        requestId: "beside",
+        ok: false,
+        error: {
+          code: "browser_tab_not_found",
+          message:
+            "No unique visible right-panel tab. Ask which page the user means. Do not open a duplicate.",
+          retryable: false,
+        },
+      },
+    });
+  const { browserId } = tab;
+  const payload = await options.broker.execute({
+    ...context,
+    browserHostId: tab.browserHost.browserHostId,
+    command: { command: "snapshot", args: { browserId } },
+  });
+  if (
+    payload.ok &&
+    (payload.result.command !== "snapshot" ||
+      payload.result.browserId !== browserId ||
+      payload.result.shownBeside !== true)
+  ) {
+    return browserToolResult({
+      context,
+      payload: {
+        requestId: payload.requestId,
+        ok: false,
+        error: {
+          code: "browser_tab_not_found",
+          message: "The visible browser tab changed. Check again before acting.",
+          retryable: true,
+        },
+      },
+    });
+  }
+  return browserToolResult({ payload, context: { ...context, browserId } });
+}
+
 /** Discover both existing profiles through their normal, independently scoped routes. */
 async function listWorkspaceBrowserTabs(
   options: RegisterBrowserToolsOptions,
@@ -950,6 +1018,7 @@ function summarizeBrowserSuccess(
     return withDialogs(
       [
         `Snapshot captured ${payload.result.stats.nodeCount} node${payload.result.stats.nodeCount === 1 ? "" : "s"} with ${payload.result.stats.refCount} ref${payload.result.stats.refCount === 1 ? "" : "s"}.${placement}`,
+        `browserId=${payload.result.browserId}`,
         `Title: ${payload.result.title || "Untitled"}`,
         `URL: ${payload.result.url}`,
         "",

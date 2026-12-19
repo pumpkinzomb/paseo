@@ -111,11 +111,48 @@ function getBrowserBridge(override?: BrowserWebviewProfileHost): BrowserWebviewP
   return browser;
 }
 
+const attachmentRecords = new WeakMap<
+  HTMLElement,
+  { identity: BrowserWebviewIdentity; browser: BrowserWebviewProfileHost }
+>();
+
+// Only restore live Electron guests under the identity assigned at attachment.
+// Never rebuild a tab from a URL or share private guests across callers.
+export async function repairMissingBrowserRegistrations(input: {
+  serverId: string;
+  workspaceId: string;
+  agentId?: string;
+  listed: ReadonlySet<string>;
+}) {
+  const repairs: Promise<void>[] = [];
+  for (const [browserId, guest] of residentWebviewsByBrowserId) {
+    const record = attachmentRecords.get(guest);
+    if (!record || input.listed.has(browserId) || !guest.isConnected) continue;
+    const { identity, browser } = record;
+    if (
+      identity.serverId !== input.serverId ||
+      identity.workspaceId !== input.workspaceId ||
+      identity.agentScope?.agentId !== input.agentId ||
+      identity.browserId !== browserId
+    )
+      continue;
+    repairs.push(
+      (async () => {
+        const webContentsId = (guest as BrowserWebviewElement).getWebContentsId();
+        if (!Number.isInteger(webContentsId) || webContentsId <= 0) throw Error("Guest detached");
+        await browser.registerAttachedBrowser({ ...identity, webContentsId });
+      })(),
+    );
+  }
+  return (await Promise.allSettled(repairs)).some((r) => r.status === "fulfilled");
+}
+
 function registerBrowserWhenAttached(
   webview: BrowserWebviewElement,
   identity: BrowserWebviewIdentity,
   browser: BrowserWebviewProfileHost,
 ): void {
+  attachmentRecords.set(webview, { identity, browser });
   // Reparenting a webview can replace its guest WebContents without replacing
   // this DOM element, so every attachment needs a fresh main-process registration.
   let attachment = 0;
