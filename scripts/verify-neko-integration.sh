@@ -2,6 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Refresh ignored validators after switching branches or merging protocol changes.
+(
+  cd packages/protocol
+  corepack pnpm run build
+)
+
 (
   cd packages/app
   corepack pnpm exec vitest run src/{types/stream,components/sidebar/workspaces/internal/model,hooks/use-fork-agent,composer/actions,agent-stream/presentation,command-center/sections}.test.* --maxWorkers=1
