@@ -432,6 +432,7 @@ export function createWorkspaceProvisioningService(deps: {
       worktreeManagerPluginId: defaults.worktreeManagerPluginId,
       title: title?.trim() || null,
       metadata: context?.metadata,
+      ...(context?.workspacePurpose ? { workspacePurpose: context.workspacePurpose } : {}),
       ...(defaults.inheritedUntrustedSource
         ? { untrustedSource: defaults.inheritedUntrustedSource }
         : {}),

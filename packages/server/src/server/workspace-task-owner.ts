@@ -35,6 +35,33 @@ function assertTaskParentInventory(
     throw new Error("Task parent inventory is empty or exceeds the review bound");
 }
 
+function resolveCurrentLead(
+  record: PersistedWorkspaceRecord,
+  creator: TaskParentRecord | null,
+  creatorLead: WorkspaceLeadAssociation | undefined,
+  serverId: string,
+) {
+  let lead = record.leadAssociation ?? creatorLead;
+  // A former lead may now be a child of the canonical lead in the same room.
+  // Require both the original anchor and the live, host-local parent chain.
+  if (
+    creator &&
+    creatorLead &&
+    lead &&
+    !same(creatorLead, lead) &&
+    creator.id === lead.anchorAgentId &&
+    creator.workspaceId === lead.roomWorkspaceId &&
+    creatorLead.roomWorkspaceId === lead.roomWorkspaceId &&
+    lead.serverId === serverId &&
+    creator.labels["paseo.parent-agent-id"] &&
+    creator.labels["paseo.parent-server-id"] === serverId
+  )
+    lead = creatorLead;
+  if (!lead || lead.serverId !== serverId || (creatorLead && !same(creatorLead, lead)))
+    throw new Error("Task declared owner contradicts creator authority");
+  return lead;
+}
+
 /** Parent labels are mutable corroboration, never a grant to retire a workspace. */
 export async function resolveTaskOwnership(
   record: PersistedWorkspaceRecord,
@@ -51,9 +78,7 @@ export async function resolveTaskOwnership(
   const creator = record.creatorAgent ? await ports.getAgent(record.creatorAgent.agentId) : null;
   const creatorLead = creator ? await ports.leadForAgent(creator) : undefined;
   if (record.creatorAgent && !creatorLead) throw new Error("Task creator authority unavailable");
-  const lead = record.leadAssociation ?? creatorLead;
-  if (!lead || lead.serverId !== ports.serverId || (creatorLead && !same(creatorLead, lead)))
-    throw new Error("Task declared owner contradicts creator authority");
+  const lead = resolveCurrentLead(record, creator, creatorLead, ports.serverId);
   const conversation = await ports.canonical(lead);
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
   const evidence = new Map<string, TaskParentRecord>();
@@ -94,14 +119,20 @@ export async function resolveTaskOwnership(
   for (const agent of agents) await trace(agent.id);
   if (creator) await trace(creator.id);
   const proof = record.creatorAgent ? "creator-and-parent-evidence" : "reviewed-legacy-intent";
-  const revision = createHash("sha256")
-    .update(
-      JSON.stringify({
-        lead,
-        conversation,
-        evidence: [...evidence.values()].sort((a, b) => a.id.localeCompare(b.id)),
-      }),
-    )
-    .digest("hex");
+  const fingerprint = (identity: AssistantConversation) =>
+    createHash("sha256")
+      .update(
+        JSON.stringify({
+          lead,
+          conversation: identity,
+          evidence: [...evidence.values()].sort((a, b) => a.id.localeCompare(b.id)),
+        }),
+      )
+      .digest("hex");
+  // Model selection is mutable within the same logical owner and segment.
+  const revision = fingerprint({
+    ...conversation,
+    segments: conversation.segments.map((segment) => Object.assign({}, segment, { model: null })),
+  });
   return { lead, proof, revision };
 }

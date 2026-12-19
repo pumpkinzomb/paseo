@@ -1,3 +1,4 @@
+import { defaultAssistantSelection } from "../default-assistant/index.js";
 import { isNotificationOnlyPrompt } from "./agent-messages/envelope.js";
 import { promptAddressingAudience } from "./agent-messages/envelope.js";
 import { createProviderImageStore } from "./providers/provider-image-output.js";
@@ -5029,6 +5030,17 @@ export class AgentManager {
     };
   }
 
+  async assertOrdinarySessions(ids: readonly string[], workspaceIds: readonly string[] = []) {
+    const anchors = this.paseoHome
+      ? await defaultAssistantSelection(this, this.paseoHome).lifecycleAnchors(ids, workspaceIds)
+      : new Set(ids);
+    for (const id of anchors) {
+      const agent = this.agents.get(id) ?? (await this.registry?.get(id));
+      if (agent?.labels?.["neko.coordinator"] === "true")
+        throw Error("Personal coordinator is protected from ordinary archive and deletion.");
+    }
+  }
+
   async archiveAgent(
     agentId: string,
     archivedAt?: string,
@@ -5168,7 +5180,10 @@ export class AgentManager {
 
     // Only consecutive archives share a result. The timestamp is visible before
     // the child cascade finishes, so duplicates must also wait for that outcome.
-    const { result, tail } = this.enqueueLifecycleMutation(agentId, archive);
+    const { result, tail } = this.enqueueLifecycleMutation(agentId, async () => {
+      await this.assertOrdinarySessions([agentId]);
+      return archive();
+    });
     tail.archive = { requestedArchivedAt, result };
     return result;
   }
@@ -5185,6 +5200,7 @@ export class AgentManager {
     },
     cascade = true,
   ): Promise<{ archivedAt: string }> {
+    await this.assertOrdinarySessions([agentId]);
     const preClosure = options?.preClosure ?? this.capturePreClosureActiveState(agentId);
     const agent = this.agents.get(agentId);
     if (!agent) {
@@ -6681,6 +6697,7 @@ export class AgentManager {
     cascade = true,
   ): Promise<StoredAgentRecord> {
     const registry = this.requireRegistry();
+    await this.assertOrdinarySessions([agentId]);
     // A stored-only archive can have waited behind a persisted resume. Reuse the
     // live archive transition so its newly acquired runtime is closed as well.
     if (this.agents.has(agentId)) {
@@ -9708,6 +9725,7 @@ export class AgentManager {
     if (JSON.stringify([...new Set(rootIds)].sort()) !== JSON.stringify(reviewed.roots))
       throw changed();
     const ids = reviewed.nodes.map((node) => validateAgentId(node.id, "cascade delete"));
+    await this.assertOrdinarySessions(ids);
     if (ids.some((id) => this.workerHandoffs.has(id) || this.providerSwitchReservations.has(id)))
       throw new Error("A target session is switching or being handed off. Please retry.");
     if (ids.some((id) => this.conversationMutations.has(id)))
@@ -9861,6 +9879,7 @@ export class AgentManager {
     action: "archive" | "restore" | "delete",
     assistantOnly: boolean | null,
   ): Promise<void> {
+    if (action !== "restore") await this.assertOrdinarySessions(ids);
     const registry = this.requireRegistry();
     const records = await registry.listAll();
     const children = records.filter(

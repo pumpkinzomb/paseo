@@ -302,6 +302,31 @@ export class DefaultAssistantSelection {
     });
   }
 
+  // Lifecycle callbacks may already hold the selection queue. Read the atomic
+  // snapshot without enqueueing another operation behind the current one.
+  async lifecycleAnchors(agentIds: readonly string[], workspaceIds: readonly string[]) {
+    const state = await this.read();
+    const anchors = new Set(agentIds);
+    for (const id of agentIds) {
+      const anchor = state.conversations[state.agentConversationIds[id] ?? ""]?.segments[0];
+      if (anchor) anchors.add(anchor.agentId);
+    }
+    if (workspaceIds.length) {
+      const targets = new Set(workspaceIds);
+      for (const conversation of Object.values(state.conversations)) {
+        const anchor = conversation.segments[0];
+        if (
+          anchor &&
+          conversation.segments.some(
+            (segment) => segment.workspaceId !== null && targets.has(segment.workspaceId),
+          )
+        )
+          anchors.add(anchor.agentId);
+      }
+    }
+    return anchors;
+  }
+
   /** Snapshot exactly the current logical segments without registering/refreshing the selection. */
   inspectConversationAgentIds(agentId: string): Promise<string[]> {
     return this.enqueue(async () => {

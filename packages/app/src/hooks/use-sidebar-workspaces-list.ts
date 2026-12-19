@@ -1,3 +1,5 @@
+import { useSessionStore } from "@/stores/session-store";
+import { useShallow } from "zustand/shallow";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { useLocalDaemonServerIdState } from "./use-is-local-daemon";
 import { resolveSidebarHostScope } from "./sidebar-host-scope";
@@ -140,15 +142,34 @@ export function useSidebarWorkspacesList(options?: {
     sort,
   );
 
+  const coordinatorKeys = useSessionStore(
+    useShallow((state) => {
+      const keys = new Set<string>();
+      for (const id of directoryServerIds) {
+        const session = state.sessions[id];
+        if (!session) continue;
+        for (const ws of session.workspaces.values()) {
+          if (ws.personalCoordinator) keys.add(id + ":" + ws.id);
+        }
+        // Label updates can arrive before the refreshed workspace descriptor.
+        for (const agent of session.agents.values()) {
+          if (agent.workspaceId && agent.labels?.["neko.coordinator"] === "true")
+            keys.add(id + ":" + agent.workspaceId);
+        }
+      }
+      return keys;
+    }),
+  );
   const selectPlacements = useMemo(createSidebarWorkspacePlacementSelector, []);
   const sidebarModel = useMemo(
     () =>
       selectPlacements({
         projects: hostProjects,
+        coordinatorKeys,
         unownedWorkspaceKeys,
         serverIds: directoryServerIds,
       }),
-    [directoryServerIds, hostProjects, selectPlacements, unownedWorkspaceKeys],
+    [coordinatorKeys, directoryServerIds, hostProjects, selectPlacements, unownedWorkspaceKeys],
   );
 
   const projects = sidebarModel.projects.length > 0 ? sidebarModel.projects : EMPTY_PROJECTS;

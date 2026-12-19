@@ -284,6 +284,9 @@ export default defineConfig({
       "expo-router/react-navigation",
       "@testing-library/react",
       "zustand/traditional",
+      // Lazy sidebar imports otherwise reload Chromium during test discovery.
+      "zustand/react/shallow",
+      "react-native-draggable-flatlist",
       "expo-haptics",
       "expo-keep-awake",
       "@tanstack/react-query",

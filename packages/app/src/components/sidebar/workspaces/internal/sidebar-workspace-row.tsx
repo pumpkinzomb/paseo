@@ -1,7 +1,15 @@
 import { SidebarRoomWorkProvider } from "../../sidebar-room-work-context";
-import { useSidebarListMeta, useSidebarEntriesMap } from "./model-provider";
+import { useSidebarEntriesMap } from "./model-provider";
 import { useWorkspaceRowPress } from "../../../../../modules/paseo-press-feedback";
-import { memo, useCallback, useMemo, useState, type ReactNode, type Ref } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -89,10 +97,15 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
   dragHandleProps,
 }: SidebarWorkspaceRowProps) {
   const workspace = useSidebarWorkspaceEntry(row.key);
-  const meta = useSidebarListMeta();
-  const nested = meta.childrenByParentKey.get(row.key);
+  // Reopening the drawer replaces list-level callbacks, not the children of every row.
+  const { listMetaStore, entriesStore } = useSidebarModelStores();
+  const getChildren = useCallback(
+    () => listMetaStore.getSnapshot().childrenByParentKey.get(row.key),
+    [listMetaStore, row.key],
+  );
+  const nested = useSyncExternalStore(listMetaStore.subscribe, getChildren, getChildren);
   const expandable = Boolean(nested || workspace?.archivedSubSessions?.length);
-  const entries = useSidebarEntriesMap(meta.entriesStore, expandable);
+  const entries = useSidebarEntriesMap(entriesStore, expandable);
   const renderChild = useCallback(
     (child: import("@/hooks/use-sidebar-workspaces-list").SidebarWorkspacePlacement) => {
       const childRow = placementForChild(row, child.workspaceKey);

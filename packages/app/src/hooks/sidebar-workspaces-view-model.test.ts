@@ -40,6 +40,18 @@ it("omits only projects containing nothing but positively identified default pla
     ),
   ).toEqual([makeProject("named-project", ["remote:actual"]), blankUserProject]);
   expect(omitUnusedDefaultAssistantProjects([empty], new Set())).toEqual([empty]);
+  const sidebar = buildSidebarWorkspacePlacementModel({
+    projects: [empty, mixed],
+    unownedWorkspaceKeys: ["local:private", "remote:private"],
+    serverIds: ["local", "remote"],
+    coordinatorKeys: new Set(["local:hidden", "local:private"]),
+  });
+  expect(sidebar.projects.map((group) => group.viewKey)).toEqual(["named-project"]);
+  expect(sidebar.workspaces.map((row) => row.workspaceKey)).toEqual([
+    "remote:hidden",
+    "remote:actual",
+    "remote:private",
+  ]);
 });
 
 function workspaceWithForge(forge: string | undefined, prUrl: string): WorkspaceDescriptor {

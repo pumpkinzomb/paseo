@@ -290,6 +290,7 @@ export function createWorkspaceArchive(
             }
           : await resolveArchiveTarget(dependencies, request.scope);
       const targetWorkspaceIds = target.workspaceIds;
+      await dependencies.agentManager.assertOrdinarySessions?.([], targetWorkspaceIds);
 
       // Run the safety check phase inside the lane and backing gate before any mutation.
       if (!request.force && !request.keepFiles) {

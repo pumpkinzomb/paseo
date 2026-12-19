@@ -603,6 +603,7 @@ describe("6-cell unified sidebar row and workspace switch regression", () => {
         label: "Laptop",
         workspaces: [
           makeWorkspace({ id: "shared-id", name: "Laptop Main" }),
+          makeWorkspace({ id: "personal-only", name: "Sunny", personalCoordinator: true }),
           makeWorkspace({
             id: "scratch-a",
             name: "Scratch A",
@@ -626,6 +627,10 @@ describe("6-cell unified sidebar row and workspace switch regression", () => {
       readyTestId: `sidebar-workspace-row-${SERVER_B}:shared-id`,
     });
 
+    expect(
+      container.querySelector(`[data-testid="sidebar-workspace-row-${SERVER_A}:personal-only"]`),
+    ).toBeNull();
+    expect(container.textContent).not.toContain("Sunny");
     act(() => {
       container
         .querySelector<HTMLElement>(`[data-testid="sidebar-workspace-row-${SERVER_B}:shared-id"]`)!

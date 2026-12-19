@@ -6005,6 +6005,7 @@ export class Session {
   }
 
   private async handleDeleteAgentRequest(agentId: string, requestId: string): Promise<void> {
+    await this.agentManager.assertOrdinarySessions([agentId]);
     this.sessionLogger.info({ agentId }, `Deleting agent ${agentId} from registry`);
 
     const knownAgent =
@@ -6345,6 +6346,16 @@ export class Session {
     );
   }
 
+  private async refreshCoordinatorWorkspace({
+    agentId,
+    labels,
+  }: Extract<SessionInboundMessage, { type: "update_agent_request" }>) {
+    if (labels?.["neko.coordinator"] !== undefined) {
+      const agent = await this.getAgentPayloadById(agentId);
+      if (agent?.workspaceId) await this.emitWorkspaceUpdateForWorkspaceId(agent.workspaceId);
+    }
+  }
+
   private async handleUpdateAgentRequest(
     msg: Extract<SessionInboundMessage, { type: "update_agent_request" }>,
     source?: object,
@@ -6456,6 +6467,7 @@ export class Session {
         return;
       }
 
+      await this.refreshCoordinatorWorkspace(msg);
       this.emit({
         type: "update_agent_response",
         payload: { requestId, agentId, accepted: true, error: null },
@@ -6644,6 +6656,10 @@ export class Session {
         (workspace) => workspace.projectId === resolvedProjectId,
       );
       const activeWorkspaces = projectWorkspaces.filter((workspace) => !workspace.archivedAt);
+      await this.agentManager.assertOrdinarySessions(
+        [],
+        activeWorkspaces.map((w) => w.workspaceId),
+      );
 
       // COMPAT(workspaceArchiveWarnings): added in v0.22.0, remove after 2027-06-15 once client floor >= v0.22.0.
       // Clients without workspace_archive_warnings keep the legacy flow (records archived, directories untouched).
@@ -11216,6 +11232,11 @@ export class Session {
     });
     return {
       ...descriptor,
+      ...(records.some(
+        (record) => record.labels?.["neko.coordinator"] === "true" && !record.archivedAt,
+      )
+        ? { personalCoordinator: true as const }
+        : {}),
       ...(isUnusedDefaultAssistantPlaceholder({
         paseoHome: this.paseoHome,
         directory: workspace.cwd,

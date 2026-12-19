@@ -62,6 +62,8 @@ import { DevelopmentReview } from "./development-review.js";
 import { recoverTaskCompletion, WorkspaceTaskFinalizer } from "./workspace-task-finalization.js";
 import { WorkspaceTaskFinalizationGate } from "./workspace-task-finalization-gate.js";
 import { resolveTaskOwnership, type TaskParentRecord } from "./workspace-task-owner.js";
+import { rootCertificates } from "node:tls";
+import { publicCertificatesOnly, outputSnapshot } from "./task-output-review.js";
 import { requiredPermissionForInbound } from "./authorization/operation-permissions.js";
 
 async function fixture(
@@ -176,6 +178,7 @@ async function fixture(
     pendingDelivery: false,
     consumers: false,
     applied: head,
+    model: null as string | null,
     segmentIds: ["lead", "continuation"],
     failArchive: false,
     closes: 0,
@@ -216,7 +219,7 @@ async function fixture(
       resolveTaskOwnership(record, taskAgents(), {
         serverId: "host",
         getAgent: async (id) => parents.get(id) ?? null,
-        leadForAgent: async () => lead,
+        leadForAgent: async () => ({ ...lead }),
         canonical: async () => ({
           logicalId: "logical",
           activeAgentId: state.segmentIds.at(-1)!,
@@ -225,7 +228,7 @@ async function fixture(
             agentId,
             workspaceId: "room",
             provider: "codex",
-            model: null,
+            model: state.model,
             createdAt: "now",
           })),
         }),
@@ -3440,4 +3443,125 @@ it("recovers a legacy completion only after the lead rechecks the integrated tip
   await service.declareComplete("task", f.head, { sourceWorkspaceId: "source" });
   await service.reconcileCompletions(Date.now() + 60000);
   expect((await service.status("task"))?.phase).toBe("retired");
+});
+it("keeps a declared task across model changes", async () => {
+  const f = await fixture();
+  f.state.model = "first";
+  await f.service.declareComplete("task", f.head);
+  f.state.model = "second";
+  await f.service.reconcileCompletions();
+  expect((await f.registry.get("task"))?.taskCompletion?.state).toBe("retired");
+});
+
+it("binds agent output review to arbitrary ignored paths and their exact inventory", async () => {
+  const f = await fixture(false);
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  await writeFile(path.join(f.source, ".git/info/exclude"), "tools/odd name/\nreports.xyz\n");
+  const folder = path.join(f.task, "tools/odd name");
+  await mkdir(folder, { recursive: true });
+  await writeFile(path.join(folder, "a"), "generated");
+  await symlink(f.source, path.join(folder, "shared"));
+  await writeFile(path.join(f.task, "reports.xyz"), "generated");
+  const request = async () => {
+    const result = await service.declareComplete("task", f.head, { reviewOutputs: true });
+    if (!("reviewRequired" in result)) throw Error("Expected ignored output review");
+    return result.reviewRequired;
+  };
+  const first = await request();
+  expect(first.paths.sort()).toEqual(["reports.xyz", "tools/odd name/"]);
+  await service.reconcileCompletions();
+  expect(f.state.archives).toBe(0);
+  const accept = (snapshot: string) =>
+    service.declareComplete("task", f.head, {
+      reviewOutputs: true,
+      outputReview: {
+        snapshot,
+        evidence: "Test fixture regenerates files and links to the source.",
+      },
+    });
+  await writeFile(path.join(folder, "a"), "regenerated");
+  await expect(accept(first.snapshot)).rejects.toThrow("changed");
+  await accept((await request()).snapshot);
+  await writeFile(path.join(folder, "extra"), "generated after inspection");
+  await service.reconcileCompletions();
+  expect(f.state.archives).toBe(0);
+  await accept((await request()).snapshot);
+  await service.reconcileCompletions();
+  const done = (await f.registry.get("task"))?.taskCompletion;
+  expect(done?.state, done?.reason).toBe("retired");
+  expect(await readFile(path.join(f.source, "source.txt"), "utf8")).toContain("retained");
+});
+
+it("preserves a completed task when its lead becomes a subagent in the same room", async () => {
+  const f = await fixture();
+  await f.registry.update("task", (r) => ({ ...r, leadAssociation: { ...f.lead } }));
+  const initial = await f.service.declareComplete("task", f.head);
+  f.parents.get("lead")!.labels = {
+    "paseo.parent-agent-id": "continuation",
+    "paseo.parent-server-id": "host",
+  };
+  f.lead.anchorAgentId = "continuation";
+  f.lead.logicalId = "replacement";
+  f.state.segmentIds = ["continuation"];
+  expect((await f.service.declareComplete("task", f.head)).task.id).toBe(initial.task.id);
+  await f.service.reconcileCompletions();
+  const result = (await f.registry.get("task"))?.taskCompletion;
+  expect(result?.state, result?.reason).toBe("retired");
+  expect(result?.task.lead.anchorAgentId).toBe("continuation");
+});
+
+it("accepts only complete public certificate bundles for agent output review", async () => {
+  const cert = rootCertificates[0]!.trim();
+  const bundle = "# Label: Public CA\n" + cert + "\n" + cert + "\n";
+  expect(publicCertificatesOnly(Buffer.from(bundle))).toBe(true);
+  for (const extra of [
+    "-----BEGIN PRIVATE KEY-----",
+    "-----BEGIN CERTIFICATE-----",
+    "unparsed",
+    "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----",
+  ]) {
+    expect(publicCertificatesOnly(Buffer.from(bundle + extra))).toBe(false);
+  }
+  const f = await fixture();
+  await writeFile(path.join(f.task, "test.pem"), bundle);
+  await expect(outputSnapshot(f.task, "id", ["test.pem"])).resolves.toMatchObject({ entries: 1 });
+  await writeFile(path.join(f.task, "test.pem"), bundle + "-----BEGIN PRIVATE KEY-----");
+  await expect(outputSnapshot(f.task, "id", ["test.pem"])).rejects.toThrow("owner review");
+  await writeFile(path.join(f.task, ".env"), "test");
+  await expect(outputSnapshot(f.task, "id", [".env"])).rejects.toThrow("separate review");
+});
+
+it("requires matching distribution evidence for credential-named library code", async () => {
+  const f = await fixture();
+  const code = "class Credentials: pass";
+  const lib = path.join(f.task, "custom", "lib");
+  const info = path.join(f.task, "custom", "example.dist-info");
+  await mkdir(lib, { recursive: true });
+  await mkdir(info);
+  const file = path.join(lib, "credentials.py");
+  await writeFile(file, code);
+  await writeFile(
+    path.join(info, "RECORD"),
+    "lib/credentials.py,sha256=" + createHash("sha256").update(code).digest("base64url") + ",23",
+  );
+  const check = () => outputSnapshot(f.task, "id", ["custom/"]);
+  expect((await check()).verifiedModules).toEqual(["custom/lib/credentials.py"]);
+  await writeFile(file, "local edits");
+  await expect(check()).rejects.toThrow("separate review");
+});
+
+it("keeps an accepted task when the provider continues under another segment", async () => {
+  const f = await fixture();
+  await f.service.declareComplete("task", f.head);
+  f.parents.set("third", {
+    id: "third",
+    workspaceId: "room",
+    labels: { "paseo.role": "assistant" },
+  });
+  f.state.segmentIds.push("third");
+  await f.service.reconcileCompletions();
+  expect((await f.registry.get("task"))?.taskCompletion?.state).toBe("retired");
 });

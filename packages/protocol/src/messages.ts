@@ -4446,6 +4446,12 @@ export const WorkspaceTaskCompletionSchema = z.object({
   task: WorkspaceTaskFinalizationSchema,
   scopeRevision: z.string(),
   inventoryPending: z.boolean().optional(),
+  outputReview: z
+    .object({
+      snapshot: z.string().regex(/^[a-f0-9]{64}$/),
+      evidence: z.string().trim().min(1).max(1024),
+    })
+    .optional(),
   agentIds: z.array(z.string()),
   state: z.enum(["pending", "blocked", "invalidated", "retired"]),
   attempts: z.number(),
@@ -4467,6 +4473,9 @@ export const WorkspaceTaskCompletionRequestSchema = z.object({
   declareComplete: z.literal(true),
 });
 export interface WorkspaceTaskAcceptanceReview {
+  /** Local owning-agent tool only. Not exposed by the wire declaration request. */
+  reviewOutputs?: boolean;
+  outputReview?: WorkspaceTaskCompletion["outputReview"];
   sourceWorkspaceId?: string;
   evidenceId?: string;
   reviewedBaseSha?: string;
@@ -6741,6 +6750,7 @@ export const WorkspaceDescriptorPayloadSchema = z
   .object({
     ...workspaceAgentProvenanceFields,
     // Older hosts omit this; only hide a row with positive host-side provenance.
+    personalCoordinator: z.literal(true).optional(),
     unusedDefaultAssistantPlaceholder: z.literal(true).optional(),
     // Creation ancestry. Clients nest sub-sessions under this parent; placement and lifecycle
     // stay independent of it.

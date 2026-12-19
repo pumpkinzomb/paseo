@@ -580,6 +580,18 @@ test("a personal coordinator can review pending defects after a provider handoff
     });
     expect(moved.error).toBeNull();
     expect(await pending(moved.agent!.id, true)).toEqual(expected);
+    const workspaceId = first.workspaceId!;
+    expect(
+      (await owner.fetchWorkspaces()).entries.find((row) => row.id === workspaceId)
+        ?.personalCoordinator,
+    ).toBe(true);
+    await expect(owner.archiveAgent(first.id)).rejects.toThrow(/coordinator/i);
+    await expect(owner.deleteAgent(moved.agent!.id)).rejects.toThrow(/coordinator/i);
+    expect((await owner.archiveWorkspace(workspaceId, undefined, { force: true })).error).toMatch(
+      /coordinator/i,
+    );
+    expect((await owner.fetchAgent(moved.agent!.id))?.agent?.id).toBe(moved.agent!.id);
+    expect(await pending(moved.agent!.id, true)).toEqual(expected);
   } finally {
     await owner.close();
     await ctx.cleanup();

@@ -303,6 +303,7 @@ export function createSidebarWorkspacePlacementSelector(): (
 export interface SidebarPlacementStructure {
   projects: readonly HostProjectListItem[];
   unownedWorkspaceKeys: readonly string[];
+  coordinatorKeys?: ReadonlySet<string>;
   /** The hosts the keys come from, so a key splits into its host and workspace id. */
   serverIds: readonly string[];
 }
@@ -310,10 +311,15 @@ export interface SidebarPlacementStructure {
 export function buildSidebarWorkspacePlacementModel(
   input: SidebarPlacementStructure,
 ): SidebarWorkspacePlacementModel {
-  const projects = buildSidebarProjectsFromHostProjects({ projects: input.projects });
-  const unownedWorkspaces = input.unownedWorkspaceKeys.map((workspaceKey) =>
-    createUnownedWorkspacePlacement({ workspaceKey, serverIds: input.serverIds }),
-  );
+  const visible = input.coordinatorKeys
+    ? omitUnusedDefaultAssistantProjects(input.projects, input.coordinatorKeys)
+    : input.projects;
+  const projects = buildSidebarProjectsFromHostProjects({ projects: visible });
+  const unownedWorkspaces = input.unownedWorkspaceKeys
+    .filter((key) => !input.coordinatorKeys?.has(key))
+    .map((workspaceKey) =>
+      createUnownedWorkspacePlacement({ workspaceKey, serverIds: input.serverIds }),
+    );
   return {
     projects,
     unownedWorkspaces,

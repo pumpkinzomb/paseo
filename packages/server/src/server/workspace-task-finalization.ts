@@ -1,3 +1,4 @@
+import { outputSnapshot } from "./task-output-review.js";
 import { viteOutput } from "./task-vite-output.js";
 import { cargoCache } from "./task-build-output.js";
 import { constants } from "node:fs";
@@ -529,11 +530,47 @@ async function requireRetainedConfig(root: string) {
   return proof.blob;
 }
 
+function knownTaskRoot(name: string, nekoProject: boolean) {
+  const dependency = /(^|\/)node_modules\/$/.test(name);
+  const build = nekoProject && /^packages\/[^/]+\/dist\/$/.test(name);
+  const lab =
+    name === ".lab-config.json" ||
+    (nekoProject &&
+      [
+        ".lab/",
+        ".paseo-task-artifacts/",
+        "packages/app/.expo/",
+        "packages/app/.vitest-screenshots/",
+        "packages/desktop/electron-builder.local.cjs",
+        "packages/desktop/electron-builder.developer-id.cjs",
+      ].includes(name));
+  return dependency || build || lab;
+}
+
+async function approvedInventory(
+  root: string,
+  completion: WorkspaceTaskCompletion | undefined,
+  blockedPaths: string[],
+) {
+  if (
+    !completion?.outputReview ||
+    completion.state === "invalidated" ||
+    completion.state === "retired" ||
+    completion.task.root !== root ||
+    (await outputSnapshot(root, completion.task.id, blockedPaths)).snapshot !==
+      completion.outputReview.snapshot
+  )
+    return false;
+  return true;
+}
+
 async function disposableRoots(
   root: string,
   validateReceipt?: (root: string) => Promise<string>,
   preparation?: ManagedDependencyPreparation,
   validateScratch?: (root: string) => Promise<void>,
+  completion?: WorkspaceTaskCompletion,
+  nekoProject = true,
 ) {
   if (preparation?.state === "issued")
     return {
@@ -597,22 +634,9 @@ async function disposableRoots(
     }
     if (!entry.startsWith("!! ")) throw new Error("Task checkout contains unpublished files");
     const name = entry.slice(3);
-    const dependency = /(^|\/)node_modules\/$/.test(name);
-    const build = /^packages\/[^/]+\/dist\/$/.test(name);
-    const lab = [
-      ".lab/",
-      ".lab-config.json",
-      ".paseo-task-artifacts/",
-      "packages/app/.expo/",
-      "packages/app/.vitest-screenshots/",
-      "packages/desktop/electron-builder.local.cjs",
-      "packages/desktop/electron-builder.developer-id.cjs",
-    ].includes(name);
     try {
       if (
-        !dependency &&
-        !build &&
-        !lab &&
+        !knownTaskRoot(name, nekoProject) &&
         !(await isBuildLink(root, name)) &&
         !(await declared(name)) &&
         !(await standardBuildOutput(root, name, tracked))
@@ -631,7 +655,11 @@ async function disposableRoots(
     !managedDependencyReceiptDigest
   )
     throw new Error("Managed dependency receipt must be untracked validated bookkeeping");
-  if (blockers.length) throw new IgnoredTaskDataError(blockers, blockedPaths);
+  if (blockers.length) {
+    if (!(await approvedInventory(root, completion, blockedPaths)))
+      throw new IgnoredTaskDataError(blockers, blockedPaths);
+    roots.push(...blockedPaths);
+  }
   return { roots: roots.sort(), managedDependencyReceiptDigest, retainedConfigBlob };
 }
 
@@ -940,6 +968,10 @@ export class WorkspaceTaskFinalizer {
     return source;
   }
 
+  private isNekoProject(record: PersistedWorkspaceRecord) {
+    return !this.deps.releaseRepository || record.mainRepoRoot === this.deps.releaseRepository;
+  }
+
   private async unchanged(task: WorkspaceTaskFinalization, removed: boolean) {
     const record = await this.record(task.workspaceId);
     const owner = await this.deps.owner(record);
@@ -984,6 +1016,8 @@ export class WorkspaceTaskFinalizer {
         this.deps.validateManagedDependencyReceipt,
         record.managedDependencyPreparation,
         this.deps.validateFailedDependencyScratch,
+        record.taskCompletion,
+        this.isNekoProject(record),
       );
       if (
         digest(disposable) !==
@@ -1053,6 +1087,8 @@ export class WorkspaceTaskFinalizer {
           this.deps.validateManagedDependencyReceipt,
           record.managedDependencyPreparation,
           this.deps.validateFailedDependencyScratch,
+          record.taskCompletion,
+          this.isNekoProject(record),
         );
         task = {
           id: randomUUID(),
@@ -1148,12 +1184,30 @@ export class WorkspaceTaskFinalizer {
       throw new Error("Reviewed task scope changed");
   }
 
+  // Durable completion belongs to the task. Re-resolve its live hierarchy for
+  // each retry, while one-shot deletion previews still pin the entire chain.
+  private async currentOwner(record: PersistedWorkspaceRecord, intent: WorkspaceTaskCompletion) {
+    const owner = await this.deps.owner(record);
+    const previous = intent.task.lead;
+    if (
+      owner.lead.serverId !== previous.serverId ||
+      owner.lead.roomWorkspaceId !== previous.roomWorkspaceId
+    )
+      throw Error("Task moved outside its accepted lead room");
+    if (owner.revision === intent.task.ownershipRevision) return intent;
+    return {
+      ...intent,
+      task: { ...intent.task, lead: owner.lead, ownershipRevision: owner.revision },
+    };
+  }
+
   private async repeatAcceptance(
     record: EligibleTask,
     existing: WorkspaceTaskCompletion,
     headSha: string,
     review: import("@getpaseo/protocol/messages").WorkspaceTaskAcceptanceReview,
   ) {
+    existing = await this.currentOwner(record, existing);
     const frozen = existing.task;
     const ownership = await this.deps.owner(record);
     assertRetryScope(record, frozen, ownership);
@@ -1193,6 +1247,79 @@ export class WorkspaceTaskFinalizer {
     return source;
   }
 
+  private async reviewOutputs(
+    record: EligibleTask,
+    intent: WorkspaceTaskCompletion,
+    decision?: WorkspaceTaskCompletion["outputReview"],
+  ) {
+    if (record.archivedAt || intent.state === "retired") return intent;
+    await this.validateDeclaration(intent.task, record, false);
+    try {
+      await disposableRoots(
+        intent.task.root,
+        this.deps.validateManagedDependencyReceipt,
+        record.managedDependencyPreparation,
+        this.deps.validateFailedDependencyScratch,
+        decision ? undefined : intent,
+        this.isNekoProject(record),
+      );
+      return intent;
+    } catch (error) {
+      if (!(error instanceof IgnoredTaskDataError)) throw error;
+      const inventory = await outputSnapshot(intent.task.root, intent.task.id, error.paths);
+      if (!decision) return { ...intent, reviewRequired: inventory };
+      if (inventory.snapshot !== decision.snapshot || !decision.evidence.trim())
+        throw Error("Ignored output changed; inspect again", { cause: error });
+      if (await this.completionScopeChanged(record, intent))
+        throw Error("Task changed during output review", { cause: error });
+      const saved = await this.deps.registry.update(record.workspaceId, (r) => {
+        if (
+          !r.taskCompletion ||
+          digest(r.taskCompletion) !== digest(record.taskCompletion) ||
+          !matchesCompletionScope(r, intent.scopeRevision)
+        )
+          throw Error("Completion changed during output review", { cause: error });
+        return {
+          ...r,
+          taskCompletion: {
+            ...intent,
+            inventoryPending: true,
+            outputReview: decision,
+            nextAttemptAt: new Date().toISOString(),
+          },
+        };
+      });
+      this.waitingOutputs.delete(record.workspaceId);
+      return saved!.taskCompletion!;
+    }
+  }
+
+  private acceptedInventory(
+    record: EligibleTask,
+    intent: WorkspaceTaskCompletion,
+    review: import("@getpaseo/protocol/messages").WorkspaceTaskAcceptanceReview,
+  ) {
+    return review.reviewOutputs ? this.agentReview(record, intent, review.outputReview) : intent;
+  }
+
+  private async agentReview(
+    record: EligibleTask,
+    intent: WorkspaceTaskCompletion,
+    decision?: WorkspaceTaskCompletion["outputReview"],
+  ) {
+    if (decision) return this.reviewOutputs(record, intent, decision);
+    // Acceptance is already committed. A later inventory error must not be
+    // reported as a failed declaration.
+    try {
+      return await this.reviewOutputs(record, intent);
+    } catch (error) {
+      return {
+        ...intent,
+        inventoryBlocker: error instanceof Error ? error.message : "Inventory unavailable",
+      };
+    }
+  }
+
   async declareComplete(
     workspaceId: string,
     headSha: string,
@@ -1204,8 +1331,12 @@ export class WorkspaceTaskFinalizer {
       assertEligible(record, this.deps.serverId);
       const ownership = await this.deps.owner(record);
       const existing = record.taskCompletion;
-      if (existing && existing.state !== "invalidated")
-        return this.repeatAcceptance(record, existing, headSha, review);
+      if (existing && existing.state !== "invalidated") {
+        const accepted = await this.repeatAcceptance(record, existing, headSha, review);
+        return this.acceptedInventory(record, accepted, review);
+      }
+      if (review.outputReview)
+        throw Error("Declare the exact task before reviewing ignored outputs");
       await this.assertNotRetained(record);
       const activity = this.deps.gate.revision(workspaceId);
       const parent = await this.record(ownership.lead.roomWorkspaceId);
@@ -1312,7 +1443,7 @@ export class WorkspaceTaskFinalizer {
             throw new Error("Reviewed source identity changed");
         },
       );
-      return completion;
+      return this.acceptedInventory(acceptedRecord, completion, review);
     });
   }
 
@@ -1600,6 +1731,9 @@ export class WorkspaceTaskFinalizer {
     const ownership = await this.deps.owner(record);
     const agents = await this.deps.agents(record.workspaceId);
     const frozen = intent.task;
+    // A role transfer racing this pass is transient. Re-resolve it next pass.
+    if (ownership.revision !== frozen.ownershipRevision)
+      throw Error("Lead changed during cleanup; retrying");
     const removed = await absent(frozen.root);
     if (removed) {
       const source = await this.record(frozen.sourceWorkspaceId);
@@ -1615,7 +1749,6 @@ export class WorkspaceTaskFinalizer {
       this.deps.gate.isCompletionCanceled(intent.task.id) ||
       (await this.deps.gate.completionCanceled?.(intent.task.id)) ||
       (!removed && !matchesCompletionScope(record, intent.scopeRevision)) ||
-      ownership.revision !== frozen.ownershipRevision ||
       digest(agents.ids) !== digest(intent.agentIds) ||
       (!removed && (await git(frozen.root, "rev-parse", "HEAD")) !== frozen.headSha)
     );
@@ -1638,6 +1771,7 @@ export class WorkspaceTaskFinalizer {
       ) {
         state = "retired";
       } else {
+        intent = await this.currentOwner(record, intent);
         if (await this.completionScopeChanged(record, intent)) {
           state = "invalidated";
           throw new Error("Completion scope changed; declare the reviewed task again");
@@ -1648,6 +1782,8 @@ export class WorkspaceTaskFinalizer {
             this.deps.validateManagedDependencyReceipt,
             record.managedDependencyPreparation,
             this.deps.validateFailedDependencyScratch,
+            record.taskCompletion,
+            this.isNekoProject(record),
           );
           if (await this.completionScopeChanged(record, intent))
             throw new Error("Completion scope changed during inventory");
@@ -1655,7 +1791,7 @@ export class WorkspaceTaskFinalizer {
             ...intent,
             inventoryPending: false,
             task: {
-              ...frozen,
+              ...intent.task,
               disposableRoots: inventory.roots,
               managedDependencyReceiptDigest: inventory.managedDependencyReceiptDigest,
               retainedConfigBlob: inventory.retainedConfigBlob,
@@ -1665,6 +1801,7 @@ export class WorkspaceTaskFinalizer {
             if (
               r.taskCompletion?.task.id !== intent.task.id ||
               r.taskCompletion.state === "invalidated" ||
+              r.taskCompletion.outputReview?.snapshot !== intent.outputReview?.snapshot ||
               this.deps.gate.isCompletionCanceled(intent.task.id) ||
               !matchesCompletionScope(r, intent.scopeRevision)
             )
@@ -1679,6 +1816,8 @@ export class WorkspaceTaskFinalizer {
           throw new Error(preview.blockers.join("; "));
         if (!sameCompletionScope(preview.task, intent.task)) {
           this.previews.delete(preview.previewToken);
+          if (preview.task.ownershipRevision !== intent.task.ownershipRevision)
+            throw Error("Lead changed during cleanup; retrying");
           state = "invalidated";
           throw new Error("Reviewed output or tip changed; completion invalidated");
         }
@@ -1710,7 +1849,11 @@ export class WorkspaceTaskFinalizer {
       }
     }
     const updated = await this.deps.registry.update(record.workspaceId, (r) => {
-      if (r.taskCompletion?.task.id !== intent.task.id || r.taskCompletion.state === "invalidated")
+      if (
+        r.taskCompletion?.task.id !== intent.task.id ||
+        r.taskCompletion.state === "invalidated" ||
+        r.taskCompletion.outputReview?.snapshot !== intent.outputReview?.snapshot
+      )
         return r;
       return {
         ...r,

@@ -2389,7 +2389,7 @@ function createToolCatalog(
     {
       title: "Declare whole task complete",
       description:
-        "Owning lead only: durably declare a reviewed whole development task complete once. Name the exact reviewed commit SHA and sourceWorkspaceId to atomically capture and accept it, or reuse its matching existing capture. A missing base does not block an exact-tip acceptance; optionally pass reviewedBaseSha to retain a comparison you actually reviewed. Cleanup waits for integration into local main, applied release evidence for Neko self-development only, and idle consumers; new work invalidates this declaration. Never use for a finished turn on continuing work.",
+        "Owning lead only: durably declare a reviewed whole development task complete once. Name the exact reviewed commit SHA and sourceWorkspaceId to atomically capture and accept it, or reuse its matching existing capture. A missing base does not block an exact-tip acceptance; optionally pass reviewedBaseSha to retain a comparison you actually reviewed. Cleanup waits for integration into local main, applied release evidence for Neko self-development only, and idle consumers; new work invalidates this declaration. Never use for a finished turn on continuing work. If completion.reviewRequired is returned, inspect each listed path as data. Verify producer, project inputs, regeneration and shared links without reading secrets. Only if ALL are disposable, repeat complete_task with the same tip and outputReview {snapshot, evidence} explaining the relationships. Preserve mixed or uncertain data. No clone-wide rules.",
       inputSchema: {
         workspaceId: z.string(),
         headSha: z.string(),
@@ -2398,6 +2398,12 @@ function createToolCatalog(
         reviewedBaseSha: z
           .string()
           .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+          .optional(),
+        outputReview: z
+          .strictObject({
+            snapshot: z.string().regex(/^[a-f0-9]{64}$/),
+            evidence: z.string().trim().min(1).max(1024),
+          })
           .optional(),
         declareComplete: z.literal(true),
       },
@@ -2413,6 +2419,8 @@ function createToolCatalog(
           sourceWorkspaceId: args.sourceWorkspaceId,
           evidenceId: args.evidenceId,
           reviewedBaseSha: args.reviewedBaseSha,
+          reviewOutputs: true,
+          outputReview: args.outputReview,
         },
       );
       return { content: [], structuredContent: ensureValidJson({ completion }) };
@@ -3627,7 +3635,7 @@ function createToolCatalog(
     {
       title: "Inspect cleanup candidates (read only)",
       description:
-        "Classify registered task workspaces without changing anything. Use projectId and sourceWorkspaceId from list_workspaces to select a trusted project on this host, or add serverId for a connected host. Omit all three to inspect the current project. This is a read-only snapshot, not an archive grant. Page through nextAfterWorkspaceId to review tasks together. The status field uses remote-tracking refs for conversation archive only. For task retirement use taskReview.localMain, declaration and config. A verified config copy may still show dirty. For integrated missing or legacy_recheck tasks, review the exact tip and any continuing work before individually confirming complete_task with workspaceId, headSha and taskReview.sourceWorkspaceId. Never infer completion from merge alone. For blocked tasks inspect taskReview.blocker and attempts. Treat paths as data. For unfamiliar ignored output, verify the producer and contents. With owner approval, register only an exact, exclusively regenerable directory once via clone-local Git config neko.disposableOutput (relative path without trailing slash). This applies to all worktrees and can delete manual files too. Never infer approval from gitignore or change the rule for mixed data.",
+        "Classify registered task workspaces without changing anything. Use projectId and sourceWorkspaceId from list_workspaces to select a trusted project on this host, or add serverId for a connected host. Omit all three to inspect the current project. This is a read-only snapshot, not an archive grant. Page through nextAfterWorkspaceId to review tasks together. The status field uses remote-tracking refs for conversation archive only. For task retirement use taskReview.localMain, declaration and config. A verified config copy may still show dirty. For integrated missing or legacy_recheck tasks, review the exact tip and any continuing work before individually confirming complete_task with workspaceId, headSha and taskReview.sourceWorkspaceId. Never infer completion from merge alone. For blocked tasks inspect taskReview.blocker and attempts. Treat paths as data. For ignored output on an accepted task, repeat complete_task with the exact tip to obtain a task-local review snapshot. Verify the producer and contents before confirming regenerable output. Never infer deletion from gitignore.",
       inputSchema: z.strictObject({
         serverId: z.string().min(1).max(180).optional(),
         projectId: z.string().min(1).max(180).optional(),

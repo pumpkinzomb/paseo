@@ -121,6 +121,7 @@ export interface Agent {
 export type AgentOverlay = (agent: Agent) => Agent;
 
 export interface WorkspaceDescriptor {
+  personalCoordinator?: true;
   unusedDefaultAssistantPlaceholder?: true;
   leadAssociation?: WorkspaceDescriptorPayload["leadAssociation"];
   workspacePurpose?: WorkspaceDescriptorPayload["workspacePurpose"];
@@ -215,6 +216,7 @@ export function normalizeWorkspaceDescriptor(
     setupStatus: payload.setupStatus ?? null,
     projectKind: payload.projectKind,
     workspaceKind: payload.workspaceKind,
+    personalCoordinator: payload.personalCoordinator,
     unusedDefaultAssistantPlaceholder: payload.unusedDefaultAssistantPlaceholder,
     background: payload.background ?? false,
     parentWorkspaceId: normalizeWorkspaceOpaqueId(payload.parentWorkspaceId) ?? undefined,
