@@ -1,6 +1,8 @@
 export const avatarTranslations = {
   en: {
     memoryEntries: "Saved memories",
+    memoryOwnerRequired:
+      "Open Neko Agent on this host with its local owner connection, then try again.",
     memoryEmpty: "No saved memories yet.",
     profileLastUpdated: "Last updated {{date}}",
     markdownPreview: "Preview",
@@ -63,6 +65,8 @@ export const avatarTranslations = {
   },
   ko: {
     memoryEntries: "저장된 기억",
+    memoryOwnerRequired:
+      "이 호스트의 네코 에이전트에서 로컬 소유자 연결로 접속한 뒤 다시 시도해 주세요.",
     memoryEmpty: "아직 저장된 기억이 없어요.",
     profileLastUpdated: "마지막 수정일 {{date}}",
     markdownPreview: "미리보기",
@@ -125,6 +129,8 @@ export const avatarTranslations = {
   },
   ja: {
     memoryEntries: "保存済みの記憶",
+    memoryOwnerRequired:
+      "このホストの Neko Agent でローカルの所有者接続を使用して、もう一度お試しください。",
     memoryEmpty: "保存された記憶はまだありません。",
     profileLastUpdated: "最終更新 {{date}}",
     markdownPreview: "プレビュー",
@@ -187,6 +193,8 @@ export const avatarTranslations = {
   },
   es: {
     memoryEntries: "Recuerdos guardados",
+    memoryOwnerRequired:
+      "Abre Neko Agent en este equipo con la conexión local del propietario y vuelve a intentarlo.",
     memoryEmpty: "Todavía no hay recuerdos guardados.",
     profileLastUpdated: "Última actualización: {{date}}",
     markdownPreview: "Vista previa",
@@ -250,6 +258,8 @@ export const avatarTranslations = {
   },
   fr: {
     memoryEntries: "Souvenirs enregistrés",
+    memoryOwnerRequired:
+      "Ouvrez Neko Agent sur cet hôte avec la connexion locale du propriétaire et réessayez.",
     memoryEmpty: "Aucun souvenir enregistré pour le moment.",
     profileLastUpdated: "Dernière modification : {{date}}",
     markdownPreview: "Aperçu",
@@ -315,6 +325,8 @@ export const avatarTranslations = {
   },
   "pt-BR": {
     memoryEntries: "Memórias salvas",
+    memoryOwnerRequired:
+      "Abra o Neko Agent neste host com a conexão local do proprietário e tente novamente.",
     memoryEmpty: "Ainda não há memórias salvas.",
     profileLastUpdated: "Última atualização: {{date}}",
     markdownPreview: "Prévia",
@@ -377,6 +389,8 @@ export const avatarTranslations = {
   },
   ru: {
     memoryEntries: "Сохранённые воспоминания",
+    memoryOwnerRequired:
+      "Откройте Neko Agent на этом устройстве через локальное подключение владельца и повторите попытку.",
     memoryEmpty: "Пока нет сохранённых воспоминаний.",
     profileLastUpdated: "Последнее изменение: {{date}}",
     markdownPreview: "Предпросмотр",
@@ -439,6 +453,7 @@ export const avatarTranslations = {
   },
   "zh-CN": {
     memoryEntries: "已保存的记忆",
+    memoryOwnerRequired: "请在此主机上使用本地所有者连接打开 Neko Agent，然后重试。",
     memoryEmpty: "还没有已保存的记忆。",
     profileLastUpdated: "最后更新：{{date}}",
     markdownPreview: "预览",
@@ -500,6 +515,7 @@ export const avatarTranslations = {
   },
   ar: {
     memoryEntries: "الذكريات المحفوظة",
+    memoryOwnerRequired: "افتح Neko Agent على هذا الجهاز باتصال المالك المحلي ثم حاول مجددًا.",
     memoryEmpty: "لا توجد ذكريات محفوظة بعد.",
     profileLastUpdated: "آخر تحديث: {{date}}",
     markdownPreview: "معاينة",

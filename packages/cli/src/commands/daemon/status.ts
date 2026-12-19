@@ -150,6 +150,10 @@ function localStatus(home: string, instance: Awaited<ReturnType<typeof readDaemo
     pid: instance?.pid ?? null,
     startedAt: instance?.startedAt ?? null,
     listen: instance?.listen ?? null,
+    // Desktop uses this local-only observation to prefer authenticated owner IPC.
+    ...(instance?.listen && instance.ownerEndpoint
+      ? { ownerEndpoint: instance.ownerEndpoint }
+      : {}),
     serverId: instance?.serverId ?? undefined,
     hostname: instance?.hostname ?? null,
     configuredListen: getMainListenAddress(config.listen),

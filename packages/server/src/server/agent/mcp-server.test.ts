@@ -2665,6 +2665,59 @@ describe("create_agent MCP tool", () => {
     );
   });
 
+  it("offers a bound session its own model selector without a target override", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    const self = {
+      id: "model-self",
+      workspaceId: "workspace",
+      provider: "claude",
+      cwd: "/tmp",
+      session: { setModel: vi.fn() },
+      config: { model: "old" },
+      labels: { "paseo.role": "worker" },
+    };
+    spies.agentManager.getAgent.mockReturnValue(self);
+    spies.agentManager.setAgentModel.mockImplementation(async (_id: string, model: string) => {
+      self.config.model = model;
+    });
+    const options = {
+      logger,
+      agentManager,
+      agentStorage,
+      terminalManager: createTerminalManagerStub(),
+      providerSnapshotManager: createOpenCodeManager().manager,
+      callerAgentId: self.id,
+    };
+    const bound = await connectInMemoryMcpClient(
+      await createAgentMcpServer({ ...options, agentCallerBound: true }),
+    );
+    const unbound = await connectInMemoryMcpClient(await createAgentMcpServer(options));
+    try {
+      const name = "set_session_model";
+      expect((await unbound.listTools()).tools.map((t) => t.name)).not.toContain(name);
+      expect((await bound.listTools()).tools.map((t) => t.name)).toContain(name);
+      expect(
+        (await bound.callTool({ name, arguments: { model: "sonnet", agentId: "other" } })).isError,
+      ).toBe(true);
+      expect((await bound.callTool({ name, arguments: { model: "missing" } })).isError).toBe(true);
+      expect(spies.agentManager.setAgentModel).not.toHaveBeenCalled();
+      const changed = await bound.callTool({ name, arguments: { model: "sonnet" } });
+      expect(changed.structuredContent, JSON.stringify(changed)).toEqual({
+        agentId: self.id,
+        provider: self.provider,
+        model: "sonnet",
+      });
+      expect(spies.agentManager.setAgentModel).toHaveBeenCalledWith(
+        self.id,
+        "sonnet",
+        expect.objectContaining({ expectedProvider: self.provider }),
+      );
+    } finally {
+      await bound.close();
+      await unbound.close();
+    }
+  });
+
   it("inspects same-project tasks and archives only an unchanged idle workspace record", async () => {
     const root = realpathSync.native(await mkdtemp(join(tmpdir(), "neko-cleanup-mcp-")));
     const { agentManager, agentStorage, spies } = createTestDeps();
@@ -2705,6 +2758,7 @@ describe("create_agent MCP tool", () => {
       terminalManager,
       providerSnapshotManager: createOpenCodeManager().manager,
       callerAgentId: "safe-lead",
+      inspectAcceptedOutputs: vi.fn(async () => ({ readyForRetry: true })),
       projectRegistry: activeProjectRegistry("study", repo),
       workspaceRegistry: {
         get: async (id: string) => records.get(id) ?? null,
@@ -2761,6 +2815,16 @@ describe("create_agent MCP tool", () => {
       unbound = await connectInMemoryMcpClient(await createAgentMcpServer(baseOptions));
       const check = () => mcp!.callTool({ name: "inspect_workspace_cleanup", arguments: {} });
       const archiveArgs = { workspaceId: "task", headSha: head, baseSha: head };
+      const inspection = {
+        name: "inspect_workspace_cleanup",
+        arguments: { reviewWorkspaceId: "task" },
+      };
+      expect((await unbound.callTool(inspection)).isError).toBe(true);
+      expect(baseOptions.inspectAcceptedOutputs).not.toHaveBeenCalled();
+      expect((await mcp.callTool(inspection)).structuredContent).toMatchObject({
+        outputInspection: { readyForRetry: true },
+      });
+      expect(baseOptions.inspectAcceptedOutputs).toHaveBeenCalledWith("task", head, "safe-lead");
       expect(
         (await unbound.callTool({ name: "inspect_workspace_cleanup", arguments: {} })).isError,
       ).toBe(true);

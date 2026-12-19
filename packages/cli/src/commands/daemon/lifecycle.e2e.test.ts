@@ -269,6 +269,10 @@ describe.concurrent("daemon lifecycle", () => {
       });
       const lock = JSON.parse(await readFile(path.join(home, "paseo.pid"), "utf8"));
       expect(lock.ownerEndpoint).toEqual(expect.any(String));
+      expect(
+        (await f.ok(["daemon", "status", "--home", home, "--no-providers"])).ownerEndpoint,
+      ).toBe(lock.ownerEndpoint);
+      expect(authenticated).not.toHaveProperty("ownerEndpoint");
       await f.ok(["daemon", "stop", "--home", home, "--timeout", "15"]);
       expect(existsSync(path.join(home, "worker-owner-endpoint.json"))).toBe(false);
     } finally {

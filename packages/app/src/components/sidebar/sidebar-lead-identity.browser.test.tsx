@@ -232,15 +232,23 @@ it("offers explicit public discovery opt-in and explains the official suggestion
     },
   };
   const memory = { revision: 0, enabled: true, entries: [] };
-  state.memory.mockImplementation(async (operation) => ({
-    ...memory,
-    proactive:
-      operation.kind === "read"
-        ? { enabled: true, publicEnabled: false, revision: 4, current: null }
-        : operation.kind === "proactive-public"
-          ? { enabled: true, publicEnabled: true, revision: 5, current }
-          : { enabled: true, publicEnabled: true, revision: 6, current: null },
-  }));
+  state.memory.mockImplementation(async (operation) => {
+    if (operation.kind === "read")
+      return {
+        ...memory,
+        proactive: { enabled: true, publicEnabled: false, revision: 4, current: null },
+      };
+    const publishing = operation.kind === "proactive-public";
+    return {
+      ...memory,
+      proactive: {
+        enabled: true,
+        publicEnabled: true,
+        revision: publishing ? 5 : 6,
+        current: publishing ? current : null,
+      },
+    };
+  });
   render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
   fireEvent.click(screen.getByText("leadIdentity.memory.title"));
   fireEvent.click(await screen.findByText("leadIdentity.proactive.enablePublic"));
@@ -317,6 +325,18 @@ it("opens host memory directly and edits the loaded revision without loading ide
   );
   fireEvent.click(screen.getByText("Close"));
   expect(close).toHaveBeenCalled();
+});
+
+it("distinguishes an unavailable owner connection from empty personal memory", async () => {
+  state.memory.mockRejectedValue(
+    new Error("Open the direct native owner connection to manage memory."),
+  );
+  render(<HostIdentity serverId="host" name="Mac" initialSection="memory" onClose={vi.fn()} />);
+  expect(await screen.findByText("avatar.memoryOwnerRequired")).toBeTruthy();
+  expect(screen.queryByTestId("lead-memory-empty")).toBeNull();
+  state.memory.mockResolvedValue({ revision: 0, enabled: true, entries: [] });
+  fireEvent.click(screen.getByText("leadIdentity.retry"));
+  expect(await screen.findByTestId("lead-memory-empty")).toBeTruthy();
 });
 
 it("shows an empty memory state first and opens an add editor without saving on cancel", async () => {

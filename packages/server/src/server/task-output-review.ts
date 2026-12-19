@@ -69,7 +69,12 @@ async function indexModules(dir: string, files: Map<string, string>) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     if (!entry.isDirectory() || !entry.name.endsWith(".dist-info")) continue;
     const record = path.join(dir, entry.name, "RECORD");
-    if ((await realpath(record)) !== record) continue;
+    // Missing metadata is not proof for any module. Other distributions can still prove their own files.
+    const resolved = await realpath(record).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (resolved !== record) continue;
     for (const line of (await readRegular(record)).toString().split(/\r?\n/)) {
       const [name, digest] = line.split(",");
       if (name?.endsWith("/credentials.py") && digest) files.set(name, digest);

@@ -2400,6 +2400,14 @@ async function assemblePaseoDaemon({
     delegatedOperationControl,
     agentCallerBound: runtime.agentCallerBound === true,
     workspaceProvisioning,
+    inspectAcceptedOutputs: async (...args) => {
+      if (!wsServer) throw new Error("Task completion service unavailable");
+      return wsServer.inspectAcceptedOutputs(...args);
+    },
+    retryAcceptedCleanup: async (...args) => {
+      if (!wsServer) throw new Error("Task completion service unavailable");
+      return wsServer.retryAcceptedCleanup(...args);
+    },
     declareTaskCompletion: async (workspaceId, headSha, callerAgentId, review) => {
       if (!wsServer) throw new Error("Task completion service unavailable");
       return wsServer.declareTaskCompletion(workspaceId, headSha, callerAgentId, review);

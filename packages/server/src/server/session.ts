@@ -1418,12 +1418,31 @@ export class Session {
     await this.finalizer().reconcileCompletions(Date.now(), relevantWorkspaces);
   }
 
+  public async inspectAcceptedOutputs(workspaceId: string, headSha: string, callerAgentId: string) {
+    await this.assertCompletionOwner(workspaceId, callerAgentId);
+    return this.finalizer().inspectAcceptedOutputs(workspaceId, headSha);
+  }
+
+  public async retryAcceptedCleanup(
+    workspaceId: string,
+    headSha: string,
+    callerAgentId: string,
+    decision?: import("@getpaseo/protocol/messages").WorkspaceTaskCompletion["outputReview"],
+  ) {
+    await this.assertCompletionOwner(workspaceId, callerAgentId);
+    return this.finalizer().retryAcceptedCleanup(workspaceId, headSha, decision);
+  }
+
   public async declareTaskCompletion(
     workspaceId: string,
     headSha: string,
     callerAgentId?: string,
     review: import("@getpaseo/protocol/messages").WorkspaceTaskAcceptanceReview = {},
   ) {
+    await this.assertCompletionOwner(workspaceId, callerAgentId);
+    return this.finalizer().declareComplete(workspaceId, headSha, review);
+  }
+  private async assertCompletionOwner(workspaceId: string, callerAgentId?: string) {
     if (!this.serverId) throw new Error("Host identity unavailable");
     if (callerAgentId) {
       const record = await this.workspaceRegistry.get(workspaceId);
@@ -1450,7 +1469,6 @@ export class Session {
       if (JSON.stringify(ownership.lead) !== JSON.stringify(lead))
         throw new Error("Task belongs to another lead");
     }
-    return this.finalizer().declareComplete(workspaceId, headSha, review);
   }
 
   private workspaceLeadAssociations?: WorkspaceLeadAssociations;

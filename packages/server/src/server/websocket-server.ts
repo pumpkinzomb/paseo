@@ -1798,6 +1798,24 @@ export class VoiceAssistantWebSocketServer {
     return this.taskCompletionSession().prepareTaskDependencies(workspaceId, signal);
   }
 
+  public async inspectAcceptedOutputs(workspaceId: string, headSha: string, callerAgentId: string) {
+    return this.taskCompletionSession().inspectAcceptedOutputs(workspaceId, headSha, callerAgentId);
+  }
+
+  public async retryAcceptedCleanup(
+    workspaceId: string,
+    headSha: string,
+    callerAgentId: string,
+    decision?: import("@getpaseo/protocol/messages").WorkspaceTaskCompletion["outputReview"],
+  ) {
+    return this.taskCompletionSession().retryAcceptedCleanup(
+      workspaceId,
+      headSha,
+      callerAgentId,
+      decision,
+    );
+  }
+
   public async declareTaskCompletion(
     workspaceId: string,
     headSha: string,

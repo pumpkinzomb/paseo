@@ -286,6 +286,11 @@ export const PASEO_TOOL_CATALOG = {
     completedLabel: "Acknowledged worker outcome",
     detail: { inputOrder: ["outcomeId"] },
   },
+  set_session_model: {
+    label: "Change session model",
+    completedLabel: "Changed session model",
+    detail: { inputOrder: ["model"], outputFields: ["model"] },
+  },
   set_session_coordination_role: {
     label: "Change coordination role",
     completedLabel: "Changed coordination role",

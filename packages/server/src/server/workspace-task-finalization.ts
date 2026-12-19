@@ -1320,6 +1320,56 @@ export class WorkspaceTaskFinalizer {
     }
   }
 
+  async inspectAcceptedOutputs(workspaceId: string, headSha: string) {
+    return this.deps.exclusive(workspaceId, async () => {
+      const record = await this.record(workspaceId);
+      assertEligible(record, this.deps.serverId);
+      const existing = record.taskCompletion;
+      if (
+        !existing ||
+        existing.state === "invalidated" ||
+        existing.state === "retired" ||
+        record.archivedAt
+      )
+        throw Error("No active accepted task at this tip");
+      const intent = await this.repeatAcceptance(record, existing, headSha, {});
+      const result = await this.agentReview(record, intent);
+      if ("inventoryBlocker" in result) return { inventoryBlocker: result.inventoryBlocker };
+      if ("reviewRequired" in result) return { reviewRequired: result.reviewRequired };
+      return { readyForRetry: true };
+    });
+  }
+
+  async retryAcceptedCleanup(
+    workspaceId: string,
+    headSha: string,
+    decision?: WorkspaceTaskCompletion["outputReview"],
+  ) {
+    const retry = await this.deps.exclusive(workspaceId, async () => {
+      this.deps.gate.assertCompletionSupport?.();
+      const record = await this.record(workspaceId);
+      assertEligible(record, this.deps.serverId);
+      const existing = record.taskCompletion;
+      if (
+        !existing ||
+        existing.state === "invalidated" ||
+        existing.state === "retired" ||
+        record.archivedAt
+      )
+        throw Error("No active accepted task at this tip");
+      const intent = await this.repeatAcceptance(record, existing, headSha, {});
+      const checked = await this.reviewOutputs(record, intent, decision);
+      if ("reviewRequired" in checked)
+        throw Error(
+          "Inspect ignored outputs and submit the exact reviewed snapshot before retrying",
+        );
+      return { record: await this.record(workspaceId), intent: checked };
+    });
+    this.waitingOutputs.delete(workspaceId);
+    await this.reconcileCompletion(retry.record, retry.intent, Date.now());
+    return (await this.record(workspaceId)).taskCompletion!;
+  }
+
   async declareComplete(
     workspaceId: string,
     headSha: string,

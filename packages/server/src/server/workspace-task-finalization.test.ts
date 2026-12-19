@@ -3471,6 +3471,15 @@ it("binds agent output review to arbitrary ignored paths and their exact invento
     return result.reviewRequired;
   };
   const first = await request();
+  const before = await f.registry.get("task");
+  await expect(service.inspectAcceptedOutputs("task", f.head)).resolves.toEqual({
+    reviewRequired: first,
+  });
+  await expect(service.inspectAcceptedOutputs("task", "0".repeat(40))).rejects.toThrow(
+    "scope changed",
+  );
+  await expect(service.retryAcceptedCleanup("task", f.head)).rejects.toThrow("Inspect ignored");
+  expect(await f.registry.get("task")).toEqual(before);
   expect(first.paths.sort()).toEqual(["reports.xyz", "tools/odd name/"]);
   await service.reconcileCompletions();
   expect(f.state.archives).toBe(0);
@@ -3488,8 +3497,10 @@ it("binds agent output review to arbitrary ignored paths and their exact invento
   await writeFile(path.join(folder, "extra"), "generated after inspection");
   await service.reconcileCompletions();
   expect(f.state.archives).toBe(0);
-  await accept((await request()).snapshot);
-  await service.reconcileCompletions();
+  await service.retryAcceptedCleanup("task", f.head, {
+    snapshot: (await request()).snapshot,
+    evidence: "Regenerated fixture with verified shared link.",
+  });
   const done = (await f.registry.get("task"))?.taskCompletion;
   expect(done?.state, done?.reason).toBe("retired");
   expect(await readFile(path.join(f.source, "source.txt"), "utf8")).toContain("retained");
@@ -3541,6 +3552,7 @@ it("requires matching distribution evidence for credential-named library code", 
   const info = path.join(f.task, "custom", "example.dist-info");
   await mkdir(lib, { recursive: true });
   await mkdir(info);
+  await mkdir(path.join(f.task, "custom", "missing.dist-info"));
   const file = path.join(lib, "credentials.py");
   await writeFile(file, code);
   await writeFile(

@@ -98,12 +98,19 @@ export function HostIdentity({
   const dismissMemory = useCallback(() => setMemoryOpen(false), []);
   const memoryHeader = useMemo(() => ({ title: t("leadIdentity.memory.title") }), [t]);
   const canOpenMemory = connected && memorySupported;
+  const ownerError = t("avatar.memoryOwnerRequired");
   const manageMemory = useCallback(
-    (operation: OwnerMemoryOperation) => {
+    async (operation: OwnerMemoryOperation) => {
       if (!connected || !client) throw new Error("Host disconnected");
-      return client.manageOwnerMemory(operation);
+      try {
+        return await client.manageOwnerMemory(operation);
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("direct native owner connection"))
+          throw new Error(ownerError, { cause: error });
+        throw error;
+      }
     },
-    [client, connected],
+    [client, connected, ownerError],
   );
   const query = useFetchQuery({
     dataShape: "value",
@@ -142,7 +149,15 @@ export function HostIdentity({
   if (memoryOpen) {
     const closeMemory = initialSection === "memory" ? onClose : dismissMemory;
     if (connected && memorySupported && client)
-      return <PersonalMemorySheet name={name} manage={manageMemory} onClose={closeMemory} fromProfile={fromProfile} />;
+      return (
+        <PersonalMemorySheet
+          key={serverId}
+          name={name}
+          manage={manageMemory}
+          onClose={closeMemory}
+          fromProfile={fromProfile}
+        />
+      );
     return (
       <AdaptiveModalSheet
         visible
@@ -169,22 +184,26 @@ export function HostIdentity({
       />
     );
   }
-  let message = "leadIdentity.loading";
-  if (!connected) message = "leadIdentity.offline";
-  else if (!supported) message = "leadIdentity.unsupported";
-  else if (query.isError) message = "leadIdentity.failed";
-  return (
-    <AdaptiveModalSheet visible onClose={onClose} header={header} testID="lead-identity-loading">
-      <View style={styles.content}>
-        <Text style={styles.detail}>{t(message)}</Text>
-        {query.isError && connected && supported ? (
-          <Button variant="outline" onPress={retry}>
-            {t("leadIdentity.retry")}
-          </Button>
-        ) : null}
-      </View>
-    </AdaptiveModalSheet>
-  );
+  return renderLoading();
+
+  function renderLoading() {
+    let message = "leadIdentity.loading";
+    if (!connected) message = "leadIdentity.offline";
+    else if (!supported) message = "leadIdentity.unsupported";
+    else if (query.isError) message = "leadIdentity.failed";
+    return (
+      <AdaptiveModalSheet visible onClose={onClose} header={header} testID="lead-identity-loading">
+        <View style={styles.content}>
+          <Text style={styles.detail}>{t(message)}</Text>
+          {query.isError && connected && supported ? (
+            <Button variant="outline" onPress={retry}>
+              {t("leadIdentity.retry")}
+            </Button>
+          ) : null}
+        </View>
+      </AdaptiveModalSheet>
+    );
+  }
 }
 function IdentityEditor({
   initial,
@@ -281,7 +300,11 @@ function IdentityEditor({
     >
       <View style={styles.content}>
         {fromProfile ? (
-          <ProfileSectionIntro tone="identity" title={t("avatar.soulHint")} detail={t("leadIdentity.scope")} />
+          <ProfileSectionIntro
+            tone="identity"
+            title={t("avatar.soulHint")}
+            detail={t("leadIdentity.scope")}
+          />
         ) : (
           <Text style={styles.detail}>{t("leadIdentity.scope")}</Text>
         )}

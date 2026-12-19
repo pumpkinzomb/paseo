@@ -183,6 +183,7 @@ test("only authenticated daemon-injected Paseo discovery tools get the built-in 
   ])
     expect(isRuntimePaseoDiscoveryTool(config, "paseo", tool)).toBe(true);
   for (const tool of [
+    "set_session_model",
     "update_agent",
     "archive_workspace",
     "archive_workspace_conversation",
@@ -327,6 +328,9 @@ test.each(["cursor", "claude", "codex", "muse"] as const)(
 // Explicit expected entry-point behavior. Adding a built-in requires assigning it a route here.
 const BUILTIN_APPROVAL_MATRIX = {
   direct: [
+    "list_agent_subscriptions",
+    "subscribe_agent",
+    "unsubscribe_agent",
     "accept_worker_handoff",
     "acknowledge_management_outcome",
     "archive_agent",
@@ -372,6 +376,7 @@ const BUILTIN_APPROVAL_MATRIX = {
     "send_agent_prompt",
     "start_delegated_workspace_script",
     "list_terminals",
+    "set_session_model",
     "update_agent",
     "update_delegated_remote_agent",
   ],

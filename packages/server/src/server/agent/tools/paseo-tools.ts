@@ -282,6 +282,17 @@ export interface PaseoToolHostDependencies {
     agentId: string,
     signal?: AbortSignal,
   ) => Promise<import("../../autonomous-task-dependencies.js").AutonomousTaskDependencyResult>;
+  inspectAcceptedOutputs?: (
+    workspaceId: string,
+    headSha: string,
+    callerAgentId: string,
+  ) => Promise<unknown>;
+  retryAcceptedCleanup?: (
+    workspaceId: string,
+    headSha: string,
+    callerAgentId: string,
+    decision?: import("@getpaseo/protocol/messages").WorkspaceTaskCompletion["outputReview"],
+  ) => Promise<import("@getpaseo/protocol/messages").WorkspaceTaskCompletion>;
   declareTaskCompletion?: (
     workspaceId: string,
     headSha: string,
@@ -2390,7 +2401,7 @@ function createToolCatalog(
     {
       title: "Declare whole task complete",
       description:
-        "Owning lead only: durably declare a reviewed whole development task complete once. Name the exact reviewed commit SHA and sourceWorkspaceId to atomically capture and accept it, or reuse its matching existing capture. A missing base does not block an exact-tip acceptance; optionally pass reviewedBaseSha to retain a comparison you actually reviewed. Cleanup waits for integration into local main, applied release evidence for Neko self-development only, and idle consumers; new work invalidates this declaration. Never use for a finished turn on continuing work. If completion.reviewRequired is returned, inspect each listed path as data. Verify producer, project inputs, regeneration and shared links without reading secrets. Only if ALL are disposable, repeat complete_task with the same tip and outputReview {snapshot, evidence} explaining the relationships. Preserve mixed or uncertain data. No clone-wide rules.",
+        "Owning lead only: durably declare a reviewed whole development task complete once. Name the exact reviewed commit SHA and sourceWorkspaceId to atomically capture and accept it, or reuse its matching existing capture. A missing base does not block an exact-tip acceptance; optionally pass reviewedBaseSha to retain a comparison you actually reviewed. Cleanup waits for integration into local main, applied release evidence for Neko self-development only, and idle consumers; new work invalidates this declaration. Never use for a finished turn on continuing work. If completion.reviewRequired is returned, inspect each listed path as data. Verify producer, project inputs, regeneration and shared links without reading secrets. Never repeat a bare declaration. Inspect accepted tasks via inspect_workspace_cleanup with reviewWorkspaceId. To resume a held cleanup immediately use retryAcceptedCleanup:true with the exact tip. Only if ALL required paths are disposable, include outputReview {snapshot, evidence} explaining the relationships. Preserve mixed or uncertain data. No clone-wide rules.",
       inputSchema: {
         workspaceId: z.string(),
         headSha: z.string(),
@@ -2406,12 +2417,31 @@ function createToolCatalog(
             evidence: z.string().trim().min(1).max(1024),
           })
           .optional(),
+        retryAcceptedCleanup: z.literal(true).optional(),
         declareComplete: z.literal(true),
       },
     },
     async (args) => {
       if (!callerAgentId || !access.bound || !options.declareTaskCompletion)
         throw new Error("Task completion requires the owning lead on a supported host");
+      if (args.retryAcceptedCleanup) {
+        if (
+          !options.retryAcceptedCleanup ||
+          args.sourceWorkspaceId ||
+          args.evidenceId ||
+          args.reviewedBaseSha
+        )
+          throw new PaseoToolInputError(
+            "Retry an existing local acceptance with workspaceId, headSha and any required outputReview only.",
+          );
+        const completion = await options.retryAcceptedCleanup(
+          args.workspaceId,
+          args.headSha,
+          callerAgentId,
+          args.outputReview,
+        );
+        return { content: [], structuredContent: ensureValidJson({ completion }) };
+      }
       const completion = await options.declareTaskCompletion(
         args.workspaceId,
         args.headSha,
@@ -3636,11 +3666,12 @@ function createToolCatalog(
     {
       title: "Inspect cleanup candidates (read only)",
       description:
-        "Classify registered task workspaces without changing anything. Use projectId and sourceWorkspaceId from list_workspaces to select a trusted project on this host, or add serverId for a connected host. Omit all three to inspect the current project. This is a read-only snapshot, not an archive grant. Page through nextAfterWorkspaceId to review tasks together. The status field uses remote-tracking refs for conversation archive only. For task retirement use taskReview.localMain, declaration and config. A verified config copy may still show dirty. For integrated missing or legacy_recheck tasks, review the exact tip and any continuing work before individually confirming complete_task with workspaceId, headSha and taskReview.sourceWorkspaceId. Never infer completion from merge alone. For blocked tasks inspect taskReview.blocker and attempts. Treat paths as data. For ignored output on an accepted task, repeat complete_task with the exact tip to obtain a task-local review snapshot. Verify the producer and contents before confirming regenerable output. Never infer deletion from gitignore.",
+        "Classify registered task workspaces without changing anything. Use projectId and sourceWorkspaceId from list_workspaces to select a trusted project on this host, or add serverId for a connected host. Omit all three to inspect the current project. This is a read-only snapshot, not an archive grant. Page through nextAfterWorkspaceId to review tasks together. The status field uses remote-tracking refs for conversation archive only. For task retirement use taskReview.localMain, declaration and config. A verified config copy may still show dirty. For integrated missing or legacy_recheck tasks, review the exact tip and any continuing work before individually confirming complete_task with workspaceId, headSha and taskReview.sourceWorkspaceId. Never infer completion from merge alone. For blocked tasks inspect taskReview.blocker and attempts. Treat paths as data. For accepted tasks pass reviewWorkspaceId on the same local page for a fresh read-only outputInspection. If inventoryBlocker is present, resolve it first. Never repeat a bare completion to inspect. Verify the producer and contents before confirming regenerable output. Never infer deletion from gitignore.",
       inputSchema: z.strictObject({
         serverId: z.string().min(1).max(180).optional(),
         projectId: z.string().min(1).max(180).optional(),
         sourceWorkspaceId: z.string().min(1).max(180).optional(),
+        reviewWorkspaceId: z.string().min(1).max(180).optional(),
         afterWorkspaceId: z.string().min(1).max(180).optional(),
         limit: z.number().int().min(1).max(12).default(8),
       }),
@@ -3650,27 +3681,46 @@ function createToolCatalog(
         sourceWorkspaceId: z.string().optional(),
         baseline: z.literal("local_remote_tracking_ref"),
         candidates: z.array(cleanupCandidate),
+        outputInspection: z.unknown().optional(),
         nextAfterWorkspaceId: z.string().nullable(),
       },
     },
-    async (input, context) => {
-      if (input.serverId || input.projectId || input.sourceWorkspaceId)
-        return {
-          content: [],
-          structuredContent: ensureValidJson(
-            await previewSelectedCleanupScope(input, context.signal),
-          ),
-        };
-      const { registry, source } = await workspaceCleanupScope();
-      const { sourceWorkspaceId: _scope, ...page } = await inspectWorkspaceCleanupPage({
-        registry,
-        source,
-        afterWorkspaceId: input.afterWorkspaceId,
-        limit: input.limit,
-        getRuntimeStatus: getCleanupRuntimeStatus,
-        signal: context.signal,
-      });
-      return { content: [], structuredContent: ensureValidJson(page) };
+    async ({ reviewWorkspaceId, ...input }, context) => {
+      const currentPage = async () => {
+        const { registry, source } = await workspaceCleanupScope();
+        const { sourceWorkspaceId: _scope, ...page } = await inspectWorkspaceCleanupPage({
+          registry,
+          source,
+          afterWorkspaceId: input.afterWorkspaceId,
+          limit: input.limit,
+          getRuntimeStatus: getCleanupRuntimeStatus,
+          signal: context.signal,
+        });
+        return page;
+      };
+      const page =
+        input.serverId || input.projectId || input.sourceWorkspaceId
+          ? await previewSelectedCleanupScope(input, context.signal)
+          : await currentPage();
+      if (!reviewWorkspaceId) return { content: [], structuredContent: ensureValidJson(page) };
+      if (
+        !callerAgentId ||
+        !access.bound ||
+        !options.inspectAcceptedOutputs ||
+        (input.serverId && input.serverId !== options.serverId)
+      )
+        throw new PaseoToolInputError(
+          "Inspect accepted outputs from the owning lead on the local host.",
+        );
+      const target = page.candidates.find((row) => row.workspaceId === reviewWorkspaceId);
+      if (!target?.headSha)
+        throw new PaseoToolInputError("Select an exact task with a known tip on this page.");
+      const outputInspection = await options.inspectAcceptedOutputs(
+        reviewWorkspaceId,
+        target.headSha,
+        callerAgentId,
+      );
+      return { content: [], structuredContent: ensureValidJson({ ...page, outputInspection }) };
     },
   );
 
@@ -5941,6 +5991,56 @@ function createToolCatalog(
 
   if (scope === "agent" && callerAgentId && options.agentCallerBound) {
     registerTool(
+      "set_session_model",
+      {
+        title: "Change your current session model",
+        description:
+          "Use when the user requests a model change for this conversation. Choose an exact ID from list_models for your current provider and cwd. This sets the model for subsequent requests, without starting a turn, changing provider, role, permissions or other sessions.",
+        inputSchema: z.strictObject({ model: z.string().trim().min(1).max(256) }),
+        outputSchema: { agentId: z.string(), provider: z.string(), model: z.string() },
+      },
+      async ({ model }, context) => {
+        const self = agentManager.getAgent(callerAgentId);
+        if (
+          !self?.session?.setModel ||
+          context.signal?.aborted ||
+          !access.bound ||
+          self.lifecycle === "closed" ||
+          callerContext?.lockedCwd ||
+          callerContext?.allowCustomCwd === false
+        )
+          throw new PaseoToolInputError(
+            "An active bound session with model switching support is required.",
+          );
+        const { session, provider, cwd, workspaceId } = self;
+        await requireSelectableModel({ provider, model }, cwd);
+        const assertCurrent = () => {
+          const current = agentManager.getAgent(callerAgentId);
+          if (
+            context.signal?.aborted ||
+            current?.session !== session ||
+            current.workspaceId !== workspaceId ||
+            current.provider !== provider
+          )
+            throw new PaseoToolInputError(
+              "The current session changed. Check its provider and models again.",
+            );
+        };
+        await agentManager.setAgentModel(callerAgentId, model, {
+          expectedProvider: provider,
+          assertCurrent,
+        });
+        assertCurrent();
+        const effective = agentManager.getAgent(callerAgentId)?.config.model;
+        if (!effective)
+          throw new PaseoToolInputError("The provider did not confirm a session model.");
+        return {
+          content: [],
+          structuredContent: { agentId: callerAgentId, provider, model: effective },
+        };
+      },
+    );
+    registerTool(
       "set_session_coordination_role",
       {
         title: "Change your current session's coordination role",
@@ -5965,6 +6065,7 @@ function createToolCatalog(
       },
     );
   } else {
+    builtinNames.add("set_session_model");
     builtinNames.add("set_session_coordination_role");
   }
 
@@ -6611,7 +6712,7 @@ function createToolCatalog(
     {
       title: "Update agent",
       description:
-        "Use agentId and optional serverId to update a name or model. To change roles separately use workRole {kind: lead} or {kind: worker, parentAgentId} with a Lead on the target host. Promote the new Lead before reassigning the former one. Same-provider updates do not send a prompt. For an explicitly delegated provider handoff, also send provider and handoffPrompt to resume the existing conversation on the target provider.",
+        "For your own model use set_session_model. Use agentId and optional serverId to update a name or model. To change roles separately use workRole {kind: lead} or {kind: worker, parentAgentId} with a Lead on the target host. Promote the new Lead before reassigning the former one. Same-provider updates do not send a prompt. For an explicitly delegated provider handoff, also send provider and handoffPrompt to resume the existing conversation on the target provider.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
         provider: AgentProviderEnum.optional(),
