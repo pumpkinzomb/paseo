@@ -3899,6 +3899,9 @@ export const ptBR: TranslationResources = {
       agentProfiles: {
         pipeline: {
           auto: "Automático",
+          callerAuto: "Automático · Provedor atual",
+          callerHint:
+            "Cada função usa um modelo adequado do provedor do agente que delega a tarefa. Você pode definir um perfil por função. Se escolher outro provedor, ele receberá o resumo da tarefa.",
           adaptiveHint:
             "O modo automático escolhe o modelo e o esforço por função no provedor do perfil. Selecionar um modelo o fixa. O provedor recebe o resumo e o modelo principal é mantido.",
           title: "Fluxo de modelos",

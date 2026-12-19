@@ -3803,6 +3803,9 @@ export const zhCN: TranslationResources = {
       agentProfiles: {
         pipeline: {
           auto: "自动",
+          callerAuto: "自动 · 当前提供商",
+          callerHint:
+            "默认从委派任务的智能体所用的提供商中为各角色选择合适的模型。可为单个角色指定配置。如果选择其他提供商，任务摘要将发送给该提供商。",
           adaptiveHint:
             "自动将从配置的提供商中按角色选择可用模型和推理强度。选择具体模型则会固定。委派时会向该提供商发送任务摘要，主模型不变。",
           title: "模型流水线",

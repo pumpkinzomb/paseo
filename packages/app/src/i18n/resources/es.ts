@@ -3917,6 +3917,9 @@ export const es: TranslationResources = {
       agentProfiles: {
         pipeline: {
           auto: "Automático",
+          callerAuto: "Automático · Proveedor actual",
+          callerHint:
+            "Cada rol usa un modelo adecuado del proveedor del agente que delega la tarea. Puedes asignar un perfil por rol. Si eliges otro proveedor, recibirá el resumen de la tarea.",
           adaptiveHint:
             "El modo automático elige el modelo y el esfuerzo según el rol dentro del proveedor del perfil. Elegir un modelo lo fija. El proveedor recibe el resumen y el modelo principal se mantiene.",
           title: "Flujo de modelos",
