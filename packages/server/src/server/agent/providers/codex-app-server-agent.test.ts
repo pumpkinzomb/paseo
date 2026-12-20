@@ -2507,6 +2507,44 @@ describe("Codex app-server provider", () => {
     });
   });
 
+  test.each(["auto", "auto-review", undefined] as const)(
+    "adds verified task roots for %s without altering thread defaults",
+    async (modeId) => {
+      const roots = ["/fixture/.git/worktrees/task", "/fixture/.git/objects"];
+      const session = createSession(
+        { cwd: "/workspace", modeId, thinkingOptionId: "medium" },
+        { autoReviewEnabled: true, projectGitRoots: async () => roots },
+      );
+      session.currentThreadId = null;
+      session.activeForegroundTurnId = null;
+      const sandbox = {
+        type: "workspaceWrite",
+        networkAccess: false,
+        writableRoots: ["/existing"],
+      };
+      const turns: unknown[] = [];
+      session.client = {
+        request: vi.fn(async (method: string, params: unknown) => {
+          if (method === "thread/start") return { thread: { id: "lead" }, sandbox };
+          if (method === "turn/start") {
+            turns.push(params);
+            return {};
+          }
+          throw Error(method);
+        }),
+      };
+      await session.startTurn("inspect");
+      expect(turns[0]).toMatchObject({
+        sandboxPolicy: {
+          type: "workspaceWrite",
+          networkAccess: false,
+          writableRoots: ["/existing", ...roots],
+        },
+      });
+      expect(sandbox.writableRoots).toEqual(["/existing"]);
+    },
+  );
+
   test.each([
     [false, true, "user"],
     [true, false, "user"],
@@ -2577,7 +2615,7 @@ describe("Codex app-server provider", () => {
   );
 
   test.each(["read-only", "project-write", "auto"])(
-    "%s preapproves only authenticated built-in discovery and scoped archival",
+    "%s preapproves authenticated management including emergency stops",
     async (modeId) => {
       const config = withRuntimePaseoMcpServer({
         config: createConfig({ modeId }),
@@ -2600,7 +2638,14 @@ describe("Codex app-server provider", () => {
       expect(tools).not.toHaveProperty("send_terminal_keys");
       expect(tools).not.toHaveProperty("kill_terminal");
       expect(tools).not.toHaveProperty("delete_agent");
-      expect(tools).not.toHaveProperty("cancel_agent");
+      for (const action of [
+        "cancel_agent",
+        "pause_schedule",
+        "pause_heartbeat",
+        "stop_workspace_script",
+      ]) {
+        expect(tools[action]).toEqual({ approval_mode: "approve" });
+      }
       expect(tools).not.toHaveProperty("create_agent");
 
       const spoof = createSession({

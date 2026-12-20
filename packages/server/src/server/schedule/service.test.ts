@@ -1,3 +1,4 @@
+import { scheduleHealth } from "./health.js";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -349,6 +350,83 @@ describe("ScheduleService", () => {
     // ENOTEMPTY races when AgentManager flushes a snapshot mid-cleanup.
     await agentStorage.flush();
     await rm(tempDir, { recursive: true, force: true });
+  });
+
+  test("distinguishes three failed wakes from manual runs, slow turns and intentional holds", () => {
+    const run: StoredSchedule["runs"][number] = {
+      id: "1",
+      agentId: null,
+      output: null,
+      error: null,
+      endedAt: null,
+      status: "failed",
+      scheduledFor: now.toISOString(),
+      startedAt: now.toISOString(),
+    };
+    const schedule = {
+      status: "active" as const,
+      nextRunAt: new Date(now.getTime() + 60000).toISOString(),
+      runs: [run, run, { ...run, manual: true }, run],
+    };
+    expect(scheduleHealth(schedule, +now)).toBe("failures");
+    expect(scheduleHealth({ ...schedule, runs: schedule.runs.slice(1) }, +now)).toBe("ok");
+    expect(scheduleHealth({ ...schedule, status: "paused" }, +now)).toBe("ok");
+    expect(
+      scheduleHealth({ ...schedule, status: "paused", pauseReason: "provider_limit" }, +now),
+    ).toBe("provider_limit");
+    expect(scheduleHealth({ ...schedule, nextRunAt: run.scheduledFor }, +now)).toBe(
+      "repeated_slot",
+    );
+    expect(scheduleHealth({ ...schedule, nextRunAt: null }, +now)).toBe("invalid_cursor");
+    const runs = [{ ...run, status: "running" as const }];
+    expect(scheduleHealth({ ...schedule, runs }, +now + 200000)).toBe("overrun");
+    expect(scheduleHealth({ ...schedule, runs, nextRunAt: null }, +now)).toBe("ok");
+  });
+
+  test("watches a stalled scheduler independently and logs only changes", async () => {
+    const logger = createTestLogger();
+    logger.child = (() => logger) as typeof logger.child;
+    const warn = vi.spyOn(logger, "warn");
+    const info = vi.spyOn(logger, "info");
+    const runner = vi.fn(async () => ({ agentId: null, output: "ok" }));
+    const service = createScheduleService({
+      paseoHome: tempDir,
+      logger,
+      agentManager: new AgentManager({ logger }),
+      agentStorage,
+      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+      now: () => now,
+      runner,
+    });
+    const created = await service.create({
+      prompt: "P1",
+      cadence: { type: "every", everyMs: 60000 },
+      target: { type: "new-agent", config: { provider: "claude", cwd: tempDir } },
+    });
+    vi.spyOn(service, "tick").mockResolvedValue(undefined);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await service.start();
+      now = new Date(now.getTime() + 240000);
+      vi.advanceTimersByTime(60000);
+      expect(warn.mock.calls.filter((call) => call[1] === "Schedule needs attention")).toHaveLength(
+        1,
+      );
+      expect(warn).toHaveBeenCalledWith(
+        { scheduleId: created.id, health: "overdue" },
+        "Schedule needs attention",
+      );
+      const [summary] = await service.summaries();
+      expect(summary.health).toBe("overdue");
+      expect(summary).not.toHaveProperty("runs");
+      await service.pause(created.id);
+      vi.advanceTimersByTime(30000);
+      expect(info).toHaveBeenCalledWith({ scheduleId: created.id }, "Schedule alert cleared");
+      expect(runner).not.toHaveBeenCalled();
+    } finally {
+      await service.stop();
+      vi.useRealTimers();
+    }
   });
 
   test("stops a replayed slot before a second model request and allows a later intentional resume", async () => {

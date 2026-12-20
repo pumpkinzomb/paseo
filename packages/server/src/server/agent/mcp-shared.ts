@@ -1,3 +1,4 @@
+import { scheduleHealth } from "../schedule/health.js";
 import { z } from "zod";
 import type { Logger } from "pino";
 
@@ -276,5 +277,5 @@ export function parseDurationString(input: string): number {
 
 export function toScheduleSummary(schedule: z.infer<typeof StoredScheduleSchema>) {
   const { runs: _runs, ...summary } = schedule;
-  return summary;
+  return { ...summary, health: scheduleHealth(schedule, Date.now()) };
 }

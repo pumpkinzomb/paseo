@@ -341,6 +341,21 @@ export class ScheduleService {
   private recovery: Promise<void> | null = null;
   private dispatchReady: ReturnType<typeof createDispatchReadiness> | null =
     createDispatchReadiness();
+  private watchTimer: ReturnType<typeof setInterval> | null = null;
+  private issues = new Map<string, string>();
+
+  private checkHealth() {
+    const latest = this.store.healthIssues(this.now().getTime());
+    for (const [scheduleId, health] of latest) {
+      if (this.issues.get(scheduleId) !== health)
+        this.logger.warn({ scheduleId, health }, "Schedule needs attention");
+    }
+    for (const scheduleId of this.issues.keys()) {
+      if (!latest.has(scheduleId)) this.logger.info({ scheduleId }, "Schedule alert cleared");
+    }
+    this.issues = latest;
+  }
+
   private tickTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: ScheduleServiceOptions) {
@@ -399,10 +414,16 @@ export class ScheduleService {
     }, SCHEDULE_TICK_INTERVAL_MS);
     (timer as unknown as { unref?: () => void }).unref?.();
     this.tickTimer = timer;
+    this.checkHealth();
+    this.watchTimer = setInterval(() => this.checkHealth(), 30_000);
+    this.watchTimer.unref?.();
     this.dispatchReady?.resolve();
   }
 
   async stop(): Promise<void> {
+    if (this.watchTimer) clearInterval(this.watchTimer);
+    this.watchTimer = null;
+    this.issues.clear();
     this.recovery = null;
     this.dispatchReady?.resolve();
     this.dispatchReady = null;
@@ -496,6 +517,10 @@ export class ScheduleService {
         };
       },
     });
+  }
+
+  async summaries() {
+    return this.store.summaries(this.now().getTime());
   }
 
   async list(): Promise<StoredSchedule[]> {
@@ -739,7 +764,7 @@ export class ScheduleService {
     if (this.updateAdmission && !release) return;
     try {
       const now = this.now();
-      const schedules = await this.store.list();
+      const schedules = await this.store.listActive();
       for (const schedule of schedules) {
         if (schedule.status !== "active" || !schedule.nextRunAt) {
           continue;

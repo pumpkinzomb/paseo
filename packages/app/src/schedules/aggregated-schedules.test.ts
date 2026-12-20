@@ -2,6 +2,7 @@ import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import { describe, expect, it } from "vitest";
 import {
   ALL_SCHEDULE_HOSTS_FAILED_MESSAGE,
+  watchSummary,
   fetchAggregatedSchedules,
   type ScheduleRuntime,
   type ScheduleRuntimeSnapshot,
@@ -230,5 +231,26 @@ describe("fetchAggregatedSchedules load state", () => {
         },
       ],
     });
+  });
+});
+
+it("keeps paused incidents visible and never reports legacy schedules as verified", () => {
+  const data = watchSummary([
+    makeSchedule({ status: "paused", pauseReason: "repeated_slot" }),
+    makeSchedule({ id: "2" }),
+    makeSchedule({ id: "3", health: "failures" }),
+  ]);
+  expect(data).toEqual({
+    active: 2,
+    verified: false,
+    issues: [
+      { id: "schedule-1", name: "Nightly", health: "repeated_slot" },
+      { id: "3", name: "Nightly", health: "failures" },
+    ],
+  });
+  expect(watchSummary([makeSchedule({ health: "ok" })])).toEqual({
+    active: 1,
+    verified: true,
+    issues: [],
   });
 });

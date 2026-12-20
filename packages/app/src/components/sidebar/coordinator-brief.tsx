@@ -1,3 +1,4 @@
+import type { HostWatch } from "@/schedules/aggregated-schedules";
 import { CoordinatorAgenda } from "./coordinator-agenda-view";
 import { useCallback, useEffect, useMemo } from "react";
 import { Text, View } from "react-native";
@@ -32,6 +33,7 @@ import {
 } from "./coordinator-inbox";
 
 interface Target {
+  watch?: HostWatch[];
   serverId: string;
   agentId: string;
 }
@@ -40,7 +42,7 @@ interface Props extends Target {
   onClose: () => void;
   onMemory: () => void;
 }
-export function CoordinatorBrief({ serverId, agentId, name, onClose, onMemory }: Props) {
+export function CoordinatorBrief({ watch, serverId, agentId, name, onClose, onMemory }: Props) {
   const { t } = useTranslation();
   const header = useMemo(() => ({ title: t("defaultAssistant.brief") + " · " + name }), [t, name]);
   const connected = useHostRuntimeIsConnected(serverId);
@@ -62,6 +64,27 @@ export function CoordinatorBrief({ serverId, agentId, name, onClose, onMemory }:
   return (
     <AdaptiveModalSheet visible onClose={onClose} header={header} desktopMaxWidth={480}>
       <View style={styles.content} testID="coordinator-brief">
+        {watch?.length ? (
+          <View style={styles.card}>
+            <Text style={styles.title}>{t("defaultAssistant.scheduleWatch")}</Text>
+            {watch.map(({ serverId: id, label, result }) => (
+              <View key={id}>
+                <Text style={styles.body}>
+                  {label} ·{" "}
+                  {result?.verified
+                    ? t("defaultAssistant.scheduleActive", { total: result.active })
+                    : t("defaultAssistant.scheduleUnknown")}
+                </Text>
+                {result?.issues.map((issue) => (
+                  <Text key={issue.id} style={styles.detail}>
+                    {issue.name || issue.id} ·{" "}
+                    {t(`defaultAssistant.scheduleIssues.${issue.health}`)}
+                  </Text>
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : null}
         {connected && conversation.data && !conversation.error ? (
           <>
             <CoordinatorAgenda serverId={serverId} conversation={conversation.data} />

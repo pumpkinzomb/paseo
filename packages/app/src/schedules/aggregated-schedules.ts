@@ -131,3 +131,23 @@ function isScheduleHostConnectionSettling(
   }
   return snapshot.connectionStatus === "connecting" || snapshot.connectionStatus === "idle";
 }
+
+// Only retain status and identifiers in the coordinator query cache.
+export function watchSummary(schedules: readonly ScheduleSummary[]) {
+  const issues = [];
+  let active = 0;
+  let verified = true;
+  for (const item of schedules) {
+    if (item.status === "completed") continue;
+    if (item.status === "active") active++;
+    const health = item.health ?? item.pauseReason;
+    if (!health) verified = false;
+    if (health && health !== "ok") issues.push({ id: item.id, name: item.name, health });
+  }
+  return { active, verified, issues };
+}
+export interface HostWatch {
+  serverId: string;
+  label: string;
+  result?: ReturnType<typeof watchSummary>;
+}

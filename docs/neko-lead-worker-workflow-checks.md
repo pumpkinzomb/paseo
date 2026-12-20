@@ -38,3 +38,9 @@ packed-refs lock are shared, so enable this only for trusted project workers.
 Check `list_pending_permissions` as the bound parent and linked supervisor.
 An owner-only Codex card must appear without raw command arguments and
 remain ineligible for delegated approval.
+
+Verify the same registered task checkout with explicit auto, auto-review,
+and inherited workspace-write settings. A Lead and a Worker in that checkout
+use the same verified Git paths. Recheck the registry on each turn and keep
+the extra paths out of thread defaults. Read-only sessions stay read-only.
+A conflicting untracked file still needs reconciliation before fast-forward.

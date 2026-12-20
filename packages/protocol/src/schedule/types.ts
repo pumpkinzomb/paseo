@@ -79,6 +79,18 @@ export type StoredSchedule = z.infer<typeof StoredScheduleSchema>;
 
 export const ScheduleSummarySchema = StoredScheduleSchema.omit({
   runs: true,
+}).extend({
+  health: z
+    .enum([
+      "ok",
+      "repeated_slot",
+      "provider_limit",
+      "overdue",
+      "overrun",
+      "failures",
+      "invalid_cursor",
+    ])
+    .optional(),
 });
 export type ScheduleSummary = z.infer<typeof ScheduleSummarySchema>;
 

@@ -1,3 +1,5 @@
+import { useFetchQueries } from "@/data/query";
+import { watchSummary, type HostWatch } from "@/schedules/aggregated-schedules";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -166,6 +168,34 @@ function useCoordinator(onNavigate: () => void) {
   };
 }
 
+function useScheduleWatch(hosts: ReturnType<typeof useHosts>, enabled: boolean): HostWatch[] {
+  const ids = useMemo(() => hosts.map((h) => h.serverId), [hosts]);
+  const statuses = useHostRuntimeConnectionStatuses(ids);
+  const results = useFetchQueries<ReturnType<typeof watchSummary>>(
+    ids.map((serverId) => ({
+      queryKey: ["coordinator-schedule-watch", serverId, statuses.get(serverId)],
+      enabled: enabled && statuses.get(serverId) === "online",
+      dataShape: "value",
+      staleTimeMs: 0,
+      gcTime: 0,
+      retry: false,
+      refetchInterval: 30_000,
+      queryFn: async () => {
+        const client = getHostRuntimeStore().getClient(serverId);
+        if (!client) throw Error("Offline");
+        const payload = await client.scheduleList();
+        if (payload.error) throw Error("Schedule check failed");
+        return watchSummary(payload.schedules);
+      },
+    })),
+  );
+  return hosts.map(({ serverId, label }, i) => ({
+    serverId,
+    label: label || serverId,
+    result: results[i]?.isSuccess ? results[i].data : undefined,
+  }));
+}
+
 export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
   const { t } = useTranslation();
   const {
@@ -183,6 +213,8 @@ export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
     rename,
     setStep,
   } = useCoordinator(onNavigate);
+  const watch = useScheduleWatch(hosts, !!pin);
+  const alerts = watch.reduce((sum, h) => sum + (h.result?.issues.length ?? 0), 0);
   const { edit, memory, start, cancelName, submitName, provision } = useSetupActions({
     step,
     setStep,
@@ -207,10 +239,12 @@ export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
         open={open}
         choose={choose}
         enter={enter}
+        alerts={alerts}
         brief={brief}
       />
       {step?.kind === "brief" && (
         <CoordinatorBrief
+          watch={watch}
           serverId={step.target.serverId}
           agentId={step.target.agentId}
           name={name}
@@ -449,6 +483,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.medium,
   },
+  alert: { color: theme.colors.destructive, fontWeight: "600" },
   detail: { maxWidth: "42%", color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   content: { padding: 16, gap: 16 },
@@ -524,7 +559,8 @@ function CoordinatorRow({
   choose,
   enter,
   brief,
-}: { brief: () => void } & Pick<
+  alerts,
+}: { alerts: number; brief: () => void } & Pick<
   ReturnType<typeof useCoordinator>,
   "pin" | "connected" | "name" | "hostName" | "error" | "open" | "choose" | "enter"
 >) {
@@ -555,12 +591,16 @@ function CoordinatorRow({
           accessibilityRole="button"
           accessibilityLabel={t("defaultAssistant.brief")}
           testID="coordinator-brief-button"
-          disabled={!connected || open.isPending}
+          disabled={open.isPending}
           style={styles.settings}
           highlightStyle={styles.hover}
           onPress={brief}
         >
-          <DensityIcon icon={Newspaper} size="sm" color="foregroundMuted" />
+          {alerts ? (
+            <Text style={styles.alert}>{alerts}</Text>
+          ) : (
+            <DensityIcon icon={Newspaper} size="sm" color="foregroundMuted" />
+          )}
         </PressHighlight>
       )}
       {pin && (

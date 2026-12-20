@@ -4879,6 +4879,17 @@ export const en = {
     allDay: "All day",
     calendarConflict: "Time conflict",
     preparation: "Possible preparation",
+    scheduleWatch: "Schedules and heartbeats",
+    scheduleActive: "{{total}} active",
+    scheduleUnknown: "Unverified",
+    scheduleIssues: {
+      repeated_slot: "Repeated slot",
+      provider_limit: "Paused at provider limit",
+      overdue: "Overdue",
+      overrun: "Previous run still active",
+      failures: "Three consecutive failures",
+      invalid_cursor: "Invalid next run",
+    },
     brief: "Today’s brief",
     clearBrief: "Nothing new needs your attention.",
     mailError:

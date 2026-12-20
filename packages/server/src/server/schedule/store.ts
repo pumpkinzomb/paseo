@@ -1,3 +1,4 @@
+import { scheduleHealth } from "./health.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
@@ -239,6 +240,24 @@ export class ScheduleStore {
       this.trackSchedule(schedule);
     }
     this.loaded = true;
+  }
+
+  // Listing from the sidebar must not clone past run transcripts on every poll.
+  async summaries(now: number) {
+    await this.ensureLoaded();
+    return Array.from(this.schedules.values(), (schedule) => {
+      const { runs: _runs, ...summary } = schedule;
+      return { ...structuredClone(summary), health: scheduleHealth(schedule, now) };
+    }).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  healthIssues(now: number) {
+    const issues = new Map<string, string>();
+    for (const schedule of this.schedules.values()) {
+      const health = scheduleHealth(schedule, now);
+      if (health !== "ok") issues.set(schedule.id, health);
+    }
+    return issues;
   }
 
   async list(): Promise<StoredSchedule[]> {

@@ -4295,9 +4295,20 @@ export class CodexAppServerAgentSession implements AgentSession {
   private projectWriteRoots: string[] = [];
   private async refreshProjectGitRoots() {
     this.projectWriteRoots = [];
-    if (this.currentMode === "project-write" && this.deps.projectGitRoots && this.config.cwd) {
+    if (
+      ["project-write", "auto", "auto-review"].includes(this.currentMode) &&
+      this.deps.projectGitRoots &&
+      this.config.cwd
+    ) {
       this.projectWriteRoots = await this.deps.projectGitRoots(this.config.cwd);
     }
+  }
+  // Re-evaluate the registry on each turn. Never write per-task roots back to thread defaults.
+  private withTaskGitRoots(policy: Record<string, unknown> | null) {
+    if (!policy || policy.type !== "workspaceWrite" || !this.projectWriteRoots.length)
+      return policy;
+    const existing = Array.isArray(policy.writableRoots) ? policy.writableRoots : [];
+    return { ...policy, writableRoots: [...new Set([...existing, ...this.projectWriteRoots])] };
   }
   private get useProjectReviewer() {
     return (
@@ -5486,10 +5497,16 @@ export class CodexAppServerAgentSession implements AgentSession {
               exclude_tmpdir_env_var: true,
             }
           : { ...this.resolvedWorkspaceWrite, ...this.providerOptions.sandbox_workspace_write };
-      params.sandboxPolicy =
+      params.sandboxPolicy = this.withTaskGitRoots(
         !pinnedMode && this.resolvedSandboxPolicy?.type === nativeType
           ? this.resolvedSandboxPolicy
-          : toSandboxPolicy(sandboxPolicyType, workspaceWrite);
+          : toSandboxPolicy(sandboxPolicyType, workspaceWrite),
+      );
+    } else if (
+      this.projectWriteRoots.length &&
+      this.resolvedSandboxPolicy?.type === "workspaceWrite"
+    ) {
+      params.sandboxPolicy = this.withTaskGitRoots(this.resolvedSandboxPolicy);
     }
     if (this.hasWorkflowModeOverride) {
       params.approvalsReviewer = this.useProjectReviewer ? "auto_review" : preset.approvalsReviewer;

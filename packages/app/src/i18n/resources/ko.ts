@@ -4787,6 +4787,17 @@ export const ko: TranslationResources = {
     allDay: "종일",
     calendarConflict: "시간 겹침",
     preparation: "관련 준비 후보",
+    scheduleWatch: "예약 및 하트비트",
+    scheduleActive: "활성 {{total}}개",
+    scheduleUnknown: "확인 불가",
+    scheduleIssues: {
+      repeated_slot: "동일 회차 반복",
+      provider_limit: "사용 한도로 자동 중지",
+      overdue: "실행 지연",
+      overrun: "이전 실행이 끝나지 않음",
+      failures: "3회 연속 실패",
+      invalid_cursor: "다음 실행 시각 오류",
+    },
     brief: "오늘의 브리핑",
     clearBrief: "지금 새로 챙길 일은 없어요.",
     mailError:

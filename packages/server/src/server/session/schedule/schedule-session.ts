@@ -1,3 +1,4 @@
+import { scheduleHealth } from "../../schedule/health.js";
 import type pino from "pino";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
 import type { ScheduleService } from "../../schedule/service.js";
@@ -30,15 +31,18 @@ export class ScheduleSession {
     assertOwner: () => void,
   ): Promise<void> {
     assertOwner();
-    await this.scheduleService.create({
-      target: { type: "agent", agentId },
-      prompt: intent.objective,
-      cadence: { type: "every", everyMs: intent.everyMs },
-      runOnCreate: false,
-      ...(intent.durationMs === undefined
-        ? { maxRuns: intent.maxRuns }
-        : { expiresAt: new Date(Date.now() + intent.durationMs).toISOString() }),
-    }, assertOwner);
+    await this.scheduleService.create(
+      {
+        target: { type: "agent", agentId },
+        prompt: intent.objective,
+        cadence: { type: "every", everyMs: intent.everyMs },
+        runOnCreate: false,
+        ...(intent.durationMs === undefined
+          ? { maxRuns: intent.maxRuns }
+          : { expiresAt: new Date(Date.now() + intent.durationMs).toISOString() }),
+      },
+      assertOwner,
+    );
   }
 
   private toScheduleSummary(
@@ -48,7 +52,7 @@ export class ScheduleSession {
     { type: "schedule/list/response" }
   >["payload"]["schedules"][number] {
     const { runs: _runs, ...summary } = schedule;
-    return summary;
+    return { ...summary, health: scheduleHealth(schedule, Date.now()) };
   }
 
   private emitScheduleRpcError(
@@ -116,12 +120,12 @@ export class ScheduleSession {
     request: Extract<SessionInboundMessage, { type: "schedule/list" }>,
   ): Promise<void> {
     try {
-      const schedules = await this.scheduleService.list();
+      const schedules = await this.scheduleService.summaries();
       this.host.emit({
         type: "schedule/list/response",
         payload: {
           requestId: request.requestId,
-          schedules: schedules.map((schedule) => this.toScheduleSummary(schedule)),
+          schedules,
           error: null,
         },
       });

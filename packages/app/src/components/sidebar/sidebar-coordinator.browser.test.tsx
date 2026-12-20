@@ -16,6 +16,9 @@ const state = vi.hoisted(() => ({
   open: vi.fn(),
   updateAgent: vi.fn(),
   invokePluginRpc: vi.fn(),
+  scheduleList: vi.fn(async () => ({
+    schedules: [{ id: "p1", status: "paused", name: "P1", health: "repeated_slot" }],
+  })),
   manageOwnerMemory: vi.fn(),
   getDefaultAssistantConversation: vi.fn(),
   onNavigate: vi.fn(),
@@ -281,8 +284,18 @@ it("opens the pinned briefing without launching a model turn", async () => {
       ? { grants: [], state: "inactive" }
       : { stage: "agent-not-granted", route: "none", verification: "not-run" },
   );
+  state.hosts = [
+    { serverId: "home", label: "Mac" },
+    { serverId: "mini", label: "Mini" },
+  ];
+  state.offline.add("mini");
   mount();
-  fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  const button = await screen.findByTestId("coordinator-brief-button");
+  await waitFor(() => expect(button.textContent).toContain("1"));
+  fireEvent.click(button);
+  await screen.findByText(/P1 .*defaultAssistant.scheduleIssues.repeated_slot/);
+  await screen.findByText(/Mini .*defaultAssistant.scheduleUnknown/);
+  expect(state.scheduleList).toHaveBeenCalledTimes(1);
   await screen.findByText("Check deadline");
   await screen.findByText("defaultAssistant.mailAllow");
   expect(state.manageOwnerMemory).toHaveBeenCalledWith({ kind: "proactive-read" });
