@@ -8062,6 +8062,20 @@ describe("heartbeat ownership MCP tools", () => {
       roster.mockResolvedValue([{ serverId: "mini", agentId: "other-lead" }]);
       expect((await client.callTool(request)).structuredContent).toEqual({ success: true });
       expect(remote.scheduleDelete).toHaveBeenCalledTimes(2);
+      roster.mockResolvedValue([]);
+      const unrelated = {
+        ...lead,
+        workspaceId: "different",
+        labels: { "paseo.role": "assistant" },
+      };
+      spies.agentManager.getAgent.mockReturnValue(unrelated);
+      expect((await client.callTool(request)).structuredContent).toEqual({ success: true });
+      spies.agentManager.getAgent.mockReturnValue({
+        ...unrelated,
+        metadata: { "paseo.coordination-role": "worker" },
+      });
+      expect((await client.callTool(request)).isError).toBe(true);
+      expect(remote.scheduleDelete).toHaveBeenCalledTimes(3);
     } finally {
       await client.close();
     }
@@ -9474,6 +9488,39 @@ describe("agent snapshot MCP serialization", () => {
       cwd: "/tmp/other",
     });
     expect(agentsOf(byWorkspace).map((agent) => agent.agentId)).toEqual(["other-cwd"]);
+    const actor = createManagedAgent({
+      id: "caller-agent",
+      cwd: "/tmp/workspace",
+      workspaceId: "wks_caller",
+      labels: { "paseo.role": "assistant" },
+    });
+    spies.agentManager.getAgent.mockReturnValue({ ...actor, session: {} });
+    const bound = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      logger,
+      providerSnapshotManager: createClaudeOnlyManager(),
+      callerAgentId: "caller-agent",
+      agentCallerBound: true,
+    });
+    try {
+      const list = registeredTool(bound, "list_agents");
+      const query = { query: "Relay Lead" };
+      expect(agentsOf(await invokeToolWithParsedInput(list, query)).map((a) => a.agentId)).toEqual([
+        "other-cwd",
+      ]);
+      expect(
+        agentsOf(await invokeToolWithParsedInput(list, { ...query, cwd: "/tmp/workspace" })),
+      ).toEqual([]);
+      spies.agentManager.getAgent.mockReturnValue({
+        ...actor,
+        session: {},
+        metadata: { "paseo.coordination-role": "worker" },
+      });
+      expect(agentsOf(await invokeToolWithParsedInput(list, query))).toEqual([]);
+    } finally {
+      await bound.close();
+    }
   });
 
   it("supports existing archive time filters with upstream discovery filters", async () => {
@@ -10477,6 +10524,47 @@ describe("Paseo product defect handoff", () => {
 describe("agent tool shortId prefix resolution (#8556)", () => {
   const logger = createTestLogger();
   const existingCwd = process.cwd();
+
+  it("archives an unrelated idle lead without reassignment but protects coordinators and self", async () => {
+    const workdir = await mkdtemp(join(tmpdir(), "mcp-unrelated-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    const manager = new AgentManager({
+      clients: { claude: new HeldTurnAgentClient("claude", false) },
+      registry: storage,
+      logger,
+    });
+    try {
+      const create = (workspaceId: string, labels: Record<string, string> = {}) =>
+        manager.createAgent({ provider: "claude", cwd: existingCwd }, undefined, {
+          workspaceId,
+          labels: { "paseo.role": "assistant", ...labels },
+        });
+      const actor = await create("one");
+      const target = await create("two");
+      const protectedAgent = await create("three", { "neko.coordinator": "true" });
+      const server = await createAgentMcpServer({
+        agentManager: manager,
+        agentStorage: storage,
+        callerAgentId: actor.id,
+        agentCallerBound: true,
+        serverId: "local",
+        providerSnapshotManager: createOpenCodeManager().manager,
+        logger,
+      });
+      const archive = (agentId: string) =>
+        invokeToolWithParsedInput(registeredTool(server, "archive_agent"), { agentId });
+      try {
+        await expect(archive(actor.id)).rejects.toThrow();
+        await expect(archive(protectedAgent.id)).rejects.toThrow();
+        await archive(target.id);
+        expect((await storage.get(target.id))?.archivedAt).toBeTruthy();
+      } finally {
+        await server.close();
+      }
+    } finally {
+      await removeAgentStateDir(manager, storage, workdir);
+    }
+  });
 
   it("archives only the bound caller's idle children after their project is retired", async () => {
     const workdir = await mkdtemp(join(tmpdir(), "mcp-archive-parent-"));

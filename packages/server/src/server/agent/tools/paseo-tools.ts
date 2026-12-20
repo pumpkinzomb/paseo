@@ -1111,6 +1111,7 @@ function createToolCatalog(
     caller: () => resolveCallerAgent(),
     callerPolicy,
     hasActiveProjectCaller: access.isCurrent,
+    canManageSessions: () => canManageSessions(),
     lockedCwd: callerContext?.lockedCwd,
     hosts: () => {
       if (!options.hosts) throw new Error("Connected hosts are not configured");
@@ -2021,7 +2022,7 @@ function createToolCatalog(
       .enum(["lead", "worker"])
       .optional()
       .describe(
-        "Use lead for a new attached Lead reporting to you. Omit for an ordinary worker. This role does not change permissions.",
+        "Use lead for a new attached Lead reporting to you. Omit for an ordinary worker. Leads manage peer sessions without a reporting link. Host permissions still apply.",
       ),
     ...canonicalCreateAgentFields,
     readWorkspace: workerReadTargetSchema,
@@ -2259,6 +2260,25 @@ function createToolCatalog(
     context.signal?.throwIfAborted();
     return callerAgentId;
   };
+
+  // Resolve the live role per operation. Reporting links are not grants.
+  async function canManageSessions() {
+    if (
+      !access.bound ||
+      !callerAgentId ||
+      callerContext?.lockedCwd ||
+      callerContext?.allowCustomCwd === false
+    )
+      return false;
+    const actor = agentManager.getAgent(callerAgentId);
+    if (!actor?.session || actor.internal || actor.background || actor.owner) return false;
+    if (actor.labels?.["neko.coordinator"] === "true") return activeBoundCoordinator();
+    const role = actor.metadata?.["paseo.coordination-role"];
+    return Boolean(
+      isActiveProjectAgent(actor) &&
+      (role === "lead" || (role !== "worker" && isIndependentLead(actor))),
+    );
+  }
 
   const activeBoundCoordinator = async () =>
     Boolean(
@@ -6053,22 +6073,8 @@ function createToolCatalog(
         background?: boolean;
       },
     ) => {
-      const id = target.id;
-      if (id !== caller.id) {
-        const coordinator =
-          options.paseoHome && (await isActiveCoordinator(options.paseoHome, caller.id));
-        const role = caller.metadata?.["paseo.coordination-role"];
-        const lead = role === "lead" || (role !== "worker" && isIndependentLead(caller));
-        if (
-          !coordinator &&
-          !(
-            lead &&
-            ((await access.canManage(target, "archive")) ||
-              (await callerPolicy.isDescendant({ agentId: id, labels: target.labels })))
-          )
-        )
-          throw new PaseoToolInputError("Workers can only configure their own session");
-      }
+      if (target.id !== caller.id && !(await canManageSessions()))
+        throw new PaseoToolInputError("Workers can only configure their own session");
     };
     const compactionTarget = async (id: string, signal?: AbortSignal) => {
       const caller = resolveCallerAgent();
@@ -6098,7 +6104,7 @@ function createToolCatalog(
       {
         title: "Session automatic compaction",
         description:
-          "Read the current session threshold by omitting threshold. Set {percent:50}, {tokens:400000} or {reset:true}. Leads may target managed sessions on this host by agentId. Workers may only configure themselves. Provider limits and explicit native preferences still apply.",
+          "Read the current session threshold by omitting threshold. Set {percent:50}, {tokens:400000} or {reset:true}. Leads may target unrelated sessions on this host by agentId. Workers may only configure themselves. Provider limits and explicit native preferences still apply.",
         inputSchema: z.strictObject({
           agentId: AGENT_ID_INPUT_SCHEMA.optional(),
           threshold: z
@@ -6186,7 +6192,7 @@ function createToolCatalog(
       {
         title: "Change your current session's coordination role",
         description:
-          "When your assigned objective calls for it, change this same session to Lead or Worker. The conversation, parent relationship, work and authorizations stay unchanged. This cannot change another session or grant any permission.",
+          "When your assigned objective calls for it, change this same session to Lead or Worker. The conversation, parent relationship and work stay unchanged. Lead session management follows the live role. This does not alter host permissions.",
         inputSchema: z.object({ role: z.enum(["lead", "worker"]) }).strict(),
         outputSchema: { agentId: z.string(), coordinationRole: z.enum(["lead", "worker"]) },
       },
@@ -6216,7 +6222,7 @@ function createToolCatalog(
     {
       title: "List managed project leads",
       description:
-        "List project Leads linked to you, including local children promoted to Lead without changing sessions. For ordinary assignments use the listed agentId with send_agent_prompt and notifyOnFinish; for remote Leads include serverId. A promoted role alone does not create an owner link or grant access.",
+        "Use list_agents on each host for all sessions, including unrelated Leads. This roster lists only project Leads linked to you, including local children promoted to Lead without changing sessions. For ordinary assignments use the listed agentId with send_agent_prompt and notifyOnFinish; for remote Leads include serverId. No reporting link is needed for Lead intervention.",
       inputSchema: {},
       outputSchema: {
         leads: z.array(
@@ -6567,7 +6573,8 @@ function createToolCatalog(
       sinceHours = 48,
     }) => {
       const directory = getAgentDirectory();
-      const callerCwd = callerAgentId ? resolveCallerAgent()?.cwd : undefined;
+      const callerCwd =
+        callerAgentId && !(await canManageSessions()) ? resolveCallerAgent()?.cwd : undefined;
       const cutoff = Date.now() - sinceHours * 60 * 60_000;
       const result = await directory.queryAgents(
         {
@@ -6649,19 +6656,32 @@ function createToolCatalog(
     },
   );
 
+  function protectedArchiveTarget(target: {
+    id: string;
+    labels: Record<string, string>;
+    owner?: unknown;
+    internal?: boolean;
+  }) {
+    return (
+      target.id === callerAgentId ||
+      target.labels["neko.coordinator"] === "true" ||
+      Boolean(target.owner || target.internal)
+    );
+  }
+
   registerTool(
     "archive_agent",
     {
       title: "Archive agent",
       description:
-        "Archive one session without deleting its history. A bound agent can archive its own inactive worker across local projects, including background helpers. Other workers require the same project or project delegation (use the full agent ID and serverId for remote). Never use this to stop work.",
+        "Archive one idle session without deleting its history. Leads and the active coordinator can archive unrelated leads and workers across projects and connected hosts without a reporting link. Never archive the coordinator. A bound agent can archive its own inactive worker across local projects, including background helpers. Other workers require the same project or project delegation (use the full agent ID and serverId for remote). Never use this to stop work.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
         serverId: z
           .string()
           .min(1)
           .optional()
-          .describe("Exact connected host owning the worker; omit for local."),
+          .describe("Connected host owning the session; omit for local."),
       },
       outputSchema: {
         success: z.boolean(),
@@ -6679,32 +6699,31 @@ function createToolCatalog(
       if (scope === "agent") {
         const { archivedAt } = await agentManager.archiveIdleAgentForClient(agentId, async () => {
           const target = agentManager.getAgent(agentId) ?? (await agentStorage.get(agentId));
+          const manager = await canManageSessions();
           if (
             !target ||
-            target.owner ||
-            target.internal ||
-            isIndependentLead(target) ||
-            !(await access.canManage(target, "archive"))
+            protectedArchiveTarget(target) ||
+            (!manager &&
+              (isIndependentLead(target) || !(await access.canManage(target, "archive"))))
           )
-            throw new PaseoToolInputError("Select a worker in an authorized project.");
+            throw new PaseoToolInputError("Select an eligible session in an authorized project.");
           const live = agentManager.getAgent(agentId);
           if (
             live &&
             (live.workspaceId !== target.workspaceId ||
-              live.owner ||
-              live.internal ||
+              protectedArchiveTarget(live) ||
               live.background !== target.background ||
               access.ownsWorker(live) !== access.ownsWorker(target) ||
-              isIndependentLead(live) ||
+              (!manager && isIndependentLead(live)) ||
               live.lifecycle === "running" ||
               live.lifecycle === "initializing" ||
               live.pendingPermissions.size)
           )
-            throw new PaseoToolInputError("The worker changed or still has active work.");
+            throw new PaseoToolInputError("The session changed or still has active work.");
         });
         childLogger.info(
           { callerAgentId, agentId, serverId: options.serverId, archivedAt },
-          "Archived idle worker session",
+          "Archived idle session",
         );
       } else {
         await archiveAgentCommand({ agentManager, agentStorage, logger: childLogger }, agentId);
@@ -7619,7 +7638,7 @@ function createToolCatalog(
     if (target.type !== "agent" || !callerAgentId || !target.agentId)
       throw new PaseoToolInputError("Expected a heartbeat");
     if (!remoteHost && target.agentId === callerAgentId) return;
-    if (await activeBoundCoordinator()) return;
+    if (await canManageSessions()) return;
     if (access.bound && !callerContext?.lockedCwd && callerContext?.allowCustomCwd !== false) {
       const linked = remoteHost
         ? (await agentManager.listRememberedRemoteProjectLeads(callerAgentId)).some(
@@ -7782,7 +7801,7 @@ function createToolCatalog(
     {
       title: "Delete heartbeat",
       description:
-        "Use delete_own_schedule for your own automation. Delete a managed heartbeat by exact ID with user confirmation. For incidents pause first; delete only when requested.",
+        "Use delete_own_schedule for your own automation. Leads and the coordinator need no reporting link. Delete a heartbeat by exact ID with user confirmation. For incidents pause first; delete only when requested.",
       inputSchema: { id: heartbeatId, serverId: heartbeatServer },
       outputSchema: { success: z.boolean() },
     },
@@ -7833,7 +7852,7 @@ function createToolCatalog(
         description:
           action === "pause"
             ? "Immediately pause abnormal wakes by exact ID from list_heartbeats without waiting for confirmation. Any authenticated agent may correct another session’s verified cron with repairCadence. The result stays paused. Cancel an affected turn separately and report once."
-            : "Resume your heartbeat or a managed lead’s heartbeat after user confirmation and incident resolution. Use the exact host and ID from list_heartbeats.",
+            : "Resume your heartbeat. Leads and the coordinator may resume any heartbeat after user confirmation and incident resolution. Use the exact host and ID from list_heartbeats.",
         inputSchema: z
           .object({
             id: heartbeatId,
@@ -8560,7 +8579,7 @@ function createToolCatalog(
     {
       title: "List pending permissions",
       description:
-        "List pending requests for assigned workers, authorized project peers and linked Leads. Codex requests marked owner_only are visible for tracking but must be resolved on the owner card.",
+        "Leads and the coordinator can list requests across projects without reporting links. Other callers see eligible assigned and delegated requests. Codex requests marked owner_only are visible for tracking but must be resolved on the owner card.",
       inputSchema: {},
       outputSchema: {
         permissions: z.array(
@@ -8635,7 +8654,7 @@ function createToolCatalog(
     if (!access.bound || agentId === callerAgentId) return null;
     const target = agentManager.getAgent(agentId);
     if (!target?.session || !isActiveProjectAgent(target)) return null;
-    if (await access.canManage(target, "review")) {
+    if ((await canManageSessions()) || (await access.canManage(target, "review"))) {
       const live = agentManager.getAgent(agentId);
       return sameReviewSession(target, live) && isActiveProjectAgent(live) ? live : null;
     }

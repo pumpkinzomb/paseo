@@ -594,6 +594,7 @@ export function createHostResolver(input: {
   hosts: () => ToolHosts;
   callerAgentId?: string;
   hasActiveProjectCaller?: () => Promise<boolean>;
+  canManageSessions?: () => Promise<boolean>;
   /** The destination can't see the caller, so its background and mode defaults resolve before routing. */
   caller: () => (BackgroundCaller & { provider: string; currentModeId: string | null }) | null;
   callerPolicy: Pick<
@@ -657,18 +658,27 @@ export function createHostResolver(input: {
       return use(async (client) =>
         action({
           async archiveAgent(args) {
-            if (!input.callerAgentId || !(await input.hasActiveProjectCaller?.())) {
+            const management = await input.canManageSessions?.();
+            if (
+              !input.callerAgentId ||
+              (!management && !(await input.hasActiveProjectCaller?.()))
+            ) {
               throw new PaseoToolInputError("Remote archiving requires an active project session.");
             }
             const agentId = z.string().uuid().parse(args.agentId);
             await client.archiveAgent(agentId, {
               leadId: input.callerAgentId,
               serverId: input.serverId,
+              ...(management ? { management: true as const } : {}),
             });
             return result({ success: true });
           },
           async reviewPermission(args) {
-            if (!input.callerAgentId || !(await input.hasActiveProjectCaller?.())) {
+            const management = await input.canManageSessions?.();
+            if (
+              !input.callerAgentId ||
+              (!management && !(await input.hasActiveProjectCaller?.()))
+            ) {
               throw new PaseoToolInputError(
                 "This approval belongs to another host; an active project session is required.",
               );
@@ -688,6 +698,7 @@ export function createHostResolver(input: {
               {
                 leadId: input.callerAgentId,
                 serverId: input.serverId,
+                ...(management ? { management: true as const } : {}),
               },
             );
             return result({ success: true });

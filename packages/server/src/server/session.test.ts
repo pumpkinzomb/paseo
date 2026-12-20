@@ -341,7 +341,11 @@ interface SessionForTestOptions {
     getWorkspaceGitMetadata?: ReturnType<typeof vi.fn>;
     getProjectSlug?: ReturnType<typeof vi.fn>;
   };
-  workspaceRegistry?: { get: ReturnType<typeof vi.fn> };
+  workspaceRegistry?: {
+    get: ReturnType<typeof vi.fn>;
+    listActive?: ReturnType<typeof vi.fn>;
+    listAll?: ReturnType<typeof vi.fn>;
+  };
   projectRegistry?: Partial<SessionOptions["projectRegistry"]>;
   terminalManager?: SessionOptions["terminalManager"];
   scriptRuntimeStore?: SessionOptions["scriptRuntimeStore"];
@@ -369,6 +373,16 @@ interface SessionForTestOptions {
   agentMessages?: SessionOptions["agentMessages"];
   agentQueue?: AgentQueueBackend;
   messageReceipts?: SessionOptions["messageReceipts"];
+}
+
+function workspaceRegistryForTest(registry: SessionForTestOptions["workspaceRegistry"]) {
+  return {
+    listAll: registry?.listActive ?? (async () => []),
+    listActive: async () => [],
+    get: vi.fn(),
+    list: vi.fn().mockResolvedValue([]),
+    ...registry,
+  };
 }
 
 function createSessionForTest(options: SessionForTestOptions = {}): Session {
@@ -459,11 +473,7 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
       existsOnDisk: vi.fn(),
       ...options.projectRegistry,
     },
-    workspaceRegistry: options.workspaceRegistry ?? {
-      listActive: async () => [],
-      get: vi.fn(),
-      list: vi.fn().mockResolvedValue([]),
-    },
+    workspaceRegistry: workspaceRegistryForTest(options.workspaceRegistry),
     workspaceLabelService: options.workspaceLabelService,
     filesystem: options.filesystem,
     scheduleService: asScheduleService(),
@@ -990,6 +1000,55 @@ describe("workspace label editing", () => {
 });
 
 describe("session authorization permissions", () => {
+  test("remote session management needs host rights but no reporting link or worker grant", async () => {
+    const target = {
+      id: "peer",
+      workspaceId: "elsewhere",
+      labels: { "paseo.role": "assistant" } as Record<string, string>,
+      pendingPermissions: new Map(),
+      lifecycle: "idle",
+    };
+    const archive = vi.fn();
+    const session = createSessionForTest({
+      serverId: "destination",
+      agentManager: {
+        getAgent: () => target,
+        archiveIdleAgentForClient: async (id: string, check: () => Promise<void>) => {
+          await check();
+          archive(id);
+          return { archivedAt: new Date().toISOString() };
+        },
+      },
+      workspaceRegistry: {
+        get: vi.fn().mockResolvedValue({ projectId: "unrelated", archivedAt: null }),
+      },
+      projectRegistry: {
+        get: vi.fn().mockResolvedValue({ projectId: "unrelated", archivedAt: null }),
+      },
+    });
+    const send = async (management?: true) =>
+      session.handleMessage({
+        type: "archive_agent_request",
+        agentId: "peer",
+        requestId: crypto.randomUUID(),
+        delegatedArchive: {
+          leadId: "12345678-1234-4234-8234-123456789abc",
+          serverId: "origin",
+          management,
+        },
+      });
+    await send();
+    expect(archive).not.toHaveBeenCalled();
+    await send(true);
+    expect(archive).toHaveBeenCalledExactlyOnceWith("peer");
+    target.lifecycle = "running";
+    await send(true);
+    target.lifecycle = "idle";
+    target.labels["neko.coordinator"] = "true";
+    await send(true);
+    expect(archive).toHaveBeenCalledTimes(1);
+  });
+
   test("only the authenticated owner source can link independent project leads", async () => {
     const owner = {};
     const otherSource = {};
@@ -1025,6 +1084,7 @@ describe("session authorization permissions", () => {
       "coordinator",
       projectLeadLink,
       expect.any(Function),
+      "native_owner",
     );
     expect(targetedMessages).toContainEqual({
       source: owner,

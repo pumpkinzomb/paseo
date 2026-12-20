@@ -6090,7 +6090,7 @@ export class Session {
   private async handleArchiveAgentRequest(
     agentId: string,
     requestId: string,
-    delegatedArchive?: { leadId: string; serverId: string },
+    delegatedArchive?: { leadId: string; serverId: string; management?: true },
   ): Promise<void> {
     this.sessionLogger.info({ agentId }, `Archiving agent ${agentId}`);
 
@@ -10004,24 +10004,27 @@ export class Session {
 
   private isRemoteProjectWorker(
     agent: ReturnType<AgentManager["getAgent"]>,
-    caller: { leadId: string; serverId: string },
+    caller: { leadId: string; serverId: string; management?: true },
   ): boolean {
     return Boolean(
       agent &&
       caller.serverId !== this.serverId &&
       agent.id !== caller.leadId &&
       isActiveProjectAgent(agent) &&
-      !isIndependentLead(agent),
+      (caller.management || !isIndependentLead(agent)),
     );
   }
 
   private async assertDelegatedWorkerArchive(
     agentId: string,
-    lead: { leadId: string; serverId: string },
+    lead: { leadId: string; serverId: string; management?: true },
   ): Promise<void> {
     const initial = this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId));
     if (!initial?.workspaceId) throw new Error("This worker has no registered workspace.");
-    const projectId = await this.requireDelegatedReviewProject(initial.workspaceId);
+    const projectId = await this.requireDelegatedReviewProject(
+      initial.workspaceId,
+      lead.management,
+    );
     const stored = await this.agentStorage.get(agentId);
     const live = this.agentManager.getAgent(agentId);
     const target = live ?? stored;
@@ -10035,11 +10038,12 @@ export class Session {
     if (
       !this.authorization.allowsPermission("access.manage") ||
       !this.authorization.allowsPermission("workspace.write") ||
-      !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId)
+      (!lead.management &&
+        !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId))
     ) {
       throw new Error("Delegated worker archive is not authorized on this host.");
     }
-    this.assertInactiveManagedWorker(target, live);
+    this.assertInactiveManagedWorker(target, live, lead.management);
   }
 
   private assertInactiveManagedWorker(
@@ -10047,12 +10051,14 @@ export class Session {
       ReturnType<AgentManager["getAgent"]> | Awaited<ReturnType<typeof this.agentStorage.get>>
     >,
     live: ReturnType<AgentManager["getAgent"]>,
+    management = false,
   ): void {
     if (
       target.internal ||
       target.background ||
       target.owner ||
-      isIndependentLead(target) ||
+      target.labels?.["neko.coordinator"] === "true" ||
+      (!management && isIndependentLead(target)) ||
       live?.lifecycle === "running" ||
       live?.lifecycle === "initializing" ||
       live?.pendingPermissions.size
@@ -10061,7 +10067,10 @@ export class Session {
     }
   }
 
-  private async requireDelegatedReviewProject(workspaceId: string): Promise<string> {
+  private async requireDelegatedReviewProject(
+    workspaceId: string,
+    management = false,
+  ): Promise<string> {
     const workspace = await this.workspaceRegistry.get(workspaceId);
     if (!workspace?.projectId || workspace.archivedAt !== null || workspace.untrustedSource)
       throw new Error("This remote request does not have an active project workspace.");
@@ -10069,7 +10078,11 @@ export class Session {
     if (
       !project ||
       project.archivedAt !== null ||
-      !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, project.projectId)
+      (!management &&
+        !allowsProjectWorker(
+          this.daemonConfigStore.get().projectWorkerDelegation,
+          project.projectId,
+        ))
     )
       throw new Error("This project's owner has not delegated remote review.");
     return project.projectId;
@@ -10081,7 +10094,7 @@ export class Session {
     agentId: string,
     requestId: string,
     response: AgentPermissionResponse,
-    lead: { leadId: string; serverId: string },
+    lead: { leadId: string; serverId: string; management?: true },
   ): Promise<AgentPermissionResponse> {
     if (!this.isRemoteProjectWorker(previous, lead))
       throw new Error("Select a live remote project worker.");
@@ -10098,7 +10111,8 @@ export class Session {
       !this.isRemoteProjectWorker(current, lead) ||
       !this.authorization.allowsPermission("access.manage") ||
       !this.authorization.allowsPermission("workspace.write") ||
-      !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId) ||
+      (!lead.management &&
+        !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId)) ||
       !pending ||
       !["tool", "plan"].includes(pending.kind)
     )
@@ -10385,7 +10399,7 @@ export class Session {
     agentId: string,
     requestId: string,
     response: AgentPermissionResponse,
-    delegatedReview?: { leadId: string; serverId: string },
+    delegatedReview?: { leadId: string; serverId: string; management?: true },
     ownerChatApprovalWorkspace?: string,
     ownerChatLink?: {
       serverId: string;
@@ -10425,7 +10439,10 @@ export class Session {
       if (delegatedReview) {
         const agent = this.agentManager.getAgent(agentId);
         if (!agent?.workspaceId) throw new Error("This request needs a project workspace.");
-        const projectId = await this.requireDelegatedReviewProject(agent.workspaceId);
+        const projectId = await this.requireDelegatedReviewProject(
+          agent.workspaceId,
+          delegatedReview.management,
+        );
         response = await this.validateDelegatedPermissionReview(
           agent,
           projectId,

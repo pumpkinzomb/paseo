@@ -4227,7 +4227,7 @@ export class DaemonClientCore {
 
   async archiveAgent(
     agentId: string,
-    delegatedArchive?: { leadId: string; serverId: string },
+    delegatedArchive?: { leadId: string; serverId: string; management?: true },
   ): Promise<{ archivedAt: string }> {
     if (delegatedArchive && !this.getLastServerInfoMessage()?.features?.delegatedWorkerArchive) {
       throw new Error(
@@ -8398,7 +8398,7 @@ export class DaemonClientCore {
     requestId: string,
     response: AgentPermissionResponse,
     timeout = 15000,
-    delegatedReview?: { leadId: string; serverId: string },
+    delegatedReview?: { leadId: string; serverId: string; management?: true },
     ownerChatApprovalWorkspace?: string,
     ownerChatLink?: {
       serverId: string;

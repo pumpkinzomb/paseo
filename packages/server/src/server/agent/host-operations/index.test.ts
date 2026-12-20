@@ -298,7 +298,7 @@ test("remote worker archive forwards the bound session instead of checking the L
     serverId: "origin",
     callerAgentId: "caller",
     caller: () => visibleCodexCaller,
-    hasAuthenticatedProjectLead: role,
+    canManageSessions: role,
     hasActiveProjectCaller: async () => participant,
     callerPolicy: {
       assertMutableLabels() {},
@@ -319,7 +319,13 @@ test("remote worker archive forwards the bound session instead of checking the L
   participant = false;
   await expect(invoke()).rejects.toThrow("active project session");
   expect(archive).toHaveBeenCalledTimes(1);
-  expect(role).not.toHaveBeenCalled();
+  role.mockResolvedValue(true);
+  await invoke();
+  expect(archive).toHaveBeenLastCalledWith(agentId, {
+    leadId: "caller",
+    serverId: "origin",
+    management: true,
+  });
 });
 
 test("a visible caller still creates agents on a host without background agents", async () => {

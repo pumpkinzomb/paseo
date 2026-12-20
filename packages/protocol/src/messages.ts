@@ -1335,7 +1335,11 @@ export const ArchiveAgentRequestMessageSchema = z.object({
   agentId: z.string(),
   requestId: z.string(),
   delegatedArchive: z
-    .object({ leadId: z.string().uuid(), serverId: z.string().min(1) })
+    .object({
+      leadId: z.string().uuid(),
+      serverId: z.string().min(1),
+      management: z.literal(true).optional(),
+    })
     .strict()
     .optional(),
 });
@@ -3754,7 +3758,13 @@ export const AgentPermissionResponseMessageSchema = z.object({
     })
     .strict()
     .optional(),
-  delegatedReview: z.object({ leadId: z.string().uuid(), serverId: z.string().min(1) }).optional(),
+  delegatedReview: z
+    .object({
+      leadId: z.string().uuid(),
+      serverId: z.string().min(1),
+      management: z.literal(true).optional(),
+    })
+    .optional(),
 });
 
 const CheckoutErrorCodeSchema = z.enum([
