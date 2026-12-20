@@ -405,6 +405,7 @@ interface CodexAppServerProcessPort {
 }
 
 interface CodexAppServerAgentDeps {
+  projectGitRoots?: AgentLaunchContext["projectGitRoots"];
   openManagedLead?: (config: AgentSessionConfig) => Promise<CodexAppServerAgentSession>;
   images?: AgentLaunchContext["images"];
   leadRuntime?: CodexLeadRuntime;
@@ -4291,6 +4292,13 @@ export class CodexAppServerAgentSession implements AgentSession {
     };
   }
 
+  private projectWriteRoots: string[] = [];
+  private async refreshProjectGitRoots() {
+    this.projectWriteRoots = [];
+    if (this.currentMode === "project-write" && this.deps.projectGitRoots && this.config.cwd) {
+      this.projectWriteRoots = await this.deps.projectGitRoots(this.config.cwd);
+    }
+  }
   private get useProjectReviewer() {
     return (
       this.currentMode === "project-write" &&
@@ -5473,7 +5481,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         this.currentMode === "project-write"
           ? {
               network_access: false,
-              writable_roots: [],
+              writable_roots: [...this.projectWriteRoots],
               exclude_slash_tmp: true,
               exclude_tmpdir_env_var: true,
             }
@@ -5598,6 +5606,7 @@ export class CodexAppServerAgentSession implements AgentSession {
           : (await this.resolveMentionedSkills(prompt)).prompt;
       }
 
+      await this.refreshProjectGitRoots();
       if (this.currentThreadId) {
         await this.ensureThreadLoaded();
         await this.ensureHistoryIndexed();
@@ -7263,7 +7272,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       if (this.currentMode === "project-write") {
         innerConfig.sandbox_workspace_write = {
           network_access: false,
-          writable_roots: [],
+          writable_roots: [...this.projectWriteRoots],
           exclude_slash_tmp: true,
           exclude_tmpdir_env_var: true,
         };
@@ -10099,6 +10108,7 @@ export class CodexAppServerAgentClient implements AgentClient {
       async () => spawn(),
       {
         ...this.sessionDeps(environment),
+        projectGitRoots: launchContext?.projectGitRoots,
         images: launchContext?.images,
         ...(scope.runtime?.accountProfile !== undefined ? { openAvatarReaction: undefined } : {}),
         environment,
@@ -10184,6 +10194,7 @@ export class CodexAppServerAgentClient implements AgentClient {
                 this.createSession(config, launchContext),
             }
           : {}),
+        projectGitRoots: launchContext?.projectGitRoots,
         images: launchContext?.images,
         ...(namedAccount ? { openAvatarReaction: undefined } : {}),
         environment,

@@ -1019,6 +1019,28 @@ describe("agent MCP caller authorization policy", () => {
       }),
     ).rejects.toThrow(/not available for delegated review/i);
     expect(nestedSession!.responded).toHaveLength(1);
+    const codex = await h.spawn("codex", { parentId: lead.id, workspaceId: "worker" });
+    h.clients.codex.sessions.at(-1)!.requestPermission("capture", (req) => {
+      req.name = "CodexBash";
+      req.input = { command: "private-argument" };
+    });
+    await h.agentManager.flush();
+    for (const reviewer of [lead.id, manager.id]) {
+      const visible = await list(reviewer);
+      expect(visible).toMatchObject({
+        permissions: [
+          {
+            agentId: codex.id,
+            reviewScope: "owner_only",
+            request: { id: "capture", name: "CodexBash" },
+          },
+        ],
+      });
+      expect(JSON.stringify(visible)).not.toContain("private-argument");
+    }
+    await expect(review(codex.id, "capture")).rejects.toThrow();
+    grants = {};
+    expect(await list()).toEqual({ permissions: [] });
   });
 
   it("preserves mode-less provider support for unattended callers without widening attended mode ceilings", async () => {

@@ -8267,12 +8267,36 @@ function createToolCatalog(
     return live;
   }
 
+  function ownerOnlySummary(
+    target: NonNullable<ReturnType<typeof agentManager.getAgent>>,
+    id: string,
+    status: z.infer<typeof AgentStatusEnum>,
+  ) {
+    const live = target.pendingPermissions.get(id);
+    if (live?.provider !== "codex" || target.provider !== "codex" || live.kind !== "tool")
+      return [];
+    return [
+      {
+        agentId: target.id,
+        status,
+        reviewScope: "owner_only",
+        request: {
+          id: live.id,
+          provider: "codex",
+          kind: "tool",
+          name: live.name,
+          title: "Owner approval required. This request is outside delegated review.",
+        },
+      },
+    ];
+  }
+
   registerTool(
     "list_pending_permissions",
     {
       title: "List pending permissions",
       description:
-        "List pending requests for assigned workers, authorized project peers and linked Leads.",
+        "List pending requests for assigned workers, authorized project peers and linked Leads. Codex requests marked owner_only are visible for tracking but must be resolved on the owner card.",
       inputSchema: {},
       outputSchema: {
         permissions: z.array(
@@ -8280,6 +8304,7 @@ function createToolCatalog(
             agentId: z.string(),
             status: AgentStatusEnum,
             request: AgentPermissionRequestPayloadSchema,
+            reviewScope: z.literal("owner_only").optional(),
           }),
         ),
       },
@@ -8302,7 +8327,10 @@ function createToolCatalog(
           const live = target.pendingPermissions.get(request.id);
           if (!legacy) {
             const verified = await reviewedProjectGit(live, target, options.workspaceRegistry);
-            if (!delegatedToolDecision(live, target.currentModeId, "allow", verified)) continue;
+            if (!delegatedToolDecision(live, target.currentModeId, "allow", verified)) {
+              permissions.push(...ownerOnlySummary(target, request.id, payload.status));
+              continue;
+            }
             if (
               verified &&
               (await reviewTarget(candidate.id))?.pendingPermissions.get(request.id) !== verified

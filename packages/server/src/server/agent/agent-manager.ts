@@ -825,6 +825,7 @@ export interface AgentManagerOptions {
   providerDefinitions?: ProviderEnabledMap;
   idFactory?: () => string;
   registry?: AgentStorage;
+  projectGitRoots?: (workspaceId: string, cwd: string) => Promise<string[]>;
   workspaceIsActive?: (workspaceId: string) => Promise<boolean>;
   leadAccountRouting?: {
     resolvePolicy(workspaceId: string, provider: AgentProvider): Promise<AccountRoutePolicy | null>;
@@ -1730,6 +1731,7 @@ export class AgentManager {
     | AgentManagerOptions["resolveWorkspaceProjectResourceApproval"]
     | undefined;
   private acceptingAgentRegistrations = true;
+  private readonly projectGitRoots?: AgentManagerOptions["projectGitRoots"];
   private readonly workspaceIsActive?: AgentManagerOptions["workspaceIsActive"];
   private readonly leadAccountRouting?: AgentManagerOptions["leadAccountRouting"];
   private readonly commonMcpServers: NonNullable<AgentManagerOptions["commonMcpServers"]>;
@@ -1742,6 +1744,7 @@ export class AgentManager {
       this.projectLeadRequests = new ProjectLeadRequests(
         resolve(this.paseoHome, "project-lead-link-requests.json"),
       );
+    this.projectGitRoots = options.projectGitRoots;
     this.workspaceIsActive = options.workspaceIsActive;
     this.leadAccountRouting = options.leadAccountRouting;
     this.commonMcpServers = { ...options.commonMcpServers };
@@ -13816,6 +13819,10 @@ export class AgentManager {
       agentId,
       ...imageContext(),
       ...reviewContext(opening),
+      projectGitRoots: async (root) =>
+        opening?.workspaceId && !opening.internal && root === cwd && this.projectGitRoots
+          ? this.projectGitRoots(opening.workspaceId, root)
+          : [],
       wrap,
       ...pluginPromptContext(appendSystemPrompt),
       mcpServers,

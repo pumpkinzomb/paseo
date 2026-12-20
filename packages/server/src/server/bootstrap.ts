@@ -1,3 +1,4 @@
+import { projectGitRoots } from "./agent/project-git-roots.js";
 import { createProductGapRelay, watchProductGapRoute } from "./agent/tools/paseo-product-gap.js";
 import { defaultAssistantSelection } from "./default-assistant/index.js";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
@@ -1399,6 +1400,14 @@ async function assemblePaseoDaemon({
     providerDefinitions: initialAgentManagerState.providerDefinitions,
     registry: agentStorage,
     timeline,
+    projectGitRoots: (id, cwd) =>
+      projectGitRoots(
+        workspaceRegistry,
+        id,
+        cwd,
+        daemonConfigStore.get().projectWorkerDelegation,
+        async (projectId) => (await projectRegistry.get(projectId))?.archivedAt === null,
+      ),
     workspaceIsActive: async (workspaceId) => {
       const workspace = await workspaceRegistry.get(workspaceId);
       return Boolean(workspace && !workspace.archivedAt);

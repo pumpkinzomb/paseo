@@ -178,6 +178,7 @@ function createSession(
   options: {
     goalsEnabled?: boolean;
     autoReviewEnabled?: boolean;
+    projectGitRoots?: AgentLaunchContext["projectGitRoots"];
     images?: AgentLaunchContext["images"];
   } = {},
 ): CodexTestSession {
@@ -188,7 +189,7 @@ function createSession(
     () => {
       throw new Error("Test session cannot spawn Codex app-server");
     },
-    { images: options.images },
+    { images: options.images, projectGitRoots: options.projectGitRoots },
     false,
     options.goalsEnabled === true,
     options.autoReviewEnabled === true,
@@ -2513,6 +2514,9 @@ describe("Codex app-server provider", () => {
   ] as const)(
     "Project Workspace pins writes to the workspace and does not inherit network or extra roots",
     async (projectAutoReview, autoReviewEnabled, reviewer) => {
+      const roots = projectAutoReview
+        ? ["/fixture/.git/worktrees/task", "/fixture/.git/objects"]
+        : [];
       const requests: Array<{ method: string; params: unknown }> = [];
       const session = createSession(
         {
@@ -2526,7 +2530,7 @@ describe("Codex app-server provider", () => {
             sandbox_workspace_write: { network_access: true, writable_roots: ["/other"] },
           },
         },
-        { autoReviewEnabled },
+        { autoReviewEnabled, projectGitRoots: async () => roots },
       );
       session.currentThreadId = null;
       session.activeForegroundTurnId = null;
@@ -2558,7 +2562,7 @@ describe("Codex app-server provider", () => {
           approvals_reviewer: reviewer,
           sandbox_workspace_write: {
             network_access: false,
-            writable_roots: [],
+            writable_roots: roots,
             exclude_slash_tmp: true,
             exclude_tmpdir_env_var: true,
           },
@@ -2567,7 +2571,7 @@ describe("Codex app-server provider", () => {
       expect(requests.find((req) => req.method === "turn/start")?.params).toMatchObject({
         approvalPolicy: "on-request",
         approvalsReviewer: reviewer,
-        sandboxPolicy: { type: "workspaceWrite", networkAccess: false, writableRoots: [] },
+        sandboxPolicy: { type: "workspaceWrite", networkAccess: false, writableRoots: roots },
       });
     },
   );

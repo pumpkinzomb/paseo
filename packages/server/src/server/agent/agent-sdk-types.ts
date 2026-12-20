@@ -828,6 +828,8 @@ export interface AgentImageStore {
 }
 
 export interface AgentLaunchContext {
+  /** Host-only, revalidated for each project worker turn. */
+  projectGitRoots?: (cwd: string) => Promise<string[]>;
   /** Host-selected reviewer only. Does not change sandbox access. */
   projectAutoReview?: boolean;
   compactionThreshold?: number;
