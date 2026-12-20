@@ -65,7 +65,7 @@ it("leaves the cost to the provider when it reports one", async () => {
   expect(page.getByText("Session cost $1.20").elements()).toHaveLength(0);
 });
 
-it("changes and resets only the displayed conversation's automatic compaction", async () => {
+it("shows the live compaction limit without editing controls on the usage card", async () => {
   const previous = useSessionStore.getState().sessions;
   const save = vi.fn(async () => ({}));
   const set = (value?: number) =>
@@ -86,12 +86,11 @@ it("changes and resets only the displayed conversation's automatic compaction", 
   try {
     set();
     renderDetails([], true);
-    await page.getByRole("button", { name: "50%" }).click();
-    expect(save).toHaveBeenCalledWith("agent", { "neko.compactionThreshold": 50 });
+    expect(page.getByRole("button", { name: "50%" }).elements()).toHaveLength(0);
     act(() => set(50));
     await expect.element(page.getByText("Auto-compact · 100k")).toBeVisible();
-    await page.getByRole("button", { name: "Default" }).click();
-    expect(save).toHaveBeenLastCalledWith("agent", { "neko.compactionThreshold": null });
+    expect(page.getByRole("button", { name: "Default" }).elements()).toHaveLength(0);
+    expect(save).not.toHaveBeenCalled();
   } finally {
     act(() => useSessionStore.setState({ sessions: previous }));
   }
