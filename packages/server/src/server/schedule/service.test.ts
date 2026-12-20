@@ -364,6 +364,8 @@ describe("ScheduleService", () => {
       runner,
       updateAdmission,
     });
+    await service.start();
+    onTestFinished(() => service.stop());
     const created = await service.create({
       prompt: "Fixture reminder",
       cadence: { type: "every", everyMs: 60_000 },

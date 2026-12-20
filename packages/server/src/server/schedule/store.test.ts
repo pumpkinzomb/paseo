@@ -44,6 +44,18 @@ describe("ScheduleStore", () => {
       runs: [],
     });
 
+    expect(await store.listActive()).toEqual([created]);
+    const paused = await store.update(created.id, (current) => ({
+      ...current,
+      status: "paused",
+      pausedAt: current.updatedAt,
+      nextRunAt: null,
+    }));
+    expect(await store.get(created.id)).toEqual(paused);
+    expect(await store.listActive()).toEqual([]);
+    await store.update(created.id, () => created);
+    expect(await store.listActive()).toEqual([created]);
+
     const reloaded = new ScheduleStore(tempDir, createTestLogger());
     const listed = await reloaded.list();
 

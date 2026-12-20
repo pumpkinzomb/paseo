@@ -339,11 +339,13 @@ export class ScheduleStore {
   }
 
   private async write(schedule: StoredSchedule, assertWritable?: () => void): Promise<void> {
+    await this.ensureLoaded();
     const filePath = this.filePath(schedule.id);
     await mkdir(this.dir, { recursive: true });
     assertWritable?.();
     await writeJsonFileAtomic(filePath, schedule);
-    this.onChange?.(schedule, "write");
+    this.trackSchedule(structuredClone(schedule));
+    this.onChange?.(structuredClone(schedule), "write");
   }
 
   async delete(
