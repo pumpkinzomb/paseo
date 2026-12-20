@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { authentication, submitOrResume } from "./notary.mjs";
+import { releaseAuthentication, authentication, submitOrResume } from "./notary.mjs";
 import policy from "./developer-id-policy.cjs";
 
 const id = "ef5ee0aa-62b2-42ce-a0dd-8eccf19dbe10";
@@ -108,4 +108,33 @@ test("resumes a legacy submitted.json file and refuses ambiguous prior attempts"
   fs.writeFileSync(file, JSON.stringify({ id }));
   await submitOrResume(f);
   assert.deepEqual(f.calls, ["info", "log"]);
+});
+
+test("machine-local notary settings pin the signing team and fail closed if the key disappears", (t) => {
+  const home = fs.realpathSync(fixture(t).state);
+  const dir = path.join(home, ".config/neko/notary");
+  fs.mkdirSync(dir, { mode: 0o700, recursive: true });
+  const teamId = "ABC1234567",
+    keyId = "ABCDEFGHIJ",
+    env = { PASEO_SIGNING_TEAM_ID: teamId };
+  assert.deepEqual(releaseAuthentication(env, home), authentication({}));
+  fs.writeFileSync(path.join(dir, "team.json"), JSON.stringify({ teamId, keyId, issuer: id }), {
+    mode: 0o600,
+  });
+  assert.throws(() => releaseAuthentication(env, home));
+  const key = path.join(dir, "AuthKey_" + keyId + ".p8");
+  fs.writeFileSync(key, "fixture", { mode: 0o600 });
+  assert.deepEqual(releaseAuthentication(env, home), [
+    "--key",
+    key,
+    "--key-id",
+    keyId,
+    "--issuer",
+    id,
+  ]);
+  assert.throws(() => releaseAuthentication({ PASEO_SIGNING_TEAM_ID: "OTHER12345" }, home));
+  assert.deepEqual(releaseAuthentication({ NEKO_NOTARY_PROFILE: "override" }, home), [
+    "--keychain-profile",
+    "override",
+  ]);
 });

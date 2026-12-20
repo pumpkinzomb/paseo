@@ -221,6 +221,12 @@ Build prerequisites after the owner prepares the personal team:
    before a lengthy build. They do not submit an app. The existing direct
    prepare command also remains available for offline signing.
 
+   For a persistent team key, store owner-only files in the private directory
+   `~/.config/neko/notary` (0700). Use `AuthKey_<keyId>.p8` and a `team.json`
+   containing only `teamId`, `keyId` and `issuer` (both files 0600). The wrapper
+   matches the team to `PASEO_SIGNING_TEAM_ID`. Explicit notary settings take
+   precedence. A missing key for a configured team stops the run.
+
    For unattended use set `NEKO_NOTARY_KEY` to an absolute, owner-only (0600)
    App Store Connect .p8 path outside source and build directories, and set
    `NEKO_NOTARY_KEY_ID`. Set `NEKO_NOTARY_ISSUER` only for team keys. Never use

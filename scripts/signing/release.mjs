@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import policy from "./developer-id-policy.cjs";
-import { apple, authentication, retry, submitOrResume } from "./notary.mjs";
+import { apple, releaseAuthentication, retry, submitOrResume } from "./notary.mjs";
 import { prepareManagedAttemptVerificationRoot } from "../prepare-managed-local-release.mjs";
 import { verifyLocalBundle, readReleaseArchiveProof } from "../local-release-verification.mjs";
 
@@ -98,7 +98,7 @@ async function main([action, ...args]) {
     throw Error(
       "Use check | prepare VERSION BUILD PREDECESSOR [--ephemeral-extract] | notarize ATTEMPT TOKEN [SUBMISSION_ID]",
     );
-  const auth = authentication(process.env);
+  const auth = releaseAuthentication(process.env, os.homedir());
   const call = apple(auth);
   if (action !== "notarize") {
     const { identity } = policy.preflight();

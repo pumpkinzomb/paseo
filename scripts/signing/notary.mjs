@@ -147,3 +147,41 @@ function resolveSubmission({ file, state, archive, sha256, call, recoverId }) {
   if (!recoverId) save(file, { id, sha256 });
   return id;
 }
+
+// Only the release entry point opts in to the operator's machine-local team.
+export function releaseAuthentication(env, home) {
+  if (
+    ["KEY", "KEY_ID", "ISSUER", "PROFILE", "KEYCHAIN"].some(
+      (key) => env["NEKO_NOTARY_" + key] !== undefined,
+    )
+  )
+    return authentication(env);
+  const dir = path.join(home, ".config/neko/notary");
+  const file = path.join(dir, "team.json");
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return authentication(env);
+  const parent = fs.lstatSync(dir);
+  if (
+    !stat.isFile() ||
+    stat.uid !== process.getuid() ||
+    stat.mode & 0o077 ||
+    stat.size > 1024 ||
+    parent.uid !== process.getuid() ||
+    parent.mode & 0o077 ||
+    fs.realpathSync(file) !== file
+  )
+    throw Error("Unsafe local notary configuration");
+  const { teamId, keyId, issuer } = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (
+    !/^[A-Z0-9]{10}$/.test(teamId) ||
+    teamId !== env.PASEO_SIGNING_TEAM_ID ||
+    !uuid.test(issuer) ||
+    !/^[A-Z0-9]{10,}$/.test(keyId)
+  )
+    throw Error("Local notary settings do not match the signing team");
+  return authentication({
+    NEKO_NOTARY_KEY: path.join(dir, "AuthKey_" + keyId + ".p8"),
+    NEKO_NOTARY_KEY_ID: keyId,
+    NEKO_NOTARY_ISSUER: issuer,
+  });
+}
