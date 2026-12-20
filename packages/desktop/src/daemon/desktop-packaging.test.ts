@@ -266,6 +266,52 @@ describe("desktop packaging", () => {
     }
   });
 
+  it("leaves known resource data to the bundle seal while preserving code and explicit signing", async () => {
+    const app = mkdtempSync(join(tmpdir(), "neko-sign-"));
+    try {
+      const dir = join(app, "Contents", "Resources");
+      mkdirSync(dir, { recursive: true });
+      const png = join(dir, "icon.png");
+      const data = Buffer.from("89504e470d0a1a0a", "hex");
+      writeFileSync(png, data);
+      const explicit = join(dir, "explicit.png");
+      writeFileSync(explicit, data);
+      const pak = join(
+        app,
+        "Contents",
+        "Frameworks",
+        "Electron Framework.framework",
+        "Versions",
+        "A",
+        "Resources",
+        "locale.pak",
+      );
+      mkdirSync(dirname(pak), { recursive: true });
+      writeFileSync(pak, Buffer.from("05000000", "hex"));
+      const { createMacSigner } = requireFromTest(join(packageRoot, "scripts", "mac-sign.js"));
+      const oldRule = /original/;
+      await createMacSigner({
+        maxAttempts: 1,
+        signAsync: async ({ ignore }: { ignore: (file: string) => boolean }) => {
+          expect(ignore("original")).toBe(true);
+          const skip = ignore;
+          expect(skip(png)).toBe(true);
+          expect(skip(pak)).toBe(true);
+          expect(skip(explicit)).toBe(false);
+          expect(skip(join(dir, "app.asar"))).toBe(false);
+          expect(skip(join(app, "Contents", "MacOS", "binary.png"))).toBe(false);
+          chmodSync(png, 0o755);
+          expect(skip(png)).toBe(false);
+          chmodSync(png, 0o644);
+          writeFileSync(png, Buffer.from("cffaedfe00000000", "hex"));
+          expect(skip(png)).toBe(false);
+        },
+      })({ app, platform: "darwin", ignore: oldRule, binaries: [explicit] });
+    } finally {
+      rmSync(app, { recursive: true, force: true });
+    }
+  });
+
   it("overrides only Helper (Plugin) entitlements through the mac.sign entry point while preserving electron-builder defaults", async () => {
     interface MacSignOptions {
       app: string;
