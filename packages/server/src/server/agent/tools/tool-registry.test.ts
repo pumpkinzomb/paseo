@@ -1,5 +1,10 @@
+import { permitsWorkspaceWrite } from "../project-worker-delegation.js";
+import { defaultAssistantSelection } from "../../default-assistant/index.js";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import * as edits from "./delegated-workspace-edit.js";
 import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ProjectRegistry, WorkspaceRegistry } from "../../workspace-registry.js";
 import { OwnerDelegatedOperationControl } from "../owner-delegated-operation-control.js";
@@ -437,4 +442,206 @@ test("a bound Cursor worker can invoke the same confined workspace command as a 
   worker.currentModeId = "plan";
   await expect(execute(true)).rejects.toThrow();
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+test.skipIf(process.platform !== "darwin")(
+  "Leads edit unrelated registered projects through the real Mac helper and sandbox",
+  async (t) => {
+    const root = await createTempDir("neko-registered-edit-");
+    const helper = join(root, "editor");
+    execFileSync("swiftc", [
+      fileURLToPath(
+        new URL("../../../../../desktop/native/delegated-workspace-edit.swift", import.meta.url),
+      ),
+      "-o",
+      helper,
+    ]);
+    const apply = edits.applyProjectFileAction;
+    const nativeEdit = edits.nativeWorkspaceFileEditor(helper);
+    const spy = vi
+      .spyOn(edits, "applyProjectFileAction")
+      .mockImplementation((deps, scope, query) => apply({ ...deps, nativeEdit }, scope, query));
+    t.onTestFinished(() => {
+      spy.mockRestore();
+    });
+    for (const name of ["source", "dest"]) await mkdir(join(root, name));
+    const agent = {
+      id: "lead",
+      provider: "claude",
+      workspaceId: "source",
+      cwd: join(root, "source"),
+      labels: { "paseo.role": "assistant" },
+      session: {},
+      currentModeId: "default",
+    };
+    const grants: Record<string, boolean> = {};
+    const catalog = createPaseoToolCatalog(
+      createMinimalDeps({
+        serverId: "local",
+        agentCallerBound: true,
+        callerAgentId: agent.id,
+        daemonConfigStore: {
+          get: () => ({ projectWorkerDelegation: grants }),
+        } as unknown as PaseoToolHostDependencies["daemonConfigStore"],
+        agentManager: {
+          getAgent: () => agent,
+          getPluginTools: () => [],
+        } as unknown as AgentManager,
+        projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as ProjectRegistry,
+        workspaceRegistry: {
+          get: async (id: string) => ({
+            workspaceId: id,
+            projectId: id,
+            archivedAt: null,
+            cwd: join(root, id),
+          }),
+        } as unknown as WorkspaceRegistry,
+      }),
+    );
+    const invoke = (input: Record<string, unknown>) =>
+      catalog.executeTool("run_reviewed_workspace_command", {
+        projectId: "dest",
+        workspaceId: "dest",
+        ...input,
+      });
+    const action = (fileAction: Record<string, string>, expectedSha256?: string) =>
+      invoke({ fileAction, ...(expectedSha256 ? { expectedSha256 } : {}) });
+    for (const [provider, mode] of [
+      ["claude", "default"],
+      ["codex", "auto-review"],
+      ["opencode", "build"],
+      ["cursor", "agent"],
+    ] as const) {
+      agent.provider = provider;
+      agent.currentModeId = mode;
+      const path = provider + ".ts";
+      const file = join(root, "dest", path);
+      await action({ action: "create", path, text: "one" });
+      const read = async () =>
+        (
+          (await action({ action: "read", path })).structuredContent as {
+            result: { sha256: string };
+          }
+        ).result.sha256;
+      const hash = await read();
+      await action({ action: "replace", path, text: "two" }, hash);
+      await expect(action({ action: "delete", path }, hash)).rejects.toThrow();
+      expect(await readFile(file, "utf8")).toBe("two");
+      const latest = await read();
+      await action({ action: "copy", path, destination: path + ".copy" }, latest);
+      await action({ action: "delete", path }, latest);
+      expect(await readFile(file + ".copy", "utf8")).toBe("two");
+      await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await invoke({ command: "pwd" })).structuredContent).toMatchObject({ exitCode: 0 });
+    }
+    await writeFile(join(root, "dest", ".env"), "test-only");
+    expect((await invoke({ command: "cat .env" })).structuredContent).toMatchObject({
+      exitCode: 1,
+    });
+    const command = "pwd";
+    await expect(invoke({ command, projectId: "source" })).rejects.toThrow();
+    await expect(invoke({ command, serverId: "missing" })).rejects.toThrow();
+    await expect(action({ action: "create", path: ".env", text: "x" })).rejects.toThrow();
+    grants.dest = false;
+    await expect(invoke({ command })).rejects.toThrow();
+    grants.dest = true;
+    agent.provider = "codex";
+    for (const mode of ["plan", "read-only", "ask"]) {
+      agent.currentModeId = mode;
+      await expect(invoke({ command })).rejects.toThrow();
+    }
+    agent.currentModeId = "auto-review";
+    agent.session = { currentReviewedOwnerProjectEdit: () => ({}) };
+    await expect(invoke({ command })).rejects.toThrow();
+  },
+  60000,
+);
+
+test("protected remote writes follow the live coordinator, Lead and worker roles", async (t) => {
+  const home = await createTempDir("neko-manager-");
+  const actor = {
+    id: "sun",
+    cwd: join(home, "assistant", "a".repeat(24)),
+    workspaceId: "origin",
+    currentModeId: "auto-review",
+    provider: "codex",
+    session: {},
+    labels: { "paseo.role": "assistant", "neko.coordinator": "true" },
+    metadata: { "paseo.coordination-role": "lead" },
+  };
+  const agentManager = {
+    getAgent: () => actor,
+    getPluginTools: () => [],
+  } as unknown as AgentManager;
+  const anchor = vi
+    .spyOn(defaultAssistantSelection(agentManager, home), "activeConversationAnchor")
+    .mockResolvedValue(actor.id);
+  t.onTestFinished(() => {
+    anchor.mockRestore();
+  });
+  const target = { workspaceId: "dest", projectId: "other" };
+  const runLinkedWorkspaceCommand = vi.fn(async (_input: unknown) => ({
+    ...target,
+    result: { exitCode: 0, output: "ok" },
+  }));
+  const client = {
+    getLastServerInfoMessage: () => ({ serverId: "mini" }),
+    runLinkedWorkspaceCommand,
+  };
+  const useConfidential = vi.fn(async (_id: string, fn: (c: typeof client) => Promise<unknown>) =>
+    fn(client),
+  );
+  const catalog = createPaseoToolCatalog(
+    createMinimalDeps({
+      paseoHome: home,
+      agentManager,
+      callerAgentId: actor.id,
+      agentCallerBound: true,
+      serverId: "book",
+      hosts: (() => ({ useConfidential })) as unknown as PaseoToolHostDependencies["hosts"],
+      workspaceRegistry: {
+        get: async () => ({ archivedAt: null, projectId: "source", cwd: actor.cwd }),
+      } as unknown as WorkspaceRegistry,
+      projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as ProjectRegistry,
+    }),
+  );
+  const invoke = () =>
+    catalog.executeTool("run_reviewed_workspace_command", {
+      ...target,
+      serverId: "mini",
+      command: "pwd",
+    });
+  await invoke();
+  expect(anchor).toHaveBeenCalledWith(actor.id);
+  expect(useConfidential).toHaveBeenCalledWith(
+    "mini",
+    expect.any(Function),
+    expect.toSatisfy(() => true),
+    ["workspace.read", "workspace.write"],
+  );
+  expect(runLinkedWorkspaceCommand).toHaveBeenLastCalledWith({
+    ...target,
+    managedSession: true,
+    command: "pwd",
+  });
+  actor.labels["neko.coordinator"] = "false";
+  await invoke();
+  expect(runLinkedWorkspaceCommand).toHaveBeenLastCalledWith({
+    ...target,
+    managedSession: true,
+    command: "pwd",
+  });
+  actor.metadata["paseo.coordination-role"] = "worker";
+  await invoke();
+  expect(runLinkedWorkspaceCommand).toHaveBeenLastCalledWith({ ...target, command: "pwd" });
+  actor.currentModeId = "read-only";
+  await expect(invoke()).rejects.toThrow();
+  expect(runLinkedWorkspaceCommand).toHaveBeenCalledTimes(3);
+});
+
+test("only management inherits host write permission and explicit denials always win", () => {
+  expect(permitsWorkspaceWrite(undefined, "a", true)).toBe(true);
+  expect(permitsWorkspaceWrite({ a: false }, "a", true)).toBe(false);
+  expect(permitsWorkspaceWrite({ a: true }, "a", false)).toBe(true);
+  expect(permitsWorkspaceWrite({ b: true }, "a", false)).toBe(false);
 });

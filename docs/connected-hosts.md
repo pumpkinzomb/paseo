@@ -53,17 +53,19 @@ On hosts advertising `roleIndependentWorkspaceRead`, bound project agents use
 `inspect_workspace_files` through a protected `workspace.read` route for any
 active trusted registered workspace. The destination pins the directory and
 checks relative paths. Legacy hosts retain linked and delegated reads.
-For connected Mac projects, pass `serverId`, `projectId`, `workspaceId` and
+Leads and the coordinator can target unrelated trusted workspaces on this Mac
+with `projectId` and `workspaceId` together. For connected Mac projects, pass `serverId`, `projectId`, `workspaceId` and
 `fileAction` to `run_reviewed_workspace_command`. Listing and reading use the
 protected read route. Creation, replacement, copying and deletion additionally
-require `projectWorkspaceEdit`, `workspace.write` and active destination
-`projectWorkerDelegation` for the project. Pass the most recent read hash as
+require `projectWorkspaceEdit` and `workspace.write` remotely. An explicit
+`projectWorkerDelegation` denial blocks targeted writes on either host. Connected workers and older
+clients still need explicit delegation. Pass the most recent read hash as
 `expectedSha256` for replace, copy and delete. Inspect again on conflict.
 The destination uses the bundled file helper for ordinary UTF-8 files.
 
 On Macs advertising `projectWorkspaceCommand`, the same tool accepts a
 `command` instead of a file action. The destination verifies the protected MCP
-route and project write delegation, pins the registered directory, and runs
+route and destination project restrictions, pins the registered directory, and runs
 the command there using the macOS workspace sandbox. A command has 30 seconds,
 no network and no inherited credentials. The connection is the transport.
 No SSH session is opened. Losing the route or revoking delegation interrupts

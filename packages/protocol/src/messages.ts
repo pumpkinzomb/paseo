@@ -2612,6 +2612,7 @@ export const DelegatedWorkspaceEditResponseSchema = z.strictObject({
 });
 export const LinkedWorkspaceCommandRequestSchema = z.strictObject({
   type: z.literal("workspace.linked.command.request"),
+  managedSession: z.literal(true).optional(),
   requestId: z.string().min(1).max(256),
   projectId: delegatedOperationAtom,
   workspaceId: delegatedOperationAtom,
@@ -2633,6 +2634,7 @@ export const LinkedWorkspaceCommandResponseSchema = z.strictObject({
 });
 export const LinkedWorkspaceEditRequestSchema = z.strictObject({
   type: z.literal("workspace.linked.files.edit.request"),
+  managedSession: z.literal(true).optional(),
   requestId: z.string().min(1).max(256),
   projectId: delegatedOperationAtom,
   workspaceId: delegatedOperationAtom,

@@ -42,7 +42,7 @@ import {
 } from "./agent/tools/delegated-workspace-files.js";
 import { runReviewedMacWorkspaceCommand } from "./agent/providers/workspace-command-review.js";
 import { applyProjectFileAction } from "./agent/tools/delegated-workspace-edit.js";
-import { allowsProjectWorker } from "./agent/project-worker-delegation.js";
+import { permitsWorkspaceWrite } from "./agent/project-worker-delegation.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { ProjectLeadReports } from "./agent/project-lead-reports.js";
 import { isPersonalMemoryLead, OwnerMemory } from "./agent/owner-memory.js";
@@ -4200,7 +4200,7 @@ export class VoiceAssistantWebSocketServer {
               return {
                 code: "permission_denied",
                 error: editing
-                  ? "The connected host needs write access and active project delegation."
+                  ? "Check host write access, project restrictions and worker delegation for non-Lead sessions."
                   : "Current protected workspace read access is required.",
               } as const;
             if (running)
@@ -4279,7 +4279,11 @@ export class VoiceAssistantWebSocketServer {
           const assertProjectWrite = () => {
             assertRoute();
             if (
-              !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId)
+              !permitsWorkspaceWrite(
+                this.daemonConfigStore.get().projectWorkerDelegation,
+                projectId,
+                "managedSession" in request && request.managedSession === true,
+              )
             )
               throw denied;
           };

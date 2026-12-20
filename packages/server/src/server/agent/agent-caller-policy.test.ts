@@ -652,10 +652,10 @@ describe("agent MCP caller authorization policy", () => {
         requestId,
         decision: "allow",
       });
-    await expect(review(from.id, "new-read", false)).rejects.toThrow();
-    await expect(review(to.id, "new-read", false)).rejects.toThrow();
+    // Handoff changes lineage. Both Leads retain management of proven requests.
+    await expect(review(from.id, "native-shell", false)).rejects.toThrow();
     await expect(review(to.id, "native-shell")).rejects.toThrow();
-    await expect(review(to.id, "new-read")).resolves.toMatchObject({
+    await expect(review(to.id, "new-read", false)).resolves.toMatchObject({
       structuredContent: { success: true },
     });
     await expect(review(to.id, "new-read")).rejects.toThrow(/not available/i);
@@ -684,7 +684,11 @@ describe("agent MCP caller authorization policy", () => {
       >,
     });
     const archive = (agentId: string) => catalog.executeTool("archive_agent", { agentId });
-    await expect(archive(unrelated.id)).rejects.toThrow();
+    const another = await h.spawn("claude", { labels: { "paseo.role": "assistant" } });
+    await expect(archive(another.id)).resolves.toMatchObject({
+      structuredContent: { success: true },
+    });
+    expect((await h.agentStorage.get(another.id))?.archivedAt).toBeTruthy();
     await expect(archive(first.id)).resolves.toMatchObject({
       structuredContent: { success: true },
     });
@@ -750,7 +754,9 @@ describe("agent MCP caller authorization policy", () => {
     await expect(
       invoke("run_reviewed_workspace_command", { command: "printf harmless" }),
     ).rejects.toThrow();
-    await expect(invoke("archive_agent", { agentId: original.id })).rejects.toThrow();
+    await expect(invoke("archive_agent", { agentId: original.id })).resolves.toMatchObject({
+      structuredContent: { success: true },
+    });
     const review = { agentId: original.id, requestId: "old-request", decision: "allow" };
     const mismatch = /not available for delegated review/;
     await expect(invoke("review_remote_permission", review)).rejects.toThrow(mismatch);
@@ -804,7 +810,7 @@ describe("agent MCP caller authorization policy", () => {
     ).rejects.toThrow();
   });
 
-  it("surfaces and resolves only a proven one-time terminal request for a current owner-linked Lead", async () => {
+  it("surfaces and resolves only a proven one-time terminal request across independent Leads", async () => {
     const h = await createHarness({ enableMcp: true });
     const asLead = { labels: { "paseo.role": "assistant" } };
     const manager = await h.spawn("claude", asLead);
@@ -870,21 +876,20 @@ describe("agent MCP caller authorization policy", () => {
         decision: "allow",
       });
 
-    expect(await list(manager.id)).toEqual({ permissions: [] }); // Agent-negotiated link only.
-    await expect(resolve(manager.id)).rejects.toThrow();
+    const visible = { permissions: [{ agentId: target.id, request: { id: requestId } }] };
+    expect(await list(manager.id)).toMatchObject(visible);
     await link(true, "native_owner");
-    expect(await list(unrelated.id)).toEqual({ permissions: [] });
+    expect(await list(unrelated.id)).toMatchObject(visible);
     expect(await list(manager.id, false)).toEqual({ permissions: [] });
-    await expect(resolve(unrelated.id)).rejects.toThrow();
+    await expect(resolve(unrelated.id, "same-title-without-proof")).rejects.toThrow();
     await expect(resolve(manager.id, requestId, false)).rejects.toThrow();
     await expect(resolve(manager.id, "same-title-without-proof")).rejects.toThrow();
 
     expect(await list(manager.id)).toMatchObject({
       permissions: [{ agentId: target.id, request: { id: requestId } }],
     });
-    await link(false, "native_owner"); // An already listed request cannot be redeemed after unlinking.
-    await expect(resolve(manager.id)).rejects.toThrow();
-    await link(true, "native_owner");
+    await link(false, "native_owner");
+    expect(await list(manager.id)).toMatchObject(visible);
     expect((await resolve(manager.id)).structuredContent).toEqual({ success: true });
     expect(targetSession!.responded).toEqual([
       { requestId, response: { behavior: "allow", selectedActionId: "once" } },
@@ -895,7 +900,7 @@ describe("agent MCP caller authorization policy", () => {
     expect(await resolveCaller()).toEqual({ kind: "unauthorized" });
   });
 
-  it("uses the same delegation for listing and resolving a linked Lead's local workers", async () => {
+  it("reviews proven worker requests across projects without exposing owner-only inputs", async () => {
     const h = await createHarness({ enableMcp: true });
     const asLead = { labels: { "paseo.role": "assistant" } };
     const manager = await h.spawn("claude", { ...asLead, workspaceId: "manager" });
@@ -959,12 +964,14 @@ describe("agent MCP caller authorization policy", () => {
         "native_owner",
       );
 
-    expect(await list()).toEqual({ permissions: [] });
-    await expect(review(worker.id, "worker")).rejects.toThrow();
+    const expectedIds = [worker.id, nested.id, other.id].sort();
+    const listedIds = async (id: string) =>
+      ((await list(id)) as { permissions: { agentId: string }[] }).permissions
+        .map((row) => row.agentId)
+        .sort();
+    expect(await listedIds(manager.id)).toEqual(expectedIds);
     await link(true);
-    expect(await list(outsider.id)).toMatchObject({
-      permissions: [{ agentId: other.id, request: { id: "different-project" } }],
-    });
+    expect(await listedIds(outsider.id)).toEqual(expectedIds);
     expect(await list(manager.id, false)).toEqual({ permissions: [] });
     expect(await list()).toEqual({
       permissions: expect.arrayContaining([
@@ -978,7 +985,7 @@ describe("agent MCP caller authorization policy", () => {
         }),
       ]),
     });
-    expect(((await list()) as { permissions: unknown[] }).permissions).toHaveLength(2);
+    expect(await listedIds(manager.id)).toEqual(expectedIds);
     await expect(generic(worker.id, "unproven")).rejects.toThrow();
     await expect(
       catalog(manager.id, false).executeTool("review_remote_permission", {
@@ -994,13 +1001,14 @@ describe("agent MCP caller authorization policy", () => {
         response: { behavior: "allow", selectedActionId: "unproven-action" },
       }),
     ).rejects.toThrow();
-    await expect(review(other.id, "different-project")).rejects.toThrow();
+    expect((await review(other.id, "different-project")).structuredContent).toEqual({
+      success: true,
+    });
     grants = { other: true };
-    await expect(review(worker.id, "worker")).rejects.toThrow();
+    expect(await listedIds(manager.id)).toEqual([worker.id, nested.id].sort());
     grants = { delegated: true, other: true };
     await link(false);
-    await expect(generic(worker.id, "worker")).rejects.toThrow();
-    await link(true);
+    await expect(generic(worker.id, "unproven")).rejects.toThrow();
     expect((await generic(worker.id, "worker")).structuredContent).toEqual({ success: true });
     expect((await review(nested.id, "nested")).structuredContent).toEqual({ success: true });
     expect(workerSession!.responded).toEqual([
@@ -1040,7 +1048,10 @@ describe("agent MCP caller authorization policy", () => {
     }
     await expect(review(codex.id, "capture")).rejects.toThrow();
     grants = {};
-    expect(await list()).toEqual({ permissions: [] });
+    expect(await list()).toMatchObject({
+      permissions: [{ agentId: codex.id, reviewScope: "owner_only" }],
+    });
+    await expect(review(codex.id, "capture")).rejects.toThrow();
   });
 
   it("preserves mode-less provider support for unattended callers without widening attended mode ceilings", async () => {

@@ -22,7 +22,12 @@ import {
   pinLinkedLocalManagementAssignment,
   validateLinkedLocalManagementAssignment,
 } from "../finish-subscriptions/internal/management-admission.js";
-import { runConnectedWorkspaceOperation } from "./connected-workspace-operation.js";
+import { permitsWorkspaceWrite } from "../project-worker-delegation.js";
+import {
+  canEditWorkspace,
+  runLocalWorkspaceOperation,
+  runConnectedWorkspaceOperation,
+} from "./connected-workspace-operation.js";
 import { runReviewedMacWorkspaceCommand } from "../providers/workspace-command-review.js";
 import {
   compileWorkspaceFileAction,
@@ -2534,7 +2539,7 @@ function createToolCatalog(
     {
       title: "Run a workspace command or manage files on this Mac or a connected Mac",
       description:
-        "Supply exactly one command or fileAction. For a connected Mac include serverId, projectId and workspaceId. Commands run for up to 30 seconds in the registered workspace without network or inherited credentials. Check exitCode and inspect the destination before retrying uncertain work. File actions use relative paths: list, read, create, replace, copy, delete or deleteDirectory. For remote replace, copy and delete pass expectedSha256 from a fresh read. Use deleteDirectory with recursive true only to remove a requested directory and its contents. For a local owner-selected project include projectTaskId.",
+        "Supply exactly one command or fileAction. To target a registered workspace include projectId and workspaceId together. Add serverId for a connected Mac. Commands run for up to 30 seconds in the registered workspace without network or inherited credentials. Check exitCode and inspect the destination before retrying uncertain work. File actions use relative paths: list, read, create, replace, copy, delete or deleteDirectory. For explicitly targeted replace, copy and delete pass expectedSha256 from a fresh read. Use deleteDirectory with recursive true only to remove a requested directory and its contents. For a local owner-selected project include projectTaskId.",
       inputSchema: z.strictObject({
         command: z.string().trim().min(1).max(8192).optional(),
         fileAction: workspaceFileActionSchema.optional(),
@@ -2555,37 +2560,82 @@ function createToolCatalog(
       if ((command === undefined) === (fileAction === undefined))
         throw new PaseoToolInputError("Provide exactly one of fileAction or command.");
       const current = await access.current();
-      if (serverId && serverId !== options.serverId) {
-        const hosts = options.hosts?.();
-        if (!current || !hosts || projectTaskId || !projectId || !workspaceId || !options.serverId)
-          throw new PaseoToolInputError("Select an exact connected workspace.");
-        const result = await runConnectedWorkspaceOperation(
-          hosts,
-          access,
-          current,
-          {
-            serverId,
+      if (!current) throw new PaseoToolInputError("An active registered project is required.");
+      if (serverId || projectId || workspaceId || expectedSha256) {
+        const { agent } = current;
+        const { session, workspaceId: origin, id, cwd } = agent;
+        if (
+          !session ||
+          !projectId ||
+          !workspaceId ||
+          projectTaskId ||
+          session.currentReviewedOwnerProjectEdit?.()
+        )
+          throw new PaseoToolInputError(
+            "Select one exact registered workspace outside a scoped task.",
+          );
+        const runTarget = async () => {
+          const remote = Boolean(serverId && serverId !== options.serverId);
+          const write = fileAction?.action !== "read" && fileAction?.action !== "list";
+          if (write && !remote && workspaceId !== origin && !(await canManageSessions()))
+            throw new PaseoToolInputError(
+              "A live Lead or coordinator is required for cross-workspace writes.",
+            );
+          const input = {
+            serverId: serverId ?? options.serverId ?? "self",
             projectId,
             workspaceId,
             fileAction,
             command,
             expectedSha256,
-          },
-          context.signal,
-        );
-        return { content: [], structuredContent: ensureValidJson(result) };
+          };
+          if (remote) {
+            const hosts = options.hosts?.();
+            if (!hosts || !options.serverId)
+              throw new PaseoToolInputError("Select an exact connected workspace.");
+            const result = await runConnectedWorkspaceOperation(
+              hosts,
+              access,
+              current,
+              input,
+              canManageSessions,
+              context.signal,
+            );
+            return { content: [], structuredContent: ensureValidJson(result) };
+          }
+          const { projectRegistry, workspaceRegistry } = options;
+          if (!projectRegistry || !workspaceRegistry)
+            throw new PaseoToolInputError("Missing workspace registry.");
+          const result = await runLocalWorkspaceOperation(
+            { projectRegistry, workspaceRegistry },
+            input,
+            (mutating) => {
+              const live = access.caller();
+              return Boolean(
+                live &&
+                live.session === session &&
+                live.id === id &&
+                live.workspaceId === origin &&
+                live.cwd === cwd &&
+                !session.currentReviewedOwnerProjectEdit?.() &&
+                (!mutating ||
+                  (canEditWorkspace(live) &&
+                    permitsWorkspaceWrite(
+                      daemonConfigStore?.get().projectWorkerDelegation,
+                      projectId,
+                      true,
+                    ))),
+              );
+            },
+            context.signal,
+          );
+          return { content: [], structuredContent: ensureValidJson(result) };
+        };
+        return runTarget();
       }
       const runLocal = async () => {
-        if (projectId || workspaceId || expectedSha256)
-          throw new PaseoToolInputError("Remote file parameters require a connected destination.");
-        if (
-          !current ||
-          current.agent.provider !== "cursor" ||
-          current.agent.currentModeId !== "agent"
-        )
-          throw new PaseoToolInputError(
-            "Workspace command review requires a trusted registered Cursor workspace in Agent mode.",
-          );
+        if (!canEditWorkspace(current.agent))
+          throw new PaseoToolInputError("Switch to an editing mode first.");
         const { agent: lead, source: target } = current;
         const readScope = () => {
           const active = agentManager.getAgent(lead.id);
@@ -2616,7 +2666,7 @@ function createToolCatalog(
               latest?.id === lead.id &&
               latest.workspaceId === lead.workspaceId &&
               latest.cwd === lead.cwd &&
-              latest.currentModeId === "agent" &&
+              canEditWorkspace(latest) &&
               (commandScope
                 ? commandScope === readScope() && commandScope.isCurrentOwner()
                 : !readScope()) &&

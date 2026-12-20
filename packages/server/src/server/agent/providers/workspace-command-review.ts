@@ -62,7 +62,8 @@ export function macWorkspaceCommandProfile(workspaceRoot: string): string {
   if (
     !isAbsolute(workspaceRoot) ||
     BLACKLISTED_ROOTS.has(workspaceRoot) ||
-    /[\u0000-\u001f"\\]/u.test(workspaceRoot)
+    /["\\]/u.test(workspaceRoot) ||
+    Array.from(workspaceRoot).some((char) => char.charCodeAt(0) < 32)
   )
     throw Error("Invalid workspace authorization boundary");
   const path = (p: string) => `(subpath ${JSON.stringify(p)})`;
@@ -74,6 +75,8 @@ export function macWorkspaceCommandProfile(workspaceRoot: string): string {
     `(allow file-read-data ${path(workspaceRoot)})`,
     "(deny file-write*)",
     `(allow file-write* ${path(workspaceRoot)} (literal "/dev/null"))`,
+    // A shell command must not turn an owner-only dotenv file into a normal workspace read.
+    '(deny file-read-data file-write* (regex #"/[.][Ee][Nn][Vv]([./]|$)"))',
     `(deny file-write* ${[".git", ".cursor", ".paseo", ".ssh"].map((name) => path(workspaceRoot + "/" + name)).join(" ")})`,
   ].join("\n");
 }
@@ -92,12 +95,12 @@ export function buildReviewedMacWorkspaceCommand(input: {
   ] as const;
 }
 
-export type ReviewedWorkspaceResult = {
+export interface ReviewedWorkspaceResult {
   output: string;
   exitCode: number | null;
   truncated: boolean;
   boundary: "workspace";
-};
+}
 
 export async function runReviewedMacWorkspaceCommand(input: {
   workspaceRoot: string;

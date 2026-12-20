@@ -37,3 +37,12 @@ export function inheritsProjectReview(
         parent.labels?.["paseo.project-auto-review"] === "true"))
   );
 }
+
+/** A trusted management session inherits host access unless the project opted out. */
+export function permitsWorkspaceWrite(
+  grants: Readonly<Record<string, boolean>> | undefined,
+  projectId: string,
+  managedSession: boolean,
+) {
+  return managedSession ? grants?.[projectId] !== false : allowsProjectWorker(grants, projectId);
+}
