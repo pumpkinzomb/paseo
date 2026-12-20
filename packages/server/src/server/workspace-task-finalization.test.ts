@@ -1,3 +1,4 @@
+import { prepareTaskArtifactDirectory } from "@getpaseo/plugin/server";
 import { createHash } from "node:crypto";
 import { writePaseoWorktreeMetadata } from "../utils/worktree-metadata.js";
 import { WorkspaceSetupRuntime } from "./workspace-setup-runtime.js";
@@ -1630,6 +1631,10 @@ it.each(Object.entries(capturedIgnoredInventories))(
     await writeFile(path.join(f.source, ".git/info/exclude"), names.join("\n") + "\n");
     for (const name of names) {
       if (name === ".lab-config.json") continue;
+      if (name === ".paseo-task-artifacts/") {
+        await prepareTaskArtifactDirectory({ cwd: f.task, workspaceId: "task" });
+        continue;
+      }
       const target = path.join(f.task, name);
       if (name.endsWith("/")) {
         await mkdir(target, { recursive: true });
@@ -3576,4 +3581,17 @@ it("keeps an accepted task when the provider continues under another segment", a
   f.state.segmentIds.push("third");
   await f.service.reconcileCompletions();
   expect((await f.registry.get("task"))?.taskCompletion?.state).toBe("retired");
+});
+
+it("accepts only the exact workspace's marked task artifacts and protects sibling data", async () => {
+  const f = await fixture();
+  const directory = await prepareTaskArtifactDirectory({ cwd: f.task, workspaceId: "task" });
+  await writeFile(path.join(directory, "output.txt"), "output");
+  expect((await f.service.inspect({}, "task")).task?.disposableRoots).toContain(
+    ".paseo-task-artifacts/",
+  );
+  await prepareTaskArtifactDirectory({ cwd: f.task, workspaceId: "other" });
+  expect((await f.service.inspect({}, "task")).blockers).toContain(
+    "Task artifacts have missing or mixed ownership",
+  );
 });

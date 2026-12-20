@@ -2892,6 +2892,11 @@ export const ar: TranslationResources = {
     dismiss: "رفض",
   },
   contextWindow: {
+    autoCompact: "ضغط تلقائي",
+    defaultLimit: "افتراضي",
+    nativeLimit: "إعداد المزوّد",
+    saveFailed: "تعذّر الحفظ. حاول مجددًا.",
+
     noData: "لا توجد بيانات للسياق",
     accessibilityNoData: "نافذة السياق: لا توجد بيانات للسياق",
     title: "نافذة السياق",

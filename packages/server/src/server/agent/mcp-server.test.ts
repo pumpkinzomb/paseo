@@ -2687,12 +2687,52 @@ describe("create_agent MCP tool", () => {
       terminalManager: createTerminalManagerStub(),
       providerSnapshotManager: createOpenCodeManager().manager,
       callerAgentId: self.id,
+      serverId: "local",
     };
     const bound = await connectInMemoryMcpClient(
       await createAgentMcpServer({ ...options, agentCallerBound: true }),
     );
     const unbound = await connectInMemoryMcpClient(await createAgentMcpServer(options));
     try {
+      const compact = "session_compaction";
+      const save = vi.fn(async (_id: string, patch: Record<string, unknown>) => patch);
+      Object.assign(agentManager, { setMetadata: save });
+      expect((await unbound.listTools()).tools.map((t) => t.name)).not.toContain(compact);
+      expect(
+        (await bound.callTool({ name: compact, arguments: { threshold: { percent: 50 } } }))
+          .structuredContent,
+      ).toMatchObject({ agentId: self.id, threshold: { percent: 50 } });
+      expect(save).toHaveBeenCalledWith(self.id, { "neko.compactionThreshold": 50 });
+      expect(
+        (await bound.callTool({ name: compact, arguments: { threshold: { reset: true } } }))
+          .structuredContent,
+      ).toMatchObject({ threshold: "default" });
+      expect(
+        (await bound.callTool({ name: compact, arguments: { threshold: { percent: 100 } } }))
+          .isError,
+      ).toBe(true);
+      expect(save).toHaveBeenCalledTimes(2);
+      const other = {
+        ...self,
+        id: "other",
+        labels: { "paseo.parent-agent-id": self.id, "paseo.parent-server-id": "local" },
+      };
+      spies.agentManager.listAgents.mockReturnValue([self, other]);
+      spies.agentManager.getAgent.mockImplementation((id: string) =>
+        id === self.id ? self : other,
+      );
+      const change = () =>
+        bound.callTool({
+          name: compact,
+          arguments: { agentId: other.id, threshold: { tokens: 256000 } },
+        });
+      expect((await change()).isError).toBe(true);
+      expect(save).toHaveBeenCalledTimes(2);
+      self.labels["paseo.role"] = "assistant";
+      Object.assign(self, { metadata: { "paseo.coordination-role": "lead" } });
+      const allowed = await change();
+      expect(allowed.isError, JSON.stringify(allowed)).not.toBe(true);
+      expect(save).toHaveBeenCalledWith(other.id, { "neko.compactionThreshold": 256000 });
       const name = "set_session_model";
       expect((await unbound.listTools()).tools.map((t) => t.name)).not.toContain(name);
       expect((await bound.listTools()).tools.map((t) => t.name)).toContain(name);

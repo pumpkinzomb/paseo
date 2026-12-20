@@ -12,7 +12,23 @@ export interface TaskWorkspace {
 }
 
 /** Use the selected checkout, including nested delegation and detached review checkouts. */
-export async function delegationRef(cwd: string) {
+export async function delegationRef(cwd: string, taskBase?: string) {
+  if (taskBase !== undefined) {
+    if (taskBase === "main") {
+      await runGitCommand(["rev-parse", "--verify", "refs/heads/main^{commit}"], { cwd });
+      return "refs/heads/main";
+    }
+    if (!/^[a-f0-9]{8,64}$/.test(taskBase))
+      throw Error("Use main or an exact local commit ID for taskBase");
+    const commit = (
+      await runGitCommand(["rev-parse", "--verify", "--end-of-options", taskBase + "^{commit}"], {
+        cwd,
+      })
+    ).stdout.trim();
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) || !commit.startsWith(taskBase))
+      throw Error("Task base is not a unique local commit");
+    return commit;
+  }
   const head = await runGitCommand(["symbolic-ref", "--quiet", "HEAD"], {
     cwd,
     acceptExitCodes: [0, 1],
@@ -82,7 +98,7 @@ export function developmentTaskPrompt(workspace: TaskWorkspace, prompt: string):
   return [
     "This is a separate Paseo-managed development task." + originGuidance(workspace),
     `Work only in your assigned checkout ${JSON.stringify(workspace.cwd)} on branch ${JSON.stringify(workspace.branchName)}.`,
-    "The checkout starts at the selected source's committed HEAD. Parent uncommitted edits are not copied. Do not switch to the shared lab or modify another agent's worktree.",
+    "The checkout starts at the selected committed task base. Parent uncommitted edits are not copied. Do not switch to the shared lab or modify another agent's worktree.",
     "Do not prepare dependencies just because a worktree was created. Skip setup for work that does not need a dependency-backed command. Before the first such command, inspect the assigned project's docs, manifests and lockfiles, including the relevant subproject in a monorepo.",
     "For pnpm, if dependencies are missing, run the project's documented lockfile-preserving install once in the applicable task-local pnpm workspace, using its pinned version. For Rust, run the required Cargo build or test and let Cargo handle its dependencies; do not fetch or build ahead of time, or copy another checkout's target directory.",
     "When managed preparation is configured or the project matches the pinned pnpm fallback or another supported offline recipe, call ensure_task_dependencies once for this task when needed. On ready, verify the task-local tools; on preparing, do source-only work while the registered setup runs. If recipe_unavailable or the tool is missing and the project does not require a managed receipt, use the documented project-native path. Do not run a second installer over an in-flight managed setup, an unconfirmed writer, or a partially verified managed tree. Continue source-only work if preparation is blocked; report the specific reason once instead of repeating a failed install.",

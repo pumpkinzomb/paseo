@@ -1,3 +1,4 @@
+import { reviewedProjectGit } from "./agent/tools/project-git-review.js";
 import { archiveByScope } from "./workspace-archive-service.js";
 import { writeUploadedImage } from "./file-upload/index.js";
 import { exchangeOwnerDelegation } from "./owner-chat-delegation/native-ssh.js";
@@ -10074,16 +10075,18 @@ export class Session {
     return project.projectId;
   }
 
-  private validateDelegatedPermissionReview(
+  private async validateDelegatedPermissionReview(
     previous: NonNullable<ReturnType<AgentManager["getAgent"]>>,
     projectId: string,
     agentId: string,
     requestId: string,
     response: AgentPermissionResponse,
     lead: { leadId: string; serverId: string },
-  ): AgentPermissionResponse {
+  ): Promise<AgentPermissionResponse> {
     if (!this.isRemoteProjectWorker(previous, lead))
       throw new Error("Select a live remote project worker.");
+    const checked = previous.pendingPermissions.get(requestId);
+    const verified = await reviewedProjectGit(checked, previous, this.workspaceRegistry);
     // Read the live request after the final await; stored copies cannot
     // provide authority or supply replacement tool arguments.
     const current = this.agentManager.getAgent(agentId);
@@ -10100,7 +10103,12 @@ export class Session {
       !["tool", "plan"].includes(pending.kind)
     )
       throw new Error("This exact request is no longer available for delegated review.");
-    const decision = delegatedToolDecision(pending, current.currentModeId, response.behavior);
+    const decision = delegatedToolDecision(
+      pending,
+      current.currentModeId,
+      response.behavior,
+      verified,
+    );
     if (!decision) throw new Error("This action is outside the project's delegated review scope.");
     return decision;
   }
@@ -10418,7 +10426,7 @@ export class Session {
         const agent = this.agentManager.getAgent(agentId);
         if (!agent?.workspaceId) throw new Error("This request needs a project workspace.");
         const projectId = await this.requireDelegatedReviewProject(agent.workspaceId);
-        response = this.validateDelegatedPermissionReview(
+        response = await this.validateDelegatedPermissionReview(
           agent,
           projectId,
           agentId,

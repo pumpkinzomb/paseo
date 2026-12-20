@@ -1452,6 +1452,25 @@ describe.skipIf(isPlatform("win32"))("worktree POSIX-only", () => {
       );
     });
 
+    it("does not transplant tracked config into an older checkout and block fast-forward", async () => {
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: repoDir, encoding: "utf8" }).trim();
+      const older = git("rev-parse", "HEAD");
+      writeFileSync(join(repoDir, "paseo.json"), '{"scripts":{}}');
+      git("add", "paseo.json");
+      git("-c", "commit.gpgsign=false", "commit", "-m", "track config");
+      const newer = git("rev-parse", "HEAD");
+      const { worktreePath } = await createLegacyWorktreeForTest({
+        cwd: repoDir,
+        worktreeSlug: "seed-older",
+        source: { kind: "branch-off", baseBranch: older, branchName: "feature/older" },
+        paseoHome,
+      });
+      expect(existsSync(join(worktreePath, "paseo.json"))).toBe(false);
+      git("-C", worktreePath, "merge", "--ff-only", newer);
+      expect(readFileSync(join(worktreePath, "paseo.json"), "utf8")).toBe('{"scripts":{}}');
+    });
+
     it("seeds an uncommitted paseo.json from the main repo into a new worktree", async () => {
       writeFileSync(
         join(repoDir, "paseo.json"),

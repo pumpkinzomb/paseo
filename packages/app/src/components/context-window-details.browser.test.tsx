@@ -1,3 +1,4 @@
+import { useSessionStore } from "@/stores/session-store";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -27,7 +28,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderDetails(sessionMetrics: AgentMetric[]): void {
+function renderDetails(sessionMetrics: AgentMetric[], refreshable = false): void {
   act(() =>
     root.render(
       <QueryClientProvider client={new QueryClient()}>
@@ -38,7 +39,7 @@ function renderDetails(sessionMetrics: AgentMetric[]): void {
           sessionCost="$1.20"
           sessionMetrics={sessionMetrics}
           showTitle
-          refreshable={false}
+          refreshable={refreshable}
         />
       </QueryClientProvider>,
     ),
@@ -62,4 +63,36 @@ it("leaves the cost to the provider when it reports one", async () => {
 
   await expect.element(page.getByText("$1.25")).toBeVisible();
   expect(page.getByText("Session cost $1.20").elements()).toHaveLength(0);
+});
+
+it("changes and resets only the displayed conversation's automatic compaction", async () => {
+  const previous = useSessionStore.getState().sessions;
+  const save = vi.fn(async () => ({}));
+  const set = (value?: number) =>
+    useSessionStore.setState({
+      sessions: {
+        server: {
+          serverInfo: { features: { entityMetadata: true } },
+          client: { isConnected: true, setAgentMetadata: save },
+          agents: new Map([
+            [
+              "agent",
+              { id: "agent", provider: "codex", metadata: { "neko.compactionThreshold": value } },
+            ],
+          ]),
+        },
+      } as unknown as typeof previous,
+    });
+  try {
+    set();
+    renderDetails([], true);
+    await page.getByRole("button", { name: "50%" }).click();
+    expect(save).toHaveBeenCalledWith("agent", { "neko.compactionThreshold": 50 });
+    act(() => set(50));
+    await expect.element(page.getByText("Auto-compact · 100k")).toBeVisible();
+    await page.getByRole("button", { name: "Default" }).click();
+    expect(save).toHaveBeenLastCalledWith("agent", { "neko.compactionThreshold": null });
+  } finally {
+    act(() => useSessionStore.setState({ sessions: previous }));
+  }
 });

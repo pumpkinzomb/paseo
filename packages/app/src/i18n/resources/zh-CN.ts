@@ -2836,6 +2836,11 @@ export const zhCN: TranslationResources = {
     dismiss: "关闭",
   },
   contextWindow: {
+    autoCompact: "自动压缩",
+    defaultLimit: "默认",
+    nativeLimit: "提供商默认值",
+    saveFailed: "保存失败，请重试。",
+
     noData: "暂无上下文数据",
     accessibilityNoData: "上下文窗口：暂无上下文数据",
     title: "上下文窗口",

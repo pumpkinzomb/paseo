@@ -1,3 +1,5 @@
+import type { AgentPermissionRequest } from "../agent-sdk-types.js";
+import { recordProjectCommand, reviewedProjectGit } from "./project-git-review.js";
 import { execFileSync } from "node:child_process";
 import { expect, test } from "vitest";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -36,6 +38,12 @@ test("delegation keeps the actual parent task branch or detached commit and repo
   const ref = await delegationRef(cwd);
   expect(ref).toBe("refs/heads/feature/parent");
   const commit = git("rev-parse", "HEAD");
+  expect(await delegationRef(cwd, commit.slice(0, 8))).toBe(commit);
+  await expect(delegationRef(cwd, "main")).rejects.toThrow();
+  git("branch", "main");
+  expect(await delegationRef(cwd, "main")).toBe("refs/heads/main");
+  await expect(delegationRef(cwd, "upstream/main")).rejects.toThrow();
+  await expect(delegationRef(cwd, "00000000")).rejects.toThrow();
   const workspace = {
     cwd,
     workspaceId: "worker",
@@ -186,4 +194,80 @@ test("lead handoff requires an explicit declaration and verified retirement befo
   expect(guidance).toContain(
     "finalization pending until finalization.status() reports phase retired",
   );
+});
+
+test("only verified live task fast forwards and staged commits reach project review", async () => {
+  const { cwd } = await source(false);
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-C",
+        cwd,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { encoding: "utf8", stdio: "pipe" },
+    ).trim();
+  git("init", "-b", "main");
+  git("commit", "--allow-empty", "-m", "base");
+  git("branch", "task-test");
+  await writeFile(join(cwd, "a.txt"), "new");
+  git("add", "a.txt");
+  git("commit", "-m", "next");
+  const tip = git("rev-parse", "HEAD");
+  git("checkout", "task-test");
+  const agent = {
+    cwd,
+    provider: "codex",
+    workspaceId: "w",
+    currentModeId: "project-write",
+  } as const;
+  const w = {
+    cwd,
+    workspaceId: "w",
+    branch: "task-test",
+    worktreeRoot: cwd,
+    isPaseoOwnedWorktree: true,
+    kind: "worktree",
+    workspacePurpose: "task",
+    archivedAt: null,
+  };
+  const registry = { get: async () => w } as unknown as Parameters<typeof reviewedProjectGit>[2];
+  const review = async (command: string) => {
+    const req: AgentPermissionRequest = {
+      id: "a",
+      name: "CodexBash",
+      provider: "codex",
+      kind: "tool",
+      input: { cwd, command },
+    };
+    recordProjectCommand(req, cwd, command);
+    expect(await reviewedProjectGit({ ...req }, agent, registry)).toBeUndefined();
+    return reviewedProjectGit(req, agent, registry);
+  };
+  const ff = "git merge --ff-only " + tip;
+  expect(await review(ff)).toBeDefined();
+  w.branch = "main";
+  expect(await review(ff)).toBeUndefined();
+  w.branch = "task-test";
+  for (const cmd of [
+    ff + "; echo hi",
+    "git reset --hard",
+    "git push",
+    'git commit -m "$(whoami)"',
+    "ps -axo command",
+  ])
+    expect(await review(cmd)).toBeUndefined();
+  await writeFile(join(cwd, "b.txt"), "safe");
+  git("add", "b.txt");
+  expect(await review("git commit -m 'update'")).toBeDefined();
+  await writeFile(join(cwd, ".env"), "fixture");
+  git("add", ".env");
+  expect(await review("git commit -m 'update'")).toBeUndefined();
 });

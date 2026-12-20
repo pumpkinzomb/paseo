@@ -61,7 +61,11 @@ import {
   type ProjectLeadLinkChange,
 } from "./project-lead-links.js";
 import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
-import { reachedPaseoCompactionCeiling } from "./context-compaction-policy.js";
+import {
+  COMPACTION_KEY,
+  compactionSetting,
+  reachedPaseoCompactionCeiling,
+} from "./context-compaction-policy.js";
 import { LeadCompactionGate } from "./lead-compaction-gate.js";
 import { summarizeLeadContext, type LeadContextNote } from "./lead-context.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -1250,6 +1254,13 @@ function createAbortError(signal: AbortSignal | undefined, fallbackMessage: stri
 }
 
 /** The user labels and plugin metadata an agent carries; both default to empty. */
+function reviewContext(opening?: { labels?: Record<string, string>; metadata?: AgentMetadata }) {
+  return {
+    compactionThreshold: compactionSetting(opening?.metadata?.[COMPACTION_KEY]),
+    projectAutoReview: opening?.labels?.["paseo.project-auto-review"] === "true",
+  };
+}
+
 function agentEntityData(source?: { labels?: Record<string, string>; metadata?: AgentMetadata }) {
   return { labels: source?.labels ?? {}, metadata: source?.metadata ?? {} };
 }
@@ -2918,6 +2929,44 @@ export class AgentManager {
     return Boolean(agent.session.runManagedCompaction);
   }
 
+  // Codex owns the lifecycle events for its native /compact command. Run it
+  // between turns and never send slash-command text as a user prompt.
+  private scheduleCodexCompaction(agent: ActiveManagedAgent) {
+    const { session, id } = agent;
+    const used = agent.lastUsage?.contextWindowUsedTokens;
+    const due = () =>
+      reachedPaseoCompactionCeiling(agent.lastUsage, agent.metadata?.[COMPACTION_KEY]);
+    if (!used || !due() || agent.internal || !session.tryHandleOutOfBand) return;
+    setImmediate(() => {
+      void this.runForegroundMutation(id, async () => {
+        if (
+          this.agents.get(id) !== agent ||
+          agent.session !== session ||
+          agent.lifecycle !== "idle" ||
+          agent.pendingTurnClaim ||
+          agent.pendingPermissions.size ||
+          agent.activeForegroundTurnId ||
+          this.runs.hasRun(id) ||
+          this.conversationMutations.has(id) ||
+          this.cascadeDeletionFences.has(id)
+        )
+          return;
+        if (
+          !due() ||
+          used !== agent.lastUsage?.contextWindowUsedTokens ||
+          this.automaticCompactionSamples.get(session) === used
+        )
+          return;
+        const action = session.tryHandleOutOfBand?.("/compact");
+        if (!action) return;
+        this.automaticCompactionSamples.set(session, used);
+        await action.run({ emit: (event) => this.enqueueSessionEvent(id, event, session) });
+      }).catch((err) =>
+        this.logger.warn({ err, agentId: id }, "Codex automatic compaction skipped"),
+      );
+    });
+  }
+
   private settleLeadCompaction(
     agent: ActiveManagedAgent,
     turnId: string | undefined,
@@ -2928,13 +2977,15 @@ export class AgentManager {
       queued?.turnId === turnId && queued?.session === agent.session ? queued : null;
     if (requested) this.leadCompactionRequests.delete(agent.id);
     if (!completed || !turnId) return;
+    if (!requested && agent.provider === "codex" && !agent.session.runManagedCompaction)
+      return this.scheduleCodexCompaction(agent);
     const sessionId = agent.session.id ?? agent.session.describePersistence()?.sessionId;
     if (
       !requested &&
       (!sessionId ||
         !agent.session.runManagedCompaction ||
         !agent.session.canRunAutomaticCompaction ||
-        !reachedPaseoCompactionCeiling(agent.lastUsage))
+        !reachedPaseoCompactionCeiling(agent.lastUsage, agent.metadata?.[COMPACTION_KEY]))
     )
       return;
     const request = requested ?? { turnId, session: agent.session, sessionId };
@@ -2960,9 +3011,15 @@ export class AgentManager {
         if (compactionTargetChanged()) return;
         const used = summarizeLeadContext(agent.lastUsage).usedPct;
         if (requested) {
-          if (used !== null && used < 70 && !reachedPaseoCompactionCeiling(agent.lastUsage)) return;
+          if (
+            used !== null &&
+            used < 70 &&
+            !reachedPaseoCompactionCeiling(agent.lastUsage, agent.metadata?.[COMPACTION_KEY])
+          )
+            return;
         } else {
-          if (!reachedPaseoCompactionCeiling(agent.lastUsage)) return;
+          if (!reachedPaseoCompactionCeiling(agent.lastUsage, agent.metadata?.[COMPACTION_KEY]))
+            return;
           const sample = agent.lastUsage?.contextWindowUsedTokens;
           if (
             typeof sample !== "number" ||
@@ -2978,7 +3035,7 @@ export class AgentManager {
             agent.pendingPermissions.size > 0 ||
             this.cascadeDeletionFences.has(agent.id) ||
             this.conversationMutations.has(agent.id) ||
-            !reachedPaseoCompactionCeiling(agent.lastUsage) ||
+            !reachedPaseoCompactionCeiling(agent.lastUsage, agent.metadata?.[COMPACTION_KEY]) ||
             sample !== agent.lastUsage?.contextWindowUsedTokens;
           if (
             !(await request.session.canRunAutomaticCompaction?.()) ||
@@ -6179,6 +6236,12 @@ export class AgentManager {
       Object.hasOwn(patch, OWNER_PROJECT_LEAD_LINKS_KEY)
     )
       throw new Error("Use owner project lead controls to change supervision links.");
+    if (
+      Object.hasOwn(patch, COMPACTION_KEY) &&
+      patch[COMPACTION_KEY] !== null &&
+      compactionSetting(patch[COMPACTION_KEY]) === undefined
+    )
+      throw Error("Invalid session compaction threshold");
     if (Object.hasOwn(patch, "paseo.coordination-role"))
       throw new Error("Use owner controls to change a session's coordination role.");
     if (Object.hasOwn(patch, LEAD_OBJECTIVE_KEY))
@@ -6189,6 +6252,10 @@ export class AgentManager {
       const liveAgent = this.agents.get(agentId);
       if (liveAgent) {
         liveAgent.metadata = applyRecordPatch<JsonValue>(liveAgent.metadata, patch);
+        if (Object.hasOwn(patch, COMPACTION_KEY))
+          liveAgent.session?.setCompactionThreshold?.(
+            compactionSetting(liveAgent.metadata[COMPACTION_KEY]),
+          );
         this.touchUpdatedAt(liveAgent);
         await this.persistSnapshot(liveAgent);
         this.emitState(liveAgent, { persist: false });
@@ -13748,6 +13815,7 @@ export class AgentManager {
     const launchContext: AgentLaunchContext = {
       agentId,
       ...imageContext(),
+      ...reviewContext(opening),
       wrap,
       ...pluginPromptContext(appendSystemPrompt),
       mcpServers,
@@ -13840,7 +13908,12 @@ export class AgentManager {
         throw new Error(`MCP server '${name}' from plugin ${owner} collides with ${existingOwner}`);
       }
     }
-    launchConfig = { ...launchConfig, pluginAppendSystemPrompt: launchContext.appendSystemPrompt };
+    launchConfig = {
+      ...launchConfig,
+      projectAutoReview: launchContext.projectAutoReview,
+      compactionThreshold: launchContext.compactionThreshold,
+      pluginAppendSystemPrompt: launchContext.appendSystemPrompt,
+    };
     const merged =
       Object.keys(launchContext.mcpServers ?? {}).length > 0 ||
       Object.keys(commonServers).length > 0

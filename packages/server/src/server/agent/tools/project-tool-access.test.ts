@@ -1,3 +1,4 @@
+import { inheritsProjectReview } from "../project-worker-delegation.js";
 import { expect, test } from "vitest";
 import type { AgentPermissionRequest } from "../agent-sdk-types.js";
 import { markBoundedCodexProjectPlan } from "../runtime-mcp-config.js";
@@ -95,4 +96,18 @@ test("direct local archive survives project and workspace retirement without gra
   ).toBe(false);
   agent.lifecycle = "closed";
   expect(await access.canManage(worker, "archive")).toBe(false);
+});
+
+test("only an automatic parent passes the project reviewer preference", () => {
+  expect(inheritsProjectReview({ provider: "claude", currentModeId: "auto" })).toBe(true);
+  expect(inheritsProjectReview({ provider: "codex", currentModeId: "auto-review" })).toBe(true);
+  expect(inheritsProjectReview({ provider: "codex", currentModeId: "auto" })).toBe(false);
+  expect(inheritsProjectReview({ provider: "claude", currentModeId: "default" })).toBe(false);
+  expect(
+    inheritsProjectReview({
+      provider: "codex",
+      currentModeId: "project-write",
+      labels: { "paseo.project-auto-review": "true" },
+    }),
+  ).toBe(true);
 });

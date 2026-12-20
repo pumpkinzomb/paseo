@@ -21,3 +21,19 @@ export function allowsProjectWorker(
 ): boolean {
   return Boolean(roles && Object.hasOwn(roles, projectId) && roles[projectId] === true);
 }
+
+export function inheritsProjectReview(
+  parent?: {
+    provider: string;
+    currentModeId?: string | null;
+    labels?: Record<string, string>;
+  } | null,
+) {
+  if (parent?.provider === "claude") return parent.currentModeId === "auto";
+  return (
+    parent?.provider === "codex" &&
+    (parent.currentModeId === "auto-review" ||
+      (parent.currentModeId === PROJECT_WORKER_MODE &&
+        parent.labels?.["paseo.project-auto-review"] === "true"))
+  );
+}

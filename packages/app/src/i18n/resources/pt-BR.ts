@@ -2907,6 +2907,11 @@ export const ptBR: TranslationResources = {
     dismiss: "Dispensar",
   },
   contextWindow: {
+    autoCompact: "Compactação automática",
+    defaultLimit: "Padrão",
+    nativeLimit: "Padrão do provedor",
+    saveFailed: "Não foi possível salvar. Tente novamente.",
+
     noData: "Sem dados de contexto",
     accessibilityNoData: "Janela de contexto: sem dados de contexto",
     title: "Janela de contexto",

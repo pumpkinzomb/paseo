@@ -21996,7 +21996,9 @@ test("native avatar binds exact opt-in socket and call without a fake turn, hide
 const automaticCompactionCases = [
   [1_000_000, 499_999, true, "turn_completed", 0],
   [1_000_000, 500_000, true, "turn_completed", 1],
-  [500_000, 500_000, true, "turn_completed", 0],
+  [500_000, 256_000, true, "turn_completed", 1],
+  [300_000, 255_999, true, "turn_completed", 0],
+  [256_000, 256_000, true, "turn_completed", 0],
   [1_000_000, 530_000, false, "turn_completed", 0],
   [1_000_000, 530_000, true, "turn_canceled", 0],
 ] as const;
@@ -22009,7 +22011,7 @@ test.each(
     ),
   ),
 )(
-  "500k automatic compaction keeps %s native context: %s %s %s %s",
+  "automatic compaction keeps %s native context: %s %s %s %s",
   async (provider, max, used, enabled, terminal, expected) => {
     const cwd = mkdtempSync(join(tmpdir(), "agent-compaction-ceiling-"));
     const compact = vi.fn(async () => {});

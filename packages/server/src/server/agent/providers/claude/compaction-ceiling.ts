@@ -29,13 +29,14 @@ function hasCompactionChoice(settings: JsonMap): boolean {
  * a global process/user setting or a rewritten model context window. */
 export async function resolveClaudeCompactionCeiling(input: {
   maxTokens: number | undefined;
+  threshold?: number;
   env: Record<string, string>;
   cwd: string;
   loadFilesystemSettings: boolean;
   settings: unknown;
   extraArgs: Record<string, unknown> | undefined;
 }): Promise<number | undefined> {
-  const ceiling = paseoCompactionCeiling(input.maxTokens);
+  const ceiling = paseoCompactionCeiling(input.maxTokens, input.threshold);
   if (
     !ceiling ||
     compactionEnv.some((key) => Object.hasOwn(input.env, key)) ||
@@ -44,8 +45,7 @@ export async function resolveClaudeCompactionCeiling(input: {
     input.env.CLAUDE_CODE_USE_BEDROCK === "1" ||
     input.env.CLAUDE_CODE_USE_VERTEX === "1" ||
     input.env.CLAUDE_CODE_USE_FOUNDRY === "1" ||
-    Object.hasOwn(input.extraArgs ?? {}, "autocompact") ||
-    Object.hasOwn(input.extraArgs ?? {}, "settings") ||
+    ["autocompact", "settings"].some((key) => Object.hasOwn(input.extraArgs ?? {}, key)) ||
     typeof input.settings === "string" ||
     hasCompactionChoice(object(input.settings) ?? {})
   )

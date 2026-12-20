@@ -183,6 +183,7 @@ test("only authenticated daemon-injected Paseo discovery tools get the built-in 
   ])
     expect(isRuntimePaseoDiscoveryTool(config, "paseo", tool)).toBe(true);
   for (const tool of [
+    "session_compaction",
     "set_session_model",
     "update_agent",
     "archive_workspace",
@@ -376,6 +377,7 @@ const BUILTIN_APPROVAL_MATRIX = {
     "send_agent_prompt",
     "start_delegated_workspace_script",
     "list_terminals",
+    "session_compaction",
     "set_session_model",
     "update_agent",
     "update_delegated_remote_agent",

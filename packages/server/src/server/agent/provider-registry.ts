@@ -443,6 +443,7 @@ function bindRuntimeControls(inner: AgentSession) {
     stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
     close: () => inner.close(),
     canStopRuntime: inner.canStopRuntime?.bind(inner),
+    setCompactionThreshold: inner.setCompactionThreshold?.bind(inner),
     runManagedCompaction: inner.runManagedCompaction?.bind(inner),
     canRunAutomaticCompaction: inner.canRunAutomaticCompaction?.bind(inner),
     hasPendingWakeup: inner.hasPendingWakeup?.bind(inner),

@@ -2942,6 +2942,11 @@ export const fr: TranslationResources = {
     dismiss: "Ignorer",
   },
   contextWindow: {
+    autoCompact: "Compression automatique",
+    defaultLimit: "Par défaut",
+    nativeLimit: "Selon le fournisseur",
+    saveFailed: "Échec de l’enregistrement. Réessayez.",
+
     noData: "Aucune donnée de contexte",
     accessibilityNoData: "Fenêtre de contexte : aucune donnée de contexte",
     title: "Fenêtre de contexte",

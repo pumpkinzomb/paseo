@@ -3503,6 +3503,11 @@ class ClaudeAgentSession implements AgentSession {
     this.persistence = null;
   }
 
+  setCompactionThreshold(value: number | undefined) {
+    if (this.config.compactionThreshold === value) return;
+    this.config.compactionThreshold = value;
+    this.queryRestartNeeded = true;
+  }
   async setModel(modelId: string | null): Promise<{ model: string | null }> {
     const normalizedModelId =
       typeof modelId === "string" && modelId.trim().length > 0 ? modelId.trim() : null;
@@ -5095,6 +5100,7 @@ class ClaudeAgentSession implements AgentSession {
     const compactionCeiling = disableAllHooks
       ? undefined
       : await resolveClaudeCompactionCeiling({
+          threshold: this.config.compactionThreshold,
           maxTokens: getClaudeContextWindowMaxTokens(this.config.model),
           env: this.harnessEnvironment,
           cwd: this.config.cwd,

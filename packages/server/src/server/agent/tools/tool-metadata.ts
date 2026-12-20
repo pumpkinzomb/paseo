@@ -205,6 +205,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.write",
   },
+  session_compaction: {
+    runtimeApproval: "daemon_authorized_collaboration",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
   set_session_model: {
     runtimeApproval: "daemon_authorized_collaboration",
     group: "orchestration",

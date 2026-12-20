@@ -2920,6 +2920,11 @@ export const ru: TranslationResources = {
     dismiss: "Закрыть",
   },
   contextWindow: {
+    autoCompact: "Автосжатие",
+    defaultLimit: "По умолчанию",
+    nativeLimit: "По настройкам провайдера",
+    saveFailed: "Не удалось сохранить. Повторите попытку.",
+
     noData: "Нет данных о контексте",
     accessibilityNoData: "Контекстное окно: нет данных о контексте",
     title: "Контекстное окно",

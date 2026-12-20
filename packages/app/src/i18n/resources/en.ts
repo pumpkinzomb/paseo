@@ -2999,6 +2999,11 @@ export const en = {
     dismiss: "Dismiss",
   },
   contextWindow: {
+    autoCompact: "Auto-compact",
+    defaultLimit: "Default",
+    nativeLimit: "Provider default",
+    saveFailed: "Could not save. Try again.",
+
     noData: "No context data",
     accessibilityNoData: "Context window: No context data",
     title: "Context window",

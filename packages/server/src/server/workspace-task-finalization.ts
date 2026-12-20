@@ -1,3 +1,4 @@
+import { inspectTaskArtifacts } from "@getpaseo/plugin/server";
 import { outputSnapshot } from "./task-output-review.js";
 import { viteOutput } from "./task-vite-output.js";
 import { cargoCache } from "./task-build-output.js";
@@ -538,7 +539,6 @@ function knownTaskRoot(name: string, nekoProject: boolean) {
     (nekoProject &&
       [
         ".lab/",
-        ".paseo-task-artifacts/",
         "packages/app/.expo/",
         "packages/app/.vitest-screenshots/",
         "packages/desktop/electron-builder.local.cjs",
@@ -564,8 +564,23 @@ async function approvedInventory(
   return true;
 }
 
+async function ownedArtifacts(root: string, workspaceId: string, entry: string) {
+  if (entry !== "!! .paseo-task-artifacts/" && entry !== "?? .paseo-task-artifacts/") return false;
+  const directory = await inspectTaskArtifacts({ cwd: root, workspaceId });
+  if (!directory || (await readdir(path.dirname(directory))).length !== 1)
+    throw Error("Task artifacts have missing or mixed ownership");
+  return true;
+}
+
+function isManagedReceipt(entry: string) {
+  return (
+    entry.slice(3) === ".managed-dependencies.json" &&
+    (entry.startsWith("?? ") || entry.startsWith("!! "))
+  );
+}
 async function disposableRoots(
   root: string,
+  workspaceId: string,
   validateReceipt?: (root: string) => Promise<string>,
   preparation?: ManagedDependencyPreparation,
   validateScratch?: (root: string) => Promise<void>,
@@ -615,16 +630,17 @@ async function disposableRoots(
     return value;
   };
   for (const entry of output.split("\0").filter(Boolean)) {
-    if (
-      entry.slice(3) === ".managed-dependencies.json" &&
-      (entry.startsWith("?? ") || entry.startsWith("!! "))
-    ) {
+    if (isManagedReceipt(entry)) {
       managedDependencyReceiptDigest = await validatedManagedReceiptFingerprint(
         root,
         validateReceipt,
         native,
       );
       roots.push(".managed-dependencies.json");
+      continue;
+    }
+    if (await ownedArtifacts(root, workspaceId, entry)) {
+      roots.push(".paseo-task-artifacts/");
       continue;
     }
     if (entry === "?? paseo.json") {
@@ -1013,6 +1029,7 @@ export class WorkspaceTaskFinalizer {
       await labIdentity(record, this.deps.validateManagedDependencyReceipt);
       const disposable = await disposableRoots(
         task.root,
+        record.workspaceId,
         this.deps.validateManagedDependencyReceipt,
         record.managedDependencyPreparation,
         this.deps.validateFailedDependencyScratch,
@@ -1084,6 +1101,7 @@ export class WorkspaceTaskFinalizer {
         const stat = await labIdentity(record, this.deps.validateManagedDependencyReceipt);
         const disposable = await disposableRoots(
           record.worktreeRoot,
+          record.workspaceId,
           this.deps.validateManagedDependencyReceipt,
           record.managedDependencyPreparation,
           this.deps.validateFailedDependencyScratch,
@@ -1257,6 +1275,7 @@ export class WorkspaceTaskFinalizer {
     try {
       await disposableRoots(
         intent.task.root,
+        record.workspaceId,
         this.deps.validateManagedDependencyReceipt,
         record.managedDependencyPreparation,
         this.deps.validateFailedDependencyScratch,
@@ -1829,6 +1848,7 @@ export class WorkspaceTaskFinalizer {
         if (intent.inventoryPending) {
           const inventory = await disposableRoots(
             frozen.root,
+            record.workspaceId,
             this.deps.validateManagedDependencyReceipt,
             record.managedDependencyPreparation,
             this.deps.validateFailedDependencyScratch,

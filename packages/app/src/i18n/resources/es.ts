@@ -2925,6 +2925,11 @@ export const es: TranslationResources = {
     dismiss: "Despedir",
   },
   contextWindow: {
+    autoCompact: "Compactación automática",
+    defaultLimit: "Predeterminado",
+    nativeLimit: "Según proveedor",
+    saveFailed: "No se pudo guardar. Inténtalo de nuevo.",
+
     noData: "No hay datos de contexto",
     accessibilityNoData: "Ventana de contexto: No hay datos de contexto",
     title: "ventana contextual",

@@ -1,6 +1,6 @@
 import { promisify } from "util";
 import { constants as fsConstants, type Dirent, realpath } from "fs";
-import { copyFile, mkdir, readdir, rm, rmdir, stat } from "fs/promises";
+import { copyFile, lstat, mkdir, readdir, rm, rmdir, stat } from "fs/promises";
 import { join, basename, dirname, isAbsolute, resolve, sep } from "path";
 import net from "node:net";
 import { createHash } from "node:crypto";
@@ -949,6 +949,17 @@ export async function seedPaseoConfigFile(options: {
 }): Promise<void> {
   const sourceConfigPath = join(options.sourceCwd, "paseo.json");
   const targetConfigPath = join(options.targetCwd, "paseo.json");
+  const source = await lstat(sourceConfigPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!source?.isFile()) return;
+  // A tracked file belongs to its commit. Seeding it into an older checkout
+  // leaves an untracked file that even a later fast-forward cannot replace.
+  const tracked = await runGitCommand(["ls-files", "--cached", "--", "paseo.json"], {
+    cwd: options.sourceCwd,
+  });
+  if (tracked.stdout.trim()) return;
   await copyFile(sourceConfigPath, targetConfigPath, fsConstants.COPYFILE_EXCL).catch((error) => {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== "EEXIST" && code !== "ENOENT") throw error;

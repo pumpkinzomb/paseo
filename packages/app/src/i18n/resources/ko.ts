@@ -2993,6 +2993,11 @@ export const ko: TranslationResources = {
     dismiss: "닫기",
   },
   contextWindow: {
+    autoCompact: "자동 압축",
+    defaultLimit: "기본",
+    nativeLimit: "모델 기본값",
+    saveFailed: "저장하지 못했어요. 다시 시도해 주세요.",
+
     noData: "컨텍스트 데이터 없음",
     accessibilityNoData: "컨텍스트 창: 컨텍스트 데이터 없음",
     title: "컨텍스트 윈도우",

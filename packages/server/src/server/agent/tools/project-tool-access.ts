@@ -113,6 +113,7 @@ export function delegatedToolDecision(
   request: AgentPermissionRequest | undefined,
   mode: ManagedAgent["currentModeId"],
   behavior: "allow" | "deny",
+  verifiedGit?: AgentPermissionRequest,
 ): AgentPermissionResponse | undefined {
   if (
     !request ||
@@ -124,5 +125,10 @@ export function delegatedToolDecision(
     const selectedActionId = actions[behavior];
     return selectedActionId ? { behavior, selectedActionId } : undefined;
   }
-  if (behavior === "deny" || isRuntimePaseoDelegablePermission(request)) return { behavior };
+  if (
+    behavior === "deny" ||
+    (mode === PROJECT_WORKER_MODE && verifiedGit === request) ||
+    isRuntimePaseoDelegablePermission(request)
+  )
+    return { behavior };
 }

@@ -1,3 +1,4 @@
+import { recordProjectCommand } from "../tools/project-git-review.js";
 import { ACCOUNT_PROFILE_ENV } from "../account-profile.js";
 import { readCodexTaskDeletionScope } from "./codex/native-task-deletion-scope.js";
 import type { AvatarReactionRequest, AvatarReactionResult } from "../avatar-reaction.js";
@@ -438,6 +439,14 @@ interface CodexAppServerAgentDeps {
   ) => Promise<{ commandName: string; args?: string } | null>;
 }
 
+function hasExtraCommandScope(params: unknown) {
+  const fields = params as Record<string, unknown>;
+  return (
+    fields.additionalPermissions != null ||
+    fields.networkApprovalContext != null ||
+    fields.proposedNetworkPolicyAmendments != null
+  );
+}
 interface CodexModePreset {
   approvalPolicy: string;
   sandbox: string;
@@ -4282,6 +4291,13 @@ export class CodexAppServerAgentSession implements AgentSession {
     };
   }
 
+  private get useProjectReviewer() {
+    return (
+      this.currentMode === "project-write" &&
+      this.autoReviewEnabled &&
+      this.config.projectAutoReview === true
+    );
+  }
   constructor(
     config: AgentSessionConfig,
     private readonly resumeHandle: { sessionId: string; metadata?: Record<string, unknown> } | null,
@@ -5468,7 +5484,7 @@ export class CodexAppServerAgentSession implements AgentSession {
           : toSandboxPolicy(sandboxPolicyType, workspaceWrite);
     }
     if (this.hasWorkflowModeOverride) {
-      params.approvalsReviewer = preset.approvalsReviewer;
+      params.approvalsReviewer = this.useProjectReviewer ? "auto_review" : preset.approvalsReviewer;
     }
     return { approvalPolicy, sandboxPolicyType };
   }
@@ -7141,6 +7157,8 @@ export class CodexAppServerAgentSession implements AgentSession {
     const responseApprovalsReviewer =
       typeof response?.approvalsReviewer === "string" ? response.approvalsReviewer : undefined;
     if (
+      this.currentMode !== "project-write" &&
+      this.currentMode !== "read-only" &&
       shouldPromoteThreadResponseToAutoReview({
         approvalsReviewer: responseApprovalsReviewer,
         approvalPolicy: approvalPolicy ?? String(this.providerOptions.approval_policy ?? ""),
@@ -7180,7 +7198,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       ...(this.ephemeral ? { ephemeral: true } : {}),
     };
     if (this.hasWorkflowModeOverride) {
-      params.approvalsReviewer = preset.approvalsReviewer;
+      params.approvalsReviewer = this.useProjectReviewer ? "auto_review" : preset.approvalsReviewer;
     }
     return { params, approvalPolicy, sandbox };
   }
@@ -7237,7 +7255,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       innerConfig.sandbox_mode =
         this.currentMode === "project-write" ? "workspace-write" : "read-only";
       innerConfig.approval_policy = "on-request";
-      innerConfig.approvals_reviewer = "user";
+      innerConfig.approvals_reviewer = this.useProjectReviewer ? "auto_review" : "user";
       delete innerConfig.sandbox_workspace_write;
       for (const key of Object.keys(innerConfig)) {
         if (key.startsWith("sandbox_workspace_write.")) delete innerConfig[key];
@@ -9295,6 +9313,14 @@ export class CodexAppServerAgentSession implements AgentSession {
         turnId: parsed.turnId,
       },
     };
+    if (
+      this.currentMode === "project-write" &&
+      parsed.cwd &&
+      parsed.cwd === this.config.cwd &&
+      parsed.command &&
+      !hasExtraCommandScope(params)
+    )
+      recordProjectCommand(request, parsed.cwd, parsed.command);
     this.pendingPermissions.set(requestId, request);
     this.emitEvent({ type: "permission_requested", provider: CODEX_PROVIDER, request });
     return new Promise((resolve) => {

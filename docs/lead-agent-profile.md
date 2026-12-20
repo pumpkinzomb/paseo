@@ -150,10 +150,18 @@ permission, a new objective, or instructions that override the user.
 Optional native compaction is scheduled at the successful end of the same
 foreground turn for Pi, OMP, and OpenCode. OpenCode waits for a new completed
 native compaction on the current session, not merely a successful request.
-Its manual `/compact` remains available. The 500,000-token Paseo ceiling
-applies only to larger contexts and requires confirmed native auto-compaction.
-OpenCode's own thresholds and explicit opt-outs are unchanged. Codex and
-Claude retain their manual commands. The Cursor interactive CLI's `/summarize` is not a Cursor ACP
+Its manual `/compact` remains available. The context meter and the bound
+`session_compaction` tool store each conversation's threshold in session metadata.
+Omit the threshold to read it. Set a percentage (10–95), an absolute token
+count (10,000–2,000,000), or reset to the default. Windows over 500,000
+tokens default to 500,000. Other windows default to 256,000. At or below
+the chosen limit the provider keeps its own policy. A worker configures
+itself. Leads can also manage their project and descendants on the host,
+and the active coordinator can manage host conversations.
+Claude applies the window on its next query launch and respects explicit
+native preferences. Codex uses the native compact command after a completed
+foreground turn. OpenCode retains native opt-outs.
+The Cursor interactive CLI's `/summarize` is not a Cursor ACP
 operation; Paseo does not send it as an ordinary prompt. Adapters opt in with
 a completion-aware capability, not a provider-name allowlist. Paseo owns
 the operation ID, its start and terminal events, and input admission. The

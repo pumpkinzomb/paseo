@@ -1,3 +1,9 @@
+import {
+  COMPACTION_KEY,
+  compactionSetting,
+  paseoCompactionCeiling,
+} from "../context-compaction-policy.js";
+import { reviewedProjectGit } from "./project-git-review.js";
 import { windowInput, windowAssist } from "./window-assist.js";
 import {
   localWorkflowToolSchema,
@@ -247,6 +253,7 @@ import { isPaseoToolEnabled } from "../paseo-tool-policy.js";
 import { assertManagedAgentMutation, createAgentCallerPolicy } from "../agent-caller-policy.js";
 import {
   allowsProjectWorker,
+  inheritsProjectReview,
   PROJECT_WORKER_MODE,
   requestsProjectWorkerMode,
 } from "../project-worker-delegation.js";
@@ -1943,6 +1950,13 @@ function createToolCatalog(
     pipelineTask: PipelineTaskSchema.optional().describe(
       "Required only for pipeline/auto. Give stage and scope, highRisk for security, schema, data or deployment changes, failedAttempts for the same issue, and diff counts for verify. Do small work yourself.",
     ),
+    taskBase: z
+      .string()
+      .regex(/^(?:main|[a-f0-9]{8,64})$/)
+      .optional()
+      .describe(
+        "For a new development worker only. Pass main for local main, or the exact local commit ID (at least 8 hex digits) for a handoff. Omit to continue from the selected checkout. Never ask workers to reset or merge just to reach the starting commit.",
+      ),
     taskKind: z
       .enum(["development", "read-only"])
       .optional()
@@ -4400,6 +4414,25 @@ function createToolCatalog(
     if (route.role !== "worker" && !args.readWorkspace) args.background ??= true;
   }
 
+  function validateTaskBase(resolvedArgs: ResolvedCreateAgentToolArgs) {
+    const { parsedArgs } = resolvedArgs;
+    if (
+      parsedArgs.taskBase &&
+      (!callerAgentId ||
+        resolvedArgs.detached ||
+        parsedArgs.taskKind === "read-only" ||
+        !resolvedArgs.workspaceId)
+    )
+      throw new PaseoToolInputError("taskBase requires a new isolated development worker");
+  }
+  function workerReviewLabels(mode?: string, requested?: string): Record<string, string> {
+    return access.bound &&
+      mode === PROJECT_WORKER_MODE &&
+      (!requested || requested === PROJECT_WORKER_MODE) &&
+      inheritsProjectReview(resolveCallerAgent())
+      ? { "paseo.project-auto-review": "true" }
+      : {};
+  }
   async function createResolvedAgent(
     resolvedArgs: ResolvedCreateAgentToolArgs,
     verifyPreviousWorker?: () => Promise<void>,
@@ -4576,6 +4609,7 @@ function createToolCatalog(
         providerOptions: parsedArgs.settings?.features,
         labels: {
           ...parsedArgs.labels,
+          ...workerReviewLabels(workerMode, parsedArgs.settings?.modeId),
           ...(callerAgentId && !resolvedArgs.detached && options.serverId
             ? { "paseo.parent-server-id": options.serverId }
             : {}),
@@ -4671,6 +4705,7 @@ function createToolCatalog(
   ) {
     const { parsedArgs } = resolvedArgs;
     const caller = resolveCallerAgent();
+    validateTaskBase(resolvedArgs);
     const sourceWorkspace = resolvedArgs.workspaceId
       ? await options.workspaceRegistry?.get(resolvedArgs.workspaceId)
       : undefined;
@@ -4686,7 +4721,7 @@ function createToolCatalog(
           {
             source: { cwd: sourceCwd, workspaceId: resolvedArgs.workspaceId },
             isSubagent: Boolean(callerAgentId && !resolvedArgs.detached),
-            taskKind: parsedArgs.taskKind,
+            taskKind: parsedArgs.taskBase ? "development" : parsedArgs.taskKind,
             lockedCwd:
               callerContext?.allowCustomCwd === false ? sourceCwd : callerContext?.lockedCwd,
           },
@@ -4703,7 +4738,7 @@ function createToolCatalog(
               parent: caller,
               unattended: false,
             });
-            const refName = await delegationRef(source.cwd);
+            const refName = await delegationRef(source.cwd, parsedArgs.taskBase);
             const result = await createPaseoWorktreeCommand(
               {
                 paseoHome: options.paseoHome,
@@ -5990,6 +6025,94 @@ function createToolCatalog(
   }
 
   if (scope === "agent" && callerAgentId && options.agentCallerBound) {
+    const requireCompactionRole = async (
+      caller: NonNullable<ReturnType<typeof resolveCallerAgent>>,
+      target: {
+        id: string;
+        labels: Record<string, string>;
+        workspaceId?: string;
+        background?: boolean;
+      },
+    ) => {
+      const id = target.id;
+      if (id !== caller.id) {
+        const coordinator =
+          options.paseoHome && (await isActiveCoordinator(options.paseoHome, caller.id));
+        const role = caller.metadata?.["paseo.coordination-role"];
+        const lead = role === "lead" || (role !== "worker" && isIndependentLead(caller));
+        if (
+          !coordinator &&
+          !(
+            lead &&
+            ((await access.canManage(target, "archive")) ||
+              (await callerPolicy.isDescendant({ agentId: id, labels: target.labels })))
+          )
+        )
+          throw new PaseoToolInputError("Workers can only configure their own session");
+      }
+    };
+    const compactionTarget = async (id: string, signal?: AbortSignal) => {
+      const caller = resolveCallerAgent();
+      if (!caller?.session || !access.bound || signal?.aborted)
+        throw new PaseoToolInputError("An active bound session is required");
+      const target = agentManager.getAgent(id) ?? (await agentStorage.get(id));
+      if (
+        !target ||
+        target.internal ||
+        ("archivedAt" in target && target.archivedAt) ||
+        target.background
+      )
+        throw new PaseoToolInputError("Select an active conversation");
+      await requireCompactionRole(caller, target);
+      if (agentManager.getAgent(callerAgentId)?.session !== caller.session || signal?.aborted)
+        throw new PaseoToolInputError("Caller changed");
+      if (!["codex", "claude", "opencode"].includes(target.provider))
+        throw new PaseoToolInputError("Native session compaction unavailable for this provider");
+      return target;
+    };
+    const describeThreshold = (setting?: number) => {
+      if (setting === undefined) return "default";
+      return setting < 100 ? { percent: setting } : { tokens: setting };
+    };
+    registerTool(
+      "session_compaction",
+      {
+        title: "Session automatic compaction",
+        description:
+          "Read the current session threshold by omitting threshold. Set {percent:50}, {tokens:400000} or {reset:true}. Leads may target managed sessions on this host by agentId. Workers may only configure themselves. Provider limits and explicit native preferences still apply.",
+        inputSchema: z.strictObject({
+          agentId: AGENT_ID_INPUT_SCHEMA.optional(),
+          threshold: z
+            .union([
+              z.strictObject({ percent: z.number().int().min(10).max(95) }),
+              z.strictObject({ tokens: z.number().int().min(10000).max(2000000) }),
+              z.strictObject({ reset: z.literal(true) }),
+            ])
+            .optional(),
+        }),
+      },
+      async ({ agentId, threshold }, ctx) => {
+        const id = agentId ? await resolveToolAgentId(agentId) : callerAgentId;
+        const target = await compactionTarget(id, ctx.signal);
+        const data = threshold
+          ? await agentManager.setMetadata(id, {
+              [COMPACTION_KEY]: threshold.tokens ?? threshold.percent ?? null,
+            })
+          : target.metadata;
+        const setting = compactionSetting(data?.[COMPACTION_KEY]);
+        const max = agentManager.getAgent(id)?.lastUsage?.contextWindowMaxTokens;
+        const result = {
+          agentId: id,
+          provider: target.provider,
+          threshold: describeThreshold(setting),
+          effectiveTokens: paseoCompactionCeiling(max, setting) ?? null,
+        };
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+          structuredContent: ensureValidJson(result),
+        };
+      },
+    );
     registerTool(
       "set_session_model",
       {
@@ -6064,6 +6187,7 @@ function createToolCatalog(
       },
     );
   } else {
+    builtinNames.add("session_compaction");
     builtinNames.add("set_session_model");
     builtinNames.add("set_session_coordination_role");
   }
@@ -8176,7 +8300,15 @@ function createToolCatalog(
         const payload = toAgentPayload(target);
         for (const request of payload.pendingPermissions) {
           const live = target.pendingPermissions.get(request.id);
-          if (!legacy && !delegatedToolDecision(live, target.currentModeId, "allow")) continue;
+          if (!legacy) {
+            const verified = await reviewedProjectGit(live, target, options.workspaceRegistry);
+            if (!delegatedToolDecision(live, target.currentModeId, "allow", verified)) continue;
+            if (
+              verified &&
+              (await reviewTarget(candidate.id))?.pendingPermissions.get(request.id) !== verified
+            )
+              continue;
+          }
           const actions = live && linkedLeadToolReview(live);
           permissions.push({
             agentId: target.id,
@@ -8228,10 +8360,17 @@ function createToolCatalog(
     await agentManager.withProjectLeadLinkSnapshot(async () => {
       const pending = agentManager.getAgent(agentId)?.pendingPermissions.get(requestId);
       if (!pending) throw unavailableLocalReview();
+      const previous = agentManager.getAgent(agentId);
+      if (!previous) throw unavailableLocalReview();
+      const verified = await reviewedProjectGit(pending, previous, options.workspaceRegistry);
       const target = await reviewTarget(agentId);
-      if (!target || target.pendingPermissions.get(requestId) !== pending)
+      if (
+        !target ||
+        target.session !== previous.session ||
+        target.pendingPermissions.get(requestId) !== pending
+      )
         throw unavailableLocalReview();
-      const response = delegatedToolDecision(pending, target.currentModeId, decision);
+      const response = delegatedToolDecision(pending, target.currentModeId, decision, verified);
       if (!response) throw unavailableLocalReview();
       await respondToAgentPermission({
         agentManager,

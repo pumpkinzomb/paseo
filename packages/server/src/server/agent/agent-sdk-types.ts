@@ -787,6 +787,9 @@ export class RewindAppliedError extends Error {
 }
 
 export interface AgentSessionConfig {
+  /** Host-selected reviewer only. Does not change sandbox access. */
+  projectAutoReview?: boolean;
+  compactionThreshold?: number;
   provider: AgentProvider;
   cwd: string;
   /**
@@ -825,6 +828,9 @@ export interface AgentImageStore {
 }
 
 export interface AgentLaunchContext {
+  /** Host-selected reviewer only. Does not change sandbox access. */
+  projectAutoReview?: boolean;
+  compactionThreshold?: number;
   /** Runtime-only storage capability for a daemon-owned conversation workspace. */
   images?: AgentImageStore;
   /** Launch-only instructions contributed by plugins. */
@@ -1010,6 +1016,7 @@ export interface AgentSession {
    * An optional additional veto: missing methods use daemon baseline eligibility;
    * implemented checks that reject or return false keep the runtime resident. */
   canStopRuntime?(): Promise<boolean>;
+  setCompactionThreshold?(value: number | undefined): void;
   runManagedCompaction?(): Promise<void>;
   canRunAutomaticCompaction?(): Promise<boolean>;
   /** Optional exact native evidence; no support is inferred from an ordinary interrupt. */

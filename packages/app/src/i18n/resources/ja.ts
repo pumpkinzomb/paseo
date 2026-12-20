@@ -2900,6 +2900,11 @@ export const ja: TranslationResources = {
     dismiss: "閉じる",
   },
   contextWindow: {
+    autoCompact: "自動圧縮",
+    defaultLimit: "既定",
+    nativeLimit: "プロバイダーの既定値",
+    saveFailed: "保存できませんでした。再試行してください。",
+
     noData: "コンテキストデータがありません",
     accessibilityNoData: "コンテキストウィンドウ：コンテキストデータがありません",
     title: "コンテキストウィンドウ",

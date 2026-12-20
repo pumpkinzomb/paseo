@@ -286,6 +286,14 @@ export const PASEO_TOOL_CATALOG = {
     completedLabel: "Acknowledged worker outcome",
     detail: { inputOrder: ["outcomeId"] },
   },
+  session_compaction: {
+    label: "Session auto-compaction",
+    completedLabel: "Session auto-compaction",
+    detail: {
+      inputOrder: ["agentId", "threshold"],
+      outputFields: ["threshold", "effectiveTokens"],
+    },
+  },
   set_session_model: {
     label: "Change session model",
     completedLabel: "Changed session model",
