@@ -279,6 +279,7 @@ test.each(["cursor", "claude", "codex", "muse"] as const)(
     const tools = runtimePaseoApprovalTools(config, "agent");
     for (const name of [
       "list_heartbeats",
+      "pause_heartbeat",
       "list_project_lead_requests",
       "get_home_lead_report_status",
       "list_linked_lead_reports",
@@ -309,7 +310,6 @@ test.each(["cursor", "claude", "codex", "muse"] as const)(
       "delete_schedule",
       "update_schedule",
       "create_heartbeat",
-      "pause_heartbeat",
       "resume_heartbeat",
       "delete_heartbeat",
       "review_project_retrospective",
@@ -351,6 +351,7 @@ const BUILTIN_APPROVAL_MATRIX = {
     "inspect_workspace_files",
     "list_agents",
     "list_heartbeats",
+    "pause_heartbeat",
     "list_hosts",
     "list_linked_lead_reports",
     "list_management_outcomes",
@@ -428,7 +429,6 @@ const BUILTIN_APPROVAL_MATRIX = {
     "kill_agent",
     "kill_terminal",
     "manage_local_workflow",
-    "pause_heartbeat",
     "pause_schedule",
     "react_to_current_user_message",
     "rename_workspace",

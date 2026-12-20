@@ -80,7 +80,24 @@ function buildScheduleFireBody(schedule: StoredSchedule, runId: string): string 
   const heading = schedule.name
     ? `Schedule "${schedule.name}" fired (id=${schedule.id}, run=${runId}).`
     : `Schedule fired (id=${schedule.id}, run=${runId}).`;
-  return `${heading}\n${schedule.prompt}`;
+  const current = schedule.runs.find((run) => run.id === runId);
+  const recent = schedule.runs
+    .filter((run) => run.id !== runId)
+    .slice(-3)
+    .map(({ scheduledFor, startedAt, status }) => ({ scheduledFor, startedAt, status }));
+  return [
+    heading,
+    JSON.stringify({
+      cadence: schedule.cadence,
+      scheduledFor: current?.scheduledFor,
+      manual: current?.manual ?? false,
+      startedAt: current?.startedAt,
+      nextRunAt: schedule.nextRunAt,
+      recent,
+    }),
+    "Check this wake against the cadence, recent deliveries and your conversation BEFORE doing any work. Distinct run IDs do not prove distinct slots. If repeated or unexpectedly frequent, immediately call pause_heartbeat with this schedule ID without waiting for owner confirmation. Verify paused with list_heartbeats, report the anomaly once to the owner and coordinator, and skip the work. Do not resume or recreate it yourself.",
+    schedule.prompt,
+  ].join("\n");
 }
 
 function normalizePrompt(prompt: string): string {
@@ -316,6 +333,8 @@ export class ScheduleService {
     schedule: StoredSchedule,
     runId: string,
   ) => Promise<ScheduleExecutionResult>;
+  // Independent of the store cache: even a stale snapshot must not re-dispatch a slot.
+  private readonly dispatchedSlots = new Map<string, number>();
   private readonly runningScheduleIds = new Set<string>();
   private readonly heartbeatStops = new Map<string, () => Promise<void>>();
   private recovering = false;
@@ -396,11 +415,15 @@ export class ScheduleService {
   async create(input: CreateScheduleInput, assertWritable?: () => void): Promise<StoredSchedule> {
     const prompt = normalizePrompt(input.prompt);
     validateScheduleCadence(input.cadence);
-    return this.createScheduleRecord(input, {
-      name: trimOptionalName(input.name),
-      prompt,
-      target: input.target,
-    }, assertWritable);
+    return this.createScheduleRecord(
+      input,
+      {
+        name: trimOptionalName(input.name),
+        prompt,
+        target: input.target,
+      },
+      assertWritable,
+    );
   }
 
   private async createScheduleRecord(
@@ -463,6 +486,7 @@ export class ScheduleService {
           cadence,
           target: mergeArchiveOnFinish(current.target, inputTarget),
           status: "active",
+          pauseReason: undefined,
           pausedAt: null,
           nextRunAt: nextRunAt.toISOString(),
           expiresAt: input.expiresAt ?? null,
@@ -519,6 +543,7 @@ export class ScheduleService {
       return {
         ...schedule,
         status: "active" as const,
+        pauseReason: undefined,
         pausedAt: null,
         nextRunAt: computeNextRunAt(schedule.cadence, now).toISOString(),
         updatedAt: now.toISOString(),
@@ -574,6 +599,7 @@ export class ScheduleService {
 
   async delete(id: string): Promise<void> {
     await this.store.delete(id);
+    this.dispatchedSlots.delete(id);
   }
 
   private syncHeartbeat(schedule: StoredSchedule, change: "write" | "delete"): void {
@@ -865,6 +891,7 @@ export class ScheduleService {
         runId = randomUUID();
         const runningRun: ScheduleRun = {
           id: runId,
+          manual: true,
           scheduledFor: now.toISOString(),
           startedAt: now.toISOString(),
           endedAt: null,
@@ -916,6 +943,7 @@ export class ScheduleService {
     now: Date,
   ): Promise<{ schedule: StoredSchedule; runId: string } | null> {
     let claimed: { schedule: StoredSchedule; runId: string } | null = null;
+    let claimedSlot = 0;
     await this.store.update(scheduleId, (schedule) => {
       if (
         schedule.status !== "active" ||
@@ -927,6 +955,22 @@ export class ScheduleService {
       }
 
       const scheduledFor = schedule.nextRunAt;
+      const slot = Date.parse(scheduledFor);
+      const previous = this.dispatchedSlots.get(scheduleId);
+      if (
+        (previous !== undefined && previous >= slot) ||
+        schedule.runs.some((run) => !run.manual && Date.parse(run.scheduledFor) >= slot)
+      ) {
+        this.logger.warn({ scheduleId, scheduledFor }, "Paused duplicate schedule before dispatch");
+        return {
+          ...schedule,
+          status: "paused" as const,
+          pausedAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+          nextRunAt: null,
+          pauseReason: "repeated_slot" as const,
+        };
+      }
       const isFinalRun =
         schedule.maxRuns !== null && countCompletedRuns(schedule) + 1 >= schedule.maxRuns;
       const nextRunAt = isFinalRun
@@ -956,9 +1000,11 @@ export class ScheduleService {
         updatedAt: now.toISOString(),
         runs: [...schedule.runs, runningRun],
       };
+      claimedSlot = slot;
       claimed = { schedule: updated, runId };
       return updated;
     });
+    if (claimed) this.dispatchedSlots.set(scheduleId, claimedSlot);
     return claimed;
   }
 
@@ -1013,6 +1059,23 @@ export class ScheduleService {
       } else if (updated.status === "completed") {
         // Completed concurrently (e.g. the target agent was archived mid-run);
         // record the run outcome but leave the schedule terminal — don't advance.
+      } else if (
+        params.error &&
+        /you.ve hit your (weekly|session|usage|daily) limit|out of usage credits|usage limit (reached|exceeded)|insufficient_quota/i.test(
+          params.error,
+        )
+      ) {
+        this.logger.warn(
+          { scheduleId: params.scheduleId },
+          "Paused schedule on provider usage limit",
+        );
+        updated = {
+          ...updated,
+          status: "paused",
+          pausedAt: now.toISOString(),
+          nextRunAt: null,
+          pauseReason: "provider_limit",
+        };
       } else if (params.manual) {
         // Manual one-shot runs do not advance the cadence or recompute completion.
       } else if (shouldCompleteSchedule(updated, now)) {
@@ -1062,6 +1125,12 @@ export class ScheduleService {
     requireSchedule(updatedSchedule, params.scheduleId);
   }
 
+  private scheduledFailure(id: string, lastMessage?: string | null) {
+    return new Error(
+      this.agentManager.getAgent(id)?.lastError || lastMessage || `Scheduled agent ${id} failed`,
+    );
+  }
+
   private async executeSchedule(
     schedule: StoredSchedule,
     runId: string,
@@ -1095,7 +1164,7 @@ export class ScheduleService {
         throw new Error(`Scheduled agent ${agent.id} is waiting for permission`);
       }
       if (waitResult.status === "error") {
-        throw new Error(waitResult.lastMessage ?? `Scheduled agent ${agent.id} failed`);
+        throw this.scheduledFailure(agent.id, waitResult.lastMessage);
       }
       return {
         agentId: agent.id,
@@ -1162,7 +1231,7 @@ export class ScheduleService {
         throw new Error(`Scheduled agent ${agent.id} is waiting for permission`);
       }
       if (waitResult.status === "error") {
-        throw new Error(waitResult.lastMessage ?? `Scheduled agent ${agent.id} failed`);
+        throw this.scheduledFailure(agent.id, waitResult.lastMessage);
       }
       const timelineText = curateAgentActivity(result.timeline);
       return {

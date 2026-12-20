@@ -46,6 +46,7 @@ export type ScheduleTarget = z.infer<typeof ScheduleTargetSchema>;
 export const ScheduleRunSchema = z.object({
   id: z.string(),
   scheduledFor: z.string(),
+  manual: z.boolean().optional(),
   startedAt: z.string(),
   endedAt: z.string().nullable(),
   status: z.enum(["running", "succeeded", "failed"]),
@@ -68,6 +69,7 @@ export const StoredScheduleSchema = z.object({
   nextRunAt: z.string().nullable(),
   lastRunAt: z.string().nullable(),
   pausedAt: z.string().nullable(),
+  pauseReason: z.enum(["repeated_slot", "provider_limit"]).optional(),
   expiresAt: z.string().nullable(),
   maxRuns: z.number().int().positive().nullable(),
   runs: z.array(ScheduleRunSchema),

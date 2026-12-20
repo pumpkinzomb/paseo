@@ -454,6 +454,8 @@ export const BUILTIN_TOOL_METADATA = {
     permission: "automation.manage",
   },
   pause_heartbeat: {
+    // Reversible incident containment. The handler verifies the current caller or coordinator.
+    runtimeApproval: "owner_delegated",
     ownerLinkedApproval: "caller_bound",
     group: "schedules",
     scope: "agent",

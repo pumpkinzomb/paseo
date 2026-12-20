@@ -351,6 +351,70 @@ describe("ScheduleService", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
+  test("stops a replayed slot before a second model request and allows a later intentional resume", async () => {
+    const runner = vi.fn(async () => ({ agentId: null, output: "ok" }));
+    const service = createScheduleService({
+      paseoHome: tempDir,
+      logger: createTestLogger(),
+      agentManager: new AgentManager({ logger: createTestLogger() }),
+      agentStorage,
+      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+      now: () => now,
+      runner,
+    });
+    const created = await service.create({
+      prompt: "P1",
+      cadence: { type: "every", everyMs: 60000 },
+      runOnCreate: true,
+      target: { type: "new-agent", config: { provider: "claude", cwd: tempDir } },
+    });
+    await service.tick();
+    // Simulate the stale in-process schedule snapshot that lost the run and the advanced cursor.
+    await service["store"].update(created.id, () => created);
+    now = new Date(now.getTime() + 1000);
+    await service.tick();
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(await service.inspect(created.id)).toMatchObject({
+      status: "paused",
+      pauseReason: "repeated_slot",
+      nextRunAt: null,
+    });
+    await service.resume(created.id);
+    now = new Date(now.getTime() + 60000);
+    await service.tick();
+    expect(runner).toHaveBeenCalledTimes(2);
+  });
+
+  test("pauses after a weekly usage error instead of calling the next slot", async () => {
+    const runner = vi.fn(async () => {
+      throw new Error("You've hit your weekly limit");
+    });
+    const service = createScheduleService({
+      paseoHome: tempDir,
+      logger: createTestLogger(),
+      agentManager: new AgentManager({ logger: createTestLogger() }),
+      agentStorage,
+      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+      now: () => now,
+      runner,
+    });
+    const created = await service.create({
+      prompt: "P1",
+      cadence: { type: "every", everyMs: 60000 },
+      runOnCreate: true,
+      target: { type: "new-agent", config: { provider: "claude", cwd: tempDir } },
+    });
+    await service.tick();
+    now = new Date(now.getTime() + 60000);
+    await service.tick();
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(await service.inspect(created.id)).toMatchObject({
+      status: "paused",
+      pauseReason: "provider_limit",
+      nextRunAt: null,
+    });
+  });
+
   test("does not consume a due schedule while update admission is closed", async () => {
     const updateAdmission = new UpdateAdmissionFence();
     const runner = vi.fn(async () => ({ agentId: null, output: "done" }));
@@ -1050,6 +1114,8 @@ describe("ScheduleService", () => {
     await service.runOnce(schedule.id);
 
     expect(steerOrReplace).toHaveBeenCalledTimes(1);
+    expect(steerOrReplace.mock.calls[0][1]).toContain("pause_heartbeat");
+    expect(steerOrReplace.mock.calls[0][1]).toContain("scheduledFor");
     expect(steerOrReplace.mock.calls[0]).toEqual([
       agent.id,
       expect.stringContaining(`Schedule fired (id=${schedule.id}, run=`),

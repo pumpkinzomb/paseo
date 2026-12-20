@@ -1,3 +1,4 @@
+import { defaultAssistantSelection } from "../default-assistant/index.js";
 import { createTestProjectConfigStore } from "../../test-utils/project-config-store.js";
 import { AgentRunState, ForegroundPromptStart } from "./agent-run-state.js";
 import {
@@ -7914,6 +7915,81 @@ describe("heartbeat ownership MCP tools", () => {
     await expect(registeredTool(legacy, "list_heartbeats").handler({})).rejects.toThrow(
       "requires an authenticated agent session",
     );
+  });
+
+  it("allows only the current coordinator to contain another lead's heartbeat locally and remotely", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    const paseoHome = "/tmp/heartbeat-test";
+    const lead = {
+      id: "sunny",
+      cwd: paseoHome + "/assistant/0123456789abcdef01234567",
+      session: {},
+      labels: { "paseo.role": "assistant", "neko.coordinator": "true" },
+    };
+    spies.agentManager.getAgent.mockReturnValue(lead);
+    const anchor = vi
+      .spyOn(defaultAssistantSelection(agentManager, paseoHome), "activeConversationAnchor")
+      .mockResolvedValue("sunny");
+    const beat = createStoredSchedule({
+      prompt: "do not expose",
+      cadence: { type: "cron", expression: "25 6 * * *" },
+      target: { type: "agent", agentId: "other-lead" },
+    });
+    const pause = vi.fn(async () => ({ ...beat, status: "paused", nextRunAt: null }));
+    const remote = {
+      fetchAgent: async () => ({ agent: { id: "other-lead" } }),
+      cancelAgent: vi.fn(),
+      scheduleList: async () => ({ schedules: [beat] }),
+      scheduleInspect: async () => ({ schedule: beat }),
+      schedulePause: vi.fn(async () => ({ schedule: await pause() })),
+      scheduleDelete: vi.fn(async () => ({ scheduleId: beat.id })),
+    };
+    const hosts = () => ({ useConfidential: vi.fn(async (_id, fn) => fn(remote)) });
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      paseoHome,
+      serverId: "book",
+      callerAgentId: "sunny",
+      agentCallerBound: true,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      hosts: hosts as never,
+      scheduleService: {
+        inspect: async () => beat,
+        pause,
+        list: async () => [beat],
+      } as unknown as ScheduleService,
+      logger,
+    });
+    const client = await connectInMemoryMcpClient(server);
+    try {
+      for (const args of [{}, { serverId: "mini" }]) {
+        const listed = await client.callTool({ name: "list_heartbeats", arguments: args });
+        expect(listed.structuredContent?.heartbeats).toEqual([
+          expect.objectContaining({ id: beat.id }),
+        ]);
+        expect(JSON.stringify(listed)).not.toContain("do not expose");
+        expect(
+          (await client.callTool({ name: "pause_heartbeat", arguments: { ...args, id: beat.id } }))
+            .structuredContent,
+        ).toMatchObject({ status: "paused" });
+      }
+      expect(remote.schedulePause).toHaveBeenCalledTimes(1);
+      const request = { name: "delete_heartbeat", arguments: { serverId: "mini", id: beat.id } };
+      expect((await client.callTool(request)).structuredContent).toEqual({ success: true });
+      const cancel = {
+        name: "cancel_agent",
+        arguments: { serverId: "mini", agentId: "other-lead" },
+      };
+      expect((await client.callTool(cancel)).structuredContent).toEqual({ success: true });
+      anchor.mockResolvedValue(null);
+      expect((await client.callTool(cancel)).isError).toBe(true);
+      expect(remote.cancelAgent).toHaveBeenCalledTimes(1);
+      expect((await client.callTool(request)).isError).toBe(true);
+      expect(remote.scheduleDelete).toHaveBeenCalledTimes(1);
+    } finally {
+      await client.close();
+    }
   });
 
   it("deletes the caller's heartbeat", async () => {

@@ -1812,16 +1812,6 @@ function createToolCatalog(
     }
   }
 
-  async function requireCallerHeartbeat(id: string) {
-    if (!callerAgentId) {
-      throw new PaseoToolInputError("Heartbeat operations require an agent-scoped session");
-    }
-    const schedule = await requireScheduleTarget(id, "agent");
-    if (schedule.target.type !== "agent" || schedule.target.agentId !== callerAgentId) {
-      throw new PaseoToolInputError(`Heartbeat ${id} does not belong to caller ${callerAgentId}`);
-    }
-    return schedule;
-  }
   const ProviderModelInputSchema = AgentProviderEnum.trim()
     .refine((value) => value.includes("/"), {
       message: "provider must be provider/model; use list_models for the exact model ID",
@@ -2257,6 +2247,15 @@ function createToolCatalog(
       agentManager.getAgent(id)?.session === current.session
     );
   };
+  const activeBoundCoordinator = async () =>
+    Boolean(
+      access.bound &&
+      callerAgentId &&
+      options.paseoHome &&
+      !callerContext?.lockedCwd &&
+      callerContext?.allowCustomCwd !== false &&
+      (await isActiveCoordinator(options.paseoHome, callerAgentId)),
+    );
   builtinNames.add("desktop_window");
   if (access.bound && callerAgentId && options.paseoHome) {
     const home = options.paseoHome;
@@ -6588,15 +6587,43 @@ function createToolCatalog(
     "cancel_agent",
     {
       title: "Cancel agent run",
-      description: "Abort the agent's current run but keep the agent alive for future tasks.",
+      description:
+        "Abort the agent's current run but keep the agent alive for future tasks. The active coordinator can target one full agent ID on a connected host with serverId. Pause a runaway heartbeat first.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
+        serverId: z.string().min(1).optional(),
       },
       outputSchema: {
         success: z.boolean(),
       },
     },
-    async ({ agentId: requestedAgentId }) => {
+    async ({ agentId: requestedAgentId, serverId }, context) => {
+      if (serverId && serverId !== options.serverId) {
+        const hosts = options.hosts?.();
+        if (!hosts?.useConfidential || !(await activeBoundCoordinator()))
+          throw new PaseoToolInputError(
+            "Remote cancellation requires the active coordinator and a trusted host.",
+          );
+        return hosts.useConfidential(
+          serverId,
+          async (client) => {
+            const agent = (await client.fetchAgent(requestedAgentId))?.agent;
+            if (
+              !agent ||
+              agent.id !== requestedAgentId ||
+              agent.internal ||
+              agent.archivedAt ||
+              !(await activeBoundCoordinator())
+            )
+              throw new PaseoToolInputError("Choose an active remote agent by exact ID.");
+            context.signal?.throwIfAborted();
+            await client.cancelAgent(agent.id);
+            return { content: [], structuredContent: { success: true } };
+          },
+          context.signal,
+          ["workspace.read", "workspace.write"],
+        );
+      }
       const agentId = await resolveToolAgentId(requestedAgentId);
       const { cancelled } = await cancelAgentRunCommand(
         { agentManager, logger: childLogger },
@@ -7528,27 +7555,6 @@ function createToolCatalog(
     },
   );
 
-  registerTool(
-    "delete_heartbeat",
-    {
-      title: "Delete heartbeat",
-      description: "Delete one of your heartbeats.",
-      inputSchema: { id: z.string().min(1) },
-      outputSchema: { success: z.boolean() },
-    },
-    async ({ id }) => {
-      if (!scheduleService) {
-        throw new Error("Schedule service is not configured");
-      }
-      await requireCallerHeartbeat(id);
-      await scheduleService.delete(id);
-      return {
-        content: [],
-        structuredContent: ensureValidJson({ success: true }),
-      };
-    },
-  );
-
   const requireBoundHeartbeatCaller = (context: PaseoToolExecutionContext) => {
     if (
       !callerAgentId ||
@@ -7564,50 +7570,159 @@ function createToolCatalog(
     return callerAgentId;
   };
 
+  const heartbeatServer = z
+    .string()
+    .min(1)
+    .max(180)
+    .optional()
+    .describe("Active coordinator only: connected host ID from list_hosts. Omit for local.");
+  const heartbeatId = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+  const heartbeatRoute = async (serverId?: string) => {
+    if (!serverId || serverId === options.serverId) return null;
+    const hosts = options.hosts?.();
+    if (!hosts?.useConfidential || !(await activeBoundCoordinator()))
+      throw new PaseoToolInputError(
+        "Remote heartbeats require the active coordinator and a trusted connected host.",
+      );
+    return { serverId, use: hosts.useConfidential.bind(hosts) };
+  };
+  const requireHeartbeatAuthority = async (
+    id: string,
+    target: { type: string; agentId?: string },
+    remote: boolean,
+  ) => {
+    if (
+      target.type !== "agent" ||
+      !callerAgentId ||
+      ((remote || target.agentId !== callerAgentId) && !(await activeBoundCoordinator()))
+    )
+      throw new PaseoToolInputError(`Heartbeat ${id} does not belong to caller ${callerAgentId}`);
+  };
+  const changeHeartbeat = async (
+    action: "pause" | "resume" | "delete",
+    id: string,
+    serverId: string | undefined,
+    context: PaseoToolExecutionContext,
+  ) => {
+    const route = await heartbeatRoute(serverId);
+    if (route)
+      return route.use(
+        route.serverId,
+        async (client) => {
+          const inspected = await client.scheduleInspect({ id });
+          if (inspected.error || inspected.schedule?.id !== id)
+            throw new PaseoToolInputError(inspected.error || "Heartbeat not found");
+          await requireHeartbeatAuthority(id, inspected.schedule.target, true);
+          context.signal?.throwIfAborted();
+          if (action === "delete") {
+            const result = await client.scheduleDelete({ id });
+            if (result.error || result.scheduleId !== id)
+              throw new PaseoToolInputError(result.error || "Heartbeat deletion failed");
+            return null;
+          }
+          const result =
+            action === "pause"
+              ? await client.schedulePause({ id })
+              : await client.scheduleResume({ id });
+          if (result.error || result.schedule?.id !== id)
+            throw new PaseoToolInputError(result.error || "Heartbeat change failed");
+          return result.schedule;
+        },
+        context.signal,
+        ["automation.manage"],
+      );
+    if (!scheduleService) throw new Error("Schedule service is not configured");
+    const schedule = await requireScheduleTarget(id, "agent");
+    await requireHeartbeatAuthority(id, schedule.target, false);
+    context.signal?.throwIfAborted();
+    if (action === "delete") {
+      await scheduleService.delete(id);
+      return null;
+    }
+    return runScheduleAction(() => scheduleService[action](id));
+  };
+  registerTool(
+    "delete_heartbeat",
+    {
+      title: "Delete heartbeat",
+      description:
+        "Delete your heartbeat, or as active coordinator a managed heartbeat by exact ID. For incidents pause first; delete only when requested.",
+      inputSchema: { id: heartbeatId, serverId: heartbeatServer },
+      outputSchema: { success: z.boolean() },
+    },
+    async ({ id, serverId }, context) => {
+      await changeHeartbeat("delete", id, serverId, context);
+      return { content: [], structuredContent: { success: true } };
+    },
+  );
   registerTool(
     "list_heartbeats",
     {
-      title: "List this agent's Heartbeats",
+      title: "List heartbeats",
       description:
-        "List recurring prompts that wake this agent on this host, including paused ones. A missing result from list_schedules is not evidence that a Heartbeat does not exist. For a Heartbeat firing in this conversation, check here before reporting that it cannot be found.",
-      inputSchema: z.object({}).strict(),
+        "List your recurring prompts including paused ones. Active coordinators see all agents on the selected host. Check cadence, lastRunAt, nextRunAt and pauseReason for anomalies. list_schedules excludes heartbeats.",
+      inputSchema: z.object({ serverId: heartbeatServer }).strict(),
       outputSchema: { heartbeats: z.array(ScheduleSummarySchema.omit({ prompt: true })) },
     },
-    async (_args, context) => {
-      if (!scheduleService) throw new Error("Schedule service is not configured");
+    async ({ serverId }, context) => {
       const agentId = requireBoundHeartbeatCaller(context);
-      const heartbeats = (await scheduleService.list())
-        .filter((item) => item.target.type === "agent" && item.target.agentId === agentId)
-        .map((item) => {
-          const { prompt: _prompt, ...summary } = toScheduleSummary(item);
-          return summary;
-        });
+      const route = await heartbeatRoute(serverId);
+      const list = async () => {
+        if (route)
+          return route.use(
+            route.serverId,
+            async (client) => {
+              const result = await client.scheduleList();
+              if (result.error) throw new PaseoToolInputError(result.error);
+              return result.schedules;
+            },
+            context.signal,
+            ["automation.manage"],
+          );
+        if (!scheduleService) throw new Error("Schedule service is not configured");
+        return (await scheduleService.list()).map(toScheduleSummary);
+      };
+      const schedules = await list();
+      const coordinator = await activeBoundCoordinator();
+      const heartbeats = schedules
+        .filter(
+          (item) =>
+            item.target.type === "agent" &&
+            (coordinator || (!route && item.target.agentId === agentId)),
+        )
+        .map(({ prompt: _prompt, ...summary }) => summary);
       return { content: [], structuredContent: ensureValidJson({ heartbeats }) };
     },
   );
-
   for (const action of ["pause", "resume"] as const) {
     registerTool(
       `${action}_heartbeat`,
       {
-        title:
-          action === "pause" ? "Pause this agent's Heartbeat" : "Resume this agent's Heartbeat",
+        title: action === "pause" ? "Pause heartbeat" : "Resume heartbeat",
         description:
-          "Change an existing Heartbeat for this agent only, using its exact ID from list_heartbeats after the user asks for that change. Returns the resulting status and next run; pausing does not cancel a run already in progress.",
-        inputSchema: z.object({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/) }).strict(),
+          (action === "pause"
+            ? "Immediately pause abnormal or repeated wakes without waiting for owner confirmation. Verify paused and report once. Does not cancel an active turn."
+            : "Resume only after the user asks and the incident is resolved.") +
+          " Use exact ID from list_heartbeats. Active coordinators may manage other agents on connected hosts.",
+        inputSchema: z.object({ id: heartbeatId, serverId: heartbeatServer }).strict(),
         outputSchema: {
           id: z.string(),
           status: z.enum(["active", "paused", "completed"]),
           nextRunAt: z.string().nullable(),
         },
       },
-      async ({ id }, context) => {
-        if (!scheduleService) throw new Error("Schedule service is not configured");
+      async ({ id, serverId }, context) => {
         requireBoundHeartbeatCaller(context);
-        await requireCallerHeartbeat(id);
-        context.signal?.throwIfAborted();
-        const { status, nextRunAt } = await runScheduleAction(() => scheduleService[action](id));
-        return { content: [], structuredContent: ensureValidJson({ id, status, nextRunAt }) };
+        const result = await changeHeartbeat(action, id, serverId, context);
+        if (!result) throw new PaseoToolInputError("Heartbeat change failed");
+        return {
+          content: [],
+          structuredContent: ensureValidJson({
+            id,
+            status: result.status,
+            nextRunAt: result.nextRunAt,
+          }),
+        };
       },
     );
   }
