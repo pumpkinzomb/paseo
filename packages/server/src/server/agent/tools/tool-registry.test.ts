@@ -585,7 +585,23 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
     result: { exitCode: 0, output: "ok" },
   }));
   let modern = true;
+  const remote = {
+    id: "378b3533-93e0-4375-9ad7-863c25a835cc",
+    workspaceId: "dest",
+    provider: "claude",
+    model: "old",
+    pendingPermissions: [] as string[],
+    cwd: "/other",
+  };
+  const switchAgentProvider = vi.fn(async () => ({
+    agent: { ...remote, provider: "codex", model: "new" },
+  }));
+  const fetchAgent = vi.fn(async () => ({ agent: remote }));
+  const listProviderModels = vi.fn(async () => ({ models: [{ id: "new" }] }));
   const client = {
+    switchAgentProvider,
+    fetchAgent,
+    listProviderModels,
     getLastServerInfoMessage: () => ({
       serverId: "mini",
       features: { managedWorkspaceWrites: modern },
@@ -628,6 +644,27 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
     managedSession: true,
     command: "pwd",
   });
+  const handoff = (tool: string) =>
+    catalog.executeTool(tool, {
+      serverId: "mini",
+      agentId: remote.id,
+      settings: { model: "new" },
+      provider: "codex",
+      handoffPrompt: "Continue",
+    });
+  await handoff("update_delegated_remote_agent");
+  expect(switchAgentProvider).toHaveBeenCalledWith(remote.id, {
+    provider: "codex",
+    model: "new",
+    text: "Continue",
+  });
+  remote.pendingPermissions.push("pending");
+  await expect(handoff("update_agent")).resolves.toMatchObject({
+    isError: true,
+    structuredContent: { error: expect.stringContaining("needs approval") },
+  });
+  remote.pendingPermissions.length = 0;
+  expect(switchAgentProvider).toHaveBeenCalledTimes(1);
   actor.labels["neko.coordinator"] = "false";
   await invoke();
   expect(runLinkedWorkspaceCommand).toHaveBeenLastCalledWith({
@@ -635,6 +672,15 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
     managedSession: true,
     command: "pwd",
   });
+  await handoff("update_agent");
+  expect(switchAgentProvider).toHaveBeenCalledTimes(2);
+  listProviderModels.mockImplementationOnce(async () => {
+    actor.metadata["paseo.coordination-role"] = "worker";
+    return { models: [{ id: "new" }] };
+  });
+  await expect(handoff("update_delegated_remote_agent")).rejects.toThrow("role changed");
+  expect(switchAgentProvider).toHaveBeenCalledTimes(2);
+  actor.metadata["paseo.coordination-role"] = "lead";
   modern = false;
   await invoke();
   expect(runLinkedWorkspaceCommand).toHaveBeenLastCalledWith({ ...target, command: "pwd" });

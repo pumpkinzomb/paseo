@@ -127,6 +127,7 @@ export interface ToolHosts {
 export async function updateRemoteAgentModel(
   client: DaemonClient,
   parsed: { agentId: string; workspaceId: string; settings: { model: string } },
+  assertManager?: () => Promise<void>,
 ) {
   const before = (await client.fetchAgent(parsed.agentId))?.agent;
   if (!before || before.id !== parsed.agentId || before.workspaceId !== parsed.workspaceId) {
@@ -148,6 +149,7 @@ export async function updateRemoteAgentModel(
   }
   // The existing destination RPC applies the change to the same provider session.
   // It neither sends a prompt nor starts a replacement agent.
+  await assertManager?.();
   if (before.model !== model.id)
     await client.setAgentModel(before.id, model.id, { expectedProvider: before.provider });
   const after = (await client.fetchAgent(before.id))?.agent;
@@ -168,6 +170,60 @@ export async function updateRemoteAgentModel(
     provider: after.provider,
     model: after.model,
   };
+}
+
+function assertIdleSwitchTarget(before: AgentSnapshotPayload, current?: AgentSnapshotPayload) {
+  if (
+    !current ||
+    current.id !== before.id ||
+    current.workspaceId !== before.workspaceId ||
+    current.provider !== before.provider ||
+    current.archivedAt ||
+    current.internal ||
+    current.background ||
+    current.activeTurn ||
+    current.nextTurnPending ||
+    current.status === "running" ||
+    current.pendingPermissions.length
+  )
+    throw Error(
+      "Remote session changed, is busy or needs approval. Check its state before switching.",
+    );
+}
+
+/** Same authenticated host RPC as a desktop handoff. Do not queue or retry a handoff. */
+export async function switchManagedRemoteProvider(
+  client: DaemonClient,
+  before: AgentSnapshotPayload,
+  provider: AgentSnapshotPayload["provider"],
+  model: string,
+  text: string,
+  assertManager: () => Promise<void>,
+) {
+  const catalog = await client.listProviderModels(provider, { cwd: before.cwd });
+  if (catalog.error) throw Error(catalog.error);
+  const selected = catalog.models?.find(
+    (entry) =>
+      entry.isSelectable !== false && (entry.id === model || entry.aliases?.includes(model)),
+  );
+  if (!selected) throw Error("The requested model is not selectable on the destination provider.");
+  assertIdleSwitchTarget(before, (await client.fetchAgent(before.id))?.agent);
+  await assertManager();
+  const result = await client.switchAgentProvider(before.id, {
+    provider,
+    model: selected.id,
+    text,
+  });
+  const after = result.agent ?? (await client.fetchAgent(before.id))?.agent;
+  if (
+    result.deliveryStatus === "queued" ||
+    after?.id !== before.id ||
+    after.workspaceId !== before.workspaceId ||
+    after.provider !== provider ||
+    after.model !== selected.id
+  )
+    throw Error("Handoff submitted but not confirmed. Inspect the target session before retrying.");
+  return { agentId: after.id, provider, model: selected.id };
 }
 
 export function createToolHosts(

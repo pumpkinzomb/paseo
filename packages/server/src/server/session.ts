@@ -7793,12 +7793,16 @@ export class Session {
         signal: AbortSignal.timeout(20_000),
         assertCurrentGrant,
         assertNoConsumers: async (workspace) => {
-          if (
-            this.workspaceSetupRuntime.isRunning(workspaceId) ||
-            !this.terminalManager ||
-            this.terminalManager.getUnavailableError?.()
-          )
-            throw Error("Checkout consumer state is unavailable or busy.");
+          if (this.workspaceSetupRuntime.isRunning(workspaceId))
+            throw Error(
+              "Workspace setup is still running. Wait for setup before retiring this checkout.",
+            );
+          if (!this.terminalManager)
+            throw Error("Cannot verify checkout consumers without a terminal manager.");
+          if (this.terminalManager.getUnavailableError?.())
+            throw Error(
+              "Cannot verify checkout consumers because the terminal worker is incompatible.",
+            );
           for (const cwd of this.terminalManager.listDirectories()) {
             if ((await this.terminalManager.getTerminals(cwd, { workspaceId })).length)
               throw Error("This task still owns a terminal.");

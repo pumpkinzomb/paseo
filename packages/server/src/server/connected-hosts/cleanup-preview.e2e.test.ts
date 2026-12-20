@@ -288,19 +288,6 @@ test(
       expect((await removeCheckout(bound)).isError).toBe(true);
       expect(await readFile(ignored, "utf8")).toBe("private ignored data");
       await unlink(ignored);
-      const retired = await removeCheckout(bound);
-      expect(retired.isError, JSON.stringify(retired)).not.toBe(true);
-      expect(retired.structuredContent).toMatchObject({
-        workspaceId: disposable.id,
-        archived: true,
-        removedDirectory: true,
-      });
-      expect(await cb.findWorkspace(disposable.id)).toBeNull();
-      await expect(
-        readFile(join(disposable.workspaceDirectory, "README.md")),
-      ).rejects.toMatchObject({ code: "ENOENT" });
-      expect(git(repo, "rev-parse", "HEAD")).toBe(head);
-      expect(git(repo, "show-ref", "--verify", "refs/heads/main")).toContain(head);
       const remoteLead = await cb.createAgent({
         provider: "claude",
         cwd: repo,
@@ -352,10 +339,17 @@ test(
         name: "update_delegated_remote_agent",
         arguments: { serverId, agentId: remoteLead.id, settings: { model: remoteModel } },
       };
-      expect((await bound.callTool(update)).isError).toBe(true);
+      expect((await workerMcp.callTool(update)).isError).toBe(true);
+      // The manager path needs no owner-chat credential. A Worker still uses the scoped route.
+      const managed = await bound.callTool(update);
+      expect(managed.isError, JSON.stringify(managed)).not.toBe(true);
+      expect(managed.structuredContent).toMatchObject({
+        agentId: remoteLead.id,
+        model: remoteModel,
+      });
       const modelScope = {
         action: "agent.model.update",
-        subject: scope.subject,
+        subject: { originServerId, originAgentId: worker.id },
         target: {
           destinationServerId: serverId,
           projectId,
@@ -373,7 +367,7 @@ test(
       if (!modelIssue || !("credential" in modelIssue))
         throw Error("Model grant enrollment failed");
       await sourceOwner.manageDelegatedOperation({ kind: "adopt", ...modelIssue });
-      const changed = await bound.callTool(update);
+      const changed = await workerMcp.callTool(update);
       expect(changed.isError).not.toBe(true);
       expect(changed.structuredContent).toMatchObject({
         agentId: remoteLead.id,
@@ -389,7 +383,7 @@ test(
           })
         ).result,
       ).toEqual({ removed: true });
-      expect((await bound.callTool(update)).isError).toBe(true);
+      expect((await workerMcp.callTool(update)).isError).toBe(true);
       const codexModel = (await cb.listProviderModels("codex", { cwd: repo })).models.find(
         (candidate) => candidate.isSelectable !== false,
       )?.id;
@@ -404,7 +398,7 @@ test(
           settings: { model: codexModel },
         },
       };
-      expect((await bound.callTool(switchInput)).isError).toBe(true);
+      expect((await workerMcp.callTool(switchInput)).isError).toBe(true);
       const switchScope = { ...modelScope, action: "agent.provider.switch" } as const;
       const switchIssue = (
         await destinationOwner.manageDelegatedOperation({
@@ -416,8 +410,25 @@ test(
       if (!switchIssue || !("credential" in switchIssue))
         throw Error("Provider switch grant enrollment failed");
       await sourceOwner.manageDelegatedOperation({ kind: "adopt", ...switchIssue });
-      expect((await workerMcp.callTool(switchInput)).isError).toBe(true);
-      const switched = await bound.callTool(switchInput);
+      const second = await cb.createAgent({
+        provider: "claude",
+        cwd: repo,
+        workspaceId: source.id,
+        labels: { "paseo.role": "assistant" },
+      });
+      const direct = {
+        ...switchInput,
+        arguments: { ...switchInput.arguments, agentId: second.id },
+      };
+      expect((await workerMcp.callTool(direct)).isError).toBe(true);
+      const managedSwitch = await bound.callTool(direct);
+      expect(managedSwitch.isError, JSON.stringify(managedSwitch)).not.toBe(true);
+      expect((await cb.fetchAgent(second.id))!.agent).toMatchObject({
+        id: second.id,
+        provider: "codex",
+        model: codexModel,
+      });
+      const switched = await workerMcp.callTool(switchInput);
       expect(switched.isError, JSON.stringify(switched)).not.toBe(true);
       expect(switched.structuredContent).toMatchObject({
         agentId: remoteLead.id,
@@ -428,6 +439,33 @@ test(
         id: remoteLead.id,
         provider: "codex",
       });
+      // Creating the fixture can leave async setup or its Git subprocess winding down.
+      let retired = await removeCheckout(bound);
+      await expect
+        .poll(
+          async () => {
+            if (
+              retired.isError &&
+              /setup is still running|open process or file consumer/.test(JSON.stringify(retired))
+            )
+              retired = await removeCheckout(bound);
+            return retired.isError ? JSON.stringify(retired) : "retired";
+          },
+          { timeout: 10000 },
+        )
+        .toBe("retired");
+      expect(retired.isError, JSON.stringify(retired)).not.toBe(true);
+      expect(retired.structuredContent).toMatchObject({
+        workspaceId: disposable.id,
+        archived: true,
+        removedDirectory: true,
+      });
+      expect(await cb.findWorkspace(disposable.id)).toBeNull();
+      await expect(
+        readFile(join(disposable.workspaceDirectory, "README.md")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      expect(git(repo, "rev-parse", "HEAD")).toBe(head);
+      expect(git(repo, "show-ref", "--verify", "refs/heads/main")).toContain(head);
     } finally {
       await Promise.allSettled(openMcp.map((client) => client.close()));
       await api.dispose();

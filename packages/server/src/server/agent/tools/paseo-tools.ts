@@ -83,6 +83,7 @@ import {
   type HostOperations,
   type ToolHosts,
   updateRemoteAgentModel,
+  switchManagedRemoteProvider,
 } from "../host-operations/index.js";
 import { AgentDirectory } from "../directory.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -1147,7 +1148,7 @@ function createToolCatalog(
     enabled: true,
     groups: normalizeDaemonToolGroups(undefined, options.browserToolsEnabled),
   };
-  async function updateDelegatedAgent(
+  async function updateRemoteSession(
     destination: string,
     input: {
       agentId: string;
@@ -1169,7 +1170,7 @@ function createToolCatalog(
       scope !== "agent" ||
       !access.bound ||
       !callerAgentId ||
-      !control ||
+      callerContext?.allowCustomCwd === false ||
       !host?.useConfidential ||
       callerContext?.lockedCwd
     ) {
@@ -1177,12 +1178,44 @@ function createToolCatalog(
         "A delegated remote model change requires a bound project session and confidential host route.",
       );
     }
+    const managed = await canManageSessions();
+    const assertManager = async () => {
+      context.signal?.throwIfAborted();
+      if (!(await canManageSessions()))
+        throw new PaseoToolInputError("Session management role changed.");
+    };
     const changed = await host.useConfidential(
       destination,
       async (client) => {
         const agent = (await client.fetchAgent(input.agentId))?.agent;
-        if (!agent?.workspaceId)
+        if (
+          !agent?.workspaceId ||
+          agent.id !== input.agentId ||
+          agent.archivedAt ||
+          agent.internal ||
+          agent.background
+        )
           throw new PaseoToolInputError("Select an exact remote agent workspace.");
+        if (managed) {
+          await assertManager();
+          if (provider && provider !== agent.provider) {
+            return switchManagedRemoteProvider(
+              client,
+              agent,
+              provider,
+              model,
+              input.handoffPrompt!,
+              assertManager,
+            );
+          }
+          return updateRemoteAgentModel(
+            client,
+            { agentId: agent.id, workspaceId: agent.workspaceId, settings: input.settings },
+            assertManager,
+          );
+        }
+        if (!control)
+          throw new PaseoToolInputError("Scoped delegation is not available on this host.");
         const workspace = await client.findWorkspace(agent.workspaceId);
         if (!workspace?.projectId)
           throw new PaseoToolInputError("The remote workspace is no longer registered.");
@@ -1216,6 +1249,7 @@ function createToolCatalog(
         );
       },
       context.signal,
+      managed ? ["workspace.read", "workspace.write", "daemon.read"] : undefined,
     );
     return {
       content: [],
@@ -1444,7 +1478,7 @@ function createToolCatalog(
               .object({ model: z.string().trim().min(1) })
               .strict()
               .parse(input.settings);
-            response = await updateDelegatedAgent(
+            response = await updateRemoteSession(
               destination,
               { ...input, settings: { model } },
               context,
@@ -6925,9 +6959,9 @@ function createToolCatalog(
   registerTool(
     "update_delegated_remote_agent",
     {
-      title: "Update a specifically delegated remote agent",
+      title: "Update a managed or delegated remote agent",
       description:
-        "Use an existing owner grant to update one exact remote agent from list_agents. A model-only update preserves the provider. To hand off the same conversation to another provider, include provider and handoffPrompt; this starts the next turn only if the agent is idle. No generic metadata changes or permissions are available here.",
+        "An active Lead or coordinator can manage an exact agent on a trusted connected host with workspace write access. Other callers need a matching owner grant. A model-only update preserves the provider. To hand off the same conversation to another provider, include provider and handoffPrompt; this starts the next turn only if the agent is idle. No generic metadata changes or permissions are available here.",
       inputSchema: z.strictObject({
         serverId: z.string().trim().min(1).max(180),
         agentId: z.uuid(),
@@ -6936,7 +6970,7 @@ function createToolCatalog(
         handoffPrompt: z.string().trim().min(1).max(12000).optional(),
       }),
     },
-    ({ serverId, ...input }, context) => updateDelegatedAgent(serverId, input, context),
+    ({ serverId, ...input }, context) => updateRemoteSession(serverId, input, context),
   );
 
   registerTool(
@@ -6944,7 +6978,7 @@ function createToolCatalog(
     {
       title: "Update agent",
       description:
-        "For your own model use set_session_model. Use agentId and optional serverId to update a name or model. To change roles separately use workRole {kind: lead} or {kind: worker, parentAgentId} with a Lead on the target host. Promote the new Lead before reassigning the former one. Same-provider updates do not send a prompt. For an explicitly delegated provider handoff, also send provider and handoffPrompt to resume the existing conversation on the target provider.",
+        "For your own model use set_session_model. Use agentId and optional serverId to update a name or model. To change roles separately use workRole {kind: lead} or {kind: worker, parentAgentId} with a Lead on the target host. Promote the new Lead before reassigning the former one. Same-provider updates do not send a prompt. For remote provider changes, Leads and coordinators may send provider and handoffPrompt to resume the existing conversation. This starts a turn. Other sessions need exact delegation.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
         provider: AgentProviderEnum.optional(),

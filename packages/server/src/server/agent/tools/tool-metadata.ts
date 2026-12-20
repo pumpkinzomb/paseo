@@ -205,7 +205,7 @@ export const BUILTIN_TOOL_METADATA = {
   },
   kill_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   update_delegated_remote_agent: {
-    runtimeApproval: "owner_delegated",
+    runtimeApproval: "daemon_authorized_collaboration",
     group: "orchestration",
     scope: "agent",
     permission: "workspace.write",
