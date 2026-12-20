@@ -205,15 +205,47 @@ Build prerequisites after the owner prepares the personal team:
    retained and reported, not restarted or swept. The former direct
    signing-only command no longer creates bundles.
 
-4. Notarization remains a separate authorized submission, not a build side
-   effect. Let the owner create a `notarytool store-credentials` Keychain profile
-   interactively. Never put an app-specific password, private key, API key or
-   recovery material in source, shell history, logs or chat. Use only the profile
-   name in subsequent commands.
-5. Prepare a zip of the signed app, submit it using `notarytool` with that
-   Keychain profile, require an **Accepted** result, inspect warnings, staple the
-   app, validate the staple, and assess with Gatekeeper before a separately
-   approved isolated launch. A rejected submission must stop this sequence.
+4. Use the operator wrapper in the isolated producer checkout. It holds an
+   idle-sleep assertion only for the duration of the command. Screen locking
+   remains enabled. Closing the lid or forcing sleep can interrupt the job.
+
+   ```sh
+   bash scripts/signing/release.sh check
+   bash scripts/signing/release.sh prepare RELEASE_VERSION BUILD_VERSION PREDECESSOR
+   # Separate authorized Apple submission using the returned attempt ID and token
+   bash scripts/signing/release.sh notarize ATTEMPT_ID TOKEN
+   ```
+
+   The first two commands check the pinned Developer ID identity, exercise
+   private-key access with codesign in dry-run mode and check Apple authentication
+   before a lengthy build. They do not submit an app. The existing direct
+   prepare command also remains available for offline signing.
+
+   For unattended use set `NEKO_NOTARY_KEY` to an absolute, owner-only (0600)
+   App Store Connect .p8 path outside source and build directories, and set
+   `NEKO_NOTARY_KEY_ID`. Set `NEKO_NOTARY_ISSUER` only for team keys. Never use
+   a Sign in with Apple key. The alternative is a local `NEKO_NOTARY_PROFILE`
+   (default `Paseo-Notary`) and optional absolute `NEKO_NOTARY_KEYCHAIN`.
+   A configured API key failure stops the run. Never paste private key material,
+   passwords or recovery credentials into source, logs, shell history or chat.
+
+   Code signing still needs an accessible Developer ID private key. Set
+   `CSC_KEYCHAIN` to an absolute path for a dedicated signing keychain.
+   Provision it in Keychain Access and authorize codesign before unattended use.
+   Run the check under the same macOS account and execution context as the build.
+   The wrapper never changes keychain lock settings or stores an unlock password.
+
+5. Repeat the same notarize command after interruption. The wrapper reads
+   the private build directory's submission record, including legacy
+   submitted.json, and retries transient status lookups. If upload outcome
+   is unknown, check Apple history and append the confirmed submission UUID
+   to the command. No automatic duplicate upload is attempted. Apple must
+   return Accepted with the matching job ID and archive SHA-256 before
+   stapling, verification and Gatekeeper assessment. Inspect notary-log.json
+   for warnings before any separate deployment. The operator initializes
+   the attempt's private verification directory without enrolling an extract.
+   The shared notary client can serve other apps with their own release
+   adapters. This wrapper verifies the Neko Agent bundle and producer proof.
 
 `notarizationPlan` returns argument arrays for review and does not execute them.
 The profile is a reference to locally stored credentials, not those credentials.

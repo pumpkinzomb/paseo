@@ -35,7 +35,13 @@ function preflight(env = process.env, run = execFileSync) {
   const settings = readSettings(env);
   if (env.PASEO_DESKTOP_SMOKE === "1")
     throw new Error("Visible smoke launch is not part of signing preparation");
-  const listing = run("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], {
+  const args = ["find-identity", "-v", "-p", "codesigning"];
+  if (env.CSC_KEYCHAIN) {
+    if (!path.isAbsolute(env.CSC_KEYCHAIN) || env.CSC_LINK)
+      throw Error("Use one absolute signing keychain without CSC_LINK");
+    args.push(env.CSC_KEYCHAIN);
+  }
+  const listing = run("/usr/bin/security", args, {
     encoding: "utf8",
   });
   verifyIdentityListing(settings, listing);
