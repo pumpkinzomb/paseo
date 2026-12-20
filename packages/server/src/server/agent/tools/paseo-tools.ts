@@ -2247,6 +2247,19 @@ function createToolCatalog(
       agentManager.getAgent(id)?.session === current.session
     );
   };
+  const requireManagementSession = (context: PaseoToolExecutionContext) => {
+    if (
+      !callerAgentId ||
+      !access.bound ||
+      scope !== "agent" ||
+      callerContext?.lockedCwd ||
+      callerContext?.allowCustomCwd === false
+    )
+      throw new PaseoToolInputError("This operation requires an authenticated agent session.");
+    context.signal?.throwIfAborted();
+    return callerAgentId;
+  };
+
   const activeBoundCoordinator = async () =>
     Boolean(
       access.bound &&
@@ -6588,7 +6601,7 @@ function createToolCatalog(
     {
       title: "Cancel agent run",
       description:
-        "Abort the agent's current run but keep the agent alive for future tasks. The active coordinator can target one full agent ID on a connected host with serverId. Pause a runaway heartbeat first.",
+        "Abort the agent's current run but keep the agent alive for future tasks. Any authenticated agent can immediately stop a runaway turn, including a managed lead. Pause its schedule first. For connected hosts supply serverId and full agent ID.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
         serverId: z.string().min(1).optional(),
@@ -6600,28 +6613,21 @@ function createToolCatalog(
     async ({ agentId: requestedAgentId, serverId }, context) => {
       if (serverId && serverId !== options.serverId) {
         const hosts = options.hosts?.();
-        if (!hosts?.useConfidential || !(await activeBoundCoordinator()))
-          throw new PaseoToolInputError(
-            "Remote cancellation requires the active coordinator and a trusted host.",
-          );
+        requireManagementSession(context);
+        if (!hosts?.useConfidential)
+          throw new PaseoToolInputError("Remote cancellation requires a trusted connected host.");
         return hosts.useConfidential(
           serverId,
           async (client) => {
             const agent = (await client.fetchAgent(requestedAgentId))?.agent;
-            if (
-              !agent ||
-              agent.id !== requestedAgentId ||
-              agent.internal ||
-              agent.archivedAt ||
-              !(await activeBoundCoordinator())
-            )
+            if (!agent || agent.id !== requestedAgentId || agent.internal || agent.archivedAt)
               throw new PaseoToolInputError("Choose an active remote agent by exact ID.");
             context.signal?.throwIfAborted();
             await client.cancelAgent(agent.id);
             return { content: [], structuredContent: { success: true } };
           },
           context.signal,
-          ["workspace.read", "workspace.write"],
+          ["workspace.read", "workspace.write", "hub.execute"],
         );
       }
       const agentId = await resolveToolAgentId(requestedAgentId);
@@ -7113,8 +7119,10 @@ function createToolCatalog(
     "stop_workspace_script",
     {
       title: "Stop workspace script",
-      description: "Stop a running workspace script through its supervised terminal lifecycle.",
+      description:
+        "Stop an affected managed service on this or a connected host. Contain verified runaway activity immediately. Leave unrelated services alone.",
       inputSchema: {
+        serverId: z.string().trim().min(1).optional(),
         workspaceId: z.string().describe("Workspace ID containing the running script."),
         scriptName: z.string().min(1).describe("Configured paseo.json script name to stop."),
       },
@@ -7122,7 +7130,30 @@ function createToolCatalog(
         script: WorkspaceScriptPayloadSchema,
       },
     },
-    async ({ workspaceId, scriptName }) => {
+    async ({ workspaceId, scriptName, serverId }, context) => {
+      if (serverId && serverId !== options.serverId) {
+        requireManagementSession(context);
+        const hosts = options.hosts?.();
+        if (!hosts?.useConfidential)
+          throw new PaseoToolInputError("A trusted connected host is required.");
+        return hosts.useConfidential(
+          serverId,
+          async (client) => {
+            const result = await client.stopWorkspaceScript(workspaceId, scriptName);
+            if (
+              result.error ||
+              !result.script ||
+              result.workspaceId !== workspaceId ||
+              result.script.scriptName !== scriptName ||
+              result.script.lifecycle !== "stopped"
+            )
+              throw new PaseoToolInputError(result.error || "Service stop could not be verified.");
+            return { content: [], structuredContent: ensureValidJson({ script: result.script }) };
+          },
+          context.signal,
+          ["workspace.write"],
+        );
+      }
       if (!workspaceScripts) {
         throw new Error("Workspace script management is not configured");
       }
@@ -7425,6 +7456,7 @@ function createToolCatalog(
 
       const expiresAt = buildScheduleExpiry(expiresIn);
       const schedule = await scheduleService.createOrReplace({
+        ...(access.bound && callerAgentId ? { createdByAgentId: callerAgentId } : {}),
         prompt: prompt.trim(),
         cadence: buildCronScheduleCadence({
           cron,
@@ -7537,6 +7569,7 @@ function createToolCatalog(
 
       const expiresAt = buildScheduleExpiry(expiresIn);
       const schedule = await scheduleService.createOrReplace({
+        ...(access.bound && callerAgentId ? { createdByAgentId: callerAgentId } : {}),
         prompt: prompt.trim(),
         cadence: buildCronScheduleCadence({
           cron,
@@ -7555,55 +7588,135 @@ function createToolCatalog(
     },
   );
 
-  const requireBoundHeartbeatCaller = (context: PaseoToolExecutionContext) => {
-    if (
-      !callerAgentId ||
-      !access.bound ||
-      scope !== "agent" ||
-      callerContext?.lockedCwd ||
-      callerContext?.allowCustomCwd === false
-    )
-      throw new PaseoToolInputError(
-        "This Heartbeat operation requires an authenticated agent session.",
-      );
-    context.signal?.throwIfAborted();
-    return callerAgentId;
-  };
-
   const heartbeatServer = z
     .string()
     .min(1)
     .max(180)
     .optional()
-    .describe("Active coordinator only: connected host ID from list_hosts. Omit for local.");
+    .describe("Connected host ID from list_hosts. Omit for local.");
   const heartbeatId = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
   const heartbeatRoute = async (serverId?: string) => {
     if (!serverId || serverId === options.serverId) return null;
     const hosts = options.hosts?.();
-    if (!hosts?.useConfidential || !(await activeBoundCoordinator()))
+    if (!hosts?.useConfidential || !access.bound || !callerAgentId)
       throw new PaseoToolInputError(
-        "Remote heartbeats require the active coordinator and a trusted connected host.",
+        "This operation requires a trusted host and an authorized session.",
       );
     return { serverId, use: hosts.useConfidential.bind(hosts) };
   };
   const requireHeartbeatAuthority = async (
     id: string,
     target: { type: string; agentId?: string },
-    remote: boolean,
+    remoteHost?: string,
+  ) => {
+    if (target.type !== "agent" || !callerAgentId || !target.agentId)
+      throw new PaseoToolInputError("Expected a heartbeat");
+    if (!remoteHost && target.agentId === callerAgentId) return;
+    if (await activeBoundCoordinator()) return;
+    if (access.bound && !callerContext?.lockedCwd && callerContext?.allowCustomCwd !== false) {
+      const linked = remoteHost
+        ? (await agentManager.listRememberedRemoteProjectLeads(callerAgentId)).some(
+            (lead) => lead.serverId === remoteHost && lead.agentId === target.agentId,
+          )
+        : (await agentManager.listLinkedProjectLeads(callerAgentId)).some(
+            (lead) => lead.agentId === target.agentId,
+          );
+      if (linked) return;
+    }
+    throw new PaseoToolInputError(
+      `Heartbeat ${id} does not belong to caller ${callerAgentId} or a managed lead`,
+    );
+  };
+  const repairCadence = z
+    .object({
+      type: z.literal("cron"),
+      expression: z.string().trim().min(1),
+      timezone: z.string().trim().min(1).optional(),
+    })
+    .strict()
+    .optional()
+    .describe(
+      "Optional verified replacement cadence. Pause before repair and leave paused. Supply only when you know the intended cadence.",
+    );
+  const verifyPaused = (
+    id: string,
+    type: "agent" | "new-agent",
+    record: z.infer<typeof StoredScheduleSchema> | null,
+    expected?: ScheduleCadence,
   ) => {
     if (
-      target.type !== "agent" ||
-      !callerAgentId ||
-      ((remote || target.agentId !== callerAgentId) && !(await activeBoundCoordinator()))
+      !record ||
+      record.id !== id ||
+      record.target.type !== type ||
+      record.status !== "paused" ||
+      record.nextRunAt !== null
     )
-      throw new PaseoToolInputError(`Heartbeat ${id} does not belong to caller ${callerAgentId}`);
+      throw new PaseoToolInputError(
+        "Pause did not persist on the target host. Report immediately. Do not retry in a loop.",
+      );
+    const actual = record.cadence;
+    if (
+      expected &&
+      (expected.type === "every"
+        ? actual.type !== "every" || actual.everyMs !== expected.everyMs
+        : actual.type !== "cron" ||
+          actual.expression !== expected.expression ||
+          (expected.timezone !== undefined && actual.timezone !== expected.timezone))
+    )
+      throw new PaseoToolInputError("Cadence repair could not be verified.");
+    return record;
+  };
+  const containSchedule = async (
+    id: string,
+    type: "agent" | "new-agent",
+    serverId: string | undefined,
+    context: PaseoToolExecutionContext,
+    cadence?: Extract<ScheduleCadence, { type: "cron" }>,
+  ) => {
+    if (type === "agent" || serverId || cadence) requireManagementSession(context);
+    const route = await heartbeatRoute(serverId);
+    if (route)
+      return route.use(
+        route.serverId,
+        async (client) => {
+          const read = async () => {
+            const result = await client.scheduleInspect({ id });
+            if (result.error || result.schedule?.id !== id || result.schedule.target.type !== type)
+              throw new PaseoToolInputError(
+                result.error || "Schedule not found or wrong target type.",
+              );
+            return result.schedule;
+          };
+          await read();
+          context.signal?.throwIfAborted();
+          const paused = await client.schedulePause({ id });
+          if (paused.error) throw new PaseoToolInputError(paused.error);
+          const verified = verifyPaused(id, type, await read());
+          if (!cadence) return verified;
+          context.signal?.throwIfAborted();
+          const changed = await client.scheduleUpdate({ id, cadence });
+          if (changed.error) throw new PaseoToolInputError(changed.error);
+          return verifyPaused(id, type, await read(), cadence);
+        },
+        context.signal,
+        ["automation.manage"],
+      );
+    if (!scheduleService) throw new Error("Schedule service is not configured");
+    await requireScheduleTarget(id, type);
+    await runScheduleAction(() => scheduleService.pause(id));
+    const verified = verifyPaused(id, type, await scheduleService.inspect(id));
+    if (!cadence) return verified;
+    context.signal?.throwIfAborted();
+    await scheduleService.update({ id, cadence });
+    return verifyPaused(id, type, await scheduleService.inspect(id), cadence);
   };
   const changeHeartbeat = async (
-    action: "pause" | "resume" | "delete",
+    action: "resume" | "delete",
     id: string,
     serverId: string | undefined,
     context: PaseoToolExecutionContext,
   ) => {
+    if (serverId) requireManagementSession(context);
     const route = await heartbeatRoute(serverId);
     if (route)
       return route.use(
@@ -7612,7 +7725,9 @@ function createToolCatalog(
           const inspected = await client.scheduleInspect({ id });
           if (inspected.error || inspected.schedule?.id !== id)
             throw new PaseoToolInputError(inspected.error || "Heartbeat not found");
-          await requireHeartbeatAuthority(id, inspected.schedule.target, true);
+          if (inspected.schedule.target.type !== "agent")
+            throw new PaseoToolInputError("Expected a heartbeat");
+          await requireHeartbeatAuthority(id, inspected.schedule.target, route.serverId);
           context.signal?.throwIfAborted();
           if (action === "delete") {
             const result = await client.scheduleDelete({ id });
@@ -7620,10 +7735,7 @@ function createToolCatalog(
               throw new PaseoToolInputError(result.error || "Heartbeat deletion failed");
             return null;
           }
-          const result =
-            action === "pause"
-              ? await client.schedulePause({ id })
-              : await client.scheduleResume({ id });
+          const result = await client.scheduleResume({ id });
           if (result.error || result.schedule?.id !== id)
             throw new PaseoToolInputError(result.error || "Heartbeat change failed");
           return result.schedule;
@@ -7633,7 +7745,7 @@ function createToolCatalog(
       );
     if (!scheduleService) throw new Error("Schedule service is not configured");
     const schedule = await requireScheduleTarget(id, "agent");
-    await requireHeartbeatAuthority(id, schedule.target, false);
+    await requireHeartbeatAuthority(id, schedule.target);
     context.signal?.throwIfAborted();
     if (action === "delete") {
       await scheduleService.delete(id);
@@ -7642,11 +7754,28 @@ function createToolCatalog(
     return runScheduleAction(() => scheduleService[action](id));
   };
   registerTool(
+    "delete_own_schedule",
+    {
+      title: "Delete an automation you created",
+      description:
+        "Permanently remove one local schedule or heartbeat created by this authenticated agent. Use the exact ID. For incidents prefer a reversible pause. If creation cannot be verified use the normal user-confirmed deletion path.",
+      inputSchema: z.object({ id: heartbeatId }).strict(),
+      outputSchema: { success: z.boolean() },
+    },
+    async ({ id }, context) => {
+      requireManagementSession(context);
+      if (!scheduleService || !callerAgentId)
+        throw new PaseoToolInputError("Authenticated scheduler unavailable");
+      await scheduleService.deleteOwned(id, callerAgentId);
+      return { content: [], structuredContent: { success: true } };
+    },
+  );
+  registerTool(
     "delete_heartbeat",
     {
       title: "Delete heartbeat",
       description:
-        "Delete your heartbeat, or as active coordinator a managed heartbeat by exact ID. For incidents pause first; delete only when requested.",
+        "Use delete_own_schedule for your own automation. Delete a managed heartbeat by exact ID with user confirmation. For incidents pause first; delete only when requested.",
       inputSchema: { id: heartbeatId, serverId: heartbeatServer },
       outputSchema: { success: z.boolean() },
     },
@@ -7660,12 +7789,12 @@ function createToolCatalog(
     {
       title: "List heartbeats",
       description:
-        "List your recurring prompts including paused ones. Active coordinators see all agents on the selected host. Check cadence, lastRunAt, nextRunAt and pauseReason for anomalies. list_schedules excludes heartbeats.",
+        "List heartbeat metadata for all agents on the selected host, including paused ones. Check cadence, lastRunAt, nextRunAt and pauseReason for anomalies. list_schedules excludes heartbeats.",
       inputSchema: z.object({ serverId: heartbeatServer }).strict(),
       outputSchema: { heartbeats: z.array(ScheduleSummarySchema.omit({ prompt: true })) },
     },
     async ({ serverId }, context) => {
-      const agentId = requireBoundHeartbeatCaller(context);
+      requireManagementSession(context);
       const route = await heartbeatRoute(serverId);
       const list = async () => {
         if (route)
@@ -7683,13 +7812,8 @@ function createToolCatalog(
         return (await scheduleService.list()).map(toScheduleSummary);
       };
       const schedules = await list();
-      const coordinator = await activeBoundCoordinator();
       const heartbeats = schedules
-        .filter(
-          (item) =>
-            item.target.type === "agent" &&
-            (coordinator || (!route && item.target.agentId === agentId)),
-        )
+        .filter((item) => item.target.type === "agent")
         .map(({ prompt: _prompt, ...summary }) => summary);
       return { content: [], structuredContent: ensureValidJson({ heartbeats }) };
     },
@@ -7700,20 +7824,28 @@ function createToolCatalog(
       {
         title: action === "pause" ? "Pause heartbeat" : "Resume heartbeat",
         description:
-          (action === "pause"
-            ? "Immediately pause abnormal or repeated wakes without waiting for owner confirmation. Verify paused and report once. Does not cancel an active turn."
-            : "Resume only after the user asks and the incident is resolved.") +
-          " Use exact ID from list_heartbeats. Active coordinators may manage other agents on connected hosts.",
-        inputSchema: z.object({ id: heartbeatId, serverId: heartbeatServer }).strict(),
+          action === "pause"
+            ? "Immediately pause abnormal wakes by exact ID from list_heartbeats without waiting for confirmation. Any authenticated agent may correct another session’s verified cron with repairCadence. The result stays paused. Cancel an affected turn separately and report once."
+            : "Resume your heartbeat or a managed lead’s heartbeat after user confirmation and incident resolution. Use the exact host and ID from list_heartbeats.",
+        inputSchema: z
+          .object({
+            id: heartbeatId,
+            serverId: heartbeatServer,
+            ...(action === "pause" ? { repairCadence } : {}),
+          })
+          .strict(),
         outputSchema: {
           id: z.string(),
           status: z.enum(["active", "paused", "completed"]),
           nextRunAt: z.string().nullable(),
         },
       },
-      async ({ id, serverId }, context) => {
-        requireBoundHeartbeatCaller(context);
-        const result = await changeHeartbeat(action, id, serverId, context);
+      async ({ id, serverId, repairCadence: cadence }, context) => {
+        requireManagementSession(context);
+        const result =
+          action === "pause"
+            ? await containSchedule(id, "agent", serverId, context, cadence)
+            : await changeHeartbeat(action, id, serverId, context);
         if (!result) throw new PaseoToolInputError("Heartbeat change failed");
         return {
           content: [],
@@ -7732,20 +7864,42 @@ function createToolCatalog(
     {
       title: "List schedules",
       description:
-        "List schedules that start new sessions on this daemon. Excludes recurring prompts that wake an existing agent; use list_heartbeats for those.",
-      inputSchema: {},
-      outputSchema: {
-        schedules: z.array(ScheduleSummarySchema),
-      },
+        "List schedules that start new sessions on the selected host. Use list_heartbeats for recurring prompts to existing agents.",
+      inputSchema: { serverId: heartbeatServer },
+      outputSchema: { schedules: z.array(ScheduleSummarySchema) },
     },
-    async () => {
-      if (!scheduleService) {
-        throw new Error("Schedule service is not configured");
-      }
-
+    async ({ serverId }, context) => {
+      if (serverId) requireManagementSession(context);
+      const route = await heartbeatRoute(serverId);
+      if (route)
+        return route.use(
+          route.serverId,
+          async (client) => {
+            const result = await client.scheduleList();
+            if (result.error) throw new PaseoToolInputError(result.error);
+            const schedules = result.schedules
+              .filter((item) => item.target.type === "new-agent")
+              .map((item) =>
+                Object.assign({}, item, {
+                  prompt: "[redacted]",
+                  target: {
+                    type: "new-agent",
+                    config: {
+                      provider: item.target.type === "new-agent" ? item.target.config.provider : "",
+                      cwd: "[redacted]",
+                    },
+                  },
+                }),
+              );
+            return { content: [], structuredContent: ensureValidJson({ schedules }) };
+          },
+          context.signal,
+          ["automation.manage"],
+        );
+      if (!scheduleService) throw new Error("Schedule service is not configured");
       const schedules = (await scheduleService.list())
         .filter((schedule) => schedule.target.type === "new-agent")
-        .map((schedule) => toScheduleSummary(schedule));
+        .map(toScheduleSummary);
       return {
         content: [],
         structuredContent: ensureValidJson({ schedules }),
@@ -7781,28 +7935,15 @@ function createToolCatalog(
     {
       title: "Pause schedule",
       description:
-        "Pause a schedule that starts a new session. For a recurring prompt that wakes this agent, use pause_heartbeat instead.",
-      inputSchema: {
-        id: z.string(),
-      },
-      outputSchema: {
-        success: z.boolean(),
-      },
+        "Stop a runaway schedule immediately. Any authenticated agent may also correct the cadence via repairCadence. Verifies the pause and leaves it paused. For an existing agent use pause_heartbeat.",
+      inputSchema: { id: heartbeatId, serverId: heartbeatServer, repairCadence },
+      outputSchema: { success: z.boolean() },
     },
-    async ({ id }) => {
-      if (!scheduleService) {
-        throw new Error("Schedule service is not configured");
-      }
-
-      await requireScheduleTarget(id, "new-agent");
-      await runScheduleAction(() => scheduleService.pause(id));
-      return {
-        content: [],
-        structuredContent: ensureValidJson({ success: true }),
-      };
+    async ({ id, serverId, repairCadence: cadence }, context) => {
+      await containSchedule(id, "new-agent", serverId, context, cadence);
+      return { content: [], structuredContent: { success: true } };
     },
   );
-
   registerTool(
     "resume_schedule",
     {
@@ -7833,7 +7974,8 @@ function createToolCatalog(
     "delete_schedule",
     {
       title: "Delete schedule",
-      description: "Delete a schedule permanently.",
+      description:
+        "Delete a schedule permanently with user confirmation. For your own use delete_own_schedule.",
       inputSchema: {
         id: z.string(),
       },

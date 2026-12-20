@@ -583,6 +583,12 @@ export const PASEO_TOOL_CATALOG = {
     context: field("id"),
     detail: { inputOrder: ["id"] },
   },
+  delete_own_schedule: {
+    label: "Delete own automation",
+    completedLabel: "Deleted own automation",
+    context: field("id"),
+    detail: { inputOrder: ["id"] },
+  },
   delete_schedule: {
     label: "Delete schedule",
     completedLabel: "Deleted schedule",

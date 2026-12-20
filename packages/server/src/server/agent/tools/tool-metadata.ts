@@ -191,7 +191,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "both",
     permission: "workspace.read",
   },
-  cancel_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  cancel_agent: {
+    runtimeApproval: "daemon_authorized_collaboration",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.write",
+  },
   archive_agent: {
     runtimeApproval: "owner_delegated",
     group: "orchestration",
@@ -286,7 +291,12 @@ export const BUILTIN_TOOL_METADATA = {
     permission: "workspace.read",
   },
   start_workspace_script: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  stop_workspace_script: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  stop_workspace_script: {
+    runtimeApproval: "daemon_authorized_collaboration",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.write",
+  },
   list_terminals: {
     runtimeApproval: "daemon_authorized_read",
     group: "orchestration",
@@ -454,7 +464,7 @@ export const BUILTIN_TOOL_METADATA = {
     permission: "automation.manage",
   },
   pause_heartbeat: {
-    // Reversible incident containment. The handler verifies the current caller or coordinator.
+    // Reversible incident containment. The handler requires a bound session and checks the target type.
     runtimeApproval: "owner_delegated",
     ownerLinkedApproval: "caller_bound",
     group: "schedules",
@@ -473,6 +483,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "automation.manage",
   },
+  delete_own_schedule: {
+    runtimeApproval: "owner_delegated",
+    group: "schedules",
+    scope: "agent",
+    permission: "automation.manage",
+  },
   delete_heartbeat: { group: "schedules", scope: "agent", permission: "automation.manage" },
   list_schedules: {
     runtimeApproval: "daemon_authorized_read",
@@ -486,7 +502,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "both",
     permission: "automation.manage",
   },
-  pause_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
+  pause_schedule: {
+    runtimeApproval: "owner_delegated",
+    group: "schedules",
+    scope: "both",
+    permission: "automation.manage",
+  },
   resume_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
   delete_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },
   update_schedule: { group: "schedules", scope: "both", permission: "automation.manage" },

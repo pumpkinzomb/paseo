@@ -7846,14 +7846,14 @@ describe("create_heartbeat MCP tool", () => {
 describe("heartbeat ownership MCP tools", () => {
   const logger = createTestLogger();
 
-  it("finds self Heartbeats via the native route, verifies pause/resume, and skips other targets", async () => {
+  it("lets authenticated peers contain a heartbeat without granting permission to restart it", async () => {
     const { agentManager, agentStorage } = createTestDeps();
     let mine = createStoredSchedule({
       prompt: "not needed in discovery",
       cadence: { type: "cron", expression: "0 * * * *" },
       target: { type: "agent", agentId: "parent-agent" },
     });
-    const foreign = {
+    let foreign = {
       ...mine,
       id: "foreign",
       target: { type: "agent" as const, agentId: "other-agent" },
@@ -7863,10 +7863,15 @@ describe("heartbeat ownership MCP tools", () => {
       id: "regular",
       target: { type: "new-agent" as const, config: { provider: "claude" as const, cwd: "/tmp" } },
     };
-    const pause = vi.fn(async () => (mine = { ...mine, status: "paused", nextRunAt: null }));
+    const pause = vi.fn(async (id: string) =>
+      id === foreign.id
+        ? (foreign = { ...foreign, status: "paused", nextRunAt: null })
+        : (mine = { ...mine, status: "paused", nextRunAt: null }),
+    );
     const resume = vi.fn(
       async () => (mine = { ...mine, status: "active", nextRunAt: mine.updatedAt }),
     );
+    Object.assign(agentManager, { listLinkedProjectLeads: async () => [] });
     const opts = {
       agentManager,
       agentStorage,
@@ -7885,14 +7890,28 @@ describe("heartbeat ownership MCP tools", () => {
     try {
       const heartbeats = (await client.callTool({ name: "list_heartbeats", arguments: {} }))
         .structuredContent?.heartbeats;
-      expect(heartbeats).toEqual([expect.objectContaining({ id: mine.id })]);
+      expect(heartbeats).toEqual([
+        expect.objectContaining({ id: mine.id }),
+        expect.objectContaining({ id: foreign.id }),
+      ]);
       expect(JSON.stringify(heartbeats)).not.toContain("not needed in discovery");
       const schedules = (await client.callTool({ name: "list_schedules", arguments: {} }))
         .structuredContent?.schedules;
       expect(schedules).toEqual([expect.objectContaining({ id: regular.id })]);
-      const bad = await client.callTool({ name: "pause_heartbeat", arguments: { id: foreign.id } });
+      const bad = await client.callTool({
+        name: "resume_heartbeat",
+        arguments: { id: foreign.id },
+      });
       expect(bad.isError).toBe(true);
       expect(pause).not.toHaveBeenCalled();
+      expect(
+        (await client.callTool({ name: "pause_heartbeat", arguments: { id: regular.id } })).isError,
+      ).toBe(true);
+      expect(
+        (await client.callTool({ name: "pause_heartbeat", arguments: { id: foreign.id } }))
+          .structuredContent,
+      ).toMatchObject({ status: "paused", id: foreign.id });
+      expect(pause).toHaveBeenCalledWith(foreign.id);
       const paused = await client.callTool({ name: "pause_heartbeat", arguments: { id: mine.id } });
       expect(paused.structuredContent).toMatchObject({
         id: mine.id,
@@ -7917,7 +7936,7 @@ describe("heartbeat ownership MCP tools", () => {
     );
   });
 
-  it("allows only the current coordinator to contain another lead's heartbeat locally and remotely", async () => {
+  it("contains other leads locally and remotely, keeping permanent deletion separate", async () => {
     const { agentManager, agentStorage, spies } = createTestDeps();
     const paseoHome = "/tmp/heartbeat-test";
     const lead = {
@@ -7927,18 +7946,32 @@ describe("heartbeat ownership MCP tools", () => {
       labels: { "paseo.role": "assistant", "neko.coordinator": "true" },
     };
     spies.agentManager.getAgent.mockReturnValue(lead);
+    const roster = vi.fn(async (): Promise<{ serverId: string; agentId: string }[]> => []);
+    Object.assign(agentManager, { listRememberedRemoteProjectLeads: roster });
     const anchor = vi
       .spyOn(defaultAssistantSelection(agentManager, paseoHome), "activeConversationAnchor")
       .mockResolvedValue("sunny");
-    const beat = createStoredSchedule({
+    let beat = createStoredSchedule({
       prompt: "do not expose",
       cadence: { type: "cron", expression: "25 6 * * *" },
       target: { type: "agent", agentId: "other-lead" },
     });
-    const pause = vi.fn(async () => ({ ...beat, status: "paused", nextRunAt: null }));
+    const pause = vi.fn(async () => (beat = { ...beat, status: "paused", nextRunAt: null }));
+    const update = vi.fn(async ({ cadence }) => (beat = { ...beat, cadence }));
     const remote = {
       fetchAgent: async () => ({ agent: { id: "other-lead" } }),
       cancelAgent: vi.fn(),
+      stopWorkspaceScript: vi.fn(async (workspaceId, scriptName) => ({
+        workspaceId,
+        script: {
+          scriptName,
+          lifecycle: "stopped",
+          hostname: "localhost",
+          port: null,
+          health: null,
+        },
+      })),
+      scheduleUpdate: vi.fn(async (input) => ({ schedule: await update(input) })),
       scheduleList: async () => ({ schedules: [beat] }),
       scheduleInspect: async () => ({ schedule: beat }),
       schedulePause: vi.fn(async () => ({ schedule: await pause() })),
@@ -7956,6 +7989,7 @@ describe("heartbeat ownership MCP tools", () => {
       hosts: hosts as never,
       scheduleService: {
         inspect: async () => beat,
+        update,
         pause,
         list: async () => [beat],
       } as unknown as ScheduleService,
@@ -7983,10 +8017,131 @@ describe("heartbeat ownership MCP tools", () => {
       };
       expect((await client.callTool(cancel)).structuredContent).toEqual({ success: true });
       anchor.mockResolvedValue(null);
-      expect((await client.callTool(cancel)).isError).toBe(true);
-      expect(remote.cancelAgent).toHaveBeenCalledTimes(1);
+      expect(
+        (
+          await client.callTool({
+            name: "pause_heartbeat",
+            arguments: { id: beat.id, serverId: "mini" },
+          })
+        ).structuredContent,
+      ).toMatchObject({ status: "paused" });
+      expect((await client.callTool(cancel)).structuredContent).toEqual({ success: true });
+      expect(remote.cancelAgent).toHaveBeenCalledTimes(2);
+      const stop = await client.callTool({
+        name: "stop_workspace_script",
+        arguments: { serverId: "mini", workspaceId: "w1", scriptName: "runaway" },
+      });
+      expect(stop.structuredContent?.script).toMatchObject({ lifecycle: "stopped" });
+      expect(remote.stopWorkspaceScript).toHaveBeenCalledWith("w1", "runaway");
+      for (const args of [{}, { serverId: "mini" }]) {
+        const repairCadence = { type: "cron", expression: "30 6 * * *", timezone: "UTC" };
+        expect(
+          (
+            await client.callTool({
+              name: "pause_heartbeat",
+              arguments: { ...args, id: beat.id, repairCadence },
+            })
+          ).structuredContent,
+        ).toMatchObject({ status: "paused", nextRunAt: null });
+        expect(update).toHaveBeenCalledWith({ id: beat.id, cadence: repairCadence });
+      }
+      expect(remote.scheduleUpdate).toHaveBeenCalledTimes(1);
+      beat = { ...beat, status: "active", nextRunAt: beat.updatedAt };
+      remote.schedulePause.mockImplementationOnce(async () => ({
+        schedule: { ...beat, status: "paused", nextRunAt: null },
+      }));
+      const stale = await client.callTool({
+        name: "pause_heartbeat",
+        arguments: { serverId: "mini", id: beat.id },
+      });
+      expect(stale.isError).toBe(true);
       expect((await client.callTool(request)).isError).toBe(true);
       expect(remote.scheduleDelete).toHaveBeenCalledTimes(1);
+      roster.mockResolvedValue([{ serverId: "other", agentId: "other-lead" }]);
+      expect((await client.callTool(request)).isError).toBe(true);
+      roster.mockResolvedValue([{ serverId: "mini", agentId: "other-lead" }]);
+      expect((await client.callTool(request)).structuredContent).toEqual({ success: true });
+      expect(remote.scheduleDelete).toHaveBeenCalledTimes(2);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("repairs the correct remote new-session schedule without sending a prompt or changing another host", async () => {
+    const { agentManager, agentStorage } = createTestDeps();
+    let record = createStoredSchedule({
+      prompt: "private task",
+      cadence: { type: "cron", expression: "* * * * *" },
+      target: { type: "new-agent", config: { provider: "claude", cwd: "/private-source" } },
+    });
+    const remote = {
+      scheduleList: async () => ({ schedules: [record] }),
+      scheduleInspect: async () => ({ schedule: record }),
+      schedulePause: vi.fn(async () => ({
+        schedule: (record = { ...record, status: "paused", nextRunAt: null }),
+      })),
+      scheduleUpdate: vi.fn(async ({ cadence }) => ({
+        schedule: (record = { ...record, cadence }),
+      })),
+    };
+    const useConfidential = vi.fn(async (host, fn) => {
+      expect(host).toBe("mini");
+      return fn(remote);
+    });
+    const deleteOwned = vi.fn();
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      callerAgentId: "worker",
+      serverId: "book",
+      agentCallerBound: true,
+      hosts: (() => ({ useConfidential })) as never,
+      scheduleService: { deleteOwned } as unknown as ScheduleService,
+      logger,
+    });
+    const client = await connectInMemoryMcpClient(server);
+    try {
+      const list = await client.callTool({
+        name: "list_schedules",
+        arguments: { serverId: "mini" },
+      });
+      expect(list.structuredContent?.schedules).toEqual([
+        expect.objectContaining({ id: record.id }),
+      ]);
+      expect(JSON.stringify(list)).not.toMatch(/private task|private-source/);
+      const args = { serverId: "mini", id: record.id };
+      expect((await client.callTool({ name: "pause_heartbeat", arguments: args })).isError).toBe(
+        true,
+      );
+      expect(remote.schedulePause).not.toHaveBeenCalled();
+      const repairCadence = { type: "cron", expression: "25 6 * * *" };
+      const result = await client.callTool({
+        name: "pause_schedule",
+        arguments: { ...args, repairCadence },
+      });
+      expect(result.structuredContent).toEqual({ success: true });
+      expect(remote.scheduleUpdate).toHaveBeenCalledWith({ id: record.id, cadence: repairCadence });
+      expect(record).toMatchObject({
+        status: "paused",
+        nextRunAt: null,
+        prompt: "private task",
+        cadence: repairCadence,
+      });
+      expect(
+        (
+          await client.callTool({
+            name: "delete_own_schedule",
+            arguments: { id: record.id, createdByAgentId: "other" },
+          })
+        ).isError,
+      ).toBe(true);
+      expect(deleteOwned).not.toHaveBeenCalled();
+      expect(
+        (await client.callTool({ name: "delete_own_schedule", arguments: { id: record.id } }))
+          .structuredContent,
+      ).toEqual({ success: true });
+      expect(deleteOwned).toHaveBeenCalledWith(record.id, "worker");
     } finally {
       await client.close();
     }

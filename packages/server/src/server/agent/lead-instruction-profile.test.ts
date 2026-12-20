@@ -21,6 +21,16 @@ describe("lead instruction profile", () => {
     daemonAppendSystemPrompt: "host policy",
     providerOptions: { model: "example" },
   };
+  it("gives leads and coordinators the same incident response after a handoff", () => {
+    for (const coordinator of ["true", "false"]) {
+      const labels = { "paseo.role": "assistant", "neko.coordinator": coordinator };
+      const first = applyLeadInstructionProfile(config, labels);
+      const restored = applyLeadInstructionProfile(first, labels);
+      expect(restored.systemPrompt).toContain("pause_heartbeat or pause_schedule");
+      expect(restored.systemPrompt?.match(/On verified runaway activity/g)).toHaveLength(1);
+      expect(restored.systemPrompt).toContain("Respect manual holds");
+    }
+  });
   it("derives the runtime profile from the persisted role, preserving explicit configuration", () => {
     expect(applyLeadInstructionProfile(config, { "paseo.role": "assistant" })).toEqual({
       ...config,

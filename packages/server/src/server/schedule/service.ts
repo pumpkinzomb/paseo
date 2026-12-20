@@ -442,6 +442,7 @@ export class ScheduleService {
     const runOnCreate = input.runOnCreate ?? input.cadence.type === "every";
     const nextRunAt = runOnCreate ? now : computeNextRunAt(input.cadence, now);
     return {
+      ...(input.createdByAgentId ? { createdByAgentId: input.createdByAgentId } : {}),
       name: fields.name,
       prompt: fields.prompt,
       cadence: input.cadence,
@@ -595,6 +596,16 @@ export class ScheduleService {
       return { ...updated, updatedAt: now.toISOString() };
     });
     return requireSchedule(next, input.id);
+  }
+
+  async deleteOwned(id: string, callerAgentId: string): Promise<void> {
+    await this.store.delete(id, (current) => {
+      if (!callerAgentId || current?.createdByAgentId !== callerAgentId)
+        throw new ScheduleStateConflictError(
+          "Creator not verified. Use the user-confirmed delete tool.",
+        );
+    });
+    this.dispatchedSlots.delete(id);
   }
 
   async delete(id: string): Promise<void> {

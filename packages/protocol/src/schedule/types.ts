@@ -58,6 +58,7 @@ export const ScheduleRunSchema = z.object({
 export type ScheduleRun = z.infer<typeof ScheduleRunSchema>;
 
 export const StoredScheduleSchema = z.object({
+  createdByAgentId: z.string().min(1).optional(),
   id: z.string(),
   name: z.string().nullable(),
   prompt: z.string().min(1),
@@ -82,6 +83,8 @@ export const ScheduleSummarySchema = StoredScheduleSchema.omit({
 export type ScheduleSummary = z.infer<typeof ScheduleSummarySchema>;
 
 export interface CreateScheduleInput {
+  /** Bound by the daemon, never accepted from a schedule RPC. */
+  createdByAgentId?: string;
   name?: string | null;
   prompt: string;
   cadence: ScheduleCadence;

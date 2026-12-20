@@ -385,6 +385,31 @@ describe("ScheduleService", () => {
     expect(runner).toHaveBeenCalledTimes(2);
   });
 
+  test("allows verified creator deletion without transferring ownership on upsert", async () => {
+    const service = createScheduleService({
+      paseoHome: tempDir,
+      logger: createTestLogger(),
+      agentManager: new AgentManager({ logger: createTestLogger() }),
+      agentStorage,
+      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+      now: () => now,
+    });
+    const input = {
+      name: "P1",
+      prompt: "run",
+      cadence: { type: "cron" as const, expression: "25 6 * * *" },
+      target: { type: "new-agent" as const, config: { provider: "claude", cwd: tempDir } },
+    };
+    const owned = await service.createOrReplace({ ...input, createdByAgentId: "creator" });
+    const replaced = await service.createOrReplace({ ...input, createdByAgentId: "other" });
+    expect(replaced.id).toBe(owned.id);
+    await expect(service.deleteOwned(owned.id, "other")).rejects.toThrow("Creator not verified");
+    await service.deleteOwned(owned.id, "creator");
+    await expect(service.inspect(owned.id)).rejects.toThrow();
+    const legacy = await service.create(input);
+    await expect(service.deleteOwned(legacy.id, "creator")).rejects.toThrow("Creator not verified");
+  });
+
   test("pauses after a weekly usage error instead of calling the next slot", async () => {
     const runner = vi.fn(async () => {
       throw new Error("You've hit your weekly limit");
