@@ -78,3 +78,13 @@ test("the automatic project icon and installable web icons come from the Neko ma
     assert.equal(icon.sizes, `${info.width}x${info.height}`);
   }
 });
+
+test("translated product names do not regress after an upstream merge", () => {
+  for (const locale of ["ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN", "mcp-server"]) {
+    const messages = readFileSync(
+      path.join(root, "packages/app/src/i18n/resources", locale + ".ts"),
+      "utf8",
+    );
+    assert.doesNotMatch(messages.replaceAll("\\n", " "), /\bPaseo\b/, locale);
+  }
+});

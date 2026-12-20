@@ -817,12 +817,12 @@ const ja: McpServerStrings = {
         "「Claude を開く」を選び、Add を選びます。\nConnect を選び、Neko Agent でサインインを承認します。",
       chatgpt:
         "MCP URL をコピーし、「ChatGPT を開く」を選びます。\n+ を選び、Add custom MCP server を選びます。URL を貼り付けて OAuth を選びます。\nプラグインとして作成してインストールし、Neko Agent でサインインを承認します。",
-      poke: "「Poke を開く」を選び、連携を追加します。\nPaseo でサインインを承認します。",
+      poke: "「Poke を開く」を選び、連携を追加します。\nNeko Agent でサインインを承認します。",
       grok: "メッセージをコピーし、「Grok Bot を開く」を選びます。\nいずれかの Grok Bot にメッセージを送り、Neko Agent でサインインを承認します。\nすべての Grok Bot がこの接続を共有します。",
       "claude-code":
-        "下のコマンドをターミナルで実行します。\nClaude Code で /mcp を実行し、paseo を選んでサインインします。\nPaseo でサインインを承認します。",
+        "下のコマンドをターミナルで実行します。\nClaude Code で /mcp を実行し、paseo を選んでサインインします。\nNeko Agent でサインインを承認します。",
       cursor:
-        "下のセットアップを ~/.cursor/mcp.json に追加します。\nCursor の MCP 設定で paseo にサインインします。\nPaseo でサインインを承認します。",
+        "下のセットアップを ~/.cursor/mcp.json に追加します。\nCursor の MCP 設定で paseo にサインインします。\nNeko Agent でサインインを承認します。",
       openclaw:
         "OpenClaw が動いている環境でコマンドを実行します。\nログインが開いたら、Neko Agent でサインインを承認します。",
       codex:
@@ -983,12 +983,12 @@ const ko: McpServerStrings = {
         "Claude 열기를 선택한 다음 Add를 선택하세요.\nConnect를 선택한 다음 Neko Agent에서 로그인을 승인하세요.",
       chatgpt:
         "MCP URL을 복사한 다음 ChatGPT 열기를 선택하세요.\n+를 선택한 다음 Add custom MCP server를 선택하세요. URL을 붙여넣고 OAuth를 선택하세요.\n플러그인으로 만들어 설치한 다음 Neko Agent에서 로그인을 승인하세요.",
-      poke: "Poke 열기를 선택한 다음 통합을 추가하세요.\nPaseo에서 로그인을 승인하세요.",
+      poke: "Poke 열기를 선택한 다음 통합을 추가하세요.\nNeko Agent에서 로그인을 승인하세요.",
       grok: "메시지를 복사한 다음 Grok Bot 열기를 선택하세요.\nGrok Bot 중 하나에 메시지를 보낸 다음 Neko Agent에서 로그인을 승인하세요.\n모든 Grok Bot이 이 연결을 공유합니다.",
       "claude-code":
-        "아래 명령을 터미널에서 실행하세요.\nClaude Code에서 /mcp를 실행하고 paseo를 선택한 다음 로그인하세요.\nPaseo에서 로그인을 승인하세요.",
+        "아래 명령을 터미널에서 실행하세요.\nClaude Code에서 /mcp를 실행하고 paseo를 선택한 다음 로그인하세요.\nNeko Agent에서 로그인을 승인하세요.",
       cursor:
-        "아래 설정을 ~/.cursor/mcp.json에 추가하세요.\nCursor의 MCP 설정에서 paseo에 로그인하세요.\nPaseo에서 로그인을 승인하세요.",
+        "아래 설정을 ~/.cursor/mcp.json에 추가하세요.\nCursor의 MCP 설정에서 paseo에 로그인하세요.\nNeko Agent에서 로그인을 승인하세요.",
       openclaw:
         "OpenClaw가 실행되는 곳에서 명령어를 실행하세요.\n로그인이 열리면 Neko Agent에서 로그인을 승인하세요.",
       codex:
