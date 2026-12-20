@@ -1,5 +1,5 @@
 // Exact post-Apply publication operator. It never runs Apply and never removes
-// installed/rollback bundles. An absent or ambiguous receipt leaves scratch intact.
+// the live installation or pinned recovery bundles. An absent or ambiguous receipt leaves scratch intact.
 import { retireExpiredLocalBuilds } from "./retire-expired-local-builds.mjs";
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
@@ -364,6 +364,7 @@ async function finalizeUnderLease(request, producer, root) {
         retireExpiredLocalBuilds({
           root: deploymentRoot,
           current: artifact,
+          producer: { source: root, attemptId },
           digest,
           record: smallRecord,
           resolveArchive: (target) =>

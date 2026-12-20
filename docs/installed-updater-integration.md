@@ -87,9 +87,11 @@ maintenance journals. It never opens the staged application. If retention
 is deferred, retry just this command with the same tuple, not Apply.
 
 After scratch retirement the MacBook finalizer takes a separate retirement lease.
-It follows at most four released predecessor links, preserving the current and
-previous builds. It checks up to three older candidates and versioned ZIPs,
-including two chances to retry busy files. Check stderr for `Local release cleanup`
+It follows at most four released predecessor links, preserving the current build and active offline recovery files.
+It checks the exact notarized transport copy and up to four older candidates and
+versioned ZIPs, including three chances to retry busy files. Do not move old
+Mac mini apps to Rollbacks. Remove verified transfer ZIPs and displaced apps
+after health checks, deferring any in-use app until its terminal worker exits. Check stderr for `Local release cleanup`
 counts, bytes and deferrals. Ordinary launch and reconnect never enumerate history.
 
 Shutdown belongs to the user. Finish/save active work, normally Quit the app, then

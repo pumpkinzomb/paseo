@@ -44,6 +44,7 @@ export async function retireExpiredLocalBuilds({
   verifyApp,
   inUse,
   measure,
+  producer,
 }) {
   const summary = { removed: 0, bytes: 0, retained: [] };
   const seen = new Set();
@@ -170,20 +171,50 @@ export async function retireExpiredLocalBuilds({
   let stage = "current";
   try {
     let link = await released(current.token, current.revision);
-    if (!link.previous) return summary;
-    stage = "rollback";
-    link = await released(link.previous, link.oldRevision);
-    if (!older(link.entry.build, current.build)) throw Error("unordered rollback");
-    const rollbackFile = path.join(root, installedVersionArchivePath(link.entry));
-    const rollbackStat = await stat(rollbackFile);
-    if (!rollbackStat) throw Error("missing rollback archive");
-    const rollback = await checkZip(link.entry, rollbackFile, rollbackStat);
+    const liveFile = path.join(root, installedVersionArchivePath(current));
+    const liveStat = await stat(liveFile);
+    if (!liveStat) throw Error("missing current archive");
+    const live = await checkZip(current, liveFile, liveStat);
     proofs.push(async () => {
-      await rollback.assertReferenceUnchanged();
-      await unchanged(rollbackFile, rollbackStat);
+      await live.assertReferenceUnchanged();
+      await unchanged(liveFile, liveStat);
     });
-    // One newly expired build and two opportunities to retry busy predecessors.
-    for (let i = 0; i < 3 && link.previous; i++) {
+    if (producer) {
+      const { source, attemptId } = producer;
+      if (path.basename(source) !== "source" || !/^attempt-[A-Za-z0-9]{6}$/.test(attemptId))
+        throw Error("invalid signing producer");
+      const state = path.join(
+        path.dirname(source),
+        "build-" + current.build + "-" + attemptId.slice(8),
+      );
+      const copy = path.join(state, "stapled", "Paseo.app");
+      const copyStat = await stat(copy);
+      if (copyStat) {
+        stage = "stapled";
+        try {
+          const marker = path.join(state, "notary-and-staple.ok");
+          if (
+            (await fs.realpath(marker)) !== marker ||
+            !(await fs.lstat(marker)).isFile() ||
+            (await fs.readFile(marker, "utf8")).trim() !== current.build
+          )
+            throw Error("build marker mismatch");
+          await checkApp(copy, copyStat, link);
+          const bytes = await measure(copy);
+          if (await inUse(copy)) throw Error("in use");
+          await authorize();
+          for (const check of proofs) await check();
+          await unchanged(copy, copyStat);
+          await fs.rm(copy, { recursive: true });
+          summary.removed++;
+          summary.bytes += bytes;
+        } catch (error) {
+          summary.retained.push({ stage, reason: error.code ?? error.message });
+        }
+      }
+    }
+    // Bound retries without scanning the entire deployment history.
+    for (let i = 0; i < 4 && link.previous; i++) {
       stage = "expired";
       const newer = link.entry;
       link = await released(link.previous, link.oldRevision);

@@ -83,14 +83,14 @@ async function fixture(t) {
   };
   return { input, entries, apps, zips, paths };
 }
-test("limits reads to five releases and protects both current and rollback across numeric build boundaries", async (t) => {
+test("limits reads to five releases and protects only current across numeric build boundaries", async (t) => {
   const { input, apps, zips, paths, entries } = await fixture(t);
-  assert.deepEqual(await retireExpiredLocalBuilds(input), { removed: 6, bytes: 24, retained: [] });
-  for (const i of [0, 1, 5, 6]) {
+  assert.deepEqual(await retireExpiredLocalBuilds(input), { removed: 8, bytes: 32, retained: [] });
+  for (const i of [0, 5, 6]) {
     await fs.access(apps[i]);
     await fs.access(zips[i]);
   }
-  for (const i of [2, 3, 4]) {
+  for (const i of [1, 2, 3, 4]) {
     await assert.rejects(fs.access(apps[i]));
     await assert.rejects(fs.access(zips[i]));
   }
@@ -103,32 +103,47 @@ test("busy pairs retry after release and offline recovery stays pinned", async (
     recursive: true,
   });
   const r = await retireExpiredLocalBuilds({ ...input, inUse: async (p) => p === apps[2] });
-  assert.equal(r.removed, 2);
+  assert.equal(r.removed, 4);
   await fs.access(zips[2]);
   assert.equal((await retireExpiredLocalBuilds(input)).removed, 2);
   await fs.access(apps[3]);
   await fs.access(zips[3]);
 });
-for (const fault of ["rollback", "asar", "lease", "receipt", "symlink", "zip"]) {
+for (const fault of ["current", "asar", "lease", "receipt", "symlink", "zip"]) {
   test("keeps files on failed " + fault + " validation", async (t) => {
     const { input, apps, zips } = await fixture(t);
-    if (fault === "rollback") await fs.unlink(zips[1]);
+    if (fault === "current") await fs.unlink(zips[0]);
     if (fault === "asar")
-      await fs.writeFile(path.join(apps[2], "Contents/Resources/app.asar"), "changed");
-    if (fault === "zip") await fs.writeFile(zips[2], "changed");
+      await fs.writeFile(path.join(apps[1], "Contents/Resources/app.asar"), "changed");
+    if (fault === "zip") await fs.writeFile(zips[1], "changed");
     if (fault === "lease")
       input.authorize = async () => {
         throw Error("changed");
       };
     if (fault === "receipt") input.digest = "invalid";
     if (fault === "symlink") {
-      await fs.rename(apps[2], apps[2] + ".original");
-      await fs.symlink(apps[0], apps[2]);
+      await fs.rename(apps[1], apps[1] + ".original");
+      await fs.symlink(apps[0], apps[1]);
     }
     const r = await retireExpiredLocalBuilds(input);
     assert.equal(r.removed, 0);
     assert.equal(r.retained.length, 1);
-    await fs.access(apps[2]);
-    await fs.access(zips[2]);
+    await fs.access(apps[1]);
+    await fs.access(zips[1]);
   });
 }
+
+test("retires the exact notarized transport copy after use, even on retry", async (t) => {
+  const { input, apps } = await fixture(t);
+  input.producer = { source: path.join(input.root, "source"), attemptId: "attempt-abcdef" };
+  const state = path.join(input.root, "build-" + input.current.build + "-abcdef");
+  const copy = path.join(state, "stapled", "Paseo.app");
+  await fs.cp(apps[0], copy, { recursive: true });
+  await fs.writeFile(path.join(state, "notary-and-staple.ok"), input.current.build);
+  const first = await retireExpiredLocalBuilds({ ...input, inUse: async (p) => p === copy });
+  assert.deepEqual(first.retained, [{ stage: "stapled", reason: "in use" }]);
+  await fs.access(copy);
+  assert.equal((await retireExpiredLocalBuilds(input)).removed, 1);
+  await assert.rejects(fs.access(copy));
+  await fs.access(apps[0]);
+});
