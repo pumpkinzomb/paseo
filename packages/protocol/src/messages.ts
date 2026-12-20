@@ -6372,6 +6372,7 @@ export const ServerInfoStatusPayloadSchema = z
         roleIndependentWorkspaceRead: z.boolean().optional(),
         projectWorkspaceEdit: z.boolean().optional(),
         projectWorkspaceCommand: z.boolean().optional(),
+        managedWorkspaceWrites: z.boolean().optional(),
         agentWorkRole: z.boolean().optional(),
         remoteWorkspaceTaskOutcomes: z.boolean().optional(),
         delegatedWorkspaceEdit: z.boolean().optional(),

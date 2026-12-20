@@ -584,8 +584,12 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
     ...target,
     result: { exitCode: 0, output: "ok" },
   }));
+  let modern = true;
   const client = {
-    getLastServerInfoMessage: () => ({ serverId: "mini" }),
+    getLastServerInfoMessage: () => ({
+      serverId: "mini",
+      features: { managedWorkspaceWrites: modern },
+    }),
     runLinkedWorkspaceCommand,
   };
   const useConfidential = vi.fn(async (_id: string, fn: (c: typeof client) => Promise<unknown>) =>
@@ -631,12 +635,16 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
     managedSession: true,
     command: "pwd",
   });
+  modern = false;
+  await invoke();
+  expect(runLinkedWorkspaceCommand).toHaveBeenLastCalledWith({ ...target, command: "pwd" });
+  modern = true;
   actor.metadata["paseo.coordination-role"] = "worker";
   await invoke();
   expect(runLinkedWorkspaceCommand).toHaveBeenLastCalledWith({ ...target, command: "pwd" });
   actor.currentModeId = "read-only";
   await expect(invoke()).rejects.toThrow();
-  expect(runLinkedWorkspaceCommand).toHaveBeenCalledTimes(3);
+  expect(runLinkedWorkspaceCommand).toHaveBeenCalledTimes(4);
 });
 
 test("only management inherits host write permission and explicit denials always win", () => {

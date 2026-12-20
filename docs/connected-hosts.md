@@ -59,7 +59,9 @@ with `projectId` and `workspaceId` together. For connected Mac projects, pass `s
 protected read route. Creation, replacement, copying and deletion additionally
 require `projectWorkspaceEdit` and `workspace.write` remotely. An explicit
 `projectWorkerDelegation` denial blocks targeted writes on either host. Connected workers and older
-clients still need explicit delegation. Pass the most recent read hash as
+clients still need explicit delegation. Only send the management flag when
+the destination advertises `managedWorkspaceWrites`. Never retry a write to
+discover host capabilities. Pass the most recent read hash as
 `expectedSha256` for replace, copy and delete. Inspect again on conflict.
 The destination uses the bundled file helper for ordinary UTF-8 files.
 

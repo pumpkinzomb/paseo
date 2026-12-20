@@ -115,23 +115,30 @@ export async function runConnectedWorkspaceOperation(
   const origin = current.agent.workspaceId;
   if (!reading && !canEditWorkspace(current.agent))
     throw new PaseoToolInputError("Switch to an editing mode first.");
+  async function checkCurrent(destination: string | undefined) {
+    const live = await access.current();
+    signal?.throwIfAborted();
+    if (
+      !live ||
+      live.agent.session !== session ||
+      live.agent.workspaceId !== origin ||
+      live.agent.session?.currentReviewedOwnerProjectEdit?.() ||
+      destination !== serverId
+    )
+      throw new PaseoToolInputError("The project session or destination changed.");
+    if (!reading && !canEditWorkspace(live.agent))
+      throw new PaseoToolInputError("Switch to an editing mode first.");
+  }
   return hosts.useConfidential(
     serverId,
     async (client) => {
-      const managed = !reading && (await canManageSessions());
+      // Older strict schemas reject unknown fields. Never retry a mutation to probe support.
+      const managed =
+        !reading &&
+        client.getLastServerInfoMessage()?.features?.managedWorkspaceWrites &&
+        (await canManageSessions());
       const writeTarget = managed ? { ...target, managedSession: true as const } : target;
-      const live = await access.current();
-      signal?.throwIfAborted();
-      if (
-        !live ||
-        live.agent.session !== session ||
-        live.agent.workspaceId !== origin ||
-        live.agent.session?.currentReviewedOwnerProjectEdit?.() ||
-        client.getLastServerInfoMessage()?.serverId !== serverId
-      )
-        throw new PaseoToolInputError("The project session or destination changed.");
-      if (!reading && !canEditWorkspace(live.agent))
-        throw new PaseoToolInputError("Switch to an editing mode first.");
+      await checkCurrent(client.getLastServerInfoMessage()?.serverId);
       const checked = <T>(reply: { projectId: string; workspaceId: string; result: T }) => {
         if (reply.projectId !== projectId || reply.workspaceId !== workspaceId)
           throw new PaseoToolInputError("Check the destination workspace before retrying.");
