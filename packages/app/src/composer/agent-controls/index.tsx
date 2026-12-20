@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { SessionCompaction } from "@/components/session-compaction";
+import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { router } from "expo-router";
 import {
@@ -132,6 +133,7 @@ const EMPTY_AGENT_PROVIDER_DEFINITIONS: AgentProviderDefinition[] = [];
 const EMPTY_OPTIONS: ProviderOptions = {};
 
 interface ControlledAgentControlsProps {
+  compaction?: ReactNode;
   provider: string;
   modelOptions?: AgentControlOption[];
   selectedModelId?: string;
@@ -487,6 +489,7 @@ function ControlledAgentControls({
   onRetryModelProvider,
   isRetryingModelProvider = false,
   modeControl,
+  compaction,
   modelSelectorServerId = null,
   isCompactLayout,
 }: ControlledAgentControlsProps) {
@@ -706,6 +709,7 @@ function ControlledAgentControls({
       >
         {!presentation.foldControls ? (
           <DesktopAgentControlsContent
+            compaction={compaction}
             provider={provider}
             selectedModelId={selectedModelId}
             thinkingItems={items.thinking}
@@ -739,6 +743,7 @@ function ControlledAgentControls({
           />
         ) : (
           <SheetAgentControlsContent
+            compaction={compaction}
             provider={provider}
             selectedModelId={selectedModelId}
             thinkingItems={items.thinking}
@@ -800,6 +805,7 @@ interface AgentControlsContentProps {
   modelSelectorProviders: ProviderSelectorProvider[];
   modeControl?: AgentModeControlValue | null;
   glyphs: ToolbarGlyphs;
+  compaction?: ReactNode;
   modelSelectorServerId: string | null;
 }
 
@@ -872,6 +878,7 @@ function DesktopAgentControlsContent(props: DesktopAgentControlsContentProps) {
       {canSelectModel ? (
         <View style={styles.modelControl}>
           <CombinedModelSelector
+            settingsFooter={props.compaction}
             providers={modelSelectorProviders}
             selectedProvider={provider}
             selectedModel={selectedModelId ?? ""}
@@ -993,8 +1000,13 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
   } = props;
 
   const sheetControls = useMemo<AgentSheetControls>(
-    () => ({ thinkingItems, featureItems, modeControl: modeControl ?? null }),
-    [featureItems, modeControl, thinkingItems],
+    () => ({
+      compaction: props.compaction,
+      thinkingItems,
+      featureItems,
+      modeControl: modeControl ?? null,
+    }),
+    [featureItems, modeControl, thinkingItems, props.compaction],
   );
   const pluginItems = useMemo(
     () => <PluginComposerItems serverId={modelSelectorServerId} surface="sheet" />,
@@ -1658,6 +1670,13 @@ export const AgentControls = memo(function AgentControls({
     [refreshSnapshot],
   );
 
+  const compaction = useMemo(
+    () =>
+      activeStagedSwitch ? null : (
+        <SessionCompaction key={agentId} serverId={serverId} agentId={agentId} editable />
+      ),
+    [activeStagedSwitch, agentId, serverId],
+  );
   if (!agent) {
     return null;
   }
@@ -1699,6 +1718,7 @@ export const AgentControls = memo(function AgentControls({
             disabled={!client}
             modeControl={modeControl}
             modelSelectorServerId={serverId}
+            compaction={compaction}
             isCompactLayout={isCompactLayout}
           />
         </>

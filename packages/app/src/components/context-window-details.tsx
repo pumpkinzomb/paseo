@@ -1,7 +1,4 @@
-import { useStableEvent } from "@/hooks/use-stable-event";
-import { useCallback, useMemo, useState } from "react";
-import { useSessionStore } from "@/stores/session-store";
-import { Pill } from "@/components/ui/pill";
+import { SessionCompaction } from "./session-compaction";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -68,7 +65,7 @@ export function ContextWindowDetails({
         ) : null}
       </View>
       {refreshable ? (
-        <CompactionControl serverId={serverId} agentId={agentId} max={context?.maxTokens} />
+        <SessionCompaction serverId={serverId} agentId={agentId} max={context?.maxTokens} />
       ) : null}
       {sessionMetrics.length > 0 ? <MetricsList metrics={sessionMetrics} /> : null}
       <AgentUsage serverId={serverId} agentId={agentId} refreshable={refreshable} />
@@ -76,108 +73,7 @@ export function ContextWindowDetails({
   );
 }
 
-const key = "neko.compactionThreshold";
-function defaultLimit(max = 0) {
-  return max > 500000 ? 500000 : 256000;
-}
-function CompactionControl({
-  serverId,
-  agentId,
-  max,
-}: {
-  serverId: string;
-  agentId: string;
-  max?: number;
-}) {
-  const { t } = useTranslation();
-  const session = useSessionStore((state) => state.sessions[serverId]);
-  const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(false);
-  const value = agent?.metadata?.[key];
-  const selected = typeof value === "number" ? value : 0;
-  const save = useStableEvent(async (next: number) => {
-    if (saving || next === selected) return;
-    setSaving(true);
-    setError(false);
-    try {
-      if (!session?.client?.isConnected) throw Error();
-      await session?.client.setAgentMetadata(agentId, { [key]: next || null });
-    } catch {
-      setError(true);
-    } finally {
-      setSaving(false);
-    }
-  });
-  if (
-    !agent ||
-    !session?.serverInfo?.features?.entityMetadata ||
-    !["codex", "claude", "opencode"].includes(agent.provider)
-  )
-    return null;
-
-  const limit = selected || defaultLimit(max);
-  const effective = limit < 100 && max ? Math.floor((max * limit) / 100) : limit;
-  const label =
-    max && effective < max ? formatTokenCount(effective) : t("contextWindow.nativeLimit");
-  const options = [0, 50, 70, 128000, 256000, 400000, 500000];
-  if (!options.includes(selected)) options.push(selected);
-  return (
-    <View style={styles.summary}>
-      <Text style={styles.detail}>
-        {t("contextWindow.autoCompact")} · {label}
-      </Text>
-      <View style={styles.choices}>
-        {options
-          .filter((n) => n < 100 || !max || n < max || n === selected)
-          .map((n) => {
-            let title = t("contextWindow.defaultLimit");
-            if (n) title = n < 100 ? n + "%" : formatTokenCount(n);
-            return (
-              <LimitChoice
-                key={n}
-                value={n}
-                title={title}
-                selected={selected === n}
-                disabled={saving}
-                save={save}
-              />
-            );
-          })}
-      </View>
-      {error ? <Text style={styles.detail}>{t("contextWindow.saveFailed")}</Text> : null}
-    </View>
-  );
-}
-function LimitChoice({
-  value,
-  title,
-  selected,
-  disabled,
-  save,
-}: {
-  value: number;
-  title: string;
-  selected: boolean;
-  disabled: boolean;
-  save: (n: number) => Promise<void>;
-}) {
-  const onPress = useCallback(() => void save(value), [save, value]);
-  const state = useMemo(() => ({ selected, disabled }), [selected, disabled]);
-  return (
-    <Pill
-      label={title}
-      raised={selected}
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      accessibilityState={state}
-      disabled={disabled}
-      onPress={onPress}
-    />
-  );
-}
 const styles = StyleSheet.create((theme) => ({
-  choices: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[1] },
   summary: {
     gap: theme.spacing[1.5],
     minWidth: 200,

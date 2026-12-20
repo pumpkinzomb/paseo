@@ -10,6 +10,7 @@ import type {
   AgentProviderNotice,
   ProviderOptions,
 } from "@getpaseo/protocol/agent-types";
+import { SessionCompaction } from "@/components/session-compaction";
 import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { useSessionStore, type Agent } from "@/stores/session-store";
@@ -135,6 +136,8 @@ function setupSession() {
     return gate.promise;
   };
   const client = {
+    isConnected: true,
+    setAgentMetadata: vi.fn(record("metadata")),
     setAgentThinkingOption: vi.fn(record("thinking")),
     setAgentMode: vi.fn(record("mode")),
     setAgentOptions: vi.fn(record("options")),
@@ -203,7 +206,12 @@ function LiveSheet({ toast, height = SHEET_FRAME_HEIGHT }: { toast: ToastApi; he
     optionControls,
   });
   const controls = useMemo<AgentSheetControls>(
-    () => ({ thinkingItems: items.thinking, featureItems: items.features, modeControl }),
+    () => ({
+      compaction: <SessionCompaction serverId={SERVER_ID} agentId={AGENT_ID} editable />,
+      thinkingItems: items.thinking,
+      featureItems: items.features,
+      modeControl,
+    }),
     [items.features, items.thinking, modeControl],
   );
 
@@ -263,6 +271,61 @@ afterEach(() => {
 });
 
 describe("live agent settings sheet (browser geometry & races)", () => {
+  it("keeps the meter read-only and updates the current session from settings", async () => {
+    const calls = setupSession();
+    useSessionStore.setState(({ sessions }) => ({
+      sessions: {
+        ...sessions,
+        [SERVER_ID]: {
+          ...sessions[SERVER_ID]!,
+          serverInfo: {
+            serverId: SERVER_ID,
+            hostname: null,
+            version: null,
+            features: { entityMetadata: true },
+          },
+        },
+      },
+    }));
+    const meter = render(
+      <SessionCompaction serverId={SERVER_ID} agentId={AGENT_ID} max={258000} />,
+    );
+    expect(screen.queryByText("70%")).toBeNull();
+    expect(screen.getByText(/256k/i)).toBeTruthy();
+    meter.unmount();
+    renderSheet();
+    fireEvent.click(screen.getByText("70%"));
+    expect(calls[0]).toMatchObject({ kind: "metadata", value: { "neko.compactionThreshold": 70 } });
+    await act(async () => {
+      calls[0]!.gate.resolve(null);
+    });
+    act(() => pushServerUpdate({ metadata: { "neko.compactionThreshold": 70 } }));
+    fireEvent.click(screen.getByRole("button", { name: "Default" }));
+    expect(calls[1]).toMatchObject({
+      kind: "metadata",
+      value: { "neko.compactionThreshold": null },
+    });
+    await act(async () => {
+      calls[1]!.gate.resolve(null);
+    });
+  });
+
+  it("centers the plan switch in its row", async () => {
+    setupSession();
+    pushServerUpdate({
+      controls: [{ type: "toggle", key: "plan_mode", label: "Plan", defaultValue: false }],
+    });
+    renderSheet();
+    await nextPaint();
+    const toggle = screen.getByRole("switch", { name: "Plan mode" });
+    const box = toggle.getBoundingClientRect();
+    let parent = toggle.parentElement;
+    while (parent && parent.getBoundingClientRect().height < 40) parent = parent.parentElement;
+    const row = parent!.getBoundingClientRect();
+    expect(row.height).toBeLessThan(60);
+    expect(Math.abs(box.top + box.height / 2 - row.top - row.height / 2)).toBeLessThanOrEqual(1);
+  });
+
   it("holds the slider thumb at exact pixel coordinates across in-flight ticks and late sync", async () => {
     const calls = setupSession();
     renderSheet();

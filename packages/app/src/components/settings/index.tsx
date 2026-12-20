@@ -316,6 +316,7 @@ const styles = StyleSheet.create((theme) => ({
   // no onLayout measurement loops). Gaps replace label margins so wrapped rows stay aligned to both
   // card rails.
   adaptiveRow: {
+    alignContent: "center",
     flexWrap: "wrap",
     columnGap: theme.spacing[3],
     rowGap: theme.spacing[3],

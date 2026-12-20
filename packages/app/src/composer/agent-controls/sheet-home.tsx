@@ -37,6 +37,7 @@ const KEYBOARD_DISMISS_MODE = isNative ? "on-drag" : "none";
 
 /** The controls the agent settings sheet draws on its Home page, by kind. */
 export interface AgentSheetControls {
+  compaction?: ReactNode;
   thinkingItems: readonly ComposerControlItem[];
   featureItems: readonly ComposerControlItem[];
   modeControl: AgentModeControlValue | null;
@@ -89,6 +90,7 @@ export function AgentSheetHome({
       <View style={styles.content}>
         <ListSettingsRows>
           <View style={styles.block}>{topCard}</View>
+          {controls.compaction}
           {blocks.map((block) => (
             <HomeBlock
               key={blockKey(block)}
@@ -300,6 +302,7 @@ function ControlRow({
   disabled: boolean;
   onOpenSelect: (controlId: string) => void;
 }) {
+  const { t } = useTranslation();
   const { item } = row;
   const { pending, run } = usePendingRun();
   const leading = useMemo(() => <ComposerControlIcon item={item} size={ICON_SIZE.md} />, [item]);
@@ -317,7 +320,9 @@ function ControlRow({
   if (item.type === "toggle") {
     return (
       <SettingsSwitch
-        label={item.title}
+        label={
+          item.id === "feature-plan_mode" ? t("shell.commandCenter.planModeGroupLabel") : item.title
+        }
         leading={leading}
         value={item.value}
         onValueChange={handleToggle}

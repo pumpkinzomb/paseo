@@ -65,6 +65,7 @@ interface CombinedModelSelectorProps {
   onRetryProvider?: (provider: AgentProvider) => void;
   isRetryingProvider?: boolean;
   disabled?: boolean;
+  settingsFooter?: ReactNode;
   serverId?: string | null;
   desktopPlacement?: ComboboxProps["desktopPlacement"];
   /**
@@ -111,6 +112,7 @@ function DesktopCombinedModelSelector({
   onRetryProvider,
   isRetryingProvider = false,
   disabled = false,
+  settingsFooter,
   serverId = null,
   desktopPlacement,
   triggerFill = false,
@@ -164,6 +166,7 @@ function DesktopCombinedModelSelector({
         toolbar={toolbar}
       />
       <DesktopModelPicker
+        settingsFooter={settingsFooter}
         open={isOpen}
         onOpenChange={handleOpenChange}
         anchorRef={anchorRef}

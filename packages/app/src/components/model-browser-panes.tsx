@@ -114,6 +114,7 @@ export interface DesktopModelPickerProps extends ModelPickerActions {
   selectedProvider: string;
   selectedModel: string;
   profiles: AgentProfilePicker | null;
+  settingsFooter?: ReactNode;
   serverId: string | null;
   /** The keyboard action that opened the picker; it closes it too. */
   toggleActionId?: string;
@@ -134,6 +135,7 @@ export function DesktopModelPicker({
   selectedModel,
   profiles,
   serverId,
+  settingsFooter,
   toggleActionId,
   ...actions
 }: DesktopModelPickerProps) {
@@ -182,6 +184,7 @@ export function DesktopModelPicker({
         keyboardHandlerRef={keyboardHandlerRef}
         {...actions}
       />
+      {settingsFooter}
     </Combobox>
   );
 }
