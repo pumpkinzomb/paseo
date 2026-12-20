@@ -317,7 +317,7 @@ export const ja: TranslationResources = {
       removePluginCommandAttachments: "/{{command}} を実行するには添付ファイルを削除してください。",
       failedToSend: "メッセージの送信に失敗しました",
       sendConnectionLost:
-        "接続が切断されました。Paseo はメッセージが送信されたことを確認できませんでした。",
+        "接続が切断されました。Neko Agent はメッセージが送信されたことを確認できませんでした。",
       failedToCreateAgent: "エージェントの作成に失敗しました",
       noHostSelected: "ホストが選択されていません",
       initialPromptRequired: "初期プロンプトが必要です",
@@ -1625,9 +1625,9 @@ export const ja: TranslationResources = {
         removeMessageWithRunningAgents:
           '"{{projectName}}"を削除しますか？\n\n{{workspaces}}をアーカイブし、{{runningAgents}}を停止します（{{agents}}をアーカイブし、ターミナルを閉じます）。ディスク上のファイルは変更されません。',
         removeMessageDisposingWorktrees:
-          '"{{projectName}}"を削除しますか？\n\n{{workspaces}}をアーカイブし、ターミナルを閉じ、Paseo の worktree を削除します。プロジェクトフォルダは変更されません。',
+          '"{{projectName}}"を削除しますか？\n\n{{workspaces}}をアーカイブし、ターミナルを閉じ、Neko Agent の worktree を削除します。プロジェクトフォルダは変更されません。',
         removeMessageDisposingWorktreesWithAgents:
-          '"{{projectName}}"を削除しますか？\n\n{{workspaces}}と{{agents}}をアーカイブし、ターミナルを閉じ、Paseo の worktree を削除します。プロジェクトフォルダは変更されません。',
+          '"{{projectName}}"を削除しますか？\n\n{{workspaces}}と{{agents}}をアーカイブし、ターミナルを閉じ、Neko Agent の worktree を削除します。プロジェクトフォルダは変更されません。',
         removeMessageWithWarnings: '"{{projectName}}"を削除しますか？\n\n{{warnings}}',
         workspaceCount_one: "{{count}}件のワークスペース",
         workspaceCount_other: "{{count}}件のワークスペース",
@@ -3432,7 +3432,7 @@ export const ja: TranslationResources = {
         viewChanges: "変更を見る",
         confirmTitle: "Nightly に切り替えますか？",
         confirmMessage:
-          "Nightly は main に変更があった日に新しくビルドされます。不具合が起きる場合があります。日常の作業で Paseo を使うなら安定版を選んでください。",
+          "Nightly は main に変更があった日に新しくビルドされます。不具合が起きる場合があります。日常の作業で Neko Agent を使うなら安定版を選んでください。",
         confirmLabel: "Nightly を使う",
       },
       autoUpdate: {

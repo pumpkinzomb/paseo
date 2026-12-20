@@ -314,7 +314,8 @@ export const en = {
     errors: {
       removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
       failedToSend: "Failed to send message",
-      sendConnectionLost: "Connection lost. Paseo could not confirm that your message was sent.",
+      sendConnectionLost:
+        "Connection lost. Neko Agent could not confirm that your message was sent.",
       failedToCreateAgent: "Failed to create agent",
       noHostSelected: "No host selected",
       initialPromptRequired: "Initial prompt is required",
@@ -1668,9 +1669,9 @@ export const en = {
         removeMessageWithRunningAgents:
           'Remove "{{projectName}}"?\n\nThis will archive {{workspaces}} and stop {{runningAgents}} (archiving {{agents}} and closing terminals). Files on disk will not be changed.',
         removeMessageDisposingWorktrees:
-          'Remove "{{projectName}}"?\n\nThis will archive {{workspaces}}, close terminals, and remove Paseo worktrees. Your project folder will not be changed.',
+          'Remove "{{projectName}}"?\n\nThis will archive {{workspaces}}, close terminals, and remove Neko Agent worktrees. Your project folder will not be changed.',
         removeMessageDisposingWorktreesWithAgents:
-          'Remove "{{projectName}}"?\n\nThis will archive {{workspaces}} and {{agents}}, close terminals, and remove Paseo worktrees. Your project folder will not be changed.',
+          'Remove "{{projectName}}"?\n\nThis will archive {{workspaces}} and {{agents}}, close terminals, and remove Neko Agent worktrees. Your project folder will not be changed.',
         removeMessageWithWarnings: 'Remove "{{projectName}}"?\n\n{{warnings}}',
         workspaceCount_one: "{{count}} workspace",
         workspaceCount_other: "{{count}} workspaces",
@@ -3663,7 +3664,7 @@ export const en = {
         viewChanges: "View changes",
         confirmTitle: "Switch to Nightly?",
         confirmMessage:
-          "A new Nightly is built from main on days it changes. Things may break. Choose Stable if you rely on Paseo for everyday work.",
+          "A new Nightly is built from main on days it changes. Things may break. Choose Stable if you rely on Neko Agent for everyday work.",
         confirmLabel: "Use Nightly",
       },
       autoUpdate: {
@@ -4087,7 +4088,7 @@ export const en = {
         archiveAfterMerge: {
           label: "Archive merged PR workspaces",
           description:
-            "Automatically archive clean Paseo workspaces after their pull request is merged",
+            "Automatically archive clean Neko Agent workspaces after their pull request is merged",
         },
         unavailable: "Connect to this host to manage workspaces",
         archiveAfterMergeTitle: "Archive workspaces after merging a PR",

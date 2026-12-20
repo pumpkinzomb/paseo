@@ -317,7 +317,7 @@ export const es: TranslationResources = {
       removePluginCommandAttachments: "Quita los archivos adjuntos para ejecutar /{{command}}.",
       failedToSend: "No se pudo enviar el mensaje",
       sendConnectionLost:
-        "Se perdió la conexión. Paseo no pudo confirmar que se enviara tu mensaje.",
+        "Se perdió la conexión. Neko Agent no pudo confirmar que se enviara tu mensaje.",
       failedToCreateAgent: "No se pudo crear el agente",
       noHostSelected: "Ningún anfitrión seleccionado",
       initialPromptRequired: "Se requiere aviso inicial",
@@ -1644,9 +1644,9 @@ export const es: TranslationResources = {
         removeMessageWithRunningAgents:
           '¿Quitar "{{projectName}}"?\n\nEsto archivará {{workspaces}} y detendrá {{runningAgents}} (archivando {{agents}} y cerrando las terminales). Los archivos en el disco no se cambiarán.',
         removeMessageDisposingWorktrees:
-          '¿Quitar "{{projectName}}"?\n\nEsto archivará {{workspaces}}, cerrará las terminales y eliminará los worktrees de Paseo. Tu carpeta del proyecto no se cambiará.',
+          '¿Quitar "{{projectName}}"?\n\nEsto archivará {{workspaces}}, cerrará las terminales y eliminará los worktrees de Neko Agent. Tu carpeta del proyecto no se cambiará.',
         removeMessageDisposingWorktreesWithAgents:
-          '¿Quitar "{{projectName}}"?\n\nEsto archivará {{workspaces}} y {{agents}}, cerrará las terminales y eliminará los worktrees de Paseo. Tu carpeta del proyecto no se cambiará.',
+          '¿Quitar "{{projectName}}"?\n\nEsto archivará {{workspaces}} y {{agents}}, cerrará las terminales y eliminará los worktrees de Neko Agent. Tu carpeta del proyecto no se cambiará.',
         removeMessageWithWarnings: '¿Quitar "{{projectName}}"?\n\n{{warnings}}',
         workspaceCount_one: "{{count}} espacio de trabajo",
         workspaceCount_other: "{{count}} espacios de trabajo",
@@ -3463,7 +3463,7 @@ export const es: TranslationResources = {
         viewChanges: "Ver cambios",
         confirmTitle: "¿Cambiar a Nightly?",
         confirmMessage:
-          "Se compila una nueva Nightly desde main los días en que cambia. Algo puede fallar. Elige Stable si dependes de Paseo para tu trabajo diario.",
+          "Se compila una nueva Nightly desde main los días en que cambia. Algo puede fallar. Elige Stable si dependes de Neko Agent para tu trabajo diario.",
         confirmLabel: "Usar Nightly",
       },
       autoUpdate: {

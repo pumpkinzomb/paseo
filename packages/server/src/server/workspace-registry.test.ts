@@ -539,7 +539,7 @@ describe("workspace registries", () => {
     );
     await workspaceRegistry.archive("task-workspace", archivedAt);
     const reloaded = new FileBackedWorkspaceRegistry(
-      path.join(tmpDir, "projects", "workspaces.json"),
+      path.join(tmpDir, "projects", "workspaces.v2.json"),
       logger,
     );
     await reloaded.initialize();

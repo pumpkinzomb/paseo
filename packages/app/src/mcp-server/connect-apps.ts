@@ -45,7 +45,7 @@ export interface ConnectApp {
   /** A product name, the same in every language. Null for "Other", which is translated. */
   name: string | null;
   reach: "internet" | "local";
-  /** An HTTPS page that opens the app, with Paseo filled in when the app supports it. */
+  /** An HTTPS page that opens the app, with Neko Agent filled in when the app supports it. */
   open?(url: string): string;
   snippet?: ConnectSnippet;
   /** The app's own documentation for adding an MCP server. */
@@ -53,7 +53,7 @@ export interface ConnectApp {
 }
 
 const SERVER_NAME = "paseo";
-const DISPLAY_NAME = "Paseo";
+const DISPLAY_NAME = "Neko Agent";
 const CODEX_TOKEN_VARIABLE = "PASEO_MCP_TOKEN";
 const TOKEN_PLACEHOLDER = "<token>";
 

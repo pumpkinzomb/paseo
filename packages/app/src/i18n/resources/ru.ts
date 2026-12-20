@@ -320,7 +320,8 @@ export const ru: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
       failedToSend: "Не удалось отправить сообщение",
-      sendConnectionLost: "Соединение прервано. Paseo не удалось подтвердить отправку сообщения.",
+      sendConnectionLost:
+        "Соединение прервано. Neko Agent не удалось подтвердить отправку сообщения.",
       failedToCreateAgent: "Не удалось создать агента.",
       noHostSelected: "Хост не выбран",
       initialPromptRequired: "Необходим инициализирующий промпт",
@@ -1634,9 +1635,9 @@ export const ru: TranslationResources = {
         removeMessageWithRunningAgents:
           "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}} и остановлено: {{runningAgents}} (с архивацией {{agents}} и закрытием терминалов). Файлы на диске не будут изменены.",
         removeMessageDisposingWorktrees:
-          "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}}, закрыты терминалы и удалены worktree Paseo. Папка проекта не будет изменена.",
+          "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}}, закрыты терминалы и удалены worktree Neko Agent. Папка проекта не будет изменена.",
         removeMessageDisposingWorktreesWithAgents:
-          "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}} и {{agents}}, закрыты терминалы и удалены worktree Paseo. Папка проекта не будет изменена.",
+          "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}} и {{agents}}, закрыты терминалы и удалены worktree Neko Agent. Папка проекта не будет изменена.",
         removeMessageWithWarnings: "Удалить проект «{{projectName}}»?\n\n{{warnings}}",
         workspaceCount_one: "{{count}} рабочее пространство",
         workspaceCount_few: "{{count}} рабочих пространства",
@@ -3500,7 +3501,7 @@ export const ru: TranslationResources = {
         viewChanges: "Посмотреть изменения",
         confirmTitle: "Переключиться на Nightly?",
         confirmMessage:
-          "Новая сборка Nightly собирается из main в дни, когда он меняется. Что-то может сломаться. Выберите стабильный канал, если вы используете Paseo в повседневной работе.",
+          "Новая сборка Nightly собирается из main в дни, когда он меняется. Что-то может сломаться. Выберите стабильный канал, если вы используете Neko Agent в повседневной работе.",
         confirmLabel: "Использовать Nightly",
       },
       autoUpdate: {
@@ -3930,7 +3931,7 @@ export const ru: TranslationResources = {
         archiveAfterMerge: {
           label: "Архивировать рабочие пространства после слияния PR",
           description:
-            "Автоматически архивировать рабочие пространства Paseo без незафиксированных изменений после слияния их pull request",
+            "Автоматически архивировать рабочие пространства Neko Agent без незафиксированных изменений после слияния их pull request",
         },
         unavailable: "Подключитесь к этому хосту, чтобы управлять рабочими пространствами",
         archiveAfterMergeTitle: "Архивировать рабочие области после слияния PR",

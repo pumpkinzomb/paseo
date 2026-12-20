@@ -1116,7 +1116,15 @@ export function createPersistedProjectRecord(input: {
 }
 
 export function resolveProjectDisplayName(record: PersistedProjectRecord): string {
-  return record.customName ?? record.displayName;
+  if (record.customName != null) return record.customName;
+  // Only brand this fork's default checkout. Preserve paths, IDs and unrelated Paseo projects.
+  if (
+    record.kind === "git" &&
+    record.projectKey?.toLowerCase() === "remote:github.com/pumpkinzomb/paseo" &&
+    record.displayName.toLowerCase() === "paseo"
+  )
+    return "Neko Agent";
+  return record.displayName;
 }
 
 export function createPersistedWorkspaceRecord(input: {

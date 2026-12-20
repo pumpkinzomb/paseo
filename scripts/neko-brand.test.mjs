@@ -11,7 +11,9 @@ const { load } = require("js-yaml");
 const sharp = require("sharp");
 
 test("Neko Agent is the visible product without changing the managed update identity", () => {
-  const desktop = load(readFileSync(path.join(root, "packages/desktop/electron-builder.yml"), "utf8"));
+  const desktop = load(
+    readFileSync(path.join(root, "packages/desktop/electron-builder.yml"), "utf8"),
+  );
   const local = require("../packages/desktop/electron-builder.local.cjs");
   assert.equal(desktop.productName, "Neko Agent");
   assert.equal(desktop.appId, "sh.paseo.desktop");
@@ -20,7 +22,11 @@ test("Neko Agent is the visible product without changing the managed update iden
   assert.equal(local.appId, "sh.paseo.local");
   assert.equal(local.productName, "Paseo");
   assert.equal(local.executableName, "Paseo");
-  assert.deepEqual(local.mac.extendInfo, { CFBundleDisplayName: "Paseo", CFBundleDevelopmentRegion: "en" });
+  assert.equal(local.mac.extendInfo.CFBundleDisplayName, "Paseo");
+  assert.equal(local.mac.extendInfo.CFBundleDevelopmentRegion, "en");
+  for (const key of ["NSCalendarsUsageDescription", "NSCalendarsFullAccessUsageDescription"]) {
+    assert.match(local.mac.extendInfo[key], /^Neko Agent /);
+  }
   assert.equal(desktop.mac.icon, "assets/neko-agent/icon.icns");
   assert.equal(desktop.win.icon, "assets/neko-agent/icon.ico");
   assert.equal(desktop.linux.icon, "assets/neko-agent/icon.png");
@@ -34,7 +40,11 @@ test("Neko Agent is the visible product without changing the managed update iden
 test("the web, mobile and startup marks use the approved artwork", async () => {
   const asset = (name) => path.join(root, "packages/app/assets/images", name);
   const master = path.join(root, "packages/desktop/assets/neko-agent/master.png");
-  const expected = await sharp(master).resize(512, 512, { fit: "contain" }).ensureAlpha().raw().toBuffer();
+  const expected = await sharp(master)
+    .resize(512, 512, { fit: "contain" })
+    .ensureAlpha()
+    .raw()
+    .toBuffer();
   const actual = await sharp(asset("splash-icon.png")).ensureAlpha().raw().toBuffer();
   assert.deepEqual(actual, expected);
   const appIcon = await sharp(asset("icon.png")).metadata();
@@ -49,3 +59,22 @@ test("the web, mobile and startup marks use the approved artwork", async () => {
   }
 });
 
+test("the automatic project icon and installable web icons come from the Neko master", async () => {
+  const master = path.join(root, "packages/desktop/assets/neko-agent/master.png");
+  const web = path.join(root, "packages/app/public");
+  const manifest = JSON.parse(readFileSync(path.join(web, "manifest.json"), "utf8"));
+  const touch = readFileSync(path.join(web, "apple-touch-icon.png"));
+  assert.ok(touch.length <= 32 * 1024);
+  assert.deepEqual(
+    touch,
+    await sharp(master)
+      .resize(180, 180, { fit: "contain" })
+      .flatten({ background: "#151820" })
+      .png({ palette: true, colours: 256 })
+      .toBuffer(),
+  );
+  for (const icon of manifest.icons) {
+    const info = await sharp(path.join(web, icon.src)).metadata();
+    assert.equal(icon.sizes, `${info.width}x${info.height}`);
+  }
+});

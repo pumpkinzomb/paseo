@@ -317,7 +317,7 @@ export const ptBR: TranslationResources = {
       removePluginCommandAttachments: "Remova os anexos para executar /{{command}}.",
       failedToSend: "Falha ao enviar mensagem",
       sendConnectionLost:
-        "A conexão foi perdida. O Paseo não conseguiu confirmar o envio da sua mensagem.",
+        "A conexão foi perdida. O Neko Agent não conseguiu confirmar o envio da sua mensagem.",
       failedToCreateAgent: "Falha ao criar agente",
       noHostSelected: "Nenhum host selecionado",
       initialPromptRequired: "O prompt inicial é obrigatório",
@@ -1634,9 +1634,9 @@ export const ptBR: TranslationResources = {
         removeMessageWithRunningAgents:
           'Remover "{{projectName}}"?\n\nIsso arquivará {{workspaces}} e interromperá {{runningAgents}} (arquivando {{agents}} e fechando os terminais). Os arquivos no disco não serão alterados.',
         removeMessageDisposingWorktrees:
-          'Remover "{{projectName}}"?\n\nIsso arquivará {{workspaces}}, fechará os terminais e removerá os worktrees do Paseo. A pasta do seu projeto não será alterada.',
+          'Remover "{{projectName}}"?\n\nIsso arquivará {{workspaces}}, fechará os terminais e removerá os worktrees do Neko Agent. A pasta do seu projeto não será alterada.',
         removeMessageDisposingWorktreesWithAgents:
-          'Remover "{{projectName}}"?\n\nIsso arquivará {{workspaces}} e {{agents}}, fechará os terminais e removerá os worktrees do Paseo. A pasta do seu projeto não será alterada.',
+          'Remover "{{projectName}}"?\n\nIsso arquivará {{workspaces}} e {{agents}}, fechará os terminais e removerá os worktrees do Neko Agent. A pasta do seu projeto não será alterada.',
         removeMessageWithWarnings: 'Remover "{{projectName}}"?\n\n{{warnings}}',
         workspaceCount_one: "{{count}} workspace",
         workspaceCount_other: "{{count}} workspaces",
@@ -3445,7 +3445,7 @@ export const ptBR: TranslationResources = {
         viewChanges: "Ver mudanças",
         confirmTitle: "Mudar para Nightly?",
         confirmMessage:
-          "Uma nova Nightly é gerada a partir da main nos dias em que ela muda. Algo pode quebrar. Escolha Stable se você depende do Paseo no trabalho do dia a dia.",
+          "Uma nova Nightly é gerada a partir da main nos dias em que ela muda. Algo pode quebrar. Escolha Stable se você depende do Neko Agent no trabalho do dia a dia.",
         confirmLabel: "Usar Nightly",
       },
       autoUpdate: {

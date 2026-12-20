@@ -315,7 +315,7 @@ export const zhCN: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "请先移除附件，再运行 /{{command}}。",
       failedToSend: "发送消息失败",
-      sendConnectionLost: "连接已断开。Paseo 无法确认消息是否已发送。",
+      sendConnectionLost: "连接已断开。Neko Agent 无法确认消息是否已发送。",
       failedToCreateAgent: "创建 Agent 失败",
       noHostSelected: "未选择 Host",
       initialPromptRequired: "初始 prompt 必填",
@@ -1599,9 +1599,9 @@ export const zhCN: TranslationResources = {
         removeMessageWithRunningAgents:
           "移除「{{projectName}}」？\n\n这将归档 {{workspaces}}并停止 {{runningAgents}}（同时归档 {{agents}}并关闭终端）。磁盘上的文件不会被更改。",
         removeMessageDisposingWorktrees:
-          "移除「{{projectName}}」？\n\n这将归档 {{workspaces}}、关闭终端并删除 Paseo 的 worktree。你的项目文件夹不会被更改。",
+          "移除「{{projectName}}」？\n\n这将归档 {{workspaces}}、关闭终端并删除 Neko Agent 的 worktree。你的项目文件夹不会被更改。",
         removeMessageDisposingWorktreesWithAgents:
-          "移除「{{projectName}}」？\n\n这将归档 {{workspaces}}和 {{agents}}、关闭终端并删除 Paseo 的 worktree。你的项目文件夹不会被更改。",
+          "移除「{{projectName}}」？\n\n这将归档 {{workspaces}}和 {{agents}}、关闭终端并删除 Neko Agent 的 worktree。你的项目文件夹不会被更改。",
         removeMessageWithWarnings: "移除「{{projectName}}」？\n\n{{warnings}}",
         workspaceCount_one: "{{count}} 个工作区",
         workspaceCount_other: "{{count}} 个工作区",
@@ -3358,7 +3358,7 @@ export const zhCN: TranslationResources = {
         viewChanges: "查看更改",
         confirmTitle: "切换到 Nightly？",
         confirmMessage:
-          "main 有更改的日子会构建新的 Nightly，可能会出问题。如果你日常工作依赖 Paseo，请选择 Stable。",
+          "main 有更改的日子会构建新的 Nightly，可能会出问题。如果你日常工作依赖 Neko Agent，请选择 Stable。",
         confirmLabel: "使用 Nightly",
       },
       autoUpdate: {

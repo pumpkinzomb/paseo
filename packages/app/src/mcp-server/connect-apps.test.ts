@@ -195,13 +195,13 @@ describe("setup snippets", () => {
     expect(app("other").docsUrl).toBeUndefined();
   });
 
-  it("opens Claude and Poke with Paseo filled in, and gives Grok a message to send", () => {
+  it("opens Claude and Poke with Neko Agent filled in, and gives Grok a message to send", () => {
     const tunnelUrl = "https://abc.tunnel.example/mcp";
     expect(app("claude").open?.(tunnelUrl)).toBe(
-      "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Paseo&connectorUrl=https%3A%2F%2Fabc.tunnel.example%2Fmcp",
+      "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Neko%20Agent&connectorUrl=https%3A%2F%2Fabc.tunnel.example%2Fmcp",
     );
     expect(app("poke").open?.(tunnelUrl)).toBe(
-      "https://poke.com/integrations/new?name=Paseo&url=https%3A%2F%2Fabc.tunnel.example%2Fmcp",
+      "https://poke.com/integrations/new?name=Neko%20Agent&url=https%3A%2F%2Fabc.tunnel.example%2Fmcp",
     );
     expect(snippetText(app("grok"), { url: tunnelUrl, mode: signIn, token: null })).toBe(
       `Add the MCP server ${tunnelUrl} and connect it.`,

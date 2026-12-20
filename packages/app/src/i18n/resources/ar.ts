@@ -323,7 +323,7 @@ export const ar: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
       failedToSend: "فشل في إرسال الرسالة",
-      sendConnectionLost: "انقطع الاتصال. لم يتمكن Paseo من تأكيد إرسال رسالتك.",
+      sendConnectionLost: "انقطع الاتصال. لم يتمكن Neko Agent من تأكيد إرسال رسالتك.",
       failedToCreateAgent: "فشل في إنشاء الوكيل",
       noHostSelected: "لم يتم تحديد مضيف",
       initialPromptRequired: "مطلوب موجه الأولي",
@@ -1622,9 +1622,9 @@ export const ar: TranslationResources = {
         removeMessageWithRunningAgents:
           'هل تريد إزالة "{{projectName}}"؟\n\nسيؤدي هذا إلى أرشفة {{workspaces}} وإيقاف {{runningAgents}} (مع أرشفة {{agents}} وإغلاق الطرفيات). لن يتم تغيير الملفات الموجودة على القرص.',
         removeMessageDisposingWorktrees:
-          'هل تريد إزالة "{{projectName}}"؟\n\nسيؤدي هذا إلى أرشفة {{workspaces}} وإغلاق الطرفيات وحذف worktrees الخاصة بـ Paseo. لن يتم تغيير مجلد مشروعك.',
+          'هل تريد إزالة "{{projectName}}"؟\n\nسيؤدي هذا إلى أرشفة {{workspaces}} وإغلاق الطرفيات وحذف worktrees الخاصة بـ Neko Agent. لن يتم تغيير مجلد مشروعك.',
         removeMessageDisposingWorktreesWithAgents:
-          'هل تريد إزالة "{{projectName}}"؟\n\nسيؤدي هذا إلى أرشفة {{workspaces}} و{{agents}} وإغلاق الطرفيات وحذف worktrees الخاصة بـ Paseo. لن يتم تغيير مجلد مشروعك.',
+          'هل تريد إزالة "{{projectName}}"؟\n\nسيؤدي هذا إلى أرشفة {{workspaces}} و{{agents}} وإغلاق الطرفيات وحذف worktrees الخاصة بـ Neko Agent. لن يتم تغيير مجلد مشروعك.',
         removeMessageWithWarnings: 'هل تريد إزالة "{{projectName}}"؟\n\n{{warnings}}',
         workspaceCount_zero: "{{count}} مساحة عمل",
         workspaceCount_one: "{{count}} مساحة عمل",
@@ -3459,7 +3459,7 @@ export const ar: TranslationResources = {
         viewChanges: "عرض التغييرات",
         confirmTitle: "التبديل إلى Nightly؟",
         confirmMessage:
-          "يُبنى إصدار Nightly جديد من main في الأيام التي يتغير فيها. قد تتعطل بعض الأشياء. اختر Stable إذا كنت تعتمد على Paseo في عملك اليومي.",
+          "يُبنى إصدار Nightly جديد من main في الأيام التي يتغير فيها. قد تتعطل بعض الأشياء. اختر Stable إذا كنت تعتمد على Neko Agent في عملك اليومي.",
         confirmLabel: "استخدام Nightly",
       },
       autoUpdate: {

@@ -318,7 +318,7 @@ export const fr: TranslationResources = {
       removePluginCommandAttachments: "Retirez les pièces jointes pour exécuter /{{command}}.",
       failedToSend: "Impossible d’envoyer le message",
       sendConnectionLost:
-        "La connexion a été interrompue. Paseo n’a pas pu confirmer l’envoi de votre message.",
+        "La connexion a été interrompue. Neko Agent n’a pas pu confirmer l’envoi de votre message.",
       failedToCreateAgent: "Impossible de créer l’agent",
       noHostSelected: "Aucun hôte sélectionné",
       initialPromptRequired: "Un prompt initial est requis",
@@ -1638,9 +1638,9 @@ export const fr: TranslationResources = {
         removeMessageWithRunningAgents:
           "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}} et arrêtera {{runningAgents}} (en archivant {{agents}} et en fermant les terminaux). Les fichiers sur le disque ne seront pas modifiés.",
         removeMessageDisposingWorktrees:
-          "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}}, fermera les terminaux et supprimera les worktrees Paseo. Votre dossier de projet ne sera pas modifié.",
+          "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}}, fermera les terminaux et supprimera les worktrees Neko Agent. Votre dossier de projet ne sera pas modifié.",
         removeMessageDisposingWorktreesWithAgents:
-          "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}} et {{agents}}, fermera les terminaux et supprimera les worktrees Paseo. Votre dossier de projet ne sera pas modifié.",
+          "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}} et {{agents}}, fermera les terminaux et supprimera les worktrees Neko Agent. Votre dossier de projet ne sera pas modifié.",
         removeMessageWithWarnings: "Retirer « {{projectName}} » ?\n\n{{warnings}}",
         workspaceCount_one: "{{count}} espace de travail",
         workspaceCount_other: "{{count}} espaces de travail",
@@ -1910,7 +1910,7 @@ export const fr: TranslationResources = {
           "Ce daemon n’a pas été lancé par cette session de l’application de bureau.",
         stopTitle: "Arrêter le daemon local ?",
         stopMessage:
-          "{{ownership}}\nRépertoire Paseo : {{home}}\nPID du superviseur : {{pid}}\nLe travail des agents en cours sera interrompu.",
+          "{{ownership}}\nRépertoire Neko Agent : {{home}}\nPID du superviseur : {{pid}}\nLe travail des agents en cours sera interrompu.",
         stop: "Arrêter le daemon",
         stopping: "Arrêt…",
         stopFailed: "Impossible d’arrêter le daemon",
@@ -3527,7 +3527,7 @@ export const fr: TranslationResources = {
         viewChanges: "Voir les modifications",
         confirmTitle: "Passer à Nightly ?",
         confirmMessage:
-          "Une nouvelle Nightly est compilée depuis main les jours où elle change. Des choses peuvent casser. Choisissez Stable si vous comptez sur Paseo au quotidien.",
+          "Une nouvelle Nightly est compilée depuis main les jours où elle change. Des choses peuvent casser. Choisissez Stable si vous comptez sur Neko Agent au quotidien.",
         confirmLabel: "Utiliser Nightly",
       },
       autoUpdate: {
@@ -3855,7 +3855,7 @@ export const fr: TranslationResources = {
       skills: {
         sectionTitle: "Skills d’orchestration",
         title: "Skills d’orchestration",
-        description: "Apprenez à vos agents à utiliser les outils Paseo",
+        description: "Apprenez à vos agents à utiliser les outils Neko Agent",
         docs: "Skills",
         openDocs: "Ouvrir la documentation des skills",
         unavailable: "Connectez-vous à cet hôte pour gérer les skills d’orchestration",

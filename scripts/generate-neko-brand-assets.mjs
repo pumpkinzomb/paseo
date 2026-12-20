@@ -24,10 +24,17 @@ for (let i = 0; i < pixels.length; i += 4) {
   pixels[i] = pixels[i + 1] = pixels[i + 2] = 255;
   pixels[i + 3] = mask;
 }
-const mask = await sharp(pixels, { raw: { width: 128, height: 128, channels: 4 } }).trim().png().toBuffer();
-await write(sharp(mask).resize(96, 96, {
-  fit: "contain", background: "transparent",
-}), "notification-icon.png");
+const mask = await sharp(pixels, { raw: { width: 128, height: 128, channels: 4 } })
+  .trim()
+  .png()
+  .toBuffer();
+await write(
+  sharp(mask).resize(96, 96, {
+    fit: "contain",
+    background: "transparent",
+  }),
+  "notification-icon.png",
+);
 
 const statusDots = { running: "#22c55e", attention: "#fbbf24" };
 for (const scheme of ["dark", "light"]) {
@@ -44,3 +51,58 @@ for (const scheme of ["dark", "light"]) {
 }
 await write(cat(64), "favicon.png");
 
+// Project icon discovery also reads the touch icon. Keep it below its 32 KiB limit.
+const web = path.join(root, "packages/app/public");
+const webIcon = (image, name) =>
+  image.png({ palette: true, colours: 256 }).toFile(path.join(web, name));
+const background = "#151820";
+await webIcon(cat(180).flatten({ background }), "apple-touch-icon.png");
+for (const size of [192, 512]) {
+  await webIcon(cat(size), `pwa-icon-${size}.png`);
+  const pad = Math.round(size * 0.15);
+  const safe = cat(size - pad * 2)
+    .flatten({ background })
+    .extend({ top: pad, bottom: pad, left: pad, right: pad, background });
+  await webIcon(safe, `pwa-icon-maskable-${size}.png`);
+}
+
+// Ship the same artwork to Linux, Windows and the macOS fallback icon.
+const desktop = path.dirname(source);
+await cat(512).png().toFile(path.join(desktop, "icon.png"));
+const { writeFile, mkdtemp, rm } = await import("node:fs/promises");
+const sizes = [16, 24, 32, 48, 64, 128, 256];
+const entries = await Promise.all(sizes.map((size) => cat(size).png().toBuffer()));
+const header = Buffer.alloc(6 + 16 * sizes.length);
+header.writeUInt16LE(1, 2);
+header.writeUInt16LE(sizes.length, 4);
+let offset = header.length;
+for (const [i, entry] of entries.entries()) {
+  const pos = 6 + i * 16;
+  header[pos] = header[pos + 1] = sizes[i] % 256;
+  header.writeUInt16LE(1, pos + 4);
+  header.writeUInt16LE(32, pos + 6);
+  header.writeUInt32LE(entry.length, pos + 8);
+  header.writeUInt32LE(offset, pos + 12);
+  offset += entry.length;
+}
+await writeFile(path.join(desktop, "icon.ico"), Buffer.concat([header, ...entries]));
+if (process.platform === "darwin") {
+  const { tmpdir } = await import("node:os");
+  const { execFileSync } = await import("node:child_process");
+  const temp = await mkdtemp(path.join(tmpdir(), "neko-icons-"));
+  try {
+    const set = path.join(temp, "Neko.iconset");
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(set);
+    for (const size of [16, 32, 128, 256, 512]) {
+      for (const scale of [1, 2]) {
+        await cat(size * scale)
+          .png()
+          .toFile(path.join(set, `icon_${size}x${size}${scale === 2 ? "@2x" : ""}.png`));
+      }
+    }
+    execFileSync("/usr/bin/iconutil", ["-c", "icns", set, "-o", path.join(desktop, "icon.icns")]);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
