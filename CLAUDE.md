@@ -125,6 +125,13 @@ See [docs/development.md](docs/development.md) for full setup, build sync requir
 
 ## Release branches
 
+### Every upstream merge
+
+Follow [Neko's upstream merge policy](docs/project-knowledge/upstream-merge.md) on every sync.
+Preserve Neko behavior, port improvements and tests from upstream, and inspect both sides of
+each conflict against the merge base. Check automatic merges and the actual build/install paths
+for silent omissions. Never resolve conflicts by blindly taking an entire side.
+
 Merge normal PRs into `main`, including while a beta soaks or a release is being finalized. Each
 release builds in a short-lived release workspace from `origin/main` or a release tag; see
 [release base and source](docs/release.md#release-base-and-source).
