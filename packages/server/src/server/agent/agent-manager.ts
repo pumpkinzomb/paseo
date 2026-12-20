@@ -10266,14 +10266,44 @@ export class AgentManager {
     return null;
   }
 
+  private protectedWorkerTarget(record: StoredAgentRecord, callerId: string) {
+    return (
+      record.id === callerId ||
+      !!record.owner ||
+      !!record.background ||
+      record.labels?.["neko.coordinator"] === "true" ||
+      record.metadata?.["paseo.coordination-role"] === "lead"
+    );
+  }
+
+  private workerInventoryBlocker(
+    record: StoredAgentRecord,
+    inventory: StoredAgentRecord[],
+    verified: boolean,
+  ) {
+    let blocker = this.archivedWorkerNativeDeletionBlocker(record);
+    if (!verified) blocker = "local parent ownership could not be verified";
+    if (!blocker && inventory.some((r) => r.labels?.[PARENT_AGENT_ID_LABEL] === record.id))
+      blocker = "linked Paseo sessions still exist; review descendants first";
+    else if (
+      !blocker &&
+      record.metadata?.nativeSessionDeletion &&
+      !this.hasVerifiedWorkerNativeRemoval(record)
+    )
+      blocker = "prior provider deletion outcome uncertain";
+    return blocker;
+  }
+
   async listOwnedArchivedWorkerSessions(
     callerId: string,
     serverId: string,
     sameRegisteredProject: (leadWorkspaceId: string, workerWorkspaceId: string) => Promise<boolean>,
     afterAgentId?: string,
+    canManage?: () => Promise<boolean>,
   ) {
+    const managed = await canManage?.();
     const lead = this.getAgent(callerId);
-    if (!lead || lead.owner || !isIndependentLead(lead))
+    if (!lead || lead.owner || !(managed ?? isIndependentLead(lead)))
       throw new Error("Worker inventory requires the authenticated owning Lead.");
     const inventory = await this.requireRegistry().listAll();
     const byId = new Map(inventory.map((record) => [record.id, record]));
@@ -10281,7 +10311,9 @@ export class AgentManager {
     const sorted = inventory
       .filter(
         (record) =>
-          this.isArchivedCleanupWorker(record) && (!afterAgentId || record.id > afterAgentId),
+          !this.protectedWorkerTarget(record, callerId) &&
+          this.isArchivedCleanupWorker(record) &&
+          (!afterAgentId || record.id > afterAgentId),
       )
       .sort((a, b) => a.id.localeCompare(b.id));
     for (const record of sorted) {
@@ -10292,18 +10324,8 @@ export class AgentManager {
         byId,
         sameRegisteredProject,
       );
-      if (!depth && record.labels[PARENT_AGENT_ID_LABEL] !== callerId) continue;
-      let blocker: string | null = null;
-      if (!depth) blocker = "local parent ownership could not be verified";
-      else blocker = this.archivedWorkerNativeDeletionBlocker(record);
-      if (!blocker && inventory.some((r) => r.labels?.[PARENT_AGENT_ID_LABEL] === record.id))
-        blocker = "linked Paseo sessions still exist; review descendants first";
-      else if (
-        !blocker &&
-        record.metadata?.nativeSessionDeletion &&
-        !this.hasVerifiedWorkerNativeRemoval(record)
-      )
-        blocker = "prior provider deletion outcome uncertain";
+      if (!managed && !depth && record.labels[PARENT_AGENT_ID_LABEL] !== callerId) continue;
+      const blocker = this.workerInventoryBlocker(record, inventory, !!managed || !!depth);
       page.push({
         agentId: record.id,
         title: record.title,
@@ -10315,6 +10337,7 @@ export class AgentManager {
       });
       if (page.length === 201) break;
     }
+    if (managed && !(await canManage?.())) throw Error("Session management role changed.");
     return {
       workers: page.slice(0, 200),
       nextAfterAgentId: page.length > 200 ? page[199]!.agentId : null,
@@ -10330,6 +10353,7 @@ export class AgentManager {
       leadWorkspaceId: string,
       workerWorkspaceId: string,
     ) => Promise<boolean>,
+    canManage?: () => Promise<boolean>,
   ) {
     validateAgentId(agentId, "owned worker deletion");
     const workspaceId = (await this.requireRegistry().get(agentId))?.workspaceId;
@@ -10342,7 +10366,15 @@ export class AgentManager {
         undefined,
         true,
         "preserve",
-        { kind: "owned", callerId, serverId, workspaceId, assertReady, sameRegisteredProject },
+        {
+          kind: "owned",
+          callerId,
+          serverId,
+          workspaceId,
+          assertReady,
+          sameRegisteredProject,
+          canManage,
+        },
       ),
     );
   }
@@ -10358,6 +10390,7 @@ export class AgentManager {
       | { kind: "finalized" | "receipted" }
       | {
           kind: "owned";
+          canManage?: () => Promise<boolean>;
           callerId: string;
           serverId: string;
           workspaceId: string;
@@ -10394,10 +10427,13 @@ export class AgentManager {
         const byId = new Map(inventory.map((record) => [record.id, record]));
         const workspaceId =
           workerCleanup.kind === "owned" ? workerCleanup.workspaceId : expectedWorkspaceId;
+        const managed = workerCleanup.kind === "owned" && (await workerCleanup.canManage?.());
         const lead = workerCleanup.kind === "owned" ? this.getAgent(workerCleanup.callerId) : null;
         if (workerCleanup.kind === "owned") {
-          if (!lead || lead.owner || !isIndependentLead(lead))
-            throw new Error("Permanent worker deletion requires the authenticated owning Lead.");
+          if (!lead || lead.owner || !(managed ?? isIndependentLead(lead)))
+            throw new Error(
+              "Permanent worker deletion requires current management or verified ownership.",
+            );
           workerCleanup.assertReady();
         }
         const validateSelectedWorkers = async () => {
@@ -10409,6 +10445,9 @@ export class AgentManager {
               record.workspaceId !== workspaceId ||
               !this.isArchivedCleanupWorker(record) ||
               (workerCleanup.kind === "owned" &&
+                this.protectedWorkerTarget(record, workerCleanup.callerId)) ||
+              (workerCleanup.kind === "owned" &&
+                !managed &&
                 !(await this.ownedArchivedWorkerDepth(
                   lead!,
                   record,

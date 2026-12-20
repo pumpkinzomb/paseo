@@ -2524,6 +2524,11 @@ export const DelegatedOperationGrantSchema = z
   })
   .strict();
 const delegatedOperationCredential = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+// This selector is not proof. Only a live protected management route may use it.
+const workspaceAuthority = z.union([
+  delegatedOperationCredential,
+  z.strictObject({ kind: z.literal("managedSession") }),
+]);
 export const RemoteWorkspaceTaskProofRequestSchema = z.strictObject({
   type: z.literal("workspace.task.observe.prove.request"),
   requestId: z.string().min(1).max(256),
@@ -2598,7 +2603,7 @@ export const DelegatedWorkspaceEditRequestSchema = z.strictObject({
   type: z.literal("workspace.delegated.files.edit.request"),
   requestId: z.string().min(1).max(256),
   scope: DelegatedOperationScopeSchema,
-  credential: delegatedOperationCredential,
+  credential: workspaceAuthority,
   query: DelegatedWorkspaceEditQuerySchema,
 });
 export const DelegatedWorkspaceEditResponseSchema = z.strictObject({
@@ -4562,7 +4567,7 @@ export const WorkspaceCleanupArchiveAuthoritySchema = WorkspaceCleanupScopeSchem
   workspaceId: z.string().min(1).max(180),
   originServerId: z.string().min(1).max(180),
   originAgentId: z.string().min(1).max(180),
-  credential: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  credential: workspaceAuthority,
 });
 
 export const WorkspaceCleanupArchiveRequestSchema = WorkspaceCleanupArchiveAuthoritySchema.extend({
@@ -5219,7 +5224,7 @@ export const DelegatedWorkspaceScriptStartRequestSchema = z.strictObject({
   type: z.literal("workspace.delegated.script.start.request"),
   requestId: z.string().min(1).max(256),
   scope: DelegatedOperationScopeSchema,
-  credential: delegatedOperationCredential,
+  credential: workspaceAuthority,
 });
 export const WorkspaceScriptStartRequestSchema = z.object({
   type: z.literal("workspace.script.start.request"),
@@ -6373,6 +6378,7 @@ export const ServerInfoStatusPayloadSchema = z
         projectWorkspaceEdit: z.boolean().optional(),
         projectWorkspaceCommand: z.boolean().optional(),
         managedWorkspaceWrites: z.boolean().optional(),
+        managedWorkspaceOperations: z.boolean().optional(),
         agentWorkRole: z.boolean().optional(),
         remoteWorkspaceTaskOutcomes: z.boolean().optional(),
         delegatedWorkspaceEdit: z.boolean().optional(),

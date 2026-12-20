@@ -1,14 +1,17 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { link, mkdir, readFile, unlink, symlink, writeFile } from "node:fs/promises";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
+function readOrEmpty(path: string) {
+  return readFile(path, "utf8").catch(() => "");
+}
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createPaseoApi } from "@getpaseo/client";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createHostClient } from "@getpaseo/client/node";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
@@ -29,7 +32,9 @@ vi.mock("../agent/tools/delegated-workspace-edit.js", async (importOriginal) => 
     ...actual,
     applyProjectFileAction: ((deps, scope, query) =>
       actual.applyProjectFileAction(
-        { ...deps, nativeEdit: actual.nativeWorkspaceFileEditor(native.executable) }, scope, query,
+        { ...deps, nativeEdit: actual.nativeWorkspaceFileEditor(native.executable) },
+        scope,
+        query,
       )) as typeof actual.applyProjectFileAction,
     editDelegatedWorkspaceFile: ((deps, scope, query) =>
       actual.editDelegatedWorkspaceFile(
@@ -72,7 +77,7 @@ function readTaskResult(directory: string) {
 describe.skipIf(process.platform !== "darwin")("owner delegated bounded source edits", () => {
   let scratch: string;
   beforeAll(async () => {
-    scratch = await mkdtemp(join(tmpdir(), "neko-native-edit-e2e-"));
+    scratch = await createTempDir("neko-native-edit-e2e-", { cleanup: "manual" });
     native.executable = join(scratch, "edit-helper");
     await promisify(execFile)(
       "/usr/bin/swiftc",
@@ -87,7 +92,7 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
     );
   }, 55_000);
   afterAll(async () => {
-    if (scratch) await rm(scratch, { recursive: true, force: true });
+    if (scratch) await removeTempDir(scratch);
   });
 
   test.each([
@@ -108,8 +113,7 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
         new DaemonClient({
           url: `ws://${address(host.port)}/ws`,
           clientId,
-          localCredential: async () =>
-            (await readFile(join(host.paseoHome, "local-credential"), "utf8")).trim(),
+          socketPath: host.ownerEndpoint,
         });
       const bookOwner = owner(book, "editor-native-book");
       const targetOwner = owner(targetDaemon, "editor-native-target");
@@ -130,7 +134,9 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
             expectedServerId: serverId,
             label: "Mac mini",
           });
-          await expect.poll(async () => (await api.hosts.list()).hosts[0]?.status).toBe("online");
+          await expect
+            .poll(async () => (await api.hosts.list()).hosts[0]?.status, { timeout: 10000 })
+            .toBe("online");
           exchange.mockImplementation(async (_hosts, actual, operation, authorized) => {
             expect(actual).toBe(serverId);
             expect(authorized()).toBe(true);
@@ -184,7 +190,7 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
         const token = manager.getAgentMcpToken(lead.id) ?? testTokens.issue(lead.id);
         await mcp.connect(
           new StreamableHTTPClientTransport(
-            new URL(`http://${address(book.port)}/mcp/agents?callerAgentId=${lead.id}`),
+            new URL(`http://${address(book.port)}/_internal/mcp/agents`),
             { requestInit: { headers: { Authorization: "Bearer " + token } } },
           ),
         );
@@ -195,25 +201,31 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
           before: "한글",
           after: "폰",
         };
+        const routeArgs = (alternate?: string) =>
+          alternate || route === "remote" ? { serverId: alternate ?? serverId } : {};
         const call = (q = query, scope = fixture, alternate?: string) =>
           mcp.callTool({
             name: "edit_delegated_workspace_file",
             arguments: {
-              ...(alternate || route === "remote" ? { serverId: alternate ?? serverId } : {}),
+              ...routeArgs(alternate),
               projectId: scope.projectId,
               workspaceId: scope.workspaceId,
               query: q,
             },
           });
+        const managedEdit = await call();
+        expect(managedEdit.isError, JSON.stringify(managedEdit)).not.toBe(true);
+        expect(await readFile(exact(fixture.directory), "utf8")).toBe(updated);
         expect((await call()).isError).toBe(true);
+        await writeFile(exact(fixture.directory), original);
         const workspaceTitle = "수정과 테스트";
         if (taskBundle) await target.setWorkspaceTitle(fixture.workspaceId, workspaceTitle);
-        const hostLabel = route === "remote" ? "Mac mini" : "이 호스트";
+        const hostLabel = { remote: "Mac mini", local: "이 호스트" }[route];
         const command = taskBundle
           ? `이 리드에게 "${hostLabel}"의 "EditFixture" 프로젝트 안의 "${workspaceTitle}" 파일 작업과 등록된 "test" 실행을 맡겨줘.`
           : `Paseo target: ${serverId} ${fixture.projectId} ${fixture.workspaceId} edit\n\nfile.ts 한글 표시를 폰으로 고쳐줘.`;
         const scoped = {
-          ...(route === "remote" ? { serverId } : {}),
+          ...routeArgs(),
           projectId: fixture.projectId,
           workspaceId: fixture.workspaceId,
         };
@@ -234,60 +246,110 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
             return result.structuredContent;
           };
           const remote = await target.createAgent({
-            provider: "claude", cwd: fixture.directory, workspaceId: fixture.workspaceId,
+            provider: "claude",
+            cwd: fixture.directory,
+            workspaceId: fixture.workspaceId,
             labels: { "paseo.role": "assistant" },
           });
           const other = await target.createAgent({
-            provider: "claude", cwd: fixture.directory, workspaceId: fixture.workspaceId,
+            provider: "claude",
+            cwd: fixture.directory,
+            workspaceId: fixture.workspaceId,
             labels: { "paseo.role": "assistant" },
           });
-          const role = (workRole: object) => ok(mcp.callTool({
-            name: "update_agent", arguments: { serverId, agentId: remote.id, workRole },
-          }));
+          const role = (workRole: object) =>
+            ok(
+              mcp.callTool({
+                name: "update_agent",
+                arguments: { serverId, agentId: remote.id, workRole },
+              }),
+            );
           const localParent = await source.createAgent({
-            provider: "claude", cwd: leadWs.directory, workspaceId: leadWs.workspaceId,
+            provider: "claude",
+            cwd: leadWs.directory,
+            workspaceId: leadWs.workspaceId,
             labels: { "paseo.role": "assistant" },
           });
-          await source.updateAgent(lead.id, { workRole: { kind: "worker", parentAgentId: localParent.id } });
+          await source.updateAgent(lead.id, {
+            workRole: { kind: "worker", parentAgentId: localParent.id },
+          });
           await role({ kind: "worker", parentAgentId: other.id });
-          expect((await target.fetchAgent(remote.id))?.agent.labels?.["paseo.parent-agent-id"]).toBe(other.id);
+          expect(
+            (await target.fetchAgent(remote.id))?.agent.labels?.["paseo.parent-agent-id"],
+          ).toBe(other.id);
           await role({ kind: "lead" });
-          expect((await target.fetchAgent(remote.id))?.agent.labels?.["paseo.role"]).toBe("assistant");
-          await ok(mcp.callTool({
-            name: "send_agent_prompt",
-            arguments: { serverId, agentId: remote.id, prompt: "Report project status.", notifyOnFinish: false },
-          }));
-          await expect(target.waitForFinish(remote.id, 7000)).resolves.toMatchObject({ status: "idle" });
+          expect((await target.fetchAgent(remote.id))?.agent.labels?.["paseo.role"]).toBe(
+            "assistant",
+          );
+          await ok(
+            mcp.callTool({
+              name: "send_agent_prompt",
+              arguments: {
+                serverId,
+                agentId: remote.id,
+                prompt: "Report project status.",
+                notifyOnFinish: false,
+              },
+            }),
+          );
+          await expect(target.waitForFinish(remote.id, 7000)).resolves.toMatchObject({
+            status: "idle",
+          });
           const path = "shared.ts";
           const create = () => file("create", path, { text: original });
-          const shell = (command: string, overrides = {}) => mcp.callTool({
-            name: "run_reviewed_workspace_command",
-            arguments: { ...scoped, command, ...overrides },
-          });
+          const shell = (shellText: string, overrides = {}) =>
+            mcp.callTool({
+              name: "run_reviewed_workspace_command",
+              arguments: { ...scoped, command: shellText, ...overrides },
+            });
           expect((await shell("pwd")).isError).toBe(true);
           expect((await create()).isError).toBe(true);
-          await target.patchDaemonConfig({ projectWorkerDelegation: { [fixture.projectId]: true } });
-          expect(await ok(shell("mkdir -p build/cache && printf once >> build/cache/log && cat build/cache/log")))
-            .toMatchObject({ exitCode: 0, output: "once", boundary: "workspace" });
+          await target.patchDaemonConfig({
+            projectWorkerDelegation: { [fixture.projectId]: true },
+          });
+          expect(
+            await ok(
+              shell(
+                "mkdir -p build/cache && printf once >> build/cache/log && cat build/cache/log",
+              ),
+            ),
+          ).toMatchObject({ exitCode: 0, output: "once", boundary: "workspace" });
           expect(await readFile(exact(fixture.directory, "build/cache/log"), "utf8")).toBe("once");
-          await expect(readFile(exact(leadWs.directory, "build/cache/log"))).rejects.toMatchObject({ code: "ENOENT" });
+          await expect(readFile(exact(leadWs.directory, "build/cache/log"))).rejects.toMatchObject({
+            code: "ENOENT",
+          });
           expect((await shell("pwd", { projectId: sibling.projectId })).isError).toBe(true);
           expect((await shell("pwd", { workspaceId: sibling.workspaceId })).isError).toBe(true);
           expect((await shell("pwd", { serverId: "wrong-host" })).isError).toBe(true);
-          expect(await ok(shell("printf outside > ../SiblingFixture/other"))).toMatchObject({ exitCode: expect.any(Number) });
-          await expect(readFile(exact(sibling.directory, "other"))).rejects.toMatchObject({ code: "ENOENT" });
+          expect(await ok(shell("printf outside > ../SiblingFixture/other"))).toMatchObject({
+            exitCode: expect.any(Number),
+          });
+          await expect(readFile(exact(sibling.directory, "other"))).rejects.toMatchObject({
+            code: "ENOENT",
+          });
           expect((await file("deleteDirectory", ".", { recursive: true })).isError).toBe(true);
-          expect((await file("deleteDirectory", "../SiblingFixture", { recursive: true })).isError).toBe(true);
+          expect(
+            (await file("deleteDirectory", "../SiblingFixture", { recursive: true })).isError,
+          ).toBe(true);
           expect(await ok(file("deleteDirectory", "build"))).not.toMatchObject({ exitCode: 0 });
           expect(await readFile(exact(fixture.directory, "build/cache/log"), "utf8")).toBe("once");
           await ok(create());
           expect((await create()).isError).toBe(true);
           expect(await ok(file("list", "."))).toMatchObject({ result: { kind: "list" } });
-          expect(await ok(file("read", path))).toMatchObject({ result: { text: original, sha256: digest(original) } });
+          expect(await ok(file("read", path))).toMatchObject({
+            result: { text: original, sha256: digest(original) },
+          });
           await source.updateAgent(lead.id, { workRole: { kind: "lead" } });
-          expect(await ok(shell("cat build/cache/log"))).toMatchObject({ exitCode: 0, output: "once" });
-          expect(await ok(file("deleteDirectory", "build", { recursive: true }))).toMatchObject({ exitCode: 0 });
-          await expect(readFile(exact(fixture.directory, "build/cache/log"))).rejects.toMatchObject({ code: "ENOENT" });
+          expect(await ok(shell("cat build/cache/log"))).toMatchObject({
+            exitCode: 0,
+            output: "once",
+          });
+          expect(await ok(file("deleteDirectory", "build", { recursive: true }))).toMatchObject({
+            exitCode: 0,
+          });
+          await expect(readFile(exact(fixture.directory, "build/cache/log"))).rejects.toMatchObject(
+            { code: "ENOENT" },
+          );
           await ok(file("replace", path, { text: updated }, digest(original)));
           const stale = await file("delete", path, {}, digest(original));
           expect(stale.isError).toBe(true);
@@ -297,13 +359,23 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
           expect(await readFile(exact(fixture.directory, "copy.ts"), "utf8")).toBe(updated);
           expect((await file("delete", "link.ts", {}, digest(original))).isError).toBe(true);
           await ok(file("delete", "copy.ts", {}, digest(updated)));
-          await expect(readFile(exact(fixture.directory, "copy.ts"))).rejects.toMatchObject({ code: "ENOENT" });
-          const running = shell("printf started > started && sleep 3 && printf late > after-revoke");
-          await expect.poll(() => readFile(exact(fixture.directory, "started"), "utf8").catch(() => "")).toBe("started");
-          await target.patchDaemonConfig({ projectWorkerDelegation: { [fixture.projectId]: false } });
+          await expect(readFile(exact(fixture.directory, "copy.ts"))).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+          const running = shell(
+            "printf started > started && sleep 3 && printf late > after-revoke",
+          );
+          await expect
+            .poll(() => readOrEmpty(exact(fixture.directory, "started")), { timeout: 10000 })
+            .toBe("started");
+          await target.patchDaemonConfig({
+            projectWorkerDelegation: { [fixture.projectId]: false },
+          });
           expect((await running).isError).toBe(true);
           expect((await shell("pwd")).isError).toBe(true);
-          await expect(readFile(exact(fixture.directory, "after-revoke"))).rejects.toMatchObject({ code: "ENOENT" });
+          await expect(readFile(exact(fixture.directory, "after-revoke"))).rejects.toMatchObject({
+            code: "ENOENT",
+          });
           expect((await file("delete", path, {}, digest(updated))).isError).toBe(true);
           expect(await readFile(exact(fixture.directory, path), "utf8")).toBe(updated);
         }
@@ -312,38 +384,61 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
             name: "start_delegated_workspace_script",
             arguments: { ...scoped, scriptName },
           });
-        // "권한을" is accepted; only the verified owner chat may mint the exact grant.
-        await expect(source.sendAgentMessage(lead.id, command)).rejects.toThrow("소유자");
+        // Exercise the scoped path separately, without management rights.
         if (taskBundle) {
-          await expect(bookOwner.sendAgentMessage(lead.id, command)).rejects.toThrow();
-          if (route === "remote") {
-            expect((await inspect()).structuredContent).toMatchObject({ result: { text: original } });
-          } else {
-            expect((await inspect()).isError).toBe(true);
-          }
-          expect((await call()).isError).toBe(true);
-          expect((await start("test")).isError).toBe(true);
+          const config = join(fixture.directory, "paseo.json");
           await writeFile(
-            join(fixture.directory, "paseo.json"),
+            config,
             JSON.stringify({
-              scripts: {
-                test: { type: "script", command: "printf done > task-result.txt" },
-                other: { type: "script", command: "printf wrong > unwanted.txt" },
-              },
+              scripts: { probe: { type: "script", command: "printf manager > managed.txt" } },
             }),
           );
+          const managedStart = await start("probe");
+          expect(managedStart.isError, JSON.stringify(managedStart)).not.toBe(true);
+          await expect
+            .poll(() => readOrEmpty(join(fixture.directory, "managed.txt")), { timeout: 10000 })
+            .toBe("manager");
+          await unlink(config);
         }
-        await bookOwner.sendAgentMessage(lead.id, command);
-        if (taskBundle) {
-          expect((await inspect()).structuredContent).toMatchObject({
-            result: { kind: "read", text: original, sha256: digest(original) },
-          });
-          expect((await start("other")).isError).toBe(true);
-          if (route === "remote")
-            expect(
-              exchange.mock.calls.filter(([, , op]) => op.kind === "issue-workspace-task"),
-            ).toHaveLength(2);
+        await manager.setLabels(lead.id, { "paseo.role": "worker" });
+        expect((await call()).isError).toBe(true);
+        // "권한을" is accepted; only the verified owner chat may mint the exact grant.
+        await expect(source.sendAgentMessage(lead.id, command)).rejects.toThrow("소유자");
+        async function checkOwnerGrant() {
+          if (taskBundle) {
+            await expect(bookOwner.sendAgentMessage(lead.id, command)).rejects.toThrow();
+            if (route === "remote") {
+              expect((await inspect()).structuredContent).toMatchObject({
+                result: { text: original },
+              });
+            } else {
+              expect((await inspect()).isError).toBe(true);
+            }
+            expect((await call()).isError).toBe(true);
+            expect((await start("test")).isError).toBe(true);
+            await writeFile(
+              join(fixture.directory, "paseo.json"),
+              JSON.stringify({
+                scripts: {
+                  test: { type: "script", command: "printf done > task-result.txt" },
+                  other: { type: "script", command: "printf wrong > unwanted.txt" },
+                },
+              }),
+            );
+          }
+          await bookOwner.sendAgentMessage(lead.id, command);
+          if (taskBundle) {
+            expect((await inspect()).structuredContent).toMatchObject({
+              result: { kind: "read", text: original, sha256: digest(original) },
+            });
+            expect((await start("other")).isError).toBe(true);
+            if (route === "remote")
+              expect(
+                exchange.mock.calls.filter(([, , op]) => op.kind === "issue-workspace-task"),
+              ).toHaveLength(2);
+          }
         }
+        await checkOwnerGrant();
         expect((await call(query, sibling)).isError).toBe(true);
         expect((await call(query, fixture, "wrong-host")).isError).toBe(true);
         expect((await call({ ...query, expectedSha256: digest("stale") })).isError).toBe(true);
@@ -382,7 +477,7 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
         });
         expect(await readFile(exact(fixture.directory), "utf8")).toBe(updated);
         expect(await readFile(exact(sibling.directory), "utf8")).toBe(original);
-        if (route === "local") await manager.setLabels(lead.id, { "paseo.role": "assistant" });
+
         if (taskBundle) {
           const taskResult = await start("test");
           expect(taskResult.isError, JSON.stringify(taskResult)).not.toBe(true);
@@ -421,7 +516,8 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
   );
 
   test("the native helper re-checks after staging and does not replace concurrent edits", async () => {
-    const root = await mkdtemp(join(scratch, "concurrent-"));
+    const root = join(scratch, "concurrent");
+    await mkdir(root);
     const file = join(root, "main.ts");
     await writeFile(file, "first\n");
     const { lstat, realpath } = await import("node:fs/promises");

@@ -21470,7 +21470,7 @@ test("finalized worker cleanup removes the provider original before removing the
   expect(await f.storage.get(lead.id)).not.toBeNull();
 });
 
-test("permanent recovery is confined to the owning Lead and exact archived leaf worker", async () => {
+test("permanent recovery checks ownership or live management and an exact archived leaf worker", async () => {
   const f = await conversationLifecycleFixture();
   const lead = await f.create("lead");
   const otherLead = await f.create("other-lead");
@@ -21516,7 +21516,47 @@ test("permanent recovery is confined to the owning Lead and exact archived leaf 
     }),
   ).rejects.toThrow("delivery pending");
   expect(remove).not.toHaveBeenCalled();
-  await f.manager.deleteOwnedWorkerSession(lead.id, "host", worker.id, ready);
+  // A demoted original owner must not regain management via stale assistant labels.
+  await expect(
+    f.manager.deleteOwnedWorkerSession(
+      lead.id,
+      "host",
+      worker.id,
+      ready,
+      undefined,
+      async () => false,
+    ),
+  ).rejects.toThrow("ownership");
+  expect(remove).not.toHaveBeenCalled();
+  const manager = async () => true;
+  const listed = await f.manager.listOwnedArchivedWorkerSessions(
+    otherLead.id,
+    "host",
+    async () => false,
+    undefined,
+    manager,
+  );
+  expect(listed.workers).toContainEqual(
+    expect.objectContaining({ agentId: worker.id, blocker: null }),
+  );
+  await expect(
+    f.manager.deleteOwnedWorkerSession(
+      otherLead.id,
+      "host",
+      worker.id,
+      ready,
+      undefined,
+      async () => false,
+    ),
+  ).rejects.toThrow("ownership");
+  await f.manager.deleteOwnedWorkerSession(
+    otherLead.id,
+    "host",
+    worker.id,
+    ready,
+    undefined,
+    manager,
+  );
   expect(remove).toHaveBeenCalledTimes(1);
   expect(await f.storage.get(worker.id)).toBeNull();
   expect(await f.storage.get(lead.id)).not.toBeNull();

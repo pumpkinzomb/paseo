@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHostClient } from "@getpaseo/client/node";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DaemonClient } from "../test-utils/daemon-client.js";
 import { expect, test, vi } from "vitest";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 
@@ -11,7 +11,7 @@ const { unexpectedExchange } = vi.hoisted(() => ({ unexpectedExchange: vi.fn() }
 vi.mock("./native-ssh.js", () => ({ exchangeOwnerDelegation: unexpectedExchange }));
 
 test(
-  "a trusted Lead reads another local Lead workspace only after an exact owner chat grant",
+  "a live Lead reads registered local workspaces and a worker retains only its exact grant",
   { timeout: 60_000 },
   async () => {
     const host = await createTestPaseoDaemon();
@@ -20,8 +20,7 @@ test(
     const owner = new DaemonClient({
       url: `ws://${address}/ws`,
       clientId: "local-files-authenticated-owner",
-      localCredential: async () =>
-        (await readFile(join(host.paseoHome, "local-credential"), "utf8")).trim(),
+      socketPath: host.ownerEndpoint,
     });
     const mcpClients: Client[] = [];
     const openMcp = async (id: string) => {
@@ -36,10 +35,9 @@ test(
       const sign = (agentId: string) =>
         manager.getAgentMcpToken(agentId) ?? testTokens.issue(agentId);
       await client.connect(
-        new StreamableHTTPClientTransport(
-          new URL(`http://${address}/mcp/agents?callerAgentId=${id}`),
-          { requestInit: { headers: { Authorization: "Bearer " + sign(id) } } },
-        ),
+        new StreamableHTTPClientTransport(new URL(`http://${address}/_internal/mcp/agents`), {
+          requestInit: { headers: { Authorization: "Bearer " + sign(id) } },
+        }),
       );
       return client;
     };
@@ -105,11 +103,11 @@ test(
             ...(serverId ? { serverId } : {}),
           },
         });
-      expect((await call()).isError).toBe(true);
+      expect((await call()).isError).not.toBe(true);
       const instruction = `이 리드에게 "이 호스트"의 "${target.name}" 프로젝트 안의 "${target.workspaceId}" 파일 읽기를 맡겨줘.`;
       await expect(source.sendAgentMessage(lead.id, instruction)).rejects.toThrow("소유자");
       await owner.sendAgentMessage(lead.id, instruction, { sourceAgentId: anotherLead.id });
-      expect((await call()).isError).toBe(true);
+      expect((await call()).isError).not.toBe(true);
       const messageId = "f6c5a60b-4d59-44de-9674-08518c38e6e9";
       await owner.sendAgentMessage(lead.id, instruction, { messageId });
       await owner.sendAgentMessage(lead.id, instruction, { messageId });
@@ -205,16 +203,18 @@ test(
         workspaceId: management.workspaceId,
         labels: { "paseo.parent-agent-id": lead.id },
       });
+      await owner.setAgentMetadata(lead.id, { "paseo.coordination-role": "worker" });
       await manager.setLabels(lead.id, { "paseo.role": "worker" });
       await checkHistory("worker");
       const afterRoleChange = await call();
       expect(afterRoleChange.isError, JSON.stringify(afterRoleChange)).not.toBe(true);
       expect(afterRoleChange.structuredContent).toEqual(read.structuredContent);
       expect((await call(other)).isError).toBe(true);
+      await owner.setAgentMetadata(lead.id, { "paseo.coordination-role": "lead" });
       await host.daemon.agentManager.setLabels(lead.id, { "paseo.role": "assistant" });
       await checkHistory("assistant");
       expect((await call()).structuredContent).toEqual(read.structuredContent);
-      expect((await call(other)).isError).toBe(true);
+      expect((await call(other)).isError).not.toBe(true);
       expect((await call(target, undefined, "wrong-destination")).isError).toBe(true);
       const anotherMcp = await openMcp(anotherLead.id);
       expect(
@@ -228,7 +228,7 @@ test(
             },
           })
         ).isError,
-      ).toBe(true);
+      ).not.toBe(true);
       const start = (scriptName = "probe") =>
         client.callTool({
           name: "start_delegated_workspace_script",
@@ -250,6 +250,7 @@ test(
         `이 리드에게 "이 호스트"의 "${target.name}" 프로젝트 안의 "${target.workspaceId}"에 등록된 "probe" 실행을 맡겨줘.`,
         { messageId: "f6c5a60b-4d59-44de-9674-08518c38e6e8" },
       );
+      await owner.setAgentMetadata(lead.id, { "paseo.coordination-role": "worker" });
       await host.daemon.agentManager.setLabels(lead.id, { "paseo.role": "worker" });
       expect((await start("another")).isError).toBe(true);
       const started = await start();

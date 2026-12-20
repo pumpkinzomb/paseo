@@ -44,6 +44,7 @@ import {
 import { workerWorkspaceReads, type WorkerWorkspaceReadBinding } from "./worker-workspace-read.js";
 import { inspectLocalProject } from "./inspect-local-project.js";
 import { depositPassiveLeadNote, listPassiveLeadNotes } from "../passive-lead-notes.js";
+import type { DelegatedOperationScope } from "../delegated-operation-grants.js";
 import type { OwnerDelegatedOperationControl } from "../owner-delegated-operation-control.js";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import { changeRequestStatusSchema } from "../../../services/change-request-source.js";
@@ -3312,6 +3313,31 @@ function createToolCatalog(
     },
   );
 
+  async function hasLocalReadAccess(workspaceId: string) {
+    return resolveCallerAgent()?.workspaceId === workspaceId || (await canManageSessions());
+  }
+
+  function captureLocalReader() {
+    const reader = resolveCallerAgent();
+    const session = reader?.session;
+    const origin = reader?.workspaceId;
+    const label = reader?.labels?.["paseo.role"];
+    const coordinator = reader?.labels?.["neko.coordinator"];
+    const pinRole = reader?.metadata?.["paseo.coordination-role"];
+    return () => {
+      const live = access.caller();
+      if (
+        !live ||
+        live.session !== session ||
+        live.workspaceId !== origin ||
+        live.labels?.["paseo.role"] !== label ||
+        live.labels?.["neko.coordinator"] !== coordinator ||
+        live.metadata?.["paseo.coordination-role"] !== pinRole
+      )
+        throw new PaseoToolInputError("Session changed during inspection.");
+    };
+  }
+
   registerTool(
     "inspect_workspace_files",
     {
@@ -3439,8 +3465,9 @@ function createToolCatalog(
         !inherited &&
         projectRegistry &&
         workspaceRegistry &&
-        resolveCallerAgent()?.workspaceId === workspaceId
+        (await hasLocalReadAccess(workspaceId))
       ) {
+        const verifyReader = captureLocalReader();
         const registries = { projectRegistry, workspaceRegistry };
         const pin = await captureDelegatedWorkspaceReadPin(registries, readTarget);
         const deadline = AbortSignal.timeout(10_000);
@@ -3449,8 +3476,7 @@ function createToolCatalog(
             ...registries,
             signal: context.signal ? AbortSignal.any([context.signal, deadline]) : deadline,
             assertGrant: () => {
-              if (resolveCallerAgent()?.workspaceId !== workspaceId)
-                throw new PaseoToolInputError("Workspace changed during inspection.");
+              verifyReader();
               return pin;
             },
           },
@@ -3523,12 +3549,76 @@ function createToolCatalog(
     },
   );
 
+  // Resolve the live principal here, never from tool arguments. The receiving daemon
+  // still checks its transport, project policy, and actual workspace at execution.
+  async function runWorkspaceOperation<T>(
+    control: NonNullable<PaseoToolHostDependencies["delegatedOperationControl"]>,
+    id: string,
+    operation: Pick<DelegatedOperationScope, "action" | "target">,
+    run: (
+      authority: string | { kind: "managedSession" },
+      scope: DelegatedOperationScope,
+      current: () => boolean,
+      pin?: string,
+    ) => Promise<T>,
+  ): Promise<T> {
+    if (!(await canManageSessions()))
+      return control.runForBoundAgent(id, operation, (credential, granted) =>
+        run(credential, granted, () => control.permits(credential, granted)),
+      );
+    const originServerId = options.serverId;
+    const actor = agentManager.getAgent(id);
+    if (!originServerId || !actor?.session)
+      throw new PaseoToolInputError("A current management session is required.");
+    const session = actor.session;
+    const role = actor.metadata?.["paseo.coordination-role"];
+    const coordinator = actor.labels?.["neko.coordinator"];
+    const target = operation.target;
+    const local = originServerId === target.destinationServerId;
+    const current = () => {
+      const live = agentManager.getAgent(id);
+      return (
+        !!live &&
+        live.session === session &&
+        !live.owner &&
+        !live.internal &&
+        !live.background &&
+        live.metadata?.["paseo.coordination-role"] === role &&
+        live.labels?.["neko.coordinator"] === coordinator &&
+        (coordinator === "true" || role === "lead" || isIndependentLead(live)) &&
+        (!local || control.permitsManagement(target.projectId))
+      );
+    };
+    const granted = { ...operation, subject: { originServerId, originAgentId: id } };
+    const pin =
+      local &&
+      (operation.action === "workspace.files.edit" || operation.action === "workspace.script.start")
+        ? await control.pinManagedWorkspace(granted, operation.action)
+        : undefined;
+    if (!current() || !(await canManageSessions()))
+      throw new PaseoToolInputError("Session or workspace management access changed.");
+    return run({ kind: "managedSession" }, granted, current, pin);
+  }
+
+  function checkWorkspaceRoute(
+    authority: string | { kind: "managedSession" },
+    current: () => boolean,
+    supported?: boolean,
+  ) {
+    if (typeof authority === "string") return;
+    if (!current()) throw new PaseoToolInputError("Session management role changed.");
+    if (!supported)
+      throw new PaseoToolInputError(
+        "Update the destination Neko Agent to manage workspaces without per-task delegation.",
+      );
+  }
+
   registerTool(
     "start_delegated_workspace_script",
     {
-      title: "Start an exact owner-delegated registered script",
+      title: "Start a registered workspace script",
       description:
-        "Start only one named trusted paseo.json script with a current exact owner execution grant. Use list_workspaces and list_workspace_scripts to determine scope and script name. Omit serverId on this host, or pass the connected host ID. File read or edit grants do not authorize this. Never provide a shell command. Changed script configuration requires a new grant.",
+        "Start only one named trusted paseo.json script as a Lead or coordinator, or with an exact owner execution grant. Use list_workspaces and list_workspace_scripts to determine scope and script name. Omit serverId on this host, or pass the connected host ID. File read or edit grants do not authorize this. Never provide a shell command. Changed script configuration requires a new grant.",
       inputSchema: z.strictObject({
         serverId: z.string().min(1).max(256).optional(),
         projectId: z.string().min(1).max(256),
@@ -3559,13 +3649,14 @@ function createToolCatalog(
         throw new PaseoToolInputError(
           "An authenticated session and exact workspace execution grant are required.",
         );
-      const reply = await control.runForBoundAgent(
+      const reply = await runWorkspaceOperation(
+        control,
         callerAgentId,
         {
           action: "workspace.script.start",
           target: { destinationServerId: destination, projectId, workspaceId, scriptName },
         },
-        async (credential, granted) => {
+        async (credential, granted, current, managedPin) => {
           if (destination === options.serverId) {
             if (!(await access.isCurrent()))
               throw new PaseoToolInputError("The bound session is no longer current.");
@@ -3580,11 +3671,10 @@ function createToolCatalog(
                 scripts: workspaceScripts,
                 assertGrant: () => {
                   context.signal?.throwIfAborted();
-                  const pin = control.workspaceGrantPin(
-                    credential,
-                    granted,
-                    "workspace.script.start",
-                  );
+                  const pin =
+                    typeof credential === "string"
+                      ? control.workspaceGrantPin(credential, granted, "workspace.script.start")
+                      : current() && managedPin;
                   if (!pin)
                     throw new PaseoToolInputError(
                       "A current exact owner execution grant is required.",
@@ -3602,6 +3692,11 @@ function createToolCatalog(
           return hosts.useConfidential(
             destination,
             async (client) => {
+              checkWorkspaceRoute(
+                credential,
+                current,
+                client.getLastServerInfoMessage?.()?.features?.managedWorkspaceOperations,
+              );
               const { requestId: _requestId, ...value } =
                 await client.startDelegatedWorkspaceScript({ scope: granted, credential });
               return value;
@@ -3631,7 +3726,7 @@ function createToolCatalog(
     {
       title: "Edit one existing source snippet in an exact delegated workspace",
       description:
-        "Requires an exact current owner edit grant (파일 수정). Inspect the existing text to get its SHA-256. Replace one unique exact UTF-8 snippet in the named project-relative file only if that SHA-256 still matches. No file creation, file deletion, links, secret filenames, shell or arbitrary paths. An uncertain result must be inspected before retrying.",
+        "For a Lead or coordinator, or a worker with an exact owner edit grant (파일 수정). Inspect the existing text to get its SHA-256. Replace one unique exact UTF-8 snippet in the named project-relative file only if that SHA-256 still matches. No file creation, file deletion, links, secret filenames, shell or arbitrary paths. An uncertain result must be inspected before retrying.",
       inputSchema: z.strictObject({
         serverId: z.string().min(1).max(256).optional(),
         projectId: z.string().min(1).max(256),
@@ -3658,13 +3753,14 @@ function createToolCatalog(
         throw new PaseoToolInputError(
           "An authenticated session and exact project edit grant are required.",
         );
-      const reply = await control.runForBoundAgent(
+      const reply = await runWorkspaceOperation(
+        control,
         callerAgentId,
         {
           action: "workspace.files.edit",
           target: { destinationServerId: destination, projectId, workspaceId },
         },
-        async (credential, granted) => {
+        async (credential, granted, current, managedPin) => {
           if (destination === options.serverId) {
             if (!projectRegistry || !workspaceRegistry)
               throw new PaseoToolInputError(
@@ -3681,11 +3777,10 @@ function createToolCatalog(
                   workspaceRegistry,
                   signal,
                   assertGrant: () => {
-                    const pin = control.workspaceGrantPin(
-                      credential,
-                      granted,
-                      "workspace.files.edit",
-                    );
+                    const pin =
+                      typeof credential === "string"
+                        ? control.workspaceGrantPin(credential, granted, "workspace.files.edit")
+                        : current() && managedPin;
                     if (!pin)
                       throw new PaseoToolInputError(
                         "A current exact owner edit grant is required.",
@@ -3705,6 +3800,11 @@ function createToolCatalog(
           return hosts.useConfidential(
             destination,
             async (client) => {
+              checkWorkspaceRoute(
+                credential,
+                current,
+                client.getLastServerInfoMessage?.()?.features?.managedWorkspaceOperations,
+              );
               const { requestId: _requestId, ...value } = await client.editDelegatedWorkspaceFile({
                 scope: granted,
                 credential,
@@ -3866,7 +3966,7 @@ function createToolCatalog(
     {
       title: "Archive only the workspace conversation",
       description:
-        "Archive one idle merged task's workspace record without removing its folder, branch, stored agent messages, or terminals. Only after an explicit request to archive, pass the exact workspace and both SHAs returned by inspect_workspace_cleanup. For another project use its exact projectId and sourceWorkspaceId from inspection; add serverId if remote. The owner must have delegated this exact task and action to the caller. A preview alone grants no mutation. Changed or missing evidence is blocked.",
+        "Archive one idle merged task's workspace record without removing its folder, branch, stored agent messages, or terminals. Only after an explicit request to archive, pass the exact workspace and both SHAs returned by inspect_workspace_cleanup. For another project use its exact projectId and sourceWorkspaceId from inspection; add serverId if remote. Leads and coordinators use the connected host policy. Other sessions need exact delegation. A preview alone grants no mutation. Changed or missing evidence is blocked.",
       inputSchema: z.strictObject({
         serverId: z.string().min(1).max(180).optional(),
         projectId: z.string().min(1).max(180).optional(),
@@ -3899,7 +3999,8 @@ function createToolCatalog(
             "Use an authenticated Lead and pass the exact remote project and source workspace from inspection.",
           );
         }
-        const reply = await control.runForBoundAgent(
+        const reply = await runWorkspaceOperation(
+          control,
           callerAgentId,
           {
             action: "workspace.conversation.archive",
@@ -3910,11 +4011,16 @@ function createToolCatalog(
               workspaceId,
             },
           },
-          (credential, granted) =>
+          (credential, granted, current) =>
             hosts.useConfidential!(
               destinationId,
-              (client) =>
-                client.archiveCleanupConversation({
+              (client) => {
+                checkWorkspaceRoute(
+                  credential,
+                  current,
+                  client.getLastServerInfoMessage?.()?.features?.managedWorkspaceOperations,
+                );
+                return client.archiveCleanupConversation({
                   ...granted.subject,
                   credential,
                   projectId,
@@ -3922,7 +4028,8 @@ function createToolCatalog(
                   workspaceId,
                   headSha,
                   baseSha,
-                }),
+                });
+              },
               context.signal,
             ),
         );
@@ -3957,13 +4064,14 @@ function createToolCatalog(
           throw new PaseoToolInputError(
             "An authenticated Lead and exact destination scope are required.",
           );
-        const reply = await control.runForBoundAgent(
+        const reply = await runWorkspaceOperation(
+          control,
           callerAgentId,
           {
             action: "workspace.conversation.archive",
             target: { destinationServerId: ownServerId, projectId, sourceWorkspaceId, workspaceId },
           },
-          (credential, grantScope) =>
+          (_credential, _grantScope, current) =>
             archiveVerifiedCleanupConversation({
               registry: {
                 get: workspaceRegistry.get.bind(workspaceRegistry),
@@ -3985,7 +4093,7 @@ function createToolCatalog(
               publishUpdates: emitWorkspaceUpdatesForWorkspaceIds,
               signal: context.signal,
               assertCurrentGrant: () => {
-                if (!control.permits(credential, grantScope))
+                if (!current())
                   throw new PaseoToolInputError(
                     "A current exact destination owner grant is required for cleanup archive.",
                   );
@@ -4074,7 +4182,7 @@ function createToolCatalog(
     {
       title: "Archive completed task and remove its checkout",
       description:
-        "Remove exactly one reviewed, clean, idle managed task checkout on a connected host. Use only when the user requests checkout removal, not conversation-only archive, and with exact serverId, projectId, sourceWorkspaceId, workspaceId and SHAs from the cleanup preview. Requires the separate owner checkout grant. No force, external paths, branch removal, or teardown.",
+        "Remove exactly one reviewed, clean, idle managed task checkout on a connected host. Use only when the user requests checkout removal, not conversation-only archive, and with exact serverId, projectId, sourceWorkspaceId, workspaceId and SHAs from the cleanup preview. Leads and coordinators use host management access. Workers need a separate checkout grant. No force, external paths, branch removal, or teardown.",
       inputSchema: z.strictObject({
         serverId: z.string().min(1).max(180),
         projectId: z.string().min(1).max(180),
@@ -4107,17 +4215,23 @@ function createToolCatalog(
             "Use an authenticated Lead and pass the exact remote project and source workspace from inspection.",
           );
         }
-        const reply = await control.runForBoundAgent(
+        const reply = await runWorkspaceOperation(
+          control,
           callerAgentId,
           {
             action: "workspace.checkout.archive",
             target: { destinationServerId: serverId, projectId, sourceWorkspaceId, workspaceId },
           },
-          (credential, granted) =>
+          (credential, granted, current) =>
             hosts.useConfidential!(
               serverId,
-              (client) =>
-                client.archiveCleanupCheckout({
+              (client) => {
+                checkWorkspaceRoute(
+                  credential,
+                  current,
+                  client.getLastServerInfoMessage?.()?.features?.managedWorkspaceOperations,
+                );
+                return client.archiveCleanupCheckout({
                   ...granted.subject,
                   credential,
                   projectId,
@@ -4125,7 +4239,8 @@ function createToolCatalog(
                   workspaceId,
                   headSha,
                   baseSha,
-                }),
+                });
+              },
               context.signal,
             ),
         );
@@ -6831,8 +6946,13 @@ function createToolCatalog(
         callerContext?.lockedCwd ||
         callerContext?.allowCustomCwd === false
       )
-        throw new Error("Worker cleanup requires the authenticated owning Lead.");
-      return { id: caller.id, serverId: options.serverId };
+        throw new Error("Worker cleanup requires the authenticated Lead or coordinator.");
+      const session = caller.session;
+      const canManage = async () =>
+        !!session &&
+        agentManager.getAgent(caller.id)?.session === session &&
+        (await canManageSessions());
+      return { id: caller.id, serverId: options.serverId, canManage };
     };
     const sameRegisteredProject = async (leadWorkspaceId: string, workerWorkspaceId: string) => {
       if (!options.workspaceRegistry) return false;
@@ -6846,9 +6966,9 @@ function createToolCatalog(
     registerTool(
       "list_owned_archived_worker_sessions",
       {
-        title: "Review owned archived worker sessions",
+        title: "Review archived worker sessions",
         description:
-          "List this Lead's archived workers on this host, including eligible legacy records. Read-only: being listed or unblocked does not prove that work is complete or authorize deletion. Review only the user-requested scope, keep any sessions they named, and use exact IDs to clean up.",
+          "List archived workers on this host as a Lead or coordinator, including workers of unrelated Leads and eligible legacy records. Read-only: being listed or unblocked does not prove that work is complete or authorize deletion. Review only the user-requested scope, keep any sessions they named, and use exact IDs to clean up.",
         inputSchema: z.object({ afterAgentId: z.uuid().optional() }).strict(),
       },
       async ({ afterAgentId }) => {
@@ -6858,6 +6978,7 @@ function createToolCatalog(
           caller.serverId,
           sameRegisteredProject,
           afterAgentId,
+          caller.canManage,
         );
         return {
           content: [{ type: "text", text: JSON.stringify(result) }],
@@ -6869,9 +6990,9 @@ function createToolCatalog(
     registerTool(
       "delete_owned_worker_session",
       {
-        title: "Permanently delete owned worker sessions",
+        title: "Permanently delete archived worker sessions",
         description:
-          "Recovery only, for the authenticated owning Lead on this host. After the user authorizes permanent cleanup, review the archive with list_owned_archived_worker_sessions and specify one full ID or a batch of up to 20 exact archived owned worker IDs in leaf-first order. Exclude ongoing work, Lead conversations, and IDs the user asked to keep. Each item removes the verified provider original before its Paseo record. Unsupported or uncertain items remain. Does not delete worktrees or source files. Do not use for a worker's request or ordinary completion.",
+          "Recovery only, for a live Lead or coordinator on this host, including workers of unrelated Leads. After the user authorizes permanent cleanup, review the archive with list_owned_archived_worker_sessions and specify one full ID or a batch of up to 20 exact archived worker IDs in leaf-first order. Exclude ongoing work, Lead conversations, and IDs the user asked to keep. Each item removes the verified provider original before its Paseo record. Unsupported or uncertain items remain. Does not delete worktrees or source files. Do not use for a worker's request or ordinary completion.",
         inputSchema: z
           .object({
             agentId: z.uuid().optional(),
@@ -6902,6 +7023,7 @@ function createToolCatalog(
                 throw new Error("Worker still has pending messages or a completion delivery.");
             },
             sameRegisteredProject,
+            caller.canManage,
           );
         if (args.agentId) {
           await remove(args.agentId);

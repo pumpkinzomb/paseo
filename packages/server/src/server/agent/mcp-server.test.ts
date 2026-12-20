@@ -10409,7 +10409,13 @@ describe("owned worker recovery MCP", () => {
         (await bound.callTool({ name: "list_owned_archived_worker_sessions", arguments: {} }))
           .structuredContent,
       ).toEqual({ workers: [{ agentId: workerId }], nextAfterAgentId: null });
-      expect(list).toHaveBeenCalledWith("lead-a", "host", expect.any(Function), undefined);
+      expect(list).toHaveBeenCalledWith(
+        "lead-a",
+        "host",
+        expect.any(Function),
+        undefined,
+        expect.any(Function),
+      );
       const args = { agentId: workerId, confirmPermanentDeletion: true };
       pending.mockReturnValueOnce(true);
       expect((await bound.callTool({ name, arguments: args })).isError).toBe(true);
@@ -10420,6 +10426,7 @@ describe("owned worker recovery MCP", () => {
         "lead-a",
         "host",
         workerId,
+        expect.any(Function),
         expect.any(Function),
         expect.any(Function),
       );

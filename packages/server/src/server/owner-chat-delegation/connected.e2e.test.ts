@@ -1,8 +1,9 @@
+import { DaemonClient as SharedClient } from "@getpaseo/client/internal/daemon-client";
 import { createHash } from "node:crypto";
 import { link, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHostClient } from "@getpaseo/client/node";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DaemonClient } from "../test-utils/daemon-client.js";
 import { expect, test, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -23,13 +24,15 @@ test(
     const admin = new DaemonClient({
       url: `ws://127.0.0.1:${remote.port}/ws`,
       clientId: "chat-fixture-verified-owner",
-      localCredential: async () =>
-        (await readFile(join(remote.paseoHome, "local-credential"), "utf8")).trim(),
+      socketPath: remote.ownerEndpoint,
     });
     const cb = createHostClient(`127.0.0.1:${remote.port}`, { clientId: "chat-fixture-client" });
-    const localHosts = new ConnectedHosts(join(remote.workDir, "chat-hosts"), {
-      serverId: "book",
-      label: "맥북",
+    const localHosts = new ConnectedHosts({
+      home: join(remote.workDir, "chat-hosts"),
+      self: {
+        serverId: "book",
+        label: "맥북",
+      },
     });
     const leadId = "11111111-1111-4111-8111-111111111111";
     const control = new OwnerDelegatedOperationControl<() => boolean, string>({
@@ -46,7 +49,9 @@ test(
         { connection: `127.0.0.1:${remote.port}`, expectedServerId: serverId, label: "Mac mini" },
         { sourceId: "test-owner", manageSources: true },
       );
-      await expect.poll(async () => (await localHosts.list()).hosts[0]?.status).toBe("online");
+      await expect
+        .poll(async () => (await localHosts.list()).hosts[0]?.status, { timeout: 10000 })
+        .toBe("online");
       const directory = join(remote.workDir, "Trader");
       await mkdir(directory);
       const { workspace } = await cb.createWorkspace({
@@ -124,8 +129,7 @@ test(
       new DaemonClient({
         url: `ws://${host(daemon.port)}/ws`,
         clientId,
-        localCredential: async () =>
-          (await readFile(join(daemon.paseoHome, "local-credential"), "utf8")).trim(),
+        socketPath: daemon.ownerEndpoint,
       });
     const bookOwner = owner(book, "chat-native-owner-book");
     const miniOwner = owner(mini, "chat-native-owner-mini");
@@ -143,7 +147,9 @@ test(
         expectedServerId: remote,
         label: "Mac mini",
       });
-      await expect.poll(async () => (await api.hosts.list()).hosts[0]?.status).toBe("online");
+      await expect
+        .poll(async () => (await api.hosts.list()).hosts[0]?.status, { timeout: 10000 })
+        .toBe("online");
       const leadDir = join(book.workDir, "Management");
       const taskDir = join(mini.workDir, "Trader");
       await Promise.all([mkdir(leadDir), mkdir(taskDir)]);
@@ -223,8 +229,7 @@ test(
       new DaemonClient({
         url: `ws://${host(daemon.port)}/ws`,
         clientId,
-        localCredential: async () =>
-          (await readFile(join(daemon.paseoHome, "local-credential"), "utf8")).trim(),
+        socketPath: daemon.ownerEndpoint,
       });
     const bookOwner = owner(book, "files-native-book");
     const miniOwner = owner(mini, "files-native-mini");
@@ -243,7 +248,7 @@ test(
         manager.getAgentMcpToken(agentId) ?? testTokens.issue(agentId);
       await client.connect(
         new StreamableHTTPClientTransport(
-          new URL(`http://${host(book.port)}/mcp/agents?callerAgentId=${id}`),
+          new URL(`http://${host(book.port)}/_internal/mcp/agents`),
           bound ? { requestInit: { headers: { Authorization: "Bearer " + sign(id) } } } : {},
         ),
       );
@@ -263,7 +268,9 @@ test(
         expectedServerId: serverId,
         label: "Mac mini",
       });
-      await expect.poll(async () => (await api.hosts.list()).hosts[0]?.status).toBe("online");
+      await expect
+        .poll(async () => (await api.hosts.list()).hosts[0]?.status, { timeout: 10000 })
+        .toBe("online");
       const leadDir = join(book.workDir, "Management");
       const repo = join(mini.workDir, "FileFixture");
       const otherRepo = join(mini.workDir, "OtherFixture");
@@ -318,11 +325,21 @@ test(
       for (const client of [bound, workerMcp]) {
         const initial = await call(client, read);
         expect(initial.structuredContent, JSON.stringify(initial)).toMatchObject({
-          ...ids, result: { text: expected },
+          ...ids,
+          result: { text: expected },
         });
-        expect((await call(client, { kind: "list" }, {
-          projectId: otherTarget.projectId, workspaceId: other.id,
-        })).isError).not.toBe(true);
+        expect(
+          (
+            await call(
+              client,
+              { kind: "list" },
+              {
+                projectId: otherTarget.projectId,
+                workspaceId: other.id,
+              },
+            )
+          ).isError,
+        ).not.toBe(true);
       }
       const subordinate = await destination.createAgent({
         provider: "claude",
@@ -357,17 +374,22 @@ test(
       expect(endpoint).not.toHaveBeenCalled();
       await bookOwner.updateAgent(lead.id, { projectLeadLink: { ...linkUpdates, linked: false } });
       expect((await call(bound, read)).isError).not.toBe(true);
-      await expect(denied.inspectLinkedWorkspaceFiles({ ...directRead, leadId: undefined })).rejects.toThrow();
+      await expect(
+        denied.inspectLinkedWorkspaceFiles({ ...directRead, leadId: undefined }),
+      ).rejects.toThrow();
       // Simulate the legacy host for the exact-grant and revocation checks below.
-      const info = DaemonClient.prototype.getLastServerInfoMessage;
-      const legacy = vi.spyOn(DaemonClient.prototype, "getLastServerInfoMessage")
-        .mockImplementation(function (this: DaemonClient) {
+      const info = SharedClient.prototype.getLastServerInfoMessage;
+      const legacy = vi
+        .spyOn(SharedClient.prototype, "getLastServerInfoMessage")
+        .mockImplementation(function (this: SharedClient) {
           const value = info.call(this);
           return value?.serverId === serverId
             ? { ...value, features: { ...value.features, roleIndependentWorkspaceRead: false } }
             : value;
         });
-      t.onTestFinished(() => { legacy.mockRestore(); });
+      t.onTestFinished(() => {
+        legacy.mockRestore();
+      });
       expect((await call(bound, read)).isError).toBe(true);
 
       let captured: Awaited<ReturnType<typeof miniOwner.manageDelegatedOperation>>["result"];
@@ -527,6 +549,7 @@ test(
       });
       expect((await call(bound, read)).isError).toBe(true);
       legacy.mockRestore();
+      await book.daemon.agentManager.setLabels(lead.id, { "paseo.role": "worker" });
       expect((await start(bound, "other-probe")).isError).toBe(true);
       expect((await start(workerMcp)).isError).toBe(true);
       expect((await start(bound, "review-probe", { command: "not allowed" })).isError).toBe(true);

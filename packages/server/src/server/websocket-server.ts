@@ -2596,6 +2596,29 @@ export class VoiceAssistantWebSocketServer {
       agentManager: this.agentManager,
       agentStorage: this.agentStorage,
       delegatedOperationControl: this.delegatedOperationControl,
+      isManagedWorkspaceRoute: (source, session) => {
+        if (
+          !(source instanceof VirtualHostSocket) ||
+          source.readyState !== 1 ||
+          this.connectionLifecycle !== "accepting" ||
+          this.sessions.get(source)?.session !== session ||
+          !session.isRouted()
+        )
+          return false;
+        const parts = session.getHostSourceId().split(":");
+        const parent = this.hostChannelParents.get(source);
+        const transport = parent && this.socketIdentities.get(parent);
+        return Boolean(
+          parts.length === 4 &&
+          parts[0] === "route" &&
+          parts[3] === "mcp" &&
+          parent?.readyState === 1 &&
+          transport &&
+          (transport.securityMode === "protected" ||
+            transport.tls === true ||
+            (transport.transport === "direct" && transport.peer !== "external")),
+        );
+      },
       verifyDelegatedWorkspaceArchive: ({
         action,
         credential,
@@ -3132,6 +3155,7 @@ export class VoiceAssistantWebSocketServer {
         roleIndependentWorkspaceRead: true,
         projectWorkspaceEdit: process.platform === "darwin",
         projectWorkspaceCommand: process.platform === "darwin",
+        managedWorkspaceOperations: true,
         managedWorkspaceWrites: process.platform === "darwin",
         agentWorkRole: true,
         delegatedWorkspaceEdit: process.platform === "darwin",

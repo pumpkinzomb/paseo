@@ -2348,6 +2348,8 @@ async function assemblePaseoDaemon({
     serverId,
     verifiedOwner: (source) => source(),
     boundAgentId: (id) => id || null,
+    allowsManagement: (projectId) =>
+      daemonConfigStore.get().projectWorkerDelegation?.[projectId] !== false,
     registeredTarget: async (target) => {
       const targetWorkspace = await workspaceRegistry?.get(target.workspaceId);
       if (

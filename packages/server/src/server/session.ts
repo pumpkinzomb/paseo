@@ -754,6 +754,7 @@ export interface SessionOptions {
   isOwnerTaskSourceCurrent?: (source: object) => boolean;
   /** Destination-owned capability verifier; absent by default. */
   delegatedOperationControl?: OwnerDelegatedOperationControl<() => boolean, string>;
+  isManagedWorkspaceRoute?: (source: object, session: Session) => boolean;
   verifyDelegatedWorkspaceArchive?: (input: {
     action: "workspace.conversation.archive" | "workspace.checkout.archive";
     originServerId: string;
@@ -1135,6 +1136,7 @@ export class Session {
   private readonly answerVoiceBridge: SessionOptions["voiceBridge"];
   private readonly isOwnerTaskSourceCurrent: SessionOptions["isOwnerTaskSourceCurrent"];
   private readonly delegatedOperationControl: SessionOptions["delegatedOperationControl"];
+  private readonly isManagedWorkspaceRoute: SessionOptions["isManagedWorkspaceRoute"];
   private readonly verifyDelegatedWorkspaceArchive: SessionOptions["verifyDelegatedWorkspaceArchive"];
   private readonly ownerMemory: SessionOptions["ownerMemory"];
   private readonly proactiveSuggestions: SessionOptions["proactiveSuggestions"];
@@ -1563,6 +1565,7 @@ export class Session {
     this.answerVoiceBridge = voiceBridge;
     this.isOwnerTaskSourceCurrent = options.isOwnerTaskSourceCurrent;
     this.delegatedOperationControl = options.delegatedOperationControl;
+    this.isManagedWorkspaceRoute = options.isManagedWorkspaceRoute;
     this.verifyDelegatedWorkspaceArchive = options.verifyDelegatedWorkspaceArchive;
     this.projectRetrospectives = options.projectRetrospectives;
     this.ownerMemory = options.ownerMemory;
@@ -5180,20 +5183,37 @@ export class Session {
     );
   }
 
+  private managedWorkspaceAllowed(source: object | undefined, projectId: string) {
+    return (
+      !!source &&
+      !this.isCleanedUp &&
+      this.authorization.allowsPermission("workspace.write") &&
+      this.isManagedWorkspaceRoute?.(source, this) === true &&
+      this.delegatedOperationControl?.permitsManagement(projectId) === true
+    );
+  }
+
   private async handleDelegatedWorkspaceScriptStart(
     request: Extract<SessionInboundMessage, { type: "workspace.delegated.script.start.request" }>,
     source?: object,
   ): Promise<void> {
     const { scope, credential } = request;
     const { projectId, workspaceId, scriptName } = scope.target;
+    const managedPin =
+      typeof credential !== "string" && this.managedWorkspaceAllowed(source, projectId)
+        ? await this.delegatedOperationControl?.pinManagedWorkspace(scope, "workspace.script.start")
+        : undefined;
     const signal = this.delivery.requestSignal;
     const assertGrant = () => {
       signal.throwIfAborted();
-      const pin = this.delegatedOperationControl?.workspaceGrantPin(
-        credential,
-        scope,
-        "workspace.script.start",
-      );
+      const pin =
+        typeof credential !== "string"
+          ? this.managedWorkspaceAllowed(source, projectId) && managedPin
+          : this.delegatedOperationControl?.workspaceGrantPin(
+              credential,
+              scope,
+              "workspace.script.start",
+            );
       if (
         !source ||
         this.isCleanedUp ||
@@ -5228,6 +5248,10 @@ export class Session {
   ): Promise<void> {
     const { scope, credential, query } = request;
     const { projectId, workspaceId } = scope.target;
+    const managedPin =
+      typeof credential !== "string" && this.managedWorkspaceAllowed(source, projectId)
+        ? await this.delegatedOperationControl?.pinManagedWorkspace(scope, "workspace.files.edit")
+        : undefined;
     const result = await editDelegatedWorkspaceFile(
       {
         projectRegistry: this.projectRegistry,
@@ -5240,11 +5264,14 @@ export class Session {
             !this.authorization.allowsPermission("workspace.write")
           )
             throw Error("A current, write-capable destination connection is required.");
-          const pin = this.delegatedOperationControl?.workspaceGrantPin(
-            credential,
-            scope,
-            "workspace.files.edit",
-          );
+          const pin =
+            typeof credential !== "string"
+              ? this.managedWorkspaceAllowed(source, projectId) && managedPin
+              : this.delegatedOperationControl?.workspaceGrantPin(
+                  credential,
+                  scope,
+                  "workspace.files.edit",
+                );
           if (!pin) throw Error("A current exact destination owner edit grant is required.");
           return pin;
         },
@@ -7706,7 +7733,9 @@ export class Session {
       if (
         this.isCleanedUp ||
         !this.authorization.allowsPermission("workspace.write") ||
-        this.verifyDelegatedWorkspaceArchive?.(authority) !== true
+        (typeof credential === "string"
+          ? this.verifyDelegatedWorkspaceArchive?.({ ...authority, credential }) !== true
+          : !this.managedWorkspaceAllowed(source, projectId))
       )
         throw Error("A current exact destination owner grant is required for cleanup archive.");
     };
@@ -7762,7 +7791,9 @@ export class Session {
       if (
         this.isCleanedUp ||
         !this.authorization.allowsPermission("workspace.write") ||
-        this.verifyDelegatedWorkspaceArchive?.(authority) !== true
+        (typeof credential === "string"
+          ? this.verifyDelegatedWorkspaceArchive?.({ ...authority, credential }) !== true
+          : !this.managedWorkspaceAllowed(source, projectId))
       )
         throw Error("A current exact destination owner grant is required for cleanup archive.");
     };

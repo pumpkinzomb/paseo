@@ -15,7 +15,7 @@ function git(cwd: string, ...args: string[]) {
 }
 
 test(
-  "an ordinary Lead previews and archives an exact connected task with destination owner delegation",
+  "a live Lead can manage verified connected tasks without individual grants while workers retain scoped delegation",
   { timeout: 130_000 },
   async () => {
     const a = await createTestPaseoDaemon();
@@ -179,7 +179,7 @@ test(
       const originServerId = ca.getLastServerInfoMessage()!.serverId;
       const scope = {
         action: "workspace.conversation.archive",
-        subject: { originServerId, originAgentId: lead.id },
+        subject: { originServerId, originAgentId: worker.id },
         target: {
           destinationServerId: serverId,
           projectId,
@@ -192,7 +192,7 @@ test(
           name: "archive_workspace_conversation",
           arguments: { ...args, workspaceId: task.id, headSha: sha, baseSha: head },
         });
-      expect((await archive(bound)).isError).toBe(true);
+      expect((await archive(workerMcp)).isError).toBe(true);
       const request = { kind: "issue", scope, durationMs: 60_000 } as const;
       const noAuthority = await cb.manageDelegatedOperation(request);
       expect(noAuthority.result).toBeNull();
@@ -207,7 +207,7 @@ test(
         credential,
       });
       expect(adoption.result).toMatchObject({ grantId: grant.grantId });
-      expect((await archive(workerMcp)).isError).toBe(true);
+      expect((await archive(workerMcp, "e".repeat(40))).isError).toBe(true);
       expect((await archive(bound, "f".repeat(40))).isError).toBe(true);
       expect(await cb.findWorkspace(task.id)).not.toBeNull();
       expect(
@@ -218,12 +218,25 @@ test(
           })
         ).result,
       ).toEqual({ removed: true });
-      expect((await archive(bound)).isError).toBe(true);
+      expect((await archive(workerMcp)).isError).toBe(true);
       const reissued = (await destinationOwner.manageDelegatedOperation(request)).result;
       if (!reissued || !("credential" in reissued))
         throw Error("Fixture owner re-enrollment failed");
       const renewed = await sourceOwner.manageDelegatedOperation({ kind: "adopt", ...reissued });
       expect(renewed.error).toBeNull();
+      await expect(
+        cb.archiveCleanupConversation({
+          credential: { kind: "managedSession" },
+          originServerId,
+          originAgentId: lead.id,
+          projectId,
+          sourceWorkspaceId: source.id,
+          workspaceId: task.id,
+          headSha: head,
+          baseSha: head,
+        }),
+      ).rejects.toThrow();
+      expect(await cb.findWorkspace(task.id)).not.toBeNull();
       const archived = await archive(bound);
       expect(archived.isError).not.toBe(true);
       expect(archived.structuredContent).toMatchObject({
@@ -263,7 +276,7 @@ test(
       expect(
         (await sourceOwner.manageDelegatedOperation({ kind: "adopt", ...conversationOnly })).error,
       ).toBeNull();
-      expect((await removeCheckout(bound)).isError).toBe(true);
+      expect((await removeCheckout(workerMcp)).isError).toBe(true);
       const checkoutGrant = (
         await destinationOwner.manageDelegatedOperation({
           kind: "issue",
@@ -280,7 +293,7 @@ test(
       expect(
         (await sourceOwner.manageDelegatedOperation({ kind: "adopt", ...checkoutGrant })).error,
       ).toBeNull();
-      expect((await removeCheckout(workerMcp)).isError).toBe(true);
+      expect((await removeCheckout(workerMcp, "e".repeat(40))).isError).toBe(true);
       expect((await removeCheckout(bound, "f".repeat(40))).isError).toBe(true);
       await appendFile(join(repo, ".git", "info", "exclude"), "\n.keep-secret-fixture\n");
       const ignored = join(disposable.workspaceDirectory, ".keep-secret-fixture");

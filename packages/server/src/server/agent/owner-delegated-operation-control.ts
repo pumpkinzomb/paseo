@@ -19,6 +19,7 @@ interface OwnerDelegatedOperationControlOptions<OwnerSource, AgentBinding> {
   /** Destination resolves the exact registered handle itself, never an input filesystem path. */
   readonly registeredTarget: (target: DelegatedOperationTarget) => Promise<boolean>;
   readonly captureWorkspaceTarget?: (scope: DelegatedOperationScope) => Promise<string>;
+  readonly allowsManagement?: (projectId: string) => boolean;
   readonly registeredLead: (agentId: string) => Promise<boolean>;
 }
 
@@ -160,6 +161,27 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
     );
   }
 
+  permitsManagement(projectId: string) {
+    return this.options.allowsManagement?.(projectId) === true;
+  }
+
+  async pinManagedWorkspace(
+    scope: DelegatedOperationScope,
+    action: "workspace.files.edit" | "workspace.script.start",
+  ) {
+    if (
+      scope.action !== action ||
+      scope.target.destinationServerId !== this.options.serverId ||
+      !validDelegatedOperationScope(scope) ||
+      !this.permitsManagement(scope.target.projectId) ||
+      !(await this.options.registeredTarget(scope.target))
+    )
+      throw Error("Managed workspace target is not available on this host.");
+    const pin = await this.options.captureWorkspaceTarget?.(scope);
+    if (!pin) throw Error("Cannot verify the registered workspace.");
+    return pin;
+  }
+
   workspaceGrantPin(
     credential: string,
     scope: DelegatedOperationScope,
@@ -193,7 +215,7 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
     assertProtectedRouteCurrent();
     return Boolean(
       pin === currentPin &&
-        pin === this.workspaceGrantPin(credential, scope, "workspace.task.observe"),
+      pin === this.workspaceGrantPin(credential, scope, "workspace.task.observe"),
     );
   }
 
