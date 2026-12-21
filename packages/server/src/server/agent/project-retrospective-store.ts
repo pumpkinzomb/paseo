@@ -1,3 +1,4 @@
+import { rankMemory } from "./memory-recall.js";
 import { randomUUID } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -150,6 +151,14 @@ function compareEvidence(left: Cursor, right: Cursor): number {
   if (left.recordedAt !== right.recordedAt) return left.recordedAt - right.recordedAt;
   if (left.id === right.id) return 0;
   return left.id < right.id ? -1 : 1;
+}
+
+function normalizedLesson(input: string) {
+  return splitProjectWikiLesson(input)
+    .lesson.normalize("NFC")
+    .trim()
+    .replace(/\s+/gu, " ")
+    .toLowerCase();
 }
 
 function activeMemory(project: Project | undefined): Memory[] {
@@ -331,6 +340,29 @@ export class ProjectRetrospectiveStore {
     });
   }
 
+  async rankApproved(projectId: string, query: string, memory: Memory[], now: number) {
+    const notes = memory.map((entry) =>
+      Object.assign({}, entry, splitProjectWikiLesson(entry.lesson)),
+    );
+    const similarities = await this.catalog?.recall(
+      projectId,
+      query,
+      notes.map((note) => ({ locator: note.id, text: note.lesson })),
+    );
+    return rankMemory(
+      query,
+      notes,
+      (note) => ({
+        title: note.topic,
+        text: note.lesson,
+        updated: note.approvedAt,
+        evidence: note.evidenceIds,
+      }),
+      similarities,
+      now,
+    );
+  }
+
   snapshot(projectId: string): Promise<RetrospectiveSnapshot> {
     idSchema.parse(projectId);
     return this.transact((store) => present(store.projects.find((row) => row.id === projectId)));
@@ -456,13 +488,8 @@ export class ProjectRetrospectiveStore {
           proposal.lesson,
           wikiTopic ?? (previous && splitProjectWikiLesson(previous.lesson).topic),
         );
-        const lesson = splitProjectWikiLesson(annotated).lesson.normalize("NFC").toLowerCase();
-        if (
-          !activeMemory(project).some(
-            (entry) =>
-              splitProjectWikiLesson(entry.lesson).lesson.normalize("NFC").toLowerCase() === lesson,
-          )
-        )
+        const lesson = normalizedLesson(annotated);
+        if (!activeMemory(project).some((entry) => normalizedLesson(entry.lesson) === lesson))
           project.pending = proposalSchema.parse({
             ...proposal,
             lesson: annotated,

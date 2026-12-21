@@ -1,3 +1,5 @@
+import type { Embedder } from "./local-embeddings.js";
+import { boundedRecall, similarity, type VectorInput } from "./memory-vectors.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
 import type { DaemonDatabase, SchemaModule, WriteSql } from "../database/index.js";
@@ -21,6 +23,13 @@ export const localMemorySchema: SchemaModule = {
         );
       `);
         sql.run("INSERT INTO local_memory_profile VALUES (1, ?, ?)", randomUUID(), randomUUID());
+      },
+    },
+    {
+      up(sql) {
+        sql.exec(
+          "ALTER TABLE local_memory_records ADD COLUMN vector BLOB; ALTER TABLE local_memory_records ADD COLUMN model TEXT;",
+        );
       },
     },
   ],
@@ -48,15 +57,40 @@ function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-// Local change metadata only. The validated stores remain authoritative, including
+// Local change metadata and derived vectors. The validated stores remain authoritative, including
 // authorization and opt-out. Never use this table as a source of prompt text.
 export class LocalMemoryCatalog {
   constructor(
     private readonly db: DaemonDatabase,
     private readonly warn: () => void,
+    private readonly model?: Embedder,
   ) {}
 
+  close() {
+    this.model?.close?.();
+  }
+  recallPersonal(query: string, snapshot: OwnerMemorySnapshot) {
+    return this.recall(
+      null,
+      query,
+      snapshot.entries.map((entry) => ({
+        locator: digest(entry.key.toLowerCase()),
+        text: entry.text,
+        expectedFingerprint: digest(entry),
+      })),
+    );
+  }
+  async recall(project: string | null, query: string, items: VectorInput[]) {
+    if (!this.model) return;
+    const work = similarity(this.db, this.model, project, query, items).catch(() => {
+      this.warn();
+      return undefined;
+    });
+    return boundedRecall(work, project === null ? 2200 : 3000);
+  }
+
   personal(snapshot: OwnerMemorySnapshot) {
+    if (snapshot.enabled && snapshot.entries.length) this.model?.warm?.();
     return this.sync(
       "personal",
       snapshot.entries.map((entry) => ({
@@ -69,7 +103,12 @@ export class LocalMemoryCatalog {
     );
   }
 
+  private checkedProjectWarmup = false;
   projects(entries: { project: string; id: string; approvedAt: number }[]) {
+    if (entries.length && !this.checkedProjectWarmup) {
+      this.model?.warm?.();
+      this.checkedProjectWarmup = true;
+    }
     return this.sync(
       "project",
       entries.map((entry) => ({
@@ -115,7 +154,7 @@ function reconcile(sql: WriteSql, profile: Profile, kind: Kind, entries: Item[])
       VALUES (?,?,?,?,?,?,1,?,?,?)
       ON CONFLICT(id) DO UPDATE SET version=version+1, device_id=excluded.device_id,
       updated_at=excluded.updated_at, source=excluded.source, fingerprint=excluded.fingerprint,
-      deleted_at=NULL`,
+      deleted_at=NULL, vector=NULL, model=NULL`,
       old?.id ?? randomUUID(),
       profile.user_id,
       profile.device_id,
@@ -132,7 +171,7 @@ function reconcile(sql: WriteSql, profile: Profile, kind: Kind, entries: Item[])
     if (row.fingerprint === null) continue;
     sql.run(
       `UPDATE local_memory_records SET version=version+1, updated_at=?, deleted_at=?,
-      fingerprint=NULL, source=NULL WHERE id=?`,
+      fingerprint=NULL, source=NULL, vector=NULL, model=NULL WHERE id=?`,
       now,
       now,
       row.id,

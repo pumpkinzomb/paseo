@@ -1,3 +1,4 @@
+import type { Similarities } from "./memory-vectors.js";
 import { rankMemory } from "./memory-recall.js";
 import type { LocalMemoryCatalog } from "./local-memory-catalog.js";
 import { readFile, stat } from "node:fs/promises";
@@ -223,6 +224,21 @@ export class OwnerMemory {
     this.candidateState = state;
   }
 
+  close() {
+    this.catalog?.close();
+  }
+
+  async recall(query: string) {
+    const snapshot = await this.read();
+    if (!snapshot.enabled || !this.catalog || !snapshot.entries.length) return { snapshot };
+    const similarities = await this.catalog.recallPersonal(query, snapshot);
+    const latest = await this.read();
+    return {
+      snapshot: latest,
+      similarities: latest.revision === snapshot.revision ? similarities : undefined,
+    };
+  }
+
   private indexSnapshot(snapshot: OwnerMemorySnapshot) {
     this.catalog?.personal(snapshot);
   }
@@ -443,14 +459,20 @@ export function withOwnerMemory(
   memory: OwnerMemorySnapshot,
   query: string,
   coordinatorName?: string,
+  similarities?: Similarities,
 ): AgentPromptInput {
   if (!memory.revision && !coordinatorName) return prompt;
   const entries = memory.enabled
-    ? rankMemory(query, memory.entries, (entry) => ({
-        title: entry.key,
-        text: entry.text,
-        updated: Date.parse(entry.updatedAt),
-      })).map((match) => match.item)
+    ? rankMemory(
+        query,
+        memory.entries,
+        (entry) => ({
+          title: entry.key,
+          text: entry.text,
+          updated: Date.parse(entry.updatedAt),
+        }),
+        similarities,
+      ).map((match) => match.item)
     : [];
   const selected: Array<{ key: string; text: string }> = [];
   const encode = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");

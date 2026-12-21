@@ -1,4 +1,3 @@
-import { rankMemory } from "./memory-recall.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import type { Logger } from "pino";
 import type { ProjectRegistry, WorkspaceRegistry } from "../workspace-registry.js";
@@ -162,31 +161,20 @@ export class ProjectRetrospectives {
   async searchMemory(agentId: string, query: string) {
     const scope = await this.resolveMemoryScope(agentId, true);
     const { memory } = await this.deps.store.snapshot(scope.projectId);
+    const ranked = await this.deps.store.rankApproved(scope.projectId, query, memory, this.now());
+    const latest = await this.deps.store.snapshot(scope.projectId);
     const current = await this.resolveMemoryScope(agentId, true);
     if (scope.projectId !== current.projectId || scope.workspaceId !== current.workspaceId)
       throw new Error("Project identity changed");
-    const notes = memory.map((entry) =>
-      Object.assign({}, entry, splitProjectWikiLesson(entry.lesson)),
-    );
-    const ranked = rankMemory(query, notes, (note) => ({
-      title: note.topic,
-      text: note.lesson,
-      updated: note.approvedAt,
-    }));
+    const active = new Set(latest.memory.map((m) => m.id));
     return {
       projectId: scope.projectId,
       memory: ranked
-        .filter((hit) => hit.score > 0)
+        .filter((hit) => hit.score > 0 && active.has(hit.item.id))
         .slice(0, 6)
-        .map(({ item }) =>
+        .map(({ item, related }) =>
           Object.assign({}, item, {
-            relatedIds: notes
-              .filter(
-                (other) =>
-                  other.id !== item.id &&
-                  other.evidenceIds.some((id) => item.evidenceIds.includes(id)),
-              )
-              .map((other) => other.id),
+            relatedIds: related.map((note) => note.id).filter((id) => active.has(id)),
           }),
         ),
     };
@@ -312,14 +300,30 @@ export class ProjectRetrospectives {
     const snapshot = await this.deps.store.snapshot(projectId);
     if (snapshot.config?.ownerAgentId !== agentId)
       throw new Error("Only the selected project Lead can view this pending review");
+    const related = snapshot.pending
+      ? (
+          await this.deps.store.rankApproved(
+            projectId,
+            splitProjectWikiLesson(snapshot.pending.lesson).lesson,
+            snapshot.memory,
+            this.now(),
+          )
+        )
+          .filter((hit) => hit.score > 0)
+          .slice(0, 3)
+          .map((hit) => hit.item)
+      : [];
     const sources = snapshot.pending
       ? (await this.evidence(projectId)).filter((item) =>
           snapshot.pending?.evidenceIds.includes(item.id),
         )
       : [];
+    const latest = await this.deps.store.snapshot(projectId);
     if ((await this.projectForLead(agentId)).projectId !== projectId)
       throw new Error("Project identity changed");
-    return { pending: snapshot.pending, sources };
+    if (latest.config?.ownerAgentId !== agentId || latest.pending?.id !== snapshot.pending?.id)
+      throw Error("Review changed");
+    return { pending: snapshot.pending, sources, ...(related.length ? { related } : {}) };
   }
 
   async ownerCommand(agentId: string, command: Command, authorize: () => boolean): Promise<string> {
@@ -489,13 +493,21 @@ export class ProjectRetrospectives {
           controller.signal,
           AbortSignal.timeout(RUN_LIMIT_MS),
         ]);
+        const recalled = await store.rankApproved(
+          projectId,
+          run.evidence.map((e) => e.text).join(" "),
+          run.memory,
+          this.now(),
+        );
+        signal.throwIfAborted();
+        if (!(await isCurrent())) throw Error("Project Lead changed during recall");
         const proposal = await propose({
           evidence: run.evidence.map(({ id, kind, text }) => ({
             id,
             kind,
             text: text.slice(0, 480),
           })),
-          memory: run.memory.slice(0, 6).map((item) => item.lesson),
+          memory: recalled.slice(0, 6).map((hit) => hit.item.lesson),
           signal,
         });
         signal.throwIfAborted();

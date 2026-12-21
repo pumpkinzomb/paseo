@@ -1,3 +1,4 @@
+import { packagedEmbedder } from "./agent/local-embeddings.js";
 import { projectGitRoots } from "./agent/project-git-roots.js";
 import { createProductGapRelay, watchProductGapRoute } from "./agent/tools/paseo-product-gap.js";
 import { defaultAssistantSelection } from "./default-assistant/index.js";
@@ -2907,8 +2908,12 @@ async function assemblePaseoDaemon({
                 daemonStatusRpc: dependencies.serverFeatureOverrides?.daemonStatusRpc,
                 relayConfig: dependencies.serverFeatureOverrides?.relayConfig,
                 startPaused: true,
-                memoryCatalog: new LocalMemoryCatalog(database, () =>
-                  logger.warn("Local memory metadata unavailable"),
+                memoryCatalog: new LocalMemoryCatalog(
+                  database,
+                  () => logger.warn("Local memory metadata unavailable"),
+                  packagedEmbedder(() =>
+                    logger.warn("Local semantic search unavailable, using lexical recall"),
+                  ),
                 ),
                 isolatedOwnerStorageProjectIds: dependencies.isolatedOwnerStorageProjectIds,
                 delegatedOperationControl,

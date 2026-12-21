@@ -6,12 +6,16 @@ protocols:
   - name: Neko Agent link
     schemes:
       - paseo
+beforePack: ./scripts/before-pack-memory.js
 afterPack: ./scripts/after-pack.js
 afterSign: ./scripts/after-sign.js
 directories:
   output: release
 files:
   - dist/**/*
+  - "!dist/local-memory/**"
+  - "!node_modules/onnxruntime-web/**"
+  - "!node_modules/@huggingface/tokenizers/**"
   - "!**/*.map"
   - "!node_modules/@getpaseo/*/src/**"
   - "!node_modules/@getpaseo/**/*.test.*"
@@ -28,6 +32,8 @@ asarUnpack:
   - dist/daemon/node-entrypoint-runner.js
   - node_modules/@getpaseo/server/dist/server/terminal/shell-integration/**/*
 extraResources:
+  - from: dist/local-memory
+    to: local-memory
   # Preserve physical compiler inputs, including .d.ts files omitted from packaged node_modules.
   - from: ../server/dist/server/builtin-plugins
     to: builtin-plugins

@@ -16413,7 +16413,7 @@ export class Session {
               !(await this.canUsePersonalMemory(destinationAgentId, source))
             )
               return prepared;
-            const memory = await this.ownerMemory?.read().catch(() => {
+            const memory = await this.ownerMemory?.recall(msg.text).catch(() => {
               this.sessionLogger.warn("Could not read personal memory; continuing without it");
               return null;
             });
@@ -16421,7 +16421,7 @@ export class Session {
               () => undefined,
             );
             return memory && this.nativeMemoryOwner(source)
-              ? withOwnerMemory(prepared, memory, msg.text, name)
+              ? withOwnerMemory(prepared, memory.snapshot, msg.text, name, memory.similarities)
               : prepared;
           },
           messageId: msg.messageId,

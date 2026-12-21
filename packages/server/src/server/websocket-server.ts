@@ -1937,6 +1937,7 @@ export class VoiceAssistantWebSocketServer {
   public prepareForShutdown(): void {
     this.contextRecoveryStop.abort();
     this.projectRetrospectives.stop();
+    this.ownerMemory.close();
     this.proactiveSuggestions.stop();
     this.connectionLifecycle = "stopping";
     this.unsubscribeMemoryCompaction?.();

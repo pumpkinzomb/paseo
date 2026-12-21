@@ -1,3 +1,5 @@
+import { hybridRank, type MemoryDocument } from "./hybrid-memory.js";
+import type { Similarities } from "./memory-vectors.js";
 // Small, bounded banks. Compute term weights over the caller's authorized snapshot only.
 const concepts = [
   ["deployment", "deploy", "deployed", "rollout", "배포"],
@@ -31,12 +33,15 @@ function terms(input: string) {
 export function rankMemory<T>(
   query: string,
   items: readonly T[],
-  describe: (item: T) => { title?: string; text: string; updated: number },
+  describe: (item: T) => MemoryDocument,
+  similarities?: Similarities,
+  now?: number,
 ) {
   const docs = items.map((item) => {
-    const { title, text, updated } = describe(item);
+    const metadata = describe(item);
+    const { title, text } = metadata;
     const heading = terms(title ?? "");
-    return { item, updated, heading, words: new Set([...heading, ...terms(text)]), score: 0 };
+    return { item, metadata, heading, words: new Set([...heading, ...terms(text)]), score: 0 };
   });
   for (const term of terms(query.slice(0, 2048))) {
     const matches = docs.filter(
@@ -48,7 +53,15 @@ export function rankMemory<T>(
       doc.score += weight * (doc.heading.has(term) ? 2 : exact);
     }
   }
-  return docs
-    .sort((a, b) => b.score - a.score || b.updated - a.updated)
-    .map(({ item, score }) => ({ item, score }));
+  return hybridRank(
+    query,
+    docs.map((doc) => doc.metadata),
+    docs.map((doc) => doc.score),
+    similarities,
+    now,
+  ).map(({ index, score, related }) => ({
+    item: items[index],
+    score,
+    related: related.map((i) => items[i]),
+  }));
 }
