@@ -22,16 +22,28 @@ const threadInfo = z.object({
     turns: z.array(turn).default([]),
   }),
 });
+async function selectedThread(rpc: Rpc, threadId: string, existing?: string) {
+  let { thread } = threadInfo.parse(
+    await rpc.request("thread/read", { threadId, includeTurns: false }, 8000),
+  );
+  if (thread.id !== threadId) throw Error("Thread changed");
+  if (!existing && thread.status.type === "notLoaded") {
+    const resumed = threadInfo.parse(
+      await rpc.request("thread/resume", { threadId, excludeTurns: true }, 15000),
+    );
+    if (resumed.thread.id !== threadId || resumed.thread.status.type !== "idle") return null;
+    thread = resumed.thread;
+  }
+  return thread;
+}
 export async function codexMessage(
   rpc: Rpc,
   threadId: string,
   text: string,
   existing?: string,
 ): Promise<Receipt> {
-  const { thread } = threadInfo.parse(
-    await rpc.request("thread/read", { threadId, includeTurns: false }, 8000),
-  );
-  if (thread.id !== threadId) throw Error("Thread changed");
+  const thread = await selectedThread(rpc, threadId, existing);
+  if (!thread) return { state: "failed" };
   if (existing || thread.status.type === "active") {
     const page = await rpc.request(
       "thread/turns/list",
@@ -110,6 +122,50 @@ export async function viaCodex(
     return { state: attempted ? "unknown" : "failed" };
   }
 }
+const defaultSocket = () =>
+  join(
+    process.env.CODEX_HOME || join(homedir(), ".codex"),
+    "app-server-control",
+    "app-server-control.sock",
+  );
+let starting: Promise<void> | undefined;
+async function startLocalServer() {
+  const { access, constants } = await import("node:fs/promises");
+  const home = homedir();
+  for (const cli of [
+    join(home, ".local/bin/codex"),
+    join(home, ".codex/packages/standalone/current/bin/codex"),
+    "/opt/homebrew/bin/codex",
+    "/usr/local/bin/codex",
+  ]) {
+    if (
+      !(await access(cli, constants.X_OK).then(
+        () => true,
+        () => false,
+      ))
+    )
+      continue;
+    await promisify(execFile)(cli, ["app-server", "daemon", "start"], {
+      cwd: home,
+      timeout: 45000,
+      maxBuffer: 65536,
+    });
+    return;
+  }
+  throw Error("Install Codex CLI to connect local sessions");
+}
+export async function recoverConnection<T>(open: () => Promise<T>, start = startLocalServer) {
+  try {
+    return await open();
+  } catch (err) {
+    if (!["ENOENT", "ECONNREFUSED"].includes((err as NodeJS.ErrnoException)?.code ?? "")) throw err;
+    starting ??= start().finally(() => {
+      starting = undefined;
+    });
+    await starting;
+    return open();
+  }
+}
 export async function withCodexRpc<T>(
   run: (request: Rpc["request"]) => Promise<T>,
   path = join(
@@ -118,11 +174,25 @@ export async function withCodexRpc<T>(
     "app-server-control.sock",
   ),
 ): Promise<T> {
-  const socket = new WebSocket("ws+unix://" + path + ":/", {
-    handshakeTimeout: 4000,
-    maxPayload: 64 * 1024 * 1024,
-  });
-  socket.on("error", () => {});
+  // Retry only opening the socket. Never replay a callback that may have sent a turn.
+  const connect = async () => {
+    const socket = new WebSocket("ws+unix://" + path + ":/", {
+      handshakeTimeout: 4000,
+      maxPayload: 64 * 1024 * 1024,
+    });
+    socket.on("error", () => {});
+    try {
+      await once(socket, "open");
+      return socket;
+    } catch (error) {
+      socket.terminate();
+      throw error;
+    }
+  };
+  const socket =
+    path === defaultSocket() && process.platform !== "win32"
+      ? await recoverConnection(connect)
+      : await connect();
   let seq = 0;
   const request = (method: string, params: unknown, timeout = 6000): Promise<unknown> =>
     new Promise((resolve, reject) => {
@@ -156,7 +226,6 @@ export async function withCodexRpc<T>(
     });
 
   try {
-    await once(socket, "open");
     await request("initialize", {
       clientInfo: { name: "neko_coordinator", title: "Neko Agent", version: "1.0.0" },
     });

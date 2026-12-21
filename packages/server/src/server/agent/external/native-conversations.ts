@@ -35,9 +35,18 @@ export function nativeChats(owner: object, open = chatWindowBroker) {
     if (routes.get(route.address) === route) routes.delete(route.address);
     await route.broker(owner, { action: "stop" }).catch(() => undefined);
   }
-  async function connect(valid: (url: string) => boolean, active: Active) {
+  async function connect(
+    valid: (url: string) => boolean,
+    active: Active,
+    target?: "dot" | "duet" | "chatgpt" | "claude",
+  ) {
+    if (!(await active())) throw Error("Coordinator changed");
+    if (target === "dot" || target === "duet") {
+      const linked = (await list()).filter((item) => valid(item.address));
+      if (linked.length === 1 && (await active())) return linked[0].address;
+    }
     if (routes.size >= 8) throw Error("Disconnect an old chat first");
-    const broker = open();
+    const broker = open(target);
     try {
       const s = snapshot.parse(await broker(owner, { action: "start" }));
       if (!valid(s.address) || !(await active()))

@@ -111,7 +111,7 @@ test("real stdio channel claims a request once, rejects unrelated replies and pe
   }
 });
 test.skipIf(process.platform === "win32")(
-  "Codex uses a Unix WebSocket, never resumes a second session, checks exact turn and steers only its active turn",
+  "Codex uses a Unix WebSocket, resumes only the selected idle session, checks exact turn and steers only its active turn",
   async () => {
     const home = await createTempDir("nx-");
     const path = join(home, "c.sock");
@@ -137,7 +137,8 @@ test.skipIf(process.platform === "win32")(
         ];
         const results: Record<string, unknown> = {
           initialize: {},
-          "thread/loaded/list": { data: [id] },
+          "thread/loaded/list": { data: [] },
+          "thread/resume": { thread: { id, status: { type: "idle" }, turns: [] } },
           "thread/list": {
             data: [
               { id, name: "Known" },
@@ -160,14 +161,19 @@ test.skipIf(process.platform === "win32")(
       status = "active";
       expect(await run()).toMatchObject({ state: "accepted", turn: "turn" });
       status = "notLoaded";
-      expect(await run()).toMatchObject({ state: "failed" });
-      expect(methods.filter((x) => x.startsWith("turn/"))).toEqual(["turn/start", "turn/steer"]);
+      expect(await run()).toMatchObject({ state: "accepted" });
+      expect(methods.filter((x) => x.startsWith("turn/"))).toEqual([
+        "turn/start",
+        "turn/steer",
+        "turn/start",
+      ]);
       status = "idle";
       const ctx = { agentId: "sunny", codexSocket: path };
       const { conversationAction } = await import("./conversations.js");
       const list = await conversationAction(home, ctx, { action: "conversations" }, active);
       expect(list.untrustedConversations).toEqual([
         { title: "Known", provider: "codex", conversationId: expect.any(String) },
+        { title: "Not loaded", provider: "codex", conversationId: expect.any(String) },
       ]);
       const conversationId = list.untrustedConversations![0].conversationId;
       const read = await conversationAction(home, ctx, { action: "read", conversationId }, active);
@@ -184,8 +190,8 @@ test.skipIf(process.platform === "win32")(
         ),
       ).toMatchObject({ state: "accepted" });
       expect(await conversationAction(home, ctx, msg, active)).toMatchObject({ duplicate: true });
-      expect(methods.filter((m) => m === "turn/start")).toHaveLength(2);
-      expect(methods).not.toContain("thread/resume");
+      expect(methods.filter((m) => m === "turn/start")).toHaveLength(3);
+      expect(methods.filter((m) => m === "thread/resume")).toHaveLength(1);
     } finally {
       server.close();
       http.close();
@@ -272,4 +278,24 @@ test("missing Tincan executable is a setup failure, not a delivery or a fallback
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+test("a missing local socket starts once for concurrent callers, permission errors never restart", async () => {
+  const { recoverConnection } = await import("./transports.js");
+  const start = vi.fn(async () => {});
+  const connect = () =>
+    vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(Error(), { code: "ENOENT" }))
+      .mockResolvedValue("connected");
+  expect(
+    await Promise.all([recoverConnection(connect(), start), recoverConnection(connect(), start)]),
+  ).toEqual(["connected", "connected"]);
+  expect(start).toHaveBeenCalledTimes(1);
+  await expect(
+    recoverConnection(async () => {
+      throw Object.assign(Error(), { code: "EACCES" });
+    }, start),
+  ).rejects.toMatchObject({ code: "EACCES" });
+  expect(start).toHaveBeenCalledTimes(1);
 });

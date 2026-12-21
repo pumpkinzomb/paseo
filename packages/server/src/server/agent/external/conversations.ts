@@ -64,12 +64,8 @@ export async function directChats(ctx?: ConversationContext) {
     return { sharedTabs: "unavailable", direct: [] };
   }
 }
-async function codexChoices(socket?: string): Promise<Choice[]> {
+export async function codexChoices(socket?: string): Promise<Choice[]> {
   return withCodexRpc(async (request) => {
-    const loaded = z
-      .object({ data: z.array(z.string().uuid()) })
-      .parse(await request("thread/loaded/list", { limit: 100 }, 5000));
-    if (!loaded.data.length) return [];
     const page = z
       .object({
         data: z.array(
@@ -78,7 +74,7 @@ async function codexChoices(socket?: string): Promise<Choice[]> {
       })
       .parse(await request("thread/list", { limit: 100, archived: false }, 5000));
     return page.data
-      .filter((t) => loaded.data.includes(t.id))
+
       .map((t) => ({
         provider: "codex" as const,
         address: t.id,
@@ -207,12 +203,23 @@ async function appAction(
 export async function conversationAction(
   home: string,
   ctx: ConversationContext,
-  input: { action: string; conversationId?: string; text?: string; requestId?: string },
+  input: {
+    action: string;
+    nativeApp?: "dot" | "duet" | "chatgpt" | "claude";
+    conversationId?: string;
+    text?: string;
+    requestId?: string;
+  },
   active: () => Promise<boolean>,
 ) {
   if (input.action === "connect_native") {
     if (!ctx.native) throw Error("Native Mac app connection unavailable");
-    const address = await ctx.native.connect((url) => !!site(url), active);
+    const target = input.nativeApp;
+    const address = await ctx.native.connect(
+      (url) => (target ? site(url) === target : !!site(url)),
+      active,
+      target,
+    );
     return {
       connected: true,
       provider: site(address),

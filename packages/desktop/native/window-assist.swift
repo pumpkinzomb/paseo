@@ -65,7 +65,7 @@ if CommandLine.arguments.contains("--status") {
   exit(0)
 }
 guard trusted else {
-  if globalControl {
+  if globalControl || conversationOnly {
     _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
   }
   end("시스템 설정에서 Neko Agent 화면 도우미의 손쉬운 사용 권한을 확인해 주세요.")
@@ -117,7 +117,33 @@ if globalControl {
   dialog.addButton(withTitle: "버튼 제어와 빈 입력란 작성 허용")
   let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 340, height: 26))
   picker.addItem(withTitle: "창을 선택하세요")
-  let choices = windowList().filter { !conversationOnly || chatAddress($0.0) != nil }
+  let target = conversationOnly ? CommandLine.arguments.dropFirst(2).first : nil
+  func matchingWindows() -> [(AXUIElement, String)] {
+    windowList().filter { row in
+      guard conversationOnly else { return true }
+      guard let doc = chatAddress(row.0) else { return false }
+      switch target {
+      case "dot": return doc.hasPrefix("https://chatgpt.com/dots/") && !doc.hasPrefix("https://chatgpt.com/dots/home")
+      case "duet": return doc.hasPrefix("https://claude.ai/duet")
+      case "chatgpt": return doc.hasPrefix("https://chatgpt.com/c/")
+      case "claude": return doc.hasPrefix("https://claude.ai/chat/")
+      default: return target == nil
+      }
+    }
+  }
+  var choices = matchingWindows()
+  if let name = target, choices.isEmpty {
+    let id = ["dot", "chatgpt"].contains(name) ? "com.openai.codex" : "com.anthropic.claudefordesktop"
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
+      Bundle(url: url)?.bundleIdentifier == id else { end("요청한 앱이 설치되어 있지 않습니다.") }
+    NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    let deadline = Date().addingTimeInterval(12)
+    while choices.isEmpty && Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+      choices = matchingWindows()
+    }
+  }
+  let originals = choices.map { conversationOnly ? chatAddress($0.0) : nil }
   if conversationOnly {
     guard !choices.isEmpty else { end("앱이 대화의 고유 주소를 제공하지 않습니다. 연결되지 않았습니다.") }
     dialog.messageText = "Neko Agent · 대화 한 개 연결"
@@ -132,6 +158,9 @@ if globalControl {
   guard choices.indices.contains(offset),
     answer == .alertSecondButtonReturn || answer == .alertThirdButtonReturn
   else { end("창 공유 취소") }
+  guard !conversationOnly || originals[offset] == chatAddress(choices[offset].0) else {
+    end("선택 중 대화가 변경되었습니다.")
+  }
   canPress = answer == .alertThirdButtonReturn
   window = choices[offset].0
   windowName = choices[offset].1

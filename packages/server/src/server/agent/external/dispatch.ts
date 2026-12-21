@@ -2,6 +2,7 @@ import { relayFor, viaTincan } from "./tincan.js";
 import {
   nativeList,
   directChats,
+  codexChoices,
   conversationAction,
   type ConversationContext,
 } from "./conversations.js";
@@ -14,6 +15,7 @@ import { viaCodex, viaDot, type Receipt } from "./transports.js";
 export const externalInput = {
   action: z.enum([
     "list",
+
     "send",
     "check",
     "conversations",
@@ -22,6 +24,7 @@ export const externalInput = {
     "connect_native",
     "disconnect_native",
   ]),
+  nativeApp: z.enum(["dot", "duet", "chatgpt", "claude"]).optional(),
   conversationId: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
@@ -100,14 +103,24 @@ async function listRoutes(
   context: ConversationContext | undefined,
   active: () => Promise<boolean>,
 ) {
-  const [tabs, native] = await Promise.all([directChats(context), nativeList(context)]);
+  const [tabs, native, codex] = await Promise.all([
+    directChats(context),
+    nativeList(context),
+    context
+      ? codexChoices(context.codexSocket).then(
+          (rows) => ({ available: true, count: rows.length }),
+          () => ({ available: false }),
+        )
+      : undefined,
+  ]);
   if (!(await active())) throw Error("Coordinator changed");
   const { targets, messages } = transact(home, (db) => snapshot(home, db));
   return {
     ...tabs,
+    codex,
     native,
     guidance:
-      "targets are saved routes only. direct lists open shared Dot/Duet pages, not proof of login. Use message with an exact, user-identified conversationId. Use conversations for connected native sessions. Use connect_native to link one selected native app chat on Mac independently of desktop control. Never infer a recipient from a title or retry an unconfirmed send.",
+      "targets are saved routes only. codex counts recent sessions including inactive ones. Use conversations for IDs. direct lists open shared Dot/Duet pages, not proof of login. Use message with an exact, user-identified conversationId. Use conversations for connected native sessions. Use connect_native to link one selected native app chat on Mac independently of desktop control. Never infer a recipient from a title or retry an unconfirmed send.",
     targets: targets.map((item) => ({
       id: item.id,
       name: item.name,

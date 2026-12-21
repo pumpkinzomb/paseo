@@ -29,20 +29,24 @@ type Input = z.infer<typeof windowInput>;
 function desktopArgs(pin?: string) {
   return pin ? ["--desktop", pin] : [];
 }
-export function chatWindowBroker() {
-  return windowBroker(() => launch(undefined, true), 1800000);
+export function chatWindowBroker(target?: "dot" | "duet" | "claude" | "chatgpt") {
+  return windowBroker(() => launch(undefined, true, target), 1800000);
 }
-async function launch(pin?: string, conversation = false) {
+async function launch(pin?: string, conversation = false, target?: string) {
   const editor = process.platform === "darwin" && editorPathForBundledExecutable(process.execPath);
   if (!editor) throw Error("Requires the macOS Neko Agent desktop build.");
   const file = editor.replace(/delegated-workspace-edit$/, "window-assist");
   const info = await lstat(file);
   if (!info.isFile() || info.mode & 0o022 || (await realpath(file)) !== file)
     throw Error("Invalid window helper");
-  return spawn(file, conversation ? ["--conversation"] : desktopArgs(pin), {
-    stdio: "pipe",
-    env: { HOME: process.env.HOME, PATH: "/usr/bin:/bin" },
-  });
+  return spawn(
+    file,
+    conversation ? ["--conversation", ...(target ? [target] : [])] : desktopArgs(pin),
+    {
+      stdio: "pipe",
+      env: { HOME: process.env.HOME, PATH: "/usr/bin:/bin" },
+    },
+  );
 }
 interface Session {
   owner: object;

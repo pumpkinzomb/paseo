@@ -24,6 +24,7 @@ const tests = [
   "agent/project-retrospective-store",
   "agent/lead-instruction-profile",
   "workspace-task-finalization",
+  "agent/tools/tool-recovery",
   "agent/external/external",
   "agent/external/native-conversations",
   "agent/external/conversations.browser",

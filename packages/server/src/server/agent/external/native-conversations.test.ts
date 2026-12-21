@@ -42,6 +42,15 @@ test.each([
     const linked = await run({ action: "connect_native" });
     if (!("conversationId" in linked) || !linked.conversationId) throw Error("No ID");
     const { conversationId } = linked;
+    if (provider === "dot" || provider === "duet") {
+      expect(await run({ action: "connect_native", nativeApp: provider })).toMatchObject({
+        connected: true,
+        conversationId,
+      });
+      await expect(
+        run({ action: "connect_native", nativeApp: provider === "dot" ? "duet" : "dot" }),
+      ).rejects.toThrow();
+    }
     expect(await run({ action: "list" })).toMatchObject({
       targets: [],
       native: [{ provider, conversationId }],
