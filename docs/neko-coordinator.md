@@ -205,4 +205,6 @@ Claude, Codex, OpenCode, Cursor가 인증된 내장 MCP 도구의 요청을 발�
 
 ### 맥 앱 대화 연결
 
-맥 전체 제어와 별도로 `external_agent connect_native`는 사용자가 선택한 ChatGPT 또는 Claude 창 한 개를 연결한다. 앱이 접근성 정보에 지원하는 대화 주소를 제공해야 한다. 창 제목만으로 자동 전송하지 않는다. 연결한 코디네이터 세션에 한해 최대 30분 동안 유효하고 대화 주소가 바뀌면 닫힌다. 영구 등록은 아니다. `list`의 `native` 목록과 `conversations`의 대화 ID로 `read`, `message`, `disconnect_native`를 사용한다. 읽기는 현재 표시된 접근성 문구로 한정된다. `clicked`는 버튼 조작만 확인한 상태다. 전송 뒤 같은 대화에서 답장을 확인한다.
+Codex, Claude 및 새로 추가하는 대화 연결은 경과 시간만으로 만료시키지 않는다. 이 기준은 병합 시에도 유지한다. 개별 요청의 응답 대기 시간과 연결 수명은 별개다.
+
+맥 전체 제어와 별도로 `external_agent connect_native`에서 `nativeApp=claude` 또는 `duet`을 지정하면 Claude 앱의 사이드바 대화와 개인 Duet을 함께 연결한다. 최초 허용 후 시간 제한은 없다. 재시작 후 같은 코디네이터의 목록 조회 시 연결을 복구하며, 메시지를 다시 보내지 않는다. 중지 또는 `disconnect_native`는 자동 복구를 멈춘다. 허용 해제 후에는 다시 동의해야 한다. ChatGPT와 Dot은 선택한 창의 대화 한 개를 대화가 바뀌거나 사용자가 중지할 때까지 공유한다. 창 제목만으로 자동 전송하지 않는다. `list`의 `native` 목록과 `conversations`의 대화 ID로 `read`, `message`, `disconnect_native`를 사용한다. 읽기는 현재 표시된 접근성 문구로 한정된다. `clicked`는 버튼 조작만 확인한 상태다. 전송 뒤 같은 대화에서 답장을 확인한다.

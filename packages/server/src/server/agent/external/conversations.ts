@@ -205,6 +205,38 @@ async function appAction(
   if (c.native && ctx.native) return ctx.native.act(c.address, active, text);
   return webAction(ctx, c, text);
 }
+async function connectNative(
+  ctx: ConversationContext,
+  target: "claude" | "duet" | "chatgpt" | "dot" | undefined,
+  active: () => Promise<boolean>,
+) {
+  if (!ctx.native) throw Error("Native Mac app connection unavailable");
+
+  const address = await ctx.native.connect(
+    (url) => (target ? nativeSite(url) === target : !!nativeSite(url)),
+    active,
+    target,
+  );
+  if (typeof address !== "string") {
+    return {
+      connected: true,
+      provider: "claude",
+      ...address,
+      conversations: await nativeList(ctx),
+    };
+  }
+  return {
+    connected: true,
+    provider: nativeSite(address),
+    conversationId: idFor({
+      address,
+      provider: nativeSite(address)!,
+      title: "",
+      native: true,
+      browserId: "native:" + address,
+    }),
+  };
+}
 export async function conversationAction(
   home: string,
   ctx: ConversationContext,
@@ -218,24 +250,7 @@ export async function conversationAction(
   active: () => Promise<boolean>,
 ) {
   if (input.action === "connect_native") {
-    if (!ctx.native) throw Error("Native Mac app connection unavailable");
-    const target = input.nativeApp;
-    const address = await ctx.native.connect(
-      (url) => (target ? nativeSite(url) === target : !!nativeSite(url)),
-      active,
-      target,
-    );
-    return {
-      connected: true,
-      provider: nativeSite(address),
-      conversationId: idFor({
-        address,
-        provider: nativeSite(address)!,
-        title: "",
-        native: true,
-        browserId: "native:" + address,
-      }),
-    };
+    return connectNative(ctx, input.nativeApp, active);
   }
   const [web, codex] = await Promise.allSettled([webChoices(ctx), codexChoices(ctx.codexSocket)]);
   const choices = [

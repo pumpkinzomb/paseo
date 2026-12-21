@@ -120,7 +120,7 @@ async function listRoutes(
     codex,
     native,
     guidance:
-      "targets are saved routes only. codex counts recent sessions including inactive ones. Use conversations for IDs. direct lists open shared Dot/Duet pages, not proof of login. Use message with an exact, user-identified conversationId. Use conversations for connected native sessions. Use connect_native to link one selected native app chat on Mac independently of desktop control. Never infer a recipient from a title or retry an unconfirmed send.",
+      "targets are saved routes only. codex counts recent sessions including inactive ones. Use conversations for IDs. direct lists open shared Dot/Duet pages, not proof of login. Use message with an exact, user-identified conversationId. Use conversations for connected native sessions. Use connect_native nativeApp claude or duet to link or restore the Claude app and enumerate its sidebar, independent of desktop control. Dot and ChatGPT link individual chats. Never infer a recipient from a title or retry an unconfirmed send.",
     targets: targets.map((item) => ({
       id: item.id,
       name: item.name,

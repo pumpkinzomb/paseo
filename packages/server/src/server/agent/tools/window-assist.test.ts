@@ -3,13 +3,13 @@ import { PassThrough } from "node:stream";
 import { it, expect, vi } from "vitest";
 import { windowBroker } from "./window-assist.js";
 
-function fixture() {
+function fixture(timeout?: number | null) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
     stdout: new PassThrough(),
     kill: vi.fn(),
   });
-  const broker = windowBroker(async () => child as never);
+  const broker = windowBroker(async () => child as never, timeout);
   return { child, broker };
 }
 it("binds one window to the requesting conversation and cancels outstanding work on stop", async () => {
@@ -60,4 +60,25 @@ it("requires coordinator binding and fresh window refs; fill is separate from se
   expect(await fill).toMatchObject({ filled: true });
   expect(child.stdin.readableLength).toBe(0);
   await broker(owner, { action: "stop" });
+});
+
+it("a persistent conversation survives elapsed days but a disconnect stops it", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { child, broker } = fixture(null);
+    const owner = {};
+    const ready = broker(owner, { action: "start" });
+    await new Promise((resolve) => setImmediate(resolve));
+    child.stdout.write("{}\n");
+    await ready;
+    await vi.advanceTimersByTimeAsync(7 * 86400000);
+    expect(child.kill).not.toHaveBeenCalled();
+    const stop = broker(owner, { action: "stop" }, undefined, true);
+    expect(JSON.parse(child.stdin.read().toString())).toEqual({ action: "stop" });
+    child.stdout.write('{"stopped":true}\n');
+    await expect(stop).resolves.toEqual({ stopped: true });
+    expect(child.kill).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });

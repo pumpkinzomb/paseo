@@ -30,7 +30,11 @@ function desktopArgs(pin?: string) {
   return pin ? ["--desktop", pin] : [];
 }
 export function chatWindowBroker(target?: "dot" | "duet" | "claude" | "chatgpt") {
-  return windowBroker(() => launch(undefined, true, target), 1800000);
+  return windowBroker(() => launch(undefined, true, target), null);
+}
+export function claudeAppBroker(pin: string, resume = false) {
+  if (!/^[a-f0-9]{64}$/.test(pin)) throw Error("Missing coordinator");
+  return windowBroker(() => launch(pin, true, resume ? "claude-resume" : "claude-app"), null);
 }
 async function launch(pin?: string, conversation = false, target?: string) {
   const editor = process.platform === "darwin" && editorPathForBundledExecutable(process.execPath);
@@ -39,9 +43,10 @@ async function launch(pin?: string, conversation = false, target?: string) {
   const info = await lstat(file);
   if (!info.isFile() || info.mode & 0o022 || (await realpath(file)) !== file)
     throw Error("Invalid window helper");
+  const args = conversation ? ["--conversation", ...(target ? [target] : [])] : desktopArgs(pin);
   return spawn(
     file,
-    conversation ? ["--conversation", ...(target ? [target] : [])] : desktopArgs(pin),
+    (target === "claude-app" || target === "claude-resume") && pin ? ["--" + target, pin] : args,
     {
       stdio: "pipe",
       env: { HOME: process.env.HOME, PATH: "/usr/bin:/bin" },
@@ -60,7 +65,7 @@ function validateRequest({ action, text, ref, bundleId }: Input) {
   if (["select", "press", "point", "fill"].includes(action) !== Boolean(ref))
     throw Error("Invalid window or control ref");
 }
-export function windowBroker(open = launch, timeout = 300000) {
+export function windowBroker(open = launch, timeout: number | null = 300000) {
   let current: Session | undefined;
   function close(session: Session) {
     if (current !== session) return;
@@ -69,7 +74,7 @@ export function windowBroker(open = launch, timeout = 300000) {
     session.child?.kill();
     session.reply?.();
   }
-  return async (owner: object, input: Input, pin?: string) => {
+  return async (owner: object, input: Input, pin?: string, pause = false) => {
     const parsed = windowInput.parse(input);
     const { action } = parsed;
     validateRequest(parsed);
@@ -89,8 +94,10 @@ export function windowBroker(open = launch, timeout = 300000) {
           throw Error("Sharing cancelled");
         }
         session.child = child;
-        session.timeout = setTimeout(() => close(session), timeout);
-        session.timeout.unref();
+        if (timeout !== null) {
+          session.timeout = setTimeout(() => close(session), timeout);
+          session.timeout.unref();
+        }
         createInterface({ input: child.stdout }).on("line", (line) => session.reply?.(line));
       } catch (error) {
         close(session);
@@ -100,7 +107,7 @@ export function windowBroker(open = launch, timeout = 300000) {
     const session = current;
     if (!session || owner !== session.owner)
       throw Error("Start window sharing in this conversation first.");
-    if (action === "stop") {
+    if (action === "stop" && !pause) {
       close(session);
       return { stopped: true };
     }
@@ -116,6 +123,7 @@ export function windowBroker(open = launch, timeout = 300000) {
           const data = JSON.parse(line);
           if (data.error) throw Error(data.error);
           resolve(data);
+          if (pause) close(session);
         } catch (error) {
           close(session);
           reject(error);

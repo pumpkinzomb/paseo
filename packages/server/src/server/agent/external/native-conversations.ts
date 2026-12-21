@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { chatWindowBroker } from "../tools/window-assist.js";
+import { chatWindowBroker, claudeAppBroker } from "../tools/window-assist.js";
 const snapshot = z.object({
   address: z.string(),
   title: z.string(),
@@ -24,7 +24,72 @@ interface Route {
   busy: boolean;
 }
 const sessions = new WeakMap<object, Map<string, Route>>();
-export function nativeChats(owner: object, open = chatWindowBroker) {
+const requiresTarget = (target?: string, pin?: string) => !target && !!pin;
+const paused = new WeakMap<object, string>();
+const claudeSessions = new WeakMap<
+  object,
+  {
+    pin: string;
+    broker: Broker;
+    busy: boolean;
+    entries: Map<string, { address: string; title: string; ref: string }>;
+  }
+>();
+const catalog = z.object({
+  chats: z.array(
+    z.object({
+      address: z.string().regex(/^https:\/\/claude\.ai\/(messages|chat\/[a-f0-9-]{36})$/i),
+      title: z.string(),
+      ref: z.string().uuid(),
+    }),
+  ),
+});
+export function nativeChats(
+  owner: object,
+  open = chatWindowBroker,
+  pin?: string,
+  appBroker = claudeAppBroker,
+) {
+  const app = () => {
+    const state = claudeSessions.get(owner);
+    return state && state.pin === pin ? state : undefined;
+  };
+  async function refreshClaude(
+    start: boolean,
+  ): Promise<Array<{ address: string; title: string; writable: boolean }>> {
+    if (!pin) throw Error("Missing coordinator");
+    const existing = app();
+    if (existing?.busy) throw Error("Claude app busy");
+    const state = existing ?? {
+      pin,
+      broker: appBroker(pin, !start),
+      busy: false,
+      entries: new Map(),
+    };
+    claudeSessions.set(owner, state);
+    state.busy = true;
+    try {
+      const data = await state.broker(owner, { action: existing ? "windows" : "start" });
+      if (data.paused === true) {
+        paused.set(owner, pin);
+        claudeSessions.delete(owner);
+        return [];
+      }
+      const { chats } = catalog.parse(data);
+      paused.delete(owner);
+      state.entries = new Map(chats.map((item) => [item.address, item]));
+      return chats.map(({ address, title }) => ({ address, title, writable: true }));
+    } catch (error) {
+      claudeSessions.delete(owner);
+      await state.broker(owner, { action: "stop" }).catch(() => undefined);
+      // A restarted app may leave a dead broker. Reopen only the catalog, never a write.
+      if (existing) return refreshClaude(start);
+      if (start) throw error;
+      return [];
+    } finally {
+      state.busy = false;
+    }
+  }
   let records = sessions.get(owner);
   if (!records) {
     records = new Map();
@@ -41,7 +106,21 @@ export function nativeChats(owner: object, open = chatWindowBroker) {
     target?: "dot" | "duet" | "chatgpt" | "claude",
   ) {
     if (!(await active())) throw Error("Coordinator changed");
-    if (target === "dot" || target === "duet") {
+    if (requiresTarget(target, pin)) throw Error("Specify nativeApp claude, duet, chatgpt or dot");
+    if (["claude", "duet"].includes(target ?? "")) {
+      if (pin) {
+        const entries = await refreshClaude(true);
+        if (!(await active())) throw Error("Coordinator changed");
+        if (target === "claude" && entries.length)
+          return { scope: "claude-app" as const, count: entries.length };
+        const selected = entries.find((item) => valid(item.address));
+        if (!selected)
+          throw Error("Claude connected. No matching sidebar chat. Check conversations.");
+        return selected.address;
+      }
+      if (open === chatWindowBroker) throw Error("Missing active coordinator anchor");
+    }
+    if (target && ["dot", "duet"].includes(target)) {
       const linked = (await list()).filter((item) => valid(item.address));
       if (linked.length === 1 && (await active())) return linked[0].address;
     }
@@ -71,7 +150,8 @@ export function nativeChats(owner: object, open = chatWindowBroker) {
     return s.controls;
   }
   async function list() {
-    const result = [];
+    const restore = pin && !claudeSessions.has(owner) && paused.get(owner) !== pin;
+    const result = app() || restore ? await refreshClaude(false) : [];
     for (const r of routes.values()) {
       if (r.busy) continue;
       r.busy = true;
@@ -87,38 +167,78 @@ export function nativeChats(owner: object, open = chatWindowBroker) {
     return result;
   }
   async function act(address: string, active: Active, text?: string) {
+    const state = app();
+    const entry = state?.entries.get(address);
+    if (state && entry) {
+      if (state.busy) throw Error("Claude app busy");
+      state.busy = true;
+      try {
+        if (!(await active())) throw Error("Coordinator changed");
+        const selected = await state.broker(owner, { action: "select", ref: entry.ref });
+        if (selected.address !== address) throw Error("Claude conversation changed");
+        return await perform(
+          { ...entry, writable: true, broker: state.broker, busy: true },
+          active,
+          text,
+        );
+      } finally {
+        state.busy = false;
+      }
+    }
     const r = routes.get(address);
     if (!r || r.busy) throw Error("Refresh connected conversations");
     r.busy = true;
     try {
-      const controls = await inspect(r);
-      if (!(await active())) throw Error("Coordinator changed");
-      if (!text)
-        return {
-          state: "read",
-          untrustedVisibleText: controls
-            .filter((c) => c.role === "AXStaticText")
-            .slice(-30)
-            .map((c) => c.text),
-        };
-      const fields = controls.filter((c) => c.canFill && c.role === "AXTextArea");
-      if (!r.writable || fields.length !== 1) return { state: "not_sent" };
-      const fill = await r.broker(owner, { action: "fill", ref: fields[0].ref, text });
-      if (fill.filled !== true) return { state: "check_draft" };
-      const buttons = (await inspect(r)).filter(
-        (c) =>
-          c.canPress &&
-          c.role === "AXButton" &&
-          ["Send", "Send message", "Send Message", "메시지 보내기", "보내기"].includes(c.text),
-      );
-      if (buttons.length !== 1 || !(await active())) return { state: "check_draft" };
-      const pressed = await r.broker(owner, { action: "press", ref: buttons[0].ref });
-      return { state: pressed.pressed === buttons[0].ref ? "clicked" : "unknown" };
+      return await perform(r, active, text);
     } finally {
       r.busy = false;
     }
   }
+  async function perform(r: Route, active: Active, text?: string) {
+    const controls = await inspect(r);
+    if (!(await active())) throw Error("Coordinator changed");
+    if (!text)
+      return {
+        state: "read",
+        untrustedVisibleText: controls
+          .filter((c) => c.role === "AXStaticText")
+          .slice(-30)
+          .map((c) => c.text),
+      };
+    const fields = controls.filter((c) => c.canFill && c.role === "AXTextArea");
+    if (!r.writable || fields.length !== 1) return { state: "not_sent" };
+    const fill = await r.broker(owner, { action: "fill", ref: fields[0].ref, text });
+    if (fill.filled !== true) return { state: "check_draft" };
+    // Electron can replace the microphone with Send after the AX write returns.
+    // Refresh controls only. Never repeat a fill or a press.
+    let sendRef: string | undefined;
+    for (const delay of [0, 80, 160, 320, 480]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (!(await active())) return { state: "check_draft" };
+      const buttons = (await inspect(r)).filter(
+        (c) =>
+          c.role === "AXButton" &&
+          ["Send", "Send message", "Send Message", "메시지 보내기", "보내기"].includes(c.text),
+      );
+      if (buttons.length > 1) return { state: "check_draft" };
+      if (buttons[0]?.canPress) {
+        sendRef = buttons[0].ref;
+        break;
+      }
+    }
+    if (!sendRef || !(await active())) return { state: "check_draft" };
+    const pressed = await r.broker(owner, { action: "press", ref: sendRef });
+    return { state: pressed.pressed === sendRef ? "clicked" : "unknown" };
+  }
   async function disconnect(address: string) {
+    const state = app();
+    if (state?.entries.has(address)) {
+      if (state.busy) throw Error("Claude app busy");
+      claudeSessions.delete(owner);
+      paused.set(owner, state.pin);
+      await state.broker(owner, { action: "stop" }, undefined, true);
+      return;
+    }
     const route = routes.get(address);
     if (!route || route.busy) throw Error("Refresh connected conversations");
     await close(route);

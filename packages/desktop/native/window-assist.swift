@@ -20,7 +20,9 @@ func attr(_ node: AXUIElement, _ key: String) -> CFTypeRef? {
 func string(_ node: AXUIElement, _ key: String) -> String {
   return String(((attr(node, key) as? String) ?? "").prefix(120))
 }
-let conversationOnly = CommandLine.arguments.dropFirst().first == "--conversation"
+let resumeClaude = CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--claude-resume"
+let claudeApp = resumeClaude || (CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--claude-app")
+let conversationOnly = claudeApp || CommandLine.arguments.dropFirst().first == "--conversation"
 let duetHome = "https://claude.ai/messages"
 func documentURL(_ node: AXUIElement, _ key: String) -> String? {
   let value = attr(node, key)
@@ -78,7 +80,7 @@ func parentExecutable() -> URL? {
   guard count > 0 else { return nil }
   return URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath()
 }
-if globalControl {
+if globalControl || claudeApp {
   guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath(),
     let parent = parentExecutable(),
     executable.deletingLastPathComponent().lastPathComponent == "Helpers",
@@ -86,10 +88,15 @@ if globalControl {
       executable.deletingLastPathComponent().deletingLastPathComponent().path + "/")
   else { end("Launch Mac control from the installed Neko Agent daemon.") }
 }
-let permissionKey = "NekoDesktopControl.v1"
+let permissionKey = claudeApp ? "NekoClaudeApp.v1" : "NekoDesktopControl.v1"
 let prefs = UserDefaults(suiteName: "sh.paseo.local.desktop-control")!
-let owner = globalControl ? CommandLine.arguments[2] : ""
+let owner = (globalControl || claudeApp) ? CommandLine.arguments[2] : ""
+let pausedKey = "NekoClaudePaused.v1"
 let trusted = AXIsProcessTrusted()
+if resumeClaude && (!trusted || prefs.string(forKey: permissionKey) != owner || prefs.bool(forKey: pausedKey)) {
+  send(["paused": true])
+  exit(0)
+}
 if CommandLine.arguments.contains("--status") {
   send([
     "accessibility": trusted,
@@ -111,6 +118,7 @@ func windowList() -> [(AXUIElement, String)] {
   {
     let target = AXUIElementCreateApplication(program.processIdentifier)
     AXUIElementSetMessagingTimeout(target, 0.2)
+    if claudeApp && program.bundleIdentifier != "com.anthropic.claudefordesktop" { continue }
     if conversationOnly {
       guard ["com.anthropic.claudefordesktop","com.openai.codex"].contains(program.bundleIdentifier ?? "") else {continue}
       if program.bundleIdentifier == "com.anthropic.claudefordesktop" {
@@ -129,15 +137,20 @@ let canPress: Bool
 var window: AXUIElement
 var windowName = ""
 var hasWindow = false
-if globalControl {
+if globalControl || claudeApp {
   guard owner.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
     end("Missing coordinator")
   }
   if prefs.string(forKey: permissionKey) != owner {
+    if resumeClaude { end("Claude 연결 허용이 해제되었습니다.") }
     let prompt = NSAlert()
     prompt.messageText = "Neko Agent · 코디네이터의 Mac 전체 제어"
     prompt.informativeText =
       "이 Mac에서 코디네이터가 앱을 열고 창 목록과 화면 문구를 모델에 보내며, 입력과 버튼 조작으로 메시지를 전송하거나 파일을 수정할 수 있습니다. 앱을 다시 열어도 허용이 유지됩니다. 제어 표시줄에서 언제든 권한을 해제할 수 있습니다."
+    if claudeApp {
+      prompt.messageText = "Neko Agent · Claude 앱 연결"
+      prompt.informativeText = "이 코디네이터가 이 Mac의 Claude 앱에서 일반 대화와 개인 Duet을 열고, 대화 내용을 모델에 전달하고 메시지를 보낼 수 있습니다. 앱을 다시 열어도 허용이 유지됩니다. 표시줄에서 허용을 해제할 수 있습니다."
+    }
     prompt.addButton(withTitle: "취소")
     prompt.addButton(withTitle: "이 코디네이터에 허용")
     app.activate(ignoringOtherApps: true)
@@ -147,6 +160,24 @@ if globalControl {
   canPress = true
   window = AXUIElementCreateSystemWide()
   windowName = "Mac 전체 · 창 선택 대기"
+  if claudeApp {
+    if !resumeClaude { prefs.removeObject(forKey: pausedKey) }
+    let bundle = "com.anthropic.claudefordesktop"
+    if NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty,
+       let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+      NSWorkspace.shared.openApplication(at: url, configuration: .init(), completionHandler: nil)
+    }
+    for _ in 0..<60 {
+      if let candidate = windowList().first(where: { chatAddress($0.0)?.hasPrefix("https://claude.ai/") == true }) {
+        window = candidate.0
+        hasWindow = true
+        break
+      }
+      Thread.sleep(forTimeInterval: 0.1)
+    }
+    guard hasWindow else { end("로그인된 Claude 앱 창을 찾지 못했습니다.") }
+    windowName = "Claude · 일반 대화 및 개인 Duet"
+  }
 } else {
   let dialog = NSAlert()
   dialog.messageText = "Neko Agent · 창 한 개 공유"
@@ -187,7 +218,7 @@ if globalControl {
     guard !choices.isEmpty else { end("앱이 대화의 고유 주소를 제공하지 않습니다. 연결되지 않았습니다.") }
     dialog.messageText = "Neko Agent · 대화 한 개 연결"
     dialog.informativeText =
-      "선택한 대화에서만 화면 문구를 읽고, 입력을 허용하면 메시지도 보낼 수 있습니다. 대화가 바뀌거나 30분이 지나면 연결이 종료됩니다."
+      "선택한 대화에서만 화면 문구를 읽고, 입력을 허용하면 메시지도 보낼 수 있습니다. 시간 제한 없이 연결되며 대화가 바뀌거나 중지를 누르면 종료됩니다."
   }
   for (i, row) in choices.enumerated() { picker.addItem(withTitle: "\(i+1). \(row.1)") }
   dialog.accessoryView = picker
@@ -205,14 +236,14 @@ if globalControl {
   windowName = choices[offset].1
   hasWindow = true
 }
-let boundChat = conversationOnly ? chatAddress(window) : nil
+var boundChat = conversationOnly ? chatAddress(window) : nil
 if conversationOnly && boundChat == nil { end("대화가 변경되었습니다.") }
 var snapshotTitle = string(window, kAXTitleAttribute)
 let bar = NSPanel(
   contentRect: NSRect(x: 0, y: 0, width: 480, height: 44),
   styleMask: [.nonactivatingPanel, .titled], backing: .buffered, defer: false)
 bar.title =
-  globalControl
+  claudeApp ? "Neko Agent · Claude 연결 중" : globalControl
   ? "Neko Agent · Mac 전체 제어 중" : (canPress ? "Neko Agent · 창 제어 중" : "Neko Agent · 보기 전용")
 bar.level = .floating
 bar.isFloatingPanel = true
@@ -225,13 +256,21 @@ let stop = NSButton(title: "중지", target: app, action: #selector(NSApplicatio
 stop.frame = NSRect(x: 295, y: 7, width: 72, height: 30)
 bar.contentView?.addSubview(stop)
 final class Revoke: NSObject {
+  @MainActor @objc func pause() {
+    if prefs.string(forKey: permissionKey) == owner { prefs.set(true, forKey: pausedKey) }
+    NSApplication.shared.terminate(nil)
+  }
   @MainActor @objc func revoke() {
     prefs.removeObject(forKey: permissionKey)
     NSApplication.shared.terminate(nil)
   }
 }
 let revoker = Revoke()
-if globalControl {
+if claudeApp {
+  stop.target = revoker
+  stop.action = #selector(Revoke.pause)
+}
+if globalControl || claudeApp {
   let revoke = NSButton(title: "허용 해제", target: revoker, action: #selector(Revoke.revoke))
   revoke.frame = NSRect(x: 370, y: 7, width: 100, height: 30)
   bar.contentView?.addSubview(revoke)
@@ -261,7 +300,7 @@ func bounds(_ node: AXUIElement) -> CGRect? {
   return CGRect(origin: point, size: size)
 }
 func valid() -> Bool {
-  (!conversationOnly || chatAddress(window) == boundChat)
+  (!claudeApp || prefs.string(forKey: permissionKey) == owner) && (!conversationOnly || chatAddress(window) == boundChat)
     && attr(window, kAXRoleAttribute) as? String == kAXWindowRole
     && attr(window, kAXMinimizedAttribute) as? Bool != true
     && ((attr(window, "AXSheets") as? [AXUIElement]) ?? []).isEmpty
@@ -297,12 +336,16 @@ var refs = [String: Item]()
       if role == "AXTextField" || role == "AXTextArea"
         || string(node, kAXSubroleAttribute) == "AXSecureTextField"
       {
-        if role == "AXTextField" || role == "AXTextArea", !personalDuet || duetEditor(node), emptyEditor(node),
+        if role == "AXTextField" || role == "AXTextArea", !personalDuet || duetEditor(node),
+          !claudeApp || personalDuet || [kAXDescriptionAttribute,kAXTitleAttribute,kAXPlaceholderValueAttribute].contains(where: {
+            let hint = string(node, $0).lowercased()
+            return hint.contains("claude") && ["message", "prompt", "reply", "메시지", "프롬프트", "답장"].contains(where: { hint.contains($0) })
+          }), emptyEditor(node),
           let rect = bounds(node), !rect.isEmpty, frame.contains(rect)
         {
           let hint = string(node, kAXPlaceholderValueAttribute)
           items.append(
-            Item(node: node, role: personalDuet ? "AXTextArea" : role, text: hint.isEmpty ? "빈 입력란" : hint, rect: rect))
+            Item(node: node, role: (personalDuet || claudeApp) ? "AXTextArea" : role, text: hint.isEmpty ? "빈 입력란" : hint, rect: rect))
         }
         continue
       }
@@ -397,11 +440,108 @@ var refs = [String: Item]()
     if !hasWindow || !valid() { end("창 목록을 다시 조회해 주세요.") }
     return false
   }
+  static var chats = [String: (String, String, AXUIElement?)]()
+  static func sidebar() -> [(AXUIElement, String, String)] {
+    var stack = [(window, false)]
+    var result = [(AXUIElement, String, String)]()
+    for _ in 0..<1200 {
+      guard let (node, inside) = stack.popLast() else { break }
+      let role = string(node, kAXRoleAttribute)
+      let name = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
+        .map { string(node, $0) }.first { !$0.isEmpty } ?? ""
+      let side = inside || role == "AXNavigation" || ["사이드바", "Sidebar"].contains(name)
+      if side && role == "AXLink", let url = documentURL(node, kAXURLAttribute),
+         url == duetHome || url.range(of: "^https://claude[.]ai/chat/[a-fA-F0-9-]{36}$", options: .regularExpression) != nil {
+        result.append((node, url, name))
+      }
+      if side && role == "AXButton" && ["Claude로 돌아가기", "Back to Claude"].contains(name) {
+        result.append((node, "back", name))
+      }
+      if side || !["AXStaticText", "AXLink", "AXTextArea", "AXTextField", "AXButton"].contains(role) {
+        let children = attr(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        stack.append(contentsOf: children.prefix(300).reversed().map { ($0, side) })
+      }
+      if !side && !result.isEmpty { break }
+    }
+    return result
+  }
+  static func navigate(_ link: AXUIElement, to address: String) {
+    guard prefs.string(forKey: permissionKey) == owner,
+          AXUIElementPerformAction(link, kAXPressAction as CFString) == .success
+    else { end("Claude 대화 이동 실패") }
+    for _ in 0..<35 {
+      Thread.sleep(forTimeInterval: 0.08)
+      if let url = chatAddress(window), address == "back" ? url != duetHome : url == address {
+        boundChat = url
+        return
+      }
+    }
+    end("Claude 대화 주소를 확인할 수 없습니다.")
+  }
+  static func indexClaude() {
+    refs.removeAll()
+    draft = nil
+    guard let current = chatAddress(window) else { end("Claude 창을 확인해 주세요.") }
+    boundChat = current
+    var links = sidebar()
+    let returning = current == duetHome && chats.isEmpty
+    if returning, let back = links.first(where: { $0.1 == "back" }) {
+      navigate(back.0, to: "back")
+      for _ in 0..<12 {
+        links = sidebar()
+        if links.contains(where: { $0.1.contains("/chat/") }) { break }
+        Thread.sleep(forTimeInterval: 0.1)
+      }
+    }
+    if current != duetHome || chats.isEmpty {
+      chats.removeAll()
+      for (node, url, name) in links where url != "back" {
+        if !chats.values.contains(where: { $0.0 == url }) { chats[UUID().uuidString] = (url, name, node) }
+      }
+    }
+    if returning, boundChat != duetHome, let duet = links.first(where: { $0.1 == duetHome }) {
+      navigate(duet.0, to: duetHome)
+    }
+    if boundChat == current && (current == duetHome || current.range(of: "^https://claude[.]ai/chat/[a-fA-F0-9-]{36}$", options: .regularExpression) != nil),
+       !chats.values.contains(where: { $0.0 == current }) {
+      chats[UUID().uuidString] = (current, string(window,kAXTitleAttribute), nil)
+    }
+    send(["chats": chats.map { ["ref": $0.key, "address": $0.value.0, "title": $0.value.1] }])
+  }
+  static func chooseClaude(_ ref: String) {
+    guard let (address, _, _) = chats[ref] else { end("Claude 목록을 새로 고쳐 주세요.") }
+    refs.removeAll()
+    draft = nil
+    if chatAddress(window) != address {
+      if chatAddress(window) == duetHome, let back = sidebar().first(where: { $0.1 == "back" }) {
+        navigate(back.0, to: "back")
+      }
+      for _ in 0..<12 {
+        if let link = sidebar().first(where: { $0.1 == address }) {
+          navigate(link.0, to: address)
+          break
+        }
+        Thread.sleep(forTimeInterval: 0.1)
+      }
+    }
+    boundChat = address
+    guard valid() else { end("선택한 Claude 대화를 다시 확인해 주세요.") }
+    snapshotTitle = string(window, kAXTitleAttribute)
+    send(["address": address])
+  }
   static func handle(_ line: String) {
     guard let input = try? JSONDecoder().decode([String: String].self, from: Data(line.utf8)),
       let action = input["action"]
     else { end("Invalid request") }
-    if globalControl && prefs.string(forKey: permissionKey) != owner { end("Mac 제어 허용이 해제되었습니다.") }
+    if (globalControl || claudeApp) && prefs.string(forKey: permissionKey) != owner { end("Mac 제어 허용이 해제되었습니다.") }
+    if claudeApp && action == "stop" {
+      prefs.set(true, forKey: pausedKey)
+      send(["stopped": true])
+      exit(0)
+    }
+    if claudeApp && prefs.bool(forKey: pausedKey) { end("Claude 연결이 중지되었습니다.") }
+    if claudeApp && action == "windows" { indexClaude(); return }
+    if claudeApp && action == "select" { chooseClaude(input["ref"] ?? ""); return }
     if desktop(action, input) { return }
     if action == "snapshot" {
       snapshot()
@@ -455,7 +595,16 @@ var refs = [String: Item]()
       refs.removeAll()
       let written = AXUIElementSetAttributeValue(
         item.node, kAXValueAttribute as CFString, text as CFString)
-      let verified = written == .success && (attr(item.node, kAXValueAttribute) as? String) == text
+      var verified = written == .success && (attr(item.node, kAXValueAttribute) as? String) == text
+      if conversationOnly && written == .success && !verified {
+        for _ in 0..<8 {
+          Thread.sleep(forTimeInterval: 0.04)
+          if (attr(item.node, kAXValueAttribute) as? String) == text && valid() {
+            verified = true
+            break
+          }
+        }
+      }
       if conversationOnly && verified { draft = (item.node, text) }
       send(["filled": verified, "refreshRequired": true])
     } else if action == "press", pressable(item), valid(),
@@ -471,11 +620,14 @@ var refs = [String: Item]()
 }
 Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
   DispatchQueue.main.async {
-    if globalControl ? prefs.string(forKey: permissionKey) != owner : !valid() { exit(0) }
+    if claudeApp && (prefs.bool(forKey: pausedKey) || attr(window, kAXRoleAttribute) == nil) { exit(0) }
+    if (globalControl || claudeApp) ? prefs.string(forKey: permissionKey) != owner : !valid() { exit(0) }
   }
 }
-DispatchQueue.global().asyncAfter(deadline: .now() + (conversationOnly ? 1800 : 300)) { exit(0) }
-DispatchQueue.main.async { if globalControl { Controls.list() } else { Controls.snapshot() } }
+if !conversationOnly {
+  DispatchQueue.global().asyncAfter(deadline: .now() + 300) { exit(0) }
+}
+DispatchQueue.main.async { if claudeApp { Controls.indexClaude() } else if globalControl { Controls.list() } else { Controls.snapshot() } }
 DispatchQueue.global().async {
   while let line = readLine() { DispatchQueue.main.sync { Controls.handle(line) } }
   exit(0)
