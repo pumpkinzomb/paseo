@@ -29,7 +29,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import os, { hostname } from "node:os";
 import { pathToFileURL } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify as macControlAsync } from "node:util";
 import {
   app,
   autoUpdater as electronAutoUpdater,
@@ -1526,6 +1527,46 @@ async function bootstrap(): Promise<void> {
   registerDialogHandlers();
   registerNotificationHandlers();
   registerMicrophonePermissionHandlers();
+  ipcMain.handle("neko:mac-control", async (event, action: unknown, requestId: unknown) => {
+    if (process.platform !== "darwin" || !app.isPackaged || !isTrustedAppFrame(event))
+      throw Error("Requires the local Mac app");
+    if (action === "screen") {
+      await shell.openExternal(
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+      );
+      return;
+    }
+    if (action === "open") {
+      await shell.openExternal(
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+      );
+      return;
+    }
+    if (action === "drag") {
+      const file = path.resolve(path.dirname(process.execPath), "../..");
+      if (!file.endsWith(".app")) throw Error("Invalid app bundle");
+      const icon = await app.getFileIcon(file, { size: "normal" });
+      if (isTrustedAppFrame(event)) event.sender.startDrag({ file, icon });
+      return;
+    }
+    if (action !== "status" && action !== "revoke" && action !== "allow" && action !== "cancel")
+      throw Error("Invalid access operation");
+    const args = ["--mac-access", action];
+    if (action === "allow" || action === "cancel") {
+      if (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/i.test(requestId))
+        throw Error("Invalid request");
+      args.push(requestId);
+    }
+    const file = path.resolve(path.dirname(process.execPath), "../Helpers/paseo-window-assist");
+    const { stdout } = await macControlAsync(execFile)(file, args, {
+      encoding: "utf8",
+      timeout: 5000,
+      maxBuffer: 4096,
+    });
+    const result = JSON.parse(stdout);
+    if (result.error) throw Error("Mac control unavailable");
+    return result;
+  });
   ipcMain.handle("neko:calendar:google", (event, selection: unknown) => {
     if (
       !["darwin", "win32"].includes(process.platform) ||

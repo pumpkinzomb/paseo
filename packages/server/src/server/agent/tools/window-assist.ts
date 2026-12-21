@@ -12,6 +12,7 @@ export const windowInput = z.strictObject({
     "select",
     "open",
     "snapshot",
+    "screenshot",
     "point",
     "press",
     "fill",
@@ -55,6 +56,7 @@ async function launch(pin?: string, conversation = false, target?: string) {
 }
 interface Session {
   owner: object;
+  desktop: boolean;
   child?: ChildProcessWithoutNullStreams;
   reply?: (data?: string) => void;
   timeout?: NodeJS.Timeout;
@@ -82,7 +84,7 @@ export function windowBroker(open = launch, timeout: number | null = 300000) {
     if (action === "desktop" && !pin) throw Error("Missing active coordinator");
     if (starting) {
       if (current) throw Error("A window is already shared. Stop it first.");
-      const session: Session = { owner };
+      const session: Session = { owner, desktop: action === "desktop" };
       current = session;
       try {
         const child = await open(action === "desktop" ? pin : undefined);
@@ -107,6 +109,8 @@ export function windowBroker(open = launch, timeout: number | null = 300000) {
     const session = current;
     if (!session || owner !== session.owner)
       throw Error("Start window sharing in this conversation first.");
+    if (action === "screenshot" && !session.desktop)
+      throw Error("Screenshots require Mac control.");
     if (action === "stop" && !pause) {
       close(session);
       return { stopped: true };
@@ -131,6 +135,21 @@ export function windowBroker(open = launch, timeout: number | null = 300000) {
       };
       if (!starting) session.child!.stdin.write(JSON.stringify(parsed) + "\n");
     });
+  };
+}
+export function windowImageResult(result: Record<string, unknown>) {
+  const { jpeg, width, height } = result;
+  if (
+    typeof jpeg !== "string" ||
+    !jpeg.startsWith("/9j/") ||
+    jpeg.length > 2666668 ||
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height)
+  )
+    throw Error("Invalid Mac screenshot");
+  return {
+    content: [{ type: "image" as const, mimeType: "image/jpeg", data: jpeg }],
+    structuredContent: { width, height },
   };
 }
 export const windowAssist = windowBroker();

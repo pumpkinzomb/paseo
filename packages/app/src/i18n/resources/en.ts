@@ -3,6 +3,23 @@ import { mcpServer } from "./mcp-server";
 import { pluginGallery } from "./plugin-gallery";
 
 export const en = {
+  macControl: {
+    screen: "Screen Recording",
+    screenHint:
+      "Only needed to send an image of the selected window to the model. No audio is recorded.",
+    setup: "Allow Accessibility access",
+    title: "Mac control",
+    access: "Accessibility",
+    why: "Neko uses this to read on-screen text, click buttons and type in apps.",
+    open: "Open System Settings",
+    drag: "Drag the icon to the Accessibility list and turn on Neko Agent. If it’s already listed, just turn it on.",
+    coordinator: "Coordinator access to this Mac",
+    full: "The coordinator can open apps, share screen content with the model, send messages and edit files until you revoke access.",
+    chat: "The coordinator can read Claude chats and personal Duet, share them with the model and send messages until you revoke access.",
+    allow: "Allow",
+    revoke: "Revoke access",
+    error: "Couldn’t verify access. Refresh to try again.",
+  },
   schedules: {
     title: "Schedules",
     active: "Active",

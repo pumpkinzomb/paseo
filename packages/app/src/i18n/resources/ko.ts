@@ -4,6 +4,22 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const ko: TranslationResources = {
+  macControl: {
+    screen: "화면 기록",
+    screenHint: "선택한 창을 캡처해 모델에 보낼 때만 필요해요. 소리는 녹음하지 않아요.",
+    setup: "손쉬운 사용 허용",
+    title: "Mac 제어",
+    access: "손쉬운 사용",
+    why: "네코가 앱의 글을 읽고 클릭하거나 입력할 수 있어요.",
+    open: "시스템 설정 열기",
+    drag: "손쉬운 사용 목록에서 Neko Agent를 켜세요.\n목록에 없으면 위 항목을 끌어다 놓으세요.",
+    coordinator: "코디네이터의 Mac 제어",
+    full: "앱 열기, 화면 내용의 모델 전달, 메시지 전송과 파일 수정을 허용해요. 직접 해제할 때까지 유지돼요.",
+    chat: "Claude 대화와 개인 Duet을 읽고 모델에 전달하며 메시지를 보낼 수 있어요. 해제할 때까지 유지돼요.",
+    allow: "허용",
+    revoke: "허용 해제",
+    error: "권한 상태를 확인할 수 없어요. 새로고침해 주세요.",
+  },
   schedules: {
     title: "예약 작업",
     active: "활성",

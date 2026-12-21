@@ -66,6 +66,8 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
   usageAuth: {
     start: (sourceId: string) => ipcRenderer.invoke("paseo:usage:authenticate", sourceId),
   },
+  macControl: (action: string, requestId?: string) =>
+    ipcRenderer.invoke("neko:mac-control", action, requestId),
   platform: process.platform,
   clipboard: {
     readImageForPaste: () =>

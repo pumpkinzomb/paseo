@@ -358,7 +358,20 @@ export interface DesktopLocalUpdateBridge {
   request(token: string): Promise<void | { status: "canceled" | "superseded" }>;
   cancel?(): Promise<boolean>;
 }
+export interface MacAccessState {
+  screen: boolean;
+  captureAvailable: boolean;
+  accessibility: boolean;
+  desktop: boolean;
+  claude: boolean;
+  requestId: string;
+  scope: "" | "mac" | "claude";
+}
 export interface DesktopHostBridge {
+  macControl?: (
+    action: "status" | "open" | "screen" | "drag" | "allow" | "cancel" | "revoke",
+    requestId?: string,
+  ) => Promise<MacAccessState | undefined>;
   googleCalendar?: (
     selection: "choose" | "add" | { remove: string } | string[],
   ) => Promise<unknown>;

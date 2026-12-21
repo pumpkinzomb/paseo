@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { it, expect, vi } from "vitest";
-import { windowBroker } from "./window-assist.js";
+import { windowBroker, windowImageResult } from "./window-assist.js";
 
 function fixture(timeout?: number | null) {
   const child = Object.assign(new EventEmitter(), {
@@ -19,6 +19,7 @@ it("binds one window to the requesting conversation and cancels outstanding work
   await new Promise((resolve) => setImmediate(resolve));
   child.stdout.write('{"controls":[]}\n');
   expect(await ready).toEqual({ controls: [] });
+  await expect(broker(owner, { action: "screenshot" })).rejects.toThrow(/Mac control/);
   await expect(broker({}, { action: "snapshot" })).rejects.toThrow();
   await expect(broker(owner, { action: "start" })).rejects.toThrow();
   await expect(broker(owner, { action: "press" })).rejects.toThrow();
@@ -81,4 +82,28 @@ it("a persistent conversation survives elapsed days but a disconnect stops it", 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("captures only for the desktop owner and keeps AX available on denial", async () => {
+  const { child, broker } = fixture();
+  const owner = {};
+  const ready = broker(owner, { action: "desktop" }, "a".repeat(64));
+  await new Promise((resolve) => setImmediate(resolve));
+  child.stdout.write("{}\n");
+  await ready;
+  await expect(broker({}, { action: "screenshot" })).rejects.toThrow();
+  const denied = broker(owner, { action: "screenshot" });
+  child.stdout.write('{"capture":"permission_required"}\n');
+  expect(await denied).toEqual({ capture: "permission_required" });
+  const ax = broker(owner, { action: "snapshot" });
+  child.stdout.write('{"controls":[]}\n');
+  expect(await ax).toEqual({ controls: [] });
+  const frame = broker(owner, { action: "screenshot" });
+  child.stdout.write('{"jpeg":"/9j/2Q==","width":300,"height":120}\n');
+  expect(windowImageResult(await frame)).toEqual({
+    content: [{ type: "image", mimeType: "image/jpeg", data: "/9j/2Q==" }],
+    structuredContent: { width: 300, height: 120 },
+  });
+  expect(() => windowImageResult({ jpeg: "bad" })).toThrow();
+  await broker(owner, { action: "stop" });
 });

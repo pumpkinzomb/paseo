@@ -4,6 +4,22 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const es: TranslationResources = {
+  macControl: {
+    screen: "Grabación de pantalla",
+    screenHint: "Para enviar una imagen de la ventana seleccionada al modelo. No se graba audio.",
+    setup: "Permitir accesibilidad",
+    title: "Control del Mac",
+    access: "Accesibilidad",
+    why: "Neko necesita este permiso para leer texto en pantalla, pulsar botones y escribir.",
+    open: "Abrir Ajustes del Sistema",
+    drag: "Arrastra el icono a la lista de Accesibilidad y activa Neko Agent. Si ya aparece, solo tienes que activarlo.",
+    coordinator: "Acceso del coordinador al Mac",
+    full: "Hasta que revoques el acceso, el coordinador podrá abrir apps, compartir la pantalla con el modelo, enviar mensajes y editar archivos.",
+    chat: "Hasta que revoques el acceso podrá leer chats de Claude y Duet personal, compartirlos con el modelo y enviar mensajes.",
+    allow: "Permitir",
+    revoke: "Revocar acceso",
+    error: "No se pudo verificar el acceso. Actualiza para reintentar.",
+  },
   schedules: {
     title: "Programaciones",
     active: "Activas",

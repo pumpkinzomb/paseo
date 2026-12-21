@@ -4,6 +4,22 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const ja: TranslationResources = {
+  macControl: {
+    screen: "画面収録",
+    screenHint: "選択したウインドウの画像をモデルに送るときだけ必要です。音声は録音しません。",
+    setup: "アクセシビリティを許可",
+    title: "Mac の操作",
+    access: "アクセシビリティ",
+    why: "画面の文字を読み取り、ボタンを押したり文字を入力したりするために使います。",
+    open: "システム設定を開く",
+    drag: "アイコンをアクセシビリティのリストにドラッグして Neko Agent をオンにします。リストにある場合はオンにするだけです。",
+    coordinator: "コーディネーターによる Mac の操作",
+    full: "許可を取り消すまで、アプリを開く、画面の内容をモデルに送る、メッセージを送信する、ファイルを編集する操作ができます。",
+    chat: "許可を取り消すまで、Claude と個人の Duet の会話を読み、モデルと共有し、メッセージを送信できます。",
+    allow: "許可",
+    revoke: "許可を取り消す",
+    error: "権限を確認できません。更新してください。",
+  },
   schedules: {
     title: "スケジュール",
     active: "有効",

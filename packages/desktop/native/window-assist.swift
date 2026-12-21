@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import ApplicationServices
 
 let app = NSApplication.shared
@@ -88,27 +89,81 @@ if globalControl || claudeApp {
       executable.deletingLastPathComponent().deletingLastPathComponent().path + "/")
   else { end("Launch Mac control from the installed Neko Agent daemon.") }
 }
-let permissionKey = claudeApp ? "NekoClaudeApp.v1" : "NekoDesktopControl.v1"
+let desktopKey = "NekoDesktopControl.v1"
+let claudeKey = "NekoClaudeApp.v1"
+let permissionKey = claudeApp ? claudeKey : desktopKey
 let prefs = UserDefaults(suiteName: "sh.paseo.local.desktop-control")!
 let owner = (globalControl || claudeApp) ? CommandLine.arguments[2] : ""
 let pausedKey = "NekoClaudePaused.v1"
+let pendingKey = "NekoControlRequest.v1"
+func authorized() -> Bool {
+  guard !owner.isEmpty else { return false }
+  return prefs.string(forKey: permissionKey) == owner ||
+    (claudeApp && prefs.string(forKey: desktopKey) == owner)
+}
+func pending() -> [String:String]? {
+  guard let request = prefs.dictionary(forKey: pendingKey) as? [String:String],
+    let expiry = Double(request["until"] ?? ""), expiry > Date().timeIntervalSince1970,
+    let pin = request["pin"], pin.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+    let id = request["id"], UUID(uuidString: id) != nil,
+    let scope = request["scope"], ["mac","claude"].contains(scope) else { return nil }
+  return request
+}
 let trusted = AXIsProcessTrusted()
-if resumeClaude && (!trusted || prefs.string(forKey: permissionKey) != owner || prefs.bool(forKey: pausedKey)) {
+if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access" {
+  guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath(),
+    let parent = parentExecutable(),
+    parent.deletingLastPathComponent().lastPathComponent == "MacOS",
+    parent.deletingLastPathComponent().deletingLastPathComponent() == executable.deletingLastPathComponent().deletingLastPathComponent()
+  else { end("Invalid desktop parent") }
+  let action = CommandLine.arguments[2]
+  if action == "allow" || action == "cancel" {
+    guard let req = pending(), CommandLine.arguments.count == 4,
+      req["id"] == CommandLine.arguments[3] else { end("Request changed") }
+    if action == "allow" {
+      guard trusted else { end("Accessibility required") }
+      prefs.set(req["pin"], forKey: req["scope"] == "mac" ? desktopKey : claudeKey)
+      prefs.removeObject(forKey: pausedKey)
+    }
+    prefs.removeObject(forKey: pendingKey)
+  } else if action == "revoke" {
+    for key in [desktopKey, claudeKey, pendingKey, pausedKey] { prefs.removeObject(forKey: key) }
+  } else if action != "status" { end("Unknown access action") }
+  let req = pending()
+  var captureAvailable = false
+  if #available(macOS 14.0, *) { captureAvailable = true }
+  send(["screen":captureAvailable && CGPreflightScreenCaptureAccess(),"captureAvailable":captureAvailable,"accessibility":trusted, "desktop":prefs.string(forKey:desktopKey) != nil,
+    "claude":prefs.string(forKey:claudeKey) != nil, "requestId":req?["id"] ?? "", "scope":req?["scope"] ?? ""])
+  exit(0)
+}
+if resumeClaude && (!trusted || !authorized() || prefs.bool(forKey: pausedKey)) {
   send(["paused": true])
   exit(0)
 }
 if CommandLine.arguments.contains("--status") {
-  send([
-    "accessibility": trusted,
-    "desktopEnabled": globalControl && prefs.string(forKey: permissionKey) == owner,
-  ])
+  send(["accessibility": trusted, "desktopEnabled": globalControl && authorized()])
   exit(0)
 }
-guard trusted else {
-  if globalControl || conversationOnly {
-    _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+if globalControl || claudeApp {
+  guard owner.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { end("Missing coordinator") }
+}
+let needsGrant = (globalControl || claudeApp) && !authorized()
+if !trusted || needsGrant {
+  guard !resumeClaude else { end("Permission unavailable") }
+  let id = UUID().uuidString
+  if needsGrant {
+    guard pending() == nil else { end("Mac control setup already open") }
+    prefs.set(["pin":owner,"scope":claudeApp ? "claude":"mac","id":id,
+      "until":String(Date().timeIntervalSince1970 + 72)], forKey:pendingKey)
   }
-  end("시스템 설정에서 Neko Agent 화면 도우미의 손쉬운 사용 권한을 확인해 주세요.")
+  if let url = URL(string:"paseo://settings/mac-control") { NSWorkspace.shared.open(url) }
+  // Bound only the initial setup handshake, not the grant or connection.
+  for _ in 0..<144 {
+    if AXIsProcessTrusted() && (!needsGrant || authorized()) { break }
+    if needsGrant && pending()?["id"] != id && !authorized() { end("Setup cancelled") }
+    Thread.sleep(forTimeInterval: 0.5)
+  }
+  guard AXIsProcessTrusted(), !needsGrant || authorized() else { end("Open Neko Agent settings to finish Mac control setup") }
 }
 func windowList() -> [(AXUIElement, String)] {
   var result: [(AXUIElement, String)] = []
@@ -135,31 +190,17 @@ func windowList() -> [(AXUIElement, String)] {
 }
 let canPress: Bool
 var window: AXUIElement
+let menuLanguage = Locale.preferredLanguages.first?.split(separator:"-").first.map(String.init) ?? "en"
+let stopTitle = [
+  "ko":"연결 중지", "ja":"接続を停止", "zh":"断开连接", "es":"Desconectar",
+  "fr":"Déconnecter", "pt":"Desconectar", "ar":"قطع الاتصال", "ru":"Отключить"
+][menuLanguage] ?? "Disconnect"
 var windowName = ""
 var hasWindow = false
 if globalControl || claudeApp {
-  guard owner.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
-    end("Missing coordinator")
-  }
-  if prefs.string(forKey: permissionKey) != owner {
-    if resumeClaude { end("Claude 연결 허용이 해제되었습니다.") }
-    let prompt = NSAlert()
-    prompt.messageText = "Neko Agent · 코디네이터의 Mac 전체 제어"
-    prompt.informativeText =
-      "이 Mac에서 코디네이터가 앱을 열고 창 목록과 화면 문구를 모델에 보내며, 입력과 버튼 조작으로 메시지를 전송하거나 파일을 수정할 수 있습니다. 앱을 다시 열어도 허용이 유지됩니다. 제어 표시줄에서 언제든 권한을 해제할 수 있습니다."
-    if claudeApp {
-      prompt.messageText = "Neko Agent · Claude 앱 연결"
-      prompt.informativeText = "이 코디네이터가 이 Mac의 Claude 앱에서 일반 대화와 개인 Duet을 열고, 대화 내용을 모델에 전달하고 메시지를 보낼 수 있습니다. 앱을 다시 열어도 허용이 유지됩니다. 표시줄에서 허용을 해제할 수 있습니다."
-    }
-    prompt.addButton(withTitle: "취소")
-    prompt.addButton(withTitle: "이 코디네이터에 허용")
-    app.activate(ignoringOtherApps: true)
-    guard prompt.runModal() == .alertSecondButtonReturn else { end("Mac 제어 취소") }
-    prefs.set(owner, forKey: permissionKey)
-  }
   canPress = true
   window = AXUIElementCreateSystemWide()
-  windowName = "Mac 전체 · 창 선택 대기"
+  windowName = "Mac"
   if claudeApp {
     if !resumeClaude { prefs.removeObject(forKey: pausedKey) }
     let bundle = "com.anthropic.claudefordesktop"
@@ -176,7 +217,7 @@ if globalControl || claudeApp {
       Thread.sleep(forTimeInterval: 0.1)
     }
     guard hasWindow else { end("로그인된 Claude 앱 창을 찾지 못했습니다.") }
-    windowName = "Claude · 일반 대화 및 개인 Duet"
+    windowName = "Claude · Duet"
   }
 } else {
   let dialog = NSAlert()
@@ -239,30 +280,24 @@ if globalControl || claudeApp {
 var boundChat = conversationOnly ? chatAddress(window) : nil
 if conversationOnly && boundChat == nil { end("대화가 변경되었습니다.") }
 var snapshotTitle = string(window, kAXTitleAttribute)
-let bar = NSPanel(
-  contentRect: NSRect(x: 0, y: 0, width: 480, height: 44),
-  styleMask: [.nonactivatingPanel, .titled], backing: .buffered, defer: false)
-bar.title =
-  claudeApp ? "Neko Agent · Claude 연결 중" : globalControl
-  ? "Neko Agent · Mac 전체 제어 중" : (canPress ? "Neko Agent · 창 제어 중" : "Neko Agent · 보기 전용")
-bar.level = .floating
-bar.isFloatingPanel = true
-bar.hidesOnDeactivate = false
-bar.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-let label = NSTextField(labelWithString: windowName)
-label.frame = NSRect(x: 10, y: 11, width: 280, height: 22)
-bar.contentView?.addSubview(label)
-let stop = NSButton(title: "중지", target: app, action: #selector(NSApplication.terminate(_:)))
-stop.frame = NSRect(x: 295, y: 7, width: 72, height: 30)
-bar.contentView?.addSubview(stop)
+let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+let menu = NSMenu()
+let connectionTitle = "Neko Agent"
+statusItem.button?.image = NSImage(systemSymbolName: conversationOnly ? "bubble.left.and.bubble.right" : "display", accessibilityDescription: connectionTitle)
+if statusItem.button?.image == nil { statusItem.button?.title = "N" }
+statusItem.button?.toolTip = connectionTitle
+menu.addItem(withTitle: connectionTitle, action: nil, keyEquivalent: "")
+let label = menu.addItem(withTitle: windowName, action: nil, keyEquivalent: "")
+menu.addItem(.separator())
+let stop = menu.addItem(withTitle: stopTitle, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+stop.target = app
 final class Revoke: NSObject {
   @MainActor @objc func pause() {
-    if prefs.string(forKey: permissionKey) == owner { prefs.set(true, forKey: pausedKey) }
+    if authorized() { prefs.set(true, forKey: pausedKey) }
     NSApplication.shared.terminate(nil)
   }
-  @MainActor @objc func revoke() {
-    prefs.removeObject(forKey: permissionKey)
-    NSApplication.shared.terminate(nil)
+  @MainActor @objc func settings() {
+    if let url = URL(string: "paseo://settings/mac-control") { NSWorkspace.shared.open(url) }
   }
 }
 let revoker = Revoke()
@@ -271,12 +306,10 @@ if claudeApp {
   stop.action = #selector(Revoke.pause)
 }
 if globalControl || claudeApp {
-  let revoke = NSButton(title: "허용 해제", target: revoker, action: #selector(Revoke.revoke))
-  revoke.frame = NSRect(x: 370, y: 7, width: 100, height: 30)
-  bar.contentView?.addSubview(revoke)
+  let configure = menu.addItem(withTitle: "Neko Agent…", action: #selector(Revoke.settings), keyEquivalent: "")
+  configure.target = revoker
 }
-bar.center()
-bar.orderFrontRegardless()
+statusItem.menu = menu
 let ring = NSPanel(
   contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
   defer: false)
@@ -300,7 +333,7 @@ func bounds(_ node: AXUIElement) -> CGRect? {
   return CGRect(origin: point, size: size)
 }
 func valid() -> Bool {
-  (!claudeApp || prefs.string(forKey: permissionKey) == owner) && (!conversationOnly || chatAddress(window) == boundChat)
+  (!claudeApp || authorized()) && (!conversationOnly || chatAddress(window) == boundChat)
     && attr(window, kAXRoleAttribute) as? String == kAXWindowRole
     && attr(window, kAXMinimizedAttribute) as? Bool != true
     && ((attr(window, "AXSheets") as? [AXUIElement]) ?? []).isEmpty
@@ -407,6 +440,50 @@ var refs = [String: Item]()
     }
     send(["windows": rows, "desktop": true])
   }
+  // AX references and ScreenCaptureKit IDs are different. Never guess by title alone.
+  @available(macOS 14.0, *)
+  @MainActor static func captureSelected() async {
+    guard globalControl, authorized(), hasWindow, valid(), AXIsProcessTrusted(),
+      snapshotTitle == string(window, kAXTitleAttribute),
+      let frame = bounds(window), frame.width > 0, frame.height > 0,
+      let title = attr(window, kAXTitleAttribute) as? String, !title.isEmpty
+    else { send(["capture":"select_window"]); return }
+    guard CGPreflightScreenCaptureAccess() else {
+      send(["capture":"permission_required","settings":"paseo://settings/mac-control"])
+      return
+    }
+    let selected = window
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(selected, &pid) == .success else { send(["capture":"select_window"]); return }
+    func unchanged() -> Bool {
+      authorized() && AXIsProcessTrusted() && hasWindow && valid() && CFEqual(selected,window)
+        && bounds(selected) == frame && attr(selected,kAXTitleAttribute) as? String == title
+    }
+    do {
+      let list = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly:true)
+      let matches = list.windows.filter { candidate in
+        candidate.owningApplication?.processID == pid && candidate.title == title &&
+          candidate.frame.integral == frame.integral && candidate.isOnScreen
+      }
+      guard unchanged(), matches.count == 1, let target = matches.first else {
+        send(["capture":"window_changed_or_ambiguous"]); return
+      }
+      let filter = SCContentFilter(desktopIndependentWindow:target)
+      let config = SCStreamConfiguration()
+      let scale = min(2.0, 1600 / max(frame.width,frame.height))
+      config.width = max(1,Int(frame.width * scale))
+      config.height = max(1,Int(frame.height * scale))
+      config.showsCursor = false
+      config.ignoreShadowsSingleWindow = true
+      let image = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
+      guard unchanged(), CGPreflightScreenCaptureAccess() else {
+        send(["capture":"window_changed"]); return
+      }
+      guard let bytes = NSBitmapImageRep(cgImage:image).representation(using:.jpeg,properties:[.compressionFactor:0.86]),
+        bytes.count <= 2_000_000 else { send(["capture":"encoding_failed"]); return }
+      send(["jpeg":bytes.base64EncodedString(),"width":image.width,"height":image.height])
+    } catch { send(["capture":"unavailable"]) }
+  }
   static func desktop(_ action: String, _ input: [String: String]) -> Bool {
     guard globalControl else { return false }
     if action == "windows" {
@@ -432,7 +509,7 @@ var refs = [String: Item]()
       window = selected.0
       hasWindow = true
       available.removeAll()
-      label.stringValue = selected.1
+      label.title = selected.1
       _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
       snapshot()
       return true
@@ -466,15 +543,20 @@ var refs = [String: Item]()
     return result
   }
   static func navigate(_ link: AXUIElement, to address: String) {
-    guard prefs.string(forKey: permissionKey) == owner,
+    guard authorized(),
           AXUIElementPerformAction(link, kAXPressAction as CFString) == .success
     else { end("Claude 대화 이동 실패") }
-    for _ in 0..<35 {
+    for _ in 0..<60 {
       Thread.sleep(forTimeInterval: 0.08)
-      if let url = chatAddress(window), address == "back" ? url != duetHome : url == address {
+      if let url = chatAddress(window), (address == "back" ? url != duetHome : url == address) {
         boundChat = url
         return
       }
+    }
+    // A slow sidebar transition must not discard an already verified personal conversation.
+    if let current = chatAddress(window), current == duetHome {
+      boundChat = current
+      return
     }
     end("Claude 대화 주소를 확인할 수 없습니다.")
   }
@@ -487,7 +569,7 @@ var refs = [String: Item]()
     let returning = current == duetHome && chats.isEmpty
     if returning, let back = links.first(where: { $0.1 == "back" }) {
       navigate(back.0, to: "back")
-      for _ in 0..<12 {
+      for _ in 0..<(boundChat == duetHome ? 0 : 12) {
         links = sidebar()
         if links.contains(where: { $0.1.contains("/chat/") }) { break }
         Thread.sleep(forTimeInterval: 0.1)
@@ -533,7 +615,7 @@ var refs = [String: Item]()
     guard let input = try? JSONDecoder().decode([String: String].self, from: Data(line.utf8)),
       let action = input["action"]
     else { end("Invalid request") }
-    if (globalControl || claudeApp) && prefs.string(forKey: permissionKey) != owner { end("Mac 제어 허용이 해제되었습니다.") }
+    if (globalControl || claudeApp) && !authorized() { end("Mac 제어 허용이 해제되었습니다.") }
     if claudeApp && action == "stop" {
       prefs.set(true, forKey: pausedKey)
       send(["stopped": true])
@@ -542,6 +624,12 @@ var refs = [String: Item]()
     if claudeApp && prefs.bool(forKey: pausedKey) { end("Claude 연결이 중지되었습니다.") }
     if claudeApp && action == "windows" { indexClaude(); return }
     if claudeApp && action == "select" { chooseClaude(input["ref"] ?? ""); return }
+    if action == "screenshot" {
+      guard globalControl else { send(["capture":"desktop_required"]); return }
+      if #available(macOS 14.0, *) { Task { @MainActor in await captureSelected() } }
+      else { send(["capture":"requires_macos_14"]) }
+      return
+    }
     if desktop(action, input) { return }
     if action == "snapshot" {
       snapshot()
@@ -621,7 +709,7 @@ var refs = [String: Item]()
 Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
   DispatchQueue.main.async {
     if claudeApp && (prefs.bool(forKey: pausedKey) || attr(window, kAXRoleAttribute) == nil) { exit(0) }
-    if (globalControl || claudeApp) ? prefs.string(forKey: permissionKey) != owner : !valid() { exit(0) }
+    if (globalControl || claudeApp) ? !authorized() : !valid() { exit(0) }
   }
 }
 if !conversationOnly {

@@ -85,6 +85,9 @@ import { Switch } from "@/components/ui/switch";
 import { CommunityLinks } from "@/components/community-links";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { MacControlSection } from "@/desktop/components/mac-control-section";
+import { isElectronRuntimeMac } from "@/desktop/host";
+import MousePointer2 from "lucide-react-native/icons/mouse-pointer-2";
 import { DesktopPermissionsSection } from "@/desktop/components/desktop-permissions-section";
 import { NotificationsSection } from "@/components/settings/notifications-section";
 import { BrowserDataSection } from "@/desktop/browser/settings/browser-data-section";
@@ -214,6 +217,13 @@ const SIDEBAR_SECTION_ITEMS: SidebarSectionItem[] = [
     Content: KeyboardShortcutsSection,
   },
   {
+    id: "mac-control",
+    labelKey: "macControl.title",
+    icon: MousePointer2,
+    Content: MacControlSection,
+    desktopOnly: true,
+  },
+  {
     id: "notifications",
     labelKey: "settings.sections.notifications",
     icon: Bell,
@@ -226,6 +236,7 @@ function isSectionAvailable(
   isDesktopApp: boolean,
   hardwareKeyboardPresent: boolean,
 ): boolean {
+  if (item.id === "mac-control" && !isElectronRuntimeMac()) return false;
   if (item.hardwareKeyboardOnly && !hardwareKeyboardPresent) return false;
   return (!item.desktopOnly || isDesktopApp) && (!item.webOnly || isWeb);
 }
