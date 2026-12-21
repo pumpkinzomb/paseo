@@ -210,12 +210,27 @@ export async function buildManagedProductionInputs({
     [manager, desktopMain, root, {}, "desktop-main"],
   ];
   const build = async (launchEnv) => {
-    for (const [program, args, cwd, extraEnv, stage] of steps)
-      await command(program, args, {
-        cwd,
-        env: { ...launchEnv, ...extraEnv },
-        logFile: path.join(diagnostics ?? logDir, `${stage}.log`),
-      });
+    for (const [program, args, cwd, extraEnv, stage] of steps) {
+      // Fixtures must not inherit the lab Git root. Long paths also exceed
+      // macOS Unix socket limits for the Codex transport contract.
+      const scratch =
+        stage === "agent-regressions" && process.platform === "darwin"
+          ? await fs.mkdtemp("/private/tmp/neko-regression-")
+          : null;
+      try {
+        await command(program, args, {
+          cwd,
+          env: {
+            ...launchEnv,
+            ...extraEnv,
+            ...(scratch && { TMPDIR: scratch, TMP: scratch, TEMP: scratch }),
+          },
+          logFile: path.join(diagnostics ?? logDir, `${stage}.log`),
+        });
+      } finally {
+        if (scratch) await fs.rm(scratch, { recursive: true, force: true });
+      }
+    }
   };
   if (manager === "pnpm") await withPinnedReleasePnpm({ root, tempDirectory: temp, env }, build);
   else await build(env);
