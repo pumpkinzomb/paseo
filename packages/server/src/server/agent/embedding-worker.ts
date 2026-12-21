@@ -4,11 +4,9 @@ import { Tokenizer } from "@huggingface/tokenizers";
 import { env, InferenceSession, Tensor } from "onnxruntime-web";
 
 const asset = (name: string) => readFile(new URL(name, import.meta.url));
-async function loadCrossEncoder() {
-  const tokenizer = new Tokenizer(
-    JSON.parse((await asset("cross/tokenizer.json")).toString()),
-    JSON.parse((await asset("cross/tokenizer_config.json")).toString()),
-  );
+// Both pinned models share vocabulary, normalization, segmentation and special tokens.
+// Pair windows are bounded explicitly below, so padding and truncation settings are unused.
+async function loadCrossEncoder(tokenizer: Tokenizer) {
   const session = await InferenceSession.create(await asset("cross/model_qint8_arm64.onnx"), {
     executionProviders: ["wasm"],
   });
@@ -67,7 +65,7 @@ async function start() {
       const scores = new Float32Array(request.passages.length);
       try {
         if (disableCross) throw Error("Cross-encoder unavailable");
-        cross ??= await loadCrossEncoder();
+        cross ??= await loadCrossEncoder(tokenizer);
         for (const [i, passage] of request.passages.entries())
           scores[i] = await cross(request.query, passage);
         parentPort?.postMessage([scores], []);

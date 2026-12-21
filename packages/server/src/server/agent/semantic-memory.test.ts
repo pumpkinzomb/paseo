@@ -155,3 +155,12 @@ test.runIf(worker)(
   },
   15000,
 );
+
+test("catalog synchronization alone never starts inference", async () => {
+  const model = { embed: vi.fn(async () => null), warm: vi.fn() };
+  const { save, catalog } = await setup(model);
+  await save("test first");
+  catalog.projects([{ project: "project", id: "one", approvedAt: 1 }]);
+  expect(model.warm).not.toHaveBeenCalled();
+  expect(model.embed).not.toHaveBeenCalled();
+});

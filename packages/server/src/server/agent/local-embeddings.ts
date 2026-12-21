@@ -6,7 +6,6 @@ export interface Embedder {
   embed(texts: string[]): Promise<Float32Array[] | null>;
   rerank?(query: string, passages: string[]): Promise<Float32Array | null>;
   close?(): void;
-  warm?(): void;
 }
 export function packagedEmbedder(warn: () => void) {
   const resources = "resourcesPath" in process ? process.resourcesPath : null;
@@ -25,15 +24,6 @@ export class LocalEmbeddings implements Embedder {
     private readonly path: string,
     private readonly warn: () => void,
   ) {}
-  warm() {
-    if (this.worker || this.closed || Date.now() < this.retryAt) return;
-    try {
-      this.worker = this.start();
-      this.idle = setTimeout(() => this.dispose(), 120000).unref();
-    } catch {
-      this.failed();
-    }
-  }
   async embed(texts: string[]) {
     return texts.length ? this.infer(texts) : null;
   }

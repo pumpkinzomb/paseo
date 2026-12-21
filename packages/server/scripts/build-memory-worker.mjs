@@ -1,8 +1,8 @@
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { mkdir, readFile, writeFile, copyFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readFile, writeFile, copyFile, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const root = dirname(fileURLToPath(import.meta.url));
@@ -15,9 +15,8 @@ const files = {
 };
 const crossRepo = "https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1";
 const crossRevision = "1427fd652930e4ba29e8149678df786c240d8825";
+// This pinned XLM-R pair model uses the embedding tokenizer's identical vocabulary.
 const crossFiles = {
-  "tokenizer_config.json": "e7fbfbfa6347b4e414c1cee50d142e2c2f9a895dad68b068ae83a8b564c3837e",
-  "tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
   "model_qint8_arm64.onnx": "1825907d6c1a9001ff78124780bbde20a614a8c3df3b63409cf3c72c6fe5c8b4",
 };
 function matches(bytes, hash) {
@@ -42,6 +41,12 @@ export async function prepareMemoryWorker(dir) {
   await mkdir(dir, { recursive: true });
   for (const [name, hash] of Object.entries(files)) await asset(dir, name, hash);
   await mkdir(join(dir, "cross"), { recursive: true });
+  if (
+    !process.env.NEKO_MEMORY_MODEL_DIR ||
+    resolve(process.env.NEKO_MEMORY_MODEL_DIR) !== resolve(dir)
+  )
+    for (const obsolete of ["tokenizer.json", "tokenizer_config.json"])
+      await rm(join(dir, "cross", obsolete), { force: true });
   for (const [name, hash] of Object.entries(crossFiles))
     await asset(dir, name, hash, "cross", crossRepo, crossRevision);
   await build({

@@ -153,7 +153,7 @@ export class LocalMemoryCatalog {
       this.warn();
       return undefined;
     });
-    const limit = project === null ? 2200 : 3000;
+    const limit = project === null ? 350 : 3000;
     const start = performance.now();
     const base = await boundedRecall(work, limit);
     const remaining = Math.min(1000, limit - (performance.now() - start));
@@ -163,7 +163,6 @@ export class LocalMemoryCatalog {
   }
 
   personal(snapshot: OwnerMemorySnapshot) {
-    if (snapshot.enabled && snapshot.entries.length) this.model?.warm?.();
     return this.sync(
       "personal",
       snapshot.entries.map((entry) => ({
@@ -176,12 +175,7 @@ export class LocalMemoryCatalog {
     );
   }
 
-  private checkedProjectWarmup = false;
   projects(entries: { project: string; id: string; approvedAt: number }[]) {
-    if (entries.length && !this.checkedProjectWarmup) {
-      this.model?.warm?.();
-      this.checkedProjectWarmup = true;
-    }
     return this.sync(
       "project",
       entries.map((entry) => ({
