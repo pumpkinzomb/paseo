@@ -928,6 +928,9 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       }),
     managementAssignmentCurrent,
     async resolveManagementAssignment(leadAgentId, id) {
+      // accept() checkpoints asynchronously. Wait for already queued writes and
+      // their activation before checking pins, never for a future provider ack.
+      await mutations;
       const pins = currentManagementPins(leadAgentId);
       const pin = pins.length === 1 && pins[0]!.id === id ? pins[0]! : null;
       return pin && (await managementAssignmentCurrent(pin)) ? { ...pin } : null;

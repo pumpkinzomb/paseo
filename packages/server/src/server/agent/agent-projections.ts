@@ -121,7 +121,7 @@ export function toStoredAgentRecord(
     ),
     ...projectSessionMetrics(agent.sessionMetrics),
     lastError: agent.lastError ?? undefined,
-    ...(agent.lastSettledTurnId ? { lastSettledTurnId: agent.lastSettledTurnId } : {}),
+    ...settlementFields(agent),
     requiresAttention: agent.attention.requiresAttention,
     attentionReason: agent.attention.requiresAttention ? agent.attention.attentionReason : null,
     attentionTimestamp: agent.attention.requiresAttention
@@ -178,6 +178,7 @@ export function toAgentPayload(
     ...(runtimeInfo ? { runtimeInfo } : {}),
     createdAt: agent.createdAt.toISOString(),
     updatedAt: agent.updatedAt.toISOString(),
+    ...settlementFields(agent),
     lastUserMessageAt: agent.lastUserMessageAt ? agent.lastUserMessageAt.toISOString() : null,
     ...projectAgentStatusAndTurn(agent),
     ...(agent.avatarExpression !== undefined ? { avatarExpression: agent.avatarExpression } : {}),
@@ -351,6 +352,7 @@ export function buildStoredAgentPayload(
     ...(runtimeInfo ? { runtimeInfo } : {}),
     createdAt: createdAt.toISOString(),
     updatedAt: updatedAt.toISOString(),
+    ...settlementFields(record),
     lastUserMessageAt: lastUserMessageAt ? lastUserMessageAt.toISOString() : null,
     status: record.lastStatus,
     ...visibleStoredActivity(record, { backgroundWork, waitingOn, localWaitingOn }),
@@ -721,4 +723,17 @@ function sanitizeRuntimeInfo(
     sanitized.extra = extra;
   }
   return sanitized;
+}
+
+function settlementFields(source: {
+  lastSettledTurnId?: string | null;
+  lastSettledNotificationSource?: string;
+}) {
+  if (!source.lastSettledTurnId) return {};
+  return {
+    lastSettledTurnId: source.lastSettledTurnId,
+    ...(source.lastSettledNotificationSource
+      ? { lastSettledNotificationSource: source.lastSettledNotificationSource }
+      : {}),
+  };
 }

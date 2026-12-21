@@ -1,12 +1,20 @@
 # Neko Agent personal memory
 
-Personal memory is separate from the Lead persona, ordinary chat history, and project retrospectives. A native owner can open **Lead identity → Personal memory** on a host, review a note and its source, add or edit a note by name, remove it, or pause recall. In a private home Lead conversation, `/memory save reply style = Give a short summary first` saves the preference explicitly. `/memory` shows the syntax. In a private home Lead chat, repeated preferences matching a supported pattern become candidates. Compaction or retrospective review can save a confirmed preference. The candidate contains a canonical preference, not the original message. Other agents’ messages are excluded.
+The coordinator uses the host's shared owner memory. Each other lead uses a separate notebook keyed by the original conversation segment across provider handoffs. Lead identity opens the host notebook. The composer brain opens the current notebook and its recent timeline. Only coordinator settings offer proactive follow-up. Direct native owner access is required. Workers, forwarded messages and tool output cannot teach this store.
+
+Repeated recognizable preferences from two distinct messages can be consolidated immediately. Candidates expire after 14 days. Supported repeated first-person statements include names, occupations, cities and hobbies. Authentication statements can only teach a recognized storage class and a requirement to ask before use. This is a heuristic filter, never a credential vault. Explicit `/memory save style = Give a short summary first` saves immediately. Turning off a notebook pauses its capture and recall. Existing host notes stay in the coordinator notebook. Old messages are never automatically promoted to owner preferences.
+
+The history panel projects recent eligible plain user requests in up to six 30-minute groups from the existing timeline, reading at most 120 matching events per segment across the latest eight segments. This is an on-demand view, with no additional model calls or raw history copy. The latest five confirmed successful compactions show available summary excerpts or clearly labeled preceding requests. A Neko handoff checkpoint is separate. History is not a reconstruction of the model's hidden state.
 
 Desktop reads the local owner endpoint from `daemon status --home`. A missing endpoint can leave ordinary chat working over TCP while both personal memory capture and lookup are unavailable. Check the connection before interpreting an empty list.
 
-The current version is intentionally host-local and direct-native-owner only. It works across providers in that host's personal home Leads. Project Leads, workers, bridged clients, and unverified callers never receive the memory snapshot. Installing the feature does not import past chats or sync notes to other hosts. Keep passwords and tokens out. Removing a note stops future recall from this store; it does not erase a snapshot already sent to a model or retained in provider history.
+## Evidence-based consolidation inside a lead turn
 
-The memory store performs no polling, model summarization or transcript scans. The [coordinator brief](neko-coordinator.md) separately offers an opt-in review of recent messages for dated commitments. One daemon loads the small bounded store lazily and retains it in memory. Writes are atomic; editor revisions prevent a stale client from overwriting a newer edit. Only a bounded, relevance-ranked current snapshot is added to a direct user turn. Memory describes preferences, not permissions or standing approval. The chat timeline displays a redacted receipt for explicit save commands, not the private text.
+Each notebook stages up to 16 distinct, eligible owner statements locally, retaining only references for recovery from the original timeline. Evidence expires after 14 days. The local embedding worker retrieves related statements and earlier observations. The pair model reranks a short list. Shared terms provide a fallback when the worker is absent. Ranking begins during an existing turn. Dispatch waits at most 150 ms for synthesis and leaves slow results for another owner turn.
+
+An active lead can receive a short-lived request inside its private memory context. The same model can call `consolidate_own_memory` once to create, refine, correct or skip one observation. This may add input and output tokens and a tool round trip to an existing turn. No scheduled inference, new agent or provider fallback is started. Each notebook offers at most one batch per five minutes. A provider can skip the request.
+
+The server checks the bound caller, live owner connection, revision, source indices, credential indicators, quantity changes and relevance. A correction requires an explicit change in the latest source. Only previously inferred notes with ledger evidence may be revised. Manual notes stay protected. The ledger keeps references and earlier versions for review and restore. Relevance and phrase checks are heuristics and do not prove entailment. New features are covered in the owner memory daemon and memory intelligence suites.
 
 ## Local memory and project search
 
@@ -33,7 +41,7 @@ To test the real model, call `prepareMemoryWorker(outputDirectory)` from `packag
 
 ## Automatic synthesis and correction
 
-Personal memory uses the existing compaction and retrospective triggers. Only supported durable signals are eligible. A local rule combines evidence across build, deployment, installation and update contexts and limits claims to the observed stages. Two separate sessions or observations separated by 20 minutes support a first inference. Changing it requires three consistent new sources spanning multiple sessions or a day. Conflicting variants defer synthesis. Confidence measures support, not a probability.
+Personal memory reviews fresh evidence at message admission and also supports compaction and retrospective triggers. Only supported durable signals are eligible. A local rule combines evidence across build, deployment, installation and update contexts and limits claims to the observed stages. Two distinct preference messages support a first inference. Ordinary repeated subjects require three distinct messages spanning at least 20 minutes. Each notebook keeps at most eight automatic topic notes. A bounded window holds fingerprints and references for up to 120 qualifying messages. Topic matching uses normalized nouns and known bilingual aliases. A topic indicates prior discussion only. The prompt includes at most two topics with lexical or semantic relevance. Recency alone is insufficient. Changing it requires three consistent new sources spanning multiple sessions or a day. Conflicting variants defer synthesis. Confidence measures support, not a probability.
 
 The private SQLite ledger records up to twelve evidence references and five versions of each inferred preference. It contains the generated preference text, timestamps and source IDs. No original dialogue is stored there. In a native personal Lead, `/memory restore Reply length` restores the previous automatic value as a manually maintained preference. Manual edits and deletions retire inference history. Editing or deleting an entry remains available under Lead identity.
 
@@ -41,7 +49,23 @@ Project search computes recurring phrases from active approved notes with indepe
 
 ## Release checks
 
-- Save a note and verify the same host's fresh Codex and Claude home Leads get the same current note.
+- Verify a coordinator note follows a Codex-to-Claude handoff. Confirm a separate lead never receives the note and retains its own notebook after restart.
 - Confirm uncredentialed clients and project Leads never get it; delete or pause and confirm new turns receive no prior note from the store.
 - Measure duplicate status work separately from memory: one update-status in-flight request and one timer per desktop renderer, regardless of the number of subscribed project rows.
 - Before claiming an app-level performance improvement, compare idle renderer CPU/RSS, update IPC count, wake/reconnect latency, and elapsed quit time on real builds and representative projects. The IPC regression test is not a measurement of overall CPU.
+
+## Inspecting and recovering memories
+
+Open the conversation memory panel to see the most recent confirmation, distinct message count and up to four related notes. Links use shared evidence or overlapping terms within one notebook. Three or more confirmations spanning two agent IDs or at least one day qualify as strong. After 90 days automatic observations are marked for confirmation and ranked lower. Explicit entries retain their priority.
+
+History review runs only on request. It reads up to 3,000 events across the last eight segments in batches of 64. Only short, confirmed direct owner messages qualify for drafts. Repeated conflicting variants are skipped. Topic suggestions need three different messages spanning at least 20 minutes. Review returns up to 12 editable candidates. Saving a selection is a separate owner action. Removing a memory or toggling the notebook advances the history cutoff. Older notebooks without a cutoff use the last change time if already edited.
+
+Answer checks compare questions about a single known attribute with subsequent answer text. The counts indicate visible agreement, possible numeric conflict or insufficient evidence. They cannot establish causal use of memory or factual correctness. Review makes no provider calls. The regression suite covers notebook isolation, evidence refresh, scoped recovery, toggle boundaries and answer diagnostics.
+
+## Coordinator lookup across notebooks
+
+Only a native owner request for the coordinator can aggregate other active lead notebooks. The owner's local lookup endpoint returns one host's results. The SSH helper verifies the exact destination server ID, forces local-only reads and returns only the projected hits. Connections expire after 60 seconds of inactivity. Automatic lookup waits up to 540 ms for each host in parallel. Manual lookup allows up to 6.2 seconds and reports unavailable hosts. Only verified SSH connections to the default daemon are eligible. Refresh the CLI and daemon on both devices. At most 15 remote hosts are searched concurrently.
+
+The search enumerates current conversation anchors and indexed scopes. It reads enabled saved notes rather than replaying the timeline. All eligible notes participate in lexical matching. A shortlist of up to 24 per device is ranked with a single batched local embedding lookup that reuses versioned vectors. If the model is cold or slow, lexical matches are still usable. Manual browsing skips embeddings, returns 12 items per host per page, and never enters the model prompt. Automatic retrieval does not run for forwarded messages, attachments, slash commands or empty search terms. It includes up to three distinct source-labelled references inside the existing memory character allowance. Character limits are not tokenizer counts.
+
+Regression coverage lives in connected-hosts/memory-search.test.ts, daemon-e2e/owner-memory.e2e.test.ts, the CLI delegation tests and the sidebar lead identity browser tests. Verify the real SSH route separately after deploying both ends.

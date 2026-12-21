@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
     schedules: [{ id: "p1", status: "paused", name: "P1", health: "repeated_slot" }],
   })),
   manageOwnerMemory: vi.fn(),
+  manageExternalAgents: vi.fn(),
   getDefaultAssistantConversation: vi.fn(),
   onNavigate: vi.fn(),
 }));
@@ -61,8 +62,15 @@ vi.mock("@/default-assistant/conversation-navigation", () => ({
 vi.mock("@/project-leads/use-remote-roster", () => ({ useRemoteRoster: () => [] }));
 vi.mock("./sidebar-lead-identity", () => ({ HostIdentity: () => <div>memory</div> }));
 vi.mock("@/components/adaptive-modal-sheet", () => ({
+  FULL_SHEET_SNAP_POINTS: ["100%"],
   AdaptiveModalSheet: ({ children }: { children: ReactNode }) => <section>{children}</section>,
 }));
+vi.mock("@/components/ui/form-field", () => ({
+  Field: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  FormTextInput: () => <input />,
+}));
+vi.mock("@/utils/open-external-url", () => ({ openExternalUrl: vi.fn() }));
+vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: vi.fn() }));
 vi.mock("@/components/ui/density-icon", () => ({ DensityIcon: () => null }));
 vi.mock("@/components/ui/button", () => ({
   Button: ({
@@ -349,4 +357,21 @@ it("selects two Google accounts on Windows without invoking EventKit or reading 
   await waitFor(() => expect(screen.queryByText("Design review")).toBeNull());
   expect(state.mac).not.toHaveBeenCalled();
   expect(state.google).toHaveBeenCalledTimes(3);
+});
+
+it("opens registered external agents on the pinned host without sending a prompt", async () => {
+  state.saved = pin;
+  state.manageExternalAgents.mockResolvedValue({
+    targets: [{ name: "Studio", id: "a", provider: "codex", address: "thread", sender: "" }],
+    messages: [
+      { id: "x", target: "a", text: "Build preview", state: "unknown", reply: "", created: 1 },
+    ],
+  });
+  mount();
+  fireEvent.click(await screen.findByTestId("coordinator-settings"));
+  fireEvent.click(await screen.findByText("defaultAssistant.external.title"));
+  expect(await screen.findByText("Studio · Codex")).toBeTruthy();
+  expect(await screen.findByText(/defaultAssistant.external.unknown/)).toBeTruthy();
+  expect(state.manageExternalAgents.mock.calls).toEqual([[{ kind: "list" }]]);
+  expect(state.open).not.toHaveBeenCalled();
 });

@@ -1577,7 +1577,19 @@ test("pnpm lock entries pin npm registry packages by content integrity", () => {
   );
   const entries = Object.entries(lock.packages ?? {});
   assert.ok(entries.length > 0);
+  // The protocol compiler is a pinned upstream GitHub release. Validate
+  // its exact artifact and digest instead of allowing arbitrary GitHub sources.
+  const compiler =
+    "https://github.com/getpaseo/zod-aot/releases/download/v0.21.9-paseo.1/zod-aot-0.21.9-paseo.1.tgz";
   for (const [name, entry] of entries) {
+    if (name === `zod-aot@${compiler}`) {
+      assert.deepEqual(entry.resolution, {
+        tarball: compiler,
+        integrity:
+          "sha512-+Ohrpy4hVcBJZEt3nYX9s7weJxbPPh+KQ/9u0up3uRPU0sabr2vTNvhliVP+Mt1NFf4s7tWzTq2IsCCSIFByvg==",
+      });
+      continue;
+    }
     const { integrity, tarball, ...extra } = entry.resolution ?? {};
     assert.match(integrity, /^sha(?:1|256|384|512)-[A-Za-z0-9+/]+=*$/, name);
     assert.deepEqual(extra, {}, name);

@@ -106,6 +106,7 @@ describe("notificationOnly tracking", () => {
     runs.settleForegroundStart(run, { status: "started", turnId: undefined });
     runs.settleTerminalRun("b", undefined, "synthetic-turn-1");
 
+    expect(runs.singleNotificationSource("b", "synthetic-turn-1")).toBe("a");
     expect(runs.wasTurnTriggeredOnlyByNotificationFrom("b", "synthetic-turn-1", "a")).toBe(true);
     expect(runs.wasTurnTriggeredOnlyByNotificationFrom("b", "synthetic-turn-1", "c")).toBe(false);
   });
@@ -120,6 +121,7 @@ describe("notificationOnly tracking", () => {
     runs.settleForegroundStart(run, { status: "started", turnId: "turn-multi" });
     runs.settleTerminalRun("t", "turn-multi");
 
+    expect(runs.singleNotificationSource("t", "turn-multi")).toBeUndefined();
     expect(runs.wasTurnTriggeredOnlyByNotificationFrom("t", "turn-multi", "s")).toBe(false);
     expect(runs.wasTurnTriggeredOnlyByNotificationFrom("t", "turn-multi", "x")).toBe(false);
   });

@@ -429,6 +429,46 @@ describe("AgentSubscriptions durable lifecycle", () => {
     expect(subs.awaitedCount("parent")).toBe(0);
   });
 
+  test("reassigning a worker moves the automatic watch once without replay or losing peers", async () => {
+    const h = createHarness();
+    const subs = h.makeSubscriptions();
+    activeInstances.push(subs);
+    await subs.start();
+    await subs.subscribe({
+      subscriberAgentId: "parent",
+      targetAgentId: "child",
+      boundToParent: true,
+    });
+    await subs.subscribe({ subscriberAgentId: "peer", targetAgentId: "child" });
+    h.localInfos.set("child", {
+      status: "idle",
+      waitingOn: 0,
+      archived: false,
+      lastSettledTurnId: "before",
+    });
+    await subs.onAgentParentChanged("child", "a");
+    await subs.onAgentParentChanged("child", "a");
+    expect((await h.store.list()).map((x) => x.subscriberAgentId).sort()).toEqual(["a", "peer"]);
+    await vi.waitFor(() => h.streamFor("a", "child"));
+    const stream = h.streamFor("a", "child");
+    for (const id of ["before", "after"]) {
+      stream.push({
+        kind: "outcome",
+        status: "idle",
+        final: makeChildSnapshot("child", "a"),
+        turnId: id,
+        lastMessage: id,
+        error: null,
+        ...(id === "before" ? { fromInitial: true as const } : {}),
+      });
+    }
+    await vi.waitFor(() => expect(h.delivered).toHaveLength(1));
+    expect(h.delivered[0]?.recipientId).toBe("a");
+    expect(h.delivered[0]?.text).toContain("after");
+    await subs.onAgentParentChanged("child");
+    expect((await h.store.list()).map((x) => x.subscriberAgentId)).toEqual(["peer"]);
+  });
+
   test("human detach eagerly removes boundToParent subscriptions while preserving explicit peer subscriptions", async () => {
     const h = createHarness();
     const subs = h.makeSubscriptions();
@@ -451,7 +491,7 @@ describe("AgentSubscriptions durable lifecycle", () => {
     expect(subs.awaitedCount("parent")).toBe(1);
     expect(subs.awaitedCount("peer")).toBe(1);
 
-    await subs.onAgentDetached("child");
+    await subs.onAgentParentChanged("child");
 
     expect(subs.isSubscribed({ subscriberAgentId: "parent", targetAgentId: "child" })).toBe(false);
     expect(subs.awaitedCount("parent")).toBe(0);
@@ -929,11 +969,11 @@ describe("AgentSubscriptions durable lifecycle", () => {
     });
     expect(resubscribed.boundToParent).toBe(true);
 
-    await subs.onAgentDetached("child");
+    await subs.onAgentParentChanged("child");
     expect(subs.isSubscribed({ subscriberAgentId: "parent", targetAgentId: "child" })).toBe(false);
   });
 
-  test("remote finish uses consistent updatedAt token across live completion and restart without replaying", async () => {
+  test("remote finish ignores metadata-only updates from older hosts across restarts", async () => {
     const h = createHarness();
     const first = h.makeSubscriptions();
     activeInstances.push(first);
@@ -959,7 +999,7 @@ describe("AgentSubscriptions durable lifecycle", () => {
     await first.close();
     activeInstances.pop();
 
-    // Restart: recovered initial snapshot has no provider turnId, only updatedAt -> must NOT replay!
+    // Restart: recovered initial snapshot has no provider turnId, only a changed updatedAt -> must NOT replay!
     const second = h.makeSubscriptions();
     activeInstances.push(second);
     await second.start();
@@ -967,7 +1007,11 @@ describe("AgentSubscriptions durable lifecycle", () => {
     h.streamFor("parent", "remote-child", "srv_remote").push({
       kind: "outcome",
       status: "idle",
-      final: makeSnapshot("remote-child", { status: "idle", waitingOn: 0, updatedAt: settledAt }),
+      final: makeSnapshot("remote-child", {
+        status: "idle",
+        waitingOn: 0,
+        updatedAt: "2026-12-21T04:20:22.911Z",
+      }),
       lastMessage: "Remote Turn 1 done",
       error: null,
       fromInitial: true,
@@ -975,6 +1019,78 @@ describe("AgentSubscriptions durable lifecycle", () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(h.delivered).toHaveLength(1);
   });
+
+  test.each(["idle", "error"] as const)(
+    "remote %s recovery baselines legacy timestamps and catches up a new turn only once",
+    async (status) => {
+      const h = createHarness();
+      const subs = h.makeSubscriptions();
+      activeInstances.push(subs);
+      await subs.start();
+      await subs.subscribe({
+        subscriberAgentId: "parent",
+        targetAgentId: "remote-child",
+        targetServerId: "srv_remote",
+        initialSettledTurnId: "remote:2026-12-21T02:02:33.781Z",
+      });
+      await vi.waitFor(() => h.streamFor("parent", "remote-child", "srv_remote"));
+      const stream = h.streamFor("parent", "remote-child", "srv_remote");
+      for (const [index, id] of ["old", "old", "new", "new"].entries()) {
+        stream.push({
+          kind: "outcome",
+          status,
+          final: makeSnapshot("remote-child", {
+            status,
+            lastSettledTurnId: id,
+            updatedAt: new Date(index * 1000).toISOString(),
+          }),
+          lastMessage: id,
+          error: status === "error" ? "failed" : null,
+          fromInitial: true,
+        });
+      }
+      await vi.waitFor(() => expect(h.delivered).toHaveLength(1));
+      expect(h.delivered[0]?.messageId).toContain("remote-turn:new");
+      await subs.close();
+      activeInstances.pop();
+      expect(h.delivered).toHaveLength(1);
+    },
+  );
+
+  test.each(["idle", "error"] as const)(
+    "remote %s from a notification-only turn cannot wake the sender again",
+    async (status) => {
+      const h = createHarness();
+      const subs = h.makeSubscriptions();
+      activeInstances.push(subs);
+      await subs.start();
+      await subs.subscribe({
+        subscriberAgentId: "parent",
+        targetAgentId: "remote-child",
+        targetServerId: "srv_remote",
+        initiallyActive: true,
+        awaitingInitialRun: true,
+      });
+      await vi.waitFor(() => h.streamFor("parent", "remote-child", "srv_remote"));
+      const stream = h.streamFor("parent", "remote-child", "srv_remote");
+      for (const id of ["echo", "real"]) {
+        stream.push({
+          kind: "outcome",
+          status,
+          final: makeSnapshot("remote-child", {
+            status,
+            lastSettledTurnId: id,
+            lastSettledNotificationSource: id === "echo" ? "parent" : undefined,
+          }),
+          fromInitial: true,
+          error: status === "error" ? "failed" : null,
+          lastMessage: id,
+        });
+      }
+      await vi.waitFor(() => expect(h.delivered).toHaveLength(1));
+      expect(h.delivered[0]?.messageId).toContain("remote-turn:real");
+    },
+  );
 
   test("retries the same event when notification delivery throws transiently instead of dropping it", async () => {
     let attempts = 0;

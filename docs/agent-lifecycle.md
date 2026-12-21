@@ -210,8 +210,14 @@ Agent lifecycle subscriptions have their own daemon-owned lifetime in `$PASEO_HO
 across turns and daemon restarts until explicitly removed via `unsubscribe_agent`, deleted on
 detachment (when `boundToParent: true`), or cleared when the subscriber or target is archived or
 deleted (or a remote host registration is removed). Unloading an idle runtime (`closeAgent`) keeps
-subscriptions intact. On first start after upgrade, any legacy `$PASEO_HOME/finish-subscriptions.json`
-is migrated into SQLite and renamed to `.migrated`.
+subscriptions intact. Ordinary prompts reuse an existing lifecycle subscription for completion
+delivery. Tracked management assignments retain their separate receipts. Only the one-shot
+follow service owns `$PASEO_HOME/finish-subscriptions.json`, including remote prompts without a message ID.
+An explicit worker reassignment moves the automatic watch to the new local parent at the
+current settled turn. Promotion and detach clear the automatic watch. Model and provider switches
+keep the session ID, parent labels and completion cursor.
+Remote recovery compares settled turn IDs. With an older timestamp cursor or a peer lacking
+turn IDs, an idle reconnect establishes a baseline silently. Metadata changes never prove a new turn.
 
 Bootstrap restores subscriptions after repairing stale running records to `closed` and before opening
 ingress. Restart reconciliation checks `lastNotifiedTurnId` so an already-reported settled turn does

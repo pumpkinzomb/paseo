@@ -20,9 +20,10 @@ export function recordInference(
 ) {
   db.write((sql) => {
     sql.run(
-      `INSERT OR IGNORE INTO local_memory_inferences(record_id,version,evidence,confidence,observation)
+      `INSERT INTO local_memory_inferences(record_id,version,evidence,confidence,observation)
  SELECT id,version,?,?,? FROM local_memory_records WHERE kind='personal' AND locator=? AND fingerprint=?
- AND user_id=(SELECT user_id FROM local_memory_profile WHERE singleton=1) AND deleted_at IS NULL`,
+ AND user_id=(SELECT user_id FROM local_memory_profile WHERE singleton=1) AND deleted_at IS NULL
+ ON CONFLICT(record_id,version) DO UPDATE SET evidence=excluded.evidence,confidence=excluded.confidence`,
       JSON.stringify(inference.evidence),
       inference.confidence,
       text,

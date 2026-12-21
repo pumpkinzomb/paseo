@@ -17,7 +17,6 @@ import {
 } from "./internal/notification.js";
 import type { SubscriptionObservationEvent } from "./internal/observation-buffer.js";
 import { createReportTracker, type ReportTracker } from "./internal/report-tracker.js";
-import { migrateLegacyFinishSubscriptions } from "./internal/sqlite-store.js";
 import type { AgentSubscription, AgentSubscriptionStore } from "./store.js";
 
 export type {
@@ -28,7 +27,6 @@ export type {
 export {
   agentSubscriptionsSchema,
   createSqliteAgentSubscriptionStore,
-  migrateLegacyFinishSubscriptions,
 } from "./internal/sqlite-store.js";
 export { createMemoryAgentSubscriptionStore } from "./internal/memory-store.js";
 export { createSubscriptionObservation } from "./internal/observation.js";
@@ -132,7 +130,6 @@ export interface AgentSubscriptionsDependencies extends SubscriptionObservation 
   callerIsActive(agentId: string): Promise<boolean>;
   serverId: string;
   logger: Logger;
-  paseoHome?: string;
   retryDelayMs?: number;
   maxRetryDelayMs?: number;
 }
@@ -160,8 +157,8 @@ export interface AgentSubscriptions {
   onAwaitedChange(listener: (subscriberAgentId: string) => void): () => void;
   /** True while `agentId` awaits active targets, is registering, recovering, or receiving delivery. */
   hasPendingForCaller(agentId: string): boolean;
-  /** Eagerly removes `boundToParent: true` subscriptions targeting `targetAgentId` on human detach. */
-  onAgentDetached(targetAgentId: string): Promise<void>;
+  /** Move only the automatic parent edge. Explicit peers survive detachment. */
+  onAgentParentChanged(targetAgentId: string, nextParentId?: string): Promise<void>;
   /** Marks a local target as archiving so intermediate `turn_canceled` does not fire before `onAgentClosed`. */
   beginAgentArchive(targetAgentId: string): () => void;
   /** Handles terminal local target archive or delete according to self/idle/active rules. */
@@ -705,8 +702,8 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
       snapshot: AgentSnapshotPayload | null,
     ): string | undefined {
       if (watch.record.targetServerId !== null) {
-        if (snapshot?.updatedAt) return `remote:${snapshot.updatedAt}`;
-        return turnId ?? watch.latestTurnId;
+        const id = turnId ?? snapshot?.lastSettledTurnId ?? watch.latestTurnId;
+        return id ? `remote-turn:${id}` : undefined;
       }
       if (turnId) return turnId;
       if (watch.latestTurnId) return watch.latestTurnId;
@@ -719,7 +716,29 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
       refreshAwaitedCounts([watch.record.subscriberAgentId]);
     }
 
+    function echoesNotification(
+      snapshot: AgentSnapshotPayload | null,
+      token: string | undefined,
+    ): boolean {
+      if (!token) return false;
+      const { targetServerId, targetAgentId, subscriberAgentId } = watch.record;
+      if (
+        snapshot?.lastSettledTurnId &&
+        snapshot.lastSettledNotificationSource === subscriberAgentId &&
+        token ===
+          (targetServerId === null
+            ? snapshot.lastSettledTurnId
+            : `remote-turn:${snapshot.lastSettledTurnId}`)
+      )
+        return true;
+      return (
+        targetServerId === null &&
+        deps.wasTurnTriggeredOnlyByNotificationFrom(targetAgentId, token, subscriberAgentId)
+      );
+    }
+
     async function shouldSuppressSettledIdle(input: {
+      snapshot: AgentSnapshotPayload | null;
       token: string | undefined;
       reportedToCaller?: boolean;
       fromInitial?: true;
@@ -741,13 +760,7 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
         markSettledWithoutNotify();
         return true;
       }
-      const isNotificationLoop =
-        watch.record.targetServerId === null &&
-        deps.wasTurnTriggeredOnlyByNotificationFrom(
-          watch.record.targetAgentId,
-          token,
-          watch.record.subscriberAgentId,
-        );
+      const isNotificationLoop = echoesNotification(input.snapshot, token);
       const alreadyReported = input.reportedToCaller ?? watch.reportTracker.isReported();
       if (isNotificationLoop || alreadyReported) {
         if (token) await persistLastNotified(watch, token);
@@ -956,8 +969,8 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
       event: Extract<SubscriptionObservationEvent, { kind: "outcome" }>,
       errorDetail: string | null,
     ): string {
-      if (event.turnId) return event.turnId;
-      if (event.final?.updatedAt) return `err:${event.final.updatedAt}:${errorDetail ?? ""}`;
+      const id = resolveSettledToken(event.turnId, event.final);
+      if (id) return id;
       return `err:${errorDetail ?? ""}`;
     }
 
@@ -968,13 +981,21 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
         watch.record.targetServerId === null &&
         event.reason === "was canceled" &&
         archivingTargets.has(watch.record.targetAgentId);
-      if (archivingLocalCancel || (watch.awaitingInitialRun && event.fromInitial)) {
+      if (
+        archivingLocalCancel ||
+        (watch.awaitingInitialRun && event.fromInitial && !event.turnId)
+      ) {
         return;
       }
       const errorDetail = event.error ?? event.final?.lastError ?? null;
       const token = resolveErrorToken(event, errorDetail);
       if (!watch.wasActive && !event.turnId && !event.fromInitial) {
         refreshAwaitedCounts([watch.record.subscriberAgentId]);
+        return;
+      }
+      if (echoesNotification(event.final, token)) {
+        await persistLastNotified(watch, token);
+        markSettledWithoutNotify();
         return;
       }
       if (token === watch.record.lastNotifiedTurnId) {
@@ -1008,9 +1029,23 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
     async function handleOutcomeEvent(
       event: Extract<SubscriptionObservationEvent, { kind: "outcome" }>,
     ): Promise<void> {
+      if (event.fromInitial && !event.turnId && event.final?.lastSettledTurnId) {
+        event = { ...event, turnId: event.final.lastSettledTurnId };
+      }
       if (event.final) watch.latestSnapshot = event.final;
       if (event.lastMessage !== null) watch.latestMessage = event.lastMessage;
       if (event.turnId) watch.latestTurnId = event.turnId;
+      // A reconnect is not a turn. Old timestamp cursors and peers without turn
+      // IDs cannot prove an unseen completion. Establish a baseline silently.
+      if (event.fromInitial && watch.record.targetServerId !== null && !watch.wasActive) {
+        const id = event.turnId ?? event.final?.lastSettledTurnId;
+        const previous = watch.record.lastNotifiedTurnId;
+        if (!id || !previous?.startsWith("remote-turn:")) {
+          if (id) await persistLastNotified(watch, `remote-turn:${id}`);
+          refreshAwaitedCounts([watch.record.subscriberAgentId]);
+          return;
+        }
+      }
       if (event.status === "error" || event.reason === "was canceled") {
         await handleErrorOutcomeEvent(event);
         return;
@@ -1169,31 +1204,8 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
       serialize(async () => {
         try {
           ensureEventHooks();
-          if (deps.paseoHome) {
-            await migrateLegacyFinishSubscriptions({
-              paseoHome: deps.paseoHome,
-              serverId: deps.serverId,
-              store: deps.store,
-              logger: deps.logger,
-              onLegacyUndelivered: async (notice) => {
-                if (!(await deps.callerIsActive(notice.callerAgentId))) return;
-                await deliverNotification({
-                  subscriberAgentId: notice.callerAgentId,
-                  targetAgentId: notice.childAgentId,
-                  targetServerId: notice.serverId,
-                  title: notice.childAgentId,
-                  reason: notice.reason === "deleted" ? "was deleted" : "was archived",
-                  lastAssistantMessage: null,
-                  undeliveredMessageId: notice.messageId,
-                  messageId: notice.messageId
-                    ? `undelivered:${notice.childAgentId}:${notice.messageId}`
-                    : undefined,
-                  awaitDispatch: false,
-                });
-              },
-            });
-          }
-
+          // finish-subscriptions.json belongs to the active one-shot delivery service.
+          // Remote prompts can lack message IDs and must never become durable edges.
           const stored = await deps.store.list();
           for (const record of stored) {
             await restoreStoredSubscription(record);
@@ -1310,15 +1322,32 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
       return false;
     },
 
-    onAgentDetached: (targetAgentId) =>
+    onAgentParentChanged: (targetAgentId, nextParentId) =>
       serialize(async () => {
         if (closed) return;
-        const removed = await deps.store.removeParentBoundForTarget(targetAgentId, null);
-        for (const record of removed) {
-          const watch = watches.get(
-            edgeKey(record.subscriberAgentId, record.targetAgentId, record.targetServerId),
-          );
+        const edges = await deps.store.listByTarget(targetAgentId, null);
+        if (nextParentId && !edges.some((edge) => edge.subscriberAgentId === nextParentId)) {
+          const info = await deps.getLocalTargetInfo(targetAgentId);
+          if (info && !info.archived && (await deps.callerIsActive(nextParentId))) {
+            // Start at the handoff boundary, without replaying earlier work.
+            const next = await deps.store.upsert({
+              subscriberAgentId: nextParentId,
+              targetAgentId,
+              targetServerId: null,
+              boundToParent: true,
+              lastNotifiedTurnId: info.lastSettledTurnId,
+            });
+            attachWatch(next, {
+              initiallyActive: deps.hasLocalRootWork(targetAgentId, new Set([nextParentId])),
+              awaitingInitialRun: false,
+            });
+          }
+        }
+        for (const edge of edges) {
+          if (!edge.boundToParent || edge.subscriberAgentId === nextParentId) continue;
+          const watch = watches.get(edgeKey(edge.subscriberAgentId, targetAgentId, null));
           if (watch) stopWatch(watch);
+          await deps.store.remove(edge.id);
         }
       }),
 

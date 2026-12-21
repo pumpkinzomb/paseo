@@ -144,6 +144,9 @@ test.runIf(worker)(
     if (!cold.similarities) expect(withOwnerMemory(query, cold.snapshot, query)).toContain("우산");
     await vi.waitFor(() => expect(row()?.size).toBe(1536), { timeout: 10000 });
     const { snapshot, similarities } = await memory.recall(query);
+    const cached = await model.embed([query, query]);
+    expect(cached?.[0]).toEqual(cached?.[1]);
+    expect(cached?.[0]).not.toBe(cached?.[1]);
     expect(similarities?.scores[0]).toBeGreaterThan(0.45);
     expect(similarities!.scores[0] - similarities!.scores[1]).toBeGreaterThan(0.2);
     const prompt = String(withOwnerMemory(query, snapshot, query, undefined, similarities));

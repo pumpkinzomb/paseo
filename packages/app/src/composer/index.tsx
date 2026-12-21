@@ -71,6 +71,8 @@ import {
 import { hasSoftwareKeyboard } from "@/keyboard";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useShallow } from "zustand/shallow";
+import Brain from "lucide-react-native/icons/brain";
+import { HostIdentity } from "@/components/sidebar/sidebar-lead-identity";
 import ArrowRightLeft from "lucide-react-native/icons/arrow-right-left";
 import Square from "lucide-react-native/icons/square";
 import AudioLines from "lucide-react-native/icons/audio-lines";
@@ -2141,17 +2143,20 @@ function ComposerContentImpl({
   const beforeVoiceContent = useMemo(
     () =>
       hasAgent && showsUsage ? (
-        <View style={styles.contextWindowMeterSlot}>
-          <ContextWindowMeter
-            serverId={serverId}
-            agentId={agentId}
-            maxTokens={agentState.contextWindowMaxTokens}
-            usedTokens={agentState.contextWindowUsedTokens}
-            totalCostUsd={agentState.totalCostUsd}
-            sessionMetrics={agentState.sessionMetrics}
-            toolbarRing={TOOLBAR_RINGS[controlSizing]}
-          />
-        </View>
+        <>
+          <ConversationMemoryButton serverId={serverId} agentId={agentId} />
+          <View style={styles.contextWindowMeterSlot}>
+            <ContextWindowMeter
+              serverId={serverId}
+              agentId={agentId}
+              maxTokens={agentState.contextWindowMaxTokens}
+              usedTokens={agentState.contextWindowUsedTokens}
+              totalCostUsd={agentState.totalCostUsd}
+              sessionMetrics={agentState.sessionMetrics}
+              toolbarRing={TOOLBAR_RINGS[controlSizing]}
+            />
+          </View>
+        </>
       ) : null,
     [
       hasAgent,
@@ -2819,5 +2824,56 @@ function canInterpretApprovalText(input: {
 }): boolean {
   return (
     !input.readOnly && !input.attachmentCount && !input.hasExternalContent && !input.hasCustomSubmit
+  );
+}
+
+const ThemedBrain = withUnistyles(Brain);
+function ConversationMemoryButton({ serverId, agentId }: { serverId: string; agentId: string }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const supported = useHostFeature(serverId, "sessionMemory");
+  const name = useSessionStore((state) => {
+    const agent = state.sessions[serverId]?.agents?.get(agentId);
+    if (
+      !agent ||
+      !(
+        (agent.labels?.["paseo.role"] === "assistant" &&
+          !agent.labels?.["paseo.parent-agent-id"]) ||
+        agent.metadata?.["paseo.coordination-role"] === "lead"
+      )
+    )
+      return null;
+    return agent.title || agent.provider;
+  });
+  const openPanel = useCallback(() => setOpen(true), []);
+  const closePanel = useCallback(() => setOpen(false), []);
+  if (!supported || !name) return null;
+  const label = t("leadIdentity.history.open");
+  return (
+    <>
+      <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
+        <TooltipTrigger
+          onPress={openPanel}
+          accessibilityLabel={label}
+          accessibilityRole="button"
+          style={styles.contextWindowMeterSlot}
+        >
+          <ThemedBrain size={ICON_SIZE.sm} uniProps={iconForegroundMutedMapping} />
+        </TooltipTrigger>
+        <TooltipContent side="top" align="center" offset={8}>
+          <Text style={styles.tooltipText}>{label}</Text>
+        </TooltipContent>
+      </Tooltip>
+      {open && (
+        <HostIdentity
+          key={serverId + agentId}
+          memoryAgentId={agentId}
+          serverId={serverId}
+          initialSection="memory"
+          name={name}
+          onClose={closePanel}
+        />
+      )}
+    </>
   );
 }

@@ -231,9 +231,9 @@ structured payloads are stored as JSON strings so NUL bytes and lone surrogates 
 
 `agent_subscriptions` stores durable subscriber-to-target notification edges (`subscriber_agent_id`,
 `target_agent_id`, `target_server_id`, `bound_to_parent`, `last_notified_turn_id`). Each edge is
-unique per `(subscriber_agent_id, target_agent_id, COALESCE(target_server_id, ''))`. Legacy
-`$PASEO_HOME/finish-subscriptions.json` files are migrated once on startup and renamed to
-`.migrated`. See [agent-lifecycle.md](agent-lifecycle.md#relationships).
+unique per `(subscriber_agent_id, target_agent_id, COALESCE(target_server_id, ''))`. The separate
+`$PASEO_HOME/finish-subscriptions.json` holds pending one-shot deliveries and is never imported
+into the durable subscription table. See [agent-lifecycle.md](agent-lifecycle.md#relationships).
 
 ### MCP Server tokens
 

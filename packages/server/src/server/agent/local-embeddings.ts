@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import { join } from "node:path";
 
@@ -24,8 +25,29 @@ export class LocalEmbeddings implements Embedder {
     private readonly path: string,
     private readonly warn: () => void,
   ) {}
-  async embed(texts: string[]) {
-    return texts.length ? this.infer(texts) : null;
+  // A late foreground query can finish while the conversation continues.
+  // Reuse its vectors for recall and consolidation. Never cache the text or
+  // a ranked result (the notebook may have been edited in the meantime).
+  private readonly recent = new Map<string, Float32Array>();
+  async embed(texts: string[]): Promise<Float32Array[] | null> {
+    if (!texts.length || this.closed) return null;
+    const keys = texts.map((text) => createHash("sha256").update(text).digest("hex"));
+    const known = keys.map((key) => this.recent.get(key));
+    const missing = new Map<string, string>();
+    for (const [i, key] of keys.entries()) if (!known[i]) missing.set(key, texts[i]);
+    const fresh = new Map<string, Float32Array>();
+    if (missing.size) {
+      const result = await this.infer([...missing.values()]);
+      if (this.closed || !result || result.length !== missing.size) return null;
+      let index = 0;
+      for (const key of missing.keys()) {
+        const vector = result[index++];
+        fresh.set(key, vector);
+        this.recent.set(key, vector);
+        if (this.recent.size > 48) this.recent.delete(this.recent.keys().next().value!);
+      }
+    }
+    return keys.map((key, i) => (known[i] ?? fresh.get(key)!).slice());
   }
   async rerank(query: string, passages: string[]) {
     const result = await this.infer({ query, passages });
@@ -73,6 +95,7 @@ export class LocalEmbeddings implements Embedder {
   }
   private dispose() {
     clearTimeout(this.idle);
+    this.recent.clear();
     const old = this.worker;
     this.worker = undefined;
     if (old) void old.terminate();

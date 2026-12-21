@@ -435,6 +435,8 @@ const BUILTIN_APPROVAL_MATRIX = {
     "react_to_current_user_message",
     "rename_workspace",
     "desktop_window",
+    "external_agent",
+    "consolidate_own_memory",
     "report_paseo_product_gap",
     "request_project_lead_link",
     "respond_to_permission",

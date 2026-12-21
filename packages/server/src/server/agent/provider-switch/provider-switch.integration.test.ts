@@ -320,6 +320,33 @@ async function runAndWaitIdle(
 }
 
 describe("AgentManager provider switching", () => {
+  it.each([true, false])(
+    "keeps the parent and completion cursor on provider replacement (closed=%s)",
+    async (closed) => {
+      const { cwd, manager } = createHarness();
+      const labels = { "paseo.parent-agent-id": "parent", "paseo.parent-server-id": "srv_from" };
+      const agent = await manager.createAgent({ provider: "claude", cwd }, randomUUID(), {
+        workspaceId: "ws-1",
+        labels,
+      });
+      await runAndWaitIdle(manager, agent.id, "Initial task", "msg-1");
+      const cursor = manager.getAgent(agent.id)?.lastSettledTurnId;
+      expect(cursor).toBeTruthy();
+      await manager.setAgentModel(agent.id, "fixture-model");
+      expect(manager.getAgent(agent.id)).toMatchObject({
+        labels,
+        lastSettledTurnId: cursor,
+        config: { model: "fixture-model" },
+      });
+      if (closed) await manager.closeAgent(agent.id);
+      await manager.switchAgentProvider(agent.id, {
+        toProvider: "codex",
+        prompt: "Continue",
+        messageId: "msg-2",
+      });
+      expect(manager.getAgent(agent.id)).toMatchObject({ labels, lastSettledTurnId: cursor });
+    },
+  );
   it("switches a live agent to a provider with null initial persistence, preserves history, keeps <chat-history-summary> out of item.text, and tracks previousSessions", async () => {
     const { cwd, manager, storage, timeline, claude, codex } = createHarness();
     // Simulate Codex/Claude returning persistence: null until turn 1 runs

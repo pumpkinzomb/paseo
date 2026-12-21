@@ -198,6 +198,7 @@ export async function buildManagedProductionInputs({
       : ["run", "build:main", "--workspace=@getpaseo/desktop"];
   const steps = [
     [process.execPath, [path.join(root, "scripts/isolated-lab.mjs"), "build"], root, {}, "daemon"],
+    [manager, ["run", "test:agent-regressions"], root, {}, "agent-regressions"],
     [manager, ["run", "build:app-deps"], root, {}, "app-deps"],
     [
       process.execPath,

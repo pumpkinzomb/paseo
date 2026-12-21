@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { issueAndAdopt } from "./delegation.js";
+import { answerMemoryLookup, issueAndAdopt } from "./delegation.js";
 
 type OwnerClient = Parameters<typeof issueAndAdopt>[0];
 type Issue = Parameters<typeof issueAndAdopt>[1];
@@ -60,4 +60,28 @@ describe("owner CLI issue and adopt", () => {
     ).rejects.toThrow(`Revoke grant ${grantId} on this destination`);
     expect(f.call).toHaveBeenLastCalledWith({ kind: "revoke", grantId });
   });
+});
+
+it("memory bridge binds the server, forwards only results and cannot fan out or write", async () => {
+  const linked = { hits: [], more: false, unavailable: [] };
+  const manageOwnerMemory = vi.fn(async () => ({ entries: ["private"], linked }));
+  const client = {
+    getLastServerInfoMessage: () => ({ serverId: "mini" }),
+    manageOwnerMemory,
+  } as unknown as OwnerClient;
+  const id = "22222222-2222-4222-8222-222222222222";
+  const search = { query: "render", page: 0, automatic: true };
+  await expect(
+    answerMemoryLookup(client, JSON.stringify({ id, serverId: "other", search })),
+  ).rejects.toThrow();
+  await expect(
+    answerMemoryLookup(
+      client,
+      JSON.stringify({ id, serverId: "mini", search: { ...search, kind: "save" } }),
+    ),
+  ).rejects.toThrow();
+  expect(
+    await answerMemoryLookup(client, JSON.stringify({ id, serverId: "mini", search })),
+  ).toEqual({ id, result: linked });
+  expect(manageOwnerMemory.mock.calls).toEqual([[{ kind: "read", localOnly: true, search }]]);
 });

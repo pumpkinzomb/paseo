@@ -1,3 +1,6 @@
+import { recallTerms, searchLocal } from "./agent/linked-memory.js";
+import { linkedSearch } from "./connected-hosts/memory-search.js";
+import { manageExternalAgents } from "./agent/external/registry.js";
 import { reviewedProjectGit } from "./agent/tools/project-git-review.js";
 import { archiveByScope } from "./workspace-archive-service.js";
 import { writeUploadedImage } from "./file-upload/index.js";
@@ -4902,6 +4905,8 @@ export class Session {
         return this.agentConfigSession.handleSetAgentThinkingRequest(msg);
       case "agent.config.apply.request":
         return this.agentConfigSession.handleAgentConfigApplyRequest(msg);
+      case "coordinator.external.manage.request":
+        return this.handleExternalAgents(msg, source);
       case "owner.memory.manage.request":
         return this.handleOwnerMemory(msg, source);
       case "get_daemon_config_request":
@@ -15667,6 +15672,49 @@ export class Session {
     );
   }
 
+  private async handleExternalAgents(
+    msg: Extract<SessionInboundMessage, { type: "coordinator.external.manage.request" }>,
+    source?: object,
+  ) {
+    let snapshot = null;
+    let error: string | null = null;
+    try {
+      if (!this.nativeMemoryOwner(source)) throw Error("Open the direct native owner connection.");
+      snapshot = await manageExternalAgents(this.paseoHome, msg.operation);
+    } catch (err) {
+      error = err instanceof Error ? err.message : "External agents unavailable";
+    }
+    this.delivery.reply({
+      type: "coordinator.external.manage.response",
+      payload: {
+        requestId: msg.requestId,
+        snapshot: this.nativeMemoryOwner(source) ? snapshot : null,
+        error,
+      },
+    });
+    return;
+  }
+  private async recallLeadReferences(store: OwnerMemory, query: string, source?: object) {
+    const current = () => this.nativeMemoryOwner(source);
+    const terms = recallTerms(query);
+    if (!current() || !terms || !(await store.read()).enabled) return;
+    return linkedSearch(this.memorySearchContext(current), this.connectedLeadHosts, {
+      query: terms,
+      page: 0,
+      automatic: true,
+    });
+  }
+  private memorySearchContext(current: () => boolean) {
+    if (!this.ownerMemory) throw Error("Memory unavailable");
+    return {
+      home: this.paseoHome,
+      memory: this.ownerMemory,
+      storage: this.agentStorage,
+      selection: defaultAssistantSelection(this.agentManager, this.paseoHome),
+      current,
+    };
+  }
+
   // Dispatch owner memory operations only through this authorization entry point.
   // oxlint-disable-next-line complexity
   private async handleOwnerMemory(
@@ -15676,11 +15724,21 @@ export class Session {
     const authorize = () => this.nativeMemoryOwner(source);
     const operation = msg.operation;
     let memory = null;
+    let store = this.ownerMemory;
     let error: string | null = null;
     try {
       if (!authorize() || !this.ownerMemory)
         throw Error("Open the direct native owner connection to manage memory.");
-      const proactive = this.proactiveSuggestions;
+      const scoped = msg.agentId ? await this.conversationMemory(msg.agentId, source) : undefined;
+      if (msg.agentId && !scoped) throw Error("Lead memory unavailable");
+      if (
+        operation.kind === "read" &&
+        operation.search &&
+        (operation.localOnly ? !!msg.agentId : !scoped?.shared)
+      )
+        throw Error("Coordinator required");
+      store = scoped?.store ?? this.ownerMemory;
+      const proactive = scoped && !scoped.shared ? undefined : this.proactiveSuggestions;
       if (
         operation.kind === "proactive-read" ||
         operation.kind === "proactive-toggle" ||
@@ -15703,11 +15761,11 @@ export class Session {
       } else {
         if (operation.kind !== "read" && operation.revision === undefined)
           throw Error("Reload memory before editing.");
-        const base = await this.ownerMemory.apply(operation, authorize);
+        const base = await store.apply(operation, authorize);
         if (operation.kind === "toggle" && !operation.enabled)
-          await this.ownerMemory.forgetCandidates(authorize);
+          await store.forgetCandidates(authorize);
         else if (operation.kind === "remove")
-          await this.ownerMemory.forgetCandidates(authorize, operation.key);
+          await store.forgetCandidates(authorize, operation.key);
         if (proactive) {
           if (operation.kind !== "read")
             void proactive
@@ -15721,7 +15779,34 @@ export class Session {
           memory = base;
         }
       }
+      if (scoped && memory && authorize()) {
+        const context = memory.enabled
+          ? await store.context(
+              scoped.ids,
+              scoped.checkpoint,
+              operation.kind === "read" && operation.reviewHistory,
+            )
+          : { pending: 0, episodes: [], compactions: [] };
+        memory = {
+          ...memory,
+          context: {
+            ...context,
+            scope: scoped.shared ? ("personal" as const) : ("conversation" as const),
+            canSearchLeads: scoped.shared,
+          },
+        };
+      }
+      if (memory?.enabled && operation.kind === "read" && operation.search) {
+        const ctx = this.memorySearchContext(authorize);
+        const linked = operation.localOnly
+          ? await searchLocal(ctx, operation.search, true)
+          : await linkedSearch(ctx, this.connectedLeadHosts, operation.search);
+        if (!authorize() || memory.revision !== (await store.read()).revision)
+          throw Error("Memory changed during search.");
+        memory = { ...memory, linked };
+      }
     } catch (err) {
+      memory = null;
       error =
         err instanceof Error &&
         (err.message.startsWith("Memory changed") || err.message.startsWith("Open the direct"))
@@ -15730,7 +15815,7 @@ export class Session {
     }
     const lastChangedAt =
       memory && authorize() && operation.kind !== "proactive-read"
-        ? await this.ownerMemory?.lastChangedAt()
+        ? await store?.lastChangedAt()
         : undefined;
     // Never broadcast private contents, even if the originating attachment disappeared.
     this.delivery.reply({
@@ -15757,11 +15842,34 @@ export class Session {
     return agent.title?.trim().slice(0, 200);
   }
 
-  private async canUsePersonalMemory(agentId: string, source?: object): Promise<boolean> {
-    if (!this.ownerMemory || !this.nativeMemoryOwner(source)) return false;
-    const agent = this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId));
-    // Personal home conversations only, never project, worker, linked or imported sessions.
-    return isPersonalMemoryLead(this.paseoHome, agent) && this.nativeMemoryOwner(source);
+  private async conversationMemory(agentId: string, source?: object) {
+    if (!this.ownerMemory || !this.nativeMemoryOwner(source)) return;
+    const agent = await this.agentStorage.get(agentId);
+    if (!agent || agent.owner || agent.internal || agent.background || agent.archivedAt) return;
+    const personal = isPersonalMemoryLead(this.paseoHome, agent);
+    if (
+      !personal &&
+      !isIndependentLead(agent) &&
+      agent.metadata["paseo.coordination-role"] !== "lead"
+    )
+      return;
+    const ids = await defaultAssistantSelection(
+      this.agentManager,
+      this.paseoHome,
+    ).inspectConversationAgentIds(agentId);
+    const anchor = ids[0] ?? agentId;
+    const root = anchor === agentId ? agent : await this.agentStorage.get(anchor);
+    const shared =
+      personal &&
+      root?.labels["neko.coordinator"] === "true" &&
+      isPersonalMemoryLead(this.paseoHome, root);
+    if (!this.nativeMemoryOwner(source)) return;
+    return {
+      store: shared ? this.ownerMemory : this.ownerMemory.forConversation(anchor),
+      ids,
+      shared,
+      checkpoint: agent.leadContextCheckpoint,
+    };
   }
 
   private async checkWorkerHandoffProject(workspaceIds: readonly string[]): Promise<boolean> {
@@ -16218,15 +16326,15 @@ export class Session {
           }
         }
         if (memoryCommand) {
-          if (!(await this.canUsePersonalMemory(agentId, source)) || !this.ownerMemory)
+          const scoped = await this.conversationMemory(agentId, source);
+          if (!scoped)
             throw Error("Open your personal Lead on its native owner connection to save memory.");
           await guardedBeforeDispatch();
           if (memoryCommand !== "help") {
-            await this.ownerMemory.applyCommand(
-              memoryCommand,
-              () => this.nativeMemoryOwner(source),
-              { agentId, messageId: msg.messageId },
-            );
+            await scoped.store.applyCommand(memoryCommand, () => this.nativeMemoryOwner(source), {
+              agentId,
+              messageId: msg.messageId,
+            });
             void this.proactiveSuggestions
               ?.tick()
               .catch(() => this.sessionLogger.warn("Could not refresh proactive recommendations"));
@@ -16412,18 +16520,49 @@ export class Session {
           personalize: async (prepared) => {
             if (
               msg.text.trimStart().startsWith("/") ||
-              !(await this.canUsePersonalMemory(destinationAgentId, source))
+              msg.sourceAgentId ||
+              msg.sourceAgentServerId
             )
               return prepared;
-            const memory = await this.ownerMemory?.recall(msg.text).catch(() => {
+            const scoped = await this.conversationMemory(destinationAgentId, source).catch(
+              () => undefined,
+            );
+            if (!scoped) return prepared;
+            const plain = !msg.images?.length && !msg.attachments?.length && !msg.sessionMode;
+            const references =
+              scoped.shared && plain
+                ? this.recallLeadReferences(scoped.store, msg.text, source).catch(() => undefined)
+                : undefined;
+            const memory = await scoped.store.recall(msg.text).catch(() => {
               this.sessionLogger.warn("Could not read personal memory; continuing without it");
               return null;
             });
-            const name = await this.personalCoordinatorName(destinationAgentId).catch(
-              () => undefined,
-            );
-            return memory && this.nativeMemoryOwner(source)
-              ? withOwnerMemory(prepared, memory.snapshot, msg.text, name, memory.similarities)
+            const name = scoped.shared
+              ? await this.personalCoordinatorName(destinationAgentId).catch(() => undefined)
+              : undefined;
+            const synthesis =
+              memory && plain
+                ? await scoped.store
+                    .prepareSynthesis(destinationAgentId, memory.snapshot, () =>
+                      this.nativeMemoryOwner(source),
+                    )
+                    .catch(() => undefined)
+                : undefined;
+            const linked = await references;
+            if (!memory) return prepared;
+            const latest = await scoped.store.read().catch(() => null);
+            if (latest?.revision !== memory.snapshot.revision) return prepared;
+            return this.nativeMemoryOwner(source)
+              ? withOwnerMemory(
+                  prepared,
+                  memory.snapshot,
+                  msg.text,
+                  name,
+                  memory.similarities,
+                  synthesis,
+                  memory.insights,
+                  linked?.hits,
+                )
               : prepared;
           },
           messageId: msg.messageId,
@@ -16467,17 +16606,23 @@ export class Session {
           !msg.text.trimStart().startsWith("/") &&
           this.nativeMemoryOwner(source)
         ) {
-          const memory = this.ownerMemory;
-          void this.canUsePersonalMemory(destinationAgentId, source)
-            .then((allowed) => {
-              if (!allowed) return;
-              return memory.captureFromConversation(
+          void this.conversationMemory(destinationAgentId, source)
+            .then(async (scoped) => {
+              if (!scoped) return 0;
+              const memory = scoped.store;
+              const captured = await memory.captureFromConversation(
                 msg.text,
                 () => this.nativeMemoryOwner(source),
                 {
                   agentId: destinationAgentId,
                   ...(msg.messageId ? { messageId: msg.messageId } : {}),
                 },
+              );
+              if (!captured) return 0;
+              return memory.consolidateCandidates(
+                "conversation",
+                () => this.nativeMemoryOwner(source),
+                destinationAgentId,
               );
             })
             .catch(() => this.sessionLogger.warn("Could not capture a personal preference"));

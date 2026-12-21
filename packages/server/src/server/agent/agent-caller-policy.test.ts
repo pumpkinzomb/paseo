@@ -609,6 +609,10 @@ describe("agent MCP caller authorization policy", () => {
     const target = { agentId: worker.id };
     expect(await policy(from.id).isDescendant(target)).toBe(true);
     expect(await policy(to.id).isDescendant(target)).toBe(false);
+    const routes: (string | undefined)[] = [];
+    h.agentManager.setAgentParentChangedCallback((id, parent) => {
+      if (id === worker.id) routes.push(parent);
+    });
     session.requestPermission("fixture-pending");
     await expect(h.agentManager.handoffLocalWorker(request)).rejects.toThrow(/pending approval/);
     expect(await policy(from.id).isDescendant(target)).toBe(true);
@@ -616,6 +620,7 @@ describe("agent MCP caller authorization policy", () => {
     await expect(h.agentManager.handoffLocalWorker(request)).resolves.toMatchObject({
       changed: true,
     });
+    expect(routes).toEqual([to.id]);
     expect(await policy(from.id).isDescendant(target)).toBe(false);
     expect(await policy(to.id).isDescendant(target)).toBe(true);
     expect(h.agentManager.getAgent(worker.id)).toMatchObject({ session, currentModeId: "default" });
@@ -802,6 +807,11 @@ describe("agent MCP caller authorization policy", () => {
     expect(promoted?.labels["paseo.parent-server-id"]).toBeUndefined();
     await h.agentManager.changeWorkRole(first.id, { kind: "worker", parentAgentId: next.id });
     expect(h.agentManager.getAgent(first.id)?.labels[PARENT_AGENT_ID_LABEL]).toBe(next.id);
+    await h.agentManager.setSessionCoordinationRole(first.id, "lead", () => true);
+    await expect(
+      h.agentManager.changeWorkRole(next.id, { kind: "worker", parentAgentId: first.id }),
+    ).rejects.toThrow(/cycle/);
+    expect(h.agentManager.getAgent(next.id)?.labels[PARENT_AGENT_ID_LABEL]).toBeUndefined();
     await expect(
       h.agentManager.changeWorkRole(next.id, {
         kind: "worker",

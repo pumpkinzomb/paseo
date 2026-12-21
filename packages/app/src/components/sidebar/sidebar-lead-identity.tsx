@@ -80,8 +80,12 @@ export function HostIdentity({
   name,
   onClose,
   initialSection = "identity",
+  memoryAgentId,
+  showProactive = false,
   fromProfile = false,
 }: {
+  memoryAgentId?: string;
+  showProactive?: boolean;
   initialSection?: "identity" | "memory";
   fromProfile?: boolean;
   serverId: string;
@@ -103,6 +107,7 @@ export function HostIdentity({
     async (operation: OwnerMemoryOperation) => {
       if (!connected || !client) throw new Error("Host disconnected");
       try {
+        if (memoryAgentId) return await client.manageOwnerMemory(operation, memoryAgentId);
         return await client.manageOwnerMemory(operation);
       } catch (error) {
         if (error instanceof Error && error.message.includes("direct native owner connection"))
@@ -110,7 +115,7 @@ export function HostIdentity({
         throw error;
       }
     },
-    [client, connected, ownerError],
+    [client, connected, ownerError, memoryAgentId],
   );
   const query = useFetchQuery({
     dataShape: "value",
@@ -151,6 +156,7 @@ export function HostIdentity({
     if (connected && memorySupported && client)
       return (
         <PersonalMemorySheet
+          showProactive={showProactive}
           key={serverId}
           name={name}
           manage={manageMemory}

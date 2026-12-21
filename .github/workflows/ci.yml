@@ -321,6 +321,9 @@ jobs:
         name: Build server dependencies
         run: pnpm run build:server-deps
 
+      - name: Verify agent permissions, handoffs and notifications
+        run: pnpm run test:agent-regressions
+
       - name: Run server tests
         if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
         run: pnpm --filter @getpaseo/server run test

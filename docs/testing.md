@@ -1,5 +1,19 @@
 # Testing
 
+## Agent permissions and relationships
+
+Run `pnpm run test:agent-regressions` after building server dependencies. The suite uses
+temporary daemons and fake providers. Keep the explicit file list in
+`scripts/test-agent-regressions.mjs` current when merging upstream changes. Missing suites fail
+the check. Verify ordinary worker actions, independent lead review, parent changes, model switches,
+scheduler limits and duplicate completion recovery together. Memory checks cover long chats without explicit preferences, topic deduplication, conflicting evidence, pause and deletion, scope isolation, handoff and restart. Use NEKO_TEST_MEMORY_WORKER for the two additional real-model checks.
+
+External agent checks cover coordinator handoff, denied guest access, the approval matrix, target isolation, request deduplication, timeout handling, a real stdio channel and a Unix WebSocket fixture. On macOS with Codex installed the runner also uses an isolated Codex home and a local mock Responses server to verify that a second client can start a turn and retrieve its exact answer. No real account or email is used. The browser test for the external panel lives in sidebar-coordinator.browser.test.tsx.
+
+Lefthook runs the suite on code commits and merge commits. CI runs it in the Ubuntu server job.
+The managed Mac build runs it after compiling the daemon and before renderer export and signing.
+Fast-forward updates run the suite after merging. A failing post-merge hook cannot roll back the merge.
+
 ## Philosophy
 
 Tests prove behavior, not structure. Every test should answer: "what user-visible or API-visible behavior does this verify?"

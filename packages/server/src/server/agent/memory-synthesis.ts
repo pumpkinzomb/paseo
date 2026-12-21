@@ -12,7 +12,7 @@ export interface Inference {
   confidence: "moderate" | "high";
   evidence: { agentId: string; messageId: string; at: number }[];
 }
-export function support(signals: Signal[]): Inference {
+export function support(signals: Inference["evidence"]): Inference {
   const distinct = new Map(
     signals.map((item) => [JSON.stringify([item.agentId, item.messageId]), item]),
   );

@@ -11,7 +11,11 @@ const proactiveStatus = (snapshot: OwnerMemorySnapshot) => snapshot.proactive;
 export function SidebarProactiveSuggestions() {
   const hosts = useHosts();
   return hosts.map((host) => (
-    <HostSuggestion key={host.serverId} serverId={host.serverId} name={host.label || host.serverId} />
+    <HostSuggestion
+      key={host.serverId}
+      serverId={host.serverId}
+      name={host.label || host.serverId}
+    />
   ));
 }
 
@@ -22,12 +26,15 @@ function HostSuggestion({ serverId, name }: { serverId: string; name: string }) 
   const client = useHostRuntimeClient(serverId);
   const [visible, setVisible] = useState(false);
   const [available, setAvailable] = useState(false);
-  const manage = useCallback(async (op: OwnerMemoryOperation) => {
-    if (!client || !connected) throw Error("Host disconnected");
-    const snapshot = await client.manageOwnerMemory(op);
-    setAvailable(Boolean(proactiveStatus(snapshot)?.current));
-    return snapshot;
-  }, [client, connected]);
+  const manage = useCallback(
+    async (op: OwnerMemoryOperation) => {
+      if (!client || !connected) throw Error("Host disconnected");
+      const snapshot = await client.manageOwnerMemory(op);
+      setAvailable(Boolean(proactiveStatus(snapshot)?.current));
+      return snapshot;
+    },
+    [client, connected],
+  );
   useEffect(() => {
     setAvailable(false);
     if (!client || !supported || !connected) return;
@@ -61,16 +68,18 @@ function HostSuggestion({ serverId, name }: { serverId: string; name: string }) 
     };
   }, [client, connected, supported]);
 
+  const openPanel = useCallback(() => setVisible(true), []);
+  const closePanel = useCallback(() => setVisible(false), []);
   if (!connected || !supported) return null;
   return (
     <>
       {available ? (
-        <Button variant="outline" onPress={() => setVisible(true)} testID="sidebar-proactive-badge">
+        <Button variant="outline" onPress={openPanel} testID="sidebar-proactive-badge">
           {t("leadIdentity.proactive.badge")}
         </Button>
       ) : null}
       {visible ? (
-        <PersonalMemorySheet name={name} manage={manage} onClose={() => setVisible(false)} />
+        <PersonalMemorySheet showProactive name={name} manage={manage} onClose={closePanel} />
       ) : null}
     </>
   );

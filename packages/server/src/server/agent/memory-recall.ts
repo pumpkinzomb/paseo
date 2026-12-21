@@ -11,8 +11,15 @@ const concepts = [
   ["install", "installed", "설치"],
   ["오류", "에러", "error", "errors"],
   ["rollback", "롤백"],
+  ["merge", "merging", "merged", "머지", "병합"],
+  ["timeline", "타임라인"],
+  ["render", "rendering", "렌더", "렌더링"],
 ];
 const groups = new Map(concepts.flatMap((group) => group.map((word) => [word, group] as const)));
+
+export function memoryConcept(term: string) {
+  return groups.get(term)?.[0];
+}
 
 function terms(input: string) {
   const result = new Set<string>();
@@ -61,6 +68,7 @@ export function rankMemory<T>(
     now,
   ).map(({ index, score, related }) => ({
     item: items[index],
+    relevant: docs[index].score > 0 || (similarities?.scores[index] ?? 0) >= 0.42,
     score,
     related: related.map((i) => items[i]),
   }));

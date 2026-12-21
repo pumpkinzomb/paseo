@@ -39,7 +39,17 @@ async function fixture() {
     db.read((sql) =>
       sql.all("SELECT confidence,observation FROM local_memory_inferences ORDER BY version"),
     );
-  return { memory, catalog, accept, capture, review, history };
+  return {
+    memory,
+    catalog,
+    accept,
+    capture,
+    review,
+    history,
+    advance: () => {
+      now += 301000;
+    },
+  };
 }
 test("combines separate workflow contexts and preserves both sources", async () => {
   const { memory, catalog, capture, review } = await fixture();
@@ -193,4 +203,241 @@ test("a private restore pins the previous value and clears automatic history", a
   expect(history()).toEqual([]);
   for (const id of ["a", "b", "c"]) await capture("자세한 설명이 좋아", id);
   expect(await review()).toBe(0);
+});
+
+test("lead consolidation combines evidence and preserves the preceding observation on a supported correction", async () => {
+  const { memory, accept, capture, history, catalog, advance } = await fixture();
+  const offer = async () => {
+    const request = await memory.prepareSynthesis("lead", await memory.read(), accept);
+    if (!request) throw Error("Missing synthesis request");
+    return request;
+  };
+  await capture("영상 검수 단계에서 프레임 속도는 24로 맞추자", "a");
+  await capture("영상 검수 단계에서 프레임 속도는 24로 유지하고 자막도 보자", "b");
+  const first = await offer();
+  const key = "영상 검수";
+  await expect(
+    memory.resolveSynthesis("other", { action: "skip", ticket: first.ticket, sources: [] }),
+  ).rejects.toThrow();
+  const create = {
+    ticket: first.ticket,
+    key,
+    action: "create" as const,
+    sources: [0, 1],
+    observation: "영상 검수 단계에서 프레임 속도는 24로 유지하고 자막도 확인한다.",
+  };
+  expect(await memory.resolveSynthesis("lead", create)).toEqual({ saved: true });
+  advance();
+  await capture("영상 검수 단계에서 프레임 속도는 이제부터 30으로 변경해", "b");
+  const second = await offer();
+  expect(second.related[0]?.key).toBe(key);
+  const correction = {
+    ...create,
+    action: "correct" as const,
+    ticket: second.ticket,
+    sources: [1, 2],
+    observation: "영상 검수 단계에서 프레임 속도는 30으로 변경하고 자막도 확인한다.",
+  };
+  expect(await memory.resolveSynthesis("lead", correction)).toEqual({ saved: true });
+  expect(history()).toHaveLength(2);
+  const current = (await memory.read()).entries;
+  expect(current).toHaveLength(1);
+  expect(catalog.previousInference(current[0])).toBe(create.observation);
+  expect(catalog.inference(current[0])?.evidence).toHaveLength(3);
+  advance();
+  await capture("영상 검수 단계에서 프레임 속도는 원본과 일치시켜줘", "a");
+  const third = await offer();
+  await expect(
+    memory.resolveSynthesis("lead", {
+      ...correction,
+      ticket: third.ticket,
+      sources: [2, 3],
+      observation: "영상 검수 단계에서 프레임 속도는 99로 변경한다.",
+    }),
+  ).rejects.toThrow();
+  expect(history()).toHaveLength(2);
+});
+
+test("manual edits invalidate offers and deleted or credential evidence cannot be reused", async () => {
+  const { memory, accept, capture } = await fixture();
+  await capture("편집 도구 설정에서 자막을 흰색으로 맞춰줘", "a");
+  await capture("편집 도구 설정에서 자막을 중앙에 맞춰줘", "b");
+  const offer = await memory.prepareSynthesis("a", await memory.read(), accept);
+  expect(offer?.evidence).toHaveLength(2);
+  await memory.apply({ kind: "save", key: "자막", text: "수동으로 관리하는 자막 설정" }, accept);
+  await expect(
+    memory.resolveSynthesis("a", { ticket: offer!.ticket, action: "skip", sources: [] }),
+  ).rejects.toThrow(/changed/);
+  await memory.forgetCandidates(accept);
+  await capture("편집 도구 설정에서 API 키는 fakeToken", "a");
+  await capture("편집 도구 설정에서 자막을 오른쪽으로", "a");
+  expect(await memory.prepareSynthesis("a", await memory.read(), accept)).toBeUndefined();
+});
+
+test.runIf(worker)(
+  "real local embeddings and pair scoring support paraphrases without merging an unrelated video request",
+  { timeout: 30000 },
+  async () => {
+    const { ConversationConsolidator } = await import("./memory-consolidation.js");
+    const model = new LocalEmbeddings(worker!, vi.fn());
+    try {
+      const engine = new ConversationConsolidator(Date.now, model);
+      const snapshot = { enabled: true, revision: 0, entries: [] };
+      const lines = [
+        "코드를 합치기 전에 회귀 테스트를 돌려줘",
+        "영상은 가로 비율로 만들어줘",
+        "머지 전에는 테스트로 기존 기능이 깨지는지 확인해줘",
+      ];
+      for (const [i, text] of lines.entries())
+        engine.observe({ agentId: "lead", messageId: String(i), text, at: Date.now() + i });
+      const offer = await engine.prepare("lead", snapshot, () => true);
+      expect(offer?.evidence.map((e) => e.text)).toEqual([lines[0], lines[2]]);
+    } finally {
+      model.close();
+    }
+  },
+);
+
+test("slow semantic ranking is reused on a subsequent turn without issuing a stale ticket or a second model job", async () => {
+  const { ConversationConsolidator } = await import("./memory-consolidation.js");
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const embed = vi.fn(async () => {
+    await gate;
+    return null;
+  });
+  const engine = new ConversationConsolidator(Date.now, { embed });
+  const snapshot = { revision: 0, entries: [], enabled: true };
+  const eligible = () => true;
+  for (const [i, text] of [
+    "영상 편집 검수는 원본 해상도를 지켜줘",
+    "영상 편집 검수는 자막도 확인해",
+  ].entries())
+    engine.observe({ agentId: "old", messageId: String(i), at: Date.now() + i, text });
+  engine.stage(snapshot);
+  expect(await engine.prepare("old", snapshot, eligible, 5)).toBeUndefined();
+  release();
+  const offer = await engine.prepare("next", snapshot, eligible);
+  expect(offer?.evidence.length).toBe(2);
+  expect(embed).toHaveBeenCalledTimes(1);
+  expect(engine.owns("old", offer!.ticket)).toBe(false);
+  expect(engine.owns("next", offer!.ticket)).toBe(true);
+  engine.clear();
+  expect(engine.owns("next", offer!.ticket)).toBe(false);
+});
+
+test("evidence strength changes with corroboration and age; related notes precede unrelated items", async () => {
+  const { notebookInsights } = await import("./memory-insights.js");
+  const { withOwnerMemory } = await import("./owner-memory.js");
+  const now = Date.now();
+  const notes = ["타임라인 검수", "타임라인 영상", "외부 회의", "오래된 기록"].map((key) => ({
+    key,
+    text: key + " 정보",
+    source: { kind: "conversation" as const, agentId: "a" },
+    updatedAt: new Date(now).toISOString(),
+  }));
+  const insights = notebookInsights(
+    notes,
+    (n) => ({
+      confidence: "moderate",
+      evidence: ["a", "b", "b"].map((agentId, i) => ({
+        agentId,
+        messageId: n.key + i,
+        at: now - (n.key === "오래된 기록" ? 100 : 1) * 86400000,
+      })),
+    }),
+    now,
+  );
+  expect(insights[0]).toMatchObject({
+    strength: "strong",
+    evidence: 3,
+    related: ["타임라인 영상"],
+  });
+  expect(insights[3].strength).toBe("aging");
+  const snapshot = { revision: 2, enabled: true, entries: notes };
+
+  const result = String(
+    withOwnerMemory("검수", snapshot, "검수", undefined, undefined, undefined, insights),
+  );
+  expect(result.indexOf("타임라인 영상")).toBeGreaterThan(0);
+  expect(result.indexOf("타임라인 영상")).toBeLessThan(result.indexOf("외부 회의"));
+  expect(result).not.toContain("오래된 기록");
+  expect(
+    String(
+      withOwnerMemory("기록", snapshot, "오래된 기록", undefined, undefined, undefined, insights),
+    ),
+  ).toContain("needsConfirmation");
+});
+
+test("history previews exclude conflicting values, protected text, duplicates and the pause/deletion boundary", async () => {
+  const { historyReview } = await import("./memory-insights.js");
+  const { inferAutomaticOwnerPreferences } = await import("./owner-memory.js");
+  const lines = [
+    "내 취미는 여행이야",
+    "제 취미는 여행입니다",
+    "내 이름은 하나야",
+    "내 이름은 둘이야",
+    "나는 웹 개발자야",
+    "저는 웹 개발자입니다",
+    "내 비밀번호는 secret",
+    "내 비밀번호는 secret",
+  ];
+  const rows = lines.map((text, i) => ({
+    agent: "lead",
+    id: String(i),
+    kind: "user_message",
+    at: i + 1,
+    text,
+  }));
+  const review = historyReview(rows, [], 2, inferAutomaticOwnerPreferences);
+  expect(review.candidates.map((c) => c.key)).toEqual(["Occupation"]);
+  expect(JSON.stringify(review)).not.toContain("secret");
+  expect(
+    historyReview([rows[4], rows[4]], [], 0, inferAutomaticOwnerPreferences).candidates,
+  ).toEqual([]);
+});
+test("answer quality checks distinguish agreement, different quantities and uncertainty", async () => {
+  const { historyReview } = await import("./memory-insights.js");
+  const notes = [
+    {
+      key: "프레임",
+      text: "기준 24",
+      updatedAt: new Date(1).toISOString(),
+      source: { kind: "settings" as const },
+    },
+  ];
+  const rows = [
+    "프레임은 몇이야?",
+    "24",
+    "프레임은 몇이야?",
+    "30",
+    "프레임이 뭐였지?",
+    "모르겠어요",
+  ].map((text, index) => ({
+    text,
+    agent: "a",
+    at: index + 2,
+    kind: index % 2 ? "assistant_message" : "user_message",
+    id: String(index),
+  }));
+  expect(historyReview(rows, notes, 0, () => []).quality).toEqual({
+    matched: 1,
+    conflict: 1,
+    unclear: 1,
+  });
+});
+
+test("reconfirmation strengthens the same observation without duplicating its version", async () => {
+  const { memory, capture, review, catalog, history } = await fixture();
+  for (let i = 0; i < 2; i++) {
+    await capture("짧은 답변이 좋아", "a");
+    await capture("짧은 답변이 좋아", "b");
+    await review();
+  }
+  const inference = catalog.inference((await memory.read()).entries[0]);
+  expect(inference?.evidence).toHaveLength(4);
+  expect(inference?.confidence).toBe("high");
+  expect(history()).toHaveLength(1);
 });

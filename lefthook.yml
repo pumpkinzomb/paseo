@@ -1,6 +1,9 @@
 pre-commit:
   parallel: true
   jobs:
+    - name: agent-regressions
+      glob: "*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,yml,yaml}"
+      run: node scripts/task-pnpm.mjs run test:agent-regressions
     - name: format
       glob: "*.{css,js,json,jsonc,jsx,md,ts,tsx,yaml,yml}"
       exclude:
@@ -10,6 +13,18 @@ pre-commit:
     - name: lint
       glob: "*.{js,jsx,ts,tsx}"
       run: node scripts/task-pnpm.mjs run lint {staged_files}
+pre-merge-commit:
+  jobs:
+    - name: agent-regressions
+      run: node scripts/task-pnpm.mjs run test:agent-regressions
+post-merge:
+  jobs:
+    - name: fast-forward-agent-regressions
+      # Merge commits already passed pre-merge-commit. Fast-forward merges skip it.
+      run: |
+        if ! git rev-parse --verify -q HEAD^2 >/dev/null || [ "$(git rev-parse HEAD^1)" != "$(git rev-parse ORIG_HEAD)" ]; then
+          node scripts/task-pnpm.mjs run test:agent-regressions
+        fi
 # Run repository-wide checks at delivery, not for every local edit commit.
 pre-push:
   jobs:

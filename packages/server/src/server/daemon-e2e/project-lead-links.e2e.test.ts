@@ -545,6 +545,15 @@ test("a personal coordinator can review pending defects after a provider handoff
       );
       const response = await mcp.callTool({ name: "list_passive_lead_notes", arguments: {} });
       expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      const external = await mcp.callTool({
+        name: "external_agent",
+        arguments: { action: "list" },
+      });
+      if (pinned)
+        expect(external.structuredContent?.targets).toMatchObject([
+          { name: "Duet", provider: "duet" },
+        ]);
+      else expect(external.isError).toBe(true);
       // A snapshot without a shared window must not start capture or show a chooser.
       const window = await mcp.callTool({
         name: "desktop_window",
@@ -561,6 +570,12 @@ test("a personal coordinator can review pending defects after a provider handoff
   };
   try {
     await owner.connect();
+    await owner.manageExternalAgents({
+      kind: "add",
+      name: "Duet",
+      provider: "duet",
+      address: "https://claude.ai/duet",
+    });
     const first = (await owner.ensureDefaultAssistant({ newSession: true, provider: "codex" }))
       .agent!;
     const reportId = await saveLocalProductGap(ctx.daemon.paseoHome, "reporter", {

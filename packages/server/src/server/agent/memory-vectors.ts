@@ -10,6 +10,7 @@ interface VectorRow {
   model: string | null;
 }
 export interface VectorInput {
+  personalScope?: string;
   locator: string;
   expectedFingerprint?: string;
   title?: string;
@@ -42,6 +43,7 @@ export async function similarity(
   project: string | null,
   query: string,
   inputs: VectorInput[],
+  personalScope = "",
 ): Promise<Similarities | undefined> {
   if (!inputs.length || !query.trim()) return;
   const rows = db.read((sql) =>
@@ -51,7 +53,7 @@ export async function similarity(
  WHERE user_id=(SELECT user_id FROM local_memory_profile WHERE singleton=1)
  AND kind=? AND project_id=? AND locator=? AND deleted_at IS NULL`,
         project === null ? "personal" : "project",
-        project ?? "",
+        project ?? item.personalScope ?? personalScope,
         item.locator,
       ),
     ),

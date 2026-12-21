@@ -1,5 +1,7 @@
+import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
 import {
+  MemoryLookupSchema,
   DelegatedOperationControlRequestSchema,
   DelegatedOperationControlResponseSchema,
 } from "@getpaseo/protocol/messages";
@@ -231,6 +233,24 @@ export function createDelegationCommand(): Command {
       }
     });
   command
+    .command("memory-stdin", { hidden: true })
+    .description("Read-only local notebook lookup on a verified owner connection")
+    .action(async () => {
+      if (process.stdin.isTTY) throw Error("Private input required");
+      const client = await ownerClient();
+      try {
+        if (!client.getLastServerInfoMessage()?.features?.linkedMemory)
+          throw Error("Update the destination daemon");
+        const lines = createInterface({ input: process.stdin });
+        for await (const line of lines) {
+          const reply = await answerMemoryLookup(client, line);
+          process.stdout.write(JSON.stringify(reply) + "\n");
+        }
+      } finally {
+        await client.close();
+      }
+    });
+  command
     .command("destination-stdin", { hidden: true })
     .description("Internal destination owner endpoint for a trusted chat handoff")
     .action(async () => {
@@ -281,4 +301,18 @@ export function createDelegationCommand(): Command {
       }
     });
   return command;
+}
+
+export async function answerMemoryLookup(client: OwnerClient, line: string) {
+  if (line.length > 4096) throw Error("Invalid lookup");
+  const { id, search, serverId } = JSON.parse(line);
+  if (typeof id !== "string" || id.length !== 36 || typeof serverId !== "string")
+    throw Error("Invalid lookup");
+  requireDaemon(client, serverId);
+  const result = await client.manageOwnerMemory({
+    kind: "read",
+    localOnly: true,
+    search: MemoryLookupSchema.parse(search),
+  });
+  return { id, result: result.linked ?? { hits: [], more: false, unavailable: [] } };
 }

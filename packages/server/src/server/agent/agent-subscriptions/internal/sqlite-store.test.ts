@@ -4,12 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { createTestLogger } from "../../../../test-utils/test-logger.js";
 import { openDaemonDatabase, type DaemonDatabase } from "../../../database/index.js";
-import {
-  agentSubscriptionsSchema,
-  createSqliteAgentSubscriptionStore,
-  migrateLegacyFinishSubscriptions,
-  type LegacyUndeliveredNotice,
-} from "./sqlite-store.js";
+import { agentSubscriptionsSchema, createSqliteAgentSubscriptionStore } from "./sqlite-store.js";
 
 describe("SQLite agent subscription store", () => {
   const cleanups: Array<() => Promise<void> | void> = [];
@@ -151,76 +146,24 @@ describe("SQLite agent subscription store", () => {
     expect(await store.list()).toEqual([]);
   });
 
-  test("migrates legacy finish-subscriptions.json once and renames to .migrated", async () => {
-    const { dir, store, logger } = await openStore();
-    const legacyPath = join(dir, "finish-subscriptions.json");
-    await writeFile(
-      legacyPath,
-      JSON.stringify([
-        {
-          id: "old-1",
-          callerAgentId: "parent-1",
-          childAgentId: "child-1",
-          requireParentOwnership: true,
-        },
-        {
-          id: "old-2",
-          callerAgentId: "parent-1",
-          childAgentId: "remote-child",
-          serverId: "srv_remote",
-        },
-        {
-          id: "old-one-shot-peer",
-          callerAgentId: "peer-1",
-          childAgentId: "busy-coordinator",
-          messageId: "msg-one-shot",
-        },
-        {
-          id: "old-3",
-          callerAgentId: "sender-1",
-          childAgentId: "gone-target",
-          messageId: "msg-99",
-          undeliveredReason: "archived",
-        },
-      ]),
-      "utf8",
-    );
-
-    const undelivered: LegacyUndeliveredNotice[] = [];
-    const migrated = await migrateLegacyFinishSubscriptions({
-      paseoHome: dir,
-      serverId: "srv_local",
-      store,
-      logger,
-      onLegacyUndelivered: async (notice) => {
-        undelivered.push(notice);
-      },
-    });
-
-    expect(migrated).toBe(2);
-    expect(await store.get("peer-1", "busy-coordinator", null)).toBeNull();
-    expect(undelivered).toEqual([
-      {
-        callerAgentId: "sender-1",
-        childAgentId: "gone-target",
-        serverId: null,
-        messageId: "msg-99",
-        reason: "archived",
-      },
+  test("reopening durable subscriptions leaves pending one-shot remote follows alone", async () => {
+    const { dir, db, dbPath, logger } = await openStore();
+    const path = join(dir, "finish-subscriptions.json");
+    const pending = JSON.stringify([
+      { id: "follow", callerAgentId: "a", childAgentId: "b", serverId: "remote" },
     ]);
-    expect(await store.get("parent-1", "child-1", null)).toMatchObject({ boundToParent: true });
-    expect(await store.get("parent-1", "remote-child", "srv_remote")).toMatchObject({
-      boundToParent: false,
-    });
-    expect(await readFile(`${legacyPath}.migrated`, "utf8")).toContain("old-1");
-
-    // Re-running migration is a no-op once renamed.
-    const secondRun = await migrateLegacyFinishSubscriptions({
-      paseoHome: dir,
-      serverId: "srv_local",
-      store,
+    await writeFile(path, pending);
+    db.close();
+    const reopened = openDaemonDatabase({
+      path: dbPath,
+      modules: [agentSubscriptionsSchema],
       logger,
     });
-    expect(secondRun).toBe(0);
+    try {
+      expect(await createSqliteAgentSubscriptionStore(reopened).list()).toEqual([]);
+      expect(await readFile(path, "utf8")).toBe(pending);
+    } finally {
+      reopened.close();
+    }
   });
 });

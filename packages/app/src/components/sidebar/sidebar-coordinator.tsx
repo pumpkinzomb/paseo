@@ -11,6 +11,7 @@ import {
   SIDEBAR_ROW_START,
   SIDEBAR_TITLE_GAP,
 } from "./sidebar-metrics";
+import { ExternalAgents } from "./external-agents";
 import { CoordinatorBrief } from "./coordinator-brief";
 import Orbit from "lucide-react-native/icons/orbit";
 import Settings2 from "lucide-react-native/icons/settings-2";
@@ -57,8 +58,9 @@ interface Host {
 }
 type Step =
   | { kind: "brief"; target: Pin }
+  | { kind: "external"; serverId: string }
   | { kind: "choose" }
-  | { kind: "memory"; host: Host }
+  | { kind: "memory"; host: Host; agentId: string }
   | { kind: "name"; host: Host }
   | { kind: "create"; host: Host; name: string }
   | { kind: "rename"; pin: Pin };
@@ -227,6 +229,10 @@ export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
   const brief = useCallback(() => {
     if (pin) setStep({ kind: "brief", target: pin });
   }, [setStep, pin]);
+  const disabled = !connected || open.isPending;
+  const external = useCallback(() => {
+    if (pin) setStep({ kind: "external", serverId: pin.serverId });
+  }, [pin, setStep]);
   const header = useMemo(() => ({ title: t("defaultAssistant.coordinator") }), [t]);
   if (!hosts.length && !pin) return null;
   return (
@@ -253,20 +259,24 @@ export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
           onMemory={memory}
         />
       )}
+      {step?.kind === "external" && <ExternalAgents serverId={step.serverId} onClose={close} />}
       {step?.kind === "choose" && (
         <AdaptiveModalSheet visible onClose={close} header={header} desktopMaxWidth={460}>
           <View style={styles.content}>
             <Text style={styles.hint}>{t("defaultAssistant.coordinatorHint")}</Text>
             {open.error && <Text style={styles.hint}>{toErrorMessage(open.error)}</Text>}
             {pin && (
-              <Button variant="outline" disabled={!connected || open.isPending} onPress={edit}>
-                {t("workspace.tabs.menu.renameAgent")} · {name}
-              </Button>
-            )}
-            {pin && (
-              <Button variant="outline" disabled={!connected || open.isPending} onPress={memory}>
-                {t("leadIdentity.memory.title")} · {hostName}
-              </Button>
+              <>
+                <Button variant="outline" disabled={disabled} onPress={edit}>
+                  {t("workspace.tabs.menu.renameAgent")} · {name}
+                </Button>
+                <Button variant="outline" disabled={disabled} onPress={memory}>
+                  {t("leadIdentity.memory.title")} · {hostName}
+                </Button>
+                <Button variant="outline" disabled={disabled} onPress={external}>
+                  {t("defaultAssistant.external.title")}
+                </Button>
+              </>
             )}
             <CoordinatorHosts
               hosts={hosts}
@@ -282,7 +292,9 @@ export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
         <HostIdentity
           serverId={step.host.serverId}
           name={step.host.hostLabel}
+          memoryAgentId={step.agentId}
           initialSection="memory"
+          showProactive
           onClose={close}
         />
       )}
@@ -525,6 +537,7 @@ function useSetupActions({
     if (pin)
       setStep({
         kind: "memory",
+        agentId: pin.agentId,
         host: { serverId: pin.serverId, hostLabel: hostName || pin.serverId },
       });
   }, [pin, setStep, hostName]);

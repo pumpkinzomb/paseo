@@ -1,3 +1,5 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { randomUUID } from "node:crypto";
@@ -34,6 +36,9 @@ test("personal memory follows provider changes but never reaches project or uncr
   try {
     await owner.connect();
     await uncredentialed.connect();
+    await expect(uncredentialed.manageExternalAgents({ kind: "list" })).rejects.toThrow(
+      /native owner|unavailable|denied/i,
+    );
     const baseline = await owner.manageOwnerMemory({ kind: "read" });
     expect(baseline).toMatchObject({
       revision: 0,
@@ -87,7 +92,50 @@ test("personal memory follows provider changes but never reaches project or uncr
     });
     if (!claude.agent) throw new Error(claude.error ?? "No Claude Lead");
     await send(claude.agent.id, "How should I format the summary?");
-    expect(prompts.at(-1)).toContain(note);
+    expect(prompts.at(-1)).not.toContain(note);
+    await owner.waitForFinish(claude.agent.id);
+    await expect(
+      uncredentialed.manageOwnerMemory({ kind: "read" }, claude.agent.id),
+    ).rejects.toThrow();
+    const scoped = await owner.manageOwnerMemory(
+      { kind: "save", key: "style", text: "only in this conversation", revision: 0 },
+      claude.agent.id,
+    );
+    expect(scoped.context?.scope).toBe("conversation");
+    const search = { query: "style", page: 0, automatic: false };
+    await expect(
+      owner.manageOwnerMemory({ kind: "read", search }, claude.agent.id),
+    ).rejects.toThrow();
+    await expect(
+      uncredentialed.manageOwnerMemory({ kind: "read", search }, switched.agent.id),
+    ).rejects.toThrow();
+    const network = await owner.manageOwnerMemory({ kind: "read", search }, switched.agent.id);
+    expect(network.context).toMatchObject({ canSearchLeads: true });
+    expect(network.linked).toMatchObject({
+      hits: [{ key: "style", text: "only in this conversation" }],
+    });
+    expect(network.entries).toHaveLength(1);
+    const remote = await owner.manageOwnerMemory({ kind: "read", localOnly: true, search });
+    expect(remote.linked).toMatchObject({
+      hits: expect.arrayContaining([
+        expect.objectContaining({ text: note }),
+        expect.objectContaining({ text: "only in this conversation" }),
+      ]),
+    });
+    await expect(
+      owner.manageOwnerMemory({ kind: "read", localOnly: true, search }, claude.agent.id),
+    ).rejects.toThrow();
+    await owner.waitForFinish(switched.agent.id);
+    await send(switched.agent.id, "Recall style");
+    expect(prompts.at(-1)).toContain("only in this conversation");
+    expect(prompts.at(-1)).toContain('"references"');
+    await owner.waitForFinish(switched.agent.id);
+    await send(switched.agent.id, "오케이");
+    expect(prompts.at(-1)).not.toContain("only in this conversation");
+    await owner.waitForFinish(switched.agent.id);
+    expect((await owner.manageOwnerMemory({ kind: "read" }, firstId)).entries[0]?.text).toBe(note);
+    await send(claude.agent.id, "Continue this conversation");
+    expect(prompts.at(-1)).toContain("only in this conversation");
     expect(prompts.at(-1)).not.toContain("Nova");
     const projectDir = join(server.paseoHome, "fixture-project");
     await mkdir(projectDir, { recursive: true });
@@ -111,9 +159,43 @@ test("personal memory follows provider changes but never reaches project or uncr
       revision: active.revision,
     });
     expect(removed.entries).toEqual([]);
+    const room = claude.agent.id;
+    const loadRoom = () => owner.manageOwnerMemory({ kind: "read" }, room);
+    await owner.waitForFinish(room);
+    await send(room, "나는 React 웹 개발자야");
+    await owner.waitForFinish(room);
+    await expect.poll(async () => (await loadRoom()).context?.pending, { timeout: 5000 }).toBe(1);
+    await send(room, "저는 React 웹 개발자입니다");
+    await owner.waitForFinish(room);
+    await expect
+      .poll(async () => (await loadRoom()).entries.map((entry) => entry.key), { timeout: 5000 })
+      .toContain("Occupation");
+    expect((await owner.manageOwnerMemory({ kind: "read" })).entries).toEqual([]);
+    await send(room, "내가 무슨 일을 하지?");
+    expect(prompts.at(-1)).toContain("React 웹 개발자");
+    await owner.waitForFinish(room);
+
+    expect((await owner.manageOwnerMemory({ kind: "read" }, claude.agent.id)).context?.scope).toBe(
+      "conversation",
+    );
+    const scan = () => owner.manageOwnerMemory({ kind: "read", reviewHistory: true }, room);
+    const reviewed = await scan();
+    expect(reviewed.context?.review?.examined).toBeGreaterThanOrEqual(2);
+    expect(reviewed.context?.review?.candidates.some((x) => x.key === "Occupation")).toBe(false);
+    expect((await loadRoom()).revision).toBe(reviewed.revision);
+    const paused = await owner.manageOwnerMemory(
+      { kind: "toggle", enabled: false, revision: reviewed.revision },
+      room,
+    );
+    expect((await scan()).context?.review).toBeUndefined();
+    await owner.manageOwnerMemory(
+      { kind: "toggle", enabled: true, revision: paused.revision },
+      room,
+    );
+    expect((await scan()).context?.review?.examined).toBe(0);
     await send(claude.agent.id, "Check the current format");
     expect(prompts.at(-1)).not.toContain(note);
-    expect(prompts.at(-1)).toContain('"entries":[]');
+    expect(prompts.at(-1)).toContain("only in this conversation");
     expect(await readFile(join(server.paseoHome, "personal-memory-v1.json"), "utf8")).not.toContain(
       note,
     );
@@ -195,7 +277,7 @@ test("proactive follow-up comes from a normal owner chat, not an extra agent tur
   }
 }, 60_000);
 
-test("ordinary native Lead chat becomes memory only after corroboration and completed compaction", async () => {
+test("coordinator preferences accumulate before compaction and ignore failed compactions", async () => {
   let turns = 0;
   const server = await createTestPaseoDaemon({
     agentClients: createTestAgentClients({
@@ -236,6 +318,8 @@ test("ordinary native Lead chat becomes memory only after corroboration and comp
     if (!first.agent || !second.agent) throw Error("Could not create test Leads");
     const a = first.agent.id;
     const b = second.agent.id;
+    for (const agentId of [a, b])
+      await owner.updateAgent(agentId, { labels: { "neko.coordinator": "true" } });
     const id = randomUUID();
     await owner.sendAgentMessage(a, "앞으로 답변은 짧게 해줘", { messageId: id });
     await expect.poll(evidenceCount, { timeout: 5000 }).toBe(1);
@@ -250,7 +334,7 @@ test("ordinary native Lead chat becomes memory only after corroboration and comp
     });
     const secondId = randomUUID();
     await owner.sendAgentMessage(b, "짧은 답변이 좋아", { messageId: secondId });
-    await expect.poll(evidenceCount, { timeout: 5000 }).toBe(2);
+    await expect.poll(evidenceCount, { timeout: 5000 }).toBe(0);
     const memoryFile = join(server.paseoHome, "personal-memory-v1.json");
     await finishCompaction(b, "loading");
     await finishCompaction(project.id);
@@ -266,14 +350,15 @@ test("ordinary native Lead chat becomes memory only after corroboration and comp
         outcome,
       });
     }
-    expect(await owner.manageOwnerMemory({ kind: "read" })).toMatchObject({
-      revision: 0,
-      entries: [],
-    });
-    await expect(readFile(memoryFile, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await evidenceCount()).toBe(2);
+    expect((await owner.manageOwnerMemory({ kind: "read" }, b)).context?.compactions).toEqual([]);
     await finishCompaction(b);
-    await expect.poll(evidenceCount, { timeout: 5000 }).toBe(0);
+    await expect
+      .poll(
+        async () =>
+          (await owner.manageOwnerMemory({ kind: "read" }, b)).context?.compactions.length,
+        { timeout: 5000 },
+      )
+      .toBe(1);
     const saved = await readFile(memoryFile, "utf8");
     expect(JSON.parse(saved)).toMatchObject({
       revision: 1,
@@ -337,7 +422,7 @@ test("coordinator daily review survives provider handoff and restart without a m
   };
   try {
     current = await open();
-    const { owner, server } = current;
+    const { owner } = current;
     await owner.connect();
     const first = (await owner.ensureDefaultAssistant({ newSession: true, provider: "codex" }))
       .agent!;
@@ -354,18 +439,10 @@ test("coordinator daily review survives provider handoff and restart without a m
     await owner.sendAgentMessage(id, "짧은 답변이 좋아", { messageId: randomUUID() });
     await owner.waitForFinish(id);
     await expect
-      .poll(
-        async () => {
-          const data = await readFile(
-            join(server.paseoHome, "personal-memory-candidates-v1.json"),
-            "utf8",
-          );
-          return JSON.parse(data).evidence.length;
-        },
-        { timeout: 5000 },
-      )
-      .toBe(2);
-    expect((await owner.manageOwnerMemory({ kind: "read" })).entries).toEqual([]);
+      .poll(async () => (await owner.manageOwnerMemory({ kind: "read" })).entries.length, {
+        timeout: 5000,
+      })
+      .toBe(1);
     await close();
     const before = prompts.length;
     current = await open();
@@ -385,3 +462,95 @@ test("coordinator daily review survives provider handoff and restart without a m
     await removeTempDir(root);
   }
 }, 60_000);
+
+test(
+  "an active lead can submit only grounded synthesis once, without an extra scheduled model turn",
+  { timeout: 30000 },
+  async () => {
+    const prompts: string[] = [];
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const host = await createTestPaseoDaemon({
+      agentClients: createTestAgentClients({
+        onStartTurn: (prompt) => {
+          prompts.push(String(prompt));
+        },
+        beforeTurnComplete: async () => {
+          if (prompts.length === 3) await hold;
+        },
+      }),
+    });
+    const address = "127.0.0.1:" + host.port;
+    const owner = new DaemonClient({
+      url: "ws://" + address + "/ws",
+      clientId: randomUUID(),
+      socketPath: host.ownerEndpoint,
+    });
+    const mcpClients: Client[] = [];
+    const openMcp = async (id: string) => {
+      const client = new Client({ name: "local-files-fixture", version: "1" });
+      mcpClients.push(client);
+      // Use the test daemon's current per-agent token registry. Production
+      // issues this token only while preparing the interactive agent runtime.
+      const manager = host.daemon.agentManager;
+      const testTokens = Reflect.get(manager, "mcpTokenRegistry") as {
+        issue(id: string): string;
+      };
+      const sign = (agentId: string) =>
+        manager.getAgentMcpToken(agentId) ?? testTokens.issue(agentId);
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(`http://${address}/_internal/mcp/agents`), {
+          requestInit: { headers: { Authorization: "Bearer " + sign(id) } },
+        }),
+      );
+      return client;
+    };
+
+    try {
+      await owner.connect();
+      const { agent } = await owner.ensureDefaultAssistant({ newSession: true, provider: "codex" });
+      if (!agent) throw Error("missing lead");
+      const client = await openMcp(agent.id);
+      const send = (text: string) =>
+        owner.sendAgentMessage(agent.id, text, { messageId: randomUUID() });
+      for (const line of [
+        "영상 편집 검수는 원본 해상도를 유지해서 진행해",
+        "영상 편집 검수는 자막 시간도 같이 확인해",
+      ]) {
+        await send(line);
+        await owner.waitForFinish(agent.id);
+      }
+      await send("다음 자료도 같이 보자");
+      await expect.poll(() => prompts.length, { timeout: 5000 }).toBe(3);
+      const block = JSON.parse(prompts[2].split("\n")[1]);
+      expect(block.synthesis.evidence).toHaveLength(2);
+      const submit = () =>
+        client.callTool({
+          name: "consolidate_own_memory",
+          arguments: {
+            ticket: block.synthesis.ticket,
+            action: "create",
+            key: "영상 검수",
+            sources: [0, 1],
+            observation: "영상 편집 검수는 원본 해상도를 유지하고 자막 시간도 확인한다.",
+          },
+        });
+      const result = await submit();
+      expect(result.isError, JSON.stringify(result)).not.toBe(true);
+      expect((await submit()).isError).toBe(true);
+      release();
+      await owner.waitForFinish(agent.id);
+      expect((await owner.manageOwnerMemory({ kind: "read" }, agent.id)).entries[0]?.key).toBe(
+        "영상 검수",
+      );
+      expect(prompts).toHaveLength(3);
+    } finally {
+      release();
+      await Promise.allSettled(mcpClients.map((client) => client.close()));
+      await owner.close();
+      await host.close();
+    }
+  },
+);

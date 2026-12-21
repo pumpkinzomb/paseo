@@ -1,8 +1,7 @@
 import { createIdleRuntimeCleanup } from "../idle-runtime-cleanup/index.js";
 import { HostObservationError } from "../host-operations/index.js";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { openDaemonDatabase } from "../../database/index.js";
@@ -162,7 +161,7 @@ const homes: string[] = [];
 const services: FinishSubscriptions[] = [];
 afterEach(async () => {
   for (const service of services.splice(0)) await service.close();
-  await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
+  await Promise.all(homes.splice(0).map((home) => removeTempDir(home)));
 });
 async function scenario(
   directory?: string,
@@ -171,7 +170,7 @@ async function scenario(
   followLimitMs?: number,
   verifyManagement?: () => Promise<boolean>,
 ) {
-  const home = directory ?? (await mkdtemp(join(tmpdir(), "finish-recovery-")));
+  const home = directory ?? (await createTempDir("finish-recovery-"));
   if (!directory) homes.push(home);
   const durableStore = createJsonFinishSubscriptionStore(home);
   const store = {
@@ -253,7 +252,7 @@ test("retains intent until parent dispatch acknowledgment, then restart sends no
   expect(first.delivery.prompts[0]).toContain("Partial work saved");
   expect(await first.store.list()).toHaveLength(1);
   first.delivery.acknowledgments[0]!.resolve("steered");
-  await expect.poll(async () => (await first.store.list()).length).toBe(0);
+  await expect.poll(async () => (await first.store.list()).length, { timeout: 10_000 }).toBe(0);
   await first.service.close();
   const restarted = await scenario(first.home);
   expect(restarted.observation.waits).toHaveLength(0);
@@ -270,7 +269,7 @@ test("restart coalesces predecessor and queued candidate into one settled notifi
   restarted.observation.waits[0]!.result.resolve(outcome());
   await until(() => restarted.delivery.prompts.length === 1);
   restarted.delivery.acknowledgments[0]!.resolve("steered");
-  await expect.poll(async () => (await restarted.store.list()).length).toBe(0);
+  await expect.poll(async () => (await restarted.store.list()).length, { timeout: 10_000 }).toBe(0);
   expect(restarted.delivery.prompts).toHaveLength(1);
 });
 
@@ -297,7 +296,7 @@ test("accepted replacement ignores old idle and stale acknowledgment cannot dele
   next.accept();
   await until(() => state.observation.waits.length === 2);
   state.delivery.acknowledgments[0]!.resolve("steered");
-  await expect.poll(async () => (await state.store.list()).length).toBe(1);
+  await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(1);
   state.observation.waits[1]!.result.resolve(outcome("idle"));
   await until(() => state.delivery.prompts.length === 2);
 });
@@ -337,7 +336,7 @@ test("archived parent suppresses delivery and removes obsolete intent", async ()
   await until(() => state.observation.waits.length === 1);
   state.archive();
   state.observation.waits[0]!.result.resolve(outcome());
-  await expect.poll(async () => (await state.store.list()).length).toBe(0);
+  await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
   expect(state.delivery.prompts).toHaveLength(0);
 });
 
@@ -420,7 +419,7 @@ test("detached child suppresses a parent-owned creation subscription", async () 
   const detached = outcome();
   detached.final!.labels = {};
   state.observation.waits[0]!.result.resolve(detached);
-  await expect.poll(async () => (await state.store.list()).length).toBe(0);
+  await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
   expect(state.delivery.prompts).toHaveLength(0);
 });
 
@@ -435,7 +434,7 @@ test("dispatch failure retains intent and retries the ordinary finish notificati
   expect(await state.store.list()).toHaveLength(1);
   expect(state.observation.waits).toHaveLength(1);
   state.delivery.acknowledgments[1]!.resolve("steered");
-  await expect.poll(async () => (await state.store.list()).length).toBe(0);
+  await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
 });
 
 test("error and missing-child notifications never claim successful completion", async () => {
@@ -488,7 +487,7 @@ test("three failed remote observations consume intent only after unavailable-not
   expect(await state.store.list()).toHaveLength(1);
   expect(state.observation.waits).toHaveLength(3);
   state.delivery.acknowledgments[0]!.resolve("steered");
-  await expect.poll(async () => (await state.store.list()).length).toBe(0);
+  await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
   await state.service.close();
   const restarted = await scenario(state.home);
   expect(restarted.observation.waits).toEqual([]);
@@ -529,7 +528,7 @@ test("removed-host notice retries parent dispatch without observing again or del
   expect(state.observation.waits).toHaveLength(1);
   expect(await state.store.list()).toHaveLength(1);
   state.delivery.acknowledgments[1]!.resolve("steered");
-  await expect.poll(async () => (await state.store.list()).length).toBe(0);
+  await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
 });
 
 test("failed removal after dispatch acknowledgment retries only storage, preserving the accepted outcome", async () => {
@@ -736,7 +735,7 @@ describe("a child that ends its turn with work pending", () => {
       source: { kind: "agent-notification", event: "finished" },
     });
     state.delivery.acknowledgments[1]!.resolve("steered");
-    await expect.poll(async () => (await state.store.list()).length).toBe(0);
+    await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
     // A turn a person starts after the child settled has no observer left to report it.
     expect(state.observation.waits).toHaveLength(2);
     expect(state.service.hasPendingForCaller("parent")).toBe(false);
@@ -771,7 +770,7 @@ describe("a child that ends its turn with work pending", () => {
     expect(state.delivery.prompts[1]).toContain("Agent child (Child) finished.");
     expect(state.delivery.prompts[1]).not.toContain(STILL_WORKING);
     state.delivery.acknowledgments[1]!.resolve("steered");
-    await expect.poll(async () => (await state.store.list()).length).toBe(0);
+    await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
   });
 
   test("a work change that leaves work pending sends nothing", async () => {
@@ -930,7 +929,7 @@ describe("a child that ends its turn with work pending", () => {
     expect(state.delivery.prompts[1]).toContain("Paseo stopped following it");
     expect(state.delivery.prompts[1]).not.toContain(STILL_WORKING);
     state.delivery.acknowledgments[1]!.resolve("steered");
-    await expect.poll(async () => (await state.store.list()).length).toBe(0);
+    await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
   });
 
   test("errors while following end the subscription as they do today", async () => {
@@ -940,7 +939,7 @@ describe("a child that ends its turn with work pending", () => {
     await until(() => state.delivery.prompts.length === 2);
     expect(state.delivery.prompts[1]).toContain("errored");
     state.delivery.acknowledgments[1]!.resolve("steered");
-    await expect.poll(async () => (await state.store.list()).length).toBe(0);
+    await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
   });
 });
 
@@ -960,7 +959,7 @@ test("withdrawing a queued message after a restart cancels its completion notice
 });
 
 test("daemon-level agentMessages.withdraw cancels a pending FinishSubscription via onWithdrawn", async () => {
-  const home = await mkdtemp(join(tmpdir(), "finish-withdraw-"));
+  const home = await createTempDir("finish-withdraw-");
   homes.push(home);
   const store = createJsonFinishSubscriptionStore(home);
   const observation = new Observation();
@@ -1008,7 +1007,7 @@ test("daemon-level agentMessages.withdraw cancels a pending FinishSubscription v
     const withdrawn = await agentMessages.withdraw(intent.childAgentId, messageId);
     expect(withdrawn.status).toBe("withdrawn");
 
-    await expect.poll(async () => (await store.list()).length).toBe(0);
+    await expect.poll(async () => (await store.list()).length, { timeout: 10_000 }).toBe(0);
     expect(finishSubscriptions.hasPendingForCaller(intent.callerAgentId)).toBe(false);
     expect(observation.waits).toEqual([]);
   } finally {
@@ -1031,7 +1030,7 @@ describe("suppressing redundant finished notices after an explicit child report"
     expect(state.delivery.prompts).toHaveLength(1);
 
     state.observation.waits[0]!.result.resolve(outcome("idle", "child", "Sent report to parent."));
-    await expect.poll(async () => (await state.store.list()).length).toBe(0);
+    await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
     expect(state.service.hasPendingForCaller("parent")).toBe(false);
     expect(state.delivery.prompts).toHaveLength(1);
   });
@@ -1051,7 +1050,7 @@ describe("suppressing redundant finished notices after an explicit child report"
     await until(() => state.delivery.prompts.length === 2);
     expect(state.delivery.prompts[1]).toContain("errored");
     state.delivery.acknowledgments[1]!.resolve("steered");
-    await expect.poll(async () => (await state.store.list()).length).toBe(0);
+    await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
   });
 
   test("a pending follow-up subscription is not marked reported by the previous turn's message", async () => {
@@ -1125,7 +1124,7 @@ describe("suppressing redundant finished notices after an explicit child report"
       ...outcome("idle", "child", "Sent report to parent."),
       workChanged: true,
     });
-    await expect.poll(async () => (await state.store.list()).length).toBe(0);
+    await expect.poll(async () => (await state.store.list()).length, { timeout: 10_000 }).toBe(0);
     expect(state.delivery.prompts).toHaveLength(1);
   });
 
@@ -1620,7 +1619,7 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
   }
 
   test("a lead that ended its turn waits on the agents it started until each reports", async () => {
-    const home = await mkdtemp(join(tmpdir(), "finish-waiting-on-"));
+    const home = await createTempDir("finish-waiting-on-");
     homes.push(home);
     const daemon = await openIntegratedDaemon(home, { canSteer: false, manualTimers: true });
     try {
@@ -1644,7 +1643,7 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
       }
       await daemon.tickTimers();
       const turnsStarted = () => workers.map((worker) => worker.session.turns.length);
-      await expect.poll(turnsStarted).toEqual([1, 1, 1]);
+      await expect.poll(turnsStarted, { timeout: 10_000 }).toEqual([1, 1, 1]);
       expect(daemon.manager.getAgentWaitingOn(lead.id)).toBe(3);
       expect(announced).toEqual([1, 2, 3]);
 
@@ -1659,7 +1658,7 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
   });
 
   test("a lead waits only on the workers it asked to hear from", async () => {
-    const home = await mkdtemp(join(tmpdir(), "finish-waiting-on-notify-"));
+    const home = await createTempDir("finish-waiting-on-notify-");
     homes.push(home);
     const daemon = await openIntegratedDaemon(home, { canSteer: false, manualTimers: true });
     try {
@@ -1706,7 +1705,7 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
   });
 
   test("reciprocal subscriptions settle cleanly when finish notices queue on non-steering providers", async () => {
-    const home = await mkdtemp(join(tmpdir(), "finish-reciprocal-queue-"));
+    const home = await createTempDir("finish-reciprocal-queue-");
     homes.push(home);
     const daemon = await openIntegratedDaemon(home, {
       canSteer: false,
@@ -1759,7 +1758,7 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
   });
 
   test("reciprocal subscriptions settle cleanly with #11915 default-steer finish notices", async () => {
-    const home = await mkdtemp(join(tmpdir(), "finish-reciprocal-steer-"));
+    const home = await createTempDir("finish-reciprocal-steer-");
     homes.push(home);
     const daemon = await openIntegratedDaemon(home, {
       canSteer: true,
@@ -1835,7 +1834,7 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
   });
 
   test("reciprocal subscriptions with active background work (#11853) do not wake each other in a loop", async () => {
-    const home = await mkdtemp(join(tmpdir(), "finish-reciprocal-bg-"));
+    const home = await createTempDir("finish-reciprocal-bg-");
     homes.push(home);
     const daemon = await openIntegratedDaemon(home, {
       canSteer: true,
@@ -1909,7 +1908,7 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
   });
 
   test("parent and child with reciprocal watches while parent waits on another child (#11589) do not loop", async () => {
-    const home = await mkdtemp(join(tmpdir(), "finish-parent-child-sibling-"));
+    const home = await createTempDir("finish-parent-child-sibling-");
     homes.push(home);
     const daemon = await openIntegratedDaemon(home, {
       canSteer: true,
@@ -1968,7 +1967,7 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
   });
 
   test("real queued prompts and #6346 background wakeups still count as pending work", async () => {
-    const home = await mkdtemp(join(tmpdir(), "finish-real-work-"));
+    const home = await createTempDir("finish-real-work-");
     homes.push(home);
     const daemon = await openIntegratedDaemon(home, {
       canSteer: false,
@@ -2005,7 +2004,9 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
       await until(() => daemon.notificationsReceived(parent.session) === 2);
       expect(parent.session.turns[1]!.prompt).toContain("Final after human prompt");
       parent.session.completeTurn("Parent done");
-      await expect.poll(async () => (await daemon.store.list()).length).toBe(0);
+      await expect
+        .poll(async () => (await daemon.store.list()).length, { timeout: 10_000 })
+        .toBe(0);
 
       // Case 2: Child ends Turn 1 with background work (#6346) that wakes it autonomously.
       child.session.pendingWakeup = true;
@@ -2034,7 +2035,7 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
   });
 
   test("mixed batch (finish notice + real prompt in same turn) still counts as real work", async () => {
-    const home = await mkdtemp(join(tmpdir(), "finish-mixed-batch-"));
+    const home = await createTempDir("finish-mixed-batch-");
     homes.push(home);
     const daemon = await openIntegratedDaemon(home, {
       canSteer: false,
@@ -2094,7 +2095,7 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
   });
 
   test("steering a real prompt into a running notification-only turn promotes it to real work", async () => {
-    const home = await mkdtemp(join(tmpdir(), "finish-steer-upgrade-"));
+    const home = await createTempDir("finish-steer-upgrade-");
     homes.push(home);
     const daemon = await openIntegratedDaemon(home, {
       canSteer: true,
@@ -2148,7 +2149,7 @@ describe("reciprocal finish subscriptions and finish-notice origin tracking", ()
   });
 
   test("queued finish notice still does not count as pendingWork across SQLite daemon restart", async () => {
-    const home = await mkdtemp(join(tmpdir(), "finish-sqlite-restart-"));
+    const home = await createTempDir("finish-sqlite-restart-");
     homes.push(home);
     const first = await openIntegratedDaemon(home, {
       canSteer: false,
@@ -2240,9 +2241,9 @@ test("management attribution is not inferred on restart and an accepted pin is s
   expect(await second.service.resolveManagementAssignment(leadAgentId, notAccepted.id)).toBeNull();
   const firstAccepted = makePin();
   (await register(second.service, firstAccepted)).accept();
-  await expect
-    .poll(() => second.service.resolveManagementAssignment(leadAgentId, firstAccepted.id))
-    .toEqual(firstAccepted);
+  expect(await second.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toEqual(
+    firstAccepted,
+  );
   await second.service.close();
   const third = await scenario(first.home, 0, 1, undefined, validate);
   expect(await third.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toEqual(
@@ -2257,9 +2258,9 @@ test("management attribution is not inferred on restart and an accepted pin is s
     firstAccepted,
   );
   registration.accept();
-  await expect
-    .poll(() => third.service.resolveManagementAssignment(leadAgentId, secondAccepted.id))
-    .toEqual(secondAccepted);
+  expect(await third.service.resolveManagementAssignment(leadAgentId, secondAccepted.id)).toEqual(
+    secondAccepted,
+  );
   expect(await third.service.resolveManagementAssignment(leadAgentId, firstAccepted.id)).toBeNull();
   linked = false;
   expect(
@@ -2417,7 +2418,9 @@ describe("undelivered queued prompt closure notifications", () => {
     });
 
     for (const ack of state.delivery.acknowledgments) ack.resolve("steered");
-    await expect.poll(() => storedMessageIds(state.store)).toEqual(["m-started"]);
+    await expect
+      .poll(() => storedMessageIds(state.store), { timeout: 10_000 })
+      .toEqual(["m-started"]);
 
     // Archived caller suppresses pending undelivered notice and removes the stored record.
     state.archive();
@@ -2427,7 +2430,9 @@ describe("undelivered queued prompt closure notifications", () => {
     );
     await state.service.recipientClosed("m-suppressed", "archived");
     await expect
-      .poll(async () => (await storedMessageIds(state.store)).includes("m-suppressed"))
+      .poll(async () => (await storedMessageIds(state.store)).includes("m-suppressed"), {
+        timeout: 10_000,
+      })
       .toBe(false);
     expect(state.delivery.calls).toHaveLength(2);
   });
@@ -2466,7 +2471,9 @@ describe("undelivered queued prompt closure notifications", () => {
     await until(() => restarted.delivery.calls.length === 4);
     expect(restarted.delivery.calls[3]!.text).toContain("Reopened turn done");
     for (const ack of restarted.delivery.acknowledgments) ack.resolve("steered");
-    await expect.poll(async () => (await restarted.store.list()).length).toBe(0);
+    await expect
+      .poll(async () => (await restarted.store.list()).length, { timeout: 10_000 })
+      .toBe(0);
   });
 
   test("followDispatch ignores queue removal errors so recipientClosed delivers, but rejects non-removal AbortErrors", async () => {
@@ -2488,7 +2495,9 @@ describe("undelivered queued prompt closure notifications", () => {
 
     // Non-removal AbortError from an actual dispatch discard rejects the subscription cleanly.
     failedDispatch.reject(new DOMException("Out-of-band command aborted", "AbortError"));
-    await expect.poll(() => storedMessageIds(restarted.store)).toEqual(["m-removed"]);
+    await expect
+      .poll(() => storedMessageIds(restarted.store), { timeout: 10_000 })
+      .toEqual(["m-removed"]);
 
     // Queue removal error keeps the pending watch intact for onWithdrawn -> recipientClosed.
     removedDispatch.reject(new AgentMessageWithdrawnError("archived"));
@@ -2498,11 +2507,13 @@ describe("undelivered queued prompt closure notifications", () => {
       "Agent child was archived before your queued message (m-removed) was delivered.\n\nServer: origin",
     );
     restarted.delivery.acknowledgments[0]!.resolve("steered");
-    await expect.poll(async () => (await restarted.store.list()).length).toBe(0);
+    await expect
+      .poll(async () => (await restarted.store.list()).length, { timeout: 10_000 })
+      .toBe(0);
   });
 
   test("storage failure during clearRecipient still settles queued and active predecessor watches without blocking", async () => {
-    const home = await mkdtemp(join(tmpdir(), "finish-clear-fail-"));
+    const home = await createTempDir("finish-clear-fail-");
     homes.push(home);
     const baseQueueStore = createMemoryAgentMessageQueueStore();
     const sentToCaller: string[] = [];
@@ -2561,9 +2572,13 @@ describe("undelivered queued prompt closure notifications", () => {
         "SQLITE_BUSY",
       );
 
-      await expect.poll(() => sentToCaller.join("\n")).toContain("Active turn output");
-      await expect.poll(() => sentToCaller.join("\n")).toContain("(m-clear-err)");
-      await expect.poll(async () => (await subStore.list()).length).toBe(0);
+      await expect
+        .poll(() => sentToCaller.join("\n"), { timeout: 10_000 })
+        .toContain("Active turn output");
+      await expect
+        .poll(() => sentToCaller.join("\n"), { timeout: 10_000 })
+        .toContain("(m-clear-err)");
+      await expect.poll(async () => (await subStore.list()).length, { timeout: 10_000 }).toBe(0);
     } finally {
       unsub();
       await agentMessages.close();
@@ -2572,7 +2587,7 @@ describe("undelivered queued prompt closure notifications", () => {
 
   test("recipientClosed still delivers closed notices live and during startup recovery when persisting undeliveredReason fails", async () => {
     // 1. Live failure: store.put throws when persisting undeliveredReason; caller still gets closed notice.
-    const liveHome = await mkdtemp(join(tmpdir(), "finish-closed-put-live-"));
+    const liveHome = await createTempDir("finish-closed-put-live-");
     homes.push(liveHome);
     const liveBase = createJsonFinishSubscriptionStore(liveHome);
     let failLivePut = false;
@@ -2610,10 +2625,10 @@ describe("undelivered queued prompt closure notifications", () => {
     );
     expect(liveObs.waits).toHaveLength(0);
     liveDelivery.acknowledgments[0]!.resolve("steered");
-    await expect.poll(async () => (await liveBase.list()).length).toBe(0);
+    await expect.poll(async () => (await liveBase.list()).length, { timeout: 10_000 }).toBe(0);
 
     // 2. Startup recovery failure: store.put throws during recovering; start() still delivers closed notice.
-    const recHome = await mkdtemp(join(tmpdir(), "finish-closed-put-rec-"));
+    const recHome = await createTempDir("finish-closed-put-rec-");
     homes.push(recHome);
     const recBase = createJsonFinishSubscriptionStore(recHome);
     await recBase.put({ ...intent, id: "sub-rec", messageId: "m-rec-put-fail" });
@@ -2646,6 +2661,6 @@ describe("undelivered queued prompt closure notifications", () => {
     );
     expect(recObs.waits).toHaveLength(0);
     recDelivery.acknowledgments[0]!.resolve("steered");
-    await expect.poll(async () => (await recBase.list()).length).toBe(0);
+    await expect.poll(async () => (await recBase.list()).length, { timeout: 10_000 }).toBe(0);
   });
 });

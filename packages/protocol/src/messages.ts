@@ -1176,6 +1176,10 @@ export const AgentBackgroundWorkSummarySchema = z.object({
 export type AgentBackgroundWorkSummary = z.infer<typeof AgentBackgroundWorkSummarySchema>;
 
 export const AgentSnapshotPayloadSchema = z.object({
+  /** Stable across metadata updates and daemon restarts. */
+  lastSettledTurnId: z.string().min(1).optional(),
+  /** Sole sender of a notification-only turn, so a peer does not echo its own notice. */
+  lastSettledNotificationSource: z.string().optional(),
   avatarExpression: AvatarExpressionCueSchema.nullable().optional(),
   id: z.string(),
   provider: AgentProviderSchema,
@@ -2330,8 +2334,38 @@ const proactiveSnapshot = z
     current: ProactiveSuggestionSchema.nullable(),
   })
   .strict();
+export const MemoryLookupSchema = z
+  .object({
+    query: z.string().max(200),
+    page: z.number().int().min(0).max(100000),
+    automatic: z.boolean(),
+  })
+  .strict();
+export type MemoryLookup = z.infer<typeof MemoryLookupSchema>;
+export const MemoryResultsSchema = z
+  .object({
+    hits: z
+      .array(
+        z.object({
+          key: z.string().max(60),
+          text: z.string().max(600),
+          updatedAt: z.iso.datetime(),
+          host: z.string().max(128),
+          lead: z.string().max(120),
+          score: z.number().finite(),
+          aging: z.boolean(),
+        }),
+      )
+      .max(192),
+    more: z.boolean(),
+    unavailable: z.array(z.string().max(128)).max(128),
+  })
+  .strict();
+export type MemoryResults = z.infer<typeof MemoryResultsSchema>;
 export const OwnerMemorySnapshotSchema = z
   .object({
+    linked: MemoryResultsSchema.optional(),
+    recoveryAfter: z.number().int().nonnegative().optional(),
     revision: z.number().int().nonnegative(),
     enabled: z.boolean(),
     entries: z
@@ -2356,13 +2390,73 @@ export const OwnerMemorySnapshotSchema = z
       )
       .max(64),
     proactive: proactiveSnapshot.optional(),
+    context: z
+      .object({
+        scope: z.enum(["personal", "conversation"]),
+        canSearchLeads: z.boolean().optional(),
+        insights: z
+          .array(
+            z.object({
+              key: z.string(),
+              strength: z.enum(["direct", "strong", "supported", "aging"]),
+              evidence: z.number(),
+              lastConfirmed: z.number(),
+              related: z.array(z.string()).max(4),
+            }),
+          )
+          .max(64)
+          .optional(),
+        review: z
+          .object({
+            examined: z.number(),
+            after: z.number(),
+            candidates: z
+              .array(
+                z.object({
+                  key: z.string(),
+                  text: z.string(),
+                  count: z.number(),
+                  examples: z.array(z.string()).max(2),
+                }),
+              )
+              .max(12),
+            quality: z.object({ matched: z.number(), unclear: z.number(), conflict: z.number() }),
+          })
+          .optional(),
+        pending: z.number().int().nonnegative(),
+        episodes: z
+          .array(z.object({ at: z.string(), requests: z.array(z.string().max(480)).max(3) }))
+          .max(6),
+        compactions: z
+          .array(
+            z.object({
+              at: z.string(),
+              trigger: z.string().optional(),
+              preTokens: z.number().optional(),
+              summary: z.string().optional(),
+              requests: z.array(z.string()).max(3),
+            }),
+          )
+          .max(5),
+        checkpoint: z
+          .object({ progress: z.string(), nextStep: z.string(), savedAt: z.string() })
+          .optional(),
+      })
+      .optional(),
   })
   .strict();
 export type OwnerMemorySnapshot = z.infer<typeof OwnerMemorySnapshotSchema>;
 const memoryName = z.string().trim().min(1).max(60);
 const memoryRevision = z.number().int().nonnegative().optional();
 export const OwnerMemoryOperationSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("read") }).strict(),
+  z
+    .object({
+      kind: z.literal("read"),
+      reviewHistory: z.boolean().optional(),
+      search: MemoryLookupSchema.optional(),
+      localOnly: z.boolean().optional(),
+    })
+    .strict(),
   z.object({ kind: z.literal("proactive-read") }).strict(),
   z
     .object({
@@ -2397,11 +2491,83 @@ export const OwnerMemoryOperationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("toggle"), enabled: z.boolean(), revision: memoryRevision }).strict(),
 ]);
 export type OwnerMemoryOperation = z.infer<typeof OwnerMemoryOperationSchema>;
+const externalKind = z.enum(["codex", "claude-code", "dot", "duet", "claude-chat"]);
+export const ExternalAgentOperationSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("list") }).strict(),
+  z
+    .object({
+      kind: z.literal("add"),
+      provider: externalKind,
+      name: z.string().trim().min(1).max(48),
+      address: z.string().trim().max(512),
+      sender: z.string().trim().max(254).optional(),
+    })
+    .strict(),
+  z.object({ kind: z.literal("remove"), id: z.string().uuid() }).strict(),
+  z
+    .object({
+      kind: z.literal("resolve"),
+      id: z.string().uuid(),
+      reply: z.string().trim().max(8000),
+    })
+    .strict(),
+]);
+export type ExternalAgentOperation = z.infer<typeof ExternalAgentOperationSchema>;
+const externalAgentSnapshot = z.object({
+  targets: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      provider: externalKind,
+      address: z.string(),
+      sender: z.string(),
+      setup: z.string().optional(),
+    }),
+  ),
+  messages: z.array(
+    z.object({
+      id: z.string(),
+      target: z.string(),
+      text: z.string(),
+      state: z.enum([
+        "queued",
+        "sending",
+        "accepted",
+        "manual",
+        "answered",
+        "failed",
+        "unknown",
+        "closed",
+      ]),
+      reply: z.string(),
+      created: z.number(),
+    }),
+  ),
+});
+export type ExternalAgentSnapshot = z.infer<typeof externalAgentSnapshot>;
+const ExternalAgentRequestMessageSchema = z
+  .object({
+    type: z.literal("coordinator.external.manage.request"),
+    requestId: z.string(),
+    operation: ExternalAgentOperationSchema,
+  })
+  .strict();
+const ExternalAgentResponseMessageSchema = z
+  .object({
+    type: z.literal("coordinator.external.manage.response"),
+    payload: z.object({
+      requestId: z.string(),
+      snapshot: externalAgentSnapshot.nullable(),
+      error: z.string().nullable(),
+    }),
+  })
+  .strict();
 export const OwnerMemoryRequestMessageSchema = z
   .object({
     type: z.literal("owner.memory.manage.request"),
     requestId: z.string(),
     operation: OwnerMemoryOperationSchema,
+    agentId: z.string().trim().min(1).max(200).optional(),
   })
   .strict();
 export const OwnerMemoryResponseMessageSchema = z
@@ -5713,6 +5879,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentSkillsUninstallRequestSchema,
   AgentSkillsSaveSelectionRequestSchema,
   AgentSkillsImportLegacySelectionRequestSchema,
+  ExternalAgentRequestMessageSchema,
   OwnerMemoryRequestMessageSchema,
   GetDaemonConfigRequestMessageSchema,
   SetDaemonConfigRequestMessageSchema,
@@ -6151,6 +6318,7 @@ export const ServerInfoStatusPayloadSchema = z
         // floor is >= v0.2.0.
         forgeSearch: z.boolean().optional(),
         // COMPAT(daemonStatusRpc): added in v0.1.76, remove gate after 2026-11-18.
+        externalAgents: z.boolean().optional(),
         hostMetrics: z.boolean().optional(),
         daemonStatusRpc: z.boolean().optional(),
         tailscale: z.boolean().optional(),
@@ -6376,6 +6544,8 @@ export const ServerInfoStatusPayloadSchema = z
         agentNativeAnswerReroll: z.boolean().optional(),
         leadIdentitySettings: z.boolean().optional(),
         ownerMemory: z.boolean().optional(),
+        sessionMemory: z.boolean().optional(),
+        linkedMemory: z.boolean().optional(),
         defaultAssistantConversations: z.boolean().optional(),
         assistantOriginalHistory: z.boolean().optional(),
         assistantOriginalHistorySources: z.boolean().optional(),
@@ -10604,6 +10774,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   HubManagementDaemonDisconnectResponseSchema,
   HubManagementDaemonPermissionsUpdateResponseSchema,
   DiagnosticsResponseSchema,
+  ExternalAgentResponseMessageSchema,
   OwnerMemoryResponseMessageSchema,
   GetDaemonConfigResponseMessageSchema,
   SetDaemonConfigResponseMessageSchema,

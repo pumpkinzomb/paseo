@@ -35,6 +35,7 @@ import {
 import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { ensureAgentLoaded, loadAgentHistory } from "./agent/agent-loading.js";
 import { writeUploadedImage } from "./file-upload/index.js";
+import { defaultAssistantSelection } from "./default-assistant/index.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import {
   inspectDelegatedWorkspaceFiles,
@@ -873,6 +874,14 @@ export class VoiceAssistantWebSocketServer {
   readonly remoteOutcomePublisher: RemoteWorkspaceTaskOutcomes;
   remoteWorkspaceTaskOutcomes?: RemoteWorkspaceTaskOutcomeJournal;
   private readonly ownerMemory: OwnerMemory;
+  resolveMemorySynthesis(
+    agentId: string,
+    input: import("./agent/memory-consolidation.js").Decision,
+  ) {
+    if (!this.agentManager.hasInFlightRun(agentId))
+      throw Error("Memory synthesis requires the active lead turn");
+    return this.ownerMemory.resolveSynthesis(agentId, input);
+  }
   private unsubscribeMemoryCompaction?: () => void;
   private readonly proactiveSuggestions: ProactiveSuggestions;
   readonly projectRetrospectives: ProjectRetrospectives;
@@ -1922,12 +1931,30 @@ export class VoiceAssistantWebSocketServer {
           (change.event.item.outcome !== undefined && change.event.item.outcome !== "succeeded")
         )
           return;
-        const active = () =>
-          this.connectionLifecycle === "accepting" &&
-          isPersonalMemoryLead(this.paseoHome, this.agentManager.getAgent(change.agentId));
+        const active = () => {
+          const agent = this.agentManager.getAgent(change.agentId);
+          return (
+            this.connectionLifecycle === "accepting" &&
+            !!agent &&
+            !agent.owner &&
+            (isPersonalMemoryLead(this.paseoHome, agent) ||
+              isIndependentLead(agent) ||
+              agent.metadata["paseo.coordination-role"] === "lead")
+          );
+        };
         if (active())
-          void this.ownerMemory
-            .consolidateCandidates("compaction", active, change.agentId)
+          void defaultAssistantSelection(this.agentManager, this.paseoHome)
+            .inspectConversationAgentIds(change.agentId)
+            .then(async (ids) => {
+              const anchor = ids[0] ?? change.agentId;
+              const root = await this.agentStorage.get(anchor);
+              const shared =
+                root?.labels["neko.coordinator"] === "true" &&
+                isPersonalMemoryLead(this.paseoHome, root) &&
+                isPersonalMemoryLead(this.paseoHome, this.agentManager.getAgent(change.agentId));
+              const store = shared ? this.ownerMemory : this.ownerMemory.forConversation(anchor);
+              return store.consolidateCandidates("compaction", active, change.agentId);
+            })
             .catch(() => this.logger.warn("Could not review personal memory after compaction"));
       },
       { replayState: false },
@@ -3148,6 +3175,8 @@ export class VoiceAssistantWebSocketServer {
         defaultAssistantContextHandoff: true,
         leadIdentitySettings: true,
         ownerMemory: true,
+        sessionMemory: true,
+        linkedMemory: true,
         defaultAssistantConversations: true,
         assistantOriginalHistory: true,
         assistantOriginalHistorySources: true,
@@ -3229,6 +3258,7 @@ export class VoiceAssistantWebSocketServer {
         // is >= v0.2.0.
         forgeSearch: true,
         // COMPAT(daemonStatusRpc): added in v0.1.76, remove gate after 2026-11-18.
+        externalAgents: true,
         hostMetrics: true,
         ...(this.advertiseDaemonStatusRpc ? { daemonStatusRpc: true } : {}),
         // COMPAT(daemonConfigReload): added in v0.4.0, remove gate after 2027-02-14.

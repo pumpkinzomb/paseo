@@ -249,8 +249,15 @@ it("offers explicit public discovery opt-in and explains the official suggestion
       },
     };
   });
-  render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
-  fireEvent.click(screen.getByText("leadIdentity.memory.title"));
+  render(
+    <HostIdentity
+      serverId="host"
+      name="Mac"
+      initialSection="memory"
+      showProactive
+      onClose={vi.fn()}
+    />,
+  );
   fireEvent.click(await screen.findByText("leadIdentity.proactive.enablePublic"));
   await screen.findByText("Sample startup opportunity");
   expect(state.memory).toHaveBeenCalledWith({
@@ -290,12 +297,8 @@ it("uses themed foreground and surfaces for Personal Memory copy and suggestions
   const entry = await screen.findByText("brief");
   const read = (text: string) => getComputedStyle(screen.getByText(text)).color;
   expect(getComputedStyle(entry).color).toBe("rgb(17, 17, 17)");
-  expect(read("leadIdentity.proactive.title")).toBe("rgb(17, 17, 17)");
+  expect(screen.queryByTestId("owner-proactive-settings")).toBeNull();
   expect(read("leadIdentity.memory.scope")).toBe("rgb(102, 102, 102)");
-  expect(read("leadIdentity.proactive.scope")).toBe("rgb(102, 102, 102)");
-  expect(getComputedStyle(screen.getByTestId("owner-proactive-settings")).backgroundColor).toBe(
-    "rgb(250, 250, 250)",
-  );
   const host = screen.getAllByTestId("identity-subtitle").at(-1);
   expect(getComputedStyle(host!.firstElementChild!).color).toBe("rgb(102, 102, 102)");
 });
@@ -353,4 +356,146 @@ it("shows an empty memory state first and opens an add editor without saving on 
   expect(screen.queryByTestId("lead-memory-editor")).toBeNull();
   expect(screen.getByTestId("lead-memory-empty")).toBeTruthy();
   expect(state.memory.mock.calls).toEqual([[{ kind: "read" }]]);
+});
+
+it("addresses a single lead and separates missing provider summaries from actual summaries", async () => {
+  state.memory.mockResolvedValue({
+    revision: 0,
+    enabled: true,
+    entries: [],
+    context: {
+      scope: "conversation",
+      pending: 1,
+      episodes: [{ at: "2026-01-01T00:00:00Z", requests: ["recent example"] }],
+      compactions: [
+        { at: "2026-01-01T01:00:00Z", requests: ["before compaction"] },
+        { at: "2026-01-01T00:00:00Z", summary: "actual provider summary", requests: [] },
+      ],
+    },
+  });
+  render(
+    <HostIdentity
+      memoryAgentId="lead-1"
+      serverId="host"
+      name="Mac"
+      initialSection="memory"
+      onClose={vi.fn()}
+    />,
+  );
+  await screen.findByText("leadIdentity.history.restored");
+  expect(state.memory).toHaveBeenCalledWith({ kind: "read" }, "lead-1");
+  expect(screen.getByText(/recent example/)).toBeTruthy();
+  expect(screen.getByText(/before compaction/)).toBeTruthy();
+  fireEvent.click(screen.getByText("leadIdentity.history.more"));
+  expect(await screen.findByText("actual provider summary")).toBeTruthy();
+});
+
+it("previews earlier requests for just the current notebook and only saves after editing and confirmation", async () => {
+  const data = {
+    revision: 4,
+    enabled: true,
+    entries: [
+      {
+        key: "Style",
+        text: "Concise",
+        source: { kind: "settings" },
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+    context: { scope: "conversation", insights: [], pending: 0, episodes: [], compactions: [] },
+  };
+  const review = {
+    examined: 24,
+    after: 0,
+    quality: { matched: 1, conflict: 0, unclear: 0 },
+    candidates: [
+      {
+        key: "Hobby",
+        text: "취미 · 수영",
+        count: 2,
+        examples: ["내 취미는 수영이야", "제 취미는 수영입니다"],
+      },
+    ],
+  };
+  state.memory
+    .mockResolvedValueOnce(data)
+    .mockResolvedValueOnce({ ...data, context: { ...data.context, review } })
+    .mockResolvedValue(data);
+  render(
+    <HostIdentity
+      serverId="host"
+      memoryAgentId="lead-2"
+      name="Mac"
+      initialSection="memory"
+      onClose={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByText("leadIdentity.history.review"));
+  expect(screen.queryByTestId("linked-lead-memory")).toBeNull();
+  fireEvent.click(await screen.findByText("leadIdentity.history.draft"));
+  expect(state.memory.mock.calls).toEqual([
+    [{ kind: "read" }, "lead-2"],
+    [{ kind: "read", reviewHistory: true }, "lead-2"],
+  ]);
+  const keyField = screen.getAllByRole("textbox")[0];
+  fireEvent.change(keyField, { target: { value: " Ｓtyle " } });
+  expect(await screen.findByText("leadIdentity.history.duplicate")).toBeTruthy();
+  fireEvent.click(screen.getByText("leadIdentity.save"));
+  expect(state.memory).toHaveBeenCalledTimes(2);
+  fireEvent.change(keyField, { target: { value: "Hobby" } });
+  fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "수영을 좋아함" } });
+  fireEvent.click(screen.getByText("leadIdentity.save"));
+  await waitFor(() =>
+    expect(state.memory).toHaveBeenCalledWith(
+      { kind: "save", key: "Hobby", text: "수영을 좋아함", revision: 4 },
+      "lead-2",
+    ),
+  );
+});
+
+it("looks up other notebooks on demand only, showing sources and offline hosts", async () => {
+  const data = {
+    revision: 1,
+    entries: [],
+    enabled: true,
+    context: { scope: "personal", canSearchLeads: true, episodes: [], compactions: [], pending: 0 },
+  };
+  state.memory.mockResolvedValueOnce(data).mockResolvedValue({
+    ...data,
+    linked: {
+      hits: [
+        {
+          host: "Mini",
+          lead: "Studio",
+          key: "Render",
+          text: "Use 24 fps",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          score: 1,
+          aging: false,
+        },
+      ],
+      more: false,
+      unavailable: ["Offline"],
+    },
+  });
+  render(
+    <HostIdentity
+      serverId="home"
+      name="Sunny"
+      memoryAgentId="coordinator"
+      initialSection="memory"
+      onClose={vi.fn()}
+    />,
+  );
+  await screen.findByTestId("linked-lead-memory");
+  expect(state.memory).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getAllByRole("textbox")[0], { target: { value: "Render" } });
+  fireEvent.click(await screen.findByText("leadIdentity.history.search"));
+  expect(await screen.findByText("Mini · Studio")).toBeTruthy();
+  expect(screen.getByText("Use 24 fps")).toBeTruthy();
+  expect(screen.getByText(/Offline/)).toBeTruthy();
+  expect(state.memory).toHaveBeenLastCalledWith(
+    { kind: "read", search: { query: "Render", page: 0, automatic: false } },
+    "coordinator",
+  );
 });

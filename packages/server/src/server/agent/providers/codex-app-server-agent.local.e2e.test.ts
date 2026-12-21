@@ -1,5 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
-import { execFileSync } from "node:child_process";
+import { viaCodex } from "../external/transports.js";
+import { WebSocket, type RawData } from "ws";
+import { stat } from "node:fs/promises";
+import { createTempDir } from "../../../test-utils/temp-dir.js";
+import { spawn, execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { createServer } from "node:http";
@@ -715,3 +719,68 @@ describe("Codex app-server provider (local e2e)", () => {
     30_000,
   );
 });
+test.skipIf(process.platform === "win32" || !isCodexInstalled())(
+  "external coordinator attaches to a live Codex thread via its control socket",
+  async () => {
+    const home = await createTempDir("nx-");
+    const mock = await startMockResponsesServer([assistantMessageSse("coordinator-reply")]);
+    const sock = path.join(home, "c.sock");
+
+    writeMockCodexConfig(home, mock.url);
+    const proc = spawn("codex", ["app-server", "--listen", "unix://" + sock], {
+      env: { HOME: home, CODEX_HOME: home, PATH: process.env.PATH },
+      cwd: home,
+      stdio: "ignore",
+    });
+    let ws: WebSocket | undefined;
+    try {
+      await vi.waitFor(
+        async () => {
+          await stat(sock);
+        },
+        { timeout: 8000 },
+      );
+      const client = new WebSocket("ws+unix://" + sock + ":/");
+      ws = client;
+      await once(client, "open");
+      const rpc = (id: number, method: string, params: unknown) =>
+        new Promise<{ thread: { id: string } }>((resolve, reject) => {
+          const receive = (data: RawData) => {
+            const message = JSON.parse(data.toString());
+            if (message.id !== id || message.method) return;
+            client.off("message", receive);
+            if (message.error) reject(Error(message.error.message));
+            else resolve(message.result);
+          };
+          client.on("message", receive);
+          client.send(JSON.stringify({ id, method, params }));
+        });
+      await rpc(1, "initialize", { clientInfo: { name: "neko-test", version: "1.0.0" } });
+      client.send(JSON.stringify({ method: "initialized", params: {} }));
+      const { thread } = await rpc(2, "thread/start", { cwd: home });
+      const send = (turn?: string) =>
+        viaCodex(createTestLogger(), thread.id, "status please", turn, sock);
+      const receipt = await send();
+      expect(receipt.state).toBe("accepted");
+      expect(receipt.turn).toBeTruthy();
+      await vi.waitFor(
+        async () =>
+          expect(await send(receipt.turn)).toMatchObject({
+            state: "answered",
+            reply: "coordinator-reply",
+          }),
+        { timeout: 12000, interval: 300 },
+      );
+      expect(mock.requestBodies.filter((body) => body.includes("status please"))).toHaveLength(1);
+    } finally {
+      ws?.terminate();
+      if (proc.exitCode === null && proc.signalCode === null) {
+        const done = once(proc, "exit");
+        proc.kill();
+        await done;
+      }
+      await mock.close();
+    }
+  },
+  30000,
+);

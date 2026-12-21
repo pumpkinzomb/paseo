@@ -1,3 +1,4 @@
+import { containsCredential, credentialLabel } from "./memory-facts.js";
 import {
   ledgerMigration,
   recordInference,
@@ -77,11 +78,163 @@ export class LocalMemoryCatalog {
     private readonly db: DaemonDatabase,
     private readonly warn: () => void,
     private readonly model?: Embedder,
+    private readonly scope = "",
   ) {}
+
+  async historyRows(ids: string[], after: number, includeReplies: boolean) {
+    const out: import("./memory-insights.js").HistoryRow[] = [];
+    let budget = 3000;
+    for (const agent of ids.slice(-8).toReversed()) {
+      const scope = this.db.read((sql) =>
+        sql.get<{ id: number }>(
+          "SELECT id FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL",
+          agent,
+        ),
+      );
+      if (!scope) continue;
+      const events: ReviewEvent[] = [];
+      const types = includeReplies ? ["user_message", "assistant_message"] : ["user_message"];
+      for (const kind of types) {
+        let before = Number.MAX_SAFE_INTEGER;
+        let left = kind === "user_message" && includeReplies ? Math.ceil(budget / 2) : budget;
+        while (left > 0) {
+          const limit = Math.min(left, 64);
+          const rows = this.reviewPage(scope.id, kind, before, limit);
+          budget -= rows.length;
+          left -= rows.length;
+          events.push(...rows);
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          if (rows.length < limit) break;
+          before = rows[rows.length - 1].seq;
+        }
+      }
+      for (const row of events.sort((a, b) => b.seq - a.seq)) {
+        const at = Date.parse(row.timestamp);
+        if (at > after)
+          out.push({
+            kind: row.kind,
+            at,
+            agent,
+            id: row.id ?? "",
+            text: row.id || row.kind === "assistant_message" ? (row.text ?? "") : "",
+          });
+      }
+      if (!budget) break;
+    }
+    return out.toReversed();
+  }
+  private reviewPage(scope: number, kind: string, before: number, limit: number) {
+    return this.db.read((sql) =>
+      sql.all<ReviewEvent>(
+        `SELECT seq_start seq,item_type AS kind,json_extract(row,'$.timestamp') AS timestamp,
+       coalesce(client_message_id,json_extract(row,'$.item.clientMessageId')) AS id,
+       CASE WHEN item_type='assistant_message' THEN substr(json_extract(row,'$.item.text'),1,1000)
+       WHEN json_extract(row,'$.item.confirmedPlainUserText')=1 AND json_extract(row,'$.item.source') IS NULL
+       AND length(json_extract(row,'$.item.text')) BETWEEN 2 AND 240 THEN json_extract(row,'$.item.text') END AS text
+       FROM timeline_rows INDEXED BY timeline_rows_type WHERE scope_id=? AND retired_by IS NULL
+       AND item_type=? AND seq_start<? ORDER BY seq_start DESC LIMIT ?`,
+        scope,
+        kind,
+        before,
+        limit,
+      ),
+    );
+  }
+  // Owner-only, on demand. Read a bounded projection from the live timeline.
+  // No history copy, network call or model turn. Never infer a provider summary.
+  conversationHistory(ids: string[]) {
+    const episodes: NonNullable<OwnerMemorySnapshot["context"]>["episodes"] = [];
+    const compactions: NonNullable<OwnerMemorySnapshot["context"]>["compactions"] = [];
+    for (const id of ids.slice(-8).toReversed()) {
+      const rows = this.db.read((sql) =>
+        sql.all<{
+          kind: string;
+          at: string;
+          text: string | null;
+          trigger: string | null;
+          pre: number | null;
+          summary: string | null;
+        }>(
+          `SELECT item_type kind, json_extract(row,'$.timestamp') at,
+        CASE WHEN item_type='user_message' AND json_extract(row,'$.item.confirmedPlainUserText')=1
+          AND json_extract(row,'$.item.source') IS NULL THEN substr(json_extract(row,'$.item.text'),1,239) END text,
+        json_extract(row,'$.item.trigger') AS "trigger", json_extract(row,'$.item.preTokens') pre,
+        substr(json_extract(row,'$.item.summary'),1,3000) summary
+        FROM timeline_rows WHERE scope_id=(SELECT id FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL)
+        AND retired_by IS NULL AND (item_type='user_message' OR (item_type='compaction'
+        AND json_extract(row,'$.item.status')='completed' AND coalesce(json_extract(row,'$.item.outcome'),'succeeded')='succeeded'
+        AND coalesce(json_extract(row,'$.item.completionEvidence'),'')!='turn-ended'))
+        ORDER BY seq_start DESC LIMIT 120`,
+          id,
+        ),
+      );
+      let boundary: (typeof compactions)[number] | undefined;
+      for (const row of rows) {
+        if (row.kind === "compaction") {
+          if (compactions.length >= 5) {
+            boundary = undefined;
+            continue;
+          }
+          boundary = {
+            at: row.at,
+            requests: [],
+            ...(row.trigger ? { trigger: row.trigger } : {}),
+            ...(typeof row.pre === "number" ? { preTokens: row.pre } : {}),
+            ...(row.summary && !containsCredential(row.summary) ? { summary: row.summary } : {}),
+          };
+          compactions.push(boundary);
+        } else if (
+          typeof row.text === "string" &&
+          row.text.trim().length >= 8 &&
+          !credentialLabel(row.text) &&
+          !containsCredential(row.text) &&
+          !/^(?:\s*[/<]|기억해)|password|비번|계좌|주민번호|token|토큰|비밀|credential|secret|private.key|api.?key|sk-|ghp_|https?:|@/iu.test(
+            row.text,
+          )
+        ) {
+          appendEpisode(episodes, row.at, row.text);
+          if (boundary && boundary.requests.length < 3) boundary.requests.push(row.text);
+        }
+      }
+      if (compactions.length >= 5 && episodes.length >= 6) break;
+    }
+    return { episodes, compactions };
+  }
+  // Rehydrate only owner-admitted references, never arbitrary history.
+  admittedExcerpts(refs: Inference["evidence"]) {
+    const result: Array<{ agentId: string; messageId: string; at: number; text: string }> = [];
+    for (const agentId of [...new Set(refs.map((r) => r.agentId))].slice(-8)) {
+      const rows = this.db.read((sql) =>
+        sql.all<{ id: string; text: string }>(
+          `SELECT
+      json_extract(row,'$.item.clientMessageId') id, json_extract(row,'$.item.text') text
+      FROM timeline_rows WHERE scope_id=(SELECT id FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL)
+      AND retired_by IS NULL AND item_type='user_message'
+      AND json_extract(row,'$.item.confirmedPlainUserText')=1 AND json_extract(row,'$.item.source') IS NULL
+      ORDER BY seq_start DESC LIMIT 80`,
+          agentId,
+        ),
+      );
+      for (const ref of refs.filter((r) => r.agentId === agentId)) {
+        const row = rows.find((r) => r.id === ref.messageId);
+        if (row?.text) result.push({ ...ref, text: row.text });
+      }
+    }
+    return result.sort((a, b) => a.at - b.at);
+  }
+  synthesisModel() {
+    return this.model;
+  }
+  forConversation(scope: string) {
+    return new LocalMemoryCatalog(this.db, this.warn, this.model, scope);
+  }
+  private locator(key: string) {
+    return digest(this.scope ? [this.scope, key.toLowerCase()] : key.toLowerCase());
+  }
 
   inference(entry: OwnerMemorySnapshot["entries"][number]) {
     try {
-      return readInference(this.db, digest(entry.key.toLowerCase()), digest(entry));
+      return readInference(this.db, this.locator(entry.key), digest(entry));
     } catch {
       this.warn();
       return undefined;
@@ -89,13 +242,7 @@ export class LocalMemoryCatalog {
   }
   rememberInference(entry: OwnerMemorySnapshot["entries"][number], inference: Inference) {
     try {
-      recordInference(
-        this.db,
-        digest(entry.key.toLowerCase()),
-        digest(entry),
-        entry.text,
-        inference,
-      );
+      recordInference(this.db, this.locator(entry.key), digest(entry), entry.text, inference);
     } catch {
       this.warn();
     }
@@ -126,7 +273,7 @@ export class LocalMemoryCatalog {
       WHERE r.kind='personal' AND r.locator=? AND r.fingerprint=? AND r.deleted_at IS NULL
       AND r.user_id=(SELECT user_id FROM local_memory_profile WHERE singleton=1)
       ORDER BY i.version DESC LIMIT 1`,
-          digest(entry.key.toLowerCase()),
+          this.locator(entry.key),
           digest(entry),
         )?.observation,
     );
@@ -134,12 +281,43 @@ export class LocalMemoryCatalog {
   close() {
     this.model?.close?.();
   }
+  conversationScopes() {
+    return this.db.read(
+      (sql) =>
+        new Set(
+          sql
+            .all<{ project_id: string }>(
+              "SELECT DISTINCT project_id FROM local_memory_records WHERE kind='personal' AND project_id<>'' AND deleted_at IS NULL AND user_id=(SELECT user_id FROM local_memory_profile WHERE singleton=1)",
+            )
+            .map((row) => row.project_id),
+        ),
+    );
+  }
+  recallLinked(
+    query: string,
+    notes: { scope: string; entry: OwnerMemorySnapshot["entries"][number] }[],
+  ) {
+    if (!notes.length) return;
+    return this.recall(
+      null,
+      query,
+      notes.map(({ scope, entry }) => ({
+        personalScope: scope,
+        locator: scope ? digest([scope, entry.key.toLowerCase()]) : this.locator(entry.key),
+        text: entry.text,
+        title: entry.key,
+        updated: Date.parse(entry.updatedAt),
+        expectedFingerprint: digest(entry),
+      })),
+    );
+  }
+
   recallPersonal(query: string, snapshot: OwnerMemorySnapshot) {
     return this.recall(
       null,
       query,
       snapshot.entries.map((entry) => ({
-        locator: digest(entry.key.toLowerCase()),
+        locator: this.locator(entry.key),
         text: entry.text,
         expectedFingerprint: digest(entry),
         title: entry.key,
@@ -149,7 +327,7 @@ export class LocalMemoryCatalog {
   }
   async recall(project: string | null, query: string, items: VectorInput[]) {
     if (!this.model) return;
-    const work = similarity(this.db, this.model, project, query, items).catch(() => {
+    const work = similarity(this.db, this.model, project, query, items, this.scope).catch(() => {
       this.warn();
       return undefined;
     });
@@ -166,8 +344,8 @@ export class LocalMemoryCatalog {
     return this.sync(
       "personal",
       snapshot.entries.map((entry) => ({
-        project: "",
-        locator: digest(entry.key.toLowerCase()),
+        project: this.scope,
+        locator: this.locator(entry.key),
         source: entry.source.kind,
         updated: Date.parse(entry.updatedAt),
         fingerprint: digest(entry),
@@ -193,7 +371,7 @@ export class LocalMemoryCatalog {
       this.db.write((sql) => {
         const profile = sql.get<Profile>("SELECT * FROM local_memory_profile WHERE singleton=1");
         if (!profile) throw new Error("Missing local memory profile");
-        reconcile(sql, profile, kind, entries);
+        reconcile(sql, profile, kind, entries, this.scope);
       });
       return true;
     } catch {
@@ -203,11 +381,12 @@ export class LocalMemoryCatalog {
   }
 }
 
-function reconcile(sql: WriteSql, profile: Profile, kind: Kind, entries: Item[]) {
+function reconcile(sql: WriteSql, profile: Profile, kind: Kind, entries: Item[], scope: string) {
   const rows = sql.all<Row>(
-    "SELECT id, project_id, locator, fingerprint FROM local_memory_records WHERE user_id=? AND kind=?",
+    "SELECT id, project_id, locator, fingerprint FROM local_memory_records WHERE user_id=? AND kind=? AND (kind!='personal' OR project_id=?)",
     profile.user_id,
     kind,
+    scope,
   );
   const byKey = new Map(rows.map((row) => [JSON.stringify([row.project_id, row.locator]), row]));
   for (const item of entries) {
@@ -244,4 +423,25 @@ function reconcile(sql: WriteSql, profile: Profile, kind: Kind, entries: Item[])
       row.id,
     );
   }
+}
+
+function appendEpisode(
+  episodes: NonNullable<OwnerMemorySnapshot["context"]>["episodes"],
+  timestamp: string,
+  text: string,
+) {
+  const at = Date.parse(timestamp);
+  if (!Number.isFinite(at)) return;
+  const last = episodes.at(-1);
+  if (!last || Date.parse(last.at) - at >= 30 * 60_000) {
+    if (episodes.length < 6) episodes.push({ at: timestamp, requests: [text] });
+  } else if (last.requests.length < 3 && !last.requests.includes(text)) last.requests.push(text);
+}
+
+interface ReviewEvent {
+  seq: number;
+  kind: string;
+  timestamp: string;
+  id: string | null;
+  text: string | null;
 }

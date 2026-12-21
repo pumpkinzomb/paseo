@@ -2198,7 +2198,6 @@ async function assemblePaseoDaemon({
   const agentSubscriptions = createAgentSubscriptions({
     store: createSqliteAgentSubscriptionStore(database),
     serverId,
-    paseoHome: config.paseoHome,
     logger,
     messages: () => {
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
@@ -2241,13 +2240,9 @@ async function assemblePaseoDaemon({
       };
     },
   });
-  agentManager.setAgentDetachedCallback(async (agentId) => {
-    await agentSubscriptions
-      .onAgentDetached(agentId)
-      .catch((err) =>
-        logger.warn({ err, agentId }, "Could not remove parent-bound subscriptions on detach"),
-      );
-  });
+  agentManager.setAgentParentChangedCallback((agentId, nextParentId) =>
+    agentSubscriptions.onAgentParentChanged(agentId, nextParentId),
+  );
 
   agentManager.setAgentArchivedCallback(async (agentId, context) => {
     wsServer?.agentQueue.evict({ agentId });
@@ -2443,6 +2438,10 @@ async function assemblePaseoDaemon({
     agentSubscriptions: () => agentSubscriptions,
     finishSubscriptions: () => finishSubscriptions,
     onOriginRemoteAssignmentStaged: (record) => remoteManagementOutcomes.staged(record),
+    resolveMemorySynthesis: (agentId, input) => {
+      if (!wsServer) throw Error("Memory service unavailable");
+      return wsServer.resolveMemorySynthesis(agentId, input);
+    },
     projectRetrospectives: () => {
       if (!wsServer) throw new Error("Daemon is not accepting project retrospective operations");
       return wsServer.projectRetrospectives;

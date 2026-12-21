@@ -142,6 +142,7 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
     .catch(undefined),
   lastError: z.string().nullable().optional(),
   lastSettledTurnId: z.string().nullable().optional(),
+  lastSettledNotificationSource: z.string().optional(),
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: z.string().nullable().optional(),
@@ -346,6 +347,7 @@ function mergeStoredAgentSnapshot(
     }
     if (!record.lastSettledTurnId && existing?.lastSettledTurnId) {
       record.lastSettledTurnId = existing.lastSettledTurnId;
+      record.lastSettledNotificationSource = existing.lastSettledNotificationSource;
     }
   }
   preserveLifecycle();

@@ -122,6 +122,11 @@ export class AgentRunState {
     return true;
   }
 
+  singleNotificationSource(agentId: string, turnId: string): string | undefined {
+    const sources = this.notificationOnlyTurnSources.get(agentId)?.get(turnId);
+    return sources?.size === 1 ? sources.values().next().value : undefined;
+  }
+
   wasTurnNotificationOnly(agentId: string, turnId: string): boolean {
     return this.notificationOnlyTurnSources.get(agentId)?.has(turnId) ?? false;
   }

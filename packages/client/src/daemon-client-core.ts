@@ -10591,13 +10591,26 @@ export class DaemonClientCore {
     });
   }
 
+  async manageExternalAgents(
+    operation: import("@getpaseo/protocol/messages").ExternalAgentOperation,
+  ) {
+    if (!this.lastServerInfoMessage?.features?.externalAgents)
+      throw new Error("Update the coordinator host to manage external agents.");
+    const reply = await this.sendCorrelatedSessionRequest({
+      message: { type: "coordinator.external.manage.request", operation },
+      responseType: "coordinator.external.manage.response",
+    });
+    if (!reply.snapshot) throw new Error(reply.error ?? "External agents unavailable");
+    return reply.snapshot;
+  }
   async manageOwnerMemory(
     operation: import("@getpaseo/protocol/messages").OwnerMemoryOperation,
+    agentId?: string,
   ): Promise<
     import("@getpaseo/protocol/messages").OwnerMemorySnapshot & { lastChangedAt?: string }
   > {
     const reply = await this.sendCorrelatedSessionRequest({
-      message: { type: "owner.memory.manage.request", operation },
+      message: { type: "owner.memory.manage.request", operation, ...(agentId ? { agentId } : {}) },
       responseType: "owner.memory.manage.response",
     });
     if (!reply.memory) throw new Error(reply.error ?? "Personal memory is unavailable.");

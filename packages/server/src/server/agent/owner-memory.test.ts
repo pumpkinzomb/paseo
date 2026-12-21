@@ -1,4 +1,5 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
+import { readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assistantWorkspaceDirectory } from "../default-assistant/index.js";
@@ -13,7 +14,7 @@ import {
 } from "./owner-memory.js";
 
 test("durable keyed correction, no duplicate writes, read isolation, and stale edits rejected", async () => {
-  const home = await mkdtemp(join(tmpdir(), "neko-owner-memory-"));
+  const home = await createTempDir("neko-owner-memory-", { cleanup: "manual" });
   try {
     const ownerMemory = new OwnerMemory(home);
     const authorize = () => true;
@@ -50,7 +51,7 @@ test("durable keyed correction, no duplicate writes, read isolation, and stale e
       ),
     ).rejects.toThrow(/credential/);
   } finally {
-    await rm(home, { recursive: true, force: true });
+    await removeTempDir(home);
   }
 });
 
@@ -113,7 +114,7 @@ test("recognizes a specific durable preference and never persists dialogue, cred
 });
 
 test("personal memory keeps a private candidate until corroborated and consolidated", async () => {
-  const home = await mkdtemp(join(tmpdir(), "neko-owner-auto-memory-"));
+  const home = await createTempDir("neko-owner-auto-memory-", { cleanup: "manual" });
   try {
     let now = Date.parse("2026-12-04T10:00:00Z");
     const auth = () => true;
@@ -178,7 +179,7 @@ test("personal memory keeps a private candidate until corroborated and consolida
       "Reply length",
     ]);
   } finally {
-    await rm(home, { recursive: true, force: true });
+    await removeTempDir(home);
   }
 });
 
@@ -200,4 +201,149 @@ test("personal memory follows both home layouts but stays out of other hosts, wo
       isPersonalMemoryLead(home, { cwd, labels: { ...labels, "paseo.parent-agent-id": "parent" } }),
     ).toBe(false);
   }
+});
+
+test("independent memory persists across restarts and learns from distinct requests without waiting for compaction", async () => {
+  const home = await createTempDir("neko-conversation-", { cleanup: "manual" });
+  try {
+    const first = new OwnerMemory(home);
+    const lead = first.forConversation("anchor");
+    const active = () => true;
+    const record = (memory: OwnerMemory, messageId: string) =>
+      memory.captureFromConversation("앞으로 머지 전에 테스트 해줘", active, {
+        agentId: "segment",
+        messageId,
+      });
+    expect(await record(lead, "one")).toBe(true);
+    expect(await record(lead, "one")).toBe(false);
+    expect(await lead.consolidateCandidates("conversation", active)).toBe(0);
+    const resumed = new OwnerMemory(home).forConversation("anchor");
+    expect((await resumed.context([])).pending).toBe(1);
+    await record(resumed, "two");
+    expect(await resumed.consolidateCandidates("conversation", active)).toBe(1);
+    expect((await resumed.read()).entries[0]?.key).toBe("Regression checks");
+    expect((await first.read()).entries).toEqual([]);
+    expect((await first.forConversation("other").read()).entries).toEqual([]);
+    await resumed.apply({ kind: "toggle", enabled: false, revision: 1 }, active);
+    expect(await record(resumed, "three")).toBe(false);
+    expect(inferAutomaticOwnerPreferences("앞으로 머지 전에 테스트 하지마")).toEqual([]);
+  } finally {
+    await removeTempDir(home);
+  }
+});
+
+test("ordinary conversation builds a topic over time without preference syntax, even across restarts and provider handoff", async () => {
+  const home = await createTempDir("ordinary-memory-");
+  let now = Date.now();
+  const notebook = () => new OwnerMemory(home, () => now).forConversation("logical-lead");
+  const auth = () => true;
+  const send = async (text: string, id: string, agentId = "before") => {
+    const store = notebook();
+    if (await store.captureFromConversation(text, auth, { agentId, messageId: id }))
+      await store.consolidateCandidates("conversation", auth, agentId);
+  };
+  await send("타임라인이 갑자기 끊기는데?", "1");
+  await send("타임라인에서 영상이 끊기는 이유가 뭘까?", "2");
+  await send("타임라인을 조금 더 늘려볼까?", "3");
+  expect((await notebook().read()).entries).toHaveLength(0);
+  now += 21 * 60000;
+  await send("타임라인을 조금 더 늘려볼까?", "4");
+  await send("타임라인에 비밀번호 저장", "5");
+  await send("타임라인을 새로 만들어볼까?", "1");
+  expect((await notebook().read()).entries).toHaveLength(0);
+  await send("타임라인을 다시 확인할래?", "6", "after");
+  const store = notebook();
+  const saved = await store.read();
+  expect(saved.entries.map((e) => e.key)).toEqual(["Topic · timeline"]);
+  expect(withOwnerMemory("확인", saved, "타임라인")).toContain("Topic · timeline");
+  await store.apply({ kind: "remove", key: saved.entries[0]!.key, revision: saved.revision }, auth);
+  await store.forgetCandidates(auth, saved.entries[0]!.key);
+  await send("타임라인은 이제 괜찮아?", "7");
+  expect((await notebook().read()).entries).toHaveLength(0);
+});
+
+test("a long conversation groups equivalent topics while keeping separate subjects and conflicting preferences distinct", async () => {
+  const home = await createTempDir("conversation-topics-");
+  let now = Date.now();
+  const memory = new OwnerMemory(home, () => now).forConversation("thread");
+  const active = () => true;
+  const messages = [
+    "병합이 끝난 건가?",
+    "머지를 확인해줘",
+    "Can we merge?",
+    "렌더링에 얼마나 걸려?",
+    "렌더는 괜찮아?",
+    "Check rendering again",
+  ];
+  for (let index = 0; index < 160; index++) {
+    now += 60_000;
+    const message =
+      messages[index % messages.length] +
+      " " +
+      String.fromCharCode(97 + Math.floor(index / 26)) +
+      String.fromCharCode(97 + (index % 26));
+    if (
+      await memory.captureFromConversation(message, active, {
+        agentId: "a",
+        messageId: String(index),
+      })
+    )
+      await memory.consolidateCandidates("conversation", active);
+  }
+  expect((await memory.read()).entries.map((item) => item.key).sort()).toEqual([
+    "Topic · merge",
+    "Topic · render",
+  ]);
+  const snapshot = await memory.read();
+  expect(withOwnerMemory("인사", snapshot, "안녕")).not.toContain("Topic · ");
+  const relevant = withOwnerMemory("계속", snapshot, "병합을 계속하자");
+  expect(relevant).toContain("Topic · merge");
+  expect(relevant).not.toContain("Topic · render");
+  const revision = snapshot.revision;
+  await memory.captureFromConversation("짧은 답변이 좋아", active, {
+    agentId: "a",
+    messageId: "short",
+  });
+  await memory.captureFromConversation("자세한 설명이 좋아", active, {
+    agentId: "a",
+    messageId: "long",
+  });
+  expect(await memory.consolidateCandidates("conversation", active)).toBe(0);
+  expect((await memory.read()).revision).toBe(revision);
+});
+
+test("ordinary repeated profile facts survive restart, credential values never enter notes, evidence or injected context", async () => {
+  const home = await createTempDir("private-memory-");
+  const memory = new OwnerMemory(home);
+  const auth = () => true;
+  const secret = "ExamplePrivateValue";
+  const messages = [
+    "나는 React 웹 개발자야",
+    "저는 React 웹 개발자입니다",
+    "배포 키는 키체인에 저장해. 사용 전 내 확인이 필요해",
+    "배포 키는 키체인에 보관하고 사용 전 승인받아. API 키=" + secret,
+    "비밀번호는 " + secret,
+    "비밀번호는 " + secret,
+  ];
+  for (const [index, message] of messages.entries()) {
+    if (
+      await memory.captureFromConversation(message, auth, {
+        agentId: "a",
+        messageId: String(index),
+      })
+    )
+      await memory.consolidateCandidates("conversation", auth);
+  }
+  const snapshot = await new OwnerMemory(home).read();
+  expect(snapshot.entries.map((e) => e.key)).toEqual(["Occupation", "Deployment storage location"]);
+  expect(snapshot.entries[1]?.text).toContain("Keychain");
+  expect(snapshot.entries[1]?.text).toContain("확인");
+  const prompt = withOwnerMemory("내 직업은?", snapshot, "직업");
+  expect(prompt).toContain("React 웹 개발자");
+  expect(prompt).not.toContain(secret);
+  for (const name of ["personal-memory-v1.json", "personal-memory-candidates-v1.json"])
+    expect(await readFile(join(home, name), "utf8")).not.toContain(secret);
+  await expect(memory.apply({ kind: "save", key: "API 키", text: secret }, auth)).rejects.toThrow(
+    /credential/,
+  );
 });

@@ -760,7 +760,10 @@ export type AgentRemovedCallback = (
   context?: AgentRemovedContext,
 ) => Promise<void> | void;
 
-export type AgentDetachedCallback = (agentId: string) => Promise<void> | void;
+export type AgentParentChangedCallback = (
+  agentId: string,
+  nextParentId?: string,
+) => Promise<void> | void;
 
 export interface ArchivedQueueBoundary {
   /** Message IDs currently queued or awaiting startup purge for `agentId`. */
@@ -1036,6 +1039,7 @@ interface ManagedAgentBase {
   sessionMetrics?: AgentMetric[];
   lastError?: string;
   lastSettledTurnId?: string | null;
+  lastSettledNotificationSource?: string;
   /**
    * Set when a timeline write the run did not wait for failed, so the history is missing items.
    * Kept as `lastError` and an error lifecycle through the turn's end; the next run clears it.
@@ -1406,7 +1410,7 @@ function shouldDetachFromArchivedParent(
 }
 
 function isEligibleHandoffRecord(
-  record: StoredAgentRecord | undefined,
+  record: StoredAgentRecord | null | undefined,
 ): record is StoredAgentRecord & { workspaceId: string } {
   return Boolean(
     record?.workspaceId &&
@@ -1488,6 +1492,7 @@ function toResumeOptionsFromStored(storedRecord: StoredAgentRecord) {
     background: storedRecord.background,
     attention: extractAttention(storedRecord),
     lastSettledTurnId: storedRecord.lastSettledTurnId ?? null,
+    lastSettledNotificationSource: storedRecord.lastSettledNotificationSource,
     approveProjectResources: !storedRecord.archivedAt,
   };
 }
@@ -1540,6 +1545,8 @@ function extractSwitchSourceFromLive(
     launchEnv: live.launchEnv,
     createdAt: live.createdAt,
     lastUserMessageAt: live.lastUserMessageAt,
+    lastSettledTurnId: live.lastSettledTurnId ?? storedRecord?.lastSettledTurnId ?? null,
+    lastSettledNotificationSource: live.lastSettledNotificationSource,
     baseConfig: live.config as Partial<AgentSessionConfig>,
     internal: Boolean(live.internal || storedRecord?.internal),
     titleCandidate: live.config.title ?? storedRecord?.title ?? undefined,
@@ -1565,6 +1572,8 @@ function extractSwitchSourceFromStored(storedRecord: StoredAgentRecord) {
     lastUserMessageAt: storedRecord.lastUserMessageAt
       ? new Date(storedRecord.lastUserMessageAt)
       : null,
+    lastSettledTurnId: storedRecord.lastSettledTurnId ?? null,
+    lastSettledNotificationSource: storedRecord.lastSettledNotificationSource,
     baseConfig: storedRecord.config ?? undefined,
     internal: Boolean(storedRecord.internal),
     titleCandidate: storedRecord.title ?? undefined,
@@ -1720,7 +1729,7 @@ export class AgentManager {
   private onAgentAttention?: AgentAttentionCallback;
   private onAgentArchived?: AgentArchivedCallback;
   private onAgentRemoved?: AgentRemovedCallback;
-  private onAgentDetached?: AgentDetachedCallback;
+  private onAgentParentChanged?: AgentParentChangedCallback;
   private archivedQueueBoundary?: ArchivedQueueBoundary;
   private onWorkspaceStateMayHaveChanged?: (params: { cwd: string }) => void;
   private logger: Logger;
@@ -1900,8 +1909,8 @@ export class AgentManager {
     this.onAgentRemoved = callback;
   }
 
-  setAgentDetachedCallback(callback: AgentDetachedCallback): void {
-    this.onAgentDetached = callback;
+  setAgentParentChangedCallback(callback: AgentParentChangedCallback): void {
+    this.onAgentParentChanged = callback;
   }
 
   setArchivedQueueBoundary(boundary: ArchivedQueueBoundary): void {
@@ -4422,6 +4431,8 @@ export class AgentManager {
         createdAt: source.createdAt,
         updatedAt: new Date(),
         lastUserMessageAt: source.lastUserMessageAt,
+        lastSettledTurnId: source.lastSettledTurnId,
+        lastSettledNotificationSource: source.lastSettledNotificationSource,
         initialTitle: source.persistedTitle,
         previousSessions,
         restoring: true,
@@ -4638,6 +4649,7 @@ export class AgentManager {
         sessionMetrics: preservedSessionMetrics,
         lastError: preservedLastError,
         lastSettledTurnId: existing.lastSettledTurnId ?? null,
+        lastSettledNotificationSource: existing.lastSettledNotificationSource,
         attention: preservedAttention,
         restoring: true,
       }).then((snapshot) => {
@@ -4654,6 +4666,7 @@ export class AgentManager {
         existing.lifecycle = "error";
         existing.lastError = error instanceof Error ? error.message : String(error);
         existing.lastSettledTurnId = randomUUID();
+        existing.lastSettledNotificationSource = undefined;
         this.raiseErrorAttention(existing);
         this.emitState(existing);
       }
@@ -5531,6 +5544,8 @@ export class AgentManager {
         finalizedForegroundTurnIds: new Set(),
         unsubscribeSession: null,
         persistence: record.persistence ?? null,
+        lastSettledTurnId: record.lastSettledTurnId ?? null,
+        lastSettledNotificationSource: record.lastSettledNotificationSource,
         lastUserMessageAt: record.lastUserMessageAt ? new Date(record.lastUserMessageAt) : null,
         lastUsage: undefined,
         sessionMetrics: record.sessionMetrics,
@@ -6485,7 +6500,10 @@ export class AgentManager {
       throw Error("The worker or Lead workspace changed. Check the current assignment.");
     }
     if (!input.authorize()) throw Error("Owner authorization expired before worker handoff.");
-    if (current.parentId === input.nextLeadId) return { record: current.worker, changed: false };
+    if (current.parentId === input.nextLeadId) {
+      await this.onAgentParentChanged?.(input.workerId, input.nextLeadId);
+      return { record: current.worker, changed: false };
+    }
     const live = this.agents.get(input.workerId);
     if (
       this.hasInFlightRun(input.workerId) ||
@@ -6504,6 +6522,7 @@ export class AgentManager {
     });
     if (!result.record) throw Error("Worker record unavailable after handoff.");
     if (!result.live) this.dispatchStoredAgentState(result.record);
+    await this.onAgentParentChanged?.(input.workerId, input.nextLeadId);
     this.rememberOwnerHandoffReadReview(input);
     return { record: result.record, changed: true };
   }
@@ -6576,18 +6595,22 @@ export class AgentManager {
       this.runLifecycleMutation(agentId, async () => {
         const registry = this.requireRegistry();
         const target = await registry.get(agentId);
-        if (
-          !target?.workspaceId ||
-          target.archivedAt ||
-          target.internal ||
-          target.background ||
-          target.owner
-        )
-          throw Error("Select an active project agent.");
+        if (!isEligibleHandoffRecord(target)) throw Error("Select an active project agent.");
         if (role.kind === "worker") {
           const parent = await registry.get(role.parentAgentId);
-          if (!parent || parent.id === agentId || parent.owner || !isIndependentLead(parent))
+          if (!isEligibleHandoffRecord(parent) || !hasHandoffLeadRole(parent))
             throw Error("Choose a different active Lead on the target host.");
+          // A coordinating lead can itself report to a lead. Check the full
+          // ancestor chain before moving this agent under it.
+          const seen = new Set([agentId]);
+          let ancestor: StoredAgentRecord | undefined = parent;
+          while (ancestor) {
+            if (seen.has(ancestor.id)) throw Error("A work role change cannot create a cycle.");
+            seen.add(ancestor.id);
+            const id = getParentAgentIdFromLabels(ancestor.labels);
+            if (!id) break;
+            ancestor = (await registry.get(id)) ?? undefined;
+          }
         }
         // The parent lives on the target host. Clear stale remote routing on both transitions.
         const result = await this.writeLabels(agentId, {
@@ -6597,6 +6620,10 @@ export class AgentManager {
           [PARENT_SERVER_ID_LABEL]: null,
         });
         if (!result.live && result.record) this.dispatchStoredAgentState(result.record);
+        await this.onAgentParentChanged?.(
+          agentId,
+          role.kind === "worker" ? role.parentAgentId : undefined,
+        );
       }),
     );
   }
@@ -6631,6 +6658,7 @@ export class AgentManager {
       if (!record) {
         throw new Error(`Agent not found in storage after detach: ${agentId}`);
       }
+      await this.fireAgentDetached(agentId);
       return { record, live: true, previousParentAgentId };
     }
 
@@ -6653,11 +6681,11 @@ export class AgentManager {
   }
 
   private async fireAgentDetached(agentId: string): Promise<void> {
-    if (!this.onAgentDetached) return;
+    if (!this.onAgentParentChanged) return;
     try {
-      await this.onAgentDetached(agentId);
+      await this.onAgentParentChanged(agentId);
     } catch (error) {
-      this.logger.warn({ err: error, agentId }, "onAgentDetached callback failed");
+      this.logger.warn({ err: error, agentId }, "onAgentParentChanged callback failed");
     }
   }
 
@@ -11077,6 +11105,7 @@ export class AgentManager {
       sessionMetrics?: AgentMetric[];
       lastError?: string;
       lastSettledTurnId?: string | null;
+      lastSettledNotificationSource?: string;
       attention?: AttentionState;
       /**
        * Bringing a known agent back, rather than starting a new one. Its timestamps and
@@ -11500,6 +11529,7 @@ export class AgentManager {
           sessionMetrics?: AgentMetric[];
           lastError?: string;
           lastSettledTurnId?: string | null;
+          lastSettledNotificationSource?: string;
           attention?: AttentionState;
           persistence?: AgentPersistenceHandle;
           workspaceId?: string;
@@ -11549,6 +11579,7 @@ export class AgentManager {
       sessionMetrics: options.sessionMetrics,
       lastError: options.lastError,
       lastSettledTurnId: options.lastSettledTurnId ?? null,
+      lastSettledNotificationSource: options.lastSettledNotificationSource,
       attention: resolveInitialAttention(options.attention),
       internal: config.internal ?? false,
       background: params.background,
@@ -12117,6 +12148,11 @@ export class AgentManager {
       agent.lastSettledTurnId = settledTurnId;
     }
     this.runs.settleTerminalRun(agent.id, eventTurnId, settledTurnId);
+    if (settledTurnId)
+      agent.lastSettledNotificationSource = this.runs.singleNotificationSource(
+        agent.id,
+        settledTurnId,
+      );
     if (isForegroundEvent) {
       const followUp = this.finalizeForegroundTurn(agent, eventTurnId);
       this.settleLeadCompaction(agent, eventTurnId, event.type === "turn_completed");
@@ -12809,6 +12845,7 @@ export class AgentManager {
     if (agent.lifecycle === "idle") {
       (agent as ActiveManagedAgent).lifecycle = "error";
       agent.lastSettledTurnId = randomUUID();
+      agent.lastSettledNotificationSource = undefined;
     }
     this.emitState(agent);
   }

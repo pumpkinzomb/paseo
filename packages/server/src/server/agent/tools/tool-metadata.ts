@@ -320,6 +320,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.read",
   },
+  consolidate_own_memory: {
+    ownerLinkedApproval: "caller_bound",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
   checkpoint_own_context: {
     ownerLinkedApproval: "caller_bound",
     group: "orchestration",
@@ -448,6 +454,7 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.manage",
   },
+  external_agent: { group: "orchestration", scope: "agent", permission: "workspace.manage" },
   desktop_window: { group: "orchestration", scope: "agent", permission: "workspace.manage" },
   report_paseo_product_gap: {
     group: "orchestration",

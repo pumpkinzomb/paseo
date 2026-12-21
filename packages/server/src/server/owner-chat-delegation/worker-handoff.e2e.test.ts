@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createHostClient } from "@getpaseo/client/node";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DaemonClient } from "../test-utils/daemon-client.js";
 import { expect, test } from "vitest";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 
@@ -16,8 +17,7 @@ test(
     const owner = new DaemonClient({
       url: `ws://${address}/ws`,
       clientId: "handoff-native-owner",
-      localCredential: async () =>
-        (await readFile(join(host.paseoHome, "local-credential"), "utf8")).trim(),
+      socketPath: host.ownerEndpoint,
     });
     try {
       await Promise.all([source.connect(), owner.connect()]);
@@ -56,6 +56,20 @@ test(
       const messageId = randomUUID();
       await owner.sendAgentMessage(next.id, command, { messageId });
       await owner.sendAgentMessage(next.id, command, { messageId });
+      const assertParentWatch = (expected: string[]) => {
+        const db = new DatabaseSync(join(host.paseoHome, "paseo.db"), { readOnly: true });
+        try {
+          const rows = db
+            .prepare(
+              "SELECT subscriber_agent_id FROM agent_subscriptions WHERE target_agent_id=? AND target_server_id IS NULL AND bound_to_parent=1",
+            )
+            .all(worker.id);
+          expect(rows.map((row) => row.subscriber_agent_id)).toEqual(expected);
+        } finally {
+          db.close();
+        }
+      };
+      assertParentWatch([next.id]);
       const moved = (await owner.fetchAgent(worker.id))?.agent;
       expect(moved).toMatchObject({
         id: worker.id,
@@ -93,9 +107,18 @@ test(
         workerId: worker.id,
       });
       expect(manager.readLocalWorkerHandoffOffer(next.id, serverId)).toBeNull();
+      assertParentWatch([next.id]);
       expect((await owner.fetchAgent(worker.id))?.agent.labels["paseo.parent-agent-id"]).toBe(
         next.id,
       );
+      await manager.changeWorkRole(worker.id, { kind: "worker", parentAgentId: original.id });
+      assertParentWatch([original.id]);
+      await manager.changeWorkRole(worker.id, { kind: "lead" });
+      assertParentWatch([]);
+      await manager.changeWorkRole(worker.id, { kind: "worker", parentAgentId: next.id });
+      assertParentWatch([next.id]);
+      await manager.detachAgent(worker.id);
+      assertParentWatch([]);
     } finally {
       await Promise.allSettled([source.close(), owner.close()]);
       await host.close();
