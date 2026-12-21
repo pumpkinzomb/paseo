@@ -26,14 +26,20 @@ export const windowInput = z.strictObject({
   text: z.string().trim().min(1).max(4000).optional(),
 });
 type Input = z.infer<typeof windowInput>;
-async function launch(pin?: string) {
+function desktopArgs(pin?: string) {
+  return pin ? ["--desktop", pin] : [];
+}
+export function chatWindowBroker() {
+  return windowBroker(() => launch(undefined, true), 1800000);
+}
+async function launch(pin?: string, conversation = false) {
   const editor = process.platform === "darwin" && editorPathForBundledExecutable(process.execPath);
   if (!editor) throw Error("Requires the macOS Neko Agent desktop build.");
   const file = editor.replace(/delegated-workspace-edit$/, "window-assist");
   const info = await lstat(file);
   if (!info.isFile() || info.mode & 0o022 || (await realpath(file)) !== file)
     throw Error("Invalid window helper");
-  return spawn(file, pin ? ["--desktop", pin] : [], {
+  return spawn(file, conversation ? ["--conversation"] : desktopArgs(pin), {
     stdio: "pipe",
     env: { HOME: process.env.HOME, PATH: "/usr/bin:/bin" },
   });
@@ -50,7 +56,7 @@ function validateRequest({ action, text, ref, bundleId }: Input) {
   if (["select", "press", "point", "fill"].includes(action) !== Boolean(ref))
     throw Error("Invalid window or control ref");
 }
-export function windowBroker(open = launch) {
+export function windowBroker(open = launch, timeout = 300000) {
   let current: Session | undefined;
   function close(session: Session) {
     if (current !== session) return;
@@ -79,7 +85,7 @@ export function windowBroker(open = launch) {
           throw Error("Sharing cancelled");
         }
         session.child = child;
-        session.timeout = setTimeout(() => close(session), 300000);
+        session.timeout = setTimeout(() => close(session), timeout);
         session.timeout.unref();
         createInterface({ input: child.stdout }).on("line", (line) => session.reply?.(line));
       } catch (error) {

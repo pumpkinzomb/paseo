@@ -20,6 +20,22 @@ func attr(_ node: AXUIElement, _ key: String) -> CFTypeRef? {
 func string(_ node: AXUIElement, _ key: String) -> String {
   return String(((attr(node, key) as? String) ?? "").prefix(120))
 }
+let conversationOnly = CommandLine.arguments.dropFirst().first == "--conversation"
+func chatAddress(_ win: AXUIElement) -> String? {
+  var pid: pid_t = 0
+  guard AXUIElementGetPid(win, &pid) == .success,
+    let program = NSRunningApplication(processIdentifier: pid),
+    let bundle = program.bundleIdentifier,
+    let document = attr(win, kAXDocumentAttribute) as? String,
+    let url = URL(string: document), url.scheme == "https"
+  else { return nil }
+  if (bundle == "com.anthropic.claudefordesktop" && url.host == "claude.ai")
+    || (bundle == "com.openai.codex" && url.host == "chatgpt.com")
+  {
+    return document
+  }
+  return nil
+}
 let globalControl = CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--desktop"
 func parentExecutable() -> URL? {
   var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
@@ -101,7 +117,13 @@ if globalControl {
   dialog.addButton(withTitle: "버튼 제어와 빈 입력란 작성 허용")
   let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 340, height: 26))
   picker.addItem(withTitle: "창을 선택하세요")
-  let choices = windowList()
+  let choices = windowList().filter { !conversationOnly || chatAddress($0.0) != nil }
+  if conversationOnly {
+    guard !choices.isEmpty else { end("앱이 대화의 고유 주소를 제공하지 않습니다. 연결되지 않았습니다.") }
+    dialog.messageText = "Neko Agent · 대화 한 개 연결"
+    dialog.informativeText =
+      "선택한 대화에서만 화면 문구를 읽고, 입력을 허용하면 메시지도 보낼 수 있습니다. 대화가 바뀌거나 30분이 지나면 연결이 종료됩니다."
+  }
   for (i, row) in choices.enumerated() { picker.addItem(withTitle: "\(i+1). \(row.1)") }
   dialog.accessoryView = picker
   app.activate(ignoringOtherApps: true)
@@ -115,6 +137,8 @@ if globalControl {
   windowName = choices[offset].1
   hasWindow = true
 }
+let boundChat = conversationOnly ? chatAddress(window) : nil
+if conversationOnly && boundChat == nil { end("대화가 변경되었습니다.") }
 var snapshotTitle = string(window, kAXTitleAttribute)
 let bar = NSPanel(
   contentRect: NSRect(x: 0, y: 0, width: 480, height: 44),
@@ -169,7 +193,8 @@ func bounds(_ node: AXUIElement) -> CGRect? {
   return CGRect(origin: point, size: size)
 }
 func valid() -> Bool {
-  attr(window, kAXRoleAttribute) as? String == kAXWindowRole
+  (!conversationOnly || chatAddress(window) == boundChat)
+    && attr(window, kAXRoleAttribute) as? String == kAXWindowRole
     && attr(window, kAXMinimizedAttribute) as? Bool != true
     && ((attr(window, "AXSheets") as? [AXUIElement]) ?? []).isEmpty
 }
@@ -250,8 +275,13 @@ var refs = [String: Item]()
       }
       return row
     }
-    send(["title": snapshotTitle, "controls": list, "controlAllowed": canPress])
+    guard valid() else { end("대화가 변경되었습니다.") }
+    send([
+      "title": snapshotTitle, "controls": list, "controlAllowed": canPress,
+      "address": boundChat ?? "",
+    ])
   }
+  static var draft: (AXUIElement, String)?
   static var available = [String: (AXUIElement, String)]()
   static func list() {
     refs.removeAll()
@@ -317,6 +347,22 @@ var refs = [String: Item]()
           && $0.role == item.role
       })
     else { end("대상이 변경되었습니다.") }
+    if conversationOnly {
+      if action == "press" {
+        guard let (field, expected) = draft,
+          (attr(field, kAXValueAttribute) as? String) == expected,
+          let parent = attr(field, kAXWindowAttribute), CFEqual(parent, window)
+        else { end("작성된 메시지가 달라졌습니다.") }
+        draft = nil
+      }
+      if action == "press"
+        && !(item.role == "AXButton"
+          && ["Send", "Send message", "Send Message", "메시지 보내기", "보내기"].contains(item.text))
+      {
+        end("대화 전송 버튼만 허용됩니다.")
+      }
+      if action == "fill" && item.role != "AXTextArea" { end("대화 입력란을 확인할 수 없습니다.") }
+    }
     if action == "point" {
       let r = item.rect
       ring.setFrame(
@@ -338,6 +384,7 @@ var refs = [String: Item]()
       let written = AXUIElementSetAttributeValue(
         item.node, kAXValueAttribute as CFString, text as CFString)
       let verified = written == .success && (attr(item.node, kAXValueAttribute) as? String) == text
+      if conversationOnly && verified { draft = (item.node, text) }
       send(["filled": verified, "refreshRequired": true])
     } else if action == "press", pressable(item), valid(),
       string(window, kAXTitleAttribute) == snapshotTitle,
@@ -355,7 +402,7 @@ Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
     if globalControl ? prefs.string(forKey: permissionKey) != owner : !valid() { exit(0) }
   }
 }
-DispatchQueue.global().asyncAfter(deadline: .now() + 300) { exit(0) }
+DispatchQueue.global().asyncAfter(deadline: .now() + (conversationOnly ? 1800 : 300)) { exit(0) }
 DispatchQueue.main.async { if globalControl { Controls.list() } else { Controls.snapshot() } }
 DispatchQueue.global().async {
   while let line = readLine() { DispatchQueue.main.sync { Controls.handle(line) } }

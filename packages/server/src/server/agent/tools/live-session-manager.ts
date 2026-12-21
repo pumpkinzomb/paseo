@@ -1,20 +1,20 @@
 import { sessionRole, sessionRights, type SessionRole } from "../session-role.js";
+import { defaultAssistantSelection } from "../../default-assistant/index.js";
+import { isPersonalMemoryLead } from "../owner-memory.js";
+import type { PaseoToolHostDependencies } from "./paseo-tools.js";
+type Manager = PaseoToolHostDependencies["agentManager"];
+type Storage = PaseoToolHostDependencies["agentStorage"];
 // A personal coordinator may have no project workspace. Its active anchor
 // is verified independently. Ordinary project roles need a registered room.
 function eligible(record: NonNullable<ReturnType<Manager["getAgent"]>>) {
   return (
     !record.owner &&
     !record.background &&
-    !record.archivedAt &&
+    !("archivedAt" in record && record.archivedAt) &&
     !record.internal &&
     (!!record.workspaceId || record.labels?.["neko.coordinator"] === "true")
   );
 }
-import { defaultAssistantSelection } from "../../default-assistant/index.js";
-import { isPersonalMemoryLead } from "../owner-memory.js";
-import type { PaseoToolHostDependencies } from "./paseo-tools.js";
-type Manager = PaseoToolHostDependencies["agentManager"];
-type Storage = PaseoToolHostDependencies["agentStorage"];
 export async function liveSessionRole(
   agentManager: Manager,
   agentStorage: Storage,

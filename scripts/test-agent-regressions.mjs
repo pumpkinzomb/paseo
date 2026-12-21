@@ -25,6 +25,7 @@ const tests = [
   "agent/lead-instruction-profile",
   "workspace-task-finalization",
   "agent/external/external",
+  "agent/external/native-conversations",
   "agent/external/conversations.browser",
   "authorization/index",
   "agent/host-operations/index",

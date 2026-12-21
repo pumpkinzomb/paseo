@@ -5,7 +5,9 @@ import type { BrowserToolsBroker } from "../../browser-tools/broker.js";
 import { withCodexRpc, codexMessage } from "./transports.js";
 import { transact } from "./registry.js";
 
+import type { nativeChats } from "./native-conversations.js";
 export interface ConversationContext {
+  native?: ReturnType<typeof nativeChats>;
   broker?: Pick<BrowserToolsBroker, "execute"> | null;
   workspaceId?: string;
   agentId: string;
@@ -17,6 +19,8 @@ interface Choice {
   title: string;
   address: string;
   browserId?: string;
+  native?: boolean;
+  writable?: boolean;
 }
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 function idFor(c: Choice) {
@@ -29,7 +33,7 @@ export function site(url: string) {
   if (/^https:\/\/claude\.ai\/chat\/[a-f0-9-]{36}\/?$/i.test(url)) return "claude";
 }
 async function webChoices(ctx: ConversationContext): Promise<Choice[]> {
-  const { broker, codexSocket: _socket, ...scope } = ctx;
+  const { broker, codexSocket: _socket, native: _native, ...scope } = ctx;
   if (!broker || !scope.workspaceId) throw Error("Browser unavailable");
   const r = await broker.execute({ ...scope, command: { command: "list_tabs", args: {} } });
   if (!r.ok || r.result.command !== "list_tabs") throw Error("Browser unavailable");
@@ -147,7 +151,7 @@ export function pageAction(url: string, message?: string) {
  }`;
 }
 async function webAction(ctx: ConversationContext, c: Choice, message?: string) {
-  const { broker, codexSocket: _socket, ...scope } = ctx;
+  const { broker, codexSocket: _socket, native: _native, ...scope } = ctx;
   if (!broker || !c.browserId) throw Error("Missing browser");
   const result = await broker.execute({
     ...scope,
@@ -174,14 +178,56 @@ async function webAction(ctx: ConversationContext, c: Choice, message?: string) 
     .parse(JSON.parse(result.result.resultJson));
 }
 
+async function nativeChoices(ctx?: ConversationContext): Promise<Choice[]> {
+  const list = (await ctx?.native?.list()) ?? [];
+  return list.flatMap((item) => {
+    const provider = site(item.address);
+    return provider
+      ? [{ provider, ...item, native: true, browserId: "native:" + item.address }]
+      : [];
+  });
+}
+export async function nativeList(ctx?: ConversationContext) {
+  return (await nativeChoices(ctx)).map((c) => ({
+    provider: c.provider,
+    untrustedTitle: c.title,
+    conversationId: idFor(c),
+    writable: c.writable,
+  }));
+}
+async function appAction(
+  ctx: ConversationContext,
+  c: Choice,
+  active: () => Promise<boolean>,
+  text?: string,
+) {
+  if (c.native && ctx.native) return ctx.native.act(c.address, active, text);
+  return webAction(ctx, c, text);
+}
 export async function conversationAction(
   home: string,
   ctx: ConversationContext,
   input: { action: string; conversationId?: string; text?: string; requestId?: string },
   active: () => Promise<boolean>,
 ) {
+  if (input.action === "connect_native") {
+    if (!ctx.native) throw Error("Native Mac app connection unavailable");
+    const address = await ctx.native.connect((url) => !!site(url), active);
+    return {
+      connected: true,
+      provider: site(address),
+      conversationId: idFor({
+        address,
+        provider: site(address)!,
+        title: "",
+        native: true,
+        browserId: "native:" + address,
+      }),
+    };
+  }
   const [web, codex] = await Promise.allSettled([webChoices(ctx), codexChoices(ctx.codexSocket)]);
   const choices = [
+    ...(await nativeChoices(ctx)),
     ...(web.status === "fulfilled" ? web.value : []),
     ...(codex.status === "fulfilled" ? codex.value : []),
   ];
@@ -191,6 +237,7 @@ export async function conversationAction(
       untrustedConversations: choices.map((c) => ({
         provider: c.provider,
         title: c.title,
+        ...(c.native ? { transport: "native", writable: c.writable } : {}),
         conversationId: idFor(c),
       })),
       webAvailable: web.status === "fulfilled",
@@ -198,11 +245,16 @@ export async function conversationAction(
     };
   const c = choices.find((x) => idFor(x) === input.conversationId);
   if (!c) throw Error("Refresh conversations and select an available thread");
+  if (input.action === "disconnect_native") {
+    if (!ctx.native || !c.native) throw Error("Choose a native session");
+    await ctx.native.disconnect(c.address);
+    return { disconnected: true };
+  }
   if (input.action === "read") {
     const untrustedHistory =
       c.provider === "codex"
         ? await codexRead(c.address, ctx.codexSocket)
-        : await webAction(ctx, c);
+        : await appAction(ctx, c, active);
     if (!(await active())) throw Error("Coordinator changed");
     return { untrustedHistory };
   }
@@ -251,7 +303,7 @@ export async function conversationAction(
             ),
           ctx.codexSocket,
         )
-      : await webAction(ctx, c, text);
+      : await appAction(ctx, c, active, text);
   transact(home, (db) =>
     db.prepare("UPDATE conversation_sends SET state=? WHERE id=?").run(receipt.state, requestId),
   );
