@@ -103,11 +103,20 @@ test("verifies all nested Mach-O with same team and does not sign or launch", ()
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
-test("Developer ID config never auto-publishes/notarizes and never weakens runtime", () => {
+test("Developer ID config never auto-publishes/notarizes and never weakens runtime", async (t) => {
   const old = { ...process.env };
   Object.assign(process.env, env);
   try {
     const config = require("../../packages/desktop/electron-builder.developer-id.cjs");
+    const hook = require("../../packages/desktop/scripts/before-pack-memory.js");
+    const prepare = t.mock.method(hook, "default", async () => "prepared");
+    t.mock.method(policy, "preflight", () => settings);
+    assert.equal(await config.beforePack({ electronPlatformName: "darwin" }), "prepared");
+    assert.equal(prepare.mock.callCount(), 1);
+    await assert.rejects(
+      config.afterSign({ electronPlatformName: "darwin", appOutDir: __dirname }),
+      /local-memory/,
+    );
     assert.equal(config.forceCodeSigning, true);
     assert.equal(config.mac.identity, "Test Person (A1B2C3D4E5)");
     assert.equal(config.mac.hardenedRuntime, true);
