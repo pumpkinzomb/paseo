@@ -50,14 +50,23 @@ interface FinishNotificationBodyInput {
   undeliveredMessageId?: string;
 }
 
-function permissionGuidance(request: AgentPermissionRequest, remote?: boolean) {
-  if (request.provider === "claude")
-    return "Claude requires an owner decision on the original permission card. This request is not delegated. Do not try to approve it or resend the task. Explain the pending action once and wait for the owner.";
-  if (remote)
-    return "This approval belongs to the destination host. The managing Lead should handle owner-delegated work with review_remote_permission using the exact serverId, agentId and requestId; use only allow or deny. Do not call the local `respond_to_permission` path. The destination validates project scope and the live request. If it refuses because the action exceeds that scope, explain exactly what requires an owner decision. The owner can approve or deny from this device. Do not retry the same rejected request or ask twice.";
-  return "Check list_pending_permissions first. Only if it lists this exact agentId and requestId, use review_remote_permission (omit serverId for this host). An absent request is not available for delegated review. Use only allow or deny; the daemon verifies current project scope, worker ownership and the original request. If it is outside scope, point the owner to the original permission card once. Do not call the generic responder from this notification or retry a rejected review.";
+function permissionGuidance(remote?: boolean) {
+  return (
+    "Check list_pending_permissions and unavailableHosts. Match the exact live agentId and requestId. Do not infer review rights from provider or an empty list. If authorized, inspect the request and decide once with review_remote_permission " +
+    (remote ? "using the exact destination serverId." : "omitting serverId on this host.") +
+    " Verify resolution and the original task result. If an owner decision is actually required, surface the original permission card once. Respect denials. Never replay the task or approve blindly. Continue independent work."
+  );
 }
+export const outcomeRecovery =
+  "Check the result against the user's original goal. A finished turn can still report a blocker. Inspect the actual cause, repair authorized prerequisites or use another supported path, then verify the original outcome. Reconcile previous effects first. Respect stops and denials. Do not loop, schedule retries or relay a worker failure as the final answer without checking it.";
 
+function shouldRecover(params: FinishNotificationBodyInput) {
+  return (
+    (params.reason === "finished" || params.reason === "errored") &&
+    !params.pendingWork?.length &&
+    !params.followLimit
+  );
+}
 export function formatFinishNotificationBody(params: FinishNotificationBodyInput): string {
   if (params.reason === "was archived" || params.reason === "was deleted") {
     const messageRef = params.undeliveredMessageId ? ` (${params.undeliveredMessageId})` : "";
@@ -87,7 +96,7 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
     );
   if (params.reason === "needs permission" && params.permissionRequest) {
     sections.push(
-      permissionGuidance(params.permissionRequest, params.remote),
+      permissionGuidance(params.remote),
       `<permission-request>\n${JSON.stringify(
         {
           agentId: params.childAgentId,
@@ -100,6 +109,7 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
       )}\n</permission-request>`,
     );
   }
+  if (shouldRecover(params)) sections.push(outcomeRecovery);
   let lastAssistantMessage = params.lastAssistantMessage?.trim();
   if (lastAssistantMessage) {
     if (lastAssistantMessage.length > FINISH_NOTIFICATION_MESSAGE_LIMIT) {

@@ -1,3 +1,4 @@
+import { TASK_RECOVERY } from "../operation-recovery.js";
 import { runGitCommand } from "../../../utils/run-git-command.js";
 import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
@@ -107,6 +108,7 @@ export function developmentTaskPrompt(workspace: TaskWorkspace, prompt: string):
     "For a long-lived development or preview server, use list_workspace_scripts in your assigned workspace and reuse a matching running service or call start_workspace_script. If no service is configured, add the authorized project service to paseo.json before launching it. Do not leave a provider background shell running as the service; only managed workspace services are eligible for automatic restart recovery.",
     "When done, review your diff, run relevant tests, and commit only your task changes. Report the full tested candidate commit SHA, changed files and overlap risks, exact tests and results (including checks not run), and any blockers to the lead. Do not merge, deploy, restart or delete the source workspace as a side effect of finishing.",
     "For further editing delegation use Paseo create_agent, not a native provider child sharing this directory. Only the owning lead integrates into the shared target; keep your commits on the task branch. Finishing a turn is not proof of integration. Managed maintenance reclaims completed, integrated dependencies after usage checks; source commits and user data remain.",
+    TASK_RECOVERY,
     "Task:",
     prompt,
   ].join("\n");

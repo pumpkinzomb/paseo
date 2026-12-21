@@ -1,3 +1,9 @@
+import { TASK_RECOVERY, PASEO_OPERATION_RECOVERY } from "../operation-recovery.js";
+import {
+  cursorLeadIdentityContext,
+  stripCursorLeadIdentityContext,
+} from "../cursor-lead-identity.js";
+import { formatFinishNotificationBody } from "./internal/notification.js";
 import { createIdleRuntimeCleanup } from "../idle-runtime-cleanup/index.js";
 import { HostObservationError } from "../host-operations/index.js";
 import { randomUUID } from "node:crypto";
@@ -362,7 +368,8 @@ test("a dispatched follow-up does not repeat the same Claude approval or hide a 
   state.observation.waits[0]!.result.resolve(pending("first"));
   await until(() => state.delivery.prompts.length === 1);
   expect(state.delivery.prompts[0]).toContain("owner decision");
-  expect(state.delivery.prompts[0]).not.toContain("review_remote_permission");
+  expect(state.delivery.prompts[0]).toContain("review_remote_permission");
+  expect(state.delivery.prompts[0]).not.toContain("wait for the owner");
   state.delivery.acknowledgments[0]!.resolve("steered");
   await until(() => state.observation.waits.length === 2);
   await state.service.register(intent);
@@ -2663,4 +2670,50 @@ describe("undelivered queued prompt closure notifications", () => {
     recDelivery.acknowledgments[0]!.resolve("steered");
     await expect.poll(async () => (await recBase.list()).length, { timeout: 10_000 }).toBe(0);
   });
+});
+
+test.each(["finished", "errored", "was canceled", "was archived", "was deleted"] as const)(
+  "outcome recovery respects intentional stops: %s",
+  (reason) => {
+    const body = formatFinishNotificationBody({
+      childAgentId: "a",
+      title: "test",
+      reason,
+      lastAssistantMessage: "blocked",
+    });
+    expect(body.includes("verify the original outcome")).toBe(
+      ["finished", "errored"].includes(reason),
+    );
+  },
+);
+test.each(["claude", "codex", "opencode", "cursor"])(
+  "live scope decides review for %s",
+  (provider) => {
+    const body = formatFinishNotificationBody({
+      childAgentId: "a",
+      serverId: "host",
+      remote: true,
+      title: "test",
+      reason: "needs permission",
+      lastAssistantMessage: null,
+      permissionRequest: {
+        id: "p",
+        provider,
+        name: "tool",
+        kind: "tool",
+        input: {},
+      } as NonNullable<Parameters<typeof formatFinishNotificationBody>[0]["permissionRequest"]>,
+    });
+    expect(body).toContain("review_remote_permission");
+    expect(body).toContain("exact destination serverId");
+    expect(body).not.toContain("wait for the owner");
+  },
+);
+
+test("recovery reaches ACP and daemon sessions without leaking into old or new transcript echoes", () => {
+  expect(PASEO_OPERATION_RECOVERY).toContain(TASK_RECOVERY);
+  const text = cursorLeadIdentityContext("Test", "colleague");
+  expect(text).toContain(TASK_RECOVERY);
+  for (const prefix of [text, text.slice(TASK_RECOVERY.length + 1)])
+    expect(stripCursorLeadIdentityContext(prefix + "hi")).toBe("hi");
 });

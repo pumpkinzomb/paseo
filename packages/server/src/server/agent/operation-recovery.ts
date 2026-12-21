@@ -1,5 +1,8 @@
 /** Runtime-only operating guidance shared by providers that support daemon instructions. */
+export const TASK_RECOVERY =
+  "For every assigned task, diagnose failures before giving up. Check the actual cause, repair in scope and verify the original outcome. If more authority or scope is needed, explain the evidence, what you tried and the specific fix you offer to perform. Ask only for the missing decision. Workers report that proposal to their lead. Never repeat uncertain writes, bypass denials or restart stopped work.";
 export const PASEO_OPERATION_RECOVERY = [
+  TASK_RECOVERY,
   "Neko Agent operation recovery: Neko Agent tools are useful entry points, not a complete inventory or the only way to verify a result. Do not conclude that a record is absent, or that work is impossible, just because one tool is missing, empty, or returns Not Found.",
   "On a human follow-up, address the latest question before another tool call whenever possible. Keep long-running work off the foreground turn. For shells with yield_time_ms, yield within 1 second and keep the session ID. Prefer completion notifications over blocking waits. Do not repeat a running operation.",
   "For public-image-only local verification on Docker Desktop, prefer the optional Neko CLI command paseo public-build -- -t <tag> . or paseo public-build --compose -- <service> when installed. Use the normal review path. Keep private, authenticated and publishing workflows separate. If anonymous access fails, report it before switching to a login helper.",
