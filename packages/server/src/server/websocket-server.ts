@@ -302,6 +302,7 @@ interface WebSocketConnectionIdentity {
 }
 
 interface WebSocketServerConfig {
+  memoryCatalog?: import("./agent/local-memory-catalog.js").LocalMemoryCatalog;
   delegatedOperationControl?: SessionOptions["delegatedOperationControl"];
   nativeDesktopOwnerStorage?: boolean;
   installedOwnerStorage?: () => Promise<boolean>;
@@ -1339,7 +1340,7 @@ export class VoiceAssistantWebSocketServer {
       },
       now: Date.now,
     });
-    this.ownerMemory = new OwnerMemory(paseoHome);
+    this.ownerMemory = new OwnerMemory(paseoHome, Date.now, wsConfig.memoryCatalog);
     this.proactiveSuggestions = new ProactiveSuggestions({
       home: paseoHome,
       memory: () => this.ownerMemory.read(),
@@ -1347,7 +1348,10 @@ export class VoiceAssistantWebSocketServer {
       warn: () => this.logger.warn("Could not update proactive recommendations"),
     });
     this.projectRetrospectives = new ProjectRetrospectives({
-      store: new ProjectRetrospectiveStore(join(paseoHome, "project-retrospectives.json")),
+      store: new ProjectRetrospectiveStore(
+        join(paseoHome, "project-retrospectives.json"),
+        wsConfig.memoryCatalog,
+      ),
       agents: this.agentStorage,
       workspaces: this.workspaceRegistry,
       projects: this.projectRegistry,

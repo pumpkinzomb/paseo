@@ -34,6 +34,7 @@ test("owner enables retrospective privately and the bound Lead can record its ow
     socketPath: server.ownerEndpoint,
   });
   const mcp = new Client({ name: "retrospective-e2e", version: "1" });
+  const workerMcp = new Client({ name: "worker-memory", version: "1" });
   try {
     await owner.connect();
     const lead = await owner.createAgent({
@@ -49,6 +50,22 @@ test("owner enables retrospective privately and the bound Lead can record its ow
     await mcp.connect(
       new StreamableHTTPClientTransport(new URL(binding.url), {
         requestInit: { headers: binding.headers },
+      }),
+    );
+    const worker = await owner.createAgent({
+      provider: "codex",
+      cwd: server.workDir,
+      title: "Memory worker",
+      labels: { "paseo.role": "worker", "paseo.parent-agent-id": lead.id },
+    });
+    const workerToken = server.daemon.agentManager.getAgentMcpToken(worker.id);
+    const workerBinding =
+      workerToken &&
+      bindings.find((entry) => entry.headers?.Authorization === "Bearer " + workerToken);
+    if (!workerBinding) throw Error("Expected the worker's injected MCP connection");
+    await workerMcp.connect(
+      new StreamableHTTPClientTransport(new URL(workerBinding.url), {
+        requestInit: { headers: workerBinding.headers },
       }),
     );
     const report = {
@@ -68,6 +85,23 @@ test("owner enables retrospective privately and the bound Lead can record its ow
     });
     const memory = await mcp.callTool({ name: "read_project_memory", arguments: {} });
     expect(memory.structuredContent).toMatchObject({ memory: [] });
+    const search = await mcp.callTool({
+      name: "read_project_memory",
+      arguments: { query: "배포" },
+    });
+    expect(search.structuredContent).toMatchObject({ memory: [] });
+    expect(search.structuredContent).not.toHaveProperty("pendingReview");
+    const workerSearch = await workerMcp.callTool({
+      name: "read_project_memory",
+      arguments: { query: "배포" },
+    });
+    expect(workerSearch.structuredContent, JSON.stringify(workerSearch.content)).toEqual(
+      search.structuredContent,
+    );
+    expect(
+      (await workerMcp.callTool({ name: "read_project_memory", arguments: { wiki: "index" } }))
+        .isError,
+    ).toBe(true);
     const wiki = (value: string) =>
       mcp.callTool({ name: "read_project_memory", arguments: { wiki: value } });
     expect((await wiki("index")).structuredContent).toMatchObject({
@@ -83,6 +117,7 @@ test("owner enables retrospective privately and the bound Lead can record its ow
     expect(prompts).toEqual([]);
     expect((await record()).isError).toBe(true);
   } finally {
+    await workerMcp.close();
     await mcp.close();
     await owner.close();
     await server.close();

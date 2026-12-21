@@ -1,3 +1,4 @@
+import { rankMemory } from "./memory-recall.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import type { Logger } from "pino";
 import type { ProjectRegistry, WorkspaceRegistry } from "../workspace-registry.js";
@@ -133,10 +134,22 @@ export class ProjectRetrospectives {
     await this.inFlight;
   }
 
-  private async projectForLead(agentId: string) {
+  private projectForLead(agentId: string) {
+    return this.resolveMemoryScope(agentId, false);
+  }
+
+  private async resolveMemoryScope(agentId: string, includeWorkers: boolean) {
     const { agents, workspaces, projects } = this.deps;
     const record = await agents.get(agentId);
-    if (!record || !isIndependentLead(record) || !record.workspaceId)
+    const worker =
+      includeWorkers &&
+      record &&
+      !record.internal &&
+      !record.background &&
+      !record.archivedAt &&
+      (record.labels["paseo.role"] === "worker" ||
+        (record.labels["paseo.role"] === "assistant" && !!record.labels["paseo.parent-agent-id"]));
+    if (!record || (!isIndependentLead(record) && !worker) || !record.workspaceId)
       throw new Error("An active independent project Lead is required");
     const workspace = await workspaces.get(record.workspaceId);
     if (!workspace?.projectId || workspace.archivedAt)
@@ -144,6 +157,39 @@ export class ProjectRetrospectives {
     const project = await projects.get(workspace.projectId);
     if (!project || project.archivedAt) throw new Error("The Lead project is not active");
     return { projectId: project.projectId, workspaceId: workspace.workspaceId };
+  }
+
+  async searchMemory(agentId: string, query: string) {
+    const scope = await this.resolveMemoryScope(agentId, true);
+    const { memory } = await this.deps.store.snapshot(scope.projectId);
+    const current = await this.resolveMemoryScope(agentId, true);
+    if (scope.projectId !== current.projectId || scope.workspaceId !== current.workspaceId)
+      throw new Error("Project identity changed");
+    const notes = memory.map((entry) =>
+      Object.assign({}, entry, splitProjectWikiLesson(entry.lesson)),
+    );
+    const ranked = rankMemory(query, notes, (note) => ({
+      title: note.topic,
+      text: note.lesson,
+      updated: note.approvedAt,
+    }));
+    return {
+      projectId: scope.projectId,
+      memory: ranked
+        .filter((hit) => hit.score > 0)
+        .slice(0, 6)
+        .map(({ item }) =>
+          Object.assign({}, item, {
+            relatedIds: notes
+              .filter(
+                (other) =>
+                  other.id !== item.id &&
+                  other.evidenceIds.some((id) => item.evidenceIds.includes(id)),
+              )
+              .map((other) => other.id),
+          }),
+        ),
+    };
   }
 
   async readMemory(agentId: string) {

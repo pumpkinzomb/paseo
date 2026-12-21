@@ -1,3 +1,5 @@
+import { rankMemory } from "./memory-recall.js";
+import type { LocalMemoryCatalog } from "./local-memory-catalog.js";
 import { readFile, stat } from "node:fs/promises";
 import { z } from "zod";
 import { isAssistantScratchDirectory } from "../default-assistant/index.js";
@@ -92,6 +94,13 @@ const automaticPreferences: CaptureRule[] = [
     en: "Prefer a relaxed, informal tone.",
   },
   {
+    key: "Comparison format",
+    matches:
+      /^(?:(?:앞으로는|항상|매번|기본으로)\s+비교(?:는|할 때는)?\s*표로\s*(?:해|보여|정리해)\s*줘|I prefer comparison tables)[.!。]?$/iu,
+    ko: "비교할 때는 표 형식을 선호해요.",
+    en: "Prefer tables for comparisons.",
+  },
+  {
     key: "Coding workflow",
     matches:
       /(?:빌드|배포|설치)\s*(?:하기\s*)?전에\s*(?:항상\s*)?테스트|테스트(?:를)?\s*먼저|\b(?:test|run tests)\b.{0,24}\bbefore (?:build|deploy|install)/i,
@@ -183,6 +192,7 @@ export class OwnerMemory {
   constructor(
     home: string,
     private readonly now: () => number = Date.now,
+    private readonly catalog?: LocalMemoryCatalog,
   ) {
     this.file = join(home, "personal-memory-v1.json");
     this.candidateFile = join(home, "personal-memory-candidates-v1.json");
@@ -213,12 +223,21 @@ export class OwnerMemory {
     this.candidateState = state;
   }
 
+  private indexSnapshot(snapshot: OwnerMemorySnapshot) {
+    this.catalog?.personal(snapshot);
+  }
+
   private loaded?: Promise<OwnerMemorySnapshot>;
   async read(): Promise<OwnerMemorySnapshot> {
-    this.loaded ??= this.load().catch((error) => {
-      this.loaded = undefined;
-      throw error;
-    });
+    this.loaded ??= this.load()
+      .then((snapshot) => {
+        this.indexSnapshot(snapshot);
+        return snapshot;
+      })
+      .catch((error) => {
+        this.loaded = undefined;
+        throw error;
+      });
     return structuredClone(await this.loaded);
   }
 
@@ -403,6 +422,7 @@ export class OwnerMemory {
           JSON.stringify(OwnerMemorySnapshotSchema.parse(value)) + "\n",
         );
         this.loaded = Promise.resolve(value);
+        this.indexSnapshot(value);
         return structuredClone(value);
       });
     writers.set(this.file, next);
@@ -425,13 +445,12 @@ export function withOwnerMemory(
   coordinatorName?: string,
 ): AgentPromptInput {
   if (!memory.revision && !coordinatorName) return prompt;
-  const words = new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []);
-  const score = (key: string) =>
-    (key.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []).filter((word) => words.has(word)).length;
   const entries = memory.enabled
-    ? [...memory.entries].sort(
-        (a, b) => score(b.key) - score(a.key) || b.updatedAt.localeCompare(a.updatedAt),
-      )
+    ? rankMemory(query, memory.entries, (entry) => ({
+        title: entry.key,
+        text: entry.text,
+        updated: Date.parse(entry.updatedAt),
+      })).map((match) => match.item)
     : [];
   const selected: Array<{ key: string; text: string }> = [];
   const encode = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");

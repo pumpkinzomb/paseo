@@ -8,6 +8,16 @@ The current version is intentionally host-local and direct-native-owner only. It
 
 The memory store performs no polling, model summarization, vector indexing or transcript scans. The [coordinator brief](neko-coordinator.md) separately offers an opt-in review of recent messages for dated commitments. One daemon loads the small bounded store lazily and retains it in memory. Writes are atomic; editor revisions prevent a stale client from overwriting a newer edit. Only a bounded, relevance-ranked current snapshot is added to a direct user turn. Memory describes preferences, not permissions or standing approval. The chat timeline displays a redacted receipt for explicit save commands, not the private text.
 
+## Local memory and project search
+
+Each daemon database creates one random local profile ID and one installation ID. They survive restarts and model changes. Two devices start independently. Copying a database copies its identity. These IDs do not authenticate users. Account linking, device enrollment, team sharing and cloud sync are deferred.
+
+The private JSON stores remain authoritative. On first access and subsequent writes, the daemon reconciles a metadata catalog in the existing SQLite database. Personal keys use a case-folded digest. Project records use the project ID and approved note UUID. Each record tracks a stable ID, version, source category, timestamp and fingerprint. Deletion or supersession clears the fingerprint and source and leaves a versioned deletion marker with its locator. Treat the database and backups as private. Hashes can reveal guesses about common keys. Catalog write errors leave canonical reads and writes working. Restart and read again to reconcile after an interruption.
+
+Personal recall ranks titles and bodies within the existing prompt budget. Local scoring uses term rarity, Korean particle handling, a small bilingual vocabulary and recency for ties. Repeated explicit comparison table preferences use the existing evidence and review gates. No extra model calls, external memory service or transcript import are required.
+
+Bound project Leads and workers can call `read_project_memory` with a short `query` to search active approved lessons. Up to six matches include links to other active lessons sharing evidence. The daemon resolves the current workspace and project before and after lookup. Empty results mean no lexical match. A worker cannot use this lookup to browse private memory, pending proposals or the Lead wiki. Review and replacement still require the original Lead checks.
+
 ## Release checks
 
 - Save a note and verify the same host's fresh Codex and Claude home Leads get the same current note.

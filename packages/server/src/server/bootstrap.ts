@@ -164,6 +164,7 @@ import {
   timelineSchema,
   type AgentTimeline,
 } from "./agent/timeline/index.js";
+import { LocalMemoryCatalog, localMemorySchema } from "./agent/local-memory-catalog.js";
 import { openDaemonDatabase, type DaemonDatabase } from "./database/index.js";
 import { AgentStorage } from "./agent/agent-storage.js";
 import { attachAgentStoragePersistence } from "./persistence-hooks.js";
@@ -829,7 +830,13 @@ export async function createPaseoDaemon(
     await mkdir(config.paseoHome, { recursive: true });
     database = openDaemonDatabase({
       path: path.join(config.paseoHome, "paseo.db"),
-      modules: [timelineSchema, agentMessageQueueSchema, agentSubscriptionsSchema, mcpServerSchema],
+      modules: [
+        timelineSchema,
+        agentMessageQueueSchema,
+        agentSubscriptionsSchema,
+        mcpServerSchema,
+        localMemorySchema,
+      ],
       logger: rootLogger.child({ module: "database" }),
     });
     timeline = createStoredAgentTimeline(database);
@@ -2900,6 +2907,9 @@ async function assemblePaseoDaemon({
                 daemonStatusRpc: dependencies.serverFeatureOverrides?.daemonStatusRpc,
                 relayConfig: dependencies.serverFeatureOverrides?.relayConfig,
                 startPaused: true,
+                memoryCatalog: new LocalMemoryCatalog(database, () =>
+                  logger.warn("Local memory metadata unavailable"),
+                ),
                 isolatedOwnerStorageProjectIds: dependencies.isolatedOwnerStorageProjectIds,
                 delegatedOperationControl,
                 workspaceFileObserver,

@@ -54,7 +54,7 @@ function wikiHeading(topic: ProjectWikiTopic): string {
 }
 
 export function splitProjectWikiLesson(lesson: string) {
-  const topic = projectWikiTopics.find((topic) => lesson.startsWith(wikiHeading(topic)));
+  const topic = projectWikiTopics.find((candidate) => lesson.startsWith(wikiHeading(candidate)));
   return topic ? { topic, lesson: lesson.slice(wikiHeading(topic).length) } : { lesson };
 }
 
@@ -215,7 +215,11 @@ function nextBatch(project: Project, reports: readonly RetrospectiveEvidence[], 
 export class ProjectRetrospectiveStore {
   private readonly file: string;
 
-  constructor(file: string) {
+  private indexed = false;
+  constructor(
+    file: string,
+    private readonly catalog?: import("./local-memory-catalog.js").LocalMemoryCatalog,
+  ) {
     this.file = resolve(file);
   }
 
@@ -247,6 +251,17 @@ export class ProjectRetrospectiveStore {
         if (Buffer.byteLength(updated) > MAX_STORE_BYTES)
           throw new Error("Project retrospective store is full");
         await writePrivateFileAtomic(this.file, updated);
+      }
+      if (this.catalog && (!this.indexed || previous !== updated)) {
+        this.indexed = this.catalog.projects(
+          state.projects.flatMap((project) =>
+            activeMemory(project).map((entry) => ({
+              project: project.id,
+              id: entry.id,
+              approvedAt: entry.approvedAt,
+            })),
+          ),
+        );
       }
       return result;
     });
@@ -309,8 +324,9 @@ export class ProjectRetrospectiveStore {
     idSchema.parse(projectId);
     z.uuid().parse(entryId);
     return this.transact((store) => {
-      const entry = store.projects.find((project) => project.id === projectId)?.memory
-        .find((item) => item.id === entryId);
+      const entry = store.projects
+        .find((project) => project.id === projectId)
+        ?.memory.find((item) => item.id === entryId);
       return entry && splitProjectWikiLesson(entry.lesson).topic === topic ? entry : null;
     });
   }
@@ -414,13 +430,13 @@ export class ProjectRetrospectiveStore {
   finish(
     projectId: string,
     runId: string,
-    proposal: RetrospectiveProposal | null,
+    submitted: RetrospectiveProposal | null,
     now = Date.now(),
   ) {
     idSchema.parse(projectId);
     z.uuid().parse(runId);
     now = assertTime(now);
-    const checked = proposal === null ? null : retrospectiveProposalSchema.parse(proposal);
+    const checked = submitted === null ? null : retrospectiveProposalSchema.parse(submitted);
     return this.transact((store) => {
       const project = requireProject(store, projectId);
       const active = project.active;

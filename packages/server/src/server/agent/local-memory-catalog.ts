@@ -1,0 +1,141 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
+import type { DaemonDatabase, SchemaModule, WriteSql } from "../database/index.js";
+
+export const localMemorySchema: SchemaModule = {
+  name: "local_memory",
+  migrations: [
+    {
+      up(sql) {
+        sql.exec(`
+        CREATE TABLE local_memory_profile (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+          user_id TEXT NOT NULL, device_id TEXT NOT NULL
+        );
+        CREATE TABLE local_memory_records (
+          id TEXT PRIMARY KEY, user_id TEXT NOT NULL, device_id TEXT NOT NULL,
+          kind TEXT NOT NULL, project_id TEXT NOT NULL, locator TEXT NOT NULL,
+          version INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+          source TEXT, fingerprint TEXT, deleted_at INTEGER,
+          UNIQUE(user_id, kind, project_id, locator)
+        );
+      `);
+        sql.run("INSERT INTO local_memory_profile VALUES (1, ?, ?)", randomUUID(), randomUUID());
+      },
+    },
+  ],
+};
+
+interface Profile {
+  user_id: string;
+  device_id: string;
+}
+interface Item {
+  project: string;
+  locator: string;
+  source: string;
+  updated: number;
+  fingerprint: string;
+}
+interface Row {
+  id: string;
+  project_id: string;
+  locator: string;
+  fingerprint: string | null;
+}
+type Kind = "personal" | "project";
+function digest(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+// Local change metadata only. The validated stores remain authoritative, including
+// authorization and opt-out. Never use this table as a source of prompt text.
+export class LocalMemoryCatalog {
+  constructor(
+    private readonly db: DaemonDatabase,
+    private readonly warn: () => void,
+  ) {}
+
+  personal(snapshot: OwnerMemorySnapshot) {
+    return this.sync(
+      "personal",
+      snapshot.entries.map((entry) => ({
+        project: "",
+        locator: digest(entry.key.toLowerCase()),
+        source: entry.source.kind,
+        updated: Date.parse(entry.updatedAt),
+        fingerprint: digest(entry),
+      })),
+    );
+  }
+
+  projects(entries: { project: string; id: string; approvedAt: number }[]) {
+    return this.sync(
+      "project",
+      entries.map((entry) => ({
+        project: entry.project,
+        locator: entry.id,
+        source: "retrospective",
+        updated: entry.approvedAt,
+        fingerprint: digest(entry),
+      })),
+    );
+  }
+
+  private sync(kind: Kind, entries: Item[]) {
+    try {
+      this.db.write((sql) => {
+        const profile = sql.get<Profile>("SELECT * FROM local_memory_profile WHERE singleton=1");
+        if (!profile) throw new Error("Missing local memory profile");
+        reconcile(sql, profile, kind, entries);
+      });
+      return true;
+    } catch {
+      this.warn();
+      return false;
+    }
+  }
+}
+
+function reconcile(sql: WriteSql, profile: Profile, kind: Kind, entries: Item[]) {
+  const rows = sql.all<Row>(
+    "SELECT id, project_id, locator, fingerprint FROM local_memory_records WHERE user_id=? AND kind=?",
+    profile.user_id,
+    kind,
+  );
+  const byKey = new Map(rows.map((row) => [JSON.stringify([row.project_id, row.locator]), row]));
+  for (const item of entries) {
+    const key = JSON.stringify([item.project, item.locator]);
+    const old = byKey.get(key);
+    byKey.delete(key);
+    if (old?.fingerprint === item.fingerprint) continue;
+    sql.run(
+      `INSERT INTO local_memory_records
+      (id,user_id,device_id,kind,project_id,locator,version,updated_at,source,fingerprint)
+      VALUES (?,?,?,?,?,?,1,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET version=version+1, device_id=excluded.device_id,
+      updated_at=excluded.updated_at, source=excluded.source, fingerprint=excluded.fingerprint,
+      deleted_at=NULL`,
+      old?.id ?? randomUUID(),
+      profile.user_id,
+      profile.device_id,
+      kind,
+      item.project,
+      item.locator,
+      item.updated,
+      item.source,
+      item.fingerprint,
+    );
+  }
+  const now = Date.now();
+  for (const row of byKey.values()) {
+    if (row.fingerprint === null) continue;
+    sql.run(
+      `UPDATE local_memory_records SET version=version+1, updated_at=?, deleted_at=?,
+      fingerprint=NULL, source=NULL WHERE id=?`,
+      now,
+      now,
+      row.id,
+    );
+  }
+}
