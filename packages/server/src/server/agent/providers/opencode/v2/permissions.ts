@@ -1,3 +1,4 @@
+import { markManagerMcpReview } from "../../../runtime-mcp-config.js";
 import type { FormInfo, FormValue } from "@opencode/client";
 import type { V2Api } from "./api.js";
 
@@ -131,6 +132,7 @@ export class SessionPermissions {
         ],
       };
       this.pending.set(request.id, pending);
+      markManagerMcpReview(pending, this.config, "once", "reject");
       this.permissionOwners.set(request.id, sessionID);
       if (this.config.providerOptions?.["auto_accept"] === true)
         await this.respondToPermission(request.id, { behavior: "allow" });

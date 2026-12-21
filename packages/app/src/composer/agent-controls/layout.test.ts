@@ -426,3 +426,26 @@ describe("folded model control labels", () => {
     expect(resolveModelTriggerLabels({ hasThinking: false, measurements: {} })).toBe("model");
   });
 });
+
+it("reserves one memory button and gap across toolbar densities", () => {
+  for (const geometry of [POINTER, TOUCH]) {
+    const controls = {
+      hasModel: true,
+      hasThinking: true,
+      hasMode: true,
+      features: [{ type: "toggle" as const }],
+      pluginItemsWidth: 0,
+      fontScale: 1,
+    };
+    for (let width = 24; width <= 560; width += 8) {
+      const input = { controls, geometry, currentDensity: "full" as const, availableWidth: width };
+      expect(
+        resolveComposerControlDensity({
+          ...input,
+          controls: { ...controls, hasMemory: true },
+          availableWidth: width + geometry.controlSize + geometry.controlGap,
+        }),
+      ).toBe(resolveComposerControlDensity(input));
+    }
+  }
+});

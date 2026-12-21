@@ -141,6 +141,12 @@ function AddTarget({ change, cancel, busy }: { change: Act; cancel: () => void; 
     setSender("");
   };
 
+  const relay = provider === "dot" || provider === "duet" ? "tincan:" + provider + "-web" : "";
+  const viaRelay = !!relay && address === relay;
+  const toggleRelay = useCallback(() => {
+    setAddress(viaRelay ? "" : relay);
+    setSender("");
+  }, [relay, viaRelay]);
   const save = useCallback(
     () =>
       void change({
@@ -171,8 +177,18 @@ function AddTarget({ change, cancel, busy }: { change: Act; cancel: () => void; 
       <Field label={t(ns + "name")}>
         <FormTextInput initialValue={name} onChangeText={setName} maxLength={48} editable={!busy} />
       </Field>
-      {provider === "claude-code" ? (
-        <Text style={styles.hint}>{t(ns + "channel")}</Text>
+      {relay ? (
+        <Button
+          size="sm"
+          variant={viaRelay ? "default" : "outline"}
+          onPress={toggleRelay}
+          disabled={busy}
+        >
+          {viaRelay ? "✓ " : ""}Agent Tincan · {relay.slice(7)}
+        </Button>
+      ) : null}
+      {viaRelay || provider === "claude-code" ? (
+        <Text style={styles.hint}>{t(ns + (viaRelay ? "relay" : "channel"))}</Text>
       ) : (
         <Field label={t(ns + provider)}>
           <FormTextInput
@@ -184,7 +200,7 @@ function AddTarget({ change, cancel, busy }: { change: Act; cancel: () => void; 
           />
         </Field>
       )}
-      {provider === "dot" ? (
+      {provider === "dot" && !viaRelay ? (
         <Field label={t(ns + "sender")}>
           <FormTextInput
             initialValue={sender}
@@ -200,7 +216,7 @@ function AddTarget({ change, cancel, busy }: { change: Act; cancel: () => void; 
             busy ||
             !name.trim() ||
             (provider !== "claude-code" && !address.trim()) ||
-            (provider === "dot" && !sender.trim())
+            (provider === "dot" && !viaRelay && !sender.trim())
           }
           onPress={save}
         >

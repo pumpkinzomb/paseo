@@ -78,6 +78,20 @@ interface Preview {
 function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
+// Background reconciliation can record a failed attempt while an agent inspects
+// outputs. Compare all durable evidence, ignoring only retry bookkeeping.
+function reviewRevision(completion: WorkspaceTaskCompletion | undefined) {
+  if (!completion || completion.state === "retired" || completion.state === "invalidated")
+    return null;
+  const {
+    attempts: _attempts,
+    nextAttemptAt: _next,
+    reason: _reason,
+    state: _state,
+    ...evidence
+  } = completion;
+  return digest(evidence);
+}
 function pendingReview(record: PersistedWorkspaceRecord, review: WorkspaceTaskCompletionReview) {
   return (
     record.taskCompletionReview?.id === review.id &&
@@ -1294,14 +1308,21 @@ export class WorkspaceTaskFinalizer {
       const saved = await this.deps.registry.update(record.workspaceId, (r) => {
         if (
           !r.taskCompletion ||
-          digest(r.taskCompletion) !== digest(record.taskCompletion) ||
+          r.archivedAt ||
+          !reviewRevision(r.taskCompletion) ||
+          reviewRevision(r.taskCompletion) !== reviewRevision(record.taskCompletion) ||
           !matchesCompletionScope(r, intent.scopeRevision)
         )
           throw Error("Completion changed during output review", { cause: error });
         return {
           ...r,
           taskCompletion: {
-            ...intent,
+            ...r.taskCompletion,
+            // A newly reviewed inventory starts a fresh retry cycle.
+            attempts:
+              r.taskCompletion.outputReview?.snapshot === decision.snapshot
+                ? r.taskCompletion.attempts
+                : 0,
             inventoryPending: true,
             outputReview: decision,
             nextAttemptAt: new Date().toISOString(),

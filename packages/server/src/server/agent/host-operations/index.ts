@@ -383,7 +383,7 @@ async function collectRemoteDirectory<T>(
 
 const remoteMetadataWorkspaceId = z.string().trim().min(1).max(256);
 
-async function requireRemoteMetadataWorkspace(
+export async function requireRemoteMetadataWorkspace(
   client: DaemonClient,
   workspaceId: string,
   useDiscoveryQuery = false,

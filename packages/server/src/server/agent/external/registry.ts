@@ -48,6 +48,7 @@ function validate(op: Add) {
         return op.address.toLowerCase();
       break;
     case "dot":
+      if (op.address === "tincan:dot-web") return op.address;
       if (
         /^[a-z\d.-]+@(?:[a-z\d-]+\.)?dotmail\.com$/i.test(op.address) &&
         /^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(op.sender ?? "")
@@ -55,6 +56,7 @@ function validate(op: Add) {
         return op.address.toLowerCase();
       break;
     case "duet":
+      if (op.address === "tincan:duet-web") return op.address;
       if (/^https:\/\/claude\.ai\/duet(?:\/[a-z\d_-]+)*\/?$/i.test(op.address)) return op.address;
       break;
     case "claude-chat":
@@ -97,7 +99,13 @@ export async function manageExternalAgents(home: string, op: ExternalAgentOperat
       if (
         !db
           .prepare("INSERT OR IGNORE INTO targets VALUES(?,?,?,?,?)")
-          .run(id, op.name, op.provider, address, op.provider === "dot" ? op.sender! : "").changes
+          .run(
+            id,
+            op.name,
+            op.provider,
+            address,
+            op.provider === "dot" && address !== "tincan:dot-web" ? op.sender! : "",
+          ).changes
       )
         throw Error("Duplicate agent name or address");
     }

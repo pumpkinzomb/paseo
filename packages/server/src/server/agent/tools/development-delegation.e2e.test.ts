@@ -307,7 +307,10 @@ test.each(
       agentClients: createTestAgentClients({
         supportsMcpServers: true,
         beforeCreateSession: async (config) => {
-          launchConfigs.set(config.cwd, config);
+          // Background title sessions can reuse the worker cwd without its MCP binding.
+          const binding = config.mcpServers?.paseo;
+          if (binding?.type === "http" && binding.headers?.Authorization)
+            launchConfigs.set(binding.headers.Authorization, config);
         },
         onStartTurn: (prompt) => {
           const text = typeof prompt === "string" ? prompt : JSON.stringify(prompt);
@@ -329,13 +332,16 @@ test.each(
       if (!parent?.workspaceId) throw Error("Missing parent workspace");
       const room = parent.workspaceId;
       await client.sendMessage(parent.id, "Initialize the fixture lead runtime");
-      const requireBoundTransport = (cwd: string) => {
-        const binding = launchConfigs.get(cwd)?.mcpServers?.paseo;
+      const requireBoundTransport = async (id: string, cwd: string) => {
+        // Workspace setup can finish before the provider starts the worker session.
+        const key = () => "Bearer " + daemon.daemon.agentManager.getAgentMcpToken(id);
+        await expect.poll(() => launchConfigs.get(key())?.cwd, { timeout: 10000 }).toBe(cwd);
+        const binding = launchConfigs.get(key())?.mcpServers?.paseo;
         if (binding?.type !== "http" || !binding.headers?.Authorization)
           throw Error("Expected an agent-scoped MCP bearer");
         return binding;
       };
-      const parentMcp = requireBoundTransport(parent.cwd);
+      const parentMcp = await requireBoundTransport(parent.id, parent.cwd);
       const ownerTools = await connectAgentMcp(new URL(parentMcp.url), parentMcp.headers);
       const call = async (name: string, args: Record<string, unknown>) => {
         const result = await ownerTools.callTool({ name, arguments: args });
@@ -426,7 +432,7 @@ test.each(
           },
         ).trim();
       expect(resolveFixtureModule()).toBe(join(ancestorModule, "index.js"));
-      const launchMcp = requireBoundTransport(child.cwd);
+      const launchMcp = await requireBoundTransport(child.agentId, child.cwd);
       const ownUrl = new URL(launchMcp.url);
       await expect(connectAgentMcp(ownUrl)).rejects.toThrow(/401|Unauthorized/i);
       const forgedUrl = new URL(ownUrl);
@@ -497,7 +503,10 @@ test.each(
       await expect(access(join(child.cwd, ".managed-dependencies.json"))).rejects.toThrow();
       const results = await Promise.all([
         own.callTool({ name: "ensure_task_dependencies", arguments: {} }),
-        own.callTool({ name: "ensure_task_dependencies", arguments: {} }),
+        ownerTools.callTool({
+          name: "ensure_task_dependencies",
+          arguments: { agentId: child.agentId },
+        }),
       ]);
       for (const result of results)
         expect(result.structuredContent).toEqual({ status: "ready", code: null, error: null });

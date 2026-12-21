@@ -1,7 +1,7 @@
 import { withAvatarContext } from "../avatar-context.js";
 import { withLeadObjective } from "../lead-objective.js";
 import { envelopeMessage } from "../agent-messages/envelope.js";
-import { withRuntimePaseoMcpServer } from "../runtime-mcp-config.js";
+import { withRuntimePaseoMcpServer, linkedLeadToolReview } from "../runtime-mcp-config.js";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -2008,6 +2008,7 @@ describe("ACPAgentSession Zed parity", () => {
     { ownerLinked: true, manual: false, toolName: "respond_to_permission", expected: true },
     { ownerLinked: false, manual: false, toolName: "list_terminals", expected: true },
     { ownerLinked: true, manual: true, toolName: "list_terminals", expected: false },
+    { ownerLinked: true, manual: true, toolName: "complete_task", expected: false },
     { ownerLinked: true, manual: false, toolName: "send_terminal_keys", expected: true },
   ])(
     "honors Cursor tool approval regardless of Lead links: %j",
@@ -2053,6 +2054,10 @@ describe("ACPAgentSession Zed parity", () => {
         expect(session.getPendingPermissions()).toEqual([]);
       } else {
         await vi.waitFor(() => expect(session.getPendingPermissions()).toHaveLength(1));
+        expect(linkedLeadToolReview(session.getPendingPermissions()[0]!, true)).toEqual({
+          allow: "once",
+          deny: "deny",
+        });
         await session.respondToPermission(session.getPendingPermissions()[0]!.id, {
           behavior: "deny",
         });

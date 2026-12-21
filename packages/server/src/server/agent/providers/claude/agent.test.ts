@@ -1,5 +1,5 @@
 import { envelopeMessage } from "../../agent-messages/envelope.js";
-import { withRuntimePaseoMcpServer } from "../../runtime-mcp-config.js";
+import { withRuntimePaseoMcpServer, linkedLeadToolReview } from "../../runtime-mcp-config.js";
 import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -1197,6 +1197,18 @@ describe("ClaudeAgentSession features", () => {
     try {
       await (session as unknown as { ensureQuery(): Promise<unknown> }).ensureQuery();
       const options = queryFactory.mock.calls[0]?.[0].options;
+      const canUseTool = options?.canUseTool;
+      if (!canUseTool) throw Error("Missing permission hook");
+      const reply = canUseTool("mcp__paseo__complete_task", {}, {
+        toolUseID: "completion",
+      } as Parameters<typeof canUseTool>[2]);
+      const [pending] = session.getPendingPermissions();
+      expect(linkedLeadToolReview(pending!, true)).toEqual({ allow: "allow_once", deny: "deny" });
+      await session.respondToPermission(pending!.id, {
+        behavior: "allow",
+        selectedActionId: "allow_once",
+      });
+      await expect(reply).resolves.toMatchObject({ behavior: "allow" });
       expect(options?.allowedTools).toContain("mcp__paseo__list_hosts");
       expect(options?.allowedTools).toContain("mcp__paseo__archive_agent");
       expect(options?.disallowedTools).toEqual(["Bash", "mcp__paseo__list_workspaces"]);

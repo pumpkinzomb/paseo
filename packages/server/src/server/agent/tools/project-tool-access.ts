@@ -122,8 +122,9 @@ export function delegatedToolDecision(
     (request.kind !== "tool" && !(request.kind === "plan" && mode === PROJECT_WORKER_MODE))
   )
     return;
-  const actions = linkedLeadToolReview(request);
+  const actions = linkedLeadToolReview(request, management);
   if (actions) {
+    if (behavior === "allow" && (mode === "read-only" || mode === "plan")) return;
     const selectedActionId = actions[behavior];
     return selectedActionId ? { behavior, selectedActionId } : undefined;
   }

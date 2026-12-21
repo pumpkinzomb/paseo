@@ -24,6 +24,7 @@ import {
   type ProjectRetrospectives,
 } from "./agent/project-retrospectives.js";
 import { isRegisteredMaintenanceLead } from "./agent/tools/paseo-product-gap.js";
+import { isLiveSessionManager } from "./agent/tools/live-session-manager.js";
 import { delegatedToolDecision } from "./agent/tools/project-tool-access.js";
 import { allowsProjectWorker, PROJECT_WORKER_MODE } from "./agent/project-worker-delegation.js";
 import { verifyTaskFailedDependencyScratch } from "./workspace-managed-dependencies.js";
@@ -1453,27 +1454,15 @@ export class Session {
     if (callerAgentId) {
       const record = await this.workspaceRegistry.get(workspaceId);
       if (!record) throw new Error("Task unavailable");
-      const caller = await this.agentStorage.get(callerAgentId);
-      const lead = caller?.workspaceId
-        ? await this.leadAssociations().forCaller(callerAgentId, caller.workspaceId)
-        : undefined;
-      if (!lead || caller?.workspaceId === workspaceId)
-        throw new Error("Only the owning lead can declare a whole task complete");
-      const ownership = await resolveTaskOwnership(
-        record,
-        await this.agentStorage.listByWorkspaces([workspaceId], { includeArchived: true }),
-        {
-          serverId: this.serverId,
-          getAgent: (id) => this.agentStorage.get(id),
-          leadForAgent: (agent) =>
-            agent.workspaceId
-              ? this.leadAssociations().forCaller(agent.id, agent.workspaceId)
-              : Promise.resolve(undefined),
-          canonical: async (owner) => (await this.leadAssociations().canonical(owner)).conversation,
-        },
-      );
-      if (JSON.stringify(ownership.lead) !== JSON.stringify(lead))
-        throw new Error("Task belongs to another lead");
+      if (
+        !(await isLiveSessionManager(
+          this.agentManager,
+          this.agentStorage,
+          this.paseoHome,
+          callerAgentId,
+        ))
+      )
+        throw new Error("Task completion requires an active lead or coordinator");
     }
   }
 
@@ -4776,6 +4765,8 @@ export class Session {
         return this.handleCreationSubscription(msg, source);
       case "workspace.create.request":
         return this.handleWorkspaceCreation(msg, source);
+      case "workspace.task.manage.request":
+        return this.handleManagedTask(msg, source);
       case "workspace.taskCompletion.declare.request":
         return this.handleTaskCompletionDeclaration(msg, source);
       case "workspace.cleanup.archive.request":
@@ -7698,6 +7689,49 @@ export class Session {
   private async findAssistantConversationAgent(agentId: string) {
     const agent = await this.getAgentPayloadById(agentId);
     return agent?.labels["paseo.role"] === "assistant" ? { agent } : null;
+  }
+
+  private async handleManagedTask(
+    request: Extract<SessionInboundMessage, { type: "workspace.task.manage.request" }>,
+    source?: object,
+  ) {
+    const op = request.operation;
+    const run = async () => {
+      switch (op.kind) {
+        case "dependencies": {
+          if (!this.authorization.allowsPermission("workspace.write"))
+            throw Error("Workspace write access required");
+          return this.ensureTaskDependencies(op.agentId);
+        }
+        case "inspect":
+          return {
+            outputInspection: await this.finalizer().inspectAcceptedOutputs(
+              op.workspaceId,
+              op.headSha,
+            ),
+          };
+        case "retry":
+          return {
+            completion: await this.finalizer().retryAcceptedCleanup(
+              op.workspaceId,
+              op.headSha,
+              op.outputReview,
+            ),
+          };
+        case "complete":
+          return {
+            completion: await this.declareTaskCompletion(op.workspaceId, op.headSha, undefined, {
+              ...op,
+              reviewOutputs: true,
+            }),
+          };
+      }
+    };
+    const result = await run();
+    this.emitForSource(
+      { type: "workspace.task.manage.response", payload: { requestId: request.requestId, result } },
+      source,
+    );
   }
 
   private async handleTaskCompletionDeclaration(
@@ -13711,7 +13745,7 @@ export class Session {
     );
   }
 
-  /** Only called from the agent-bound local tool, never ordinary websocket input. */
+  /** The target is resolved on this host. No caller-supplied checkout path. */
   public ensureTaskDependencies(callerAgentId: string, signal?: AbortSignal) {
     return ensureAutonomousTaskDependencies({
       serverId: this.serverId ?? "",
@@ -13721,7 +13755,8 @@ export class Session {
       signal,
       scope: () => {
         const caller = this.agentManager.getAgent(callerAgentId);
-        if (!caller?.workspaceId || caller.internal || caller.lifecycle === "closed") return null;
+        if (!caller?.workspaceId || !isActiveProjectAgent(caller) || caller.lifecycle === "closed")
+          return null;
         return { workspaceId: caller.workspaceId, cwd: caller.cwd };
       },
       admit: (workspaceId) =>

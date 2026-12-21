@@ -1,3 +1,4 @@
+import { delegatedToolDecision } from "./tools/project-tool-access.js";
 import { describe, expect, test } from "vitest";
 
 import { BUILTIN_TOOL_METADATA } from "./tools/tool-metadata.js";
@@ -8,6 +9,8 @@ import {
   isOwnerLinkedToolReviewable,
   isRuntimePaseoDelegablePermission,
   isRuntimePaseoDiscoveryTool,
+  markLinkedLeadToolReview,
+  linkedLeadToolReview,
   markBoundedCodexProjectPlan,
   runtimePaseoApprovalTools,
   bindNativePaseoCatalog,
@@ -268,7 +271,7 @@ test.each(["cursor", "claude", "codex"] as const)(
   },
 );
 
-test.each(["cursor", "claude", "codex", "muse"] as const)(
+test.each(["cursor", "claude", "codex", "opencode", "muse"] as const)(
   "%s does not prompt for authenticated session-only reads or grant write authority",
   (provider) => {
     const config = withRuntimePaseoMcpServer({
@@ -388,6 +391,7 @@ const BUILTIN_APPROVAL_MATRIX = {
     "update_delegated_remote_agent",
   ],
   workspaceSandbox: ["run_reviewed_workspace_command"],
+  taskSetup: ["ensure_task_dependencies"],
   projectWrite: [],
   existingControl: [
     "archive_workspace",
@@ -427,7 +431,6 @@ const BUILTIN_APPROVAL_MATRIX = {
     "delete_heartbeat",
     "delete_owned_worker_session",
     "delete_schedule",
-    "ensure_task_dependencies",
     "inspect_workspace",
     "kill_agent",
     "kill_terminal",
@@ -464,7 +467,7 @@ test("every built-in has exactly one reviewed approval route", () => {
   expect([...audited].sort()).toEqual(Object.keys(BUILTIN_TOOL_METADATA).sort());
 });
 
-test.each(["cursor", "claude", "codex", "muse"] as const)(
+test.each(["cursor", "claude", "codex", "opencode", "muse"] as const)(
   "%s has the exact direct, mode-bound and retained approval routes",
   (provider) => {
     const config = withRuntimePaseoMcpServer({
@@ -472,13 +475,43 @@ test.each(["cursor", "claude", "codex", "muse"] as const)(
       mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
       mcpAuthToken: "fixture-token",
     });
+    for (const name of Object.keys(BUILTIN_TOOL_METADATA)) {
+      const request = { kind: "tool", provider, name } as AgentPermissionRequest;
+      markLinkedLeadToolReview(
+        request,
+        config,
+        "paseo",
+        name,
+        { allow: "once", deny: "reject" },
+        "agent",
+      );
+      const expected = isOwnerLinkedPaseoTool(config, "paseo", name, "agent");
+      expect(Boolean(linkedLeadToolReview(request)), name).toBe(expected);
+      expect(delegatedToolDecision(request, "agent", "allow", undefined, true), name).toEqual({
+        behavior: "allow",
+        selectedActionId: "once",
+      });
+      expect(delegatedToolDecision(request, "agent", "deny", undefined, true), name).toEqual({
+        behavior: "deny",
+        selectedActionId: "reject",
+      });
+      expect(
+        delegatedToolDecision(request, "plan", "allow", undefined, true),
+        name,
+      ).toBeUndefined();
+      expect(linkedLeadToolReview({ ...request }, true), name).toBeUndefined();
+      const excluded = { ...request };
+      markLinkedLeadToolReview(excluded, config, "untrusted", name, { allow: "once" });
+      expect(linkedLeadToolReview(excluded, true), name).toBeUndefined();
+      expect(linkedLeadToolReview({ ...request }), name).toBeUndefined();
+    }
     const matrix = BUILTIN_APPROVAL_MATRIX;
     expect(runtimePaseoApprovalTools(config, "default").sort()).toEqual([...matrix.direct].sort());
     expect(runtimePaseoApprovalTools(config, "agent").sort()).toEqual(
-      [...matrix.direct, ...matrix.workspaceSandbox].sort(),
+      [...matrix.direct, ...matrix.workspaceSandbox, ...matrix.taskSetup].sort(),
     );
     expect(runtimePaseoApprovalTools(config, "project-write").sort()).toEqual(
-      [...matrix.direct, ...matrix.projectWrite].sort(),
+      [...matrix.direct, ...matrix.projectWrite, ...matrix.taskSetup].sort(),
     );
     const narrowed = {
       ...config,

@@ -363,6 +363,7 @@ function buildAgentStateSelector(serverId: string, agentId: string) {
 }
 
 interface RenderLeftContentArgs {
+  memoryButton: ReactElement | null;
   agentControls: DraftAgentControlsProps | undefined;
   agentId: string;
   serverId: string;
@@ -389,6 +390,7 @@ function renderLeftContent(args: RenderLeftContentArgs): ReactElement | null {
   }
   return (
     <AgentControls
+      memoryButton={args.memoryButton}
       agentId={agentId}
       serverId={serverId}
       onDropdownClose={focusInput}
@@ -2143,20 +2145,17 @@ function ComposerContentImpl({
   const beforeVoiceContent = useMemo(
     () =>
       hasAgent && showsUsage ? (
-        <>
-          <ConversationMemoryButton serverId={serverId} agentId={agentId} />
-          <View style={styles.contextWindowMeterSlot}>
-            <ContextWindowMeter
-              serverId={serverId}
-              agentId={agentId}
-              maxTokens={agentState.contextWindowMaxTokens}
-              usedTokens={agentState.contextWindowUsedTokens}
-              totalCostUsd={agentState.totalCostUsd}
-              sessionMetrics={agentState.sessionMetrics}
-              toolbarRing={TOOLBAR_RINGS[controlSizing]}
-            />
-          </View>
-        </>
+        <View style={styles.contextWindowMeterSlot}>
+          <ContextWindowMeter
+            serverId={serverId}
+            agentId={agentId}
+            maxTokens={agentState.contextWindowMaxTokens}
+            usedTokens={agentState.contextWindowUsedTokens}
+            totalCostUsd={agentState.totalCostUsd}
+            sessionMetrics={agentState.sessionMetrics}
+            toolbarRing={TOOLBAR_RINGS[controlSizing]}
+          />
+        </View>
       ) : null,
     [
       hasAgent,
@@ -2267,8 +2266,18 @@ function ComposerContentImpl({
     [attachments, setSelectedAttachments, setGithubSearchQuery, setIsGithubPickerOpen],
   );
 
+  const memoryName = useConversationMemoryName(serverId, agentId);
   const leftContent = useMemo(() => {
     const controls = renderLeftContent({
+      memoryButton:
+        hasAgent && showsUsage && memoryName ? (
+          <ConversationMemoryButton
+            key={serverId + agentId}
+            serverId={serverId}
+            agentId={agentId}
+            name={memoryName}
+          />
+        ) : null,
       agentControls,
       agentId,
       serverId,
@@ -2288,6 +2297,9 @@ function ComposerContentImpl({
     isCompactLayout,
     isFullscreen,
     mode.showAgentControls,
+    hasAgent,
+    showsUsage,
+    memoryName,
     serverId,
   ]);
 
@@ -2828,9 +2840,7 @@ function canInterpretApprovalText(input: {
 }
 
 const ThemedBrain = withUnistyles(Brain);
-function ConversationMemoryButton({ serverId, agentId }: { serverId: string; agentId: string }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+function useConversationMemoryName(serverId: string, agentId: string) {
   const supported = useHostFeature(serverId, "sessionMemory");
   const name = useSessionStore((state) => {
     const agent = state.sessions[serverId]?.agents?.get(agentId);
@@ -2845,9 +2855,21 @@ function ConversationMemoryButton({ serverId, agentId }: { serverId: string; age
       return null;
     return agent.title || agent.provider;
   });
+  return supported ? name : null;
+}
+function ConversationMemoryButton({
+  serverId,
+  agentId,
+  name,
+}: {
+  serverId: string;
+  agentId: string;
+  name: string;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
   const openPanel = useCallback(() => setOpen(true), []);
   const closePanel = useCallback(() => setOpen(false), []);
-  if (!supported || !name) return null;
   const label = t("leadIdentity.history.open");
   return (
     <>
@@ -2856,6 +2878,7 @@ function ConversationMemoryButton({ serverId, agentId }: { serverId: string; age
           onPress={openPanel}
           accessibilityLabel={label}
           accessibilityRole="button"
+          testID="composer-memory"
           style={styles.contextWindowMeterSlot}
         >
           <ThemedBrain size={ICON_SIZE.sm} uniProps={iconForegroundMutedMapping} />

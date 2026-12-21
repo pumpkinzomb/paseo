@@ -2820,12 +2820,15 @@ describe("create_agent MCP tool", () => {
       markWorkspaceArchiving: vi.fn(),
       clearWorkspaceArchiving: vi.fn(),
     };
-    spies.agentManager.getAgent.mockReturnValue({
+    const liveLead = {
       id: "safe-lead",
       workspaceId: source.workspaceId,
       cwd: repo,
+      session: {},
       labels: { "paseo.role": "assistant" },
-    });
+      metadata: { "paseo.coordination-role": "lead" },
+    };
+    spies.agentManager.getAgent.mockReturnValue(liveLead);
     let mcp: Client | undefined;
     let unbound: Client | undefined;
     try {
@@ -2861,7 +2864,10 @@ describe("create_agent MCP tool", () => {
         arguments: { reviewWorkspaceId: "task" },
       };
       expect((await unbound.callTool(inspection)).isError).toBe(true);
+      liveLead.metadata["paseo.coordination-role"] = "worker";
+      expect((await mcp.callTool(inspection)).isError).toBe(true);
       expect(baseOptions.inspectAcceptedOutputs).not.toHaveBeenCalled();
+      liveLead.metadata["paseo.coordination-role"] = "lead";
       expect((await mcp.callTool(inspection)).structuredContent).toMatchObject({
         outputInspection: { readyForRetry: true },
       });

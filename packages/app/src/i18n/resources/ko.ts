@@ -4863,8 +4863,10 @@ export const ko: TranslationResources = {
     mailRevoke: "이 코디네이터의 Gmail 읽기 해제",
     coordinator: "코디네이터",
     external: {
+      relay:
+        "호스트의 Tincan에 로그인된 브라우저와 해당 웹 에이전트를 먼저 연결해 주세요. 등록만으로는 전송되지 않아요.",
       title: "외부 에이전트",
-      hint: "이 호스트의 코디네이터에 연결해요. Codex는 같은 서버에서 열린 대화만 지원해요. Claude 웹 대화는 직접 전송해야 해요.",
+      hint: "이 호스트의 코디네이터에 연결해요. Codex는 같은 서버에서 열린 대화만 지원해요. 닷과 듀엣은 Tincan으로 연결할 수 있어요. 듀엣 주소만 등록하면 직접 전송해야 해요.",
       add: "연결 추가",
       refresh: "목록 새로고침",
       remove: "연결 해제",

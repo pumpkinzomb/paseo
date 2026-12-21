@@ -1,5 +1,9 @@
 import { promptAddressingAudience } from "../../agent-messages/envelope.js";
-import { PASEO_MCP_SERVER_NAME, runtimePaseoApprovalTools } from "../../runtime-mcp-config.js";
+import {
+  markManagerMcpReview,
+  PASEO_MCP_SERVER_NAME,
+  runtimePaseoApprovalTools,
+} from "../../runtime-mcp-config.js";
 import { ACCOUNT_PROFILE_ENV } from "../../account-profile.js";
 import {
   CLAUDE_ACCOUNT_MARKER,
@@ -6958,6 +6962,7 @@ class ClaudeAgentSession implements AgentSession {
       metadata: Object.keys(metadata).length ? metadata : undefined,
     };
 
+    markManagerMcpReview(request, this.config, "allow_once", "deny");
     this.pushEvent({
       type: "permission_requested",
       provider: "claude",

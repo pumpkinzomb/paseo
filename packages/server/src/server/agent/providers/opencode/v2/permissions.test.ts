@@ -1,3 +1,5 @@
+import { SessionPermissions as NativePermissions } from "./permissions.js";
+import { withRuntimePaseoMcpServer, linkedLeadToolReview } from "../../../runtime-mcp-config.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -577,4 +579,34 @@ describe("OpenCode v2 MCP tool identity", () => {
       await rm(home, { recursive: true, force: true });
     }
   });
+});
+
+test("registered OpenCode MCP requests offer managers once, never always", async () => {
+  const config = withRuntimePaseoMcpServer({
+    config: { provider: "opencode", cwd: process.cwd() },
+    agentId: "worker",
+    mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+    mcpAuthToken: "fixture",
+  });
+  const api = {
+    permission: {
+      list: async () => [
+        { id: "a", sessionID: "session", action: "paseo_ensure_task_dependencies", resources: [] },
+      ],
+    },
+    session: { form: { list: async () => [] } },
+  };
+  const seen: unknown[] = [];
+  const service = new NativePermissions(
+    () => api as unknown as V2Api,
+    "session",
+    config,
+    (event) => {
+      if (event.type === "permission_requested")
+        seen.push(linkedLeadToolReview(event.request, true));
+    },
+    { identify: () => ({ server: "paseo", tool: "ensure_task_dependencies" }) },
+  );
+  await service.reconcile("session");
+  expect(seen).toEqual([{ allow: "once", deny: "reject" }]);
 });

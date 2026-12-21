@@ -18,6 +18,7 @@ export interface PaseoToolMetadata {
     | "daemon_authorized_read"
     | "daemon_authorized_collaboration"
     | "scoped_delivery"
+    | "task_setup"
     | "sandboxed_workspace"
     | "owner_delegated";
 }
@@ -339,6 +340,7 @@ export const BUILTIN_TOOL_METADATA = {
     permission: "workspace.write",
   },
   ensure_task_dependencies: {
+    runtimeApproval: "task_setup",
     ownerLinkedApproval: "caller_bound",
     group: "orchestration",
     scope: "agent",

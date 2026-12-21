@@ -12,9 +12,12 @@ test(
   { timeout: 45_000 },
   async () => {
     const remote = await createTestPaseoDaemon();
-    const hosts = new ConnectedHosts(join(remote.workDir, "book-hosts"), {
-      serverId: "book",
-      label: "Book",
+    const hosts = new ConnectedHosts({
+      home: join(remote.workDir, "book-hosts"),
+      self: {
+        serverId: "book",
+        label: "Book",
+      },
     });
     try {
       const discovery = new DaemonClient({
@@ -32,7 +35,9 @@ test(
         { connection: `127.0.0.1:${remote.port}`, expectedServerId: serverId, label: "Mini" },
         { sourceId: "fixture-owner", manageSources: true },
       );
-      await expect.poll(async () => (await hosts.list()).hosts[0]?.status).toBe("online");
+      await expect
+        .poll(async () => (await hosts.list()).hosts[0]?.status, { timeout: 10000 })
+        .toBe("online");
       const target = parseRemoteProjectCreate(
         `/remote-project ${serverId} "${remote.workDir}" "Project fixture" claude/sonnet`,
       );

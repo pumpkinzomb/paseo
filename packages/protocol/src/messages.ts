@@ -4642,6 +4642,43 @@ export const WorkspaceTaskCompletionSchema = z.object({
   reason: z.string().optional(),
 });
 export type WorkspaceTaskCompletion = z.infer<typeof WorkspaceTaskCompletionSchema>;
+export const ManagedTaskOperationSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("dependencies"), agentId: z.string().uuid() }),
+  z.strictObject({
+    kind: z.literal("inspect"),
+    workspaceId: z.string().min(1),
+    headSha: z.string().min(1),
+  }),
+  z.strictObject({
+    kind: z.literal("retry"),
+    workspaceId: z.string().min(1),
+    headSha: z.string().min(1),
+    outputReview: WorkspaceTaskCompletionSchema.shape.outputReview,
+  }),
+  z.strictObject({
+    kind: z.literal("complete"),
+    workspaceId: z.string().min(1),
+    headSha: z.string().min(1),
+    declareComplete: z.literal(true),
+    sourceWorkspaceId: z.string().optional(),
+    evidenceId: z.string().optional(),
+    reviewedBaseSha: z
+      .string()
+      .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+      .optional(),
+    outputReview: WorkspaceTaskCompletionSchema.shape.outputReview,
+  }),
+]);
+export type ManagedTaskOperation = z.infer<typeof ManagedTaskOperationSchema>;
+const ManagedTaskRequestSchema = z.object({
+  type: z.literal("workspace.task.manage.request"),
+  requestId: z.string(),
+  operation: ManagedTaskOperationSchema,
+});
+const ManagedTaskResponseSchema = z.object({
+  type: z.literal("workspace.task.manage.response"),
+  payload: z.object({ requestId: z.string(), result: z.record(z.string(), z.unknown()) }),
+});
 export const WorkspaceTaskCompletionRequestSchema = z.object({
   type: z.literal("workspace.taskCompletion.declare.request"),
   requestId: z.string(),
@@ -5753,6 +5790,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   NativeVoiceStartRequestSchema,
   NativeVoiceActivityRequestSchema,
   DaemonClientsListRequestSchema,
+  ManagedTaskRequestSchema,
   WorkspaceTaskCompletionRequestSchema,
   WorkspaceCleanupPreviewRequestSchema,
   DelegatedWorkspaceFilesRequestSchema,
@@ -6565,6 +6603,7 @@ export const ServerInfoStatusPayloadSchema = z
         remoteWorkspaceTaskOutcomes: z.boolean().optional(),
         delegatedWorkspaceEdit: z.boolean().optional(),
         delegatedWorkspaceScriptStart: z.boolean().optional(),
+        managedTaskOperations: z.boolean().optional(),
         workspaceTaskCompletion: z.boolean().optional(),
         workspaceTaskAcceptance: z.boolean().optional(),
         agentRecordDeletion: z.boolean().optional(),
@@ -10584,6 +10623,7 @@ export const ExternalWorkspaceParkResponseSchema = z.object({
 export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DaemonClientsListResponseSchema,
   DaemonClientsChangedSchema,
+  ManagedTaskResponseSchema,
   WorkspaceTaskCompletionResponseSchema,
   WorkspaceCleanupPreviewResponseSchema,
   DelegatedWorkspaceFilesResponseSchema,

@@ -10056,6 +10056,16 @@ export class DaemonClientCore {
       throw new Error("Update this host to finalize reviewed development tasks");
   }
 
+  async manageWorkspaceTask(operation: import("@getpaseo/protocol/messages").ManagedTaskOperation) {
+    if (!this.lastServerInfoMessage?.features?.managedTaskOperations)
+      throw Error("Update the destination daemon to manage development tasks");
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.task.manage.response">({
+        message: { type: "workspace.task.manage.request", operation },
+      });
+    return response.result;
+  }
+
   async declareWorkspaceTaskComplete(
     workspaceId: string,
     headSha: string,

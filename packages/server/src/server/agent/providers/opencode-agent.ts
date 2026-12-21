@@ -1,3 +1,4 @@
+import { markManagerMcpReview } from "../runtime-mcp-config.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../option-controls.js";
 import { assertChangesAreLive, validateProviderOptions } from "../provider-options.js";
@@ -5776,6 +5777,12 @@ class OpenCodeAgentSession implements AgentSession {
         if (autoApproved) {
           continue;
         }
+        markManagerMcpReview(
+          translatedEvent.request,
+          this.config,
+          OPENCODE_PERMISSION_ACTION_ALLOW_ONCE,
+          "deny",
+        );
         this.pendingPermissions.set(translatedEvent.request.id, translatedEvent.request);
         this.pendingPermissionDirectories.set(translatedEvent.request.id, directory);
       }

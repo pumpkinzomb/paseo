@@ -200,6 +200,7 @@ import {
 } from "./codex/options.js";
 import {
   markBoundedCodexProjectPlan,
+  markLinkedLeadToolReview,
   PASEO_MCP_SERVER_NAME,
   runtimePaseoApprovalTools,
 } from "../runtime-mcp-config.js";
@@ -9561,6 +9562,22 @@ export class CodexAppServerAgentSession implements AgentSession {
         ? { actions: buildCodexMcpElicitationActions(persistOptions) }
         : {}),
     };
+    // Only a live, authenticated built-in tool call can be reviewed, never
+    // a generic elicitation or a persisted permission with the same label.
+    if (
+      mcp?.server === PASEO_MCP_SERVER_NAME &&
+      this.currentMode !== "read-only" &&
+      this.currentMode !== "plan"
+    ) {
+      markLinkedLeadToolReview(
+        request,
+        this.config,
+        mcp.server,
+        mcp.tool,
+        { allow: "allow_once", deny: "deny" },
+        this.currentMode,
+      );
+    }
     this.pendingPermissions.set(requestId, request);
     this.mcpElicitationPermissionIds.set(serverRequestId, requestId);
     this.emitEvent({ type: "permission_requested", provider: CODEX_PROVIDER, request });

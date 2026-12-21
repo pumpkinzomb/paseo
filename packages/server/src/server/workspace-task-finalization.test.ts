@@ -3498,7 +3498,24 @@ it("binds agent output review to arbitrary ignored paths and their exact invento
     });
   await writeFile(path.join(folder, "a"), "regenerated");
   await expect(accept(first.snapshot)).rejects.toThrow("changed");
-  await accept((await request()).snapshot);
+  const refreshed = await request();
+  const update = f.registry.update.bind(f.registry);
+  const concurrent = vi.spyOn(f.registry, "update").mockImplementationOnce(async (id, fn) => {
+    await update(id, (r) => ({
+      ...r,
+      taskCompletion: {
+        ...r.taskCompletion!,
+        attempts: 8,
+        reason: "retry",
+        nextAttemptAt: new Date().toISOString(),
+      },
+    }));
+    return update(id, fn);
+  });
+  await accept(refreshed.snapshot);
+  expect(concurrent).toHaveBeenCalled();
+  concurrent.mockRestore();
+  expect((await f.registry.get("task"))?.taskCompletion?.attempts).toBe(0);
   await writeFile(path.join(folder, "extra"), "generated after inspection");
   await service.reconcileCompletions();
   expect(f.state.archives).toBe(0);

@@ -78,6 +78,11 @@ export function runtimePaseoApprovalTools(
       : !server || !authenticatedRuntimePaseoServers.has(server)
   )
     return [];
+  const writableSetup = ["agent", "project-write", "auto", "auto-review"].includes(modeId);
+  const permitsSetup = (permission: string) => permission === "workspace.write" && writableSetup;
+  const readable = (group: string, permission: string) =>
+    (group === "orchestration" && permission === "workspace.read") ||
+    (group === "schedules" && permission === "automation.manage");
   const tools = Object.keys(capabilities).filter((tool) => {
     if (nativeCatalog && !nativeCatalog.tools.has(tool)) return false;
     const cap = capabilities[tool];
@@ -86,20 +91,12 @@ export function runtimePaseoApprovalTools(
     // These direct calls are already filtered to the authenticated session by the
     // daemon. This does not make them eligible for reviewing another agent's request.
     if (cap.runtimeApproval === "session_scoped_read")
-      return (
-        cap.scope === "agent" &&
-        ((cap.group === "orchestration" && cap.permission === "workspace.read") ||
-          (cap.group === "schedules" && cap.permission === "automation.manage"))
-      );
-    // Exact daemon-owned handlers enforce the existing tool catalog and host
-    // permissions. These calls are not evidence for reviewing another agent.
+      return cap.scope === "agent" && readable(cap.group, cap.permission);
     if (cap.runtimeApproval === "daemon_authorized_read")
-      return (
-        (cap.group === "orchestration" && cap.permission === "workspace.read") ||
-        (cap.group === "schedules" && cap.permission === "automation.manage")
-      );
+      return readable(cap.group, cap.permission);
     if (cap.runtimeApproval === "daemon_authorized_collaboration")
       return cap.group === "orchestration" && cap.permission === "workspace.write";
+    if (cap.runtimeApproval === "task_setup") return permitsSetup(cap.permission);
     if (cap.runtimeApproval === "sandboxed_workspace")
       return modeId === "agent" && cap.permission === "workspace.write";
     // These handlers check live owner scope or store only a passive message.
@@ -127,12 +124,7 @@ const linkedLeadToolReviews = new WeakMap<
 /** Provider prompts are redundant only for exact built-ins whose daemon handlers
  * enforce scope, mode or a separate owner grant. A connector can only use
  * an existing exact grant; unknown effects and opaque mutations stay manual. */
-export function isOwnerLinkedPaseoTool(
-  config: AgentSessionConfig,
-  server: string,
-  tool: string,
-  modeId = config.modeId ?? "",
-): boolean {
+function authenticatedBuiltin(config: AgentSessionConfig, server: string, tool: string): boolean {
   const connection = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
   const cap = Object.hasOwn(capabilities, tool) ? capabilities[tool] : undefined;
   if (
@@ -150,6 +142,17 @@ export function isOwnerLinkedPaseoTool(
     )
   )
     return false;
+  return true;
+}
+
+export function isOwnerLinkedPaseoTool(
+  config: AgentSessionConfig,
+  server: string,
+  tool: string,
+  modeId = config.modeId ?? "",
+): boolean {
+  if (!authenticatedBuiltin(config, server, tool)) return false;
+  const cap = capabilities[tool]!;
   return (
     cap.ownerLinkedApproval === "caller_bound" ||
     isRuntimePaseoApprovalTool(config, server, tool, modeId)
@@ -189,6 +192,29 @@ export function isOwnerLinkedToolReviewable(
   );
 }
 
+// A live manager can decide one provider prompt for an authenticated built-in.
+// No persistent grant. The daemon still checks the original caller at execution.
+const managerToolReviews = new WeakMap<
+  AgentPermissionRequest,
+  Partial<Record<"allow" | "deny", string>>
+>();
+// Live adapters with explicit MCP identity. Never infer a tool from display text.
+export function markManagerMcpReview(
+  request: AgentPermissionRequest,
+  config: AgentSessionConfig,
+  allow: string,
+  deny: string,
+) {
+  const identity = request.mcp;
+  if (
+    request.kind !== "tool" ||
+    !identity ||
+    !authenticatedBuiltin(config, identity.server, identity.tool)
+  )
+    return;
+  managerToolReviews.set(request, Object.freeze({ allow, deny }));
+  request.metadata = { ...request.metadata, nekoToolReview: "manager_once" };
+}
 export function markLinkedLeadToolReview(
   request: AgentPermissionRequest,
   config: AgentSessionConfig,
@@ -198,17 +224,19 @@ export function markLinkedLeadToolReview(
   modeId?: string,
   registeredServers: readonly string[] = Object.keys(config.mcpServers ?? {}),
 ): void {
-  if (
-    request.kind === "tool" &&
-    (once.allow || once.deny) &&
-    isOwnerLinkedToolReviewable(config, registeredServers, server, tool, modeId)
-  ) {
-    linkedLeadToolReviews.set(request, Object.freeze({ ...once }));
+  if (request.kind !== "tool" || !(once.allow || once.deny)) return;
+  const actions = Object.freeze({ ...once });
+  if (registeredServers.includes(server) && authenticatedBuiltin(config, server, tool)) {
+    managerToolReviews.set(request, actions);
+    if (actions.allow) request.metadata = { ...request.metadata, nekoToolReview: "manager_once" };
+  }
+  if (isOwnerLinkedToolReviewable(config, registeredServers, server, tool, modeId)) {
+    linkedLeadToolReviews.set(request, actions);
   }
 }
 
-export function linkedLeadToolReview(request: AgentPermissionRequest) {
-  return linkedLeadToolReviews.get(request);
+export function linkedLeadToolReview(request: AgentPermissionRequest, management = false) {
+  return (management && managerToolReviews.get(request)) || linkedLeadToolReviews.get(request);
 }
 
 export function markRuntimePaseoDelegablePermission(

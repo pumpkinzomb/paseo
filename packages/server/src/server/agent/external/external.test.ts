@@ -137,6 +137,13 @@ test.skipIf(process.platform === "win32")(
         ];
         const results: Record<string, unknown> = {
           initialize: {},
+          "thread/loaded/list": { data: [id] },
+          "thread/list": {
+            data: [
+              { id, name: "Known" },
+              { id: randomUUID(), name: "Not loaded" },
+            ],
+          },
           "thread/read": { thread: { id, status: { type: status }, turns: [] } },
           "thread/turns/list": { data: turns },
           "turn/start": { turn: { id: "turn" } },
@@ -155,6 +162,29 @@ test.skipIf(process.platform === "win32")(
       status = "notLoaded";
       expect(await run()).toMatchObject({ state: "failed" });
       expect(methods.filter((x) => x.startsWith("turn/"))).toEqual(["turn/start", "turn/steer"]);
+      status = "idle";
+      const ctx = { agentId: "sunny", codexSocket: path };
+      const { conversationAction } = await import("./conversations.js");
+      const list = await conversationAction(home, ctx, { action: "conversations" }, active);
+      expect(list.untrustedConversations).toEqual([
+        { title: "Known", provider: "codex", conversationId: expect.any(String) },
+      ]);
+      const conversationId = list.untrustedConversations![0].conversationId;
+      const read = await conversationAction(home, ctx, { action: "read", conversationId }, active);
+      expect(read.untrustedHistory).toEqual([{ role: "agentMessage", text: "result" }]);
+      const msg = { action: "message", text: "test", conversationId, requestId: randomUUID() };
+      expect(
+        await externalAgent(
+          home,
+          msg as typeof msg & { action: "message" },
+          logger,
+          active,
+          undefined,
+          ctx,
+        ),
+      ).toMatchObject({ state: "accepted" });
+      expect(await conversationAction(home, ctx, msg, active)).toMatchObject({ duplicate: true });
+      expect(methods.filter((m) => m === "turn/start")).toHaveLength(2);
       expect(methods).not.toContain("thread/resume");
     } finally {
       server.close();
@@ -189,5 +219,57 @@ test("a stale coordinator cannot send and an expired channel cannot wake hours l
     ).toMatchObject({ state: "failed" });
   } finally {
     clock.mockRestore();
+  }
+});
+
+test.each(["dot", "duet"] as const)(
+  "coordinator uses a registered %s peer once, then only checks the same relay request",
+  async (provider) => {
+    const home = await createTempDir("external-");
+    const peer = provider + "-web";
+    const entry = { kind: "add", provider, name: "Web", address: "tincan:" + peer } as const;
+    await expect(
+      manageExternalAgents(home, { ...entry, address: "tincan:arbitrary" }),
+    ).rejects.toThrow();
+    const target = (await manageExternalAgents(home, entry)).targets[0].id;
+    const { parseReceipt } = await import("./tincan.js");
+    const tincan = vi.fn(
+      async (to: Parameters<typeof parseReceipt>[0], _msg: string, turn: string) =>
+        parseReceipt(
+          to,
+          turn ? to + " replied (done):\nOK" : "Request abc: held, waiting for approval.",
+          turn || undefined,
+        ),
+    );
+    const transport = { tincan, dot: vi.fn(), codex: vi.fn() };
+    const requestId = randomUUID();
+    const send = { action: "send", target, requestId, text: "test" } as const;
+    await expect(externalAgent(home, send, logger, active, transport)).resolves.toMatchObject({
+      state: "accepted",
+    });
+    await externalAgent(home, send, logger, active, transport);
+    expect(tincan).toHaveBeenCalledTimes(1);
+    await expect(
+      externalAgent(home, { action: "check", requestId }, logger, active, transport),
+    ).resolves.toMatchObject({ state: "answered", untrustedReply: "OK" });
+    expect(tincan.mock.calls.map(([id, , turn]) => [id, turn])).toEqual([
+      [peer, ""],
+      [peer, "abc"],
+    ]);
+    expect(transport.dot).not.toHaveBeenCalled();
+    expect(parseReceipt("dot-web", "duet-web replied (done):\nOK").state).toBe("unknown");
+  },
+);
+
+test("missing Tincan executable is a setup failure, not a delivery or a fallback to Mail", async () => {
+  const { viaTincan } = await import("./tincan.js");
+  vi.stubEnv("PATH", await createTempDir("empty-cli-path-"));
+  try {
+    expect(await viaTincan("dot-web", "test", "", active)).toMatchObject({
+      state: "failed",
+      reply: expect.stringContaining("Not sent"),
+    });
+  } finally {
+    vi.unstubAllEnvs();
   }
 });

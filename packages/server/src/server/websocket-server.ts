@@ -3194,6 +3194,7 @@ export class VoiceAssistantWebSocketServer {
         agentWorkRole: true,
         delegatedWorkspaceEdit: process.platform === "darwin",
         delegatedWorkspaceScriptStart: true,
+        managedTaskOperations: true,
         workspaceTaskCompletion: true,
         workspaceTaskAcceptance: true,
         agentRecordDeletion: true,

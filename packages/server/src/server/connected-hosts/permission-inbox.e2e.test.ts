@@ -1,3 +1,9 @@
+import {
+  markLinkedLeadToolReview,
+  withRuntimePaseoMcpServer,
+} from "../agent/runtime-mcp-config.js";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { recordProjectCommand } from "../agent/tools/project-git-review.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createHostClient } from "@getpaseo/client/node";
@@ -47,7 +53,7 @@ async function online(paseo: ReturnType<typeof createPaseoApi>): Promise<HostDir
   return directory;
 }
 
-test("one unrelated lead can find and independently review consecutive remote worker shell cards", async () => {
+async function connectedLead() {
   const bindings: { url: string; headers?: Record<string, string> }[] = [];
   const a = await daemon({
     agentClients: createTestAgentClients({
@@ -85,9 +91,62 @@ test("one unrelated lead can find and independently review consecutive remote wo
       requestInit: { headers: binding.headers },
     }),
   );
+  return { a, b, mcp, serverId, remote, destination, lead };
+}
+
+test("an unrelated lead operates a real terminal only in the selected connected workspace", async () => {
+  const { a, b, mcp, remote, serverId, lead } = await connectedLead();
+  const target = { serverId, workspaceId: remote.id };
+  const call = (name: string, args: Record<string, unknown>) =>
+    mcp.callTool({ name, arguments: { ...target, ...args } });
+  const created = await call("create_terminal", { name: "remote-test" });
+  expect(created.structuredContent, JSON.stringify(created)).toMatchObject({ cwd: b.workDir });
+  const terminalId = created.structuredContent?.id;
+  expect(typeof terminalId).toBe("string");
+  expect((await call("list_terminals", {})).structuredContent).toMatchObject({
+    terminals: expect.arrayContaining([expect.objectContaining({ id: terminalId })]),
+  });
+  expect(
+    (await call("send_terminal_keys", { terminalId, keys: "x", workspaceId: "missing" })).isError,
+  ).toBe(true);
+  const setRole = (role: "lead" | "worker") =>
+    a.daemon.agentManager.setSessionCoordinationRole(lead.id, role, () => true);
+  await setRole("worker");
+  expect((await call("kill_terminal", { terminalId })).isError).toBe(true);
+  await setRole("lead");
+  const response = await call("send_terminal_keys", {
+    terminalId,
+    keys: "echo remote-proof > proof.txt; echo done-$((60+7))\r",
+    literal: true,
+  });
+  expect(response.structuredContent, JSON.stringify(response)).toMatchObject({ success: true });
+  await expect
+    .poll(() => readFile(join(b.workDir, "proof.txt"), "utf8").catch(() => ""), { timeout: 10000 })
+    .toContain("remote-proof");
+  await expect(readFile(join(a.workDir, "proof.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect
+    .poll(
+      async () =>
+        JSON.stringify((await call("capture_terminal", { terminalId })).structuredContent),
+      { timeout: 10000 },
+    )
+    .toContain("done-67");
+  expect((await call("kill_terminal", { terminalId })).structuredContent).toEqual({
+    success: true,
+  });
+});
+test("one unrelated lead reviews remote shell, dependency, messaging and completion requests", async () => {
+  const { mcp, b, serverId, remote, destination } = await connectedLead();
   const list = async () =>
     (await mcp.callTool({ name: "list_pending_permissions", arguments: {} })).structuredContent;
-  for (const command of ["cargo test", "vite build"]) {
+  for (const command of [
+    "cargo test",
+    "vite build",
+    "ensure_task_dependencies",
+    "send_agent_prompt",
+    "complete_task",
+    "delete_owned_worker_session",
+  ]) {
     const worker = await destination.client.createAgent({
       provider: "codex",
       cwd: b.workDir,
@@ -110,8 +169,41 @@ test("one unrelated lead can find and independently review consecutive remote wo
       permissions: [{ serverId, agentId: worker.id, request: { id: request.id } }],
     });
     expect((await review()).isError).toBe(true);
-    recordProjectCommand(request, cwd, command);
-    request.metadata = { nekoCommandReview: "manager_once" };
+    if (command === "ensure_task_dependencies") {
+      const setup = await mcp.callTool({
+        name: command,
+        arguments: { serverId, agentId: worker.id },
+      });
+      // A plain folder is not a task. The remote native handler must receive it and refuse setup.
+      expect(setup.structuredContent, JSON.stringify(setup)).toMatchObject({
+        status: "blocked",
+        code: "task_scope_unavailable",
+      });
+    }
+    if (
+      [
+        "ensure_task_dependencies",
+        "send_agent_prompt",
+        "complete_task",
+        "delete_owned_worker_session",
+      ].includes(command)
+    ) {
+      request.name = "paseo." + command;
+      request.metadata = { nekoToolReview: "manager_once" };
+      expect((await review()).isError).toBe(true);
+      const config = withRuntimePaseoMcpServer({
+        config: { provider: "codex", cwd: b.workDir },
+        mcpBaseUrl: "http://127.0.0.1:3179/mcp/agents",
+        mcpAuthToken: "fixture",
+      });
+      markLinkedLeadToolReview(request, config, "paseo", command, {
+        allow: "allow_once",
+        deny: "deny",
+      });
+    } else {
+      recordProjectCommand(request, cwd, command);
+      request.metadata = { nekoCommandReview: "manager_once" };
+    }
     expect(await list()).toMatchObject({
       permissions: [
         { serverId, reviewScope: "manager_once", agentId: worker.id, request: { id: request.id } },

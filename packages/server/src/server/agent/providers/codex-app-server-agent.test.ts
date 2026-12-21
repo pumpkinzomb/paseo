@@ -37,7 +37,7 @@ import {
   threadItemToTimeline,
   toAgentUsage,
 } from "./codex-app-server-agent.js";
-import { withRuntimePaseoMcpServer } from "../runtime-mcp-config.js";
+import { linkedLeadToolReview, withRuntimePaseoMcpServer } from "../runtime-mcp-config.js";
 import { projectTimelineRows } from "../timeline-projection.js";
 import { AgentTimeline, type TimelineEntry } from "../timeline/index.js";
 
@@ -2632,6 +2632,9 @@ describe("Codex app-server provider", () => {
       expect(tools.list_hosts).toEqual({ approval_mode: "approve" });
       expect(tools.list_workspaces).toEqual({ approval_mode: "approve" });
       expect(tools.archive_agent).toEqual({ approval_mode: "approve" });
+      expect(tools.ensure_task_dependencies).toEqual(
+        modeId === "read-only" ? undefined : { approval_mode: "approve" },
+      );
       expect(tools.list_terminals).toEqual({ approval_mode: "approve" });
       expect(tools.review_remote_permission).toEqual({ approval_mode: "approve" });
       expect(tools.delegate_project_worker).toEqual({ approval_mode: "approve" });
@@ -4197,6 +4200,41 @@ describe("Codex app-server provider", () => {
     await session.close();
   });
 
+  test("routes authenticated task setup cards to one-shot lead review", async () => {
+    const appServer = createFakeCodexAppServer();
+    const session = new CodexAppServerAgentSession(
+      withRuntimePaseoMcpServer({
+        config: createConfig({ modeId: "project-write" }),
+        agentId: "worker",
+        mcpBaseUrl: "http://127.0.0.1:3179/mcp/agents",
+        mcpAuthToken: "test-token",
+      }),
+      null,
+      createTestLogger(),
+      async () => appServer.child,
+    );
+    await session.connect();
+    try {
+      const wait = waitForNextPermission(session);
+      appServer.requestMcpElicitation({
+        threadId: "thread-1",
+        turnId: "turn-1",
+        serverName: "paseo",
+        message: "Allow?",
+        requestedSchema: { type: "object", properties: {} },
+        _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "ensure_task_dependencies" },
+      });
+      const { request } = await wait;
+      expect(linkedLeadToolReview(request)?.allow).toBe("allow_once");
+      expect(linkedLeadToolReview({ ...request })).toBeUndefined();
+      await session.respondToPermission(request.id, {
+        behavior: "allow",
+        selectedActionId: "allow_once",
+      });
+    } finally {
+      await session.close();
+    }
+  });
   test("asks to run an MCP tool by its server and tool", async () => {
     const appServer = createFakeCodexAppServer();
     const session = new CodexAppServerAgentSession(

@@ -25,6 +25,7 @@ const NOTIFICATION_MESSAGE_LIMIT = 4000;
 const NOTIFICATION_ERROR_LIMIT = 2000;
 
 interface SubscriptionNotificationBodyInput {
+  remote?: boolean;
   targetAgentId: string;
   serverId?: string;
   title: string;
@@ -95,7 +96,9 @@ export function formatSubscriptionNotificationBody(
 
   if (params.reason === "needs permission" && params.permissionRequest) {
     sections.push(
-      "Respond with `respond_to_permission` using the `agentId` and `requestId` below.",
+      params.remote
+        ? "Use review_remote_permission with the exact serverId, agentId and requestId below. Do not call the local respond_to_permission. If owner-only, ask the owner to approve or deny from this device."
+        : "Respond with `respond_to_permission` using the `agentId` and `requestId` below.",
       `<permission-request>\n${JSON.stringify(
         {
           agentId: params.targetAgentId,

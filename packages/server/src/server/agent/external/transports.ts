@@ -90,6 +90,34 @@ export async function viaCodex(
     "app-server-control.sock",
   ),
 ): Promise<Receipt> {
+  let attempted = false;
+  try {
+    return await withCodexRpc(async (request) => {
+      return codexMessage(
+        {
+          request: (method, params, timeout) => {
+            if (method.startsWith("turn/")) attempted = true;
+            return request(method, params, timeout);
+          },
+        },
+        id,
+        text,
+        existing,
+      );
+    }, path);
+  } catch {
+    if (existing) throw Error("Status unavailable");
+    return { state: attempted ? "unknown" : "failed" };
+  }
+}
+export async function withCodexRpc<T>(
+  run: (request: Rpc["request"]) => Promise<T>,
+  path = join(
+    process.env.CODEX_HOME || join(homedir(), ".codex"),
+    "app-server-control",
+    "app-server-control.sock",
+  ),
+): Promise<T> {
   const socket = new WebSocket("ws+unix://" + path + ":/", {
     handshakeTimeout: 4000,
     maxPayload: 64 * 1024 * 1024,
@@ -126,27 +154,14 @@ export async function viaCodex(
         if (err) fail();
       });
     });
-  let attempted = false;
+
   try {
     await once(socket, "open");
     await request("initialize", {
       clientInfo: { name: "neko_coordinator", title: "Neko Agent", version: "1.0.0" },
     });
     socket.send(JSON.stringify({ method: "initialized", params: {} }));
-    return await codexMessage(
-      {
-        request: (method, params, timeout) => {
-          if (method.startsWith("turn/")) attempted = true;
-          return request(method, params, timeout);
-        },
-      },
-      id,
-      text,
-      existing,
-    );
-  } catch {
-    if (existing) throw Error("Status unavailable");
-    return { state: attempted ? "unknown" : "failed" };
+    return await run(request);
   } finally {
     socket.terminate();
   }

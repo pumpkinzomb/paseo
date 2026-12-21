@@ -26,6 +26,7 @@ export interface ComposerControlPresence {
   hasModel: boolean;
   hasThinking: boolean;
   hasMode: boolean;
+  hasMemory?: boolean;
   features: readonly ComposerFeatureControlPresence[];
   /** The plugin items' measured width in the toolbar row; 0 when none of them renders anything. */
   pluginItemsWidth: number;
@@ -204,6 +205,10 @@ export function resolveComposerControlDensity(input: {
   geometry: ComposerToolbarGeometry;
   minimumDensity?: ComposerControlDensity;
 }): ComposerControlDensity {
+  // Memory stays directly accessible even when settings fold into the model menu.
+  const reserved = input.controls.hasMemory
+    ? input.geometry.controlSize + input.geometry.controlGap
+    : 0;
   const current = DENSITY_LADDER.indexOf(input.currentDensity);
   const first = DENSITY_LADDER.indexOf(input.minimumDensity ?? "full");
   for (let step = first; step < DENSITY_LADDER.length; step += 1) {
@@ -212,7 +217,7 @@ export function resolveComposerControlDensity(input: {
     let required = floor;
     if (step < current) required = floor + DENSITY_HYSTERESIS;
     if (step === current) required = floor - DENSITY_HYSTERESIS;
-    if (input.availableWidth >= required) return density;
+    if (input.availableWidth - reserved >= required) return density;
   }
   return "iconOnly";
 }

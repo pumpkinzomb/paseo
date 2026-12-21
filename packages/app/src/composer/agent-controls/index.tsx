@@ -133,6 +133,7 @@ const EMPTY_AGENT_PROVIDER_DEFINITIONS: AgentProviderDefinition[] = [];
 const EMPTY_OPTIONS: ProviderOptions = {};
 
 interface ControlledAgentControlsProps {
+  memoryButton?: ReactNode;
   compaction?: ReactNode;
   provider: string;
   modelOptions?: AgentControlOption[];
@@ -199,6 +200,7 @@ export interface DraftAgentControlsProps {
 }
 
 interface AgentControlsProps {
+  memoryButton?: ReactNode;
   showToolbar: boolean;
   agentId: string;
   serverId: string;
@@ -489,6 +491,7 @@ function ControlledAgentControls({
   onRetryModelProvider,
   isRetryingModelProvider = false,
   modeControl,
+  memoryButton,
   compaction,
   modelSelectorServerId = null,
   isCompactLayout,
@@ -534,13 +537,16 @@ function ControlledAgentControls({
     formattedThinkingOptions[0]?.label ?? t("agentControls.thinking.unknown"),
   );
 
-  const hasAnyControl = resolveHasAnyControl({
-    canSelectModel,
-    thinkingOptions,
-    controls: optionControls?.controls,
-    hasMode: modeControl !== null && modeControl !== undefined,
-    pluginItemCount,
-  });
+  const hasMemory = Boolean(memoryButton);
+  const hasAnyControl =
+    hasMemory ||
+    resolveHasAnyControl({
+      canSelectModel,
+      thinkingOptions,
+      controls: optionControls?.controls,
+      hasMode: Boolean(modeControl),
+      pluginItemCount,
+    });
   const featureControls = useMemo(
     () =>
       (optionControls?.controls ?? []).map((control) => {
@@ -559,12 +565,21 @@ function ControlledAgentControls({
     () => ({
       hasModel: canSelectModel,
       hasThinking: canSelectThinking,
-      hasMode: modeControl !== null && modeControl !== undefined,
+      hasMode: Boolean(modeControl),
+      hasMemory,
       features: featureControls,
       pluginItemsWidth,
       fontScale,
     }),
-    [canSelectModel, canSelectThinking, featureControls, fontScale, modeControl, pluginItemsWidth],
+    [
+      canSelectModel,
+      canSelectThinking,
+      featureControls,
+      fontScale,
+      hasMemory,
+      modeControl,
+      pluginItemsWidth,
+    ],
   );
   // When a mounted composer enters compact mode across a viewport resize, fold synchronously on
   // the same render so the desktop model selector never flashes or intercepts a click/shortcut
@@ -709,6 +724,7 @@ function ControlledAgentControls({
       >
         {!presentation.foldControls ? (
           <DesktopAgentControlsContent
+            memoryButton={memoryButton}
             compaction={compaction}
             provider={provider}
             selectedModelId={selectedModelId}
@@ -771,6 +787,7 @@ function ControlledAgentControls({
             canSwitchProvider={Boolean(onSelectProviderAndModel)}
           />
         )}
+        {presentation.foldControls ? memoryButton : null}
         {!isCompact ? (
           <PluginToolbarSlot
             serverId={modelSelectorServerId}
@@ -810,6 +827,7 @@ interface AgentControlsContentProps {
 }
 
 interface DesktopAgentControlsContentProps extends AgentControlsContentProps {
+  memoryButton?: ReactNode;
   openSelector: string | null;
   handleSheetOpenChange: (id: string | null) => void;
   handleDesktopModelSelect: (providerId: string, modelId: string) => void;
@@ -913,6 +931,7 @@ function DesktopAgentControlsContent(props: DesktopAgentControlsContentProps) {
 
       {modeControl ? <AgentModeControl {...modeControl} onClose={onDropdownClose} /> : null}
 
+      {props.memoryButton}
       {presentation.aggregateFeatures && hasFeatures ? (
         <>
           <Pressable
@@ -1187,6 +1206,7 @@ function resolveControlledAgentControlsProps(input: {
 }
 
 export const AgentControls = memo(function AgentControls({
+  memoryButton,
   showToolbar,
   agentId,
   serverId,
@@ -1701,6 +1721,7 @@ export const AgentControls = memo(function AgentControls({
           {profileEditor.element}
           <ControlledAgentControls
             {...resolvedControlProps}
+            memoryButton={memoryButton}
             modelSelectorProviders={agentModelSelectorProviders}
             modelOptions={modelOptions}
             onSelectModel={handleSelectModel}

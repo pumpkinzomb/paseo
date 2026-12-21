@@ -14,6 +14,9 @@ import { DAEMON_PERMISSIONS } from "@getpaseo/protocol/messages";
 import pino from "pino";
 import { describe, expect, test, vi } from "vitest";
 import * as runner from "../providers/workspace-command-review.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { BUILTIN_TOOL_METADATA } from "./tool-metadata.js";
 import { createAgentMcpServer } from "../mcp-server.js";
 import type { AgentManager } from "../agent-manager.js";
 import type { AgentStorage } from "../agent-storage.js";
@@ -665,6 +668,31 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
   });
   remote.pendingPermissions.length = 0;
   expect(switchAgentProvider).toHaveBeenCalledTimes(1);
+  const { isLiveCoordinator, isLiveSessionManager } = await import("./live-session-manager.js");
+  const storage = createMinimalDeps().agentStorage;
+  storage.get = vi.fn(async () => actor) as unknown as AgentStorage["get"];
+  const check = async (expected: boolean) => {
+    expect(await isLiveCoordinator(agentManager, storage, home, actor.id)).toBe(expected);
+    expect(await isLiveSessionManager(agentManager, storage, home, actor.id)).toBe(expected);
+  };
+  for (const provider of ["codex", "claude", "cursor", "opencode"]) {
+    actor.provider = provider;
+    actor.session = {};
+    await check(true);
+    actor.metadata["paseo.coordination-role"] = "worker";
+    await check(false);
+    actor.metadata["paseo.coordination-role"] = "lead";
+    Object.assign(actor, { archivedAt: new Date() });
+    await check(false);
+    Object.assign(actor, { archivedAt: null });
+    anchor.mockImplementationOnce(async () => {
+      actor.session = {};
+      return actor.id;
+    });
+    expect(await isLiveCoordinator(agentManager, storage, home, actor.id)).toBe(false);
+    await check(true);
+  }
+  actor.provider = "codex";
   actor.labels["neko.coordinator"] = "false";
   await invoke();
   expect(runLinkedWorkspaceCommand).toHaveBeenLastCalledWith({
@@ -699,3 +727,103 @@ test("only management inherits host write permission and explicit denials always
   expect(permitsWorkspaceWrite({ a: true }, "a", false)).toBe(true);
   expect(permitsWorkspaceWrite({ b: true }, "a", false)).toBe(false);
 });
+
+test.each(["codex", "claude", "cursor", "opencode"] as const)(
+  "all built-ins survive MCP discovery and manager task routing with %s",
+  async (provider) => {
+    const home = await createTempDir("neko-catalog-");
+    const actor = {
+      id: "agent-1",
+      session: {},
+      provider,
+      workspaceId: "source",
+      cwd: join(home, "assistant", "a".repeat(24)),
+      labels: { "paseo.role": "assistant", "neko.coordinator": "true" },
+      metadata: { "paseo.coordination-role": "lead" },
+      currentModeId: "agent",
+      lifecycle: "idle",
+    };
+    const deps = createMinimalDeps({
+      paseoHome: home,
+      serverId: "book",
+      callerAgentId: actor.id,
+      agentCallerBound: true,
+      enableVoiceTools: true,
+      toolsConfig: {
+        enabled: true,
+        groups: { browser: true, orchestration: true, schedules: true, changeRequests: true },
+      },
+      workspaceProvisioning: {} as PaseoToolHostDependencies["workspaceProvisioning"],
+      projectRetrospectives: vi.fn(),
+      projectLeadReports: vi.fn(),
+      resolveMemorySynthesis: vi.fn(),
+    });
+    const manager = deps.agentManager;
+    manager.getAgent = (() => actor) as typeof manager.getAgent;
+    const anchor = vi
+      .spyOn(defaultAssistantSelection(manager, home), "activeConversationAnchor")
+      .mockResolvedValue(actor.id);
+    const declare = vi.fn(async () => ({ state: "pending" }));
+    const prepare = vi.fn(async () => ({ status: "ready", code: null, error: null }));
+    const server = await createAgentMcpServer({
+      ...deps,
+      declareTaskCompletion:
+        declare as unknown as PaseoToolHostDependencies["declareTaskCompletion"],
+      ensureTaskDependencies:
+        prepare as unknown as PaseoToolHostDependencies["ensureTaskDependencies"],
+    });
+    const client = new Client({ name: "manager-check", version: "1" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(b);
+      await client.connect(a);
+      const expected = Object.keys(BUILTIN_TOOL_METADATA).sort();
+      const target = "11223344-5566-4789-8123-456789abcdef";
+      const task = {
+        workspaceId: "unrelated-task",
+        sourceWorkspaceId: "other",
+        headSha: "a".repeat(40),
+        declareComplete: true,
+      };
+      for (const coordinator of ["true", "false"]) {
+        actor.labels["neko.coordinator"] = coordinator;
+        const listed = (await client.listTools()).tools;
+        expect(
+          listed
+            .map((t) => t.name)
+            .filter((name) => name !== "demo_plugin_tool")
+            .sort(),
+        ).toEqual(expected);
+        for (const tool of listed) expect(tool.inputSchema.type, tool.name).toBe("object");
+        const setup = await client.callTool({
+          name: "ensure_task_dependencies",
+          arguments: { agentId: target },
+        });
+        expect(setup.isError, JSON.stringify(setup)).not.toBe(true);
+        const completed = await client.callTool({ name: "complete_task", arguments: task });
+        expect(completed.isError, JSON.stringify(completed)).not.toBe(true);
+      }
+      expect(prepare).toHaveBeenCalledTimes(2);
+      expect(declare).toHaveBeenCalledTimes(2);
+      actor.metadata["paseo.coordination-role"] = "worker";
+      expect((await client.callTool({ name: "complete_task", arguments: task })).isError).toBe(
+        true,
+      );
+      expect(
+        (
+          await client.callTool({
+            name: "ensure_task_dependencies",
+            arguments: { agentId: target },
+          })
+        ).isError,
+      ).toBe(true);
+      expect(prepare).toHaveBeenCalledTimes(2);
+      expect(declare).toHaveBeenCalledTimes(2);
+    } finally {
+      anchor.mockRestore();
+      await client.close();
+      await server.close();
+      await removeTempDir(home);
+    }
+  },
+);

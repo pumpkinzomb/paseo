@@ -1,0 +1,242 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
+import type { BrowserToolsBroker } from "../../browser-tools/broker.js";
+import { withCodexRpc, codexMessage } from "./transports.js";
+import { transact } from "./registry.js";
+
+export interface ConversationContext {
+  broker?: Pick<BrowserToolsBroker, "execute"> | null;
+  workspaceId?: string;
+  agentId: string;
+  cwd?: string;
+  codexSocket?: string;
+}
+interface Choice {
+  provider: "chatgpt" | "claude" | "codex";
+  title: string;
+  address: string;
+  browserId?: string;
+}
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+function idFor(c: Choice) {
+  return digest(JSON.stringify([c.provider, c.address, c.browserId]));
+}
+export function site(url: string) {
+  if (/^https:\/\/chatgpt\.com\/c\/[a-zA-Z0-9_-]{8,100}\/?$/.test(url)) return "chatgpt";
+  if (/^https:\/\/claude\.ai\/chat\/[a-f0-9-]{36}\/?$/i.test(url)) return "claude";
+}
+async function webChoices(ctx: ConversationContext): Promise<Choice[]> {
+  const { broker, codexSocket: _socket, ...scope } = ctx;
+  if (!broker || !scope.workspaceId) throw Error("Browser unavailable");
+  const r = await broker.execute({ ...scope, command: { command: "list_tabs", args: {} } });
+  if (!r.ok || r.result.command !== "list_tabs") throw Error("Browser unavailable");
+  return r.result.tabs.flatMap((tab) => {
+    const provider = site(tab.url);
+    if (
+      !provider ||
+      isAgentBrowserId(tab.browserId) ||
+      (tab.workspaceId && tab.workspaceId !== scope.workspaceId)
+    )
+      return [];
+    return [
+      { provider, address: tab.url, title: tab.title.slice(0, 150), browserId: tab.browserId },
+    ];
+  });
+}
+async function codexChoices(socket?: string): Promise<Choice[]> {
+  return withCodexRpc(async (request) => {
+    const loaded = z
+      .object({ data: z.array(z.string().uuid()) })
+      .parse(await request("thread/loaded/list", { limit: 100 }, 5000));
+    if (!loaded.data.length) return [];
+    const page = z
+      .object({
+        data: z.array(
+          z.object({ id: z.string(), name: z.string().nullish(), preview: z.string().optional() }),
+        ),
+      })
+      .parse(await request("thread/list", { limit: 100, archived: false }, 5000));
+    return page.data
+      .filter((t) => loaded.data.includes(t.id))
+      .map((t) => ({
+        provider: "codex" as const,
+        address: t.id,
+        title: (t.name || t.preview || t.id).slice(0, 150),
+      }));
+  }, socket);
+}
+async function codexRead(threadId: string, socket?: string) {
+  const item = z.object({
+    type: z.string(),
+    text: z.string().optional(),
+    content: z.array(z.unknown()).optional(),
+  });
+  return withCodexRpc(async (request) => {
+    const page = z
+      .object({ data: z.array(z.object({ items: z.array(item) })) })
+      .parse(
+        await request(
+          "thread/turns/list",
+          { threadId, sortDirection: "desc", limit: 10, itemsView: "full" },
+          8000,
+        ),
+      );
+    return page.data
+      .toReversed()
+      .flatMap((t) => t.items)
+      .filter((i) => ["userMessage", "agentMessage"].includes(i.type))
+      .map((i) => ({
+        role: i.type,
+        text: (
+          i.text ??
+          i.content
+            ?.flatMap((x) => {
+              const c = z.object({ type: z.literal("text"), text: z.string() }).safeParse(x);
+              return c.success ? [c.data.text] : [];
+            })
+            .join(" ") ??
+          ""
+        ).slice(-2000),
+      }))
+      .slice(-10);
+  }, socket);
+}
+// Fixed browser operation. A title, selector or script supplied by the model is never executed.
+export function pageAction(url: string, message?: string) {
+  return `async () => {
+ const expected = ${JSON.stringify(url)}, text=${JSON.stringify(message) ?? "null"};
+ const current=()=>location.href===expected&&window===window.top;
+ if(!current())return {state:"changed"};
+ if(text===null){
+ const nodes=document.querySelectorAll('[data-message-author-role="user"],[data-message-author-role="assistant"],[data-testid="user-message"],.font-claude-response');
+ const messages=Array.from(nodes).filter(n=>n.getClientRects().length).slice(-10).map(n=>({role:n.matches('[data-message-author-role="user"],[data-testid="user-message"]')?"user":"assistant",text:n.innerText.slice(-1500)}));
+ return {state:messages.length?"read":"unavailable",messages};
+ }
+ const visible=s=>Array.from(document.querySelectorAll(s)).filter(n=>n.getClientRects().length);
+ const editors=visible('#prompt-textarea[contenteditable="true"],div.ProseMirror[contenteditable="true"]');
+ if(editors.length!==1||editors[0].innerText.trim()||visible('[data-testid="stop-button"],[aria-label="Stop response"]').length)return {state:"busy"};
+ const el=editors[0];
+ if(el.closest('form,fieldset')?.querySelector('[data-testid*="attachment"],[data-testid*="file-thumbnail"]'))return {state:"busy"};
+ el.focus();
+ if(!current()||document.activeElement!==el||el.innerText.trim())return {state:"changed"};
+ if(!document.execCommand("insertText",false,text))return {state:"not_sent"};
+ await new Promise(resolve=>setTimeout(resolve,250));
+ const buttons=visible('button[data-testid="send-button"],button[aria-label="Send message"],button[aria-label="Send Message"],button[aria-label="메시지 보내기"]');
+ if(!current()||!el.isConnected||el.innerText.trim()!==text.trim()||buttons.length!==1||buttons[0].disabled||buttons[0].getAttribute("aria-disabled")==="true")return {state:"check_draft"};
+ buttons[0].click();
+ return {state:"clicked"};
+ }`;
+}
+async function webAction(ctx: ConversationContext, c: Choice, message?: string) {
+  const { broker, codexSocket: _socket, ...scope } = ctx;
+  if (!broker || !c.browserId) throw Error("Missing browser");
+  const result = await broker.execute({
+    ...scope,
+    command: {
+      command: "evaluate",
+      args: { browserId: c.browserId, function: pageAction(c.address, message) },
+    },
+  });
+  if (!result.ok || result.result.command !== "evaluate" || result.result.truncated)
+    throw Error("Verify the selected tab");
+  return z
+    .object({
+      state: z.enum([
+        "read",
+        "changed",
+        "busy",
+        "unavailable",
+        "not_sent",
+        "check_draft",
+        "clicked",
+      ]),
+      messages: z.array(z.object({ role: z.string(), text: z.string() })).optional(),
+    })
+    .parse(JSON.parse(result.result.resultJson));
+}
+
+export async function conversationAction(
+  home: string,
+  ctx: ConversationContext,
+  input: { action: string; conversationId?: string; text?: string; requestId?: string },
+  active: () => Promise<boolean>,
+) {
+  const [web, codex] = await Promise.allSettled([webChoices(ctx), codexChoices(ctx.codexSocket)]);
+  const choices = [
+    ...(web.status === "fulfilled" ? web.value : []),
+    ...(codex.status === "fulfilled" ? codex.value : []),
+  ];
+  if (!(await active())) throw Error("Coordinator changed");
+  if (input.action === "conversations")
+    return {
+      untrustedConversations: choices.map((c) => ({
+        provider: c.provider,
+        title: c.title,
+        conversationId: idFor(c),
+      })),
+      webAvailable: web.status === "fulfilled",
+      codexAvailable: codex.status === "fulfilled",
+    };
+  const c = choices.find((x) => idFor(x) === input.conversationId);
+  if (!c) throw Error("Refresh conversations and select an available thread");
+  if (input.action === "read") {
+    const untrustedHistory =
+      c.provider === "codex"
+        ? await codexRead(c.address, ctx.codexSocket)
+        : await webAction(ctx, c);
+    if (!(await active())) throw Error("Coordinator changed");
+    return { untrustedHistory };
+  }
+  const { requestId, text } = input;
+  if (!requestId || !text || input.action !== "message")
+    throw Error("Supply an explicit instruction and stable requestId");
+  const hash = digest(JSON.stringify([idFor(c), text]));
+  const prior = transact(home, (db) => {
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS conversation_sends(id TEXT PRIMARY KEY,hash TEXT,state TEXT,created INTEGER)",
+    );
+    const old = db.prepare("SELECT hash,state FROM conversation_sends WHERE id=?").get(requestId);
+    if (old) {
+      if (old.hash !== hash) throw Error("Request id already used");
+      return String(old.state);
+    }
+    const now = Date.now();
+    if (
+      db
+        .prepare("SELECT 1 FROM conversation_sends WHERE hash=? AND created>?")
+        .get(hash, now - 60000)
+    )
+      throw Error("Recent duplicate. Read the conversation first.");
+    db.prepare("INSERT INTO conversation_sends VALUES(?,?,?,?)").run(
+      requestId,
+      hash,
+      "unknown",
+      now,
+    );
+    return null;
+  });
+  if (prior) return { state: prior, duplicate: true };
+  const receipt =
+    c.provider === "codex"
+      ? await withCodexRpc(
+          async (request) =>
+            codexMessage(
+              {
+                request: async (method, params, timeout) => {
+                  if (!(await active())) throw Error("Coordinator changed");
+                  return request(method, params, timeout);
+                },
+              },
+              c.address,
+              text,
+            ),
+          ctx.codexSocket,
+        )
+      : await webAction(ctx, c, text);
+  transact(home, (db) =>
+    db.prepare("UPDATE conversation_sends SET state=? WHERE id=?").run(receipt.state, requestId),
+  );
+  if (!(await active())) throw Error("Coordinator changed");
+  return { state: receipt.state };
+}

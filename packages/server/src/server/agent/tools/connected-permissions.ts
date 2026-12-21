@@ -9,10 +9,12 @@ function summaries(serverId: string, agent: AgentSnapshotPayload) {
     agentId: agent.id,
     status: agent.status,
     reviewScope:
-      provider === "codex" &&
-      name === "CodexBash" &&
-      metadata?.nekoCommandReview === "manager_once" &&
-      agent.currentModeId !== "read-only"
+      ((provider === "codex" &&
+        name === "CodexBash" &&
+        metadata?.nekoCommandReview === "manager_once") ||
+        metadata?.nekoToolReview === "manager_once") &&
+      agent.currentModeId !== "read-only" &&
+      agent.currentModeId !== "plan"
         ? ("manager_once" as const)
         : ("check_on_host" as const),
     request: { id, provider, name, kind },

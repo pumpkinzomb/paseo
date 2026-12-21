@@ -4956,8 +4956,10 @@ export const en = {
     mailRevoke: "Revoke Gmail access for this coordinator",
     coordinator: "Coordinator",
     external: {
+      relay:
+        "First connect the signed-in browser and web peer in Tincan on this host. Registration does not send a message.",
       title: "External agents",
-      hint: "Connections belong to the coordinator on this host. Codex needs a loaded thread on the same server. Claude web chats require manual sending.",
+      hint: "Connections belong to the coordinator on this host. Codex needs a loaded thread on the same server. Dot and Duet support Tincan. A Claude URL alone requires manual sending.",
       add: "Add connection",
       refresh: "Refresh list",
       remove: "Disconnect",

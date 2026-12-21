@@ -321,6 +321,9 @@ jobs:
         name: Build server dependencies
         run: pnpm run build:server-deps
 
+      - name: Install Chromium for isolated conversation tests
+        run: pnpm --dir packages/server exec playwright install --with-deps chromium
+
       - name: Verify agent permissions, handoffs and notifications
         run: pnpm run test:agent-regressions
 

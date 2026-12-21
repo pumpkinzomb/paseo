@@ -1,3 +1,5 @@
+import { relayFor, viaTincan } from "./tincan.js";
+import { conversationAction, type ConversationContext } from "./conversations.js";
 import { mkdir } from "node:fs/promises";
 import { folder } from "./registry.js";
 import type { Logger } from "pino";
@@ -5,7 +7,11 @@ import { z } from "zod";
 import { type Target, type Letter, snapshot, transact, wake } from "./registry.js";
 import { viaCodex, viaDot, type Receipt } from "./transports.js";
 export const externalInput = {
-  action: z.enum(["list", "send", "check"]),
+  action: z.enum(["list", "send", "check", "conversations", "read", "message"]),
+  conversationId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   target: z.string().uuid().optional(),
   requestId: z
     .string()
@@ -55,7 +61,7 @@ function reserve(home: string, id: string, target: string, text: string) {
       throw Error("External agent rate limit. Stop and report.");
     let state = "sending";
     if (dest.provider === "claude-code") state = "queued";
-    if (["duet", "claude-chat"].includes(dest.provider)) state = "manual";
+    if (!relayFor(dest) && ["duet", "claude-chat"].includes(dest.provider)) state = "manual";
     db.prepare(
       "INSERT INTO messages(id,target,text,state,created,request) VALUES(?,?,?,?,?,?)",
     ).run(id, target, text, state, now, id);
@@ -72,19 +78,35 @@ function finish(home: string, m: Message, result: Receipt) {
       .run(result.state, result.turn ?? "", result.reply ?? "", m.id, m.state),
   );
 }
+function requireContext(ctx?: ConversationContext): asserts ctx is ConversationContext {
+  if (!ctx) throw Error("Coordinator workspace unavailable");
+}
 export async function externalAgent(
   home: string,
   input: Args,
   logger: Logger,
   active: () => Promise<boolean>,
-  transport = { codex: viaCodex, dot: viaDot },
+  transport: { codex: typeof viaCodex; dot: typeof viaDot; tincan?: typeof viaTincan } = {
+    codex: viaCodex,
+    dot: viaDot,
+  },
+  context?: ConversationContext,
 ) {
   if (!(await active())) throw Error("Requires the active coordinator");
   await mkdir(folder(home), { mode: 0o700, recursive: true });
+  if (["conversations", "read", "message"].includes(input.action)) {
+    requireContext(context);
+    return conversationAction(home, context, input, active);
+  }
   if (input.action === "list") {
     const { targets, messages } = transact(home, (db) => snapshot(home, db));
     return {
-      targets: targets.map(({ id, name, provider }) => ({ id, name, provider })),
+      targets: targets.map((item) => ({
+        id: item.id,
+        name: item.name,
+        provider: item.provider,
+        relay: relayFor(item),
+      })),
       recent: messages.map(({ id, target, state }) => ({ id, target, state })),
     };
   }
@@ -94,15 +116,22 @@ export async function externalAgent(
   const fresh = enqueue(home, id, input);
   const { msg, target } = lookup(home, id);
   if (fresh && msg.state === "queued") await wake(home, target.id);
+  const peer = relayFor(target);
   const checking =
-    input.action === "check" && target.provider === "codex" && msg.state === "accepted" && msg.turn;
+    input.action === "check" &&
+    (peer || target.provider === "codex") &&
+    msg.state === "accepted" &&
+    msg.turn;
   if ((fresh && msg.state === "sending") || checking) {
     try {
       if (!(await active())) throw Error("Coordinator changed");
-      const result =
-        target.provider === "codex"
-          ? await transport.codex(logger, target.address, msg.text, msg.turn || undefined)
-          : await transport.dot(target, id, msg.text);
+      const deliver = () => {
+        if (peer) return (transport.tincan ?? viaTincan)(peer, msg.text, msg.turn, active);
+        if (target.provider === "codex")
+          return transport.codex(logger, target.address, msg.text, msg.turn || undefined);
+        return transport.dot(target, id, msg.text);
+      };
+      const result = await deliver();
       finish(home, msg, result);
     } catch {
       if (fresh) finish(home, msg, { state: "unknown" });

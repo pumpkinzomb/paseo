@@ -29,6 +29,11 @@ describe("lead instruction profile", () => {
       expect(restored.systemPrompt).toContain("pause_heartbeat or pause_schedule");
       expect(restored.systemPrompt?.match(/On verified runaway activity/g)).toHaveLength(1);
       expect(restored.systemPrompt).toContain("Respect manual holds");
+      expect(restored.systemPrompt).toContain("ensure_task_dependencies");
+      expect(restored.systemPrompt).toContain("review_remote_permission");
+      expect(restored.systemPrompt?.match(/external_agent conversations/g) ?? []).toHaveLength(
+        coordinator === "true" ? 1 : 0,
+      );
     }
   });
   it("derives the runtime profile from the persisted role, preserving explicit configuration", () => {
