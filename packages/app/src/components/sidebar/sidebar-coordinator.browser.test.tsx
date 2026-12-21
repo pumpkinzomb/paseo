@@ -64,23 +64,6 @@ vi.mock("@/components/adaptive-modal-sheet", () => ({
   AdaptiveModalSheet: ({ children }: { children: ReactNode }) => <section>{children}</section>,
 }));
 vi.mock("@/components/ui/density-icon", () => ({ DensityIcon: () => null }));
-vi.mock("@/components/ui/press-highlight", () => ({
-  PressHighlight: ({
-    children,
-    onPress,
-    testID,
-    disabled,
-  }: {
-    children: ReactNode;
-    onPress: () => void;
-    testID: string;
-    disabled: boolean;
-  }) => (
-    <button type="button" data-testid={testID} disabled={disabled} onClick={onPress}>
-      {children}
-    </button>
-  ),
-}));
 vi.mock("@/components/ui/button", () => ({
   Button: ({
     children,
@@ -251,9 +234,19 @@ it("marks only the pinned conversation host without changing it when another hos
   expect(state.saved).toBe(pin);
   expect(state.open).not.toHaveBeenCalled();
 });
+it("shows the full host on hover without crowding the coordinator name", async () => {
+  state.hosts[0].label = "zombcat-home Pro";
+  mount();
+  await screen.findByText("Nova");
+  const button = screen.getByTestId("sidebar-coordinator");
+  expect(button.textContent).toBe("Nova");
+  fireEvent.mouseEnter(button);
+  expect(await screen.findByText("zombcat-home Pro")).toBeTruthy();
+});
 it("keeps the personal lead while its host is offline", async () => {
   state.connected = false;
   mount();
+  expect(await screen.findByText("projectLeads.disconnected")).toBeTruthy();
   fireEvent.click(await screen.findByText("Nova"));
   expect(state.saved).toBe(pin);
   expect(state.open).not.toHaveBeenCalled();

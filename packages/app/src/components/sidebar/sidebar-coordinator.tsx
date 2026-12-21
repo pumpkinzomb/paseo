@@ -25,6 +25,7 @@ import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
 import { Button } from "@/components/ui/button";
 import { DensityIcon } from "@/components/ui/density-icon";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useFetchQuery } from "@/data/query";
 import { cacheAssistantConversation } from "@/default-assistant/conversation";
@@ -484,6 +485,7 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: theme.fontWeight.medium,
   },
   alert: { color: theme.colors.destructive, fontWeight: "600" },
+  tooltipText: { fontSize: theme.fontSize.base, color: theme.colors.popoverForeground },
   detail: { maxWidth: "42%", color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   content: { padding: 16, gap: 16 },
@@ -567,25 +569,32 @@ function CoordinatorRow({
   const { t } = useTranslation();
   return (
     <View style={styles.row}>
-      <PressHighlight
-        testID="sidebar-coordinator"
-        accessibilityRole="button"
-        accessibilityLabel={name}
-        disabled={open.isPending || (!error && pin === undefined)}
-        onPress={enter}
-        style={styles.main}
-        highlightStyle={styles.hover}
-      >
-        <DensityIcon icon={Orbit} size="md" color="foreground" />
-        <Text numberOfLines={1} style={styles.name}>
-          {error ? t("common.actions.retry") : name}
-        </Text>
-        {pin && (
-          <Text numberOfLines={1} style={styles.detail}>
-            {connected ? hostName : t("projectLeads.disconnected")}
-          </Text>
-        )}
-      </PressHighlight>
+      <Tooltip delayDuration={300} enabledOnDesktop={Boolean(pin && hostName)}>
+        <TooltipTrigger asChild>
+          <PressHighlight
+            testID="sidebar-coordinator"
+            accessibilityRole="button"
+            accessibilityLabel={name}
+            disabled={open.isPending || (!error && pin === undefined)}
+            onPress={enter}
+            style={styles.main}
+            highlightStyle={styles.hover}
+          >
+            <DensityIcon icon={Orbit} size="md" color="foreground" />
+            <Text numberOfLines={1} style={styles.name}>
+              {error ? t("common.actions.retry") : name}
+            </Text>
+            {pin && !connected && (
+              <Text numberOfLines={1} style={styles.detail}>
+                {t("projectLeads.disconnected")}
+              </Text>
+            )}
+          </PressHighlight>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" align="start" offset={4}>
+          <Text style={styles.tooltipText}>{hostName}</Text>
+        </TooltipContent>
+      </Tooltip>
       {pin && (
         <PressHighlight
           accessibilityRole="button"
