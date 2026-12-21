@@ -21,20 +21,53 @@ func string(_ node: AXUIElement, _ key: String) -> String {
   return String(((attr(node, key) as? String) ?? "").prefix(120))
 }
 let conversationOnly = CommandLine.arguments.dropFirst().first == "--conversation"
+let duetHome = "https://claude.ai/messages"
+func documentURL(_ node: AXUIElement, _ key: String) -> String? {
+  let value = attr(node, key)
+  return (value as? URL)?.absoluteString ?? (value as? String)
+}
+func webDocument(_ win: AXUIElement) -> String? {
+  var stack = [win]
+  var urls = Set<String>()
+  for _ in 0..<128 {
+    guard let node = stack.popLast() else { break }
+    let role = string(node, kAXRoleAttribute)
+    if role == "AXWebArea" {
+      guard let url = documentURL(node, kAXURLAttribute) ?? documentURL(node, kAXDocumentAttribute) else { return nil }
+      urls.insert(url)
+      continue
+    }
+    // Never use arbitrary links from a sidebar or a message as the active address.
+    if role != "AXLink", let children = attr(node, kAXChildrenAttribute) as? [AXUIElement] {
+      stack.append(contentsOf: children.prefix(128).reversed())
+    }
+  }
+  guard stack.isEmpty, urls.count <= 1 else {return nil}
+  return urls.first ?? documentURL(win, kAXDocumentAttribute)
+}
 func chatAddress(_ win: AXUIElement) -> String? {
   var pid: pid_t = 0
   guard AXUIElementGetPid(win, &pid) == .success,
     let program = NSRunningApplication(processIdentifier: pid),
     let bundle = program.bundleIdentifier,
-    let document = attr(win, kAXDocumentAttribute) as? String,
-    let url = URL(string: document), url.scheme == "https"
+    ["com.anthropic.claudefordesktop", "com.openai.codex"].contains(bundle),
+    let document = webDocument(win),
+    let url = URL(string: document), url.scheme == "https", url.user == nil, url.password == nil,
+    url.port == nil, url.fragment == nil, url.query == nil
   else { return nil }
-  if (bundle == "com.anthropic.claudefordesktop" && url.host == "claude.ai")
-    || (bundle == "com.openai.codex" && url.host == "chatgpt.com")
-  {
+  if bundle == "com.anthropic.claudefordesktop" && url.host == "claude.ai" {
+    if document == duetHome + "/" { return duetHome }
     return document
   }
+  if bundle == "com.openai.codex" && url.host == "chatgpt.com" { return document }
   return nil
+}
+func duetEditor(_ node: AXUIElement) -> Bool {
+  let hints = [kAXDescriptionAttribute, kAXTitleAttribute, kAXPlaceholderValueAttribute]
+  return hints.contains { key in
+    let label = string(node,key).lowercased()
+    return label.contains("claude duet") && (label.contains("메시지") || label.contains("message"))
+  }
 }
 let globalControl = CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--desktop"
 func parentExecutable() -> URL? {
@@ -78,6 +111,12 @@ func windowList() -> [(AXUIElement, String)] {
   {
     let target = AXUIElementCreateApplication(program.processIdentifier)
     AXUIElementSetMessagingTimeout(target, 0.2)
+    if conversationOnly {
+      guard ["com.anthropic.claudefordesktop","com.openai.codex"].contains(program.bundleIdentifier ?? "") else {continue}
+      if program.bundleIdentifier == "com.anthropic.claudefordesktop" {
+        _ = AXUIElementSetAttributeValue(target, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+      }
+    }
     for win in attr(target, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
       let title = string(win, kAXTitleAttribute)
       if attr(win, kAXMinimizedAttribute) as? Bool == true { continue }
@@ -124,7 +163,7 @@ if globalControl {
       guard let doc = chatAddress(row.0) else { return false }
       switch target {
       case "dot": return doc.hasPrefix("https://chatgpt.com/dots/") && !doc.hasPrefix("https://chatgpt.com/dots/home")
-      case "duet": return doc.hasPrefix("https://claude.ai/duet")
+      case "duet": return doc == duetHome || doc.hasPrefix("https://claude.ai/duet")
       case "chatgpt": return doc.hasPrefix("https://chatgpt.com/c/")
       case "claude": return doc.hasPrefix("https://claude.ai/chat/")
       default: return target == nil
@@ -247,27 +286,29 @@ var refs = [String: Item]()
   static func collect() -> [Item] {
     guard valid(), let frame = bounds(window) else { end("대상 창이 변경되었습니다. 다시 선택해 주세요.") }
     var items = [Item]()
+    let personalDuet = boundChat == duetHome
     var pending = [window]
     let deadline = ProcessInfo.processInfo.systemUptime + 1.5
     for _ in 0..<600 {
-      guard let node = pending.popLast(), items.count < 100,
+      guard let node = pending.popLast(), items.count < (conversationOnly ? 200 : 100),
         ProcessInfo.processInfo.systemUptime < deadline
       else { break }
       let role = string(node, kAXRoleAttribute)
       if role == "AXTextField" || role == "AXTextArea"
         || string(node, kAXSubroleAttribute) == "AXSecureTextField"
       {
-        if role == "AXTextField" || role == "AXTextArea", emptyEditor(node),
+        if role == "AXTextField" || role == "AXTextArea", !personalDuet || duetEditor(node), emptyEditor(node),
           let rect = bounds(node), !rect.isEmpty, frame.contains(rect)
         {
           let hint = string(node, kAXPlaceholderValueAttribute)
           items.append(
-            Item(node: node, role: role, text: hint.isEmpty ? "빈 입력란" : hint, rect: rect))
+            Item(node: node, role: personalDuet ? "AXTextArea" : role, text: hint.isEmpty ? "빈 입력란" : hint, rect: rect))
         }
         continue
       }
       if let children = attr(node, kAXChildrenAttribute) as? [AXUIElement] {
-        pending.append(contentsOf: children.prefix(200).reversed())
+        if personalDuet { pending.append(contentsOf: children.suffix(200)) }
+        else {pending.append(contentsOf: children.prefix(200).reversed())}
       }
       let title = string(node, kAXTitleAttribute)
       let text =
@@ -279,6 +320,7 @@ var refs = [String: Item]()
         items.append(Item(node: node, role: role, text: text, rect: rect))
       }
     }
+    if personalDuet {items.reverse()}
     return items
   }
   static func pressable(_ item: Item) -> Bool {
@@ -380,6 +422,7 @@ var refs = [String: Item]()
       if action == "press" {
         guard let (field, expected) = draft,
           (attr(field, kAXValueAttribute) as? String) == expected,
+          boundChat != duetHome || duetEditor(field),
           let parent = attr(field, kAXWindowAttribute), CFEqual(parent, window)
         else { end("작성된 메시지가 달라졌습니다.") }
         draft = nil
@@ -390,7 +433,7 @@ var refs = [String: Item]()
       {
         end("대화 전송 버튼만 허용됩니다.")
       }
-      if action == "fill" && item.role != "AXTextArea" { end("대화 입력란을 확인할 수 없습니다.") }
+      if action == "fill" && (item.role != "AXTextArea" || (boundChat == duetHome && !duetEditor(item.node))) { end("대화 입력란을 확인할 수 없습니다.") }
     }
     if action == "point" {
       let r = item.rect

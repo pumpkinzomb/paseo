@@ -7,6 +7,7 @@ import { createTempDir } from "../../../test-utils/temp-dir.js";
 test.each([
   ["dot", "https://chatgpt.com/dots/dot_12345678"],
   ["duet", "https://claude.ai/duet/chan_12345678"],
+  ["duet", "https://claude.ai/messages"],
   ["chatgpt", "https://chatgpt.com/c/123456789"],
   ["claude", "https://claude.ai/chat/" + randomUUID()],
 ])(
@@ -75,3 +76,17 @@ test.each([
     expect(presses).toBe(1);
   },
 );
+
+test("the personal Duet screen excludes pages, groups, tasks and navigation links", async () => {
+  const { nativeSite, site } = await import("./conversations.js");
+  expect(nativeSite("https://claude.ai/messages/")).toBe("duet");
+  expect(site("https://claude.ai/messages")).toBeUndefined();
+  for (const suffix of [
+    "?pane=tasks&full=on",
+    "?task=123",
+    "/get-the-app",
+    "/chan_shared",
+    "#other",
+  ])
+    expect(nativeSite("https://claude.ai/messages" + suffix)).toBeUndefined();
+});

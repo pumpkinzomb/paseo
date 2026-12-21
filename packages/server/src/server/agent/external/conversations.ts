@@ -174,10 +174,15 @@ async function webAction(ctx: ConversationContext, c: Choice, message?: string) 
     .parse(JSON.parse(result.result.resultJson));
 }
 
+export function nativeSite(url: string) {
+  return url === "https://claude.ai/messages" || url === "https://claude.ai/messages/"
+    ? "duet"
+    : site(url);
+}
 async function nativeChoices(ctx?: ConversationContext): Promise<Choice[]> {
   const list = (await ctx?.native?.list()) ?? [];
   return list.flatMap((item) => {
-    const provider = site(item.address);
+    const provider = nativeSite(item.address);
     return provider
       ? [{ provider, ...item, native: true, browserId: "native:" + item.address }]
       : [];
@@ -216,16 +221,16 @@ export async function conversationAction(
     if (!ctx.native) throw Error("Native Mac app connection unavailable");
     const target = input.nativeApp;
     const address = await ctx.native.connect(
-      (url) => (target ? site(url) === target : !!site(url)),
+      (url) => (target ? nativeSite(url) === target : !!nativeSite(url)),
       active,
       target,
     );
     return {
       connected: true,
-      provider: site(address),
+      provider: nativeSite(address),
       conversationId: idFor({
         address,
-        provider: site(address)!,
+        provider: nativeSite(address)!,
         title: "",
         native: true,
         browserId: "native:" + address,
