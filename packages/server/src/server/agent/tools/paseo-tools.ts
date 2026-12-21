@@ -1,3 +1,4 @@
+import { connectedPermissions } from "./connected-permissions.js";
 import {
   COMPACTION_KEY,
   compactionSetting,
@@ -8791,25 +8792,36 @@ function createToolCatalog(
     ];
   }
 
+  async function listManagedHostPermissions(signal?: AbortSignal) {
+    const hosts = (await canManageSessions()) ? options.hosts?.() : undefined;
+    if (!hosts) return { rows: [], unavailable: [] };
+    const remote = await connectedPermissions(hosts, signal);
+    if (!(await canManageSessions()))
+      throw new PaseoToolInputError("Session management role changed.");
+    return remote;
+  }
+
   registerTool(
     "list_pending_permissions",
     {
       title: "List pending permissions",
       description:
-        "Leads and the coordinator can list requests across projects without reporting links. Other callers see eligible assigned and delegated requests. Codex requests marked owner_only are visible for tracking but must be resolved on the owner card.",
+        "Leads and the coordinator also see connected hosts. Check unavailableHosts before claiming the queue is empty. manager_once means the Lead can decide each new shell request independently. For every remote request inspect get_agent_status first and pass the exact serverId to review_remote_permission. Other callers see eligible assigned and delegated requests. Codex requests marked owner_only are visible for tracking but must be resolved on the owner card.",
       inputSchema: {},
       outputSchema: {
+        unavailableHosts: z.array(z.string()).optional(),
         permissions: z.array(
           z.object({
+            serverId: z.string().optional(),
             agentId: z.string(),
             status: AgentStatusEnum,
             request: AgentPermissionRequestPayloadSchema,
-            reviewScope: z.literal("owner_only").optional(),
+            reviewScope: z.enum(["owner_only", "check_on_host", "manager_once"]).optional(),
           }),
         ),
       },
     },
-    async () => {
+    async (_, context) => {
       const permissions = [];
       for (const candidate of agentManager.listAgents()) {
         if (!candidate.pendingPermissions.size || candidate.id === callerAgentId) continue;
@@ -8827,7 +8839,15 @@ function createToolCatalog(
           const live = target.pendingPermissions.get(request.id);
           if (!legacy) {
             const verified = await reviewedProjectGit(live, target, options.workspaceRegistry);
-            if (!delegatedToolDecision(live, target.currentModeId, "allow", verified)) {
+            if (
+              !delegatedToolDecision(
+                live,
+                target.currentModeId,
+                "allow",
+                verified,
+                await canManageSessions(),
+              )
+            ) {
               permissions.push(...ownerOnlySummary(target, request.id, payload.status));
               continue;
             }
@@ -8852,9 +8872,15 @@ function createToolCatalog(
           });
         }
       }
+      const remote = await listManagedHostPermissions(context.signal);
+      permissions.push(...remote.rows);
+      const unavailableHosts = remote.unavailable;
       return {
         content: [],
-        structuredContent: ensureValidJson({ permissions }),
+        structuredContent: ensureValidJson({
+          permissions,
+          ...(unavailableHosts.length ? { unavailableHosts } : {}),
+        }),
       };
     },
   );
@@ -8892,13 +8918,21 @@ function createToolCatalog(
       if (!previous) throw unavailableLocalReview();
       const verified = await reviewedProjectGit(pending, previous, options.workspaceRegistry);
       const target = await reviewTarget(agentId);
+      const management = await canManageSessions();
       if (
         !target ||
         target.session !== previous.session ||
-        target.pendingPermissions.get(requestId) !== pending
+        target.pendingPermissions.get(requestId) !== pending ||
+        agentManager.getAgent(agentId)?.session !== target.session
       )
         throw unavailableLocalReview();
-      const response = delegatedToolDecision(pending, target.currentModeId, decision, verified);
+      const response = delegatedToolDecision(
+        pending,
+        target.currentModeId,
+        decision,
+        verified,
+        management,
+      );
       if (!response) throw unavailableLocalReview();
       await respondToAgentPermission({
         agentManager,
@@ -8915,7 +8949,7 @@ function createToolCatalog(
     {
       title: "Review a delegated permission request",
       description:
-        "Resolve one live request within the owner's project delegation, including workers created by a local owner-linked Lead, or an already authorized request from that Lead. Use list_pending_permissions for exact IDs. Omit serverId for this host. Never changes mode or input.",
+        "Leads and coordinators can review a live Codex shell command once across projects. Inspect the exact command and cwd before deciding. Additional permission grants stay owner-only. Other callers require an existing delegation. Use list_pending_permissions for exact IDs. Omit serverId for this host. Never changes mode or input.",
       inputSchema: z
         .object({
           serverId: z.string().min(1).optional(),

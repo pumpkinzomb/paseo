@@ -1,3 +1,4 @@
+import { delegatedToolDecision } from "../tools/project-tool-access.js";
 import { createProviderImageStore } from "./provider-image-output.js";
 import { codexLeadRuntimePaths } from "./codex/lead-runtime.js";
 import { describe, expect, test, vi } from "vitest";
@@ -3649,7 +3650,7 @@ describe("Codex app-server provider", () => {
       threadId: "thread-1",
       turnId: "turn-1",
       command: "git restore README.md",
-      cwd: "/workspace/project",
+      cwd: "/workspace/project/web",
       reason: "requires escalated permissions",
     });
 
@@ -3663,7 +3664,7 @@ describe("Codex app-server provider", () => {
       description: "requires escalated permissions",
       input: {
         command: "git restore README.md",
-        cwd: "/workspace/project",
+        cwd: "/workspace/project/web",
       },
       metadata: {
         itemId: "exec-approval-1",
@@ -3672,6 +3673,16 @@ describe("Codex app-server provider", () => {
       },
     });
 
+    const live = permissionEvent.request;
+    expect(live.metadata?.nekoCommandReview).toBe("manager_once");
+    expect(delegatedToolDecision(live, "project-write", "allow", undefined, true)).toEqual({
+      behavior: "allow",
+    });
+    expect(
+      delegatedToolDecision({ ...live }, "project-write", "allow", undefined, true),
+    ).toBeUndefined();
+    expect(delegatedToolDecision(live, "project-write", "allow")).toBeUndefined();
+    expect(delegatedToolDecision(live, "read-only", "allow", undefined, true)).toBeUndefined();
     await session.respondToPermission(permissionEvent.request.id, { behavior: "allow" });
 
     await expect(appServer.waitForCommandApprovalDecision("exec-approval-1")).resolves.toEqual({

@@ -10149,6 +10149,7 @@ export class Session {
       (!lead.management &&
         !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId)) ||
       !pending ||
+      pending !== checked ||
       !["tool", "plan"].includes(pending.kind)
     )
       throw new Error("This exact request is no longer available for delegated review.");
@@ -10157,6 +10158,7 @@ export class Session {
       current.currentModeId,
       response.behavior,
       verified,
+      lead.management,
     );
     if (!decision) throw new Error("This action is outside the project's delegated review scope.");
     return decision;

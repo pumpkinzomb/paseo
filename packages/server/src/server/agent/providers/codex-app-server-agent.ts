@@ -9340,13 +9340,15 @@ export class CodexAppServerAgentSession implements AgentSession {
       },
     };
     if (
-      this.currentMode === "project-write" &&
+      this.currentMode !== "read-only" &&
       parsed.cwd &&
-      parsed.cwd === this.config.cwd &&
       parsed.command &&
       !hasExtraCommandScope(params)
-    )
+    ) {
       recordProjectCommand(request, parsed.cwd, parsed.command);
+      // A display hint only. Decisions require the original registered callback.
+      request.metadata = { ...request.metadata, nekoCommandReview: "manager_once" };
+    }
     this.pendingPermissions.set(requestId, request);
     this.emitEvent({ type: "permission_requested", provider: CODEX_PROVIDER, request });
     return new Promise((resolve) => {

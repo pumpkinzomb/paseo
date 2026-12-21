@@ -14,6 +14,18 @@ export function recordProjectCommand(
   if (request.name === "CodexBash" && request.kind === "tool" && request.provider === "codex")
     native.set(request, { cwd, command });
 }
+// Only a live adapter callback can authorize a single command. Never trust wire metadata.
+export function isNativeCommand(request: AgentPermissionRequest) {
+  const recorded = native.get(request);
+  return Boolean(
+    recorded &&
+    request.provider === "codex" &&
+    request.kind === "tool" &&
+    request.name === "CodexBash" &&
+    recorded.cwd === request.input?.cwd &&
+    recorded.command === request.input?.command,
+  );
+}
 function eligibleFiles(output: string) {
   const paths = output.split("\0").filter(Boolean);
   return (

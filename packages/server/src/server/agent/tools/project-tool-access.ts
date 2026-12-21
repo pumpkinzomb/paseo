@@ -1,3 +1,4 @@
+import { isNativeCommand } from "./project-git-review.js";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { isActiveProjectAgent } from "@getpaseo/protocol/project-lead-links";
 import type { ManagedAgent } from "../agent-manager.js";
@@ -114,6 +115,7 @@ export function delegatedToolDecision(
   mode: ManagedAgent["currentModeId"],
   behavior: "allow" | "deny",
   verifiedGit?: AgentPermissionRequest,
+  management = false,
 ): AgentPermissionResponse | undefined {
   if (
     !request ||
@@ -127,6 +129,7 @@ export function delegatedToolDecision(
   }
   if (
     behavior === "deny" ||
+    (management && mode !== "read-only" && isNativeCommand(request)) ||
     (mode === PROJECT_WORKER_MODE && verifiedGit === request) ||
     isRuntimePaseoDelegablePermission(request)
   )
