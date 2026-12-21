@@ -1,6 +1,8 @@
 // Exact post-Apply publication operator. It never runs Apply and never removes
 // the live installation or pinned recovery bundles. An absent or ambiguous receipt leaves scratch intact.
 import { retireExpiredLocalBuilds } from "./retire-expired-local-builds.mjs";
+import { verificationSpool } from "./owned-verification-extract.mjs";
+import { retireIncompatibleRenderers } from "./retire-incompatible-renderers.mjs";
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import { execFile } from "node:child_process";
@@ -201,6 +203,11 @@ export async function resumePublishedBuild(producer, root, row) {
   return finalizeUnderLease({ token, digest: plan.id.sha256, attemptId }, producer, root);
 }
 
+// Apple submission creates an empty verification root before enrollment.
+export function hasEnrollment(root, token) {
+  return exists(path.join(root, verificationSpool, token, "owned-extract.json"));
+}
+
 async function finalizeUnderLease(request, producer, root) {
   const { token, digest, attemptId } = managedApplyBundle(request);
   if (process.platform !== "darwin") throw Error("Native macOS maintenance required");
@@ -271,7 +278,7 @@ async function finalizeUnderLease(request, producer, root) {
       const args = { root, updaterRoot: verificationRoot, attemptId, expectedToken: token };
       const verify = () => managedReviewInputs(args);
       if (!(await exists(referenceFile))) {
-        if (!(await exists(verificationRoot)))
+        if (!(await hasEnrollment(verificationRoot, token)))
           await enrollManagedVerificationExtract({ root, attemptId, expectedToken: token });
         const input = await verify();
         await authorize();
@@ -393,6 +400,13 @@ async function finalizeUnderLease(request, producer, root) {
     console.error("Local release cleanup", JSON.stringify(cleanup));
   } catch (error) {
     console.error("Local release cleanup deferred", error.message);
+  }
+  try {
+    await assertCurrent();
+    const versions = retireIncompatibleRenderers("book", true);
+    if (versions.length) console.error("Retired incompatible renderers", versions);
+  } catch (error) {
+    console.error("Renderer cleanup deferred", error.message);
   }
   return result;
 }

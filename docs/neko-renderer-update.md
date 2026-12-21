@@ -81,3 +81,17 @@ exact daemon supervisor and worker identities, an open PTY and output sequence, 
 agent turn and a registered monitor across a UI update; prove that the new renderer
 appears and the update is visible in Help. Then exercise a failing UI boot and a mixed
 UI+daemon build. No tests in this pass exercise an installed UI switch.
+
+### Full macOS deployment cleanup
+
+After a healthy full update, run the managed MacBook finalizer. It checks the enrollment
+receipt even if notarization already created a verification directory. On a Mac mini
+deployment, run `bash scripts/signing/finish-mini.sh` from the deployment Mac after
+restoring services. Both operators use the same local renderer retirement code. They
+inspect only renderer artifacts, skip pending trials and compatible runtimes, and verify
+the signed tree against its approval before removing unused older payloads. A stale
+generation record for a different runtime cannot activate the old app. Keep the receipts.
+
+Check the retired app and transfer ZIP separately on each host. A terminal worker can
+survive a daemon restart. Verify service health on the new worker before retiring its
+predecessor. Recheck remaining app bundles and ZIPs and report any deferred cleanup.
