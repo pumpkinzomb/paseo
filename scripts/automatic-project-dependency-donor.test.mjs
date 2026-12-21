@@ -173,3 +173,18 @@ test("builds a real offline pnpm workspace donor with its linked workspace packa
   const link = path.join(f.source, "node_modules", "@fixture", "shared");
   assert.equal(await fs.realpath(link), path.join(f.source, "packages", "shared"));
 });
+
+test("distinguishes independent nested pnpm projects from an unavailable worker scope", async (t) => {
+  const f = await fixture(t);
+  await fs.unlink(path.join(f.source, "package.json"));
+  for (const name of ["app", "other"]) {
+    const dir = path.join(f.source, "projects", name);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'");
+  }
+  f.commit();
+  await assert.rejects(
+    automaticProjectDependencyDonor(f, { install: () => assert.fail() }),
+    /Nested pnpm projects detected/,
+  );
+});

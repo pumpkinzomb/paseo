@@ -1,3 +1,4 @@
+import { managementRecord } from "./agent/session-role.js";
 import {
   RemoteWorkspaceTaskOutcomes,
   verifyRemoteOutcomeWorker,
@@ -36,7 +37,6 @@ import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { ensureAgentLoaded, loadAgentHistory } from "./agent/agent-loading.js";
 import { writeUploadedImage } from "./file-upload/index.js";
 import { defaultAssistantSelection } from "./default-assistant/index.js";
-import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import {
   inspectDelegatedWorkspaceFiles,
   resolvePinnedWorkspace,
@@ -1937,9 +1937,7 @@ export class VoiceAssistantWebSocketServer {
             this.connectionLifecycle === "accepting" &&
             !!agent &&
             !agent.owner &&
-            (isPersonalMemoryLead(this.paseoHome, agent) ||
-              isIndependentLead(agent) ||
-              agent.metadata["paseo.coordination-role"] === "lead")
+            managementRecord(agent)
           );
         };
         if (active())
@@ -4322,7 +4320,7 @@ export class VoiceAssistantWebSocketServer {
             stored.archivedAt ||
             !lead ||
             lead.owner ||
-            !isIndependentLead(lead) ||
+            !managementRecord(lead) ||
             lead.workspaceId !== request.workspaceId
           )
             throw denied;

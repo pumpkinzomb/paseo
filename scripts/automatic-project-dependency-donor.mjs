@@ -50,6 +50,15 @@ export async function frozenAutomaticDependencyInputs(source) {
   const listed = (await git("ls-files", "-z")).split("\0").filter(Boolean);
   const pnpm = listed.includes("pnpm-lock.yaml") && listed.includes("pnpm-workspace.yaml");
   if (
+    !pnpm &&
+    !listed.includes("package.json") &&
+    listed.some((name) => name.endsWith("/pnpm-lock.yaml"))
+  ) {
+    throw unsupported(
+      "Nested pnpm projects detected. Select the relevant tracked package directory in this task and use its pinned pnpm with install --offline --frozen-lockfile --ignore-scripts --ignore-pnpmfile. Verify imports there. Do not retry root setup or install every project.",
+    );
+  }
+  if (
     listed.some((name) => /(^|\/)(yarn\.lock|bun\.lockb?|\.?pnpmfile\.[^/]+)$/.test(name)) ||
     (!pnpm &&
       listed.some((name) => /(^|\/)(pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc)$/.test(name)))
@@ -77,11 +86,16 @@ export async function frozenAutomaticDependencyInputs(source) {
     verifyFrozenPnpmOptions(contents);
     return { inputs, revision, contents, files, manager: "pnpm" };
   }
+  verifyFrozenNpmOptions(contents);
+  return { inputs, revision, contents, files, manager: "npm" };
+}
+
+function verifyFrozenNpmOptions(contents) {
   const manifest = JSON.parse(contents["package.json"]);
   const lock = JSON.parse(contents["package-lock.json"]);
   if (
     manifest.workspaces ||
-    (manifest.packageManager && !/^npm@/.test(manifest.packageManager)) ||
+    (manifest.packageManager && !String(manifest.packageManager).startsWith("npm@")) ||
     lock.lockfileVersion !== 3 ||
     !lock.packages ||
     typeof lock.packages !== "object"
@@ -93,7 +107,7 @@ export async function frozenAutomaticDependencyInputs(source) {
       !name.startsWith("node_modules/") ||
       pkg.link ||
       typeof pkg.resolved !== "string" ||
-      !/^https:\/\/registry\.npmjs\.org\//.test(pkg.resolved) ||
+      !pkg.resolved.startsWith("https://registry.npmjs.org/") ||
       typeof pkg.integrity !== "string" ||
       !/^sha(?:512|384|256)-[A-Za-z0-9+/=]+$/.test(pkg.integrity)
     )
@@ -101,54 +115,14 @@ export async function frozenAutomaticDependencyInputs(source) {
         "Automatic preparation only accepts integrity-pinned packages from the public npm registry.",
       );
   }
-  return { inputs, revision, contents, files, manager: "npm" };
 }
 
 function verifyFrozenPnpmOptions(contents) {
   const packageManager = JSON.parse(contents["package.json"]).packageManager;
   if (!/^pnpm@\d+\.\d+\.\d+$/u.test(packageManager ?? "") || contents["package-lock.json"])
     throw unsupported("Automatic pnpm preparation needs one pinned pnpm lockfile.");
-  for (const [name, value] of Object.entries(contents)) {
-    if (!/(^|\/)\.npmrc$/u.test(name)) continue;
-    const root = name === ".npmrc" && /^\s*(?:save-exact=true)?\s*$/u.test(value);
-    const appExample =
-      name === "packages/app/gpui/.npmrc" &&
-      value
-        .split(/\r?\n/u)
-        .every(
-          (line) =>
-            !line.trim() ||
-            line.trim().startsWith("#") ||
-            ["workspaces=false", "legacy-peer-deps=true", "install-links=true"].includes(
-              line.trim(),
-            ),
-        );
-    if (!root && !appExample)
-      throw unsupported("Automatic pnpm preparation does not accept custom npm configuration.");
-  }
-  // Limit automatic setup to declarative workspace configurations. Unknown
-  // options and executable pnpm hooks still require a reviewed explicit donor.
-  const allowed = new Set([
-    "packages",
-    "nodeLinker",
-    "overrides",
-    "onlyBuiltDependencies",
-    "patchedDependencies",
-  ]);
-  const settings = new Map();
-  for (const line of contents["pnpm-workspace.yaml"].split(/\r?\n/u)) {
-    if (!line.trim() || line.startsWith("#")) continue;
-    const match = /^([A-Za-z]+):\s*(.+)$/u.exec(line);
-    if (!match || !allowed.has(match[1]) || settings.has(match[1]))
-      throw unsupported("Unsupported automatic pnpm workspace configuration.");
-    let value;
-    try {
-      value = JSON.parse(match[2]);
-    } catch {
-      throw unsupported("Use a reviewed donor for nonliteral pnpm workspace settings.");
-    }
-    settings.set(match[1], value);
-  }
+  verifyNpmConfig(contents);
+  const settings = readWorkspaceSettings(contents);
   if (
     !Array.isArray(settings.get("packages")) ||
     settings
@@ -179,6 +153,54 @@ function verifyFrozenPnpmOptions(contents) {
     throw unsupported(
       "Automatic preparation needs the standard pnpm lock graph without external source inputs.",
     );
+}
+
+function verifyNpmConfig(contents) {
+  for (const [name, value] of Object.entries(contents)) {
+    if (!/(^|\/)\.npmrc$/u.test(name)) continue;
+    const root = name === ".npmrc" && /^\s*(?:save-exact=true)?\s*$/u.test(value);
+    const appExample =
+      name === "packages/app/gpui/.npmrc" &&
+      value
+        .split(/\r?\n/u)
+        .every(
+          (line) =>
+            !line.trim() ||
+            line.trim().startsWith("#") ||
+            ["workspaces=false", "legacy-peer-deps=true", "install-links=true"].includes(
+              line.trim(),
+            ),
+        );
+    if (!root && !appExample)
+      throw unsupported("Automatic pnpm preparation does not accept custom npm configuration.");
+  }
+}
+
+function readWorkspaceSettings(contents) {
+  // Limit automatic setup to declarative workspace configurations. Unknown
+  // options and executable pnpm hooks still require a reviewed explicit donor.
+  const allowed = new Set([
+    "packages",
+    "nodeLinker",
+    "overrides",
+    "onlyBuiltDependencies",
+    "patchedDependencies",
+  ]);
+  const settings = new Map();
+  for (const line of contents["pnpm-workspace.yaml"].split(/\r?\n/u)) {
+    if (!line.trim() || line.startsWith("#")) continue;
+    const match = /^([A-Za-z]+):\s*(.+)$/u.exec(line);
+    if (!match || !allowed.has(match[1]) || settings.has(match[1]))
+      throw unsupported("Unsupported automatic pnpm workspace configuration.");
+    let value;
+    try {
+      value = JSON.parse(match[2]);
+    } catch {
+      throw unsupported("Use a reviewed donor for nonliteral pnpm workspace settings.");
+    }
+    settings.set(match[1], value);
+  }
+  return settings;
 }
 
 /** pnpm's hoisted layout can leave redundant nested .bin aliases to packages

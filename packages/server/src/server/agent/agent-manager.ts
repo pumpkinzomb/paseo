@@ -1,3 +1,4 @@
+import { managementRecord } from "./session-role.js";
 import { defaultAssistantSelection } from "../default-assistant/index.js";
 import { isNotificationOnlyPrompt } from "./agent-messages/envelope.js";
 import { promptAddressingAudience } from "./agent-messages/envelope.js";
@@ -1422,8 +1423,7 @@ function isEligibleHandoffRecord(
 }
 
 function hasHandoffLeadRole(record: StoredAgentRecord) {
-  const role = record.metadata["paseo.coordination-role"];
-  return role === "lead" || (role !== "worker" && isIndependentLead(record));
+  return managementRecord(record);
 }
 
 function detachedAgentLabelPatch(labels: Record<string, string>): AgentLabelPatch {
@@ -6141,7 +6141,7 @@ export class AgentManager {
       ),
     );
     return records.flatMap((record) => {
-      if (!record || !isIndependentLead(record)) return [];
+      if (!record || !managementRecord(record)) return [];
       const live = this.agents.get(record.id);
       return [
         {
@@ -6166,9 +6166,7 @@ export class AgentManager {
       coordinator.archivedAt
     )
       return [];
-    const roleOf = (record: StoredAgentRecord) =>
-      record.metadata["paseo.coordination-role"] ?? (isIndependentLead(record) ? "lead" : "worker");
-    if (roleOf(coordinator) !== "lead") return [];
+    if (!managementRecord(coordinator)) return [];
     const linkedIds = new Set(readProjectLeadIds(coordinator.metadata[PROJECT_LEAD_LINKS_KEY]));
     const records = await registry.listActive({ includeArchived: false });
     return records.flatMap((record) => {
@@ -6179,7 +6177,7 @@ export class AgentManager {
         record.internal ||
         record.background ||
         record.archivedAt ||
-        roleOf(record) !== "lead"
+        !managementRecord(record)
       )
         return [];
       // Coordination discovery uses existing links and direct same-host children.
@@ -6437,8 +6435,7 @@ export class AgentManager {
   hasOwnerHandoffReadReview(workerId: string, leadId: string, serverId: string): boolean {
     const worker = this.agents.get(workerId);
     const lead = this.agents.get(leadId);
-    if (!worker?.session || !lead?.session || lead.metadata["paseo.coordination-role"] !== "lead")
-      return false;
+    if (!worker?.session || !lead?.session || !managementRecord(lead)) return false;
     const proof = this.workerHandoffReview.get(worker.session);
     return Boolean(
       proof &&
@@ -10331,7 +10328,7 @@ export class AgentManager {
   ) {
     const managed = await canManage?.();
     const lead = this.getAgent(callerId);
-    if (!lead || lead.owner || !(managed ?? isIndependentLead(lead)))
+    if (!lead || lead.owner || !(managed ?? managementRecord(lead)))
       throw new Error("Worker inventory requires the authenticated owning Lead.");
     const inventory = await this.requireRegistry().listAll();
     const byId = new Map(inventory.map((record) => [record.id, record]));
@@ -10458,7 +10455,7 @@ export class AgentManager {
         const managed = workerCleanup.kind === "owned" && (await workerCleanup.canManage?.());
         const lead = workerCleanup.kind === "owned" ? this.getAgent(workerCleanup.callerId) : null;
         if (workerCleanup.kind === "owned") {
-          if (!lead || lead.owner || !(managed ?? isIndependentLead(lead)))
+          if (!lead || lead.owner || !(managed ?? managementRecord(lead)))
             throw new Error(
               "Permanent worker deletion requires current management or verified ownership.",
             );

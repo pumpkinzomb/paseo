@@ -1,3 +1,4 @@
+import { managementRecord } from "./agent/session-role.js";
 import { recallTerms, searchLocal } from "./agent/linked-memory.js";
 import { linkedSearch } from "./connected-hosts/memory-search.js";
 import { manageExternalAgents } from "./agent/external/registry.js";
@@ -5058,7 +5059,7 @@ export class Session {
         recipient.owner ||
         recipient.background ||
         record?.archivedAt ||
-        !isIndependentLead(recipient)
+        !managementRecord(recipient)
       )
         throw Error("No active independent Lead for this inbox");
     };
@@ -10085,7 +10086,7 @@ export class Session {
       caller.serverId !== this.serverId &&
       agent.id !== caller.leadId &&
       isActiveProjectAgent(agent) &&
-      (caller.management || !isIndependentLead(agent)),
+      (caller.management || !managementRecord(agent)),
     );
   }
 
@@ -10132,7 +10133,7 @@ export class Session {
       target.background ||
       target.owner ||
       target.labels?.["neko.coordinator"] === "true" ||
-      (!management && isIndependentLead(target)) ||
+      (!management && managementRecord(target)) ||
       live?.lifecycle === "running" ||
       live?.lifecycle === "initializing" ||
       live?.pendingPermissions.size
@@ -10214,7 +10215,7 @@ export class Session {
     const root = await this.agentStorage.get(linkedRoot.agentId);
     if (
       !root ||
-      !isIndependentLead(root) ||
+      !managementRecord(root) ||
       root.workspaceId !== linkedRoot.workspaceId ||
       !this.serverId ||
       !workspace
@@ -10403,7 +10404,7 @@ export class Session {
         manager?.workspaceId && (await this.workspaceRegistry.get(manager.workspaceId));
       if (
         !manager ||
-        !isIndependentLead(manager) ||
+        !managementRecord(manager) ||
         !sourceWorkspace ||
         sourceWorkspace.archivedAt !== null ||
         sourceWorkspace.untrustedSource ||
@@ -13746,18 +13747,29 @@ export class Session {
   }
 
   /** The target is resolved on this host. No caller-supplied checkout path. */
-  public ensureTaskDependencies(callerAgentId: string, signal?: AbortSignal) {
+  public ensureTaskDependencies(targetAgentId: string, signal?: AbortSignal) {
+    // After restart a registered worker may have no provider runtime. Resolve the
+    // target without waking it, and refresh its binding outside registry locks.
+    let storedTarget: Awaited<ReturnType<AgentStorage["get"]>> = null;
     return ensureAutonomousTaskDependencies({
       serverId: this.serverId ?? "",
       registry: this.workspaceRegistry,
       runtime: this.workspaceSetupRuntime,
       recipeAuthority: (record) => this.taskRecipeAuthority(record, true),
       signal,
+      refreshScope: async () => {
+        const live = this.agentManager.getAgent(targetAgentId);
+        storedTarget =
+          !live || live.lifecycle === "closed" ? await this.agentStorage.get(targetAgentId) : null;
+      },
       scope: () => {
-        const caller = this.agentManager.getAgent(callerAgentId);
-        if (!caller?.workspaceId || !isActiveProjectAgent(caller) || caller.lifecycle === "closed")
+        const live = this.agentManager.getAgent(targetAgentId);
+        if (live && !isActiveProjectAgent(live)) return null;
+        const target = !live || live.lifecycle === "closed" ? storedTarget : live;
+        if (!target?.workspaceId || !isActiveProjectAgent(target)) return null;
+        if (live && (live.workspaceId !== target.workspaceId || live.cwd !== target.cwd))
           return null;
-        return { workspaceId: caller.workspaceId, cwd: caller.cwd };
+        return { workspaceId: target.workspaceId, cwd: target.cwd };
       },
       admit: (workspaceId) =>
         this.agentManager.taskFinalizationGate.admitAutonomousSetup(workspaceId),
@@ -15882,12 +15894,7 @@ export class Session {
     const agent = await this.agentStorage.get(agentId);
     if (!agent || agent.owner || agent.internal || agent.background || agent.archivedAt) return;
     const personal = isPersonalMemoryLead(this.paseoHome, agent);
-    if (
-      !personal &&
-      !isIndependentLead(agent) &&
-      agent.metadata["paseo.coordination-role"] !== "lead"
-    )
-      return;
+    if (!managementRecord(agent)) return;
     const ids = await defaultAssistantSelection(
       this.agentManager,
       this.paseoHome,
@@ -16160,7 +16167,7 @@ export class Session {
               !lead ||
               lead.internal ||
               lead.owner ||
-              !isIndependentLead(lead)
+              !managementRecord(lead)
             )
               throw Error("소유자가 연결된 독립 리드 채팅에서만 원격 프로젝트를 만들 수 있어.");
           };
@@ -16487,7 +16494,7 @@ export class Session {
             lead?.provider === "cursor" &&
             !lead.owner &&
             !lead.internal &&
-            isIndependentLead(lead)
+            managementRecord(lead)
           ) {
             const registeredProjects = await this.projectRegistry.list();
             const projects = registeredProjects.filter((record) => record.archivedAt === null);

@@ -501,6 +501,74 @@ test.each(
       });
       expect(foreignArgs.isError).toBe(true);
       await expect(access(join(child.cwd, ".managed-dependencies.json"))).rejects.toThrow();
+      // Exercise the real origin MCP, host directory, destination RPC, registry and disk setup.
+      const originBindings = new Map<string, AgentSessionConfig>();
+      const origin = await createTestPaseoDaemon({
+        agentClients: createTestAgentClients({
+          supportsMcpServers: true,
+          beforeCreateSession: async (config) => {
+            const route = config.mcpServers?.paseo;
+            if (route?.type === "http" && route.headers?.Authorization)
+              originBindings.set(route.headers.Authorization, config);
+          },
+        }),
+      });
+      const remote = new DaemonClient({ url: "ws://127.0.0.1:" + origin.port + "/ws" });
+      const { createPaseoApi } = await import("@getpaseo/client");
+      const api = createPaseoApi(remote);
+      const cross = new Client({ name: "remote-dependencies", version: "1" });
+      afterDependencyCase(async () => {
+        await cross.close();
+        await api.dispose();
+        await remote.close();
+        await origin.close();
+      });
+      await remote.connect();
+      await api.hosts.add({ connection: "127.0.0.1:" + daemon.port });
+      await expect
+        .poll(async () => (await api.hosts.list()).hosts[0]?.status, { timeout: 15000 })
+        .toBe("online");
+      const caller = (await remote.ensureDefaultAssistant()).agent!;
+      if (mode === "automatic")
+        await remote.updateAgent(caller.id, { labels: { "neko.coordinator": "true" } });
+      await remote.sendMessage(caller.id, "Initialize remote manager");
+      const config = () =>
+        originBindings.get("Bearer " + origin.daemon.agentManager.getAgentMcpToken(caller.id));
+      await expect.poll(config, { timeout: 10000 }).toBeDefined();
+      await connectLead(cross, config());
+      const crossSetup = () =>
+        cross.callTool({
+          name: "ensure_task_dependencies",
+          arguments: { agentId: child.agentId, serverId: daemon.daemon.getServerId() },
+        });
+      const checkColdTarget = async () => {
+        const manager = daemon.daemon.agentManager;
+        const original = manager.getAgent.bind(manager);
+        const target = original(child.agentId)!;
+        for (const cold of [null, { ...target, lifecycle: "closed" as const }]) {
+          const spy = vi
+            .spyOn(manager, "getAgent")
+            .mockImplementation((id) => (id === child.agentId ? cold : original(id)));
+          try {
+            const result = await crossSetup();
+            expect(result.structuredContent, JSON.stringify(result)).toMatchObject({
+              status: "ready",
+            });
+            // Same wire handler used on the destination of a connected-host request.
+            expect(
+              await client.manageWorkspaceTask({ kind: "dependencies", agentId: child.agentId }),
+            ).toMatchObject({ status: "ready" });
+            const setup = await ownerTools.callTool({
+              name: "ensure_task_dependencies",
+              arguments: { agentId: child.agentId },
+            });
+            expect(setup.structuredContent).toMatchObject({ status: "ready" });
+          } finally {
+            spy.mockRestore();
+          }
+        }
+      };
+      await checkColdTarget();
       const results = await Promise.all([
         own.callTool({ name: "ensure_task_dependencies", arguments: {} }),
         ownerTools.callTool({
@@ -568,6 +636,10 @@ test.each(
       await expect
         .poll(() => delivered.some((prompt) => prompt.includes(child.agentId)), { timeout: 10000 })
         .toBe(true);
+      await origin.daemon.agentManager.setSessionCoordinationRole(caller.id, "worker", () => true);
+      expect((await crossSetup()).isError).toBe(true);
+      await origin.daemon.agentManager.setSessionCoordinationRole(caller.id, "lead", () => true);
+      expect((await crossSetup()).structuredContent).toMatchObject({ status: "ready" });
       expect(
         (await client.getWorkspaceTaskFinalization(child.workspaceId)).completion,
       ).toBeUndefined();

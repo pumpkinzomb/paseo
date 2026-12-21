@@ -21,7 +21,7 @@ const blocked = (code: string, error: string): Blocked => ({ status: "blocked", 
 const scopeFailure = () =>
   blocked(
     "task_scope_unavailable",
-    "This session is not bound to its own active registered task checkout. Call this from the assigned worker in that checkout, not from the supervising Lead's source or chat workspace.",
+    "No matching registered task checkout for the selected session. Check the assigned worker agentId, host, archive state and workspace path.",
   );
 const finalizationFailure = () =>
   blocked(
@@ -56,6 +56,7 @@ export function persistedAutonomousDependencyFailure(
 
 interface EnsureOptions {
   serverId: string;
+  refreshScope?: () => Promise<void>;
   scope: () => { workspaceId: string; cwd: string } | null;
   registry: Pick<WorkspaceRegistry, "get" | "update">;
   runtime: WorkspaceSetupRuntime;
@@ -99,6 +100,9 @@ async function hasEntry(file: string) {
   }
 }
 
+function refreshTarget(options: EnsureOptions) {
+  return options.refreshScope?.();
+}
 type Scope = NonNullable<ReturnType<EnsureOptions["scope"]>>;
 type Match = (record: PersistedWorkspaceRecord | null) => record is PersistedWorkspaceRecord;
 
@@ -157,6 +161,7 @@ async function verifyPrepared(
   try {
     await options.verifyReady(workspaceId);
     const record = await options.registry.get(workspaceId);
+    await refreshTarget(options);
     if (!match(record)) return scopeFailure();
     return finalizing(record) ? finalizationFailure() : ready;
   } catch (error) {
@@ -186,6 +191,7 @@ async function runRetry(
   match: Match,
   signal: AbortSignal,
 ) {
+  await refreshTarget(options);
   const attemptId = randomUUID();
   let claimed = false;
   const row = await options.registry.update(workspaceId, (latest) => {
@@ -211,6 +217,7 @@ async function runRetry(
   if (!claimed || !row) return;
   try {
     const validateScope = async () => {
+      await refreshTarget(options);
       const latest = await options.registry.get(workspaceId);
       if (
         !match(latest) ||
@@ -272,6 +279,7 @@ function currentBlocker(record: PersistedWorkspaceRecord) {
 }
 
 export async function ensureAutonomousTaskDependencies(options: EnsureOptions): Promise<Result> {
+  await refreshTarget(options);
   const initial = options.scope();
   if (!initial) return scopeFailure();
   const { workspaceId } = initial;
@@ -282,6 +290,7 @@ export async function ensureAutonomousTaskDependencies(options: EnsureOptions): 
   // Wait once for ordinary creation and once (with the same total budget) for our retry.
   for (let index = 0; index < 3; index++) {
     const record = await options.registry.get(workspaceId);
+    await refreshTarget(options);
     if (!match(record)) return scopeFailure();
     const blocker = currentBlocker(record);
     if (blocker) return blocker;
@@ -301,6 +310,7 @@ export async function ensureAutonomousTaskDependencies(options: EnsureOptions): 
     const failure = await checkCandidate(record, options);
     if (failure) return failure;
     if (deadlineReached()) return preparing;
+    await refreshTarget(options);
     const admissionFailure = startRetry(options, workspaceId, match);
     if (admissionFailure) return admissionFailure;
     if (!(await wait())) return preparing;

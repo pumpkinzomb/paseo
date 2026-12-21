@@ -1,5 +1,5 @@
 import { relayFor, viaTincan } from "./tincan.js";
-import { conversationAction, type ConversationContext } from "./conversations.js";
+import { directChats, conversationAction, type ConversationContext } from "./conversations.js";
 import { mkdir } from "node:fs/promises";
 import { folder } from "./registry.js";
 import type { Logger } from "pino";
@@ -81,6 +81,27 @@ function finish(home: string, m: Message, result: Receipt) {
 function requireContext(ctx?: ConversationContext): asserts ctx is ConversationContext {
   if (!ctx) throw Error("Coordinator workspace unavailable");
 }
+async function listRoutes(
+  home: string,
+  context: ConversationContext | undefined,
+  active: () => Promise<boolean>,
+) {
+  const tabs = await directChats(context);
+  if (!(await active())) throw Error("Coordinator changed");
+  const { targets, messages } = transact(home, (db) => snapshot(home, db));
+  return {
+    ...tabs,
+    guidance:
+      "targets are saved routes only. direct lists open shared Dot/Duet pages, not proof of login. Use message with an exact, user-identified conversationId. For native Dot or Duet use desktop_window action desktop first on the Mac even if targets is empty. Select the official app and verify the exact personal conversation. Never assume a relay is required. Never infer a recipient from a title or retry an unconfirmed send.",
+    targets: targets.map((item) => ({
+      id: item.id,
+      name: item.name,
+      provider: item.provider,
+      relay: relayFor(item),
+    })),
+    recent: messages.map(({ id, target, state }) => ({ id, target, state })),
+  };
+}
 export async function externalAgent(
   home: string,
   input: Args,
@@ -99,16 +120,7 @@ export async function externalAgent(
     return conversationAction(home, context, input, active);
   }
   if (input.action === "list") {
-    const { targets, messages } = transact(home, (db) => snapshot(home, db));
-    return {
-      targets: targets.map((item) => ({
-        id: item.id,
-        name: item.name,
-        provider: item.provider,
-        relay: relayFor(item),
-      })),
-      recent: messages.map(({ id, target, state }) => ({ id, target, state })),
-    };
+    return listRoutes(home, context, active);
   }
   const id = input.requestId;
   if (!id) throw Error("Missing requestId");

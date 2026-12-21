@@ -7,16 +7,17 @@ import { site, type ConversationContext } from "./conversations.js";
 import { externalAgent } from "./dispatch.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 
-test("only ordinary ChatGPT and Claude conversation paths qualify", () => {
+test("reject landing pages, unknown channels and lookalike origins", () => {
   for (const url of [
     "https://chatgpt.com/dots/home",
-    "https://claude.ai/duet/chan_12345678",
+    "https://claude.ai/duet/settings",
+    "https://chatgpt.com/dots/dot_12345678?next=other",
     "https://chatgpt.com.evil.test/c/aaaaaaaa",
     "http://chatgpt.com/c/aaaaaaaa",
   ])
     expect(site(url)).toBeUndefined();
 });
-test.each(["chatgpt", "claude"])(
+test.each(["chatgpt", "claude", "dot", "duet"])(
   "shared %s list/read/send verifies the tab and preserves drafts",
   async (provider) => {
     const browser = await chromium.launch({ headless: true });
@@ -25,18 +26,30 @@ test.each(["chatgpt", "claude"])(
     const home = await createTempDir("chat-");
     const active = async () => true;
     const chat = provider === "chatgpt";
-    const url = (chat ? "https://chatgpt.com/c/" : "https://claude.ai/chat/") + randomUUID();
+    const special = provider === "dot" || provider === "duet";
+    const url =
+      (
+        {
+          dot: "https://chatgpt.com/dots/dot_12345678",
+          duet: "https://claude.ai/duet/chan_12345678",
+        } as Record<string, string>
+      )[provider] ?? (chat ? "https://chatgpt.com/c/" : "https://claude.ai/chat/") + randomUUID();
     await page.route("**/*", (r) =>
       r.fulfill({
         contentType: "text/html",
-        body:
-          "<main><div " +
-          (chat ? 'data-message-author-role="assistant"' : 'class="font-claude-response"') +
-          '>reply</div><div contenteditable="true" ' +
-          (chat ? 'id="prompt-textarea"' : 'class="ProseMirror"') +
-          "></div><button " +
-          (chat ? 'data-testid="send-button"' : 'aria-label="Send Message"') +
-          ' onclick="this.textContent+=1">send</button></main>',
+        body: special
+          ? '<main><div class="font-claude-response">reply</div>' +
+            (provider === "duet"
+              ? '<textarea aria-label="Message Claude Duet"></textarea>'
+              : '<div contenteditable="true" class="ProseMirror" aria-label="Message"></div>') +
+            '<button aria-label="Send" onclick="this.textContent+=1">send</button></main>'
+          : "<main><div " +
+            (chat ? 'data-message-author-role="assistant"' : 'class="font-claude-response"') +
+            '>reply</div><div contenteditable="true" ' +
+            (chat ? 'id="prompt-textarea"' : 'class="ProseMirror"') +
+            "></div><button " +
+            (chat ? 'data-testid="send-button"' : 'aria-label="Send Message"') +
+            ' onclick="this.textContent+=1">send</button></main>',
       }),
     );
     await page.goto(url);
@@ -93,16 +106,23 @@ test.each(["chatgpt", "claude"])(
     await expect(
       externalAgent(home, input, createTestLogger(), async () => false, undefined, ctx),
     ).rejects.toThrow("active coordinator");
-    const editor = page.locator("[contenteditable]");
+    const routes = await run({ action: "list" });
+    expect(routes).toMatchObject({
+      targets: [],
+      sharedTabs: "checked",
+      direct: special ? [{ provider, conversationId }] : [],
+    });
+    const editor = page.locator(provider === "duet" ? "textarea" : "[contenteditable]");
+    const currentText = () => (provider === "duet" ? editor.inputValue() : editor.innerText());
     await editor.fill("draft");
     expect(await run({ ...input, text: "other", requestId: randomUUID() })).toMatchObject({
       state: "busy",
     });
-    expect(await editor.innerText()).toBe("draft");
+    expect(await currentText()).toBe("draft");
     await editor.fill("");
     expect(await run(input)).toMatchObject({ state: "clicked" });
     expect(await run(input)).toMatchObject({ duplicate: true });
-    expect(await editor.innerText()).toBe(input.text);
+    expect(await currentText()).toBe(input.text);
     expect(await page.locator("button").innerText()).toBe("send1");
     await page.goto(url + "-other");
     expect(await run({ ...input, text: "stale", requestId: randomUUID() })).toMatchObject({

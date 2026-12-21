@@ -1,6 +1,6 @@
-import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { managementRecord } from "./session-role.js";
 import type { MemoryLookup, MemoryResults, OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
-import { isPersonalMemoryLead, type OwnerMemory } from "./owner-memory.js";
+import type { OwnerMemory } from "./owner-memory.js";
 import type { AgentStorage } from "./agent-storage.js";
 import type { DefaultAssistantSelection } from "../default-assistant/index.js";
 import { containsCredential, credentialLabel } from "./memory-facts.js";
@@ -52,25 +52,23 @@ export interface LocalSearch {
 function describe(c: Candidate) {
   return { title: c.entry.key, text: c.entry.text, updated: Date.parse(c.entry.updatedAt) };
 }
-function eligible(home: string, agent: Awaited<ReturnType<AgentStorage["get"]>>) {
+function eligible(agent: Awaited<ReturnType<AgentStorage["get"]>>) {
   return (
     !!agent &&
     !agent.owner &&
     !agent.internal &&
     !agent.background &&
     !agent.archivedAt &&
-    (isPersonalMemoryLead(home, agent) ||
-      isIndependentLead(agent) ||
-      agent.metadata["paseo.coordination-role"] === "lead")
+    managementRecord(agent)
   );
 }
 async function collect(ctx: LocalSearch, withOwner: boolean) {
-  const { memory, selection, storage, home } = ctx;
+  const { memory, selection, storage } = ctx;
   const [records, anchors] = await Promise.all([storage.listActive(), selection.memoryAnchors()]);
   const scopes = memory.indexedConversations();
   const rooms = new Map<string, { lead: string; id: string }>();
   for (const agent of records) {
-    if (!eligible(home, agent)) continue;
+    if (!eligible(agent)) continue;
     const anchor = anchors.has(agent.id) ? anchors.get(agent.id) : agent.id;
     if (!anchor || !scopes(anchor)) continue;
     rooms.set(anchor, { id: agent.id, lead: (agent.title?.trim() || agent.id).slice(0, 120) });
@@ -141,7 +139,7 @@ export async function searchLocal(
   const hits: Hit[] = [];
   for (const { item, score } of matches.slice(start, start + limit)) {
     const { anchor, entry, store, revision, lead } = item;
-    if (anchor && !eligible(ctx.home, await ctx.storage.get(rooms.get(anchor)!.id))) continue;
+    if (anchor && !eligible(await ctx.storage.get(rooms.get(anchor)!.id))) continue;
     const live = await store.read();
     if (!live.enabled || revision !== live.revision) continue;
     const aging = store.isAging(entry);

@@ -1,7 +1,8 @@
+import { managementRecord } from "../session-role.js";
 import { createHash } from "node:crypto";
 import { mkdir, lstat, writeFile, readFile, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { isActiveProjectAgent, isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { isActiveProjectAgent } from "@getpaseo/protocol/project-lead-links";
 import type { MaintenanceLeadRoute } from "@getpaseo/protocol/messages";
 import type { Logger } from "pino";
 import { z } from "zod";
@@ -43,7 +44,7 @@ export async function isRegisteredMaintenanceLead(
     record.id === route.agentId &&
     !record.owner &&
     record.workspaceId === route.workspaceId &&
-    isIndependentLead(record),
+    managementRecord(record),
   );
 }
 

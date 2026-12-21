@@ -13,7 +13,7 @@ export interface ConversationContext {
   codexSocket?: string;
 }
 interface Choice {
-  provider: "chatgpt" | "claude" | "codex";
+  provider: "chatgpt" | "claude" | "codex" | "dot" | "duet";
   title: string;
   address: string;
   browserId?: string;
@@ -23,6 +23,8 @@ function idFor(c: Choice) {
   return digest(JSON.stringify([c.provider, c.address, c.browserId]));
 }
 export function site(url: string) {
+  if (/^https:\/\/chatgpt\.com\/dots\/(?!home\/?$)[a-zA-Z0-9_-]{8,128}\/?$/.test(url)) return "dot";
+  if (/^https:\/\/claude\.ai\/duet(?:\/chan_[a-zA-Z0-9_-]{6,128})?\/?$/.test(url)) return "duet";
   if (/^https:\/\/chatgpt\.com\/c\/[a-zA-Z0-9_-]{8,100}\/?$/.test(url)) return "chatgpt";
   if (/^https:\/\/claude\.ai\/chat\/[a-f0-9-]{36}\/?$/i.test(url)) return "claude";
 }
@@ -43,6 +45,20 @@ async function webChoices(ctx: ConversationContext): Promise<Choice[]> {
       { provider, address: tab.url, title: tab.title.slice(0, 150), browserId: tab.browserId },
     ];
   });
+}
+export async function directChats(ctx?: ConversationContext) {
+  if (!ctx?.broker || !ctx.workspaceId) return { sharedTabs: "unavailable", direct: [] };
+  try {
+    const tabs = await webChoices(ctx);
+    return {
+      sharedTabs: "checked",
+      direct: tabs
+        .filter((c) => c.provider === "dot" || c.provider === "duet")
+        .map((c) => ({ provider: c.provider, untrustedTitle: c.title, conversationId: idFor(c) })),
+    };
+  } catch {
+    return { sharedTabs: "unavailable", direct: [] };
+  }
 }
 async function codexChoices(socket?: string): Promise<Choice[]> {
   return withCodexRpc(async (request) => {
@@ -114,16 +130,18 @@ export function pageAction(url: string, message?: string) {
  return {state:messages.length?"read":"unavailable",messages};
  }
  const visible=s=>Array.from(document.querySelectorAll(s)).filter(n=>n.getClientRects().length);
- const editors=visible('#prompt-textarea[contenteditable="true"],div.ProseMirror[contenteditable="true"]');
- if(editors.length!==1||editors[0].innerText.trim()||visible('[data-testid="stop-button"],[aria-label="Stop response"]').length)return {state:"busy"};
+ const duet=${site(url) === "duet"}, dot=${site(url) === "dot"};
+ const editors=visible(duet?'textarea[aria-label^="Message"],textarea[placeholder^="Message"]':dot?'div.ProseMirror[contenteditable="true"][aria-label="Message"]':'#prompt-textarea[contenteditable="true"],div.ProseMirror[contenteditable="true"]');
+ const value=e=>duet?e.value:e.innerText;
+ if(editors.length!==1||value(editors[0]).trim()||visible('[data-testid="stop-button"],[aria-label="Stop response"]').length)return {state:"busy"};
  const el=editors[0];
  if(el.closest('form,fieldset')?.querySelector('[data-testid*="attachment"],[data-testid*="file-thumbnail"]'))return {state:"busy"};
  el.focus();
- if(!current()||document.activeElement!==el||el.innerText.trim())return {state:"changed"};
+ if(!current()||document.activeElement!==el||value(el).trim())return {state:"changed"};
  if(!document.execCommand("insertText",false,text))return {state:"not_sent"};
  await new Promise(resolve=>setTimeout(resolve,250));
- const buttons=visible('button[data-testid="send-button"],button[aria-label="Send message"],button[aria-label="Send Message"],button[aria-label="메시지 보내기"]');
- if(!current()||!el.isConnected||el.innerText.trim()!==text.trim()||buttons.length!==1||buttons[0].disabled||buttons[0].getAttribute("aria-disabled")==="true")return {state:"check_draft"};
+ const buttons=visible(duet||dot?'button[aria-label="Send"]':'button[data-testid="send-button"],button[aria-label="Send message"],button[aria-label="Send Message"],button[aria-label="메시지 보내기"]');
+ if(!current()||!el.isConnected||value(el).trim()!==text.trim()||buttons.length!==1||buttons[0].disabled||buttons[0].getAttribute("aria-disabled")==="true")return {state:"check_draft"};
  buttons[0].click();
  return {state:"clicked"};
  }`;

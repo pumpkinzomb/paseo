@@ -5,24 +5,50 @@ import { z } from "zod";
 import { editorPathForBundledExecutable } from "./delegated-workspace-edit.js";
 
 export const windowInput = z.strictObject({
-  action: z.enum(["start", "snapshot", "point", "press", "stop"]),
+  action: z.enum([
+    "start",
+    "desktop",
+    "windows",
+    "select",
+    "open",
+    "snapshot",
+    "point",
+    "press",
+    "fill",
+    "stop",
+  ]),
+  bundleId: z
+    .string()
+    .regex(/^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/)
+    .max(180)
+    .optional(),
   ref: z.string().uuid().optional(),
+  text: z.string().trim().min(1).max(4000).optional(),
 });
 type Input = z.infer<typeof windowInput>;
-async function launch() {
+async function launch(pin?: string) {
   const editor = process.platform === "darwin" && editorPathForBundledExecutable(process.execPath);
   if (!editor) throw Error("Requires the macOS Neko Agent desktop build.");
   const file = editor.replace(/delegated-workspace-edit$/, "window-assist");
   const info = await lstat(file);
   if (!info.isFile() || info.mode & 0o022 || (await realpath(file)) !== file)
     throw Error("Invalid window helper");
-  return spawn(file, [], { stdio: "pipe", env: { HOME: process.env.HOME, PATH: "/usr/bin:/bin" } });
+  return spawn(file, pin ? ["--desktop", pin] : [], {
+    stdio: "pipe",
+    env: { HOME: process.env.HOME, PATH: "/usr/bin:/bin" },
+  });
 }
 interface Session {
   owner: object;
   child?: ChildProcessWithoutNullStreams;
   reply?: (data?: string) => void;
   timeout?: NodeJS.Timeout;
+}
+function validateRequest({ action, text, ref, bundleId }: Input) {
+  if ((action === "open") !== Boolean(bundleId)) throw Error("Only open takes an app bundle ID");
+  if ((action === "fill") !== (text !== undefined)) throw Error("Only fill takes non-empty text");
+  if (["select", "press", "point", "fill"].includes(action) !== Boolean(ref))
+    throw Error("Invalid window or control ref");
 }
 export function windowBroker(open = launch) {
   let current: Session | undefined;
@@ -33,16 +59,18 @@ export function windowBroker(open = launch) {
     session.child?.kill();
     session.reply?.();
   }
-  return async (owner: object, input: Input) => {
-    const { action, ref } = windowInput.parse(input);
-    if ((action === "press" || action === "point") !== Boolean(ref))
-      throw Error("Only press and point require a current control ref.");
-    if (action === "start") {
+  return async (owner: object, input: Input, pin?: string) => {
+    const parsed = windowInput.parse(input);
+    const { action } = parsed;
+    validateRequest(parsed);
+    const starting = action === "start" || action === "desktop";
+    if (action === "desktop" && !pin) throw Error("Missing active coordinator");
+    if (starting) {
       if (current) throw Error("A window is already shared. Stop it first.");
       const session: Session = { owner };
       current = session;
       try {
-        const child = await open();
+        const child = await open(action === "desktop" ? pin : undefined);
         child.once("error", () => close(session));
         child.once("exit", () => close(session));
         child.stdin.on("error", () => close(session));
@@ -68,7 +96,7 @@ export function windowBroker(open = launch) {
     }
     if (!session.child || session.reply) throw Error("Window helper busy");
     return new Promise<Record<string, unknown>>((resolve, reject) => {
-      const deadline = setTimeout(() => close(session), action === "start" ? 90000 : 8000);
+      const deadline = setTimeout(() => close(session), starting ? 90000 : 8000);
       session.reply = (line) => {
         clearTimeout(deadline);
         session.reply = undefined;
@@ -83,7 +111,7 @@ export function windowBroker(open = launch) {
           reject(error);
         }
       };
-      if (action !== "start") session.child!.stdin.write(JSON.stringify(input) + "\n");
+      if (!starting) session.child!.stdin.write(JSON.stringify(parsed) + "\n");
     });
   };
 }

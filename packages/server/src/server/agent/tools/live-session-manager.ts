@@ -1,50 +1,66 @@
-import { isActiveProjectAgent, isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { sessionRole, sessionRights, type SessionRole } from "../session-role.js";
+// A personal coordinator may have no project workspace. Its active anchor
+// is verified independently. Ordinary project roles need a registered room.
+function eligible(record: NonNullable<ReturnType<Manager["getAgent"]>>) {
+  return (
+    !record.owner &&
+    !record.background &&
+    !record.archivedAt &&
+    !record.internal &&
+    (!!record.workspaceId || record.labels?.["neko.coordinator"] === "true")
+  );
+}
 import { defaultAssistantSelection } from "../../default-assistant/index.js";
 import { isPersonalMemoryLead } from "../owner-memory.js";
 import type { PaseoToolHostDependencies } from "./paseo-tools.js";
 type Manager = PaseoToolHostDependencies["agentManager"];
 type Storage = PaseoToolHostDependencies["agentStorage"];
-export async function isLiveCoordinator(
+export async function liveSessionRole(
+  agentManager: Manager,
+  agentStorage: Storage,
+  home: string | undefined,
+  id: string,
+): Promise<SessionRole | null> {
+  const actor = agentManager.getAgent(id);
+  if (!actor?.session || !eligible(actor)) return null;
+  const role = sessionRole(actor);
+  if (role === "worker") return role;
+  if (!home || !isPersonalMemoryLead(home, actor)) return role === "coordinator" ? null : role;
+  return personalRole(agentManager, agentStorage, home, id, actor, role);
+}
+async function personalRole(
   agentManager: Manager,
   agentStorage: Storage,
   home: string,
   id: string,
-) {
-  const current = agentManager.getAgent(id);
-  const session = current?.session;
-  if (!session || !isPersonalMemoryLead(home, current)) return false;
+  actor: NonNullable<ReturnType<Manager["getAgent"]>>,
+  role: SessionRole,
+): Promise<SessionRole | null> {
+  // A provider handoff can move the coordinator onto a new segment without copying the label.
+  const session = actor.session;
   const anchor = await defaultAssistantSelection(agentManager, home).activeConversationAnchor(id);
-  if (!anchor) return false;
-  const first = agentManager.getAgent(anchor) ?? (await agentStorage.get(anchor));
-  if ((await agentStorage.get(id))?.archivedAt) return false;
+  const first = anchor ? (agentManager.getAgent(anchor) ?? (await agentStorage.get(anchor))) : null;
+  const stored = await agentStorage.get(id);
   const live = agentManager.getAgent(id);
-  return (
-    !!live &&
-    live.lifecycle !== "closed" &&
-    !live.internal &&
-    !live.background &&
-    live.metadata?.["paseo.coordination-role"] !== "worker" &&
-    isPersonalMemoryLead(home, live) &&
-    first?.labels["neko.coordinator"] === "true" &&
-    isPersonalMemoryLead(home, first) &&
-    live.session === session
-  );
+  if (
+    !live ||
+    live.session !== session ||
+    !eligible(live) ||
+    live.workspaceId !== actor.workspaceId ||
+    !isPersonalMemoryLead(home, live) ||
+    sessionRole(live) !== role ||
+    stored?.archivedAt
+  )
+    return null;
+  if (first?.labels["neko.coordinator"] === "true" && isPersonalMemoryLead(home, first))
+    return "coordinator";
+  return role === "coordinator" ? null : role;
 }
-export async function isLiveSessionManager(
-  agentManager: Manager,
-  agentStorage: Storage,
-  home: string | undefined,
-  callerAgentId: string,
-) {
-  const actor = agentManager.getAgent(callerAgentId);
-  if (!actor?.session || actor.internal || actor.background || actor.owner) return false;
-  if (actor.labels?.["neko.coordinator"] === "true")
-    return Boolean(
-      home && (await isLiveCoordinator(agentManager, agentStorage, home, callerAgentId)),
-    );
-  const role = actor.metadata?.["paseo.coordination-role"];
-  return Boolean(
-    isActiveProjectAgent(actor) &&
-    (role === "lead" || (role !== "worker" && isIndependentLead(actor))),
-  );
+export async function isLiveCoordinator(...args: Parameters<typeof liveSessionRole>) {
+  const role = await liveSessionRole(...args);
+  return role !== null && sessionRights[role].personal;
+}
+export async function isLiveSessionManager(...args: Parameters<typeof liveSessionRole>) {
+  const role = await liveSessionRole(...args);
+  return role !== null && sessionRights[role].manage;
 }

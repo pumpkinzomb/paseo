@@ -40,3 +40,24 @@ it("never restarts a closed window or retries an action", async () => {
   ).rejects.toThrow();
   expect(child.stdin.readableLength).toBe(0);
 });
+
+it("requires coordinator binding and fresh window refs; fill is separate from sending", async () => {
+  const { child, broker } = fixture();
+  const owner = {};
+  await expect(broker(owner, { action: "desktop" })).rejects.toThrow();
+  const ready = broker(owner, { action: "desktop" }, "a".repeat(64));
+  await new Promise((resolve) => setImmediate(resolve));
+  child.stdout.write('{"windows":[]}\n');
+  await ready;
+  const ref = "12345678-1234-4234-8234-123456789012";
+  await expect(broker({}, { action: "select", ref })).rejects.toThrow();
+  await expect(broker(owner, { action: "open", bundleId: "/tmp/other" })).rejects.toThrow();
+  await expect(broker(owner, { action: "fill", ref })).rejects.toThrow();
+  await expect(broker(owner, { action: "press", ref, text: "other" })).rejects.toThrow();
+  const fill = broker(owner, { action: "fill", ref, text: "안녕" });
+  expect(JSON.parse(child.stdin.read().toString())).toEqual({ action: "fill", ref, text: "안녕" });
+  child.stdout.write('{"filled":true}\n');
+  expect(await fill).toMatchObject({ filled: true });
+  expect(child.stdin.readableLength).toBe(0);
+  await broker(owner, { action: "stop" });
+});
