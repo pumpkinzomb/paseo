@@ -15,7 +15,7 @@ import {
   withOwnerMemory,
   type OwnerMemory,
 } from "./agent/owner-memory.js";
-import { isActiveProjectAgent, isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { isActiveProjectAgent } from "@getpaseo/protocol/project-lead-links";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { serializeProjectLeadCreation } from "./agent/project-lead-links.js";
 import { readHostResources } from "./host-resources.js";
@@ -6452,7 +6452,7 @@ export class Session {
             );
             // Block invalid remote targets before recording any lead link.
             // oxlint-disable-next-line max-depth
-            if (!target || !isIndependentLead(target) || !target.workspaceId)
+            if (!target || !managementRecord(target) || !target.workspaceId)
               throw new Error("Choose an active independent lead on the destination host");
             await this.agentManager.rememberRemoteProjectLead(
               agentId,
@@ -7181,7 +7181,7 @@ export class Session {
       .listAgents()
       .filter(
         (agent) =>
-          !agent.owner && isIndependentLead(agent) && this.agentManager.hasInFlightRun(agent.id),
+          !agent.owner && managementRecord(agent) && this.agentManager.hasInFlightRun(agent.id),
       ).length;
     this.emit({
       type: "daemon.get_host_metrics.response",
@@ -7579,7 +7579,7 @@ export class Session {
               );
             }
             const active = (await this.agentStorage.listByWorkspace(workspaceId)).some(
-              (record) => !record.owner && isIndependentLead(record),
+              (record) => !record.owner && managementRecord(record),
             );
             if (active)
               throw new Error(
@@ -16680,7 +16680,7 @@ export class Session {
           const target = this.agentManager.getAgent(destinationAgentId);
           // Only direct, owner-authored Lead messages. Never inspect imports, worker
           // output, tools, forwarded messages or another host's conversations.
-          if (target && !target.owner && isIndependentLead(target)) {
+          if (target && !target.owner && managementRecord(target)) {
             const auth = () => this.nativeMemoryOwner(source);
             void this.proactiveSuggestions
               .note(

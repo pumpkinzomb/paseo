@@ -57,7 +57,7 @@ import { LeadReportKindSchema } from "@getpaseo/protocol/project-lead-reports";
 import type { ProjectLeadReports } from "../project-lead-reports.js";
 import { isActiveProjectAgent } from "@getpaseo/protocol/project-lead-links";
 import { serializeProjectLeadCreation } from "../project-lead-links.js";
-import { isLiveCoordinator, isLiveSessionManager } from "./live-session-manager.js";
+import { toolAuthority, ownerOnlySummary } from "./session-authority.js";
 import { synthesisInput, type Decision } from "../memory-consolidation.js";
 
 import { registerPaseoProductGapTool, pendingProductGaps } from "./paseo-product-gap.js";
@@ -949,6 +949,12 @@ function createToolCatalog(
   const childLogger = logger.child({ module: "agent", component: "paseo-tool-catalog" });
   const callerContext = callerAgentId ? (resolveCallerContext?.(callerAgentId) ?? null) : null;
   const access = createProjectToolAccess(options, callerContext);
+  const sessionAuthority = toolAuthority(options, {
+    id: callerAgentId,
+    bound: access.bound,
+    lockedCwd: callerContext?.lockedCwd,
+    allowCustomCwd: callerContext?.allowCustomCwd,
+  });
   const callerPolicy = createAgentCallerPolicy({
     callerAgentId,
     serverId: options.serverId,
@@ -1595,7 +1601,10 @@ function createToolCatalog(
       permission: metadata.permission,
       inputSchema: config.inputSchema,
       outputSchema: config.outputSchema,
-      handler: handler as PaseoToolDefinition["handler"],
+      handler: async (input, context) => {
+        await sessionAuthority.check(name, input);
+        return handler(input, context);
+      },
     });
   };
   const toCatalog = (): PaseoToolCatalog => ({
@@ -2293,8 +2302,6 @@ function createToolCatalog(
     });
   }
 
-  const isActiveCoordinator = (home: string, id: string) =>
-    isLiveCoordinator(agentManager, agentStorage, home, id);
   const requireManagementSession = (context: PaseoToolExecutionContext) => {
     if (
       !callerAgentId ||
@@ -2310,25 +2317,13 @@ function createToolCatalog(
 
   // Resolve the live role per operation. Reporting links are not grants.
   async function canManageSessions() {
-    if (
-      !access.bound ||
-      !callerAgentId ||
-      callerContext?.lockedCwd ||
-      callerContext?.allowCustomCwd === false
-    )
-      return false;
-    return isLiveSessionManager(agentManager, agentStorage, options.paseoHome, callerAgentId);
+    return sessionAuthority.allows("manage");
   }
-
   builtinNames.add("external_agent");
   builtinNames.add("desktop_window");
   if (access.bound && callerAgentId && options.paseoHome) {
     const home = options.paseoHome;
-    const activePersonalSession = async () =>
-      access.bound &&
-      !callerContext?.lockedCwd &&
-      callerContext?.allowCustomCwd !== false &&
-      (await isActiveCoordinator(home, callerAgentId));
+    const activePersonalSession = () => sessionAuthority.allows("personal");
     registerTool(
       "external_agent",
       {
@@ -2416,14 +2411,9 @@ function createToolCatalog(
         const usageScope = agentManager.usageSession(callerAgentId)?.sessionKey;
         let account: ReturnType<typeof summarizeLeadAccountUsage> | null = null;
         try {
-          const caller = agentManager.getAgent(callerAgentId);
-          const reports =
-            caller &&
-            caller.labels["paseo.role"] === "assistant" &&
-            !caller.labels["paseo.parent-agent-id"] &&
-            (await canManageSessions())
-              ? await options.listLeadUsageReports?.(callerAgentId)
-              : undefined;
+          const reports = (await sessionAuthority.canReadOwnAccount())
+            ? await options.listLeadUsageReports?.(callerAgentId)
+            : undefined;
           if (reports?.length) account = summarizeLeadAccountUsage(reports);
         } catch {
           // A missing usage backend must not hide the known context window.
@@ -2540,10 +2530,7 @@ function createToolCatalog(
           );
         const remote = serverId && serverId !== options.serverId;
         if (remote && !agentId) throw new PaseoToolInputError("Specify the remote worker agentId.");
-        if (agentId && agentId !== caller.id && !(await canManageSessions()))
-          throw new PaseoToolInputError(
-            "Only a lead or coordinator can target a different session.",
-          );
+        await sessionAuthority.check("ensure_task_dependencies", { agentId, serverId });
         const result =
           serverId && remote && agentId
             ? await manageRemoteTask(serverId, { kind: "dependencies", agentId }, context.signal)
@@ -2583,7 +2570,8 @@ function createToolCatalog(
       },
     },
     async (args, context) => {
-      if (!callerAgentId || !options.declareTaskCompletion || !(await canManageSessions()))
+      await sessionAuthority.check("complete_task", args);
+      if (!callerAgentId || !options.declareTaskCompletion)
         throw new Error("Task completion requires an active lead or coordinator");
       const { serverId, retryAcceptedCleanup, ...review } = args;
       if (serverId && serverId !== options.serverId) {
@@ -2923,7 +2911,7 @@ function createToolCatalog(
       };
       await assertCurrentReader();
       const rows = await listPassiveLeadNotes(options.paseoHome, callerAgentId);
-      const maintenance = (await isActiveCoordinator(options.paseoHome, callerAgentId))
+      const maintenance = (await sessionAuthority.allows("personal"))
         ? await pendingProductGaps(options.paseoHome, offset)
         : undefined;
       const scheduleIssues =
@@ -6367,18 +6355,6 @@ function createToolCatalog(
   }
 
   if (scope === "agent" && callerAgentId && options.agentCallerBound) {
-    const requireCompactionRole = async (
-      caller: NonNullable<ReturnType<typeof resolveCallerAgent>>,
-      target: {
-        id: string;
-        labels: Record<string, string>;
-        workspaceId?: string;
-        background?: boolean;
-      },
-    ) => {
-      if (target.id !== caller.id && !(await canManageSessions()))
-        throw new PaseoToolInputError("Workers can only configure their own session");
-    };
     const compactionTarget = async (id: string, signal?: AbortSignal) => {
       const caller = resolveCallerAgent();
       if (!caller?.session || !access.bound || signal?.aborted)
@@ -6391,7 +6367,7 @@ function createToolCatalog(
         target.background
       )
         throw new PaseoToolInputError("Select an active conversation");
-      await requireCompactionRole(caller, target);
+      await sessionAuthority.check("session_compaction", { agentId: target.id });
       if (agentManager.getAgent(callerAgentId)?.session !== caller.session || signal?.aborted)
         throw new PaseoToolInputError("Caller changed");
       if (!["codex", "claude", "opencode"].includes(target.provider))
@@ -9030,30 +9006,6 @@ function createToolCatalog(
     )
       return null;
     return live;
-  }
-
-  function ownerOnlySummary(
-    target: NonNullable<ReturnType<typeof agentManager.getAgent>>,
-    id: string,
-    status: z.infer<typeof AgentStatusEnum>,
-  ) {
-    const live = target.pendingPermissions.get(id);
-    if (live?.provider !== "codex" || target.provider !== "codex" || live.kind !== "tool")
-      return [];
-    return [
-      {
-        agentId: target.id,
-        status,
-        reviewScope: "owner_only",
-        request: {
-          id: live.id,
-          provider: "codex",
-          kind: "tool",
-          name: live.name,
-          title: "Owner approval required. This request is outside delegated review.",
-        },
-      },
-    ];
   }
 
   async function listManagedHostPermissions(signal?: AbortSignal) {

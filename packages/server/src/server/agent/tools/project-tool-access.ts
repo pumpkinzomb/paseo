@@ -1,10 +1,7 @@
-import { isNativeCommand } from "./project-git-review.js";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { isActiveProjectAgent } from "@getpaseo/protocol/project-lead-links";
 import type { ManagedAgent } from "../agent-manager.js";
-import type { AgentPermissionRequest, AgentPermissionResponse } from "../agent-sdk-types.js";
 import { allowsProjectWorker, PROJECT_WORKER_MODE } from "../project-worker-delegation.js";
-import { isRuntimePaseoDelegablePermission, linkedLeadToolReview } from "../runtime-mcp-config.js";
 import type { PaseoToolHostDependencies } from "./paseo-tools.js";
 import { PaseoToolInputError } from "./types.js";
 
@@ -109,30 +106,4 @@ export function createProjectToolAccess(
   return { bound, caller, requireCaller, current, isCurrent, canManage, ownsWorker };
 }
 
-/** Local and connected hosts resolve the same single pending action. */
-export function delegatedToolDecision(
-  request: AgentPermissionRequest | undefined,
-  mode: ManagedAgent["currentModeId"],
-  behavior: "allow" | "deny",
-  verifiedGit?: AgentPermissionRequest,
-  management = false,
-): AgentPermissionResponse | undefined {
-  if (
-    !request ||
-    (request.kind !== "tool" && !(request.kind === "plan" && mode === PROJECT_WORKER_MODE))
-  )
-    return;
-  const actions = linkedLeadToolReview(request, management);
-  if (actions) {
-    if (behavior === "allow" && (mode === "read-only" || mode === "plan")) return;
-    const selectedActionId = actions[behavior];
-    return selectedActionId ? { behavior, selectedActionId } : undefined;
-  }
-  if (
-    behavior === "deny" ||
-    (management && mode !== "read-only" && isNativeCommand(request)) ||
-    (mode === PROJECT_WORKER_MODE && verifiedGit === request) ||
-    isRuntimePaseoDelegablePermission(request)
-  )
-    return { behavior };
-}
+export { delegatedToolDecision } from "./session-authority.js";

@@ -1,3 +1,4 @@
+import { connectedReviewScope } from "./session-authority.js";
 import type { ToolHosts } from "../host-operations/index.js";
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { isActiveProjectAgent } from "@getpaseo/protocol/project-lead-links";
@@ -8,15 +9,7 @@ function summaries(serverId: string, agent: AgentSnapshotPayload) {
     serverId,
     agentId: agent.id,
     status: agent.status,
-    reviewScope:
-      ((provider === "codex" &&
-        name === "CodexBash" &&
-        metadata?.nekoCommandReview === "manager_once") ||
-        metadata?.nekoToolReview === "manager_once") &&
-      agent.currentModeId !== "read-only" &&
-      agent.currentModeId !== "plan"
-        ? ("manager_once" as const)
-        : ("check_on_host" as const),
+    reviewScope: connectedReviewScope({ provider, name, metadata }, agent.currentModeId),
     request: { id, provider, name, kind },
   }));
 }
