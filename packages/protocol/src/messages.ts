@@ -4951,6 +4951,18 @@ export const FileExplorerRequestSchema = z.object({
   mode: z.enum(["list", "file"]),
   requestId: z.string(),
   acceptBinary: z.boolean().optional(),
+  downloadRange: z
+    .object({
+      offset: z.number().int().nonnegative(),
+      length: z
+        .number()
+        .int()
+        .positive()
+        .max(4 * 1024 * 1024),
+      total: z.number().int().positive(),
+      revision: z.string().min(1).max(512).optional(),
+    })
+    .optional(),
   maxBytes: z.number().int().positive().optional(),
   ifRevision: z.string().optional(),
 });
@@ -9273,6 +9285,7 @@ export const FileDownloadTokenResponseSchema = z.object({
   payload: z.object({
     cwd: z.string(),
     path: z.string(),
+    supportsRanges: z.boolean().optional(),
     token: z.string().nullable(),
     fileName: z.string().nullable(),
     mimeType: z.string().nullable(),

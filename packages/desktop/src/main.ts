@@ -79,6 +79,7 @@ import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
 import { resolveAppIconPath } from "./features/stamped-icon.js";
 import { setupApplicationMenu } from "./features/menu.js";
 import { readScreenshotForPaste } from "./features/clipboard-image-paste.js";
+import { registerDownloads } from "./features/download-ipc.js";
 import { registerAttachmentIpc } from "./features/attachment-ipc.js";
 import {
   BROWSER_NEW_TAB_REQUEST_EVENT,
@@ -1498,6 +1499,7 @@ async function bootstrap(): Promise<void> {
     isTrustedAttachmentFrame: isTrustedAppFrame,
   });
   registerAttachmentIpc(isTrustedAppFrame, desktopAttachments);
+  registerDownloads(isTrustedAppFrame);
   // No local approval manifest means no update capability or button.
   // Exact signed/approved updates alone use the scoped handoff coordinator;
   // ordinary registered daemon controls remain connection-only.

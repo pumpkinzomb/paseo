@@ -79,11 +79,24 @@ export function useFileDownload({
         daemonProfile,
         activeConnectionId: getHostRuntimeStore().getSnapshot(serverId)?.activeConnectionId ?? null,
         requestFileDownloadToken: (targetPath) => requestFileDownloadToken(targetPath, cwd),
+        readRange: async (targetPath, downloadRange) => {
+          if (!client) throw Error(t("workspace.terminal.hostDisconnected"));
+          const result = await client.readFileConditional(
+            cwd ?? normalizedWorkspaceRoot,
+            targetPath,
+            { downloadRange, maxBytes: downloadRange.length, timeout: 120000 },
+          );
+          if (result.status !== "modified") throw Error(t("downloads.failed"));
+          return result;
+        },
         readFile: (targetPath, maxBytes) => requestFileBytes(targetPath, maxBytes, cwd),
       });
     },
     [
       daemonProfile,
+      client,
+      normalizedWorkspaceRoot,
+      t,
       requestFileBytes,
       requestFileDownloadToken,
       serverId,

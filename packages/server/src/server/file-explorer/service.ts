@@ -301,8 +301,32 @@ export async function readExplorerFileBytes({
   }
 }
 
+interface DownloadRange {
+  offset: number;
+  length: number;
+  total: number;
+  revision?: string;
+}
+function validateRange(range: DownloadRange, size: number, revision: string) {
+  if (
+    !Number.isSafeInteger(range.offset) ||
+    range.offset < 0 ||
+    !Number.isSafeInteger(range.length) ||
+    range.length <= 0 ||
+    range.length > 4 * 1024 * 1024 ||
+    range.offset + range.length > size
+  )
+    throw Error("Invalid download range");
+  if (
+    range.total !== size ||
+    (range.offset > 0 && !range.revision) ||
+    (range.revision !== undefined && range.revision !== revision)
+  )
+    throw Error("File changed during transfer");
+}
+
 export async function streamExplorerFile(
-  { root, relativePath }: ReadFileParams,
+  { root, relativePath, range }: ReadFileParams & { range?: DownloadRange },
   consume: (file: FileExplorerFileStream) => Promise<void>,
 ): Promise<void> {
   const filePath = await resolveScopedPath({ root, relativePath });
@@ -316,10 +340,14 @@ export async function streamExplorerFile(
 
     const advertisedSize = Number(stats.size);
     const advertisedRevision = fileRevision(stats);
+    if (range) validateRange(range, advertisedSize, advertisedRevision);
     const ext = path.extname(filePath.resolvedPath).toLowerCase();
     const isImage = ext in IMAGE_MIME_TYPES;
     const isBinary =
-      isImage || ext in BINARY_MIME_TYPES || (await isFileHandleBinary(handle, advertisedSize));
+      !!range ||
+      isImage ||
+      ext in BINARY_MIME_TYPES ||
+      (await isFileHandleBinary(handle, advertisedSize));
     let kind: ExplorerFileKind = "text";
     let mimeType = textMimeTypeForExtension(ext);
     if (isImage) {
@@ -335,10 +363,15 @@ export async function streamExplorerFile(
       kind,
       encoding: isBinary ? "binary" : "utf-8",
       mimeType,
-      size: advertisedSize,
+      size: range?.length ?? advertisedSize,
       modifiedAt: stats.mtime.toISOString(),
       revision: advertisedRevision,
-      chunks: readFileHandleChunks(handle, advertisedSize, advertisedRevision),
+      chunks: readFileHandleChunks(
+        handle,
+        range ? range.offset + range.length : advertisedSize,
+        advertisedRevision,
+        range?.offset,
+      ),
     });
   } finally {
     await handle.close();
@@ -385,8 +418,9 @@ async function* readFileHandleChunks(
   handle: FileHandle,
   advertisedSize: number,
   advertisedRevision: string,
+  start = 0,
 ): AsyncIterable<Uint8Array> {
-  let position = 0;
+  let position = start;
   while (position < advertisedSize) {
     const chunk = Buffer.allocUnsafe(
       Math.min(FILE_EXPLORER_STREAM_CHUNK_BYTES, advertisedSize - position),

@@ -1,3 +1,4 @@
+import { openDiskDownload, streamDownload, type ReadRange } from "./download-stream";
 import { create } from "zustand";
 import { File as FSFile, Paths } from "expo-file-system";
 import * as LegacyFileSystem from "expo-file-system/legacy";
@@ -15,8 +16,7 @@ interface DownloadProgress {
   eta: number;
 }
 
-// The session path holds the file in memory two to three times over (client chunks, the
-// concatenated result, then the Blob or native write). Lift once the client streams chunks to disk.
+// Limit whole-file reads for older hosts and clients without a streaming destination.
 export const MAX_SESSION_DOWNLOAD_BYTES = 64 * 1024 * 1024;
 
 export interface DownloadedBytes {
@@ -49,6 +49,7 @@ interface DownloadState {
     /** Connection the host runtime is using right now; `null` while disconnected. */
     activeConnectionId: string | null;
     requestFileDownloadToken: (path: string) => Promise<{
+      supportsRanges?: boolean;
       token: string | null;
       fileName: string | null;
       mimeType: string | null;
@@ -57,6 +58,8 @@ interface DownloadState {
     }>;
     /** Reads the whole file over the session socket; used when no direct HTTP endpoint is active. */
     readFile: (path: string, maxBytes: number) => Promise<{ bytes: Uint8Array; size: number }>;
+    readRange?: ReadRange;
+    openSink?: typeof openDiskDownload;
     saveFile?: typeof saveDownloadedBytes;
     fetchFile?: typeof fetch;
   }) => Promise<void>;
@@ -66,6 +69,47 @@ interface DownloadState {
   failDownload: (id: string, message: string) => void;
   dismissDownload: (id: string) => void;
   dismissAllCompleted: () => void;
+}
+
+async function tryDiskDownload(
+  state: DownloadState,
+  id: string,
+  path: string,
+  resolvedFileName: string,
+  tokenResponse: { size: number | null; supportsRanges?: boolean },
+  readRange: ReadRange | undefined,
+  openSink: typeof openDiskDownload,
+) {
+  const total = tokenResponse.size;
+  if (
+    isWeb &&
+    tokenResponse.supportsRanges &&
+    readRange &&
+    total &&
+    total > MAX_SESSION_DOWNLOAD_BYTES
+  ) {
+    const sink = await openSink(sanitizeDownloadFileName(resolvedFileName), total);
+    if (sink === null) {
+      state.dismissDownload(id);
+      return true;
+    }
+    if (sink) {
+      const start = Date.now();
+      await streamDownload(sink, readRange, path, total, (bytesWritten) => {
+        const speed = (bytesWritten * 1000) / Math.max(1, Date.now() - start);
+        state.updateProgress(id, {
+          percent: bytesWritten / total,
+          bytesWritten,
+          totalBytes: total,
+          speed,
+          eta: (total - bytesWritten) / speed,
+        });
+      });
+      state.completeDownload(id);
+      return true;
+    }
+  }
+  return false;
 }
 
 function generateDownloadId(): string {
@@ -85,6 +129,8 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
     activeConnectionId,
     requestFileDownloadToken,
     readFile,
+    readRange,
+    openSink = openDiskDownload,
     saveFile = saveDownloadedBytes,
     fetchFile = fetch,
   }) => {
@@ -111,6 +157,10 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
 
       const resolvedFileName = tokenResponse.fileName ?? fileName;
       const downloadTarget = resolveDaemonDownloadTarget(daemonProfile, activeConnectionId);
+      if (
+        await tryDiskDownload(get(), id, path, resolvedFileName, tokenResponse, readRange, openSink)
+      )
+        return;
       if (!downloadTarget) {
         // Relay, SSH, socket and pipe hosts have no HTTP endpoint: read the file over the
         // session socket that is already connected (#543).

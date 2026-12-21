@@ -888,6 +888,12 @@ type WorkspaceCreatePayload = Extract<
 type FileExplorerPayload = FileExplorerResponse["payload"];
 export type FileExplorerDirectoryPayload = NonNullable<FileExplorerPayload["directory"]>;
 type LegacyFileExplorerFilePayload = NonNullable<FileExplorerPayload["file"]>;
+export interface DownloadRange {
+  offset: number;
+  length: number;
+  total: number;
+  revision?: string;
+}
 export interface FileReadResult {
   bytes: Uint8Array;
   mime: string;
@@ -6714,6 +6720,7 @@ export class DaemonClientCore {
     maxBytes?: number,
     timeout?: number,
     ifRevision?: string,
+    downloadRange?: DownloadRange,
   ): Promise<FileExplorerPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
@@ -6722,6 +6729,7 @@ export class DaemonClientCore {
         cwd,
         path,
         mode,
+        ...(downloadRange ? { downloadRange } : {}),
         ...(acceptBinary ? { acceptBinary: true } : {}),
         ...(maxBytes ? { maxBytes } : {}),
         ...(ifRevision ? { ifRevision } : {}),
@@ -6756,6 +6764,7 @@ export class DaemonClientCore {
     path: string,
     options?: {
       ifRevision?: string;
+      downloadRange?: DownloadRange;
       requestId?: string;
       maxBytes?: number;
       timeout?: number;
@@ -6777,6 +6786,7 @@ export class DaemonClientCore {
         options?.maxBytes,
         options?.timeout,
         options?.ifRevision,
+        options?.downloadRange,
       );
       if (payload.error) {
         throw new Error(payload.error);

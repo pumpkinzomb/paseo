@@ -129,6 +129,12 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
     }),
   },
   dialog: {
+    beginDownload: (name: string, size: number) =>
+      ipcRenderer.invoke("neko:download:open", name, size),
+    writeDownload: (id: string, position: number, bytes: Uint8Array) =>
+      ipcRenderer.invoke("neko:download:write", id, position, bytes),
+    endDownload: (id: string, commit: boolean) =>
+      ipcRenderer.invoke("neko:download:close", id, commit),
     ask: (message: string, options?: Record<string, unknown>) =>
       ipcRenderer.invoke("paseo:dialog:ask", message, options),
     askWithCheckbox: (message: string, options: Record<string, unknown>) =>

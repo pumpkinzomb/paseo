@@ -48,6 +48,9 @@ export interface DesktopDialogAskWithCheckboxResult {
 }
 
 export interface DesktopDialogBridge {
+  beginDownload?: (name: string, size: number) => Promise<string | null>;
+  writeDownload?: (id: string, position: number, bytes: Uint8Array) => Promise<void>;
+  endDownload?: (id: string, commit: boolean) => Promise<void>;
   ask?: (message: string, options?: DesktopDialogAskOptions) => Promise<boolean>;
   askWithCheckbox?: (
     message: string,
