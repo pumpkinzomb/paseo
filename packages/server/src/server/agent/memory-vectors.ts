@@ -1,3 +1,4 @@
+import { rankMemory } from "./memory-recall.js";
 import type { DaemonDatabase } from "../database/index.js";
 import { MODEL_ID, type Embedder } from "./local-embeddings.js";
 
@@ -11,10 +12,14 @@ interface VectorRow {
 export interface VectorInput {
   locator: string;
   expectedFingerprint?: string;
+  title?: string;
+  evidence?: string[];
+  updated?: number;
   text: string;
 }
 export interface Similarities {
   scores: number[];
+  cross?: Map<number, number>;
   vectors: Float32Array[];
 }
 export function cosine(a: Float32Array, b: Float32Array) {
@@ -83,7 +88,7 @@ export async function similarity(
   return { scores: vectors.map((v) => cosine(output[0], v)), vectors };
 }
 
-export async function boundedRecall(work: Promise<Similarities | undefined>, limit: number) {
+export async function boundedRecall<T>(work: Promise<T>, limit: number) {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
@@ -95,4 +100,36 @@ export async function boundedRecall(work: Promise<Similarities | undefined>, lim
   } finally {
     clearTimeout(timer);
   }
+}
+
+// The second pass can only promote candidates from the already authorized shortlist.
+export async function crossRank(
+  model: Embedder,
+  inputs: VectorInput[],
+  query: string,
+  base: Similarities,
+) {
+  if (!model.rerank || inputs.length < 4) return base;
+  const candidates = rankMemory(
+    query,
+    inputs,
+    (item) => ({
+      text: item.text,
+      title: item.title,
+      updated: item.updated ?? 0,
+      evidence: item.evidence,
+    }),
+    base,
+  )
+    .filter((hit) => hit.score > 0)
+    .slice(0, 8);
+  if (candidates.length < 4) return base;
+  const result = await model.rerank(
+    query.slice(0, 512),
+    candidates.map(({ item }) => (item.title ? item.title + " " + item.text : item.text)),
+  );
+  if (!result || result.length !== candidates.length || !result.every(Number.isFinite)) return base;
+  const cross = new Map<number, number>();
+  for (const [i, hit] of candidates.entries()) cross.set(inputs.indexOf(hit.item), result[i]);
+  return { ...base, cross };
 }

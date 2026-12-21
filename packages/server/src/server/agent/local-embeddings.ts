@@ -4,6 +4,7 @@ import { join } from "node:path";
 export const MODEL_ID = "paraphrase-multilingual-MiniLM-L12-v2@2c4055b1:mean128-v1";
 export interface Embedder {
   embed(texts: string[]): Promise<Float32Array[] | null>;
+  rerank?(query: string, passages: string[]): Promise<Float32Array | null>;
   close?(): void;
   warm?(): void;
 }
@@ -13,7 +14,7 @@ export function packagedEmbedder(warn: () => void) {
   return new LocalEmbeddings(join(resources, "local-memory", "worker.mjs"), warn);
 }
 
-// One model per daemon. Never queue turns behind a cold model or retry in a loop.
+// One inference worker per daemon. Never queue turns behind a cold model or retry in a loop.
 export class LocalEmbeddings implements Embedder {
   private worker?: Worker;
   private idle?: NodeJS.Timeout;
@@ -34,7 +35,14 @@ export class LocalEmbeddings implements Embedder {
     }
   }
   async embed(texts: string[]) {
-    if (this.pending || this.closed || Date.now() < this.retryAt || !texts.length) return null;
+    return texts.length ? this.infer(texts) : null;
+  }
+  async rerank(query: string, passages: string[]) {
+    const result = await this.infer({ query, passages });
+    return result?.[0] ?? null;
+  }
+  private async infer(request: string[] | { query: string; passages: string[] }) {
+    if (this.pending || this.closed || Date.now() < this.retryAt) return null;
     clearTimeout(this.idle);
     const timeout = setTimeout(() => this.failed(), 30000);
     const result = new Promise<Float32Array[] | null>((resolve) => {
@@ -42,7 +50,7 @@ export class LocalEmbeddings implements Embedder {
     });
     try {
       this.worker ??= this.start();
-      this.worker.postMessage(texts, []);
+      this.worker.postMessage(request, []);
     } catch {
       this.failed();
     }

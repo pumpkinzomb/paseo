@@ -16220,8 +16220,8 @@ export class Session {
             throw Error("Open your personal Lead on its native owner connection to save memory.");
           await guardedBeforeDispatch();
           if (memoryCommand !== "help") {
-            await this.ownerMemory.apply(
-              { kind: "save", ...memoryCommand },
+            await this.ownerMemory.applyCommand(
+              memoryCommand,
               () => this.nativeMemoryOwner(source),
               { agentId, messageId: msg.messageId },
             );
@@ -16239,7 +16239,7 @@ export class Session {
             type: "assistant_message",
             text:
               memoryCommand === "help"
-                ? "Save a preference with /memory save name = preference or 기억해줘: 이름 = 내용. View, edit or delete in Lead identity → Personal memory."
+                ? "Save a preference with /memory save name = preference or 기억해줘: 이름 = 내용. Use /memory restore name to keep the previous automatic version as a manual preference. View, edit or delete in Lead identity → Personal memory."
                 : "Saved to personal memory. View or change it in Lead identity → Personal memory.",
           });
           return;

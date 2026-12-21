@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, rename, symlink, writeFile } from "node:fs/promises";
+import { createTempDir, removeTempDir } from "../../../../test-utils/temp-dir.js";
 import path from "node:path";
 import {
   AvatarReactionCleanupError,
@@ -136,7 +136,7 @@ describe("restricted native avatar responder", () => {
   it.skipIf(process.platform === "win32")(
     "revalidates empty cwd identity before discovery/spawn without adopting replacement files",
     async () => {
-      const home = await mkdtemp(path.join(tmpdir(), "avatar-owned-cwd-"));
+      const home = await createTempDir("avatar-owned-cwd-");
       try {
         const directory = await prepareAvatarReactionDirectory(home);
         await directory.verify();
@@ -152,7 +152,7 @@ describe("restricted native avatar responder", () => {
         await symlink(path.join(home, "retained"), directory.cwd);
         await expect(prepareAvatarReactionDirectory(home)).rejects.toThrow("privately owned");
       } finally {
-        await rm(home, { recursive: true, force: true });
+        await removeTempDir(home);
       }
     },
   );
@@ -330,8 +330,42 @@ describe("restricted project retrospective", () => {
     return port;
   }
 
+  it.each([
+    [[0, 1], 1],
+    [[0, 0], 0],
+    [[0, 2], 0],
+  ] as const)(
+    "validates approved memory references in the existing turn %j",
+    async (indices, count) => {
+      const conclusion = { text: "A build and a running deployment are separate events.", indices };
+      const port = proposalPort({ proposal: null, conclusion });
+      const responder = new CodexAvatarReaction(async () => ({ client: port, cwd: "/owned" }));
+      const onConclusion = vi.fn();
+      try {
+        await expect(
+          responder.proposeRetrospective({
+            ...request(),
+            memory: [
+              "A successful build does not prove installation.",
+              "Check the running deployment separately.",
+            ],
+            onConclusion,
+          }),
+        ).resolves.toBeNull();
+        expect(onConclusion).toHaveBeenCalledTimes(count);
+        expect(port.calls.filter((call) => call.method === "turn/start")).toHaveLength(1);
+      } finally {
+        await responder.dispose();
+      }
+    },
+  );
+
   it("admits only a private ephemeral read-only no-tool proposal with an exact citation", async () => {
-    const value = { lesson: "Verify the installed build.", evidenceIds: ["local-1"], wikiTopic: "deployment" };
+    const value = {
+      lesson: "Verify the installed build.",
+      evidenceIds: ["local-1"],
+      wikiTopic: "deployment",
+    };
     const port = proposalPort({ proposal: value });
     const responder = new CodexAvatarReaction(async () => ({ client: port, cwd: "/owned" }));
     try {

@@ -127,5 +127,9 @@ export function hybridRank(
   fuse(relevant.length ? relevant : candidates, "temporal", 1.4);
   fuse(relevant, "graph", 0.2);
   for (const c of candidates) c.score += c.semantic * 0.8 + Math.log1p(c.lexical) * 0.35;
+  for (const candidate of relevant) {
+    const logit = similarities?.cross?.get(candidate.index);
+    if (logit !== undefined) candidate.score *= 1 + 0.55 * Math.tanh(logit / 5);
+  }
   return rerank(candidates, similarities?.vectors);
 }

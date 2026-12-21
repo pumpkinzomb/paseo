@@ -340,6 +340,39 @@ export class ProjectRetrospectiveStore {
     });
   }
 
+  saveConclusion(
+    projectId: string,
+    agentId: string,
+    text: string,
+    sources: Memory[],
+    createdAt: number,
+  ) {
+    const ids = new Set<string>();
+    if (sources.length < 2 || sources.length > 6 || !text.trim() || text.length > 360) return;
+    for (const source of sources) {
+      if (source.supersededBy || source.evidenceIds.some((id) => ids.has(id))) return;
+      for (const id of source.evidenceIds) ids.add(id);
+    }
+    this.catalog?.saveConclusion(projectId, agentId, {
+      text,
+      sourceIds: sources.map((note) => note.id),
+      createdAt,
+    });
+  }
+
+  conclusion(projectId: string, agentId: string, snapshot: RetrospectiveSnapshot) {
+    if (!snapshot.config?.enabled || snapshot.config.ownerAgentId !== agentId) return {};
+    const value = this.catalog?.conclusion(projectId, agentId);
+    if (!value || !value.sourceIds.every((id) => snapshot.memory.some((note) => note.id === id)))
+      return {};
+    return {
+      inferredConclusion: {
+        ...value,
+        confidence: value.sourceIds.length >= 3 ? "high" : "moderate",
+      },
+    };
+  }
+
   async rankApproved(projectId: string, query: string, memory: Memory[], now: number) {
     const notes = memory.map((entry) =>
       Object.assign({}, entry, splitProjectWikiLesson(entry.lesson)),
@@ -347,7 +380,13 @@ export class ProjectRetrospectiveStore {
     const similarities = await this.catalog?.recall(
       projectId,
       query,
-      notes.map((note) => ({ locator: note.id, text: note.lesson })),
+      notes.map((note) => ({
+        locator: note.id,
+        text: note.lesson,
+        title: note.topic,
+        updated: note.approvedAt,
+        evidence: note.evidenceIds,
+      })),
     );
     return rankMemory(
       query,

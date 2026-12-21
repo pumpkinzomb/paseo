@@ -4,6 +4,30 @@ import { Tokenizer } from "@huggingface/tokenizers";
 import { env, InferenceSession, Tensor } from "onnxruntime-web";
 
 const asset = (name: string) => readFile(new URL(name, import.meta.url));
+async function loadCrossEncoder() {
+  const tokenizer = new Tokenizer(
+    JSON.parse((await asset("cross/tokenizer.json")).toString()),
+    JSON.parse((await asset("cross/tokenizer_config.json")).toString()),
+  );
+  const session = await InferenceSession.create(await asset("cross/model_qint8_arm64.onnx"), {
+    executionProviders: ["wasm"],
+  });
+  return async (query: string, passage: string) => {
+    // XLM-R pairs have two separators. Reserve space for both sides.
+    const q = tokenizer.encode(query, { add_special_tokens: false }).ids.slice(0, 80);
+    const p = tokenizer.encode(passage, { add_special_tokens: false }).ids.slice(0, 188);
+    const ids = [0, ...q, 2, 2, ...p, 2];
+    const shape = [1, ids.length];
+    const result = await session.run({
+      input_ids: new Tensor("int64", BigInt64Array.from(ids, BigInt), shape),
+      attention_mask: new Tensor("int64", new BigInt64Array(ids.length).fill(1n), shape),
+    });
+    const logit = Number(result.logits.data[0]);
+    result.logits.dispose();
+    if (!Number.isFinite(logit)) throw Error("Invalid reranker score");
+    return logit;
+  };
+}
 async function start() {
   env.wasm.numThreads = 1;
   const tokenizer = new Tokenizer(
@@ -36,7 +60,24 @@ async function start() {
     if (!Number.isFinite(norm) || !norm) throw Error("Invalid embedding");
     return pooled.map((x) => x / norm);
   }
-  parentPort?.on("message", async (texts: string[]) => {
+  let cross: Awaited<ReturnType<typeof loadCrossEncoder>> | undefined;
+  let disableCross = false;
+  parentPort?.on("message", async (request: string[] | { query: string; passages: string[] }) => {
+    if (!Array.isArray(request)) {
+      const scores = new Float32Array(request.passages.length);
+      try {
+        if (disableCross) throw Error("Cross-encoder unavailable");
+        cross ??= await loadCrossEncoder();
+        for (const [i, passage] of request.passages.entries())
+          scores[i] = await cross(request.query, passage);
+        parentPort?.postMessage([scores], []);
+      } catch {
+        disableCross = true;
+        parentPort?.postMessage([], []);
+      }
+      return;
+    }
+    const texts = request;
     try {
       const results: Float32Array[] = [];
       for (const text of texts) results.push(await embed(text));

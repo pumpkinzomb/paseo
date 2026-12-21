@@ -1,3 +1,4 @@
+import { projectObservations } from "./project-observations.js";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import type { Logger } from "pino";
 import type { ProjectRegistry, WorkspaceRegistry } from "../workspace-registry.js";
@@ -167,16 +168,15 @@ export class ProjectRetrospectives {
     if (scope.projectId !== current.projectId || scope.workspaceId !== current.workspaceId)
       throw new Error("Project identity changed");
     const active = new Set(latest.memory.map((m) => m.id));
+    const matches = ranked.filter((hit) => hit.score > 0 && active.has(hit.item.id)).slice(0, 6);
     return {
       projectId: scope.projectId,
-      memory: ranked
-        .filter((hit) => hit.score > 0 && active.has(hit.item.id))
-        .slice(0, 6)
-        .map(({ item, related }) =>
-          Object.assign({}, item, {
-            relatedIds: related.map((note) => note.id).filter((id) => active.has(id)),
-          }),
-        ),
+      ...projectObservations(latest.memory, new Set(matches.map((hit) => hit.item.id))),
+      memory: matches.map(({ item, related }) =>
+        Object.assign({}, item, {
+          relatedIds: related.map((note) => note.id).filter((id) => active.has(id)),
+        }),
+      ),
     };
   }
 
@@ -187,6 +187,8 @@ export class ProjectRetrospectives {
       throw new Error("Project identity changed");
     return {
       projectId,
+      ...projectObservations(snapshot.memory),
+      ...this.deps.store.conclusion(projectId, agentId, snapshot),
       memory: snapshot.memory.slice(0, 6).map((entry) =>
         Object.assign({}, entry, {
           lesson: splitProjectWikiLesson(entry.lesson).lesson,
@@ -458,6 +460,23 @@ export class ProjectRetrospectives {
     }
   }
 
+  private saveObservation(
+    projectId: string,
+    agentId: string,
+    selected: RetrospectiveSnapshot["memory"],
+    observation?: import("./agent-sdk-types.js").MemoryConclusion,
+  ) {
+    if (!observation || !observation.indices.every((i) => Number.isInteger(i) && selected[i]))
+      return;
+    this.deps.store.saveConclusion(
+      projectId,
+      agentId,
+      observation.text,
+      observation.indices.map((i) => selected[i]),
+      this.now(),
+    );
+  }
+
   private async runProject(projectId: string): Promise<void> {
     const { store, manager } = this.deps;
     const config = (await store.snapshot(projectId)).config;
@@ -501,13 +520,18 @@ export class ProjectRetrospectives {
         );
         signal.throwIfAborted();
         if (!(await isCurrent())) throw Error("Project Lead changed during recall");
+        const selected = recalled.slice(0, 6).map((hit) => hit.item);
+        let observation: import("./agent-sdk-types.js").MemoryConclusion | undefined;
         const proposal = await propose({
+          onConclusion: (value) => {
+            observation = value;
+          },
           evidence: run.evidence.map(({ id, kind, text }) => ({
             id,
             kind,
             text: text.slice(0, 480),
           })),
-          memory: recalled.slice(0, 6).map((hit) => hit.item.lesson),
+          memory: selected.map((item) => item.lesson),
           signal,
         });
         signal.throwIfAborted();
@@ -518,6 +542,7 @@ export class ProjectRetrospectives {
             throw new Error("Retrospective cited evidence not provided to its runner");
         }
         await store.finish(projectId, run.id, proposal, this.now());
+        this.saveObservation(projectId, config.ownerAgentId, selected, observation);
       } catch (error) {
         await store.abandon(projectId, run.id, this.now());
         throw error;

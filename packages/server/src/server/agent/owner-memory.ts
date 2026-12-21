@@ -1,3 +1,10 @@
+import {
+  support,
+  synthesize,
+  verificationSignal,
+  canRevise,
+  type Inference,
+} from "./memory-synthesis.js";
 import type { Similarities } from "./memory-vectors.js";
 import { rankMemory } from "./memory-recall.js";
 import type { LocalMemoryCatalog } from "./local-memory-catalog.js";
@@ -22,10 +29,11 @@ const writers = new Map<string, Promise<unknown>>();
 const MAX_ENTRIES = 64;
 const MAX_CONTEXT = 3200;
 
-export function parseOwnerMemoryCommand(
-  text: string,
-): { key: string; text: string } | "help" | null {
+type MemoryCommand = { key: string; text: string } | { restore: string };
+export function parseOwnerMemoryCommand(text: string): MemoryCommand | "help" | null {
   const input = text.trim();
+  const restore = /^\/memory\s+restore\s+([^=\n]{1,60})$/iu.exec(input);
+  if (restore) return { restore: restore[1].trim() };
   const match =
     /^(?:\/memory\s+(?:save|remember)\s+|기억해\s*줘\s*[:：]\s*)([^=\n]{1,60})\s*=\s*([\s\S]+)$/iu.exec(
       input,
@@ -131,12 +139,16 @@ export function inferAutomaticOwnerPreferences(
   const everydayPreference =
     /^(?:짧은 답변|자세한 설명|존댓말|반말|한국어 답변|영어 답변)(?:이|가|을|를)?\s*(?:더\s*)?(?:좋아|선호해|편해)[.!。]?$/u;
   if (!durable.test(normalized) && !everydayPreference.test(normalized)) return [];
-  const matched = automaticPreferences.filter((rule) => rule.matches.test(normalized));
+  const workflow = verificationSignal(normalized);
+  const matched = automaticPreferences.filter(
+    (rule) => (!workflow || rule.key !== "Coding workflow") && rule.matches.test(normalized),
+  );
   const korean = /\p{Script=Hangul}/u.test(normalized);
-  return matched
+  const preferences = matched
     .filter((rule) => matched.filter((candidate) => candidate.key === rule.key).length === 1)
     .slice(0, 3)
     .map((rule) => ({ key: rule.key, text: korean ? rule.ko : rule.en, variant: rule.en }));
+  return workflow ? [workflow, ...preferences].slice(0, 3) : preferences;
 }
 
 const EVIDENCE_TTL_MS = 14 * 24 * 60 * 60_000;
@@ -346,19 +358,10 @@ export class OwnerMemory {
         if (!active() || saved >= 3) break;
 
         if (!corroborated(items, reason, agentId)) continue;
-        const last = items.at(-1)!;
-        const before = (await this.read()).revision;
-        const result = await this.apply(
-          { kind: "save", key, text: last.text },
-          active,
-          {
-            agentId: last.agentId,
-            messageId: last.messageId,
-          },
-          true,
-        );
-        if (!result.enabled || !active()) break;
-        if (result.revision > before && result.entries.some((entry) => entry.key === key)) saved++;
+        const outcome = await this.mergeEvidence(key, items, active);
+        if (outcome === "stop") break;
+        if (outcome === "wait") continue;
+        if (outcome === "saved") saved++;
         // Consumed evidence cannot re-create a subsequently deleted memory.
         state.evidence = state.evidence.filter((item) => item.key !== key);
       }
@@ -368,11 +371,81 @@ export class OwnerMemory {
     });
   }
 
+  private acceptInference(value: OwnerMemorySnapshot, index: number, inference?: Inference) {
+    if (!value.enabled) return false;
+    if (index < 0) return value.entries.length < MAX_ENTRIES;
+    const prior = value.entries[index];
+    return !!inference && canRevise(prior, inference, this.catalog?.inference(prior));
+  }
+
+  private persistInference(
+    value: OwnerMemorySnapshot,
+    operation: OwnerMemoryOperation,
+    inference?: Inference,
+  ) {
+    if (!inference || operation.kind !== "save") return;
+    const entry = value.entries.find((item) => item.key === operation.key);
+    if (entry) this.catalog?.rememberInference(entry, inference);
+  }
+
+  private async mergeEvidence(
+    key: string,
+    items: CandidateState["evidence"],
+    active: () => boolean,
+  ) {
+    const before = await this.read();
+    const prior = before.entries.find((entry) => entry.key.toLowerCase() === key.toLowerCase());
+    const last = items.at(-1)!;
+    const text = synthesize(items, prior);
+    if (!text) return "wait";
+    const inference = support(items);
+    if (prior) {
+      const previous = this.catalog?.inference(prior);
+      if (!previous || prior.text === text) return "unchanged";
+      if (!canRevise(prior, inference, previous)) return "wait";
+    }
+    const result = await this.apply(
+      { kind: "save", key, text, revision: before.revision },
+      active,
+      { agentId: last.agentId, messageId: last.messageId },
+      true,
+      inference,
+    );
+    if (!result.enabled || !active()) return "stop";
+    return result.revision > before.revision ? "saved" : "unchanged";
+  }
+
+  async applyCommand(command: MemoryCommand, authorize: () => boolean, source: CaptureSource) {
+    if (!authorize()) throw Error("A native owner connection is required");
+    if ("restore" in command) {
+      const snapshot = await this.read();
+      const entry = snapshot.entries.find(
+        (item) => item.key.toLowerCase() === command.restore.toLowerCase(),
+      );
+      const text = entry && this.catalog?.previousInference(entry);
+      if (!entry || !text)
+        throw Error("No earlier automatic version is available for this preference.");
+      await this.apply(
+        { kind: "save", key: entry.key, text, revision: snapshot.revision },
+        authorize,
+      );
+      await this.forgetCandidates(authorize, entry.key);
+      return;
+    }
+    await this.apply({ kind: "save", ...command }, authorize, source);
+    await this.forgetCandidates(authorize, command.key);
+  }
+
+  private samePreference(prior: OwnerMemorySnapshot["entries"][number] | undefined, text: string) {
+    return prior?.text === text && !this.catalog?.inference(prior);
+  }
+
   async apply(
     operation: OwnerMemoryOperation,
     authorize: () => boolean,
     source?: CaptureSource,
     automaticallyCaptured = false,
+    inference?: Inference,
   ): Promise<OwnerMemorySnapshot> {
     if (!authorize()) throw Error("A native owner connection is required");
     if (
@@ -404,19 +477,13 @@ export class OwnerMemory {
           const index = value.entries.findIndex(
             (entry) => entry.key.toLowerCase() === key.toLowerCase(),
           );
-          // Automatic capture is additive, respects pause, and never overwrites
-          // a user-managed entry or a previous durable preference.
-          if (
-            automaticallyCaptured &&
-            (!value.enabled || index !== -1 || value.entries.length >= MAX_ENTRIES)
-          )
-            return value;
+          if (automaticallyCaptured && !this.acceptInference(value, index, inference)) return value;
           if (operation.kind === "remove") {
             if (index === -1) return value;
             value.entries.splice(index, 1);
           } else {
             const text = validatePreference(operation.text);
-            if (index !== -1 && value.entries[index].text === text) return value;
+            if (this.samePreference(value.entries[index], text)) return value;
             if (index === -1 && value.entries.length >= MAX_ENTRIES)
               throw Error("Personal memory is full");
             const entry = {
@@ -439,6 +506,7 @@ export class OwnerMemory {
         );
         this.loaded = Promise.resolve(value);
         this.indexSnapshot(value);
+        this.persistInference(value, operation, inference);
         return structuredClone(value);
       });
     writers.set(this.file, next);
@@ -530,7 +598,7 @@ function reviewTooSoon(reason: string, lastReviewAt: number | undefined, now: nu
 }
 function corroborated(items: CandidateState["evidence"], reason: string, agentId?: string) {
   if (reason === "compaction" && !items.some((item) => item.agentId === agentId)) return false;
-  if (new Set(items.map((item) => item.variant)).size !== 1) return false;
+  if (!synthesize(items)) return false;
   const first = items[0]!;
   return (
     items.some((item) => item.agentId !== first.agentId) ||

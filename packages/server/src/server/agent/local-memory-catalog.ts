@@ -1,5 +1,16 @@
+import {
+  ledgerMigration,
+  recordInference,
+  readInference,
+  projectInferenceMigration,
+  storeConclusion,
+  getConclusion,
+  type Conclusion,
+} from "./synthesis-ledger.js";
+
+import type { Inference } from "./memory-synthesis.js";
 import type { Embedder } from "./local-embeddings.js";
-import { boundedRecall, similarity, type VectorInput } from "./memory-vectors.js";
+import { crossRank, boundedRecall, similarity, type VectorInput } from "./memory-vectors.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
 import type { DaemonDatabase, SchemaModule, WriteSql } from "../database/index.js";
@@ -32,6 +43,8 @@ export const localMemorySchema: SchemaModule = {
         );
       },
     },
+    ledgerMigration,
+    projectInferenceMigration,
   ],
 };
 
@@ -66,6 +79,58 @@ export class LocalMemoryCatalog {
     private readonly model?: Embedder,
   ) {}
 
+  inference(entry: OwnerMemorySnapshot["entries"][number]) {
+    try {
+      return readInference(this.db, digest(entry.key.toLowerCase()), digest(entry));
+    } catch {
+      this.warn();
+      return undefined;
+    }
+  }
+  rememberInference(entry: OwnerMemorySnapshot["entries"][number], inference: Inference) {
+    try {
+      recordInference(
+        this.db,
+        digest(entry.key.toLowerCase()),
+        digest(entry),
+        entry.text,
+        inference,
+      );
+    } catch {
+      this.warn();
+    }
+  }
+  saveConclusion(project: string, agent: string, value: Conclusion) {
+    try {
+      storeConclusion(this.db, project, agent, value);
+    } catch {
+      this.warn();
+    }
+  }
+  conclusion(project: string, agent: string) {
+    try {
+      return getConclusion(this.db, project, agent);
+    } catch {
+      this.warn();
+      return undefined;
+    }
+  }
+  previousInference(entry: OwnerMemorySnapshot["entries"][number]) {
+    if (!this.inference(entry)) return;
+    return this.db.read(
+      (sql) =>
+        sql.get<{ observation: string }>(
+          `
+      SELECT i.observation FROM local_memory_inferences i JOIN local_memory_records r
+      ON i.record_id=r.id AND i.version<r.version
+      WHERE r.kind='personal' AND r.locator=? AND r.fingerprint=? AND r.deleted_at IS NULL
+      AND r.user_id=(SELECT user_id FROM local_memory_profile WHERE singleton=1)
+      ORDER BY i.version DESC LIMIT 1`,
+          digest(entry.key.toLowerCase()),
+          digest(entry),
+        )?.observation,
+    );
+  }
   close() {
     this.model?.close?.();
   }
@@ -77,6 +142,8 @@ export class LocalMemoryCatalog {
         locator: digest(entry.key.toLowerCase()),
         text: entry.text,
         expectedFingerprint: digest(entry),
+        title: entry.key,
+        updated: Date.parse(entry.updatedAt),
       })),
     );
   }
@@ -86,7 +153,13 @@ export class LocalMemoryCatalog {
       this.warn();
       return undefined;
     });
-    return boundedRecall(work, project === null ? 2200 : 3000);
+    const limit = project === null ? 2200 : 3000;
+    const start = performance.now();
+    const base = await boundedRecall(work, limit);
+    const remaining = Math.min(1000, limit - (performance.now() - start));
+    if (!base || remaining < 50 || !this.model.rerank || items.length < 4) return base;
+    const refined = crossRank(this.model, items, query, base).catch(() => base);
+    return (await boundedRecall(refined, remaining)) ?? base;
   }
 
   personal(snapshot: OwnerMemorySnapshot) {

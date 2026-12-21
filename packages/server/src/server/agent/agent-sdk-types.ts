@@ -941,7 +941,12 @@ export interface LatestAssistantAlternative {
   };
 }
 
+export interface MemoryConclusion {
+  text: string;
+  indices: number[];
+}
 export interface ProjectRetrospectiveRequest {
+  onConclusion?: (value: MemoryConclusion) => void;
   evidence: readonly { id: string; kind: string; text: string }[];
   memory: readonly string[];
   signal: AbortSignal;
