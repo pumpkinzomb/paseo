@@ -1,10 +1,12 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { createClaudeWake } from "./server/claude-startup.js";
 import { inputSchema } from "./shared/input.js";
 import { discover, fetchUsage } from "./server/usage.js";
 
 const CLAUDE_USAGE_CACHE_TTL_MS = 15 * 60_000;
 
 export default function contribute(server: PluginServerContext) {
+  const wakeNative = createClaudeWake();
   server.registerUsageSource({
     id: "claude",
     label: "Claude",
@@ -15,7 +17,7 @@ export default function contribute(server: PluginServerContext) {
     cacheTtlMs: CLAUDE_USAGE_CACHE_TTL_MS,
     input: inputSchema,
     discover: (scope) => discover(scope),
-    fetch: fetchUsage,
+    fetch: (input) => fetchUsage(inputSchema.parse(input), fetch, { wakeNative }),
   });
   return () => {};
 }

@@ -385,6 +385,7 @@ export async function readClaudeKeychainCredentials(
 }
 
 interface ClaudeCredentialLookup extends StoreLookup {
+  wakeNative?: (expiry: number) => Promise<void>;
   readKeychainCredentials?: (service: string, account: string) => Promise<unknown | null>;
   claudeHome?: string;
   random?: () => number;
@@ -785,6 +786,20 @@ async function readUsageLogin(input: UsageInput, credentialLookup: ClaudeCredent
   ) {
     // Wait once for Claude's own credential write; never start a login or rotate a token here.
     await delay(350);
+    credentials = (await resolveClaudeCredentials(input, credentialLookup)) ?? credentials;
+  }
+  // Only the local default Keychain belongs to the signed-in Mac user.
+  // Never use session-provided paths, API keys or a different harness to refresh.
+  if (
+    input.route.store === "keychain" &&
+    credentialLookup.wakeNative &&
+    input.route.service === CLAUDE_KEYCHAIN_SERVICE &&
+    input.route.account === claudeKeychainAccount() &&
+    credentials.expires !== undefined &&
+    expired(credentials) &&
+    credentials.oauth.refreshToken?.trim()
+  ) {
+    await credentialLookup.wakeNative(credentials.expires).catch(() => undefined);
     credentials = (await resolveClaudeCredentials(input, credentialLookup)) ?? credentials;
   }
   return { credentials, native, now, expired };
