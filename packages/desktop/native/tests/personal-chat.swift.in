@@ -8,7 +8,14 @@ final class AXUIElement: NSObject {
   attrs["AXChildren"]=kids
  }
 }
-func attr(_ node:AXUIElement,_ key:String)->AnyObject?{node.attrs[key] as AnyObject?}
+var delayedReads = 0
+func attr(_ node:AXUIElement,_ key:String)->AnyObject?{
+ if key=="AXValue" && delayedReads>0 && node===field {
+  delayedReads-=1
+  return "" as NSString
+ }
+ return node.attrs[key] as AnyObject?
+}
 func string(_ node:AXUIElement,_ key:String)->String{node.attrs[key] as? String ?? ""}
 func documentURL(_ node:AXUIElement,_ key:String)->String?{node.attrs[key] as? String}
 var isMinimized = true
@@ -39,7 +46,10 @@ func valid()->Bool{!directDot || dotConversation(window)?.address==url}
 func AXUIElementIsAttributeSettable(_ n:AXUIElement,_ key:CFString,_ v:inout DarwinBoolean)->AXError{v=DarwinBoolean(n===field);return .success}
 func AXUIElementSetAttributeValue(_ n:AXUIElement,_ key:CFString,_ val:CFString)->AXError{
  precondition(n===field && (val as String)=="FIXTURE")
+ precondition((n.attrs["AXValue"] as? String)=="")
  n.attrs["AXValue"]=val as String
+ if scenario=="delayed"{delayedReads=11}
+ if scenario=="timeout"{return .cannotComplete}
  if scenario=="restored"{isMinimized=false}
  if scenario=="changed"{row.attrs["AXURL"]=url+"other"}
  return .success
@@ -47,7 +57,7 @@ func AXUIElementSetAttributeValue(_ n:AXUIElement,_ key:CFString,_ val:CFString)
 var clicks=0
 var draftSnapshots=0
 func AXUIElementPerformAction(_ n:AXUIElement,_ key:CFString)->AXError{
- precondition(n===button && (key as String)=="AXPress" && scenario=="normal" && clicks==0 && isMinimized && (directDot || draftSnapshots >= 2))
+ precondition(n===button && (key as String)=="AXPress" && ["normal","delayed","timeout"].contains(scenario) && clicks==0 && isMinimized && (directDot || draftSnapshots >= 2))
  clicks+=1;field.attrs["AXValue"]="";reply.attrs["AXValue"]="synthetic reply";return .success
 }
 

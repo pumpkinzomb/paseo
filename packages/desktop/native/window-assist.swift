@@ -55,6 +55,16 @@ func dotURL(_ value: String?) -> String? {
   return value.hasSuffix("/") ? String(value.dropLast()) : value
 }
 
+// A Claude artifact changes the side panel, not the selected conversation.
+// Strip only that exact panel parameter on a canonical personal chat URL.
+func claudeChatURL(_ value: String) -> String? {
+  let uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+  let pattern = "^https://claude[.]ai/chat/" + uuid + "/?([?]artifact=" + uuid + ")?$"
+  guard value.range(of: pattern, options: .regularExpression) != nil else { return nil }
+  let base = String(value.prefix { $0 != "?" })
+  return base.hasSuffix("/") ? String(base.dropLast()) : base
+}
+
 // Never bind a message link or an unselected sidebar item to the active conversation.
 struct DotEvidence {
   var selected = Set<String>()
@@ -128,6 +138,7 @@ func chatAddress(_ win: AXUIElement) -> String? {
     let bundle = program.bundleIdentifier,
     ["com.anthropic.claudefordesktop", "com.openai.codex"].contains(bundle),
     let document = webDocument(win) else {return nil}
+  if bundle == "com.anthropic.claudefordesktop", let chat = claudeChatURL(document) { return chat }
   if bundle == "com.openai.codex", URL(string:document)?.lastPathComponent == "index.html" {
     return dotConversation(win)?.address
   }
@@ -779,9 +790,9 @@ var refs = [String: Item]()
       let name = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
         .map { string(node, $0) }.first { !$0.isEmpty } ?? ""
       let side = inside || role == "AXNavigation" || ["사이드바", "Sidebar"].contains(name)
-      if !duetOnly && side && role == "AXLink", let url = documentURL(node, kAXURLAttribute),
-         url == duetHome || url.range(of: "^https://claude[.]ai/chat/[a-fA-F0-9-]{36}$", options: .regularExpression) != nil {
-        result.append((node, url, name))
+      if !duetOnly && side && role == "AXLink", let url = documentURL(node, kAXURLAttribute) {
+        if url == duetHome || url == duetHome + "/" { result.append((node, duetHome, name)) }
+        else if let chat = claudeChatURL(url) { result.append((node, chat, name)) }
       }
       if !duetOnly && side && role == "AXButton" && ["Claude로 돌아가기", "Back to Claude"].contains(name) {
         result.append((node, "back", name))
@@ -810,7 +821,7 @@ var refs = [String: Item]()
       boundChat = current
       return
     }
-    end("Claude 대화 주소를 확인할 수 없습니다.")
+    end("claude_address_unconfirmed: Claude 대화 주소를 확인할 수 없습니다.")
   }
   static func indexDuet() {
     refs.removeAll()
@@ -965,14 +976,20 @@ var refs = [String: Item]()
       refs.removeAll()
       let written = AXUIElementSetAttributeValue(
         item.node, kAXValueAttribute as CFString, text as CFString)
+      // Electron may acknowledge AXValue before the editor reflects it, or time
+      // out after accepting the edit. Read back only. Never retry the write.
       var verified = written == .success && (attr(item.node, kAXValueAttribute) as? String) == text
-      if conversationOnly && written == .success && !verified {
-        for _ in 0..<8 {
-          Thread.sleep(forTimeInterval: 0.04)
-          if (attr(item.node, kAXValueAttribute) as? String) == text && valid() {
-            verified = true
+      if conversationOnly && !verified && (written == .success || written == .cannotComplete) {
+        let deadline = ProcessInfo.processInfo.systemUptime + 2.5
+        while ProcessInfo.processInfo.systemUptime < deadline {
+          Thread.sleep(forTimeInterval: 0.08)
+          guard canOperateChat() else { break }
+          let observed = attr(item.node, kAXValueAttribute) as? String
+          if observed == text {
+            verified = valid()
             break
           }
+          if let observed, !observed.isEmpty { break }
         }
       }
       if conversationOnly && verified { draft = (item.node, text); draftMinimized = snapshotMinimized }

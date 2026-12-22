@@ -123,6 +123,7 @@ test.skipIf(process.platform === "win32")(
     let status = "idle";
     const id = randomUUID();
     const methods: string[] = [];
+    let skipCatalogOnce = false;
     server.on("connection", (socket) =>
       socket.on("message", (data) => {
         const { id: rpcId, method, params } = JSON.parse(data.toString());
@@ -150,6 +151,11 @@ test.skipIf(process.platform === "win32")(
           "turn/start": { turn: { id: "turn" } },
           "turn/steer": { turnId: params.expectedTurnId },
         };
+        if (method === "thread/list" && skipCatalogOnce) {
+          skipCatalogOnce = false;
+          socket.send(JSON.stringify({ id: rpcId, result: { data: [] } }));
+          return;
+        }
         socket.send(JSON.stringify({ id: rpcId, result: results[method] }));
       }),
     );
@@ -176,6 +182,14 @@ test.skipIf(process.platform === "win32")(
         { title: "Not loaded", provider: "codex", conversationId: expect.any(String) },
       ]);
       const conversationId = list.untrustedConversations![0].conversationId;
+      const filtered = await conversationAction(
+        home,
+        ctx,
+        { action: "conversations", nativeApp: "chatgpt" },
+        active,
+      );
+      expect(filtered.untrustedConversations).toEqual([]);
+      skipCatalogOnce = true;
       const read = await conversationAction(home, ctx, { action: "read", conversationId }, active);
       expect(read.untrustedHistory).toEqual([{ role: "agentMessage", text: "result" }]);
       const msg = { action: "message", text: "test", conversationId, requestId: randomUUID() };

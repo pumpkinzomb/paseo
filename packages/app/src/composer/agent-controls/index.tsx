@@ -1,3 +1,4 @@
+import { automaticSwitchDefaults } from "@getpaseo/protocol/session-automation";
 import { SessionCompaction } from "@/components/session-compaction";
 import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -1141,6 +1142,8 @@ function resolveDraftModeId(
 }
 
 function buildStagedProviderSwitchDraft(input: {
+  serverId: string;
+  agentId: string;
   nextProvider: string;
   modelId: string;
   snapshotEntries: ReturnType<typeof useProvidersSnapshot>["entries"];
@@ -1150,6 +1153,18 @@ function buildStagedProviderSwitchDraft(input: {
   const nextEntry = resolveProviderSnapshotEntry(snapshotEntries, nextProvider);
   const nextModels = filterSelectableModels(nextEntry?.models ?? null);
   const preferred = providerPreferences?.[nextProvider];
+  const current = useSessionStore.getState().sessions[input.serverId]?.agents?.get(input.agentId);
+  const defaults =
+    current &&
+    automaticSwitchDefaults(
+      current,
+      current.provider,
+      current.currentModeId,
+      current.options,
+      nextProvider,
+    );
+  const modes = resolveSnapshotModeIds(nextEntry);
+  const automatic = defaults && (!modes || modes.includes(defaults.modeId)) ? defaults : undefined;
   const targetModelId = resolveDraftTargetModelId(modelId, preferred?.model, nextModels);
   const targetModel = nextModels?.find((m) => m.id === targetModelId);
   return {
@@ -1160,7 +1175,9 @@ function buildStagedProviderSwitchDraft(input: {
       targetModel,
       preferred?.thinkingByModel,
     ),
-    modeId: resolveDraftModeId(preferred?.mode, nextEntry),
+    modeId: automatic?.modeId ?? resolveDraftModeId(preferred?.mode, nextEntry),
+    // A switch can be sent before the new provider's controls finish loading.
+    providerOptions: automatic?.providerOptions ?? {},
     remembered: preferred?.options ?? {},
   };
 }
@@ -1429,6 +1446,8 @@ export const AgentControls = memo(function AgentControls({
         serverId,
         agentId,
         buildStagedProviderSwitchDraft({
+          serverId,
+          agentId,
           nextProvider,
           modelId,
           snapshotEntries,

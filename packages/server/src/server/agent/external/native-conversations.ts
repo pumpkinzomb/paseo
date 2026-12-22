@@ -251,26 +251,28 @@ export function nativeChats(
     if (!r.writable || fields.length !== 1) return { state: "not_sent" };
     const initiallyMinimized = r.minimized;
     const fill = await r.broker(owner, { action: "fill", ref: fields[0].ref, text });
-    if (fill.filled !== true) return { state: "check_draft" };
+    if (fill.filled !== true) return { state: "check_draft", reason: "input_not_confirmed" };
     // Electron can replace the microphone with Send after the AX write returns.
     // Refresh controls only. Never repeat a fill or a press.
     let sendRef: string | undefined;
-    for (const delay of [0, 80, 160, 320, 480]) {
+    for (const delay of [0, 80, 160, 320, 480, 640, 800]) {
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-      if (!(await active())) return { state: "check_draft" };
+      if (!(await active())) return { state: "check_draft", reason: "coordinator_changed" };
       const buttons = (await inspect(r)).filter(
         (c) =>
           c.role === "AXButton" &&
           ["Send", "Send message", "Send Message", "메시지 보내기", "보내기"].includes(c.text),
       );
-      if (!r.writable || r.minimized !== initiallyMinimized || buttons.length > 1)
-        return { state: "check_draft" };
+      if (!r.writable || r.minimized !== initiallyMinimized)
+        return { state: "check_draft", reason: "window_state_changed" };
+      if (buttons.length > 1) return { state: "check_draft", reason: "ambiguous_send" };
       if (buttons[0]?.canPress) {
         sendRef = buttons[0].ref;
         break;
       }
     }
-    if (!sendRef || !(await active())) return { state: "check_draft" };
+    if (!sendRef) return { state: "check_draft", reason: "send_not_ready" };
+    if (!(await active())) return { state: "check_draft", reason: "coordinator_changed" };
     const pressed = await r.broker(owner, { action: "press", ref: sendRef });
     return { state: pressed.pressed === sendRef ? "clicked" : "unknown" };
   }

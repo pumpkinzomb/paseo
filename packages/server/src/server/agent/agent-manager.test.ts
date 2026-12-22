@@ -4388,12 +4388,16 @@ test("createAgent passes daemon launch env through the provider launch context",
   );
 
   expect(client.lastConfig).toEqual({
+    projectAutoReview: false,
     provider: "codex",
     cwd: workdir,
     model: "gpt-5.4",
     daemonAppendSystemPrompt: expect.stringContaining("Neko Agent operation recovery"),
   });
   expect(client.lastLaunchContext).toEqual({
+    managerAutoTools: expect.any(Function),
+    projectGitRoots: expect.any(Function),
+    projectAutoReview: false,
     agentId: snapshot.id,
     env: {
       PASEO_AGENT_ID: snapshot.id,
@@ -4472,11 +4476,17 @@ test.each([
         logger,
       });
       expect(client.lastLaunchContext).toEqual({
+        managerAutoTools: expect.any(Function),
+        projectGitRoots: expect.any(Function),
+        projectAutoReview: false,
         agentId: agent.id,
         env: { ...expectedEnv, PASEO_AGENT_ID: agent.id, PASEO_AGENT_CWD: workdir },
       });
       await manager.reloadAgentSession(agent.id);
       expect(client.lastLaunchContext).toEqual({
+        managerAutoTools: expect.any(Function),
+        projectGitRoots: expect.any(Function),
+        projectAutoReview: false,
         agentId: agent.id,
         env: { ...expectedEnv, PASEO_AGENT_ID: agent.id, PASEO_AGENT_CWD: workdir },
       });
@@ -7027,6 +7037,9 @@ test("resumeAgentFromPersistence keeps metadata config, applies overrides, and p
   });
   expect(client.lastResumeOverrides).not.toHaveProperty("modeId");
   expect(client.lastResumeLaunchContext).toEqual({
+    managerAutoTools: expect.any(Function),
+    projectGitRoots: expect.any(Function),
+    projectAutoReview: false,
     agentId: resumed.id,
     env: {
       PASEO_AGENT_ID: resumed.id,
@@ -7220,6 +7233,9 @@ test("importProviderSession imports the selected session without listing and pub
   expect(client.listCalls).toBe(0);
   expect(client.importInput).toEqual({ providerHandleId: "thread-selected", cwd: workdir });
   expect(client.importLaunchContext).toEqual({
+    managerAutoTools: expect.any(Function),
+    projectGitRoots: expect.any(Function),
+    projectAutoReview: false,
     agentId: imported.id,
     env: {
       PASEO_AGENT_ID: imported.id,
@@ -7385,6 +7401,9 @@ test("reloadAgentSession passes daemon launch env through the provider launch co
   );
 
   expect(client.lastCreateLaunchContext).toEqual({
+    managerAutoTools: expect.any(Function),
+    projectGitRoots: expect.any(Function),
+    projectAutoReview: false,
     agentId: snapshot.id,
     env: {
       PASEO_AGENT_ID: snapshot.id,
@@ -7397,6 +7416,9 @@ test("reloadAgentSession passes daemon launch env through the provider launch co
   });
 
   expect(client.lastResumeLaunchContext).toEqual({
+    managerAutoTools: expect.any(Function),
+    projectGitRoots: expect.any(Function),
+    projectAutoReview: false,
     agentId: snapshot.id,
     env: {
       PASEO_AGENT_ID: snapshot.id,
@@ -19954,8 +19976,12 @@ describe("tool policy", () => {
         entry.resolve(response);
       }
 
-      override async startTurn(prompt: string): Promise<{ turnId: string }> {
-        const scripted: ScriptedRequest = JSON.parse(prompt);
+      override async startTurn(prompt: AgentPromptInput): Promise<{ turnId: string }> {
+        // A provider handoff prepends a context attachment to the submitted message.
+        const last = typeof prompt === "string" ? prompt : prompt.at(-1);
+        if (typeof last !== "string" && last?.type !== "text")
+          throw Error("Expected a text request");
+        const scripted: ScriptedRequest = JSON.parse(typeof last === "string" ? last : last.text);
         const turnId = `turn-${randomUUID()}`;
         const request: AgentPermissionRequest = {
           ...scripted,
@@ -19985,13 +20011,27 @@ describe("tool policy", () => {
       }
     }
 
+    const launches: {
+      automatic: boolean | undefined;
+      check: AgentLaunchContext["managerAutoTools"];
+    }[] = [];
     class ScriptedPermissionClient extends TestAgentClient {
       override readonly capabilities = capabilities;
 
+      override async resumeSession(
+        _handle: AgentPersistenceHandle,
+        config?: Partial<AgentSessionConfig>,
+        context?: AgentLaunchContext,
+      ): Promise<AgentSession> {
+        return this.createSession({ ...config, provider: this.provider, cwd: workdir }, context);
+      }
+
       override async createSession(
         config: AgentSessionConfig,
-        launchContext?: { agentId?: string },
+        launchContext?: AgentLaunchContext,
       ): Promise<AgentSession> {
+        const check = launchContext?.managerAutoTools;
+        launches.push({ automatic: check?.(config.modeId ?? ""), check });
         const session = new ScriptedPermissionSession(config);
         if (launchContext?.agentId) sessions.set(launchContext.agentId, session);
         return session;
@@ -19999,7 +20039,12 @@ describe("tool policy", () => {
     }
 
     const manager = new AgentManager({
-      clients: { codex: new ScriptedPermissionClient() },
+      clients: {
+        codex: new ScriptedPermissionClient(),
+        claude: new ScriptedPermissionClient("claude"),
+        cursor: new ScriptedPermissionClient("cursor"),
+        opencode: new ScriptedPermissionClient("opencode"),
+      },
       registry: storage,
       logger,
       onAgentAttention: ({ agentId, reason }) => {
@@ -20058,6 +20103,8 @@ describe("tool policy", () => {
     }
 
     return {
+      storage,
+      launches,
       manager,
       createAgent,
       workdir,
@@ -20077,6 +20124,117 @@ describe("tool policy", () => {
   }
 
   const unseen = { permissionEvents: [], showedPending: false, permissionAttention: [] };
+
+  test.each(["lead", "coordinator"])(
+    "live management automation answers pending and follow-up tools on opening a %s session",
+    async (role) => {
+      const h = createPermissionPromptHarness();
+      try {
+        h.openWithPending(echoPing);
+        const agent = await h.manager.createAgent(
+          { provider: "codex", cwd: h.workdir, modeId: "auto-review", mcpServers: testMcp },
+          undefined,
+          {
+            workspaceId: "wks_studio",
+            labels: {
+              "paseo.role": "assistant",
+              "neko.coordinator": String(role === "coordinator"),
+            },
+          },
+        );
+        expect(h.responses(agent.id)?.map((response) => response.behavior)).toEqual([
+          "allow",
+          "allow",
+        ]);
+        expect(h.manager.getAgent(agent.id)?.pendingPermissions.size).toBe(0);
+      } finally {
+        await h.cleanup();
+      }
+    },
+  );
+
+  test.each(["lead", "coordinator"])(
+    "live management automation follows %s across provider switches and respects explicit manual mode",
+    async (role) => {
+      const h = createPermissionPromptHarness();
+      try {
+        const agent = await h.manager.createAgent(
+          { provider: "codex", cwd: h.workdir, modeId: "auto-review", mcpServers: testMcp },
+          undefined,
+          {
+            workspaceId: "wks_studio",
+            labels: {
+              "paseo.role": "assistant",
+              "neko.coordinator": String(role === "coordinator"),
+            },
+          },
+        );
+        expect(h.launches[0]?.automatic).toBe(true);
+        const first = h.launches[0].check!;
+        for (const toProvider of ["claude", "cursor", "opencode", "codex"] as const) {
+          await h.manager.switchAgentProvider(agent.id, {
+            toProvider,
+            prompt: "switch",
+            messageId: randomUUID(),
+          });
+          expect(h.manager.getAgent(agent.id)?.provider).toBe(toProvider);
+          expect(h.launches.at(-1)?.automatic, toProvider).toBe(true);
+          expect(first("auto-review")).toBe(false);
+          expect((await h.runAnswered(agent.id, echoPing)).outcome).toBe("allow");
+        }
+        await h.manager.switchAgentProvider(agent.id, {
+          toProvider: "claude",
+          modeId: "default",
+          prompt: "manual",
+          messageId: randomUUID(),
+        });
+        expect(h.launches.at(-1)?.automatic).toBe(false);
+        expect((await h.runPrompted(agent.id, bash)).pending).toBe(1);
+      } finally {
+        await h.cleanup();
+      }
+    },
+    30000,
+  );
+
+  test("live management automation follows a promoted worker on reload and storage resume", async () => {
+    const h = createPermissionPromptHarness();
+    try {
+      const { id } = await h.manager.createAgent(
+        { provider: "codex", cwd: h.workdir, modeId: "auto-review" },
+        undefined,
+        {
+          workspaceId: "wks_studio",
+          labels: { "paseo.role": "assistant", "paseo.parent-agent-id": "parent" },
+        },
+      );
+      const original = h.launches[0].check!;
+      expect(h.launches[0].automatic).toBe(false);
+      await h.manager.setSessionCoordinationRole(id, "lead", () => true);
+      expect(original("auto-review")).toBe(true);
+      await h.manager.reloadAgentSession(id);
+      expect(original("auto-review")).toBe(false);
+      expect(h.launches.at(-1)?.automatic).toBe(true);
+      const reloaded = h.launches.at(-1)!.check!;
+      await h.manager.closeAgent(id);
+      await h.manager.flush();
+      expect(reloaded("auto-review")).toBe(false);
+      await ensureAgentLoaded(id, { agentManager: h.manager, agentStorage: h.storage, logger });
+      expect(h.launches.at(-1)?.automatic).toBe(true);
+      expect((await h.runAnswered(id, bash)).outcome).toBe("allow");
+      await h.manager.switchAgentProvider(id, {
+        toProvider: "claude",
+        prompt: "continue after reopening",
+        messageId: randomUUID(),
+      });
+      expect(h.launches.at(-1)?.automatic).toBe(true);
+      expect((await h.runAnswered(id, echoPing)).outcome).toBe("allow");
+      await h.manager.setSessionCoordinationRole(id, "worker", () => true);
+      expect(h.launches.at(-1)?.check?.("auto")).toBe(false);
+    } finally {
+      await h.cleanup();
+    }
+  });
 
   test("live management automation handles every built-in and new tools without a card across handoffs", async () => {
     const h = createPermissionPromptHarness();
@@ -20101,9 +20259,12 @@ describe("tool policy", () => {
       }
       for (const request of [bash, echoPing])
         expect((await h.runAnswered(lead.id, request)).outcome).toBe("allow");
+      const check = h.launches[0].check!;
       await h.manager.setSessionCoordinationRole(lead.id, "worker", () => true);
+      expect(check("auto-review")).toBe(false);
       expect((await h.runPrompted(lead.id, echoPing)).pending).toBe(1);
       await h.manager.setSessionCoordinationRole(lead.id, "lead", () => true);
+      expect(check("auto-review")).toBe(true);
       expect((await h.runAnswered(lead.id, echoPing)).outcome).toBe("allow");
     } finally {
       await h.cleanup();

@@ -1,54 +1,12 @@
 import type { BuiltInToolName } from "./tools/tool-metadata.js";
-import { isActiveProjectAgent, isIndependentLead } from "@getpaseo/protocol/project-lead-links";
-
-export const sessionRights = {
-  coordinator: { manage: true, personal: true },
-  lead: { manage: true, personal: false },
-  worker: { manage: false, personal: false },
-} as const;
-export type SessionRole = keyof typeof sessionRights;
-type RecordView = Parameters<typeof isActiveProjectAgent>[0] & {
-  labels?: Record<string, string>;
-  metadata?: Record<string, unknown>;
-};
-
-// Stored classification for targeting and lifecycle operations, not authentication.
-// Explicit handoffs take precedence over legacy parent and assistant labels.
-export function sessionRole(record: RecordView): SessionRole {
-  const role = record.metadata?.["paseo.coordination-role"];
-  if (role === "worker") return "worker";
-  if (record.labels?.["neko.coordinator"] === "true") return "coordinator";
-  if (role === "lead") return "lead";
-  if (role != null || !record.labels) return "worker";
-  return isIndependentLead({ ...record, labels: record.labels }) ? "lead" : "worker";
-}
-export function managementRecord(record: RecordView) {
-  return isActiveProjectAgent(record) && sessionRights[sessionRole(record)].manage;
-}
-
-// Decide at the moment of the request, including after a live lead handoff.
-// This is an execution decision, never a persisted grant or a plan answer.
-export function automaticManagerTools(
-  record: RecordView,
-  provider: string,
-  mode: string | null | undefined,
-  options?: Record<string, unknown>,
-  projectAutoReview = false,
-) {
-  if (!managementRecord(record)) return false;
-  switch (provider) {
-    case "codex":
-      return mode === "auto-review" || (mode === "project-write" && projectAutoReview);
-    case "claude":
-      return mode === "auto";
-    case "cursor":
-      return mode === "agent" && (options?.cursor_approval_mode ?? "auto_review") === "auto_review";
-    case "opencode":
-      return mode !== "plan" && mode !== "read-only" && options?.auto_accept === true;
-    default:
-      return false;
-  }
-}
+export {
+  sessionRights,
+  type SessionRole,
+  sessionRole,
+  managementRecord,
+  automaticManagerTools,
+  automaticSwitchDefaults,
+} from "@getpaseo/protocol/session-automation";
 
 // Exhaustive entry policy. scoped preserves the authenticated host, resource and
 // per-request grants. It never grants an agent new privileges.

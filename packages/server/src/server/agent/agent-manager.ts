@@ -1,4 +1,8 @@
-import { managementRecord, automaticManagerTools } from "./session-role.js";
+import {
+  managementRecord,
+  automaticManagerTools,
+  automaticSwitchDefaults,
+} from "./session-role.js";
 import { defaultAssistantSelection } from "../default-assistant/index.js";
 import { isNotificationOnlyPrompt } from "./agent-messages/envelope.js";
 import { promptAddressingAudience } from "./agent-messages/envelope.js";
@@ -1494,6 +1498,49 @@ function toResumeOptionsFromStored(storedRecord: StoredAgentRecord) {
     lastSettledTurnId: storedRecord.lastSettledTurnId ?? null,
     lastSettledNotificationSource: storedRecord.lastSettledNotificationSource,
     approveProjectResources: !storedRecord.archivedAt,
+  };
+}
+
+function resolveSwitchTargetConfig(
+  input: SwitchAgentProviderInput,
+  source: (
+    | ReturnType<typeof extractSwitchSourceFromLive>
+    | ReturnType<typeof extractSwitchSourceFromStored>
+  ) & { persistedTitle: string | null },
+  existingLive: ActiveManagedAgent | null,
+  storedRecord: StoredAgentRecord | null,
+) {
+  const defaults = input.modeId
+    ? undefined
+    : automaticSwitchDefaults(
+        source,
+        source.fromProvider,
+        existingLive?.currentModeId ?? storedRecord?.lastModeId ?? source.baseConfig?.modeId,
+        existingLive?.effectiveOptions ?? source.baseConfig?.providerOptions ?? undefined,
+        input.toProvider,
+      );
+  return buildSwitchTargetSessionConfig(
+    defaults
+      ? {
+          ...input,
+          modeId: defaults.modeId,
+          providerOptions: { ...defaults.providerOptions, ...input.providerOptions },
+        }
+      : input,
+    source,
+  );
+}
+
+function switchMarkerDetails(
+  runtime: { model?: string | null } | undefined | null,
+  config: AgentSessionConfig,
+  from: AgentPersistenceHandle | null,
+  to: AgentPersistenceHandle | null,
+) {
+  return {
+    toModel: runtime?.model ?? config.model ?? null,
+    fromSessionId: from?.sessionId ?? null,
+    toSessionId: to?.sessionId ?? null,
   };
 }
 
@@ -3453,7 +3500,7 @@ export class AgentManager {
       provider: storedConfig.provider,
     });
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
-    const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
+    const { launchContext, paseoToolsDelivery, bindManagerSession } = await this.buildLaunchContext(
       resolvedAgentId,
       client,
       launchConfig,
@@ -3465,6 +3512,7 @@ export class AgentManager {
         workspaceId: options.workspaceId ?? null,
         title: options.initialTitle ?? storedConfig.title ?? null,
         background: options.background,
+        owner: options.owner,
         labels: options.labels ?? {},
         metadata: options.metadata ?? {},
         approveProjectResources: options.approveProjectResources === true,
@@ -3503,6 +3551,7 @@ export class AgentManager {
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
     const agent = await this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
+      bindManagerSession,
       labels: options.labels,
       metadata: options.metadata,
       initialTitle: options.initialTitle,
@@ -3621,12 +3670,14 @@ export class AgentManager {
       purpose,
       workspaceId,
       title: record?.title ?? mergedConfig.title ?? null,
-      background: options?.background,
+      background: record?.background ?? options?.background,
+      owner: record?.owner ?? options?.owner,
+      archivedAt: record?.archivedAt,
       ...agentEntityData(record ?? options),
       approveProjectResources: options?.approveProjectResources === true,
       internal: isInternalResume(storedConfig, record, options),
     });
-    const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
+    const { launchContext, paseoToolsDelivery, bindManagerSession } = await this.buildLaunchContext(
       resolvedAgentId,
       client,
       launchConfig,
@@ -3686,6 +3737,7 @@ export class AgentManager {
     const effectiveResumeHandle = resolveResumeHandle();
     const registered = await this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
+      bindManagerSession,
       ...options,
       // The caller read its metadata and attention before this turn in the lane; a setMetadata
       // or attention clear queued ahead of it has saved a newer record, the one the open hooks saw.
@@ -3765,7 +3817,7 @@ export class AgentManager {
       { resolveDefaultModel: false },
     );
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
-    const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
+    const { launchContext, paseoToolsDelivery, bindManagerSession } = await this.buildLaunchContext(
       resolvedAgentId,
       client,
       launchConfig,
@@ -3810,6 +3862,7 @@ export class AgentManager {
       handedToRegistration = true;
       const agent = await this.registerSession(imported.session, importedConfig, resolvedAgentId, {
         launchedOptions,
+        bindManagerSession,
         labels: input.labels,
         workspaceId: input.workspaceId,
         providerHistory: importedEntries,
@@ -4308,7 +4361,7 @@ export class AgentManager {
     this.requireEnabledProvider(input.toProvider);
     const targetClient = await this.requireAvailableClient({ provider: input.toProvider });
 
-    const targetConfig = buildSwitchTargetSessionConfig(input, source);
+    const targetConfig = resolveSwitchTargetConfig(input, source, existingLive, storedRecord);
     const hadPreviousPaseoToolPolicy = this.paseoToolPolicies.has(agentId);
     const previousPaseoToolPolicy = this.paseoToolPolicies.get(agentId);
     const { storedConfig, launchConfig, paseoToolPolicy } = await this.prepareSessionConfig(
@@ -4326,24 +4379,26 @@ export class AgentManager {
 
     try {
       this.paseoToolPolicies.set(agentId, paseoToolPolicy);
-      const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
-        agentId,
-        targetClient,
-        launchConfig,
-        paseoToolPolicy,
-        source.launchEnv,
-        {
-          reason: "create",
-          purpose: "interactive",
-          workspaceId: source.workspaceId ?? null,
-          title: source.persistedTitle,
-          background: source.background,
-          labels: source.labels,
-          metadata: source.metadata,
-          approveProjectResources: !input.assertSourceCurrent,
-          internal: source.internal === true,
-        },
-      );
+      const { launchContext, paseoToolsDelivery, bindManagerSession } =
+        await this.buildLaunchContext(
+          agentId,
+          targetClient,
+          launchConfig,
+          paseoToolPolicy,
+          source.launchEnv,
+          {
+            reason: "create",
+            purpose: "interactive",
+            workspaceId: source.workspaceId ?? null,
+            title: source.persistedTitle,
+            background: source.background,
+            owner: source.owner,
+            labels: source.labels,
+            metadata: source.metadata,
+            approveProjectResources: !input.assertSourceCurrent,
+            internal: source.internal === true,
+          },
+        );
       const providerLaunchConfig = this.resolveProviderLaunchConfig(
         launchConfig,
         launchContext,
@@ -4400,9 +4455,12 @@ export class AgentManager {
         fromProvider: source.fromProvider,
         toProvider: input.toProvider,
         fromModel: source.fromModel,
-        toModel: targetRuntimeInfo?.model ?? storedConfig.model ?? null,
-        fromSessionId: source.fromPersistence?.sessionId ?? null,
-        toSessionId: targetPersistence?.sessionId ?? null,
+        ...switchMarkerDetails(
+          targetRuntimeInfo,
+          storedConfig,
+          source.fromPersistence,
+          targetPersistence,
+        ),
         context: handoff.summary,
       };
       recheckSource();
@@ -4422,6 +4480,7 @@ export class AgentManager {
       handedToRegistration = true;
       const switchedAgent = await this.registerSession(targetSession, storedConfig, agentId, {
         launchedOptions,
+        bindManagerSession,
         labels: source.labels,
         metadata: source.metadata,
         workspaceId: source.workspaceId,
@@ -4581,7 +4640,7 @@ export class AgentManager {
     );
     const hadPreviousPaseoToolPolicy = this.paseoToolPolicies.has(agentId);
     const previousPaseoToolPolicy = this.paseoToolPolicies.get(agentId);
-    const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
+    const { launchContext, paseoToolsDelivery, bindManagerSession } = await this.buildLaunchContext(
       agentId,
       client,
       launchConfig,
@@ -4593,6 +4652,7 @@ export class AgentManager {
         workspaceId: existing.workspaceId,
         title: await this.resolveInitialPersistedTitle(agentId, existing.config, null),
         background: existing.background,
+        owner: existing.owner,
         labels: existing.labels,
         metadata: existing.metadata,
         approveProjectResources: !existing.internal,
@@ -4635,6 +4695,7 @@ export class AgentManager {
       handedToRegistration = true;
       const registered = this.registerSession(session, storedConfig, agentId, {
         launchedOptions,
+        bindManagerSession,
         labels: existing.labels,
         metadata: existing.metadata,
         workspaceId: existing.workspaceId,
@@ -11115,6 +11176,7 @@ export class AgentManager {
        * while the provider was opening.
        */
       launchedOptions: ProviderOptions;
+      bindManagerSession: (agent: ActiveManagedAgent) => void;
       restoring?: boolean;
       initialTitle?: string | null;
       previousSessions?: AgentPersistenceHandle[];
@@ -11172,6 +11234,7 @@ export class AgentManager {
 
       this.assertAcceptingAgentRegistrations();
       this.runtimeCleanupIdentities.set(session, Object.freeze({ openedAt: Date.now() }));
+      options.bindManagerSession(managed);
       this.agents.set(resolvedAgentId, managed);
       registered = true;
       // The agent now runs this launch, so its plugin open describes the running session.
@@ -12610,13 +12673,21 @@ export class AgentManager {
     return { behavior: "allow" };
   }
 
+  private toolPolicyResponse(
+    agent: ActiveManagedAgent,
+    request: AgentPermissionRequest,
+  ): AgentPermissionResponse | null {
+    return (
+      answerFromToolPolicy(agent.config.toolPolicy, request) ??
+      this.managerToolResponse(agent, request)
+    );
+  }
+
   private async answerWithToolPolicy(
     agent: ActiveManagedAgent,
     request: AgentPermissionRequest,
   ): Promise<boolean> {
-    const response =
-      answerFromToolPolicy(agent.config.toolPolicy, request) ??
-      this.managerToolResponse(agent, request);
+    const response = this.toolPolicyResponse(agent, request);
     if (!response) return false;
     const details = {
       agentId: agent.id,
@@ -12662,7 +12733,7 @@ export class AgentManager {
   private holdToolPolicyRequests(agent: ActiveManagedAgent): AgentPermissionRequest[] {
     if (this.historySessions.has(agent.session)) return [];
     const held = Array.from(agent.pendingPermissions.values()).filter(
-      (request) => answerFromToolPolicy(agent.config.toolPolicy, request) !== null,
+      (request) => this.toolPolicyResponse(agent, request) !== null,
     );
     for (const request of held) agent.pendingPermissions.delete(request.id);
     return held;
@@ -13854,12 +13925,18 @@ export class AgentManager {
       workspaceId?: string | null;
       title?: string | null;
       background?: boolean;
+      owner?: unknown;
+      archivedAt?: string | Date | null;
       labels?: Record<string, string>;
       metadata?: AgentMetadata;
       approveProjectResources?: boolean;
       internal?: boolean;
     },
-  ): Promise<{ launchContext: AgentLaunchContext; paseoToolsDelivery: PaseoToolsDelivery }> {
+  ): Promise<{
+    launchContext: AgentLaunchContext;
+    paseoToolsDelivery: PaseoToolsDelivery;
+    bindManagerSession: (agent: ActiveManagedAgent) => void;
+  }> {
     const { cwd } = storedConfig;
     let appendSystemPrompt: string[] | undefined;
     let mcpServers: AgentSessionConfig["mcpServers"];
@@ -13916,21 +13993,26 @@ export class AgentManager {
             }),
           }
         : {};
+    // Codex selects a reviewer while creating/resuming a thread, before registration.
+    // Bind to this exact incarnation afterwards, even if the next session reuses the ID.
+    let registered: ActiveManagedAgent | undefined;
+    const managerAutoTools = (mode: string) => {
+      if (purpose !== "interactive") return false;
+      if (registered && this.agents.get(agentId) !== registered) return false;
+      const record = registered ?? { ...opening, workspaceId: opening?.workspaceId ?? undefined };
+      return automaticManagerTools(
+        record,
+        storedConfig.provider,
+        mode,
+        registered?.effectiveOptions ?? effectiveOptions,
+        record.labels?.["paseo.project-auto-review"] === "true",
+      );
+    };
     const launchContext: AgentLaunchContext = {
       agentId,
       ...imageContext(),
       ...reviewContext(opening),
-      managerAutoTools: (mode) => {
-        const live = this.agents.get(agentId);
-        if (!live || purpose !== "interactive") return false;
-        return automaticManagerTools(
-          live,
-          live.provider,
-          mode,
-          live.effectiveOptions ?? live.config.providerOptions,
-          live.labels["paseo.project-auto-review"] === "true",
-        );
-      },
+      managerAutoTools,
       projectGitRoots: async (root) =>
         opening?.workspaceId && !opening.internal && root === cwd && this.projectGitRoots
           ? this.projectGitRoots(opening.workspaceId, root)
@@ -13954,7 +14036,13 @@ export class AgentManager {
       });
       await this.attachProjectResourceApproval(launchContext, cwd, opening);
     }
-    return { launchContext, paseoToolsDelivery: toolSupport.delivery };
+    return {
+      launchContext,
+      paseoToolsDelivery: toolSupport.delivery,
+      bindManagerSession: (agent) => {
+        registered = agent;
+      },
+    };
   }
 
   private async attachProjectResourceApproval(

@@ -315,6 +315,36 @@ async function allChoices(
   if (events) choices.push(events);
   return { choices, availability };
 }
+async function resolveConversationChoices(
+  home: string,
+  ctx: ConversationContext,
+  input: Parameters<typeof discoverChoices>[1],
+  active: () => Promise<boolean>,
+) {
+  const { choices, availability } = await allChoices(home, ctx, input);
+  if (!(await active())) throw Error("Coordinator changed");
+  // A transient catalog failure can hide a valid ID. Retry discovery only for
+  // reads. Never change the selected ID, rerun a send or guess from a title.
+  if (
+    input.action === "read" &&
+    "codexAvailable" in availability &&
+    input.conversationId &&
+    !choices.some((item) => idFor(item) === input.conversationId)
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    if (!(await active())) throw Error("Coordinator changed");
+    // Only this catalog was queried. A vanished personal route must never
+    // trigger discovery of a different native app.
+    const entries = await codexChoices(ctx.codexSocket);
+    const selected = entries.find((item) => idFor(item) === input.conversationId);
+    if (selected) choices.push(selected);
+    if (!(await active())) throw Error("Coordinator changed");
+  }
+  if (input.action === "conversations" && input.nativeApp)
+    return { choices: choices.filter((item) => item.provider === input.nativeApp), availability };
+  return { choices, availability };
+}
+
 export async function conversationAction(
   home: string,
   ctx: ConversationContext,
@@ -330,8 +360,7 @@ export async function conversationAction(
   if (input.action === "connect_native") {
     return connectNative(ctx, input.nativeApp, active);
   }
-  const { choices, availability } = await allChoices(home, ctx, input);
-  if (!(await active())) throw Error("Coordinator changed");
+  const { choices, availability } = await resolveConversationChoices(home, ctx, input, active);
   if (input.action === "conversations")
     return {
       untrustedConversations: choices.map((c) => ({
@@ -345,7 +374,10 @@ export async function conversationAction(
       ...availability,
     };
   const c = choices.find((x) => idFor(x) === input.conversationId);
-  if (!c) throw Error("Refresh conversations and select an available thread");
+  if (!c)
+    throw Error(
+      "conversation_not_listed: Refresh conversations and recheck the exact conversationId",
+    );
   if (input.action === "disconnect_native") {
     if (!ctx.native || !c.native) throw Error("Choose a native session");
     await ctx.native.disconnect(c.address);
@@ -409,5 +441,10 @@ export async function conversationAction(
     db.prepare("UPDATE conversation_sends SET state=? WHERE id=?").run(receipt.state, requestId),
   );
   if (!(await active())) throw Error("Coordinator changed");
-  return { state: receipt.state };
+  return {
+    state: receipt.state,
+    ...("reason" in receipt && typeof receipt.reason === "string"
+      ? { reason: receipt.reason }
+      : {}),
+  };
 }

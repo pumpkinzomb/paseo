@@ -22,6 +22,13 @@ it.skipIf(process.platform !== "darwin")(
  for bad in ["https://chatgpt.com/dots/home", "https://chatgpt.com.evil/dots/dot_12345678",id+"?redirect", "codex://orbit", "app://local/index.html"] {
     precondition(dotURL(bad) == nil)
  }
+ let chat = "https://claude.ai/chat/01234567-89ab-cdef-0123-456789abcdef"
+ let panel = "?artifact=01234567-89ab-cdef-0123-456789abcdef"
+ precondition(claudeChatURL(chat + panel) == chat)
+ precondition(claudeChatURL(chat + "/") == chat)
+ for bad in [chat + "?redirect=x",chat + panel + "&extra=x",chat + "?artifact=other",chat + "#other","https://claude.ai/messages" + panel,chat.replacingOccurrences(of:"claude.ai",with:"claude.ai.invalid")] {
+   precondition(claudeChatURL(bad) == nil)
+ }
  var sample = DotEvidence()
  sample.selected.insert(id)
  sample.mains = 1

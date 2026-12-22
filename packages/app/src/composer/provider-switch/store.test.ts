@@ -12,6 +12,21 @@ describe("staged provider switch store", () => {
     useStagedProviderSwitchStore.setState({ stagedByKey: new Map() });
   });
 
+  it("keeps automatic execution before controls load and honors a later manual edit", () => {
+    const draft = useStagedProviderSwitchStore.getState().stage("srv", "chat", {
+      provider: "opencode",
+      model: null,
+      modeId: "build",
+      thinkingOptionId: null,
+      providerOptions: { auto_accept: true },
+      remembered: { auto_accept: false },
+    });
+    const options = () => captureStagedProviderSwitch("srv", "chat")?.snapshot.providerOptions;
+    expect(options()).toEqual({ auto_accept: true });
+    draft.setOption("auto_accept", false);
+    expect(options()).toEqual({ auto_accept: false });
+  });
+
   it("restores a queued switch with explicit options but omits an old reset", () => {
     const store = useStagedProviderSwitchStore.getState();
     const restored = toStagedProviderSwitch({

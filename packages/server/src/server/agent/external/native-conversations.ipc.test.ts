@@ -57,8 +57,8 @@ describe.skipIf(process.platform !== "darwin")("minimized personal chat IPC", ()
   for (const provider of ["dot", "duet"] as const) {
     const cases =
       provider === "dot"
-        ? ["normal", "draft", "foreign", "restored", "changed"]
-        : ["normal", "draft", "foreign", "restored"];
+        ? ["normal", "delayed", "timeout", "draft", "foreign", "restored", "changed"]
+        : ["normal", "delayed", "timeout", "draft", "foreign", "restored"];
     test.each(cases)(provider + " %s", async (scenario) => {
       let child: ChildProcessWithoutNullStreams | undefined;
       const open = () =>
@@ -82,7 +82,7 @@ describe.skipIf(process.platform !== "darwin")("minimized personal chat IPC", ()
         if (scenario === "changed") await expect(sent).rejects.toThrow(/changed|변경/);
         else if (scenario === "restored") {
           await expect(sent).resolves.toMatchObject({ state: "check_draft" });
-        } else if (scenario === "normal") {
+        } else if (["normal", "delayed", "timeout"].includes(scenario)) {
           expect(await sent).toMatchObject({ state: "clicked" });
           expect(await native.act(address, active)).toMatchObject({
             untrustedVisibleText: expect.arrayContaining(["synthetic reply"]),

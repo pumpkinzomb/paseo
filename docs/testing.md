@@ -2,6 +2,15 @@
 
 ## Agent permissions and relationships
 
+Register an adapter's automatic execution mode and approval option once in
+`packages/protocol/src/session-automation.ts`. The composer and daemon use this
+profile for switches and live requests. The role suite enumerates every registered
+provider pair. A model served through an existing adapter uses that adapter's profile.
+For a new adapter, verify its actual mode IDs and approval events, including startup,
+resume and a role handoff. If the adapter chooses its own reviewer before emitting a
+tool request, connect its reviewer selection to `AgentLaunchContext.managerAutoTools`.
+Keep user questions, plan choices and explicit manual settings separate.
+
 Run `pnpm run test:agent-regressions` after building server dependencies. The suite uses
 temporary daemons and fake providers. Keep the explicit file list in
 `scripts/test-agent-regressions.mjs` current when merging upstream changes. Missing suites fail

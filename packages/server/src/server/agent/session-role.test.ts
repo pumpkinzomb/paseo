@@ -1,8 +1,10 @@
+import { automationProviders } from "@getpaseo/protocol/session-automation";
 import { toolPolicies, toolRight, toolAuthority } from "./tools/session-authority.js";
 import { BUILTIN_TOOL_METADATA } from "./tools/tool-metadata.js";
 import { expect, test } from "vitest";
 import {
   automaticManagerTools,
+  automaticSwitchDefaults,
   managementRecord,
   sessionRights,
   sessionRole,
@@ -10,7 +12,7 @@ import {
 
 test("exactly three session roles. Parent, host and model do not override explicit handoffs", () => {
   expect(Object.keys(sessionRights).sort()).toEqual(["coordinator", "lead", "worker"]);
-  for (const provider of ["claude", "codex", "cursor", "opencode"]) {
+  for (const provider of automationProviders) {
     const assistant = { provider, workspaceId: "room", labels: { "paseo.role": "assistant" } };
     const child = {
       ...assistant,
@@ -100,4 +102,41 @@ test("automatic execution follows the live role and each provider's mode, never 
     false,
   );
   expect(automaticManagerTools(record, "opencode", "build", { auto_accept: false })).toBe(false);
+});
+
+test("live management automation translates all provider pairs without copying provider settings", () => {
+  const providers = automationProviders;
+  const lead = { workspaceId: "room", labels: { "paseo.role": "assistant" } };
+  const worker = { ...lead, metadata: { "paseo.coordination-role": "worker" } };
+  for (const from of providers) {
+    const initial = automaticSwitchDefaults(lead, "codex", "auto-review", {}, from)!;
+    const options = { ...initial.providerOptions, sourceOnly: true };
+    for (const to of providers) {
+      const next = automaticSwitchDefaults(lead, from, initial.modeId, options, to)!;
+      expect(automaticManagerTools(lead, to, next.modeId, next.providerOptions)).toBe(true);
+      expect(next.providerOptions?.sourceOnly).toBeUndefined();
+      const coordinator = { workspaceId: "home", labels: { "neko.coordinator": "true" } };
+      expect(automaticSwitchDefaults(coordinator, from, initial.modeId, options, to)).toEqual(next);
+      expect(automaticManagerTools(coordinator, to, next.modeId, next.providerOptions)).toBe(true);
+      expect(automaticManagerTools(worker, to, next.modeId, next.providerOptions)).toBe(false);
+      expect(automaticSwitchDefaults(worker, from, initial.modeId, options, to)).toBeUndefined();
+      expect(automaticSwitchDefaults(lead, from, "plan", options, to)).toBeUndefined();
+    }
+  }
+});
+
+test("automatic provider defaults honor project review and never guess an unknown adapter", () => {
+  const lead = {
+    workspaceId: "room",
+    labels: { "paseo.role": "assistant", "paseo.project-auto-review": "true" },
+  };
+  expect(automaticSwitchDefaults(lead, "codex", "project-write", {}, "claude")).toEqual({
+    modeId: "auto",
+  });
+  expect(automaticManagerTools(lead, "cursor", "agent", {})).toBe(true);
+  expect(automaticManagerTools(lead, "opencode", "custom", { auto_accept: true })).toBe(true);
+  for (const provider of ["unregistered", "constructor", "__proto__"]) {
+    expect(automaticManagerTools(lead, provider, "auto", {}, true)).toBe(false);
+    expect(automaticSwitchDefaults(lead, "claude", "auto", {}, provider)).toBeUndefined();
+  }
 });
